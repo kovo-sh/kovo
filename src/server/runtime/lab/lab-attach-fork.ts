@@ -32,6 +32,7 @@ import { randomBytes } from 'node:crypto'
 import { posix } from 'node:path'
 import { assertNever } from '../../../shared/run-status.ts'
 import { waitForHealthCheck, DEFAULT_UNPRIVILEGED_LAB_USER } from '../../lab-proxy.ts'
+import { originBootFactsOf } from '../../boundary/transport/origin-recovery-probe.ts'
 import type { ContainerSupervisor } from '../sandbox/container-supervisor.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import {
@@ -175,6 +176,7 @@ export interface LabAttachForkDeps {
     'stateDir' | 'ownerPid' | 'ownerExtraLabels' | 'removeContainerOutcome'
   >
   readonly universe: Pick<LabUniversePort, 'start' | 'checkout' | 'disposeRun'>
+  /** Fork container health wait; the live binding is the cold-boot ceiling (`LAB_COLD_BOOT_DISCOVERY_MAX_MS`). */
   readonly healthTimeoutMs: number
 }
 
@@ -568,7 +570,9 @@ export class LabAttachForkRouter {
       await this.#deps.exec.run(argv, signal)
       const port = await this.#publishedPort(containerName, started.template.internalPort, signal)
       const origin = `http://127.0.0.1:${port}`
-      await waitForHealthCheck(origin, '/', this.#deps.healthTimeoutMs, Date.now(), signal)
+      // The attached origin's recorded health path (its own lab health check), else the root.
+      const healthPath = originBootFactsOf(run.origin)?.healthPath ?? '/'
+      await waitForHealthCheck(origin, healthPath, this.#deps.healthTimeoutMs, Date.now(), signal)
       return {
         forkId,
         backend: handle.backend,

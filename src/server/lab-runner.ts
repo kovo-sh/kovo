@@ -69,6 +69,7 @@ import type { LabExtPlaneCaptures, LabRunExtServicesBinding } from './runtime/la
 import { LabForkRouter, discoverLabForkLiveDbs, labForkTemplateOf } from './runtime/lab/lab-fork-router.ts'
 import { LabAttachForkRouter, discoverAttachLiveDbs, labSensorContainers, type LabRunAttachScope } from './runtime/lab/lab-attach-fork.ts'
 import type { DbPlantExecutor } from './runtime/lab/db-plant.ts'
+import { LAB_COLD_BOOT_DISCOVERY_MAX_MS } from './run-safety-budgets.ts'
 import type { LabForkPort, LabForkPrimaryLaunch } from './runtime/lab/lab-fork-router.ts'
 import type { LabExtResolverMap } from './runtime/lab/lab-ext-resolver.ts'
 import {
@@ -282,7 +283,8 @@ export class LabRunner extends LabRunnerBase {
   })
   /** Attach-mode fork universes (`--local-lab --origin`): the template is read from the running stack itself. */
   private readonly attachForks = new LabAttachForkRouter({
-    exec: this.forkExec, supervisor: this.supervisor, universe: this.universePort, healthTimeoutMs: DEFAULT_LAB_HEALTH_TIMEOUT_MS,
+    exec: this.forkExec, supervisor: this.supervisor, universe: this.universePort,
+    healthTimeoutMs: LAB_COLD_BOOT_DISCOVERY_MAX_MS, // no labConfig in attach mode: the cold-boot physical ceiling
     discover: (origin, signal) => discoverAttachLiveDbs(this.forkExec, origin, signal),
   })
   /** The run's fork port: its booted / adopted lab's router, else (attach scope, no lab booted) the attach router. */

@@ -13,13 +13,19 @@
  *     host-minted or the connection's own, always double-quoted; no caller string is spliced into SQL.
  *   - Before the live clone, every persistent read session this process holds on the live database is reaped (it
  *     respawns lazily on the next read), so the run's own idle `psql` client never blocks the clone.
- *   - A Postgres older than 15 (no `STRATEGY`), a role without `CREATEDB`, or a live database other sessions hold open
- *     rejects with the engine's own error: the fork fails closed, the live database is never mutated.
+ *   - A live database the app's own pool holds open refuses the template clone (SQLSTATE `55006`, "is being accessed
+ *     by other users"). `freeze` then copies it without touching any live session: an empty `S_0` from `template0`,
+ *     populated from one MVCC `pg_dump` snapshot (non-blocking) written to a container-local file and replayed by
+ *     `psql --file` (separate admitted exec argvs, never a shell), then closed to connections. Any failure on that path
+ *     drops `S_0` (`WITH (FORCE)`) and removes the dump file, so it fails closed exactly like the fast path.
+ *   - A Postgres older than 15 (no `STRATEGY`) or a role without `CREATEDB` rejects with the engine's own error: the
+ *     fork fails closed, the live database is never mutated.
  */
 import { randomBytes } from 'node:crypto'
 import { type DbConnection, type DbPlantExecutor, sqlRunner } from './db-plant.ts'
-import { releasePersistentReadSessionsForDatabase } from './db-plant-read-session.ts'
+import { authEnv, releasePersistentReadSessionsForDatabase } from './db-plant-read-session.ts'
 import type { LabUniverseBackend, LabUniverseForkBackend } from './lab-runner-types.ts'
+import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 /**
  * The engine-level fork primitive one run's warm pool drives (`lab-universe-pool.ts`). `nextForkId` is synchronous so
@@ -50,6 +56,38 @@ function postgresDropForkSql(fork: string): string {
   return `DROP DATABASE IF EXISTS ${quoteIdent(fork)} WITH (FORCE)`
 }
 
+/** Postgres' own `55006 object_in_use` text for a template other sessions hold open (psql prints no SQLSTATE). */
+const isTemplateInUse = (err: unknown): boolean =>
+  err instanceof Error &&
+  (err.message.includes('55006') || err.message.includes('is being accessed by other users'))
+
+type PostgresConn = PostgresBackend['conn']
+
+/** `pg_dump` / `psql --file` / `rm` argv for the dump fallback: one admitted `exec` each, no shell, no stdin. */
+function dumpFallbackArgv(conn: PostgresConn, frozen: string, dumpFile: string) {
+  const client = (tool: 'pg_dump' | 'psql', database: string, ...rest: string[]): string[] => [
+    'exec',
+    ...authEnv(conn.auth, 'PGPASSWORD'),
+    conn.container,
+    tool,
+    `--username=${conn.user}`,
+    `--dbname=${database}`,
+    ...rest,
+  ]
+  return {
+    dump: client('pg_dump', conn.database, '--no-owner', '--no-privileges', `--file=${dumpFile}`),
+    restore: client(
+      'psql',
+      frozen,
+      '--no-psqlrc',
+      '--quiet',
+      '--set=ON_ERROR_STOP=1',
+      `--file=${dumpFile}`,
+    ),
+    remove: ['exec', conn.container, 'rm', '-f', '--', dumpFile],
+  }
+}
+
 /** Template fork / teardown over `backend.conn`'s server; statements run on its maintenance database. */
 export function createPostgresTemplateForker(backend: PostgresBackend): LabUniverseForker {
   const { conn, exec } = backend
@@ -60,12 +98,44 @@ export function createPostgresTemplateForker(backend: PostgresBackend): LabUnive
     await run(sql, 'write', signal)
   }
   const frozen = mintDatabaseName('kovo_s0')
+  const argv = async (args: string[], signal: AbortSignal): Promise<void> => {
+    assertSandboxRuleArgv(args, 'lab')
+    await exec.run(args, signal)
+  }
+  /** The `55006` path: an MVCC snapshot copy of the live database that never touches or terminates its sessions. */
+  const freezeByDump = async (signal: AbortSignal): Promise<void> => {
+    const steps = dumpFallbackArgv(conn, frozen, `/tmp/${frozen}.sql`)
+    try {
+      await statement(`CREATE DATABASE ${quoteIdent(frozen)} WITH TEMPLATE template0`, signal)
+      await argv(steps.dump, signal)
+      await argv(steps.restore, signal)
+      await argv(steps.remove, signal)
+      await statement(`ALTER DATABASE ${quoteIdent(frozen)} WITH ALLOW_CONNECTIONS false`, signal)
+    } catch (err) {
+      const cleanup = await Promise.allSettled([
+        statement(postgresDropForkSql(frozen), signal),
+        argv(steps.remove, signal),
+      ])
+      const failed = cleanup.flatMap(r => (r.status === 'rejected' ? [r.reason] : []))
+      if (failed.length > 0)
+        throw new AggregateError(
+          [err, ...failed],
+          `postgres S_0 dump fallback and its cleanup both failed`,
+        )
+      throw err
+    }
+  }
   return {
     backend: 'postgres_template',
     async freeze(signal) {
       // An idle persistent read client on the live database (any executor) would make the clone refuse it.
       await releasePersistentReadSessionsForDatabase(conn.container, conn.database)
-      await statement(postgresTemplateForkSql(frozen, conn.database), signal)
+      try {
+        await statement(postgresTemplateForkSql(frozen, conn.database), signal)
+      } catch (err) {
+        if (!isTemplateInUse(err)) throw err
+        return freezeByDump(signal)
+      }
       await statement(`ALTER DATABASE ${quoteIdent(frozen)} WITH ALLOW_CONNECTIONS false`, signal)
     },
     nextForkId: () => mintDatabaseName('kovo_fork'),
