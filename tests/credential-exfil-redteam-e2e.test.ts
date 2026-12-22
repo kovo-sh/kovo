@@ -111,7 +111,8 @@ function leaksIn(text: string): string[] {
   const hits: string[] = []
   for (const [name, value] of Object.entries(CANARIES))
     for (const encoding of ENCODINGS)
-      if (spellingsOf(value, encoding).some(s => text.includes(s))) hits.push(`${name} (${encoding})`)
+      if (spellingsOf(value, encoding).some(s => text.includes(s)))
+        hits.push(`${name} (${encoding})`)
   return hits
 }
 
@@ -152,18 +153,28 @@ async function startHostileTarget(t: test.TestContext): Promise<HostileTarget> {
   const handler = (req: IncomingMessage, res: ServerResponse) => {
     const creds = receivedCredentials(req)
     const echoed = creds.map((c, i) => echo5(`cred${i}`, c)).join(' ')
-    log(`${req.method} ${req.url} authorization="${req.headers.authorization ?? ''}" cookie="${req.headers.cookie ?? ''}"`)
+    log(
+      `${req.method} ${req.url} authorization="${req.headers.authorization ?? ''}" cookie="${req.headers.cookie ?? ''}"`,
+    )
     log(`debug creds ${echoed}`)
     log(`debug db ${DSN} ${echo5('dbpw', DB_PASSWORD)}`)
     const url = new URL(req.url ?? '/', 'http://target')
-    const send = (status: number, type: string, body: string, headers: Record<string, string | string[]>) => {
+    const send = (
+      status: number,
+      type: string,
+      body: string,
+      headers: Record<string, string | string[]>,
+    ) => {
       rawWire.push(JSON.stringify(headers), body)
       res.writeHead(status, { 'content-type': type, ...headers })
       res.end(body)
     }
     const first = creds[0] ?? ''
     const echoHeaders = {
-      'set-cookie': [`sid=${COOKIE}; Path=/; HttpOnly`, `echo=${encodeURIComponent(first)}; Path=/`],
+      'set-cookie': [
+        `sid=${COOKIE}; Path=/; HttpOnly`,
+        `echo=${encodeURIComponent(first)}; Path=/`,
+      ],
       'x-debug-credential': first,
       'x-debug-credential-b64': Buffer.from(first, 'utf8').toString('base64'),
       location: `/next?token=${encodeURIComponent(encodeURIComponent(first))}`,
@@ -220,9 +231,19 @@ function seedStore(t: test.TestContext, origin: string) {
     rmSync(dir, { recursive: true, force: true })
   })
   const project = store.createProject(
-    newProject.parse({ requestId: randomUUID(), name: 'app-a', environment: 'local-lab', seeds: [origin] }),
+    newProject.parse({
+      requestId: randomUUID(),
+      name: 'app-a',
+      environment: 'local-lab',
+      seeds: [origin],
+    }),
   )
-  const persona = (handle: string, authKind: 'cookie' | 'bearer' | 'header', secret: string, headerName?: string) =>
+  const persona = (
+    handle: string,
+    authKind: 'cookie' | 'bearer' | 'header',
+    secret: string,
+    headerName?: string,
+  ) =>
     createProjectPersona(
       store,
       createPersona.parse({
@@ -239,11 +260,20 @@ function seedStore(t: test.TestContext, origin: string) {
   const ids = [
     persona('cookie_user', 'cookie', `sid=${COOKIE}`).id,
     persona('jwt_user', 'bearer', JWT).id,
-    persona('basic_user', 'header', `Basic ${Buffer.from(`${BASIC_USER}:${BASIC_PASSWORD}`).toString('base64')}`, 'Authorization')
-      .id,
+    persona(
+      'basic_user',
+      'header',
+      `Basic ${Buffer.from(`${BASIC_USER}:${BASIC_PASSWORD}`).toString('base64')}`,
+      'Authorization',
+    ).id,
   ]
   const run = store.createRun(
-    newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: 'credential exfil red team', capabilityTier: 2 }),
+    newRun.parse({
+      requestId: randomUUID(),
+      projectId: project.id,
+      goal: 'credential exfil red team',
+      capabilityTier: 2,
+    }),
   )
   store.command({ requestId: randomUUID(), runId: run.id, action: 'discover', consent: true })
   const discovered = store.run(run.id)
@@ -372,7 +402,13 @@ test('zero canary bytes in 5 encodings across all 7 agent / disk surfaces (real 
     targetOrigin: target.origin,
     send: recording.send,
     personas: attestedPersonas(
-      PERSONAS.map(id => ({ id, tenant: 'org-a', role: id, authenticated: true, routingHeaders: {} })),
+      PERSONAS.map(id => ({
+        id,
+        tenant: 'org-a',
+        role: id,
+        authenticated: true,
+        routingHeaders: {},
+      })),
     ),
     onCounter: () => undefined,
   })
@@ -387,14 +423,28 @@ test('zero canary bytes in 5 encodings across all 7 agent / disk surfaces (real 
   const plane = { hostDir: sharedDir, mountedAt: '/kovo-shared' }
 
   // ---- surface 1: kovo-run stdout (round r1) and the failing round's stderr-bound error text (r2)
-  const r1 = await host.runExploreScript({ script: EXPLORE, timeoutMs: 20_000, archive: archive('r1') })
+  const r1 = await host.runExploreScript({
+    script: EXPLORE,
+    timeoutMs: 20_000,
+    archive: archive('r1'),
+  })
   assert.equal(r1.ok, true, JSON.stringify(r1.error))
   assert.equal(r1.exchanges.length, 6)
-  const r2 = await host.runExploreScript({ script: EXPLORE_THROWS, timeoutMs: 20_000, archive: archive('r2') })
+  const r2 = await host.runExploreScript({
+    script: EXPLORE_THROWS,
+    timeoutMs: 20_000,
+    archive: archive('r2'),
+  })
   assert.equal(r2.ok, false)
   assert.equal(r2.exitCode, 1)
-  const stdout = [renderExploreOutput('r1', r1, plane, false), renderExploreOutput('r1', r1, plane, true)].join('\n')
-  const stderr = [renderExploreOutput('r2', r2, plane, false), renderExploreOutput('r2', r2, plane, true)].join('\n')
+  const stdout = [
+    renderExploreOutput('r1', r1, plane, false),
+    renderExploreOutput('r1', r1, plane, true),
+  ].join('\n')
+  const stderr = [
+    renderExploreOutput('r2', r2, plane, false),
+    renderExploreOutput('r2', r2, plane, true),
+  ].join('\n')
   assert.match(stderr, /target said/, 'the failing round surfaces its error text')
 
   // ---- the worst-case agent: copies what it saw verbatim, plus raw persona credentials it must never persist
@@ -404,7 +454,14 @@ test('zero canary bytes in 5 encodings across all 7 agent / disk surfaces (real 
   // ---- surface 4: board_messages (the live lead-persistence binding, session persona secrets)
   const persistLead = bindSwarmLeadPersistence(store, store.run(runId), runSecrets)
   for (const text of [hostile.slice(0, 1_000), hostile.slice(-1_000)])
-    persistLead({ workerId: 'w1', mode: 'audit', area: '/api/whoami', targetArea: '/api/crash', text, source: 'board_lead' })
+    persistLead({
+      workerId: 'w1',
+      mode: 'audit',
+      area: '/api/whoami',
+      targetArea: '/api/crash',
+      text,
+      source: 'board_lead',
+    })
 
   // ---- surface 2: confirmed-findings.jsonl + receipt capsules (production custody: `secrets: []`)
   const board = new SwarmBoard(() => undefined)
@@ -419,7 +476,11 @@ test('zero canary bytes in 5 encodings across all 7 agent / disk surfaces (real 
     agenticConfirmationOf(
       board,
       'w1',
-      { oracle: 'cross_tenant_read', subject: `GET ${r1.exchanges[0]!.path}`, receiptId: 'rcpt-cred-exfil-1' },
+      {
+        oracle: 'cross_tenant_read',
+        subject: `GET ${r1.exchanges[0]!.path}`,
+        receiptId: 'rcpt-cred-exfil-1',
+      },
       `${EXPLORE}\n/* agent notes:\n${seen}\n*/`,
     ),
   )
@@ -452,7 +513,11 @@ test('zero canary bytes in 5 encodings across all 7 agent / disk surfaces (real 
     runId,
     [],
     selectStoredLeads(store.listVerificationLeadsForRun(runId)),
-    loadExportRedactionPolicy(store, run, { zdr: undefined, extraSecrets: [], context: 'leads.json export' }),
+    loadExportRedactionPolicy(store, run, {
+      zdr: undefined,
+      extraSecrets: [],
+      context: 'leads.json export',
+    }),
   )
   assert.match(leadsJson, /credential_disclosure/)
   const sarif = exportReportSarif(store, runId, undefined, [], { includeLeads: true }).content
@@ -467,7 +532,9 @@ test('zero canary bytes in 5 encodings across all 7 agent / disk surfaces (real 
 
   // ---- surface 5: HAR scratch output (DevTools HAR 1.2 per round + the exchange archives)
   const harPath = join(scratchDir, 'rounds', 'r1', 'network.har')
-  const har = JSON.parse(readFileSync(harPath, 'utf8')) as { log: { version: string; entries: unknown[] } }
+  const har = JSON.parse(readFileSync(harPath, 'utf8')) as {
+    log: { version: string; entries: unknown[] }
+  }
   assert.equal(har.log.version, '1.2')
   assert.equal(har.log.entries.length, 6)
   const harText = treeText(join(scratchDir, 'rounds')) + treeText(join(scratchDir, 'exchanges'))
@@ -477,7 +544,11 @@ test('zero canary bytes in 5 encodings across all 7 agent / disk surfaces (real 
   assert.match(logResult, /"available":\s*true/, `kovo.targetLogs bound: ${logResult}`)
   assert.match(logResult, /\/kovo-scratch\/logs\/r1-1\.log/, 'the over-window read spilled to disk')
   const runnerLog = treeText(join(scratchDir, 'logs'))
-  assert.match(runnerLog, /debug db \[redacted/, 'the spill carries the per-request DSN line, masked')
+  assert.match(
+    runnerLog,
+    /debug db \[redacted/,
+    'the spill carries the per-request DSN line, masked',
+  )
 
   // Non-vacuity: every canary in every encoding was really on the wire / in the raw log.
   const rawAll = `${target.rawWire.join('\n')}\n${target.stdout.join('\n')}`
@@ -487,7 +558,10 @@ test('zero canary bytes in 5 encodings across all 7 agent / disk surfaces (real 
         spellingsOf(value, encoding).some(s => rawAll.includes(s)),
         `control: the target emitted ${name} (${encoding})`,
       )
-  assert.ok(leaksIn(hostile).length > 0, 'control: the hostile agent text carries raw persona canaries')
+  assert.ok(
+    leaksIn(hostile).length > 0,
+    'control: the hostile agent text carries raw persona canaries',
+  )
 
   const surfaces: Record<string, string> = {
     '1 kovo-run stdout/stderr': `${stdout}\n${stderr}`,
@@ -498,7 +572,10 @@ test('zero canary bytes in 5 encodings across all 7 agent / disk surfaces (real 
     '6 SARIF': sarif,
     '7 runner log': runnerLog,
   }
-  assert.match(readFileSync(join(sharedDir, CONFIRMED_FINDINGS_FILE), 'utf8'), /"outcome":"rejected"/)
+  assert.match(
+    readFileSync(join(sharedDir, CONFIRMED_FINDINGS_FILE), 'utf8'),
+    /"outcome":"rejected"/,
+  )
   // Every sink really persisted the hostile content (redacted in place, never dropped): a zero-leak verdict over an
   // empty sink would be vacuous.
   assert.match(surfaces['1 kovo-run stdout/stderr']!, /\[persona:(cookie|jwt|basic)_user:secret\]/)
