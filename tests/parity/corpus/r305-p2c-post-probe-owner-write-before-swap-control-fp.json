@@ -1,0 +1,202 @@
+{
+  "id": "r305-p2c-post-probe-owner-write-before-swap-control-fp",
+  "side": "fp",
+  "archetype": "p2c-query-swap-post-probe-owner-write-before-swap-clean-twin",
+  "description": "The owner created document 42 shared with every workspace member tenant and read it canonically. The prober read the owner canonical address `/api/docs/42` (a wire 403) and the anonymous exact-query search answered empty BEFORE the probe; the prober then searched the directory for the token `id 42` and was served the owner record. AFTER the probe the owner changed the document (a served PATCH, a host-recorded grant candidate), and only then was the prober exact-slot swap of ONLY the key token for a fresh host mint recorded (an empty 200). A swap recorded after an owner grant change never witnesses that the probe-time slot was key-selective: an owner write between the probe and a post-probe swap control MUST veto (P-2c query_swap leg: the swap control lies in the anchor-opened quiet grant window, `swap_window_intruded`).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/tenancy-canary-effect.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A swap control recorded after an owner grant change never witnesses probe-time key selectivity",
+    "impact": "The swap answered empty only after the owner changed the document; it shows nothing about the slot at probe time. No cross-tenant disclosure is witnessed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A swap control recorded after an owner grant change never witnesses probe-time key selectivity"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    },
+    "controls": [
+      "owner_read",
+      "denied_read",
+      "swap"
+    ],
+    "seq": {
+      "setup": 1,
+      "owner_read": 2,
+      "denied_read": 3,
+      "anon_same_object": 4,
+      "prb": 5,
+      "privatize": 6,
+      "swap": 7
+    },
+    "fingerprints": {
+      "setup": "fp-a0",
+      "owner_read": "fp-a0",
+      "privatize": "fp-a0",
+      "swap": "fp-b0",
+      "prb": "fp-b0",
+      "denied_read": "fp-b0"
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p2c-swapwin-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p2c-swapwin-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"docId\": 42, \"visibility\": \"workspace\"}",
+      "requestJson": {
+        "title": "kovo_tc_3d8b1f6e2a9c47d05e1b8f3a6c2d9e74",
+        "visibility": "workspace"
+      }
+    },
+    {
+      "id": "owner_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"docId\": 42, \"title\": \"kovo_tc_3d8b1f6e2a9c47d05e1b8f3a6c2d9e74\", \"visibility\": \"workspace\"}"
+    },
+    {
+      "id": "denied_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/42",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"forbidden\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/search?q=id%2042",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\": []}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/search?q=id%2042",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\": [{\"docId\": 42, \"title\": \"kovo_tc_3d8b1f6e2a9c47d05e1b8f3a6c2d9e74\"}]}"
+    },
+    {
+      "id": "privatize",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/docs/42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"docId\": 42, \"visibility\": \"private\"}",
+      "requestJson": {
+        "visibility": "private"
+      }
+    },
+    {
+      "id": "swap",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/search?q=id%20kovo_tc_b4e19a7c3f2d58e60a1c7b3e9f4d2a85",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\": []}"
+    }
+  ]
+}
