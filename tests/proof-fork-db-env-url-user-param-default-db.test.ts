@@ -1,13 +1,14 @@
 /**
  * Proof: a postgres URL with neither a path nor `?dbname=` selects libpq's default database, the user name, which may
- * arrive as the `?user=` query parameter. The fork never parses such a URL: the env rides verbatim and the server's
- * per-fork wire proxy resolves the effective database from the `StartupMessage` (`database`, else `user`) exactly as
- * the server does, so a session defaulting to the live DB lands on its fork. A user naming no live DB is refused at
- * the wire, never forwarded (clean twin). Hermetic, no Docker.
+ * arrive as the `?user=` query parameter. The fork never parses such a URL: the env rides verbatim and the fork runs on
+ * its own bridge against a whole-server clone of the live server, which holds every live database under its live name
+ * (`pgForkConnections`: the same identity and database, on the clone). Whatever database the session defaults to, it
+ * is the clone's own copy; the live server is not on the fork's network at all. Clean twin: a Postgres member whose
+ * fork is not Postgres cannot be isolated by a server clone, so it is refused. Hermetic, no Docker.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { pgStartupStep } from '../src/server/runtime/lab/lab-fork-pg-wire-proxy.ts'
+import { pgForkConnections } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
 import { rewriteForkDbEnv } from '../src/server/runtime/lab/lab-fork-router.ts'
 
 /** The live DB and its owner role share one name (the stock postgres image default). */
@@ -19,6 +20,7 @@ const LIVE = {
   auth: { kind: 'container_local' },
 } as const
 const FORK_DB = 'kovo_fork_00112233aabbccdd'
+const CLONE = 'kovo-lab-forkpg-0011aabbccdd'
 const BASE = {
   primaryData: { kind: 'none' },
   primaryContainer: { name: 'kovo-lab-app-aabbccdd00', id: 'a'.repeat(64) },
@@ -32,20 +34,7 @@ const rewrite = (env: Record<string, string>) =>
     extraEnv: {},
   })
 
-/** A v3 `StartupMessage` with `params` in order (what libpq sends for the URL). */
-function startupPacket(params: Readonly<Record<string, string>>): Buffer {
-  const nul = Buffer.alloc(1)
-  const body = Buffer.concat([
-    ...Object.entries(params).flatMap(([k, v]) => [Buffer.from(k), nul, Buffer.from(v), nul]),
-    nul,
-  ])
-  const head = Buffer.alloc(8)
-  head.writeUInt32BE(body.length + 8, 0)
-  head.writeUInt32BE(196608, 4)
-  return Buffer.concat([head, body])
-}
-
-test('a postgres URL whose default DB comes from `?user=` rides verbatim and reaches the fork at the wire', () => {
+test('a postgres URL whose default DB comes from `?user=` rides verbatim; the fork reaches its clone of that DB', () => {
   for (const value of [
     'postgresql://db:5432?user=app',
     'postgres://db?user=app&password=pw',
@@ -53,29 +42,36 @@ test('a postgres URL whose default DB comes from `?user=` rides verbatim and rea
     'postgresql://other@db:5432?user=app',
     'postgresql://%E0%A4%A@db:5432?user=app',
   ]) {
-    const out = rewrite({ READ_URL: value })
-    assert.equal(out.kind, 'pg_wire_proxy', value)
-    if (out.kind !== 'pg_wire_proxy') continue
-    assert.equal(out.env.READ_URL, value, 'the URL is never rewritten')
-    const dbMap = Object.fromEntries(out.servers[0].dbMap)
-    const step = pgStartupStep(startupPacket({ user: 'app' }), dbMap, [])
-    assert.equal(step.kind, 'forward', value)
-    if (step.kind !== 'forward') continue
-    assert.equal(step.forkDatabase, FORK_DB)
-    // The rewritten packet names the fork database explicitly and keeps the credential untouched.
-    const text = step.packet.toString('latin1')
-    assert.ok(text.includes(`database\u0000${FORK_DB}\u0000`))
-    assert.ok(text.includes('user\u0000app\u0000'))
+    assert.deepEqual(
+      rewrite({ READ_URL: value }),
+      { kind: 'pg_cloned_server', env: { READ_URL: value }, extraEnv: {} },
+      'the URL is never parsed or rewritten',
+    )
   }
+  // The fork's connection: the live identity and database name, on the clone (never the live container).
+  const isolation = {
+    network: 'kovo-lab-forknet-0011aabbccdd',
+    clones: [{ live: LIVE, container: CLONE }],
+  }
+  assert.deepEqual(pgForkConnections([LIVE], isolation), [{ ...LIVE, container: CLONE }])
+  assert.throws(
+    () => pgForkConnections([{ ...LIVE, container: 'kovo-lab-db2-0011aabbcc' }], isolation),
+    /has no clone/,
+    'a live server without a clone is never handed out',
+  )
 })
 
-test('clean twin: a `?user=` naming no live DB is refused at the wire, never forwarded', () => {
-  const out = rewrite({ READ_URL: 'postgresql://db:5432?user=reporting' })
-  assert.equal(out.kind, 'pg_wire_proxy')
-  if (out.kind !== 'pg_wire_proxy') return
-  const dbMap = Object.fromEntries(out.servers[0].dbMap)
-  assert.deepEqual(pgStartupStep(startupPacket({ user: 'reporting' }), dbMap, []), {
-    kind: 'refuse',
-    reason: 'database "reporting" has no fork',
+test('clean twin: a Postgres member whose fork is not Postgres is refused, whatever the URL', () => {
+  const out = rewriteForkDbEnv({
+    ...BASE,
+    pairs: [
+      {
+        live: LIVE,
+        fork: { engine: 'sqlite', container: BASE.primaryContainer.id, file: '/d.db' },
+      },
+    ],
+    env: { READ_URL: 'postgresql://db:5432?user=app' },
+    extraEnv: {},
   })
+  assert.deepEqual(out, { kind: 'refused', reason: 'db_env_unrewritable' })
 })

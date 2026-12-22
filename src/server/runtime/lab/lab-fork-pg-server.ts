@@ -24,7 +24,7 @@
  *     live server could reach it over a unix socket: the caller refuses it.
  */
 import { randomBytes } from 'node:crypto'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -149,7 +149,8 @@ function endpointOn(networks: unknown, networkName: string, who: string): Record
 function attestedNames(doc: Record<string, unknown>, networkName: string, who: string): string[] {
   const id = asString(doc.Id)
   const name = asString(doc.Name)
-  if (id.length < 12 || name === '') throw new Error(`lab fork pg: ${who} has no container id / name`)
+  if (id.length < 12 || name === '')
+    throw new Error(`lab fork pg: ${who} has no container id / name`)
   const ep = endpointOn(asRecord(doc.NetworkSettings).Networks, networkName, who)
   const names = [
     ...asStrings(ep.Aliases),
@@ -169,7 +170,8 @@ function mountsOf(doc: Record<string, unknown>): AttachMount[] {
     const m = asRecord(raw)
     const target = asString(m.Destination)
     const readOnly = m.RW === false
-    if (m.Type === 'volume') mounts.push({ kind: 'volume', name: asString(m.Name), target, readOnly })
+    if (m.Type === 'volume')
+      mounts.push({ kind: 'volume', name: asString(m.Name), target, readOnly })
     else if (m.Type === 'bind')
       mounts.push({ kind: 'bind', source: asString(m.Source), target, readOnly })
   }
@@ -255,14 +257,17 @@ const S0_RESTORE_SCRIPT = [
   `initdb --username=${S0_BOOTSTRAP_SUPERUSER} --auth=trust --pgdata="$KOVO_PGDATA" >/dev/null`,
   "printf '%s\\n' 'host all all all trust' >> \"$KOVO_PGDATA/pg_hba.conf\"",
   'pg_ctl --pgdata="$KOVO_PGDATA" --wait --silent ' +
-    "--options=\"-c listen_addresses='' -c unix_socket_directories=/tmp -p $KOVO_PGPORT\" start",
+    '--options="-c listen_addresses=\'\' -c unix_socket_directories=/tmp -p $KOVO_PGPORT" start',
   'psql --no-psqlrc --quiet --set=ON_ERROR_STOP=1 --host=/tmp --port="$KOVO_PGPORT" ' +
     `--username=${S0_BOOTSTRAP_SUPERUSER} --dbname=postgres --file=${S0_DUMP_TARGET} >/dev/null`,
   'pg_ctl --pgdata="$KOVO_PGDATA" --wait --silent --mode=fast stop',
 ].join('\n')
 
 function labelArgs(io: PgForkIo, runId: string, role: string): string[] {
-  return labVolumeCloneLabels(runId, { [LAB_LABELS.role]: role, ...io.supervisor.ownerExtraLabels() })
+  return labVolumeCloneLabels(runId, {
+    [LAB_LABELS.role]: role,
+    ...io.supervisor.ownerExtraLabels(),
+  })
 }
 
 async function removeContainer(io: PgForkIo, runId: string, name: string): Promise<void> {
@@ -314,7 +319,9 @@ export async function freezePgServerS0(
   let volumeCreated = false
   try {
     const dumpFile = assertPlainPath(join(stagingDir, 'dump.sql'), 'S_0 dump file')
-    writeFileSync(dumpFile, dump, { mode: 0o644 })
+    // Readable by the init container's non-root uid whatever the host umask (its `0700` staging dir stays private).
+    writeFileSync(dumpFile, dump)
+    chmodSync(dumpFile, 0o644)
     const labels = labelArgs(io, runId, 'pg-s0')
     writeAheadAttachFork(io.supervisor, runId, { kind: 'volume', name: volume })
     await createLabVolumeClone(io.docker, { volumeName: volume, labels }, signal)
@@ -384,7 +391,9 @@ async function waitUntilReady(
       return
     } catch (err) {
       if (Date.now() >= deadline)
-        throw new Error(`lab fork pg: ${argv[1]} not ready after ${readyTimeoutMs}ms`, { cause: err })
+        throw new Error(`lab fork pg: ${argv[1]} not ready after ${readyTimeoutMs}ms`, {
+          cause: err,
+        })
     }
     await delay(150, undefined, { signal })
   }
@@ -396,7 +405,10 @@ function clonedServerRunArgs(
   input: { runId: string; name: string; network: string; volume: string; spec: PgServerSpec },
 ): string[] {
   const { spec } = input
-  const tmpfs = [...new Set(['/tmp', ...spec.socketDirs])].flatMap(dir => ['--tmpfs', dir])
+  const tmpfs = ['/tmp', ...spec.socketDirs.filter(dir => dir !== '/tmp')].flatMap(dir => [
+    '--tmpfs',
+    dir,
+  ])
   return [
     ...['run', '-d', '--pull=never', '--name', input.name, '--network', input.network],
     ...spec.aliases.flatMap(alias => ['--network-alias', alias]),
@@ -428,7 +440,10 @@ export async function startForkPgIsolation(
   const netArgs = ['network', 'create', '--driver', 'bridge', '--internal']
   const netLabels = [`${LAB_LABELS.lab}=1`, `${LAB_LABELS.run}=${runId}`, `${LAB_LABELS.role}=fork`]
   const owner = labOwnerLabelArgs(io.supervisor.ownerExtraLabels())
-  await io.docker([...netArgs, ...netLabels.flatMap(l => ['--label', l]), ...owner, network], signal)
+  await io.docker(
+    [...netArgs, ...netLabels.flatMap(l => ['--label', l]), ...owner, network],
+    signal,
+  )
   ledger.created.push({ kind: 'network', name: network })
   const clones: { live: PgLiveConnection; container: string }[] = []
   for (const { spec, volume: s0 } of input.servers) {

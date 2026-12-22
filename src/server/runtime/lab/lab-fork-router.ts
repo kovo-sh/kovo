@@ -273,7 +273,9 @@ export function rewriteForkDbEnv(input: {
     case 'mariadb':
       return REFUSED_UNREWRITABLE
     case 'postgres': {
-      if (input.pairs.some(pair => pair.live.engine !== 'postgres' || pair.fork.engine !== 'postgres'))
+      if (
+        input.pairs.some(pair => pair.live.engine !== 'postgres' || pair.fork.engine !== 'postgres')
+      )
         return REFUSED_UNREWRITABLE
       return { kind: 'pg_cloned_server', env: { ...input.env }, extraEnv: { ...input.extraEnv } }
     }
@@ -583,7 +585,10 @@ export class LabForkRouter {
       return { kind: 'unavailable', reason: outcome.reason }
     } catch (err) {
       await dropPgForkServers(this.#io, runId, pg).catch((dropErr: unknown) => {
-        throw new AggregateError([err, dropErr], `lab fork: run ${runId} pool start and S_0 drop failed`)
+        throw new AggregateError(
+          [err, dropErr],
+          `lab fork: run ${runId} pool start and S_0 drop failed`,
+        )
       })
       throw err
     }

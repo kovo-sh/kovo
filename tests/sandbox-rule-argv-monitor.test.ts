@@ -217,30 +217,64 @@ describe('SANDBOX-RULE argv monitor: admitted lab argvs', () => {
 })
 
 describe('SANDBOX-RULE argv monitor: --add-host targets', () => {
-  test('admits loopback and RFC 1918 container-bridge IPv4 pins', () => {
-    for (const entry of [
-      'postgres:172.18.0.9',
-      'db:10.88.0.5',
-      'pg:192.168.10.4',
-      'app_db_1:172.31.255.254',
-      'svc.internal:127.0.0.1',
-    ]) {
-      admits('run', withFlags(labRunArgs(), ['--add-host', entry]))
-      admits('run', withFlags(labRunArgs(), [`--add-host=${entry}`]))
+  test('admits only loopback pins, for every role', () => {
+    for (const role of ['lab', 'worker', 'relay'] as const) {
+      const base = withFlags(labRunArgs(), ['--log-driver', 'none'])
+      for (const entry of ['svc.internal:127.0.0.1', 'app_db_1:127.0.0.1']) {
+        admits('run', withFlags(base, ['--add-host', entry]), role)
+        admits('run', withFlags(base, [`--add-host=${entry}`]), role)
+      }
     }
   })
 
-  test('worker and relay containers stay loopback-only', () => {
-    for (const role of ['worker', 'relay'] as const) {
+  test('refuses every RFC 1918 container-bridge pin, lab forks included (forks are isolated by network)', () => {
+    for (const role of ['lab', 'worker', 'relay'] as const) {
       const base = withFlags(labRunArgs(), ['--log-driver', 'none'])
-      admits('run', withFlags(base, ['--add-host', 'svc:127.0.0.1']), role)
-      rejects(
-        'run',
-        withFlags(base, ['--add-host', 'postgres:172.18.0.9']),
-        role,
-        /forbidden_value/,
-      )
+      for (const entry of [
+        'postgres:172.18.0.9',
+        'db:10.88.0.5',
+        'pg:192.168.10.4',
+        'app_db_1:172.31.255.254',
+      ])
+        rejects('run', withFlags(base, ['--add-host', entry]), role, /forbidden_value/)
     }
+  })
+})
+
+describe('SANDBOX-RULE argv monitor: network connect', () => {
+  test('admits joining one lab container to one lab network, under plain aliases only', () => {
+    admits('network', [
+      'network',
+      'connect',
+      'kovo-lab-forknet-0011aabbccdd',
+      'kovo-lab-forkrelay-1',
+    ])
+    admits('network', [
+      'network',
+      'connect',
+      '--alias',
+      'db',
+      '--alias=app-db-1',
+      'kovo-lab-forknet-0011aabbccdd',
+      'kovo-lab-forkpg-1',
+    ])
+  })
+
+  test('refuses host / container networks, bad aliases, address pins and every other flag', () => {
+    const forbidden: readonly (readonly [readonly string[], RegExp])[] = [
+      [['network', 'connect', 'host', 'c'], /forbidden_value/],
+      [['network', 'connect', 'container:abc', 'c'], /forbidden_value/],
+      [['network', 'connect', 'n'], /missing_required/],
+      [['network', 'connect', 'n', 'c', 'd'], /malformed/],
+      [['network', 'connect', '--alias', 'db:5432', 'n', 'c'], /forbidden_value/],
+      [['network', 'connect', '--alias', '-db', 'n', 'c'], /forbidden_value/],
+      [['network', 'connect', '--alias', 'db pg', 'n', 'c'], /forbidden_value/],
+      [['network', 'connect', '--ip', '172.18.0.9', 'n', 'c'], /flag_not_allowlisted/],
+      [['network', 'connect', '--ip6', 'fe80::1', 'n', 'c'], /flag_not_allowlisted/],
+      [['network', 'connect', '--link', 'db:db', 'n', 'c'], /flag_not_allowlisted/],
+      [['network', 'connect', '--driver-opt', 'x=y', 'n', 'c'], /flag_not_allowlisted/],
+    ]
+    for (const [argv, code] of forbidden) rejects('network', argv, 'lab', code)
   })
 })
 
@@ -435,7 +469,6 @@ describe('SANDBOX-RULE argv monitor: rejected verbs and per-verb grammars', () =
     rejects('image', ['image', 'load'], 'lab', /unknown_verb/)
     rejects('image', ['image', 'load', '-i', '/tmp/x.tar'], 'lab', /unknown_verb/)
     rejects('volume', ['volume', 'prune', '-f'], 'lab', /unknown_verb/)
-    rejects('network', ['network', 'connect', 'bridge', 'c'], 'lab', /unknown_verb/)
     rejects('network', ['network'], 'lab', /unknown_verb/)
   })
 

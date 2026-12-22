@@ -1,0 +1,162 @@
+/**
+ * The container engine boundary as a PostgreSQL fork's isolation sees it (test helper, no Docker): every live
+ * PostgreSQL server (and any front of it, e.g. a booted lab's `kovo-db-tap`) on the live network answers `inspect` with
+ * its engine facts and `SHOW port` / `data_directory` / `unix_socket_directories` through its client; `stat`,
+ * `pg_dumpall`, the `S_0` init container, volume / network creation, the cloned servers, their readiness probes, the
+ * ingress relay, its probe and `network connect` all succeed and are recorded. A fork app launched on a fork bridge
+ * answers its endpoint inspect at the next bridge IPv4.
+ *
+ * `answer(argv)` returns the engine's stdout for those argvs and `undefined` for anything else, so a test's own
+ * scripted docker / exec answers the rest.
+ */
+import { createHash } from 'node:crypto'
+
+export interface PgForkEngineHost {
+  readonly container: string
+  readonly aliases: readonly string[]
+  /** Engine-reported mounts (`Type` / `Name` / `Source` / `Destination` / `RW`). */
+  readonly mounts?: readonly Record<string, unknown>[]
+}
+
+export interface PgForkEngine {
+  answer(argv: readonly string[]): string | undefined
+  /** Every `pg_dumpall` exec argv. */
+  readonly dumps: string[][]
+  /** Every `S_0` restore init container `run` argv. */
+  readonly s0Inits: string[][]
+  /** Every cloned server `run` argv. */
+  readonly clones: string[][]
+  /** Every ingress relay `run` argv. */
+  readonly relays: string[][]
+  /** Every fork app `run` argv on a fork bridge. */
+  readonly forkApps: string[][]
+  /** Every `network connect` argv. */
+  readonly connects: string[][]
+  /** Fork bridges / volumes the engine created, and those removed since. */
+  readonly networks: string[]
+  readonly volumes: string[]
+  readonly removedNetworks: string[]
+  readonly removedVolumes: string[]
+}
+
+export const PG_FORK_ENGINE_IMAGE = `sha256:${'9'.repeat(64)}`
+export const PG_FORK_ENGINE_DATA_DIR = '/var/lib/postgresql/data'
+export const PG_FORK_ENGINE_SOCKET_DIR = '/var/run/postgresql'
+
+const nameOf = (argv: readonly string[]): string => argv[argv.indexOf('--name') + 1] ?? ''
+
+export function pgForkEngine(input: {
+  readonly network: string
+  readonly servers: readonly PgForkEngineHost[]
+  readonly fronts?: readonly PgForkEngineHost[]
+  readonly port?: number
+}): PgForkEngine {
+  const hosts = [...input.servers, ...(input.fronts ?? [])]
+  const engine: PgForkEngine = {
+    answer,
+    dumps: [],
+    s0Inits: [],
+    clones: [],
+    relays: [],
+    forkApps: [],
+    connects: [],
+    networks: [],
+    volumes: [],
+    removedNetworks: [],
+    removedVolumes: [],
+  }
+  const appIps = new Map<string, { network: string; ip: string }>()
+  function answer(argv: readonly string[]): string | undefined {
+    const [verb, sub] = argv
+    const target = argv.at(-1) ?? ''
+    if (verb === 'inspect' && argv[2] === '{{json .}}') {
+      const host = hosts.find(h => h.container === target)
+      if (host === undefined) return undefined
+      const id = createHash('sha256').update(host.container).digest('hex')
+      return JSON.stringify({
+        Id: id,
+        Name: `/${host.container}`,
+        Image: PG_FORK_ENGINE_IMAGE,
+        Mounts: host.mounts ?? [
+          { Type: 'volume', Name: `${host.container}-data`, Destination: PG_FORK_ENGINE_DATA_DIR },
+        ],
+        NetworkSettings: {
+          Networks: {
+            [input.network]: {
+              NetworkID: `net-${input.network}`,
+              Aliases: host.aliases,
+              DNSNames: host.aliases,
+            },
+          },
+        },
+      })
+    }
+    if (argv.includes('--command=SHOW port')) return `${input.port ?? 5432}\n`
+    if (argv.includes('--command=SHOW data_directory')) return `${PG_FORK_ENGINE_DATA_DIR}\n`
+    if (argv.includes('--command=SHOW unix_socket_directories'))
+      return `${PG_FORK_ENGINE_SOCKET_DIR}\n`
+    if (verb === 'exec' && argv.includes('stat') && argv.includes('%u:%g')) return '999:999\n'
+    if (verb === 'exec' && argv.includes('pg_dumpall')) {
+      engine.dumps.push([...argv])
+      return '-- PostgreSQL database cluster dump\n'
+    }
+    if (verb === 'volume' && sub === 'create') {
+      engine.volumes.push(target)
+      return `${target}\n`
+    }
+    if (verb === 'volume' && sub === 'rm' && engine.volumes.includes(target)) {
+      engine.removedVolumes.push(target)
+      return ''
+    }
+    if (verb === 'network' && sub === 'create') {
+      engine.networks.push(target)
+      return `${target}-id\n`
+    }
+    if (verb === 'network' && sub === 'rm' && engine.networks.includes(target)) {
+      engine.removedNetworks.push(target)
+      return ''
+    }
+    if (verb === 'network' && sub === 'connect') {
+      engine.connects.push([...argv])
+      return ''
+    }
+    if (verb === 'run') {
+      const name = nameOf(argv)
+      const recorded: readonly (readonly [string, string[][]])[] = [
+        ['kovo-lab-pgs0init-', engine.s0Inits],
+        ['kovo-lab-forkpg-', engine.clones],
+        ['kovo-lab-forkrelay-', engine.relays],
+      ]
+      for (const [prefix, list] of recorded)
+        if (name.startsWith(prefix)) {
+          list.push([...argv])
+          return ''
+        }
+      if (argv.includes('--entrypoint') && argv[argv.indexOf('--entrypoint') + 1] === 'cp')
+        return engine.volumes.some(v => argv.some(a => a.includes(`source=${v},`))) ? '' : undefined
+      const network = argv[argv.indexOf('--network') + 1] ?? ''
+      if (engine.networks.includes(network)) {
+        engine.forkApps.push([...argv])
+        appIps.set(name, { network, ip: `10.89.0.${10 + appIps.size}` })
+        return `${name}-id\n`
+      }
+      return undefined
+    }
+    if (verb === 'exec' && (argv[1] ?? '').startsWith('kovo-lab-forkpg-')) return ''
+    if (verb === 'exec' && (argv[1] ?? '').startsWith('kovo-lab-forkrelay-')) return ''
+    if (verb === 'inspect' && argv[2] === '{{json .NetworkSettings.Networks}}') {
+      const app = appIps.get(target)
+      if (app === undefined) return undefined
+      return JSON.stringify({
+        [app.network]: { NetworkID: `${app.network}-id`, IPAddress: app.ip },
+      })
+    }
+    return undefined
+  }
+  return engine
+}
+
+/** The argv's values of every `flag` occurrence. */
+export function flagValues(argv: readonly string[], flag: string): string[] {
+  return argv.flatMap((a, at) => (argv[at - 1] === flag ? [a] : []))
+}

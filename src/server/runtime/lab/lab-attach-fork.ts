@@ -13,8 +13,8 @@
  *     SQLite file) and freeze as ONE tuple into the shared universe pool (`LabUniversePort`). Postgres: each live
  *     server is frozen once per run into an `S_0` volume and every fork runs ONLY on its own `--internal` bridge with a
  *     clone of each server answering its names (`lab-fork-pg-route.ts`: env verbatim; a primary sharing a socket dir or
- *     mount source with a live server is `db_env_unrewritable`); SQLite `VACUUM INTO` a sibling file. A SQLite file on a writable named volume of the primary (at
- *     any depth beneath its target) forks into a per-fork clone of that volume with `S_0` moved over the live file
+ *     mount source with a live server is `db_env_unrewritable`); SQLite `VACUUM INTO` a sibling file. A SQLite file
+ *     on a writable named volume of the primary (at any depth beneath its target) forks into a per-fork clone of that volume with `S_0` moved over the live file
  *     path (`lab-fork-volume-clone.ts`; the env rides verbatim); a tmpfs / bind / rootfs data dir of the primary
  *     itself streams its sibling snapshot out over `exec base64` into a private
  *     `<stateDir>/attach-sqlite-forks/<forkId>` host dir the fork bind-mounts at `/kovo-sqlite-fork`
@@ -326,7 +326,10 @@ export class LabAttachForkRouter {
       outcome = await universe.start(runId, live, exec, signal)
     } catch (err) {
       await dropPgForkServers(this.#io, runId, pg).catch((dropErr: unknown) => {
-        throw new AggregateError([err, dropErr], `lab attach fork: run ${runId} pool start and S_0 drop failed`)
+        throw new AggregateError(
+          [err, dropErr],
+          `lab attach fork: run ${runId} pool start and S_0 drop failed`,
+        )
       })
       throw err
     }

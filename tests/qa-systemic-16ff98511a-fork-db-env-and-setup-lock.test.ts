@@ -1,10 +1,10 @@
 /**
  * QA-SYSTEMIC-16FF98511A: fail-closed fork DB env rewrite and a boot-safe `kovo setup` lock (hermetic, < 5s, no Docker).
  *
- * - `rewriteForkDbEnv` keeps every postgres env value verbatim (the fork's per-fork wire proxy routes the server's
- *   wire), and still refuses a SQLite env value that names the live file.
+ * - `rewriteForkDbEnv` keeps every postgres env value verbatim (the fork runs isolated on its own bridge against a
+ *   clone of the live server), and still refuses a SQLite env value that names the live file.
  * - `LabForkRouter`: one caller's `AbortSignal` never reaches the shared warm pool, and a fork launch racing
- *   `disposeRun` is torn down (container, wire proxy, target file, DB fork) before `disposeRun` resolves.
+ *   `disposeRun` is torn down (container, server clone, bridge, target file, DB fork) before `disposeRun` resolves.
  * - `setup-lock.mjs`: a lock whose pid was recycled (boot / start-time identity mismatch) or belongs to another user
  *   (`EPERM`) is stale and taken over.
  */
@@ -28,7 +28,7 @@ import type {
 } from '../src/server/runtime/lab/lab-runner-types.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import { fromTest } from './helpers/disposable.ts'
-import { pgWireEngine } from './helpers/pg-wire-proxy-engine.ts'
+import { pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -55,7 +55,7 @@ const pgRewrite = (env: Record<string, string>, live = LIVE_PG as typeof LIVE_PG
 /** The live DB and its owner role share one name (the stock postgres image default). */
 const SHARED = { ...LIVE_PG, user: 'app', database: 'app' } as const
 
-test('postgres env (jdbc URLs, libpq conninfo, stock compose slots) rides verbatim to the per-fork wire proxy', () => {
+test('postgres env (jdbc URLs, libpq conninfo, stock compose slots) rides verbatim to the isolated fork', () => {
   for (const [env, live] of [
     [
       {
@@ -81,12 +81,10 @@ test('postgres env (jdbc URLs, libpq conninfo, stock compose slots) rides verbat
     ],
   ] as const) {
     const out = pgRewrite({ ...env }, live)
-    assert.equal(out.kind, 'pg_wire_proxy', JSON.stringify(out))
-    if (out.kind !== 'pg_wire_proxy') continue
-    assert.deepEqual(out.env, env, 'never rewritten, never refused by key-name guessing')
     assert.deepEqual(
-      out.servers.map(s => [s.live.container, Object.fromEntries(s.dbMap)]),
-      [[LIVE_PG.container, { [live.database]: FORK_DB }]],
+      out,
+      { kind: 'pg_cloned_server', env, extraEnv: {} },
+      'never rewritten, never refused by key-name guessing',
     )
   }
 })
@@ -127,19 +125,15 @@ async function routerHarness(
     rmSync(proxyDir, { recursive: true, force: true })
   })
   const calls: string[][] = []
-  const engine = pgWireEngine({
+  const engine = pgForkEngine({
     network: 'kovo-lab-runfork-0011aabb',
-    // The env's `db` host is an engine-attested alias: the fork pins it to its wire proxy.
-    servers: [
-      { container: LIVE_PG.container, ip: '172.18.0.2', aliases: [LIVE_PG.container, 'db'] },
-    ],
+    // The env's `db` host is an engine-attested alias: the fork's server clone answers it on the fork bridge.
+    servers: [{ container: LIVE_PG.container, aliases: [LIVE_PG.container, 'db'] }],
   })
   const docker: DockerRunner = async args => {
     calls.push(args)
-    const answered = engine.answer(args)
-    if (answered !== undefined) return answered
-    if (args[0] === 'run') await opts.dockerRun()
-    return ''
+    if (args[0] === 'run' && args.includes('dev.kovo.role=fork')) await opts.dockerRun()
+    return engine.answer(args) ?? ''
   }
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
   writeLabRunRecord(stateDir, {
@@ -215,9 +209,9 @@ async function routerHarness(
     universe,
     templateFor: runId => (runId === 'run-fork-a' ? template : undefined),
     dbFronts: () => () => [],
-    pgProxyImage: { kind: 'lab_proxy_default' },
+    relayImage: { kind: 'lab_proxy_default' },
   })
-  return { router, calls, drops, startSignals, proxyDir }
+  return { router, calls, drops, startSignals, proxyDir, engine }
 }
 
 const WARM: LabUniverseStartOutcome = { kind: 'warm', backend: 'postgres_template', standby: 1 }
@@ -251,8 +245,7 @@ test('a fork launched concurrently with disposeRun is torn down, never leaked', 
   const engine = deferred<void>()
   const h = await routerHarness(t, { start: async () => WARM, dockerRun: () => engine.promise })
   const forking = h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000))
-  const forkRun = (argv: string[]) =>
-    argv[0] === 'run' && argv.some(a => a.startsWith('kovo-lab-fork-'))
+  const forkRun = (argv: string[]) => argv[0] === 'run' && argv.includes('dev.kovo.role=fork')
   for (let i = 0; i < 100 && !h.calls.some(forkRun); i++) await new Promise(r => setTimeout(r, 5))
   assert.ok(h.calls.some(forkRun), 'the fork reached docker run')
   const disposing = h.router.disposeRun('run-fork-a')
@@ -265,15 +258,15 @@ test('a fork launched concurrently with disposeRun is torn down, never leaked', 
   )
   if (settled instanceof Error) assert.match(settled.message, /aborted|disposed/i)
   else assert.deepEqual(settled, { kind: 'unavailable', reason: 'run_disposed' })
-  const name = h.calls.find(forkRun)?.find(a => a.startsWith('kovo-lab-fork-'))
+  const nameIn = (argv: readonly string[] | undefined) => argv?.[argv.indexOf('--name') + 1]
+  const name = nameIn(h.calls.find(forkRun))
   assert.ok(name)
   const removed = (n: string) =>
     h.calls.some(argv => argv[0] === 'container' && argv[1] === 'rm' && argv.includes(n))
   assert.ok(removed(name), 'the racing fork container is reaped')
-  const proxyName = h.calls
-    .find(argv => argv[0] === 'run' && argv.some(a => a.startsWith('kovo-lab-pgwire-')))
-    ?.find(a => a.startsWith('kovo-lab-pgwire-'))
-  assert.ok(proxyName && removed(proxyName), 'its wire proxy is reaped too')
+  const cloneName = nameIn(h.engine.clones[0])
+  assert.ok(cloneName && removed(cloneName), 'its server clone is reaped too')
+  assert.deepEqual(h.engine.removedNetworks, h.engine.networks, 'and its bridge')
   assert.equal(existsSync(join(h.proxyDir, `fork-${FORK_DB}.target`)), false)
   assert.deepEqual(h.drops, [FORK_DB])
 })

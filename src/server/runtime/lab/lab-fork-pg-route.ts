@@ -13,7 +13,12 @@
  */
 import { LAB_PROXY_IMAGE_ENV } from './lab-proxy-spec.ts'
 import type { AttachMount } from './lab-attach-fork-launch.ts'
-import { dropPgServerS0, freezePgServerS0, hasSharedPgMount, inspectPgServerSpec } from './lab-fork-pg-server.ts'
+import {
+  dropPgServerS0,
+  freezePgServerS0,
+  hasSharedPgMount,
+  inspectPgServerSpec,
+} from './lab-fork-pg-server.ts'
 import type {
   ForkPgIsolation,
   LabForkRelayImage,

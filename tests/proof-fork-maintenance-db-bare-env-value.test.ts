@@ -2,25 +2,47 @@
  * Fork discovery expands each Postgres server to its sibling databases, which always include the image's `postgres`
  * maintenance DB. An env value that merely equals `postgres` outside spec syntax (an ORM dialect, a client name, a
  * compose service host, a libpq host, a driver-suffixed URL scheme, a database name under a non-slot key) is never
- * read to choose: the fork forks every sibling as ONE tuple, keeps the env verbatim and routes the server's wire through
- * its per-fork proxy, which rewrites whichever database the `StartupMessage` names (formerly `db_connections_ambiguous`,
- * post-merge P0 pmr-94ea79b975f8). Negative: an env value carrying the live server's IPv4 would bypass every
- * `/etc/hosts` pin, so the fork refuses (`db_env_unrewritable`) and drops its DB fork before anything launches.
+ * read to choose: the fork forks every sibling as ONE tuple (formerly `db_connections_ambiguous`, post-merge P0
+ * pmr-94ea79b975f8), keeps the env verbatim, and runs ONLY on its own `kovo-lab-forknet-*` `--internal` bridge, where a
+ * clone of the live server answers every name the live one answers (`postgres`, `db`, its container name and short
+ * id). The proof reads the container run args the router actually launched: the fork, the clone and the one-way
+ * ingress relay (live network -> fork, never the reverse).
+ *
+ * Because the live server is not on the fork's network, an env naming it any other way (its IPv4, a pooler, a
+ * `hostaddr`, a socket dir) needs no env check: the fork launches with that env verbatim and still only sees its
+ * bridge. Negative: a primary mounting a PostgreSQL socket dir (or a live server's mount source) could reach the live
+ * server over a unix socket, so the fork refuses (`db_env_unrewritable`) and drops its DB fork before any launch.
  */
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import type { Socket } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
-import type { DbConnection, DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
+import type { TestContext } from 'node:test'
+import type { DockerRunner } from '../src/server/lab-proxy.ts'
+import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner.ts'
+import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
+import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
 import { expandPostgresSiblingDatabases } from '../src/server/runtime/lab/lab-db-postgres-siblings.ts'
-import { planPgForkRoutes } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
-import { pgStartupStep } from '../src/server/runtime/lab/lab-fork-pg-wire-proxy.ts'
 import {
-  rewriteForkDbEnv,
+  LabForkRouter,
   selectForkDbConnections,
 } from '../src/server/runtime/lab/lab-fork-router.ts'
+import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-router.ts'
+import { LAB_FORK_SOCKET_FILE } from '../src/server/runtime/lab/lab-proxy-relay.ts'
+import type {
+  LabUniverseForkHandle,
+  LabUniverseMembers,
+  LabUniversePort,
+} from '../src/server/runtime/lab/lab-runner-types.ts'
+import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { fromTest } from './helpers/disposable.ts'
+import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 
 const SERVER = 'kovo-lab-db-0011aabbcc'
-const SERVER_ID = 'c0ffee0123456789'.repeat(4)
-const LIVE_IP = '172.18.0.2'
+const LIVE_NET = 'kovo-lab-runfork-0011aabb'
+const PRIMARY = { name: 'kovo-lab-app-aabbccdd00', id: 'a'.repeat(64) }
 
 const appConn = (user: string): Extract<DbConnection, { readonly user: string }> => ({
   engine: 'postgres',
@@ -29,44 +51,6 @@ const appConn = (user: string): Extract<DbConnection, { readonly user: string }>
   database: 'app',
   auth: { kind: 'container_local' },
 })
-
-/**
- * The engine boundary: a stub psql (the server holds `app` (POSTGRES_DB) and the always-present `postgres`
- * maintenance DB, listening on 5432) and the engine's inspect of the server on the app network.
- */
-const engine: DbPlantExecutor = {
-  async run(argv) {
-    if (argv[0] === 'inspect') {
-      const networks = {
-        app_default: {
-          NetworkID: 'n1',
-          IPAddress: LIVE_IP,
-          Aliases: ['postgres', 'db'],
-          DNSNames: ['app-db-1', 'postgres', 'db', SERVER_ID.slice(0, 12)],
-        },
-      }
-      return JSON.stringify([SERVER_ID, '/app-db-1', networks])
-    }
-    if (argv.includes('--command=SHOW port')) return '5432\n'
-    const database = argv.find(a => a.startsWith('--dbname='))?.slice('--dbname='.length)
-    const sql = argv.at(-1) ?? ''
-    assert.ok(sql.includes('pg_catalog.pg_database'), sql)
-    return JSON.stringify(['app', 'postgres'].filter(n => n !== database).map(n => ({ n })))
-  },
-}
-
-/** A v3 `StartupMessage` with `params` in order. */
-function startupPacket(params: Readonly<Record<string, string>>): Buffer {
-  const nul = Buffer.alloc(1)
-  const body = Buffer.concat([
-    ...Object.entries(params).flatMap(([k, v]) => [Buffer.from(k), nul, Buffer.from(v), nul]),
-    nul,
-  ])
-  const head = Buffer.alloc(8)
-  head.writeUInt32BE(body.length + 8, 0)
-  head.writeUInt32BE(196608, 4)
-  return Buffer.concat([head, body])
-}
 
 const ENV_BASE = { DATABASE_URL: 'postgres://app:pw@db:5432/app' }
 const BARE_POSTGRES_VALUES: readonly Readonly<Record<string, string>>[] = [
@@ -78,202 +62,253 @@ const BARE_POSTGRES_VALUES: readonly Readonly<Record<string, string>>[] = [
   { APP_DB_NAME: 'postgres' },
 ]
 
-/** Discover, select and pair the server's siblings with synthetic forks (`app -> kovo_fork_0`, ...). */
-async function forkTuple(user: string) {
-  const expanded = await expandPostgresSiblingDatabases(
-    [appConn(user)],
-    engine,
-    AbortSignal.timeout(5_000),
-  )
-  assert.deepEqual(expanded.gaps, [])
-  const selected = selectForkDbConnections(expanded.conns)
-  assert.equal(selected.kind, 'selected')
-  if (selected.kind !== 'selected') throw new Error('unreachable')
-  const [head, ...rest] = selected.live
-  const forkOf = (live: DbConnection, at: number): DbConnection =>
-    live.engine === 'sqlite' ? live : { ...live, database: `kovo_fork_${at}` }
-  return {
-    live: selected.live,
-    pairs: [
-      { live: head, fork: forkOf(head, 0) },
-      ...rest.map((live, at) => ({ live, fork: forkOf(live, at + 1) })),
-    ] as const,
+/**
+ * A booted run whose live server holds `app` (POSTGRES_DB) and the always-present `postgres` maintenance DB and
+ * answers `postgres` / `db` on the run network; discovery is the real sibling expansion over a stub psql, the fork
+ * template carries `env` / `extraEnv` (and `mountArgs`), and `fork.sock` answers every health probe.
+ */
+async function bootedRun(
+  t: TestContext,
+  input: {
+    readonly user: string
+    readonly env: Record<string, string>
+    readonly extraEnv: Record<string, string>
+    readonly mountArgs?: readonly string[]
+  },
+) {
+  const stateDir = mkdtempSync(join(tmpdir(), 'kpfm-s-'))
+  const proxyDir = mkdtempSync(join(tmpdir(), 'kpfm-d-'))
+  t.after(() => {
+    rmSync(stateDir, { recursive: true, force: true })
+    rmSync(proxyDir, { recursive: true, force: true })
+  })
+  const engine = pgForkEngine({
+    network: LIVE_NET,
+    servers: [{ container: SERVER, aliases: ['postgres', 'db', 'app-db-1'] }],
+  })
+  const calls: string[][] = []
+  const siblings = (argv: readonly string[]): string | undefined => {
+    const sql = argv.at(-1) ?? ''
+    if (!sql.includes('pg_catalog.pg_database')) return undefined
+    const database = argv.find(a => a.startsWith('--dbname='))?.slice('--dbname='.length)
+    return JSON.stringify(['app', 'postgres'].filter(n => n !== database).map(n => ({ n })))
   }
+  const docker: DockerRunner = async args => {
+    calls.push([...args])
+    return engine.answer(args) ?? ''
+  }
+  const exec = {
+    run: async (argv: readonly string[]) => {
+      calls.push([...argv])
+      return engine.answer(argv) ?? siblings(argv) ?? assert.fail(argv.join(' '))
+    },
+  }
+  const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
+  writeLabRunRecord(stateDir, {
+    version: 1,
+    runId: 'run-pf',
+    networkName: LIVE_NET,
+    containerNames: [PRIMARY.name],
+    containerIds: [PRIMARY.id],
+    volumes: [],
+    startedAt: Date.now(),
+    updatedAt: Date.now(),
+    pid: process.pid,
+  })
+  await listenDisposableStream(
+    fromTest(t),
+    (socket: Socket) => socket.once('data', () => socket.end('HTTP/1.0 200 OK\r\n\r\n')),
+    { socketPath: join(proxyDir, LAB_FORK_SOCKET_FILE) },
+  )
+  const started: LabUniverseMembers[] = []
+  const drops: string[] = []
+  let members: LabUniverseMembers | null = null
+  const handle = (): LabUniverseForkHandle => ({
+    forkId: 'kovo-fork-00112233aabbccdd',
+    backend: 'postgres_template',
+    connections: members ?? assert.fail('checkout before start'),
+    dispose: async () => void drops.push('kovo-fork-00112233aabbccdd'),
+  })
+  const universe: Pick<LabUniversePort, 'start' | 'checkout'> = {
+    start: async (_runId, live) => {
+      started.push(live)
+      const [head, ...rest] = live.map((conn, at) =>
+        conn.engine === 'sqlite' ? conn : { ...conn, database: `kovo_fork_${at}` },
+      )
+      members = [head!, ...rest]
+      return { kind: 'warm', backend: 'postgres_template', standby: 1 }
+    },
+    checkout: () => ({
+      kind: 'forked',
+      handle: handle(),
+      checkoutMs: 0,
+      backend: 'postgres_template',
+    }),
+  }
+  const template: LabForkTemplate = {
+    runArgs: {
+      containerName: PRIMARY.name,
+      networkName: LIVE_NET,
+      runId: 'run-pf',
+      serviceName: 'app',
+      imageName: 'kovo-lab-img-app-aabbccdd00:local',
+      cmd: ['node', '/app/server.js'],
+      internalPort: 3000,
+      mountArgs: [...(input.mountArgs ?? [])],
+      env: input.env,
+      extraEnv: input.extraEnv,
+      memoryLimit: '512m',
+      cpus: '1.0',
+      pidsLimit: 128,
+      user: '10001:10001',
+      resolver: { kind: 'engine_internal', reason: 'sinkhole_not_bound' },
+      networkIdentity: { kind: 'service_aliases' },
+    },
+    primaryContainer: PRIMARY,
+    primaryData: { kind: 'none' },
+    proxyDir,
+    internalPort: 3000,
+    healthPath: '/health',
+    healthTimeoutMs: 3_000,
+  }
+  const router = new LabForkRouter({
+    docker,
+    exec,
+    discover: async (_runId, signal) => {
+      const expanded = await expandPostgresSiblingDatabases([appConn(input.user)], exec, signal)
+      assert.deepEqual(expanded.gaps, [])
+      return { kind: 'discovered', conns: expanded.conns }
+    },
+    volumes: { clone: () => assert.fail('a postgres fork never clones the primary volume') },
+    supervisor,
+    universe,
+    templateFor: runId => (runId === 'run-pf' ? template : undefined),
+    dbFronts: () => () => [],
+    relayImage: { kind: 'lab_proxy_default' },
+  })
+  t.after(() => router.disposeAll())
+  return { router, engine, calls, started, drops }
 }
 
-function wireRewrite(
-  pairs: Awaited<ReturnType<typeof forkTuple>>['pairs'],
-  env: Record<string, string>,
-  extraEnv: Record<string, string>,
-) {
-  return rewriteForkDbEnv({
-    env,
-    extraEnv,
-    pairs,
-    primaryData: { kind: 'none' },
-    primaryContainer: { name: 'kovo-lab-app-aabbccdd00', id: 'a'.repeat(64) },
-  })
-}
+const nameOf = (argv: readonly string[]): string => argv[argv.indexOf('--name') + 1] ?? ''
+const envOf = (argv: readonly string[]): string[] => [
+  ...flagValues(argv, '-e'),
+  ...flagValues(argv, '--env'),
+]
 
 for (const user of ['postgres', 'app']) {
   for (const extra of BARE_POSTGRES_VALUES) {
     const [[key, value]] = Object.entries(extra) as [[string, string]]
-    test(`fork of app DB (user=${user}) routes ${key}=${value} through the wire proxy, env verbatim`, async () => {
-      const { live, pairs } = await forkTuple(user)
-      assert.deepEqual(
-        live.map(c => (c.engine === 'sqlite' ? c.file : c.database)),
-        ['app', 'postgres'],
-        'the fork tuple is every sibling of the server, maintenance DB included',
-      )
+    test(`fork of app DB (user=${user}) with ${key}=${value} launches isolated on its own bridge, env verbatim`, async t => {
       for (const [env, extraEnv] of [
         [{ ...ENV_BASE, ...extra }, {}],
         [ENV_BASE, { ...extra }],
       ] as const) {
-        const rewrite = wireRewrite(pairs, { ...env }, { ...extraEnv })
-        assert.equal(rewrite.kind, 'pg_wire_proxy', JSON.stringify(rewrite))
-        if (rewrite.kind !== 'pg_wire_proxy') return
-        assert.deepEqual(rewrite.env, env, 'env rides verbatim')
-        assert.deepEqual(rewrite.extraEnv, extraEnv, 'extra env rides verbatim')
-        assert.equal(rewrite.servers.length, 1)
-        const [server] = rewrite.servers
-        assert.deepEqual(Object.fromEntries(server.dbMap), {
-          app: 'kovo_fork_0',
-          postgres: 'kovo_fork_1',
+        const h = await bootedRun(t, { user, env: { ...env }, extraEnv: { ...extraEnv } })
+        const outcome = await h.router.portFor('run-pf').fork(AbortSignal.timeout(4_000))
+        assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
+        if (outcome.kind !== 'forked') return
+        assert.deepEqual(
+          h.started.map(live => live.map(c => (c.engine === 'sqlite' ? c.file : c.database))),
+          [['app', 'postgres']],
+          'the fork tuple is every sibling of the server, maintenance DB included',
+        )
+        const [forkNet] = h.engine.networks
+        assert.match(forkNet ?? '', /^kovo-lab-forknet-[0-9a-f]{12}$/)
+        // The launched fork: ONLY the fork bridge, every env entry verbatim, no `/etc/hosts` pin.
+        const [run] = h.engine.forkApps
+        assert.ok(run && h.engine.forkApps.length === 1)
+        assertSandboxRuleArgv(run, 'lab')
+        assert.equal(nameOf(run), outcome.fork.containerName)
+        assert.deepEqual(flagValues(run, '--network'), [forkNet])
+        assert.ok(
+          !run.includes('--add-host') && !run.includes('--dns') && !run.includes('--publish'),
+        )
+        for (const [k, v] of Object.entries({ ...env, ...extraEnv }))
+          assert.ok(envOf(run).includes(`${k}=${v}`), `${k}=${v} rides verbatim`)
+        // The clone: ONLY the fork bridge, answering every attested live name (`postgres` included).
+        const [clone] = h.engine.clones
+        assert.ok(clone && h.engine.clones.length === 1)
+        assertSandboxRuleArgv(clone, 'lab')
+        assert.deepEqual(flagValues(clone, '--network'), [forkNet])
+        const aliases = flagValues(clone, '--network-alias')
+        for (const alias of ['postgres', 'db', 'app-db-1', SERVER])
+          assert.ok(aliases.includes(alias), `the clone answers ${alias}`)
+        assert.deepEqual(outcome.fork.connections, [
+          { ...appConn(user), container: nameOf(clone) },
+          { ...appConn(user), database: 'postgres', container: nameOf(clone) },
+        ])
+        // The relay: started on the live network only, dialing the fork's bridge address, then joined to it.
+        const [relay] = h.engine.relays
+        assert.ok(relay && h.engine.relays.length === 1)
+        assertSandboxRuleArgv(relay, 'relay')
+        assert.deepEqual(flagValues(relay, '--network'), [LIVE_NET])
+        assert.deepEqual(JSON.parse(relay.at(-1) ?? ''), {
+          listenPort: 3000,
+          targetHost: '10.89.0.10',
+          targetPort: 3000,
         })
-        let drops = 0
-        const planned = await planPgForkRoutes({
-          rewrite,
-          exec: engine,
-          networkName: 'app_default',
-          fronts: () => [],
-          signal: AbortSignal.timeout(5_000),
-          drop: async () => void drops++,
-        })
-        assert.equal(planned.kind, 'routed')
-        assert.equal(drops, 0)
-        if (planned.kind !== 'routed') return
-        const [route] = planned.routes
-        assert.ok(route !== undefined)
-        assert.deepEqual(route.endpoint.aliases, ['app-db-1', 'c0ffee012345', 'db', 'postgres'])
-        assert.equal(route.endpoint.upstreamHost, LIVE_IP)
-        // Wire level: whichever database the client names (or its user, libpq's default) reaches its fork.
-        const dbMap = Object.fromEntries(route.server.dbMap)
-        for (const [params, fork] of [
-          [{ user, database: 'postgres' }, 'kovo_fork_1'],
-          [{ user, database: 'app' }, 'kovo_fork_0'],
-          [{ user: 'postgres' }, 'kovo_fork_1'],
-          [{ user: 'app' }, 'kovo_fork_0'],
-        ] as const) {
-          const step = pgStartupStep(startupPacket(params), dbMap, [])
-          assert.equal(step.kind, 'forward', JSON.stringify(params))
-          if (step.kind === 'forward') assert.equal(step.forkDatabase, fork)
-        }
-        const direct = pgStartupStep(startupPacket({ user, database: 'kovo_fork_0' }), dbMap, [])
-        assert.equal(direct.kind, 'refuse', 'a fork database is never a live name')
+        assert.deepEqual(h.engine.connects, [['network', 'connect', forkNet, nameOf(relay)]])
+        assert.deepEqual(h.drops, [])
+        await h.router.disposeRun('run-pf')
+        assert.deepEqual(h.engine.removedNetworks, [forkNet])
+        assert.deepEqual(h.drops, ['kovo-fork-00112233aabbccdd'])
       }
     })
   }
 }
 
-test('negative: an env value carrying the live server IPv4 fails closed before launch', async () => {
-  const { pairs } = await forkTuple('app')
-  for (const [env, extraEnv] of [
-    [{ ...ENV_BASE, DB_HOST: LIVE_IP }, {}],
-    [{ DATABASE_URL: `postgres://u:p@${LIVE_IP}:5432/app` }, {}],
-    [ENV_BASE, { DB_HOST: LIVE_IP }],
-  ] as const) {
-    const rewrite = wireRewrite(pairs, { ...env }, { ...extraEnv })
-    assert.equal(rewrite.kind, 'pg_wire_proxy')
-    if (rewrite.kind !== 'pg_wire_proxy') return
-    let drops = 0
-    const planned = await planPgForkRoutes({
-      rewrite,
-      exec: engine,
-      networkName: 'app_default',
-      fronts: () => [],
-      signal: AbortSignal.timeout(5_000),
-      drop: async () => void drops++,
-    })
-    assert.deepEqual(
-      planned,
-      { kind: 'refused', reason: 'db_env_unrewritable' },
-      JSON.stringify(env),
-    )
-    assert.equal(drops, 1, 'the checked-out DB fork is dropped')
-  }
-  // Clean twin: a longer dotted number sharing the prefix is not the live server.
-  const twin = wireRewrite(pairs, { ...ENV_BASE, DB_HOST: `${LIVE_IP}0` }, {})
-  assert.equal(twin.kind, 'pg_wire_proxy')
-  if (twin.kind !== 'pg_wire_proxy') return
-  const routed = await planPgForkRoutes({
-    rewrite: twin,
-    exec: engine,
-    networkName: 'app_default',
-    fronts: () => [],
-    signal: AbortSignal.timeout(5_000),
-    drop: async () => assert.fail('a routed fork keeps its DB fork'),
-  })
-  assert.equal(routed.kind, 'routed')
-})
-
-test('negative (pmr-058b0d710e9f): a Postgres connection form naming a host outside the pinned aliases fails closed', async () => {
-  const { pairs } = await forkTuple('app')
-  const plan = async (env: Record<string, string>, extraEnv: Record<string, string>) => {
-    const rewrite = wireRewrite(pairs, { ...env }, { ...extraEnv })
-    assert.equal(rewrite.kind, 'pg_wire_proxy')
-    if (rewrite.kind !== 'pg_wire_proxy') throw new Error('unreachable')
-    let drops = 0
-    const planned = await planPgForkRoutes({
-      rewrite,
-      exec: engine,
-      networkName: 'app_default',
-      fronts: () => [],
-      signal: AbortSignal.timeout(5_000),
-      drop: async () => void drops++,
-    })
-    return { planned, drops }
-  }
-  // A pooler / forwarder service, the network gateway, a unix socket dir or `hostaddr` reaches the live server
-  // without ever resolving through the fork's `/etc/hosts` pins.
-  const unpinned: readonly Readonly<Record<string, string>>[] = [
+test('an env naming the live server by any other spelling still launches only on the fork bridge', async t => {
+  const spellings: readonly Record<string, string>[] = [
+    { DB_HOST: '172.18.0.2' },
     { DATABASE_URL: 'postgres://app:pw@pgbouncer:6432/app' },
-    { DATABASE_URL: 'postgresql://app:pw@db:5432,pooler:6432/app' },
-    { DATABASE_URL: 'postgres://app:pw@172.18.0.1:5432/app' },
-    { DATABASE_URL: 'postgres://app:pw@db/app?host=pooler' },
     { DATABASE_URL: 'postgres://app:pw@db/app?hostaddr=10.0.0.9' },
     { DATABASE_URL: 'postgres:///app?host=%2Fvar%2Frun%2Fpostgresql' },
-    { JDBC_URL: 'jdbc:postgresql://pooler:5432/app' },
-    { ASYNC_URL: 'postgresql+asyncpg://app:pw@pooler/app' },
-    { PG_DSN: "host=pooler port=6432 dbname='app' user=app" },
-    { PG_DSN: 'host=db hostaddr=172.18.0.1 dbname=app' },
-    { PGHOST: 'pooler' },
-    { PGHOSTADDR: '172.18.0.1' },
+    { PGHOST: `db.${LIVE_NET}` },
   ]
-  for (const extra of unpinned) {
-    for (const [env, extraEnv] of [
-      [{ ...ENV_BASE, ...extra }, {}],
-      [ENV_BASE, extra],
-    ]) {
-      const { planned, drops } = await plan({ ...env }, { ...extraEnv })
-      assert.deepEqual(
-        planned,
-        { kind: 'refused', reason: 'db_env_unrewritable' },
-        JSON.stringify(extra),
-      )
-      assert.equal(drops, 1, 'the checked-out DB fork is dropped')
-    }
+  for (const extra of spellings) {
+    const h = await bootedRun(t, { user: 'app', env: { ...ENV_BASE, ...extra }, extraEnv: {} })
+    const outcome = await h.router.portFor('run-pf').fork(AbortSignal.timeout(4_000))
+    assert.equal(outcome.kind, 'forked', JSON.stringify(extra))
+    const [run] = h.engine.forkApps
+    assert.deepEqual(flagValues(run ?? [], '--network'), h.engine.networks)
+    for (const [k, v] of Object.entries(extra))
+      assert.ok(envOf(run ?? []).includes(`${k}=${v}`), 'verbatim')
+    await h.router.disposeRun('run-pf')
   }
-  // Clean twins: every named host is a pinned alias (any case, any port, multi-host), or the form names no host.
-  const pinned: readonly Readonly<Record<string, string>>[] = [
-    { DATABASE_URL: 'postgresql://app:pw@DB:5433,app-db-1/app?host=postgres' },
-    { PG_DSN: "host='db,postgres' dbname=app" },
-    { PGHOST: 'c0ffee012345' },
-    { JDBC_OPAQUE: 'jdbc:postgresql:app' },
-    { API_URL: 'http://pooler:8080/api' },
-  ]
-  for (const extra of pinned) {
-    const { planned, drops } = await plan({ ...ENV_BASE, ...extra }, {})
-    assert.equal(planned.kind, 'routed', JSON.stringify(extra))
-    assert.equal(drops, 0)
+})
+
+test('negative: a primary sharing a PostgreSQL socket dir or live mount source is refused before any launch', async t => {
+  for (const mountArgs of [
+    ['--mount', 'type=volume,source=kovo-lab-pgsock-0011,target=/var/run/postgresql'],
+    ['--mount', 'type=volume,source=kovo-lab-pgsock-0011,target=/run'],
+    ['--mount', `type=volume,source=${SERVER}-data,target=/srv/peek,readonly`],
+    ['--mount', 'type=npipe,source=x,target=/x'],
+  ]) {
+    const h = await bootedRun(t, { user: 'app', env: ENV_BASE, extraEnv: {}, mountArgs })
+    assert.deepEqual(
+      await h.router.portFor('run-pf').fork(AbortSignal.timeout(4_000)),
+      { kind: 'unavailable', reason: 'db_env_unrewritable' },
+      JSON.stringify(mountArgs),
+    )
+    assert.deepEqual(h.engine.networks, [], 'no fork bridge')
+    assert.deepEqual(h.engine.forkApps, [], 'no fork launched')
+    assert.deepEqual(h.drops, ['kovo-fork-00112233aabbccdd'], 'the checked-out DB fork is dropped')
+    await h.router.disposeRun('run-pf')
   }
+  // Clean twin: an unrelated app data volume shares nothing with the live server.
+  const twin = await bootedRun(t, {
+    user: 'app',
+    env: ENV_BASE,
+    extraEnv: {},
+    mountArgs: ['--mount', 'type=volume,source=kovo-lab-data-app-0011,target=/app/uploads'],
+  })
+  const outcome = await twin.router.portFor('run-pf').fork(AbortSignal.timeout(4_000))
+  assert.equal(outcome.kind, 'forked')
+  await twin.router.disposeRun('run-pf')
+})
+
+test('selection: every sibling of one server is ONE tuple (never ambiguous)', async () => {
+  const conns = [appConn('app'), { ...appConn('app'), database: 'postgres' }]
+  assert.deepEqual(selectForkDbConnections(conns), { kind: 'selected', live: conns })
 })
