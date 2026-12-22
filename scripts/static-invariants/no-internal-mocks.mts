@@ -27,26 +27,30 @@
 import { posix } from 'node:path'
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
+import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
 
-/** Shrink-only per-file internal-mock hit counts on main when TM-1 landed (TM-2 burns these to 0). */
+/**
+ * Shrink-only per-file internal-mock hit counts on main when TM-1 landed (TM-2 burns these to 0), keyed by test
+ * stem (`testStem`: the path under `tests/` without `.test.{ts,mts}`): a debt ledger, never a suite selector.
+ */
 export const INTERNAL_MOCK_BASELINE: Readonly<Record<string, number>> = {
-  'tests/chain-composite-persistence.test.ts': 1,
-  'tests/dag-zero-nonkernel-storage.test.ts': 2,
-  'tests/djlogs-sdk-and-wire-parity.test.ts': 1,
-  'tests/esa-atomic-sink-drain-and-abort-race.test.ts': 2,
-  'tests/host-receipt-oob-and-actor-provenance.test.ts': 1,
-  'tests/persona-auth-session-hardening.test.ts': 2,
-  'tests/prove-ergonomics-diagnostics.test.ts': 1,
-  'tests/prove-host-decisive-probe-receipt-attribution.test.ts': 2,
-  'tests/prove-host-ergonomics-settlement.test.ts': 1,
-  'tests/prove-reason-code-telemetry-preservation.test.ts': 1,
-  'tests/pulse6-universal-host-receipt-identity.test.ts': 1,
-  'tests/replay-retest-broker-cut-body-mark.test.ts': 1,
-  'tests/run-session-dispose-attach-fork-teardown.test.ts': 1,
-  'tests/seam-host-receipt-browser-exec.test.ts': 1,
-  'tests/seam-host-receipt-persistence.test.ts': 3,
-  'tests/seam-oob-custody-and-arena-listener.test.ts': 1,
-  'tests/seam-verdict-target-route.test.ts': 2,
+  'chain-composite-persistence': 1,
+  'dag-zero-nonkernel-storage': 2,
+  'djlogs-sdk-and-wire-parity': 1,
+  'esa-atomic-sink-drain-and-abort-race': 2,
+  'host-receipt-oob-and-actor-provenance': 1,
+  'persona-auth-session-hardening': 2,
+  'prove-ergonomics-diagnostics': 1,
+  'prove-host-decisive-probe-receipt-attribution': 2,
+  'prove-host-ergonomics-settlement': 1,
+  'prove-reason-code-telemetry-preservation': 1,
+  'pulse6-universal-host-receipt-identity': 1,
+  'replay-retest-broker-cut-body-mark': 1,
+  'run-session-dispose-attach-fork-teardown': 1,
+  'seam-host-receipt-browser-exec': 1,
+  'seam-host-receipt-persistence': 3,
+  'seam-oob-custody-and-arena-listener': 1,
+  'seam-verdict-target-route': 2,
 }
 
 export type InternalMockKind = 'mock-module' | 'mock-method' | 'prototype-patch' | 'define-property'
@@ -59,6 +63,11 @@ export interface InternalMockHit {
 }
 
 const TEST_FILE = /\.test\.(?:ts|mts)$/
+const TESTS_DIR = 'tests/'
+
+/** The INTERNAL_MOCK_BASELINE key of a `tests/**\/*.test.{ts,mts}` path. */
+export const testStem = (rel: string): string =>
+  rel.slice(rel.startsWith(TESTS_DIR) ? TESTS_DIR.length : 0).replace(TEST_FILE, '')
 /** Raw-text prefilter (a superset of every AST seed, never a verdict): a file that cannot hit is never parsed. */
 const SEEDS = ['mock', 'spyOn', 'prototype', 'defineProperty']
 const MODULE_MOCKERS: ReadonlySet<string> = new Set(['mock', 'doMock'])
@@ -77,20 +86,6 @@ function specOrigin(spec: string, relPath: string): Origin {
   if (!spec.startsWith('.')) return 'edge'
   const resolved = posix.normalize(posix.join(posix.dirname(relPath), spec))
   return INTERNAL_ROOTS.some(root => resolved.startsWith(root)) ? 'internal' : 'edge'
-}
-
-function unwrap(e: ts.Expression): ts.Expression {
-  let cur = e
-  while (
-    ts.isParenthesizedExpression(cur) ||
-    ts.isAsExpression(cur) ||
-    ts.isNonNullExpression(cur) ||
-    ts.isAwaitExpression(cur) ||
-    ts.isSatisfiesExpression(cur) ||
-    ts.isTypeAssertionExpression(cur)
-  )
-    cur = cur.expression
-  return cur
 }
 
 interface Bindings {
@@ -112,8 +107,7 @@ function collectBindings(sf: ts.SourceFile): Bindings {
       if (init !== undefined) inits.set(name.text, [...(inits.get(name.text) ?? []), init])
       return
     }
-    for (const el of name.elements)
-      if (!ts.isOmittedExpression(el)) declareNames(el.name, init)
+    for (const el of name.elements) if (!ts.isOmittedExpression(el)) declareNames(el.name, init)
   }
   const visit = (n: ts.Node): void => {
     if (ts.isImportDeclaration(n) && ts.isStringLiteral(n.moduleSpecifier)) {
@@ -126,10 +120,7 @@ function collectBindings(sf: ts.SourceFile): Bindings {
         for (const el of nb.elements) imports.set(el.name.text, spec)
     } else if (ts.isVariableDeclaration(n) || ts.isParameter(n)) {
       declareNames(n.name, n.initializer)
-    } else if (
-      (ts.isFunctionDeclaration(n) || ts.isClassDeclaration(n)) &&
-      n.name !== undefined
-    ) {
+    } else if ((ts.isFunctionDeclaration(n) || ts.isClassDeclaration(n)) && n.name !== undefined) {
       declared.add(n.name.text)
     } else if (ts.isCatchClause(n) && n.variableDeclaration !== undefined) {
       declareNames(n.variableDeclaration.name, undefined)
@@ -147,7 +138,7 @@ function originOf(
   relPath: string,
   seen: Set<string> = new Set(),
 ): Origin {
-  const e = unwrap(expr)
+  const e = unwrapExpression(expr)
   if (ts.isIdentifier(e)) {
     const spec = b.imports.get(e.text)
     if (spec !== undefined) return specOrigin(spec, relPath)
@@ -166,6 +157,7 @@ function originOf(
   )
     return specOrigin(e.arguments[0].text, relPath)
   if (
+    ts.isAwaitExpression(e) ||
     ts.isPropertyAccessExpression(e) ||
     ts.isElementAccessExpression(e) ||
     ts.isCallExpression(e) ||
@@ -181,7 +173,13 @@ const isNodeMockTracker = (e: ts.Expression): boolean => nameOf(e) === 'mock'
 /** The pure detector: every internal-mock hit in one test file's source text. */
 export function scanInternalMockHits(sourceText: string, relPath: string): InternalMockHit[] {
   if (!SEEDS.some(seed => sourceText.includes(seed))) return []
-  const sf = ts.createSourceFile(relPath, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
+  const sf = ts.createSourceFile(
+    relPath,
+    sourceText,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS,
+  )
   return scanSourceFile(sf, relPath)
 }
 
@@ -228,7 +226,7 @@ function scanSourceFile(sf: ts.SourceFile, relPath: string): InternalMockHit[] {
       n.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
       ts.isPropertyAccessExpression(n.left)
     ) {
-      const owner = unwrap(n.left.expression)
+      const owner = unwrapExpression(n.left.expression)
       if (
         ts.isPropertyAccessExpression(owner) &&
         owner.name.text === 'prototype' &&
@@ -242,25 +240,36 @@ function scanSourceFile(sf: ts.SourceFile, relPath: string): InternalMockHit[] {
   return hits
 }
 
-/** Shrink-only diff of the live per-file hit counts against a baseline (pure; shared by the rule and tests). */
+/**
+ * Shrink-only diff of the live per-file hits (keyed by repo path) against a baseline keyed by `testStem` (pure;
+ * shared by the rule and its tests). A `.ts` / `.mts` pair sharing a stem shares one pin.
+ */
 export function internalMockViolations(
   live: ReadonlyMap<string, readonly InternalMockHit[]>,
   baseline: Readonly<Record<string, number>>,
 ): string[] {
+  const byStem = new Map<string, { rels: string[]; hits: InternalMockHit[] }>()
+  for (const [rel, hits] of live) {
+    const entry = byStem.get(testStem(rel)) ?? { rels: [], hits: [] }
+    entry.rels.push(rel)
+    entry.hits.push(...hits)
+    byStem.set(testStem(rel), entry)
+  }
   const out: string[] = []
-  for (const rel of [...new Set([...live.keys(), ...Object.keys(baseline)])].sort()) {
-    const hits = live.get(rel) ?? []
-    const pin = baseline[rel] ?? 0
+  for (const stem of [...new Set([...byStem.keys(), ...Object.keys(baseline)])].sort()) {
+    const { rels, hits } = byStem.get(stem) ?? { rels: [], hits: [] }
+    const pin = baseline[stem] ?? 0
+    const where = rels.length > 0 ? rels.join(', ') : `${TESTS_DIR}${stem}`
     if (hits.length > pin) {
-      const where = hits.map(h => `${h.kind} L${h.line} ${h.target}`).join('; ')
+      const at = hits.map(h => `${h.kind} L${h.line} ${h.target}`).join('; ')
       out.push(
-        `${rel}: ${hits.length} internal mock(s) (baseline ${pin}): ${where}. Fake only outer edges (LLM ` +
+        `${where}: ${hits.length} internal mock(s) (baseline ${pin}): ${at}. Fake only outer edges (LLM ` +
           'provider HTTP, 127.0.0.1 loopback / exec boundary, clocks/timers); drive internal seams for real',
       )
     } else if (hits.length < pin) {
       out.push(
-        `${rel}: internal mocks shrank to ${hits.length} (baseline ${pin}): lower or drop its ` +
-          'INTERNAL_MOCK_BASELINE entry in the same diff (shrink-only)',
+        `${where}: internal mocks shrank to ${hits.length} (baseline ${pin}): lower or drop its ` +
+          `INTERNAL_MOCK_BASELINE['${stem}'] entry in the same diff (shrink-only)`,
       )
     }
   }
@@ -287,13 +296,17 @@ const CLEAN_TEST =
   "  t.mock.method(globalThis, 'fetch', async () => new Response('{}'))\n" +
   "  t.mock.method(console, 'warn', () => undefined)\n  void execFile\n  new Engine().start()\n})\n"
 
+// Fixture paths are assembled from stems so scripts-test-path-literals never counts them as suite selectors.
+const fixtureTest = (stem: string): string => `${TESTS_DIR}${stem}.test.ts`
+
 /** One planted internal hit per pinned count: the clean fixture rebuilds the baseline exactly. */
 function cleanTree(): Record<string, string> {
   const files: Record<string, string> = {
     'src/server/engine.ts': SRC_ENGINE,
-    'tests/edges.test.ts': CLEAN_TEST,
+    [fixtureTest('edges')]: CLEAN_TEST,
   }
-  for (const [rel, n] of Object.entries(INTERNAL_MOCK_BASELINE)) {
+  for (const [stem, n] of Object.entries(INTERNAL_MOCK_BASELINE)) {
+    const rel = fixtureTest(stem)
     const up = '../'.repeat(rel.split('/').length - 1)
     files[rel] =
       `import { mock } from 'node:test'\nimport { Engine } from '${up}src/server/engine.ts'\n` +
@@ -314,7 +327,7 @@ export const invariant: RepoInvariant = {
     clean: CLEAN,
     violating: {
       ...CLEAN,
-      'tests/internal.test.ts':
+      [fixtureTest('internal')]:
         "import { test, mock } from 'node:test'\nimport { Engine } from '../src/server/engine.ts'\n" +
         "mock.module('../src/server/engine.ts', {})\nEngine.prototype.start = () => undefined\n" +
         "test('x', t => {\n  const e = new Engine()\n  t.mock.method(e, 'start')\n})\n",

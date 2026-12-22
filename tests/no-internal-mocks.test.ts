@@ -3,13 +3,18 @@
  * test files, allows the three outer-edge fakes, and holds its per-file baseline shrink-only.
  */
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import {
+  createRepoContext,
+  loadInvariants,
+  runInvariants,
+} from '../scripts/check-repo-invariants.mts'
 import {
   INTERNAL_MOCK_BASELINE,
   internalMockViolations,
   scanInternalMockHits,
+  testStem,
   type InternalMockHit,
 } from '../scripts/static-invariants/no-internal-mocks.mts'
 
@@ -101,16 +106,23 @@ describe('scanInternalMockHits: allowed outer-edge fakes', () => {
   })
 
   test('mock text inside a string literal (a preload script body) is not parsed as a call', () => {
-    assert.deepEqual(kinds("const s = \"mock.module('../src/server/seal.ts')\"\n"), [])
+    assert.deepEqual(kinds('const s = "mock.module(\'../src/server/seal.ts\')"\n'), [])
   })
 })
 
 describe('internalMockViolations: shrink-only baseline', () => {
-  const hit = (line: number): InternalMockHit => ({ kind: 'mock-method', line, target: 'X.prototype' })
-  const baseline = { 'tests/a.test.ts': 2 }
+  const hit = (line: number): InternalMockHit => ({
+    kind: 'mock-method',
+    line,
+    target: 'X.prototype',
+  })
+  const baseline = { a: 2 }
 
   test('holds when every file sits exactly at its pin', () => {
-    assert.deepEqual(internalMockViolations(new Map([['tests/a.test.ts', [hit(1), hit(2)]]]), baseline), [])
+    assert.deepEqual(
+      internalMockViolations(new Map([['tests/a.test.ts', [hit(1), hit(2)]]]), baseline),
+      [],
+    )
   })
 
   test('fails on a new file absent from the baseline', () => {
@@ -122,7 +134,10 @@ describe('internalMockViolations: shrink-only baseline', () => {
       baseline,
     )
     assert.equal(out.length, 1)
-    assert.match(out[0]!, /^tests\/new\.test\.ts: 1 internal mock\(s\) \(baseline 0\): mock-method L9/)
+    assert.match(
+      out[0]!,
+      /^tests\/new\.test\.ts: 1 internal mock\(s\) \(baseline 0\): mock-method L9/,
+    )
   })
 
   test('fails on a count increase', () => {
@@ -136,26 +151,37 @@ describe('internalMockViolations: shrink-only baseline', () => {
   test('flags a shrink (count drop or deleted file) until the pin is lowered', () => {
     assert.match(
       internalMockViolations(new Map([['tests/a.test.ts', [hit(1)]]]), baseline).join('\n'),
-      /shrank to 1 \(baseline 2\): lower or drop its INTERNAL_MOCK_BASELINE entry/,
+      /shrank to 1 \(baseline 2\): lower or drop its INTERNAL_MOCK_BASELINE\['a'\] entry/,
     )
-    assert.match(internalMockViolations(new Map(), baseline).join('\n'), /shrank to 0 \(baseline 2\)/)
+    assert.match(
+      internalMockViolations(new Map(), baseline).join('\n'),
+      /^tests\/a: internal mocks shrank to 0 \(baseline 2\)/,
+    )
   })
 
-  test('the inline baseline pins only positive counts on tests/**/*.test.{ts,mts}', () => {
-    for (const [rel, n] of Object.entries(INTERNAL_MOCK_BASELINE)) {
-      assert.match(rel, /^tests\/.+\.test\.m?ts$/)
-      assert.ok(Number.isInteger(n) && n > 0, `${rel}: ${n}`)
+  test('a .ts / .mts pair under one stem shares one pin, keyed by testStem', () => {
+    assert.equal(testStem('tests/sub/a.test.mts'), 'sub/a')
+    const live = new Map([
+      ['tests/sub/a.test.ts', [hit(1)]],
+      ['tests/sub/a.test.mts', [hit(2)]],
+    ])
+    assert.deepEqual(internalMockViolations(live, { 'sub/a': 2 }), [])
+    assert.match(internalMockViolations(live, { 'sub/a': 1 }).join('\n'), /\(baseline 1\)/)
+  })
+
+  test('the inline baseline pins only positive counts on bare test stems', () => {
+    for (const [stem, n] of Object.entries(INTERNAL_MOCK_BASELINE)) {
+      assert.equal(testStem(`tests/${stem}.test.ts`), stem)
+      assert.ok(Number.isInteger(n) && n > 0, `${stem}: ${n}`)
     }
   })
 })
 
-test('real-process: the repo invariants runner discovers no-internal-mocks and it holds on this checkout', () => {
-  const runner = fileURLToPath(new URL('../scripts/check-repo-invariants.mts', import.meta.url))
-  const res = spawnSync(process.execPath, [runner, '--only', 'no-internal-mocks', '--json'], {
-    encoding: 'utf8',
-  })
-  assert.equal(res.status, 0, res.stdout + res.stderr)
-  const report = JSON.parse(res.stdout) as { rules: { id: string; violations: string[] }[] }
+test('the repo invariants runner discovers no-internal-mocks and it holds on this checkout', async () => {
+  const rule = (await loadInvariants()).find(r => r.id === 'no-internal-mocks')
+  assert.ok(rule, 'scripts/static-invariants/no-internal-mocks.mts must be auto-discovered')
+  const repo = fileURLToPath(new URL('..', import.meta.url))
+  const report = runInvariants([rule], createRepoContext(repo))
   assert.deepEqual(
     report.rules.map(r => [r.id, r.violations]),
     [['no-internal-mocks', []]],
