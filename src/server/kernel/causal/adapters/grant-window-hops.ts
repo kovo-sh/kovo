@@ -569,7 +569,11 @@ function grantWindowHop(
   })
 }
 
-/** The probe's leaf target id: its last decoded path segment, plus the entity handle the anchor issued. */
+/**
+ * The probe's leaf target id: its last decoded path segment, plus the entity handle the anchor issued. Candidates only:
+ * the window exempts one only when the anchor addressed or issued it, and only against the anchor, a served grantor
+ * safe read or a served re-read of the probe's route (c60-0507405d8e, `anchorLeaves` / `namesAnchorLeaf`).
+ */
 function probedObjectIds(
   p: FactEvidenceProjection,
   input: CrossTenantGrantWindowInput,

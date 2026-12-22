@@ -381,6 +381,11 @@ describe('C108 grant window: unit pins and clean twins', () => {
     )
     // Nothing to relay on either side: a cut issuer before a request that sends no candidate.
     assert.deepEqual(run([cut, hop('redeem', { seq: 5, sent: [OBJ] })]), ADMITTED)
+    // c60-0507405d8e: the grantor already holds the anchor's leaf, so its cut safe read opens no new relay path for it;
+    // a cut third-tenant (or public) response may have issued the leaf itself (a link keyed by the object id): it vetoes.
+    const cutOutsider = hop('issue', { seq: 3, principal: 'outsider', issued: null })
+    assert.deepEqual(run([cutOutsider]), vetoed('grant_window_token_relay', 'probe'))
+    assert.deepEqual(run([cutOutsider], { probe: hop('probe', { seq: 10, sent: [] }) }), ADMITTED)
   })
 
   it('scope: same_tenant exempts only the shared tenant handle; cross_tenant keeps it a relay', () => {

@@ -682,6 +682,9 @@ describe('tenancy_canary delete (P-2b-4): owner live read -> cross-tenant delete
     }
     const anon = hop(null, 'POST', `${ITEM}/delete`, 403, { error: 'forbidden' }, { confirm: true })
     assert.deepEqual(deleteRound({ probeRaw: prg, anon }), { ok: true, entropyBits: 128 })
+    // An owner create minting the record's own id before the live read is no grant-window relay of that id.
+    const create = hop(OWNER, 'POST', '/api/items', 201, { id: 'it-7f3k', title: SEED }, { title: SEED })
+    assert.deepEqual(deleteRound({ preAnchor: [create] }), { ok: true, entropyBits: 128 })
   })
 
   test('clean twin: the object survives, the owner session lapsed, or the probe was refused', () => {

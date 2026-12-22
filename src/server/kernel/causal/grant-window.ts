@@ -49,8 +49,10 @@
  * construction. It also exempts exactly one value, the shared tenant handle, from the relay and single-use rules.
  *
  * Value exemptions are host provenance only, never a value's shape, length or a wordlist (c111 W1-C1): host-minted
- * canaries, the probe's leaf target ids, and (relay and single-use rules only) persona-static values the prober itself
- * held on the wire in a hop that surely completed before the anchor was sent.
+ * canaries, the probe's leaf target ids the anchor attests as its own handles (c60-0507405d8e: exempt only against
+ * the anchor, a served grantor safe read and a served re-read of the probe's route, `namesAnchorLeaf`; the same id
+ * any other exchange issues or carries stays a candidate), and (relay and single-use rules only) persona-static values
+ * the prober itself held on the wire in a hop that surely completed before the anchor was sent.
  *
  * Plane polarity (`GrantHopSent`): every rule that can only veto reads a request's whole relay plane (`held` plus its
  * speculative decoder `readings`); every exemption (persona-static, the link rule's echo) reads `held` alone. Widening
@@ -164,7 +166,10 @@ export interface GrantWindowInput {
   readonly others: readonly GrantWindowHop[]
   /** Host-minted run canaries (the mint ledger): issued in-run by construction, never a grant token. */
   readonly hostMinted: ReadonlySet<string>
-  /** Leaf target object id(s) the probe directly addresses (never ancestor segments, headers or query filters). */
+  /**
+   * Leaf target object id(s) the probe directly addresses (never ancestor segments, headers or query filters). Exempt
+   * only when the anchor addressed or issued them (`anchorLeaves`), and only against the hops `namesAnchorLeaf` admits.
+   */
   readonly probedObjectIds: ReadonlySet<string>
 }
 
@@ -356,10 +361,26 @@ export function evaluateGrantWindow(input: GrantWindowInput): GrantWindowVerdict
     if (h.principal === 'prober' && precedes(order, h, anchor))
       for (const v of heldPlane(h.sent)) if (!handedOut(h, v)) personaStatic.add(v)
   const hostExempt = (v: string): boolean =>
-    input.hostMinted.has(v) ||
-    input.probedObjectIds.has(v) ||
-    (scope.kind === 'same_tenant' && v === scope.sharedTenantHandle)
+    input.hostMinted.has(v) || (scope.kind === 'same_tenant' && v === scope.sharedTenantHandle)
   const exempt = (v: string): boolean => hostExempt(v) || personaStatic.has(v)
+  // c60-0507405d8e: a probed leaf id is the anchor's own handle, exempt only against the hops that name it as that
+  // handle (`namesAnchorLeaf`). The same value any other exchange issues (an owner write, a third tenant's inbox or a
+  // public link feed) may be the grant itself.
+  const leafWitness: LeafWitness = {
+    leaves: anchorLeaves(input.probedObjectIds, anchor),
+    anchor,
+    probe,
+    planters: new Set(
+      others
+        .filter(h => plantsAnchorSeed(h, anchor, input.hostMinted) && precedes(order, h, anchor))
+        .map(h => h.id),
+    ),
+  }
+  const anchorExempt = (v: string): boolean => exempt(v) || leafWitness.leaves.has(v)
+  const exemptAgainst =
+    (i: GrantWindowHop) =>
+    (v: string): boolean =>
+      exempt(v) || namesAnchorLeaf(leafWitness, i, v)
 
   // Any principal (the `cleanGrantWindow` scope): a third tenant's or an unauthenticated jar's write, redirected read or
   // new cookie may redeem a pending grant as surely as the prober's or the grantor's. Only a typed refusal clears it.
@@ -394,11 +415,11 @@ export function evaluateGrantWindow(input: GrantWindowInput): GrantWindowVerdict
   )
   const tokenRelay = (rs: readonly GrantWindowHop[]): GrantWindowVerdict | null => {
     for (const r of rs) {
-      const sent = candidates(relay(r), exempt)
       for (const i of issuers) {
         // The probe addresses the proof object by the handles the anchor issued (the claimed target, not a relay).
         if (i.id === r.id || (r === probe && i === anchor) || precedes(order, r, i)) continue
-        if (mayShare(sent, candidates(issuedOf(i), exempt)))
+        const ex = exemptAgainst(i)
+        if (mayShare(candidates(relay(r), ex), candidates(issuedOf(i), ex)))
           return veto('grant_window_token_relay', r)
       }
     }
@@ -410,11 +431,12 @@ export function evaluateGrantWindow(input: GrantWindowInput): GrantWindowVerdict
   const refusedProber = others.filter(
     h => h.principal === 'prober' && replayMayHaveBeenRefused(h.outcome),
   )
+  // A replayed anchor handle spends nothing; any other issuer's copy of it is a relay candidate above.
   for (const r of redeemers) {
-    const sent = candidates(relay(r), exempt)
+    const sent = candidates(relay(r), anchorExempt)
     for (const later of refusedProber) {
       if (!precedes(order, r, later)) continue
-      if (mayShare(sent, candidates(relay(later), exempt)))
+      if (mayShare(sent, candidates(relay(later), anchorExempt)))
         return veto('grant_window_single_use_redemption', r)
     }
   }
@@ -434,7 +456,7 @@ export function evaluateGrantWindow(input: GrantWindowInput): GrantWindowVerdict
     case 'cross_tenant': {
       // A prober that already sent a grantor-carried value before the anchor is itself a sign of a pre-run link, so
       // the link rule never takes the persona-static exemption.
-      const link = unattestedLink(priorRound, others, hostExempt, input.hostMinted)
+      const link = unattestedLink(priorRound, others, hostExempt, leafWitness, input.hostMinted)
       if (link !== null) return link
       break
     }
@@ -489,6 +511,65 @@ function unreachableScope(scope: never): never {
 }
 
 /**
+ * c60-0507405d8e: the probed leaf ids the anchor itself attests as its handles: its addressed target leaf, or a value
+ * its readable response issued. A leaf the anchor never named (or a cut anchor response) exempts nothing (fail closed).
+ */
+function anchorLeaves(probed: ReadonlySet<string>, anchor: GrantWindowHop): ReadonlySet<string> {
+  return new Set([...probed].filter(v => anchor.addressed === v || anchor.issued?.has(v) === true))
+}
+
+/** The anchor and probe whose leaf handles a hop may name (`namesAnchorLeaf`). */
+interface LeafWitness {
+  readonly leaves: ReadonlySet<string>
+  readonly anchor: GrantWindowHop
+  readonly probe: GrantWindowHop
+  /** Ids of the grantor's served writes, surely before the anchor, that planted a host mint the anchor shows. */
+  readonly planters: ReadonlySet<string>
+}
+
+/**
+ * `h` is the grantor's served write whose held request plane sent a host-minted canary that the anchor's readable
+ * response shows: the write that planted the anchor's own object (a `delete` round's owner create before its live
+ * read). Host provenance only; a write that sent no host mint (an owner share write) plants nothing.
+ */
+function plantsAnchorSeed(
+  h: GrantWindowHop,
+  anchor: GrantWindowHop,
+  hostMinted: ReadonlySet<string>,
+): boolean {
+  if (h.principal !== 'grantor' || h.effect !== 'write' || h.outcome !== 'served') return false
+  if (h.sent.kind !== 'read' || anchor.issued === null) return false
+  const shown = anchor.issued
+  return [...h.sent.held].some(m => hostMinted.has(m) && shown.has(m))
+}
+
+/**
+ * `h` names anchor leaf `v` as nothing new: `h` is the anchor, or the write that planted it (`plantsAnchorSeed`)
+ * minting `v` in its own response; or a served safe read by the grantor, which already
+ * holds `v` from the anchor, so its re-issue (an owner listing, baseline or readback) opens no relay path the exempt
+ * anchor did not; or any principal's served safe re-read of the probe's own decoded route whose target leaf is `v`
+ * (it echoes the address it sent). Any other grantor write, an outsider / public / prober copy on another route, an unserved
+ * read or an undecodable route issues or carries the leaf as a possible grant: a candidate (fail closed).
+ */
+function namesAnchorLeaf(w: LeafWitness, h: GrantWindowHop, v: string): boolean {
+  if (!w.leaves.has(v)) return false
+  if (h.id === w.anchor.id) return true
+  // The anchor object's planting write minted `v` in its own response (never sent nor addressed it): the same handle.
+  if (w.planters.has(h.id))
+    return h.addressed !== v && h.issued?.has(v) === true && relayPlane(h.sent)?.has(v) === false
+  if (h.effect !== 'safe_read' || h.outcome !== 'served') return false
+  if (h.principal === 'grantor') return true
+  const [route, target] = [h.route, w.probe.route]
+  return (
+    h.addressed === v &&
+    route !== null &&
+    target !== null &&
+    route.length === target.length &&
+    route.every((s, k) => s === target[k])
+  )
+}
+
+/**
  * `cross_tenant` with fresh tenants unattested: a volunteered prober value an owner exchange carries is a link. A hop
  * surely after the probe is no exception (EP-PROBE-ISO M3): only a value the shared `valueBirth` custody proves
  * `born_in_proof` is exempt there, exactly as in `support/tenancy-grant-provenance.ts`.
@@ -496,7 +577,8 @@ function unreachableScope(scope: never): never {
 function unattestedLink(
   priorRound: PriorRoundProbe,
   others: readonly GrantWindowHop[],
-  exempt: (v: string) => boolean,
+  hostExempt: (v: string) => boolean,
+  leafWitness: LeafWitness,
   hostMinted: ReadonlySet<string>,
 ): GrantWindowVerdict | null {
   const { anchor, probe, order, relay, carries } = priorRound
@@ -519,7 +601,7 @@ function unattestedLink(
   }
   for (const p of others) {
     if (p.principal !== 'prober' || !mayHaveTakenEffect(p.outcome)) continue
-    const received = candidates(issuedOf(p), exempt)
+    const received = candidates(issuedOf(p), hostExempt)
     // A cut prober response may hold a value the anchor (always an owner carrier) carries.
     if (received === null) return veto('grant_window_unattested_link', p)
     // An echo is a value the prober held on the wire; a speculative decoder reading never excuses a volunteered one.
@@ -533,7 +615,9 @@ function unattestedLink(
         !(sameLeak !== null && sameLeak.has(v)) &&
         !(afterProbe && valueBirth(birth, v, p).kind === 'born_in_proof'),
     )
-    if (volunteered.some(v => owners.some(o => carries(o, v))))
+    const ownerCarries = (o: GrantWindowHop, v: string): boolean =>
+      !namesAnchorLeaf(leafWitness, o, v) && carries(o, v)
+    if (volunteered.some(v => owners.some(o => ownerCarries(o, v))))
       return veto('grant_window_unattested_link', p)
   }
   return null

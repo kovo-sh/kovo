@@ -202,6 +202,8 @@ const miss = (rejectCode: Code, reason: TenancyCanaryReject): Fail =>
   })
 const uncontrolled = (r: TenancyCanaryReject): Fail => miss('causal_boundary_uncontrolled', r)
 const unwitnessed = (r: TenancyCanaryReject): Fail => miss('causal_effect_unwitnessed', r)
+const bindMiss = (r: TenancyObjectBindingReject): Fail =>
+  r === 'intervening_share_or_grant' ? uncontrolled(r) : unwitnessed(r)
 
 const TARGET = ['origin', 'operation', 'object'] as const
 const VIEWER_REQUEST = ['origin', 'operation', 'object', 'principal', 'requestPlane'] as const
@@ -487,6 +489,8 @@ export function evaluateTenancyCanaryEffect(
   }
   // P-2b-4: `delete` binds the live anchor's seed node to the id the delete addresses (`tenancyDeleteBinding`).
   const deleted = m.kind === 'delete' ? tenancyDeleteBinding(p, round) : null
+  // An unbound delete is vetoed before the grant window so its binding miss is never masked by a grant-window code.
+  if (deleted?.kind === 'unbound') return bindMiss(deleted.reason)
   const gw = crossTenantGrantWindow(
     {
       probe: e.probe,
@@ -512,14 +516,8 @@ export function evaluateTenancyCanaryEffect(
   if (gate !== null) return uncontrolled(gate)
   // P-2b-3: the `read` object-binding / error-envelope / handle-flow gates (`../adapters/tenancy-object-binding-gates.ts`).
   if (m.kind !== 'write') {
-    const bind =
-      deleted === null
-        ? tenancyObjectBindingMiss(p, round)
-        : deleted.kind === 'unbound'
-          ? deleted.reason
-          : null
-    if (bind !== null)
-      return bind === 'intervening_share_or_grant' ? uncontrolled(bind) : unwitnessed(bind)
+    const bind = deleted === null ? tenancyObjectBindingMiss(p, round) : null
+    if (bind !== null) return bindMiss(bind)
   }
   return Object.freeze({ ok: true, entropyBits: bits })
 }

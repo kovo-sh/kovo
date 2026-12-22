@@ -634,7 +634,10 @@ export function smallDomainTransition(
       },
       p,
     )
-    if (!settled.ok || planted === null) return settled
+    // Veto-only (never admits): on an effect-stage reject the planted-row miss names the more specific reason; an
+    // earlier-stage reject (premise, spec) keeps its own reason.
+    if (planted === null || (!settled.ok && settled.rejectCode !== 'causal_effect_unwitnessed'))
+      return settled
     return plantedSmallDomainMiss(p, arms.create, planted, ledger, round, named) ?? settled
   }
   const control = bridgeControl(req.control, cite)
