@@ -376,7 +376,13 @@ test('single-shard CLI review with a P0 plus a stray P2 BLOCKs (exit 1), never D
  */
 const dropOpts = { cwd: '', expectedModel: 'claude-opus-5-5' }
 const dropValidRule = SEAM_RULE_IDS[0]
-const dropP1 = { severity: 'P1', ruleId: dropValidRule, file: 'src/a.ts', line: 3, proof: 'advisory' }
+const dropP1 = {
+  severity: 'P1',
+  ruleId: dropValidRule,
+  file: 'src/a.ts',
+  line: 3,
+  proof: 'advisory',
+}
 
 /** Shard outcome as opus-diff-review.mjs sees it: a thrown parse is a failed (degraded) shard. */
 function shardVerdict(stdout: string): 'DEGRADED_ASYNC' | 'PASS' | 'BLOCK' {
