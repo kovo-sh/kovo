@@ -132,6 +132,9 @@ function storeRun(t: Cleanup, origin: string) {
   return { storage, run: hydrated, worker }
 }
 
+const liveGuard = (lab: ScriptedPatchLab): string =>
+  readFileSync(join(lab.liveDir, 'src/guard.ts'), 'utf8')
+
 interface Trial {
   lab: ScriptedPatchLab
   storage: Store
@@ -144,32 +147,27 @@ async function labTrial(
   t: Cleanup,
   opts: {
     failLaunch?: (attempt: number) => Error | undefined
-    onContainerRemoved?: (container: string) => void
     extra?: Partial<PatchLabRetestContext>
   } = {},
 ): Promise<Trial> {
-  // The store needs the origin's seed before the lab exists; the loopback port is only known once it listens.
-  const placeholder = 'http://127.0.0.1:4556'
-  const { storage, run } = storeRun(t, placeholder)
-  let liveDir = ''
   const lab = await startScriptedPatchLab(t, {
-    runId: run.id,
     files: { 'src/guard.ts': VULN },
     ...(opts.failLaunch ? { failLaunch: opts.failLaunch } : {}),
-    ...(opts.onContainerRemoved ? { onContainerRemoved: opts.onContainerRemoved } : {}),
-    app: (_req, res) => {
-      const patched = readFileSync(join(liveDir, 'src/guard.ts'), 'utf8') !== VULN
-      res.writeHead(patched ? 403 : 200, { 'content-type': 'application/json' })
-      res.end(patched ? '{"error":"forbidden"}' : '{"id":9,"tenant":"org-a"}')
-    },
   })
-  liveDir = lab.liveDir
+  const { storage, run } = storeRun(t, lab.origin)
   const lr = {
-    labRunner: lab.runner,
+    labRunner: lab.attach(run.id),
     runId: run.id,
     sanitizedRepoDir: lab.liveDir,
     replaySpec: spec(lab.origin),
-    broker: new RequestBroker(),
+    broker: lab.broker(() => {
+      const patched = liveGuard(lab) !== VULN
+      return {
+        status: patched ? 403 : 200,
+        headers: { 'content-type': 'application/json' },
+        body: patched ? '{"error":"forbidden"}' : '{"id":9,"tenant":"org-a"}',
+      }
+    }),
     grant: grant(lab.origin),
     storage,
     ...opts.extra,
@@ -194,9 +192,6 @@ async function trial(lr: PatchLabRetestContext, signal?: AbortSignal): Promise<G
   await runGate6LabTrial(params, lr, authorOutput, 'proposal-g6', st)
   return st
 }
-
-const liveGuard = (lab: ScriptedPatchLab): string =>
-  readFileSync(join(lab.liveDir, 'src/guard.ts'), 'utf8')
 
 test('malformed composite receipt withholds before any lab rebuild (no single-spec downgrade)', async t => {
   const { lab, lr } = await labTrial(t, { extra: { compositeReceipt: { chainId: 'c1' } as never } })
@@ -261,11 +256,10 @@ test('persisted composite lookup: malformed row and storage errors throw; single
 
 test('rollback rebuild ignores an aborted trial signal and restores the lab', async t => {
   const ac = new AbortController()
+  const { lab, lr } = await labTrial(t)
   // The run is cancelled as the forward patch swap lands (the boot container is retired): the trial goes on aborted.
-  const { lab, lr } = await labTrial(t, {
-    onContainerRemoved: container => {
-      if (container === BOOT_CONTAINER) ac.abort(new Error('run cancelled'))
-    },
+  lab.onContainerRemoved(container => {
+    if (container === BOOT_CONTAINER) ac.abort(new Error('run cancelled'))
   })
   const st = await trial(lr, ac.signal)
   assert.ok(ac.signal.aborted, 'the trial signal aborted after the forward rebuild')
@@ -276,9 +270,9 @@ test('rollback rebuild ignores an aborted trial signal and restores the lab', as
   assert.notEqual(rollback!.signal, ac.signal)
   assert.notEqual(st.reasonCode, 'rollback_desync')
   assert.ok(lab.isServing(), 'a restored lab is never quarantined')
-  assert.ok(lab.runner.getTarget(lab.runId), 'the restored lab target stays active')
+  assert.ok(lab.runner.getTarget(lr.runId), 'the restored lab target stays active')
   assert.equal(lab.launched.length, 2, 'forward swap, then the inverse rollback swap')
-  assert.equal(lab.runner.getTarget(lab.runId)?.containerName, lab.launched[1])
+  assert.equal(lab.runner.getTarget(lr.runId)?.containerName, lab.launched[1])
   assert.equal(liveGuard(lab), VULN)
   assert.ok(PATCH_AUTHOR_BUDGETS.gate6RollbackWallClockMs > 30_000)
 })
@@ -292,7 +286,7 @@ test('rollback desync withholds and quarantines the patched lab target', async t
   assert.strictEqual(lab.launches[1]!.signal, lab.launches[2]!.signal, 'one shared rollback ceiling')
   assert.equal(st.finalStatus, 'withheld')
   assert.equal(st.reasonCode, 'rollback_desync')
-  assert.equal(lab.runner.getTarget(lab.runId), undefined, 'the desynced lab target is stopped')
+  assert.equal(lab.runner.getTarget(lr.runId), undefined, 'the desynced lab target is stopped')
   assert.equal(lab.isServing(), false, 'the quarantined lab origin no longer serves the patched build')
   assert.ok(events().includes('lab.patch_rollback_quarantined'))
   assert.equal(st.gates[5]?.detail, st.dynamicRetestSummary)

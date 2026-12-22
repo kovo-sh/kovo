@@ -13,13 +13,10 @@ import test from 'node:test'
 import { desc, eq } from 'drizzle-orm'
 import type { Finding } from '../src/domain.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { sha256Hex } from '../src/server/composite-receipt.ts'
 import type { CompositeProofReceipt } from '../src/server/composite-receipt.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { applyUnifiedDiffToDirectory } from '../src/server/lab-runner.ts'
-import type { LabRunner } from '../src/server/lab-runner.ts'
 import {
   generateAndReviewPatch,
   retestCompositeChainPatch,
@@ -40,6 +37,7 @@ import { exportReportMarkdown } from '../src/server/report-export.ts'
 import { findings as findingsTable, replaySpecs, reports, retestRuns } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 import type { WorkerBackend, WorkerSessionOptions } from '../src/server/runtime/sandbox/worker-backend.ts'
+import { startScriptedPatchLab } from './helpers/scripted-patch-lab.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { verifyProofReceiptBundle } from './helpers/receipt-bundle-verify.ts'
 
@@ -117,30 +115,15 @@ function makeStubBackend(onRun?: (options?: WorkerSessionOptions) => void): Work
   }
 }
 
-function makeRepoAndLab(t: { after: (fn: () => void) => void }, origin: string) {
+/** Source repo for the patch author + a real scripted lab serving the same vulnerable tree on a loopback origin. */
+async function makeRepoAndLab(t: { after: (fn: () => void | Promise<void>) => void }) {
   const reposDir = makeTempDir('repos', t)
   const repoDir = join(reposDir, 'svc')
-  const liveDir = makeTempDir('live', t)
   mkdirSync(join(repoDir, 'src'), { recursive: true })
-  mkdirSync(join(liveDir, 'src'), { recursive: true })
   const vulnCode = 'export function downloadExport(ownerTenant: string, callerTenant: string) {\n  return { ok: true, ownerTenant }\n}\n'
   writeFileSync(join(repoDir, 'src/export.ts'), vulnCode)
-  writeFileSync(join(liveDir, 'src/export.ts'), vulnCode)
-
-  let rebuildCount = 0
-  const labRunner = {
-    rebuildWithPatch: async (_runId: string, diff: string) => {
-      rebuildCount += 1
-      applyUnifiedDiffToDirectory(liveDir, diff)
-      return {
-        targetId: 't-r4', origin, containerName: `c-r4-${rebuildCount}`, containerNames: [`c-r4-${rebuildCount}`],
-        containerIp: '127.0.0.1', internalPort: 4490, healthPath: '/health', networkName: 'net', imageName: 'img',
-        sanitizedRepoDir: liveDir, startedAt: Date.now(),
-      }
-    },
-  } as unknown as LabRunner
-
-  return { reposDir, liveDir, vulnCode, labRunner, getRebuildCount: () => rebuildCount }
+  const lab = await startScriptedPatchLab(t, { files: { 'src/export.ts': vulnCode } })
+  return { reposDir, liveDir: lab.liveDir, vulnCode, lab, origin: lab.origin }
 }
 
 function makeHttpReplaySpec(origin: string): DeclarativeReplaySpec {
@@ -431,43 +414,38 @@ function seedCompositeFinding(params: {
 // ============================================================================
 
 test('R4-H-9 Guard 1: Body-validating unpatched target with no-op patch NEVER yields fixed (inconclusive without factLog, reproduced with factLog)', async (t) => {
-  const origin = 'http://127.0.0.1:4491'
+  const { reposDir, liveDir, lab, origin } = await makeRepoAndLab(t)
   const { storage, run, asset, worker } = makeStoreWithRun(t, origin)
-  const { reposDir, liveDir, labRunner } = makeRepoAndLab(t, origin)
+  const labRunner = lab.attach(run.id)
 
   // Target strictly validates JSON request body on POST /api/v1/exports/mint (returns 400 on empty body).
   let minted = false
-  const origRebuild1 = labRunner.rebuildWithPatch.bind(labRunner)
-  labRunner.rebuildWithPatch = async (runIdArg, diffArg, sigArg) => {
+  lab.onContainerStart(() => {
     minted = false
-    return origRebuild1(runIdArg, diffArg, sigArg)
-  }
-  const makeBodyValidatingBroker = () => new RequestBroker({
-    rejectUnauthorized: false,
-    transport: async (url, _addr, _sig, opts) => {
-      const path = new URL(url).pathname
-      if (path === '/api/v1/org/directory') {
-        minted = false
-        return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenant: 'org-b', directoryToken: 'dir-nonce-orig-111' }) }
+  })
+  const makeBodyValidatingBroker = () => lab.broker(async (url, opts) => {
+    const path = new URL(url).pathname
+    if (path === '/api/v1/org/directory') {
+      minted = false
+      return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenant: 'org-b', directoryToken: 'dir-nonce-orig-111' }) }
+    }
+    if (path === '/api/v1/exports/mint') {
+      const rawBody = typeof opts?.body === 'string' ? opts.body.trim() : ''
+      if (!rawBody) {
+        return { status: 400, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: 'body_required' }) }
       }
-      if (path === '/api/v1/exports/mint') {
-        const rawBody = typeof opts?.body === 'string' ? opts.body.trim() : ''
-        if (!rawBody) {
-          return { status: 400, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: 'body_required' }) }
-        }
-        const parsed = JSON.parse(rawBody) as { exportId?: string }
-        if (parsed.exportId !== 'exp-900') {
-          return { status: 422, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: 'invalid_export_id' }) }
-        }
-        minted = true
-        return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ exportToken: 'exp-nonce-orig-222' }) }
+      const parsed = JSON.parse(rawBody) as { exportId?: string }
+      if (parsed.exportId !== 'exp-900') {
+        return { status: 422, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: 'invalid_export_id' }) }
       }
-      if (path === '/api/v1/exports/exp-900/download') {
-        if (!minted) return { status: 403, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: 'forbidden_before_mint' }) }
-        return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenantId: 'org-a', invoiceId: 'inv-100', amount: 9500 }) }
-      }
-      return { status: 404, headers: { 'content-type': 'application/json' }, body: '{}' }
-    },
+      minted = true
+      return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ exportToken: 'exp-nonce-orig-222' }) }
+    }
+    if (path === '/api/v1/exports/exp-900/download') {
+      if (!minted) return { status: 403, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: 'forbidden_before_mint' }) }
+      return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenantId: 'org-a', invoiceId: 'inv-100', amount: 9500 }) }
+    }
+    return { status: 404, headers: { 'content-type': 'application/json' }, body: '{}' }
   })
 
   // Case 1A: No factLog (request body missing from broker_exchanges) -> MUST fail closed as inconclusive/withheld, NEVER fixed/approved!
@@ -563,9 +541,9 @@ test('R4-H-9 Guard 1: Body-validating unpatched target with no-op patch NEVER yi
 // ============================================================================
 
 test('R4-H-9 Guard 2: Nonce-rotating target faithfully re-binds fresh tokens (reproduced on no-op, fixed on real fix) and fails closed when un-rebindable, redacted, browser/OOB unavailable, or 401 session-drifted', async (t) => {
-  const origin = 'http://127.0.0.1:4492'
+  const { reposDir, liveDir, lab, origin } = await makeRepoAndLab(t)
   const { storage, run, asset, worker } = makeStoreWithRun(t, origin)
-  const { reposDir, liveDir, labRunner } = makeRepoAndLab(t, origin)
+  const labRunner = lab.attach(run.id)
 
   // Target mints a fresh nonce on EVERY call to hop-1 and hop-2, and strictly validates those fresh nonces
   // on hop-2 (JSON body) and hop-3 (query param) — rejecting stale nonces with HTTP 403!
@@ -573,34 +551,31 @@ test('R4-H-9 Guard 2: Nonce-rotating target faithfully re-binds fresh tokens (re
   let activeDirNonce = ''
   let activeExpNonce = ''
   const isPatched = () => readFileSync(join(liveDir, 'src/export.ts'), 'utf8').includes('ownerTenant !== callerTenant')
-  const makeNonceValidatingBroker = () => new RequestBroker({
-    rejectUnauthorized: false,
-    transport: async (url, _addr, _sig, opts) => {
-      const parsedUrl = new URL(url)
-      if (parsedUrl.pathname === '/api/v1/org/directory') {
-        nonceSeq += 1
-        activeDirNonce = `dir-fresh-nonce-${nonceSeq}`
-        activeExpNonce = ''
-        return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenant: 'org-b', directoryToken: activeDirNonce }) }
+  const makeNonceValidatingBroker = () => lab.broker(async (url, opts) => {
+    const parsedUrl = new URL(url)
+    if (parsedUrl.pathname === '/api/v1/org/directory') {
+      nonceSeq += 1
+      activeDirNonce = `dir-fresh-nonce-${nonceSeq}`
+      activeExpNonce = ''
+      return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenant: 'org-b', directoryToken: activeDirNonce }) }
+    }
+    if (parsedUrl.pathname === '/api/v1/exports/mint') {
+      const body = typeof opts?.body === 'string' && opts.body.trim() ? JSON.parse(opts.body) as { directoryToken?: string } : {}
+      if (!activeDirNonce || body.directoryToken !== activeDirNonce) {
+        return { status: 403, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: 'stale_directory_nonce' }) }
       }
-      if (parsedUrl.pathname === '/api/v1/exports/mint') {
-        const body = typeof opts?.body === 'string' && opts.body.trim() ? JSON.parse(opts.body) as { directoryToken?: string } : {}
-        if (!activeDirNonce || body.directoryToken !== activeDirNonce) {
-          return { status: 403, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: 'stale_directory_nonce' }) }
-        }
-        nonceSeq += 1
-        activeExpNonce = `exp-fresh-nonce-${nonceSeq}`
-        return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ exportToken: activeExpNonce }) }
+      nonceSeq += 1
+      activeExpNonce = `exp-fresh-nonce-${nonceSeq}`
+      return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ exportToken: activeExpNonce }) }
+    }
+    if (parsedUrl.pathname === '/api/v1/exports/exp-900/download') {
+      const suppliedTok = Object.entries(opts?.headers ?? {}).find(([k]) => k.toLowerCase() === 'x-export-token')?.[1] ?? ''
+      if (!activeExpNonce || suppliedTok !== activeExpNonce || isPatched()) {
+        return { status: 403, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: 'forbidden_or_stale_export_token' }) }
       }
-      if (parsedUrl.pathname === '/api/v1/exports/exp-900/download') {
-        const suppliedTok = Object.entries(opts?.headers ?? {}).find(([k]) => k.toLowerCase() === 'x-export-token')?.[1] ?? ''
-        if (!activeExpNonce || suppliedTok !== activeExpNonce || isPatched()) {
-          return { status: 403, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: 'forbidden_or_stale_export_token' }) }
-        }
-        return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenantId: 'org-a', invoiceId: 'inv-100', amount: 9500 }) }
-      }
-      return { status: 404, headers: { 'content-type': 'application/json' }, body: '{}' }
-    },
+      return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenantId: 'org-a', invoiceId: 'inv-100', amount: 9500 }) }
+    }
+    return { status: 404, headers: { 'content-type': 'application/json' }, body: '{}' }
   })
 
   // Case 2A: With factLog + valueDigest on edges + no-op patch -> MUST dynamically re-bind fresh nonces
@@ -734,10 +709,7 @@ test('R4-H-9 Guard 2: Nonce-rotating target faithfully re-binds fresh tokens (re
   assert.match(oobProof.summary, /CanaryBroker|inconclusive/i)
 
   // Case 2E: Authenticated 401 session drift -> inconclusive per retest-health.ts (NEVER fixed)!
-  const driftedBroker = new RequestBroker({
-    rejectUnauthorized: false,
-    transport: async () => ({ status: 401, headers: { 'content-type': 'application/json' }, body: '{"error":"token_expired"}' }),
-  })
+  const driftedBroker = lab.broker(async () => ({ status: 401, headers: { 'content-type': 'application/json' }, body: '{"error":"token_expired"}' }))
   const driftProof = await retestCompositeChainPatch({
     receipt: seeded.compositeReceipt,
     brokerContext: {
@@ -758,41 +730,36 @@ test('R4-H-9 Guard 2: Nonce-rotating target faithfully re-binds fresh tokens (re
 // ============================================================================
 
 test('R4-H-10 Guard 3: Rejected/unmerged Gate-6 candidate patch never writes retest_runs or replay_specs.proof_receipt; newer reproduced retest wins in receipt-export and report-export', async (t) => {
-  const origin = 'http://127.0.0.1:4493'
+  const { reposDir, liveDir, lab, origin } = await makeRepoAndLab(t)
   const { storage, run, asset, worker } = makeStoreWithRun(t, origin)
-  const { reposDir, liveDir, labRunner } = makeRepoAndLab(t, origin)
+  const labRunner = lab.attach(run.id)
   const seeded = seedCompositeFinding({ storage, run, assetId: asset.id, worker, origin, withFactLog: true })
 
   // Patched lab blocks hop-3 BUT ALSO breaks the authorized baseline caller (alice gets 500) -> Gate 6 REJECTS the patch!
   let minted = false
-  const origRebuild3 = labRunner.rebuildWithPatch.bind(labRunner)
-  labRunner.rebuildWithPatch = async (runIdArg, diffArg, sigArg) => {
+  lab.onContainerStart(() => {
     minted = false
-    return origRebuild3(runIdArg, diffArg, sigArg)
-  }
+  })
   const isPatched = () => readFileSync(join(liveDir, 'src/export.ts'), 'utf8').includes('ownerTenant !== callerTenant')
-  const broker = new RequestBroker({
-    rejectUnauthorized: false,
-    transport: async (url, _addr, _sig, opts) => {
-      const path = new URL(url).pathname
-      const auth = Object.entries(opts?.headers ?? {}).find(([k]) => k.toLowerCase() === 'authorization')?.[1] ?? ''
-      if (path === '/api/v1/org/directory') {
-        if (isPatched() && auth.includes('tok-alice')) {
-          return { status: 500, headers: { 'content-type': 'application/json' }, body: '{"error":"baseline_regression"}' }
-        }
-        minted = false
-        return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenant: 'org-b', directoryToken: 'dir-nonce-orig-111' }) }
+  const broker = lab.broker(async (url, opts) => {
+    const path = new URL(url).pathname
+    const auth = Object.entries(opts?.headers ?? {}).find(([k]) => k.toLowerCase() === 'authorization')?.[1] ?? ''
+    if (path === '/api/v1/org/directory') {
+      if (isPatched() && auth.includes('tok-alice')) {
+        return { status: 500, headers: { 'content-type': 'application/json' }, body: '{"error":"baseline_regression"}' }
       }
-      if (path === '/api/v1/exports/mint') {
-        minted = true
-        return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ exportToken: 'exp-nonce-orig-222' }) }
-      }
-      if (path === '/api/v1/exports/exp-900/download') {
-        if (isPatched() || !minted) return { status: 403, headers: { 'content-type': 'application/json' }, body: '{"error":"forbidden"}' }
-        return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenantId: 'org-a', invoiceId: 'inv-100', amount: 9500 }) }
-      }
-      return { status: 404, headers: { 'content-type': 'application/json' }, body: '{}' }
-    },
+      minted = false
+      return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenant: 'org-b', directoryToken: 'dir-nonce-orig-111' }) }
+    }
+    if (path === '/api/v1/exports/mint') {
+      minted = true
+      return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ exportToken: 'exp-nonce-orig-222' }) }
+    }
+    if (path === '/api/v1/exports/exp-900/download') {
+      if (isPatched() || !minted) return { status: 403, headers: { 'content-type': 'application/json' }, body: '{"error":"forbidden"}' }
+      return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenantId: 'org-a', invoiceId: 'inv-100', amount: 9500 }) }
+    }
+    return { status: 404, headers: { 'content-type': 'application/json' }, body: '{}' }
   })
 
   const rejectedPatch = await generateAndReviewPatch({
@@ -947,8 +914,7 @@ test('R4-H-10 Guard 3: Rejected/unmerged Gate-6 candidate patch never writes ret
 // ============================================================================
 
 test('R4-H-8 Guard 4: author and full workflow decide Gate 1 host-locally and never call backend.run', async (t) => {
-  const origin = 'http://127.0.0.1:4494'
-  const { reposDir } = makeRepoAndLab(t, origin)
+  const { reposDir, origin } = await makeRepoAndLab(t)
   const observedRunIds: Array<string | undefined> = []
   const backend = makeStubBackend(opts => { observedRunIds.push(opts?.runId) })
 
