@@ -14,8 +14,6 @@ import type {
 import {
   mapTenancyExchanges,
   stampHostOrderBySeq,
-  TENANCY_EXCHANGE_LISTS,
-  TENANCY_EXCHANGE_SLOTS,
 } from '../../scripts/lib/legacy-tenancy-canary-causal.ts'
 import {
   ownFkWitnessOf,
@@ -270,6 +268,19 @@ export function corpusTenancyInput(c: PinnedCorpusCase): WithRunGrantCustody<Ten
 }
 
 const SPREAD = 10
+const EXCHANGE_SLOTS = [
+  'victimSetupExchange',
+  'beforeReadExchange',
+  'probeExchange',
+  'afterReadExchange',
+  'attackerBaselineExchange',
+] as const
+const EXCHANGE_LISTS = [
+  'anonExchanges',
+  'controlExchanges',
+  'transcript',
+  'priorRunGrants',
+] as const
 
 const spreadExchange = (x: TenancyCanaryExchange): TenancyCanaryExchange => ({
   ...x,
@@ -329,11 +340,11 @@ export function injectAfterWindow(
   hops: readonly TenancyCanaryExchange[],
 ): TenancyCanaryInput {
   const all: TenancyCanaryExchange[] = []
-  for (const k of TENANCY_EXCHANGE_SLOTS) {
+  for (const k of EXCHANGE_SLOTS) {
     const x = input[k]
     if (x !== undefined) all.push(x)
   }
-  for (const k of TENANCY_EXCHANGE_LISTS) all.push(...(input[k] ?? []))
+  for (const k of EXCHANGE_LISTS) all.push(...(input[k] ?? []))
   const past = (pick: (x: TenancyCanaryExchange) => unknown): number =>
     Math.max(0, ...all.map(pick).filter((n): n is number => typeof n === 'number')) + SPREAD
   const p = input.probeExchange

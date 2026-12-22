@@ -30,49 +30,40 @@ import {
   type CustodyArm,
 } from '../../src/server/kernel/support/typed-outcome.ts'
 
-/** The single-exchange slots of a `TenancyCanaryInput`. */
-export const TENANCY_EXCHANGE_SLOTS = [
-  'victimSetupExchange',
-  'beforeReadExchange',
-  'probeExchange',
-  'afterReadExchange',
-  'attackerBaselineExchange',
-] as const
-/** The exchange-list slots of a `TenancyCanaryInput`. */
-export const TENANCY_EXCHANGE_LISTS = [
-  'anonExchanges',
-  'controlExchanges',
-  'transcript',
-  'priorRunGrants',
-] as const
-
 /** `input` with `f` applied to every exchange it carries (slots, lists, and the own-FK witness arms). */
 export function mapTenancyExchanges(
   input: TenancyCanaryInput,
   f: (x: TenancyCanaryExchange) => TenancyCanaryExchange,
 ): TenancyCanaryInput {
-  const out: Record<string, unknown> = { ...input }
-  for (const k of TENANCY_EXCHANGE_SLOTS) {
-    const x = input[k]
-    if (x !== undefined) out[k] = f(x)
+  const i = input
+  const w = i.secondaryFkAttachWitness
+  const list = (xs: readonly TenancyCanaryExchange[] | undefined) => xs?.map(f)
+  return {
+    ...i,
+    ...(i.victimSetupExchange ? { victimSetupExchange: f(i.victimSetupExchange) } : {}),
+    ...(i.beforeReadExchange ? { beforeReadExchange: f(i.beforeReadExchange) } : {}),
+    probeExchange: f(i.probeExchange),
+    ...(i.afterReadExchange ? { afterReadExchange: f(i.afterReadExchange) } : {}),
+    ...(i.attackerBaselineExchange
+      ? { attackerBaselineExchange: f(i.attackerBaselineExchange) }
+      : {}),
+    ...(i.anonExchanges ? { anonExchanges: list(i.anonExchanges) } : {}),
+    ...(i.controlExchanges ? { controlExchanges: list(i.controlExchanges) } : {}),
+    ...(i.transcript ? { transcript: list(i.transcript) } : {}),
+    priorRunGrants: i.priorRunGrants.map(f),
+    ...(w
+      ? {
+          secondaryFkAttachWitness: {
+            ...w,
+            ownWrites: [
+              { ...w.ownWrites[0], exchange: f(w.ownWrites[0].exchange) },
+              { ...w.ownWrites[1], exchange: f(w.ownWrites[1].exchange) },
+            ],
+            controlAfterRead: f(w.controlAfterRead),
+          },
+        }
+      : {}),
   }
-  for (const k of TENANCY_EXCHANGE_LISTS) {
-    const xs = input[k]
-    if (xs !== undefined) out[k] = xs.map(f)
-  }
-  const w = input.secondaryFkAttachWitness
-  if (w !== undefined) {
-    const [a1, a2] = w.ownWrites
-    out.secondaryFkAttachWitness = {
-      ...w,
-      ownWrites: [
-        { ...a1, exchange: f(a1.exchange) },
-        { ...a2, exchange: f(a2.exchange) },
-      ],
-      controlAfterRead: f(w.controlAfterRead),
-    }
-  }
-  return out as unknown as TenancyCanaryInput
 }
 
 /**
@@ -271,7 +262,12 @@ export function tenancyCausalBucket(r: TenancyCausalReplay): string {
       return `rejected:${r.rejectCode}:${r.reason}`
     case 'unmapped': {
       const u = r.unmapped
-      const detail = u.kind === 'mode_outside_effect' ? `:${u.mode}` : u.kind === 'arm_unsealed' ? `:${u.slot}` : ''
+      const detail =
+        u.kind === 'mode_outside_effect'
+          ? `:${u.mode}`
+          : u.kind === 'arm_unsealed'
+            ? `:${u.slot}`
+            : ''
       return `unmapped:${u.kind}${detail}`
     }
     default: {

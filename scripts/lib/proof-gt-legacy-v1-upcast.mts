@@ -234,7 +234,9 @@ export function upcastLegacyV1SnapshotForOfflineReplay(raw: unknown): unknown | 
  * (causal, scenario, `header_contract`, flow, RBAC). Pure and offline: the effect judges the same hydrated input the
  * legacy replay judges, through the shared lossless mapper (typed `unmapped` whenever an arm is missing).
  */
-export function tenancyCausalReplayOfSnapshot(s: KernelInputSnapshotV1): TenancyCausalReplay | null {
+export function tenancyCausalReplayOfSnapshot(
+  s: KernelInputSnapshotV1,
+): TenancyCausalReplay | null {
   if (s.schemaVersion !== 1 || s.causal !== undefined || s.scenario !== undefined) return null
   if (s.headerContract !== undefined || kernelFamilyOf(s.oracle) !== 'tenancy_canary') return null
   return replayTenancyCanaryInput(hydrateTenancyCanaryInput(s))

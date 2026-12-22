@@ -343,7 +343,11 @@ test('v1 tenancy_canary clean twins never confirm on the causal effect (strict 0
   const read = corpusTenancyV1Input(TENANCY_READ_TP)
   const write = corpusTenancyV1Input(TENANCY_WRITE_TP)
   const twins: [string, TenancyCanaryInput, string][] = [
-    ['anon-allowed', anonAllowedTwin(read), 'rejected:causal_boundary_uncontrolled:anon_not_denied'],
+    [
+      'anon-allowed',
+      anonAllowedTwin(read),
+      'rejected:causal_boundary_uncontrolled:anon_not_denied',
+    ],
     ['missing-control', missingControlTwin(read), 'unmapped:no_anon_control'],
     ['canaryless write', canarylessWriteTwin(write), 'unmapped:no_mutation_mint'],
     [
@@ -410,7 +414,11 @@ test('non-tenancy and retired compute_expr / query_differential v1 records never
     assert.equal(upcastLegacyV1SnapshotForOfflineReplay(tagged(raw)), null, oracle)
     const c = parseProofGtCassette(cassette(`app-a-${oracle}`, true, raw), oracle)
     const { snapshot, verdict } = replayCassette(c)
-    assert.deepEqual(verdict, { kind: 'unreplayable', oracle }, 'a recorded confirm is never trusted')
+    assert.deepEqual(
+      verdict,
+      { kind: 'unreplayable', oracle },
+      'a recorded confirm is never trusted',
+    )
     assert.equal(tenancyCausalReplayOfSnapshot(snapshot), null)
   }
   // A v1 tenancy capsule whose recorded claims cite no facts reaches the mapper and fails closed (typed, never confirmed).

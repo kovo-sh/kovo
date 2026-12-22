@@ -370,7 +370,14 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     const path = join(dir, 'cassettes.jsonl')
     writeFileSync(path, jsonl(rows))
     const out = join(dir, 'compare.json')
-    const r = await run(t, ['--cassettes', path, '--compare-tenancy-causal', '--json', out, '--fail-on-fp'])
+    const r = await run(t, [
+      '--cassettes',
+      path,
+      '--compare-tenancy-causal',
+      '--json',
+      out,
+      '--fail-on-fp',
+    ])
     assert.equal(r.status, 0, r.stderr)
     const rep = readJson(out)
     assert.equal(rep.schema, 'proof_gt_tenancy_causal_compare_v1')

@@ -145,7 +145,6 @@ export function renderTenancyCausalCompare(r: TenancyCausalCompareReport): strin
   ]
   for (const [bucket, n] of Object.entries(r.legacyTpNotCausal))
     out.push(`  legacy-tp-not-causal ${bucket}: ${n}`)
-  for (const d of r.fpDecoys)
-    out.push(`FP_DECOY ${d.caseId} legacy=${d.legacy} causal=${d.causal}`)
+  for (const d of r.fpDecoys) out.push(`FP_DECOY ${d.caseId} legacy=${d.legacy} causal=${d.causal}`)
   return `${out.join('\n')}\n`
 }

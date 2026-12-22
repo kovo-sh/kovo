@@ -37,7 +37,9 @@ export function corpusTenancyV1Input(id: string): TenancyCanaryInput {
 
 /** The recorded self-contained v1 capsule of `input` (its live verdict is the legacy kernel's). */
 export const tenancyV1Snapshot = (input: TenancyCanaryInput): unknown =>
-  inlineKernelInputSnapshot(captureTenancyCanarySnapshot(input, kernel.evaluateTenancyCanary(input)))
+  inlineKernelInputSnapshot(
+    captureTenancyCanarySnapshot(input, kernel.evaluateTenancyCanary(input)),
+  )
 
 /** One `proof_gt_cassette_v1` record carrying the recorded v1 tenancy capsule of `input`. */
 export function tenancyV1Cassette(
