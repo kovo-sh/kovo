@@ -5,13 +5,15 @@
  *
  *   - Universe: the first `fork` of a run discovers the run's own lab DBs (`kovo_lab` scope, `dev.kovo.run` label,
  *     each Postgres server expanded to its sibling databases; a listing gap is `db_sibling_discovery_gap`), selects
- *     every DB the primary's env reaches ({@link selectForkDbConnections}) and starts its warm pool over that tuple
- *     (`LabUniversePort.start`), so `S_0` is frozen after boot AND after any seed adoption. No DB, an ambiguous
- *     candidate set, or an unforkable engine (`mysql` / `mariadb`) is a typed `unavailable` outcome.
- *   - DB redirection fails closed: the fork primary's env is rewritten from every live DB to its fork
- *     ({@link rewriteForkDbEnv}); an env that never names a live DB is `db_env_unrewritable`. A volume-backed SQLite
- *     primary keeps its env verbatim and mounts its own clone of the data volume with `S_0` installed over the live
- *     file path (`lab-fork-volume-clone.ts`); any other SQLite placement is `sqlite_tmpfs_unshareable`.
+ *     them ({@link selectForkDbConnections}: every Postgres database, or the one SQLite file) and starts its warm pool
+ *     over that tuple (`LabUniversePort.start`), so `S_0` is frozen after boot AND after any seed adoption. No DB, a
+ *     mixed candidate set, or an unforkable engine (`mysql` / `mariadb`) is a typed `unavailable` outcome.
+ *   - DB redirection fails closed ({@link rewriteForkDbEnv}). Postgres: the env stays verbatim and every live server
+ *     is answered by a per-fork wire proxy rewriting the `StartupMessage` database to its fork (`lab-fork-pg-route.ts`;
+ *     every attested name of the server and its `kovo-db-tap` front pinned with `--add-host`); an env value carrying
+ *     a live server IPv4 is `db_env_unrewritable`. A volume-backed SQLite primary keeps its env verbatim and mounts its
+ *     own clone of the data volume with `S_0` installed over the live file path (`lab-fork-volume-clone.ts`); any
+ *     other SQLite placement is `sqlite_tmpfs_unshareable`.
  *   - Container: the primary's own launch input (already-built image, non-root `--user`, `--cap-drop ALL`,
  *     `no-new-privileges`, `--read-only`, the run's `--internal` network) under a fresh name with NO live service
  *     alias, labelled `dev.kovo.role=fork`, named in the run's write-ahead record before `docker run`.
@@ -19,8 +21,8 @@
  *     loopback forwarder that prefixes every connection with `FORK <forkId>\n`; the proxy's `fork.sock` resolves the
  *     id only from that file. N forks run concurrently; no engine port is ever published.
  *   - Teardown (a fork's `dispose`, `disposeRun`, `disposeAll`, and every failed launch) closes the forwarder, removes
- *     the target file, reaps the container, removes its cloned volume and drops the DB fork tuple, rejecting with
- *     every failure.
+ *     the target file, reaps the container, then its wire proxies, removes its cloned volume and drops the DB fork
+ *     tuple, rejecting with every failure.
  */
 import { randomBytes } from 'node:crypto'
 import { posix } from 'node:path'
@@ -38,13 +40,13 @@ import { discoverKovoLabDbConnections } from './lab-db-scope-kovo.ts'
 import type { KovoLabDbScope } from './lab-db-scope-kovo.ts'
 import { expandPostgresSiblingDatabases } from './lab-db-postgres-siblings.ts'
 import {
-  carriesComponent,
-  envReachesPostgres,
-  type PostgresEnvValue,
-  type PostgresForkPair,
-  rewritePostgresEnvValueAcross,
-} from './lab-fork-pg-env-rewrite.ts'
-import { envDefaultsToDatabase } from './lab-fork-pg-env-slots.ts'
+  pgForkServers,
+  planPgForkRoutes,
+  startPgForkProxies,
+  stopPgForkProxies,
+} from './lab-fork-pg-route.ts'
+import type { PgForkRoute, PgForkServer, PgServerFronts } from './lab-fork-pg-route.ts'
+import type { PgWireProxyImage } from './lab-fork-pg-wire-proxy.ts'
 import {
   forkVolumeMountArgs,
   installForkSqliteSnapshot,
@@ -172,6 +174,16 @@ export type LabForkDbEnvRewrite =
       readonly liveFile: string
       readonly forkFile: string
     }
+  /**
+   * Postgres: the env stays verbatim; each live server (one entry per server container) is answered by a per-fork wire
+   * proxy that rewrites the `StartupMessage` database to its fork (`lab-fork-pg-route.ts`).
+   */
+  | {
+      readonly kind: 'pg_wire_proxy'
+      readonly env: Record<string, string>
+      readonly extraEnv: Record<string, string>
+      readonly servers: readonly [PgForkServer, ...PgForkServer[]]
+    }
   | { readonly kind: 'refused'; readonly reason: LabForkDbEnvRefusal }
 
 /** A rewrite the fork can launch with. */
@@ -203,10 +215,40 @@ const fileUnder = (file: string, dir: string): boolean => {
   )
 }
 
+/** Separators of URL / DSN syntax: a token between two of them is one path / connection component. */
+const DSN_SEPARATORS = '/;=&?:@,\'" \t\n\r'
+
+const decodeOrNull = (text: string): string | null => {
+  try {
+    return decodeURIComponent(text)
+  } catch {
+    return null // a malformed `%` escape: the component cannot be attested, so it fails closed below
+  }
+}
+
+/** Whether an un-decoded value carries `name` as one whole URL / DSN component (fails closed: any position counts). */
+function carriesComponent(value: string, name: string): boolean {
+  let token = ''
+  for (const c of `${value} `) {
+    if (!DSN_SEPARATORS.includes(c)) {
+      token += c
+      continue
+    }
+    if (token === name || decodeOrNull(token) === name) return true
+    token = ''
+  }
+  return false
+}
+
+type SqliteEnvValue =
+  | { readonly kind: 'unchanged' }
+  | { readonly kind: 'rewritten'; readonly value: string }
+  | { readonly kind: 'refused' }
+
 /**
- * Redirect the primary's env from every live DB to its fork, failing closed whenever any env value could still reach
- * a live DB. Postgres: every `(live_i -> fork_i)` pair is folded per value ({@link rewritePostgresEnvValueAcross});
- * live database names must be distinct (the rewrite selects by database component). SQLite (exactly one pair): a
+ * Redirect the primary from every live DB to its fork, failing closed whenever any env value could still reach a live
+ * DB. Postgres: the env stays verbatim and the pairs group per live server into `pg_wire_proxy` maps
+ * ({@link pgForkServers}; the launch routes each server's wire through its own proxy). SQLite (exactly one pair): a
  * booted primary's volume-backed file is `exact_volume_clone` (env verbatim, per-fork volume); attach mode rewrites
  * into a named-volume data dir the fork mounts too, or a host-staged dir ({@link LabForkSqliteHostStaged}); every
  * occurrence of the live file path names the fork file, and a value still naming the live file is refused.
@@ -220,24 +262,16 @@ export function rewriteForkDbEnv(input: {
   readonly primaryContainer: { readonly name: string; readonly id: string }
 }): LabForkDbEnvRewrite {
   const [{ live, fork }] = input.pairs
-  let rewrite: (key: string, value: string) => PostgresEnvValue
+  let rewrite: (value: string) => SqliteEnvValue
   switch (live.engine) {
     case 'mysql':
     case 'mariadb':
       return REFUSED_UNREWRITABLE
     case 'postgres': {
-      const pairs: PostgresForkPair[] = []
-      for (const pair of input.pairs) {
-        if (pair.live.engine !== 'postgres' || pair.fork.engine !== 'postgres')
-          return REFUSED_UNREWRITABLE
-        if (envDefaultsToDatabase([input.env, input.extraEnv], pair.live.database))
-          return REFUSED_UNREWRITABLE
-        pairs.push({ live: pair.live, fork: pair.fork.database })
-      }
-      const names = new Set(pairs.flatMap(p => [p.live.database, p.fork]))
-      if (names.size !== pairs.length * 2) return REFUSED_UNREWRITABLE
-      rewrite = (key, value) => rewritePostgresEnvValueAcross(key, value, pairs)
-      break
+      const servers = pgForkServers(input.pairs)
+      if (servers === null) return REFUSED_UNREWRITABLE
+      const { env, extraEnv } = input
+      return { kind: 'pg_wire_proxy', env: { ...env }, extraEnv: { ...extraEnv }, servers }
     }
     case 'sqlite': {
       if (input.pairs.length !== 1 || fork.engine !== 'sqlite') return REFUSED_UNREWRITABLE
@@ -265,7 +299,7 @@ export function rewriteForkDbEnv(input: {
         (data.kind === 'host_staged' && forkDir === data.mountDir)
       if (!inPrimary || !shared) return { kind: 'refused', reason: 'sqlite_tmpfs_unshareable' }
       const liveName = posix.basename(live.file)
-      rewrite = (_key, value) => {
+      rewrite = value => {
         const next = value.replaceAll(live.file, fork.file)
         if (carriesComponent(next, liveName)) return { kind: 'refused' }
         return next === value ? { kind: 'unchanged' } : { kind: 'rewritten', value: next }
@@ -280,7 +314,7 @@ export function rewriteForkDbEnv(input: {
   const apply = (map: Readonly<Record<string, string>>): Record<string, string> =>
     Object.fromEntries(
       Object.entries(map).map(([key, value]) => {
-        const next = rewrite(key, value)
+        const next = rewrite(value)
         switch (next.kind) {
           case 'unchanged':
             return [key, value]
@@ -335,47 +369,41 @@ export type LabForkDbSelection =
   | { readonly kind: 'unavailable'; readonly reason: 'no_lab_db' | 'db_connections_ambiguous' }
 
 /**
- * The live DBs a fork redirects. A single discovered DB is it. Several are narrowed only when every one is Postgres:
- * each DB the primary's env reaches (dry-running the env rewrite per DB, by its spec-exact URL / conninfo / env-slot
- * database components, or the libpq user-named default database) is selected, so every unselected DB is provably
- * unnamed by the env and the fork redirects all reached ones atomically. Zero reached, any DB the env may or may not
- * name (an `ambiguous` maintenance-DB value, see {@link envReachesPostgres}), two reached DBs sharing a
- * database name (the rewrite cannot tell them apart), or any non-Postgres DB among several (a code-configured SQLite
- * file is reachable without any env value): ambiguous.
+ * The live DBs a fork redirects: a single discovered DB, else every discovered DB when all are Postgres (each server's
+ * wire proxy routes whichever database a client names to its fork, so no env value is ever read to choose). A
+ * non-Postgres DB among several (a code-configured SQLite file is reachable without any env value) or a repeated
+ * `(server, database)` is ambiguous.
  */
-export function selectForkDbConnections(
-  conns: readonly DbConnection[],
-  env: Readonly<Record<string, string>>,
-  extraEnv: Readonly<Record<string, string>>,
-): LabForkDbSelection {
-  const [first] = conns
+export function selectForkDbConnections(conns: readonly DbConnection[]): LabForkDbSelection {
+  const [first, ...rest] = conns
   if (first === undefined) return { kind: 'unavailable', reason: 'no_lab_db' }
-  if (conns.length === 1) return { kind: 'selected', live: [first] }
-  const reached: DbConnection[] = []
+  if (rest.length === 0) return { kind: 'selected', live: [first] }
+  const keys = new Set<string>()
   for (const conn of conns) {
     if (conn.engine !== 'postgres')
       return { kind: 'unavailable', reason: 'db_connections_ambiguous' }
-    const reach = [envReachesPostgres(env, conn), envReachesPostgres(extraEnv, conn)]
-    if (reach.includes('ambiguous'))
-      return { kind: 'unavailable', reason: 'db_connections_ambiguous' }
-    if (reach.includes('reached') || envDefaultsToDatabase([env, extraEnv], conn.database))
-      reached.push(conn)
+    keys.add(JSON.stringify([conn.container, conn.database]))
   }
-  const [head, ...rest] = reached
-  const names = new Set(reached.map(conn => (conn.engine === 'sqlite' ? conn.file : conn.database)))
-  return head !== undefined && names.size === reached.length
-    ? { kind: 'selected', live: [head, ...rest] }
+  return keys.size === conns.length
+    ? { kind: 'selected', live: [first, ...rest] }
     : { kind: 'unavailable', reason: 'db_connections_ambiguous' }
 }
 
-/** The env and mounts one fork primary launches with (the live mounts, or the per-fork volume swapped in). */
+/**
+ * The env and mounts one fork primary launches with (the live mounts, or the per-fork volume swapped in), and its
+ * `<alias>:<ipv4>` `/etc/hosts` pins (each live Postgres name -> its per-fork wire proxy).
+ */
 export interface LabForkRunInput {
   readonly env: Record<string, string>
   readonly extraEnv: Record<string, string>
   readonly mountArgs: readonly string[]
+  readonly addHosts: readonly string[]
 }
 
-/** The fork primary's `docker run` argv: the live launch under `containerName`, unaliased, labelled `role=fork`. */
+/**
+ * The fork primary's `docker run` argv: the live launch under `containerName`, unaliased, labelled `role=fork`, with
+ * every `--add-host` pin.
+ */
 export function buildLabForkRunArgs(
   template: Pick<LabForkTemplate, 'runArgs'>,
   containerName: string,
@@ -391,7 +419,8 @@ export function buildLabForkRunArgs(
     networkIdentity: { kind: 'fork_unaliased' },
   })
   const [verb, detach, ...rest] = argv
-  return [verb, detach, '--label', `${LAB_LABELS.role}=fork`, ...rest]
+  const pins = launch.addHosts.flatMap(entry => ['--add-host', entry])
+  return [verb, detach, '--label', `${LAB_LABELS.role}=fork`, ...pins, ...rest]
 }
 
 /** The run's fork template, or `undefined` while the run has no live primary / proxy. */
@@ -462,12 +491,7 @@ export async function discoverLabForkLiveDbs(
 }
 
 type UniverseStart =
-  | {
-      readonly kind: 'ready'
-      readonly live: LabUniverseMembers
-      /** Every discovered live DB: each fork re-selects `live` against the (possibly patch-swapped) template env. */
-      readonly conns: readonly DbConnection[]
-    }
+  | { readonly kind: 'ready'; readonly live: LabUniverseMembers }
   | { readonly kind: 'unavailable'; readonly reason: LabForkUnavailableReason }
 
 /**
@@ -510,6 +534,10 @@ export interface LabForkRouterDeps {
   readonly supervisor: ContainerSupervisor
   readonly universe: Pick<LabUniversePort, 'start' | 'checkout'>
   readonly templateFor: (runId: string) => LabForkTemplate | undefined
+  /** The run's host-known fronts of a live Postgres server (its `kovo-db-tap`), by the server's attested names. */
+  readonly dbFronts: (runId: string) => PgServerFronts
+  /** The per-fork Postgres wire proxy sidecar's image. */
+  readonly pgProxyImage: PgWireProxyImage
 }
 
 /** Teardown runs after the run's lifetime may have aborted: volume removal is never cut short by it. */
@@ -579,15 +607,14 @@ export class LabForkRouter {
     const discovery = await this.#deps.discover(runId, signal)
     if (discovery.kind === 'gaps')
       return { kind: 'unavailable', reason: 'db_sibling_discovery_gap' }
-    const { conns } = discovery
-    const template = this.#deps.templateFor(runId)
-    if (template === undefined) return { kind: 'unavailable', reason: 'no_lab_target' }
-    const selected = selectForkDbConnections(conns, template.runArgs.env, template.runArgs.extraEnv)
+    if (this.#deps.templateFor(runId) === undefined)
+      return { kind: 'unavailable', reason: 'no_lab_target' }
+    const selected = selectForkDbConnections(discovery.conns)
     if (selected.kind === 'unavailable') return selected
     const { live } = selected
     const outcome = await universe.start(runId, live, exec, signal)
     return outcome.kind === 'warm'
-      ? { kind: 'ready', live, conns }
+      ? { kind: 'ready', live }
       : { kind: 'unavailable', reason: outcome.reason }
   }
 
@@ -611,14 +638,6 @@ export class LabForkRouter {
     // Read after the (possibly long) universe start: a patch swap meanwhile retargets the template.
     const template = this.#deps.templateFor(runId)
     if (template === undefined) return { kind: 'unavailable', reason: 'no_lab_target' }
-    const { env, extraEnv } = template.runArgs
-    const reselected = selectForkDbConnections(started.conns, env, extraEnv)
-    if (reselected.kind === 'unavailable') return reselected
-    if (
-      reselected.live.length !== started.live.length ||
-      reselected.live.some((conn, at) => conn !== started.live[at])
-    )
-      return { kind: 'unavailable', reason: 'db_connections_ambiguous' }
     const checkout = this.#deps.universe.checkout(runId)
     if (checkout.kind === 'unsupported') return { kind: 'unavailable', reason: checkout.reason }
     const pairs = forkDbPairs(started.live, checkout.handle.connections)
@@ -636,7 +655,7 @@ export class LabForkRouter {
             primaryContainer: template.primaryContainer,
           })
     // A booted lab primary is never host-staged, so `exact_file_mount` cannot arise here: refuse it all the same.
-    if (rewrite.kind !== 'rewritten' && rewrite.kind !== 'exact_volume_clone') {
+    if (rewrite.kind === 'refused' || rewrite.kind === 'exact_file_mount') {
       await checkout.handle.dispose()
       return {
         kind: 'unavailable',
@@ -644,7 +663,17 @@ export class LabForkRouter {
       }
     }
     const launchSignal = AbortSignal.any([signal, run.lifetime.signal])
-    const fork = await this.#launch(runId, run, template, checkout.handle, rewrite, launchSignal)
+    const planned = await planPgForkRoutes({
+      rewrite,
+      exec: this.#deps.exec,
+      networkName: template.runArgs.networkName,
+      fronts: this.#deps.dbFronts(runId),
+      signal: launchSignal,
+      drop: () => checkout.handle.dispose(),
+    })
+    if (planned.kind === 'refused') return { kind: 'unavailable', reason: planned.reason }
+    const launch = { rewrite, routes: planned.routes }
+    const fork = await this.#launch(runId, run, template, checkout.handle, launch, launchSignal)
     if (this.#runs.get(runId) !== run) {
       await fork.dispose()
       return { kind: 'unavailable', reason: 'run_disposed' }
@@ -658,13 +687,19 @@ export class LabForkRouter {
     run: ForkRun,
     template: LabForkTemplate,
     handle: LabUniverseForkHandle,
-    rewrite: Extract<LabForkDbEnvLaunch, { kind: 'rewritten' | 'exact_volume_clone' }>,
+    launch: {
+      readonly rewrite: Exclude<LabForkDbEnvLaunch, { kind: 'exact_file_mount' }>
+      readonly routes: readonly PgForkRoute[]
+    },
     signal: AbortSignal,
   ): Promise<LabForkUniverse> {
     const { docker, supervisor, volumes } = this.#deps
+    const { rewrite } = launch
     const { forkId } = handle
     const containerName = `kovo-lab-fork-${randomBytes(6).toString('hex')}`
     let named = false
+    /** Started wire proxy sidecars (each named write-ahead by its start; reaped once the fork container is gone). */
+    const proxies: string[] = []
     let forwarder: TcpServer | undefined
     let forkVolume: LabPrimaryVolume | undefined
     let teardown: Promise<void> | null = null
@@ -683,8 +718,14 @@ export class LabForkRouter {
           await step(() => closeForwarderBounded(server))
         }
         await step(() => removeLabForkTarget(template.proxyDir, forkId))
+        let containerGone = !named
         if (named)
-          await step(() => reapLabLaunchContainers(supervisor, undefined, runId, [containerName]))
+          await step(async () => {
+            await reapLabLaunchContainers(supervisor, undefined, runId, [containerName])
+            containerGone = true
+          })
+        // A wire proxy is reaped only once its fork is gone; a retained one stays named for `recoverAll`.
+        if (containerGone) await step(() => stopPgForkProxies(supervisor, runId, proxies))
         if (forkVolume) {
           const volume = forkVolume
           await step(() => removeForkVolume(docker, volume, TEARDOWN_SIGNAL))
@@ -705,7 +746,20 @@ export class LabForkRouter {
         const install = { runId, forkVolume: cloned, imageName, liveFile, forkFile }
         await installForkSqliteSnapshot(docker, install, signal)
       }
-      const argv = buildLabForkRunArgs(template, containerName, { ...rewrite, mountArgs })
+      const addHosts = await startPgForkProxies(
+        docker,
+        supervisor,
+        {
+          runId,
+          forkContainerName: containerName,
+          networkName: template.runArgs.networkName,
+          routes: launch.routes,
+          proxyImage: this.#deps.pgProxyImage,
+          signal,
+        },
+        proxies,
+      )
+      const argv = buildLabForkRunArgs(template, containerName, { ...rewrite, mountArgs, addHosts })
       writeAheadForkContainer(supervisor, runId, containerName)
       named = true
       await docker(argv, signal)
