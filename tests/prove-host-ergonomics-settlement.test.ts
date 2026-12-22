@@ -6,20 +6,17 @@
  *   - frozen `kovo.state` in proving rounds (snapshot readable, writes round-local, explore file untouched);
  *   - the retired `kovo.matrix` is no sandbox member: a script calling it fails and sends nothing;
  *   - `kovo.bind({ control, guardAnchor, guardScope })` aliases reach settlement; the static AST guard verifier is
- *     retired, so a named anchor never binds (advisory fallthrough) and no route guard auto-resolves (0 FP);
- *   - single settlement: a host-confirmed receipt persists via `persistHostConfirmedReceipt` (sub-class verbatim) and
- *     never reaches a `verifyFinding` re-replay.
+ *     retired, so a named anchor never binds (advisory fallthrough) and no route guard auto-resolves (0 FP), pinned
+ *     over the real sealed kernel (`createProveHostKernel`).
+ * Single settlement (a host-confirmed receipt persists via `persistHostConfirmedReceipt`) is pinned unmocked by
+ * `tests/coding-swarm-seam-bridge.test.ts`.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type {
-  ProofScriptOutcome,
-  RuntimeHttpRequest,
-} from '../src/server/core/ports/kovo-scan-runtime.ts'
-import type { HostConfirmedProofReceipt } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
-import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
+import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { BoundKernel, IntraTenantRbacInput } from '../src/server/kernel/index.ts'
-import { CodingProveHost, createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
+import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
+import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
   adoptRecordedValue,
   applyProveBindCall,
@@ -35,7 +32,6 @@ import {
   TENANCY_ANCHOR_DIAG_COUNTERS,
   tenancyAnchorFactsNote,
 } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
-import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import {
   NO_SMALL_DOMAIN_K6,
   NO_WIRE_AUTH_CUSTODY,
@@ -225,17 +221,15 @@ describe('RBAC: kovo.bind guard anchors never bind (retired static verifier)', (
   ) {
     const counters = new Map<string, number>()
     let seen: IntraTenantRbacInput | undefined
-    const kernel = {
-      evaluateIntraTenantRbac: (i: IntraTenantRbacInput) => {
+    // The real sealed kernel behind a pass-through recorder of the premise the host hands it (zero stubbed verdicts).
+    const real = createProveHostKernel()
+    const kernel: BoundKernel = {
+      ...real,
+      evaluateIntraTenantRbac: i => {
         seen = i
-        return {
-          confirmed: false,
-          rejectedBy: 'stub',
-          reason: 'stub',
-          oracleId: 'intra_tenant_rbac',
-        }
+        return real.evaluateIntraTenantRbac(i)
       },
-    } as unknown as BoundKernel
+    }
     const out = await settleProveIntraTenantRbac(
       {
         kernel,
@@ -259,14 +253,18 @@ describe('RBAC: kovo.bind guard anchors never bind (retired static verifier)', (
       undefined,
       undefined,
     )
-    return { out, premise: seen?.premise ?? null, counters }
+    return { out, premise: seen?.premise ?? null, kernelCalled: seen !== undefined, counters }
   }
 
   it('no route guard auto-resolves and a named kovo.bind({ guardAnchor }) falls through (0 FP)', async () => {
     const none = await settle()
+    assert.equal(none.out.confirmed, false)
+    assert.equal(none.kernelCalled, true, 'the real kernel settles the premise-less round')
     assert.equal(none.premise, null)
     const scriptGuardAnchor = { anchor: 'src/routes/teams.ts:4', scope: 'target' } as const
     const named = await settle({ scriptGuardAnchor })
+    assert.equal(named.out.confirmed, false)
+    assert.equal(named.kernelCalled, true, 'the named anchor falls through to the real kernel')
     assert.equal(named.premise, null)
     assert.equal(
       named.counters.get('coding_prove.rbac.guard_anchor_fallthrough.guard_anchor_unavailable'),
@@ -332,81 +330,5 @@ describe('RBAC: kovo.bind guard anchors never bind (retired static verifier)', (
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'missing_role_restriction_premise', JSON.stringify(out))
     assert.equal(out.failedStage, 'guard_anchor_unavailable', JSON.stringify(out))
-  })
-})
-
-describe('single settlement', () => {
-  it('a host-confirmed receipt persists its sub-class via persistHostConfirmedReceipt, never verifyFinding', async t => {
-    const outcome: ProofScriptOutcome = {
-      confirmed: true,
-      oracle: 'compute_expr',
-      round: 2,
-      reasonCode: 'kernel_confirmed',
-      receipt: {
-        round1: { vulnClass: 'cmdi', exchangeIds: ['r1-a', 'r1-p'] },
-        round2: { vulnClass: 'cmdi', exchangeIds: ['r2-a', 'r2-p'] },
-      },
-    }
-    t.mock.method(
-      CodingProveHost.prototype,
-      'runProofScriptDecisive',
-      async (): ReturnType<CodingProveHost['runProofScriptDecisive']> => ({
-        outcome,
-        probeExchangeId: 'r2-p',
-      }),
-    )
-    const receipts: HostConfirmedProofReceipt[] = []
-    const kernel = createSeamKernelPort(
-      {
-        runId: 'run-c46',
-        seam: {
-          browser: null,
-          v9CrossOriginRead: null,
-          v9CrossSiteOrigin: null,
-          v9TargetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
-          v9DbSnapshot: { kind: 'unavailable', reason: 'no_lab_db' },
-          v9PlaneCaptures: { kind: 'unavailable', reason: 'no_lab_ext' },
-          v9ForkUniverse: { kind: 'unavailable', reason: 'no_lab_fork' },
-          v9AdjudicatorTransportOf: () => () =>
-            Promise.reject(new Error('fixture: no adjudicator egress')),
-          storage: {
-            event() {},
-            run: id => ({ id, approvedPersonaIds: [] }),
-          },
-          swarmRuntime: {
-            persistSwarmLead: () => {}, // no durable run board in this harness
-            factLog: createHostFactLog(),
-            persistHostConfirmedReceipt: r => (
-              receipts.push(r),
-              { findingId: 'f-1', created: true }
-            ),
-          },
-        },
-        bump: () => undefined,
-      },
-      async () => {
-        throw new Error('Unexpected network request')
-      },
-      [ORIGIN],
-      [],
-    )
-    const out = await kernel.runProofScript({
-      oracle: 'compute_expr',
-      mode: 'cmdi',
-      script: 'await 0',
-    })
-    assert.equal(out.confirmed, true)
-    assert.equal(out.receiptId, 'f-1')
-    assert.deepEqual(
-      receipts.map(r => [r.oracle, r.vulnClass, r.exchangeIds, r.target]),
-      [
-        [
-          'compute_expr',
-          'cmdi',
-          ['r1-a', 'r1-p', 'r2-a', 'r2-p'],
-          { kind: 'probe_exchange', exchangeId: 'r2-p' },
-        ],
-      ],
-    )
   })
 })

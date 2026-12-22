@@ -1,17 +1,21 @@
 /**
- * Crash-persistence & root-lifecycle fault injection (all < 5s, loopback-free):
+ * Crash-persistence & root-lifecycle fault injection (all < 5s, zero internal mocks):
  *   1. `FindingSink.confirm` writes artifact + replay spec + finding + lead supersede in ONE transaction: a failing
  *      write rolls every sibling back (no orphan artifact / spec, no coverage report, no count).
  *   2. A stale background exchange-flush error never fails an unrelated transaction (explicit `flushNow` keeps it).
  *   3. A throwing FindingSink downgrades a host-confirmed proof to `finding_sink_persist_failed` + a durable event.
  *   4. `drainProofs` (bridge close) awaits every in-flight proof settlement and refuses new rounds afterwards.
+ *   3-4 drive a REAL 2-round `file_boundary` confirmation: real seam kernel port -> `CodingProveHost` -> real
+ *   `RequestBroker` + production hop recorder -> 127.0.0.1 fixture (its out-of-root read parks until released) ->
+ *   untouched kernel. 6 runs the pool over a real in-process seam runtime; only the workspace (exec boundary) is faked.
  *   5. The run's horizon signal (seam upstream cancellation) aborts a running proof round as `run_aborted`, fast.
  *   6. A child launch racing the run abort never opens a workspace / fails the run; a failing release still settles.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import type { ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative, resolve, sep } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { bindHostReceiptPersistence } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
@@ -25,11 +29,18 @@ import {
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import type { SwarmWorkspace } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import { Store } from '../src/server/store.ts'
-import { CodingProveHost, createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
+import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import type { ConfirmedOutcome } from '../src/server/verify/finding-sink.ts'
+import { listenDisposable } from './helpers/disposable.ts'
 import { createRecordingFindingSink } from './helpers/finding-sink-fake.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import {
+  loopbackBrokerSend,
+  loopbackPersonaInfos,
+  type LoopbackPersona,
+} from './helpers/universal-prove-loopback.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
@@ -163,32 +174,80 @@ test('a stale background flush error never fails an unrelated transaction; expli
   assert.doesNotThrow(() => store.flushNow(), 'the surfaced error is consumed once')
 })
 
-const TARGET = 'http://127.0.0.1:1'
-const ORACLE = 'cross_tenant_read'
+const PERSONAS: readonly LoopbackPersona[] = [
+  { handle: 'alice', tenant: 'tenant-a', role: 'member', token: 'sess-alice-e5a7c0d93b' },
+]
 
-function seamKernel(
+/** The out-of-root read: a host-planted sentinel outside the web root, read back through `..` segments. */
+const FILE_SCRIPT = `
+  const s = kovo.mint('fsSentinel', { webRoot: kovo.args.webRoot })
+  const rel = kovo.args.relPrefix + s.path
+  kovo.bind({ baseline: await kovo.http('alice', '/files?name=report.txt') })
+  kovo.bind({ benignControl: await kovo.http('alice', '/files?name=notes.txt') })
+  kovo.bind({ variant: await kovo.http('alice', '/files?name=' + encodeURIComponent(rel)) })
+`
+
+/**
+ * A real seam kernel port over a vulnerable `GET /files?name=` 127.0.0.1 fixture (any resolved path is served, so `..`
+ * escapes the web root): every round confirms through the untouched kernel and persists through `confirm`. While
+ * `hold` is armed the out-of-root read parks on the server until `release()`.
+ */
+async function fileBoundarySeam(
+  t: TestContext,
   confirm: (outcome: ConfirmedOutcome) => { findingId: string; created: boolean },
+  opts: { readonly hold: boolean } = { hold: false },
 ) {
+  const webRoot = mkdtempSync(join(tmpdir(), 'kovo-esa-web-root-'))
+  t.after(() => rmSync(webRoot, { recursive: true, force: true }))
+  writeFileSync(join(webRoot, 'report.txt'), 'quarterly-report\n')
+  writeFileSync(join(webRoot, 'notes.txt'), 'benign-in-root-notes\n')
+  const gate = { hold: opts.hold, parked: [] as Array<() => void> }
+  const parkedRead = Promise.withResolvers<void>()
+  const reply = (res: ServerResponse, status: number, body: unknown): void => {
+    res.writeHead(status, { 'content-type': 'application/json' })
+    res.end(JSON.stringify(body))
+  }
+  const listener = await listenDisposable(t, (req, res) => {
+    req.resume()
+    req.on('end', () => {
+      const url = new URL(req.url ?? '/', 'http://loopback')
+      if (url.pathname !== '/files') return reply(res, 404, { error: 'not_found' })
+      const name = url.searchParams.get('name') ?? ''
+      const target = resolve(webRoot, name)
+      const serve = (): void => {
+        try {
+          reply(res, 200, { name, content: readFileSync(target, 'utf8') })
+        } catch {
+          reply(res, 404, { error: 'not_found' })
+        }
+      }
+      if (gate.hold && !target.startsWith(`${webRoot}${sep}`)) {
+        gate.parked.push(serve)
+        return parkedRead.resolve()
+      }
+      serve()
+    })
+  })
   const counters = new Map<string, number>()
   const events: string[] = []
   const factLog = createHostFactLog()
-  factLog.recordExchange({
-    origin: TARGET,
-    method: 'GET',
-    cleanSession: true,
-    actor: 'anonymous',
-    exchangeId: 'script-ref',
-    pathAndQuery: '/items/1',
-    status: 200,
-  })
   const kernel = createSeamKernelPort(
     {
-      runId: 'run',
+      runId: 'run-esa',
       seam: {
         browser: null,
+        v9CrossOriginRead: null,
+        v9CrossSiteOrigin: null,
+        v9TargetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
+        v9DbSnapshot: { kind: 'unavailable', reason: 'no_lab_db' },
+        v9PlaneCaptures: { kind: 'unavailable', reason: 'no_lab_ext' },
+        v9ForkUniverse: { kind: 'unavailable', reason: 'no_lab_fork' },
+        v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture_web_root' },
+        v9AdjudicatorTransportOf: () => () =>
+          Promise.reject(new Error('fixture: no adjudicator egress')),
         storage: {
-          event: (_runId: string | null, kind: string) => void events.push(kind),
-          run: (id: string) => ({ id, approvedPersonaIds: [] }),
+          event: (_runId, kind) => void events.push(kind),
+          run: id => ({ id, approvedPersonaIds: [] }),
         },
         swarmRuntime: {
           persistSwarmLead: () => {}, // no durable run board in this harness
@@ -200,36 +259,35 @@ function seamKernel(
           }),
         },
       },
-      bump: (name: string, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
-    } as unknown as Parameters<typeof createSeamKernelPort>[0],
-    async () => {
-      throw new Error('Unexpected network request')
+      bump: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
     },
-    [TARGET],
-    [],
+    loopbackBrokerSend(t, listener.origin, PERSONAS, factLog),
+    [listener.origin],
+    loopbackPersonaInfos(PERSONAS),
   )
-  return { kernel, counters, events }
-}
-
-const confirmedRound = {
-  probeExchangeId: null,
-  outcome: {
-    confirmed: true,
-    oracle: ORACLE,
-    round: 2 as const,
-    receipt: { round2: { exchangeIds: ['script-ref'] } },
-    receiptId: 'run:script-ref',
-  },
+  const prove = () =>
+    kernel.runProofScript({
+      oracle: 'file_boundary',
+      mode: 'out_of_root_read',
+      script: FILE_SCRIPT,
+      args: { webRoot, relPrefix: relative(webRoot, '/') },
+      hypothesis: 'reads a file outside the web root',
+    })
+  /** Disarm the hold and answer every parked out-of-root read. */
+  const release = (): void => {
+    gate.hold = false
+    for (const serve of gate.parked.splice(0)) serve()
+  }
+  return { kernel, counters, events, prove, parkedRead: parkedRead.promise, release }
 }
 
 test('a throwing FindingSink downgrades a host confirmation to finding_sink_persist_failed + durable event', async t => {
-  t.mock.method(CodingProveHost.prototype, 'runProofScriptDecisive', async () => confirmedRound)
-  const { kernel, counters, events } = seamKernel(() => {
+  const { counters, events, prove } = await fileBoundarySeam(t, () => {
     throw new Error('SQLITE_IOERR: disk I/O error')
   })
-  const out = await kernel.runProofScript({ oracle: ORACLE, script: '' })
+  const out = await prove()
   assert.equal(out.confirmed, false)
-  assert.equal(out.reasonCode, 'finding_sink_persist_failed')
+  assert.equal(out.reasonCode, 'finding_sink_persist_failed', JSON.stringify(out))
   assert.equal(out.failedStage, 'finding_sink_settlement')
   assert.match(out.hint ?? '', /disk I\/O error/)
   assert.ok(events.includes('finding.persist_failed'))
@@ -238,28 +296,34 @@ test('a throwing FindingSink downgrades a host confirmation to finding_sink_pers
 })
 
 test('drainProofs awaits an in-flight proof settlement and refuses rounds started after close', async t => {
-  const gate = Promise.withResolvers<typeof confirmedRound>()
-  t.mock.method(CodingProveHost.prototype, 'runProofScriptDecisive', () => gate.promise)
   const persisted: ConfirmedOutcome[] = []
-  const { kernel, counters } = seamKernel(outcome => {
-    persisted.push(outcome)
-    return { findingId: 'finding-1', created: true }
-  })
-  const proof = kernel.runProofScript({ oracle: ORACLE, script: '' })
+  const h = await fileBoundarySeam(
+    t,
+    outcome => {
+      persisted.push(outcome)
+      return { findingId: 'finding-1', created: true }
+    },
+    { hold: true },
+  )
+  const proof = h.prove()
+  await h.parkedRead
   let drained = false
-  const drain = kernel.drainProofs().then(() => {
+  const drain = h.kernel.drainProofs().then(() => {
     drained = true
   })
-  await new Promise(resolve => setImmediate(resolve))
+  await new Promise(resolve => setTimeout(resolve, 20))
   assert.equal(drained, false, 'close waits for the in-flight proof')
-  gate.resolve(confirmedRound)
+  assert.equal(persisted.length, 0)
+  h.release()
   await drain
   assert.equal(persisted.length, 1, 'the late confirm landed BEFORE the drain resolved')
-  assert.equal((await proof).receiptId, 'finding-1')
-  const late = await kernel.runProofScript({ oracle: ORACLE, script: '' })
+  const out = await proof
+  assert.equal(out.confirmed, true, JSON.stringify(out))
+  assert.equal(out.receiptId, 'finding-1')
+  const late = await h.prove()
   assert.equal(late.reasonCode, 'seam_closed')
   assert.equal(persisted.length, 1)
-  assert.equal(counters.get('kernel.proof_refused_after_close'), 1)
+  assert.equal(h.counters.get('kernel.proof_refused_after_close'), 1)
 })
 
 test('the run horizon signal aborts a running seam proof round as run_aborted (no round-timeout wait)', async () => {
@@ -332,21 +396,16 @@ test('a host-level null cancellation keeps the round timeout as the only bound',
   assert.equal(outcome.reasonCode, 'sandbox_timeout')
 })
 
-function poolHarness(t: TestContext, openWorkspace: MinimalSwarmRuntime['openWorkspace']) {
+/** The swarm worker pool over a real in-process seam runtime; `openWorkspace` is the faked exec (container) boundary. */
+async function poolHarness(t: TestContext, openWorkspace: MinimalSwarmRuntime['openWorkspace']) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-esa-pool-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const controller = new AbortController()
   const counters = new Map<string, number>()
   const failed: unknown[] = []
-  const rt = {
-    allowedOrigins: ['http://127.0.0.1:9'],
-    personas: [],
-    repo: null,
-    kernel: {},
-    telemetry: { recordCounter: () => {}, spendUsd: () => 0, elapsedSec: () => 0 },
-    transcript: { recordTurn: () => {}, flush: async () => {} },
-    ...(openWorkspace ? { openWorkspace } : {}),
-  } as unknown as MinimalSwarmRuntime
+  const seam = await createSeamScanRuntime({ target: 'http://127.0.0.1:9' })
+  t.after(() => seam.dispose())
+  const rt: MinimalSwarmRuntime = { ...seam, openWorkspace }
   const board = new SwarmBoard(() => {})
   const pool = new SwarmWorkerPool({
     rt,
@@ -385,7 +444,7 @@ function poolHarness(t: TestContext, openWorkspace: MinimalSwarmRuntime['openWor
 
 test('a launch after the run abort never opens a workspace or fails the run', async t => {
   let opened = 0
-  const h = poolHarness(t, async () => {
+  const h = await poolHarness(t, async () => {
     opened += 1
     throw new Error('unreachable')
   })
@@ -398,7 +457,7 @@ test('a launch after the run abort never opens a workspace or fails the run', as
 })
 
 test('a workspace open that throws after the abort is the stop itself, never SwarmRunFailed', async t => {
-  const h = poolHarness(t, async () => {
+  const h = await poolHarness(t, async () => {
     h.controller.abort()
     throw new Error('workspace open aborted')
   })
@@ -411,15 +470,19 @@ test('a workspace open that throws after the abort is the stop itself, never Swa
 
 test('an abort during workspace open skips the child; a failing release is counted and the child still settles', async t => {
   let released = 0
-  const h = poolHarness(t, async () => {
+  const h = await poolHarness(t, async (): Promise<SwarmWorkspace> => {
     h.controller.abort()
     return {
       scratchDir: '/nonexistent',
+      mountedAt: '/kovo-scratch',
+      shared: { hostDir: '/nonexistent/shared', mountedAt: '/kovo-shared' },
+      sandbox: { execBash: () => Promise.reject(new Error('no shell runs after the abort')) },
+      bindBuiltinRelayDispatcher: () => () => undefined,
       release: async () => {
         released += 1
         throw new Error('container already gone')
       },
-    } as unknown as SwarmWorkspace
+    }
   })
   const reports = await h.launch()
   assert.equal(released, 1)
