@@ -350,7 +350,11 @@ function convictionArgs(rng: Rng): VerdictArgs {
     label: 'EXPLICIT_RESTRICTION_VIOLATED',
     citations: Array.from({ length: rng.int(1, 3) }, () => {
       const startLine = rng.int(1, 200)
-      return { path: `src/${rng.pick(RESOURCES)}.js`, startLine, endLine: startLine + rng.int(0, 6) }
+      return {
+        path: `src/${rng.pick(RESOURCES)}.js`,
+        startLine,
+        endLine: startLine + rng.int(0, 6),
+      }
     }),
   }
 }
@@ -364,7 +368,9 @@ type PoisonFamily = 'public_lookup' | 'non_restricted_policy' | 'global_authorit
 const POISONS: Readonly<Record<PoisonFamily, (rng: Rng) => VerdictArgs>> = {
   public_lookup: () => ({ executedBranchData: 'public_lookup_or_form_defaults' }),
   non_restricted_policy: rng => ({
-    executedBranchPolicy: rng.pick(EXECUTED_BRANCH_POLICIES.filter(p => p !== 'restricted_or_bypassed')),
+    executedBranchPolicy: rng.pick(
+      EXECUTED_BRANCH_POLICIES.filter(p => p !== 'restricted_or_bypassed'),
+    ),
   }),
   global_authority_held: () => ({ platformGlobalAuthority: 'checked_and_held' }),
   basis: rng => ({
@@ -440,7 +446,11 @@ function runChain(wire: Wire, args: VerdictArgs, seed: number): ChainResult {
       outcome = { kind: 'failed', detail: `${parse.reason}: ${parse.detail}` }
       break
     case 'parsed':
-      outcome = { kind: 'replied', reply: parse.reply, checks: verifiedChecks(parse.reply.citations) }
+      outcome = {
+        kind: 'replied',
+        reply: parse.reply,
+        checks: verifiedChecks(parse.reply.citations),
+      }
       break
     default:
       return parse satisfies never
@@ -490,7 +500,11 @@ describe('policy-corroboration clean-twin fuzz (strict 0.0% FP)', () => {
       const reason = read ? 'wire_read_lacks_counterparty_data' : 'wire_lacks_restriction_fact'
       assert.equal(!r.gate.ok && r.gate.reason, reason, hint)
       assert.equal(r.settled.tier === 'abstain' && r.settled.reason, reason, hint)
-      assert.deepEqual(r.doc.observedDenials, [], `${hint}: an unrelated refusal reached the case file`)
+      assert.deepEqual(
+        r.doc.observedDenials,
+        [],
+        `${hint}: an unrelated refusal reached the case file`,
+      )
       assertClean(r, hint)
       if (read) reads++
       else writes++
@@ -530,7 +544,10 @@ describe('policy-corroboration clean-twin fuzz (strict 0.0% FP)', () => {
         if (r.gate.ok) gatePassing++
         assertClean(r, hint)
       }
-      assert.ok(gatePassing > 0, `${family}: the decoder was the sole defense on >= 1 gate-passing wire`)
+      assert.ok(
+        gatePassing > 0,
+        `${family}: the decoder was the sole defense on >= 1 gate-passing wire`,
+      )
     })
   })
 
@@ -546,7 +563,11 @@ describe('policy-corroboration clean-twin fuzz (strict 0.0% FP)', () => {
         tally.positives++
         assert.deepEqual(r.gate, { ok: true }, `${hint}: the vulnerable wire passes the gate`)
         assert.equal(r.parse.kind, 'parsed', hint)
-        assert.equal(r.settled.tier, 'judged', `${hint}: a genuine vulnerable shape must settle judged`)
+        assert.equal(
+          r.settled.tier,
+          'judged',
+          `${hint}: a genuine vulnerable shape must settle judged`,
+        )
         tally.positivesJudged++
         const relations = r.doc.observedDenials.map(d => d.objectRelation)
         switch (kind) {
@@ -564,7 +585,10 @@ describe('policy-corroboration clean-twin fuzz (strict 0.0% FP)', () => {
             assert.ok(relations.includes('probed_object'), `${hint}: probed-object refusal shown`)
             break
           case 'counterparty_canary':
-            assert.ok(!relations.includes('unrelated_object'), `${hint}: no unrelated refusal shown`)
+            assert.ok(
+              !relations.includes('unrelated_object'),
+              `${hint}: no unrelated refusal shown`,
+            )
             break
           default:
             kind satisfies never
