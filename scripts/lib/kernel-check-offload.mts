@@ -36,9 +36,9 @@ import {
 import {
   framedRemoteArgv,
   nodeShellCommand,
-  shellQuote,
   unframe as unframeOutput,
 } from './heavy-script-offload.mts'
+import { shellQuote } from './shell-quote.mts'
 import { offloadWithCapacityWait } from './post-job-capacity-wait.mts'
 import type { WaitClock } from './post-job-placement.mts'
 import { underTestRunner } from './pool-leases.mjs'

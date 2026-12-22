@@ -8,8 +8,9 @@
  * - selected: a clean-twin script, the fuzzer, the gate lane; a confirmation-kernel file is FULL (every suite).
  * The gate's base-pinned wiring suite (`tests/pre-enqueue-clean-twin-fuzz-gate.test.ts`) was an always-on repo guard (a
  * git process over the repo for HEAD); it now reads HEAD from the git dir, so only its import closure selects it:
- * - selected: a kernel file (FULL), the base-pinned materializer, the scratch-worktree helper, a fuzzer input;
- * - not selected: a `scripts/` file outside its import closure.
+ * - selected: a kernel file (FULL), the base-pinned materializer, the kernel-lane / shell-quote leaves, a fuzzer input;
+ * - not selected: a `scripts/` file outside its import closure, including the static-ratchet runner, the heavy-script
+ *   offload and the scratch-worktree helper (the lane reads `kernel-lane.mts` / `shell-quote.mts`, never their hubs).
  * Every probe reads this one unchanged checkout, so they share one import-graph + repo-guard session (built once).
  *
  * Each pinned suite's membership reads only its OWN repo-guard entry (`reasons`: always-on; `edges`: its forward edges)
@@ -118,13 +119,21 @@ test('the gate wiring suite is no repo guard: a kernel, materializer or fuzzer-i
   )
   for (const file of [
     'scripts/lib/base-pinned-grader.mts',
-    'scripts/lib/with-scratch-worktree.mts',
+    'scripts/lib/kernel-lane.mts',
+    'scripts/lib/shell-quote.mts',
     'scripts/kernel-clean-twin-fuzzer.mts',
     'scripts/lib/clean-twin-mutator.mts',
   ]) {
     const r = selects(file, FUZZ_GATE)
     assert.equal(r.selected, true, `${file}: ${r.how}`)
   }
-  const unrelated = selects('scripts/arena-race.ts', FUZZ_GATE)
-  assert.equal(unrelated.selected, false, unrelated.how)
+  for (const file of [
+    'scripts/arena-race.ts',
+    'scripts/lib/pre-enqueue-static-ratchets.mts',
+    'scripts/lib/heavy-script-offload.mts',
+    'scripts/lib/with-scratch-worktree.mts',
+  ]) {
+    const r = selects(file, FUZZ_GATE)
+    assert.equal(r.selected, false, `${file}: ${r.how}`)
+  }
 })

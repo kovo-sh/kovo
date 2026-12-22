@@ -35,7 +35,7 @@ import { git } from './merge-batch-default-gate.mts'
 import { GATE_SUMMARY_RE } from './merge-train-red-lock.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { parseFailedPhases } from './merge-gate-phases.mts'
-import { KERNEL_MANIFEST_REL, kernelLaneFilesTouched } from './pre-enqueue-static-ratchets.mts'
+import { KERNEL_MANIFEST_REL, kernelLaneFilesTouched } from './kernel-lane.mts'
 import { computeImpactedTests } from './test-impact.ts'
 
 /**

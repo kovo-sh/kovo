@@ -20,11 +20,10 @@ import {
   type UnplacedCause,
   withLocalPostJobLock,
 } from './post-job-remote-offload.mts'
+import { shellQuote } from './shell-quote.mts'
 
 type Env = Record<string, string | undefined>
 const STDOUT_FRAME = 'KOVO_REMOTE_STDOUT_B64 '
-
-export const shellQuote = (v: string): string => `'${v.replace(/'/g, `'\\''`)}'`
 
 /** `node <args...>` as one POSIX shell command (each arg single-quoted). */
 export const nodeShellCommand = (args: readonly string[]): string =>

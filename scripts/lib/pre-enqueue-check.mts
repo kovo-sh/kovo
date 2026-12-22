@@ -21,7 +21,7 @@ import {
   spawnSyncExit,
 } from './merge-infra-verdict.mts'
 import { PRE_ENQUEUE_REMOTE_TIMEOUT_MS, parseShardTestList } from './gate-batch-dispatch.mts'
-import { shellQuote } from './heavy-script-offload.mts'
+import { shellQuote } from './shell-quote.mts'
 import { isLocalNodeDisabled } from './post-job-remote-offload.mts'
 import { forkDiff } from './pre-enqueue-remote-plan.mts'
 import { LOCAL_BUILDINFO } from './incremental-tsc.mts'
