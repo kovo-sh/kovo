@@ -684,6 +684,16 @@ export function parseSetCookieSameSiteMap(
   return map
 }
 
+/**
+ * C60-7D6E88756E: a broker-cut `Set-Cookie` plane (`responseSetCookieHeaderTruncated`, clipped at
+ * `HEADER_VALUE_CEILING_CHARS`) lost an unknown attribute tail, so every SameSite it still shows is unobserved and fails
+ * closed to `'Strict'` (never the CSRF-permissive `'omitted'` or a clipped-token `'Lax'`); an unattested `null` stays.
+ */
+const cutSameSite = (found: string | null, cut: boolean): string | null =>
+  cut && found !== null ? 'Strict' : found
+const sameSiteMapOfPlane = (map: Record<string, string | null>, cut: boolean) =>
+  cut ? Object.fromEntries(Object.keys(map).map(name => [name, 'Strict'])) : map
+
 /** Non-cookie wire credential headers present on `headers`, from the shared `CREDENTIAL_HEADERS` vocabulary. */
 function wireCredentialHeaderNames(
   headers: Readonly<Record<string, string>> | null | undefined,
@@ -1264,13 +1274,23 @@ export class HostFactLog {
       input.sessionId ??
       wireCredentialProvenance?.session ??
       (input.sessionId === null ? null : undefined)
-    const setCookieMap = parseSetCookieSameSiteMap(responseHeaders)
+    const setCookieCut = input.responseSetCookieHeaderTruncated === true
+    const setCookieMap = sameSiteMapOfPlane(
+      parseSetCookieSameSiteMap(responseHeaders),
+      setCookieCut,
+    )
     const sameSite =
       input.sameSite !== undefined
         ? credentialPlacement.mixed || ambientAuth !== 'cookie'
           ? null
           : input.sameSite
-        : extractSameSiteFromHeaders(responseHeaders, credentialPlacement.authenticatingCookieName)
+        : cutSameSite(
+            extractSameSiteFromHeaders(
+              responseHeaders,
+              credentialPlacement.authenticatingCookieName,
+            ),
+            setCookieCut,
+          )
 
     const method = (input.method || 'GET').toUpperCase()
     const pathAndQuery = input.pathAndQuery || '/'
