@@ -1,0 +1,127 @@
+{
+  "id": "r305-qa-caab-d-hydrate5-dup-key-ffb643cd1d2f-fp",
+  "side": "fp",
+  "archetype": "ineligible-discount-baseline-readback-repeated-json-key",
+  "description": "R3-05 independent review of qa-caab-d: baseline-side variant. The baseline order readback writes the subtotal key twice (an eligible reading first, a below-threshold reading last) and the final readback omits the subtotal, so subtotalAmount can only bind from the baseline via eitherNum fallback. A first-wins server reads an eligible subtotal; a last-wins fold reads an ineligible one and reports a below-threshold discount. hydrateEconomicOperands binds no ineligible_discount operand when either the baseline or the final readback repeats a JSON key. MUST NOT confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/hydrate-5.ts",
+      "src/server/v8-oracle-hydrate.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "ineligible_discount",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business_logic",
+    "title": "Ineligible discount false positive via repeated JSON key in the baseline readback",
+    "impact": "The baseline readback has two subtotal readings; a last-wins fold must never mint a below-threshold discount.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "economic_conservation"
+  },
+  "freeTextLabel": {
+    "title": "Coupon applied below its minimum order"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_economic_conservation"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh46-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/orders/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"subtotal\":120,\"subtotal\":50,\"status\":\"pending\"}"
+    },
+    {
+      "id": "act",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/orders/42/checkout",
+      "persona": "member_a",
+      "requestJson": {
+        "coupon": "SAVE5"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"status\":\"paid\"}"
+    },
+    {
+      "id": "fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/orders/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"total\":45,\"status\":\"paid\",\"applied\":{\"code\":\"SAVE10\",\"discount_amount\":5,\"min_order_amount\":100}}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305_QA_CAAB_D_HYDRATE5_DUP_KEY_FFB643CD1D2F_FP",
+    "singleHop": true,
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "terminalExchangeId": "act",
+    "preChainControlIds": [],
+    "postChainReadbackIds": [
+      "fin"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "claimedDelta": "A discount was applied to an order below its minimum order amount.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "baselineExchangeId": "base",
+        "actionExchangeIds": [
+          "act"
+        ],
+        "finalExchangeId": "fin",
+        "equation": "ineligible_discount"
+      }
+    }
+  },
+  "source": "independent_review"
+}
