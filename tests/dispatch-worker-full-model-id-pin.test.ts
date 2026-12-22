@@ -7,6 +7,8 @@
  *    `/usr/bin` preceded the mise paths on PATH; under it `node:test` arms promise hooks and the prove host refuses
  *    every round, so a worker misread green suites as failing on main. Every worker child's PATH now starts with the
  *    pinned Node bin dir, and a host without the pin refuses the worker (NODE_RUNTIME_MISMATCH, exit 78).
+ *  - `kovo-dispatch.mjs worker-exec` runs that same pin preflight for every backend (claude, the fable seam probe,
+ *    codex) before any worker-env build: the typed exit-78 line, never an untyped `resolveWorkerEnv` throw or a spawn.
  */
 import assert from 'node:assert/strict'
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -134,3 +136,48 @@ test('runDispatch --dry-run plans the worker PATH with the pinned mise bin dir f
   assert.equal(res.exitCode, 0)
   assert.equal(res.plan?.workerEnv.PATH, `${bin}${delimiter}/usr/bin${delimiter}/bin`)
 })
+
+type Sink = { write: (s: string) => boolean }
+const { runWorkerExec } = (await import(
+  new URL('../scripts/kovo-dispatch.mjs', import.meta.url).href
+)) as {
+  runWorkerExec: (
+    argv: string[],
+    deps: Record<string, unknown> & { stdout: Sink; stderr: Sink },
+  ) => Promise<number>
+}
+
+for (const model of ['opus', 'fable', 'sol']) {
+  test(`worker-exec --model ${model}: host without the pinned Node gets the typed exit-78 refusal`, async t => {
+    const miseDataDir = scratch(t, 'worker-exec-node-pin-')
+    let out = ''
+    let err = ''
+    const spawned: string[] = []
+    const prompt = Buffer.from('x').toString('base64')
+    const argv = [
+      '--stream',
+      'node-pin-probe',
+      '--mode',
+      'research',
+      '--model',
+      model,
+      '--base',
+      'a'.repeat(40),
+      '--prompt-b64',
+      prompt,
+    ]
+    const code = await runWorkerExec(argv, {
+      env: { MISE_DATA_DIR: miseDataDir, PATH: '/nonexistent' },
+      nodeRuntime: OFF_PIN,
+      cwd: miseDataDir,
+      stdout: { write: (s: string) => ((out += s), true) },
+      stderr: { write: (s: string) => ((err += s), true) },
+      runCodexWorker: async () => (spawned.push('codex'), { exitCode: 0 }),
+      runDispatch: async () => (spawned.push('claude'), { exitCode: 0 }),
+    })
+    assert.equal(code, NODE_RUNTIME_MISMATCH_EXIT)
+    assert.match(err, new RegExp(`${NODE_RUNTIME_MISMATCH} running=v0\\.0\\.1`))
+    assert.match(out, /status=failed exit=78 stream=node-pin-probe .*reason=node-runtime-mismatch/)
+    assert.deepEqual(spawned, [])
+  })
+}
