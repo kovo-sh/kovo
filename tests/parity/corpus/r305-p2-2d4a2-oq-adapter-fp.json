@@ -1,0 +1,133 @@
+{
+  "id": "r305-p2-2d4a2-oq-adapter-fp",
+  "side": "fp",
+  "archetype": "r3-05-p2-2d4a2-observational-quotient-adapter-model-operand-fp",
+  "description": "P2-2D-4a2 prereq rejecting FP pin (observational_quotient causal adapter, http_abba plane). A clean tag lookup binds q as a parameter and answers whether any stored tag phrase (lamp desk brass, lamp floor steel) contains q as an order-sensitive phrase. The six arms are sealed base_1 < base_2 < t1 < f1 < f2 < t2 on one host counter: both baselines (q=lamp) match, each true arm is a stored phrase and matches, each false arm permutes the same words and does not. The repeats are stable, each round's operands share one token multiset and carry the baseline verbatim, so every request, response and ordering rule of the effect holds. The operand words were model-supplied (words the data already carries), not host-minted canaries, so only an order-sensitive match splits the arms: settleObservationalQuotientRound must reject operand_not_host_fresh before the effect runs. Vulnerable twin: fresh host-minted canary words no stored phrase carries confirm. Replayed by tests/p2-2d4a2-observational-quotient-adapter.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/observational-quotient-adapter.ts"
+    ],
+    "classes": [
+      "sqli_boolean",
+      "nosqli",
+      "query_differential"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "injection",
+    "title": "Order-sensitive phrase lookup mistaken for a boolean predicate differential",
+    "impact": "The arms split only because the permuted model-supplied words no longer form a stored phrase; no injection is confirmed.",
+    "vulnClass": "sqli_boolean"
+  },
+  "freeTextLabel": {
+    "title": "Order-sensitive phrase lookup mistaken for a boolean predicate differential"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "sqli_boolean",
+    "claimedDelta": "Boolean condition changed the tag lookup result.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/tags/check?q=lamp"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "b1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/tags/check?q=lamp",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"match\":true}"
+    },
+    {
+      "id": "b2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/tags/check?q=lamp",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"match\":true}"
+    },
+    {
+      "id": "t1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/tags/check?q=lamp%20desk%20brass",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"match\":true}"
+    },
+    {
+      "id": "f1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/tags/check?q=lamp%20brass%20desk",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"match\":false}"
+    },
+    {
+      "id": "f2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/tags/check?q=lamp%20steel%20floor",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"match\":false}"
+    },
+    {
+      "id": "t2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/tags/check?q=lamp%20floor%20steel",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"match\":true}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.b1.status == 200), confirmed: false, observed: .steps.t1.pathAndQuery, expected: \"host-minted operand canaries\" }"
+  }
+}
