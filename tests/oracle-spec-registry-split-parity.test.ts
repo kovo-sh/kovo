@@ -49,6 +49,7 @@
  * `resource_scoped_rbac` mode (equal-role pairs that each dominate the other) compiles with it, not the ranked one.
  * The PULSE4 step_up_bypass `effect` param summary listing every legal effect value re-pinned protocol_state.
  * The PULSE9 step_up_bypass `effect` summary naming the in_session / session_elevation contracts re-pinned it again.
+ * The P27-KU4 `exported_artifact_download` route (credential-free export download) adds its own row.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -78,6 +79,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:auth_state_machine', 'ed926a2a6c2f0d68'],
   ['route:header_contract', '55baf0cf14b9b6b8'],
   ['route:missing_authentication', '348ac3dce082a00e'],
+  ['route:exported_artifact_download', '1834e9369dd068bf'],
   ['route:anti_abuse_parity', '603097619b6d8287'],
   ['route:signed_url_upload_policy', '54c9602928aa9c8b'],
   ['route:egress_exfil', 'fc4a3dca9290be07'],
@@ -100,7 +102,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '22126265e19799aa'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '3478f86cadc88a5fbbea3ca28fe43909ffb7342018f47961917cf3bec1980073'
+const PRE_SPLIT_REGISTRY_SHA256 = '18136b8a23b95cb2ad4e526baed2af401b37c6df777fb63de5e534b8f9e3aab9'
 
 describe('oracle-spec-registry AuthZ row split: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

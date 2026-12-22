@@ -7,18 +7,14 @@
  *   - {@link freezePgForkServers}: once per run, before any DB fork is minted, each live server of the universe is
  *     inspected on the live network (its host-known fronts folded in) and frozen into its `S_0` volume;
  *     {@link dropPgForkServers} removes them when the run is disposed.
- *   - {@link pgForkSharesLiveMount}: a primary mounting a PostgreSQL socket dir or a live server's mount source is
- *     refused (`db_env_unrewritable`).
+ *   - {@link pgForkSharesLiveMount}: a primary mounting a PostgreSQL socket dir or a live server's mount source (as
+ *     the host stores it: canonical paths, inspected volumes; `lab-fork-pg-mounts.ts`) is refused (`db_env_unrewritable`).
  *   - {@link pgForkConnections}: the fork's DB connections, each live member's own database on its server's clone.
  */
 import { LAB_PROXY_IMAGE_ENV } from './lab-proxy-spec.ts'
 import type { AttachMount } from './lab-attach-fork-launch.ts'
-import {
-  dropPgServerS0,
-  freezePgServerS0,
-  hasSharedPgMount,
-  inspectPgServerSpec,
-} from './lab-fork-pg-server.ts'
+import { hasSharedPgMount } from './lab-fork-pg-mounts.ts'
+import { dropPgServerS0, freezePgServerS0, inspectPgServerSpec } from './lab-fork-pg-server.ts'
 import type {
   ForkPgIsolation,
   LabForkRelayImage,
@@ -40,8 +36,9 @@ export type PgForkRunServers =
   | { readonly kind: 'frozen'; readonly servers: readonly [PgServerS0, ...PgServerS0[]] }
 
 /**
- * Freeze every live server of a selected universe (each grouped by container, first member's identity): none unless
- * every member is PostgreSQL. A failure drops every `S_0` frozen so far before it rejects.
+ * Freeze every live server of a selected universe (each grouped by container, inspected through its first member's
+ * identity, every member's identity attested to the freeze): none unless every member is PostgreSQL. A failure drops
+ * every `S_0` frozen so far before it rejects.
  */
 export async function freezePgForkServers(
   io: PgForkIo,
@@ -53,16 +50,20 @@ export async function freezePgForkServers(
     readonly signal: AbortSignal
   },
 ): Promise<PgForkRunServers> {
-  const servers = new Map<string, PgLiveConnection>()
+  const servers = new Map<string, [PgLiveConnection, ...PgLiveConnection[]]>()
   for (const conn of input.live) {
     if (conn.engine !== 'postgres') return { kind: 'none' }
-    if (!servers.has(conn.container)) servers.set(conn.container, { ...conn, engine: 'postgres' })
+    const identity: PgLiveConnection = { ...conn, engine: 'postgres' }
+    const group = servers.get(conn.container)
+    if (group === undefined) servers.set(conn.container, [identity])
+    else group.push(identity)
   }
   const frozen: PgServerS0[] = []
   try {
-    for (const live of servers.values()) {
-      const spec = await inspectPgServerSpec(io.exec, { ...input, live })
-      frozen.push(await freezePgServerS0(io, { runId: input.runId, spec, signal: input.signal }))
+    for (const identities of servers.values()) {
+      const spec = await inspectPgServerSpec(io.exec, { ...input, live: identities[0] })
+      const { runId, signal } = input
+      frozen.push(await freezePgServerS0(io, { runId, spec, identities, signal }))
     }
   } catch (err) {
     await dropAll(io, input.runId, frozen).catch((dropErr: unknown) => {
@@ -93,15 +94,18 @@ async function dropAll(io: PgForkIo, runId: string, frozen: readonly PgServerS0[
 
 /** Whether a fork primary with `primaryMounts` could reach any frozen live server over a shared mount or socket dir. */
 export function pgForkSharesLiveMount(
+  io: PgForkIo,
   primaryMounts: readonly AttachMount[],
   servers: readonly PgServerS0[],
-): boolean {
+  signal: AbortSignal,
+): Promise<boolean> {
   const live = servers.map(s0 => s0.spec)
-  return hasSharedPgMount(
+  return hasSharedPgMount(io.exec, {
     primaryMounts,
-    live.flatMap(spec => spec.mounts),
-    live.flatMap(spec => spec.socketDirs),
-  )
+    livePgMounts: live.flatMap(spec => spec.mounts),
+    unixSocketDirs: live.flatMap(spec => spec.socketDirs),
+    signal,
+  })
 }
 
 /**

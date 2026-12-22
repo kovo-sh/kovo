@@ -7,11 +7,14 @@
  *   - {@link inspectPgServerSpec}: the live server as the engine and the server attest it: image, `SHOW port`,
  *     `SHOW data_directory` (owner `uid:gid`, never root), `SHOW unix_socket_directories`, its mounts, and every DNS
  *     name it (and each host-known front of it, a booted lab's `kovo-db-tap`) answers on the live network.
- *   - {@link freezePgServerS0}: once per live server per run, `pg_dumpall --no-role-passwords` (no superuser needed:
- *     roles, every sibling database) restored into a labelled `S_0` data volume by a `--rm --network none` init
- *     container on the server's own image (`initdb` as `kovo_bootstrap_su` with `trust` auth, so the dump's
- *     `CREATE ROLE postgres` never collides and any MD5 / SCRAM / password client is admitted without `pg_authid`).
- *   - {@link startForkPgIsolation}: a fresh `kovo-lab-forknet-<hex>` `--internal` bridge and, per server, a volume
+ *   - {@link freezePgServerS0}: once per live server per run, `pg_dumpall` (roles, every sibling database) restored
+ *     into a labelled `S_0` data volume by a `--rm --network none` init container on the server's own image, which
+ *     then installs the live `pg_hba.conf` (`lab-fork-pg-hba.ts`): the clone admits exactly whom the live server
+ *     admits. Role password hashes ride the dump when the live identity reads `pg_authid`; otherwise each attested
+ *     identity's own password is set on its role (every other role keeps none, so no password method admits it).
+ *     The clone's `initdb` runs as the live bootstrap role (its grants restore as live), local `trust` only offline.
+ *   - {@link startForkPgIsolation}: a fresh `kovo-lab-forknet-<hex>` `--internal` bridge (`inhibit_ipv4`: no gateway
+ *     address, so no host service answers on it) and, per server, a volume
  *     clone of `S_0` served by a hardened container ONLY on that bridge (non-root, `--cap-drop ALL`,
  *     `no-new-privileges`, `--read-only`) answering every attested live name with `--network-alias`.
  *   - {@link startForkIngressRelay}: ONE hardened `role=relay` TCP forwarder on the live network (optionally publishing a
@@ -20,8 +23,8 @@
  *   - Every container and volume is named in the run's write-ahead record before it is created; the bridge carries the
  *     run's `dev.kovo.lab` / `dev.kovo.run` labels from its atomic creation (`ContainerSupervisor.recover` reaps it by
  *     label). {@link stopForkPgIsolation} reaps every resource the ledger holds, whatever step failed.
- *   - {@link hasSharedPgMount}: a fork whose primary mounts a PostgreSQL socket dir or shares a mount source with a
- *     live server could reach it over a unix socket: the caller refuses it.
+ *   - A fork whose primary shares a socket dir or mount source with a live server is refused by the caller
+ *     (`lab-fork-pg-mounts.ts`).
  */
 import { randomBytes } from 'node:crypto'
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -33,6 +36,7 @@ import type { ContainerSupervisor } from '../sandbox/container-supervisor.ts'
 import { sqlRunner } from './db-plant.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import { authEnv } from './db-plant-read-session.ts'
+import { assertNetworkIndependentHba } from './lab-fork-pg-hba.ts'
 import { forgetAttachForkArtifact, writeAheadAttachFork } from './lab-attach-fork-launch.ts'
 import type { AttachMount } from './lab-attach-fork-launch.ts'
 import { shortId } from './lab-db-anchor.ts'
@@ -92,7 +96,16 @@ export interface PgServerSpec {
   readonly mounts: readonly AttachMount[]
   /** Every DNS name the server and its fronts answer on the live network (sorted, plain host aliases). */
   readonly aliases: readonly string[]
+  /** The live bootstrap superuser's name (`pg_roles` oid 10): the clone's own bootstrap role, as on the live server. */
+  readonly bootstrapRole: string
+  /** Where the clone's role passwords come from (the live identity's `pg_authid` read privilege decides). */
+  readonly rolePasswords: PgRolePasswords
+  /** The live `pg_hba.conf` (`SHOW hba_file`), verbatim and network-independent: the clone installs it. */
+  readonly hba: string
 }
+
+/** The dump's own role password hashes (the live identity reads `pg_authid`), or each attested identity's password. */
+type PgRolePasswords = { readonly kind: 'dumped_hashes' } | { readonly kind: 'attested_identities' }
 
 /** A live server's frozen `S_0` data volume. */
 export interface PgServerS0 {
@@ -229,6 +242,20 @@ export async function inspectPgServerSpec(
     await runAdmitted(exec, ['exec', live.container, 'stat', '-c', '%u:%g', dataDirectory], signal)
   ).trim()
   const user = assertValidNonRootNumericUser(owner, 'lab fork pg data directory owner')
+  const hbaFile = assertPlainPath(await show('hba_file'), 'hba_file')
+  const hbaText = await runAdmitted(exec, ['exec', live.container, 'cat', '--', hbaFile], signal)
+  const hba = assertNetworkIndependentHba(hbaText, `${live.container}:${hbaFile}`)
+  const authidSql = "SELECT has_table_privilege('pg_catalog.pg_authid', 'SELECT')"
+  const authid = (await sql(authidSql, 'read', signal)).trim()
+  if (authid !== 't' && authid !== 'f')
+    throw new Error(`lab fork pg: pg_authid privilege answered ${JSON.stringify(authid)}`)
+  const bootstrapRole = (
+    await sql('SELECT rolname FROM pg_roles WHERE oid = 10', 'read', signal)
+  ).trim()
+  if (bootstrapRole === '' || bootstrapRole.includes('\n') || bootstrapRole.includes('\0'))
+    throw new Error(`lab fork pg: bootstrap role answered ${JSON.stringify(bootstrapRole)}`)
+  const rolePasswords: PgRolePasswords =
+    authid === 't' ? { kind: 'dumped_hashes' } : { kind: 'attested_identities' }
   const mounts = mountsOf(doc)
   // The most specific live mount covering the data directory (the clone volume replaces exactly that mount).
   let covering: string | null = null
@@ -247,25 +274,90 @@ export async function inspectPgServerSpec(
     socketDirs,
     mounts,
     aliases: [...aliases].sort(),
+    bootstrapRole,
+    rolePasswords,
+    hba,
   }
 }
 
-/** Where the restore init container reads the dump. */
+/** Where the restore init container reads the dump and the live client authentication file. */
 const S0_DUMP_TARGET = '/kovo-pg-s0.sql'
-/** The fork server's bootstrap superuser: never a dumped role, so the dump's `CREATE ROLE`s all apply. */
-const S0_BOOTSTRAP_SUPERUSER = 'kovo_bootstrap_su'
+const S0_HBA_TARGET = '/kovo-pg-hba.conf'
 
-/** The init container's script (paths and port ride `--env`, never spliced into the script). */
+/**
+ * The init container's script (paths, port and the bootstrap role ride `--env`, never spliced into the script):
+ * `initdb` as the live bootstrap role (so the dump's `GRANTED BY` grantors hold the same implicit ADMIN they hold live)
+ * with local `trust` on a `/tmp` socket only and no TCP listener, restore, then install the live `pg_hba.conf`.
+ */
 const S0_RESTORE_SCRIPT = [
   'set -eu',
-  `initdb --username=${S0_BOOTSTRAP_SUPERUSER} --auth=trust --pgdata="$KOVO_PGDATA" >/dev/null`,
-  "printf '%s\\n' 'host all all all trust' >> \"$KOVO_PGDATA/pg_hba.conf\"",
+  'initdb --username="$KOVO_PGSU" --auth-local=trust --auth-host=scram-sha-256 ' +
+    '--pgdata="$KOVO_PGDATA" >/dev/null',
   'pg_ctl --pgdata="$KOVO_PGDATA" --wait --silent ' +
     '--options="-c listen_addresses=\'\' -c unix_socket_directories=/tmp -p $KOVO_PGPORT" start',
   'psql --no-psqlrc --quiet --set=ON_ERROR_STOP=1 --host=/tmp --port="$KOVO_PGPORT" ' +
-    `--username=${S0_BOOTSTRAP_SUPERUSER} --dbname=postgres --file=${S0_DUMP_TARGET} >/dev/null`,
+    `--username="$KOVO_PGSU" --dbname=postgres --file=${S0_DUMP_TARGET} >/dev/null`,
+  `cp ${S0_HBA_TARGET} "$KOVO_PGDATA/pg_hba.conf"`,
   'pg_ctl --pgdata="$KOVO_PGDATA" --wait --silent --mode=fast stop',
 ].join('\n')
+
+const sqlIdent = (name: string): string => `"${name.replaceAll('"', '""')}"`
+const sqlLiteral = (value: string): string => `'${value.replaceAll("'", "''")}'`
+
+/**
+ * The dump without its one `CREATE ROLE <bootstrap>;` (pg_dumpall emits every role's; the clone's `initdb` already
+ * made the bootstrap role, whose `ALTER ROLE` still applies): it must sit in the roles section, before the first
+ * `\connect`, else the dump is not one this restore understands and it throws.
+ */
+function withoutBootstrapCreate(dump: string, bootstrapRole: string): string {
+  const lines = dump.split('\n')
+  const connect = lines.findIndex(line => line.startsWith('\\connect '))
+  const forms = new Set([
+    `CREATE ROLE ${bootstrapRole};`,
+    `CREATE ROLE ${sqlIdent(bootstrapRole)};`,
+  ])
+  const at = lines.findIndex((line, i) => (connect < 0 || i < connect) && forms.has(line))
+  if (at < 0) throw new Error(`lab fork pg: the dump never creates bootstrap role ${bootstrapRole}`)
+  return [...lines.slice(0, at), ...lines.slice(at + 1)].join('\n')
+}
+
+/**
+ * The SQL the restore runs after the dump: each attested identity's password on its role (`attested_identities`:
+ * the dump carries none). Two identities of one role with different passwords cannot both be the live one: it throws.
+ */
+function s0EpilogueSql(spec: PgServerSpec, identities: readonly PgLiveConnection[]): string {
+  const passwords = new Map<string, string>()
+  for (const identity of identities) {
+    if (identity.container !== spec.live.container)
+      throw new Error(`lab fork pg: identity ${identity.user} is not on ${spec.live.container}`)
+    switch (identity.auth.kind) {
+      case 'container_local':
+        continue
+      case 'password_env': {
+        const { password } = identity.auth
+        const prior = passwords.get(identity.user)
+        if (password.includes('\u0000') || (prior !== undefined && prior !== password))
+          throw new Error(`lab fork pg: role ${identity.user} has no single attested password`)
+        passwords.set(identity.user, password)
+        continue
+      }
+      default:
+        assertNever(identity.auth)
+    }
+  }
+  const statements = ['SET standard_conforming_strings = on;']
+  switch (spec.rolePasswords.kind) {
+    case 'dumped_hashes':
+      break
+    case 'attested_identities':
+      for (const [role, password] of passwords)
+        statements.push(`ALTER ROLE ${sqlIdent(role)} PASSWORD ${sqlLiteral(password)};`)
+      break
+    default:
+      assertNever(spec.rolePasswords)
+  }
+  return `\n${statements.join('\n')}\n`
+}
 
 function labelArgs(io: PgForkIo, runId: string, role: string): string[] {
   return labVolumeCloneLabels(runId, {
@@ -291,41 +383,48 @@ const throwAll = (failures: readonly unknown[], message: string): void => {
 }
 
 /**
- * Freeze one live server's `S_0`: dump it (`pg_dumpall --no-role-passwords` through its own client identity) into a
- * private host file, restore it into a fresh labelled volume inside a `--rm --network none` init container on the
- * server's image (as the data directory owner), and remove the host file. Any failure reaps the init container and
- * the volume before rethrowing.
+ * Freeze one live server's `S_0`: dump it (`pg_dumpall` through its own client identity, with role password hashes
+ * when it reads `pg_authid`, else with each of `identities`' attested passwords) into a private file in a staging dir
+ * under the run state dir, restore it into a fresh labelled volume inside a `--rm --network none` init container on the
+ * server's image (as the data directory owner) that installs the live `pg_hba.conf`, and remove the staging dir in
+ * `finally`. Any failure reaps the init container and the volume before rethrowing.
  */
 export async function freezePgServerS0(
   io: PgForkIo,
-  input: { readonly runId: string; readonly spec: PgServerSpec; readonly signal: AbortSignal },
+  input: {
+    readonly runId: string
+    readonly spec: PgServerSpec
+    /** Every attested client identity of this server (the spec's own included). */
+    readonly identities: readonly PgLiveConnection[]
+    readonly signal: AbortSignal
+  },
 ): Promise<PgServerS0> {
   const { runId, spec, signal } = input
   const { live } = spec
-  const dump = await runAdmitted(
-    io.exec,
-    [
-      'exec',
-      ...authEnv(live.auth, 'PGPASSWORD'),
-      live.container,
-      'pg_dumpall',
-      '--no-role-passwords',
-      '--no-password',
-      `--username=${live.user}`,
-      `--database=${live.database}`,
-    ],
-    signal,
-  )
+  const epilogue = s0EpilogueSql(spec, input.identities)
   const stagingDir = mkdtempSync(join(io.supervisor.stateDir, 'pg-fork-s0-'))
   const volume = `kovo-lab-pgs0-${hex()}`
   const init = `kovo-lab-pgs0init-${hex()}`
   let initNamed = false
   let volumeCreated = false
   try {
+    const noRolePasswords = spec.rolePasswords.kind === 'attested_identities'
+    const dump = await runAdmitted(
+      io.exec,
+      [
+        ...['exec', ...authEnv(live.auth, 'PGPASSWORD'), live.container, 'pg_dumpall'],
+        ...(noRolePasswords ? ['--no-role-passwords'] : []),
+        ...['--no-password', `--username=${live.user}`, `--database=${live.database}`],
+      ],
+      signal,
+    )
     const dumpFile = assertPlainPath(join(stagingDir, 'dump.sql'), 'S_0 dump file')
+    const hbaFile = assertPlainPath(join(stagingDir, 'pg_hba.conf'), 'S_0 hba file')
     // Readable by the init container's non-root uid whatever the host umask (its `0700` staging dir stays private).
-    writeFileSync(dumpFile, dump)
+    writeFileSync(dumpFile, `${withoutBootstrapCreate(dump, spec.bootstrapRole)}${epilogue}`)
+    writeFileSync(hbaFile, spec.hba)
     chmodSync(dumpFile, 0o644)
+    chmodSync(hbaFile, 0o644)
     const labels = labelArgs(io, runId, 'pg-s0')
     writeAheadAttachFork(io.supervisor, runId, { kind: 'volume', name: volume })
     await createLabVolumeClone(io.docker, { volumeName: volume, labels }, signal)
@@ -335,8 +434,10 @@ export async function freezePgServerS0(
       ...['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only'],
       ...['--tmpfs', '/tmp', ...labels],
       ...['--env', `KOVO_PGDATA=${spec.dataDirectory}`, '--env', `KOVO_PGPORT=${spec.port}`],
+      ...['--env', `KOVO_PGSU=${spec.bootstrapRole}`],
       ...['--mount', `type=volume,source=${volume},target=${spec.dataMount}`],
       ...['--mount', `type=bind,source=${dumpFile},target=${S0_DUMP_TARGET},readonly`],
+      ...['--mount', `type=bind,source=${hbaFile},target=${S0_HBA_TARGET},readonly`],
       ...['--entrypoint', 'sh', '--', spec.image, '-c', S0_RESTORE_SCRIPT],
     ]
     assertSandboxRuleArgv(argv, 'lab')
@@ -613,27 +714,4 @@ export async function stopForkPgIsolation(io: PgForkIo, ledger: ForkPgLedger): P
     }
   }
   throwAll(failures, `lab fork pg: reaping the isolation of a run ${ledger.runId} fork failed`)
-}
-
-/** PostgreSQL's packaged socket directories (Debian / Alpine images). */
-const PACKAGED_PG_SOCKET_DIRS = ['/var/run/postgresql', '/run/postgresql']
-
-/**
- * Whether a fork primary's mounts could reach a live server over a unix socket: a mount targeting (inside, at or
- * above) a packaged or attested socket dir, or a mount sharing a volume / bind source with a live server.
- */
-export function hasSharedPgMount(
-  primaryMounts: readonly AttachMount[],
-  livePgMounts: readonly AttachMount[],
-  unixSocketDirs: readonly string[],
-): boolean {
-  const socketDirs = [...PACKAGED_PG_SOCKET_DIRS, ...unixSocketDirs]
-  const liveVolumes = new Set(livePgMounts.flatMap(m => (m.kind === 'volume' ? [m.name] : [])))
-  const liveBinds = livePgMounts.flatMap(m => (m.kind === 'bind' ? [m.source] : []))
-  return primaryMounts.some(m => {
-    const target = posix.normalize(m.target)
-    if (socketDirs.some(dir => covers(target, dir) || covers(dir, target))) return true
-    if (m.kind === 'volume') return liveVolumes.has(m.name)
-    return liveBinds.some(src => covers(src, m.source) || covers(m.source, src))
-  })
 }

@@ -695,7 +695,8 @@ export class LabForkRouter {
     const { pg } = started
     if (pg.kind === 'frozen') {
       const { servers } = pg
-      if (pgForkSharesLiveMount(primaryMountsOfArgs(template.runArgs.mountArgs), servers))
+      const mounts = primaryMountsOfArgs(template.runArgs.mountArgs)
+      if (await pgForkSharesLiveMount(this.#io, mounts, servers, signal))
         return { kind: 'unavailable', reason: 'db_env_unrewritable' }
       // The run's sinkhole sits on the live network: a fork on its own bridge would lose its witnesses.
       const { resolver } = template.runArgs
@@ -777,10 +778,12 @@ export class LabForkRouter {
           await step(() => closeForwarderBounded(server))
         }
         await step(() => removeLabForkTarget(template.proxyDir, forkId))
-        if (named)
-          await step(() => reapLabLaunchContainers(supervisor, undefined, runId, [containerName]))
-        await step(() => stopForkPgIsolation(this.#io, ledger))
-        if (forkVolume) {
+        // Isolation and the volume go only once the container is gone; retained ones stay named for recovery.
+        let gone = false
+        const reap = () => reapLabLaunchContainers(supervisor, undefined, runId, [containerName])
+        await step(async () => (gone = !named || (await reap()).length === 0))
+        if (gone) await step(() => stopForkPgIsolation(this.#io, ledger))
+        if (forkVolume && gone) {
           const volume = forkVolume
           await step(() => removeForkVolume(docker, volume, TEARDOWN_SIGNAL))
         }

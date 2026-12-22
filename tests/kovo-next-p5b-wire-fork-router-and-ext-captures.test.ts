@@ -406,7 +406,8 @@ test('LabForkRouter launches an isolated fork behind fork.sock and tears every p
   assert.match(fork.origin, /^http:\/\/127\.0\.0\.1:\d+$/)
   // The live server was frozen once (`pg_dumpall` through its own client) into a labelled `S_0` volume.
   assert.equal(h.engine.dumps.length, 1)
-  assert.ok(h.engine.dumps[0]?.includes('--no-role-passwords'))
+  // A superuser identity dumps its role password hashes: the clone authenticates exactly like the live server.
+  assert.ok(!h.engine.dumps[0]?.includes('--no-role-passwords'))
   const [s0Init] = h.engine.s0Inits
   assert.ok(s0Init && h.engine.s0Inits.length === 1)
   assertSandboxRuleArgv(s0Init, 'lab')

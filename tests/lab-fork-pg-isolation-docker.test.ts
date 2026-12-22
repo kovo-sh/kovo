@@ -9,7 +9,9 @@
  *   available locally; never pulls): a live server `db` on an `--internal` live network holds row `live-only`. A probe
  *   container ONLY on the fork bridge reads `live-only` through `host=db`, writes `fork-only`, drops the database and
  *   changes the `postgres` password, while the live server keeps exactly its row, its database and its password; the
- *   live network's names and every spelling of the live address are unreachable from the bridge; the relay forwards
+ *   live network's names and every spelling of the live address are unreachable from the bridge; the clone admits the
+ *   live password and refuses a wrong or absent one exactly as live does (same roles, same hashes, same pg_hba.conf),
+ *   and a non-superuser live identity's clone admits only its own attested password; the relay forwards
  *   live network -> clone and refuses connections on its bridge address; stop reaps the bridge, clone, relay and volume.
  *
  * Every argv this test sends the engine for the code under test passes `assertSandboxRuleArgv` (SANDBOX-RULE): setup
@@ -84,7 +86,7 @@ test('scripted: the isolation topology is one-way by construction and stop leave
     fronts: () => [],
     signal,
   })
-  const s0 = await freezePgServerS0(io, { runId: 'run-topo', spec, signal })
+  const s0 = await freezePgServerS0(io, { runId: 'run-topo', spec, identities: [live], signal })
   const ledger: ForkPgLedger = { runId: 'run-topo', created: [] }
   const iso = await startForkPgIsolation(
     io,
@@ -121,6 +123,7 @@ test('scripted: the isolation topology is one-way by construction and stop leave
   )
   const create = calls.find(a => a[0] === 'network' && a[1] === 'create')
   assert.ok(create?.includes('--internal'))
+  assert.deepEqual(flagValues(create ?? [], '-o'), ['com.docker.network.bridge.inhibit_ipv4=true'])
   // Every long-lived container starts ONLY on the bridge, except the relay (live network first, bridge last).
   for (const run of calls.filter(a => a[0] === 'run' && !a.includes('--rm'))) {
     const isRelay = run.includes(relay.container)
@@ -265,7 +268,8 @@ test(
     })
     assert.ok(spec.aliases.includes('db'))
     assert.equal(spec.user, PG_USER)
-    const s0 = await freezePgServerS0(io, { runId, spec, signal })
+    assert.deepEqual(spec.rolePasswords, { kind: 'dumped_hashes' })
+    const s0 = await freezePgServerS0(io, { runId, spec, identities: [live], signal })
     const ledger: ForkPgLedger = { runId, created: [] }
     const iso = await startForkPgIsolation(
       io,
@@ -309,7 +313,25 @@ test(
         )
       ).trim()
     const fork = (sql: string, db = 'app'): Promise<string> =>
-      probe(iso.network, `host=db user=postgres dbname=${db}`, sql)
+      probe(iso.network, `host=db user=postgres password=live_pw dbname=${db}`, sql)
+
+    // 0. The clone authenticates exactly like the live server (its own pg_hba.conf, its own role hashes): the live
+    //    password is admitted, a wrong or absent password and the offline bootstrap superuser are refused on both.
+    assert.equal(await fork('SELECT 1'), '1')
+    assert.equal(
+      await probe(liveNet, 'host=db user=postgres password=live_pw dbname=app', 'SELECT 1'),
+      '1',
+    )
+    for (const network of [iso.network, liveNet])
+      for (const conninfo of [
+        'host=db user=postgres password=wrong_pw dbname=app',
+        'host=db user=postgres dbname=app',
+      ])
+        await assert.rejects(probe(network, conninfo, 'SELECT 1'), `${network}: ${conninfo}`)
+    // The clone holds exactly the live roles (its bootstrap role IS the live one: no extra superuser).
+    const roles =
+      "SELECT string_agg(rolname, ',' ORDER BY rolname) FROM pg_roles WHERE rolname !~ '^pg_'"
+    assert.equal(await fork(roles), await liveSql(roles))
 
     // 1. The fork's `db` is the clone: live data, fork-only writes.
     assert.equal(await fork('SELECT v FROM t ORDER BY v'), 'live-only')
@@ -319,7 +341,7 @@ test(
     // The relay on the live network reaches the clone (one-way ingress works) ...
     const viaRelay = await probe(
       liveNet,
-      `host=${relay.container} user=postgres dbname=app`,
+      `host=${relay.container} user=postgres password=live_pw dbname=app`,
       'SELECT count(*) FROM t',
     )
     assert.equal(viaRelay, '2')
@@ -331,7 +353,11 @@ test(
       ),
     )[iso.network].IPAddress as string
     await assert.rejects(
-      probe(iso.network, `host=${relayForkIp} user=postgres dbname=app`, 'SELECT 1'),
+      probe(
+        iso.network,
+        `host=${relayForkIp} user=postgres password=live_pw dbname=app`,
+        'SELECT 1',
+      ),
     )
 
     // 2. Every live spelling is unreachable from the bridge.
@@ -347,15 +373,21 @@ test(
       `::ffff:${liveIp}`,
     ])
       await assert.rejects(
-        probe(iso.network, `host=${host} user=postgres dbname=app`, 'SELECT 1'),
+        probe(iso.network, `host=${host} user=postgres password=live_pw dbname=app`, 'SELECT 1'),
         host,
       )
 
     // 3. Destructive fork statements stay in the fork.
     await fork("ALTER ROLE postgres PASSWORD 'fork_mutated'", 'postgres')
-    await fork('DROP DATABASE app WITH (FORCE)', 'postgres')
+    const mutated = 'host=db user=postgres password=fork_mutated dbname=postgres'
+    await assert.rejects(fork('SELECT 1'), 'the old password no longer opens the fork')
+    await assert.rejects(
+      probe(liveNet, mutated, 'SELECT 1'),
+      'the fork password never reaches live',
+    )
+    await probe(iso.network, mutated, 'DROP DATABASE app WITH (FORCE)')
     assert.equal(
-      await fork("SELECT count(*) FROM pg_database WHERE datname = 'app'", 'postgres'),
+      await probe(iso.network, mutated, "SELECT count(*) FROM pg_database WHERE datname = 'app'"),
       '0',
     )
     assert.equal(await liveSql("SELECT count(*) FROM pg_database WHERE datname = 'app'"), '1')
@@ -392,5 +424,45 @@ test(
       .split('\n')
       .filter(Boolean)
     assert.deepEqual(leftVolumes, [s0.volume])
+
+    // 5. A live identity without `pg_authid` (settings readable, not a superuser): the dump carries no hashes, so only
+    //    its own attested password is set; every other role admits no password on the clone (never wider than live).
+    await liveSql("CREATE ROLE app_rw LOGIN PASSWORD 'rw_pw'; GRANT pg_read_all_settings TO app_rw")
+    await liveSql('GRANT ALL ON t TO app_rw')
+    const rw: PgLiveConnection = {
+      ...live,
+      user: 'app_rw',
+      auth: { kind: 'password_env', password: 'rw_pw' },
+    }
+    const rwSpec = await inspectPgServerSpec(exec, {
+      live: rw,
+      networkName: liveNet,
+      fronts: () => [],
+      signal,
+    })
+    assert.deepEqual(rwSpec.rolePasswords, { kind: 'attested_identities' })
+    const rwS0 = await freezePgServerS0(io, { runId, spec: rwSpec, identities: [rw], signal })
+    const rwLedger: ForkPgLedger = { runId, created: [] }
+    const rwIso = await startForkPgIsolation(
+      io,
+      { runId, servers: [rwS0], readyTimeoutMs: 60_000, signal },
+      rwLedger,
+    )
+    assert.equal(
+      await probe(
+        rwIso.network,
+        'host=db user=app_rw password=rw_pw dbname=app',
+        'SELECT v FROM t',
+      ),
+      'live-only',
+    )
+    for (const conninfo of [
+      'host=db user=app_rw password=wrong_pw dbname=app',
+      'host=db user=postgres password=live_pw dbname=app',
+      'host=db user=postgres dbname=app',
+    ])
+      await assert.rejects(probe(rwIso.network, conninfo, 'SELECT 1'), conninfo)
+    await stopForkPgIsolation(io, rwLedger)
+    assert.deepEqual(rwLedger.created, [])
   },
 )

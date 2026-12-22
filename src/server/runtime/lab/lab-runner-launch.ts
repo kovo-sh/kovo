@@ -244,13 +244,14 @@ export function writeAheadLabContainer(
 /**
  * Remove lab containers (concurrently), then un-name from this owner's write-ahead record every one Docker no longer
  * holds (one record rewrite, so concurrent removals never race on it); a retained container stays named for recovery.
+ * Resolves the retained names (a caller keeps what depends on them for recovery too).
  */
 export async function reapLabLaunchContainers(
   supervisor: ContainerSupervisor,
   storage: LabContainerStore | undefined,
   runId: string,
   containerNames: readonly string[],
-): Promise<void> {
+): Promise<readonly string[]> {
   const outcomes = await Promise.all(
     containerNames.map(async name => {
       supervisor.markContainerOrphaned(storage, runId, name)
@@ -260,14 +261,16 @@ export async function reapLabLaunchContainers(
   const gone = new Set(
     outcomes.filter(({ outcome }) => outcome !== 'retained').map(({ name }) => name),
   )
+  const retained = containerNames.filter(name => !gone.has(name))
   const record = readLabRunRecord(supervisor.stateDir, runId)
-  if (record === null || record.pid !== supervisor.ownerPid) return
-  if (!record.containerNames.some(name => gone.has(name))) return
+  if (record === null || record.pid !== supervisor.ownerPid) return retained
+  if (!record.containerNames.some(name => gone.has(name))) return retained
   writeLabRunRecord(supervisor.stateDir, {
     ...record,
     containerNames: record.containerNames.filter(name => !gone.has(name)),
     updatedAt: Date.now(),
   })
+  return retained
 }
 
 /**

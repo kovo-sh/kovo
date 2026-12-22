@@ -1,7 +1,9 @@
 /**
  * The container engine boundary as a PostgreSQL fork's isolation sees it (test helper, no Docker): every live
  * PostgreSQL server (and any front of it, e.g. a booted lab's `kovo-db-tap`) on the live network answers `inspect` with
- * its engine facts and `SHOW port` / `data_directory` / `unix_socket_directories` through its client; `stat`,
+ * its engine facts, `SHOW port` / `data_directory` / `unix_socket_directories` / `hba_file` and its `pg_authid` read
+ * privilege through its client, and its `pg_hba.conf` through `cat`; `volume inspect` answers a plain local volume
+ * (or a test's `volumes` doc); `stat`,
  * `pg_dumpall`, the `S_0` init container, volume / network creation, the cloned servers, their readiness probes, the
  * ingress relay, its probe and `network connect` all succeed and are recorded. A fork app launched on a fork bridge
  * answers its endpoint inspect at the next bridge IPv4. `network inspect` of the live network lists, by engine id, every
@@ -45,6 +47,27 @@ export interface PgForkEngine {
   readonly removedVolumes: string[]
 }
 
+/** The official image's `pg_hba.conf`: local + loopback `trust`, every other host client `scram-sha-256`. */
+export const PG_FORK_ENGINE_HBA = [
+  'local all all trust',
+  'host all all 127.0.0.1/32 trust',
+  'host all all ::1/128 trust',
+  'host all all all scram-sha-256',
+  '',
+].join('\n')
+/** A `pg_dumpall` of a cluster bootstrapped as `postgres` (every role created, then altered; one database). */
+export const PG_FORK_ENGINE_DUMP = [
+  '-- PostgreSQL database cluster dump',
+  'CREATE ROLE app;',
+  'ALTER ROLE app WITH NOSUPERUSER INHERIT NOCREATEROLE NOCREATEDB LOGIN;',
+  'CREATE ROLE postgres;',
+  'ALTER ROLE postgres WITH SUPERUSER INHERIT CREATEROLE CREATEDB LOGIN REPLICATION BYPASSRLS;',
+  '\\connect app',
+  'CREATE ROLE postgres;',
+  '',
+].join('\n')
+export const PG_FORK_ENGINE_HBA_FILE = '/var/lib/postgresql/data/pg_hba.conf'
+
 export const PG_FORK_ENGINE_IMAGE = `sha256:${'9'.repeat(64)}`
 export const PG_FORK_ENGINE_DATA_DIR = '/var/lib/postgresql/data'
 export const PG_FORK_ENGINE_SOCKET_DIR = '/var/run/postgresql'
@@ -58,6 +81,11 @@ export function pgForkEngine(input: {
   /** Other live-network members (neither a server nor a front of one). */
   readonly peers?: readonly PgForkEngineHost[]
   readonly port?: number
+  /** The live identity's `pg_authid` read privilege (default `t`: a superuser). */
+  readonly authid?: 't' | 'f'
+  readonly hba?: string
+  /** `volume inspect` docs by volume name (default: a plain local volume under `/var/lib/docker/volumes`). */
+  readonly volumes?: Readonly<Record<string, Record<string, unknown>>>
 }): PgForkEngine {
   const hosts = [...input.servers, ...(input.fronts ?? []), ...(input.peers ?? [])]
   const engine: PgForkEngine = {
@@ -115,10 +143,25 @@ export function pgForkEngine(input: {
     if (argv.includes('--command=SHOW data_directory')) return `${PG_FORK_ENGINE_DATA_DIR}\n`
     if (argv.includes('--command=SHOW unix_socket_directories'))
       return `${PG_FORK_ENGINE_SOCKET_DIR}\n`
+    if (argv.includes('--command=SHOW hba_file')) return `${PG_FORK_ENGINE_HBA_FILE}\n`
+    if (argv.includes('--command=SELECT rolname FROM pg_roles WHERE oid = 10')) return 'postgres\n'
+    if (argv.some(a => a.startsWith('--command=SELECT has_table_privilege(')))
+      return `${input.authid ?? 't'}\n`
+    if (verb === 'exec' && argv.includes('cat') && target === PG_FORK_ENGINE_HBA_FILE)
+      return input.hba ?? PG_FORK_ENGINE_HBA
+    if (verb === 'volume' && sub === 'inspect') {
+      const doc = input.volumes?.[target] ?? {
+        Name: target,
+        Driver: 'local',
+        Mountpoint: `/var/lib/docker/volumes/${target}/_data`,
+        Options: null,
+      }
+      return `${JSON.stringify(doc)}\n`
+    }
     if (verb === 'exec' && argv.includes('stat') && argv.includes('%u:%g')) return '999:999\n'
     if (verb === 'exec' && argv.includes('pg_dumpall')) {
       engine.dumps.push([...argv])
-      return '-- PostgreSQL database cluster dump\n'
+      return PG_FORK_ENGINE_DUMP
     }
     if (verb === 'volume' && sub === 'create') {
       engine.volumes.push(target)

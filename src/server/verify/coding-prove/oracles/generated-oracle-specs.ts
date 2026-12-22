@@ -60,6 +60,10 @@ import {
   spec as missing_authentication_route,
 } from './missing_authentication.route.ts'
 import {
+  canSettle as exported_artifact_download_can_settle,
+  spec as exported_artifact_download_route,
+} from './exported_artifact_download.route.ts'
+import {
   canSettle as anti_abuse_parity_can_settle,
   spec as anti_abuse_parity_route,
 } from './anti_abuse_parity.route.ts'
@@ -135,6 +139,7 @@ const ROUTE_SPECS = {
   auth_state_machine: auth_state_machine_route,
   header_contract: header_contract_route,
   missing_authentication: missing_authentication_route,
+  exported_artifact_download: exported_artifact_download_route,
   anti_abuse_parity: anti_abuse_parity_route,
   signed_url_upload_policy: signed_url_upload_policy_route,
   egress_exfil: egress_exfil_route,
@@ -169,6 +174,7 @@ const ROUTE_CAN_SETTLE = {
   auth_state_machine: auth_state_machine_can_settle,
   header_contract: header_contract_can_settle,
   missing_authentication: missing_authentication_can_settle,
+  exported_artifact_download: exported_artifact_download_can_settle,
   anti_abuse_parity: anti_abuse_parity_can_settle,
   signed_url_upload_policy: signed_url_upload_policy_can_settle,
   egress_exfil: egress_exfil_can_settle,

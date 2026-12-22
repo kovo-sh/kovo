@@ -4,17 +4,24 @@
  * - `inspectPgServerSpec` reads the live server's image, `SHOW port` / `data_directory` / `unix_socket_directories`,
  *   the data directory owner (never root), the most specific mount covering the data directory and every attested
  *   name of the server and its fronts on the live network; an unattestable fact throws.
- * - `freezePgServerS0` dumps with `pg_dumpall --no-role-passwords` and restores into a labelled `S_0` volume inside a
- *   hardened `--rm --network none` init container (`initdb` as `kovo_bootstrap_su`, `trust`); a failed restore reaps
- *   the init container and the volume, and the host dump file never outlives the call.
+ * - `inspectPgServerSpec` also reads the live `pg_hba.conf` (refusing network-specific addresses, includes and `@file`
+ *   lists) and whether the live identity reads `pg_authid`.
+ * - `freezePgServerS0` dumps with role password hashes (or, without `pg_authid`, `--no-role-passwords` plus each
+ *   attested identity's password) and restores into a labelled `S_0` volume inside a hardened `--rm --network none`
+ *   init container (`initdb` as the live bootstrap role, local `trust` / host `scram-sha-256` offline only, the dump's
+ *   one colliding `CREATE ROLE <bootstrap>` dropped) that installs the live `pg_hba.conf`; a failed restore reaps the
+ *   init container and the volume, and the host staging files never outlive the call.
  * - `startForkPgIsolation` / `stopForkPgIsolation`: every container / volume is named write-ahead, the ledger records
  *   each resource, and stop reaps them all (newest first) on success AND after a partial start.
  * - `startForkIngressRelay`: a `relay` container on the live network (loopback publish in attach mode) that proves it
  *   listens before it joins the fork bridge, dialing the fork's attested bridge address.
- * - `hasSharedPgMount`: socket dirs and shared mount sources refuse; unrelated app volumes pass.
+ * - `startForkPgIsolation`'s bridge is `--internal` with `inhibit_ipv4` (no gateway address for host services).
+ * - `hasSharedPgMount`: socket dirs and shared mount sources refuse, compared as the host stores them (symlinked
+ *   bind paths, bind-driver volume devices, volume mountpoints; non-local drivers fail closed); unrelated app mounts
+ *   pass.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -22,9 +29,9 @@ import type { TestContext } from 'node:test'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, readLabRunRecord } from '../src/server/lab-runner.ts'
 import type { AttachMount } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
+import { hasSharedPgMount } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
 import {
   freezePgServerS0,
-  hasSharedPgMount,
   inspectPgServerSpec,
   startForkIngressRelay,
   startForkPgIsolation,
@@ -39,6 +46,8 @@ import { releaseLabNetworkSubnet } from '../src/server/runtime/lab/lab-proxy-con
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import {
   PG_FORK_ENGINE_DATA_DIR,
+  PG_FORK_ENGINE_DUMP,
+  PG_FORK_ENGINE_HBA,
   PG_FORK_ENGINE_IMAGE,
   flagValues,
   pgForkEngine,
@@ -60,6 +69,8 @@ function harness(
     readonly mounts?: readonly Record<string, unknown>[]
     readonly fail?: (argv: readonly string[]) => boolean
     readonly answer?: (argv: readonly string[]) => string | undefined
+    readonly authid?: 't' | 'f'
+    readonly hba?: string
   } = {},
 ) {
   const stateDir = mkdtempSync(join(tmpdir(), 'kfps-'))
@@ -68,6 +79,8 @@ function harness(
     network: LIVE_NET,
     servers: [{ container: LIVE.container, aliases: ['db', 'postgres'], mounts: opts.mounts }],
     fronts: [{ container: 'kovo-lab-dbtap-0011', aliases: ['db', 'pg-primary'] }],
+    authid: opts.authid,
+    hba: opts.hba,
   })
   const calls: string[][] = []
   const docker: DockerRunner = async args => {
@@ -78,7 +91,7 @@ function harness(
   const exec = {
     run: async (argv: readonly string[]) => {
       calls.push([...argv])
-      return engine.answer(argv) ?? assert.fail(argv.join(' '))
+      return opts.answer?.(argv) ?? engine.answer(argv) ?? assert.fail(argv.join(' '))
     },
   }
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
@@ -105,6 +118,9 @@ test('inspectPgServerSpec attests the live server and folds its fronts into the 
   for (const alias of ['db', 'postgres', 'pg-primary', LIVE.container, 'kovo-lab-dbtap-0011'])
     assert.ok(spec.aliases.includes(alias), alias)
   assert.deepEqual(spec.aliases, [...spec.aliases].sort())
+  assert.equal(spec.hba, PG_FORK_ENGINE_HBA)
+  assert.deepEqual(spec.rolePasswords, { kind: 'dumped_hashes' })
+  assert.equal(spec.bootstrapRole, 'postgres')
   // Every argv ran admitted, through the live server's own client identity.
   for (const argv of h.calls) assertSandboxRuleArgv(argv, 'lab')
   // The most specific covering mount wins (a data dir beneath the image's VOLUME, PostgreSQL 18 layout).
@@ -153,10 +169,31 @@ async function specOf(h: ReturnType<typeof harness>) {
   })
 }
 
-test('freezePgServerS0 dumps without role passwords and restores in a hardened offline init container', async t => {
-  const h = harness(t)
+/** The init container's bind-mounted staging files, read while the (scripted) restore runs. */
+function stagedFiles(argv: readonly string[]): { dump: string; hba: string } | undefined {
+  if (argv[0] !== 'run' || !argv.some(a => a.startsWith('kovo-lab-pgs0init-'))) return undefined
+  const source = (target: string): string => {
+    const mount = flagValues(argv, '--mount').find(m => m.includes(`,target=${target},`))
+    return readFileSync(/source=([^,]+)/.exec(mount ?? '')?.[1] ?? assert.fail(target), 'utf8')
+  }
+  return { dump: source('/kovo-pg-s0.sql'), hba: source('/kovo-pg-hba.conf') }
+}
+
+test('freezePgServerS0 keeps role password hashes, installs the live pg_hba.conf and never trusts host clients', async t => {
+  let staged: { dump: string; hba: string } | undefined
+  const h = harness(t, {
+    answer: argv => {
+      staged ??= stagedFiles(argv)
+      return undefined
+    },
+  })
   const spec = await specOf(h)
-  const s0 = await freezePgServerS0(h.io, { runId: 'run-s0', spec, signal: signal() })
+  const s0 = await freezePgServerS0(h.io, {
+    runId: 'run-s0',
+    spec,
+    identities: [LIVE],
+    signal: signal(),
+  })
   assert.match(s0.volume, /^kovo-lab-pgs0-[0-9a-f]{12}$/)
   const [dump] = h.engine.dumps
   assert.deepEqual(dump, [
@@ -165,7 +202,6 @@ test('freezePgServerS0 dumps without role passwords and restores in a hardened o
     'PGPASSWORD=pw',
     LIVE.container,
     'pg_dumpall',
-    '--no-role-passwords',
     '--no-password',
     '--username=app',
     '--database=app',
@@ -179,18 +215,35 @@ test('freezePgServerS0 dumps without role passwords and restores in a hardened o
   assert.ok(init.includes('dev.kovo.run=run-s0') && init.includes('dev.kovo.role=pg-s0'))
   const mounts = flagValues(init, '--mount')
   assert.ok(mounts.includes(`type=volume,source=${s0.volume},target=${PG_FORK_ENGINE_DATA_DIR}`))
-  const dumpMount = mounts.find(m => m.startsWith('type=bind,'))
-  assert.match(dumpMount ?? '', /,target=\/kovo-pg-s0\.sql,readonly$/)
+  const binds = mounts.filter(m => m.startsWith('type=bind,'))
+  assert.equal(binds.length, 2)
+  assert.match(binds[0] ?? '', /,target=\/kovo-pg-s0\.sql,readonly$/)
+  assert.match(binds[1] ?? '', /,target=\/kovo-pg-hba\.conf,readonly$/)
+  for (const bind of binds)
+    assert.ok(bind.startsWith(`type=bind,source=${join(h.stateDir, 'pg-fork-s0-')}`), bind)
   assert.deepEqual(flagValues(init, '--env'), [
     `KOVO_PGDATA=${PG_FORK_ENGINE_DATA_DIR}`,
     'KOVO_PGPORT=5432',
+    'KOVO_PGSU=postgres',
   ])
   assert.equal(init[init.indexOf('--') + 1], PG_FORK_ENGINE_IMAGE)
   const script = init.at(-1) ?? ''
-  assert.match(script, /initdb --username=kovo_bootstrap_su --auth=trust/)
-  assert.match(script, /host all all all trust/)
+  assert.match(
+    script,
+    /initdb --username="\$KOVO_PGSU" --auth-local=trust --auth-host=scram-sha-256/,
+  )
+  assert.doesNotMatch(script, /--auth=trust|host all all all trust/)
+  assert.match(script, /cp \/kovo-pg-hba\.conf "\$KOVO_PGDATA\/pg_hba\.conf"/)
+  assert.ok(script.indexOf('cp /kovo-pg-hba.conf') < script.indexOf('--mode=fast stop'))
   assert.match(script, /--set=ON_ERROR_STOP=1/)
-  // The S_0 volume stays named for the run; the init container and the host dump file are gone.
+  // The live pg_hba.conf verbatim; the dump keeps its own hashes (no attested password) minus the one roles-section
+  // `CREATE ROLE postgres;` the clone's initdb already made (a same-text line past `\connect` is data: kept).
+  assert.ok(staged)
+  assert.equal(staged.hba, PG_FORK_ENGINE_HBA)
+  const expected = PG_FORK_ENGINE_DUMP.replace('CREATE ROLE postgres;\n', '')
+  assert.equal(staged.dump, `${expected}\nSET standard_conforming_strings = on;\n`)
+  assert.doesNotMatch(staged.dump, /PASSWORD 'pw'/)
+  // The S_0 volume stays named for the run; the init container and the host staging files are gone.
   const record = readLabRunRecord(h.stateDir, 'run-s0')
   assert.deepEqual(record?.volumes, [s0.volume])
   assert.deepEqual(record?.containerNames, [])
@@ -201,13 +254,103 @@ test('freezePgServerS0 dumps without role passwords and restores in a hardened o
   )
 })
 
+test('freezePgServerS0 without pg_authid sets each attested identity password; ambiguity fails closed', async t => {
+  let staged: { dump: string; hba: string } | undefined
+  const h = harness(t, {
+    authid: 'f',
+    answer: argv => {
+      staged ??= stagedFiles(argv)
+      return undefined
+    },
+  })
+  const spec = await specOf(h)
+  assert.deepEqual(spec.rolePasswords, { kind: 'attested_identities' })
+  const reader: PgLiveConnection = {
+    ...LIVE,
+    user: `o'brien "ro"`,
+    auth: { kind: 'password_env', password: "it's" },
+  }
+  const local: PgLiveConnection = { ...LIVE, user: 'ops', auth: { kind: 'container_local' } }
+  await freezePgServerS0(h.io, {
+    runId: 'run-s0',
+    spec,
+    identities: [LIVE, reader, local],
+    signal: signal(),
+  })
+  assert.ok(h.engine.dumps[0]?.includes('--no-role-passwords'))
+  assert.ok(staged)
+  assert.ok(
+    staged.dump.endsWith(
+      [
+        '',
+        'SET standard_conforming_strings = on;',
+        `ALTER ROLE "app" PASSWORD 'pw';`,
+        `ALTER ROLE "o'brien ""ro""" PASSWORD 'it''s';`,
+        '',
+      ].join('\n'),
+    ),
+    staged.dump,
+  )
+  const conflicting = { ...LIVE, auth: { kind: 'password_env', password: 'other' } } as const
+  await assert.rejects(
+    freezePgServerS0(h.io, {
+      runId: 'run-s0',
+      spec,
+      identities: [LIVE, conflicting],
+      signal: signal(),
+    }),
+    /role app has no single attested password/,
+  )
+  assert.equal(h.engine.dumps.length, 1, 'an ambiguous identity set never dumps')
+  // A dump that never creates the bootstrap role in its roles section is not one the restore understands.
+  const odd = harness(t, {
+    answer: argv =>
+      argv.includes('pg_dumpall') ? '\\connect app\nCREATE ROLE postgres;\n' : undefined,
+  })
+  await assert.rejects(
+    freezePgServerS0(odd.io, {
+      runId: 'run-s0',
+      spec: await specOf(odd),
+      identities: [LIVE],
+      signal: signal(),
+    }),
+    /never creates bootstrap role postgres/,
+  )
+  assert.deepEqual(odd.engine.volumes, [], 'nothing created')
+  assert.ok(!readdirSync(h.stateDir).some(f => f.startsWith('pg-fork-s0-')))
+})
+
+test('inspectPgServerSpec refuses a pg_hba.conf the fork bridge would match differently', async t => {
+  for (const [hba, why] of [
+    ['host all all 172.18.0.0/16 reject\nhost all all all trust\n', /live-network address/],
+    ['host all all 10.0.0.5 255.255.255.255 trust\n', /live-network address/],
+    ['host all all app.example trust\n', /live-network address/],
+    ['include /etc/pg/extra.conf\n', /not a reproducible record/],
+    ['host all @admins all md5\n', /file the clone cannot attest/],
+    ['# nothing\n', /admits no client/],
+    ['host all "all trust\n', /unterminated quote/],
+  ] as const) {
+    const h = harness(t, { hba })
+    await assert.rejects(specOf(h), why, hba)
+  }
+  for (const hba of [
+    'local all all peer\nhost all all samenet md5\n',
+    'hostssl all all 0.0.0.0/0 scram-sha-256 # every remote client\n',
+    'host all all 127.0.0.1 255.255.255.255 trust\nhost all all ::0/0 md5\n',
+    'host all all \\\n  all md5\n',
+  ]) {
+    const h = harness(t, { hba })
+    assert.equal((await specOf(h)).hba, hba)
+  }
+})
+
 test('freezePgServerS0 reaps the init container and the S_0 volume when the restore fails', async t => {
   const h = harness(t, {
     fail: argv => argv[0] === 'run' && argv.some(a => a.startsWith('kovo-lab-pgs0init-')),
   })
   const spec = await specOf(h)
   await assert.rejects(
-    freezePgServerS0(h.io, { runId: 'run-s0', spec, signal: signal() }),
+    freezePgServerS0(h.io, { runId: 'run-s0', spec, identities: [LIVE], signal: signal() }),
     /engine: run --rm failed/,
   )
   const [created] = h.engine.volumes
@@ -220,7 +363,8 @@ test('freezePgServerS0 reaps the init container and the S_0 volume when the rest
 })
 
 async function frozen(h: ReturnType<typeof harness>): Promise<PgServerS0> {
-  return freezePgServerS0(h.io, { runId: 'run-iso', spec: await specOf(h), signal: signal() })
+  const spec = await specOf(h)
+  return freezePgServerS0(h.io, { runId: 'run-iso', spec, identities: [LIVE], signal: signal() })
 }
 
 test('startForkPgIsolation runs a hardened clone only on a fresh --internal bridge; stop reaps everything', async t => {
@@ -406,10 +550,42 @@ test('startForkIngressRelay refuses a fork target without a private address on t
   assert.deepEqual(ledger.created, [])
 })
 
-test('hasSharedPgMount refuses socket dirs and shared mount sources, admits unrelated app mounts', () => {
+test('hasSharedPgMount refuses socket dirs and shared mount sources as the host stores them', async t => {
+  const host = mkdtempSync(join(tmpdir(), 'kfps-mounts-'))
+  t.after(() => rmSync(host, { recursive: true, force: true }))
+  mkdirSync(join(host, 'pg', 'conf'), { recursive: true })
+  mkdirSync(join(host, 'app'))
+  symlinkSync(join(host, 'pg'), join(host, 'app', 'pg-link'))
+  const volumes: Record<string, Record<string, unknown>> = {
+    'bind-backed': {
+      Driver: 'local',
+      Mountpoint: '/var/lib/docker/volumes/bind-backed/_data',
+      Options: { type: 'none', o: 'bind', device: `${host}/app/pg-link/conf` },
+    },
+    'bind-backed-app': {
+      Driver: 'local',
+      Mountpoint: '/var/lib/docker/volumes/bind-backed-app/_data',
+      Options: { type: 'none', o: 'bind', device: join(host, 'app') },
+    },
+    nfs: {
+      Driver: 'local',
+      Mountpoint: '/var/lib/docker/volumes/nfs/_data',
+      Options: { type: 'nfs', o: 'addr=10.0.0.1', device: ':/x' },
+    },
+    plugin: { Driver: 'rexray', Mountpoint: '/var/lib/rexray/plugin', Options: null },
+  }
+  const engine = pgForkEngine({ network: LIVE_NET, servers: [], volumes })
+  const inspected: string[] = []
+  const exec = {
+    run: async (argv: readonly string[]) => {
+      assertSandboxRuleArgv(argv, 'lab')
+      inspected.push(argv.at(-1) ?? '')
+      return engine.answer(argv) ?? assert.fail(argv.join(' '))
+    },
+  }
   const live: AttachMount[] = [
     { kind: 'volume', name: 'pgdata', target: '/var/lib/postgresql/data', readOnly: false },
-    { kind: 'bind', source: '/srv/pg/conf', target: '/etc/postgresql', readOnly: true },
+    { kind: 'bind', source: join(host, 'pg', 'conf'), target: '/etc/postgresql', readOnly: true },
   ]
   const vol = (name: string, target: string): AttachMount => ({
     kind: 'volume',
@@ -423,22 +599,67 @@ test('hasSharedPgMount refuses socket dirs and shared mount sources, admits unre
     target,
     readOnly: false,
   })
+  const shared = (mount: AttachMount, liveMounts = live): Promise<boolean> =>
+    hasSharedPgMount(exec, {
+      primaryMounts: [mount],
+      livePgMounts: liveMounts,
+      unixSocketDirs: ['/srv/pgsock'],
+      signal: signal(),
+    })
   for (const mount of [
     vol('sock', '/var/run/postgresql'),
     vol('sock', '/run/postgresql'),
     vol('sock', '/run'),
     vol('sock', '/var/run/postgresql/inner'),
+    vol('sock', '/var/run//postgresql/../postgresql'),
     vol('sock', '/srv/pgsock'),
     vol('pgdata', '/mnt/peek'),
-    bind('/srv/pg', '/mnt/conf'),
-    bind('/srv/pg/conf/sub', '/mnt/conf'),
+    bind(join(host, 'pg'), '/mnt/conf'),
+    bind(join(host, 'pg', 'conf', 'sub'), '/mnt/conf'),
+    // Spellings of the live bind source: dot segments, duplicate slashes, a symlinked ancestor.
+    bind(`${host}/app/../pg//conf`, '/mnt/conf'),
+    bind(join(host, 'app', 'pg-link'), '/mnt/conf'),
+    bind(join(host, 'app', 'pg-link', 'conf', 'missing'), '/mnt/conf'),
+    // A bind-driver named volume whose device (through the symlink) is the live bind source.
+    vol('bind-backed', '/srv/data'),
+    // The live data volume's own mountpoint, bound by path.
+    bind('/var/lib/docker/volumes/pgdata/_data', '/mnt/peek'),
+    bind('/var/lib/docker/volumes', '/mnt/all'),
+    // A device the host cannot attest, or a non-local driver: shared.
+    vol('nfs', '/srv/nfs'),
+    vol('plugin', '/srv/plugin'),
   ])
-    assert.equal(hasSharedPgMount([mount], live, ['/srv/pgsock']), true, JSON.stringify(mount))
+    assert.equal(await shared(mount), true, JSON.stringify(mount))
+  // A live bind-driver volume sharing a primary's bind path (through a symlink) is caught from the live side too.
+  const liveBindBacked = [vol('bind-backed-app', '/var/lib/postgresql/data')]
+  assert.equal(await shared(bind(join(host, 'app'), '/srv/app'), liveBindBacked), true)
+  assert.equal(await shared(bind(join(host, 'pg'), '/srv/pg'), liveBindBacked), false)
   for (const mount of [
     vol('uploads', '/app/uploads'),
+    bind(join(host, 'app'), '/srv/app'),
+    bind(`${host}/pgx`, '/mnt/x'),
     bind('/srv/checkout/app', '/srv/app'),
-    bind('/srv/pgx', '/mnt/x'),
   ])
-    assert.equal(hasSharedPgMount([mount], live, ['/srv/pgsock']), false, JSON.stringify(mount))
-  assert.equal(hasSharedPgMount([], live, []), false)
+    assert.equal(await shared(mount), false, JSON.stringify(mount))
+  assert.ok(inspected.includes('pgdata') && inspected.includes('uploads'), 'every volume inspected')
+  assert.equal(
+    await hasSharedPgMount(exec, {
+      primaryMounts: [],
+      livePgMounts: live,
+      unixSocketDirs: [],
+      signal: signal(),
+    }),
+    false,
+  )
+  // A volume the engine cannot inspect rejects (the caller refuses the fork), never compares as unshared.
+  const failing = { run: async () => assert.fail('volume inspect failed') }
+  await assert.rejects(
+    hasSharedPgMount(failing, {
+      primaryMounts: [vol('uploads', '/app/uploads')],
+      livePgMounts: live,
+      unixSocketDirs: [],
+      signal: signal(),
+    }),
+    /volume inspect failed/,
+  )
 })

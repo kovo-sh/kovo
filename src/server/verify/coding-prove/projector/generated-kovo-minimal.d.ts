@@ -70,6 +70,31 @@ export type KovoProveSpec =
       oracle: 'economic_conservation'
     }
   | {
+      oracle: 'exported_artifact_read'
+      /** Fills `probe`. */
+      probe?: KovoArm
+      /** Kernel intent key (no base-key alias). */
+      plant?: KovoArm
+      /** Kernel intent key (no base-key alias). */
+      sourceReadBefore?: KovoArm
+      /** Kernel intent key (no base-key alias). */
+      exportTrigger?: KovoArm
+      /** Kernel intent key (no base-key alias). */
+      sourceReadAfter?: KovoArm
+      /** Kernel intent key (no base-key alias). */
+      anonPlantDenied?: KovoArm
+      /** Kernel intent key (no base-key alias). */
+      anonExportDenied?: KovoArm
+      /** Kernel intent key (no base-key alias). */
+      anonSourceDenied?: KovoArm
+      /** Kernel intent key (no base-key alias). */
+      anonSourceDeniedAfter?: KovoArm
+      /** Kernel intent key (no base-key alias). */
+      outsiderSourceDenied?: KovoArm
+      /** Kernel intent key (no base-key alias). */
+      outsiderExportDenied?: KovoArm
+    }
+  | {
       oracle: 'field_scope_rls'
     }
   | {

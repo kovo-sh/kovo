@@ -466,7 +466,7 @@ export class LabAttachForkRouter {
     const { template, pg } = started
     if (pg.kind === 'frozen') {
       const { servers } = pg
-      if (pgForkSharesLiveMount(template.mounts, servers))
+      if (await pgForkSharesLiveMount(this.#io, template.mounts, servers, launchSignal))
         return { kind: 'unavailable', reason: 'db_env_unrewritable' }
       const {
         network: networkName,
