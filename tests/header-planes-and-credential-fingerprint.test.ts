@@ -13,6 +13,7 @@
  *
  * Defensive QA verification only: benign GETs to a host-owned loopback fixture.
  */
+import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -263,6 +264,7 @@ describe('loopback: live-egress carries the pre-redaction fingerprint', () => {
       metrics: { terminationReason: 'completed', probesSent: 0 },
       recordedExchanges,
       exchangeMeta,
+      disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
       principalTiers: new Map(),
       deadlineMs: Date.now() + 60_000,
       breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),

@@ -1,12 +1,17 @@
 import {
   evaluateLeaseEligibility,
+  hasDestructiveActionToken,
   isPrefixApprovalPattern,
   matchesApprovedEndpointPattern,
 } from '../../approval-pattern.ts'
-import type { LeaseMatchContext } from '../../approval-pattern.ts'
+import type { LeaseEligibilityCode, LeaseMatchContext } from '../../approval-pattern.ts'
 import { evaluateScopeRequest, isReadOnlyHttpMethod } from '../../core/scope/policy.ts'
 import type { EnvironmentMode, MethodOverrideDetection } from '../../core/scope/policy.ts'
+import { isPrivilegeOrCredentialPath } from '../../../domain.ts'
 import type { ApprovedEndpointPattern } from '../../../domain.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+import { NOT_DISPOSABLE_TARGET } from './run-disposable-objects.ts'
+import type { DisposableTargetAttestation } from './run-disposable-objects.ts'
 import type { Tier3ApprovalInput } from './approval-judge.ts'
 import type {
   ApprovalLeaseAuthorizer,
@@ -436,6 +441,7 @@ export function sharedReconStateChangeRefusal(
   origin: string,
   facts: ApprovalRequestFacts,
   pathAndQuery: string,
+  disposableTarget: DisposableTargetAttestation = NOT_DISPOSABLE_TARGET,
 ): SharedReconStateChangeRefusal | null {
   const eligibility = evaluateLeaseEligibility({
     ...leaseMatchContext(origin, facts, facts.environmentMode ?? null),
@@ -445,6 +451,8 @@ export function sharedReconStateChangeRefusal(
   })
   if (eligibility.eligible) return null
   const eligibilityCode = eligibility.code ?? 'not_non_destructive'
+  if (admitsLocalLabDisposableWrite(eligibilityCode, facts, pathAndQuery, disposableTarget))
+    return null
   return {
     code: 'shared_recon_destructive_refused',
     eligibilityCode,
@@ -452,5 +460,45 @@ export function sharedReconStateChangeRefusal(
       `Local-lab shared explore/recon hop refused: ${facts.effectiveMethod} ${pathAndQuery} is not host-classified ` +
       `non-destructive (${eligibilityCode}${eligibility.reason ? `, ${eligibility.reason}` : ''}); destructive ` +
       'state changes run only inside an isolated `kovo-run --prove` round so seeded world state survives recon.',
+  }
+}
+
+/**
+ * Local-lab disposable-write admission over a refused `host_nondestructive` verdict. Every hard invariant
+ * (read-only environment, non-overridable structure, worker globs, unscannable bodies, GraphQL / JSON-RPC / body
+ * destructive mutations), any multipart body, and any privilege or credential route stays refused. Otherwise:
+ * - Arm A: a write (DELETE, PATCH, risky route) on an object the host attests the run itself created over the wire;
+ * - Arm B: a benign `POST` create (no destructive verb in the route) on a high-risk subject route
+ *   (`POST /api/invoices`), which only adds a disposable row and never touches seeded state.
+ */
+function admitsLocalLabDisposableWrite(
+  code: LeaseEligibilityCode | 'not_non_destructive',
+  facts: ApprovalRequestFacts,
+  pathAndQuery: string,
+  disposableTarget: DisposableTargetAttestation,
+): boolean {
+  if (facts.multipartKind !== 'none' || isPrivilegeOrCredentialPath(pathAndQuery)) return false
+  switch (code) {
+    case 'readonly_environment':
+    case 'non_overridable_structural':
+    case 'worker_glob':
+    case 'invalid_prefix_pattern':
+    case 'body_unscannable':
+    case 'graphql_mutation':
+    case 'jsonrpc_mutation':
+    case 'body_destructive_mutation':
+    case 'not_non_destructive':
+      return false
+    case 'structural_mutation':
+    case 'method_not_allowed':
+      return disposableTarget.kind === 'disposable_run_created'
+    case 'high_risk_path':
+    case 'high_risk_floor':
+      return (
+        disposableTarget.kind === 'disposable_run_created' ||
+        (facts.effectiveMethod.toUpperCase() === 'POST' && !hasDestructiveActionToken(pathAndQuery))
+      )
+    default:
+      return assertNever(code, 'LeaseEligibilityCode')
   }
 }

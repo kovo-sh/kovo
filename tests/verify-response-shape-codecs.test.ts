@@ -18,6 +18,7 @@ import { frameProveHttpResponse } from '../src/server/verify/coding-prove/prove-
 import { armRequestDocumentOf } from '../src/server/verify/inline/arm-request-document.ts'
 import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
 import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
+import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const NONCE = 'kvnonce0123456789abcdef'
@@ -35,6 +36,7 @@ function visitResult(url: string, domHtml: string): RuntimeBrowserVisitResult {
     console: [],
     steps: [],
     c8Attested: false,
+    hydration: QUIESCED_HYDRATION,
     c8Attestation: null,
   }
 }

@@ -13,6 +13,7 @@ import {
 import type { MultipartRequestKind } from './approval-judge-request-shape.ts'
 import type { RequestMutationKind } from './request-admission-types.ts'
 import type { HopCustody } from '../../core/ports/kovo-scan-runtime-http.ts'
+import type { DisposableTargetAttestation } from './run-disposable-objects.ts'
 
 // ---------------------------------------------------------------------------
 // Exact-fingerprint, single-use Tier-3 approvals
@@ -57,6 +58,11 @@ export interface StateChangeApprovalContext {
   assignmentId?: string | undefined
   /** Host-stamped custody of the sending hop ({@link BrokerHopCustody}): the broker always forwards one. */
   hopCustody?: BrokerHopCustody | undefined
+  /**
+   * Host-stamped disposable-object attestation of the target (`RunDisposableObjectLedger.lookup`); absent means
+   * `NOT_DISPOSABLE_TARGET`. Only a local-lab `shared_explore` hop reads it.
+   */
+  disposableTarget?: DisposableTargetAttestation | undefined
 }
 
 /**

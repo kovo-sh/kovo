@@ -48,6 +48,7 @@ import {
 import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
+import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 
 const APP = 'https://app.chunks.example'
 const OTHER = 'https://cdn.other.example'
@@ -158,6 +159,7 @@ function wireTapPort(
           }
           extraChunk?.(req)
           return {
+            ...QUIESCED_VISIT_OUTCOME,
             status: 200,
             finalUrl: `${APP}/dash`,
             title: 't',

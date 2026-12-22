@@ -107,6 +107,8 @@ export type InertControlUnrun =
   | 'visit_failed'
   | 'visit_aborted'
   | 'document_off_page'
+  /** The control page was never observed settled (hydration budget closed / settle cycle unreadable) while silent. */
+  | 'hydration_unsettled'
 
 /**
  * Host outcome of the B4 reflected inert-mint control. `not_replayable`: the nonce did not ride the probe visit's own
@@ -162,8 +164,23 @@ async function runInertControl(
         load.status >= 200 && load.status < 300 && samePage(pageOf(load.finalUrl), page)
       // A control that rendered another page (or an error) proves nothing about the probe page's silence.
       if (!onPage) return { kind: 'unrun', reason: 'document_off_page' }
-      const fired = visit.attestation.callbackCount
-      return fired > 0 ? { kind: 'fired', callbackCount: fired } : { kind: 'silent' }
+      // A callback that fired is a fact whatever the settlement; silence is evidence only on a page observed settled.
+      const { hydration } = visit
+      switch (hydration.kind) {
+        case 'quiesced': {
+          const fired = visit.attestation.callbackCount
+          return fired > 0 ? { kind: 'fired', callbackCount: fired } : { kind: 'silent' }
+        }
+        case 'budget_exhausted':
+        case 'unreadable': {
+          const fired = visit.attestation.callbackCount
+          return fired > 0
+            ? { kind: 'fired', callbackCount: fired }
+            : { kind: 'unrun', reason: 'hydration_unsettled' }
+        }
+        default:
+          return assertNever(hydration, 'RuntimeBrowserHydration')
+      }
     }
     default:
       return assertNever(visit, 'RenderSweepVisit')

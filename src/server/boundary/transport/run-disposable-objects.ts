@@ -1,0 +1,293 @@
+/**
+ * Host-attested disposable-object custody for local-lab `shared_explore` hops on unforkable databases.
+ *
+ * A shared explore hop must never destroy seeded `S_0` world state, but an object the run itself created over the wire
+ * (a `POST` whose response the host recorded) is disposable: deleting or patching it cannot erase a seeded row. The
+ * ledger records, per normalized origin:
+ * - baseline IDs (monotone taint): seeded PKs / markers and every ID observed by a `GET`/`HEAD` `2xx` read before the
+ *   run created it. A baseline ID is never disposable, even if a later create response echoes it;
+ * - created objects: `<collectionPath>/<resourceId>` bound only from a host-recorded create exchange.
+ *
+ * `lookup` fails closed (`not_disposable`) on any ambiguity: non-canonical paths, worker globs, nested concrete IDs
+ * below the created object, and any baseline-tainted target ID.
+ */
+import { isConcreteApprovalIdSegment } from '../../../domain.ts'
+import { normalizeOriginKey } from '../../approval-pattern.ts'
+import { canonicalPathAndQuery } from '../../core/scope/policy.ts'
+
+/** Host attestation stamped on a state-change approval context: is the target a run-created disposable object? */
+export type DisposableTargetAttestation =
+  | {
+      readonly kind: 'disposable_run_created'
+      readonly collectionPath: string
+      readonly resourceId: string
+      readonly createdByExchangeId: string
+    }
+  | { readonly kind: 'not_disposable' }
+
+export const NOT_DISPOSABLE_TARGET: DisposableTargetAttestation = Object.freeze({
+  kind: 'not_disposable',
+})
+
+/** Per-run custody port: a run either tracks disposable objects through one ledger or tracks none. */
+export type RunDisposableObjectPort =
+  | { readonly kind: 'tracked'; readonly ledger: RunDisposableObjectLedger }
+  | { readonly kind: 'untracked' }
+
+export const UNTRACKED_DISPOSABLE_OBJECTS: RunDisposableObjectPort = Object.freeze({
+  kind: 'untracked',
+})
+
+export interface DisposableReadExchange {
+  readonly origin: string
+  readonly method: string
+  readonly pathAndQuery: string
+  readonly status: number
+  readonly responseJson: unknown
+}
+
+export interface DisposableCreateExchange {
+  readonly origin: string
+  readonly method: string
+  readonly pathAndQuery: string
+  readonly status: number
+  readonly locationHeader: string | null
+  readonly responseJson: unknown
+  readonly exchangeId: string
+  /** Host-minted canary values of the sending round (`kovo.mint.canary`). */
+  readonly roundMints: readonly string[]
+}
+
+interface CreatedObject {
+  readonly collectionPath: string
+  readonly resourceId: string
+  readonly createdByExchangeId: string
+}
+
+interface OriginCustody {
+  readonly baselineIds: Set<string>
+  /** Keyed by `<collectionPath>/<resourceId>`. */
+  readonly created: Map<string, CreatedObject>
+}
+
+/**
+ * Primary self-ID keys of a JSON object (own properties only). Foreign keys (`ownerId`, `tenantId`, `orgId`, ...)
+ * never name the object itself, so they never bind a created object.
+ */
+function isSelfIdKey(key: string): boolean {
+  switch (key) {
+    case 'id':
+    case '_id':
+    case 'uid':
+    case 'uuid':
+    case 'guid':
+    case 'pk':
+      return true
+    default:
+      return false
+  }
+}
+
+function idValue(value: unknown): string | null {
+  if (typeof value === 'string') return isConcreteApprovalIdSegment(value) ? value : null
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return String(value)
+  return null
+}
+
+function isJsonRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** Self-ID values held directly by `obj` (own properties). */
+function ownSelfIds(obj: Record<string, unknown>): string[] {
+  const ids: string[] = []
+  for (const key of Object.keys(obj)) {
+    if (!isSelfIdKey(key) || !Object.hasOwn(obj, key)) continue
+    const id = idValue(obj[key])
+    if (id !== null) ids.push(id)
+  }
+  return ids
+}
+
+/** Breadth-first walk over every JSON object in `root`, one object depth at a time (arrays are transparent). */
+function objectLayers(root: unknown): Record<string, unknown>[][] {
+  const layers: Record<string, unknown>[][] = []
+  const seen = new Set<unknown>()
+  let frontier: unknown[] = [root]
+  while (frontier.length > 0) {
+    const layer: Record<string, unknown>[] = []
+    const next: unknown[] = []
+    const visit = (value: unknown) => {
+      if (typeof value !== 'object' || value === null || seen.has(value)) return
+      seen.add(value)
+      if (Array.isArray(value)) {
+        value.forEach(visit)
+        return
+      }
+      layer.push(value as Record<string, unknown>)
+      next.push(...Object.values(value))
+    }
+    frontier.forEach(visit)
+    if (layer.length > 0) layers.push(layer)
+    frontier = next
+  }
+  return layers
+}
+
+/** Every self-ID value at any object depth (read taint). */
+function allSelfIds(root: unknown): string[] {
+  return objectLayers(root).flatMap(layer => layer.flatMap(ownSelfIds))
+}
+
+/**
+ * The created object's ID: the self-IDs at the SHALLOWEST object depth holding any; the walk stops there. Fails closed
+ * (`null`) unless that depth holds exactly one distinct ID (`{ item: {id}, owner: {id} }` is ambiguous).
+ */
+function shallowestSelfId(root: unknown): string | null {
+  for (const layer of objectLayers(root)) {
+    const ids = new Set(layer.flatMap(ownSelfIds))
+    if (ids.size === 0) continue
+    return ids.size === 1 ? [...ids][0]! : null
+  }
+  return null
+}
+
+function pathnameSegments(pathAndQuery: string): string[] | null {
+  const canonical = canonicalPathAndQuery(pathAndQuery)
+  if (canonical === null) return null
+  const cut = canonical.indexOf('?')
+  const pathname = cut >= 0 ? canonical.slice(0, cut) : canonical
+  const segments = pathname.split('/').filter(Boolean)
+  if (segments.some(seg => seg.includes('*'))) return null
+  return segments
+}
+
+const joinPath = (segments: readonly string[]) => `/${segments.join('/')}`
+
+function isSuccessfulRead(method: string, status: number): boolean {
+  const verb = method.toUpperCase()
+  return (verb === 'GET' || verb === 'HEAD') && status >= 200 && status < 300
+}
+
+function isJsonCreateStatus(status: number): boolean {
+  return status === 200 || status === 201 || status === 202
+}
+
+function isRedirectCreateStatus(status: number): boolean {
+  return status === 302 || status === 303
+}
+
+/** Run-scoped ledger of host-attested, run-created disposable objects; disposed with the run. */
+export class RunDisposableObjectLedger {
+  readonly #origins = new Map<string, OriginCustody>()
+
+  #custody(origin: string): OriginCustody {
+    const key = normalizeOriginKey(origin)
+    let custody = this.#origins.get(key)
+    if (!custody) {
+      custody = { baselineIds: new Set(), created: new Map() }
+      this.#origins.set(key, custody)
+    }
+    return custody
+  }
+
+  /**
+   * Monotonically taints seeded PKs / markers on `origin`: a baseline ID is never disposable. IDs arrive in their exact
+   * wire / SQL spelling (a decoded double would fold two distinct big-integer PKs into one key).
+   */
+  seedBaseline(origin: string, ids: Iterable<string>): void {
+    const custody = this.#custody(origin)
+    for (const id of ids) custody.baselineIds.add(id)
+  }
+
+  /**
+   * A `GET`/`HEAD` `2xx` read taints every concrete path ID segment and every self-ID in the response as baseline,
+   * except IDs the run already created on this origin (reading back a created object keeps it disposable).
+   */
+  recordReadExchange(exchange: DisposableReadExchange): void {
+    if (!isSuccessfulRead(exchange.method, exchange.status)) return
+    const custody = this.#custody(exchange.origin)
+    const createdIds = new Set([...custody.created.values()].map(c => c.resourceId))
+    const pathIds = (pathnameSegments(exchange.pathAndQuery) ?? []).filter(
+      isConcreteApprovalIdSegment,
+    )
+    for (const id of [...pathIds, ...allSelfIds(exchange.responseJson)]) {
+      if (!createdIds.has(id)) custody.baselineIds.add(id)
+    }
+  }
+
+  /**
+   * Binds the object a `POST` created: a same-origin `Location` `<collection>/<id>` under the `POST` path, the
+   * shallowest unambiguous response self-ID, and any round mint echoed as a response self-ID. Never binds a
+   * baseline-tainted ID.
+   */
+  recordCreateExchange(exchange: DisposableCreateExchange): void {
+    if (exchange.method.toUpperCase() !== 'POST') return
+    const jsonStatus = isJsonCreateStatus(exchange.status)
+    if (!jsonStatus && !isRedirectCreateStatus(exchange.status)) return
+    const postSegments = pathnameSegments(exchange.pathAndQuery)
+    if (postSegments === null) return
+    const custody = this.#custody(exchange.origin)
+    const bind = (collectionSegments: readonly string[], resourceId: string) => {
+      // A parent ID named by the POST route itself (`POST /api/items/7/archive`) is never the created object.
+      if (custody.baselineIds.has(resourceId) || postSegments.includes(resourceId)) return
+      const collectionPath = joinPath(collectionSegments)
+      custody.created.set(`${collectionPath}/${resourceId}`, {
+        collectionPath,
+        resourceId,
+        createdByExchangeId: exchange.exchangeId,
+      })
+    }
+    const located = this.#locatedObject(exchange, postSegments)
+    if (located) bind(located.collection, located.resourceId)
+    if (!jsonStatus) return
+    const selfId = shallowestSelfId(exchange.responseJson)
+    if (selfId !== null) bind(postSegments, selfId)
+    if (exchange.roundMints.length === 0) return
+    const echoed = new Set(allSelfIds(exchange.responseJson))
+    for (const mint of exchange.roundMints) {
+      if (echoed.has(mint) && isConcreteApprovalIdSegment(mint)) bind(postSegments, mint)
+    }
+  }
+
+  #locatedObject(
+    exchange: DisposableCreateExchange,
+    postSegments: readonly string[],
+  ): { collection: string[]; resourceId: string } | null {
+    if (exchange.locationHeader === null) return null
+    let url: URL
+    try {
+      url = new URL(exchange.locationHeader, exchange.origin)
+    } catch {
+      return null
+    }
+    if (normalizeOriginKey(url.origin) !== normalizeOriginKey(exchange.origin)) return null
+    const segments = pathnameSegments(`${url.pathname}${url.search}`)
+    if (segments === null || segments.length <= postSegments.length) return null
+    const resourceId = segments.at(-1)!
+    if (!isConcreteApprovalIdSegment(resourceId)) return null
+    const collection = segments.slice(0, -1)
+    if (!postSegments.every((seg, i) => collection[i] === seg)) return null
+    return { collection, resourceId }
+  }
+
+  /**
+   * Attests `pathAndQuery` targets a run-created object: `<collectionPath>/<resourceId>` followed only by non-ID
+   * action segments, with the resource ID not baseline-tainted. Anything else is {@link NOT_DISPOSABLE_TARGET}.
+   */
+  lookup(origin: string, pathAndQuery: string): DisposableTargetAttestation {
+    const segments = pathnameSegments(pathAndQuery)
+    if (segments === null) return NOT_DISPOSABLE_TARGET
+    const custody = this.#origins.get(normalizeOriginKey(origin))
+    if (!custody) return NOT_DISPOSABLE_TARGET
+    for (let end = segments.length; end >= 1; end -= 1) {
+      const created = custody.created.get(joinPath(segments.slice(0, end)))
+      if (!created) continue
+      const trailing = segments.slice(end)
+      if (custody.baselineIds.has(created.resourceId)) return NOT_DISPOSABLE_TARGET
+      if (trailing.some(isConcreteApprovalIdSegment)) return NOT_DISPOSABLE_TARGET
+      return { kind: 'disposable_run_created', ...created }
+    }
+    return NOT_DISPOSABLE_TARGET
+  }
+}

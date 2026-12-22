@@ -38,6 +38,7 @@ import {
   documentLoadOf,
 } from '../src/server/boundary/browser/wire-tap-document-load.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
+import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 
 const APP = 'https://app.render.example'
 const FOREIGN = 'https://evil.render.example'
@@ -230,6 +231,7 @@ function grantRuntime(result: Partial<BrowserVisitResult>) {
         openLivePage: unexpectedHandleLivePage,
         visitPage: async (_req: BrowserVisitRequest) =>
           ({
+            ...QUIESCED_VISIT_OUTCOME,
             status: 200,
             finalUrl: `${APP}/home`,
             title: 't',

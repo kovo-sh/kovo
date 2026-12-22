@@ -19,9 +19,11 @@ import {
 } from '../src/server/verify/coding-prove/prove-browser-render-sweep.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { ArmedVisitFacts } from '../src/server/verify/coding-prove/prove-browser.ts'
+import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 
 /** Attestor facts of an armed visit on which nothing called the binding. */
 const NOT_ATTESTED: ArmedVisitFacts = {
+  hydration: QUIESCED_HYDRATION,
   renderedMarkupCarriesNonce: false,
   callback: null,
   callbackCount: 0,
@@ -99,6 +101,7 @@ function fakePort(
       }
       return {
         kind: 'loaded',
+        hydration: QUIESCED_HYDRATION,
         documentLoad: { finalUrl: s.finalUrl ?? url, status: 200 },
         startedAtMs,
         endedAtMs: (clock.now += 5),
@@ -273,6 +276,7 @@ describe('cross-principal render sweep', () => {
       async visit({ url }) {
         return {
           kind: 'loaded',
+          hydration: QUIESCED_HYDRATION,
           documentLoad: { finalUrl: url, status: 200 },
           startedAtMs: 10,
           endedAtMs: 20,

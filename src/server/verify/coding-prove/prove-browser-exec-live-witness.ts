@@ -122,6 +122,8 @@ function liveRecordOf(
       c8Attestation: snap.attestation,
       domHtml: snap.domHtml ?? '',
       ...(snap.documentLoad === null ? {} : { documentLoad: snap.documentLoad }),
+      // A live page is driven by the script, never an isolated visit: it has no hydration outcome.
+      hydration: null,
     },
     snap.nonce,
     emitCounter,

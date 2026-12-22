@@ -27,11 +27,13 @@ import {
 import type { ArmedVisitFacts } from '../src/server/verify/coding-prove/prove-browser.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { BrowserAttestationRecord } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const HANDLE = '__KOVO_MINT_prg__'
 const PRG_COUNTER = 'coding_prove.browser_exec.prg_planting_write_bound'
 const NOT_ATTESTED: ArmedVisitFacts = {
+  hydration: QUIESCED_HYDRATION,
   renderedMarkupCarriesNonce: false,
   callback: null,
   callbackCount: 0,
@@ -96,6 +98,7 @@ function fakePort(clock: { now: number }) {
         return { kind: 'aborted', event, startedAtMs, endedAtMs: clock.now }
       return {
         kind: 'loaded',
+        hydration: QUIESCED_HYDRATION,
         documentLoad: { finalUrl: url, status: 200 },
         startedAtMs,
         endedAtMs: (clock.now += 5),

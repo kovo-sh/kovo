@@ -17,6 +17,7 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-h
 import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
+import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 
@@ -33,6 +34,7 @@ function fullResult(url: string): RuntimeBrowserVisitResult {
     console: [],
     steps: [],
     c8Attested: true,
+    hydration: QUIESCED_HYDRATION,
     c8Attestation: {
       verified: true,
       callbackCount: 1,

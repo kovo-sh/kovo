@@ -12,6 +12,7 @@
  *
  * Defensive QA verification only: benign loopback requests against a host-owned fixture.
  */
+import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -168,6 +169,7 @@ function worker(
     metrics: { terminationReason: 'completed', probesSent: 0 },
     recordedExchanges: [],
     exchangeMeta: new Map(),
+    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
     principalTiers: new Map(),
     deadlineMs: Date.now() + 60_000,
     breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),

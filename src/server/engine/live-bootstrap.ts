@@ -2,6 +2,7 @@
  * C17 Live Bootstrap Helpers — Phase-0 route/catalog/SDL merging, principal scope projection,
  * and shared `LiveRunGraph` / `LiveRunSession` contracts (split from `live-adapters.ts` to keep every module <= 500L).
  */
+import type { RunDisposableObjectPort } from '../boundary/transport/run-disposable-objects.ts'
 import {
   declaredParentTenantOf,
   httpMethods,
@@ -146,6 +147,8 @@ export interface LiveRunSession {
   readonly scopePolicy: ArmScopedPrincipalPolicy
   readonly secrets: NamedSecret[]
   readonly grant: Grant
+  /** P24-BS1b: the run's host-attested disposable-object custody (fed by live egress, read by the local-lab grant). */
+  readonly disposableObjects: RunDisposableObjectPort
   readonly personaLedger: PersonaObjectLedger
   readonly wireCatalog: WireTemplateCatalog
   readonly entityFactory: RunEntityFactory

@@ -338,6 +338,47 @@ function namesPathSubject(seg: string): boolean {
   )
 }
 
+/** A subject starting or ending at a word boundary of the separator-stripped text (`isAdmin`, `adminpanel`). */
+function anchorsSubject(
+  text: string,
+  boundaries: readonly number[],
+  subjects: Iterable<string>,
+): boolean {
+  return [...subjects].some(subject =>
+    boundaries.some(
+      b =>
+        text.startsWith(subject, b) ||
+        (b >= subject.length && text.slice(b - subject.length, b) === subject),
+    ),
+  )
+}
+
+const PRIVILEGE_OR_CREDENTIAL_SUBJECTS: readonly string[] = [
+  ...HIGH_RISK_SUBJECT_GROUPS.privilege,
+  ...HIGH_RISK_SUBJECT_GROUPS.credentials,
+]
+
+/**
+ * True when any path segment anchors a privilege (`admin`, `roles`, `permissions`, ...) or credential (`password`,
+ * `apikeys`, `mfa`, ...) subject from {@link HIGH_RISK_SUBJECT_GROUPS} at a word boundary (`adminUsers`,
+ * `reset-password`, `userroles`), or is a worker glob (fail closed). Account, role and credential routes are never
+ * disposable local-lab writes.
+ */
+export function isPrivilegeOrCredentialPath(pathAndQuery: string): boolean {
+  let pathname = extractRawPathname(pathAndQuery)
+  try {
+    pathname = decodeURIComponent(pathname)
+  } catch {
+    // Keep raw pathname when percent-encoding is malformed.
+  }
+  return pathname.split('/').some(seg => {
+    if (!seg) return false
+    if (seg.includes('*')) return true
+    const { text, boundaries } = carrierKeyWords(seg)
+    return anchorsSubject(text, boundaries, PRIVILEGE_OR_CREDENTIAL_SUBJECTS)
+  })
+}
+
 /**
  * A request-carrier key (JSON body, form, or query; `order[action]`, `user.role`) that names a destructive verb or an
  * authority subject (`PATCH /users/7 {"role":...}` ~ `PATCH /users/7/role`), judged by the same verb set and the
@@ -350,14 +391,7 @@ function namesPathSubject(seg: string): boolean {
 export function isHighRiskCarrierKey(key: string): boolean {
   if (hasDestructiveActionToken(key)) return true
   const { text, boundaries } = carrierKeyWords(key)
-  const subjectAnchored = [...HIGH_RISK_CARRIER_KEY_SUBJECTS].some(subject =>
-    boundaries.some(
-      b =>
-        text.startsWith(subject, b) ||
-        (b >= subject.length && text.slice(b - subject.length, b) === subject),
-    ),
-  )
-  if (subjectAnchored) return true
+  if (anchorsSubject(text, boundaries, HIGH_RISK_CARRIER_KEY_SUBJECTS)) return true
   return DESTRUCTIVE_STEMS.some(stem =>
     boundaries.some(
       start =>

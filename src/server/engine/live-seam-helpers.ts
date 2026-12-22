@@ -11,6 +11,9 @@ import type { BrokerAuditMeta, Grant } from '../boundary/transport/broker.ts'
 import {
   type ReconIsolatedAlternative, sharedReconDestructiveRefused, STATE_CHANGE_APPROVED, tier3ApprovalRequired, type StateChangeDecision,
 } from '../boundary/transport/request-admission.ts'
+import {
+  NOT_DISPOSABLE_TARGET, type DisposableTargetAttestation, type RunDisposableObjectPort,
+} from '../boundary/transport/run-disposable-objects.ts'
 import { redact, type NamedSecret } from '../redact.ts'
 import type { Assignment, Run, Store } from '../store.ts'
 import type { RecordedRequestExchange } from '../core/ports/recorded-exchange.ts'
@@ -79,13 +82,26 @@ function authorizePublicStateChange(host: LiveRunGraph, f: Run, assignmentId: st
 /** Local-lab Tier-3 state change through the shared `authorizeStateChange` (as v8), so a shared explore/recon hop's
  * destructive write (`hopCustody: 'shared_explore'`) is refused and audited; an isolated prove round stays approved. */
 function authorizeLocalLabStateChange(host: LiveRunGraph, f: Run, assignmentId: string, secrets: readonly NamedSecret[],
-  reconAlternative: ReconIsolatedAlternative, origin: string, method: string, pathAndQuery: string, c?: StateChangeApprovalContext,
+  reconAlternative: ReconIsolatedAlternative, disposableObjects: RunDisposableObjectPort, origin: string, method: string,
+  pathAndQuery: string, c?: StateChangeApprovalContext,
 ): StateChangeDecision {
   if (!isLocalLabAllowed() || f.capabilityTier < 3 || (f.approvalPolicy ?? 'auto_review') === 'strict')
     return tier3ApprovalRequired(origin, method, pathAndQuery, c)
+  // Host-stamped (never caller-supplied): only a shared explore hop reads the run-created disposable attestation.
+  const disposableTarget = c?.hopCustody === 'shared_explore'
+    ? disposableTargetOf(disposableObjects, origin, pathAndQuery) : NOT_DISPOSABLE_TARGET
   const verdict = authorizeStateChange({
-    runId: f.id, origin, method, pathAndQuery, scopeRevision: f.scopeRevision, context: c ?? null, localLabAutoApproval: true,
+    runId: f.id, origin, method, pathAndQuery, scopeRevision: f.scopeRevision,
+    context: c ? { ...c, disposableTarget } : null, localLabAutoApproval: true,
   })
+  if (verdict.approved && !verdict.refusal && disposableTarget.kind === 'disposable_run_created') {
+    const preview = redact(`${method.toUpperCase()} ${origin}${pathAndQuery}`, secrets).slice(0, 400)
+    host.storage.event(f.id, 'v9.local_lab_disposable_write_admitted',
+      `v9 local-lab explore write admitted on a run-created object: ${preview}`,
+      { assignmentId, origin, method: method.toUpperCase(), path: redact(pathAndQuery, secrets).slice(0, 512),
+        collectionPath: redact(disposableTarget.collectionPath, secrets).slice(0, 512),
+        createdByExchangeId: disposableTarget.createdByExchangeId })
+  }
   if (!verdict.refusal) return verdict.approved ? STATE_CHANGE_APPROVED : tier3ApprovalRequired(origin, method, pathAndQuery, c)
   const worker = host.storage.worker(assignmentId)
   const preview = redact(`${method.toUpperCase()} ${origin}${pathAndQuery}`, secrets).slice(0, 400)
@@ -97,6 +113,18 @@ function authorizeLocalLabStateChange(host: LiveRunGraph, f: Run, assignmentId: 
       reason: verdict.refusal.code, code: verdict.refusal.code, eligibilityCode: verdict.refusal.eligibilityCode,
       detail: verdict.refusal.reason })
   return sharedReconDestructiveRefused(method, pathAndQuery, verdict.refusal, reconAlternative)
+}
+
+/** The run's disposable-object attestation of a target (`untracked`: nothing is ever disposable). */
+function disposableTargetOf(port: RunDisposableObjectPort, origin: string, pathAndQuery: string): DisposableTargetAttestation {
+  switch (port.kind) {
+    case 'tracked':
+      return port.ledger.lookup(origin, pathAndQuery)
+    case 'untracked':
+      return NOT_DISPOSABLE_TARGET
+    default:
+      return assertNever(port)
+  }
 }
 
 /**
@@ -124,7 +152,7 @@ export function reconIsolatedAlternativeOf(forkUniverse: ProveForkUniversePort):
 
 export function buildV9Grant(
   host: LiveRunGraph, run: Run, assignmentId: string, personas: Map<string, ResolvedPersona>, secrets: NamedSecret[],
-  reconAlternative: ReconIsolatedAlternative,
+  reconAlternative: ReconIsolatedAlternative, disposableObjects: RunDisposableObjectPort,
 ): Grant {
   const project = host.storage.project(run.projectId)
   const allowLocalLab = project.environment === 'local-lab'
@@ -151,7 +179,8 @@ export function buildV9Grant(
         const f = host.storage.run(run.id)
         if (f.status !== 'running' || !permittedAtAdmission.has(origin) || !host.permitted(f, origin)) return failClosed()
         if (allowLocalLab)
-          return authorizeLocalLabStateChange(host, f, assignmentId, secrets, reconAlternative, origin, method, pathAndQuery, context)
+          return authorizeLocalLabStateChange(
+            host, f, assignmentId, secrets, reconAlternative, disposableObjects, origin, method, pathAndQuery, context)
         return authorizePublicStateChange(host, f, assignmentId, secrets, deniedStateChanges, origin, method, pathAndQuery, context)
       } catch { return failClosed() }
     },

@@ -6,6 +6,7 @@
  * cookie atoms: one jar seals one deterministic identity across arms (vulnerable twin confirms), a jar the app rotates
  * mid-round seals a second identity (rejects), and a socket-keyed limiter never lets the spoofed header open a bucket.
  */
+import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { createServer, type RequestListener } from 'node:http'
@@ -120,6 +121,7 @@ async function liveRound(app: RequestListener): Promise<LiveRound> {
       metrics: { terminationReason: 'completed', probesSent: 0 },
       recordedExchanges: [],
       exchangeMeta: new Map(),
+      disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
       principalTiers: new Map(),
       deadlineMs: Date.now() + 60_000,
       breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),

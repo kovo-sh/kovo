@@ -27,6 +27,7 @@ import { judgeLegacyBrowserPin as evaluateBrowserExec } from './helpers/browser-
 import { sealedLoad, sealedProveRun } from './helpers/browser-exec-causal-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
+import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 
 const XSS_FILE = 'src/server/kernel/causal/adapters/browser-exec-parity.ts'
 
@@ -139,6 +140,7 @@ describe('kovo.browser records every callback tuple and the document load', () =
       ...{ status: 200, finalUrl: url, title: '', domText: '', domHtml: '<p></p>' },
       ...{ domHtmlTruncated: false, exchangesOmitted: 0, exchanges: [], console: [], steps: [] },
       c8Attested: true,
+      hydration: QUIESCED_HYDRATION,
       c8Attestation: {
         ...{ verified: true, callbackCount: 3, rejectedAttempts: 0, frameOrigin: ORIGIN },
         ...{
@@ -237,6 +239,7 @@ function app(
         domHtmlTruncated: false,
       },
       ...{ exchangesOmitted: 0, exchanges: [], console: [], steps: [], c8Attested: ok > 0 },
+      hydration: QUIESCED_HYDRATION,
       c8Attestation:
         o?.attestationNonce === undefined
           ? null

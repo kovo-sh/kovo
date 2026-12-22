@@ -59,6 +59,7 @@ import {
   unexpectedHandleLivePage,
   unexpectedRuntimeLivePage,
 } from './helpers/live-page-test-fakes.ts'
+import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 
 const APP = 'https://app.example'
 /** Persona credential needle: echoed by the app in bodies, headers and the DOM; must never reach disk. */
@@ -425,6 +426,7 @@ describe('kovo.browser -> grant binder -> WireTap -> scratch', () => {
                 : { type: a.type, ok: true },
             )
             return {
+              ...QUIESCED_VISIT_OUTCOME,
               status: 200,
               finalUrl: `${APP}/`,
               title: 't',

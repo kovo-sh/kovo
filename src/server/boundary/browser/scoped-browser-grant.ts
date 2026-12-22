@@ -25,7 +25,7 @@ import { mintExecutionAttestationNonce } from './scoped-browser.ts'
 import { emitHydrationTelemetry } from './scoped-browser-hydration-csp.ts'
 import type {
   BrowserActionOutcome,
-  BrowserHydrationQuiescence,
+  BrowserExecutionAttestation,
   BrowserInteractiveAction,
   BrowserJsChunk,
   BrowserVisitResult,
@@ -239,8 +239,8 @@ const ATTESTATION_CALLBACKS_TRUNCATED_COUNTER = 'scoped_browser.attestation_call
  */
 const ATTESTATION_SINK_TAGS_TRUNCATED_COUNTER = 'scoped_browser.attestation_sink_tags_truncated'
 
-function attestationCallbacksOmitted(r: BrowserVisitResult): number {
-  const a = r.attestation
+/** Verified callbacks the attestor counted past its tuple ceiling (truncation telemetry, never a silence read). */
+function attestationCallbacksOmitted(a: BrowserExecutionAttestation | undefined): number {
   return a?.callbacks ? Math.max(0, a.callbackCount - a.callbacks.length) : 0
 }
 
@@ -265,27 +265,34 @@ function scrubSubresources(
 }
 
 /**
- * The visit's host-observed hydration quiescence outcome, relayed (never reduced to counters): a `budget_exhausted`
- * visit was never observed settled, so its silent attestation binding is no refutation downstream.
+ * The visit's host-observed hydration outcome, relayed per closed visit outcome (never reduced to counters): a
+ * `budget_exhausted` / `unreadable` visit was never observed settled, so its silent attestation binding is no
+ * refutation downstream.
  */
 function hydrationOutcomeOf(
-  q: BrowserHydrationQuiescence,
+  r: BrowserVisitResult,
   scrub: (text: string) => string,
 ): RuntimeBrowserHydration {
-  switch (q.kind) {
-    case 'quiesced':
-      return { kind: q.kind, cycles: q.cycles, network: q.network, elapsedMs: q.elapsedMs }
-    case 'budget_exhausted':
+  switch (r.kind) {
+    case 'quiesced': {
+      const q = r.hydration.quiescence
+      return { kind: r.kind, cycles: q.cycles, network: q.network, elapsedMs: q.elapsedMs }
+    }
+    case 'budget_exhausted': {
+      const q = r.hydration.quiescence
       return {
-        kind: q.kind,
+        kind: r.kind,
         cycles: q.cycles,
         inflightRequests: q.inflightRequests,
         elapsedMs: q.elapsedMs,
       }
-    case 'unreadable':
-      return { kind: q.kind, reason: redact(scrub(q.reason)), elapsedMs: q.elapsedMs }
+    }
+    case 'unreadable': {
+      const q = r.hydration.quiescence
+      return { kind: r.kind, reason: redact(scrub(q.reason)), elapsedMs: q.elapsedMs }
+    }
     default:
-      return assertNever(q, 'BrowserHydrationQuiescence')
+      return assertNever(r, 'BrowserVisitResult')
   }
 }
 
@@ -330,11 +337,11 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
     }))
     const runtimeAttested = callbacks.filter(c => c.runtimeOrigin !== null).length
     if (runtimeAttested > 0) onCounter?.(RUNTIME_ORIGIN_ATTESTED_COUNTER, runtimeAttested)
-    const callbacksOmitted = attestationCallbacksOmitted(r)
+    const callbacksOmitted = attestationCallbacksOmitted(r.attestation)
     if (callbacksOmitted > 0) onCounter?.(ATTESTATION_CALLBACKS_TRUNCATED_COUNTER, callbacksOmitted)
     const sinkTagsOmitted = r.attestation?.sinkTagsOmitted ?? 0
     if (sinkTagsOmitted > 0) onCounter?.(ATTESTATION_SINK_TAGS_TRUNCATED_COUNTER, sinkTagsOmitted)
-    if (r.hydration && onCounter) emitHydrationTelemetry(r.hydration, onCounter)
+    if (onCounter) emitHydrationTelemetry(r.hydration, onCounter)
     // The visit's own WireTap-attested top-level document load (walked before egress sanitization), grant-scrubbed.
     const documentLoad = r.documentLoad ? scrubDocumentLoad(r.documentLoad, scrub) : undefined
     return {
@@ -386,7 +393,7 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
           }
         : null,
       ...(documentLoad ? { documentLoad } : {}),
-      ...(r.hydration ? { hydration: hydrationOutcomeOf(r.hydration.quiescence, scrub) } : {}),
+      hydration: hydrationOutcomeOf(r, scrub),
       ...(r.subresources ? { subresources: scrubSubresources(r.subresources, scrub) } : {}),
       // The visit's `<visitId>.meta.json` sidecar joins its JSONL to every exchange id the broker recorded for it.
       ...(scratch ? { har: scratch.close(r.exchangeIds) } : {}),

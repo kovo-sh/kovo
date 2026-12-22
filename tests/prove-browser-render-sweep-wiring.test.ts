@@ -53,6 +53,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
 import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
+import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 
 const RUN_ID = 'run-render-sweep-wiring'
 const BINDING = '__kovoAttestExecution'
@@ -221,6 +222,7 @@ const loopbackRuntime: ScopedBrowserRuntime = {
       console: [],
       steps: [],
       c8Attested: count > 0,
+      hydration: QUIESCED_HYDRATION,
       c8Attestation:
         nonce === null
           ? null
