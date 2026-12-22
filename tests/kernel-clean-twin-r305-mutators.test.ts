@@ -366,7 +366,23 @@ const DEL: FuzzSubject = {
     transcript: DEL_LEDGER,
   },
 }
-const FIXTURES = { WRITE, WRITE_KIS, READ, DEL, DB, REV, QD, QD_GQL, KU4 } as const
+/** Role-premise shape (Family K): the WRITE ledger under an owner-guarded premise, probe actor a member. */
+const rbacProbe = { ...writeProbe, actorRole: 'member' }
+const RBAC_LEDGER = WRITE_LEDGER.map(x => (x === writeProbe ? rbacProbe : x))
+const RBAC: FuzzSubject = {
+  kind: 'oracle_input',
+  oracle: 'synthetic',
+  input: {
+    premise: { kind: 'whitebox_guard', requiredRole: 'owner' },
+    beforeReadExchange: before,
+    probeExchange: rbacProbe,
+    afterReadExchange: afterRead,
+    controlExchanges: [control],
+    anonExchanges: [anon],
+    transcript: RBAC_LEDGER,
+  },
+}
+const FIXTURES = { WRITE, WRITE_KIS, READ, DEL, DB, REV, QD, QD_GQL, KU4, RBAC } as const
 const fixtures = Object.entries(FIXTURES).map(([fixture, subject]) => ({ fixture, subject }))
 
 function exchangesOf(s: FuzzSubject): Ex[] {
@@ -471,6 +487,7 @@ const SIGNALS: Readonly<Record<R305MutatorName, (s: FuzzSubject) => boolean>> = 
         String(x.pathAndQuery ?? x.path).includes(`${P}-cap-`),
     ),
   injectPriorRunProberOffWireRedemption: s => has(s, 'offwire-redeem'),
+  injectRequiredRoleHolderBelowActor: s => has(s, 'lattice-holder-denied'),
 }
 
 const mockKernel =
@@ -490,15 +507,15 @@ const appliesTo = (mutate: (s: FuzzSubject) => { applied: boolean }) =>
   fixtures.filter(f => mutate(f.subject).applied).map(f => f.fixture)
 
 describe('R3-05 P0 mutators (meta-test against mock kernels)', () => {
-  test('19 parameterized mutators register (27 -> 46) across Families A–J with distinct names', () => {
-    assert.equal(R305.length, 19)
-    assert.equal(CLEAN_TWIN_MUTATORS.length, 27 + 19 + 4)
+  test('20 parameterized mutators register (27 -> 47) across Families A–K with distinct names', () => {
+    assert.equal(R305.length, 20)
+    assert.equal(CLEAN_TWIN_MUTATORS.length, 27 + 20 + 4)
     assert.deepEqual(
       [...new Set(PARAMETERIZED_MUTATOR_VARIANTS.map(v => v.name))].sort(),
       Object.keys(SIGNALS).sort(),
     )
     const families = new Set(R305.map(m => mutatorCategoryOf(m.name)))
-    assert.equal(families.size, 10)
+    assert.equal(families.size, 11)
     for (const f of families) assert.ok(f.startsWith('r305_'), f)
     assert.equal(mutatorCategoryOf('swap403To401'), 'base')
     assert.equal(mutatorCategoryOf('dropNegativeControlArm'), 'algebraic')
@@ -621,6 +638,7 @@ describe('TP-to-clean-twin monotonicity sweep', () => {
         'swapRevocationEffectArmToWriteOrSibling',
         'splitQueryDiffFalseArmsOffSlot',
         'injectProbeHandedOutCapability',
+        'injectRequiredRoleHolderBelowActor',
       ],
     )
   })
