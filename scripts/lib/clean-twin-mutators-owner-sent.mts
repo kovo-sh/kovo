@@ -88,7 +88,8 @@ function multipartBody(fields: Rec, carrier: KeyCarrier): string {
   const text = Object.entries(fields).map(([k, v]) =>
     part(k, typeof v === 'string' ? v : JSON.stringify(v)),
   )
-  const params = carrier === 'filename_value' ? `filename="${key}"` : `filename="upload.bin"; ${key}=1`
+  const params =
+    carrier === 'filename_value' ? `filename="${key}"` : `filename="upload.bin"; ${key}=1`
   const file =
     `--${BOUNDARY}\r\nContent-Disposition: form-data; name="attachment"; ${params}\r\n` +
     `Content-Type: application/octet-stream\r\n\r\nopaque bytes\r\n`
