@@ -291,6 +291,13 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
     runId: string,
     containerName: string,
   ): Promise<DockerRemovalOutcome> {
+    // `rm --force` alone waits the runtime's default stop grace (Podman: 10s SIGTERM before SIGKILL); an explicit
+    // zero-grace stop kills at once on Docker and Podman. Best-effort: a missing or already-stopped container (or any
+    // other stop failure) never blocks the `rm` below, which alone decides the outcome; its text rides the warning.
+    const stopFailure = await this.dockerFailure(
+      ['container', 'stop', '--time', '0', containerName],
+      AbortSignal.timeout(LAB_CONTAINER_RM_TIMEOUT_MS),
+    )
     const rm = labContainerRmArgs(containerName)
     let rmFailure = await this.dockerFailure(rm, AbortSignal.timeout(LAB_CONTAINER_RM_TIMEOUT_MS))
     if (rmFailure !== null && isTransientRemovalBusy(rmFailure)) {
@@ -318,7 +325,8 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
     this.markContainerOrphaned(storage, runId, containerName)
     console.warn(
       `[container-supervisor] lab run ${runId}: container ${containerName} retained for orphan reaping ` +
-        `(${retainedBy}); docker container rm failed: ${rmFailure}`,
+        `(${retainedBy}); docker container rm failed: ${rmFailure}` +
+        (stopFailure === null ? '' : `; docker container stop --time 0 failed: ${stopFailure}`),
     )
     return 'retained'
   }

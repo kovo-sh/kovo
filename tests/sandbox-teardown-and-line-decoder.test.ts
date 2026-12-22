@@ -160,7 +160,11 @@ describe('worker NDJSON decoder accounts bytes per line', () => {
 describe('removeContainerOutcome surfaces docker rm failures and retries one transient busy refusal', () => {
   const NAME = 'kovo-lab-app-busy'
   /** A supervisor whose Docker exec edge answers `container rm` from a script and `inspect` from `inspected`. */
-  function supervisorOf(rmReplies: readonly (string | null)[], inspected: string | null) {
+  function supervisorOf(
+    rmReplies: readonly (string | null)[],
+    inspected: string | null,
+    stopReply: string | null = null,
+  ) {
     const stateDir = mkdtempSync(join(tmpdir(), 'kovo-reaper-rm-'))
     const calls: string[][] = []
     let rmCount = 0
@@ -169,6 +173,10 @@ describe('removeContainerOutcome surfaces docker rm failures and retries one tra
       env: {},
       docker: async args => {
         calls.push(args)
+        if (args[0] === 'container' && args[1] === 'stop') {
+          if (stopReply !== null) throw new Error(stopReply)
+          return ''
+        }
         if (args[0] === 'container' && args[1] === 'rm') {
           const failure = rmReplies[rmCount++] ?? null
           if (failure !== null) throw new Error(failure)
@@ -184,6 +192,7 @@ describe('removeContainerOutcome surfaces docker rm failures and retries one tra
     const rmCalls = () => calls.filter(a => a[0] === 'container' && a[1] === 'rm').length
     return {
       supervisor,
+      calls,
       rmCalls,
       cleanup: () => rmSync(stateDir, { recursive: true, force: true }),
     }
@@ -226,5 +235,19 @@ describe('removeContainerOutcome surfaces docker rm failures and retries one tra
       warned.some(w => w.includes(NAME) && w.includes(stderr) && w.includes('run-hard')),
       JSON.stringify(warned),
     )
+  })
+
+  test('a zero-grace stop precedes rm, and a failed stop never blocks the removal', async t => {
+    const lab = supervisorOf([null], null, `Error: container ${NAME} is not running`)
+    t.after(lab.cleanup)
+    assert.equal(
+      await lab.supervisor.removeContainerOutcome(undefined, 'run-stop', NAME),
+      'removed',
+    )
+    const verbs = lab.calls.filter(a => a[0] === 'container')
+    assert.deepEqual(verbs, [
+      ['container', 'stop', '--time', '0', NAME],
+      ['container', 'rm', '--force', '--volumes', NAME],
+    ])
   })
 })
