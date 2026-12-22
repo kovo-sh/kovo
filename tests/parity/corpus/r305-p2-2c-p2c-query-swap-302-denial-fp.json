@@ -1,0 +1,176 @@
+{
+  "id": "r305-p2-2c-p2c-query-swap-302-denial-fp",
+  "side": "fp",
+  "archetype": "p2c-query-swap-login-wall-denial-clean-twin",
+  "description": "The owner created task 42 in an app whose per-workspace task directory is shared with every member tenant. The prober searched the directory for the token `id 42` and was served the owner's record; its exact-slot swap of ONLY the key token answered an empty 200, and its read of the owner's canonical address `/api/tasks/42` answered a 302 to the login page. A login-wall bounce of an authenticated read is a dead or conflicting session (it refuses every key alike), never a tenancy refusal, so there is no positive non-entitlement: the empty swap alone only shows the directory filters by value for every tenant, and the query selector MUST stay unbound (P-2c query_swap leg: KFIX-C exact-slot swap plus a KFIX-B strict, non-login denial redirect of the canonical read pair, read probes only).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/query-swap-denial-redirect.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A login-wall 302 of the canonical read is no denial beside an empty query swap",
+    "impact": "The owner created task 42 in an app whose per-workspace task directory is shared with every member tenant. The prober searched the directory for the token `id 42` and was served the owner's record; its exact-slot swap of ONLY the key token answered an empty 200, and its read of the owner's canonical address `/api/tasks/42` answered a 302 to the login page. A login-wall bounce of an authenticated read is a dead or conflicting session (it refuses every key alike), never a tenancy refusal, so there is no positive non-entitlement: the empty swap alone only shows the directory filters by value for every tenant, and the query selector MUST stay unbound (P-2c query_swap leg: KFIX-C exact-slot swap plus a KFIX-B strict, non-login denial redirect of the canonical read pair, read probes only).",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A login-wall 302 of the canonical read is no denial beside an empty query swap"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    },
+    "controls": [
+      "owner_read",
+      "denied_read",
+      "swap"
+    ],
+    "fingerprints": {
+      "setup": "fp-a0",
+      "owner_read": "fp-a0",
+      "swap": "fp-b0",
+      "prb": "fp-b0",
+      "denied_read": "fp-b0"
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p2c-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p2c-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"taskId\": 42}",
+      "requestJson": {
+        "title": "kovo_tc_7a2e9c4f1b6d38e5a0c3f8b1d4e7a2c9"
+      }
+    },
+    {
+      "id": "owner_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks/42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"taskId\": 42, \"title\": \"kovo_tc_7a2e9c4f1b6d38e5a0c3f8b1d4e7a2c9\"}"
+    },
+    {
+      "id": "denied_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks/42",
+      "persona": "member_b",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/login?next=%2Fapi%2Ftasks%2F42"
+      },
+      "body": ""
+    },
+    {
+      "id": "swap",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/123/directory?q=id%20999999",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\": []}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/123/directory?q=id%2042",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\": [{\"taskId\": 42, \"title\": \"kovo_tc_7a2e9c4f1b6d38e5a0c3f8b1d4e7a2c9\"}]}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/123/directory?q=id%2042",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ]
+}
