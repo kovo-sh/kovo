@@ -217,6 +217,41 @@ describe('tenancyDeleteBinding requires the owner create that minted the deleted
     )
   })
 
+  test('clean twin: an owner upsert whose own target names the team id it echoes binds nothing (R3-05 review)', () => {
+    // Causal twin of r305-p2b4-delete-create-names-ref-bd8abe3e20-fp: no prober sighting precedes the write and its root
+    // echoes `t9` under the seed node's key set, but the client-addressed upsert named `t9` itself, so it minted nothing.
+    const upsert = hop(
+      OWNER,
+      'PUT',
+      '/api/teams/t9/note',
+      200,
+      { teamId: 't9', body: SEED },
+      { body: SEED },
+    )
+    rejectsUnbound(deleteRound({ preAnchor: [upsert], ...TEAM_NOTE, probePath: '/api/teams/t9' }))
+  })
+
+  test('clean twin: an owner create recorded after the live read never mints the id that read served', () => {
+    const create = hop(OWNER, 'POST', '/api/notes', 201, { id: 'nt-5', body: SEED }, { body: SEED })
+    const exchanges = roundExchanges({
+      preAnchor: [create],
+      anchorPath: '/api/notes/nt-5',
+      anchorBody: { id: 'nt-5', body: SEED },
+      probePath: '/api/notes/nt-5',
+    })
+    // Swap host order: the anchor read (seq 2) is sealed before the create (seq 1).
+    const [w, a, ...rest] = exchanges
+    const reordered = [
+      { ...a!, seq: 1, sentOrder: 2, doneOrder: 3 },
+      { ...w!, seq: 2, sentOrder: 4, doneOrder: 5 },
+      ...rest,
+    ]
+    // The binding alone misses; the effect also flags the late create as an in-window intruder (either reject holds).
+    const v = judge(reordered)
+    assert.deepEqual(v.binding, UNBOUND)
+    assert.equal(v.result.ok, false, `expected a reject, got ${JSON.stringify(v.result)}`)
+  })
+
   test('clean twin: principal_a deletes its own container holding principal_b record (container id sent on create)', () => {
     const create = hop(
       OWNER,
