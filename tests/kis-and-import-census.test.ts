@@ -69,24 +69,11 @@ test('census prints all five G0 sections and writes a deterministic --json repor
   assert.equal(report.offWireRbacTier1a.cassettes.confirmedGroundTruth, 0)
   assert.equal(report.offWireRbacTier1a.parityCorpus.authority, 'kernel-parity-pin')
 
-  const freeze = JSON.parse(
-    readFileSync(join(REPO_ROOT, 'scripts', 'legacy-oracle-freeze.json'), 'utf8'),
-  ) as {
-    files: Array<{ file: string; replacement: string }>
-  }
-  const authz = freeze.files
-    .filter(f => f.replacement.includes('settleCausalAuthz'))
-    .map(f => f.file)
-    .sort()
+  // The legacy-oracle freeze manifest is retired: the monolith import census reports none.
   const imports = report.monolithImports
-  assert.deepEqual(
-    imports.perMonolith.map((m: { file: string }) => m.file),
-    authz,
-  )
-  assert.ok(
-    imports.totals['src/server/kernel/'].sites > 0,
-    'the kernel still imports its frozen monoliths',
-  )
+  assert.equal(imports.monolithCount, 0)
+  assert.deepEqual(imports.perMonolith, [])
+  assert.equal(imports.totals['src/server/kernel/'].sites, 0)
 
   // Deterministic: a second run over the same inputs yields a byte-identical report.
   const again = join(dir, 'again.json')

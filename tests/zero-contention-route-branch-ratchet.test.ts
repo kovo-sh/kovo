@@ -16,7 +16,6 @@ const REPO = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const CHECK = join(REPO, 'scripts', 'check-zero-contention-registries.ts')
 const CP = 'src/server/verify/coding-prove'
 const SHIPPED = [
-  'scripts/legacy-oracle-freeze.json',
   'scripts/static-invariants/no-script-bloat.mts',
   'scripts/lib/static-check-spawn-meter.mts',
   'scripts/static-invariants/static-check-findings-cache.mts',

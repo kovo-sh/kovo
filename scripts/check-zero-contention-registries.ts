@@ -35,13 +35,6 @@
  * deleted). Any other entry shape fails closed (it cannot be counted).
  * Shrinking below a ceiling passes and prints a hint to lower the ceiling in the same diff.
  *
- * Legacy-oracle freeze (`scripts/legacy-oracle-freeze.json`): legacy oracle files superseded by a C95 causal
- * replacement are frozen at their non-blank line count. Each listed file must be deleted (retired) or stay at/below
- * `maxLines`; any net growth fails closed (bug fixes must be line-neutral or shrinking; new behavior goes on the
- * replacement). The manifest itself is shrink-only against `--base <ref>` (default `$KOVO_GATE_BASE_REF`): raising a
- * `maxLines` or dropping an entry whose file still exists fails; an unresolvable base fails closed; a base without the
- * manifest is the bootstrap landing. Every run prints the remaining frozen files and total legacy LOC.
- *
  * Generated per-item indexes (`scripts/lib/zero-contention-kinds.mts`): every zero-contention kind's generated outputs
  * (e.g. the per-oracle module index) must be byte-fresh against its generator; drift or an invalid discovery fails.
  *
@@ -51,7 +44,7 @@
  * Exit 0 at/below every ceiling, 1 over a ceiling, on an uncountable shape, or when a file cannot be read.
  *   node scripts/check-zero-contention-registries.ts [--root <repo dir>] [--base <git ref>] [--json]
  */
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript-v6'
@@ -60,7 +53,6 @@ import {
   ceilingDiffOk,
   diffCeilingsAgainstBase,
   formatCeilingDiff,
-  git,
   ROUTE_BRANCH_DEBT,
 } from './lib/zero-contention-ceilings.mts'
 import {
@@ -429,254 +421,6 @@ function checkZeroContentionRegistries(
   })
 }
 
-const LEGACY_FREEZE_MANIFEST = 'scripts/legacy-oracle-freeze.json'
-const LEGACY_FREEZE_ENTRY_KEYS = ['file', 'maxLines', 'replacement', 'sunsetTicket'] as const
-
-interface LegacyFreezeEntry {
-  readonly file: string
-  /** Shrink-only non-blank line ceiling: the exact count when the file was frozen. */
-  readonly maxLines: number
-  readonly replacement: string
-  readonly sunsetTicket: string
-}
-
-type ManifestParse =
-  | { readonly kind: 'parsed'; readonly entries: readonly LegacyFreezeEntry[] }
-  | { readonly kind: 'invalid'; readonly error: string }
-
-type LegacyFileReport =
-  | { readonly file: string; readonly status: 'retired'; readonly maxLines: number }
-  | {
-      readonly file: string
-      readonly status: 'frozen'
-      readonly lines: number
-      readonly maxLines: number
-    }
-  | {
-      readonly file: string
-      readonly status: 'grown' | 'unreadable'
-      readonly maxLines: number
-      readonly error: string
-    }
-
-type ManifestDiff =
-  | { readonly kind: 'no_base' }
-  | { readonly kind: 'bootstrap'; readonly base: string }
-  | { readonly kind: 'shrink_only'; readonly base: string }
-  | { readonly kind: 'loosened'; readonly base: string; readonly errors: readonly string[] }
-  | { readonly kind: 'unresolvable'; readonly base: string; readonly error: string }
-
-type LegacyFreezeReport =
-  | { readonly status: 'invalid_manifest'; readonly error: string }
-  | {
-      readonly status: 'checked'
-      readonly files: readonly LegacyFileReport[]
-      readonly manifestDiff: ManifestDiff
-      readonly remainingFiles: number
-      readonly remainingLines: number
-    }
-
-function countNonBlankLines(text: string): number {
-  return text.split('\n').filter(line => line.trim() !== '').length
-}
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
-}
-
-function parseLegacyFreezeManifest(text: string, label: string): ManifestParse {
-  let raw: unknown
-  try {
-    raw = JSON.parse(text)
-  } catch (err) {
-    return {
-      kind: 'invalid',
-      error: `${label}: not JSON: ${err instanceof Error ? err.message : String(err)}`,
-    }
-  }
-  if (!isRecord(raw) || !Array.isArray(raw.files))
-    return { kind: 'invalid', error: `${label}: expected an object with a \`files\` array` }
-  const entries: LegacyFreezeEntry[] = []
-  const seen = new Set<string>()
-  for (const [i, e] of raw.files.entries()) {
-    const at = `${label}: files[${i}]`
-    if (!isRecord(e)) return { kind: 'invalid', error: `${at} is not an object` }
-    const extra = Object.keys(e).filter(
-      k => !(LEGACY_FREEZE_ENTRY_KEYS as readonly string[]).includes(k),
-    )
-    if (extra.length > 0)
-      return { kind: 'invalid', error: `${at} has unknown key(s) ${extra.join(', ')}` }
-    const { file, maxLines, replacement, sunsetTicket } = e
-    if (
-      typeof file !== 'string' ||
-      file.trim() === '' ||
-      file.startsWith('/') ||
-      file.includes('..')
-    )
-      return { kind: 'invalid', error: `${at}.file must be a repo-relative path` }
-    if (typeof maxLines !== 'number' || !Number.isInteger(maxLines) || maxLines < 1)
-      return { kind: 'invalid', error: `${at}.maxLines must be a positive integer` }
-    if (typeof replacement !== 'string' || replacement.trim() === '')
-      return { kind: 'invalid', error: `${at}.replacement must name the C95 replacement primitive` }
-    if (typeof sunsetTicket !== 'string' || sunsetTicket.trim() === '')
-      return { kind: 'invalid', error: `${at}.sunsetTicket must name the retirement ticket` }
-    if (seen.has(file)) return { kind: 'invalid', error: `${at}.file ${file} is listed twice` }
-    seen.add(file)
-    entries.push({ file, maxLines, replacement, sunsetTicket })
-  }
-  return { kind: 'parsed', entries }
-}
-
-function checkLegacyFile(root: string, entry: LegacyFreezeEntry): LegacyFileReport {
-  const path = join(root, entry.file)
-  if (!existsSync(path)) return { file: entry.file, status: 'retired', maxLines: entry.maxLines }
-  let text: string
-  try {
-    text = readFileSync(path, 'utf8')
-  } catch (err) {
-    return {
-      file: entry.file,
-      status: 'unreadable',
-      maxLines: entry.maxLines,
-      error: `cannot read ${entry.file}: ${err instanceof Error ? err.message : String(err)}`,
-    }
-  }
-  const lines = countNonBlankLines(text)
-  if (lines <= entry.maxLines)
-    return { file: entry.file, status: 'frozen', lines, maxLines: entry.maxLines }
-  return {
-    file: entry.file,
-    status: 'grown',
-    maxLines: entry.maxLines,
-    error:
-      `${entry.file} has ${lines} non-blank lines, over its frozen legacy ceiling of ${entry.maxLines} ` +
-      `(+${lines - entry.maxLines}); this oracle is superseded (${entry.sunsetTicket}): build on ` +
-      `${entry.replacement} instead, and keep bug fixes here line-neutral or shrinking`,
-  }
-}
-
-/** Shrink-only diff of the manifest against `base`: raising a ceiling or dropping a still-live file loosens it. */
-function diffManifestAgainstBase(
-  root: string,
-  base: string | null,
-  current: readonly LegacyFreezeEntry[],
-): ManifestDiff {
-  if (base === null) return { kind: 'no_base' }
-  const commit = git(root, ['rev-parse', '--verify', '--quiet', `${base}^{commit}`])
-  if (!commit.ok)
-    return {
-      kind: 'unresolvable',
-      base,
-      error: `cannot resolve base ${base}: ${commit.stderr || 'unknown ref'}`,
-    }
-  const listed = git(root, ['ls-tree', '--name-only', base, '--', LEGACY_FREEZE_MANIFEST])
-  if (!listed.ok)
-    return { kind: 'unresolvable', base, error: `git ls-tree ${base}: ${listed.stderr}` }
-  if (listed.stdout.trim() === '') return { kind: 'bootstrap', base }
-  const shown = git(root, ['show', `${base}:./${LEGACY_FREEZE_MANIFEST}`])
-  if (!shown.ok) return { kind: 'unresolvable', base, error: `git show ${base}: ${shown.stderr}` }
-  const parsed = parseLegacyFreezeManifest(shown.stdout, `${base}:${LEGACY_FREEZE_MANIFEST}`)
-  if (parsed.kind === 'invalid') return { kind: 'unresolvable', base, error: parsed.error }
-  const now = new Map(current.map(e => [e.file, e]))
-  const errors: string[] = []
-  for (const before of parsed.entries) {
-    const after = now.get(before.file)
-    if (after === undefined) {
-      if (existsSync(join(root, before.file)))
-        errors.push(
-          `${before.file} was dropped from the freeze while the file still exists; delete the file first`,
-        )
-    } else if (after.maxLines > before.maxLines) {
-      errors.push(
-        `${before.file} maxLines raised ${before.maxLines} -> ${after.maxLines}; the freeze is shrink-only`,
-      )
-    }
-  }
-  return errors.length > 0 ? { kind: 'loosened', base, errors } : { kind: 'shrink_only', base }
-}
-
-function checkLegacyOracleFreeze(root: string, base: string | null): LegacyFreezeReport {
-  let text: string
-  try {
-    text = readFileSync(join(root, LEGACY_FREEZE_MANIFEST), 'utf8')
-  } catch (err) {
-    return {
-      status: 'invalid_manifest',
-      error: `cannot read ${LEGACY_FREEZE_MANIFEST}: ${err instanceof Error ? err.message : String(err)}`,
-    }
-  }
-  const parsed = parseLegacyFreezeManifest(text, LEGACY_FREEZE_MANIFEST)
-  if (parsed.kind === 'invalid') return { status: 'invalid_manifest', error: parsed.error }
-  const files = parsed.entries.map(e => checkLegacyFile(root, e))
-  const live = files.filter(f => f.status !== 'retired')
-  const remainingLines = files.reduce((sum, f) => sum + (f.status === 'frozen' ? f.lines : 0), 0)
-  return {
-    status: 'checked',
-    files,
-    manifestDiff: diffManifestAgainstBase(root, base, parsed.entries),
-    remainingFiles: live.length,
-    remainingLines,
-  }
-}
-
-function legacyFreezeOk(r: LegacyFreezeReport): boolean {
-  if (r.status === 'invalid_manifest') return false
-  const diffOk = r.manifestDiff.kind !== 'loosened' && r.manifestDiff.kind !== 'unresolvable'
-  return diffOk && r.files.every(f => f.status === 'retired' || f.status === 'frozen')
-}
-
-function formatManifestDiff(d: ManifestDiff): string {
-  switch (d.kind) {
-    case 'no_base':
-      return 'manifest shrink-only diff skipped (no --base / KOVO_GATE_BASE_REF)'
-    case 'bootstrap':
-      return `manifest bootstrapped (absent at ${d.base})`
-    case 'shrink_only':
-      return `manifest shrink-only vs ${d.base}`
-    case 'loosened':
-      return `manifest LOOSENED vs ${d.base}`
-    case 'unresolvable':
-      return `manifest diff FAILED: ${d.error}`
-    default: {
-      const never: never = d
-      throw new Error(`unhandled manifest diff ${JSON.stringify(never)}`)
-    }
-  }
-}
-
-function formatLegacyFreeze(r: LegacyFreezeReport): string[] {
-  if (r.status === 'invalid_manifest') return [`legacy-oracle-freeze FAIL ${r.error}`]
-  const retired = r.files.length - r.remainingFiles
-  const lines = [
-    `legacy-oracle-freeze ${legacyFreezeOk(r) ? 'PASS' : 'FAIL'}: ${r.remainingFiles} frozen legacy oracle ` +
-      `file(s), ${r.remainingLines} legacy LOC remaining, ${retired} retired; ${formatManifestDiff(r.manifestDiff)}`,
-  ]
-  for (const f of r.files) {
-    switch (f.status) {
-      case 'retired':
-        lines.push(`  ok   retired ${f.file} (delete its entry from ${LEGACY_FREEZE_MANIFEST})`)
-        break
-      case 'frozen':
-        if (f.lines < f.maxLines)
-          lines.push(
-            `  ok   shrunk ${f.file} ${f.lines}/${f.maxLines} (lower maxLines to ${f.lines})`,
-          )
-        break
-      case 'grown':
-      case 'unreadable':
-        lines.push(`  FAIL ${f.error}`)
-        break
-      default: {
-        const never: never = f
-        throw new Error(`unhandled legacy file report ${JSON.stringify(never)}`)
-      }
-    }
-  }
-  if (r.manifestDiff.kind === 'loosened')
-    for (const e of r.manifestDiff.errors) lines.push(`  FAIL ${e}`)
-  return lines
-}
-
 function formatReport(r: RegistryReport): string {
   switch (r.status) {
     case 'ok': {
@@ -727,7 +471,6 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   const reports = checkZeroContentionRegistries(root)
   // Every ceiling is shrink-only vs the base (both literal ceiling tables of this checker's own tree).
   const ceilingDiff = diffCeilingsAgainstBase(REPO_ROOT, root, base)
-  const legacyOracleFreeze = checkLegacyOracleFreeze(root, base)
   const generatedIndexes = await checkZeroContentionKinds(root)
   // C103 TP scenario registry (R1-R4: layout, closed grammar, neutral substrates, active floor vs base).
   const tpScenarios = checkTpScenarios(
@@ -737,12 +480,11 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   const ok =
     reports.every(r => r.status === 'ok') &&
     ceilingDiffOk(ceilingDiff) &&
-    legacyFreezeOk(legacyOracleFreeze) &&
     generatedIndexes.every(zeroContentionKindOk) &&
     tpScenarios.kind === 'ok'
   const out = argv.includes('--json')
     ? JSON.stringify(
-        { ok, reports, ceilingDiff, generatedIndexes, legacyOracleFreeze, tpScenarios },
+        { ok, reports, ceilingDiff, generatedIndexes, tpScenarios },
         null,
         2,
       )
@@ -751,7 +493,6 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
         ...formatReports(reports),
         ...formatCeilingDiff(ceilingDiff),
         ...generatedIndexes.flatMap(formatZeroContentionKind),
-        ...formatLegacyFreeze(legacyOracleFreeze),
         ...(tpScenarios.kind === 'ok'
           ? [`  ok   tp-scenarios ${tpScenarios.summary}`, ...tpScenarios.warnings]
           : tpScenarios.lines.map(line => `  ${line}`)),

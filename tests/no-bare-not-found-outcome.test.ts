@@ -159,7 +159,8 @@ test('QA-7D42-A: each credit-polarity served reading inside a veto scope is caug
 
 test('QA-7D42-A: veto-polarity reads, credit reads outside veto scopes, and credit-premise gates stay legal', t => {
   const premise = 'src/server/kernel/causal/adapters/temporal-revocation-adapter.ts'
-  const frozen = 'src/server/kernel/oracles/legacy-scope.ts'
+  const frozen = 'src/server/kernel/oracles/tenancy-prior-grant-scope.ts'
+  const unfrozen = 'src/server/kernel/oracles/legacy-scope.ts'
   const vetoCredit = 'export function causalVeto(f) {\n  return !servedRecord(f)\n}\n'
   assert.deepEqual(
     check(t, {
@@ -176,11 +177,14 @@ test('QA-7D42-A: veto-polarity reads, credit reads outside veto scopes, and cred
       'src/server/kernel/support/typed-outcome.ts':
         "export function sealedPartialOkVeto(p, a) {\n  return foldSealedOutcome(p.view, a.ref).kind === 'ok'\n}\n",
       [frozen]: vetoCredit,
-      'scripts/legacy-oracle-freeze.json': JSON.stringify({ files: [{ file: frozen }] }),
     }),
     [],
   )
-  assert.equal(check(t, { [frozen]: vetoCredit }).length, 1, 'unfrozen, the same read is flagged')
+  assert.equal(
+    check(t, { [unfrozen]: vetoCredit }).length,
+    1,
+    'outside the inline legacy baseline, the same read is flagged',
+  )
 })
 
 test('the predicates module may negate its own refusal predicates', t => {

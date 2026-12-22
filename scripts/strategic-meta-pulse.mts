@@ -15,8 +15,8 @@
  *                               touching it also touched a gate (`scripts/check-*.ts|mts`) or a branded ADT
  *                               (`src/server/kernel/support/**`) -> branded ADT + `<2s` CI gate.
  *   LEGACY_COMPLEXITY_DRIFT     HEAD vs the last commit >= 24h old: `scripts/unwired-baseline.json` keep-unwired
- *                               ticket count grew, `scripts/legacy-oracle-freeze.json` frozen LOC grew (optional
- *                               file), or `src/server/kernel/oracles/` net LOC grew with no oracle file deleted
+ *                               ticket count grew, `scripts/legacy-oracle-freeze.json` frozen LOC grew (retired:
+ *                               absent at HEAD reads as null and never trips), or `src/server/kernel/oracles/` net LOC grew with no oracle file deleted
  *                               and no unwired ticket retired.
  *   AUTOMATE_GLUE_LOOP          >= 4 single-job dispatch runs (`<state>/dag-runs/<id>/meta.json` with exactly one
  *                               node) started in the last hour: every one is an unbatched, hand-woken dispatch.
@@ -53,6 +53,7 @@ const DISPATCH_LOOKBACK_MS = HOUR_MS
 const MARKER_RETENTION_MS = 7 * 24 * HOUR_MS
 const MARKER_FILE = 'strategic-meta-pulse-state.json'
 const UNWIRED_BASELINE = 'scripts/unwired-baseline.json'
+/** Retired manifest: absent at HEAD, `showJson` yields null and the frozen-LOC delta never trips. */
 const LEGACY_FREEZE = 'scripts/legacy-oracle-freeze.json'
 const ORACLES_DIR = 'src/server/kernel/oracles/'
 
