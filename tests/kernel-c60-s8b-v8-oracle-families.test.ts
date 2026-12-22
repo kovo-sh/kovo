@@ -293,9 +293,14 @@ test(':3014: an attested final readback that provably lacks the claimed total co
   assert.equal(res.reason, 'discount_not_reflected_in_final_total')
 })
 
-test(':3014 clean twins: the final total on the readback wire (or an unrecorded body) confirms', () => {
+test(':3014 clean twin: the final total on the readback wire confirms', () => {
   assert.equal(discount(20, JSON.stringify({ order: { subtotal: 40, total: 20 } })).satisfied, true)
-  assert.equal(discount(20).satisfied, true)
+})
+
+test(':3014 (c60-9ec9e66aef): an unrecorded final readback body never attests the claimed total', () => {
+  const res = discount(20)
+  assert.equal(res.satisfied, false)
+  assert.equal(res.reason, 'discount_not_reflected_in_final_total')
 })
 
 // ── R3-05 review: written text reads the recorded body raw AND JSON-decoded ───────────────────

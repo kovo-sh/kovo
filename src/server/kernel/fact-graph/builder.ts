@@ -72,6 +72,7 @@ import { classifySessionBoundary } from '../support/session-boundary.ts'
 import { isUnauthenticatedPersonaId } from '../../core/ports/kernel-host-ports.ts'
 import { canonicalActorOf, sealWireAuthCustody } from '../support/evidence-binding-types.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
+import { sealedResponseJsonReadings } from '../support/principal-planes.ts'
 
 /** 2B-Pre-4k4 (C60): raw stamp custody; any stamp `hostOrderOf` refuses (one-sided, non-integer, `sent >= done`). */
 function hostOrderStampOf(sent: unknown, done: unknown): HostOrderStamp {
@@ -214,9 +215,14 @@ export function mutationMayHaveCommitted(f: FactExchange): boolean {
   if (s === null || s === 202 || f.semanticOutcome === 'ok') return true
   if ((s >= 400 && s < 500) || (s >= 300 && s < 400 && decodesDenied(f))) return false
   if (s < 200 || s >= 300 || !f.hasTypedDenialError || f.semanticOutcome === 'error') return true
-  return f.transport === 'graphql'
-    ? !gqlCleanlyRefused(f.responseJson, e => errorObjMatchesTypedCode(e, 'any'))
-    : gqlPartialSurvivingData(f.responseJson, 'control') !== null
+  // c60-9ec9e66aef: refused only when EVERY sealed JSON reading refuses (a repeated `data` key's first-wins served root
+  // is a commit); a cut wire text may hold a committed root (fail closed).
+  const refusedIn = (json: unknown): boolean =>
+    f.transport === 'graphql'
+      ? gqlCleanlyRefused(json, e => errorObjMatchesTypedCode(e, 'any'))
+      : gqlPartialSurvivingData(json, 'control') === null
+  const sealed = sealedResponseJsonReadings(f)
+  return sealed.kind === 'cut' || !sealed.readings.every(refusedIn)
 }
 /**
  * QA-4F35-A: the ONE "this write may have landed" reading: no refusal reading at all, or the C47 commit reading

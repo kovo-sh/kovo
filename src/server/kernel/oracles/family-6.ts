@@ -85,6 +85,8 @@ export function evaluateEconomicConservation(input: EconomicConservationInput): 
     inv = evaluateQuantityInvariant(ops.before, ops.after, [ops.auth], tol)
   if (!inv?.violated) return deny(F_ECON, ops.cons, sub, ops.ev)
   // C60-S8b: an absent final total never credits; an attested final readback that provably lacks it contradicts it.
+  // c60-9ec9e66aef: so does one the sealed view cannot walk (a repeated JSON key, a cut or lossy body, an unsealable
+  // record): only a view-minted walk proving the total present on the final readback lifts the veto (fail closed).
   if (input.equation === 'ineligible_discount') {
     const ft = input.finalTotalPaid ?? NaN,
       fin = input.finalReadback,
@@ -94,7 +96,9 @@ export function evaluateEconomicConservation(input: EconomicConservationInput): 
       !allPos(ft) ||
       ft > input.subtotalAmount - input.discountApplied + tol ||
       ft >= input.subtotalAmount - tol ||
-      (v && ref && v.walkPayload(ref, 'response', ft).kind === 'absent')
+      !v ||
+      !ref ||
+      v.foldWalkForVeto(v.walkPayload(ref, 'response', ft), 'absent')
     ) {
       return deny(F_ECON, 'discount_not_reflected_in_final_total', sub)
     }

@@ -136,19 +136,16 @@ export function sealedRequestOf(f: FactExchange): SealedRequest | null {
 export function principalPlanesOf(f: FactExchange): PrincipalPlanes {
   const view = sealFactCustodyView([f])
   if (view === null) return Object.freeze({ request: UNSEALED, response: UNREADABLE })
-  const request = requestPlanesIn(view, f)
-  const res = view.responsePayload(f)
-  const response: PrincipalResponsePlanes =
-    res.kind === 'wire'
-      ? Object.freeze({
-          kind: 'whole',
-          text: res.text,
-          json: res.text.trim() === '' ? null : parseWireJsonText(res.text),
-        })
-      : res.kind === 'none'
-        ? Object.freeze({ kind: 'whole', text: '', json: null })
-        : UNREADABLE
-  return Object.freeze({ request, response })
+  return Object.freeze({ request: requestPlanesIn(view, f), response: responsePlanesIn(view, f) })
+}
+
+function responsePlanesIn(view: CustodyView | null, f: FactExchange): PrincipalResponsePlanes {
+  const res = view?.responsePayload(f)
+  if (res?.kind === 'wire') {
+    const json = res.text.trim() === '' ? null : parseWireJsonText(res.text)
+    return Object.freeze({ kind: 'whole', text: res.text, json })
+  }
+  return res?.kind === 'none' ? Object.freeze({ kind: 'whole', text: '', json: null }) : UNREADABLE
 }
 
 /**
@@ -220,9 +217,34 @@ export type StructuredResult = 'served' | 'cut' | 'none'
 export function structuredResultOf(f: FactExchange, planes: PrincipalPlanes): StructuredResult {
   if (f.transport !== 'graphql' && f.transport !== 'trpc' && f.transport !== 'jsonrpc')
     return 'none'
-  const wire = planes.response.kind === 'whole' ? jsonReadings(planes.response.json) : []
-  const readings = wire === 'cut' ? [f.responseJson] : [...wire, f.responseJson]
+  const sealed = readingsIn(f, planes.response)
+  const readings = sealed.kind === 'cut' ? [f.responseJson] : sealed.readings
   if (readings.some(r => (Array.isArray(r) ? r : [r]).some(member => surviving(f, member))))
     return 'served'
-  return wire === 'cut' ? 'cut' : 'none'
+  return sealed.kind
+}
+
+/**
+ * c60-9ec9e66aef: every JSON reading of a response body, sealed so no last-wins fold hides one. `read`: the readings
+ * of the raw sealed wire text (the one value, or BOTH the first-wins and last-wins readings of a repeated key) plus the
+ * builder's folded record (the only reading of a body kept pre-parsed). `cut`: the wire JSON text ends early or overruns
+ * the ceiling, so it may hold anything; every caller folds it fail closed.
+ */
+export type SealedJsonReadings =
+  | { readonly kind: 'read'; readonly readings: readonly unknown[] }
+  | { readonly kind: 'cut' }
+const CUT: SealedJsonReadings = Object.freeze({ kind: 'cut' })
+
+function readingsIn(f: FactExchange, response: PrincipalResponsePlanes): SealedJsonReadings {
+  const wire = response.kind === 'whole' ? jsonReadings(response.json) : []
+  if (wire === 'cut') return CUT
+  return Object.freeze({ kind: 'read', readings: Object.freeze([...wire, f.responseJson]) })
+}
+
+/**
+ * The ONE sealed reader of `f`'s response JSON ({@link SealedJsonReadings}): a refusal / commit reading that must hold
+ * on the wire holds only when it holds in EVERY reading (a repeated `data` key never folds a served root away).
+ */
+export function sealedResponseJsonReadings(f: FactExchange): SealedJsonReadings {
+  return readingsIn(f, responsePlanesIn(sealFactCustodyView([f]), f))
 }
