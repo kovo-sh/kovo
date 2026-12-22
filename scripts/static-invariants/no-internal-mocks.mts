@@ -216,7 +216,6 @@ export const INTERNAL_MOCK_BASELINE: Readonly<Record<string, number>> = {
   'replay-gate2-transcripts': 1,
   'replay-retest-signed-url-source-repo': 1,
   'rsr-final-w0-live-tombstone-attribution': 2,
-  'run-session-dispose-attach-fork-teardown': 2,
   'seam-oob-custody-and-arena-listener': 1,
   'seam-origin-circuit-recovery': 1,
   'seam-wire-parity-ws-multipart': 1,

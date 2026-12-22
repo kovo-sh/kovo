@@ -90,7 +90,7 @@ test('a SQLite lock in a close step and in the event sink fails fast; Tier 2 and
   const graph = composeRun(
     {
       storage,
-      broker: new RequestBroker(),
+      broker: new RequestBroker({ resolve: async () => [] }),
       personaAuth: new PersonaAuthManager(),
       canaryBroker: new CanaryBroker({ storage }),
       profiles: [],
