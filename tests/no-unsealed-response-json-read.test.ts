@@ -106,7 +106,11 @@ describe(ID, () => {
     // hydrate-5 stays a legacy `step.json` reader only: its listed step read passes, its helper fold never does
     for (const rel of [`${K}/support/hydrate-4.ts`, `${K}/support/hydrate-5.ts`]) {
       const v = only(rel, 'export const f = (rec, step) => [parseRecJson(rec), step.json]\n')
-      if (rel.endsWith('hydrate-4.ts')) assert.ok(v.some(m => m.includes('step.json')), v.join('\n'))
+      if (rel.endsWith('hydrate-4.ts'))
+        assert.ok(
+          v.some(m => m.includes('step.json')),
+          v.join('\n'),
+        )
       assert.equal(v.filter(m => m.includes('record helper')).length, 1, `${rel}: ${v.join('\n')}`)
     }
     const v = only(
