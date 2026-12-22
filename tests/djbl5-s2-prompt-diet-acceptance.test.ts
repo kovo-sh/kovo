@@ -21,7 +21,10 @@ import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { WAIT_FOR_WORKERS_PI_TOOL } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
-import { renderRootProgressLegend, ROOT_FOOTER_KEYS } from '../src/server/engine/coding-swarm/host-facts.ts'
+import {
+  renderRootProgressLegend,
+  ROOT_FOOTER_KEYS,
+} from '../src/server/engine/coding-swarm/host-facts.ts'
 import {
   FRESH_ROOT_FOOTER,
   renderRootFooter,

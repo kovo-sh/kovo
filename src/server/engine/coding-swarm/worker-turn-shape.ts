@@ -48,7 +48,10 @@ export class WorkerTurnShape {
   textOnlyTurn(): TextOnlyTurn {
     if (this.lastText !== '') return { kind: 'reply' }
     if (this.lastThought) {
-      return { kind: 'retry', notice: `[host notice] thought_only_streak=${this.thoughtOnlyStreak}` }
+      return {
+        kind: 'retry',
+        notice: `[host notice] thought_only_streak=${this.thoughtOnlyStreak}`,
+      }
     }
     this.emptyStreak += 1
     if (this.emptyStreak > SWARM_EMPTY_RESPONSE_RETRIES) return { kind: 'exhausted' }

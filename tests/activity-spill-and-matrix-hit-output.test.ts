@@ -198,7 +198,10 @@ describe('worker explore round: route-observation spill, structural facts, no sc
     // 2. The round output carries the structural wire facts inline; the [host progress] line has no signal tail.
     const turn2 = seen[1]!.join('\n')
     assert.match(turn2, /foreign-canary-hit: persona=a/)
-    assert.match(turn2, /redirect_canary_origin_matched\] Location -> https:\/\/kovo-redirect\.invalid/)
+    assert.match(
+      turn2,
+      /redirect_canary_origin_matched\] Location -> https:\/\/kovo-redirect\.invalid/,
+    )
     assert.doesNotMatch(turn2, /unproved_signals/)
 
     // 3. A returned leak-cell-shaped value is script data: no [matrix-hit] line, no one-cell replay command.
