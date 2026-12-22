@@ -168,7 +168,7 @@ function fakeUniverse(
 function harness(
   t: TestContext,
   engine: ReturnType<typeof fakeEngine>,
-  live: DbConnection,
+  live: DbConnection | readonly DbConnection[],
   universe: ReturnType<typeof fakeUniverse>,
 ) {
   const stateDir = mkdtempSync(join(tmpdir(), 'ks2-'))
@@ -180,7 +180,7 @@ function harness(
   })
   const router = new LabAttachForkRouter({
     exec: { run: (argv, signal) => engine.docker([...argv], signal) },
-    discover: async () => [live],
+    discover: async () => (Array.isArray(live) ? live : [live as DbConnection]),
     supervisor,
     universe: universe.port,
     healthTimeoutMs: 3_000,
@@ -507,10 +507,12 @@ test('attach fork (SQLite staged) fails closed: truncated stream, foreign contai
   })
   assert.ok(!foreign.calls.some(a => a[0] === 'exec' && a[2] === 'base64'))
 
-  // No env value names the live file: `db_env_unrewritable` before any stream.
-  const unnamed = fakeEngine({ ...TMPFS_SQLITE, env: ['NODE_ENV=production'] }, port, {
-    snapshot: sqliteImage(),
-  })
+  // No env value names the live file AND a primary mount shares its dir: `db_env_unrewritable` before any stream.
+  const unnamed = fakeEngine(
+    { ...TMPFS_SQLITE, env: ['NODE_ENV=production'], mounts: [SHARED_DATA_BIND] },
+    port,
+    { snapshot: sqliteImage() },
+  )
   const h3 = harness(t, unnamed, LIVE_SQLITE, fakeUniverse(FORK_SQLITE))
   assert.deepEqual(await h3.router.portFor('run-n', ORIGIN).fork(AbortSignal.timeout(2_000)), {
     kind: 'unavailable',
@@ -518,4 +520,111 @@ test('attach fork (SQLite staged) fails closed: truncated stream, foreign contai
   })
   assert.ok(!unnamed.calls.some(a => a[0] === 'exec' && a[2] === 'base64'))
   assert.ok(!existsSync(stagedDirOf(h3.stateDir)))
+})
+
+const SHARED_DATA_BIND = {
+  Type: 'bind',
+  Source: '/srv/checkout/data',
+  Destination: '/data',
+  RW: true,
+}
+const CODE_CONFIGURED_SQLITE: PrimaryShape = { ...TMPFS_SQLITE, env: ['NODE_ENV=production'] }
+
+test('attach fork (SQLite, code-configured path): the staged file is bind-mounted at the exact live path', async t => {
+  const engine = fakeEngine(CODE_CONFIGURED_SQLITE, await healthServer(t), {
+    snapshot: sqliteImage(),
+  })
+  const universe = fakeUniverse(FORK_SQLITE)
+  const h = harness(t, engine, LIVE_SQLITE, universe)
+  const outcome = await h.router.portFor('run-exact', ORIGIN).fork(AbortSignal.timeout(4_000))
+  assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
+  if (outcome.kind !== 'forked') return
+  const run = engine.calls.find(a => a[0] === 'run')
+  assert.ok(run)
+  assertHardened(run)
+  const hostFile = join(stagedDirOf(h.stateDir), 'kovo-fork-00112233aabbccdd.sqlite')
+  assert.equal(statSync(hostFile).mode & 0o777, 0o666)
+  assert.deepEqual(readFileSync(hostFile), sqliteImage())
+  const mounts = run.flatMap((a, i) => (run[i - 1] === '--mount' ? [a] : []))
+  assert.deepEqual(mounts, [`type=bind,source=${hostFile},target=${LIVE_SQLITE.file}`])
+  assert.ok(run.includes('NODE_ENV=production'), 'the env rides verbatim')
+  assert.deepEqual(outcome.fork.connection, {
+    engine: 'sqlite',
+    container: outcome.fork.containerName,
+    file: LIVE_SQLITE.file,
+  })
+  await outcome.fork.dispose()
+  assert.ok(!existsSync(stagedDirOf(h.stateDir)), 'dispose() removes the staged file')
+  await h.router.disposeRun('run-exact')
+})
+
+test('attach fork (SQLite, code-configured path) fails closed when any primary mount covers the live dir', async t => {
+  const port = await healthServer(t)
+  for (const mount of [
+    SHARED_DATA_BIND,
+    { ...SHARED_DATA_BIND, RW: false },
+    { Type: 'bind', Source: '/srv/checkout', Destination: '/', RW: true },
+    { Type: 'bind', Source: '/srv/checkout/app.db', Destination: '/data/app.db', RW: true },
+  ]) {
+    const engine = fakeEngine({ ...CODE_CONFIGURED_SQLITE, mounts: [mount] }, port, {
+      snapshot: sqliteImage(),
+    })
+    const universe = fakeUniverse(FORK_SQLITE)
+    const h = harness(t, engine, LIVE_SQLITE, universe)
+    assert.deepEqual(
+      await h.router.portFor('run-shared', ORIGIN).fork(AbortSignal.timeout(2_000)),
+      { kind: 'unavailable', reason: 'db_env_unrewritable' },
+      JSON.stringify(mount),
+    )
+    assert.ok(!engine.calls.some(a => a[0] === 'run'), 'never launched beside the live file')
+    assert.ok(!existsSync(stagedDirOf(h.stateDir)))
+    assert.deepEqual(universe.drops, ['fork-00112233aabbccdd'], 'the DB fork is dropped')
+  }
+})
+
+const PG_SHAPE: PrimaryShape = {
+  env: ['DATABASE_URL=postgres://app:pw@db:5432/appdb'],
+  user: '1000:1000',
+  mounts: [],
+  networks: ['app-a_default'],
+}
+const OTHER_PG: DbConnection = { ...LIVE_PG, container: 'e'.repeat(64), database: 'analytics' }
+
+test('attach fork (multi-DB Postgres): the one DB the env reaches is selected; two reached stay ambiguous', async t => {
+  const port = await healthServer(t)
+  const one = fakeEngine(PG_SHAPE, port)
+  const h1 = harness(t, one, [OTHER_PG, LIVE_PG], fakeUniverse(FORK_PG))
+  const forked = await h1.router.portFor('run-m1', ORIGIN).fork(AbortSignal.timeout(4_000))
+  assert.equal(forked.kind, 'forked', JSON.stringify(forked))
+  const run = one.calls.find(a => a[0] === 'run')
+  assert.ok(run?.includes(`DATABASE_URL=postgres://app:pw@db:5432/${FORK_PG.database}`))
+  await h1.router.disposeRun('run-m1')
+
+  // Two servers sharing the env-named DB name: both reached, never guessed.
+  const twin: DbConnection = { ...LIVE_PG, container: 'f'.repeat(64) }
+  const both = fakeEngine(PG_SHAPE, port)
+  const h2 = harness(t, both, [LIVE_PG, twin], fakeUniverse(FORK_PG))
+  assert.deepEqual(await h2.router.portFor('run-m2', ORIGIN).fork(AbortSignal.timeout(2_000)), {
+    kind: 'unavailable',
+    reason: 'db_connections_ambiguous',
+  })
+  // The env names both DBs: redirecting one would leave the other live DB reachable.
+  const twoNamed = fakeEngine(
+    { ...PG_SHAPE, env: [...PG_SHAPE.env, 'ANALYTICS_URL=postgres://app:pw@db2:5432/analytics'] },
+    port,
+  )
+  const h3 = harness(t, twoNamed, [LIVE_PG, OTHER_PG], fakeUniverse(FORK_PG))
+  assert.deepEqual(await h3.router.portFor('run-m3', ORIGIN).fork(AbortSignal.timeout(2_000)), {
+    kind: 'unavailable',
+    reason: 'db_connections_ambiguous',
+  })
+  // A SQLite DB among several is reachable without any env value: ambiguous.
+  const mixed = fakeEngine(PG_SHAPE, port)
+  const h4 = harness(t, mixed, [LIVE_PG, LIVE_SQLITE], fakeUniverse(FORK_PG))
+  assert.deepEqual(await h4.router.portFor('run-m4', ORIGIN).fork(AbortSignal.timeout(2_000)), {
+    kind: 'unavailable',
+    reason: 'db_connections_ambiguous',
+  })
+  for (const engine of [both, twoNamed, mixed])
+    assert.ok(!engine.calls.some(a => a[0] === 'run'), 'an ambiguous stack never launches')
 })
