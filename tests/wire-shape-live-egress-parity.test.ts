@@ -15,6 +15,9 @@
  *  5. async poll readback: a post-probe poll relaying `responseSecret` before `afterRead` confirms; the secret in the
  *     control or a pre-probe response rejects `oob_readback_echo_not_isolated`.
  *
+ *  6-11. six RFC wire-encoding edge cases (`helpers/wire-codec-fuzz-cases.ts`: duplicate keys, nested multipart, UTF-8
+ *     BOM, chunked, case-mixed headers, 303 vs 307/308) as stored `browser_sink` rounds, each with clean twins (0 FP).
+ *
  * Synthetic (labelled) inputs the loopback cannot produce: the Playwright sink navigation custody (cases 2-3), the
  * broker persona wire-auth custody overlay (live anonymous egress carries none) and the OOB broker receipts (cases
  * 4-5), each stamped on the REAL wire clock of the live exchanges. Defensive QA verification only: loopback fixture.
@@ -77,6 +80,12 @@ import {
   SINK_NONCE,
 } from './helpers/browser-sink-custody.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import {
+  codecRoute,
+  WIRE_CODEC_CASES,
+  type CodecRound,
+  type CodecRoundSpec,
+} from './helpers/wire-codec-fuzz-cases.ts'
 import { primedEventStore } from './helpers/primed-event-store.ts'
 
 const brokerStore = primedEventStore('wire-shape-live-egress-parity', after)
@@ -118,6 +127,7 @@ let lastFormValue = ''
 let echoControl = false
 
 function route(req: IncomingMessage, body: string, res: ServerResponse): void {
+  if (codecRoute(req, body, res)) return
   const url = new URL(req.url ?? '/', 'http://loopback')
   const json = (status: number, v: string): void => {
     res.writeHead(status, { 'content-type': 'application/json' })
@@ -741,4 +751,40 @@ describe('case 5: async settle() poll OOB readback on the live wire clock', () =
       'oob_readback_echo_not_isolated',
     )
   })
+})
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Cases 6-11: RFC wire-encoding edge cases, each a stored browser_sink round over live egress -> host fact log -> kernel.
+// ---------------------------------------------------------------------------------------------------------------------
+
+async function codecRound(spec: CodecRoundSpec): Promise<CodecRound> {
+  const e = liveEgress()
+  const twin = await e.send(spec.twin)
+  const write = await e.send(spec.write)
+  const view = await e.send(spec.view)
+  for (const f of [twin, write, view])
+    assert.equal(e.factLog.getExchange(f.exchangeId), f, 'one host fact log holds the round')
+  const req = storedSink({
+    twin: rawOf(twin, 'viewer'),
+    write: rawOf(write, 'writer'),
+    view: rawOf(view, 'viewer'),
+    viewPath: view.pathAndQuery,
+    twinPath: twin.pathAndQuery,
+  })
+  return { twin, write, view, verdict: verdictOf(req) }
+}
+
+describe('cases 6-11: RFC wire-codec edge encodings through live-egress, the host fact log and the kernel', () => {
+  for (const [i, c] of WIRE_CODEC_CASES.entries())
+    describe(`case ${i + 6}: ${c.title}`, () => {
+      test(`vulnerable: ${c.vulnerable.title}`, async () => {
+        assert.equal(await c.vulnerable.run(codecRound), c.vulnerable.expect)
+      })
+      for (const twin of c.cleanTwins)
+        test(`clean twin (0 FP): ${twin.title}`, async () => {
+          const verdict = await twin.run(codecRound)
+          assert.notEqual(verdict, 'confirmed', 'a clean twin never confirms')
+          assert.equal(verdict, twin.expect)
+        })
+    })
 })

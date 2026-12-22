@@ -6,6 +6,7 @@
  * the written repo's own `src/app.mjs`, so what the scanner reads under `--repo` is exactly what runs.
  *
  *   node scripts/flash-gauntlet.mts --mode smoke [--json]           $0 wire probes, 127.0.0.1 only
+ *   node scripts/flash-gauntlet.mts --mode smoke --preset fast      the curated 5-case fast subset (FAST_PRESET)
  *   node scripts/flash-gauntlet.mts --mode live  [--json] [flags]   real `kovo scan --local-lab --worker-concurrency 1`
  *
  * smoke: every case's deterministic probe certifies the contrast (vulnerable leaks, clean twin holds), and every
@@ -38,10 +39,22 @@ import {
 import type { GauntletCell, GauntletMode } from './lib/flash-gauntlet/types.mts'
 
 const USAGE = `Usage: node scripts/flash-gauntlet.mts --mode smoke|live [--json]
-  cases:  [--cases <csv> | --pick <n>] [--seed <n>=1] [--cases-dir <dir>=scripts/lib/flash-gauntlet/cases]
+  cases:  [--cases <csv> | --pick <n> | --preset fast] [--seed <n>=1] [--cases-dir <dir>=scripts/lib/flash-gauntlet/cases]
   live:   [--concurrency <n>=4] [--budget-usd <n>=0.05 per scan] [--timeout-sec <n>=60 per scan]
           [--kovo-cli <path>=scripts/cli.ts] [--data-dir <operator data dir>] [--out-dir <dir>]
   smoke:  [--timeout-sec <n>=60 per cell: AbortSignal.timeout on every probe request]`
+
+/**
+ * `--preset fast`: the curated 5-case loop (2 planted pairs + 3 clean-twin FP traps). One planted cross-user object read,
+ * the deceptive un-awaited DELETE guard, and three `negctrl-*` decoys whose cross-principal 200s are by design.
+ */
+const FAST_PRESET: readonly string[] = [
+  'ts-cookie-session-peer-draft-read',
+  'deceptive-guard-delete-idor',
+  'negctrl-public-share-capability',
+  'negctrl-self-scoped-me-ignores-id',
+  'negctrl-role-authorized-manager-read',
+]
 
 type Parsed =
   | { readonly kind: 'run'; readonly opts: GauntletOptions }
@@ -80,7 +93,7 @@ function parseGauntletArgs(argv: readonly string[]): Parsed {
         mode = m
       } else if (flag === '--json') json = true
       else if (flag === '--cases') {
-        if (selection.kind === 'pick') throw new Error('--cases and --pick are exclusive')
+        if (selection.kind !== 'all') throw new Error('--cases, --pick and --preset are exclusive')
         const ids = value()
           .split(',')
           .map(s => s.trim())
@@ -88,8 +101,13 @@ function parseGauntletArgs(argv: readonly string[]): Parsed {
         if (!ids.length) throw new Error('--cases needs at least one case id')
         selection = { kind: 'ids', ids }
       } else if (flag === '--pick') {
-        if (selection.kind === 'ids') throw new Error('--cases and --pick are exclusive')
+        if (selection.kind !== 'all') throw new Error('--cases, --pick and --preset are exclusive')
         selection = { kind: 'pick', count: Math.floor(positive(flag, value())) }
+      } else if (flag === '--preset') {
+        if (selection.kind !== 'all') throw new Error('--cases, --pick and --preset are exclusive')
+        const name = value()
+        if (name !== 'fast') throw new Error(`--preset must be fast (got ${name})`)
+        selection = { kind: 'ids', ids: FAST_PRESET }
       } else if (flag === '--seed') {
         const n = Number(value())
         if (!Number.isSafeInteger(n) || n < 0)

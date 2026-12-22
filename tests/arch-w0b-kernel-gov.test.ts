@@ -303,7 +303,9 @@ test('W0-B.5: kernel purity passes vs baseline and catches new node:fs imports, 
   assert.equal(live.totals['async-in-verdict-core'], 0, 'D6=B: verdict-core is async-free')
   assert.equal(live.totals['async-in-runner'], 0, 'Cut C2: all async runners ejected from confirmation kernel')
   assert.equal(live.total, 0, 'Cut C2: confirmation kernel reaches strict zero purity violations')
-  assert.equal(runKernelPurity({ rootDir: REPO_ROOT, mode: 'strict' }).ok, true, 'Cut C2: --strict kernel purity passes')
+  // `live` already ran in strict mode (the default), so it doubles as the --strict pass.
+  assert.equal(live.mode, 'strict')
+  assert.equal(live.ok, true, 'Cut C2: --strict kernel purity passes')
   assert.equal(classifyKernelFile(VERIFY_RUNNER), 'verdict-core', 'W4-A3: verify-runner.ts left KERNEL_RUNNER_FILES')
   assert.equal(classifyKernelFile(ENTRY_ROOT_KERNEL), 'verdict-core')
   assert.equal(classifyKernelFile('src/server/composite-receipt.ts'), 'verdict-core')

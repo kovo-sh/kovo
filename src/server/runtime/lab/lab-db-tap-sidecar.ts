@@ -211,7 +211,7 @@ async function startDbTapHost(input: DbTapHostInput): Promise<{ close(): Promise
       socket.pause()
       void attestLabNetworkPeer(input.docker, {
         runId: input.runId,
-        networkName: input.networkName,
+        networks: [input.networkName],
         peerIp,
       })
         .then(attestation => {

@@ -17,10 +17,10 @@ import {
   type AnonControlSend,
 } from '../src/server/verify/coding-prove/auto-armer/anon-control.ts'
 import type { AnonControlPlan } from '../src/server/verify/coding-prove/prove-arm-plan.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import type { ProveHttpRequest } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
+import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4190'
 const VICTIM = 'inv_7c41e9a2'
@@ -66,12 +66,10 @@ const writeProbe = (body: string, contentType = 'application/json') =>
 
 function round(probe: RecordedProveExchange, extra: readonly RecordedProveExchange[] = []) {
   const counters: string[] = []
-  const core = {
-    onCounter: (name: string) => counters.push(name),
-    evidence: { kind: 'unbound' },
-    personaMap: new Map(),
-    allowedOrigins: new Set([ORIGIN]),
-  } as unknown as ProveHostCore
+  const core = testProveHostCore({
+    targetOrigin: ORIGIN,
+    onCounter: name => void counters.push(name),
+  })
   const mint = { handle: M_HANDLE, kind: 'mutationCanary', plaintext: M } as const
   const state = {
     exchanges: [ownerRead, probe, ...extra],

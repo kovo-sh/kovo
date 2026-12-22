@@ -749,10 +749,19 @@ function walkServerTsFiles(dir: string): string[] {
   return out.sort()
 }
 
+// Both WS-20 lints visit the same `src/server/` tree: parse each file once and share the ASTs.
+type ParsedServerFile = { readonly rel: string; readonly sf: ts.SourceFile }
+let parsedServerFiles: readonly ParsedServerFile[] | undefined
+function serverSourceFiles(repoRoot: string): readonly ParsedServerFile[] {
+  parsedServerFiles ??= walkServerTsFiles(join(repoRoot, 'src', 'server')).map(full => ({
+    rel: full.slice(repoRoot.length + 1).replace(/\\/g, '/'),
+    sf: ts.createSourceFile(full, readFileSync(full, 'utf8'), ts.ScriptTarget.Latest, true),
+  }))
+  return parsedServerFiles
+}
+
 test('WS-20 AST lint: zero unallowlisted non-literal RegExp calls in src/server/', () => {
   const repoRoot = resolve(import.meta.dirname, '..')
-  const serverDir = join(repoRoot, 'src', 'server')
-  const files = walkServerTsFiles(serverDir)
   // Allowlist paths resolve through the W0-A move ledger (`scripts/path-moves.json`), so ledger-recorded
   // moves keep their allowance (counts conserved per ledger-linked group) without manual desync.
   const moveLedger = loadMoveLedger(repoRoot)
@@ -779,11 +788,8 @@ test('WS-20 AST lint: zero unallowlisted non-literal RegExp calls in src/server/
   }
 
   const hitsByFile = new Map<string, string[]>()
-  for (const full of files) {
-    const rel = full.slice(repoRoot.length + 1).replace(/\\/g, '/')
+  for (const { rel, sf } of serverSourceFiles(repoRoot)) {
     if (aliasMatches(rel, moveLedger, alias => coreAllowlist.has(alias))) continue
-    const src = readFileSync(full, 'utf8')
-    const sf = ts.createSourceFile(full, src, ts.ScriptTarget.Latest, true)
     const visit = (node: ts.Node) => {
       if (
         (ts.isNewExpression(node) || ts.isCallExpression(node)) &&
@@ -819,8 +825,6 @@ test('WS-20 AST lint: zero unallowlisted non-literal RegExp calls in src/server/
 
 test('WS-20 AST lint: EgressGateway direct egress* and loopback-proxy usage stays confined to allowlisted modules', () => {
   const repoRoot = resolve(import.meta.dirname, '..')
-  const serverDir = join(repoRoot, 'src', 'server')
-  const files = walkServerTsFiles(serverDir)
   // Allowlist paths resolve through the W0-A move ledger (`scripts/path-moves.json`) so
   // ledger-recorded moves keep their allowance without manual desync.
   const moveLedger = loadMoveLedger(repoRoot)
@@ -861,10 +865,7 @@ test('WS-20 AST lint: EgressGateway direct egress* and loopback-proxy usage stay
   const egressHits = new Map<string, string[]>()
   const violations: string[] = []
 
-  for (const full of files) {
-    const rel = full.slice(repoRoot.length + 1).replace(/\\/g, '/')
-    const src = readFileSync(full, 'utf8')
-    const sf = ts.createSourceFile(full, src, ts.ScriptTarget.Latest, true)
+  for (const { rel, sf } of serverSourceFiles(repoRoot)) {
 
     const recordMember = (memberName: string, node: ts.Node) => {
       const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf))

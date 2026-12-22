@@ -7,7 +7,8 @@
  *   node scripts/flash-dx-eval.mts --spec <file.json|file.mts> [--trials 2] [--concurrency 6]
  *     [--model deepseek/deepseek-v4.1-flash-1017] [--max-output-tokens 8000] [--out <report.json|report.md>]
  *     [--dump-dir <dir>] [--credential-id <id>] [--base-url https://openrouter.ai/api/v1] [--timeout-ms 180000]
- *     [--price-in-per-mtok 0.3] [--price-out-per-mtok 1.2] [--min-pass-rate 0..1] [--dry-run] [--help]
+ *     [--price-in-per-mtok 0.3] [--price-out-per-mtok 1.2] [--min-pass-rate 0..1] [--if-changed <git-base>]
+ *     [--dry-run] [--help]
  *
  * Spec (JSON, or a `.mts` whose default export is the same object; `grader` may then be a function):
  *   { "arms": [{ "id", "label", "systemPrompt"?, "promptCard" }],
@@ -29,13 +30,20 @@
  * The API key is read from `$KOVO_DATA_DIR/credentials/<credential-id>` (owner-only file, never printed); without
  * `--credential-id` the single provider credential there is used (`persona-*` target-app persona credentials are never
  * candidates), and an ambiguous dir fails closed.
+ * `--if-changed <git-base>` gates the spend on `git diff --name-only <git-base>...HEAD`: when no changed path is in the
+ * transitive static import closure of this script + the spec (+ its string grader) (`modelFacingClosure`), it prints
+ * one `FLASH_DX_SKIPPED_UNCHANGED` line and exits 0 at $0 before any provider call; otherwise it prints
+ * `FLASH_DX_TRIGGERED` with the changed paths and runs normally. A git failure (unknown base, not a repo) or an
+ * unresolvable local import exits 1 (fail closed, never a silent skip).
  * `--min-pass-rate r` turns the eval into a gate: the overall pass rate (passed / all trials) below `r` exits 1.
  * Exit: 0 eval complete (scores are data; or at / above `--min-pass-rate`), 1 usage / spec / credential error or below
  * `--min-pass-rate`, 2 a call failed at the transport layer.
  */
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { kovoCredentialsDir } from '../src/server/core/config/kovo-paths.ts'
 import { credentialPathInDir } from '../src/server/runtime/llm/model-settings-credentials.ts'
@@ -55,6 +63,7 @@ import {
   type ScenarioSpec,
   SpecError,
 } from './lib/flash-dx-eval-spec.mts'
+import { extractResolvedImports, loadResolverConfig, toPosix } from './lib/ts-imports.ts'
 
 // ---------------------------------------------------------------------------------------------------------------
 // Transport
@@ -393,6 +402,80 @@ function usageText(): string {
     .join('\n')
 }
 
+/** Repo root of this script (`scripts/..`): the root every closure path is relative to, like `git diff --name-only`. */
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+
+/** A string `grader` module path a spec names (resolved like `loadSpec` does), or null for none / a function. */
+async function specGraderPath(specAbs: string): Promise<string | null> {
+  const raw: unknown = specAbs.endsWith('.json')
+    ? JSON.parse(readFileSync(specAbs, 'utf8'))
+    : ((await import(pathToFileURL(specAbs).href)) as { default?: unknown }).default
+  return isRecord(raw) && typeof raw.grader === 'string'
+    ? resolve(dirname(specAbs), raw.grader)
+    : null
+}
+
+/**
+ * Every repo-relative path whose change can alter what the target model reads or how this eval grades it: the
+ * transitive static import closure (`ts-imports.ts` resolver: static/dynamic `import`, `export … from`, `require`) of
+ * this script, the `--spec` file and its string `grader` module. Derived from the import graph, never a hand-kept list,
+ * so a prompt renderer a spec imports (e.g. a Root opening-turn builder) can never read as unchanged. An unresolvable
+ * local specifier throws (fail closed: an incomplete closure never reads as "nothing changed").
+ */
+export async function modelFacingClosure(
+  specPath: string,
+  root = REPO_ROOT,
+): Promise<ReadonlySet<string>> {
+  const config = loadResolverConfig(root)
+  const specAbs = resolve(specPath)
+  const grader = await specGraderPath(specAbs)
+  const rel = (abs: string): string => toPosix(relative(root, abs))
+  const queue = [
+    rel(fileURLToPath(import.meta.url)),
+    rel(specAbs),
+    ...(grader === null ? [] : [rel(grader)]),
+  ]
+  const seen = new Set<string>()
+  for (let file = queue.pop(); file !== undefined; file = queue.pop()) {
+    if (seen.has(file)) continue
+    seen.add(file)
+    if (!/\.[cm]?[jt]sx?$/.test(file)) continue // .json specs / assets are leaves
+    for (const edge of extractResolvedImports(file, config)) {
+      if (edge.resolved !== null) queue.push(edge.resolved)
+      else if (edge.isLocal)
+        throw new SpecError([
+          `--if-changed: ${file} imports unresolvable ${edge.specifier} (closure incomplete)`,
+        ])
+    }
+  }
+  return seen
+}
+
+/** The changed paths (git `--name-only` output) inside the spec's model-facing import closure. */
+export function modelFacingChanges(
+  changed: readonly string[],
+  closure: ReadonlySet<string>,
+): string[] {
+  return changed.filter(path => closure.has(path))
+}
+
+/** `git diff --name-only <base>...HEAD` from `cwd`; a git failure throws (an unknown base never reads as unchanged). */
+function changedPathsSince(base: string, cwd: string): string[] {
+  let out: string
+  try {
+    out = execFileSync('git', ['diff', '--name-only', `${base}...HEAD`, '--'], {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+  } catch (err) {
+    const stderr = (err as { stderr?: unknown }).stderr
+    const why = typeof stderr === 'string' && stderr.trim() !== '' ? stderr.trim() : String(err)
+    throw new SpecError([`--if-changed ${base}: git diff failed: ${why}`])
+  }
+  return out.split('\n').filter(l => l !== '')
+}
+
 export interface DryRunEstimate {
   readonly calls: number
   readonly inputTokens: number
@@ -475,6 +558,7 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
         'price-in-per-mtok': { type: 'string', default: '0.3' },
         'price-out-per-mtok': { type: 'string', default: '1.2' },
         'min-pass-rate': { type: 'string' },
+        'if-changed': { type: 'string' },
         'dry-run': { type: 'boolean', default: false },
         help: { type: 'boolean', short: 'h', default: false },
       },
@@ -484,6 +568,21 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
       return 0
     }
     if (!values.spec) throw new SpecError(['--spec <file.json|file.mts> is required (see --help)'])
+    const base = values['if-changed']
+    if (base !== undefined) {
+      const changed = changedPathsSince(base, process.cwd())
+      const facing = modelFacingChanges(changed, await modelFacingClosure(values.spec))
+      if (facing.length === 0) {
+        io.stdout(
+          `FLASH_DX_SKIPPED_UNCHANGED base=${base} changed=${changed.length} model_facing=0 cost_usd=0`,
+        )
+        return 0
+      }
+      io.stdout(
+        `FLASH_DX_TRIGGERED base=${base} changed=${changed.length} model_facing=${facing.length} ` +
+          `paths=${facing.join(',')}`,
+      )
+    }
     if (values.out !== undefined && !/\.(?:json|md)$/.test(values.out))
       throw new SpecError([`--out ${values.out}: expected a .json or .md path`])
     const opts: EvalOptions = {

@@ -14,7 +14,8 @@
  *     (`LAB_RELAY_ROLES`: the lab proxy's `kovo-egress` sink, the `kovo-ext` pipes), none of
  *     whose names a clone answers. The fork bridge carries it, dual-homed under exactly those names
  *     (`lab-fork-pg-bridge.ts`); a container never forwards packets between its networks, so no live server becomes
- *     L3-reachable through it.
+ *     L3-reachable through it. The egress sink attributes peers across every network the proxy is attached to
+ *     (`lab-proxy-egress-sink.ts`), so a fork primary's tunnel through the bridged `kovo-egress` keeps its wire witness.
  *   - unreachable (the caller refuses `fork_peers_unreachable`): EVERY other container answering a name, above all a
  *     live application or compose sibling, labelled or not (a connection pooler, an API, a worker, a cache, a second
  *     database server no discovery named: any of them can forward a fork's application-layer writes into a live

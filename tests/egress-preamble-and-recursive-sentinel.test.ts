@@ -22,6 +22,7 @@ import '../src/server/storage/oob-relay.ts'
 const RUN_ID = 'run-c66-egress-own'
 const OTHER_RUN = 'run-c66-egress-other'
 const NETWORK = 'kovo-lab-c66egress-0011aabb'
+const PROXY = 'kovo-lab-proxy-c66egress'
 const OWN_IP = '172.31.0.5'
 const ORIGIN = 'https://target.example'
 const sha256 = (value: string): string => createHash('sha256').update(value).digest('hex')
@@ -36,6 +37,7 @@ function scratch(t: TestContext): string {
 async function fakeDocker(args: string[]): Promise<string> {
   if (args[0] === 'network')
     return JSON.stringify({ cidown: { Name: 'kovo-lab-own', IPv4Address: `${OWN_IP}/16` } })
+  if (args[0] === 'inspect' && args.at(-1) === PROXY) return JSON.stringify({ [NETWORK]: {} })
   if (args[0] === 'inspect') return JSON.stringify({ 'dev.kovo.lab': '1', 'dev.kovo.run': RUN_ID })
   throw new Error(`unexpected docker argv ${args.join(' ')}`)
 }
@@ -63,7 +65,7 @@ async function egressRig(t: TestContext) {
   const events: { kind: string; detail: Record<string, unknown> }[] = []
   const binding = await bindLabProxyEgressSink({
     runId: RUN_ID,
-    networkName: NETWORK,
+    proxyContainer: PROXY,
     proxyDir: dir,
     env: { KOVO_CANARY_RELAY_SOCKET: relaySocketPath },
     docker: fakeDocker,

@@ -27,7 +27,7 @@
     "scripts/opus-diff-review.mjs": 1,
     "scripts/post-merge-kernel-fp-fuzz.mts": 2,
     "scripts/proof-gt-cassette-climb.mts": 1,
-    "scripts/run-fast-tests.sh": 23,
+    "scripts/run-fast-tests.sh": 21,
     "scripts/run-oracle-gate.mts": 2,
     "scripts/scaffold-parity-pin.mts": 1,
     "scripts/sim-gate.sh": 3,

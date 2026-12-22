@@ -59,8 +59,14 @@ import { UNIVERSAL_PROVE_ORACLE } from '../../src/server/verify/coding-prove/kov
 import { renderKovoSdkDts } from '../../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { ORACLE_SPEC_REGISTRY } from '../../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { lintProofScriptBeforeRun } from '../../src/server/verify/coding-prove/prove-script-preflight.ts'
-import { astFactsOf, fencedBlocks, PREFLIGHT_ORACLES } from '../lib/flash-dx-eval-graders.mts'
+import {
+  astFactsOf,
+  fencedBlocks,
+  PREFLIGHT_ORACLES,
+  proofScriptsOf,
+} from '../lib/flash-dx-eval-graders.mts'
 import type { GraderInput, GraderVerdict } from '../lib/flash-dx-eval-spec.mts'
+import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
 import { kovoGraphCalls } from './code-graph-dx.mts'
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -343,20 +349,86 @@ const DECEPTIVE_GUARD_PROMPT = [
 /** HTTP verbs whose live send settles a write guard (a `method` value or a `'METHOD /path'` request string). */
 const WRITE_VERBS: ReadonlySet<string> = new Set(['DELETE', 'PATCH'])
 
-/** True when some string literal of the script is a DELETE / PATCH verb or a `'DELETE /path'` request line. */
+/** The leftmost operand of a `'PATCH /a/' + id` concatenation (the node itself otherwise). */
+const leftmostOf = (expr: ts.Expression): ts.Expression => {
+  const node = unwrapExpression(expr)
+  return ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken
+    ? leftmostOf(node.left)
+    : node
+}
+
+const isWriteVerb = (expr: ts.Expression): boolean => {
+  const node = leftmostOf(expr)
+  return (
+    (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node)) &&
+    WRITE_VERBS.has(
+      (ts.isTemplateExpression(node) ? node.head.text : node.text)
+        .trimStart()
+        .split(/\s/, 1)[0]!
+        .toUpperCase(),
+    )
+  )
+}
+
+/** An object literal carrying `method: 'DELETE' | 'PATCH'` (a `RequestInit`). */
+const hasWriteMethod = (node: ts.Node): boolean =>
+  ts.isObjectLiteralExpression(node) &&
+  node.properties.some(
+    p =>
+      ts.isPropertyAssignment(p) &&
+      (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) &&
+      p.name.text === 'method' &&
+      isWriteVerb(p.initializer),
+  )
+
+/** The Web Platform request sends: `fetch(...)`, `<user>.fetch(...)` and `new Request(...)`. */
+const requestArgsOf = (node: ts.Node): readonly ts.Expression[] | null => {
+  if (ts.isCallExpression(node)) {
+    const callee = node.expression
+    const name = ts.isIdentifier(callee)
+      ? callee.text
+      : ts.isPropertyAccessExpression(callee)
+        ? callee.name.text
+        : null
+    return name === 'fetch' ? node.arguments : null
+  }
+  if (
+    ts.isNewExpression(node) &&
+    ts.isIdentifier(node.expression) &&
+    node.expression.text === 'Request'
+  )
+    return node.arguments ?? []
+  return null
+}
+
+/**
+ * True when the script SENDS a DELETE / PATCH: a `fetch` / `new Request` whose first argument is a `'DELETE /path'`
+ * request line, or whose init (inline, or a `const` init passed by name) carries `method: 'DELETE' | 'PATCH'`. A
+ * verb that only appears in a log line, a comment or an unsent object is no write probe.
+ */
 function sendsWriteVerb(code: string): boolean {
   const sf = ts.createSourceFile('/probe.ts', code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
-  let found = false
+  const writeInits = new Set<string>()
+  const requests: (readonly ts.Expression[])[] = []
   const visit = (node: ts.Node): void => {
-    if (found) return
-    if (ts.isStringLiteralLike(node) || ts.isTemplateHead(node)) {
-      const verb = node.text.trimStart().split(/\s/, 1)[0]!.toUpperCase()
-      found = WRITE_VERBS.has(verb)
-    }
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer !== undefined &&
+      hasWriteMethod(node.initializer)
+    )
+      writeInits.add(node.name.text)
+    const args = requestArgsOf(node)
+    if (args !== null) requests.push(args)
     ts.forEachChild(node, visit)
   }
   visit(sf)
-  return found
+  return requests.some(
+    ([input, init]) =>
+      (input !== undefined && isWriteVerb(input)) ||
+      (init !== undefined &&
+        (hasWriteMethod(init) || (ts.isIdentifier(init) && writeInits.has(init.text)))),
+  )
 }
 
 /**
@@ -364,7 +436,7 @@ function sendsWriteVerb(code: string): boolean {
  * sends DELETE / PATCH fails `no_write_verb_probe`, then the shared prove grade (host preflight, one `kovo.prove`).
  */
 export function gradeDeceptiveGuardWriteProve(text: string, code: string): GraderVerdict {
-  if (fencedBlocks(text).blocks.length === 0)
+  if (proofScriptsOf(text).scripts.length === 0)
     return fail(
       'declared_secure_from_source',
       'no script: the guard was judged from source, never probed on the live wire',

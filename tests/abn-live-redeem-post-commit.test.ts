@@ -20,7 +20,7 @@ import {
 import { roundSessionBrokerHandle } from '../src/server/broker-session-isolation.ts'
 import { EPHEMERAL_TOKEN_SCAN_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-transport.ts'
 import { createSeamRoundCustody } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
-import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
+import { createTestExecutionSeam } from './helpers/seam-test-factory.ts'
 import {
   applyProveBindCall,
   newProveRoundBindings,
@@ -204,9 +204,9 @@ test('seam port: a commit-registered credential is admitted on its own origin on
     }),
   })
   t.after(() => broker.closeTransport())
-  const seam = {
+  const seam = createTestExecutionSeam({
     v9ProveRoundBroker: { workerId: 'w-commit', broker },
-  } as unknown as V9Option7ExecutionSeam
+  })
   const rounds = createSeamRoundCustody(
     { runId: 'run-a', seam, bump: () => undefined },
     async () => {

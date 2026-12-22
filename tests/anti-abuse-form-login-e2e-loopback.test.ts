@@ -41,7 +41,6 @@ import {
 } from '../src/server/core/http/auth-custody-facts.ts'
 import { seamCredentialVaultPort } from '../src/server/engine/coding-swarm/seam-credential-vault.ts'
 import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
-import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
@@ -57,6 +56,7 @@ import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-ho
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { primedEventStore } from './helpers/primed-event-store.ts'
+import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
 
 const brokerStore = primedEventStore('anti-abuse-form-login-e2e-loopback', after)
 
@@ -205,15 +205,15 @@ function liveProveCore(origin: string) {
     breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
     factLog,
   } as unknown as V9EgressCtx
-  const seam = {
-    v9Transport: createV9BrokerTransport(egress),
-    storage: { event() {}, run: (id: string) => ({ id, approvedPersonaIds: [] }) },
+  const v9Transport = createV9BrokerTransport(egress)
+  const seam = createTestExecutionSeam({
+    v9Transport,
     onEvent: () => {},
     v9ProveRoundBroker: { workerId: 'a1', broker },
     swarmRuntime: { factLog, persistSwarmLead: () => {}, personas: new Map() },
-  } as unknown as V9Option7ExecutionSeam
-  const st = { runId, seam, counters, refusals: new Map(), visited: new Set<string>(), bump }
-  const { proveSend } = createSeamSend(st as never, new Map(), () => {}, seam.v9Transport!)
+  })
+  const st = createTestSeamBridgeState(runId, seam, counters)
+  const { proveSend } = createSeamSend(st, new Map(), () => {}, v9Transport)
   const recording = bindRecordedEvidence(factLog, proveSend)
   const core = buildProveHostCore({
     ...proveHostTestPorts(recording.evidence),

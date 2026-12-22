@@ -341,7 +341,7 @@ async function startNetSinkholeHost(input: {
     socket.pause()
     void attestLabNetworkPeer(input.docker, {
       runId: input.runId,
-      networkName: input.networkName,
+      networks: [input.networkName],
       peerIp,
     })
       .then(peer => {
