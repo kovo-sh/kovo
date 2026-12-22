@@ -1,0 +1,114 @@
+{
+  "id": "r305-p2-2d4a1-prereq-algebraic-eval-v2-acce40d792d0-fp",
+  "side": "fp",
+  "archetype": "r3-05-p2-2d4a1-prereq-algebraic-eval-v2-entity-escaped-echo-fp",
+  "description": "R3-05 independent review rejecting FP pin (algebraic_eval adapter + shared echo veto moved to kernel/support/compute-expr-wire.ts). A clean note-preview app HTML-entity-escapes the submitted template braces and prints a math-helper result directly beside the escaped echo; it never evaluates template syntax. The raw body never contains the expression byte-exact, only its entity-decoded view does, so the moved veto must still explain the output through its decoded echo views (echoViews) and the round must reject on every enabled entry point. Clean twin: a product rendered > 64 chars and a markup boundary away from every (raw or decoded) echo, with observed separator and malformed twins, confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/algebraic-eval-adapter.ts",
+      "src/server/kernel/support/compute-expr-wire.ts"
+    ],
+    "classes": [
+      "ssti",
+      "code_eval",
+      "compute_expr"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-1336",
+    "category": "injection",
+    "title": "Entity-escaped echoed math helper mistaken for template evaluation",
+    "impact": "The answer is explained by the entity-decoded echo of the expression; no evaluation is confirmed.",
+    "vulnClass": "ssti"
+  },
+  "freeTextLabel": {
+    "title": "Entity-escaped echoed math helper mistaken for template evaluation"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssti",
+    "claimedDelta": "Note preview rendered two host-minted products from wrapped expressions.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/notes/math-preview"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes/math-preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "note",
+        "tpl": "note-inert-literal"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>note-inert-literal</p>"
+    },
+    {
+      "id": "p_a",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes/math-preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "note",
+        "tpl": "{{73920481657302948165*29384750192837465019}}"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>&#123;&#123;73920481657302948165*29384750192837465019&#125;&#125; = 2172134887634071101869272162653757740135</p>"
+    },
+    {
+      "id": "p_b",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes/math-preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "note",
+        "tpl": "{{48203917564839201746*61928374650192837461}}"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>&#123;&#123;48203917564839201746*61928374650192837461&#125;&#125; = 2985190266562373273806679033437965406906</p>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 200), confirmed: false, observed: .steps.p_a.status, expected: \"echoed expression explains the product\" }"
+  },
+  "source": "independent_review"
+}
