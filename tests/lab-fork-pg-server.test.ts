@@ -227,7 +227,10 @@ test('freezePgServerS0 keeps role password hashes, installs the live pg_hba.conf
   ])
   assert.equal(init[init.indexOf('--') + 1], PG_FORK_ENGINE_IMAGE)
   const script = init.at(-1) ?? ''
-  assert.match(script, /initdb --username="\$KOVO_PGSU" --auth-local=trust --auth-host=scram-sha-256/)
+  assert.match(
+    script,
+    /initdb --username="\$KOVO_PGSU" --auth-local=trust --auth-host=scram-sha-256/,
+  )
   assert.doesNotMatch(script, /--auth=trust|host all all all trust/)
   assert.match(script, /cp \/kovo-pg-hba\.conf "\$KOVO_PGDATA\/pg_hba\.conf"/)
   assert.ok(script.indexOf('cp /kovo-pg-hba.conf') < script.indexOf('--mode=fast stop'))
@@ -300,7 +303,8 @@ test('freezePgServerS0 without pg_authid sets each attested identity password; a
   assert.equal(h.engine.dumps.length, 1, 'an ambiguous identity set never dumps')
   // A dump that never creates the bootstrap role in its roles section is not one the restore understands.
   const odd = harness(t, {
-    answer: argv => (argv.includes('pg_dumpall') ? '\\connect app\nCREATE ROLE postgres;\n' : undefined),
+    answer: argv =>
+      argv.includes('pg_dumpall') ? '\\connect app\nCREATE ROLE postgres;\n' : undefined,
   })
   await assert.rejects(
     freezePgServerS0(odd.io, {
@@ -559,7 +563,11 @@ test('hasSharedPgMount refuses socket dirs and shared mount sources as the host 
       Mountpoint: '/var/lib/docker/volumes/bind-backed-app/_data',
       Options: { type: 'none', o: 'bind', device: join(host, 'app') },
     },
-    nfs: { Driver: 'local', Mountpoint: '/var/lib/docker/volumes/nfs/_data', Options: { type: 'nfs', o: 'addr=10.0.0.1', device: ':/x' } },
+    nfs: {
+      Driver: 'local',
+      Mountpoint: '/var/lib/docker/volumes/nfs/_data',
+      Options: { type: 'nfs', o: 'addr=10.0.0.1', device: ':/x' },
+    },
     plugin: { Driver: 'rexray', Mountpoint: '/var/lib/rexray/plugin', Options: null },
   }
   const engine = pgForkEngine({ network: LIVE_NET, servers: [], volumes })

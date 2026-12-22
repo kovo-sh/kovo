@@ -33,7 +33,8 @@ type MountSource =
 function canonicalHostPath(path: string): string {
   if (!posix.isAbsolute(path)) return '/'
   const rest: string[] = []
-  let at = posix.normalize(path).replace(/\/+$/, '') || '/'
+  let at = posix.normalize(path)
+  while (at.length > 1 && at.endsWith('/')) at = at.slice(0, -1)
   for (;;) {
     try {
       const real = realpathSync(at)
@@ -61,7 +62,11 @@ async function volumeSource(
     readonly Mountpoint?: unknown
     readonly Options?: Readonly<Record<string, unknown>> | null
   }
-  if (doc.Driver !== 'local' || typeof doc.Mountpoint !== 'string' || !doc.Mountpoint.startsWith('/'))
+  if (
+    doc.Driver !== 'local' ||
+    typeof doc.Mountpoint !== 'string' ||
+    !doc.Mountpoint.startsWith('/')
+  )
     return { kind: 'unattested' }
   const paths = [canonicalHostPath(doc.Mountpoint)]
   const opts = doc.Options ?? {}

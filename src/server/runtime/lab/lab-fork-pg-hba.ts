@@ -12,10 +12,35 @@
  *     and `@file` lists (content the clone cannot attest) and unknown record types.
  */
 import { BlockList, isIP } from 'node:net'
+import { assertNever } from '../../../shared/run-status.ts'
 
-const HOST_RECORD_TYPES = new Set(['host', 'hostssl', 'hostnossl', 'hostgssenc', 'hostnogssenc'])
+/** A record's connection type (PostgreSQL's grammar): unix socket, TCP, or no record the clone reproduces. */
+function connectionType(type: string): 'local' | 'tcp' | 'unreproducible' {
+  switch (type) {
+    case 'local':
+      return 'local'
+    case 'host':
+    case 'hostssl':
+    case 'hostnossl':
+    case 'hostgssenc':
+    case 'hostnogssenc':
+      return 'tcp'
+    default:
+      return 'unreproducible'
+  }
+}
+
 /** Address keywords resolved against the server's own interfaces (identical on the live network and the bridge). */
-const SERVER_RELATIVE_ADDRESSES = new Set(['all', 'samehost', 'samenet'])
+function serverRelative(address: string): boolean {
+  switch (address) {
+    case 'all':
+    case 'samehost':
+    case 'samenet':
+      return true
+    default:
+      return false
+  }
+}
 
 const loopback = new BlockList()
 loopback.addSubnet('127.0.0.0', 8, 'ipv4')
@@ -56,19 +81,20 @@ function ipv4MaskPrefix(mask: string): number | null {
 
 /** Whether a `host*` record's address (and mask field) matches the same clients on the live network and the bridge. */
 function networkIndependent(address: string, mask: string | undefined): boolean {
-  if (SERVER_RELATIVE_ADDRESSES.has(address)) return true
+  if (serverRelative(address)) return true
   const slash = address.indexOf('/')
   const ip = slash < 0 ? address : address.slice(0, slash)
   const family = isIP(ip)
   if (family === 0) return false
   const prefixText = slash < 0 ? null : address.slice(slash + 1)
+  const length = Number(prefixText)
   const prefix =
     prefixText === null
       ? family === 4 && mask !== undefined
         ? ipv4MaskPrefix(mask)
         : null
-      : /^\d+$/.test(prefixText)
-        ? Number(prefixText)
+      : Number.isInteger(length) && String(length) === prefixText
+        ? length
         : null
   if (prefix === null || prefix > (family === 4 ? 32 : 128)) return false
   if (prefix === 0) return true
@@ -89,16 +115,24 @@ export function assertNetworkIndependentHba(text: string, source: string): strin
     const refuse = (why: string): never => {
       throw new Error(`lab fork pg: ${source} record "${record.join(' ')}" ${why}`)
     }
-    if (type !== 'local' && !HOST_RECORD_TYPES.has(type)) refuse('is not a reproducible record')
     if ([database, user].some(list => list.split(',').some(item => item.startsWith('@'))))
       refuse('reads a file the clone cannot attest')
-    if (type === 'local') {
-      if (record.length < 4) refuse('is incomplete')
-      continue
+    const connection = connectionType(type)
+    switch (connection) {
+      case 'local':
+        if (record.length < 4) refuse('is incomplete')
+        break
+      case 'tcp':
+        if (record.length < 5) refuse('is incomplete')
+        if (!networkIndependent(record[3] ?? '', record[4]))
+          refuse('names a live-network address the fork bridge would match differently')
+        break
+      case 'unreproducible':
+        refuse('is not a reproducible record')
+        break
+      default:
+        assertNever(connection)
     }
-    if (record.length < 5) refuse('is incomplete')
-    if (!networkIndependent(record[3] ?? '', record[4]))
-      refuse('names a live-network address the fork bridge would match differently')
   }
   return text
 }

@@ -245,8 +245,10 @@ export async function inspectPgServerSpec(
   const authid = (await sql(authidSql, 'read', signal)).trim()
   if (authid !== 't' && authid !== 'f')
     throw new Error(`lab fork pg: pg_authid privilege answered ${JSON.stringify(authid)}`)
-  const bootstrapRole = (await sql('SELECT rolname FROM pg_roles WHERE oid = 10', 'read', signal)).trim()
-  if (bootstrapRole === '' || /[\n\r\0]/.test(bootstrapRole))
+  const bootstrapRole = (
+    await sql('SELECT rolname FROM pg_roles WHERE oid = 10', 'read', signal)
+  ).trim()
+  if (bootstrapRole === '' || bootstrapRole.includes('\n') || bootstrapRole.includes('\0'))
     throw new Error(`lab fork pg: bootstrap role answered ${JSON.stringify(bootstrapRole)}`)
   const rolePasswords: PgRolePasswords =
     authid === 't' ? { kind: 'dumped_hashes' } : { kind: 'attested_identities' }
@@ -306,7 +308,10 @@ const sqlLiteral = (value: string): string => `'${value.replaceAll("'", "''")}'`
 function withoutBootstrapCreate(dump: string, bootstrapRole: string): string {
   const lines = dump.split('\n')
   const connect = lines.findIndex(line => line.startsWith('\\connect '))
-  const forms = new Set([`CREATE ROLE ${bootstrapRole};`, `CREATE ROLE ${sqlIdent(bootstrapRole)};`])
+  const forms = new Set([
+    `CREATE ROLE ${bootstrapRole};`,
+    `CREATE ROLE ${sqlIdent(bootstrapRole)};`,
+  ])
   const at = lines.findIndex((line, i) => (connect < 0 || i < connect) && forms.has(line))
   if (at < 0) throw new Error(`lab fork pg: the dump never creates bootstrap role ${bootstrapRole}`)
   return [...lines.slice(0, at), ...lines.slice(at + 1)].join('\n')
