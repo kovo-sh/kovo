@@ -35,11 +35,8 @@ import { verticalCanaryHitsOf } from '../../verify/coding-prove/prove-explore-fo
 import { statusBucketOf } from './kovo-run-render.ts'
 import { proveDispositionOf, type ProveDisposition } from './prove-rejection-disposition.ts'
 import { routeShapeKeyOf, unprobedRoutesOf } from './route-mount-prefix.ts'
-import {
-  expandMountPrefixAncestors,
-  inferObservedLiveMountPrefixes,
-  observedLivePrefixCoverageOf,
-} from './route-mount-prefix.ts'
+import { observedLivePrefixCoverageOf } from './route-mount-prefix.ts'
+import { expandMountPrefixAncestors, inferObservedLiveMountPrefixes } from './route-mount-prefix.ts'
 import { isLiveWriteFoothold, isStateChangingOp } from './route-write-siblings.ts'
 import { methodClassFamilyOf, observedReadOnlyIdRoutesOf } from './route-write-siblings.ts'
 import { unsentWriteSiblingsOf, type ObservedReadOnlyIdRouteGap } from './route-write-siblings.ts'
@@ -338,10 +335,7 @@ export class SwarmRouteLedger {
     this.admitServedOps(servedSpecOpsOf(f, this.servedSpecs), f.plane)
   }
 
-  /**
-   * With no declared or served spec, probe each observed mount prefix and ancestor (`probeObservedMountSpecs`) like
-   * `foldServedSpecs`, single-flight per prefix (`MountPrefixSingleFlight`): an `unsettled` walk retries next round.
-   */
+  /** No declared/served spec: probe observed mount prefixes + ancestors, single-flight (`MountPrefixSingleFlight`). */
   async probeMountSpecs(port: MountSpecProbePort, plane: string): Promise<void> {
     if (this.declaredShapes.size > 0 || this.servedSpecs.digests.size > 0) return
     const prefixes = [
