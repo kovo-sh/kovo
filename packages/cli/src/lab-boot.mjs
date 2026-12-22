@@ -514,20 +514,22 @@ async function bootLab(ctx, input, secrets, egress) {
   const total = builds.length + pulls + 5 + (emulate.probes.length > 0 ? 1 : 0)
   let step = 1
   const stage = label => input.onProgress({ label, step: ++step, total })
-  const { externalServices } = prepared
+  // A faked vendor's hosts route to its sidecar, never out: settle them first, then the hosts the lab may reach.
+  const fakedHosts = await fakedVendorHosts(vendors.vendors)
+  const faked = new Set(fakedHosts.map(f => f.host))
+  const externalServices = prepared.externalServices.filter(s => !faked.has(s.host))
   const labNetworks = Object.keys(model.networks ?? {})
   const plan = await planLabSubnets(engine, { home: input.home, project, networks: labNetworks, hostRoutes: readHostRoutes })
   if (plan.kind === 'failed') return failed(builds.length > 0 ? 'build' : 'start', 'kovo', [], plan.reason)
   const gateDeadline = ctx.now() + LAB_BOOT_WAIT_MS
   const net = plan.subnets.build
-  const fakedHosts = await fakedVendorHosts(vendors.vendors)
   if (pulls > 0) stage(`pulling ${baseImages.refs.length} base image(s) from ${baseImages.registries.join(', ')}`)
   const pulled = await stageBaseImages(engine, { home: input.home, project, plan: baseImages })
   if (pulled.kind === 'failed')
     return failed('build', 'compose_file', [{ name: 'base images', healthy: false, logTail: pulled.logTail }], pulled.reason)
   egress.registries = baseImages.registries
   const gate = builds.length === 0 ? null : await startLabBuild(ctx, engine, {
-    project, externalServices, buildHosts: prepared.buildHosts, fakedHosts: fakedHosts.map(f => f.host), net,
+    project, externalServices, buildHosts: prepared.buildHosts, fakedHosts: [...faked], net,
     deadline: gateDeadline,
   })
   if (gate?.kind === 'failed') {
@@ -600,7 +602,12 @@ async function bootLab(ctx, input, secrets, egress) {
   }
 
   const sealed = await checkLabNetworksSealed(engine, model)
-  if (sealed.kind === 'open') return failed('start', 'kovo', [], sealed.reason)
+  if (sealed.kind === 'open') {
+    // Never leave a lab running with a route out around the gate.
+    const down = await lab(['-f', '-', 'down', '--remove-orphans'], { input: Buffer.from(override) })
+    const left = down.code === 0 ? '' : ` Kovo could not stop it (${lastLine(down)}); run \`kovo lab down --json\` first.`
+    return failed('start', 'kovo', [], sealed.reason + left)
+  }
   stage('connecting Kovo to the lab')
   const kovo = await consentedKovoContainer(engine, input.enableLocalLab)
   if (kovo.kind === 'failed') return failed('register', 'kovo', [], kovo.reason)

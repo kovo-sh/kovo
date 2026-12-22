@@ -203,7 +203,7 @@ function baseEngine(f, { build = ok() } = {}) {
       if (args.includes('-')) overrides.push(options?.input?.toString() ?? '')
       if (rest[0] === 'config') return ok(JSON.stringify(f.model))
       if (rest[0] === 'build') return build
-      if (rest[0] === 'up') return ok()
+      if (rest[0] === 'up' || rest[0] === 'down') return ok()
       if (rest[0] === 'ps')
         return ok(JSON.stringify({ Service: 'web', State: 'running', Health: '' }))
       if (rest[0] === 'logs') return ok('web log\n')
@@ -662,7 +662,7 @@ test('readyServices: a one-shot helper that exited 0 (kovo-trust) is done, one t
 
 test('boot: a lab network that kept a route out (created before the gate) fails closed with a reboot fix', async t => {
   const f = fixture(t)
-  const { engine } = baseEngine(f)
+  const { engine, calls } = baseEngine(f)
   const result = await boot(
     f,
     withEgressFakes(engine, { internal: name => !name.endsWith('_default') }),
@@ -672,6 +672,10 @@ test('boot: a lab network that kept a route out (created before the gate) fails 
   assert.equal(result.fixBy, 'kovo')
   assert.match(result.hint, new RegExp(`${f.project}_default still have a direct route out`))
   assert.match(result.hint, /kovo lab down --json/)
+  assert.ok(
+    calls.some(c => c[0] === 'compose' && c.includes('down')),
+    'the unsealed lab is torn down, never left running',
+  )
 })
 
 test('boot: an invalid .kovo/lab.json is refused before anything is built or started', async t => {

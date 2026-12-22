@@ -34,7 +34,7 @@
 // the gate as `dns:` and the CA.
 // Blocks never fail a boot: the boot result lists them (`blockedHosts`, one entry per host) and the agent decides.
 import { readFileSync } from 'node:fs'
-import { labDnsNames, locateLine } from './lab-compose-policy.mjs'
+import { labDnsNames, labNetworkModeAllowed, locateLine } from './lab-compose-policy.mjs'
 import { lastLine, LAB_PROBE_PAUSE_MS } from './lab-network.mjs'
 
 /**
@@ -328,6 +328,9 @@ export function egressOverride(aliases, model, externalServices, nets, transpare
   const labNetworks = Object.keys(model?.networks ?? {}).sort()
   const missing = labNetworks.filter(key => !Object.hasOwn(nets, key))
   if (missing.length > 0) throw new Error(`no fixed subnet planned for lab network(s) ${missing.join(', ')}`)
+  // `labComposeViolations` refuses these first; the gate is the only way out, so never write an override around one.
+  const bypass = Object.keys(services(model)).filter(name => !labNetworkModeAllowed(services(model), services(model)[name]?.network_mode))
+  if (bypass.length > 0) throw new Error(`lab service(s) ${bypass.sort().join(', ')} use a network_mode outside the sealed lab networks`)
   /** @type {{ listen: number, host: string, port: number }[]} */
   const relays = []
   /** @type {object[]} */

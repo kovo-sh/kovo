@@ -24,7 +24,8 @@ import {
   serviceStates,
   unreachableHint,
 } from './lab-boot.mjs'
-import { groupBlockedHosts, runtimeEgressReport } from './lab-egress.mjs'
+import { labNetworkModeAllowed } from './lab-compose-policy.mjs'
+import { checkLabNetworksSealed, groupBlockedHosts, runtimeEgressReport } from './lab-egress.mjs'
 import { readLabManifest, readLabSecrets, scrubLabSecrets } from './lab-repo-config.mjs'
 import { settleLabVendors } from './lab-vendors.mjs'
 
@@ -132,7 +133,23 @@ async function restoreLab(ctx, input, externalServices, vendors) {
   const total = 3
   input.onProgress({ label: 'restarting the lab', step: 1, total })
   const deadline = ctx.now() + LAB_BOOT_WAIT_MS
-  const up = await lab(['-f', '-', ...LAB_UP_ARGS], { input: Buffer.from(spec.override) })
+  // `compose up` re-reads the lab file, which may have changed since the boot: check what it will start, as a boot does.
+  const stdin = { input: Buffer.from(spec.override) }
+  const normalized = await lab(['-f', '-', 'config', '--format', 'json'], stdin)
+  let model
+  try {
+    if (normalized.code !== 0) throw new Error(lastLine(normalized))
+    model = JSON.parse(normalized.stdout)
+  } catch (error) {
+    return fail('validate', 'compose_file', [], `docker compose could not read the recorded lab: ${String(error)}. ${REBOOT}.`)
+  }
+  const services = model?.services ?? {}
+  const bypass = Object.keys(services).sort().filter(name => !labNetworkModeAllowed(services, services[name]?.network_mode))
+  if (bypass.length > 0) {
+    const hint = `Kovo refuses to restart this lab: service(s) ${bypass.join(', ')} set a network_mode outside the lab networks the egress gate seals. Remove that network_mode, then run \`kovo lab boot --json\`.`
+    return fail('validate', 'compose_file', [], hint)
+  }
+  const up = await lab(['-f', '-', ...LAB_UP_ARGS], stdin)
   if (up.code !== 0) {
     const logs = await lab(['logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), '--no-color'])
     const logTail = boundedLogTail(`${output(up)}\n${output(logs)}`)
@@ -142,6 +159,13 @@ async function restoreLab(ctx, input, externalServices, vendors) {
       [{ name: 'lab', healthy: false, logTail }],
       `The lab did not start again: ${lastLine(up)}. ${REBOOT} and read the log tail.`,
     )
+  }
+  const sealed = await checkLabNetworksSealed(engine, model)
+  if (sealed.kind === 'open') {
+    // Never leave a restarted lab running with a route out around the gate.
+    const down = await lab(['-f', '-', 'down', '--remove-orphans'], stdin)
+    const left = down.code === 0 ? '' : ` Kovo could not stop it (${lastLine(down)}); run \`kovo lab down --json\` first.`
+    return fail('start', 'kovo', [], sealed.reason + left)
   }
   input.onProgress({ label: 'reconnecting Kovo to the lab', step: 2, total })
   const kovo = await kovoContainer(engine)
@@ -165,13 +189,13 @@ async function restoreLab(ctx, input, externalServices, vendors) {
     const logTail = boundedLogTail(output(logs))
     return fail('health', fixBy, [{ name: spec.service, healthy: false, logTail }], hint)
   }
-  const services = readyServices(await serviceStates(lab))
+  const ready = readyServices(await serviceStates(lab))
   // Committed vendor-key warnings belong to `kovo lab boot`, which reads the repo; a restart reuses the booted lab. The
   // restored lab runs the egress gate the boot recorded in its override.
   const { attempts, warnings } = await runtimeEgressReport(lab, spec.override)
   const blockedHosts = groupBlockedHosts(attempts, 'ready')
   const { origin, projectId } = record
   return {
-    kind: 'ready', origin, projectId, services, externalServices, warnings, blockedHosts, baseImageRegistries: [], vendors,
+    kind: 'ready', origin, projectId, services: ready, externalServices, warnings, blockedHosts, baseImageRegistries: [], vendors,
   }
 }

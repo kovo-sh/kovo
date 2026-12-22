@@ -90,6 +90,18 @@ const isHostMode = v => typeof v === 'string' && (v === 'host' || v.startsWith('
 const list = v => (Array.isArray(v) ? v : [])
 
 /**
+ * A service's `network_mode` keeps it inside the sealed lab: unset (the lab networks), `none`, or another lab
+ * service's namespace (`service:<name>`). Anything else (`bridge`, `host`, `container:*`, an outside network) gives it
+ * a route the egress gate never sees.
+ * @param {Record<string, unknown>} services the normalized model's services @param {unknown} mode
+ */
+export function labNetworkModeAllowed(services, mode) {
+  if (mode === undefined || mode === null || mode === 'none') return true
+  if (typeof mode !== 'string' || !mode.startsWith('service:')) return false
+  return Object.hasOwn(services, mode.slice('service:'.length))
+}
+
+/**
  * 1-based line of the first token found inside `section`'s block of the original YAML (a service, or a top-level
  * key such as `volumes`). Purely a pointer for the person fixing the file; validation never reads raw YAML.
  * @param {string} text @param {string[]} section path such as ['services', 'web'] or ['volumes']
@@ -173,12 +185,12 @@ export function labComposeViolations(model, { root, hostRoot, project, text }) {
     const at = key => `services.${name}.${key}`
     if (svc.privileged === true)
       add(name, at('privileged'), 'runs privileged', 'Remove `privileged: true`.', ['privileged'])
-    if (isHostMode(svc.network_mode)) {
+    if (!labNetworkModeAllowed(services, svc.network_mode)) {
       add(
         name,
         at('network_mode'),
-        `uses network_mode: ${svc.network_mode}`,
-        'Remove `network_mode`; lab services share their own project network.',
+        `uses network_mode: ${svc.network_mode}, which sits outside the lab networks the egress gate seals`,
+        'Remove `network_mode` (lab services share their own project network); only `none` or `service:<lab service>` may stay.',
         ['network_mode'],
       )
     }
