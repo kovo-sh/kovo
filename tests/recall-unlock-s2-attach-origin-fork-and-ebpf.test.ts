@@ -265,7 +265,7 @@ test('attach fork (Postgres): hardened loopback-published fork against the forke
   assert.deepEqual(universe.disposedRuns, ['run-attach-pg'])
 })
 
-test('attach fork probes the attached origin\'s recorded health path, not the root', async t => {
+test("attach fork probes the attached origin's recorded health path, not the root", async t => {
   // The attached stack answered its own lab health check on `/readyz`; its root is a 5xx while it warms up.
   recordOriginBootFacts(ORIGIN, { healthPath: '/readyz', observedColdBootMs: 1 })
   const probed: string[] = []
@@ -275,7 +275,12 @@ test('attach fork probes the attached origin\'s recorded health path, not the ro
     res.end()
   })
   const engine = fakeEngine(
-    { env: ['DATABASE_URL=postgres://app:pw@db:5432/appdb'], user: 'node', mounts: [], networks: ['n'] },
+    {
+      env: ['DATABASE_URL=postgres://app:pw@db:5432/appdb'],
+      user: 'node',
+      mounts: [],
+      networks: ['n'],
+    },
     port,
   )
   const universe = fakeUniverse(FORK_PG)

@@ -58,7 +58,8 @@ function postgresDropForkSql(fork: string): string {
 
 /** Postgres' own `55006 object_in_use` text for a template other sessions hold open (psql prints no SQLSTATE). */
 const isTemplateInUse = (err: unknown): boolean =>
-  err instanceof Error && (err.message.includes('55006') || err.message.includes('is being accessed by other users'))
+  err instanceof Error &&
+  (err.message.includes('55006') || err.message.includes('is being accessed by other users'))
 
 type PostgresConn = PostgresBackend['conn']
 
@@ -75,7 +76,14 @@ function dumpFallbackArgv(conn: PostgresConn, frozen: string, dumpFile: string) 
   ]
   return {
     dump: client('pg_dump', conn.database, '--no-owner', '--no-privileges', `--file=${dumpFile}`),
-    restore: client('psql', frozen, '--no-psqlrc', '--quiet', '--set=ON_ERROR_STOP=1', `--file=${dumpFile}`),
+    restore: client(
+      'psql',
+      frozen,
+      '--no-psqlrc',
+      '--quiet',
+      '--set=ON_ERROR_STOP=1',
+      `--file=${dumpFile}`,
+    ),
     remove: ['exec', conn.container, 'rm', '-f', '--', dumpFile],
   }
 }
@@ -110,7 +118,10 @@ export function createPostgresTemplateForker(backend: PostgresBackend): LabUnive
       ])
       const failed = cleanup.flatMap(r => (r.status === 'rejected' ? [r.reason] : []))
       if (failed.length > 0)
-        throw new AggregateError([err, ...failed], `postgres S_0 dump fallback and its cleanup both failed`)
+        throw new AggregateError(
+          [err, ...failed],
+          `postgres S_0 dump fallback and its cleanup both failed`,
+        )
       throw err
     }
   }

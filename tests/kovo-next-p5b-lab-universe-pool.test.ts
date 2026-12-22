@@ -371,7 +371,8 @@ function busyPostgresEngine(failArgv: (argv: readonly string[]) => boolean = () 
       return ''
     },
   }
-  const sqls = () => calls.flatMap(argv => (argv.at(-1)!.startsWith('--command=') ? [argv.at(-1)!.slice(10)] : []))
+  const sqls = () =>
+    calls.flatMap(argv => (argv.at(-1)!.startsWith('--command=') ? [argv.at(-1)!.slice(10)] : []))
   return { calls, executor, sqls }
 }
 
@@ -384,7 +385,9 @@ describe('postgres_template S_0 freeze on a live database other sessions hold op
       backend: 'postgres_template',
       standby: 1,
     })
-    const s0 = /^CREATE DATABASE "(kovo_s0_[0-9a-f]{16})" WITH TEMPLATE "app"/.exec(engine.sqls()[0]!)?.[1]
+    const s0 = /^CREATE DATABASE "(kovo_s0_[0-9a-f]{16})" WITH TEMPLATE "app"/.exec(
+      engine.sqls()[0]!,
+    )?.[1]
     assert.ok(s0)
     assert.equal(engine.sqls()[1], `CREATE DATABASE "${s0}" WITH TEMPLATE template0`)
     const tools = engine.calls.map(argv => argv[2])
@@ -395,14 +398,23 @@ describe('postgres_template S_0 freeze on a live database other sessions hold op
     assert.ok(restore.includes(`--dbname=${s0}`), 'the restore writes only S_0')
     assert.ok(restore.includes('--set=ON_ERROR_STOP=1'))
     const file = dump.find(a => a.startsWith('--file='))
-    assert.equal(restore.find(a => a.startsWith('--file=')), file)
+    assert.equal(
+      restore.find(a => a.startsWith('--file=')),
+      file,
+    )
     assert.deepEqual(engine.calls[4]!.slice(-2), ['--', file!.slice('--file='.length)])
     assert.ok(!engine.calls.flat().some(a => a === 'sh' || a === '-c' || a === 'bash'), 'no shell')
-    assert.ok(!engine.sqls().some(sql => /pg_terminate_backend|WITH \(FORCE\)/.test(sql) && sql.includes('"app"')))
+    assert.ok(
+      !engine
+        .sqls()
+        .some(sql => /pg_terminate_backend|WITH \(FORCE\)/.test(sql) && sql.includes('"app"')),
+    )
     assert.equal(engine.sqls()[2], `ALTER DATABASE "${s0}" WITH ALLOW_CONNECTIONS false`)
     assert.match(
       engine.sqls()[3]!,
-      new RegExp(`^CREATE DATABASE "kovo_fork_[0-9a-f]{16}" WITH TEMPLATE "${s0}" STRATEGY = FILE_COPY$`),
+      new RegExp(
+        `^CREATE DATABASE "kovo_fork_[0-9a-f]{16}" WITH TEMPLATE "${s0}" STRATEGY = FILE_COPY$`,
+      ),
     )
     await port.disposeRun('run-pg-busy')
   })
@@ -419,7 +431,10 @@ describe('postgres_template S_0 freeze on a live database other sessions hold op
     assert.ok(engine.calls.some(argv => argv[2] === 'rm' && argv.at(-1) === `/tmp/${s0}.sql`))
     assert.ok(!engine.calls.some(argv => argv.at(-1)!.includes('ALLOW_CONNECTIONS')))
     assert.ok(!engine.sqls().some(sql => sql.includes('kovo_fork_')), 'nothing is minted')
-    assert.deepEqual(port.checkout('run-pg-busy-fail'), { kind: 'unsupported', reason: 'not_started' })
+    assert.deepEqual(port.checkout('run-pg-busy-fail'), {
+      kind: 'unsupported',
+      reason: 'not_started',
+    })
   })
 
   it('any other freeze error fails closed without the dump fallback', async () => {
@@ -433,7 +448,10 @@ describe('postgres_template S_0 freeze on a live database other sessions hold op
       },
     }
     const port = createLabUniversePort({ standby: 1 })
-    await assert.rejects(port.start('run-pg-denied', [pgConn('app')], failing, signal), /permission denied/)
+    await assert.rejects(
+      port.start('run-pg-denied', [pgConn('app')], failing, signal),
+      /permission denied/,
+    )
     assert.ok(!calls.some(argv => argv[2] === 'pg_dump' || argv.at(-1)!.includes('template0')))
   })
 })
