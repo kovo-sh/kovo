@@ -175,12 +175,10 @@ export const isNotFoundOutcome = (exchange: FactExchange): boolean =>
  * QA-5A51-A (c60-d2fd53434a): the ONE credit-polarity refusal reading of a fact: a wire 401 / 403 / 404 / 410, or a typed
  * structured denial / not-found carrying no substantive data ({@link isAuthDenied} / {@link isNotFoundOutcome}). A served
  * REST 2xx whose body carries an `UNAUTHENTICATED` / `FORBIDDEN` / `NOT_FOUND` member beside its record never credits
- * (its decode refusal is veto-only: {@link decodesRefusal}), and a structured 2xx refusal also needs its complete
- * decoded JSON body (a cut or undecoded body never credits).
+ * (its decode refusal is veto-only: {@link decodesRefusal}; the typed fold reads it `error`).
  */
 export const isRefusalOutcome = (fact: FactExchange): boolean =>
-  (isAuthDenied(fact) || isNotFoundOutcome(fact)) &&
-  (!isHttp2xx(fact.status) || fact.responseJson !== undefined)
+  isAuthDenied(fact) || isNotFoundOutcome(fact)
 /**
  * The ONE refusal reading of a typed fold (auth denial or not-found, wire or envelope). Since QA-5A51-A the typed fold
  * reads a served REST 2xx record beside a refusal error member as `error` (never a refusal kind), so an
