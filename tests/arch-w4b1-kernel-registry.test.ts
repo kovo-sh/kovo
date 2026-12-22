@@ -39,7 +39,7 @@ import {
 } from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const VERDICT_METHODS = ['verifyReceipt', 'evaluateTerminalOracle', 'classifyTerminalEffect'] as const
+const VERDICT_METHODS = ['evaluateTerminalOracle', 'classifyTerminalEffect', 'evaluateCausalProof'] as const
 const SIGNING_KEY = 'w4b1-host-signing-key-0123456789abcdef'
 const ORIGIN = 'http://127.0.0.1:4100'
 
@@ -68,10 +68,11 @@ test('W4-B1.1: createKernel() returns a frozen facade binding the synchronous ve
   assert.equal(kernel.spiVersion, KERNEL_SPI_VERSION)
   for (const name of VERDICT_METHODS) assert.equal(typeof kernel[name], 'function', `kernel.${name} must be bound`)
   assert.equal(kernel.terminalOracles, defaultTerminalOracleRegistry, 'no extras -> sealed shared default (verdict-identical)')
-  assert.throws(() => { (kernel as unknown as Record<string, unknown>).verifyReceipt = () => ({ confirmed: true }) }, TypeError)
+  assert.throws(() => { (kernel as unknown as Record<string, unknown>).evaluateTerminalOracle = () => ({ confirmed: true }) }, TypeError)
   assert.throws(() => { (kernel as unknown as Record<string, unknown>).injected = true }, TypeError)
   assert.throws(() => { delete (kernel as unknown as Record<string, unknown>).evaluateTerminalOracle }, TypeError)
   assert.equal(Object.hasOwn(kernel, 'evaluateClaims'), false, 'the deleted structured-claim engine stays unbound')
+  assert.equal(Object.hasOwn(kernel, 'verifyReceipt'), false, 'the retired late-OOB receipt facade stays unbound')
 
   // Verdict-identical to the legacy free function on a malformed receipt (fail-closed path).
   const log = signedFactLog()

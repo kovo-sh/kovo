@@ -198,7 +198,6 @@ export type PureKernelFn = (...args: never[]) => unknown
 
 /** The verdict-core entry points every kernel facade binds. */
 export interface KernelVerdictCore {
-  readonly verifyReceipt: PureKernelFn
   readonly evaluateTerminalOracle: PureKernelFn
   readonly classifyTerminalEffect: PureKernelFn
   /** C95-S1D: the causal proof entry (authz requests settle through the authz bridge; prove settlement calls it). */

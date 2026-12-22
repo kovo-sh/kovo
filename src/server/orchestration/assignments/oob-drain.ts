@@ -33,7 +33,7 @@ export interface OobDrainRelay {
 }
 
 export interface OobDrainError {
-  phase: 'preflight_pending' | 'promote_late' | 'pending_check' | 'drain' | 'promotion_write'
+  phase: 'preflight_pending' | 'promote_late' | 'pending_check' | 'drain'
   message: string
   code?: string
   at: number
@@ -109,21 +109,6 @@ export function buildOobDrainCoverageGap(errors: readonly OobDrainError[]): stri
   const codeSuffix = first?.code ? ` [${first.code}]` : ''
   const detail = first?.message ? `: ${first.message}` : ''
   return `OOB callback drain degraded (${errors.length} relay/storage error${errors.length === 1 ? '' : 's'} during ${phases}${codeSuffix})${detail}; late async OOB callbacks could not be verified before finalizing.`
-}
-
-/**
- * DA2-L08 P0-1: fold claimed-but-unwritten OOB promotions (verifier outbox residue) into the drain result as
- * an explicit degraded coverage gap, so a transient write failure can never finalize a clean report.
- */
-export function withUnackedPromotionGap(result: OobDrainResult, unacked: number): OobDrainResult {
-  if (unacked <= 0) return result
-  const error: OobDrainError = {
-    phase: 'promotion_write',
-    message: `${unacked} claimed OOB promotion${unacked === 1 ? '' : 's'} still awaiting a confirmed finding write`,
-    at: Date.now(),
-  }
-  const errors = [...(result.errors ?? []), error]
-  return { ...result, errors, degraded: true, coverageGap: buildOobDrainCoverageGap(errors) }
 }
 
 const activeDrainControllers = new Map<string, Set<AbortController>>()

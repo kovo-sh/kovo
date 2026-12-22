@@ -14,7 +14,6 @@ import {
 import type { DeclarativeReplaySpec } from '../../../replay-spec.ts'
 import { accessPolicyReviews } from '../../access-policy-checks.ts'
 import type { Grant } from '../../boundary/transport/broker.ts'
-import type { CanaryBroker } from '../../boundary/transport/canary-broker.ts'
 import type { DerivedCapabilityVault } from '../../boundary/custody/derived.ts'
 import {
   checkCoverage,
@@ -59,36 +58,23 @@ import {
   serializeProofReceiptRow,
   type ReplayVerificationResult,
 } from './exec-verify-finding-identity.ts'
-import {
-  convertOobPromotionsToFindings,
-  type OobCarrierRecord,
-  type OobCustodyAttestation,
-} from './exec-verify-oob.ts'
-import { OobPromotionOutbox } from './exec-verify-oob-outbox.ts'
+import type { OobCarrierRecord, OobCustodyAttestation } from './exec-verify-oob.ts'
 import type { OobReceiptCustodyBoundary } from '../../kernel/receipts/proof-receipt-10.ts'
 import {
   addReplayReceiptArtifact,
-  persistOobReceiptFinding,
   selectBaselineFindingRow,
   upsertBaselineFinding,
   type BaselineFindingStatus,
-  type OobReceiptFindingInput,
 } from './exec-verify-finding-store.ts'
 export {
   agentProofAttribution,
   bindConfirmedFindingIdentity,
   cweFamilyForReceiptClass,
   isLiveRuntimeVerificationRun,
-  probeCanaryClass,
   replayUnclassifiedConfirmationNote,
 } from './exec-verify-finding-identity.ts'
 import { ExecVerifierReplay } from './exec-verify-replay.ts'
-export type {
-  OobCarrierRecord,
-  OobCustodyAttestation,
-  OobPromotionRejectCode,
-} from './exec-verify-oob.ts'
-export { findOobMatchingReplaySpec } from './exec-verify-finding-store.ts'
+export type { OobCarrierRecord, OobCustodyAttestation } from './exec-verify-oob.ts'
 
 type Active = ExecActiveJob
 type Capture = ExecCapture
@@ -243,10 +229,8 @@ export class ExecVerifier extends ExecVerifierReplay {
     string,
     Map<string, OobReceiptCustodyBoundary>
   >()
-  /** DA2-L08 P0-1: claimed OOB promotions awaiting a confirmed finding write (run-scoped; cleared on run delete). */
-  private readonly oobPromotionOutbox = new OobPromotionOutbox()
 
-  /** H-20: Record a host-observed request-side carrier for a canary token so late OOB callbacks promote reliably. */
+  /** H-20: Record a host-observed request-side carrier for a canary token (only a carrier holding the token request-side is kept). */
   recordOobCarrier(runId: string, token: string, carrier: OobCarrierRecord): void {
     const cleanToken = token.trim()
     if (!runId || !cleanToken) return
@@ -267,18 +251,12 @@ export class ExecVerifier extends ExecVerifierReplay {
   clearOobCarriers(runId: string): void {
     this.oobCarriersByRun.delete(runId)
     this.oobCustodyBoundariesByRun.delete(runId)
-    this.oobPromotionOutbox.clear(runId)
-  }
-
-  /** Claimed OOB promotions whose finding write has not yet been confirmed (drain-end coverage gap when > 0). */
-  unackedOobPromotions(runId: string): number {
-    return this.oobPromotionOutbox.unacked(runId)
   }
 
   /**
    * SL2-01: the run's `oobCustodySink` (bound by `composeRun`): record the K4 boundary tier a CONFIRMED
    * `evaluateOobCustody` verdict proved for a canary token together with the request-side carrier it was witnessed on,
-   * so the durable late promotion of that canary stamps `custodyBoundary` bound to the same exchange id.
+   * keyed by the same exchange id (host memory only).
    */
   attestOobCustody(runId: string, attestation: OobCustodyAttestation): void {
     const { token, boundary, carrier } = attestation
@@ -309,54 +287,6 @@ export class ExecVerifier extends ExecVerifierReplay {
   }
 
   // --- Phase 3: Zero-LLM Verification (Replay Specs + Baseline Checks) ---
-
-  /**
-   * v6 Phase 3/4: bounded pre-report drain of durable `pending_oob` subscriptions.
-   *
-   * A background worker can trigger an SSRF/XXE/webhook callback long after the HTTP response.
-   * Finalizing the report as soon as verification workers settle dropped exactly those callbacks.
-   * This waits up to `KOVO_OOB_DRAIN_MS` (default 45 s), promotes late callbacks on every poll,
-   * and records `oobDrainMs` / `promotedLate` in run-event meta. It never waits when nothing is
-   * pending, so local-lab benchmark runs keep their zero-latency behavior.
-   */
-  /**
-   * v7 Realism #2: a callback that lands after the synchronous probe/verification window still
-   * confirms an async SSRF/XXE. The durable `pending_oob` promotion is host-observed evidence, so it
-   * becomes a ProofReceipt validated against the recorded injection exchange and only then a
-   * `runtime_confirmed` finding (never a model assertion).
-   */
-  promoteReceiptOob(runId: string): number {
-    let promotions: ReturnType<CanaryBroker['promoteLate']>
-    try {
-      promotions = this.canaryBroker.promoteLate({ runId })
-    } catch (error) {
-      // promoteLate failed before handing back any claim; still retry the unacked outbox and surface the failure.
-      console.warn(
-        `[oob] promoteLate failed for run ${runId}: ${error instanceof Error ? error.message : String(error)}`,
-      )
-      promotions = []
-    }
-    return this.convertOobPromotions(runId, promotions)
-  }
-
-  convertOobPromotions(runId: string, promotions: ReturnType<CanaryBroker['promoteLate']>): number {
-    return convertOobPromotionsToFindings(
-      {
-        storage: this.storage,
-        approvedOriginsSet: run => this.host.approvedOriginsSet(run),
-        getOobCarrier: (oobRunId, token) => this.getOobCarrier(oobRunId, token),
-        getOobCustodyBoundary: (oobRunId, token) => this.getOobCustodyBoundary(oobRunId, token),
-        persistReceiptFinding: (run, input) => this.persistReceiptFinding(run, input),
-        outbox: this.oobPromotionOutbox,
-      },
-      runId,
-      promotions,
-    )
-  }
-
-  persistReceiptFinding(run: Run, input: OobReceiptFindingInput): boolean {
-    return persistOobReceiptFinding(this.storage, run, input)
-  }
 
   async verifyReplaySpecJob(job: Active, replaySpecId: string) {
     const run = this.host.check(job)

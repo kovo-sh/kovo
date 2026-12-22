@@ -19,7 +19,7 @@ import { redact, type NamedSecret } from '../../redact.ts'
 import type { verifyReplaySpec } from '../replay/replay-verifier.ts'
 import type { ReplayProofReceiptRow } from '../../storage/schema.ts'
 import type { Run } from '../../store.ts'
-import { calibratedConfirmedSeverity, confirmedCvssOf } from '../confirmed-finding-copy.ts'
+import { confirmedCvssOf } from '../confirmed-finding-copy.ts'
 import { confirmedFindingFingerprint, resolveConfirmedOpId } from '../confirmed-finding-identity.ts'
 
 function alignFindingForEvidence(
@@ -356,98 +356,6 @@ export function agentProofAttribution(vulnClass: string): {
   remediation: string
 } {
   return attributionFromTaxonomy(vulnClass)
-}
-
-/** v6 Phase 1: map a deterministic probe class to the specialist category it best belongs to. */
-/** Canary-purpose variant segments (`ssrf:http`, `xxe:general_entity`): never an SSRF param name. */
-const OOB_PURPOSE_VARIANTS: Readonly<
-  Record<
-    | 'http'
-    | 'dns'
-    | 'header'
-    | 'custom'
-    | 'general_entity'
-    | 'param_entity'
-    | 'svg_dtd'
-    | 'prove_oob',
-    true
-  >
-> = {
-  http: true,
-  dns: true,
-  header: true,
-  custom: true,
-  general_entity: true,
-  param_entity: true,
-  svg_dtd: true,
-  prove_oob: true,
-}
-
-/**
- * Classify a probe-minted canary purpose (`engine:ssrf:<param> (origin)`, `ssrf:<param>:http
- * (origin)`, `xxe:general_entity (origin)`). Anything else (JWT/JKU, template, auth canaries) is
- * not an async-injection proof and must not be converted into a finding.
- */
-export function probeCanaryClass(
-  purpose: string,
-): { vulnClass: 'ssrf' | 'xxe'; origin: string; param: string | null } | null {
-  const origin = /\(([^()]+)\)\s*$/.exec(purpose)?.[1]?.trim()
-  if (!origin) return null
-  const match = /^(?:engine:)?(ssrf|xxe)(?::([^()\s]+))?/.exec(purpose)
-  if (!match) return null
-  const vulnClass = match[1] as 'ssrf' | 'xxe'
-  const segment = match[2] ?? ''
-  const param =
-    vulnClass === 'ssrf' && segment && !Object.hasOwn(OOB_PURPOSE_VARIANTS, segment)
-      ? (segment.split(':')[0] ?? null)
-      : null
-  return { vulnClass, origin, param: param || null }
-}
-
-export function receiptFindingTemplate(
-  vulnClass: 'ssrf' | 'xxe',
-  origin: string,
-  param: string | null,
-) {
-  const host = (() => {
-    try {
-      return new URL(origin).hostname
-    } catch {
-      return origin
-    }
-  })()
-  if (vulnClass === 'ssrf') {
-    return {
-      title: `Asynchronous server-side request forgery on ${host}${param ? ` (${param})` : ''}`,
-      severity: calibratedConfirmedSeverity({ kind: 'single_hop', vulnClass, hostCustody: false }),
-      cwe: 'CWE-918',
-      // `Finding.category` is the grader's vulnClass key. A generic OWASP bucket
-      // (`ssrf-redirects`) would be scored as an unmatched FP despite the confirmed receipt.
-      category: 'ssrf' as const,
-      /** Coverage closure keeps the report's OWASP taxonomy. */
-      coverageCategory: 'ssrf-redirects' as const,
-      impact:
-        'A server-side fetch of an attacker-controlled URL completes after the HTTP response, so synchronous SSRF filtering and response-time evidence miss it.',
-      remediation:
-        'Resolve and allowlist outbound destinations against a strict scheme/host policy, block metadata and loopback ranges, and perform the fetch inside the request scope so failures are observable.',
-      recheck:
-        'Re-inject the same canary URL and confirm no callback is delivered to the Kovo relay after the response.',
-    }
-  }
-  return {
-    title: `Asynchronous XML external entity fetch on ${host}`,
-    severity: calibratedConfirmedSeverity({ kind: 'single_hop', vulnClass, hostCustody: false }),
-    cwe: 'CWE-611',
-    // Canonical vulnClass key (not the generic `injection-input` bucket).
-    category: 'xxe' as const,
-    coverageCategory: 'injection-input' as const,
-    impact:
-      'An external entity is resolved by a background worker after the upload/preview response, enabling internal file or HTTP exfiltration.',
-    remediation:
-      'Disable DTD and external entity resolution in the XML parser and process imports synchronously with a non-network resolver.',
-    recheck:
-      'Re-submit the same DOCTYPE entity document and confirm the collector receives no request after the response.',
-  }
 }
 
 export function serializeProofReceiptRow(pair: {

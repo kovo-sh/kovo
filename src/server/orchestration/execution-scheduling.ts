@@ -9,7 +9,6 @@ import { recordVerificationOrRetestFailure, rollbackRejectedWorkerSpawn } from '
 import {
   drainPendingOob as drainRelayOob,
   scheduleFinalReport as scheduleOobFinalReport,
-  withUnackedPromotionGap,
   type OobDrainOptions,
   type OobDrainResult,
 } from './assignments/oob-drain.ts'
@@ -29,37 +28,14 @@ export async function drainPendingOob(
   options: OobDrainOptions = {},
 ): Promise<OobDrainResult> {
   const runId = typeof runOrId === 'string' ? runOrId : runOrId.id
-  // Convert already-delivered callbacks first: they may have landed while verification workers
-  // were finishing, before this drain started. Callbacks that arrive during the bounded wait are
-  // converted by the proxy as the shared drain promotes them (a promotion is claim-once, so a
-  // post-drain call would never see them again). DA2-L08 P0-1: a claimed promotion whose write
-  // fails is parked in the verifier's outbox and retried on every later pass, never swallowed.
-  let promotedReceipts = ctx.verifier.promoteReceiptOob(runId)
-  const convertingRelay = new Proxy(ctx.canaryBroker, {
-    get: (target, prop, receiver) => {
-      if (prop === 'promoteLate') {
-        return (opts: { runId?: string; now?: number } = {}) => {
-          const promotions = target.promoteLate(opts)
-          promotedReceipts += ctx.verifier.convertOobPromotions(runId, promotions)
-          return promotions
-        }
-      }
-      const value = Reflect.get(target, prop, receiver)
-      return typeof value === 'function' ? value.bind(target) : value
-    },
-  })
-  const drained = await drainRelayOob(convertingRelay, runId, options)
-  // Final outbox retry: anything still unacked after it is a claimed callback with no confirmed finding.
-  promotedReceipts += ctx.verifier.convertOobPromotions(runId, [])
-  const result = withUnackedPromotionGap(drained, ctx.verifier.unackedOobPromotions(runId))
+  const result = await drainRelayOob(ctx.canaryBroker, runId, options)
   ctx.lastOobDrain.set(runId, result)
   ctx.safeEvent(
     runId,
     'oob.drain_complete',
     `OOB drain ${result.kind === 'drained' ? 'finished' : 'timed out'} in ${result.oobDrainMs} ms ` +
-      `(${result.promotedLate} late callback(s) promoted, ${promotedReceipts} confirmed by ProofReceipt, ` +
-      `${result.remaining} still pending).`,
-    { ...result, promotedReceipts },
+      `(${result.promotedLate} late callback(s) promoted, ${result.remaining} still pending).`,
+    { ...result },
   )
   return result
 }

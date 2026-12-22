@@ -9,8 +9,6 @@
  */
 import type { HostFactLog } from '../host-fact-log.ts'
 import { PublicnessReplayBudgetLedger } from '../proof-kernel/publicness.ts'
-import type { KernelConfirmedVerdict } from '../../shared/brands.ts'
-import { verifyReceipt, type ReceiptVerification } from '../proof-receipt.ts'
 import {
   TerminalOracleRegistry,
   defaultTerminalOracleRegistry,
@@ -166,12 +164,6 @@ export interface CreateKernelOptions {
 
 /** Concrete verdict-core bindings of the default kernel facade. */
 export interface KernelVerdictBindings extends KernelVerdictCore {
-  /** A confirmed verification is returned only as its frozen `KernelConfirmedVerdict` witness. */
-  readonly verifyReceipt: (
-    ...args: Parameters<typeof verifyReceipt>
-  ) =>
-    | (ReceiptVerification & { readonly confirmed: false })
-    | KernelConfirmedVerdict<ReceiptVerification>
   readonly evaluateTerminalOracle: (
     factLog: HostFactLog,
     pointerRef: TerminalOraclePointerRef,
@@ -328,11 +320,6 @@ export function createKernel(opts: CreateKernelOptions = {}): BoundKernel {
     spiVersion: KERNEL_SPI_VERSION,
     env,
     terminalOracles: registry,
-    // H2: a confirmed receipt leaves the facade only as its minted witness (the `FindingSink`/OOB persist input).
-    verifyReceipt: (...args: Parameters<typeof verifyReceipt>) => {
-      const res = assertSynchronousVerdict(verifyReceipt(...args), 'kernel.verifyReceipt')
-      return res.confirmed ? mintKernelConfirmedVerdict(res) : { ...res, confirmed: false as const }
-    },
     evaluateTerminalOracle: (
       factLog: HostFactLog,
       pointerRef: TerminalOraclePointerRef,

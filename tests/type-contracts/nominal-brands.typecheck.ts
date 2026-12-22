@@ -37,11 +37,7 @@ import type {
   mintOperationKey,
 } from '../../src/server/protocol/operation-key.ts'
 import type { ConfirmedOutcome, FindingSink } from '../../src/server/verify/finding-sink.ts'
-import type { ReceiptVerification } from '../../src/server/proof-receipt.ts'
-import type {
-  persistOobReceiptFinding,
-  upsertBaselineFinding,
-} from '../../src/server/verify/inline/exec-verify-finding-store.ts'
+import type { upsertBaselineFinding } from '../../src/server/verify/inline/exec-verify-finding-store.ts'
 
 type Minted<F extends (...args: never[]) => unknown> = NonNullable<ReturnType<F>>
 
@@ -122,14 +118,6 @@ sink.confirm({ ...kernelOutcome, kind: 'matrix_tenancy', findingId: 'matrix-id' 
 sink.confirm({ ...kernelOutcome, kind: 'script_proof', scriptSha256: 'ab'.repeat(32) })
 // @ts-expect-error unknown outcome kinds are not persistable
 sink.confirm({ ...kernelOutcome, kind: 'llm_claim' })
-
-// --- H2: the late OOB promotion persists only the kernel facade's minted receipt witness ---
-declare const persistOob: typeof persistOobReceiptFinding
-declare const oobArgs: Parameters<typeof persistOobReceiptFinding>
-declare const handBuiltVerification: ReceiptVerification
-persistOob(...oobArgs)
-// @ts-expect-error H2: a hand-built (unminted) receipt verification never reaches a confirmed OOB row
-persistOob(oobArgs[0], oobArgs[1], { ...oobArgs[2], verification: handBuiltVerification })
 
 // --- H2: a baseline evidence review is never a kernel confirmation ---
 declare const saveBaseline: typeof upsertBaselineFinding
