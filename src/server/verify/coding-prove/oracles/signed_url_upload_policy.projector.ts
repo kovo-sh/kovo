@@ -7,7 +7,10 @@
 import type { SignedUrlUploadPolicyInput } from '../../../kernel/index.ts'
 import { defineGraphProjector } from '../projector/exchange-id-projector.ts'
 
-export const projector = defineGraphProjector<'signed_url_upload_policy', SignedUrlUploadPolicyInput>({
+export const projector = defineGraphProjector<
+  'signed_url_upload_policy',
+  SignedUrlUploadPolicyInput
+>({
   family: 'signed_url_upload_policy',
   inputs: { handler: 'required', exchange: 'required', nowMs: 'required' },
   pointers: {},

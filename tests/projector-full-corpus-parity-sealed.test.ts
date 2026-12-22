@@ -69,7 +69,8 @@ function familyParity(
   pins: readonly Pin[],
   hydrate: (p: Pin) => unknown,
   reference: (input: unknown) => unknown,
-  request: (input: unknown) => ReturnType<typeof graphRequest> = input => graphRequest(family, input),
+  request: (input: unknown) => ReturnType<typeof graphRequest> = input =>
+    graphRequest(family, input),
 ): void {
   assert.ok(pins.length > 0, `${family}: no corpus pins`)
   const outcomes = pins.map(p => {

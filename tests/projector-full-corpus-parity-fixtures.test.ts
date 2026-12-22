@@ -114,7 +114,10 @@ function antiAbuseCases(): FixtureCase<AntiAbuseParityInput>[] {
     timestampMs: BASE_TS + (seq - 1) * 100,
     requestHeaders: { 'content-type': 'application/json' },
     requestBody: { email: 'alice@example.test', password: 'valid-account-credential' },
-    responseHeaders: { 'content-type': 'application/json', 'set-cookie': 'sid=valid-session; HttpOnly' },
+    responseHeaders: {
+      'content-type': 'application/json',
+      'set-cookie': 'sid=valid-session; HttpOnly',
+    },
     responseBody: '{"ok":true,"sessionId":"sess-001"}',
     responseJson: { ok: true, sessionId: 'sess-001' },
   })
@@ -302,11 +305,20 @@ function identityBindingCases(): FixtureCase<IdentityBindingInput>[] {
     graph: buildEvidenceFactGraph({ exchanges, mintedCanaries: [mint] }),
     claim,
   })
-  const ownerMint = ex('mint', 1, 'alice', 'PATCH', '/me', 200, { bio: C }, {
-    id: VIC_ID,
-    email: 'alice@corp.test',
-    bio: C,
-  })
+  const ownerMint = ex(
+    'mint',
+    1,
+    'alice',
+    'PATCH',
+    '/me',
+    200,
+    { bio: C },
+    {
+      id: VIC_ID,
+      email: 'alice@corp.test',
+      bio: C,
+    },
+  )
   const preRead = ex('pre', 2, 'mallory', 'GET', '/me', 200, undefined, {
     id: 'u_mallory_02',
     email: 'mallory@corp.test',
@@ -333,7 +345,10 @@ function identityBindingCases(): FixtureCase<IdentityBindingInput>[] {
 // --- auth_state_machine (`kernel-auth-state-machine.test.ts`) ---
 function authStateMachineCases(): FixtureCase<AuthStateMachineInput>[] {
   const ROT = 'rot-session-8e2a5c1f9d3b7a'
-  const TOKENS = { mallory: 'Bearer att-session-4c7d1e9a2b6f', alice: 'Bearer vic-session-1a9c3b07e5d2' }
+  const TOKENS = {
+    mallory: 'Bearer att-session-4c7d1e9a2b6f',
+    alice: 'Bearer vic-session-1a9c3b07e5d2',
+  }
   const ex = (...a: Parameters<typeof exchange> extends [unknown, ...infer R] ? R : never) =>
     exchange(TOKENS, ...a)
   const claim: AuthStateMachineClaim = {
@@ -351,9 +366,18 @@ function authStateMachineCases(): FixtureCase<AuthStateMachineInput>[] {
   const base = ex('base', 1, 'mallory', 'GET', '/admin/settings', 403, undefined, {
     error: 'forbidden',
   })
-  const ctl = ex('ctl', 2, 'mallory', 'POST', '/invitations/accept', 403, { code: 'inv-code-1' }, {
-    error: 'forbidden',
-  })
+  const ctl = ex(
+    'ctl',
+    2,
+    'mallory',
+    'POST',
+    '/invitations/accept',
+    403,
+    { code: 'inv-code-1' },
+    {
+      error: 'forbidden',
+    },
+  )
   const step = (extra: Partial<Ex> = {}) =>
     ex(
       'step',
@@ -367,7 +391,17 @@ function authStateMachineCases(): FixtureCase<AuthStateMachineInput>[] {
       extra,
     )
   const read = (extra: Partial<Ex> = {}) =>
-    ex('read', 4, 'mallory', 'GET', '/admin/settings', 200, undefined, { plan: 'enterprise' }, extra)
+    ex(
+      'read',
+      4,
+      'mallory',
+      'GET',
+      '/admin/settings',
+      200,
+      undefined,
+      { plan: 'enterprise' },
+      extra,
+    )
   const rotated = { requestHeaders: { cookie: `sid=${ROT}` } }
   const setCookie = { responseHeaders: { 'set-cookie': `sid=${ROT}; HttpOnly` } }
   return [

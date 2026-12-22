@@ -1,6 +1,9 @@
 /**
- * DJBLH W1-A1 `browser_clickjacking` projector (auto-discovered by `scripts/gen-oracle-module-index.mts`): the kernel's `BrowserClickjackingInput` is the host browser stack's sealed CDP custody (framed document, OOPIF hit test, dispatched click, action site, protected-state readbacks, frame survival and the unauthenticated framed twin), so every field is sealed host custody.
- * Settled by the untouched kernel and returned verbatim (no KIS codec captures this family yet). Data only.
+ * DJBLH W1-A1 `browser_clickjacking` projector (auto-discovered by `scripts/gen-oracle-module-index.mts`): the
+ * kernel's `BrowserClickjackingInput` is the host browser stack's sealed CDP custody (framed document, OOPIF hit
+ * test, dispatched click, action site, protected-state readbacks, frame survival and the unauthenticated framed
+ * twin), so every field is sealed host custody. Settled by the untouched kernel and returned verbatim (no KIS codec
+ * captures this family yet). Data only.
  */
 import {
   evaluateBrowserClickjacking,

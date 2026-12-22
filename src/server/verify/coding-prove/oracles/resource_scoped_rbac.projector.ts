@@ -30,5 +30,8 @@ export const projector = defineIdSlotProjector<
     anonControl: 'anonDeniedId',
     after: 'aliveAfterDenialId',
   },
-  settle: (input, kernel) => ({ kind: 'direct', verdict: kernel.evaluateResourceScopedRbac(input) }),
+  settle: (input, kernel) => ({
+    kind: 'direct',
+    verdict: kernel.evaluateResourceScopedRbac(input),
+  }),
 })

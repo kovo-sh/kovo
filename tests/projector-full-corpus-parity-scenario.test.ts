@@ -136,9 +136,7 @@ describe('DJBLH W1-A1 KIS scenario projector parity', () => {
   })
 
   test('same_tenant_refused_then_done: every corpus pin projects to the reference scenario KIS', () => {
-    const pins = docs.flatMap(d =>
-      (d.refusedThenDonePins ?? []).map(pin => ({ doc: d.id, pin })),
-    )
+    const pins = docs.flatMap(d => (d.refusedThenDonePins ?? []).map(pin => ({ doc: d.id, pin })))
     assert.ok(pins.length > 0)
     const outcomes = pins.map(({ doc, pin }) => {
       const verdict = kernel.evaluateSameTenantRefusedThenDone(pin.input)
@@ -147,7 +145,11 @@ describe('DJBLH W1-A1 KIS scenario projector parity', () => {
       // as `malformed_input`; every other pin keeps its recorded reject code.
       const retired = pin.input.effect.kind !== 'canary_readback' && pin.side === 'fp'
       if (!(retired && verdict.rejectedBy === 'malformed_input'))
-        assert.equal(verdict.rejectedBy, pin.expectedRejectedBy, `${doc}/${pin.id}: reference drifted`)
+        assert.equal(
+          verdict.rejectedBy,
+          pin.expectedRejectedBy,
+          `${doc}/${pin.id}: reference drifted`,
+        )
       const reference = captureScenarioSnapshot(
         { family: 'same_tenant_refused_then_done', input: pin.input, verdict },
         META,
@@ -155,10 +157,9 @@ describe('DJBLH W1-A1 KIS scenario projector parity', () => {
       const result = prove(idSlotRequest('same_tenant_refused_then_done', pin.input, 'transcript'))
       assert.equal(result.kind, 'kis', `${pin.id}: settled a direct verdict, not a KIS`)
       assert.ok(result.kind === 'kis')
-      const { scenario: gotScenario, ...got } = inlineKernelInputSnapshot(result.snapshot) as Record<
-        string,
-        unknown
-      >
+      const { scenario: gotScenario, ...got } = inlineKernelInputSnapshot(
+        result.snapshot,
+      ) as Record<string, unknown>
       const { scenario: refScenario, ...ref } = inlineKernelInputSnapshot(reference) as Record<
         string,
         unknown

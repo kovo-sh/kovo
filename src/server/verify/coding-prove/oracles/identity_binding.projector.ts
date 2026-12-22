@@ -11,5 +11,8 @@ export const projector = defineGraphProjector<'identity_binding', IdentityBindin
   inputs: { graph: 'required', claim: 'required' },
   pointers: {},
   sdkAliases: {},
-  settle: (input, kernel) => ({ kind: 'direct', verdict: kernel.evaluateIdentityBindingOracle(input) }),
+  settle: (input, kernel) => ({
+    kind: 'direct',
+    verdict: kernel.evaluateIdentityBindingOracle(input),
+  }),
 })

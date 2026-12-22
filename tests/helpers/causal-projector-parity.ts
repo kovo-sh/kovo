@@ -1,5 +1,6 @@
 /**
- * DJBLH W1-A1 causal projector parity (shared by the `tests/projector-full-corpus-parity-causal*.test.ts` shards): every `causalSealerPins` entry of `tests/parity/corpus/*.json` (TP and
+ * DJBLH W1-A1 causal projector parity (shared by the `tests/projector-full-corpus-parity-causal*.test.ts` shards):
+ * every `causalSealerPins` entry of `tests/parity/corpus/*.json` (TP and
  * clean-twin / FP pins of every `kernel.evaluateCausalProof` family) settles through its `oracles/<family>.projector.ts`
  * to the same causal Kernel-Input Snapshot the incumbent capture writes for the pin's request.
  *
@@ -29,7 +30,7 @@ import {
   type Family,
 } from './projector-parity-harness.ts'
 
-interface SealerPin {
+export interface SealerPin {
   readonly id: string
   readonly side: 'tp' | 'fp'
   readonly request: CausalProofRequest
@@ -81,7 +82,7 @@ function canonical(v: unknown): unknown {
  * One pin: the projector's causal KIS equals the reference capture; returns the reference verdict, or `null` for a
  * pin the incumbent path itself throws on (a retired shape), which the projector path must fail on identically.
  */
-function assertPinParity(pin: SealerPin): boolean | null {
+export function assertCausalPinParity(pin: SealerPin): boolean | null {
   const req = idSlotRequest(PROJECTOR_OF[pin.request.family], pin.request, 'ledger')
   const capture = settled(() =>
     captureCausalProofSnapshot(pin.request, kernel.evaluateCausalProof(pin.request), META),
@@ -126,7 +127,7 @@ export function describeCausalParity(shard: (family: Family) => boolean): void {
       test(`${family}: every corpus pin projects to the reference causal KIS`, () => {
         const outcomes = pins
           .filter(p => PROJECTOR_OF[p.request.family] === family)
-          .map(assertPinParity)
+          .map(assertCausalPinParity)
           .filter(confirmed => confirmed !== null)
           .map(confirmed => ({ confirmed }))
         assert.ok(outcomes.length > 0, `${family}: no settled corpus pin`)

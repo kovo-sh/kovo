@@ -585,12 +585,8 @@ describe('control synthesizer and minimal SDK surface', () => {
   test('the generator keeps the projector index and the minimal kovo.d.ts fresh (real process)', () => {
     const r = gen(['--check'])
     assert.equal(r.status, 0, r.stderr)
-    assert.ok(
-      r.stdout.includes(
-        'projectors: field_scope_rls, intra_tenant_rbac, self_role_grant, tenancy_canary',
-      ),
-      r.stdout,
-    )
+    const families = Object.keys(GENERATED_ORACLE_PROJECTORS).sort().join(', ')
+    assert.ok(r.stdout.includes(`projectors: ${families})`), r.stdout)
   })
 
   test('a new .projector.ts is indexed with zero hand edits; a mismatched family fails closed', t => {

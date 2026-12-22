@@ -138,7 +138,11 @@ export function settled<T>(f: () => T): Settled<T> {
  * A case the incumbent path throws on (a malformed or retired input): the projector path fails closed too, either by
  * the identical throw or by a typed refusal before any kernel call; it never settles a verdict.
  */
-export function assertFailsClosedLike(label: string, req: MinimalProveRequest, refError: string): void {
+export function assertFailsClosedLike(
+  label: string,
+  req: MinimalProveRequest,
+  refError: string,
+): void {
   const got = settled(() => MINIMAL_KOVO_SDK.prove(req))
   if (got.kind === 'threw') assert.equal(got.error, refError, `${label}: failure differs`)
   else assert.equal(got.value.kind, 'refused', `${label}: settled a case the incumbent refuses`)
@@ -213,6 +217,12 @@ export function assertDirectParity(
 
 /** Every pinned family case: at least one confirmed (vulnerable) and one rejected (clean twin) case. */
 export function assertBothSides(cases: readonly { readonly confirmed: boolean }[]): void {
-  assert.ok(cases.some(c => c.confirmed), 'no confirmed case')
-  assert.ok(cases.some(c => !c.confirmed), 'no clean-twin case')
+  assert.ok(
+    cases.some(c => c.confirmed),
+    'no confirmed case',
+  )
+  assert.ok(
+    cases.some(c => !c.confirmed),
+    'no clean-twin case',
+  )
 }

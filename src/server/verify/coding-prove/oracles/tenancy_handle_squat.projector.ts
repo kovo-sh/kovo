@@ -1,6 +1,9 @@
 /**
- * DJBLH W1-A1 `tenancy_handle_squat` projector (auto-discovered by `scripts/gen-oracle-module-index.mts`): both witnesses (`sequential_prediction`, `pre_registration`) carry the handle, the host canary mint ledger, the witness-specific victim / attacker exchanges, the transcript, prior-run grants and the origin quiesce proof, all host-recorded, so every field is sealed host custody.
- * Settled by the untouched kernel and returned verbatim (no KIS codec captures this family yet). Data only.
+ * DJBLH W1-A1 `tenancy_handle_squat` projector (auto-discovered by `scripts/gen-oracle-module-index.mts`): both
+ * witnesses (`sequential_prediction`, `pre_registration`) carry the handle, the host canary mint ledger, the
+ * witness-specific victim / attacker exchanges, the transcript, prior-run grants and the origin quiesce proof, all
+ * host-recorded, so every field is sealed host custody. Settled by the untouched kernel and returned verbatim (no
+ * KIS codec captures this family yet). Data only.
  */
 import {
   evaluateTenancyHandleSquat,
