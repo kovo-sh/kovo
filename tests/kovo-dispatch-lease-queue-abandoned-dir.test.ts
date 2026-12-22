@@ -6,7 +6,15 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -161,6 +169,50 @@ test('prune at openDagRun: the half-deleted dir and a leftover trash dir go, a l
   assert.match(pruned[0]!, /reason="no meta\.json" owner=run-id/)
   assert.ok(
     lines.some(l => l.includes('DAG_RUN_PRUNE_SKIP') && l.includes(`run_id=${liveId}`)),
+    lines.join('\n'),
+  )
+})
+
+test('prune at openDagRun: a live run mid-settle (closed, closedTs null) is never pruned; an expired close is', t => {
+  const state = scratch(t)
+  const env = { KOVO_STATE_DIR: state }
+  const root = dagRunsDir(env)
+  const lines: string[] = []
+  let clock = Date.UTC(2026, 11, 22)
+  const open = (appendWindowSec: number) =>
+    openDagRun({
+      env,
+      repo: state,
+      baseRef: 'HEAD',
+      waveTitle: '',
+      appendWindowSec,
+      normalizeJob: () => {
+        throw new Error('unused')
+      },
+      UsageError: Error,
+      say: l => void lines.push(l),
+      signoffs: { admit: () => {} },
+      now: () => clock,
+    })
+  const settling = open(60)
+  assert.equal(settling.settle(), false) // final drain: meta.closed=true, closedTs still null
+  const meta = JSON.parse(readFileSync(join(root, settling.runId, 'meta.json'), 'utf8'))
+  assert.equal(meta.closed, true)
+  assert.equal(meta.closedTs, null)
+  const sibling = open(0)
+  assert.ok(existsSync(join(root, settling.runId)), lines.join('\n'))
+  assert.ok(!lines.some(l => l.includes(`run_id=${settling.runId}`) && l.includes('DAG_RUN_PRUNED')))
+  // Once really closed, it ages from closedTs: kept inside the retention window, pruned after it.
+  settling.close()
+  sibling.close()
+  clock += 60_000
+  open(0).close()
+  assert.ok(existsSync(join(root, settling.runId)), lines.join('\n'))
+  clock += 24 * 60 * 60_000
+  open(0).close()
+  assert.ok(!existsSync(join(root, settling.runId)), lines.join('\n'))
+  assert.ok(
+    lines.some(l => l.includes(`DAG_RUN_PRUNED run_id=${settling.runId} reason=closed`)),
     lines.join('\n'),
   )
 })

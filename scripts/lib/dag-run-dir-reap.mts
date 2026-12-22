@@ -284,8 +284,8 @@ interface PruneOptions {
 }
 
 /**
- * Remove dead-PID runs, runs closed longer than `retentionMs`, unreadable runs naming no live writer, and leftover
- * `.trash-*` dirs; other dot-prefixed dirs are mid-init. Removal is rename-then-delete (`removeDagRunDir`).
+ * Remove dead-PID runs, runs whose `closedTs` is older than `retentionMs` (a live run mid-settle has none),
+ * unreadable runs naming no live writer, and leftover `.trash-*` dirs; other dot-prefixed dirs are mid-init. Removal is rename-then-delete (`removeDagRunDir`).
  */
 export function pruneStaleDagRuns(root: string, { now, say, retentionMs }: PruneOptions): void {
   for (const name of runDirNames(root)) sweepDagRunTrash(root, name)
@@ -304,7 +304,10 @@ export function pruneStaleDagRuns(root: string, { now, say, retentionMs }: Prune
           )
         break
       case 'readable': {
-        const expired = e.meta.closed && now - (e.meta.closedTs ?? 0) > retentionMs
+        // Age only from a real closedTs: settle() marks closed=true with closedTs=null while it still drains the
+        // inbox, so a null closedTs is a run mid-settle (never expired), not a run closed since the epoch.
+        const { closed, closedTs } = e.meta
+        const expired = closed && closedTs !== null && now - closedTs > retentionMs
         const reason = !e.ownerLive ? 'dead-pid' : expired ? 'closed' : null
         if (reason && removeDagRunDir(root, name))
           say(`${PRE} DAG_RUN_PRUNED run_id=${name} reason=${reason}`)
