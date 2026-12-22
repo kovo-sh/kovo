@@ -53,6 +53,7 @@ import {
   foldTranscriptEntryOutcome,
   outcomeHttpStatus,
   outcomeIsAuthDenial,
+  outcomeIsDeniedOrNotFound,
   outcomeIsNotFound,
 } from '../support/typed-outcome.ts'
 import { walkJsonLeavesBounded, type BoundedJsonWalk } from '../support/bounded-json-walk.ts'
@@ -1946,7 +1947,7 @@ export function evaluateVictimSetupIdorQualification(
       isProtocolSucceedingEntry(termEx, termReq, termRes) &&
       hasTypedProtocolErrorCode(c, cReq, cRes, termEx)
     const stO = structDenial ? foldTranscriptEntryOutcome(c, cReq) : foldStatus(rawSt)
-    const st404 = stO.kind === 'not_found' && !stO.gone
+    const st404 = outcomeIsNotFound(stO) && outcomeIsDeniedOrNotFound(stO) // a non-`gone` not-found
     if (!nextDenial && !structDenial && !isHttpDeniedOrNotFound(rawSt)) return false
     const cRaw = entryRawPath(c),
       cExact = cleanExactPath(cRaw),

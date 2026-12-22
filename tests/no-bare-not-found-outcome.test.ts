@@ -36,7 +36,15 @@ test('the violating fixture names every bare read by file and line; the clean fi
   const v = check(t, invariant.fixtures.violating)
   assert.deepEqual(
     v.map(x => x.split(' ', 1)[0]),
-    [`${ORACLE}:1`, `${ORACLE}:2`, `${ORACLE}:5`, `${ORACLE}:9`, `${ORACLE}:10`],
+    [
+      `${ORACLE}:1`,
+      `${ORACLE}:2`,
+      `${ORACLE}:5`,
+      `${ORACLE}:9`,
+      `${ORACLE}:10`,
+      `${ORACLE}:11`,
+      `${ORACLE}:14`,
+    ],
   )
   assert.deepEqual(check(t, invariant.fixtures.clean), [])
 })
@@ -64,6 +72,78 @@ test('each bare read shape is caught on its own', t => {
   ]) {
     assert.equal(check(t, { [ORACLE]: `${body}\n` }).length, 1, body)
   }
+})
+
+test('QA-4F35-A: each negated refusal predicate and local fold-kind read is caught on its own', t => {
+  for (const body of [
+    'export const a = f => !isDeniedOrNotFoundFact(f)',
+    'export const a = f => !decodesRefusal(f)',
+    'export const a = f => !decodesDenied(f)',
+    'export const a = f => !decodesNotFound(f)',
+    'export const a = f => !isRefusalOutcome(f)',
+    'export const a = f => !isNotFoundOutcome(f)',
+    'export const a = f => !(isDeniedOrNotFoundFact(f))',
+    'export const a = f => !TV.isDeniedOrNotFoundFact(f)',
+    'export const a = f => !(isDeniedOrNotFoundFact as (x: unknown) => boolean)(f)',
+    'export const a = f => isDeniedOrNotFoundFact(f) === false',
+    'export const a = f => false == decodesRefusal(f)',
+    'export const a = f => isRefusalOutcome(f) !== true',
+    'export const a = xs => xs.filter(f => ok(f) && !isDeniedOrNotFoundFact(f))',
+    "export const a = e => {\n  const o = foldTranscriptEntryOutcome(e)\n  return o.kind === 'not_found'\n}",
+    "export const a = (e, c) => {\n  const o = c ? foldTranscriptEntryOutcome(e) : foldStatus(1)\n  return o.kind === 'forbidden'\n}",
+    'export const a = e => {\n  const o = foldTranscriptEntryOutcome(e)!\n  return classOf(o.kind)\n}',
+    'export const a = e => {\n  const o = foldTranscriptEntryOutcome(e)\n  switch (o.kind) {\n    case "ok":\n      return 1\n  }\n}',
+    'export const a = e => {\n  const { kind } = foldTranscriptEntryOutcome(e)\n  return kind\n}',
+  ]) {
+    assert.equal(check(t, { [ORACLE]: `${body}\n` }).length, 1, body)
+  }
+})
+
+test('QA-4F35-A: positive refusal reads, the served-record readings and unrelated locals stay legal', t => {
+  assert.deepEqual(
+    check(t, {
+      [ORACLE]: [
+        'export const a = f => isDeniedOrNotFoundFact(f) || decodesRefusal(f)',
+        'export const b = f => servedRecord(f) && !servedWithoutRefusal(f) && !mayHaveLanded(f)',
+        'export const c = f => isDeniedOrNotFoundFact(f) === true',
+        'export const d = f => !isAuthDenied(f)',
+        'export const e = x => {',
+        '  const o = foldTranscriptEntryOutcome(x)',
+        "  return o.kind === 'redirect' || o.kind !== 'ok' || outcomeIsNotFound(o) || o.gone",
+        '}',
+        'export const g = x => {',
+        "  const o = { kind: 'not_found' }",
+        "  return o.kind === 'not_found'",
+        '}',
+        'export const h = x => {',
+        '  if (x) {',
+        '    const o = foldTranscriptEntryOutcome(x)',
+        '    return outcomeIsOk(o)',
+        '  }',
+        '  const o = classify(x)',
+        "  return o.kind === 'forbidden'",
+        '}',
+        'export const k = x => {',
+        '  const o = foldTranscriptEntryOutcome(x)',
+        "  const inner = (o: { kind: string }) => o.kind === 'denied'",
+        '  {',
+        '    const o = classify(x)',
+        "    if (o.kind === 'forbidden') return inner(o)",
+        '  }',
+        '  return outcomeIsOk(o)',
+        '}',
+        '',
+      ].join('\n'),
+    }),
+    [],
+  )
+})
+
+test('the predicates module may negate its own refusal predicates', t => {
+  assert.deepEqual(
+    check(t, { [PREDICATES]: 'export const served = f => !isDeniedOrNotFoundFact(f)\n' }),
+    [],
+  )
 })
 
 test('the predicates module, other members and other literals are legal', t => {

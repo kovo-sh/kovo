@@ -106,8 +106,11 @@ function refused(f: FactExchange): boolean {
   if (write && mutationMayHaveCommitted(f)) return false
   // A GraphQL 2xx read that served any root refuses nothing.
   if (!write && two && f.transport === 'graphql' && gqlServedRoot(f.responseJson)) return false
-  if (!decodesRefusal(f)) return false
-  // C70-W1A: a non-wire refusal counts only on a structured-code basis (or the GraphQL no-data grammar), never prose.
+  return decodesRefusal(f) && decodedRefusalHolds(f, two, write)
+}
+
+/** C70-W1A: a non-wire decoded refusal counts only on a structured-code basis (or the GraphQL no-data grammar), never prose. */
+function decodedRefusalHolds(f: FactExchange, two: boolean, write: boolean): boolean {
   const code = f.semanticOutcomeBasis === 'code'
   if (!two) return code
   if (f.isSubstantive) return false

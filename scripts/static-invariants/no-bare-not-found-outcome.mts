@@ -12,7 +12,12 @@
  *   - any `==` / `===` / `!=` / `!==` comparison of a `semanticOutcome` member against a refusal literal (`denied`,
  *     `not_found`, `unauthenticated`, `forbidden`), and any such `case` of a `switch` over a `semanticOutcome` member;
  *   - any `foldTranscriptEntryOutcome(...).kind` read outside the predicates / typed-outcome modules, unless it is only
- *     compared against a non-refusal literal (`.kind === 'redirect'`).
+ *     compared against a non-refusal literal (`.kind === 'redirect'`); QA-4F35-A: the same for a local `const` bound to
+ *     the fold (`const o = fold(...)` or `c ? fold(...) : foldStatus(s)`, then `o.kind`) and a destructured `kind`;
+ *   - QA-4F35-A (c60-2983c82ba7): any negation (`!p(f)`, `p(f) === false`, `p(f) !== true`) of a refusal predicate
+ *     (`isDeniedOrNotFoundFact`, `decodesRefusal` / `decodesDenied` / `decodesNotFound`, `isRefusalOutcome`,
+ *     `isNotFoundOutcome`). A negated veto-polarity refusal reads a served 2xx beside a refusal member as "not served"
+ *     or "not landed"; ask `servedRecord` / `servedWithoutRefusal` (predicates) or `mayHaveLanded` (fact-graph builder).
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
@@ -28,6 +33,14 @@ const REFUSALS: ReadonlySet<string> = new Set([
   'not_found',
   'unauthenticated',
   'forbidden',
+])
+const NEGATION_BANNED: ReadonlySet<string> = new Set([
+  'isDeniedOrNotFoundFact',
+  'decodesRefusal',
+  'decodesDenied',
+  'decodesNotFound',
+  'isRefusalOutcome',
+  'isNotFoundOutcome',
 ])
 const SOURCE_EXTS = ['.ts', '.tsx', '.mts', '.cts'] as const
 const EQUALITY: ReadonlySet<ts.SyntaxKind> = new Set([
@@ -49,16 +62,63 @@ const literalOf = (raw: ts.Expression): string | null => {
   return ts.isStringLiteralLike(n) ? n.text : null
 }
 const isRefusalLiteral = (raw: ts.Expression): boolean => REFUSALS.has(literalOf(raw) ?? '')
+const isFoldCall = (raw: ts.Expression): boolean => {
+  const call = unwrapExpression(raw)
+  if (!ts.isCallExpression(call)) return false
+  const callee = unwrapExpression(call.expression)
+  return ts.isIdentifier(callee) && callee.text === FOLD
+}
+/** A `const` initializer that may hold the fold: the call itself, or either arm of a conditional (`c ? fold() : s`). */
+const mayHoldFold = (raw: ts.Expression): boolean => {
+  const n = unwrapExpression(raw)
+  return ts.isConditionalExpression(n)
+    ? mayHoldFold(n.whenTrue) || mayHoldFold(n.whenFalse)
+    : isFoldCall(n)
+}
 /** `foldTranscriptEntryOutcome(...).kind` (optional chain / parens / non-null / casts unwrapped). */
-const isFoldKindRead = (n: ts.Node): n is ts.PropertyAccessExpression => {
+const isFoldKindRead = (n: ts.Node): n is ts.PropertyAccessExpression =>
+  ts.isPropertyAccessExpression(n) && n.name.text === 'kind' && isFoldCall(n.expression)
+/** `<local>.kind` where `<local>` is a `const` bound to the fold in an enclosing scope. */
+const isLocalFoldKindRead = (n: ts.Node, locals: ReadonlySet<string>): boolean => {
   if (!ts.isPropertyAccessExpression(n) || n.name.text !== 'kind') return false
-  const call = unwrapExpression(n.expression)
+  const base = unwrapExpression(n.expression)
+  return ts.isIdentifier(base) && locals.has(base.text)
+}
+/** The callee name of a call to a refusal predicate (`p(f)` or `ns.p(f)`), else `null`. */
+const bannedNegationCallee = (raw: ts.Expression): string | null => {
+  const call = unwrapExpression(raw)
+  if (!ts.isCallExpression(call)) return null
+  const callee = unwrapExpression(call.expression)
+  const name = ts.isIdentifier(callee)
+    ? callee.text
+    : ts.isPropertyAccessExpression(callee)
+      ? callee.name.text
+      : null
+  return name !== null && NEGATION_BANNED.has(name) ? name : null
+}
+/** `!p(f)`, `p(f) === false` / `== false`, `p(f) !== true` / `!= true` (either operand order). */
+const isNegatedRefusalPredicate = (n: ts.Node): boolean => {
+  if (ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.ExclamationToken)
+    return bannedNegationCallee(n.operand) !== null
+  if (!ts.isBinaryExpression(n) || !EQUALITY.has(n.operatorToken.kind)) return false
+  const negates =
+    n.operatorToken.kind === ts.SyntaxKind.EqualsEqualsToken ||
+    n.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken
+      ? ts.SyntaxKind.FalseKeyword
+      : ts.SyntaxKind.TrueKeyword
+  const [l, r] = [unwrapExpression(n.left), unwrapExpression(n.right)]
   return (
-    ts.isCallExpression(call) &&
-    ts.isIdentifier(unwrapExpression(call.expression)) &&
-    (unwrapExpression(call.expression) as ts.Identifier).text === FOLD
+    (r.kind === negates && bannedNegationCallee(l) !== null) ||
+    (l.kind === negates && bannedNegationCallee(r) !== null)
   )
 }
+/** Scope nodes a `const` binding is visible in (a block-scoped `const` never escapes its block / function body). */
+const isScope = (n: ts.Node): boolean =>
+  ts.isSourceFile(n) ||
+  ts.isBlock(n) ||
+  ts.isModuleBlock(n) ||
+  ts.isCaseBlock(n) ||
+  ts.isFunctionLike(n)
 /** The fold-kind read is only compared against a non-refusal literal (`.kind === 'redirect'`). */
 const comparedToNonRefusal = (read: ts.Node): boolean => {
   let child: ts.Node = read
@@ -70,12 +130,55 @@ const comparedToNonRefusal = (read: ts.Node): boolean => {
   return lit !== null && !REFUSALS.has(lit)
 }
 
-type BareRead = { readonly line: number; readonly kind: 'outcome' | 'fold' }
+type BareRead = { readonly line: number; readonly kind: 'outcome' | 'fold' | 'negated' }
 
-function bareReads(sf: ts.SourceFile, foldScope: boolean): BareRead[] {
+/**
+ * Identifier bindings declared directly in `scope` (nested scopes collect their own): `fold` holds the `const`s bound to
+ * the fold, `other` every other plain binding (a parameter or a non-fold variable shadows an outer fold local).
+ */
+function bindingsOf(scope: ts.Node): { readonly fold: string[]; readonly other: string[] } {
+  const fold: string[] = []
+  const other: string[] = []
+  if (ts.isFunctionLike(scope))
+    for (const prm of scope.parameters) if (ts.isIdentifier(prm.name)) other.push(prm.name.text)
+  const visit = (n: ts.Node): void => {
+    if (n !== scope && isScope(n)) return
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name)) {
+      const isConst =
+        ts.isVariableDeclarationList(n.parent) && (n.parent.flags & ts.NodeFlags.Const) !== 0
+      if (isConst && n.initializer !== undefined && mayHoldFold(n.initializer))
+        fold.push(n.name.text)
+      else other.push(n.name.text)
+    }
+    ts.forEachChild(n, visit)
+  }
+  ts.forEachChild(scope, visit)
+  return { fold, other }
+}
+
+function bareReads(sf: ts.SourceFile, foldScope: boolean, negScope: boolean): BareRead[] {
   const out: BareRead[] = []
   const at = (n: ts.Node): number => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
+  let locals: ReadonlySet<string> = new Set()
   const visit = (n: ts.Node): void => {
+    const outer = locals
+    if (foldScope && isScope(n)) {
+      const own = bindingsOf(n)
+      if (own.fold.length > 0 || own.other.some(x => outer.has(x)))
+        locals = new Set([...[...outer].filter(x => !own.other.includes(x)), ...own.fold])
+    }
+    if (negScope && isNegatedRefusalPredicate(n)) out.push({ line: at(n), kind: 'negated' })
+    if (
+      foldScope &&
+      ts.isVariableDeclaration(n) &&
+      ts.isObjectBindingPattern(n.name) &&
+      n.initializer !== undefined &&
+      mayHoldFold(n.initializer) &&
+      n.name.elements.some(e => ((e.propertyName ?? e.name) as ts.Node).getText(sf) === 'kind')
+    )
+      out.push({ line: at(n), kind: 'fold' })
+    if (foldScope && isLocalFoldKindRead(n, locals) && !comparedToNonRefusal(n))
+      out.push({ line: at(n), kind: 'fold' })
     if (
       ts.isBinaryExpression(n) &&
       EQUALITY.has(n.operatorToken.kind) &&
@@ -90,6 +193,7 @@ function bareReads(sf: ts.SourceFile, foldScope: boolean): BareRead[] {
     if (foldScope && isFoldKindRead(n) && !comparedToNonRefusal(n))
       out.push({ line: at(n), kind: 'fold' })
     ts.forEachChild(n, visit)
+    locals = outer
   }
   visit(sf)
   return out
@@ -102,7 +206,11 @@ const MESSAGE: Readonly<Record<BareRead['kind'], string>> = {
     `decodesNotFound(fact) (${PREDICATES})`,
   fold:
     `bare \`${FOLD}(...).kind\` read: classify the typed fold through typedOutcomeIsRefusal (${PREDICATES}) or ` +
-    `the typed-outcome predicates, never a bare refusal kind`,
+    `the typed-outcome predicates, never a bare refusal kind (a local bound to the fold included)`,
+  negated:
+    `negated refusal predicate: a served 2xx beside a refusal member is refused under veto polarity, so its negation ` +
+    `reads a served record as "not served" / "not landed"; ask servedRecord / servedWithoutRefusal (${PREDICATES}) ` +
+    `or mayHaveLanded (src/server/kernel/fact-graph/builder.ts)`,
 }
 
 function check(ctx: RepoInvariantContext): string[] {
@@ -112,8 +220,9 @@ function check(ctx: RepoInvariantContext): string[] {
     const text = ctx.read(rel)
     const outcomeScope = text.includes(MEMBER) && [...REFUSALS].some(r => text.includes(r))
     const foldScope = rel !== TYPED_OUTCOME && text.includes(FOLD)
-    if (!outcomeScope && !foldScope) continue
-    for (const r of bareReads(ctx.sourceFile(rel), foldScope))
+    const negScope = [...NEGATION_BANNED].some(p => text.includes(p))
+    if (!outcomeScope && !foldScope && !negScope) continue
+    for (const r of bareReads(ctx.sourceFile(rel), foldScope, negScope))
       out.push(`${rel}:${r.line} ${MESSAGE[r.kind]}`)
   }
   return out
@@ -128,6 +237,11 @@ const CLEAN_ORACLE = [
   'export const label = "f.semanticOutcome === \'denied\'"',
   "export const other = f => f.outcome.kind === 'not_found'",
   "export const bounce = e => foldTranscriptEntryOutcome(e).kind === 'redirect'",
+  'export const served = f => servedRecord(f) && isDeniedOrNotFoundFact(f)',
+  'export const local = e => {',
+  '  const o = foldTranscriptEntryOutcome(e)',
+  "  return o.kind === 'redirect' || outcomeIsNotFound(o)",
+  '}',
   '',
 ].join('\n')
 const VIOLATING_ORACLE = [
@@ -141,6 +255,11 @@ const VIOLATING_ORACLE = [
   '}',
   "export const witness = e => foldTranscriptEntryOutcome(e).kind === 'forbidden'",
   'export const passed = e => classOf(foldTranscriptEntryOutcome(e).kind)',
+  'export const served = f => !isDeniedOrNotFoundFact(f)',
+  'export const local = e => {',
+  '  const o = foldTranscriptEntryOutcome(e)',
+  "  return o.kind === 'not_found'",
+  '}',
   '',
 ].join('\n')
 

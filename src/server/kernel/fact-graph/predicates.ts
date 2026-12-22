@@ -2,7 +2,10 @@
  * Micro-Kernel v2 Cut C3a — Pure Authoritative `EvidenceFactGraph` Predicates. Strictly pure: zero I/O, zero
  * Date.now(), zero Math.random(), zero module-level mutable state, static regex literals only (WS-20).
  */
-import { protocolOperationsOverlapForPublicVeto } from '../../protocol/operation-ir.ts'
+import {
+  protocolOperationsOverlapForPublicVeto,
+  restResponseServesRecord,
+} from '../../protocol/operation-ir.ts'
 import {
   canonicalizeReflectionText,
   decodeBase64Ascii,
@@ -186,6 +189,8 @@ export const isRefusalOutcome = (fact: FactExchange): boolean =>
  */
 export const typedOutcomeIsRefusal = (o: TypedOutcome): boolean =>
   outcomeIsAuthDenial(o) || outcomeIsNotFound(o)
+/** The typed fold reads an authorization denial (`forbidden`), never an authentication one (`unauthenticated`). */
+export const typedOutcomeIsForbidden = (o: TypedOutcome): boolean => o.kind === 'forbidden'
 /**
  * VETO / gate polarity only: the protocol decode reads `denied` on any basis (prose, login bounce, untyped code). It may
  * withhold credit or gate a stricter reading, never credits alone (`no-bare-not-found-outcome`).
@@ -211,6 +216,35 @@ export const isDeniedOrNotFoundFact = (fact: FactExchange): boolean =>
   isAuthDenied(fact) ||
   isNotFoundOutcome(fact) ||
   decodesRefusal(fact)
+/**
+ * QA-4F35-A: a REST 2xx serving the record beside a refusal error member (the typed fold's `servedRefusal`). Its decode
+ * reads a refusal, yet the record reached the reader on the wire.
+ */
+export const servesRecordBesideRefusal = (f: FactExchange): boolean =>
+  f.transport === 'rest' &&
+  decodesRefusal(f) &&
+  f.status !== null &&
+  restResponseServesRecord(
+    { origin: f.origin, method: f.method, path: f.pathAndQuery, headers: f.requestHeaders },
+    {
+      status: f.status,
+      headers: f.responseHeaders,
+      ...(f.responseBody === null ? {} : { body: f.responseBody }),
+      json: f.responseJson,
+    },
+  )
+/**
+ * QA-4F35-A: the ONE "it served the record" reading: no refusal reading at all, or a served refusal
+ * ({@link servesRecordBesideRefusal}). Readers asking "was it served / did it leak / did it redeem" ask this, never a
+ * negated veto-polarity refusal predicate (`no-bare-not-found-outcome`): a served refusal never drops a veto.
+ */
+export const servedRecord = (fact: FactExchange): boolean =>
+  !isDeniedOrNotFoundFact(fact) || servesRecordBesideRefusal(fact)
+/**
+ * Fail-closed CREDIT polarity: answered with no refusal reading of any kind. A served refusal is ambiguous, so it credits
+ * neither a refusal ({@link isRefusalOutcome}) nor a clean answer (a liveness, baseline or replay-safe-read credit).
+ */
+export const servedWithoutRefusal = (fact: FactExchange): boolean => !isDeniedOrNotFoundFact(fact)
 interface RequestParts {
   readonly parts: readonly string[]
   /** A walk ceiling truncated the request JSON and no complete serialization could replace it (fail closed). */

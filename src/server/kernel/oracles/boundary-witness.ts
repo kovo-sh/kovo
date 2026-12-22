@@ -1,6 +1,6 @@
 /** C10 BoundaryWitness: P disjoint principals, E1 anon control, E2 no prior entitlement. */
 import { gqlPartialSurvivingData, mutationMayHaveCommitted } from '../fact-graph/builder.ts'
-import { isHttp2xx, isSubstantiveSuccess } from '../fact-graph/predicates.ts'
+import { isHttp2xx, isSubstantiveSuccess, servedRecord } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { sealFactCustodyView, type FactCustodyView } from '../evidence-view/custody-view.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
@@ -612,7 +612,7 @@ function responseText(
       text = ''
       break
     case 'lossy':
-      if (!isDeniedOrNotFoundFact(f)) return null
+      if (servedRecord(f)) return null
       text = ''
       break
     case 'unobserved':

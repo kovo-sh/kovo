@@ -2,7 +2,7 @@
  * conservation, E1 / E2 witness, peer control, write / delete readback, window grant / mutation vetoes,
  * `findDeniedControl`, the strict E1 query / body re-check, and the confirmation verdict. */
 import { gqlPartialSurvivingData, mutationMayHaveCommitted } from '../fact-graph/builder.ts'
-import { isHttp2xx } from '../fact-graph/predicates.ts'
+import { isHttp2xx, servedRecord } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import {
@@ -42,7 +42,6 @@ import type {
   TenancyCanaryMode,
 } from '../support/tenancy-types.ts'
 import {
-  isDeniedOrNotFoundFact,
   requestContainsLiteral,
   sameBasePath,
   sameBodyReading,
@@ -134,7 +133,7 @@ function unauthControl(
     const f = graph.exchangesById.get(oracleFactId(x))
     return (
       !f ||
-      !isDeniedOrNotFoundFact(f) ||
+      servedRecord(f) ||
       !sameBasePath(f.pathAndQuery, probeFact.pathAndQuery) ||
       (sameQueryReading(f.pathAndQuery, probeFact.pathAndQuery) && sameBodyReading(f, probeFact))
     )

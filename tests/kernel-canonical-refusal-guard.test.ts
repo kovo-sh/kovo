@@ -37,26 +37,18 @@ const DENIAL_HELPER =
 const RESIDUE: Readonly<Record<string, number>> = {
   // `wireOrCode`: an evidence-basis conjunct on the canonical `isRefusedExchange`, never a refusal decision alone.
   'src/server/kernel/oracles/auth-state-machine.ts': 1,
-  'src/server/kernel/oracles/boundary-witness.ts': 2,
+  'src/server/kernel/oracles/boundary-witness.ts': 1,
   // Wire-only `isHttpDeniedOrNotFound` control fold (narrower than the canonical reading; migration tracked separately).
   'src/server/kernel/oracles/family-4.ts': 1,
   // WRU Gap 1: the CWE-306 unauth arm, moved verbatim out of the tenancy-peer-unauth.ts live shim.
   'src/server/kernel/oracles/missing-authentication-unauth-read.ts': 2,
-  // C95-S4: `unauthControl`'s named-tenant denial pool, moved verbatim out of the tenancy-canary.ts live shim.
-  'src/server/kernel/oracles/tenancy-canary-settlement.ts': 1,
   // Wire-only `isHttpDeniedOrNotFound` swap / anon ports (narrower than the canonical reading).
   'src/server/kernel/oracles/tenancy-created-id.ts': 3,
-  'src/server/kernel/oracles/tenancy-derived-copy.ts': 2,
-  'src/server/kernel/oracles/tenancy-handle-veto.ts': 5,
-  // Provenance `refused` port (already GraphQL-partial guarded); migration tracked separately.
-  'src/server/kernel/oracles/tenancy-prior-grant-scope.ts': 1,
-  'src/server/kernel/oracles/tenancy-visibility-wire-control.ts': 2,
-  'src/server/kernel/oracles/tenancy-visibility.ts': 1,
+  'src/server/kernel/oracles/tenancy-derived-copy.ts': 1,
+  'src/server/kernel/oracles/tenancy-handle-veto.ts': 2,
   // Hydration demotion of wire-denied steps (no credit), not an oracle refusal decision.
   'src/server/kernel/support/hydrate-6.ts': 1,
   'src/server/kernel/support/hydrate-7.ts': 1,
-  // PGI-W0-4: the two DRV002 liveness / baseline-denial sites moved verbatim out of tenancy-visibility-wire-control.ts.
-  'src/server/kernel/support/tenancy-visibility-defaults.ts': 2,
 }
 
 /** The oracle sites c60-4dbb02aa5b (and fix-systemic-2xx-denial-guard-v2) routed through the canonical predicate, and the call each must keep. */

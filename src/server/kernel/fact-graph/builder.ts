@@ -21,6 +21,9 @@ import {
   isObjectIdKey,
   isSubstantiveMetaKey,
   isSubstantiveSuccess,
+  servedRecord,
+  servedWithoutRefusal,
+  servesRecordBesideRefusal,
 } from './predicates.ts'
 import {
   isFactExchangeArm,
@@ -215,6 +218,12 @@ export function mutationMayHaveCommitted(f: FactExchange): boolean {
     ? !gqlCleanlyRefused(f.responseJson, e => errorObjMatchesTypedCode(e, 'any'))
     : gqlPartialSurvivingData(f.responseJson, 'control') !== null
 }
+/**
+ * QA-4F35-A: the ONE "this write may have landed" reading: no refusal reading at all, or the C47 commit reading
+ * ({@link mutationMayHaveCommitted}: a served 2xx beside a refusal member). Never a negated veto-polarity refusal.
+ */
+export const mayHaveLanded = (f: FactExchange): boolean =>
+  servedWithoutRefusal(f) || mutationMayHaveCommitted(f)
 function matchesStructuredTypedCode(
   t: string,
   json: unknown,
@@ -497,7 +506,6 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
       responseJson === undefined &&
       rt.length > MAX_JSON_PARSE_CHARS &&
       (rt[0] === '{' || rt[0] === '[')
-  const vetoSub = vetoSubstantive || payload === 'truncated' || (!isMasked && vetoTextSub)
   const actorPersona =
     typeof raw.actorPersona === 'string' && raw.actorPersona.trim().length > 0
       ? raw.actorPersona.trim()
@@ -559,6 +567,13 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
   })
   const repeatedHeaders = lReq.repeats || lRes.repeats,
     roots = [requestJson, responseJson, decodedJson, args]
+  // QA-4F35-A (veto polarity): a served refusal's record member is substance (the REST `mixed` envelope reading attests
+  // it; the JSON walk reads the error envelope as empty). `isSubstantive` stays credit-strict.
+  const vetoSub =
+    vetoSubstantive ||
+    (!isMasked && servesRecordBesideRefusal(fact)) ||
+    payload === 'truncated' ||
+    (!isMasked && vetoTextSub)
   return { fact, vetoSub, oversizedJson, repeatedHeaders, roots }
 }
 /** Build an immutable, indexed `EvidenceFactGraph` from raw host-verified exchanges and minted canaries. */
@@ -654,7 +669,7 @@ export function buildEvidenceFactGraph(input: BuildEvidenceFactGraphInput): Evid
         ex.transport === 'graphql' && gqlPartialSurvivingData(ex.responseJson, 'control') !== null,
       norm = norms.get(ex),
       oversized = norm?.oversizedJson === true,
-      anonSub = (ex.semanticOutcome === 'ok' && norm?.vetoSub === true) || oversized,
+      anonSub = (servedRecord(ex) && norm?.vetoSub === true) || oversized,
       vetoActor =
         ex.canonicalActor === null || (ex.isReadOperation && !ex.hasAuthHeaders && credentialPlane)
     if (vetoActor && wireOk && (isSubstantiveSuccess(ex) || anonSub || gqlAnonData))

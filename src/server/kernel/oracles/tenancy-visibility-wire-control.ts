@@ -30,8 +30,8 @@
  */
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import { parseQueryPairs } from '../evidence-view/wire-completeness.ts'
-import { mutationMayHaveCommitted } from '../fact-graph/builder.ts'
-import { isHttp2xx, isNotFoundOutcome } from '../fact-graph/predicates.ts'
+import { mayHaveLanded, mutationMayHaveCommitted } from '../fact-graph/builder.ts'
+import { isHttp2xx, isNotFoundOutcome, servedRecord } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
@@ -69,7 +69,6 @@ import type { TenancyCanaryExchange } from '../support/tenancy-types.ts'
 import {
   hasPublicVisibilityHead,
   hasVisibilityPolarity,
-  isDeniedOrNotFoundFact,
   isMethodOverridden,
   objectHasPublicAudience,
   ownsId,
@@ -534,11 +533,7 @@ export function wireDeniedVisibilityPairs(q: AnchorWireControlQuery): ReadonlySe
     if ('kind' in res) return true
     return !multiplexedEnvelopeServesNoData(op.value.transport, sp.view.read(res))
   }
-  if (
-    vetoTarget.some(
-      f => normStr(f.actorPersona) !== vp && (!isDeniedOrNotFoundFact(f) || mayHaveServed(f)),
-    )
-  )
+  if (vetoTarget.some(f => normStr(f.actorPersona) !== vp && (servedRecord(f) || mayHaveServed(f))))
     return null
   // A named-tenant mutation after the controls (the victim publishing / sharing, or the attacker moving its own
   // membership / context: R3-05 review) may have changed what the probe may read.
@@ -659,7 +654,7 @@ function writeProtectedReadPairs(q: AnchorWireControlQuery): string[] {
   const onTarget = facts.filter(f => sameConcreteTarget(f, probe) && !hv.before(f, anchor))
   const writes = onTarget.filter(f => outsider(f) && (!f.isReadOperation || isMethodOverridden(f)))
   // c60-481b8fb72b: a 2xx write whose body decodes denied / not-found beside a commit still landed (C47 reading).
-  if (writes.some(f => !isDeniedOrNotFoundFact(f) || mutationMayHaveCommitted(f))) return []
+  if (writes.some(mayHaveLanded)) return []
   const replay = (f: FactExchange): boolean =>
     hv.before(anchor, f) &&
     hv.before(f, probe) &&
