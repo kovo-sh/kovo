@@ -26,7 +26,10 @@ import type { Store } from '../src/server/store.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 
 /** A real store with one scan run; `end` records the terminal event the live seam emits for that ending. */
-function settledScan(t: TestContext, end: 'lost' | 'clean' | 'unreported'): { storage: Store; runId: string } {
+function settledScan(
+  t: TestContext,
+  end: 'lost' | 'clean' | 'unreported',
+): { storage: Store; runId: string } {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-cli-origin-liveness-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const storage = openPrimedStore(dir)
@@ -75,7 +78,11 @@ function settledScan(t: TestContext, end: 'lost' | 'clean' | 'unreported'): { st
 
 test('scan CLI: origin_liveness_lost on a run settled complete exits 1 and summary.json names the stop', t => {
   const lost = settledScan(t, 'lost')
-  assert.equal(lost.storage.run(lost.runId).status, 'complete', 'partial progress settled the run row complete')
+  assert.equal(
+    lost.storage.run(lost.runId).status,
+    'complete',
+    'partial progress settled the run row complete',
+  )
   const lostVerdict = cliScanVerdict(lost.storage, lost.runId, 0, 'complete')
   assert.deepEqual(lostVerdict, {
     exitCode: 1,

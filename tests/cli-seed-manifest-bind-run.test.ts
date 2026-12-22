@@ -22,7 +22,11 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test, type TestContext } from 'node:test'
-import { openCliLabSeed, type CliLabSeed, type CliLabSeedReport } from '../scripts/lib/cli-lab-seed.ts'
+import {
+  openCliLabSeed,
+  type CliLabSeed,
+  type CliLabSeedReport,
+} from '../scripts/lib/cli-lab-seed.ts'
 import {
   createSeedDockerCli,
   observeSeedOriginBootGeneration,
@@ -202,7 +206,11 @@ test('scan CLI --seed-manifest: a refused binding fails closed and leaves nothin
       seed.bindRun(runId, runner, labRunAttachScope(false, ORIGIN)),
       /not an allowlisted lab external alias/,
     )
-    assert.deepEqual(runner.extResolverFor(runId).bindings(), [], 'a refused binding never reaches the run')
+    assert.deepEqual(
+      runner.extResolverFor(runId).bindings(),
+      [],
+      'a refused binding never reaches the run',
+    )
     // The CLI's `finally` closes the seed once: the shared idempotent teardown never double-fails.
     await seed.close()
     await runner.stopAll()

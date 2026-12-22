@@ -44,7 +44,8 @@ type CliStopReason =
   | { readonly kind: 'reported'; readonly reason: SwarmStopReason }
   | { readonly kind: 'unrecognized'; readonly raw: string }
 
-const isSwarmStopReason = (raw: string): raw is SwarmStopReason => Object.hasOwn(CLI_STOP_REASON_ENDING, raw)
+const isSwarmStopReason = (raw: string): raw is SwarmStopReason =>
+  Object.hasOwn(CLI_STOP_REASON_ENDING, raw)
 
 function decodeCliStopReason(raw: unknown): CliStopReason {
   if (typeof raw !== 'string') return { kind: 'absent' }
@@ -106,7 +107,10 @@ function isSwarmRunFailureSettlement(v: unknown): v is SwarmRunFailureSettlement
   return typeof kind === 'string' && Object.hasOwn(SWARM_RUN_FAILURE_KINDS, kind)
 }
 
-function readCliScanTermination(storage: Pick<Store, 'eventsAfter'>, runId: string): CliScanTermination {
+function readCliScanTermination(
+  storage: Pick<Store, 'eventsAfter'>,
+  runId: string,
+): CliScanTermination {
   let last: { outcome: 'completed' | 'failed'; detail: unknown } | null = null
   for (let after = 0; ;) {
     const page = storage.eventsAfter(runId, after)
@@ -118,7 +122,10 @@ function readCliScanTermination(storage: Pick<Store, 'eventsAfter'>, runId: stri
     after = page[page.length - 1]!.id
   }
   if (last === null) return { outcome: 'unreported', stop: { kind: 'absent' }, settlement: null }
-  const detail = (last.detail && typeof last.detail === 'object' ? last.detail : {}) as Record<string, unknown>
+  const detail = (last.detail && typeof last.detail === 'object' ? last.detail : {}) as Record<
+    string,
+    unknown
+  >
   return {
     outcome: last.outcome,
     stop: decodeCliStopReason(detail.stopReason),
@@ -163,5 +170,11 @@ export function cliScanVerdict(
       ? `Scan stopped abnormally: outcome=${termination.outcome} stopReason=${stopReason ?? 'none'}` +
         ` settlement=${termination.settlement?.kind ?? 'none'}.`
       : null
-  return { exitCode, outcome: termination.outcome, stopReason, settlement: termination.settlement, abnormalNotice }
+  return {
+    exitCode,
+    outcome: termination.outcome,
+    stopReason,
+    settlement: termination.settlement,
+    abnormalNotice,
+  }
 }

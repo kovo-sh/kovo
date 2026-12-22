@@ -139,44 +139,59 @@ test('without the busy marker the install never claims Windows is installing upd
   )
 })
 
-test('the runtime job publishes the windows_busy notice as its plain-words progress label', { timeout: 10_000 }, async t => {
-  const home = tempHome(t)
-  const status = () => jobs.stepJobStatus(home, {}, 'runtime', Date.now())?.message
-  const seen: string[] = []
-  /** Real file-system polls take real I/O turns: wait on the published label (bounded by the test timeout). */
-  const published = async (label: string) => {
-    while (!status()?.includes(label)) await new Promise(resolve => setTimeout(resolve, 1))
-    seen.push(status() ?? '')
-  }
-  const elevated: string[][] = []
-  const exec = windowsExec({
-    windowsBusy: true,
-    mark: path => {
-      mkdirSync(dirname(path), { recursive: true })
-      writeFileSync(path, 'marker')
-    },
-    approved: () => published('finishing the sandbox'),
-    busy: () => published(windows.WINDOWS_BUSY),
-    elevated,
-  })
-  // The real CLI context the setup job hands to the real `runtimeFor` (win32 runtime over the host ports).
-  const ctx = {
-    platform: 'win32',
-    env: {},
-    homedir: home,
-    runner: (cmd: string, args: string[]) => exec(cmd, args),
-    err: () => {},
-    sleep: () => new Promise(resolve => setTimeout(resolve, 1)),
-  }
-  await jobs.runJobTask(ctx, home, 'runtime', { kind: 'runtime' }, { runtime: runtime.runtimeFor }, Date.now())
-  assert.equal(elevated.length, 1)
-  assert.deepEqual(seen, [
-    'Kovo setup is running (step: runtime): finishing the sandbox (step 2 of 2).',
-    'Kovo setup is running (step: runtime): Windows is installing updates first; this can take a while (step 2 of 2).',
-  ])
-  assert.equal(status(), undefined, 'the finished job publishes no running label')
-  assert.deepEqual(readdirSync(join(home, '.kovo', 'run')), [], 'the approval and busy markers are removed')
-})
+test(
+  'the runtime job publishes the windows_busy notice as its plain-words progress label',
+  { timeout: 10_000 },
+  async t => {
+    const home = tempHome(t)
+    const status = () => jobs.stepJobStatus(home, {}, 'runtime', Date.now())?.message
+    const seen: string[] = []
+    /** Real file-system polls take real I/O turns: wait on the published label (bounded by the test timeout). */
+    const published = async (label: string) => {
+      while (!status()?.includes(label)) await new Promise(resolve => setTimeout(resolve, 1))
+      seen.push(status() ?? '')
+    }
+    const elevated: string[][] = []
+    const exec = windowsExec({
+      windowsBusy: true,
+      mark: path => {
+        mkdirSync(dirname(path), { recursive: true })
+        writeFileSync(path, 'marker')
+      },
+      approved: () => published('finishing the sandbox'),
+      busy: () => published(windows.WINDOWS_BUSY),
+      elevated,
+    })
+    // The real CLI context the setup job hands to the real `runtimeFor` (win32 runtime over the host ports).
+    const ctx = {
+      platform: 'win32',
+      env: {},
+      homedir: home,
+      runner: (cmd: string, args: string[]) => exec(cmd, args),
+      err: () => {},
+      sleep: () => new Promise(resolve => setTimeout(resolve, 1)),
+    }
+    await jobs.runJobTask(
+      ctx,
+      home,
+      'runtime',
+      { kind: 'runtime' },
+      { runtime: runtime.runtimeFor },
+      Date.now(),
+    )
+    assert.equal(elevated.length, 1)
+    assert.deepEqual(seen, [
+      'Kovo setup is running (step: runtime): finishing the sandbox (step 2 of 2).',
+      'Kovo setup is running (step: runtime): Windows is installing updates first; this can take a while (step 2 of 2).',
+    ])
+    assert.equal(status(), undefined, 'the finished job publishes no running label')
+    assert.deepEqual(
+      readdirSync(join(home, '.kovo', 'run')),
+      [],
+      'the approval and busy markers are removed',
+    )
+  },
+)
 
 test('the elevated scripts carry the busy marker from the launcher to the WSL step', () => {
   const elevate = readFileSync(join(ROOT, 'packages/cli/assets/windows/elevate.ps1'), 'utf8')

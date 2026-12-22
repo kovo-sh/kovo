@@ -21,7 +21,10 @@ import { openPrimedStore } from './helpers/store-template.ts'
 const { closeGraceMs } = TIER2_JUDGED_WALL_DEFAULTS
 
 /** A real store holding one CLI-shaped run; `stopAt` is the CLI poll's live stop deadline for it. */
-function scanRun(t: TestContext, deadlineAt: number): { storage: Store; runId: string; stopAt: () => number } {
+function scanRun(
+  t: TestContext,
+  deadlineAt: number,
+): { storage: Store; runId: string; stopAt: () => number } {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-cli-tier2-handoff-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const storage = openPrimedStore(dir)
@@ -81,9 +84,14 @@ test('scan CLI poll: a malformed pass deadline or an end without a start grants 
   const deadlineAt = Date.now()
   const malformed = scanRun(t, deadlineAt)
   for (const deadlineMs of ['soon', Number.POSITIVE_INFINITY, null]) {
-    malformed.storage.event(malformed.runId, TIER2_JUDGED_EVENT.started, 'Tier 2 Judged pass started.', {
-      deadlineMs,
-    })
+    malformed.storage.event(
+      malformed.runId,
+      TIER2_JUDGED_EVENT.started,
+      'Tier 2 Judged pass started.',
+      {
+        deadlineMs,
+      },
+    )
     assert.equal(malformed.stopAt(), deadlineAt, `deadlineMs=${String(deadlineMs)} fails closed`)
   }
 

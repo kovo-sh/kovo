@@ -228,7 +228,9 @@ async function scanHandoff(
   t: TestContext,
   input: { descriptor: string | null; attachOrigin: boolean },
 ): Promise<{ planes: string; runner: LabRunner }> {
-  const env: NodeJS.ProcessEnv = input.descriptor ? { [LAB_SENSORS_FILE_ENV]: input.descriptor } : {}
+  const env: NodeJS.ProcessEnv = input.descriptor
+    ? { [LAB_SENSORS_FILE_ENV]: input.descriptor }
+    : {}
   const handoff = await openCliLabSensorsHandoff({
     attachOrigin: input.attachOrigin,
     origins: [ORIGIN],
@@ -237,7 +239,10 @@ async function scanHandoff(
     signal: AbortSignal.timeout(5_000),
   })
   assert.equal(env[LAB_SENSORS_FILE_ENV], undefined, 'the env entry is always consumed')
-  const runner = new LabRunner({ docker: async () => '', stateDir: mkdtempSync(join(dir, 'lab-state-')) })
+  const runner = new LabRunner({
+    docker: async () => '',
+    stateDir: mkdtempSync(join(dir, 'lab-state-')),
+  })
   t.after(() => runner.stopAll())
   const runId = `run-${seq++}`
   try {
