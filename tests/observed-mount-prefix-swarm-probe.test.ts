@@ -1,0 +1,140 @@
+/**
+ * P24-BS2b (Rung 1, hermetic, `$0`): once swarm live traffic reveals a mount prefix (`/app-ctx/api/v1/...` sightings or
+ * an attested persona auth pathname) and the run holds no declared or served spec, the route ledger probes the
+ * mounted spec locations ONCE per newly observed ancestor prefix through the run broker, follows a Swagger-UI landing
+ * page one hop to the same-origin spec it names, and folds the document into `openapi-routes.jsonl` through the ONE
+ * declared-spec codec. Root locations stay Phase-0's; a run with a spec already folded never probes.
+ */
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, it } from 'node:test'
+
+import type { ProofScriptTimelineExchange } from '../src/server/core/ports/kovo-scan-runtime-proof.ts'
+import { OPENAPI_ROUTES_DOC } from '../src/server/engine/coding-swarm/seam-surface.ts'
+import {
+  mountSpecProbePortOf,
+  type MountSpecProbePort,
+} from '../src/server/engine/coding-swarm/served-openapi-ops.ts'
+import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+
+const TARGET = 'http://127.0.0.1:9'
+
+const SPEC = JSON.stringify({
+  openapi: '3.0.3',
+  info: { title: 'app-a', version: '1' },
+  servers: [{ url: '/app-ctx/api/v1' }],
+  paths: { '/items/{id}': { get: {} }, '/items': { post: {} } },
+})
+
+/** A loopback broker: every path 404 except the served documents; records each sent pathname. */
+function broker(served: Readonly<Record<string, string>>) {
+  const sent: string[] = []
+  const send: MountSpecProbePort['send'] = async (_persona, req) => {
+    const path = new URL(req.url).pathname
+    sent.push(path)
+    const body = served[path]
+    return body === undefined
+      ? { status: 404, headers: {}, body: 'not found' }
+      : { status: 200, headers: { 'content-length': String(Buffer.byteLength(body)) }, body }
+  }
+  return { sent, send }
+}
+
+function harness(authPaths: readonly string[], served: Readonly<Record<string, string>>) {
+  const counters = new Map<string, number>()
+  const ledger = new SwarmRouteLedger({
+    target: TARGET,
+    counter: (n, d = 1) => counters.set(n, (counters.get(n) ?? 0) + d),
+    personas: [{ id: 'alice', authenticated: true, tenant: 't1', role: null }],
+    onAnomaly: () => {},
+  })
+  const b = broker(served)
+  const port = mountSpecProbePortOf(
+    { broker: { send: b.send, factLogCount: () => 0 }, personas: [], authPaths },
+    new AbortController().signal,
+  )
+  const plane = mkdtempSync(join(tmpdir(), 'bs2b-plane-'))
+  return { ledger, port, plane, sent: b.sent, counters }
+}
+
+const hop = (path: string): ProofScriptTimelineExchange =>
+  ({
+    method: 'GET',
+    wireRoute: path,
+    persona: 'alice',
+    status: 200,
+    exchangeId: `ex-${path}`,
+  }) as ProofScriptTimelineExchange
+
+const rowsOf = (plane: string): { method: string; pathTemplate: string; sourceFile: string }[] =>
+  readFileSync(join(plane, OPENAPI_ROUTES_DOC), 'utf8')
+    .trim()
+    .split('\n')
+    .map(l => JSON.parse(l))
+
+describe('probeMountSpecs (live-observed mount-prefix spec probing)', () => {
+  it('follows a mounted Swagger-UI page one hop to its spec, once per new prefix, never the root', async t => {
+    const h = harness([], {
+      '/app-ctx/swagger-ui/swagger-initializer.js':
+        'window.ui = SwaggerUIBundle({ url: "/app-ctx/contract/spec.json", dom_id: "#swagger-ui" })',
+      '/app-ctx/contract/spec.json': SPEC,
+    })
+    t.after(() => rmSync(h.plane, { recursive: true, force: true }))
+    h.ledger.foldProveSightings('root', 'prove-r1', [
+      hop('/app-ctx/api/v1/items/1'),
+      hop('/app-ctx/api/v1/orders/2'),
+      hop('/app-ctx/api/v1/users/3'),
+    ])
+    await h.ledger.probeMountSpecs(h.port, h.plane)
+    assert.ok(h.sent.every(p => p.startsWith('/app-ctx/')), `root location sent: ${h.sent}`)
+    assert.ok(h.sent.includes('/app-ctx/contract/spec.json'))
+    const rows = rowsOf(h.plane)
+    assert.deepEqual(rows.map(r => `${r.method} ${r.pathTemplate}`).sort(), [
+      'GET /app-ctx/api/v1/items/:id',
+      'POST /app-ctx/api/v1/items',
+    ])
+    assert.equal(rows[0]!.sourceFile, `${TARGET}/app-ctx/contract/spec.json`)
+    assert.equal(h.counters.get('route_ledger.served_spec_documents'), 1)
+    // A folded spec ends probing: a later round sends nothing more.
+    const before = h.sent.length
+    h.ledger.foldProveSightings('root', 'prove-r2', [hop('/other-ctx/x/1')])
+    await h.ledger.probeMountSpecs(h.port, h.plane)
+    assert.equal(h.sent.length, before)
+  })
+
+  it('probes an attested auth pathname directory and each ancestor exactly once across rounds', async t => {
+    const h = harness(['/app-ctx/api/v1/auth/login'], {})
+    t.after(() => rmSync(h.plane, { recursive: true, force: true }))
+    await h.ledger.probeMountSpecs(h.port, h.plane)
+    assert.ok(h.sent.includes('/app-ctx/v3/api-docs'))
+    assert.ok(h.sent.includes('/app-ctx/app-ctx.json'))
+    assert.ok(!h.sent.includes('/openapi.json'))
+    assert.equal(new Set(h.sent).size, h.sent.length, 'each path sent once')
+    assert.equal(h.counters.get('route_ledger.mount_spec_probe_prefixes'), 4)
+    const before = h.sent.length
+    await h.ledger.probeMountSpecs(h.port, h.plane)
+    assert.equal(h.sent.length, before, 'no newly observed prefix: zero sends')
+  })
+
+  it('never probes when the run already holds declared spec routes', async t => {
+    const h = harness(['/app-ctx/api/v1/auth/login'], {})
+    t.after(() => rmSync(h.plane, { recursive: true, force: true }))
+    h.ledger.seedDeclaredRoutes([{ method: 'GET', pathTemplate: '/api/v1/items/{id}' }])
+    await h.ledger.probeMountSpecs(h.port, h.plane)
+    assert.deepEqual(h.sent, [])
+  })
+
+  it('skips a clipped body (shorter than its content-length) instead of parsing it', async t => {
+    const h = harness(['/app-ctx/api/v1/auth/login'], {})
+    t.after(() => rmSync(h.plane, { recursive: true, force: true }))
+    const clipped: MountSpecProbePort = {
+      ...h.port,
+      send: async () => ({ status: 200, headers: { 'content-length': '999999' }, body: SPEC }),
+    }
+    await h.ledger.probeMountSpecs(clipped, h.plane)
+    assert.ok((h.counters.get('route_ledger.mount_spec_probe_body_truncated') ?? 0) > 0)
+    assert.equal(h.counters.get('route_ledger.served_spec_documents'), undefined)
+  })
+})

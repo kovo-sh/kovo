@@ -36,12 +36,14 @@ import { statusBucketOf } from './kovo-run-render.ts'
 import { proveDispositionOf, type ProveDisposition } from './prove-rejection-disposition.ts'
 import { routeShapeKeyOf, unprobedRoutesOf } from './route-mount-prefix.ts'
 import { observedLivePrefixCoverageOf } from './route-mount-prefix.ts'
+import { expandMountPrefixAncestors, inferObservedLiveMountPrefixes } from './route-mount-prefix.ts'
 import { isLiveWriteFoothold, isStateChangingOp } from './route-write-siblings.ts'
 import { methodClassFamilyOf, observedReadOnlyIdRoutesOf } from './route-write-siblings.ts'
 import { unsentWriteSiblingsOf, type ObservedReadOnlyIdRouteGap } from './route-write-siblings.ts'
 import type { NotFoundOnlyRoute, RouteLedgerProbeCoverage } from './root-route-probe-coverage.ts'
 import { OPENAPI_ROUTES_DOC, type OpenapiRouteRow } from './seam-surface.ts'
 import { servedSpecOpsOf, type ServedSpecFold, type ServedSpecScan } from './served-openapi-ops.ts'
+import { probeObservedMountSpecs, type MountSpecProbePort } from './served-openapi-ops.ts'
 import { assertNever } from './seam-contracts.ts'
 import { operationMatchesLeadRoute } from './swarm-board.ts'
 
@@ -214,6 +216,8 @@ export class SwarmRouteLedger {
   private readonly declaredShapes = new Set<string>()
   /** Served OpenAPI / Swagger scan state: folded document digests + in-scope wire origins (`servedSpecOpsOf`). */
   private readonly servedSpecs: ServedSpecScan
+  /** Observed mount prefixes (ancestors included) whose spec locations were already probed (`probeMountSpecs`). */
+  private readonly mountPrefixesProbed = new Set<string>()
   /** Bytes of the run's `wire-index.jsonl` already folded (complete lines only). */
   private wireIndexOffset = 0
   private readonly target: string
@@ -225,7 +229,13 @@ export class SwarmRouteLedger {
   constructor(o: SwarmRouteLedgerOptions) {
     this.target = o.target
     const wireOrigins = new Set([new URL(o.target).origin])
-    this.servedSpecs = { target: o.target, wireOrigins, digests: new Set(), counter: o.counter }
+    this.servedSpecs = {
+      target: o.target,
+      wireOrigins,
+      digests: new Set(),
+      mountProbed: new Set(),
+      counter: o.counter,
+    }
     this.counter = o.counter
     this.authenticated = new Set(o.personas.filter(p => p.authenticated).map(p => p.id))
     this.roster = new Map(o.personas.map(p => [p.id, p]))
@@ -321,8 +331,30 @@ export class SwarmRouteLedger {
    * other body is ignored, an unarchived or clipped body is never parsed (`route_ledger.served_body_*`, fail closed).
    */
   foldServedSpecs(f: ServedSpecFold): void {
+    this.admitServedOps(servedSpecOpsOf(f, this.servedSpecs), f.plane)
+  }
+
+  /**
+   * While the run holds no declared or served spec, probe once per run each mount prefix (every ancestor included) the
+   * live route sightings and attested auth pathnames reveal (`probeObservedMountSpecs`), folded like `foldServedSpecs`.
+   */
+  async probeMountSpecs(port: MountSpecProbePort, plane: string): Promise<void> {
+    if (this.declaredShapes.size > 0 || this.servedSpecs.digests.size > 0) return
+    const prefixes = [
+      ...observedLivePrefixCoverageOf(this.routes, []).observedLivePrefixes,
+      ...inferObservedLiveMountPrefixes(port.authPaths.map(path => ({ kind: 'auth_path', path }))),
+    ]
+    const fresh = expandMountPrefixAncestors(prefixes).filter(p => !this.mountPrefixesProbed.has(p))
+    if (fresh.length === 0) return
+    for (const p of fresh) this.mountPrefixesProbed.add(p)
+    this.counter('route_ledger.mount_spec_probe_prefixes', fresh.length)
+    this.admitServedOps(await probeObservedMountSpecs(port, fresh, this.servedSpecs), plane)
+  }
+
+  /** Seed `discovered` with served-spec ops and append their rows to the plane's `openapi-routes.jsonl`. */
+  private admitServedOps(ops: readonly { op: string; row: OpenapiRouteRow }[], plane: string): void {
     const rows: OpenapiRouteRow[] = []
-    for (const { op, row } of servedSpecOpsOf(f, this.servedSpecs)) {
+    for (const { op, row } of ops) {
       // A served op is a live mounted spelling, never a map shape: it drives the declared-mount projection.
       if (this.discovered.has(op)) continue
       this.discovered.add(op)
@@ -330,8 +362,8 @@ export class SwarmRouteLedger {
     }
     if (rows.length === 0) return
     this.counter('route_ledger.served_spec_ops', rows.length)
-    mkdirShared(f.plane) // a live-captured spec always persists, published or not
-    appendLineShared(join(f.plane, OPENAPI_ROUTES_DOC), rows.map(r => JSON.stringify(r)).join('\n'))
+    mkdirShared(plane) // a live-captured spec always persists, published or not
+    appendLineShared(join(plane, OPENAPI_ROUTES_DOC), rows.map(r => JSON.stringify(r)).join('\n'))
   }
 
   /** Fold the complete wire-index lines appended since the previous fold (a missing file has no frames yet). */
