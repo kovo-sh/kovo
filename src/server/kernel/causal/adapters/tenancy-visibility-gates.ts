@@ -22,6 +22,7 @@ import { detectShareOrGrantSignals } from '../../fact-graph/predicates.ts'
 import type { FactExchange } from '../../fact-graph/types.ts'
 import { all, evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
 import { custodyWitness, isOpaqueCustodyValue } from '../../support/custody-token.ts'
+import { bindEvidence, operationRequirement } from '../../support/evidence-binding.ts'
 import { requestCarriesCanary } from '../../support/formatted-canary-custody.ts'
 import { isGrantRouteWord } from '../../support/tenancy-third-party-reach.ts'
 import {
@@ -270,11 +271,13 @@ export function sends(p: FactEvidenceProjection, arm: CustodyArm, needle: string
   return requestCarries(p, arm, needle) === true && requestCarriesCanary(request, needle)
 }
 /**
- * P-2b-5 live anchor: principal_a's probe is principal_b's identical request (method, target, byte-identical body) and
+ * P-2b-5 live anchor: principal_a's probe is principal_b's identical request (its decoded operation bound through
+ * `bindEvidence`, the same concrete target, a byte-identical body) and
  * was served the byte-identical raw response, so it addresses the shown object and is no per-caller projection of it.
  */
 export function mirrored(p: FactEvidenceProjection, a: CustodyArm, b: CustodyArm): boolean {
-  if (a.fact.method !== b.fact.method || a.fact.pathAndQuery !== b.fact.pathAndQuery) return false
+  const bound = bindEvidence([operationRequirement(a.fact, b.fact)]).bound
+  if (!bound || !sameConcreteTarget(a.fact, b.fact)) return false
   const same = (plane: 'request' | 'response'): boolean => {
     const [x, y] = [p.view.rawBodyText(a.ref, plane), p.view.rawBodyText(b.ref, plane)]
     if ('kind' in x || 'kind' in y)
