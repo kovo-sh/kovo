@@ -124,10 +124,10 @@ describe('(a) Turn-0 inline raw host facts, zero blind fan-out', () => {
     for (const text of [brief, head, SESSION_OPENING_TAIL.root])
       for (const cue of SCHEDULING_CUES) assert.doesNotMatch(text, cue)
     assert.match(brief, /own the full loop/)
-    assert.match(brief, /only when you judge parallel investigation helps/)
+    assert.match(brief, /idle_worker_slots > 0 and independent source areas/)
     assert.ok(brief.includes('Personas (planted record markers): owner=2'), 'the card is inlined')
     assert.match(head, /you own the full loop/)
-    assert.match(head, /only when you judge parallel investigation helps/)
+    assert.match(head, /Idle slots and independent areas: spawn_worker sub-workers/)
   })
 })
 
@@ -196,7 +196,10 @@ describe('(b) spawn_worker: no forced lens, no audit-vs-verify split', () => {
     const text = JSON.stringify(SPAWN_WORKER_PI_TOOL)
     for (const token of ['lens', 'audit', 'mode=', 'cross_tenant', 'browser_client'])
       assert.equal(text.includes(token), false, token)
-    assert.match(SPAWN_WORKER_PI_TOOL.description, /^Optional: /)
+    assert.match(
+      SPAWN_WORKER_PI_TOOL.description,
+      /^Launch one parallel sub-worker on an independent area while you investigate another/,
+    )
   })
 
   it('a bare { area, brief } spawn launches a full Script API worker with no lens paragraph', async () => {

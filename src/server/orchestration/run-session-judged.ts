@@ -67,9 +67,8 @@ import { personaLabelOf } from '../engine/coding-swarm/seam-surface.ts'
 import { observedDenialIndexOf } from './judged-observed-denials.ts'
 import { liveSpanClaimCheckOf } from './run-session-span-claims.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
-import type { KisExchangeReader } from '../store.ts'
+import { leadSnapshotSource } from './judged-lead-snapshots.ts'
 import {
-  alternateWitnessIdsOf,
   runTier2JudgedPass,
   type AttorneyBrief,
   type AttorneyInvocation,
@@ -82,10 +81,6 @@ import {
   SUBMIT_VERDICT_TOOL_NAME,
   type SubmitVerdictToolSchema,
 } from '../verify/policy-corroboration/submit-verdict.ts'
-import {
-  readKernelInputSnapshot,
-  type KernelInputSnapshotV1,
-} from '../verify/replay/kernel-input-snapshot.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import type { RunSession } from './run-session.ts'
 
@@ -176,52 +171,6 @@ function judgedEvent(
     process.emitWarning(`${kind} not recorded (${err instanceof Error ? err.name : typeof err}).`, {
       code: 'KOVO_SESSION_CLOSE',
     })
-  }
-}
-
-/** The pass's lead -> sealed snapshot source; `dispose` releases its exchange reader once the pass ends. */
-interface LeadSnapshotSource {
-  readonly snapshotOf: (lead: StoredVerificationLead) => KernelInputSnapshotV1 | null
-  readonly dispose: () => void
-}
-
-/**
- * Lazily hydrates ONLY the passed leads' sealed snapshots (an unreferenced run capsule is never decoded), on demand
- * inside the pass (so a fault settles `failed`), over one pass-scoped exchange reader. An unreadable capsule resolves
- * `null`: that lead stays Tier 3.
- */
-function leadSnapshotSource(
-  session: Tier2JudgedSession,
-  leads: readonly StoredVerificationLead[],
-): LeadSnapshotSource {
-  const { storage } = session.graph
-  const runId = session.run.id
-  const wanted = new Set(
-    leads.flatMap(l =>
-      l.kisSnapshotId === null ? [] : [l.kisSnapshotId, ...alternateWitnessIdsOf(l)],
-    ),
-  )
-  let json: Map<string, string> | null = null
-  let reader: KisExchangeReader | null = null
-  return {
-    snapshotOf: lead => {
-      if (lead.kisSnapshotId === null) return null
-      json ??= new Map(
-        storage
-          .listKernelInputSnapshots(runId)
-          .filter(row => wanted.has(row.id))
-          .map(row => [row.id, row.snapshotJson]),
-      )
-      const snapshotJson = json.get(lead.kisSnapshotId)
-      if (snapshotJson === undefined) return null
-      reader ??= storage.createKisExchangeReader(runId)
-      const read = readKernelInputSnapshot(snapshotJson, reader.read)
-      return read.ok ? read.snapshot : null
-    },
-    dispose: () => {
-      reader?.dispose()
-      json = null
-    },
   }
 }
 
@@ -329,8 +278,12 @@ export function startTier2JudgedPass(
   const open = session.graph.storage.listVerificationLeadsForRun(session.run.id, {
     disposition: 'open',
   })
-  // An explore-only lead seals no capsule (`kisSnapshotId: null`): it stays Tier 3 Suspected, never a Judged slot.
-  const judgeable = open.filter(l => l.kisSnapshotId !== null)
+  // Sealed-capsule leads first; an `explore_unproved` lead (no capsule) is argued over its cited raw wire rows
+  // (`judged-lead-snapshots.ts`) and must still pass the host wire gate before any attorney call.
+  const judgeable = [
+    ...open.filter(l => l.kisSnapshotId !== null),
+    ...open.filter(l => l.kisSnapshotId === null && l.admitClass === 'explore_unproved'),
+  ]
   if (judgeable.length === 0) return skip('no_open_leads')
   const leads = judgeable.slice(0, budget.maxCalls)
   const wall = new AbortController()
@@ -372,7 +325,12 @@ export function startTier2JudgedPass(
     maxWallMs,
   )
   let recording = true
-  const snapshots = leadSnapshotSource(session, leads)
+  const snapshots = leadSnapshotSource({
+    storage: session.graph.storage,
+    runId: session.run.id,
+    leads,
+    personas: session.personas,
+  })
   // Built once, on first use inside the pass (a store fault settles the pass `failed`), released at its end.
   let denialsOf: ((lead: StoredVerificationLead) => readonly ObservedDenialFact[]) | null = null
   const denialCounts = new Map<string, number>()
