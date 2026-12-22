@@ -79,6 +79,7 @@ export type ProveMintKind =
  */
 export type RoundLedgerMintKind =
   | 'mathBenign'
+  | 'mathTwin'
   | 'booleanBase'
   | 'booleanTrue'
   | 'booleanFalse'

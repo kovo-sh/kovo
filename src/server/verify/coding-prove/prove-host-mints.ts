@@ -263,6 +263,34 @@ export function mintMathChallenge(
   return rec
 }
 
+/** The host's two `algebraic_eval` twin handles of one minted challenge (`mathTwin` ledger plaintexts). */
+export interface MathTwinHandles {
+  /** `left + separator + right`: the byte-exact bare operator twin. */
+  readonly separatorHandle: string
+  /** The expression up to its right operand: the malformed-eval deletion twin (closing syntax deleted). */
+  readonly malformedHandle: string
+}
+
+/**
+ * Mint `mc`'s twin plaintexts from its own expression (`left` then `right`, in order), or `null` when the expression
+ * does not carry them in order (the round then has no twin to replay and the effect fails closed).
+ */
+export function mintMathTwins(state: RoundState, mc: MathMintRecord): MathTwinHandles | null {
+  const [left, right] = mc.factors
+  const i = mc.expr.indexOf(left)
+  const j = i < 0 ? -1 : mc.expr.indexOf(right, i + left.length)
+  if (j < 0) return null
+  const twin = (plaintext: string): string => {
+    const handle = mintHandle(plaintext)
+    state.mints.set(handle, { handle, kind: 'mathTwin', plaintext })
+    return handle
+  }
+  return {
+    separatorHandle: twin(mc.expr.slice(i, j + right.length)),
+    malformedHandle: twin(mc.expr.slice(0, j + right.length)),
+  }
+}
+
 function mintBooleanPairRecord(
   core: ProveHostCore,
   state: RoundState,

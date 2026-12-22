@@ -332,6 +332,7 @@ export function expectedRolesOf(
 const LEDGER_MINT_SOURCE: Readonly<Record<RoundLedgerMintKind, HostMintKind | null>> =
   Object.freeze({
     mathBenign: 'mathChallenge',
+    mathTwin: null,
     booleanBase: 'booleanPair',
     booleanTrue: 'booleanPair',
     booleanFalse: 'booleanPair',

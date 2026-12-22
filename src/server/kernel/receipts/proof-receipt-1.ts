@@ -146,6 +146,10 @@ const booleanPairPayloadDigest = (c: Omit<HostMintedBooleanPairChallenge, 'nonce
     mintedAtMs: c.mintedAtMs,
   })
 
+/** Host expression operand draw `[min, end)`: 8 digits, `(end - 1)^2 < 2^53` (exact in every numeric target). */
+const EXPRESSION_OPERAND_MIN = 10_000_000
+const EXPRESSION_OPERAND_END = 90_000_000
+
 /**
  * HostMintedOracle: host-owned randomized oracle state on a per-run HMAC `NonceLedger`
  * (`R3-16`, Move A Part 3a: R2-C-6, H-15, R2-H-13; R4-C-1 host-minted boolean pairs).
@@ -181,10 +185,13 @@ export class HostMintedOracle {
     let operandA = 0,
       operandB = 0,
       expectedOutput = ''
+    // 8-digit operands (inside the `algebraic_eval` 6-9 digit band): every product stays below 2^53, so a 64-bit
+    // integer or IEEE-754 double target evaluates it exactly (a wider draw would overflow and never answer).
     for (let i = 0; i < 32; i++) {
-      operandA = randomInt(113, 997)
-      operandB = randomInt(113, 997)
-      if (operandA === operandB) operandB = operandA === 996 ? 113 : operandA + 1
+      operandA = randomInt(EXPRESSION_OPERAND_MIN, EXPRESSION_OPERAND_END)
+      operandB = randomInt(EXPRESSION_OPERAND_MIN, EXPRESSION_OPERAND_END)
+      if (operandA === operandB)
+        operandB = operandA === EXPRESSION_OPERAND_END - 1 ? EXPRESSION_OPERAND_MIN : operandA + 1
       const o = (expectedOutput = String(
         operator === '+' ? operandA + operandB : operandA * operandB,
       ))

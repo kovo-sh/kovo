@@ -9,8 +9,8 @@
  *    body leaves of `extractWireLeafSet`, and every raw plane: request line, header lines, body);
  *  - the slot: the one decoded leaf of challenge A's request holding both host-minted operands; each challenge's
  *    `prefix` / `separator` / `suffix` is that leaf's value around its operands;
- *  - BOTH per-challenge twins, cited only when the round recorded a same-route exchange whose slot leaf is the twin's
- *    exact value (`missing` otherwise: the effect fails closed on `separator_twin_missing` / `malformed_twin_missing`).
+ *  - BOTH per-challenge twins as the host replayed them (`prove-control-replay.ts` `replayTwinnedChallenge`, sent and
+ *    completed in the challenge's slot before it); the effect re-checks each twin's exact slot value, route and order.
  * The settled verdict is host telemetry beside the authoritative `compute_expr` kernel verdict (never a verdict input).
  */
 import type { OrderEpochId } from '../../core/ports/kernel-host-ports.ts'
@@ -56,6 +56,8 @@ export interface HostEvalChallenge {
   readonly factors: readonly [string, string]
   readonly operator: '*' | '+'
   readonly delivery: HostEvalDelivery
+  /** The host-replayed byte-exact separator twin and malformed-eval deletion twin of this challenge. */
+  readonly twins: { readonly separator: HostEvalDelivery; readonly malformed: HostEvalDelivery }
 }
 
 export interface AlgebraicEvalProducerInput {
@@ -65,8 +67,6 @@ export interface AlgebraicEvalProducerInput {
   readonly actorBoundary: ComputeExprActorBoundary
   /** The claim's probe exchange (one challenge's evaluated arm). */
   readonly probe: string
-  /** A stored twin's render read (the round's first later readback series); unused for same-exchange rounds. */
-  readonly renderAfter: (store: RecordedRoundExchange) => RecordedRoundExchange | undefined
 }
 
 /** The produced round's settlement, or why the host could not shape a round at all. */
@@ -81,7 +81,6 @@ const OP_OF: Readonly<Record<HostEvalChallenge['operator'], AlgebraicOp>> = {
 
 interface Decoded {
   readonly arm: EvalArm
-  readonly route: string
   readonly leaves: readonly DecodedLeaf[] | null
 }
 
@@ -127,7 +126,7 @@ function decode(ex: ComputeExprExchange, state: RoundState, epoch: OrderEpochId)
             text,
           },
   }
-  return { arm, route, leaves }
+  return { arm, leaves }
 }
 
 /** Seals and settles one `algebraic_eval` round from a settled `compute_expr` round (module doc). */
@@ -137,7 +136,7 @@ function produceAlgebraicEval(
   input: AlgebraicEvalProducerInput,
 ): AlgebraicEvalProduction {
   const epoch = `round-host-order:${core.runId}:${state.round}` as OrderEpochId
-  // Decode cache over every exchange read (twin candidates included); only cited arms enter the sealed ledger.
+  // Decode cache over every exchange read; only cited arms enter the sealed ledger.
   const decoded = new Map<string, Decoded>()
   const view = (ex: ComputeExprExchange): Decoded => {
     const known = decoded.get(ex.exchangeId)
@@ -171,21 +170,7 @@ function produceAlgebraicEval(
     const at = (d.leaves ?? []).filter(l => l.path === slot)
     return at.length === 1 ? at[0]!.value : undefined
   }
-  /** The latest recorded same-route exchange whose slot leaf is exactly `value`, as the challenge's delivery mode. */
-  const twinOf = (value: string, mode: HostEvalDelivery['kind']): CitedTwin => {
-    const hit = state.exchanges.findLast(e => {
-      if (e.roleTag === 'afterRead') return false
-      const d = view(toOutcomeOracleExchange(e))
-      return d.route === firstReq.route && slotValue(d) === value
-    })
-    if (hit === undefined) return { kind: 'missing' }
-    if (mode === 'same_exchange')
-      return { kind: 'observed', delivery: cite({ kind: mode, arm: hit }) }
-    const render = input.renderAfter(hit)
-    return render === undefined
-      ? { kind: 'missing' }
-      : { kind: 'observed', delivery: cite({ kind: 'stored', store: hit, render }) }
-  }
+  const twin = (d: HostEvalDelivery): CitedTwin => ({ kind: 'observed', delivery: cite(d) })
   const challenges: AlgebraicEvalRound['challenges'][number][] = []
   for (const c of input.challenges) {
     const v = slotValue(seal(toOutcomeOracleExchange(reqOf(c.delivery))))
@@ -202,8 +187,8 @@ function produceAlgebraicEval(
       separator,
       suffix: v.slice(j + right.length),
       delivery: cite(c.delivery),
-      separatorTwin: twinOf(left + separator + right, c.delivery.kind),
-      malformedTwin: twinOf(prefix + left + separator + right, c.delivery.kind),
+      separatorTwin: twin(c.twins.separator),
+      malformedTwin: twin(c.twins.malformed),
     })
   }
   const control = cite(input.control)

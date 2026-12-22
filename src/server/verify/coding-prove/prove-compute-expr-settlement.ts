@@ -15,6 +15,7 @@ import {
 } from '../inline/non-authz-dispatch.ts'
 import {
   recordAlgebraicEvalRound,
+  type AlgebraicEvalProducerInput,
   type HostEvalChallenge,
   type HostEvalDelivery,
 } from './prove-algebraic-eval-producer.ts'
@@ -22,11 +23,12 @@ import { attestComputeExprActorBoundary } from './prove-compute-expr-actor-bound
 import {
   replayDifferentialArm,
   replayExchange,
+  replayTwinnedChallenge,
   type ControlReplayOutcome,
 } from './prove-control-replay.ts'
 import { toOutcomeOracleExchange } from './prove-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import { mintMathChallenge } from './prove-host-mints.ts'
+import { mintMathChallenge, mintMathTwins } from './prove-host-mints.ts'
 import { settledKernelClass } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import {
@@ -108,17 +110,12 @@ export async function settleComputeExpr(
     )
   }
   const { benignEx, aEx, secondMc, secondEx } = arms
+  const twinned = await twinnedChallenges(core, state, [
+    { mc: first.mc, delivery: { kind: 'same_exchange', arm: aEx } },
+    { mc: secondMc, delivery: { kind: 'same_exchange', arm: secondEx } },
+  ])
   const actorBoundary = await attestComputeExprActorBoundary(core, state, secondEx)
-  recordAlgebraicEvalRound(core, state, {
-    control: { kind: 'same_exchange', arm: benignEx },
-    challenges: [
-      algebraicArm(first.mc, { kind: 'same_exchange', arm: aEx }),
-      algebraicArm(secondMc, { kind: 'same_exchange', arm: secondEx }),
-    ],
-    actorBoundary,
-    probe: secondEx.exchangeId,
-    renderAfter: store => renderSeriesAfter(state.exchanges, store)?.settled,
-  })
+  recordTwinnedRound(core, state, { kind: 'same_exchange', arm: benignEx }, twinned, actorBoundary)
   const out: NonAuthzCustodyOutcome = dispatchNonAuthzCustody({
     family: 'compute_expr',
     input: {
@@ -153,12 +150,53 @@ export async function settleComputeExpr(
   })
 }
 
-/** One minted challenge's `algebraic_eval` producer arm (host factors and operator, the recorded delivery). */
-const algebraicArm = (mc: MathMintRecord, delivery: HostEvalDelivery): HostEvalChallenge => ({
-  factors: mc.factors,
-  operator: mc.challenge.operator,
-  delivery,
-})
+/**
+ * Host twin auto-replay for the `algebraic_eval` round: per settled challenge, in order, its byte-exact separator twin
+ * and malformed-eval deletion twin, then the challenge re-sent in its own slot (`replayTwinnedChallenge`). Runs before
+ * the actor-boundary attestation, so a lower-tier replay still follows every challenge. `null`: a challenge expression
+ * carries no in-order operands, so no twin exists to replay (nothing is sent for it or any later challenge).
+ */
+async function twinnedChallenges(
+  core: ProveHostCore,
+  state: RoundState,
+  settled: readonly { readonly mc: MathMintRecord; readonly delivery: HostEvalDelivery }[],
+): Promise<HostEvalChallenge[] | null> {
+  const out: HostEvalChallenge[] = []
+  for (const { mc, delivery } of settled) {
+    const twins = mintMathTwins(state, mc)
+    if (twins === null) return null
+    const r = await replayTwinnedChallenge(core, state, delivery, mc.exprHandle, twins)
+    out.push({
+      factors: mc.factors,
+      operator: mc.challenge.operator,
+      delivery: r.challenge,
+      twins: { separator: r.separatorTwin, malformed: r.malformedTwin },
+    })
+  }
+  return out
+}
+
+/** Seal the twinned challenges' `algebraic_eval` round (probe: the last challenge's evaluated arm) as host telemetry. */
+function recordTwinnedRound(
+  core: ProveHostCore,
+  state: RoundState,
+  control: HostEvalDelivery,
+  challenges: readonly HostEvalChallenge[] | null,
+  actorBoundary: AlgebraicEvalProducerInput['actorBoundary'],
+): void {
+  const last = challenges?.at(-1)
+  if (!challenges || !last) {
+    core.onCounter?.('coding_prove.compute_expr.algebraic_eval.twin_unresolved')
+    return
+  }
+  const probe = last.delivery.kind === 'stored' ? last.delivery.render : last.delivery.arm
+  recordAlgebraicEvalRound(core, state, {
+    control,
+    challenges,
+    actorBoundary,
+    probe: probe.exchangeId,
+  })
+}
 
 interface UsedChallenge {
   readonly mc: MathMintRecord
@@ -324,17 +362,13 @@ async function settleStoredComputeExpr(
     bMc = secondMc
     bRender = bEval
   }
+  const twinned = await twinnedChallenges(core, state, [
+    { mc: first.mc, delivery: { kind: 'stored', store: first.store, render: firstEval } },
+    { mc: bMc, delivery: { kind: 'stored', store: bStore, render: bRender } },
+  ])
   const actorBoundary = await attestComputeExprActorBoundary(core, state, bStore)
-  recordAlgebraicEvalRound(core, state, {
-    control: { kind: 'stored', store: benignStore, render: controlSeries.settled },
-    challenges: [
-      algebraicArm(first.mc, { kind: 'stored', store: first.store, render: firstEval }),
-      algebraicArm(bMc, { kind: 'stored', store: bStore, render: bRender }),
-    ],
-    actorBoundary,
-    probe: bRender.exchangeId,
-    renderAfter: store => readbackAfter(store)?.settled,
-  })
+  const control = { kind: 'stored', store: benignStore, render: controlSeries.settled } as const
+  recordTwinnedRound(core, state, control, twinned, actorBoundary)
 
   const out = dispatchStoredComputeExprCustody({
     mode: 'stored',

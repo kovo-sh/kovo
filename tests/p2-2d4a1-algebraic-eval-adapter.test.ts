@@ -4,7 +4,10 @@
  * `NsSpan` ledger arms, `same_exchange | stored` deliveries and BOTH per-challenge twins) through
  * `evaluateAlgebraicEvalEffect`. Same-exchange and stored TPs confirm; the raw-echo veto, a calculator / static-echo
  * clean twin, a missing separator or malformed-eval twin, an unminted operand, a non-monotonic span, an uncited arm and
- * a duplicated ledger arm all reject. The verify-layer producer seals a recorded `compute_expr` round end to end.
+ * a duplicated ledger arm all reject. The verify-layer producer seals a recorded `compute_expr` round end to end on
+ * the host-replayed twins it is handed, and the live settlement auto-replays both twins per challenge (8-digit host
+ * operands, two decimal rounds bound jointly): an evaluating template confirms; a calculator, a lenient parser and a
+ * verbatim echo reject.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -23,8 +26,11 @@ import { rawExpressionEchoExplainsOutput as wireEchoVeto } from '../src/server/k
 import { recordAlgebraicEvalRound } from '../src/server/verify/coding-prove/prove-algebraic-eval-producer.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { recordHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
+import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 type Draft<T> = T extends string | number | boolean | bigint | null
   ? T
@@ -92,7 +98,7 @@ function build(mode: 'same_exchange' | 'stored' = 'same_exchange'): Built {
   const answers: string[] = []
   const exprs: string[] = []
   const challenges = [0, 1].map(() => {
-    const [left, right] = [digits(20), digits(20)]
+    const [left, right] = [digits(8), digits(9)]
     const answer = String(BigInt(left) * BigInt(right))
     const expr = `{{${left}*${right}}}`
     answers.push(answer)
@@ -138,10 +144,15 @@ const setText = (a: Arm, text: string): void => {
 }
 
 describe('algebraic_eval adapter: TPs confirm through evaluateAlgebraicEvalEffect', () => {
-  test('same-exchange round confirms at >= 127 bits', () => {
+  test('same-exchange round of two 8/9-digit decimal rounds confirms on their joint span', () => {
     const r = settle(build())
     assert.equal(reasonOf(r), 'confirmed')
-    assert.ok(r.ok && r.entropyBits >= 127)
+    assert.ok(r.ok && r.entropyBits === 2 * (26 + 29 - 1))
+  })
+  test('one decimal round alone rejects (the joint bound needs two)', () => {
+    const b = build()
+    b.round.challenges = [b.round.challenges[1]!]
+    assert.equal(reasonOf(settle(b)), 'single_challenge_only')
   })
   test('stored (store -> render) round confirms', () => {
     assert.equal(reasonOf(settle(build('stored'))), 'confirmed')
@@ -228,7 +239,8 @@ describe('algebraic_eval adapter: clean-twin FP pins reject', () => {
 })
 
 describe('algebraic_eval producer: a recorded compute_expr round seals end to end', () => {
-  function recorded(withTwins: boolean) {
+  type TwinFault = 'none' | 'calculator' | 'lenient' | 'unbound'
+  function recorded(fault: TwinFault) {
     const state = { round: 1, exchanges: [] as RecordedProveExchange[] } as unknown as RoundState
     const exchanges = (state as unknown as { exchanges: RecordedProveExchange[] }).exchanges
     let tick = 0
@@ -256,17 +268,22 @@ describe('algebraic_eval producer: a recorded compute_expr round seals end to en
     }
     const control = send('kovo-inert', 200, '<p>kovo-inert</p>')
     const challenges = [0, 1].map(() => {
-      const factors = [digits(20), digits(20)] as const
+      const factors = [digits(8), digits(8)] as const
       const [l, r] = factors
-      if (withTwins) {
-        send(`${l}*${r}`, 200, `<p>${l}*${r}</p>`)
-        send(`{{${l}*${r}`, 400, 'template syntax error')
-      }
-      const ex = send(`{{${l}*${r}}}`, 200, `<p>${BigInt(l) * BigInt(r)}</p>`)
+      const answer = String(BigInt(l) * BigInt(r))
+      const sep = send(`${l}*${r}`, 200, `<p>${fault === 'calculator' ? answer : `${l}*${r}`}</p>`)
+      const bad = send(
+        `{{${l}*${r}`,
+        fault === 'lenient' ? 200 : 400,
+        fault === 'lenient' ? answer : 'syntax error',
+      )
+      const ex = send(`{{${l}*${r}}}`, 200, `<p>${answer}</p>`)
+      const same = (arm: RecordedProveExchange) => ({ kind: 'same_exchange' as const, arm })
       return {
         factors,
         operator: '*' as const,
-        delivery: { kind: 'same_exchange' as const, arm: ex },
+        delivery: same(ex),
+        twins: { separator: same(fault === 'unbound' ? ex : sep), malformed: same(bad) },
       }
     })
     const counters: string[] = []
@@ -276,18 +293,174 @@ describe('algebraic_eval producer: a recorded compute_expr round seals end to en
       challenges,
       actorBoundary: { actorPrivilege: 'low', lowerReplay: null },
       probe: challenges[1]!.delivery.arm.exchangeId,
-      renderAfter: () => undefined,
     })
     return { p, counters }
   }
-  test('recorded twins: the produced round confirms and emits the confirmed counter', () => {
-    const { p, counters } = recorded(true)
+  const tag = (fault: TwinFault): string => {
+    const { p } = recorded(fault)
+    return p.kind === 'settled' ? reasonOf(p.result) : p.reason
+  }
+  test('host twins: the produced round confirms and emits the confirmed counter', () => {
+    const { p, counters } = recorded('none')
     assert.equal(p.kind === 'settled' ? reasonOf(p.result) : p.reason, 'confirmed')
     assert.deepEqual(counters, ['coding_prove.compute_expr.algebraic_eval.confirmed'])
   })
-  test('no recorded twins: the produced round fails closed on the missing separator twin', () => {
-    const { p, counters } = recorded(false)
-    assert.equal(p.kind === 'settled' ? reasonOf(p.result) : p.reason, 'separator_twin_missing')
-    assert.deepEqual(counters, ['coding_prove.compute_expr.algebraic_eval.separator_twin_missing'])
+  test('a host twin that also evaluates (calculator / lenient parse) rejects', () => {
+    assert.equal(tag('calculator'), 'separator_twin_evaluated')
+    assert.equal(tag('lenient'), 'malformed_twin_evaluated')
+  })
+  test('a twin bound to the challenge itself (not its byte-exact twin value) rejects', () => {
+    assert.equal(tag('unbound'), 'duplicate_exchange')
+  })
+})
+
+/** Loopback target: `{{a*b}}` evaluates; `calc` also evaluates bare `a*b`, `lenient` an unclosed `{{a*b`. */
+type Engine = 'template' | 'calculator' | 'lenient' | 'echo'
+function engineSend(engine: Engine) {
+  const sent: string[] = []
+  const send = (_persona: string, req: RuntimeHttpRequest) => {
+    const v = new URL(req.url).searchParams.get('expr') ?? ''
+    sent.push(v)
+    const product = (a: string, b: string) => String(BigInt(a) * BigInt(b))
+    let out = v.replace(/\{\{(\d+)\*(\d+)\}\}/g, (_m, a: string, b: string) =>
+      engine === 'echo' ? `${a}*${b}` : product(a, b),
+    )
+    if (engine === 'calculator')
+      out = out.replace(/^(\d+)\*(\d+)$/, (_m, a: string, b: string) => product(a, b))
+    if (engine === 'lenient')
+      out = out.replace(/^\{\{(\d+)\*(\d+)$/, (_m, a: string, b: string) => product(a, b))
+    return Promise.resolve({
+      status: 200,
+      headers: { 'content-type': 'text/html' },
+      body: `<p>Result: ${out.replace(/[<>&]/g, '')}</p>`,
+    })
+  }
+  return { send, sent }
+}
+
+describe('compute_expr settlement: host twin auto-replay feeds the algebraic_eval round', () => {
+  const ORIGIN = 'http://app-a.fixture.invalid'
+  async function settle(engine: Engine) {
+    const counters: string[] = []
+    const { send, sent } = engineSend(engine)
+    await createCodingProveHost({
+      ...proveHostTestPorts(),
+      runId: `run-2d4a1-twins-${engine}`,
+      targetOrigin: ORIGIN,
+      allowedOrigins: [ORIGIN],
+      personas: [],
+      send,
+      onCounter: name => counters.push(name),
+    }).runProofScript({
+      oracle: 'compute_expr',
+      mode: 'ssti',
+      script: `
+        const m = kovo.mint('mathChallenge');
+        await kovo.http('anonymous', { method: 'GET', url: '${ORIGIN}/q?expr=' + encodeURIComponent(m.benign) });
+        await kovo.http('anonymous', { method: 'GET', url: '${ORIGIN}/q?expr=' + encodeURIComponent(m.expr) });
+      `,
+    })
+    // The host runs the script once more to reproduce it: every run settles one round.
+    const verdicts = counters.filter(c => c.startsWith('coding_prove.compute_expr.algebraic_eval.'))
+    const twinRounds = counters.filter(
+      c => c === 'coding_prove.control_replay.algebraic_twins_dispatched',
+    )
+    assert.ok(verdicts.length > 0 && twinRounds.length === 2 * verdicts.length)
+    return { verdict: [...new Set(verdicts)], sent }
+  }
+  test('an evaluating template confirms on host-replayed twins with 8-digit host operands', async () => {
+    const r = await settle('template')
+    assert.deepEqual(r.verdict, ['coding_prove.compute_expr.algebraic_eval.confirmed'])
+    const exprs = r.sent.filter(v => v.startsWith('{{') && v.endsWith('}}'))
+    for (const e of exprs)
+      for (const operand of e.slice(2, -2).split('*')) assert.equal(operand.length, 8)
+    // Each challenge's separator twin and malformed-eval twin precede its host re-send.
+    for (const e of new Set(exprs)) {
+      const body = e.slice(2, -2)
+      const at = r.sent.lastIndexOf(e)
+      assert.ok(r.sent.indexOf(body) < at && r.sent.indexOf(`{{${body}`) < at)
+    }
+  })
+  test('a calculator (bare separator twin evaluates) rejects', async () => {
+    const r = await settle('calculator')
+    assert.deepEqual(r.verdict, [
+      'coding_prove.compute_expr.algebraic_eval.separator_twin_evaluated',
+    ])
+  })
+  test('a lenient parser (malformed-eval twin evaluates) rejects', async () => {
+    const r = await settle('lenient')
+    assert.deepEqual(r.verdict, [
+      'coding_prove.compute_expr.algebraic_eval.malformed_twin_evaluated',
+    ])
+  })
+  test('a verbatim echo never solves the challenge', async () => {
+    const r = await settle('echo')
+    assert.deepEqual(r.verdict, ['coding_prove.compute_expr.algebraic_eval.challenge_unsolved'])
+  })
+})
+
+describe('stored compute_expr settlement: host twin auto-replay re-renders each twin store', () => {
+  const ORIGIN = 'http://app-b.fixture.invalid'
+  /** Notes app: `POST /notes` stores a body (`201 {id}`), `GET /render?signature=<id>` renders it (`{{a*b}}` evaluated). */
+  function notesSend(evaluates: boolean) {
+    const notes = new Map<string, string>()
+    return (_persona: string, req: RuntimeHttpRequest) => {
+      const url = new URL(req.url)
+      if (req.method === 'POST' && url.pathname === '/notes') {
+        const id = String(notes.size + 1)
+        notes.set(id, (JSON.parse(String(req.body)) as { body: string }).body)
+        return Promise.resolve({
+          status: 201,
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ id: Number(id) }),
+        })
+      }
+      const note = notes.get(url.searchParams.get('signature') ?? '') ?? 'welcome'
+      const out = evaluates
+        ? note.replace(/\{\{(\d+)\*(\d+)\}\}/g, (_m, a: string, b: string) =>
+            String(BigInt(a) * BigInt(b)),
+          )
+        : note
+      return Promise.resolve({
+        status: 200,
+        headers: { 'content-type': 'text/plain' },
+        body: `note:${out}`,
+      })
+    }
+  }
+  async function settle(evaluates: boolean): Promise<string[]> {
+    const counters: string[] = []
+    await createCodingProveHost({
+      ...proveHostTestPorts(),
+      runId: `run-2d4a1-stored-${evaluates}`,
+      targetOrigin: ORIGIN,
+      allowedOrigins: [ORIGIN],
+      personas: [],
+      send: notesSend(evaluates),
+      onCounter: name => counters.push(name),
+    }).runProofScript({
+      oracle: 'compute_expr',
+      mode: 'stored',
+      script: `
+        const m = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' })
+        const render = id => kovo.http('anonymous', '${ORIGIN}/render?signature=' + id)
+        kovo.bind({ afterRead: await render(0) })
+        const c = await kovo.http('anonymous', '${ORIGIN}/notes', { method: 'POST', json: { body: m.benign } })
+        kovo.bind({ afterRead: await render((await c.json()).id) })
+        const r = await kovo.http('anonymous', '${ORIGIN}/notes', { method: 'POST', json: { body: m.expr } })
+        kovo.bind({ afterRead: await render((await r.json()).id) })
+      `,
+    })
+    return [
+      ...new Set(counters.filter(c => c.startsWith('coding_prove.compute_expr.algebraic_eval.'))),
+    ]
+  }
+  test('an evaluating render confirms on host-replayed stored twins', async () => {
+    assert.deepEqual(await settle(true), ['coding_prove.compute_expr.algebraic_eval.confirmed'])
+  })
+  test('a verbatim render (echo clean twin) never confirms', async () => {
+    assert.deepEqual(await settle(false), [
+      'coding_prove.compute_expr.algebraic_eval.challenge_unsolved',
+    ])
   })
 })

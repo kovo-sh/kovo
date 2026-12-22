@@ -20,7 +20,9 @@ import {
   swapHandleMap,
   type BooleanPairBaselineGap,
 } from './prove-byte-parity.ts'
+import type { HostEvalDelivery } from './prove-algebraic-eval-producer.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
+import type { MathTwinHandles } from './prove-host-mints.ts'
 import {
   dispatchExchange,
   dispatchPreparedExchange,
@@ -30,6 +32,7 @@ import type { ResolveQueryDiffArmsResult } from './prove-query-diff-arms.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import type { ProveHttpRequest } from './prove-sandbox-api.ts'
+import { createdIdSwapsOf, remapCreatedIdUrl } from './prove-stored-created-id-remap.ts'
 import { replayProveWireBody } from './prove-wire-body.ts'
 
 /** One `[from, to]` mint-handle substitution of a replayed arm. */
@@ -322,4 +325,43 @@ export async function replayBooleanPairBaseline(
   if (replayed.kind === 'refused')
     return { ...gap, hint: `${gap.hint} (host control replay refused: ${replayed.refusal})` }
   return resolveBooleanPairArms([record], replayed.arms, core.targetOrigin, core.onCounter)
+}
+
+/** One challenge's host twin replay: its separator twin, its malformed-eval twin, then the challenge re-sent. */
+export interface TwinnedChallengeReplay {
+  readonly separatorTwin: HostEvalDelivery
+  readonly malformedTwin: HostEvalDelivery
+  readonly challenge: HostEvalDelivery
+}
+
+/**
+ * `algebraic_eval` host twin auto-replay: re-send the recorded challenge delivery `src` (whose request carries
+ * `exprHandle`) three times in host order, each awaited before the next: `exprHandle` swapped for the byte-exact
+ * separator twin, then for the malformed-eval deletion twin, then the challenge itself verbatim. So both twins
+ * complete in the challenge's own slot before the challenge is sent. A stored delivery re-sends its store, then its
+ * render read (the URL remapped onto the replayed store's created object, as a host-replayed challenge B's).
+ */
+export async function replayTwinnedChallenge(
+  core: ProveHostCore,
+  state: RoundState,
+  src: HostEvalDelivery,
+  exprHandle: string,
+  twins: MathTwinHandles,
+): Promise<TwinnedChallengeReplay> {
+  const resend = async (swaps: readonly HandleSwap[]): Promise<HostEvalDelivery> => {
+    if (src.kind === 'same_exchange')
+      return { kind: 'same_exchange', arm: await replayExchange(core, state, src.arm, swaps) }
+    const store = await replayExchange(core, state, src.store, swaps)
+    const rawRequestUrl = remapCreatedIdUrl(
+      src.render.rawRequestUrl,
+      createdIdSwapsOf(src.store, store, src.render),
+    )
+    const render = await replayExchange(core, state, { ...src.render, rawRequestUrl }, [])
+    return { kind: 'stored', store, render }
+  }
+  const separatorTwin = await resend([[exprHandle, twins.separatorHandle]])
+  const malformedTwin = await resend([[exprHandle, twins.malformedHandle]])
+  const challenge = await resend([])
+  core.onCounter?.('coding_prove.control_replay.algebraic_twins_dispatched')
+  return { separatorTwin, malformedTwin, challenge }
 }
