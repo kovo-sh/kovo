@@ -9,7 +9,16 @@
  * across a few synchronous fs calls, a dead holder is reclaimed at once, and a live holder older than the shared install
  * lock's staleness (`NPM_INSTALL_LOCK_STALE_MIN`, acquireInstallLock's steal age) is stolen.
  */
-import { closeSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, statSync, writeSync } from 'node:fs'
+import {
+  closeSync,
+  fsyncSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeSync,
+} from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { withFileLockSync } from './file-lock.mts'
 import {
@@ -48,7 +57,10 @@ export function readPoolRegistryText(path: string): string | null {
 }
 
 /** Locked read-modify-write of the registry at `path`: `edit` sees the current text; a `write` result is validated first. */
-export function updatePoolRegistry<T>(path: string, edit: (text: string | null) => PoolRegistryEdit<T>): T {
+export function updatePoolRegistry<T>(
+  path: string,
+  edit: (text: string | null) => PoolRegistryEdit<T>,
+): T {
   return withFileLockSync(
     path,
     () => {
@@ -93,7 +105,9 @@ export function writeNodeLifecycle(
   env: Record<string, string | undefined> = process.env,
 ): NodeLifecycle {
   if (env.KOVO_COMPUTE_POOL?.trim())
-    throw new PoolConfigError('KOVO_COMPUTE_POOL is set: lifecycle transitions need compute-pool.json')
+    throw new PoolConfigError(
+      'KOVO_COMPUTE_POOL is set: lifecycle transitions need compute-pool.json',
+    )
   const path = poolConfigPath(env)
   return updatePoolRegistry(path, text => {
     if (text === null) throw new PoolConfigError(`${path}: no registry file`)

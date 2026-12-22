@@ -7,7 +7,7 @@
  * separate fake remote `$HOME`, exactly as the node's login shell would. No network, no Docker.
  */
 import assert from 'node:assert/strict'
-import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   chmodSync,
@@ -23,6 +23,7 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { after, describe, it } from 'node:test'
 import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
+import { spawnAsync, type SpawnAsyncResult } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 // Script modules load by URL, as tests/worker-memcap-host-shape.test.ts does: the scripts run as real processes below.
@@ -342,16 +343,8 @@ describe('kovo-pool-sync keeps each registered node on its own entry', () => {
 
 describe('compute-pool.json has one locked read-modify-write; pool-join step 3 holds the npm install lock', () => {
   const sleepMs = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
-  const exited = (child: ChildProcess) =>
-    new Promise<{ code: number | null; out: string; err: string }>(done => {
-      let out = ''
-      let err = ''
-      child.stdout?.on('data', d => (out += d))
-      child.stderr?.on('data', d => (err += d))
-      child.on('close', code => done({ code, out, err }))
-    })
 
-  it('pool-join upsert and writeNodeLifecycle racing a held write both land (no lost update)', async () => {
+  it('pool-join upsert and writeNodeLifecycle racing a held write both land (no lost update)', async t => {
     const { updatePoolRegistry } = await import(
       pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'pool-registry-write.mts')).href
     )
@@ -367,30 +360,21 @@ describe('compute-pool.json has one locked read-modify-write; pool-join step 3 h
     }
     writeFileSync(poolConfig, `${JSON.stringify(seed)}\n`)
     const writer = pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'pool-registry-write.mts')).href
-    const children: Promise<{ code: number | null; out: string; err: string }>[] = []
+    const children: Promise<SpawnAsyncResult>[] = []
     // This process holds the registry lock with a stale read while both real writers start and block on it.
     updatePoolRegistry(poolConfig, (text: string | null) => {
-      const opts = { cwd: REPO_ROOT, env: sb.env }
+      const opts = { cwd: REPO_ROOT, env: sb.env, signal: t.signal }
+      const lifecycle = `const m = await import(${JSON.stringify(writer)}); m.writeNodeLifecycle('test-worker-7', 'draining')`
       children.push(
-        exited(spawn('bash', [POOL_JOIN, NODE, '--register-only', '--pool-config', poolConfig], opts)),
-        exited(
-          spawn(
-            process.execPath,
-            [
-              '--input-type=module',
-              '-e',
-              `const m = await import(${JSON.stringify(writer)}); m.writeNodeLifecycle('test-worker-7', 'draining')`,
-            ],
-            opts,
-          ),
-        ),
+        spawnAsync(t, 'bash', [POOL_JOIN, NODE, '--register-only', '--pool-config', poolConfig], opts),
+        spawnAsync(t, process.execPath, ['--input-type=module', '-e', lifecycle], opts),
       )
       sleepMs(1500)
       const doc = JSON.parse(text!)
       doc.nodes[2].state = 'terminated'
       return { kind: 'write', text: `${JSON.stringify(doc, null, 2)}\n`, result: null }
     })
-    for (const r of await Promise.all(children)) assert.equal(r.code, 0, `${r.out}\n${r.err}`)
+    for (const r of await Promise.all(children)) assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`)
     const byName = new Map(
       JSON.parse(readFileSync(poolConfig, 'utf8')).nodes.map((n: { name: string }) => [n.name, n]),
     )
@@ -401,11 +385,15 @@ describe('compute-pool.json has one locked read-modify-write; pool-join step 3 h
     assert.throws(() => statSync(`${poolConfig}.lock`), /ENOENT/, 'the registry lock is released')
   })
 
-  it('step 3 waits while a peer holds kovo-sync-npm.lock, then installs and releases it', async () => {
+  it('step 3 waits while a peer holds kovo-sync-npm.lock, then installs and releases it', async t => {
     const { NPM_INSTALL_LOCK, REMOTE_DEPS_INSTALL_SH, ROOT_DEPS_STAMP } = await import(
       pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'pool-sync-deps.mts')).href
     )
-    assert.match(readFileSync(POOL_JOIN, 'utf8'), /\.REMOTE_DEPS_INSTALL_SH\)/, 'pool-join splices it')
+    assert.match(
+      readFileSync(POOL_JOIN, 'utf8'),
+      /\.REMOTE_DEPS_INSTALL_SH\)/,
+      'pool-join splices it',
+    )
     const sb = sandbox('npm-lock')
     const tree = join(sb.dir, 'checkout')
     gitRepo(tree, sb.env)
@@ -423,19 +411,20 @@ describe('compute-pool.json has one locked read-modify-write; pool-join step 3 h
     for (const f of ['npm', 'sandbox-dev']) chmodSync(join(stubBin, f), 0o755)
     const lock = join(tree, '.git', NPM_INSTALL_LOCK)
     mkdirSync(lock) // a sync's detached `npm ci` holds the tree
-    const child = spawn('bash', ['-c', `set -e\n${REMOTE_DEPS_INSTALL_SH}`], {
+    let settled = false
+    const done = spawnAsync(t, 'bash', ['-c', `set -e\n${REMOTE_DEPS_INSTALL_SH}`], {
       cwd: tree,
       env: { ...sb.env, PATH: `${stubBin}:${sb.env.PATH}` },
-    })
-    const done = exited(child)
+      signal: t.signal,
+    }).finally(() => (settled = true))
     await new Promise(r => setTimeout(r, 800))
-    assert.equal(child.exitCode, null, 'still waiting on the held lock')
+    assert.equal(settled, false, 'still waiting on the held lock')
     assert.throws(() => statSync(npmLog), /ENOENT/, 'no npm ci while the peer holds the lock')
     rmSync(lock, { recursive: true })
     const r = await done
-    assert.equal(r.code, 0, r.err)
-    assert.match(r.out, /^npm=installed$/m)
-    assert.match(r.out, /^worker_npm=installed$/m)
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(r.stdout, /^npm=installed$/m)
+    assert.match(r.stdout, /^worker_npm=installed$/m)
     const calls = readFileSync(npmLog, 'utf8').trim().split('\n')
     assert.equal(calls.length, 2, calls.join('\n'))
     assert.match(calls[1]!, /\/worker ci /)
