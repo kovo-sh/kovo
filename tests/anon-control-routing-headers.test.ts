@@ -38,6 +38,9 @@ import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/
 import type { HostFactLog } from '../src/server/host-fact-log.ts'
 import { AUTH_OR_BYPASS_HEADER_RE } from '../src/server/proof-kernel/reflection.ts'
 import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
+import { primedEventStore } from './helpers/primed-event-store.ts'
+
+const brokerStore = primedEventStore('anon-control-routing-headers', after)
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -190,7 +193,7 @@ describe('loopback: persona probe fact feeds the anonymous control', () => {
         signal: new AbortController().signal,
         broker: new RequestBroker({
           rejectUnauthorized: false,
-          storage: { event: () => {} } as never,
+          storage: brokerStore,
         }),
         storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
         exchangeRecorder: { record: () => ({ id: `bx-${++n}` }) },

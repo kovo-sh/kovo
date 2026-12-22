@@ -32,6 +32,9 @@ import {
 } from '../src/server/boundary/transport/origin-budget-breaker.ts'
 import type { RuntimeRoundCaller } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
+import { primedEventStore } from './helpers/primed-event-store.ts'
+
+const brokerStore = primedEventStore('inspect-s2-join-worker-visit', after)
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -71,7 +74,7 @@ function egressCtx(rows: RecordedRow[]): V9EgressCtx {
   }
   const broker = new RequestBroker({
     rejectUnauthorized: false,
-    storage: { event: () => {} } as never,
+    storage: brokerStore,
   })
   return {
     host: {

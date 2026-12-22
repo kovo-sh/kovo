@@ -29,6 +29,9 @@ import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { transportReasonCodeOf } from '../src/server/verify/coding-prove/prove-transport-error.ts'
+import { primedEventStore } from './helpers/primed-event-store.ts'
+
+const brokerStore = primedEventStore('adjudicator-post-timeout-egress', after)
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -70,7 +73,7 @@ function phase1TimedOut(): Fixture {
   }
   const broker = new RequestBroker({
     rejectUnauthorized: false,
-    storage: { event: () => {} } as never,
+    storage: brokerStore,
   })
   const factLog = new HostFactLog()
   const budget = { exceeded: false }
