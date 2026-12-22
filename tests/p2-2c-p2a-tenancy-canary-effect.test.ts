@@ -397,3 +397,36 @@ describe('tenancy_canary write: object axis binds the probe to principal_b-creat
     )
   })
 })
+
+describe('tenancy_canary write: principal_b reply quoting principal_a own edited message rejects (R3-05 review)', () => {
+  // The anchor mints principal_b's reply `m-a9` threaded (reply key, never sent) onto principal_a's own `m-own`.
+  const anchorRaw = hop(
+    OWNER,
+    'POST',
+    '/api/messages',
+    201,
+    { id: 'm-a9', body: SEED, inReplyTo: 'm-own' },
+    { body: SEED },
+  )
+  const reply = { id: 'm-a9', body: SEED, inReplyTo: 'm-own', quotedBody: MUT }
+  const write = (readbackRes: unknown, withBefore = false): TenancyCanaryResult =>
+    round({ mode: 'write', anchorRaw, target: '/api/messages/m-own', withBefore, readbackRes })
+      .result
+  test('a thread read showing the edited message under its identity key rejects', () => {
+    for (const withBefore of [false, true])
+      rejects(
+        write({ id: 'm-own', body: MUT, replies: [reply] }, withBefore),
+        'mutation_not_on_owner_object',
+      )
+  })
+  test('a self-id-free thread read showing the written body beside the quote rejects', () => {
+    rejects(write({ body: MUT, replies: [reply] }), 'mutation_not_on_owner_object')
+  })
+  test('a member read naming the target under a second key set rejects', () => {
+    rejects(write({ ...reply, parent: { id: 'm-own' } }), 'mutation_not_on_owner_object')
+  })
+  test("principal_b's created object read through an envelope at its member URL still confirms", () => {
+    const rb = { data: { id: 'it-7f3k', title: SEED, note: MUT } }
+    assert.deepEqual(round({ mode: 'write', readbackRes: rb }).result, { ok: true, entropyBits: 128 })
+  })
+})

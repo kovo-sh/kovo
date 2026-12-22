@@ -10,7 +10,9 @@
  *    structural co-location; a feed or nested list showing them in different nodes rejects). The node must be the
  *    object principal_b's anchor CREATED: the probe addresses `<anchor collection path>/<id>`, `id` is minted by the
  *    anchor's served JSON response (never on its request) under one key set, and the readback node holds `id` under
- *    that same key set (principal_a's own object that merely denormalizes principal_b's seed rejects). `before: null` (no owner
+ *    that same key set (principal_a's own object that merely denormalizes principal_b's seed rejects); the readback reads
+ *    that member URL, holds `id` under no other key set, and shows the mutation canary in that one node only (principal_b's
+ *    own object quoting principal_a's write to principal_a's own object rejects). `before: null` (no owner
  *    pre-read) is admitted only because the mutation canary is a fresh `>= 127`-bit host mint no exchange but the probe
  *    ever sent; a present `before` is principal_b's identical read showing the seed, never the mutation canary.
  * Seals (all fail closed): every cited and window arm is sealed and host-order stamped (`sent < done`); the owner /
@@ -298,27 +300,32 @@ function createdObject(p: FactEvidenceProjection, e: TenancyCanaryEffect): Creat
   return sets.size === 1 && keys !== undefined && keys !== NO_KEYS ? { id, keys } : null
 }
 /**
- * Object custody of a write: one JSON object node of the whole readback holds both canaries among its own direct
- * scalar leaves AND the anchor-created id under the anchor's exact key set (a feed or nested list showing them in
- * different nodes, or principal_a's own object denormalizing principal_b's seed, is no write onto principal_b's object).
+ * Object custody of a write: the readback reads the probe's own member URL `<anchor path>/<id>`; every JSON object
+ * node of it holding `id` holds it under the anchor's exact key set; and exactly ONE node shows the mutation canary,
+ * holding it beside the seed and that `id` as direct scalar leaves. The anchor's key set may be a reference (a reply
+ * key naming principal_a's own object), so a member read showing `id` under another key set (that object's own
+ * identity), a second node showing the canary (the written object beside a node quoting it), a feed, or another
+ * URL rejects: principal_b's own node merely denormalizing principal_a's write is no write onto it (R3-05).
  */
 function coLocated(
   p: FactEvidenceProjection,
+  e: TenancyCanaryEffect,
   arm: CustodyArm,
-  seed: string,
   mut: string,
   created: CreatedObject,
 ): boolean {
+  const [r, w] = [segmentsOf(arm.fact.pathAndQuery), segmentsOf(e.probe.fact.pathAndQuery)]
+  if (r.length !== w.length || r.some((s, i) => s !== w[i])) return false
   const doc = documentOf(p, arm)
   if (doc.kind !== 'json') return false
-  return objectNodes(doc.root).some(node => {
-    const own = ownStrings(node)
-    return (
-      own.some(v => v.includes(seed)) &&
-      own.some(v => v.includes(mut)) &&
-      keysHolding(node, created.id) === created.keys
-    )
-  })
+  const nodes = objectNodes(doc.root)
+  if (nodes.some(n => ![NO_KEYS, created.keys].includes(keysHolding(n, created.id)))) return false
+  const showing = nodes.filter(n => ownStrings(n).some(v => v.includes(mut)))
+  return (
+    showing.length === 1 &&
+    ownStrings(showing[0]!).some(v => v.includes(e.seed.canary)) &&
+    keysHolding(showing[0]!, created.id) === created.keys
+  )
 }
 /** A window exchange that may have granted access: anything but a refusal or a cookie-free served safe read. */
 const mayGrant = (p: FactEvidenceProjection, arm: CustodyArm): boolean =>
@@ -467,7 +474,7 @@ function writeMiss(
     return unwitnessed('readback_not_landed')
   const created = createdObject(p, e)
   if (created === null) return unwitnessed('mutation_target_not_owner_created')
-  return coLocated(p, m.readback, e.seed.canary, mut, created)
+  return coLocated(p, e, m.readback, mut, created)
     ? null
     : unwitnessed('mutation_not_on_owner_object')
 }
