@@ -418,9 +418,13 @@ export class ProviderCircuitBreakerRouter {
       // KV-warm stickiness: a routable pin leads even when a higher-priority candidate has recovered (no mid-session
       // failback). A shed pin falls through to candidate order; the turn's next successful hop re-pins the session.
       // A slow or aged FALLBACK pin is released here, at the turn boundary, once the lead is healthy again.
+      // Only a pin configured BELOW the lead is a fallback pin; a pin on a higher-priority provider that a transient
+      // demotion merely ranked behind the lead keeps leading (never bounce a KV-warm primary pin to a sibling).
       const pinnedIdx = routable.findIndex(c => c.id === pinned.providerId)
+      const configuredIdx = (id: string) => candidates.findIndex(c => c.id === id)
+      const isFallbackPin = pinnedIdx > 0 && configuredIdx(pinned.providerId) > configuredIdx(routable[0].id)
       if (pinnedIdx < 0) this.totals.stickyFailovers++
-      else if (pinnedIdx > 0 && (failbackReleased = this.releaseFallbackPin(sessionKey, pinned, routable[0].id, now)) !== null) {
+      else if (isFallbackPin && (failbackReleased = this.releaseFallbackPin(sessionKey, pinned, routable[0].id, now)) !== null) {
         this.sessionAffinity.delete(sessionKey)
       } else {
         this.totals.stickyHits++
