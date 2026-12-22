@@ -17,6 +17,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { constants as sqliteConstants } from 'node:sqlite'
 import { test } from 'node:test'
 import {
   PersonaAuthManager,
@@ -407,26 +408,21 @@ test('post-refresh session reload failure surfaces as persona.refresh_failed (no
   t.after(() => manager.stopAll())
   await manager.startRunRefreshers(storage, runId, projectId, [created.id])
 
-  // Arm a persona-table read failure only for the post-refresh reload (events use a separate session).
-  const realDb = storage.db
-  let armed = true
-  Object.defineProperty(storage, 'db', {
-    configurable: true,
-    value: new Proxy(realDb, {
-      get(target, prop, receiver) {
-        if (prop === 'select' && armed) throw new Error('persona table temporarily unreadable')
-        return Reflect.get(target, prop, receiver)
-      },
-    }),
-  })
-  const ok = await manager.requestReauthOutcome('reloader', undefined, runId).then(reauthSucceeded)
-  armed = false
-  Object.defineProperty(storage, 'db', { configurable: true, value: realDb })
+  // Arm a persona-table read failure only for the post-refresh reload (allowed fault edge: SQLite's own
+  // authorizer on the live connection; event writes never read `personas`).
+  storage.client.setAuthorizer((action, table) =>
+    action === sqliteConstants.SQLITE_READ && table === 'personas' ? sqliteConstants.SQLITE_DENY : sqliteConstants.SQLITE_OK)
+  let ok: boolean
+  try {
+    ok = await manager.requestReauthOutcome('reloader', undefined, runId).then(reauthSucceeded)
+  } finally {
+    storage.client.setAuthorizer(null)
+  }
   assert.equal(ok, false)
   storage.flushNow()
   const events = storage.eventsAfter(runId, 0, 1_000).filter(e => e.kind === 'persona.refresh_failed')
   assert.equal(events.length, 1, 'reload errors must reach onRefreshError')
-  assert.match(events[0]!.message, /persona table temporarily unreadable/)
+  assert.match(events[0]!.message, /Failed query: select .* from "personas"/)
 })
 
 test('OIDC/form bundles keep a harvested Bearer JWT next to cookies for the target origin', () => {

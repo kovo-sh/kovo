@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { constants as sqliteConstants } from 'node:sqlite'
 import { describe, test } from 'node:test'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import type { BoundaryStore } from '../src/server/core/ports/boundary-storage.ts'
@@ -29,6 +30,10 @@ import { resolvePrimaryLabRepoDir } from '../src/server/worker-session-reader.ts
 // Compile-time contract: the concrete facade satisfies the boundary view, row port included.
 const storeSatisfiesPort: (store: Store) => BoundaryStore = store => store
 void storeSatisfiesPort
+
+/** Drizzle wraps the engine error; the SQLite authorizer denial is its `cause`. */
+const deniedRead = (error: unknown): boolean =>
+  error instanceof Error && error.cause instanceof Error && /access to \S+ is prohibited/.test(error.cause.message)
 
 function withStore(t: { after(fn: () => void): void }): Store {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-dag-zero-storage-'))
@@ -96,25 +101,17 @@ describe('zero non-kernel storage edges', () => {
     assert.equal(store.runTelemetryRows.assignment(randomUUID()), undefined)
   })
 
-  test('typed repositories read the live store.db handle (a replaced handle is honoured)', t => {
+  test('typed repositories read the live store connection (a real SQLite read fault surfaces)', t => {
     const store = withStore(t)
-    const realDb = store.db
-    const failing = new Proxy(realDb, {
-      get(target, prop, receiver) {
-        if (prop === 'select') throw new Error('benign injected read fault')
-        return Reflect.get(target, prop, receiver)
-      },
-    })
-    Object.defineProperty(store, 'db', { configurable: true, value: failing })
+    // Allowed fault edge: SQLite's own authorizer denies table reads on the live connection.
+    store.client.setAuthorizer(action =>
+      action === sqliteConstants.SQLITE_READ ? sqliteConstants.SQLITE_DENY : sqliteConstants.SQLITE_OK)
     try {
-      assert.throws(
-        () => store.boundaryRows.listProjectPersonaRows(randomUUID()),
-        /benign injected/,
-      )
-      assert.throws(() => store.modelProfileRows.list(), /benign injected/)
-      assert.throws(() => store.runTelemetryRows.assignment(randomUUID()), /benign injected/)
+      assert.throws(() => store.boundaryRows.listProjectPersonaRows(randomUUID()), deniedRead)
+      assert.throws(() => store.modelProfileRows.list(), deniedRead)
+      assert.throws(() => store.runTelemetryRows.assignment(randomUUID()), deniedRead)
     } finally {
-      Object.defineProperty(store, 'db', { configurable: true, value: realDb })
+      store.client.setAuthorizer(null)
     }
     assert.deepEqual(store.boundaryRows.listProjectPersonaRows(randomUUID()), [])
   })
