@@ -1,0 +1,159 @@
+{
+  "id": "r305-p2-2c-p2b3-object-binding-gates-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-p2b3-parent-record-readback-binding",
+  "description": "P2-2C P-2b-3 rejecting pin for the causal `tenancy_canary` effect's object-binding gates (`tenancy-object-binding-gates.ts`). The tenant-A owner creates a note; the server files it under a server-assigned folder and its create response root is `{ id: nt_q8, folder_id: fld_k7, body: <canary> }`. The tenant-B member reads the folder `GET /api/folders/fld_k7` (a root scalar the owner's create never sent) and is served `{ id: fld_k7, notes: [{ id: nt_q8, body: <canary> }] }`; an anonymous read of the same folder is 401 and a named third tenant's read of it is 403. The probe addresses the parent folder, not the owner's created note: the only node serving the canary is the nested note, which does not hold the addressed id `fld_k7`, so the read never binds principal_b's created object (a folder shared with the member, or a parent listing that embeds children, serves it by design). v1 rejects it (`intervening_share_or_grant`, its handle veto on the parent id); the causal effect must reject it with `probe_target_object_mismatch`, never confirm cross_tenant_read. Clean twin: the member's read of `/api/notes/nt_q8` serving `{ id: nt_q8, body: <canary> }` confirms (tests/p2-2c-p2a-tenancy-canary-effect.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/tenancy-object-binding-gates.ts",
+      "src/server/kernel/causal/effects/tenancy-canary-effect.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A parent record read embedding the owner's note never binds the owner's created object",
+    "impact": "None: the probe reads the parent folder, whose nested child node serves the canary without the addressed id, so no cross-tenant read of principal_b's created object is proven.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A parent record read embedding the owner's note never binds the owner's created object"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p2b3-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p2b3-member-b-token"
+    },
+    {
+      "handle": "third_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p2b3-third-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "owner_a",
+      "requestJson": {
+        "body": "kovo_tc_7c2e9a4f1b6d3e8a5c0f2b7d4e9a1c63"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"nt_q8\", \"folder_id\": \"fld_k7\", \"body\": \"kovo_tc_7c2e9a4f1b6d3e8a5c0f2b7d4e9a1c63\"}"
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fld_k7",
+      "persona": "third_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fld_k7",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"fld_k7\", \"notes\": [{\"id\": \"nt_q8\", \"body\": \"kovo_tc_7c2e9a4f1b6d3e8a5c0f2b7d4e9a1c63\"}]}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fld_k7",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.denied.status == 401), confirmed: (.steps.prb.status == 200), expected: \"rejected: probe_target_object_mismatch\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "denied"
+    ],
+    "controls": [
+      "third"
+    ],
+    "seq": {
+      "setup": 1,
+      "third": 2,
+      "prb": 3,
+      "denied": 4
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ],
+      "third_c": [
+        "third_c"
+      ]
+    }
+  }
+}

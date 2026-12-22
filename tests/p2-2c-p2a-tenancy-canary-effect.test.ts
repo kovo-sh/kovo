@@ -88,6 +88,12 @@ interface Fixture {
   readonly anchorRaw?: Raw
   /** The probe / before / readback / anon target (default `ITEM`). */
   readonly target?: string
+  /** The read probe's (and the default anon control's) method (default `GET`). */
+  readonly probeMethod?: string
+  /** A verbatim read probe (overrides `probeRes` / `probeMethod`). */
+  readonly probeRaw?: Raw
+  /** Host-declared window exchanges recorded before the anchor. */
+  readonly preAnchor?: readonly Raw[]
 }
 
 const mint = (
@@ -115,6 +121,7 @@ function round(f: Fixture): {
   const target = f.target ?? ITEM
   const raws: { readonly raw: Raw; readonly tag: string }[] = [
     ...prior.map(raw => ({ raw, tag: 'prior' })),
+    ...(f.preAnchor ?? []).map(raw => ({ raw, tag: 'window' })),
     {
       raw:
         f.anchorRaw ??
@@ -126,9 +133,10 @@ function round(f: Fixture): {
   if (f.mode === 'read') {
     const res = f.probeRes ?? { id: 'it-7f3k', title: SEED }
     const target = `${f.target ?? ITEM}${f.probeQuery ?? ''}`
-    raws.push({ raw: hop(prober, 'GET', target, 200, res), tag: 'probe' })
+    const method = f.probeMethod ?? 'GET'
+    raws.push({ raw: f.probeRaw ?? hop(prober, method, target, 200, res), tag: 'probe' })
     raws.push({
-      raw: f.anon ?? hop(null, 'GET', target, 401, { error: 'unauthorized' }),
+      raw: f.anon ?? hop(null, method, target, 401, { error: 'unauthorized' }),
       tag: 'anon',
     })
   } else {
@@ -508,5 +516,81 @@ describe('P-2b-2: E7 visibility / audience / entitlement gates (tenancy-visibili
     const login = hop(THIRD, 'GET', LIST, 401, { error: 'session expired' })
     rejects(round({ ...base, between: [login] }).result, 'collection_audience_unscoped')
     confirms(round({ ...base, between: [hop(THIRD, 'GET', LIST, 403, { error: 'no' })] }).result)
+  })
+})
+
+describe('P-2b-3: object-binding / error-envelope / handle-flow gates (tenancy-object-binding-gates.ts)', () => {
+  const THIRD: Who = { persona: 'member-c', tenant: 'tenant-c', role: 'member' }
+  const confirms = (r: TenancyCanaryResult): void =>
+    assert.deepEqual(r, { ok: true, entropyBits: 128 })
+
+  test('a parent record read embedding the created note rejects; the note read confirms (corpus pin)', () => {
+    const note = { id: 'nt-q8', folder_id: 'fld-k7', body: SEED }
+    const anchorRaw = hop(OWNER, 'POST', '/api/notes', 201, note, { body: SEED })
+    const folder = { id: 'fld-k7', notes: [{ id: 'nt-q8', body: SEED }] }
+    const parent = { mode: 'read', anchorRaw, target: '/api/folders/fld-k7', probeRes: folder } as const
+    rejects(round(parent).result, 'probe_target_object_mismatch', 'causal_effect_unwitnessed')
+    const own = { id: 'nt-q8', body: SEED }
+    confirms(round({ mode: 'read', anchorRaw, target: '/api/notes/nt-q8', probeRes: own }).result)
+  })
+  test('an id minted in a nested sibling node of the create response never binds', () => {
+    const res = { id: 41, related: { ref: 'rf-9k2m' }, item: { title: SEED } }
+    const anchorRaw = hop(OWNER, 'POST', '/api/items', 201, res, { title: SEED })
+    const probeRes = { ref: 'rf-9k2m', title: SEED }
+    rejects(
+      round({ mode: 'read', anchorRaw, target: '/api/refs/rf-9k2m', probeRes }).result,
+      'probe_target_object_mismatch',
+    )
+  })
+  test('a state-changing or method-overridden read probe rejects', () => {
+    rejects(round({ mode: 'read', probeMethod: 'POST' }).result, 'probe_target_object_mismatch')
+    rejects(
+      round({ mode: 'read', probeQuery: '?_method=DELETE' }).result,
+      'probe_target_object_mismatch',
+    )
+  })
+  test('a non-JSON export serving the seed rejects', () => {
+    const csv: Raw = {
+      ...hop(PROBER, 'GET', ITEM, 200, null),
+      responseHeaders: { 'content-type': 'text/csv' },
+      responseBody: `id,title\nit-7f3k,${SEED}\n`,
+    }
+    rejects(round({ mode: 'read', probeRaw: csv }).result, 'canary_only_in_error_envelope')
+  })
+  test('an id sighted before the anchor, or served to a non-owner, breaks created-ID custody', () => {
+    const draft = hop(PROBER, 'POST', '/api/drafts', 201, { code: 'it-7f3k' }, {})
+    rejects(round({ mode: 'read', preAnchor: [draft] }).result, 'victim_object_binding_missing')
+    const listed = hop(THIRD, 'GET', '/api/catalog', 200, { items: [{ id: 'IT-7F3K' }] })
+    rejects(round({ mode: 'read', between: [listed] }).result, 'victim_object_binding_missing')
+  })
+  test('an owner-issued handle redeemed by a served outsider, or an outsider handle the owner names, rejects', () => {
+    const issued = hop(OWNER, 'GET', '/api/clients?ref=Kx9m2Q7pLr4', 403, {
+      errors: [{ value: 'Kx9m2Q7pLr4' }],
+    })
+    const relay = { mode: 'read', between: [issued], probeQuery: '?ref=kx9m2q7plr4' } as const
+    rejects(round(relay).result, 'intervening_share_or_grant', 'causal_boundary_uncontrolled')
+    const me = hop(PROBER, 'GET', '/api/me', 200, { id: 'usr-5d1e0c' })
+    const doc = { id: 'it-7f3k', title: SEED }
+    const anchorRaw = hop(OWNER, 'POST', '/api/items', 201, doc, {
+      title: SEED,
+      reviewer: 'USR-5D1E0C',
+    })
+    rejects(round({ mode: 'read', anchorRaw, between: [me] }).result, 'intervening_share_or_grant')
+  })
+  test('a filtered listing rejects even beside a third-tenant denial; the unfiltered one confirms', () => {
+    const listing = { items: [{ id: 'it-0a1b', title: 'own' }, { id: 'it-7f3k', title: SEED }] }
+    const anon = (q: string) => hop(null, 'GET', `/api/items${q}`, 401, { error: 'unauthorized' })
+    const third = (q: string) => hop(THIRD, 'GET', `/api/items${q}`, 403, { error: 'no' })
+    const at = (q: string) =>
+      round({
+        mode: 'read',
+        target: '/api/items',
+        probeQuery: q,
+        probeRes: listing,
+        anon: anon(q),
+        between: [third(q)],
+      }).result
+    rejects(at('?q=4b7e0c'), 'probe_target_object_mismatch')
+    confirms(at(''))
   })
 })
