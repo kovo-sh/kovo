@@ -10,7 +10,8 @@
  * recorded proves the base routable, and that evidence is never discarded; (2) drain the arm tokens until each calls
  * back, inside the registered drain window; (3) close the collector watch; (4) re-read EVERY round token AFTER the
  * watch closed, so every callback up to it is drained; (5) settle the round and, while the settlement still needs
- * control-watch time the drain window covers, wait exactly that long and re-settle (the ONE in-window wait path).
+ * control-watch time the registered drain window covers (`controlWatch`, never narrowed with the callback await), wait
+ * exactly that long and re-settle (the ONE in-window wait path).
  * Callbacks are returned in host receipt order (receivedAtMs, then token), independent of broker poll order.
  */
 import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
@@ -142,12 +143,14 @@ export async function drainOobRound<W, S>(args: {
   const callbacks = await port.drainOobEvents(args.roundTokens, drain.reread)
   let settled = args.settle.run()
   let waitMs = args.settle.pendingMs(settled)
-  while (waitMs !== null && waitMs <= drain.remainingMs() && !drain.bound.signal.aborted) {
-    await waitWithinDrain(waitMs, drain.bound.signal)
+  const { controlWatch } = drain
+  while (waitMs !== null && waitMs <= controlWatch.remainingMs() && !controlWatch.signal.aborted) {
+    await waitWithinDrain(waitMs, controlWatch.signal)
     settled = args.settle.run()
     waitMs = args.settle.pendingMs(settled)
   }
-  // A settlement still needing control-watch time here was cut off by the host drain window, never by the target.
+  // A settlement still needing control-watch time here was cut off by the registered drain window or the round's
+  // signal, never by the target (a narrowed callback await never cuts it: the wait is over callbacks already seen).
   const sorted = [...callbacks].sort(byReceiptOrder)
   return { kind: 'drained', watch, callbacks: sorted, settled, controlWatchShortfallMs: waitMs }
 }

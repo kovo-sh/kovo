@@ -95,9 +95,11 @@ export const PROVE_OOB_DRAIN_MS = OOB_CUSTODY_GRACE_DEFAULT_MS
 let proveOobDrainWindowMs = PROVE_OOB_DRAIN_MS
 
 /**
- * The drain window an OOB round settles under (`ms`, read on every round). `narrowForTests(drainMs)` is test-only: it
- * narrows THIS process's window so a loopback matrix suite's silent clean twin rejects after `drainMs` instead of the
- * full 15s, returning a `Disposable` that restores the previous window. It can only narrow
+ * The callback-await window an OOB round settles under (`ms`, read on every round). `narrowForTests(drainMs)` is
+ * test-only: it narrows THIS process's callback await so a loopback matrix suite's silent clean twin rejects after
+ * `drainMs` instead of the full 15s, returning a `Disposable` that restores the previous window. It never narrows the
+ * control watch (`OobDrainWindow.controlWatch`): that wait is the host-computed time the kernel still needs over
+ * callbacks already observed, so a narrowed suite settles a slow callback leg exactly as production does. It can only narrow
  * (`0 < drainMs <= PROVE_OOB_DRAIN_MS`), never widen or disable the drain, and production never calls it; `node --test`
  * runs each test file in its own process, so a narrowed window cannot leak into another suite. The canonical full-15s
  * control stays `tests/seam-oob-custody-and-arena-listener.test.ts`.
@@ -123,23 +125,32 @@ export const PROVE_OOB_DRAIN_WINDOW = Object.freeze({
 })
 /** One settling round's OOB drain window (see `openOobDrainWindow`). */
 export interface OobDrainWindow {
+  /** The callback await: poll until every arm token called back, this deadline passes, or the signal aborts. */
   readonly bound: { readonly deadlineMs: number; readonly signal: AbortSignal }
+  /** The post-watch re-read: one broker read under the await's signal (deadline already passed). */
   readonly reread: { readonly deadlineMs: 0; readonly signal: AbortSignal }
-  readonly remainingMs: () => number
+  /**
+   * The registered window (`PROVE_OOB_DRAIN_MS`, never narrowed) over every host-computed control-watch wait: the
+   * kernel's latency coverage, a stored trigger's control silence, a drop-watch due instant.
+   */
+  readonly controlWatch: { readonly signal: AbortSignal; readonly remainingMs: () => number }
 }
 /**
- * One settling round's OOB drain window: one clock anchor (`deadlineMs`, read once; `remainingMs` reads the same
- * clock) and one signal (the drain window raced with the round's effective signal) shared by the bounded drain, the
- * post-watch `reread` (deadline already passed) and every in-window wait: no settlement re-derives its own deadline.
+ * One settling round's OOB drain window: one clock anchor (read once; every deadline and `remainingMs` read the same
+ * clock) and one round signal shared by the callback await, the post-watch `reread` and every in-window control-watch
+ * wait: no settlement re-derives its own deadline. Production awaits callbacks for the whole registered window; only a
+ * test's `PROVE_OOB_DRAIN_WINDOW.narrowForTests` shortens the await, never the control watch.
  */
 export function openOobDrainWindow(roundSignal: AbortSignal): OobDrainWindow {
-  const drainMs = PROVE_OOB_DRAIN_WINDOW.ms
-  const signal = AbortSignal.any([AbortSignal.timeout(drainMs), roundSignal])
-  const deadlineMs = Date.now() + drainMs
+  const anchorMs = Date.now()
+  const controlSignal = AbortSignal.any([AbortSignal.timeout(PROVE_OOB_DRAIN_MS), roundSignal])
+  const awaitMs = PROVE_OOB_DRAIN_WINDOW.ms
+  const signal = AbortSignal.any([AbortSignal.timeout(awaitMs), controlSignal])
+  const controlDeadlineMs = anchorMs + PROVE_OOB_DRAIN_MS
   return {
-    bound: { deadlineMs, signal },
+    bound: { deadlineMs: anchorMs + awaitMs, signal },
     reread: { deadlineMs: 0 as const, signal },
-    remainingMs: () => deadlineMs - Date.now(),
+    controlWatch: { signal: controlSignal, remainingMs: () => controlDeadlineMs - Date.now() },
   }
 }
 /** Broker poll interval while draining (the broker records callbacks in memory; polling is a local read). */

@@ -81,14 +81,17 @@ describe('one OOB drain window per settling round', () => {
     const drain = openOobDrainWindow(round.signal)
     assert.ok(drain.bound.deadlineMs >= before + DRAIN_MS)
     assert.ok(drain.bound.deadlineMs <= Date.now() + DRAIN_MS)
-    assert.ok(drain.remainingMs() <= DRAIN_MS && drain.remainingMs() > 0)
     assert.ok(DRAIN_MS <= PROVE_OOB_DRAIN_MS)
+    // The control watch keeps the registered window: the narrowed callback await never cuts it.
+    const controlRemainingMs = drain.controlWatch.remainingMs()
+    assert.ok(controlRemainingMs <= PROVE_OOB_DRAIN_MS && controlRemainingMs > DRAIN_MS)
     // The post-watch re-read is a single read under the SAME signal, never a fresh window.
     assert.equal(drain.reread.deadlineMs, 0)
     assert.equal(drain.reread.signal, drain.bound.signal)
     assert.equal(drain.bound.signal.aborted, false)
     round.abort(new Error('round cancelled'))
     assert.equal(drain.bound.signal.aborted, true)
+    assert.equal(drain.controlWatch.signal.aborted, true)
   })
 })
 
@@ -104,7 +107,7 @@ describe('bound broker custody: drain, abort and broker-clock watch close', () =
     const drainWindow = openOobDrainWindow(new AbortController().signal)
     const callbacks = await port.drainOobEvents([live.token], drainWindow.bound)
     assert.ok(
-      drainWindow.remainingMs() > 0,
+      Date.now() < drainWindow.bound.deadlineMs,
       'an already-called-back token never waits out the drain',
     )
     assert.equal(callbacks.length, 1)
