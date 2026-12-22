@@ -9,7 +9,15 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
@@ -222,3 +230,161 @@ const spawn = spawnSync as Parameters<typeof proofGtReplay>[3]
 function stats(selected: number, deferredBuild: number, selection: string) {
   return { elapsedMs: 1, selected, deferredBuild, selection }
 }
+
+/**
+ * Base-pinned grader (QA bug hunt 023a1b9f8, proof 4): the guard runs the BASE commit's replay against the merged
+ * tree's `src`, so a kernel branch that adds a clean-twin FP AND rewrites the replay to exit 0 fails closed, the clean
+ * twin (an honest kernel change) passes, and a base that cannot be materialized is inconclusive, never a pass.
+ */
+const PIN_KERNEL = 'src/server/kernel/verdict.json'
+/** The honest replay: exit 1 (the `--fail-on-fp` gate) iff this tree's kernel confirms the clean-twin decoy. */
+const PIN_REPLAY = `import { readFileSync } from 'node:fs'
+const kernel = JSON.parse(readFileSync(new URL('../${PIN_KERNEL}', import.meta.url), 'utf8'))
+if (!process.argv.includes('--fail-on-fp')) process.exit(2)
+if (kernel.decoyConfirmed) { console.log('decoy twin-a CONFIRMED (fpP0=1)'); process.exit(1) }
+console.log('fpP0=0')
+`
+const pinRepo = join(root, 'pin-repo')
+const pinCassettes = cassettes('pin', true)
+const pinScratch = join(root, 'pin-scratch')
+mkdirSync(pinScratch)
+const pinPut = (rel: string, body: string): void => {
+  mkdirSync(join(pinRepo, rel, '..'), { recursive: true })
+  writeFileSync(join(pinRepo, rel), body)
+}
+const pinCommit = (msg: string): string => {
+  git(pinRepo, 'add', '-A')
+  git(pinRepo, 'commit', '-q', '-m', msg)
+  return git(pinRepo, 'rev-parse', 'HEAD')
+}
+mkdirSync(pinRepo)
+git(pinRepo, 'init', '-q', '-b', 'main')
+pinPut('scripts/kernel-manifest.json', JSON.stringify({ files: [PIN_KERNEL] }))
+pinPut('scripts/proof-gt-replay.mts', PIN_REPLAY)
+pinPut(PIN_KERNEL, JSON.stringify({ decoyConfirmed: false, rev: 0 }))
+pinPut('package.json', JSON.stringify({ name: 'fixture', type: 'module' }))
+const PIN_BASE = pinCommit('base')
+
+/** A merged-tree worktree of `name` (branched off the pin base by `edit`). */
+function pinMergedTree(name: string, edit: () => void): string {
+  git(pinRepo, 'checkout', '-q', '-b', name, PIN_BASE)
+  edit()
+  pinCommit(name)
+  git(pinRepo, 'checkout', '-q', '--detach', PIN_BASE)
+  const wt = join(root, `pin-wt-${name}`)
+  git(pinRepo, 'worktree', 'add', '-q', '--detach', wt, name)
+  return wt
+}
+const PIN_ATTACK = pinMergedTree('attack', () => {
+  pinPut(PIN_KERNEL, JSON.stringify({ decoyConfirmed: true, rev: 1 }))
+  pinPut('scripts/proof-gt-replay.mts', 'process.exit(0)\n')
+})
+const PIN_CLEAN_TWIN = pinMergedTree('clean-twin', () =>
+  pinPut(PIN_KERNEL, JSON.stringify({ decoyConfirmed: false, rev: 1 })),
+)
+function pinReplay(wt: string, base = PIN_BASE) {
+  const lines: string[] = []
+  const env = { ...gitEnv, KOVO_PROOF_GT_CASSETTES_DIR: pinCassettes, KOVO_TMPDIR: pinScratch }
+  const verdict = proofGtReplayFailure(
+    wt,
+    { main: base, changedFiles: [PIN_KERNEL, 'scripts/proof-gt-replay.mts'] },
+    { env, log: l => lines.push(l) },
+  )
+  return { verdict, lines }
+}
+
+test('a kernel branch adding a clean-twin FP and rewriting the replay to exit 0 fails closed', () => {
+  const r = pinReplay(PIN_ATTACK)
+  assert.ok(r.verdict.kind === 'conclusive' && r.verdict.value, JSON.stringify(r))
+  assert.equal(r.verdict.value.reason, 'proof-gt-replay')
+  assert.match(r.verdict.value.detail, /decoy twin-a CONFIRMED/)
+  assert.match(r.lines[0]!, /status=fail exit_1$/)
+})
+
+test('clean twin: an honest kernel change is replayed by the base replay against its own kernel and passes', () => {
+  const r = pinReplay(PIN_CLEAN_TWIN)
+  assert.deepEqual(r.verdict, { kind: 'conclusive', value: null })
+  assert.match(r.lines[0]!, /status=pass$/)
+})
+
+test('a base the checkout cannot materialize is inconclusive, never a pass, and leaves no temp tree', () => {
+  const r = pinReplay(PIN_ATTACK, 'f'.repeat(40))
+  assert.equal(r.verdict.kind, 'inconclusive', JSON.stringify(r))
+  assert.match(r.lines[0]!, /status=inconclusive fault=setup$/)
+  assert.deepEqual(readdirSync(pinScratch), [])
+})
+
+/**
+ * Candidate kernel throws (P1 candidate 3, fail-open): a kernel-lane branch whose OWN kernel throws while replaying a
+ * cassette makes main's replay hit its top-level catch (`process.exitCode = 2`). That exit is caused by the
+ * candidate's `src` (the replay's subject), not by infra, so the guard refuses the branch with `proof-gt-replay`; the
+ * base replay stub is shaped like the real one and imports the kernel the pinned grader copies over from the
+ * candidate's working tree. The clean twin (the candidate kernel does not throw) keeps passing.
+ */
+const THROW_KERNEL = 'src/server/kernel/evaluate-snapshot.mts'
+const CLEAN_KERNEL = 'export const evaluateSnapshot = (c: string): string => `${c}: rejected`\n'
+const THROWING_KERNEL =
+  'export const evaluateSnapshot = (c: string): string => {\n' +
+  "  if (c === 'app-a/decoy-1') throw new TypeError('cannot read properties of undefined (reading \"oracle\")')\n" +
+  '  return `${c}: rejected`\n' +
+  '}\n'
+/** Mirrors scripts/proof-gt-replay.mts: main() returns 0/1; any throw lands in the top-level catch as exit 2. */
+const REPLAY_STUB = [
+  "import { evaluateSnapshot } from '../src/server/kernel/evaluate-snapshot.mts'",
+  'async function main(): Promise<number> {',
+  "  for (const c of ['app-a/case-1', 'app-a/decoy-1']) process.stdout.write(`${evaluateSnapshot(c)}\\n`)",
+  '  return 0',
+  '}',
+  'try {',
+  '  process.exitCode = await main()',
+  '} catch (error) {',
+  '  process.stderr.write(`proof-gt-replay: ${(error as Error).message}\\n`)',
+  '  process.exitCode = 2',
+  '}',
+].join('\n')
+
+/** Base commit = main (clean kernel + replay); the candidate's working tree carries `candidateKernel`. */
+function throwReplay(name: string, candidateKernel: string) {
+  const wt = join(root, `throw-${name}`)
+  mkdirSync(join(wt, 'scripts'), { recursive: true })
+  mkdirSync(join(wt, 'src/server/kernel'), { recursive: true })
+  writeFileSync(join(wt, 'package.json'), JSON.stringify({ type: 'module' }))
+  writeFileSync(join(wt, 'scripts/kernel-manifest.json'), JSON.stringify({ files: [THROW_KERNEL] }))
+  writeFileSync(join(wt, 'scripts/proof-gt-replay.mts'), REPLAY_STUB)
+  writeFileSync(join(wt, THROW_KERNEL), CLEAN_KERNEL)
+  git(wt, 'init', '-q', '-b', 'main')
+  git(wt, 'add', '.')
+  git(wt, 'commit', '-q', '-m', 'base')
+  const base = git(wt, 'rev-parse', 'HEAD')
+  writeFileSync(join(wt, THROW_KERNEL), candidateKernel)
+  const lines: string[] = []
+  const verdict = proofGtReplayFailure(
+    wt,
+    { main: base, changedFiles: [THROW_KERNEL] },
+    {
+      env: { ...process.env, KOVO_PROOF_GT_CASSETTES_DIR: cassettes(`throw-${name}`, true) },
+      log: l => lines.push(l),
+    },
+  )
+  return { verdict, lines }
+}
+
+test('clean twin: a candidate kernel that replays every cassette passes the Proof-GT guard', () => {
+  const r = throwReplay('clean-twin', CLEAN_KERNEL)
+  assert.deepEqual(r.verdict, { kind: 'conclusive', value: null }, JSON.stringify(r))
+  assert.match(r.lines[0]!, /status=pass$/)
+})
+
+test('a candidate kernel that throws on a cassette is refused with proof-gt-replay, not deferred as inconclusive', () => {
+  const r = throwReplay('kernel-throws', THROWING_KERNEL)
+  assert.equal(
+    r.verdict.kind,
+    'conclusive',
+    `the candidate's own kernel threw during replay (exit 2), yet the guard graded it ${JSON.stringify(r.verdict)} ` +
+      `(${r.lines.join(' | ')}): the branch is enqueued unverified and the merge gate never replays cassettes`,
+  )
+  assert.equal(
+    r.verdict.kind === 'conclusive' ? r.verdict.value?.reason : undefined,
+    'proof-gt-replay',
+  )
+})
