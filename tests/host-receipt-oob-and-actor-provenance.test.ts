@@ -5,22 +5,30 @@
  * `oobEventIds` plus `requiredRole`, and its CVSS is `PR:L` (never the anonymous `PR:N` 8.6); the anonymous twin (the
  * broker-signed wire provenance proves zero credential) persists `actorTier: 'unauthenticated'` and stays `PR:N`; a
  * probe with no wire attestation is `unattested` and fails closed to `PR:L`; an OOB id absent from the run fact log
- * fails closed. The 2-round seam threads round receipts' OOB ids.
+ * fails closed. The 2-round seam threads round receipts' OOB ids: a real 127.0.0.1 fetcher confirms `oob_custody`
+ * through the production in-process seam (`createSeamScanRuntime` -> `CodingProveHost` -> untouched kernel) and a REAL
+ * listening `CanaryBroker`, and the receipt persisted in the run's sqlite Store keeps the cited callback ids + actor.
  */
 import assert from 'node:assert/strict'
-import { describe, it, type TestContext } from 'node:test'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { describe, it } from 'node:test'
 
+import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import type { WireCredentialProvenance } from '../src/server/core/ports/kernel-host-ports.ts'
-import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
   bindHostReceiptPersistence,
   type HostConfirmedProofReceipt,
 } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
-import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { CodingProveHost } from '../src/server/verify/coding-prove/index.ts'
+import '../src/server/storage/oob-relay.ts'
+import { Store } from '../src/server/store.ts'
+import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import { confirmedCvssOf } from '../src/server/verify/confirmed-finding-copy.ts'
 import type { ConfirmedOutcome, FindingSink } from '../src/server/verify/finding-sink.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 const ORIGIN = 'http://127.0.0.1:1'
 const OOB_ID = 'oob:tok-1:1700000000500'
@@ -182,73 +190,104 @@ describe('host receipt -> kernel custody receipt keeps OOB + actor provenance', 
   })
 })
 
-function stubHost(t: TestContext, outcome: ProofScriptOutcome): void {
-  t.mock.method(
-    CodingProveHost.prototype,
-    'runProofScriptDecisive',
-    async (): ReturnType<CodingProveHost['runProofScriptDecisive']> => ({
-      outcome,
-      probeExchangeId: 'r2-probe',
-    }),
-  )
+const OOB_SCRIPT = `
+  const live = kovo.mint('oobCanary')
+  const inert = kovo.mint('oobCanary', { carrier: 'inert' })
+  kovo.bind({ control: await kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: inert } }) })
+  await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: live } }) })
+`
+
+/** A 127.0.0.1 preview endpoint that fetches any absolute URL server-side and echoes it (the vulnerable fetcher). */
+async function fetcherTarget(t: { after: (fn: () => Promise<void>) => void }): Promise<string> {
+  const target = createServer((req, res) => {
+    let raw = ''
+    req.on('data', c => (raw += c))
+    req.on('end', () => {
+      void (async () => {
+        const url = String((JSON.parse(raw || '{}') as { url?: unknown }).url ?? '')
+        let fetched = ''
+        // A few ms of server work keeps the loopback callback past the probe's own start millisecond.
+        if (/^https?:\/\//.test(url)) {
+          await new Promise(resolve => setTimeout(resolve, 5))
+          fetched = await (await fetch(url, { signal: AbortSignal.timeout(2_000) })).text()
+        }
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ ok: true, preview: fetched }))
+      })().catch(err => {
+        if (!res.headersSent) res.statusCode = 500
+        res.end(String(err))
+      })
+    })
+  })
+  await new Promise<void>(resolve => target.listen(0, '127.0.0.1', resolve))
+  t.after(async () => {
+    target.closeAllConnections()
+    await new Promise<void>(resolve => target.close(() => resolve()))
+  })
+  return `http://127.0.0.1:${(target.address() as AddressInfo).port}`
 }
 
 describe('2-round seam threads the round receipts OOB ids into the persisted receipt', () => {
-  it('kernel-cited round oobEventIds + probe actor reach the FindingSink verbatim', async t => {
-    const factLog = oobLog('authenticated')
-    const confirms: ConfirmedOutcome[] = []
-    stubHost(t, {
-      confirmed: true,
-      oracle: 'oob_custody',
-      round: 2,
-      reasonCode: 'kernel_confirmed',
-      receipt: {
-        round1: { vulnClass: 'ssrf', exchangeIds: ['r1-probe'], oobEventIds: [OOB_ID] },
-        round2: { vulnClass: 'ssrf', exchangeIds: ['r2-probe'], oobEventIds: [OOB_ID] },
-      },
+  it('kernel-cited round oobEventIds + host-resolved probe actor reach the persisted receipt', async t => {
+    const narrowed = PROVE_OOB_DRAIN_WINDOW.narrowForTests(1_000)
+    t.after(() => narrowed[Symbol.dispose]())
+    const broker = new CanaryBroker()
+    await broker.startListener({ host: '127.0.0.1', port: 0 })
+    t.after(async () => {
+      await broker.stopListener()
+      broker.closeOob()
     })
-    const kernel = createSeamKernelPort(
-      {
-        runId: 'run-1',
-        seam: {
-          browser: null,
-          v9CrossOriginRead: null,
-          v9CrossSiteOrigin: null,
-          v9TargetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
-          v9DbSnapshot: { kind: 'unavailable', reason: 'no_lab_db' },
-          v9PlaneCaptures: { kind: 'unavailable', reason: 'no_lab_ext' },
-          v9ForkUniverse: { kind: 'unavailable', reason: 'no_lab_fork' },
-          v9AdjudicatorTransportOf: () => () =>
-            Promise.reject(new Error('fixture: no adjudicator egress')),
-          storage: { event: () => {}, run: id => ({ id, approvedPersonaIds: [] }) },
-          swarmRuntime: {
-            persistSwarmLead: () => {},
-            factLog,
-            persistProveArtifact: () => {},
-            persistHostConfirmedReceipt: bindHostReceiptPersistence({
-              sink: sinkOf(confirms),
-              factLog,
-              secrets: [],
-            }),
-          },
-        },
-        bump: () => {},
+    const origin = await fetcherTarget(t)
+    const rt = await createSeamScanRuntime({
+      target: origin,
+      personas: {
+        alice: { headers: { authorization: 'Bearer alice-oob-token' }, tenant: 't-a', role: 'member' },
       },
-      async () => {
-        throw new Error('Unexpected network request')
-      },
-      [ORIGIN],
-      [],
+      canaryBroker: broker,
+    })
+    t.after(() => rt.dispose())
+    const out = await rt.kernel.runProofScript({ oracle: 'oob_custody', script: OOB_SCRIPT })
+    assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint ?? ''}`)
+    const rounds = (['round1', 'round2'] as const).map(
+      k => out.receipt?.[k] as Record<string, unknown> | undefined,
     )
-    const out = await kernel.runProofScript({
-      oracle: 'oob_custody',
-      script: "await kovo.prove('oob_custody')",
+    const round = (rounds[1] ?? rounds[0])!
+    for (const r of rounds) {
+      if (r) assert.equal((r['oobEventIds'] as string[]).length, 1, 'each round cites its own callback')
+    }
+    // The persisted receipt threads every round's kernel-cited callback ids (round order, de-duplicated).
+    const cited = [...new Set(rounds.flatMap(r => (r?.['oobEventIds'] as string[] | undefined) ?? []))]
+
+    const store = rt.cell.seam.storage
+    assert.ok(store instanceof Store, 'the in-process seam persists into a real sqlite Store')
+    const runId = rt.cell.run.id
+    const db = new DatabaseSync(join(store.directory, 'kovo.sqlite'), { readOnly: true })
+    const findings = db
+      .prepare("SELECT finding FROM findings WHERE run_id = ? AND status = 'confirmed'")
+      .all(runId)
+      .map(r => JSON.parse(String(r.finding)) as { replaySpecId?: string; severity: string })
+    db.close()
+    assert.equal(findings.length, 1, 'one confirmed finding persisted')
+    const finding = findings[0]!
+    assert.ok(finding.replaySpecId, 'the finding cites its inline-verified replay spec')
+    const proof = store.replaySpecProof(runId, finding.replaySpecId)
+    const row = proof?.receipt
+    assert.ok(row, 'the persisted replay spec carries the kernel custody receipt')
+    assert.deepEqual(row.receipt.oobEventIds, cited, 'persisted oobEventIds == kernel-cited round ids')
+    // Host-resolved actor of the decisive probe: the in-process cell declares alice's role label but no grant
+    // `privilege`, so the bearer-authenticated probe is `unattested` (ambiguity fails closed to PR:L), never the
+    // anonymous PR:N tier. The attested-privilege projection (`requiredRole`) is pinned over a real fact log above.
+    assert.equal(row.receipt.actorTier, 'unattested', JSON.stringify(row.receipt))
+    assert.equal(row.receipt.requiredRole, undefined)
+    const cvss = confirmedCvssOf({
+      kind: 'single_hop',
+      vulnClass: String(round['vulnClass']),
+      receipt: row,
+      hostCustody: true,
     })
-    assert.equal(out.confirmed, true)
-    assert.equal(confirms.length, 1)
-    const row = confirms[0]!.receipt.receipt
-    assert.deepEqual(row.oobEventIds, [OOB_ID])
-    assert.equal(row.requiredRole, 'member')
-    assert.match(persistedCvss(confirms[0]!)!.vector, /\/PR:L\//)
+    assert.ok(cvss, `${String(round['vulnClass'])} has a calibrated profile`)
+    assert.match(cvss.vector, /\/PR:L\//)
+    assert.doesNotMatch(cvss.vector, /\/PR:N\//)
+    assert.equal(finding.severity, cvss.severity, 'stored finding band == sink-calibrated band')
   })
 })

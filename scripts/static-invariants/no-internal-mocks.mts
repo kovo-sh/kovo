@@ -36,12 +36,7 @@ import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
 export const INTERNAL_MOCK_BASELINE: Readonly<Record<string, number>> = {
   'dag-zero-nonkernel-storage': 2,
   'djlogs-sdk-and-wire-parity': 1,
-  'esa-atomic-sink-drain-and-abort-race': 2,
-  'host-receipt-oob-and-actor-provenance': 1,
   'persona-auth-session-hardening': 2,
-  'prove-host-ergonomics-settlement': 1,
-  'prove-reason-code-telemetry-preservation': 1,
-  'replay-retest-broker-cut-body-mark': 1,
   'run-session-dispose-attach-fork-teardown': 1,
   'seam-oob-custody-and-arena-listener': 1,
 }

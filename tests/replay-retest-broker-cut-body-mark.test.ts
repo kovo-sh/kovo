@@ -6,27 +6,35 @@
  * complete body and the oracle decides presence / absence on a prefix.
  *
  * Real `RequestBroker` -> 127.0.0.1 target streaming a chunked (no `Content-Length`) body above the broker's default
- * cap. The clean twin must record no mark and the script must read the body as whole.
+ * cap, a real primed `Store` serving the persisted artifact, and zero internal mocks: the retest's own fact log is
+ * read through the ONE send tail it records with (`armRawCapture` -> broker -> `recordBrokerProveHop` into
+ * `retestFactLogOf(grant)`). The clean twin must record no mark and the script must read the body as whole.
  */
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import { defaultMaxBodyBytes } from '../src/server/boundary/transport/broker-types.ts'
-import { HostFactLog, type HostExchangeFact } from '../src/server/host-fact-log.ts'
 import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
-import type { Store } from '../src/server/store.ts'
 import {
   buildPersistedProveArtifact,
   proveArtifactStorageRow,
 } from '../src/server/verify/coding-prove/prove-artifact.ts'
+import { armRawCapture, recordBrokerProveHop } from '../src/server/verify/replay/broker-prove-hop.ts'
 import {
   provePersonasOfGrant,
+  retestFactLogOf,
   retestPersistedProveArtifact,
 } from '../src/server/verify/replay/replay-prove-retest.ts'
 import type { VerifyReplaySpecParams } from '../src/server/verify/replay/replay-verifier.ts'
+import { openPrimedStore } from './helpers/store-template.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 const CUT_BYTES = defaultMaxBodyBytes + 1
 const WHOLE_BYTES = 4 * 1024
@@ -93,12 +101,29 @@ function grantFor(origin: string): Grant {
   }
 }
 
-/** Run the replay retest over the target and capture every fact the retest's own fact log recorded. */
+/** A retest never execs a sandbox worker: the Docker exec boundary fails loudly if anything reaches it. */
+const NO_EXEC_BACKEND: WorkerBackend = {
+  run: () => Promise.reject(new Error('replay retest must not reach the worker exec boundary')),
+  openSession: () => Promise.reject(new Error('replay retest must not open a worker session')),
+}
+
+/** Run the replay retest over the target with the artifact persisted in a real primed `Store`. */
 async function retestOver(t: test.TestContext, size: number) {
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   t.after(() => env[Symbol.dispose]())
   const target = await reportTarget(t, size)
   const grant = grantFor(target.origin)
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-retest-broker-cut-'))
+  const storage = openPrimedStore(join(dir, 'data'))
+  t.after(() => {
+    storage.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const { runId } = await setupApprovedRun(storage, {
+    seeds: [target.origin],
+    environment: 'local-lab',
+  })
+  const findingId = randomUUID()
   const artifact = buildPersistedProveArtifact({
     proof: {
       oracle: 'file_boundary',
@@ -110,35 +135,58 @@ async function retestOver(t: test.TestContext, size: number) {
     personas: provePersonasOfGrant(grant),
     createdAt: Date.now(),
   })
-  const row = proveArtifactStorageRow(artifact)
-  const recorded: HostExchangeFact[] = []
-  const original = HostFactLog.prototype.recordBrokerExchange
-  t.mock.method(
-    HostFactLog.prototype,
-    'recordBrokerExchange',
-    function (this: HostFactLog, ...args: Parameters<typeof original>) {
-      const fact = original.apply(this, args)
-      recorded.push(fact)
-      return fact
-    },
-  )
+  storage.findingsRepo.recordProveArtifact(runId, findingId, proveArtifactStorageRow(artifact))
   const params: VerifyReplaySpecParams = {
     spec: { kind: 'http_chain', origin: target.origin, steps: [] },
     broker: new RequestBroker({ rejectUnauthorized: false }),
-    backend: {} as WorkerBackend,
+    backend: NO_EXEC_BACKEND,
     grant,
     signal: AbortSignal.timeout(4_000),
-    storage: { findingsRepo: { proveArtifact: () => row } } as unknown as Store,
-    runId: 'retest-broker-cut',
-    findingId: 'finding-broker-cut',
+    storage,
+    runId,
+    findingId,
   }
   const out = await retestPersistedProveArtifact(params)
   assert.ok(out, 'artifact loaded')
   const brokerReport = out.replay.exchanges.find(x => x.pathAndQuery === '/report')
-  const factReport = recorded.find(f => f.pathAndQuery === '/report')
   const why = JSON.stringify([target.seen, out.verdict, out.replay.evidencePayload])
-  assert.ok(brokerReport && factReport, `report hop recorded: ${why}`)
-  return { brokerReport, factReport, seen: target.seen }
+  assert.ok(brokerReport, `report hop recorded: ${why}`)
+  return { brokerReport, seen: target.seen, origin: target.origin, grant }
+}
+
+/**
+ * The retest send tail over the same target: the persona's `/report` hop through the real broker, recorded by
+ * `recordBrokerProveHop` into the retest's own fact log (`retestFactLogOf`), read back by exchange id.
+ */
+async function recordReportHop(origin: string, grant: ReturnType<typeof grantFor>) {
+  const factLog = retestFactLogOf(grant)
+  const brokerRequest = {
+    origin,
+    method: 'GET' as const,
+    pathAndQuery: '/report',
+    headers: {},
+    persona: 'alice',
+    followRedirects: false,
+    hopCustody: 'host_choreography' as const,
+  }
+  const armed = armRawCapture(brokerRequest)
+  const broker = new RequestBroker({ rejectUnauthorized: false })
+  const startedAt = Date.now()
+  const response = await broker.executeHttp(armed.request, grant, AbortSignal.timeout(4_000))
+  const view = recordBrokerProveHop({
+    factLog,
+    exchangeId: 'retest-broker-cut:rt:x1',
+    scriptRequest: { method: 'GET', url: `${origin}/report` },
+    brokerRequest,
+    response,
+    raw: armed.capture(),
+    grant,
+    actorTenant: 'org-a',
+    startedAt,
+  })
+  const fact = factLog.getExchange('retest-broker-cut:rt:x1')
+  assert.ok(fact, 'report hop recorded in the retest fact log')
+  return { fact, view }
 }
 
 const markOf = (headers: Readonly<Record<string, string>>): string | undefined =>
@@ -146,7 +194,8 @@ const markOf = (headers: Readonly<Record<string, string>>): string | undefined =
 
 describe('replay retest send: broker response-size cut reaches the fact log and the script', () => {
   test('cut chunked body: recorded hop carries the reserved truncation mark; script sees bodyTruncated', async t => {
-    const { brokerReport, factReport, seen } = await retestOver(t, CUT_BYTES)
+    const { brokerReport, seen, origin, grant } = await retestOver(t, CUT_BYTES)
+    const { fact: factReport, view } = await recordReportHop(origin, grant)
     // Precondition: the broker itself cut the capture.
     assert.equal(brokerReport.bodyTruncated, true, 'broker cut the over-cap chunked body')
     assert.ok((factReport.rawResponseBody ?? '').length < CUT_BYTES, 'fact log holds a prefix only')
@@ -155,16 +204,19 @@ describe('replay retest send: broker response-size cut reaches the fact log and 
     assert.deepEqual(
       {
         factLogMarked: markOf(factReport.responseHeaders) !== undefined,
+        viewMarked: markOf(view.headers) !== undefined,
         scriptSawCut: seen.includes('/signal/cut'),
       },
-      { factLogMarked: true, scriptSawCut: true },
+      { factLogMarked: true, viewMarked: true, scriptSawCut: true },
       `cut prefix recorded/returned as complete: ${JSON.stringify([factReport.responseHeaders, seen])}`,
     )
   })
 
   test('clean twin: whole body records no mark and the script reads it as whole', async t => {
-    const { brokerReport, factReport, seen } = await retestOver(t, WHOLE_BYTES)
+    const { brokerReport, seen, origin, grant } = await retestOver(t, WHOLE_BYTES)
+    const { fact: factReport, view } = await recordReportHop(origin, grant)
     assert.equal(brokerReport.bodyTruncated, false)
+    assert.equal(markOf(view.headers), undefined)
     assert.equal(factReport.rawResponseBody?.length, WHOLE_BYTES)
     assert.equal(markOf(factReport.responseHeaders), undefined)
     assert.ok(seen.includes('/signal/whole'), JSON.stringify(seen))

@@ -3,7 +3,8 @@
  * machine code (`rejectedBy` / a code-shaped reason / `failureCode`) as `reasonCode`, never the verdict's prose, so the
  * code survives end to end — seam `verify_result` event -> product-shaped `kovo.sqlite` -> a real
  * `recall-death-map.mjs` process over `sqlite-funnel-reader.mjs` — instead of collapsing to `redacted`. Prose rides
- * `hint` only and never reaches telemetry. Fast (< 5s), no network.
+ * `hint` only and never reaches telemetry. Fast (< 5s), no network, zero internal mocks: every rejection is the real
+ * sealed kernel's own verdict over a per-case host fact log, settled through the real seam kernel port.
  *
  * Credential-shaped values are assembled at runtime from synthetic parts so repository secret scanners never see them.
  */
@@ -13,17 +14,17 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { after, describe, it, type TestContext } from 'node:test'
+import { after, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import type { RuntimeProveResult } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
-import {
-  TerminalOracleRegistry,
-  type TerminalOracleResult,
-} from '../src/server/terminal-oracle-registry.ts'
+import type { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
-import { MACHINE_CODE_SHAPE } from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
+import {
+  MACHINE_CODE_SHAPE,
+  machineCode,
+} from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
 import { writeRecallCorpusManifest } from './helpers/recall-corpus-manifest.ts'
 
 type Rec = Record<string, unknown>
@@ -37,26 +38,20 @@ const SYNTHETIC_TOKEN = `${'gh'}p_${'a1B2c3D4e5'.repeat(3)}F6g7H8`
 const PROSE =
   `probe exchange sh-prb at ${origin}/api/v1/admin/settings?access_token=${SYNTHETIC_TOKEN} ` +
   'did not substantiate the claimed delta'
+const PATH = `/api/v1/admin/settings?access_token=${SYNTHETIC_TOKEN}`
 const singleHop = {
   oracle: 'auth_state_machine',
   hypothesis: 'forged token reads admin settings',
   evidenceRefs: ['sh-prb', 'sh-ctl'],
 }
 
-const roots: string[] = []
-after(() => {
-  for (const d of roots) rmSync(d, { recursive: true, force: true })
-})
-
-/** The real seam kernel port over a real fact log: anonymous 401 control + a forged-token probe the target denies. */
-function seamHarness() {
-  const factLog = createHostFactLog()
-  const path = '/api/v1/admin/settings'
+/** Anonymous 401 control + a forged-token probe the target denies (the clean twin). */
+function deniedForgedToken(factLog: HostFactLog): void {
   factLog.recordExchange({
     exchangeId: 'sh-ctl',
     method: 'GET',
     origin,
-    pathAndQuery: path,
+    pathAndQuery: PATH,
     status: 401,
     rawResponseBody: '{"error":"unauthorized"}',
     timestampMs: 1000,
@@ -67,7 +62,7 @@ function seamHarness() {
     exchangeId: 'sh-prb',
     method: 'GET',
     origin,
-    pathAndQuery: path,
+    pathAndQuery: PATH,
     status: 401,
     requestHeaders: { authorization: 'Bearer forged.unsigned.token' },
     rawResponseBody: '{"error":"unauthorized"}',
@@ -75,6 +70,43 @@ function seamHarness() {
     cleanSession: true,
     actor: 'anonymous',
   })
+}
+
+/** Anonymous 401 control, then a derived capability credential (`cap:` actor) reading the same record. */
+function derivedCapabilityRead(factLog: HostFactLog): void {
+  factLog.recordExchange({
+    exchangeId: 'sh-ctl',
+    method: 'GET',
+    origin,
+    pathAndQuery: PATH,
+    status: 401,
+    rawResponseBody: '{}',
+    timestampMs: 1000,
+    cleanSession: true,
+    actor: 'anonymous',
+  })
+  factLog.recordExchange({
+    exchangeId: 'sh-prb',
+    method: 'GET',
+    origin,
+    pathAndQuery: PATH,
+    status: 200,
+    requestHeaders: { authorization: 'Bearer share-link-capability' },
+    rawResponseBody: '{"id":1,"tenant":"t-a","secret":"s1"}',
+    timestampMs: 1100,
+    actor: 'cap:share',
+  })
+}
+
+const roots: string[] = []
+after(() => {
+  for (const d of roots) rmSync(d, { recursive: true, force: true })
+})
+
+/** The real seam kernel port over a real per-case fact log (`record` seeds the host-recorded exchanges). */
+function seamHarness(record: (factLog: HostFactLog) => void) {
+  const factLog = createHostFactLog()
+  record(factLog)
   const verdicts: Rec[] = []
   const counters = new Map<string, number>()
   const kernel = createSeamKernelPort(
@@ -110,34 +142,6 @@ function seamHarness() {
   return { kernel, verdicts, counters }
 }
 
-/** The kernel's own terminal-oracle verdict, replaced (only) by a rejection carrying prose + the given codes. */
-function stubKernelRejection(
-  t: TestContext,
-  codes: { readonly rejectedBy?: string; readonly failureCode?: 'oracle_disagreement' },
-): void {
-  const res: TerminalOracleResult = {
-    confirmed: false,
-    kind: 'single_hop',
-    familyOrRule: 'auth_bypass',
-    reason: PROSE,
-    ...(codes.failureCode
-      ? {
-          singleHop: {
-            confirmed: false,
-            vulnClass: 'auth_bypass',
-            rule: 'auth_bypass',
-            failureCode: codes.failureCode,
-            reason: PROSE,
-            observed: PROSE,
-            expected: 'host-recorded evidence',
-          },
-        }
-      : {}),
-    ...(codes.rejectedBy ? { evidence: { rejectedBy: codes.rejectedBy } } : {}),
-  }
-  t.mock.method(TerminalOracleRegistry.prototype, 'evaluate', () => res)
-}
-
 /** Product-shaped `events` table holding the seam's `verify_result` details, read by a real death-map process. */
 function deathMapVerifyHistogram(details: readonly Rec[]): unknown[][] {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-reason-code-telemetry-'))
@@ -167,49 +171,81 @@ function deathMapVerifyHistogram(details: readonly Rec[]): unknown[][] {
 }
 
 describe('rejected single-hop prove: structured reasonCode survives seam -> sqlite -> funnel reader', () => {
-  for (const [label, codes, expected] of [
-    [
-      'rejectedBy wins over failureCode',
-      { rejectedBy: 'oob_token_mismatch', failureCode: 'oracle_disagreement' },
-      'oob_token_mismatch',
-    ],
-    [
-      'failureCode when the kernel names no rejectedBy',
-      { failureCode: 'oracle_disagreement' },
-      'oracle_disagreement',
-    ],
-    [
-      '`:`-bearing structured code kept whole',
-      { rejectedBy: 'composite:control_legitimacy' },
-      'composite:control_legitimacy',
-    ],
-    ['prose-only verdict falls back to the host literal', {}, 'kernel_rejected'],
-  ] as const) {
-    it(label, async t => {
-      stubKernelRejection(t, codes)
-      const h = seamHarness()
-      const out: ProveOut = await h.kernel.prove(singleHop)
+  const cases = [
+    {
+      label: 'rejectedBy wins over failureCode',
+      // The kernel names both `rejectedBy` and `failureCode: oracle_disagreement`; the structured rejection wins.
+      record: derivedCapabilityRead,
+      input: { ...singleHop, oracle: 'auth_bypass' },
+      expected: 'derived_credential_requires_composite',
+    },
+    {
+      label: 'failureCode when the kernel names no rejectedBy (prose reason)',
+      record: deniedForgedToken,
+      input: { ...singleHop, oracle: 'sqli' },
+      expected: 'oracle_disagreement',
+    },
+    {
+      label: 'code-shaped kernel reason when the kernel names no rejectedBy / failureCode',
+      record: deniedForgedToken,
+      input: { ...singleHop, oracle: 'economic_conservation' },
+      expected: 'missing_baseline_readback_record',
+    },
+  ] as const
+  for (const { label, record, input, expected } of cases) {
+    it(label, async () => {
+      const h = seamHarness(record)
+      const out: ProveOut = await h.kernel.prove(input)
       assert.equal(out.confirmed, false)
-      assert.equal(out.reasonCode, expected)
-      // The kernel's prose stays on the agent-facing hint, never in a code slot or telemetry.
-      assert.equal(out.hint, PROSE)
+      assert.equal(out.reasonCode, expected, JSON.stringify(out))
       assert.equal(h.counters.get(`kernel.rejected.${expected}`), 1)
       assert.equal(h.verdicts.length, 1)
       const v = h.verdicts[0]!
       assert.equal(v['rejectedBy'], expected)
       assert.equal(v['reason'], expected)
+      // The kernel's own reason rides the agent-facing hint; its prose never reaches a code slot or telemetry.
+      assert.ok(out.hint, 'kernel reason kept on the hint')
+      if (!MACHINE_CODE_SHAPE.test(out.hint)) {
+        assert.ok(!JSON.stringify(h.verdicts).includes(out.hint), 'kernel prose reached telemetry')
+      }
       assert.ok(!JSON.stringify(h.verdicts).includes(SYNTHETIC_TOKEN))
-      assert.deepEqual(deathMapVerifyHistogram(h.verdicts), [['auth_state_machine', expected, 1]])
+      assert.deepEqual(deathMapVerifyHistogram(h.verdicts), [[input.oracle, expected, 1]])
     })
   }
 
   it('the real kernel clean-twin rejection reports its machine code verbatim (never `redacted`)', async () => {
-    const h = seamHarness()
+    const h = seamHarness(deniedForgedToken)
     const out: ProveOut = await h.kernel.prove(singleHop)
     assert.equal(out.confirmed, false)
     const code = out.reasonCode
     assert.match(code, MACHINE_CODE_SHAPE)
+    assert.ok(!JSON.stringify(h.verdicts).includes(SYNTHETIC_TOKEN))
     assert.deepEqual(deathMapVerifyHistogram(h.verdicts), [['auth_state_machine', code, 1]])
+  })
+
+  it('the settlement code precedence: `:`-bearing code kept whole; prose-only falls back to the host literal', () => {
+    // The exact candidate order `settleSingleHopProve` passes (rejectedBy, modernSaas rejectedBy, reason, failureCode).
+    assert.equal(
+      machineCode('kernel_rejected', 'composite:control_legitimacy', undefined, PROSE, undefined),
+      'composite:control_legitimacy',
+    )
+    assert.equal(machineCode('kernel_rejected', undefined, undefined, PROSE, undefined), 'kernel_rejected')
+    const rejected = {
+      verified: false,
+      outcome: 'rejected',
+      oracleId: 'auth_state_machine',
+      failedStage: 'kernel_prove',
+    }
+    assert.deepEqual(
+      deathMapVerifyHistogram([
+        { ...rejected, rejectedBy: 'composite:control_legitimacy', reason: 'composite:control_legitimacy' },
+        { ...rejected, rejectedBy: 'kernel_rejected', reason: 'kernel_rejected' },
+      ]),
+      [
+        ['auth_state_machine', 'composite:control_legitimacy', 1],
+        ['auth_state_machine', 'kernel_rejected', 1],
+      ],
+    )
   })
 })
 
