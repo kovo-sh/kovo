@@ -36,6 +36,7 @@ import {
   ratchetCopyDefect,
   seedShrinkOnlyCopy,
 } from '../scripts/lib/ratchet-regen-fence.mts'
+import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
 import { IDLE_PROBE, probeFixture } from './helpers/pool-probe-fixture.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -430,4 +431,59 @@ test('seed: two members moving hits into one key compose (base + every delta), n
     ),
   )
   assert.deepEqual(seeded, { counts: { f1: 7 } })
+})
+
+test('a branch deleting a train-owned generated JSON is blamed (exit 1, ledgered on it alone), never a batch infra fault', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'generated-reset-one-sided-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const gate = join(dir, 'gate')
+  const env = {
+    ...hermeticHostEnv(join(dir, 'host'), { KOVO_POOL_OFF: '1' }),
+    KOVO_GATE_STATE_DIR: gate,
+  }
+  const repo = join(dir, 'repo')
+  mkdirSync(join(repo, 'scripts'), { recursive: true })
+  const git = (...args: string[]) => {
+    const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+      cwd: repo,
+      env,
+      encoding: 'utf8',
+    })
+    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
+    return r.stdout.trim()
+  }
+  const commit = (msg: string) => (git('add', '-A'), git('commit', '-qm', msg), git('rev-parse', 'HEAD'))
+  git('init', '-q', '-b', 'main')
+  writeFileSync(join(repo, 'scripts/unwired-baseline.json'), '{}\n')
+  writeFileSync(join(repo, 'other.txt'), 'a\n')
+  const base = commit('base')
+  git('checkout', '-qb', 'agents/ok')
+  writeFileSync(join(repo, 'other.txt'), 'b\n')
+  commit('unrelated edit')
+  git('checkout', '-qb', 'agents/del', base)
+  git('rm', '-q', 'scripts/unwired-baseline.json')
+  commit('delete the train-owned baseline')
+  git('checkout', '-q', '--detach', 'agents/ok') // the composed tip: agents/ok + agents/del, refs untouched
+  git('merge', '-q', '--no-ff', '-m', 'Merge agents/del', 'agents/del')
+  const tip = git('rev-parse', 'HEAD')
+  const reset = join(ROOT, 'scripts/lib/merge-train-generated-reset.mts')
+  const args = ['--repo', repo, '--base', base, '--tip', tip, '--branch', 'agents/ok']
+  const r = spawnSync(process.execPath, [reset, ...args, '--branch', 'agents/del'], {
+    cwd: repo,
+    env,
+    encoding: 'utf8',
+  })
+  assert.equal(r.status, 1, `${r.stdout}\n${r.stderr}`)
+  assert.match(
+    r.stderr,
+    /GENERATED_RESET_FAILED path=scripts\/unwired-baseline\.json reason=tracked only at base: agents\/del deletes it/,
+  )
+  const rows = readFileSync(join(gate, 'dispatch-rejections.jsonl'), 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map(l => JSON.parse(l) as { streams: string[] })
+  assert.deepEqual(
+    rows.map(x => x.streams),
+    [['agents/del']],
+  )
 })

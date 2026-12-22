@@ -117,9 +117,19 @@ type RowReset =
 /** A batch member: its name and the committed head the train merged. */
 type Member = { readonly name: string; readonly sha: string }
 
-/** normalizeGeneratedTip's result: the (possibly new) tip, or an infra fault with the composed tip unnormalized. */
+/**
+ * normalizeGeneratedTip's result: the (possibly new) tip; a `branch_defect` (a deterministic property of the named
+ * `culprits`' own commits, e.g. deleting a train-owned generated JSON: blame them, re-compose the rest); or an infra
+ * fault with the composed tip unnormalized (retriable, nobody blamed).
+ */
 export type GeneratedTip =
   | { readonly kind: 'normalized'; readonly tip: string }
+  | {
+      readonly kind: 'branch_defect'
+      readonly tip: string
+      readonly line: string
+      readonly culprits: readonly [string, ...string[]]
+    }
   | { readonly kind: 'infra_fault'; readonly tip: string; readonly line: string }
 
 type Ctx = {
@@ -435,22 +445,47 @@ const oneLine = (text: string) =>
 export const formatGeneratedResetFailedLine = (path: string, reason: string): string =>
   `${GENERATED_RESET_FAILED_TAG} path=${path} reason=${oneLine(reason)}`
 
-/** Fail closed: the composed tip stays as is; the reason is printed and ledgered for `merge-queue-daemon --status`. */
-function failed(c: Ctx, path: string, reason: string): GeneratedTip {
+/** Print + ledger one GENERATED_RESET_FAILED line naming `streams` for `merge-queue-daemon --status`. */
+function ledgerFailure(c: Ctx, path: string, reason: string, streams: readonly string[]): string {
   const line = formatGeneratedResetFailedLine(path, reason)
   say(line)
   const dir = resolveKovoStatePath('gate', c.env as NodeJS.ProcessEnv)
   const code = appendDispatchRejection(dir, {
     ts: new Date().toISOString(),
-    stream: c.branches.join(','),
-    streams: [...c.branches],
+    stream: streams.join(','),
+    streams: [...streams],
     reason: line,
     file: path,
     where: 'merge-train',
     tip: c.tip,
   })
   if (code !== null) say(`GENERATED_RESET_LEDGER_WRITE_FAILED dir=${dir} error=${code}`)
-  return { kind: 'infra_fault', tip: c.tip, line }
+  return line
+}
+
+/** Fail closed: the composed tip stays as is; the reason is printed and ledgered, nobody blamed (retriable). */
+function failed(c: Ctx, path: string, reason: string): GeneratedTip {
+  return { kind: 'infra_fault', tip: c.tip, line: ledgerFailure(c, path, reason, c.branches) }
+}
+
+/**
+ * A train-owned row tracked on one side only: the members whose own commits (vs their fork point from `c.base`) removed
+ * the file (`tracked only at base`) or added it (`tracked only at tip`) own it deterministically, so they are blamed
+ * and the rest re-compose without them. No such member (the one-sided copy came from elsewhere) stays an infra fault.
+ */
+function oneSided(c: Ctx, path: string, side: 'base' | 'tip'): GeneratedTip {
+  const reason = `tracked only at ${side}`
+  const culprits = c.members.flatMap(m => {
+    const fork = gitOut(c.repo, ['merge-base', c.base, m.sha], c.env).trim()
+    const atFork = blobAt(c.repo, fork, path, c.env) !== null
+    const atHead = blobAt(c.repo, m.sha, path, c.env) !== null
+    return (side === 'base' ? atFork && !atHead : !atFork && atHead) ? [m.name] : []
+  })
+  const [first, ...rest] = culprits
+  if (first === undefined) return failed(c, path, reason)
+  const verb = side === 'base' ? 'deletes' : 'adds'
+  const line = ledgerFailure(c, path, `${reason}: ${culprits.join(',')} ${verb} it`, culprits)
+  return { kind: 'branch_defect', tip: c.tip, line, culprits: [first, ...rest] }
 }
 
 /** Reset + rebuild every touched row in a worktree of the tip; the new tip sha (or `c.tip` when nothing changed). */
@@ -460,7 +495,7 @@ function normalizeIn(c: Ctx, wt: string, rows: readonly RegistryRow[]): Generate
   )
   for (const [r, b, t] of copies)
     if (b === null || t === null)
-      return failed(c, r.path, `tracked only at ${b === null ? 'tip' : 'base'}`)
+      return oneSided(c, r.path, b === null ? 'tip' : 'base')
   linkWorktreeDeps(c.repo, wt)
   const refusedRows: string[] = []
   for (const [r, b, t] of copies) {
@@ -510,7 +545,8 @@ function foldRebuilt(
 /**
  * merge-batch buildTip's final pass over the composed `tip` of `branches` on `base`: the tip with every train-owned
  * generated JSON the batch edited reset to base and rebuilt (folded into the tip), `tip` itself when nothing changed,
- * or an `infra_fault` (ledgered; `tip` unnormalized) the caller settles as a retriable infra fault. `env` carries
+ * a `branch_defect` (ledgered) the caller blames on its culprits, or an `infra_fault` (ledgered; `tip` unnormalized) the
+ * caller settles as a retriable infra fault. `env` carries
  * the train's commit identity.
  */
 export function normalizeGeneratedTip(opts: {
@@ -619,7 +655,18 @@ function main(argv: readonly string[]): number {
     tipOwner: 'branch',
   })
   process.stdout.write(`${out.tip}\n`)
-  return out.kind === 'normalized' ? 0 : outcomeExitCode(faultOutcome('setup', out.line))
+  switch (out.kind) {
+    case 'normalized':
+      return 0
+    case 'branch_defect':
+      return 1 // the branch's own deterministic defect: a verdict, never a retriable fault
+    case 'infra_fault':
+      return outcomeExitCode(faultOutcome('setup', out.line))
+    default: {
+      const never: never = out
+      throw new Error(`unknown generated reset ${JSON.stringify(never)}`)
+    }
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
