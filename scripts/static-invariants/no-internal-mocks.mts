@@ -40,7 +40,6 @@ export const INTERNAL_MOCK_BASELINE: Readonly<Record<string, number>> = {
   'esa-atomic-sink-drain-and-abort-race': 2,
   'host-receipt-oob-and-actor-provenance': 1,
   'persona-auth-session-hardening': 2,
-  'prove-ergonomics-diagnostics': 1,
   'prove-host-decisive-probe-receipt-attribution': 2,
   'prove-host-ergonomics-settlement': 1,
   'prove-reason-code-telemetry-preservation': 1,
