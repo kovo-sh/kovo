@@ -1,13 +1,11 @@
 // @kernel
 /**
  * C-BIND-1 evidence-binding matrix: one bound and one unbound case per dimension through `bindEvidence`, including
- * anonymous 401 vs principal, route-template vs exact id, a different GraphQL operation on the same path, and a missing
- * baseline. Unobserved facts and an empty requirement list fail closed.
+ * anonymous 401 vs principal, route-template vs exact id, and a different GraphQL operation on the same path.
+ * Unobserved facts and an empty requirement list fail closed.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { HostTranscriptEntry } from '../src/server/composite-receipt.ts'
-import type { ControlTargetBindingContext } from '../src/server/composite-terminal.ts'
 import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { targetsExactObject } from '../src/server/kernel/oracles/tenancy-secondary-fk.ts'
@@ -19,7 +17,6 @@ import {
   type EvidenceBindingRequirement,
   type RecordedRequest,
 } from '../src/server/kernel/support/evidence-binding.ts'
-import type { HydratableEntry } from '../src/server/v8-oracle-hydrate.ts'
 
 const ORIGIN = 'https://app.example.test'
 const OBJECT_ID = 'item-4821'
@@ -48,34 +45,6 @@ const canaryEx = (path: string): TenancyCanaryExchange => ({
   actorTenant: 'tenant-b',
 })
 
-const transcript = (
-  exchangeId: string,
-  method: string,
-  pathAndQuery: string,
-  status: number,
-  timestampMs: number,
-  json: unknown,
-  entityId?: string,
-): HydratableEntry & HostTranscriptEntry =>
-  ({
-    exchangeId,
-    origin: ORIGIN,
-    seq: timestampMs,
-    timestampMs,
-    actorPersona: 'owner',
-    ...(entityId ? { entityId } : {}),
-    step: {
-      arm: 'probe',
-      method,
-      pathAndQuery,
-      status,
-      actor: { handle: 'owner', role: 'member', tenant: 'tenant-a' },
-      json,
-      body: JSON.stringify(json),
-      requestHeaders: { 'content-type': 'application/json' },
-    },
-  }) as unknown as HydratableEntry & HostTranscriptEntry
-
 const gql = (query: string): RecordedRequest => ({
   origin: ORIGIN,
   method: 'POST',
@@ -100,50 +69,6 @@ describe('bindEvidence dimension matrix (@kernel)', () => {
     assert.equal(one(req('/api/items/item-9999', OBJECT_ID)), 'object_not_exact')
     assert.equal(one(req(`/api/items/${OBJECT_ID}`, null)), 'unobserved_fact')
     assert.equal(one(req(`/api/items/${OBJECT_ID}`, '  ')), 'unobserved_fact')
-  })
-
-  it('object (terminal control): the control binds only to the same concrete entity', () => {
-    const ref = transcript(
-      'ref',
-      'GET',
-      `/api/items/${OBJECT_ID}`,
-      200,
-      3000,
-      { id: OBJECT_ID },
-      OBJECT_ID,
-    )
-    const ctx = (entries: HostTranscriptEntry[]): ControlTargetBindingContext => ({
-      hasExplicitVerifiedTermEdge: false,
-      entriesById: new Map(entries.map(e => [e.exchangeId, e])),
-      attackerTenants: new Set(['tenant-b']),
-    })
-    const req = (control: HostTranscriptEntry): EvidenceBindingRequirement => ({
-      dimension: 'object',
-      via: 'terminal_control',
-      claim: ref,
-      citation: control,
-      context: ctx([ref, control]),
-    })
-    const same = transcript(
-      'ctl',
-      'GET',
-      `/api/items/${OBJECT_ID}`,
-      403,
-      2000,
-      { error: 'forbidden' },
-      OBJECT_ID,
-    )
-    const sibling = transcript(
-      'sib',
-      'GET',
-      '/api/items/item-9999',
-      403,
-      2000,
-      { error: 'forbidden' },
-      'item-9999',
-    )
-    assert.equal(one(req(same)), 'bound')
-    assert.equal(one(req(sibling)), 'object_not_exact')
   })
 
   it('principal: same credential fingerprint binds; an anonymous 401 or another principal does not', () => {
@@ -410,37 +335,6 @@ describe('bindEvidence dimension matrix (@kernel)', () => {
       !gap.bound && gap.kind === 'missing' && gap.missingEvidence === 'observed_origin_fact',
     )
     assert.equal(evidenceBindingRejectSuffix(gap), 'origin_unobserved')
-  })
-
-  it('delta: a bound readback bracketing a pre-probe baseline binds; a missing baseline or unrelated readback does not', () => {
-    const path = `/api/items/${OBJECT_ID}`
-    const baseline = transcript('pre', 'GET', path, 200, 1000, { id: OBJECT_ID, name: 'before' })
-    const probe = transcript('probe', 'PATCH', path, 200, 2000, { ok: true })
-    const readback = transcript('rb', 'GET', path, 200, 3000, { id: OBJECT_ID, name: 'after' })
-    const unchanged = transcript('rb-same', 'GET', path, 200, 3000, {
-      id: OBJECT_ID,
-      name: 'before',
-    })
-    const unrelated = transcript('rb-other', 'GET', '/api/orders/item-9999', 200, 3000, {
-      id: 'item-9999',
-    })
-    const req = (
-      citation: HydratableEntry,
-      entries: HydratableEntry[],
-    ): EvidenceBindingRequirement => ({
-      dimension: 'delta',
-      claim: probe,
-      citation,
-      entriesById: new Map(entries.map(e => [e.exchangeId, e])),
-    })
-    assert.equal(one(req(readback, [baseline, probe, readback])), 'bound')
-    assert.equal(one(req(readback, [probe, readback])), 'absent_baseline_delta')
-    assert.equal(one(req(unchanged, [baseline, probe, unchanged])), 'absent_baseline_delta')
-    assert.equal(one(req(unrelated, [baseline, probe, unrelated])), 'readback_unbound')
-    assert.equal(
-      one({ ...req(readback, [baseline, probe, readback]), citation: null }),
-      'unobserved_fact',
-    )
   })
 
   it('fails closed on an empty requirement list and reports the first unbound dimension', () => {

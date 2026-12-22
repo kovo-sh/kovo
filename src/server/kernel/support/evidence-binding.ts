@@ -8,7 +8,6 @@
  *   - `principal`    the same credential fingerprint (or host-attested actor id); an anonymous exchange binds none;
  *   - `operation`    the same decoded operation (opId on single-endpoint GraphQL / JSON-RPC / tRPC / Socket.IO / Next);
  *   - `requestPlane` header parity apart from credentials and volatile transport headers;
- *   - `delta`        a bound readback bracketing a pre-probe baseline delta; an absent baseline is never a delta;
  *   - `origin`       the same normalized http(s) origin (for citations that carry no decodable request, e.g. browser
  *                    navigations or host-projected flow facts); an unparseable origin is unobserved.
  *
@@ -17,18 +16,8 @@
  * It owns no matching logic: every dimension delegates to the existing kernel binding helper. A `null` fact means the
  * host did not observe it (including a codec sentinel opId) and always fails closed as unbound. Pure and synchronous.
  */
-import type { HostTranscriptEntry } from '../../composite-receipt.ts'
-import {
-  matchesBoundTerminalControl,
-  type ControlTargetBindingContext,
-} from '../../composite-terminal.ts'
 import type { DecodedRequest } from '../../protocol/operation-ir.ts'
 import { parseQueryPairs } from '../evidence-view/wire-completeness.ts'
-import type { HydratableEntry } from '../../v8-oracle-hydrate.ts'
-import {
-  hasBracketingBaselineDelta,
-  isReadbackBoundToTarget,
-} from '../invariants/crypto-forgery.ts'
 import { sameImpactTarget, type BindingStep } from '../invariants/impact-step-binding.ts'
 import { normalizeHttpOrigin } from './host-exchange-witness.ts'
 import type { OracleExchangeLike } from '../fact-graph/oracle-fact-adapter.ts'
@@ -82,13 +71,6 @@ export type EvidenceBindingRequirement =
     }
   | {
       readonly dimension: 'object'
-      readonly via: 'terminal_control'
-      readonly claim: HostTranscriptEntry | null
-      readonly citation: HostTranscriptEntry | null
-      readonly context: ControlTargetBindingContext
-    }
-  | {
-      readonly dimension: 'object'
       readonly via: 'impact_step'
       readonly claim: BindingStep | null
       readonly citation: BindingStep | null
@@ -109,12 +91,6 @@ export type EvidenceBindingRequirement =
       readonly dimension: 'operation'
       readonly claim: DecodedRequest | null
       readonly citation: DecodedRequest | null
-    }
-  | {
-      readonly dimension: 'delta'
-      readonly claim: HydratableEntry | null
-      readonly citation: HydratableEntry | null
-      readonly entriesById: ReadonlyMap<string, HydratableEntry>
     }
   | {
       readonly dimension: 'origin'
@@ -208,9 +184,7 @@ function unboundReason(r: EvidenceBindingRequirement): EvidenceUnboundReason | n
         return r.targetsObject(r.citation, id) ? null : 'object_not_exact'
       }
       if (!r.claim || !r.citation) return 'unobserved_fact'
-      if (r.via === 'impact_step')
-        return sameImpactTarget(r.citation, r.claim) ? null : 'object_not_exact'
-      return matchesBoundTerminalControl(r.citation, r.claim, r.context) ? null : 'object_not_exact'
+      return sameImpactTarget(r.citation, r.claim) ? null : 'object_not_exact'
     }
     case 'principal': {
       if ('via' in r) {
@@ -233,12 +207,6 @@ function unboundReason(r: EvidenceBindingRequirement): EvidenceUnboundReason | n
       if (!isObservedOperation(r.claim) || !isObservedOperation(r.citation))
         return 'unobserved_fact'
       return operationsAgree(r.claim, r.citation) ? null : 'operation_mismatch'
-    case 'delta':
-      if (!r.claim || !r.citation) return 'unobserved_fact'
-      if (!isReadbackBoundToTarget(r.citation, r.claim)) return 'readback_unbound'
-      return hasBracketingBaselineDelta(r.citation, r.claim, r.entriesById)
-        ? null
-        : 'absent_baseline_delta'
     case 'origin': {
       const claimed = normalizeHttpOrigin(r.claim),
         cited = normalizeHttpOrigin(r.citation)
