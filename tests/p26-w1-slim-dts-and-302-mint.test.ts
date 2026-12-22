@@ -13,7 +13,10 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
-import type { MintedCanaryInput, RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
+import type {
+  MintedCanaryInput,
+  RawFactExchangeInput,
+} from '../src/server/kernel/fact-graph/types.ts'
 import {
   evaluateFieldScopeRls,
   type FieldScopeRlsClaim,
@@ -65,6 +68,9 @@ const mintOf = (t: Transcript): RawFactExchangeInput => {
   const id = t.mintedCanaries[0]!.mintExchangeId
   return t.exchanges.find(x => x.exchangeId === id)!
 }
+/** The bare typed-outcome PRG shape (`status` is optional on a raw transcript row, required on an outcome). */
+const isPrg = (x: RawFactExchangeInput): boolean =>
+  exchangeIsPostRedirectGet({ ...x, status: x.status ?? null })
 const fsSide = (p: Pin, side: 'fp' | 'tp') => p.fieldScopePins.find(x => x.side === side)!
 const ibSide = (p: Pin, confirmed: boolean) =>
   p.identityBinding.cases.find(x => x.expected.confirmed === confirmed)!
@@ -82,7 +88,9 @@ describe('slim /kovo-shared/kovo.d.ts member index', () => {
   })
 
   it('declares exactly the live kovo.* members, one line each, with their exact types', () => {
-    const body = slim.slice(slim.indexOf('interface KovoSandbox {\n') + 'interface KovoSandbox {\n'.length)
+    const body = slim.slice(
+      slim.indexOf('interface KovoSandbox {\n') + 'interface KovoSandbox {\n'.length,
+    )
     const lines = body.slice(0, body.indexOf('\n}')).split('\n')
     const want = Object.entries(SDK_SURFACE_SPEC.members).map(
       ([name, m]) => `  readonly ${name}${m.optional ? '?' : ''}: ${m.type}`,
@@ -108,13 +116,13 @@ describe('field_scope_rls: 302 / 303 PRG canary mint', () => {
     const fp = fsSide(GET_PIN, 'fp')
     const mint = mintOf(fp.input)
     assert.equal(mint.method, 'GET')
-    assert.equal(exchangeIsPostRedirectGet(mint), true)
+    assert.equal(isPrg(mint), true)
     assert.equal(fieldScope(fp.input).rejectedBy, 'canary_mint_unbound')
   })
 
   it('FP 2: a canonical-path bounce POST /x -> 302 /en/x never mints', () => {
     const fp = fsSide(CANONICAL_PIN, 'fp')
-    assert.equal(exchangeIsPostRedirectGet(mintOf(fp.input)), false)
+    assert.equal(isPrg(mintOf(fp.input)), false)
     assert.equal(fieldScope(fp.input).rejectedBy, 'canary_mint_unbound')
   })
 
@@ -151,7 +159,7 @@ describe('identity_binding: 302 / 303 PRG canary mint', () => {
       assert.equal(identity(fp).rejectedBy, fp.expected.rejectedBy, fp.id)
       assert.equal(fp.expected.rejectedBy, 'canary_mint_unbound')
     }
-    assert.equal(exchangeIsPostRedirectGet(mintOf(ibSide(GET_PIN, false))), true)
+    assert.equal(isPrg(mintOf(ibSide(GET_PIN, false))), true)
   })
 
   it('a form POST -> 302 mint is admitted but still needs the in-place displacement witness', () => {
@@ -166,7 +174,10 @@ describe('identity_binding: 302 / 303 PRG canary mint', () => {
           ...rest,
           method: 'POST',
           pathAndQuery: '/me/profile',
-          requestHeaders: { ...x.requestHeaders, 'content-type': 'application/x-www-form-urlencoded' },
+          requestHeaders: {
+            ...x.requestHeaders,
+            'content-type': 'application/x-www-form-urlencoded',
+          },
           requestBody: `bio=${tp.claim.canary}`,
           status: 302,
           responseHeaders: { location: '/me' },

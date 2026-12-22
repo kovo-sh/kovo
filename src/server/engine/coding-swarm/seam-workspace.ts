@@ -191,7 +191,11 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
       }
       // SDK v2 entry points: `/kovo-shared/kovo.d.ts` (compact member index over `kovo-sdk/kovo.d.ts`) + the topic
       // docs `/kovo-shared/docs/*.md`.
-      writeFileAtomic(join(dir.sharedDir, KOVO_SDK_DTS_FILE), renderSlimKovoSdkDts(), SHARED_FILE_MODE)
+      writeFileAtomic(
+        join(dir.sharedDir, KOVO_SDK_DTS_FILE),
+        renderSlimKovoSdkDts(),
+        SHARED_FILE_MODE,
+      )
       const docsDir = join(dir.sharedDir, PROVE_SDK_DOCS_DIRNAME)
       mkdirShared(docsDir)
       for (const doc of renderProveSdkDocs())

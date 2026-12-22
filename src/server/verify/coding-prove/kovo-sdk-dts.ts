@@ -19,7 +19,11 @@ import { modeRoles } from './prove-explicit-binding-keys.ts'
 import { SDK_SURFACE_SPEC, unionOf, type SdkMintSpec } from './sdk-surface-spec.ts'
 import { KOVO_CROSS_SITE_DECLARATIONS } from './sdk-cross-site-spec.ts'
 import { KOVO_TARGET_LOGS_DECLARATIONS } from './sdk-logs-spec.ts'
-import { KOVO_PAGE_DECLARATIONS, PROVE_SDK_DOCS_DIRNAME, renderProveSdkDocs } from './prove-sdk-docs.ts'
+import {
+  KOVO_PAGE_DECLARATIONS,
+  PROVE_SDK_DOCS_DIRNAME,
+  renderProveSdkDocs,
+} from './prove-sdk-docs.ts'
 import { KOVO_AUTH_JAR_DECLARATIONS } from './prove-auth-jar-transition.ts'
 
 const docComment = (lines: readonly string[], indent = ''): string =>
@@ -197,7 +201,9 @@ export function renderSlimKovoSdkDts(): string {
       `Oracle contracts: /kovo-sdk/${KOVO_SDK_ORACLE_DOCS_DIR}/<oracle>.md. Run every script with ONE command:`,
       `  kovo-run ${renderKovoRunArgs()} <<'EOF' ... EOF`,
       `\`kovo.mint(kind, opts?)\` kinds: ${Object.keys(SDK_SURFACE_SPEC.mints).join(', ')}.`,
-      `Typed mints: ${Object.keys(SDK_SURFACE_SPEC.typedMints).map(t => `kovo.mint.${t}()`).join(', ')}.`,
+      `Typed mints: ${Object.keys(SDK_SURFACE_SPEC.typedMints)
+        .map(t => `kovo.mint.${t}()`)
+        .join(', ')}.`,
     ]),
     'export {}',
     '',

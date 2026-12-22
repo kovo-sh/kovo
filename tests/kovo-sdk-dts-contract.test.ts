@@ -284,7 +284,10 @@ describe('kovo.d.ts proof-script SDK contract', () => {
     const drifted = slim.replace('  readonly origin: string\n', '  readonly origin: number\n')
     assert.notEqual(drifted, slim)
     const errors = compile({ ...files, [index]: drifted, '/work/proof.ts': script })
-    assert.ok(errors.some(e => e.includes("Subsequent property declarations must have the same type")), errors.join('\n'))
+    assert.ok(
+      errors.some(e => e.includes('Subsequent property declarations must have the same type')),
+      errors.join('\n'),
+    )
   })
 
   it('declares kovo as an ambient global visible to ES-module proof scripts under --strict', () => {
@@ -490,7 +493,10 @@ describe('kovo.d.ts proof-script SDK contract', () => {
       const res = await ws.sandbox.execBash({ command: 'cat "$KOVO_SHARED/kovo-sdk/kovo.d.ts"' })
       assert.equal(res.stdout, dts)
       // `/kovo-shared/kovo.d.ts` is the compact member index over the full file above.
-      assert.equal(readFileSync(join(ws.shared.hostDir, 'kovo.d.ts'), 'utf8'), renderSlimKovoSdkDts())
+      assert.equal(
+        readFileSync(join(ws.shared.hostDir, 'kovo.d.ts'), 'utf8'),
+        renderSlimKovoSdkDts(),
+      )
       await ws.release()
       await sandbox.dispose()
     })
