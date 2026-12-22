@@ -8,16 +8,21 @@ import type { KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
 import type { MountPrefixEvidence } from '../../core/url/mount-prefix.ts'
 import { opPathsOf } from './route-mount-prefix.ts'
 
-/** The boot evidence sources: the operator target URL, the Phase-0 vault frames, and the floor's live `2xx` ops. */
+/**
+ * The boot evidence sources: the operator target URL, the Phase-0 vault frames, the floor's live `2xx` ops, and the
+ * health pathname a host health check saw the target origin answer on (`originBootFactsOf`; `null`: none recorded).
+ */
 export interface BootMountEvidenceInput {
   readonly target: string
   readonly vault: Pick<KovoScanRuntime['vault'], 'listTemplates' | 'listConcreteGets'>
   readonly ok2xxOps: Iterable<string>
+  readonly healthPath: string | null
 }
 
 /**
  * `live_shape` evidence: the floor's `2xx` op paths, the vault's wire templates, and the vault-attested concrete `2xx`
- * GETs on the target's origin (`pathAndQuery`); plus the target URL's own pathname (`target_path`) when it is not `/`.
+ * GETs on the target's origin (`pathAndQuery`); plus the target URL's own pathname (`target_path`) when it is not `/`,
+ * and the recorded health pathname (`health_path`) when it is not `/`.
  */
 export function bootMountEvidenceOf(i: BootMountEvidenceInput): MountPrefixEvidence[] {
   const target = new URL(i.target)
@@ -32,5 +37,8 @@ export function bootMountEvidenceOf(i: BootMountEvidenceInput): MountPrefixEvide
   return [
     ...[...new Set(live)].map(path => ({ kind: 'live_shape' as const, path })),
     ...(target.pathname === '/' ? [] : [{ kind: 'target_path' as const, path: target.pathname }]),
+    ...(i.healthPath === null || i.healthPath === '/'
+      ? []
+      : [{ kind: 'health_path' as const, path: i.healthPath }]),
   ]
 }
