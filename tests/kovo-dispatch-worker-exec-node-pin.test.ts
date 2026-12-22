@@ -8,11 +8,20 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { runWorkerExec } from '../scripts/kovo-dispatch.mjs'
 import {
   NODE_RUNTIME_MISMATCH,
   NODE_RUNTIME_MISMATCH_EXIT,
 } from '../scripts/lib/node-runtime-pin.mts'
+
+type Sink = { write: (s: string) => boolean }
+const { runWorkerExec } = (await import(
+  new URL('../scripts/kovo-dispatch.mjs', import.meta.url).href
+)) as {
+  runWorkerExec: (
+    argv: string[],
+    deps: Record<string, unknown> & { stdout: Sink; stderr: Sink },
+  ) => Promise<number>
+}
 
 const BASE = 'a'.repeat(40)
 const OFF_PIN = { version: 'v0.0.1', execPath: '/nonexistent/node-off-pin/bin/node' }
