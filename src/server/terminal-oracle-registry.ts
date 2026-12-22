@@ -6,7 +6,6 @@ import { createHash } from 'node:crypto'
 import {
   compositeProofReceiptSchema,
   registerDefaultCompositeOracleEvaluator,
-  singleReceiptToComposite,
   verifyCompositeReceipt,
   verifyHostRecordSignature,
   type CompositeOracleEvaluator,
@@ -15,7 +14,6 @@ import {
   type CompositeVerifyOptions,
   type HostSignableRecord,
   type HostSignedTranscript,
-  type ReplayMode,
 } from './composite-receipt.ts'
 import type { HostFactLog } from './host-fact-log.ts'
 import { assessHostFactCredit, sealHostFactEvidence } from './host-fact-evidence-view.ts'
@@ -111,7 +109,6 @@ export type TerminalOraclePointerRef =
       receipt: ProofReceipt | unknown
       armOverrides?: ReadonlyMap<string, ImpactStep['arm']>
       evidenceRoleOverrides?: ReadonlyMap<string, string>
-      enforceCompositeEnvelope?: boolean
     }
   | {
       kind: 'v8_family'
@@ -133,7 +130,6 @@ export interface TerminalOraclePolicyContext {
   benchmarkMode?: boolean
   requireCleanSessionFlag?: boolean
   allowedExchangeIds?: ReadonlySet<string>
-  replayMode?: ReplayMode
   strictHostDerivation?: boolean
   /** `| undefined`: nested receipt sanitization overrides an inherited value with explicit `undefined`. */
   trustedOracleEvents?: readonly string[] | undefined
@@ -252,14 +248,13 @@ const rejectSingleHop = (
 const singleHopResult = (
   familyOrRule: ReceiptVerification['rule'],
   singleHop: ReceiptVerification,
-  composite?: CompositeReceiptVerification,
 ): TerminalOracleResult => ({
-  confirmed: composite ? composite.confirmed && singleHop.confirmed : singleHop.confirmed,
+  confirmed: singleHop.confirmed,
   kind: 'single_hop',
   familyOrRule,
-  reason: composite && !composite.confirmed ? composite.reason : singleHop.reason,
+  reason: singleHop.reason,
   singleHop,
-  ...opt({ composite, evidence: singleHop.evidence }),
+  ...opt({ evidence: singleHop.evidence }),
 })
 
 const rejectV8 = (
@@ -880,34 +875,6 @@ function gateConfirmedComposite(
   return composite
 }
 
-/** 1-node envelope leaf projection: a composite-gate rejection never surfaces a stale `confirmed: true` leaf. */
-function envelopeSingleHopVerification(
-  compRes: CompositeReceiptVerification,
-  canonical: ProofReceipt,
-  rule: ReceiptVerification['rule'],
-): ReceiptVerification {
-  const leaf: ReceiptVerification = compRes.terminalVerification ?? {
-    confirmed: compRes.confirmed,
-    vulnClass: canonical.vulnClass,
-    rule,
-    reason: compRes.reason,
-    observed: canonical.claimedDelta,
-    expected: 'host-custody verified single-hop composite envelope',
-    ...opt({ evidence: compRes.evidence }),
-  }
-  if (compRes.confirmed || !leaf.confirmed) return leaf
-  return {
-    ...leaf,
-    confirmed: false,
-    reason: compRes.reason,
-    failureCode: 'oracle_disagreement',
-    evidence: {
-      ...(leaf.evidence ?? {}),
-      rejectedBy: compRes.rejectedBy ?? `composite_${compRes.failedStage ?? 'receipt'}`,
-    },
-  }
-}
-
 export class UnregisteredTerminalOracleError extends Error {
   constructor(message: string) {
     super(message)
@@ -1090,13 +1057,12 @@ function buildCompositeVerifyOptions(
   policy: TerminalOraclePolicyContext,
   factLog: HostFactLog,
   oracleEvaluator: CompositeOracleEvaluator,
-  includeSigningKey: boolean,
 ): CompositeVerifyOptions {
   return {
     ...(policy.compositeOptions ?? {}),
     oracleEvaluator,
     ...opt({
-      signingKey: includeSigningKey ? policy.signingKey : undefined,
+      signingKey: policy.signingKey,
       attackerPersonas: policy.attackerPersonas,
       forbiddenShortcutPersonas: policy.forbiddenShortcutPersonas,
     }),
@@ -1167,36 +1133,6 @@ export class TerminalOracleRegistry {
   }
   claimEvaluatorSpecsFor(kind: OracleClaimKind): readonly string[] {
     return getRegisteredClaimEvaluatorSpecs(kind)
-  }
-
-  private envelopeEmbeddedEvaluator(
-    pointerRef: Extract<TerminalOraclePointerRef, { kind: 'single_hop' }>,
-    policyContext: TerminalOraclePolicyContext,
-    effectivePolicy: TerminalOraclePolicyContext,
-  ): CompositeOracleEvaluator {
-    const embeddedPolicy: TerminalOraclePolicyContext = {
-      ...effectivePolicy,
-      strictHostDerivation: true,
-      derivedCredentialProvenance: undefined,
-    }
-    const overrides = opt({
-      armOverrides: pointerRef.armOverrides,
-      evidenceRoleOverrides: pointerRef.evidenceRoleOverrides,
-    })
-    return {
-      evaluate: (fl, ref, ctx) =>
-        ref.kind === 'single_hop'
-          ? this.evaluate(
-              fl,
-              { kind: 'single_hop', receipt: ref.receipt, ...overrides },
-              embeddedPolicy,
-            )
-          : this.evaluate(fl, ref, {
-              ...(ctx ?? {}),
-              ...opt({ signingKey: policyContext.signingKey }),
-              strictHostDerivation: true,
-            }),
-    }
   }
 
   private assertBoundCompositeEvaluator(policyContext: TerminalOraclePolicyContext): void {
@@ -1275,7 +1211,7 @@ export class TerminalOracleRegistry {
         verifyCompositeReceipt(
           sanitized.receipt,
           hostTranscript,
-          buildCompositeVerifyOptions(policyContext, factLog, this, true),
+          buildCompositeVerifyOptions(policyContext, factLog, this),
         ),
       )
       return {
@@ -1320,43 +1256,6 @@ export class TerminalOracleRegistry {
       throw new UnregisteredTerminalOracleError(
         `Single-hop rule "${rule}" is not registered in TerminalOracleRegistry (fail-closed; no unsanitized fallback).`,
       )
-    }
-
-    if (pointerRef.enforceCompositeEnvelope) {
-      this.assertBoundCompositeEvaluator(policyContext)
-      const envCustodyErr = checkHostCustodySignatures(
-        receipt,
-        factLog.toHostSignedTranscript(),
-        policyContext,
-      )
-      if (envCustodyErr) {
-        return singleHopResult(
-          rule,
-          rejectSingleHop(
-            receipt.vulnClass,
-            rule,
-            envCustodyErr,
-            receipt.claimedDelta,
-            'host-custody verified transcript records',
-          ),
-        )
-      }
-      const canonical = sanitizeSingleHopReceiptForHostCustody(receipt, factLog, policyContext)
-      const wrapped = singleReceiptToComposite(canonical, {
-        ...opt({ replayMode: policyContext.replayMode }),
-        ...def({ benchmarkMode: policyContext.benchmarkMode }),
-      })
-      const compRes = verifyCompositeReceipt(
-        wrapped,
-        hostTranscript,
-        buildCompositeVerifyOptions(
-          policyContext,
-          factLog,
-          this.envelopeEmbeddedEvaluator(pointerRef, policyContext, effectivePolicy),
-          false,
-        ),
-      )
-      return singleHopResult(rule, envelopeSingleHopVerification(compRes, canonical, rule), compRes)
     }
 
     return singleHopResult(rule, handler(factLog, receipt, hostTranscript, effectivePolicy))

@@ -30,6 +30,7 @@ import {
   type ScriptProofExchange,
 } from '../src/server/proof-receipt.ts'
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
+import { oneHopComposite } from './helpers/single-hop-envelope.ts'
 import {
   REGISTERED_V8_ORACLE_FAMILIES,
   SINGLE_HOP_ORACLE_RULES,
@@ -178,7 +179,7 @@ test('TerminalOracleRegistry: dispatches single-hop ProofReceipt rules (incl. 1-
   assert.equal(formRes.confirmed, true, formRes.reason)
   assert.equal(formRes.familyOrRule, 'boolean')
 
-  // 3b. Single-hop auth_bypass routed through 1-hop CompositeProofReceipt envelope custody boundary
+  // 3b. Single-hop auth_bypass routed through the 1-hop CompositeProofReceipt custody boundary
   const authLog = new HostFactLog()
   authLog.recordExchange({
     seq: 1, exchangeId: 'auth-ctl', arm: 'control', method: 'GET', origin: ORIGIN, pathAndQuery: '/api/v1/admin/settings',
@@ -195,11 +196,7 @@ test('TerminalOracleRegistry: dispatches single-hop ProofReceipt rules (incl. 1-
     exchangeIds: ['auth-ctl', 'auth-prb'],
     claimedDelta: 'Forged token bypassed protected route returning account records.',
   })
-  const authEnvRes = registry.evaluate(authLog, {
-    kind: 'single_hop',
-    receipt: authReceipt,
-    enforceCompositeEnvelope: true,
-  })
+  const authEnvRes = registry.evaluate(authLog, { kind: 'composite', receipt: oneHopComposite(authReceipt) })
   assert.equal(authEnvRes.confirmed, true, authEnvRes.reason)
   assert.ok(authEnvRes.composite?.confirmed)
 

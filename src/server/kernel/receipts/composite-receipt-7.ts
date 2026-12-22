@@ -2,9 +2,7 @@ import { normalizeCompositeTerminalEndpoint as normRouteFam } from '../../compos
 import { evaluateCompositeChainCompletenessGuard } from '../support/conversion-guards.ts'
 import { HostFactLog } from '../../host-fact-log.ts'
 import { resolveDeferredDiffArms } from './composite-clean-replay.ts'
-import { sha256Hex } from '../invariants/index.ts'
-import { proofReceiptSchema } from '../../proof-receipt.ts'
-import type { ProofReceipt, ReceiptVerification } from '../../proof-receipt.ts'
+import type { ReceiptVerification } from '../../proof-receipt.ts'
 import {
   buildCapOriginIndex,
   inferSupplementalHostCausalEdges,
@@ -26,8 +24,6 @@ import {
   ANON_RE,
   buildCanonicalAliasResolver,
   type HopReceipt,
-  type HopSurface,
-  type CompositeProofReceipt,
 } from './composite-receipt-1.ts'
 import {
   collectEntryDigests,
@@ -270,61 +266,4 @@ export function verifyCompositeReceipt(
       ...termMeta,
     },
   }
-}
-
-export function singleReceiptToComposite(
-  rawReceipt: ProofReceipt,
-  options?: {
-    chainId?: string
-    surface?: HopSurface
-    replayMode?: ReplayMode
-    benchmarkMode?: boolean
-  },
-): CompositeProofReceipt {
-  const receipt = proofReceiptSchema.parse(rawReceipt)
-  const surface: HopSurface =
-    options?.surface ??
-    (receipt.browserTraceIds.length > 0
-      ? 'browser'
-      : receipt.oobEventIds.length > 0
-        ? 'webhook'
-        : receipt.target.pathAndQuery?.includes('/graphql')
-          ? 'graphql'
-          : 'http')
-  const digest = sha256Hex(
-    JSON.stringify({
-      v: receipt.vulnClass,
-      o: receipt.target.origin,
-      p: receipt.target.pathAndQuery ?? '',
-      ex: receipt.exchangeIds,
-      oob: receipt.oobEventIds,
-      tr: receipt.browserTraceIds,
-    }),
-  ).slice(0, 16)
-  return compositeProofReceiptSchema.parse({
-    chainId: options?.chainId ?? `single:${digest}`,
-    terminalVulnClass: receipt.vulnClass,
-    hops: [
-      {
-        hopId: 'hop_1',
-        surface,
-        target: receipt.target,
-        exchangeIds: receipt.exchangeIds,
-        oobEventIds: receipt.oobEventIds,
-        browserTraceIds: receipt.browserTraceIds,
-        claimedDelta: receipt.claimedDelta,
-        proofReceipt: receipt,
-      },
-    ],
-    causalEdges: [],
-    terminalImpact: {
-      terminalHopId: 'hop_1',
-      claimedImpact: receipt.claimedDelta,
-      proofReceipt: receipt,
-      preChainControlExchangeIds: [],
-      postChainReadbackExchangeIds: [],
-    },
-    replayMode: options?.replayMode ?? 'fresh_clean_replay',
-    ...(options?.benchmarkMode !== undefined ? { benchmarkMode: options.benchmarkMode } : {}),
-  })
 }
