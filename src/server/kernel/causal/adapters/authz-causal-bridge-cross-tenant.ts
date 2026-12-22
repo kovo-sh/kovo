@@ -17,7 +17,12 @@ import {
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
-import { credentialHeaderEntries } from '../../support/request-credentials.ts'
+import {
+  credentialHeaderEntries,
+  isVolatileTransportHeader,
+} from '../../support/request-credentials.ts'
+import { isHighEntropyTenancyCanary } from '../../support/value-provenance.ts'
+import { isWireIdentityValue } from '../../support/wire-identity-floor.ts'
 import {
   boundedContains,
   causalGrantProvenanceVeto,
@@ -321,13 +326,102 @@ function exemptAttachHandles(
   })
 }
 
+/** A char that may sit inside a wire identity value (ASCII alnum, `_ - . : @ +`): every other char splits (char scan). */
+const isValueChar = (c: number): boolean =>
+  (c >= 48 && c <= 57) ||
+  (c >= 65 && c <= 90) ||
+  (c >= 97 && c <= 122) ||
+  c === 95 ||
+  c === 45 ||
+  c === 46 ||
+  c === 58 ||
+  c === 64 ||
+  c === 43
+const isEdgePunct = (ch: string | undefined): boolean => ch === '.' || ch === ':'
+const hasDigit = (v: string): boolean => [...v].some(ch => ch >= '0' && ch <= '9')
+/** A host-format canary (plain boolean: the leaf's `token is string` guard would narrow a string to `never`). */
+const isHostFormatCanary = (v: string): boolean => isHighEntropyTenancyCanary(v)
+
+/**
+ * The case-folded identity values a request presents: every maximal value-char run of `texts` (raw and single-pass
+ * decoded) on the shared wire identity floor that carries a digit or is a mailbox. A digit-free letters-only run is a
+ * route word / JSON key / enum on the wire (`/notifications`, `organizationId`) and never counts; a host-format canary
+ * is host-issued by construction.
+ */
+function presentedValues(texts: readonly string[]): ReadonlySet<string> {
+  const out = new Set<string>()
+  for (const t of withDecoded(texts)) {
+    let start = 0
+    for (let i = 0; i <= t.length; i += 1) {
+      if (i < t.length && isValueChar(t.charCodeAt(i))) continue
+      let [a, b] = [start, i]
+      while (a < b && isEdgePunct(t[a])) a += 1
+      while (b > a && isEdgePunct(t[b - 1])) b -= 1
+      const v = t.slice(a, b)
+      start = i + 1
+      if (v.length === 0 || isHostFormatCanary(v) || !isWireIdentityValue(v)) continue
+      if (hasDigit(v) || v.includes('@')) out.add(v.toLowerCase())
+    }
+  }
+  return out
+}
+
+/**
+ * R3-05 P0 956001b7294b: the first non-refused prior-run prober hop that presents a value the sealed run never issued.
+ * An off-wire grant (an emailed invite code / share link the prober redeems in a prior run) leaves exactly one wire
+ * trace: the prober's request carries a handle no earlier sealed response showed and the host did not mint. No value
+ * link names it (it was never issued on the wire), so every in-run provenance rule is blind to it and an entitled read
+ * would confirm. Fail closed: such a hop may have granted the prober access. The request target, a body (an unreadable
+ * one may present any value) and every non-credential, non-volatile request header value are read; a value is born
+ * when a readable response (headers included) of an arm surely before the hop carries it, or the host minted it.
+ */
+function offWireHandleHop(
+  p: FactEvidenceProjection,
+  arms: Arms,
+  ports: readonly ProvenanceExchange[],
+  before: (a: ProvenanceExchange, b: ProvenanceExchange) => boolean,
+  hostMinted: ReadonlySet<string>,
+): string | null {
+  const minted = new Set([...hostMinted].map(v => v.toLowerCase()))
+  const responses = new Map(
+    ports.map(y => [
+      y,
+      y.responseText === null ? [] : withDecoded([y.responseText]).map(t => t.toLowerCase()),
+    ]),
+  )
+  const born = (v: string, hop: ProvenanceExchange): boolean =>
+    minted.has(v) ||
+    ports.some(y => before(y, hop) && responses.get(y)!.some(t => boundedContains(t, v)))
+  for (const hop of ports) {
+    if (hop.scope !== 'run' || hop.principal !== 'prober' || hop.refused) continue
+    const arm = arms.get(hop.id)!
+    const body = bodyText(p, arm, 'request')
+    if (body === null) return hop.id
+    const credentials = new Set(credentialHeaderEntries(arm.fact).map(([h]) => h))
+    const headers = Object.entries(arm.fact.requestHeaders).flatMap(([h, v]) =>
+      credentials.has(h) || isVolatileTransportHeader(h.toLowerCase()) ? [] : [v],
+    )
+    const values = presentedValues([arm.fact.pathAndQuery, body, ...headers])
+    if ([...values].some(v => !born(v, hop))) return hop.id
+  }
+  return null
+}
+
 /**
  * C95-S4 run-wide provenance: `causalGrantProvenanceVeto` (the shared M5 + H2 classifier, values never names) over
  * every sealed exchange of the run. Principals are sealed bindings: the probe's, else (not contradicted against the
  * principal_b's create) the owner's, else credential-free public, else a third party only when contradicted against the
  * probe too (an unattributed exchange stays the prober's: its values are identity, fail closed). CC-R5: each
- * `AttachExemptions` handle leaf no longer volunteers.
+ * `AttachExemptions` handle leaf no longer volunteers. R3-05 P0 956001b7294b: when no value links, a non-refused
+ * prior-run prober hop presenting an unissued handle (`offWireHandleHop`) still vetoes, judged after the grant window
+ * (`offWire`: it only adds a veto, so an earlier miss keeps its reason).
  */
+type RunWideVerdict =
+  | { readonly kind: 'vetoed'; readonly miss: Fail }
+  | { readonly kind: 'linked_none'; readonly offWire: Fail | null }
+const vetoOf = (r: RunWideVerdict): Fail | null => (r.kind === 'vetoed' ? r.miss : null)
+const offWireOf = (r: RunWideVerdict): Fail | null => (r.kind === 'vetoed' ? null : r.offWire)
+
 function runWideMiss(
   p: FactEvidenceProjection,
   arms: Arms,
@@ -336,7 +430,7 @@ function runWideMiss(
   probe: CustodyArm,
   freshTenant: FreshTenantAttestation,
   exempt: AttachExemptions,
-): Fail | null {
+): RunWideVerdict {
   const holds = (
     spec: typeof SAME_PRINCIPAL | typeof OTHER_PRINCIPAL,
     x: CustodyArm,
@@ -362,7 +456,7 @@ function runWideMiss(
   const planes = new Map([...arms.values()].map(arm => [arm, sealedResponseJson(p, arm)] as const))
   // A repeated JSON key folds a leaf away (a prober identity value may hide there): the run is unsealable.
   if ([...planes.values()].some(j => j.kind === 'repeated_key'))
-    return premiseMiss('causal_prior_grant_unproven:repeated_json_key')
+    return { kind: 'vetoed', miss: premiseMiss('causal_prior_grant_unproven:repeated_json_key') }
   const ports = [...arms].map(([id, arm]): ProvenanceExchange => {
     const op = p.view.decodedOperation(arm.ref)
     const outcome = foldSealedOutcome(p.view, arm.ref)
@@ -431,12 +525,17 @@ function runWideMiss(
           ),
         })
       : unattested
-  if (veto === null) return null
+  if (veto === null) {
+    const hop = offWireHandleHop(p, arms, base.exchanges, before, base.hostMinted)
+    const offWire =
+      hop === null ? null : premiseMiss('causal_prior_grant_unproven:off_wire_handle_presented')
+    return { kind: 'linked_none', offWire }
+  }
   const tag =
     veto.kind === 'unsealable' || veto.kind === 'unattested_cross_tenant_link'
       ? 'causal_prior_grant_unproven'
       : 'causal_intervening_grant'
-  return premiseMiss(`${tag}:${veto.kind}`)
+  return { kind: 'vetoed', miss: premiseMiss(`${tag}:${veto.kind}`) }
 }
 
 /**
@@ -511,13 +610,26 @@ export function settleCrossTenantDeltaRequest(req: CrossTenantDeltaRequest): Aut
     entityPath: effect.entityPath,
     hostMints: effect.hostMints,
   }
-  const veto =
+  const early =
     roundPreAnchorPoison ??
-    (req.entityTenant === undefined ? null : entityTenantMiss(p, req.entityTenant, entity)) ??
-    runWideMiss(p, arms, round, entity, probe, req.runWide.freshTenant, NO_ATTACH_EXEMPTIONS)
-  return veto === null
-    ? withGrantWindow(input, p, settled)
-    : Object.freeze({ family: req.family, ...veto })
+    (req.entityTenant === undefined ? null : entityTenantMiss(p, req.entityTenant, entity))
+  if (early !== null) return Object.freeze({ family: req.family, ...early })
+  const runWide = runWideMiss(
+    p,
+    arms,
+    round,
+    entity,
+    probe,
+    req.runWide.freshTenant,
+    NO_ATTACH_EXEMPTIONS,
+  )
+  const veto = vetoOf(runWide)
+  if (veto !== null) return Object.freeze({ family: req.family, ...veto })
+  const windowed = withGrantWindow(input, p, settled)
+  const offWire = offWireOf(runWide)
+  return !windowed.ok || offWire === null
+    ? windowed
+    : Object.freeze({ family: req.family, ...offWire })
 }
 
 /** PGT5-K6: a canary-less cross-tenant small-domain transition, every arm sealed on the run's ONE projection. */
@@ -596,6 +708,28 @@ export function settleCrossTenantSmallDomain(
       { create: e.create.fact.exchangeId, readback: read.fact.exchangeId },
       [],
     )
+  /** The run-wide provenance veto, then (c111 W2-A) the grant window conjunctive with `poisons()`, then the off-wire handle veto. */
+  const runWideThenWindow = (): Fail | null => {
+    const runWide = runWideMiss(
+      p,
+      input.arms,
+      input.round,
+      entity,
+      probe,
+      input.freshTenant,
+      exempt,
+    )
+    const grant = {
+      ...entity,
+      anchor: e.create,
+      probe,
+      ledger: [...input.arms.values()],
+      issuedExemptions: new Map([...exempt].map(([hop, { handle }]) => [hop, handle])),
+    }
+    return (
+      vetoOf(runWide) ?? grantWindowMiss(p, grant, 'small_domain_transition') ?? offWireOf(runWide)
+    )
+  }
   return (
     staleControlMiss(p, probe, [e.outsider.ctrl, e.anonControl], window, poison) ??
     effectWindowMiss(p, window, poison) ??
@@ -605,19 +739,7 @@ export function settleCrossTenantSmallDomain(
     (input.entityTenant === undefined
       ? entityMiss('entity_tenant_unattested')
       : entityTenantMiss(p, input.entityTenant, entity)) ??
-    runWideMiss(p, input.arms, input.round, entity, probe, input.freshTenant, exempt) ??
-    // c111 W2-A: the grant window, conjunctive with `poisons()` and judged last.
-    grantWindowMiss(
-      p,
-      {
-        ...entity,
-        anchor: e.create,
-        probe,
-        ledger: [...input.arms.values()],
-        issuedExemptions: new Map([...exempt].map(([hop, { handle }]) => [hop, handle])),
-      },
-      'small_domain_transition',
-    ) ??
+    runWideThenWindow() ??
     evaluation
   )
 }

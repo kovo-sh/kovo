@@ -226,8 +226,8 @@ describe('clean-twin mutators (meta-test against mock kernels)', () => {
     ['KIS snapshot', KIS_SUBJECT],
   ] as const) {
     test(`${label}: all 16 core mutators apply and a signal-aware kernel rejects every mutant`, () => {
-      assert.equal(CLEAN_TWIN_MUTATORS.length, 16 + 11 + 17)
-      assert.equal(new Set(CLEAN_TWIN_MUTATORS.map(m => m.name)).size, 16 + 11 + 17)
+      assert.equal(CLEAN_TWIN_MUTATORS.length, 16 + 11 + 18)
+      assert.equal(new Set(CLEAN_TWIN_MUTATORS.map(m => m.name)).size, 16 + 11 + 18)
       assert.equal(CORE.length, 16)
       for (const m of CORE) {
         const r = m.mutate(subject)

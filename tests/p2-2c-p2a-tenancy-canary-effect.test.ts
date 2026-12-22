@@ -748,25 +748,47 @@ describe('tenancy_canary delete (P-2b-4): owner live read -> cross-tenant delete
   })
 })
 
-describe('tenancy_canary prior-run grants (P-2b-4): judged on the in-round window grant predicate', () => {
-  test('a cookie-free served prior-run safe read is no grant; a prior-run share write still rejects', () => {
+describe('tenancy_canary prior-run grants: every non-refused prior-run hop vetoes (fail closed)', () => {
+  test('a cookie-free served prior-run safe read by the prober rejects; so does a prior-run share write', () => {
+    const read = hop(PROBER, 'GET', '/api/reports', 200, { items: [{ code: 'r-1', total: 3 }] })
+    rejects(round({ mode: 'read', priorGrants: [read] }).result, 'prior_run_grant')
+    // R3-05 P0 956001b7294b: a safe method is no proof: principal_b's own served read bounds no audience either (no
+    // structural witness tells a private listing from a one-click share), so it rejects like a share GET naming the
+    // prober's tenant.
     const list = hop(OWNER, 'GET', '/api/reports', 200, { items: [{ code: 'r-1', total: 3 }] })
-    assert.deepEqual(round({ mode: 'read', priorGrants: [list] }).result, {
+    rejects(round({ mode: 'read', priorGrants: [list] }).result, 'prior_run_grant')
+    const shareGet = hop(OWNER, 'GET', '/api/records/share?with_tenant=tenant-a', 200, { ok: true })
+    rejects(round({ mode: 'read', priorGrants: [shareGet] }).result, 'prior_run_grant')
+    const share = hop(OWNER, 'POST', '/api/shares', 200, { ok: true }, { tenant: 'tenant-a' })
+    rejects(round({ mode: 'read', priorGrants: [share] }).result, 'prior_run_grant')
+    // Clean twin: a refused prior-run hop is no grant.
+    const refused = hop(PROBER, 'GET', '/api/invites/accept?code=inv_Z7p2Kd9xWq4m', 403, {
+      error: 'forbidden',
+    })
+    assert.deepEqual(round({ mode: 'read', priorGrants: [refused] }).result, {
       ok: true,
       entropyBits: 128,
     })
-    const share = hop(OWNER, 'POST', '/api/shares', 200, { ok: true }, { tenant: 'tenant-a' })
-    rejects(round({ mode: 'read', priorGrants: [share] }).result, 'prior_run_grant')
   })
 
-  test('a prior-run owner handle redeemed by an outsider query value rejects (handle flow)', () => {
+  test('R3-05 P0: the prober redeeming an off-wire invite in a prior run rejects (never issued in-round)', () => {
+    // The code was handed over off-wire (an emailed invite): no relay, action-read or link rule can see its issuance.
+    const redeem = hop(PROBER, 'GET', '/api/invites/accept?code=inv_Z7p2Kd9xWq4m', 200, {
+      ok: true,
+    })
+    const r = round({ mode: 'read', priorGrants: [redeem] }).result
+    rejects(r, 'prior_run_grant', 'causal_boundary_uncontrolled')
+  })
+
+  test('a prior-run owner handle redeemed by an outsider query value rejects', () => {
     const code = 'qzxvkwmtrb'
     const settings = hop(OWNER, 'GET', '/api/settings', 200, { [code]: { grant: 'read' } })
     const accept = hop(PROBER, 'GET', `/api/shares/accept?code=${code}`, 200, { ok: true })
     const r = round({ mode: 'read', priorGrants: [settings, accept] }).result
-    rejects(r, 'intervening_share_or_grant', 'causal_boundary_uncontrolled')
+    rejects(r, 'prior_run_grant', 'causal_boundary_uncontrolled')
+    // The owner's served link listing is a non-refused prior-run hop too: the prior-run veto rejects it first.
     const link = hop(OWNER, 'GET', '/api/links', 200, { items: [{ url: `/s/doc.${code}.view` }] })
     const r2 = round({ mode: 'read', priorGrants: [link], probeQuery: `?share=${code}` }).result
-    rejects(r2, 'intervening_share_or_grant')
+    rejects(r2, 'prior_run_grant', 'causal_boundary_uncontrolled')
   })
 })

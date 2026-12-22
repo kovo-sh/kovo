@@ -26,8 +26,9 @@
  * principal is wire-contradicted against the anchor's; an anonymous control of the read target (the probe, or the
  * write's readback) after the anchor is a whole wire denial that never shows a canary; no host-declared window
  * exchange that may have granted access
- * (unrefused write, unserved / redirected read, `Set-Cookie`) lies between the anchor and the close, and no host-declared
- * prior-run hop is such a grant either (P-2b-4: the same `mayGrant` predicate); P-2b-1: the shared
+ * (unrefused write, unserved / redirected read, `Set-Cookie`) lies between the anchor and the close, and every
+ * host-declared prior-run hop was refused (stricter than the in-round `mayGrant`: a cookie-free served prior-run read
+ * may have redeemed an off-wire grant, e.g. an invite / link acceptance, that no in-round rule can see); P-2b-1: the shared
  * cross-tenant grant window (`../adapters/grant-window-hops.ts` `evaluateGrantWindow`: token relay, single-use
  * redemption, unattested link and action-read vetoes over every host-declared arm, the seed and mutation canaries as
  * host mints) admits the anchor -> probe span, conjunctive with that quiet window (it only adds vetoes). P-2b-2: the E7 gates of `../adapters/tenancy-visibility-gates.ts` (anchor
@@ -41,7 +42,7 @@
  * read instead (its probe the identical request, `read`: served identical bytes, the anon denial after it; a round whose
  * other hops are not all refusals or principal_b's own query-free reads vetoes); seeds may be host-drawn formatted mints;
  * a `read` anon control may be a canonical refusal (`exchangeRefusal`, never a `404`); a `write` one may replay the
- * probe strictly after the readback; principal_b's own served prior-run safe read is no grant.
+ * probe strictly after the readback.
  * P-2b-6: window hops go through `windowMayGrant` (an inert clean refusal is no grant), and a `read` anon control may be
  * the exact credential-only replay refused `400` (`anonReplayWithheld`).
  */
@@ -487,10 +488,12 @@ export function evaluateTenancyCanaryEffect(
   }
   const scope = proberScopeReject(prober, pool.map(actorOf))
   if (scope !== null) return uncontrolled(scope)
-  // P-2b-4: a prior-run hop is a grant on the in-round window's own predicate (`mayGrant`); a cookie-free served safe
-  // read still feeds the grant window's relay / action-read / link rules and the object-binding handle flows below.
-  if (e.priorRunGrants.some(g => mayGrant(p, g) && !ownerPrivateHop(p, e, g)))
-    return uncontrolled('prior_run_grant')
+  // Every prior-run hop must be refused (fail closed): a non-refused one, even a cookie-free served safe read, may have
+  // redeemed an off-wire grant (an invite / link acceptance) whose handle was never issued in-round, so neither the
+  // in-round `mayGrant` relaxation nor the grant window's relay / action-read / link rules can see it. principal_b's own
+  // served hop is no exception (R3-05 P0 956001b7294b): a safe method bounds no audience (a one-click share `GET` may
+  // grant the prober), and no structural witness does, so it vetoes too.
+  if (e.priorRunGrants.some(g => !wireDenied(p, g))) return uncontrolled('prior_run_grant')
   if (e.anchor.fact.isReadOperation && m.kind !== 'delete' && liveRoundMayGrant(p, e))
     return uncontrolled('live_anchor_round_may_grant')
   const arms = {
@@ -689,25 +692,6 @@ const liveAnchor = (p: FactEvidenceProjection, e: TenancyCanaryEffect): boolean 
   bodyCarries(p, e.anchor, e.seed.canary) &&
   requestCarries(p, e.anchor, e.seed.canary) === false
 
-/**
- * P-2b-5: a prior-run hop of principal_b's own (persona and tenant) that grants no other principal: a served safe read
- * (its `Set-Cookie` re-scopes principal_b only). A write never is: no structural witness bounds its audience (a
- * membership or ACL change may name principal_a by an app-level id principal_b's own reads served), so it vetoes.
- */
-function ownerPrivateHop(
-  p: FactEvidenceProjection,
-  e: TenancyCanaryEffect,
-  g: CustodyArm,
-): boolean {
-  return (
-    g.fact.isReadOperation &&
-    served(p, g) &&
-    !isAnonymous(g) &&
-    !g.fact.isAnonymous &&
-    normStr(g.fact.actorPersona) === normStr(e.anchor.fact.actorPersona) &&
-    normStr(g.fact.tenant) === normStr(e.anchor.fact.tenant)
-  )
-}
 /**
  * P-2b-5 `read` with a live anchor (principal_b's served safe read: it bounds no creation, so an earlier share is
  * possible): every window or prior-run exchange but the probe is a wire refusal, or principal_b's own cookie-free served

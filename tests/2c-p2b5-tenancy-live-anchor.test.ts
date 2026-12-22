@@ -4,7 +4,7 @@
  * projection, each beside the clean twin its 0.0% FP seal rejects: a live owner read anchor (mirrored probe vs a
  * per-caller projection, an anon denial before the probe, an outsider-served round hop), a PRG planting write minting a
  * canonical `Location` id (vs a skipped-prefix `Location`), a host-drawn formatted email seed (vs no recorded draw), a
- * `404` anon control (never a refusal), and principal_b's own prior-run read (vs any own prior-run write).
+ * `404` anon control (never a refusal); every served prior-run hop of principal_b's own, read or write, is a grant.
  * All fixtures are synthetic (`app-a`).
  */
 import assert from 'node:assert/strict'
@@ -190,9 +190,10 @@ describe('P-2b-5 planting writes and mints', () => {
       'anon_not_denied',
     )
   })
-  test("principal_b's own served prior-run read is no grant; its own prior-run write always is", () => {
+  test("every served prior-run hop of principal_b's own is a grant: a read as much as a write", () => {
+    // R3-05 P0 956001b7294b: a safe method bounds no audience (a one-click share `GET` may grant the prober).
     const read = hop(OWNER, 'GET', '/api/items', 200, [{ id: 'it-0001', title: 'draft' }])
-    assert.deepEqual(judge({ ...planted(), prior: [read] }), { ok: true, entropyBits: 128 })
+    rejects(judge({ ...planted(), prior: [read] }), 'prior_run_grant')
     const own = hop(OWNER, 'POST', '/api/items', 201, { id: 'it-0001' }, { title: 'draft' })
     rejects(judge({ ...planted(), prior: [own] }), 'prior_run_grant')
     const naming = hop(OWNER, 'POST', '/api/items', 201, { id: 'it-0001' }, { title: 'tenant-a' })
