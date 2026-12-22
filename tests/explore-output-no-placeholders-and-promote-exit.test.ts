@@ -5,7 +5,8 @@
  *      `diffCalls > 1` reading) contains `matrix_cells=`, `<oracle>` or `<mode>`: with no registry fit there is no
  *      proof command at all, never a placeholder one; a concrete candidate still renders its copy-paste command;
  *   2. the round footer note (`[r<N> facts]`) is personas + role tags only;
- *   3. a promoted round exits with the PROOF run's code (`0` / `1` / `2`), never the explore round's `0`.
+ *   3. a single-fit `promote` reading cites its exact `kovo-run --prove ... --from r<N>` command as a raw fact (the
+ *      host never replays the round itself: the agent decides whether to prove).
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -17,10 +18,6 @@ import {
   type ExploreAutoSettle,
 } from '../src/server/core/ports/explore-auto-settle.ts'
 import type { ExploreScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import {
-  AutoSettlePromotions,
-  promotedRoundOutput,
-} from '../src/server/engine/coding-swarm/kovo-run-auto-settle.ts'
 import { renderRoundRawFacts } from '../src/server/engine/coding-swarm/kovo-run-diff.ts'
 import { renderExploreOutput } from '../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
 
@@ -66,10 +63,9 @@ const outcomeOf = (autoSettle: ExploreAutoSettle): ExploreScriptOutcome => ({
 /** Text and `--json` renderings of round `r3` with `settle` as its auto-settle reading. */
 function render(settle: ExploreAutoSettle): { text: string; json: string } {
   const out = outcomeOf(settle)
-  const plan = new AutoSettlePromotions().plan(out.autoSettle, false)
   return {
-    text: renderExploreOutput('r3', out, plane, false, plan),
-    json: renderExploreOutput('r3', out, plane, true, plan),
+    text: renderExploreOutput('r3', out, plane, false),
+    json: renderExploreOutput('r3', out, plane, true),
   }
 }
 
@@ -91,11 +87,11 @@ describe('explore output: no matrix_cells / <oracle> / <mode> placeholders', () 
       const { text, json } = render(ambiguous(diffCalls, []))
       assertNoPlaceholder(text)
       assertNoPlaceholder(json)
-      assert.ok(text.includes('auto_settle: ambiguous GET /items/:id'), text)
+      assert.ok(text.includes('diff_settle: ambiguous GET /items/:id'), text)
       assert.equal(text.includes('kovo-run --prove'), false, text)
-      const doc = JSON.parse(json) as { autoSettle: { plan: string; prove: string[] } }
-      assert.equal(doc.autoSettle.plan, 'ambiguous')
-      assert.deepEqual(doc.autoSettle.prove, [])
+      const doc = JSON.parse(json) as { diffSettle: { reading: string; prove: string[] } }
+      assert.equal(doc.diffSettle.reading, 'ambiguous')
+      assert.deepEqual(doc.diffSettle.prove, [])
     }
   })
 
@@ -106,16 +102,26 @@ describe('explore output: no matrix_cells / <oracle> / <mode> placeholders', () 
     assertNoPlaceholder(json)
     const cmd = "kovo-run --prove cross_tenant_read --mode read --op 'GET /items/:id' --from r3"
     assert.ok(text.includes(`pass one explicitly:\n  ${cmd}`), text)
-    const doc = JSON.parse(json) as { autoSettle: { prove: string[] } }
-    assert.equal(doc.autoSettle.prove[0], cmd)
+    const doc = JSON.parse(json) as { diffSettle: { prove: string[] } }
+    assert.equal(doc.diffSettle.prove[0], cmd)
   })
 })
 
-describe('promoted round: the proof run decides the exit code', () => {
-  for (const proofExit of [0, 1, 2]) {
-    it(`explore exit 0 + proof exit ${proofExit} -> exit ${proofExit}`, () => {
-      const out = promotedRoundOutput('[r3] explore ok', { exitCode: proofExit, text: 'verdict' })
-      assert.deepEqual(out, { exitCode: proofExit, text: '[r3] explore ok\nverdict' })
+describe('promote reading: a raw fact + copy-paste command, never a host-run proof', () => {
+  it('cites the one registry fit as an explicit --prove command (text and --json)', () => {
+    const { text, json } = render({
+      kind: 'promote',
+      oracle: 'cross_tenant_read',
+      mode: 'read',
+      op: 'GET /items/:id',
+      match,
     })
-  }
+    const cmd = "kovo-run --prove cross_tenant_read --mode read --op 'GET /items/:id' --from r3"
+    assert.ok(
+      text.includes(`diff_settle: GET /items/:id control=alice probe=bob 2xx; one registry fit, prove it: ${cmd}`),
+      text,
+    )
+    const doc = JSON.parse(json) as { diffSettle: { reading: string; prove: string[] } }
+    assert.deepEqual([doc.diffSettle.reading, doc.diffSettle.prove], ['promote', [cmd]])
+  })
 })

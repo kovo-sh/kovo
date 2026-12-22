@@ -127,7 +127,7 @@ import {
   parseKovoRunArgv,
   renderKovoRunDiscoveryLine,
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
-import { renderAutoSettlePlan } from '../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
+import { renderDiffSettle } from '../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
 import {
   KOVO_SDK_ORACLE_DOCS,
   KOVO_SDK_ORACLE_DOCS_DIR,
@@ -338,7 +338,7 @@ test('rendered prompts, docs and tool schemas only reference mounted paths and v
   assert.ok(helpCalls > 0 && proveCalls > 0 && exploreCalls > 0)
 })
 
-test('kovo.diff auto-settle commands parse back to the promoted (oracle, mode, op) and replay round (FCJ-AUTO-PROVE)', () => {
+test('kovo.diff settle commands parse back to the fitted (oracle, mode, op) and replay round (FCJ-AUTO-PROVE)', () => {
   const op = 'GET /items/:id'
   const match = { op, control: 'alice', probe: 'bob' }
   const promote = { kind: 'promote', oracle: 'cross_tenant_read', mode: 'read', op, match } as const
@@ -346,14 +346,10 @@ test('kovo.diff auto-settle commands parse back to the promoted (oracle, mode, o
     .slice(0, 3)
     .map(r => ({ oracle: r.canonical, mode: r.spec.modes[0]!.mode, op }))
   const lines = [
-    ...renderAutoSettlePlan('r7', { kind: 'promote', settle: promote }),
-    ...renderAutoSettlePlan('r7', { kind: 'already_promoted', settle: promote }),
-    ...renderAutoSettlePlan('r7', {
-      kind: 'ambiguous',
-      settle: { kind: 'ambiguous', diffCalls: 1, matches: [match], candidates },
-    }),
+    ...renderDiffSettle('r7', promote),
+    ...renderDiffSettle('r7', { kind: 'ambiguous', diffCalls: 1, matches: [match], candidates }),
   ]
-  const expected = [promote, promote, ...candidates]
+  const expected = [promote, ...candidates]
   const commands = lines.flatMap(l => l.split(/(?=kovo-run --prove )/).slice(1))
   assert.equal(commands.length, expected.length, lines.join('\n'))
   commands.forEach((cmd, i) => {
@@ -365,10 +361,7 @@ test('kovo.diff auto-settle commands parse back to the promoted (oracle, mode, o
     assert.deepEqual([args.prove, args.mode, args.op, args.from], [want.oracle, want.mode, op, 'r7'])
   })
   // No fitting registry mode: fail closed with no proof command at all (never a runnable guess or a placeholder).
-  const fill = renderAutoSettlePlan('r7', {
-    kind: 'ambiguous',
-    settle: { kind: 'ambiguous', diffCalls: 1, matches: [match], candidates: [] },
-  })
+  const fill = renderDiffSettle('r7', { kind: 'ambiguous', diffCalls: 1, matches: [match], candidates: [] })
   assert.equal(fill.length, 1, fill.join('\n'))
   assert.ok(!/kovo-run --prove|<oracle>|<mode>/.test(fill.join('\n')), fill.join('\n'))
 })

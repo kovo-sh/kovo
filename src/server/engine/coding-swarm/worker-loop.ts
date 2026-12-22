@@ -46,13 +46,7 @@ import {
 } from './kovo-run-render.ts'
 import type { KovoRunArgs } from './kovo-run-render.ts'
 import { kovoRunScriptOf } from './kovo-run-inline.ts'
-import { renderExploreOutput } from './kovo-run-explore-output.ts'
-import {
-  autoSettleProveArgs,
-  promotedRoundOutput,
-  AutoSettlePromotions,
-  unpromotedMatchesOf,
-} from './kovo-run-auto-settle.ts'
+import { crossPrincipalMatchesOf, renderExploreOutput } from './kovo-run-explore-output.ts'
 import { premiseQueryOf, renderPremiseQuery } from './kovo-run-premise.ts'
 import {
   dispatchCodingSwarmToolCall,
@@ -206,8 +200,6 @@ class MinimalCodingWorker {
   private exploreSeq = 0
   /** Last staged `--prove` execution number (`p<N>`): each is staged as `exchanges/p<N>.{js,out,json}`. */
   private proveSeq = 0
-  /** Once-per-`(oracle, mode, op)` promotions of explore rounds' `kovo.diff` auto-settle readings. */
-  private readonly autoSettle = new AutoSettlePromotions()
   /** Host progress meter; `null` when the engine bound no budget / deadline into this worker. */
   private readonly progress: TurnProgress | null
   /** Session-scoped delta of the `[host progress]` activity facts (re-based by each checkpoint's resume facts). */
@@ -591,21 +583,17 @@ class MinimalCodingWorker {
     // Run-wide differentials (`/kovo-shared/route-ledger.jsonl`) ride the round's host notes (`kovo-run-diff.ts`).
     this.recordRunExchanges(out.exchanges)
     this.activity.noteRoundSignals(id, out.exchanges)
-    // `kovo.diff` auto-settle: a `promote` replays this round through `--prove` (once per oracle, mode, op).
-    const plan = this.autoSettle.plan(out.autoSettle, this.o.signal.aborted)
-    this.counter(`kovo_run.auto_settle.${plan.kind}`)
-    this.activity.noteCrossPrincipalMatches(id, unpromotedMatchesOf(plan))
-    const text = renderExploreOutput(id, out, this.scratch.shared, a.json, plan)
+    // `kovo.diff` reading: raw facts + copy-paste `--prove` commands; the agent decides whether to prove.
+    this.counter(`kovo_run.diff_settle.${out.autoSettle.kind}`)
+    this.activity.noteCrossPrincipalMatches(id, crossPrincipalMatchesOf(out.autoSettle))
+    const text = renderExploreOutput(id, out, this.scratch.shared, a.json)
     try {
       this.scratch.shareExploreArchive(out.exchanges)
     } catch (err) {
       this.counter('kovo_run.archive_share_error')
       return kovoRunHostError(`${text}\nkovo-run: host error: `, err)
     }
-    if (plan.kind !== 'promote') return { exitCode: out.exitCode, text }
-    const args = autoSettleProveArgs(id, plan.settle, a)
-    const proved = await this.kovoRunProve(plan.settle.oracle, script, args)
-    return promotedRoundOutput(text, proved)
+    return { exitCode: out.exitCode, text }
   }
 
   /** Tap host-recorded exchanges into the run ledger with the deterministic floor's op key (`GET /path`). */

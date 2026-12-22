@@ -170,9 +170,6 @@ function rendered(id: string, out: ExploreScriptOutcome, dir: string): string {
     out,
     { hostDir: join(dir, 'shared'), mountedAt: '/kovo-shared' },
     false,
-    {
-      kind: 'none',
-    },
   )
 }
 
@@ -228,9 +225,7 @@ describe('(a) opaque 422 / 500 -> redacted server error via since: res + a one-s
     const text = rendered('r3', out, dir)
     assert.equal(countOf(text, HINT), 1, text)
     const json = JSON.parse(
-      renderExploreOutput('r3', out, { hostDir: dir, mountedAt: '/kovo-shared' }, true, {
-        kind: 'none',
-      }),
+      renderExploreOutput('r3', out, { hostDir: dir, mountedAt: '/kovo-shared' }, true),
     ) as { hint?: string }
     assert.equal(json.hint, HINT)
   })
