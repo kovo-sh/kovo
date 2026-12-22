@@ -614,15 +614,28 @@ interface DeleteFixture {
   readonly anon?: Raw
   /** The anonymous control is recorded after the probe (default: between the anchor and the probe). */
   readonly anonAfterProbe?: boolean
-  /** Host-declared window exchanges before the anchor / between the anchor and the probe. */
+  /**
+   * Host-declared window exchanges before the anchor (default: principal_b's create planting the seed and minting the
+   * record's own id, its created-ID custody) / between the anchor and the probe.
+   */
   readonly preAnchor?: readonly Raw[]
   readonly between?: readonly Raw[]
 }
 
-/** P-2b-4: one `delete` round (anchor read -> anon -> probe delete -> owner readback), sealed in host order. */
+/** principal_b's create planting the seed and minting the record's own id (`it-7f3k`). */
+const OWNER_CREATE = hop(
+  OWNER,
+  'POST',
+  '/api/items',
+  201,
+  { id: 'it-7f3k', title: SEED },
+  { title: SEED },
+)
+
+/** P-2b-4: one `delete` round (create -> anchor read -> anon -> probe delete -> owner readback), sealed in host order. */
 function deleteRound(f: DeleteFixture = {}): TenancyCanaryResult {
   const raws: { readonly raw: Raw; readonly tag: string }[] = [
-    ...(f.preAnchor ?? []).map(raw => ({ raw, tag: 'window' })),
+    ...(f.preAnchor ?? [OWNER_CREATE]).map(raw => ({ raw, tag: 'window' })),
     {
       raw: f.anchorRaw ?? hop(OWNER, 'GET', ITEM, 200, { id: 'it-7f3k', title: SEED }),
       tag: 'anchor',
@@ -683,16 +696,12 @@ describe('tenancy_canary delete (P-2b-4): owner live read -> cross-tenant delete
     }
     const anon = hop(null, 'POST', `${ITEM}/delete`, 403, { error: 'forbidden' }, { confirm: true })
     assert.deepEqual(deleteRound({ probeRaw: prg, anon }), { ok: true, entropyBits: 128 })
-    // An owner create minting the record's own id before the live read is no grant-window relay of that id.
-    const create = hop(
-      OWNER,
-      'POST',
-      '/api/items',
-      201,
-      { id: 'it-7f3k', title: SEED },
-      { title: SEED },
-    )
-    assert.deepEqual(deleteRound({ preAnchor: [create] }), { ok: true, entropyBits: 128 })
+    // The owner create minting the record's own id before the live read is no grant-window relay of that id.
+    assert.deepEqual(deleteRound({ preAnchor: [OWNER_CREATE] }), { ok: true, entropyBits: 128 })
+  })
+
+  test('clean twin: no recorded owner create minted the deleted id (created-ID custody)', () => {
+    rejects(deleteRound({ preAnchor: [] }), 'victim_object_binding_missing')
   })
 
   test('clean twin: the object survives, the owner session lapsed, or the probe was refused', () => {

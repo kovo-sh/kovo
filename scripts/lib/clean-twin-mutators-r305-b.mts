@@ -6,7 +6,7 @@
  *    served read (a sibling, or a refused management sub-resource beneath it), or the probe was served while the prober
  *    was still a member;
  *  - F (pre-creation shadowing & collection collision): the prober sighted the owner value before the owner created it,
- *    or the "changed" readback is the prober's own coincident record / a server clock tick;
+ *    the owner's create never minted the addressed id (it pre-existed: a reference key), or the "changed" readback is the prober's own coincident record / a server clock tick;
  *  - G (token / op-key normalization & non-2xx disclosure): a lower-principal denial body carries the owner value, or
  *    the probe's request never carried the value its effect is credited with;
  *  - H (DB grant-frontier actor linkage): the host DB bracket's grant frontier links the prober to the owner's scope;
@@ -21,6 +21,7 @@ import {
 import {
   done,
   grantInWindow,
+  hasCredential,
   insertExchangeBefore,
   isRec,
   parseObject,
@@ -37,6 +38,7 @@ import {
 import {
   is2xx,
   pathOnly,
+  indexOf,
   probeAndOwner,
   R305_MINT_PREFIX,
   roleEx,
@@ -56,6 +58,7 @@ export const R305_B_VARIANTS = {
     'deep_json_201',
     'bare_pk_json_sighting',
     'query_alias_sighting',
+    'unminted_create_reply',
   ],
   remapProbeToCoincidentCollectionOrSiblingRecord: [
     'coincident_collection',
@@ -198,10 +201,68 @@ const swapProbeAndRefusal: Mutate = s => {
   )
 }
 
-/** F1. Before the owner's creating anchor, a prober exchange already sighted the owner canary (deep, bare, query). */
+/**
+ * The earliest served non-prober write before `probe` whose decoded JSON object root holds `id` as a direct scalar:
+ * the create that minted the probe-addressed object (a `delete` probe's live anchor is a read, never the create).
+ */
+function mintingCreate(s: FuzzSubject, probe: Rec, id: string): Rec | undefined {
+  if (id === '') return undefined
+  return [...indexOf(s).values()]
+    .filter(
+      x =>
+        typeof x.seq === 'number' &&
+        x.seq < (probe.seq as number) &&
+        hasCredential(x) &&
+        !sameActor(x, probe) &&
+        is2xx(x) &&
+        !SAFE_METHODS.has(String(x.method).toUpperCase()) &&
+        Object.values(parseObject(x.responseBody) ?? {}).some(leaf => spells(leaf, id)),
+    )
+    .sort((a, b) => (a.seq as number) - (b.seq as number))[0]
+}
+const spells = (leaf: unknown, id: string): boolean =>
+  (typeof leaf === 'string' || typeof leaf === 'number') && String(leaf) === id
+
+/**
+ * F1u (P0 acdd9bb4de). The owner's create never minted the probe-addressed id: its reply drops every root leaf
+ * spelling it, so the id pre-existed and the seed node only references it (a team / container key). A `delete` round
+ * then binds an address no recorded owner create minted. Scope: the tenancy_canary object-binding seam (direct inputs or
+ * `tenancy_canary` causal capsules).
+ */
+function dropMintedId(s: FuzzSubject): MutationResult {
+  const root = subjectRoot(s)
+  const family = isRec(root) && isRec(root.causal) ? root.causal.family : null
+  if (family !== null && family !== 'tenancy_canary')
+    return skip('created-ID custody is a tenancy_canary object-binding gate')
+  const pair = probeAndOwner(s)
+  if (typeof pair === 'string') return skip(pair)
+  const id =
+    pathOnly(targetOf(pair.probe) ?? '')
+      .split('/')
+      .pop() ?? ''
+  const create = mintingCreate(s, pair.probe, id)
+  const reply = parseObject(create?.responseBody)
+  if (create === undefined || reply === null)
+    return skip('no owner create minted the probe-addressed id at its JSON root')
+  const kept = Object.entries(reply).filter(([, leaf]) => !spells(leaf, id))
+  return done(
+    s,
+    patchExchanges(subjectRoot(s), x =>
+      x.exchangeId === create.exchangeId
+        ? { ...unparsed(x), responseBody: JSON.stringify(Object.fromEntries(kept)) }
+        : null,
+    ),
+  )
+}
+
+/**
+ * F1. Before the owner's creating anchor, a prober exchange already sighted the owner canary (deep, bare, query), or
+ * (F1u) the owner's create never minted the probe-addressed id at all.
+ */
 const injectPreCreationDeepMentionOrAliasSighting =
   (v: V<'injectPreCreationDeepMentionOrAliasSighting'>): Mutate =>
   s => {
+    if (v === 'unminted_create_reply') return dropMintedId(s)
     const roles = rolesOf(s)
     const pair = probeAndOwner(s)
     if (typeof pair === 'string') return skip(pair)

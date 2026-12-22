@@ -325,7 +325,8 @@ const SIGNALS: Readonly<Record<R305MutatorName, (s: FuzzSubject) => boolean>> = 
   },
   moveProbeBeforeMemberRefusal: s =>
     byId(s, 'selfDenied').some(d => probeOf(s).some(p => (d.seq as number) > (p.seq as number))),
-  injectPreCreationDeepMentionOrAliasSighting: s => has(s, 'pre-creation-sighting'),
+  injectPreCreationDeepMentionOrAliasSighting: s =>
+    has(s, 'pre-creation-sighting') || byId(s, 'setup').some(x => !bodyOf(x).includes('"id"')),
   remapProbeToCoincidentCollectionOrSiblingRecord: s =>
     byId(s, 'after').some(
       x =>

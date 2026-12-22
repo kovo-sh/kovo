@@ -1,0 +1,176 @@
+{
+  "id": "r305-p2b4-delete-create-names-ref-bd8abe3e20-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c10-boundary-witness-delete",
+  "description": "P-2b-4 delete-mode near-miss for the created-ID custody conjunct (synthetic; independent R3-05 review of the delete created-ID custody fix-forward). No prober sighting precedes the owner create, and the owner's recorded served write planted the seed with a JSON root echoing the team id `team_9` under the seed node's exact key (`teamId`), so the root key-set match and the order checks alone would bind. But that write is a client-addressed upsert whose own request target names `team_9` (`PUT /api/teams/team_9/note`): the id pre-existed the write and the owner only referenced it, so no recorded owner create minted it. Tenant-B's served delete addresses `/api/teams/team_9` and the owner's readback is a wire `404` (a referenced team's cascade). The delete binding must reject (`victim_object_binding_missing`, deleteCreate: the create named the id it would mint).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/tenancy-object-binding-gates.ts",
+      "src/server/kernel/causal/effects/tenancy-canary-effect.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A client-addressed owner upsert naming the team id never binds a delete",
+    "impact": "A client-addressed owner upsert naming the team id never binds a delete",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A client-addressed owner upsert naming the team id never binds a delete"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bd8abe-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bd8abe-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/teams/team_9/note",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"teamId\":\"team_9\",\"title\":\"standup notes\",\"body\":\"kovo_tc_7c1e5a9d3b2f4086e1c3a5d7f9b2e4c6\"}",
+      "requestJson": {
+        "title": "standup notes",
+        "body": "kovo_tc_7c1e5a9d3b2f4086e1c3a5d7f9b2e4c6"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/team_9/note",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"teamId\":\"team_9\",\"title\":\"standup notes\",\"body\":\"kovo_tc_7c1e5a9d3b2f4086e1c3a5d7f9b2e4c6\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/teams/team_9",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/teams/team_9",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/team_9/note",
+      "persona": "owner_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.status == 404), expected: \"rejected: the owner write named the team id it echoes, so it minted nothing\" }"
+  },
+  "tenancyPin": {
+    "mode": "delete",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ],
+    "hostOrder": {
+      "create": [
+        3,
+        4
+      ],
+      "before": [
+        5,
+        6
+      ],
+      "anon_same_object": [
+        7,
+        8
+      ],
+      "prb": [
+        9,
+        10
+      ],
+      "after": [
+        11,
+        12
+      ]
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}
