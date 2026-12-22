@@ -21,11 +21,12 @@ import { ENVELOPE_SLOT_FOLD } from '../../protocol/operation-ir.ts'
 import { mutationMayHaveCommitted } from '../fact-graph/builder.ts'
 import { gqlCleanlyRefused } from '../fact-graph/bounded-json-walk.ts'
 import {
-  isAuthDenied,
   isHttp2xx,
   isNotFoundOutcome,
+  isRefusalOutcome,
   isSubstantiveMetaKey,
   decodesNotFound,
+  decodesRefusal,
   jsonSubstantiveness,
 } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
@@ -105,12 +106,12 @@ function refused(f: FactExchange): boolean {
   if (write && mutationMayHaveCommitted(f)) return false
   // A GraphQL 2xx read that served any root refuses nothing.
   if (!write && two && f.transport === 'graphql' && gqlServedRoot(f.responseJson)) return false
-  if (!(f.semanticOutcome === 'denied' || decodesNotFound(f))) return false
+  if (!decodesRefusal(f)) return false
   // C70-W1A: a non-wire refusal counts only on a structured-code basis (or the GraphQL no-data grammar), never prose.
   const code = f.semanticOutcomeBasis === 'code'
   if (!two) return code
   if (f.isSubstantive) return false
-  const typed = isAuthDenied(f) || isNotFoundOutcome(f)
+  const typed = isRefusalOutcome(f)
   if (write) return code && typed
   return gqlNoDataResult(f) || (code && (typed || bareDenialEnvelope(f.responseJson)))
 }

@@ -40,8 +40,6 @@ const RESIDUE: Readonly<Record<string, number>> = {
   'src/server/kernel/oracles/boundary-witness.ts': 2,
   // Wire-only `isHttpDeniedOrNotFound` control fold (narrower than the canonical reading; migration tracked separately).
   'src/server/kernel/oracles/family-4.ts': 1,
-  'src/server/kernel/oracles/field-scope-rls.ts': 1,
-  'src/server/kernel/causal/rbac-dynamic-premise-eval.ts': 1,
   // WRU Gap 1: the CWE-306 unauth arm, moved verbatim out of the tenancy-peer-unauth.ts live shim.
   'src/server/kernel/oracles/missing-authentication-unauth-read.ts': 2,
   // C95-S4: `unauthControl`'s named-tenant denial pool, moved verbatim out of the tenancy-canary.ts live shim.

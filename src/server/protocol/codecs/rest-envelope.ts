@@ -33,6 +33,13 @@ export type EnvelopeOutcomeSource = 'envelope' | 'frame'
 export type EnvelopeOutcome<S extends EnvelopeOutcomeSource = EnvelopeOutcomeSource> =
   | { readonly kind: 'none'; readonly source: S }
   | { readonly kind: 'classified'; readonly source: S; readonly hit: EnvelopeHit }
+  /**
+   * QA-5A51-A (c60-d2fd53434a): an HTTP-body (`envelope`) refusal hit (`denied` / `not_found`) beside a substantive
+   * record member (`{ id, error: { code: 'FORBIDDEN' } }`). Veto polarity: the protocol decode keeps the refusal reading
+   * ({@link envelopeFailureOf}, so the served record is never read as `ok` or partial data). Credit polarity: the
+   * kernel's typed fold reads it through {@link envelopeServesRecord} as a non-refusal `error` (never a refusal credit).
+   */
+  | { readonly kind: 'mixed'; readonly source: S; readonly hit: EnvelopeHit }
   | { readonly kind: 'opaque_error'; readonly source: S }
   | { readonly kind: 'prose_only'; readonly source: S }
 
@@ -106,7 +113,7 @@ const isHttpErrorFamilyCode = (code: unknown): boolean =>
   code >= 400 &&
   (String(code)[0] === '4' || String(code)[0] === '5')
 
-type ErrorEnvelopeKind = EnvelopeOutcome['kind']
+type ErrorEnvelopeKind = Exclude<EnvelopeOutcome['kind'], 'mixed'>
 
 /**
  * Kind of a JSON object as an error envelope (`success:false`, `ok:false`, truthy `error` other than `0`/`"0"`, non-empty
@@ -179,19 +186,42 @@ export function decodeEnvelopeOutcome<S extends EnvelopeOutcomeSource>(
     case 'opaque_error':
     case 'prose_only':
       return { kind, source }
-    case 'classified':
-      return {
-        kind,
-        source,
-        hit: cls.worstErrorHit([env, env.error, ...(Array.isArray(env.errors) ? env.errors : [])]),
-      }
+    case 'classified': {
+      const hit = cls.worstErrorHit([
+        env,
+        env.error,
+        ...(Array.isArray(env.errors) ? env.errors : []),
+      ])
+      // A refusal hit (an `invalid` / `error` hit is never a refusal credit) beside a served record is `mixed`.
+      const refusal = hit.outcome === 'denied' || hit.outcome === 'not_found'
+      return source === 'envelope' && refusal && carriesRecord(env, cls)
+        ? { kind: 'mixed', source, hit }
+        : { kind, source, hit }
+    }
   }
 }
+
+/**
+ * The envelope carries a record: a substantive `data` payload member, or, unless the envelope declares its own failure
+ * (`ok: false` / `success: false`: its other members are that failure's metadata, e.g. a lockout countdown or a
+ * challenge nonce), a substantive member outside the envelope grammar (scalar separator metadata such as `request_id`
+ * excluded).
+ */
+const carriesRecord = (env: Record<string, unknown>, cls: EnvelopeClassifiers): boolean =>
+  cls.substantive(env.data) ||
+  (env.success !== false &&
+    env.ok !== false &&
+    Object.entries(env).some(
+      ([k, v]) => !ENVELOPE_KEYS.has(k) && !isScalarEnvelopeMetadata(k, v) && cls.substantive(v),
+    ))
 
 /** Unclassified envelope (`opaque_error`): `error` with no reason (the legacy `worstErrorHit([])` shape). */
 const OPAQUE_ERROR_HIT: EnvelopeHit = Object.freeze({ outcome: 'error', basis: 'text' })
 
-/** The envelope's outcome hit (`null` for `none` / `prose_only`); `opaque_error` is `error` and never carries a reason. */
+/**
+ * The envelope's outcome hit (`null` for `none` / `prose_only`); `opaque_error` is `error` and never carries a reason.
+ * A `mixed` envelope keeps its hit here (status-free readers); only {@link envelopeFailureOf} decides the served answer.
+ */
 export function envelopeHitOf(o: EnvelopeOutcome): EnvelopeHit | null {
   switch (o.kind) {
     case 'none':
@@ -200,6 +230,7 @@ export function envelopeHitOf(o: EnvelopeOutcome): EnvelopeHit | null {
     case 'opaque_error':
       return OPAQUE_ERROR_HIT
     case 'classified':
+    case 'mixed':
       return o.hit
   }
 }
@@ -212,7 +243,8 @@ const SOURCE_DENIAL_REASON: Readonly<Record<EnvelopeOutcomeSource, string>> = Ob
 
 /**
  * Codec failure of a decoded envelope (`null` for `none` / `prose_only`): `denialReason` is present only on a classified
- * `denied` hit; `opaque_error` is a plain `error` with no denial reason (never a standalone denial).
+ * `denied` hit; `opaque_error` is a plain `error` with no denial reason (never a standalone denial). A `mixed` envelope
+ * keeps its refusal reading here (veto polarity); only {@link envelopeServesRecord} withholds its refusal credit.
  */
 export function envelopeFailureOf(
   o: EnvelopeOutcome,
@@ -224,8 +256,12 @@ export function envelopeFailureOf(
     case 'opaque_error':
       return { outcome: 'error' }
     case 'classified':
+    case 'mixed':
       return o.hit.outcome === 'denied'
         ? { outcome: 'denied', denialReason: o.hit.reason ?? SOURCE_DENIAL_REASON[o.source] }
         : { outcome: o.hit.outcome }
   }
 }
+
+/** QA-5A51-A: the envelope is a refusal hit beside a served record (`mixed`): a refusal it may veto with, never credit. */
+export const envelopeServesRecord = (o: EnvelopeOutcome): boolean => o.kind === 'mixed'

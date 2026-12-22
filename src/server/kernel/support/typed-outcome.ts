@@ -25,6 +25,7 @@ import {
   decodeProtocolRequest,
   decodeProtocolResponse,
   isUnauthenticatedDenialReason,
+  restResponseServesRecord,
   type DecodedRequest,
   type ProtocolRequestInput,
   type ProtocolTransport,
@@ -286,15 +287,22 @@ export function foldOutcome(ex: OutcomeExchange, ctx: FoldContext = {}): TypedOu
     return wire
   const req = ctx.decodedRequest ?? decodeProtocolRequest(toRequestInput(ex))
   if (refusal && (req.transport !== 'rest' || req.opId === OVERSIZED_OP_ID)) return wire
-  const decoded = decodeProtocolResponse(req, {
+  const res = {
     status: status!,
     ...(ex.responseHeaders ? { headers: ex.responseHeaders } : {}),
     ...(typeof ex.responseBody === 'string' ? { body: ex.responseBody } : {}),
     json: ex.responseJson,
-  })
+  }
+  const decoded = decodeProtocolResponse(req, res)
   // A REST 400 / 422 re-labels only as a typed auth denial; any other decode keeps the wire refusal.
   const typedDenial = decoded.outcome === 'denied'
   if (refusal && !typedDenial) return wire
+  // QA-5A51-A: a served 2xx record beside a refusal error member is never a refusal kind (it admits every veto).
+  if (
+    (decoded.outcome === 'denied' || decoded.outcome === 'not_found') &&
+    restResponseServesRecord(req, res)
+  )
+    return { kind: 'error', status, source: 'envelope' }
   switch (decoded.outcome) {
     case 'ok':
       return { kind: 'ok', substantive: decoded.hasSubstantiveData, status, source: 'wire' }

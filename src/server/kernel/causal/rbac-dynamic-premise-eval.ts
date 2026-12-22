@@ -9,6 +9,7 @@
 import { htmlFormScopes } from '../../core/http/html-wire-codec.ts'
 import { classifyNextActionResponse, decodeNextFlightPayload } from '../../core/http/next-flight.ts'
 import {
+  decodesDenied,
   hasPublicAccessVeto,
   isHttp2xx,
   isObjectIdKey,
@@ -252,7 +253,7 @@ function isPageGateDenied(f: FactExchange, v: FactCustodyView): boolean {
     decodeNextFlightPayload(body, readHdr(f, 'content-type'), f.origin) === undefined
   )
     return true
-  return !f.isSubstantive && f.hasTypedDenialError && f.semanticOutcome === 'denied'
+  return !f.isSubstantive && f.hasTypedDenialError && decodesDenied(f)
 }
 function isStrictAuthzDenial(f: FactExchange): boolean {
   const out = foldOutcome(f)

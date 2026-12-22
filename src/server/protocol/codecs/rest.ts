@@ -48,6 +48,7 @@ import {
   type EnvelopeOutcomeBasis,
   type EnvelopeOutcomeSource,
   envelopeFailureOf,
+  envelopeServesRecord,
 } from './rest-envelope.ts'
 
 // kovo-cap: physical:JSON_PARSE_DOS_GUARD (per-body parse ceiling; oversized JSON fails closed, never truncated)
@@ -520,6 +521,14 @@ export function decodeErrorEnvelope<S extends EnvelopeOutcomeSource>(
   source: S,
 ): EnvelopeOutcome<S> {
   return decodeEnvelopeOutcome(json, source, REST_ENVELOPE_CLASSIFIERS)
+}
+
+/**
+ * QA-5A51-A: a 2xx REST JSON body whose refusal error member (`denied` / `not_found` hit) sits beside a served record.
+ * The protocol decode keeps the refusal (veto); the kernel's typed fold never credits it as a refusal.
+ */
+export function restEnvelopeServesRecord(json: unknown): boolean {
+  return envelopeServesRecord(decodeErrorEnvelope(json, 'envelope'))
 }
 
 /** Classify a 2xx JSON error envelope (`null` when `json` is not one), each outcome tagged with its `basis`. */

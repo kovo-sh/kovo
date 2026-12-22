@@ -46,6 +46,7 @@ import {
   isRecord,
   isSubstantive,
   parseJsonLoose,
+  restEnvelopeServesRecord,
 } from './codecs/rest.ts'
 import {
   decodeTrpcRequest,
@@ -126,6 +127,25 @@ function toResponseView(res: ProtocolResponseInput): ProtocolResponseView {
     ...(typeof res.body === 'string' ? { bodyText: res.body } : {}),
     ...(json !== undefined ? { json } : {}),
   }
+}
+
+/**
+ * QA-5A51-A (c60-d2fd53434a): a 2xx REST response whose decoded refusal (`denied` / `not_found`) comes from an error
+ * member beside a served record (`{ id, error: { code: 'FORBIDDEN' } }`). {@link decodeProtocolResponse} keeps the
+ * refusal (veto polarity: never `ok` or partial data); the kernel's typed fold reads it as a non-refusal `error`.
+ */
+export function restResponseServesRecord(
+  req: ProtocolRequestInput | DecodedRequest,
+  res: ProtocolResponseInput,
+): boolean {
+  const decoded = isDecodedRequest(req) ? req : decodeProtocolRequest(req)
+  const view = toResponseView(res)
+  return (
+    decoded.transport === 'rest' &&
+    view.status >= 200 &&
+    view.status < 300 &&
+    restEnvelopeServesRecord(view.json)
+  )
 }
 
 /** Canonical string form (origin excluded): REST/tRPC `METHOD /path`, multiplexed `METHOD /path#<opId>`, `socketio:` prefixed. */

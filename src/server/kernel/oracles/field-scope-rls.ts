@@ -27,6 +27,7 @@ import type { ProtocolTransport } from '../../protocol/operation-ir.ts'
 import { errorObjMatchesTypedCode } from '../fact-graph/builder.ts'
 import {
   hasReflectionInRequest,
+  decodesDenied,
   isAuthDenied,
   isHttp2xx,
   isHttpAuthDenied,
@@ -421,8 +422,7 @@ function classifyMask(
   if (!isHttp2xx(ex.status) || ex.isJobStub || !errorsAreTypedDenials(ex.responseJson))
     return 'not_policy'
   if (isAuthDenied(ex)) return 'denied'
-  const outcomeOk =
-    ex.semanticOutcome === 'ok' || (ex.semanticOutcome === 'denied' && ex.hasTypedDenialError)
+  const outcomeOk = ex.semanticOutcome === 'ok' || (decodesDenied(ex) && ex.hasTypedDenialError)
   if (!outcomeOk) return 'not_policy'
   const nodes = findObjectNodes(ex.responseJson, objectId)
   if (nodes.length === 0) return 'not_policy'

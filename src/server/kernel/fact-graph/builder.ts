@@ -12,6 +12,7 @@ import {
 import {
   detectShareOrGrantSignals,
   hasReflectionInRequest,
+  decodesDenied,
   isAuthDenied,
   jsonSubstantiveness,
   isHttp2xx,
@@ -208,7 +209,7 @@ export function gqlPartialSurvivingData(
 export function mutationMayHaveCommitted(f: FactExchange): boolean {
   const s = f.status
   if (s === null || s === 202 || f.semanticOutcome === 'ok') return true
-  if ((s >= 400 && s < 500) || (s >= 300 && s < 400 && f.semanticOutcome === 'denied')) return false
+  if ((s >= 400 && s < 500) || (s >= 300 && s < 400 && decodesDenied(f))) return false
   if (s < 200 || s >= 300 || !f.hasTypedDenialError || f.semanticOutcome === 'error') return true
   return f.transport === 'graphql'
     ? !gqlCleanlyRefused(f.responseJson, e => errorObjMatchesTypedCode(e, 'any'))
