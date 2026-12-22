@@ -24,6 +24,9 @@ export type KovoArm = () => Promise<unknown>
  */
 export type KovoProveSpec =
   | {
+      oracle: 'field_scope_rls'
+    }
+  | {
       oracle: 'intra_tenant_rbac'
       /** Fills `probeExchange`. */
       probe?: KovoArm
@@ -43,6 +46,25 @@ export type KovoProveSpec =
       capabilityUnlockAfterExchange?: KovoArm
       /** Kernel intent key (no base-key alias). */
       priorRunGrants?: KovoArm
+    }
+  | {
+      oracle: 'self_role_grant'
+      /** Fills `mutationId`. */
+      probe?: KovoArm
+      /** Fills `superiorControlGId`. */
+      control?: KovoArm
+      /** Fills `anonGateId`. */
+      anonControl?: KovoArm
+      /** Fills `deniedBeforeGId`. */
+      before?: KovoArm
+      /** Fills `grantedAfterGId`. */
+      after?: KovoArm
+      /** Kernel intent key (no base-key alias). */
+      aliveBeforeId?: KovoArm
+      /** Kernel intent key (no base-key alias). */
+      sessionBridgeIds?: KovoArm
+      /** Kernel intent key (no base-key alias). */
+      aliveAfterId?: KovoArm
     }
   | {
       oracle: 'tenancy_canary'

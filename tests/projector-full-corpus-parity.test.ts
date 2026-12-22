@@ -471,8 +471,13 @@ function assertFamilyParity(cases: readonly Case[], pair: (c: Case) => ParityPai
       drift.push(`${c.id}: refused ${JSON.stringify(out.refusal)}`)
       continue
     }
-    if (bytes(out.snapshot) !== bytes(reference))
-      drift.push(`${c.id}: KIS bytes differ (${reference.outcome} -> ${out.snapshot.outcome})`)
+    if (out.result.kind !== 'kis') {
+      drift.push(`${c.id}: settled a direct verdict, not a KIS`)
+      continue
+    }
+    const { snapshot } = out.result
+    if (bytes(snapshot) !== bytes(reference))
+      drift.push(`${c.id}: KIS bytes differ (${reference.outcome} -> ${snapshot.outcome})`)
   }
   assert.deepEqual(drift, [], `projector KIS parity drift:\n${drift.join('\n')}`)
 }
@@ -580,7 +585,10 @@ describe('control synthesizer and minimal SDK surface', () => {
   test('the generator keeps the projector index and the minimal kovo.d.ts fresh (real process)', () => {
     const r = gen(['--check'])
     assert.equal(r.status, 0, r.stderr)
-    assert.ok(r.stdout.includes('projectors: intra_tenant_rbac, tenancy_canary'), r.stdout)
+    assert.ok(
+      r.stdout.includes('projectors: field_scope_rls, intra_tenant_rbac, self_role_grant, tenancy_canary'),
+      r.stdout,
+    )
   })
 
   test('a new .projector.ts is indexed with zero hand edits; a mismatched family fails closed', t => {
@@ -605,7 +613,7 @@ describe('control synthesizer and minimal SDK surface', () => {
     const bad = gen(['--root', root, '--check'])
     assert.equal(bad.status, 1)
     assert.ok(
-      bad.stderr.includes("must be `defineSlotProjector({ family: 'twin_family', ... })`"),
+      bad.stderr.includes("must be `define*Projector({ family: 'twin_family', ... })`"),
       bad.stderr,
     )
   })

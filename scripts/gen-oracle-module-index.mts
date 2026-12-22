@@ -37,7 +37,9 @@
  *   - a v8 family candidate `<family>.candidate.ts` (`[a-z][a-z0-9_]*`, never a route row's name) declares exactly one
  *     top-level `export const canSettle` and one `export const roleSlots` (its family is checked at load);
  *   - a universal fact projector `<family>.projector.ts` (`[a-z][a-z0-9_]*`) declares exactly one top-level
- *     `export const projector = defineSlotProjector({ family: '<family>', ... })` whose `family` literal is its file name.
+ *     `export const projector = <builder>({ family: '<family>', ... })`, `<builder>` one of `PROJECTOR_BUILDERS`
+ *     (`defineSlotProjector`, `defineIdSlotProjector`, `defineGraphProjector`), whose `family` literal is its file
+ *     name.
  * The typed index (`RouteSettlementIndex`) makes a settlement arm without a flat route settlement a tsc error.
  *
  * Usage:
@@ -165,6 +167,16 @@ function scanCandidate(rel: string, text: string): string[] {
   })
 }
 
+/**
+ * The projector builders a `.projector.ts` may call (`projector/universal-fact-projector.ts`,
+ * `projector/exchange-id-projector.ts`); `tests/djblh-w1a0-projector-builders.test.ts` pins it to their exports.
+ */
+export const PROJECTOR_BUILDERS: readonly string[] = [
+  'defineGraphProjector',
+  'defineIdSlotProjector',
+  'defineSlotProjector',
+]
+
 /** The fail-closed reasons one universal fact projector `oracles/<family>.projector.ts` cannot be discovered. */
 function scanProjector(rel: string, family: string, text: string): string[] {
   const decls = exportedConsts(parse(rel, text), 'projector')
@@ -174,12 +186,20 @@ function scanProjector(rel: string, family: string, text: string): string[] {
     ]
   const init = decls[0]!.initializer
   const call = init === undefined ? null : unwrapExpression(init)
-  const spec = call !== null && ts.isCallExpression(call) ? call.arguments[0] : undefined
+  const builder =
+    call !== null &&
+    ts.isCallExpression(call) &&
+    ts.isIdentifier(call.expression) &&
+    PROJECTOR_BUILDERS.includes(call.expression.text)
+  const spec = builder ? call.arguments[0] : undefined
   const obj = spec === undefined ? null : unwrapExpression(spec)
   const lit = obj !== null && ts.isObjectLiteralExpression(obj) ? propertyOf(obj, 'family') : null
   return lit !== null && ts.isStringLiteral(lit) && lit.text === family
     ? []
-    : [`${rel}: \`projector\` must be \`defineSlotProjector({ family: '${family}', ... })\``]
+    : [
+        `${rel}: \`projector\` must be \`define*Projector({ family: '${family}', ... })\` ` +
+          `(one of ${PROJECTOR_BUILDERS.join(', ')})`,
+      ]
 }
 
 /** The `menuRank` of one route row `oracles/<id>.route.ts` (or the fail-closed reasons it cannot be discovered). */

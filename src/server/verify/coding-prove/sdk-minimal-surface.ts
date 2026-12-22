@@ -2,7 +2,8 @@
  * DJBLH W0-D 8-member minimal proof-script SDK (`layer: verify`): the `kovo.d.ts` surface built on Web Platform
  * (`fetch`, `Response`, `WebSocket`, `EventSource`) and Playwright (`newPage()`) idioms, and the ONE `kovo.prove`
  * settlement path behind it: arm-tagged host facts -> universal fact projector -> the oracle's auto-discovered
- * `oracles/<family>.projector.ts` -> untouched kernel -> Kernel-Input Snapshot.
+ * `oracles/<family>.projector.ts` -> untouched kernel -> Kernel-Input Snapshot (or, for a family with no KIS codec
+ * yet, the kernel's verdict verbatim).
  *
  * `kovo.prove` keys are the 7 base arms (`PROVE_BASE_KEYS`) plus each oracle's kernel-generated intent keys (the
  * exchange-typed fields of its kernel input type); nothing here is a hand-edited per-oracle table. The rendered
@@ -14,6 +15,7 @@ import {
   proveArmScheduleLabel,
 } from './projector/universal-control-synthesizer.ts'
 import type {
+  ExchangeRef,
   ProjectionOutcome,
   ProveFact,
   UniversalProjectionInput,
@@ -114,7 +116,7 @@ function settleFamily<F extends keyof ProjectorInputs>(
   const module = PROJECTORS[oracle]
   if (module.family !== oracle)
     return { kind: 'refused', refusal: { code: 'unknown_family', family: oracle } }
-  const facts = input.facts.map((fact: ProveFact): ProveFact => ({
+  const facts = input.facts.map((fact: ProveFact<ExchangeRef>): ProveFact<ExchangeRef> => ({
     exchange: fact.exchange,
     arms: fact.arms.map(({ key, ordinal }) => ({
       key: isBaseKey(key) ? (module.sdkAliases[key] ?? key) : key,

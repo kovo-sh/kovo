@@ -32,10 +32,12 @@ export const projector = defineSlotProjector<'tenancy_canary', Input, TenancyCan
     control: 'controlExchanges',
     anonControl: 'anonExchanges',
   },
-  settle: (input, kernel, meta) =>
-    captureTenancyCanarySnapshot(input, kernel.evaluateTenancyCanary(input), {
+  settle: (input, kernel, meta) => ({
+    kind: 'kis',
+    snapshot: captureTenancyCanarySnapshot(input, kernel.evaluateTenancyCanary(input), {
       ...meta,
       ...(input.bindingLedger ? { bindingLedger: input.bindingLedger } : {}),
       runGrantCustody: input.runGrantCustody,
     }),
+  }),
 })

@@ -332,6 +332,41 @@ describe('oracle route index', () => {
     assert.deepEqual([read(root, SPECS_REL), read(root, SETTLEMENTS_REL)], committed)
     assert.equal(run(GEN, ['--root', root, '--bogus']).status, 2)
   })
+
+  it('indexes a projector from every builder; an unlisted builder or a mismatched family fails closed', t => {
+    const root = tempRoot(t)
+    const projectorFile = (builder: string, family: string): string =>
+      `export const projector = ${builder}<'${family}'>({ family: '${family}', ids: {} })\n`
+    const builders = ['defineSlotProjector', 'defineIdSlotProjector', 'defineGraphProjector']
+    writeOracleFiles(
+      root,
+      Object.fromEntries(
+        builders.map((b, i) => [`fixture_${i}.projector.ts`, projectorFile(b, `fixture_${i}`)]),
+      ),
+    )
+    assert.equal(run(GEN, ['--root', root, '--check']).status, 1)
+    assert.equal(run(GEN, ['--root', root, '--write']).status, 0)
+    const write = run(GEN, ['--root', root, '--check'])
+    assert.equal(write.status, 0, write.stderr)
+    const index = read(root, PROJECTORS_REL)
+    for (const i of builders.keys())
+      assert.ok(index.includes(`  fixture_${i}: fixture_${i}_projector,`), index)
+    writeOracleFiles(root, {
+      'stray_builder.projector.ts': projectorFile('defineAdHocProjector', 'stray_builder'),
+      'twin_family.projector.ts': projectorFile('defineIdSlotProjector', 'other_family'),
+    })
+    const bad = run(GEN, ['--root', root, '--check'])
+    assert.equal(bad.status, 1)
+    for (const family of ['stray_builder', 'twin_family'])
+      assert.ok(
+        bad.stderr.includes(
+          `${family}.projector.ts: \`projector\` must be \`define*Projector({ family: '${family}', ... })\` ` +
+            '(one of defineGraphProjector, defineIdSlotProjector, defineSlotProjector)',
+        ),
+        bad.stderr,
+      )
+    assert.equal(read(root, PROJECTORS_REL), index)
+  })
 })
 
 describe('zero-contention wiring', () => {
