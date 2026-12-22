@@ -353,6 +353,7 @@ const R305_FAMILY: { readonly [N in R305MutatorName]: R305Family } = {
   mismatchBodyKeyOrOpIdentity: 'r305_g_op_key_disclosure',
   injectActorLinkedFrontierMembershipRow: 'r305_h_db_grant_frontier',
   splitQueryDiffFalseArmsOffSlot: 'r305_i_query_diff_request_plane',
+  injectPriorRunProberOffWireRedemption: 'r305_a_prior_grant',
 }
 const BASE_NAMES: ReadonlySet<string> = new Set(CLEAN_TWIN_MUTATORS.slice(0, 6).map(m => m.name))
 const ALGEBRAIC_NAMES: ReadonlySet<string> = new Set(ALGEBRAIC_MUTATORS.map(m => m.name))
