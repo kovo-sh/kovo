@@ -13,29 +13,30 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import {
-  NODE_RUNTIME_MISMATCH,
-  NODE_RUNTIME_MISMATCH_EXIT,
-  readNodePin,
-  resolveWorkerNodeBin,
-} from '../scripts/lib/node-runtime-pin.mts'
 
 type Runtime = { version: string; execPath: string }
-type DispatchResult = { exitCode: number; action: string; plan?: { workerEnv: Record<string, string> } }
-const { buildPlan, DEFAULT_EXPECTED_MODEL, parseArgs, resolveWorkerEnv, runDispatch } = (await import(
-  new URL('../scripts/dispatch-worker.mjs', import.meta.url).href
-)) as {
-  buildPlan: (
-    opts: unknown,
-    deps: { worktree: string; prompt: string; opencodeAvailable: boolean },
-  ) => { action: string; args: string[] }
-  DEFAULT_EXPECTED_MODEL: string
-  parseArgs: (argv: string[]) => unknown
-  resolveWorkerEnv: (env: Record<string, string>, runtime?: Runtime) => Record<string, string>
-  runDispatch: (argv: string[], deps: Record<string, unknown>) => Promise<DispatchResult>
+type DispatchResult = {
+  exitCode: number
+  action: string
+  plan?: { workerEnv: Record<string, string> }
 }
+const { buildPlan, DEFAULT_EXPECTED_MODEL, parseArgs, resolveWorkerEnv, runDispatch } =
+  (await import(new URL('../scripts/dispatch-worker.mjs', import.meta.url).href)) as {
+    buildPlan: (
+      opts: unknown,
+      deps: { worktree: string; prompt: string; opencodeAvailable: boolean },
+    ) => { action: string; args: string[] }
+    DEFAULT_EXPECTED_MODEL: string
+    parseArgs: (argv: string[]) => unknown
+    resolveWorkerEnv: (env: Record<string, string>, runtime?: Runtime) => Record<string, string>
+    runDispatch: (argv: string[], deps: Record<string, unknown>) => Promise<DispatchResult>
+  }
 
-const PIN = readNodePin()
+const pinLib = (await import(
+  new URL('../scripts/lib/node-runtime-pin.mts', import.meta.url).href
+)) as typeof import('../scripts/lib/node-runtime-pin.mts')
+const { NODE_RUNTIME_MISMATCH, NODE_RUNTIME_MISMATCH_EXIT, resolveWorkerNodeBin } = pinLib
+const PIN = pinLib.readNodePin()
 const OFF_PIN: Runtime = { version: 'v0.0.1', execPath: '/usr/bin/node' }
 
 function scratch(t: TestContext, prefix = 'dw-pin-'): string {
@@ -123,7 +124,12 @@ test('runDispatch --dry-run plans the worker PATH with the pinned mise bin dir f
   const [dataDir, bin] = fakeMise(t)
   const worktree = scratch(t)
   const argv = ['--dry-run', '--mode', 'implement', '--worktree', worktree, '--prompt', 'x']
-  const env = { ...process.env, MISE_DATA_DIR: dataDir, PATH: `/usr/bin${delimiter}/bin`, KOVO_STATE_DIR: worktree }
+  const env = {
+    ...process.env,
+    MISE_DATA_DIR: dataDir,
+    PATH: `/usr/bin${delimiter}/bin`,
+    KOVO_STATE_DIR: worktree,
+  }
   const res = await runDispatch(argv, { env, nodeRuntime: OFF_PIN, stdout: silent, stderr: silent })
   assert.equal(res.exitCode, 0)
   assert.equal(res.plan?.workerEnv.PATH, `${bin}${delimiter}/usr/bin${delimiter}/bin`)
