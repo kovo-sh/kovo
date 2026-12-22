@@ -15,10 +15,7 @@ import {
 } from '../../support/tenancy-grant-provenance.ts'
 import type { KeyAddressCarrier } from '../../support/key-address-planes.ts'
 import type { HostDeltaMint } from '../delta-witness.ts'
-import {
-  type CodecPath,
-  type EntityHandle,
-} from '../entity-binding.ts'
+import { type CodecPath, type EntityHandle } from '../entity-binding.ts'
 import type { SealedBodyKeyAddressControl } from '../entity-slot-codec.ts'
 import type { ActorEntitlement, CausalEffect, CausalProofEvaluation } from '../evaluator.ts'
 import type { CanaryCustody, PeerDeniedControl } from '../cross-tenant-control.ts'
