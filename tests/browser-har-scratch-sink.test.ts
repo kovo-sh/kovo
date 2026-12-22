@@ -3,6 +3,7 @@
  * `kovo.browser` bridge (`prove-browser.ts`) -> grant binder (`scoped-browser-grant.ts`) -> the real WireTap
  * (`interceptBrowserRequest`) -> JSONL on disk. Pins the 1:1 frame/line contract (4xx/5xx + request bodies
  * included), strict credential scrubbing, DOM snapshots on scratch, and the Operation IR read-only browser policy.
+ * Every WireTap hop rides a real `RequestBroker` over a stub outer-edge wire transport serving the `WIRE` table.
  */
 import assert from 'node:assert/strict'
 import {
@@ -46,11 +47,10 @@ import {
   type WireTapSite,
   HOP_LEASE_ONLY,
 } from '../src/server/boundary/browser/wire-tap.ts'
-import type {
-  BrokerExchangeResult,
-  Grant,
-  RequestBroker,
-} from '../src/server/boundary/transport/broker.ts'
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { Grant, PublicAddress, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
+import { STATE_CHANGE_APPROVED } from '../src/server/boundary/transport/request-admission.ts'
 import { redact, redactExactValues } from '../src/server/redact.ts'
 import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-browser.ts'
 import { openPageBundleArchive } from '../src/server/verify/coding-prove/prove-shared-plane.ts'
@@ -108,32 +108,56 @@ const WIRE: readonly WireCase[] = [
   },
 ]
 
-function fakeBroker(): RequestBroker {
-  return {
-    executeHttp: async (req: { method: string; pathAndQuery: string }) => {
-      const hit = WIRE.find(w => w.method === req.method && w.path === req.pathAndQuery)
-      assert.ok(hit, `unexpected ${req.method} ${req.pathAndQuery}`)
-      return {
-        status: hit.status,
-        respHeaders: {
-          'content-type': hit.mediaType,
-          'set-cookie': `sid=${NEEDLE}; HttpOnly`,
-          'x-request-id': `rid-${NEEDLE}`,
-        },
-        mediaType: hit.mediaType,
-        body: hit.respBody,
-      } as unknown as BrokerExchangeResult
-    },
-    sessionCookiesForBrowser: () => [],
-  } as unknown as RequestBroker
+const publicAddr: PublicAddress = { address: '93.184.216.34', family: 4 }
+
+/** Real `RequestBroker` over a stub outer-edge wire transport serving `WIRE`; every reply echoes the needle. */
+function wireBroker(): RequestBroker {
+  const transport = async (
+    url: URL,
+    _addr: PublicAddress,
+    _signal: AbortSignal,
+    options?: { method?: string },
+  ): Promise<RawHttpResponse> => {
+    const method = options?.method ?? 'GET'
+    const hit = WIRE.find(w => w.method === method && w.path === `${url.pathname}${url.search}`)
+    assert.ok(hit, `unexpected ${method} ${url.pathname}${url.search}`)
+    return {
+      status: hit.status,
+      headers: {
+        'content-type': hit.mediaType,
+        'set-cookie': [`sid=${NEEDLE}; HttpOnly`],
+        'x-request-id': `rid-${NEEDLE}`,
+      },
+      body: hit.respBody,
+      bodyBytes: Buffer.byteLength(hit.respBody),
+    }
+  }
+  return new RequestBroker({ resolve: async () => [publicAddr], transport })
 }
 
-const grant = {
+const OWNER: ResolvedPersona = {
+  id: 'p-owner',
+  handle: 'owner',
+  roleLabel: 'owner',
+  tenantRef: null,
+  originAllowlist: [APP],
+  authKind: 'bearer',
+  headerName: null,
+  secret: 'tok_owner_har_scratch_persona_secret',
+  canaryMarkers: [],
+}
+
+/** Operator-approved Tier-3 grant: the page's POSTs are the approved state changes the HAR must record. */
+const grant: Grant = {
+  origin: APP,
+  tier: 3,
+  maxRpsPerOrigin: 1000,
   canRead: (origin: string) => origin === APP,
+  isStateChangeApproved: () => STATE_CHANGE_APPROVED,
   audit: () => undefined,
-  scopePolicy: undefined,
+  personas: new Map([[OWNER.handle, OWNER]]),
   secrets,
-} as unknown as Grant
+}
 
 const noopContext: WireTapContext = {
   addInitScript: async () => undefined,
@@ -162,7 +186,7 @@ async function driveWire(
   wireSecrets = secrets,
 ) {
   const site: WireTapSite = {
-    broker: fakeBroker(),
+    broker: wireBroker(),
     grant,
     tier: 2,
     allowLocalLab: false,

@@ -24,6 +24,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { describe, test } from 'node:test'
+import type { Route } from 'playwright-core'
 
 import { createBrowserPort } from '../src/server/boundary/browser/port.ts'
 import { bindScopedBrowserGrant } from '../src/server/boundary/browser/scoped-browser-grant.ts'
@@ -58,12 +59,8 @@ import {
   type RootNavAttempt,
 } from '../src/server/boundary/browser/wire-tap-nav-ledger.ts'
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
-import type {
-  BrokerExchangeResult,
-  BrokerHttpRequest,
-  Grant,
-  RequestBroker,
-} from '../src/server/boundary/transport/broker.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { Grant, PublicAddress, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 import { openLiveEntryCustody } from '../src/server/boundary/browser/scoped-browser-live-page-entry.ts'
 import type { LiveNavCustody } from '../src/server/boundary/browser/scoped-browser-live-page-types.ts'
@@ -83,52 +80,52 @@ const IFRAME = { frame: 'child-iframe' }
 
 type BrokerReply = 'ok' | 'timeout' | 'truncated' | { readonly redirect: string }
 
-function exchangeOf(req: BrokerHttpRequest, status: number, extra: Record<string, string>) {
-  const body = '<html><body>ok</body></html>'
-  return {
-    origin: req.origin,
-    finalOrigin: req.origin,
-    redirectOrigins: [],
-    method: req.method,
-    pathAndQuery: req.pathAndQuery,
-    personaHandle: null,
-    status,
-    mediaType: 'text/html',
-    reqHeaders: {},
-    respHeaders: { 'content-type': 'text/html', ...extra },
-    setCookies: [],
-    bodyPreview: body,
-    body,
-    bodySha256: '',
-    bodyBytes: body.length,
-    bodyTruncated: false,
-  } as unknown as BrokerExchangeResult
-}
+const publicAddr: PublicAddress = { address: '93.184.216.34', family: 4 }
 
-function brokerDouble(reply: (path: string) => BrokerReply): RequestBroker {
-  return {
-    executeHttp: async (req: BrokerHttpRequest) => {
-      const r = reply(req.pathAndQuery)
-      if (r === 'timeout') throw new Error('upstream timed out')
-      if (r === 'truncated') return { ...exchangeOf(req, 200, {}), bodyTruncated: true }
-      if (r === 'ok') return exchangeOf(req, 200, {})
-      return exchangeOf(req, 302, { location: r.redirect })
-    },
-    sessionCookiesForBrowser: () => [],
-  } as unknown as RequestBroker
+/**
+ * Real `RequestBroker` over a stub outer-edge wire transport: `timeout` throws at the wire, `truncated` serves one byte
+ * past the reader's `maxBodyBytes` (a reader-attested cut), a redirect answers `302` with its `Location`.
+ */
+function wireBroker(reply: (path: string) => BrokerReply): RequestBroker {
+  const transport = async (
+    url: URL,
+    _addr: PublicAddress,
+    _signal: AbortSignal,
+    options?: { maxBodyBytes?: number },
+  ): Promise<RawHttpResponse> => {
+    const r = reply(`${url.pathname}${url.search}`)
+    if (r === 'timeout') throw new Error('upstream timed out')
+    if (r === 'truncated') {
+      const limit = options?.maxBodyBytes ?? 0
+      const body = 'x'.repeat(limit)
+      return {
+        status: 200,
+        headers: { 'content-type': 'text/javascript' },
+        body,
+        bodyBytes: limit + 1,
+        bodyTruncated: true,
+      }
+    }
+    const body = '<html><body>ok</body></html>'
+    const headers = { 'content-type': 'text/html', ...(r === 'ok' ? {} : { location: r.redirect }) }
+    return { status: r === 'ok' ? 200 : 302, headers, body, bodyBytes: Buffer.byteLength(body) }
+  }
+  return new RequestBroker({ resolve: async () => [publicAddr], transport })
 }
 
 function ledgerSite(reply: (path: string) => BrokerReply, tier = 2) {
   const attempts: RootNavAttempt[] = []
   const denied: DeniedRequest[] = []
   const ledger = new WireTapNavLedger(a => void attempts.push(a), UNATTESTED)
-  const grant = {
+  const grant: Grant = {
+    origin: APP,
     tier,
+    maxRpsPerOrigin: 1000,
     canRead: (o: string) => o === APP,
     audit: () => undefined,
-  } as unknown as Grant
+  }
   const site: WireTapSite = {
-    broker: brokerDouble(reply),
+    broker: wireBroker(reply),
     grant,
     tier,
     allowLocalLab: false,
@@ -227,7 +224,7 @@ describe('W0-B WireTap live-page isolation foundations', () => {
         request: () => ({}),
         abort: async () => void aborted.push('abort'),
         fallback: async () => assert.fail('the handler aborted'),
-      } as never,
+      } as unknown as Route,
       route => route.abort(),
       g,
     )
