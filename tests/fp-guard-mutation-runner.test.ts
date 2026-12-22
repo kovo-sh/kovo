@@ -7,9 +7,9 @@ import { after, before, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { resolveKovoTmpDir } from '../scripts/lib/kovo-tmpdir.mjs'
 
 const SCRIPT = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'mutate-fp-guards.mts')
 
@@ -48,7 +48,7 @@ let base = ''
 let repo = ''
 
 before(() => {
-  base = mkdtempSync(join(resolveKovoTmpDir(), 'fp-guard-mutation-test-'))
+  base = mkdtempSync(join(tmpdir(), 'fp-guard-mutation-test-'))
   repo = join(base, 'repo')
   for (const d of ['src', 'tests', 'extra']) mkdirSync(join(repo, d), { recursive: true })
   writeFileSync(join(repo, 'package.json'), '{ "type": "module" }\n')
