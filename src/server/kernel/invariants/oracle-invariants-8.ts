@@ -35,6 +35,7 @@ import type { ImpactAssessment, ImpactStep } from '../ir/oracle-invariants-types
 import {
   isSuccess,
   isDenied,
+  isPeerDenialControl,
   comparePrivilege,
   normalizeRole,
   roleRank,
@@ -318,7 +319,7 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
         isSuccess(step.status) &&
         sameRoute(step, probe),
     )
-  // Reject unauthenticated login-wall controls and lower-role denied peers (normal RBAC, not a crossing).
+  // Reject unauthenticated login-wall controls (anonymous or 401, C60-87266B) and lower-role peers (normal RBAC).
   const peerDenial = (
     control: ImpactStep,
     targetProbe: ImpactStep | undefined = probe,
@@ -330,6 +331,7 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
       targetProbe !== undefined && (!isAnonymousActor(targetProbe.actor) || targetTenants.size > 0)
     if (
       (unauthenticated && targetAuthenticated) ||
+      !isPeerDenialControl(control) ||
       isUnknownDerivedPrincipal(control.actor) ||
       (targetProbe !== undefined && isUnknownDerivedPrincipal(targetProbe.actor))
     )
@@ -440,6 +442,7 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
       : deniedControls.find(
           control =>
             ![control, probe].some(step => isUnknownDerivedPrincipal(step.actor)) &&
+            isPeerDenialControl(control) &&
             !sameImpactPrincipal(control, probe) &&
             !anonymousControlForIdentifiedProbe(control.actor, probe.actor) &&
             before(control, probe) &&
@@ -503,6 +506,7 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
           before(control, mutatingProbe) &&
           sameImpactTarget(control, mutatingProbe) &&
           control.actor.handle !== null &&
+          isPeerDenialControl(control) &&
           (roleRank(control.actor.role) === null ||
             roleRank(mutatingProbe.actor.role) === null ||
             roleRank(control.actor.role)! <= roleRank(mutatingProbe.actor.role)!),
