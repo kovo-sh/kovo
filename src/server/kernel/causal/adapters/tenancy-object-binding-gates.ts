@@ -108,13 +108,14 @@ function tokenIn(text: string, id: string): boolean {
     if (!isAlnum(text[i - 1]) && !isAlnum(text[i + id.length])) return true
   return false
 }
-/** Credit polarity: the probe's request target names `id` as a whole token (raw or percent-decoded). */
-function targetNames(arm: CustodyArm, id: string): boolean {
-  const target = arm.fact.pathAndQuery
-  if (tokenIn(target, id)) return true
-  const decoded = target.includes('%') ? decodeComponentOrNull(target) : null
+/** `text` names `id` as a case-exact whole token, raw or percent-decoded (an undecodable text names nothing). */
+function namesExact(text: string, id: string): boolean {
+  if (tokenIn(text, id)) return true
+  const decoded = text.includes('%') ? decodeComponentOrNull(text) : null
   return decoded !== null && tokenIn(decoded, id)
 }
+/** Credit polarity: the probe's request target names `id` as a whole token (raw or percent-decoded). */
+const targetNames = (arm: CustodyArm, id: string): boolean => namesExact(arm.fact.pathAndQuery, id)
 /** Veto polarity: `text` may spell `needle` (lower-cased) as a substring, raw or percent-decoded. */
 function spells(text: string, needle: string): boolean {
   if (text.toLowerCase().includes(needle)) return true
@@ -222,7 +223,12 @@ const unfilteredCollectionRead = (r: TenancyObjectBindingRound): boolean =>
 function listingMentionsAnchor(p: FactEvidenceProjection, r: TenancyObjectBindingRound): boolean {
   if (r.anchor.fact.isReadOperation) return false
   return [...locationIds(p, r.anchor), ...servedLeaves(p, r.anchor)].some(
-    v => v !== '' && !v.includes(r.seed) && requestMayName(p, r.probe, v, namesToken),
+    // Case-folded OR case-exact: a fold may shift a token boundary (U+212A folds to an ASCII `k`, U+0130 to an `i` and a
+    // combining dot), and B10a credits the case-exact reading, so the veto must cover it.
+    v =>
+      v !== '' &&
+      !v.includes(r.seed) &&
+      requestMayName(p, r.probe, v, (t, needle) => namesToken(t, needle) || namesExact(t, v)),
   )
 }
 /** Created-ID custody of `id` (module doc): every sighting is principal_b's own or surely after the anchor. */
