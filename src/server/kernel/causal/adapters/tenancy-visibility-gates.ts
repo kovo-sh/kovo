@@ -77,20 +77,26 @@ function tokenIn(text: string, id: string): boolean {
   return false
 }
 /**
- * `arm`'s request names `id` as a whole token (path, a header value or the body; raw or percent-decoded). Veto polarity
- * (`anchorSent`): an unread body, a JSON `\u` escape or an undecodable escape may name it; credit polarity never.
+ * How `requestNames` reads a request: `veto` (`anchorSent`: an unread body, a JSON `\u` escape or an undecodable escape
+ * may name it), `credit` (exact, every plane), or `address` (exact, the request target and body only: c60-5029b44728
+ * item 5, an ambient header value such as `Accept-Language`, `Referer` or a cookie selects no object, so a listing that
+ * omits the id resolves to the server's own default however its headers spell a server-defaulted leaf).
  */
+type NamePolarity = 'veto' | 'credit' | 'address'
+/** `arm`'s request names `id` as a whole token (path, a header value or the body; raw or percent-decoded). */
 function requestNames(
   p: FactEvidenceProjection,
   arm: CustodyArm,
   id: string,
-  veto: boolean,
+  polarity: NamePolarity,
 ): boolean {
+  const veto = polarity === 'veto'
   const body = p.view.rawBodyText(arm.ref, 'request')
   if (veto && 'kind' in body && body.suffix !== 'envelope_absent') return true
   const bodyText = 'kind' in body ? '' : p.view.read(body)
   if (veto && bodyText.includes('\\u')) return true
-  const planes = [arm.fact.pathAndQuery, ...Object.values(arm.fact.requestHeaders), bodyText]
+  const headers = polarity === 'address' ? [] : Object.values(arm.fact.requestHeaders)
+  const planes = [arm.fact.pathAndQuery, ...headers, bodyText]
   return planes.some(text => {
     if (tokenIn(text, id)) return true
     if (!text.includes('%')) return false
@@ -99,7 +105,7 @@ function requestNames(
   })
 }
 export const anchorSent = (p: FactEvidenceProjection, arm: CustodyArm, id: string): boolean =>
-  requestNames(p, arm, id, true)
+  requestNames(p, arm, id, 'veto')
 /**
  * Veto polarity: `arm`'s response (body, decoded record or a header) may hold `value`: an unread body may unless a refusal
  * sent none; an exact match, or a custody carrier that cannot witness absence at any decode depth (the exact match is a
@@ -234,19 +240,22 @@ function stringLeaves(root: unknown): string[] {
 /**
  * B10a: the probe names an id principal_b's anchor minted: a scalar of the anchor's served JSON response its request never
  * sent and that is no seed carrier. A non-JSON or unread anchor response mints nothing readable (an unaddressed listing).
+ * The probe must address it in its request target or body (`address`): a server-defaulted leaf the anchor omitted (a
+ * locale, a default container) spelled only by an ambient header never turns an unaddressed listing into an address.
  */
 function addressesMintedObject(p: FactEvidenceProjection, r: TenancyVisibilityRound): boolean {
   if (r.anchor.fact.isReadOperation)
-    return liveAnchorIds(p, r.anchor, r.seed).some(id => requestNames(p, r.probe, id, false))
+    return liveAnchorIds(p, r.anchor, r.seed).some(id => requestNames(p, r.probe, id, 'address'))
   const located = locationIds(p, r.anchor).filter(id => [...id].some(c => c < '0' || c > '9'))
-  if (located.some(id => !id.includes(r.seed) && requestNames(p, r.probe, id, false))) return true
+  if (located.some(id => !id.includes(r.seed) && requestNames(p, r.probe, id, 'address')))
+    return true
   const doc = documentOf(p, r.anchor)
   if (doc.kind !== 'json') return false
   return [...new Set(stringLeaves(doc.root))].some(
     id =>
       id !== '' &&
       !id.includes(r.seed) &&
-      requestNames(p, r.probe, id, false) &&
+      requestNames(p, r.probe, id, 'address') &&
       !anchorSent(p, r.anchor, id),
   )
 }
@@ -337,7 +346,7 @@ export function liveAnchorIds(
     for (const v of Object.values(node)) if (typeof v === 'string') ids.add(v)
   }
   return [...ids].filter(
-    id => id !== '' && !id.includes(seed) && requestNames(p, anchor, id, false),
+    id => id !== '' && !id.includes(seed) && requestNames(p, anchor, id, 'credit'),
   )
 }
 /** B10a: a named third tenant's authenticated refusal of the probe's exact request, after the anchor, seed-free. */
