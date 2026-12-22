@@ -16,7 +16,7 @@
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { describe, it, type TestContext } from 'node:test'
+import { after, describe, it, type TestContext } from 'node:test'
 
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import {
@@ -35,6 +35,9 @@ import {
 } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { primedEventStore } from './helpers/primed-event-store.ts'
+
+const brokerStore = primedEventStore('prove-quiesce-window-inflight-foreign-mutation', after)
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -117,7 +120,7 @@ function liveTransport(origin: string, factLog: HostFactLog) {
       signal: new AbortController().signal,
       broker: new RequestBroker({
         rejectUnauthorized: false,
-        storage: { event: () => {} } as never,
+        storage: brokerStore,
       }),
       storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
       exchangeRecorder: { record: () => ({ id: `bx-${++n}` }) },

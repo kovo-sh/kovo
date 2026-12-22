@@ -28,6 +28,9 @@ import type { RecordedProveExchange } from '../src/server/verify/coding-prove/pr
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { settleXffRateLimitRound } from '../src/server/verify/coding-prove/prove-xff-ratelimit-route.ts'
 import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
+import { primedEventStore } from './helpers/primed-event-store.ts'
+
+const brokerStore = primedEventStore('prove-xff-ratelimit-live-egress', after)
 
 const PATH = '/api/search?q=kovo'
 const LIMIT = 6
@@ -107,7 +110,7 @@ async function liveRound(app: RequestListener): Promise<LiveRound> {
         signal: new AbortController().signal,
         broker: new RequestBroker({
           rejectUnauthorized: false,
-          storage: { event: () => {} } as never,
+          storage: brokerStore,
         }),
         storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
         exchangeRecorder: { record: () => ({ id: `bx-${++n}` }) },

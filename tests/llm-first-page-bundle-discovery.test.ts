@@ -10,6 +10,7 @@
  *
  * Defensive QA verification only: every exchange is a benign loopback GET against a host-owned fixture.
  */
+import { randomUUID } from 'node:crypto'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -36,6 +37,26 @@ import {
   type V9EngineHttpRequest,
 } from '../src/server/engine/live-egress.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { primedEventStore } from './helpers/primed-event-store.ts'
+
+const brokerStore = primedEventStore('llm-first-page-bundle-discovery', after)
+const { id: brokerProjectId } = brokerStore.createProject({
+  requestId: randomUUID(),
+  name: 'Page bundles',
+  seeds: ['https://app-a.example'],
+  environment: 'public',
+})
+/** Real run row: the broker's custody events key on the run id (`events.run_id` foreign key). */
+const { id: RUN_ID } = brokerStore.createRun({
+  ...{
+    requestId: randomUUID(),
+    projectId: brokerProjectId,
+    goal: 'page bundles',
+    sourceMode: 'public',
+  },
+  ...{ capabilityTier: 3, budgetUsd: 5, budgetRequests: 1_000, maxRpsPerOrigin: 300 },
+  ...{ workerConcurrency: 1, workerMaxTurns: 1 },
+})
 
 /** Direct kernel explore calls with no engine stop gate (auto-matrix proofs always admitted). */
 const UNGATED_AUTO_MATRIX = { kind: 'ungated', reason: 'no_engine_stop_gate' } as const
@@ -140,13 +161,13 @@ function seamRuntime(): RuntimeUnderTest {
       signal: new AbortController().signal,
       broker: new RequestBroker({
         rejectUnauthorized: false,
-        storage: { event: () => {} } as never,
+        storage: brokerStore,
       }),
       storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
       exchangeRecorder: { record: () => ({ id: `bx-${++n}` }) },
       trace: { count: () => {} },
     },
-    run: { id: 'run-page-bundles', scopeRevision: 1 },
+    run: { id: RUN_ID, scopeRevision: 1 },
     assignmentId: 'asg-page-bundles',
     grant,
     secrets: [],
@@ -195,7 +216,7 @@ function seamRuntime(): RuntimeUnderTest {
     transcript: { directory: dir, sessionId: 'session-page-bundles' },
     getMetrics: () => ({ probesSent: n, costUsd: 0, tokens: 0, elapsedMs: 1 }),
   } as unknown as V9Option7ExecutionSeam
-  const bridge = buildCodingSwarmRuntimeFromSeam(seam, { id: 'run-page-bundles' })
+  const bridge = buildCodingSwarmRuntimeFromSeam(seam, { id: RUN_ID })
   return { runtime: bridge.runtime, sent, close: async () => void (await bridge.close()) }
 }
 

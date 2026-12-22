@@ -23,6 +23,9 @@ import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { sealFactCustodyView } from '../src/server/kernel/evidence-view/custody-view.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
+import { primedEventStore } from './helpers/primed-event-store.ts'
+
+const brokerStore = primedEventStore('live-egress-truncation-fidelity', after)
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -58,7 +61,7 @@ function egressCtx(maxBodyBytes: number | null, factLog: HostFactLog): V9EgressC
   }
   const broker = new RequestBroker({
     rejectUnauthorized: false,
-    storage: { event: () => {} } as never,
+    storage: brokerStore,
   })
   const executeHttp = broker.executeHttp.bind(broker)
   broker.executeHttp = (req, g, signal) =>
