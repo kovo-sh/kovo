@@ -64,7 +64,11 @@ if (argv[0] === 'pick') {
     spawnSync('tar', ['-x', '-C', dir], { input: archive.stdout })
     const r = spawnSync('bash', ['-c', flag('--cmd')], {
       cwd: dir,
-      env: { ...process.env, HOME: home, PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ''}` },
+      env: {
+        ...process.env,
+        HOME: home,
+        PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ''}`,
+      },
       stdio: ['ignore', 2, 2],
     })
     out({ ok: r.status === 0, host: flag('--host') })
