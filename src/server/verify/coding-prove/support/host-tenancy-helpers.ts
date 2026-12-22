@@ -1,7 +1,7 @@
 /**
  * Host tenancy helpers the live seam binds at run/session construction (DEL-LEGACY-VERIFY Wave 0A).
  *
- * The live engine/orchestration callers (`live-adapters.ts`, `live-egress.ts`, `app-knowledge-index.ts`,
+ * The live engine/orchestration callers (`live-adapters.ts`, `live-egress.ts`,
  * `session-static-surface.ts`) import these pure, host-derived helpers from here instead of the legacy
  * verify entry points (retired in DEL-LEGACY W1/W2A), so those modules carry no live edge. Nothing here evaluates the kernel: mint ledgers, own-scope
  * builders, role premises, fact logs and the rejection lead tap are host custody only.
