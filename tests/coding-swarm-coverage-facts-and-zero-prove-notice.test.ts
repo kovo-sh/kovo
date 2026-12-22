@@ -58,7 +58,6 @@ function harness(o: { active: number; families: readonly string[] }) {
     stopWorker: () => 'not_running',
     activeChildren: () => o.active,
     uncollectedReports: () => 0,
-    activeWorkerFacts: () => [],
     waitForWorkers: async (_waitSec, idleSurface) => {
       const surface = idleSurface()
       idle.push(surface)
@@ -70,7 +69,6 @@ function harness(o: { active: number; families: readonly string[] }) {
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
       split: { notApplicable: 0, gap: 0, transient: 0 },
-      lastByWorker: new Map(),
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],

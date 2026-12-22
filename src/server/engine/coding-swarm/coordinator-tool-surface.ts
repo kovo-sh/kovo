@@ -107,8 +107,9 @@ export const WAIT_FOR_WORKERS_PI_TOOL: Tool = {
     '{wokeOn, reports, workers, openLeadCount, openLeads, idleSurface}. wokeOn lists what woke it since your ' +
     'previous call: worker_exit, board_post (a worker board note), confirmed (a kernel confirmation) or heartbeat ' +
     '(bounded host timer). reports are workers settled since your previous call (each frees its slot); workers are ' +
-    'live facts of every running worker. openLeadCount counts every board lead no verify worker covers now; ' +
-    'openLeads lists only the uncovered leads opened or changed since your previous call. idleSurface ' +
+    'live facts of every running worker. openLeadCount counts every kovo-board lead note posted so far (the host ' +
+    'never marks a lead covered: judge that from reports and confirmations); openLeads lists only the leads posted ' +
+    'since your previous call. idleSurface ' +
     '(slots idle) names the untouched surface: idleWorkerSlots, remainingWallSec, tier0Open, unprovedLive2xxOps, ' +
     'unprobedWriteRoutes (unprobed METHOD /template writes, live-2xx siblings first), noWriteSiblingOps ' +
     '(live-2xx GETs with their unsentWriteSiblings), unprobedRouteFamilies, unprobedRouteCount, routeCoverageFile, ' +

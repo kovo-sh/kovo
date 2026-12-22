@@ -27,7 +27,6 @@ import {
   renderRootFooter,
   type RootFooterFacts,
 } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
-import { renderWorkerActivity } from '../src/server/engine/coding-swarm/root-worker-activity.ts'
 import {
   ROUTE_LEDGER_FILE,
   SwarmRouteLedger,
@@ -331,7 +330,7 @@ describe('(d) Root reject_split footer and per-worker last_reject', () => {
     personaExchanges: [],
     authenticatedSends: [],
     surfaceCollapse: '',
-    boardLeadsUnclaimed: 0,
+    boardLeads: 0,
     tier0Open: 0,
     sourceModules: { inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 },
     unprobedRouteFamilies: 0,
@@ -364,26 +363,6 @@ describe('(d) Root reject_split footer and per-worker last_reject', () => {
     assert.doesNotMatch(
       renderRootFooter(footer({ notApplicable: 0, gap: 0, transient: 0 })),
       /reject_split/,
-    )
-    const base = {
-      turns: 1,
-      sourceReads: 0,
-      readsSinceLiveProbe: 0,
-      httpExchanges: 1,
-      browserExchanges: 0,
-      proveCalls: 2,
-    }
-    assert.equal(
-      renderWorkerActivity(
-        [
-          { workerId: 'w1', ...base },
-          { workerId: 'w3', ...base },
-        ],
-        facts.lastByWorker,
-      ),
-      'worker_activity=[w1: turns=1 source_reads=0 http_exchanges=1 browser_exchanges=0 proves=2 ' +
-        'reads_since_live_probe=0 last_reject=setup_gap PATCH /api/items/:id intra_tenant_rbac (script_error); ' +
-        'w3: turns=1 source_reads=0 http_exchanges=1 browser_exchanges=0 proves=2 reads_since_live_probe=0]',
     )
   })
 })

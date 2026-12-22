@@ -2,8 +2,8 @@
  * Deadline-profile guards (Rung-1, <5s; raw host facts only, no cap or gate):
  *   - P1-A: a worker's shell / source reads grow `source_reads` and `reads_since_live_probe`, never
  *     `explores_since_prove` or `http_exchanges`; only `kovo-run` explores with live exchanges count as probing;
- *   - P2-C: a `finish_scan` held on running sub-workers lists each one's exact `source_reads` / `http_exchanges` /
- *     `proves` / `reads_since_live_probe`, so a zero-probe source-read straggler is visible on the first refusal.
+ *   - P2-C: a `finish_scan` held on running sub-workers is one raw `[host facts]` line (live `active_children`),
+ *     never a per-worker ranking: per-worker activity reaches the Root through `wait_for_workers.workers`.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -16,7 +16,6 @@ import {
   type RootOrchestrationHost,
   type RootToolOutcome,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
-import type { RootActiveWorkerFacts } from '../src/server/engine/coding-swarm/root-worker-activity.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { observeWorkerRuntime } from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
 import { WorkerActivity } from '../src/server/engine/coding-swarm/worker-activity.ts'
@@ -165,26 +164,14 @@ describe('P1-A: source reads are not live-probe progress', () => {
   })
 })
 
-/** Project a live `WorkerActivity` the way `SwarmWorkerPool.activeFacts` does. */
-const factsOf = (workerId: string, turns: number, a: WorkerActivity): RootActiveWorkerFacts => ({
-  workerId,
-  turns,
-  sourceReads: a.sourceReads,
-  readsSinceLiveProbe: a.readsSinceLiveProbe,
-  httpExchanges: a.httpExchanges,
-  browserExchanges: a.browserExchanges,
-  proveCalls: a.proveCalls,
-})
-
-function rootHarness(workers: () => readonly RootActiveWorkerFacts[]) {
+function rootHarness(activeChildren: () => number) {
   const counters: string[] = []
   const host: RootOrchestrationHost = {
     launch: () => {},
     isRunning: () => true,
     stopWorker: () => 'not_running',
-    activeChildren: () => workers().length,
+    activeChildren,
     uncollectedReports: () => 0,
-    activeWorkerFacts: workers,
     waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
@@ -192,7 +179,6 @@ function rootHarness(workers: () => readonly RootActiveWorkerFacts[]) {
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
       split: { notApplicable: 0, gap: 0, transient: 0 },
-      lastByWorker: new Map(),
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
@@ -235,31 +221,16 @@ function rootHarness(workers: () => readonly RootActiveWorkerFacts[]) {
 
 const textOf = (r: RootToolOutcome): string => (r.kind === 'output' ? r.text : '')
 
-describe('P2-C: a held finish_scan exposes per-worker straggler facts', () => {
-  test('every refusal lists exact source_reads vs http_exchanges of each running worker', async () => {
-    const straggler = new WorkerActivity()
-    for (let i = 0; i < 7; i += 1) straggler.noteCommand()
-    const prober = new WorkerActivity()
-    prober.noteCommand()
-    prober.noteExplore([exchange(1, 200), exchange(2, 401)], 1)
-    prober.noteProveAttempt()
-    const h = rootHarness(() => [factsOf('w1', 9, straggler), factsOf('w2', 4, prober)])
+describe('P2-C: a held finish_scan is one raw host-facts line', () => {
+  test('every refusal names the live active_children and no per-worker activity line', async () => {
+    let active = 2
+    const h = rootHarness(() => active)
     const held = textOf(await h.finish())
     assert.ok(held.startsWith('[host facts] finish_scan not applied: sub-worker results'), held)
-    assert.ok(
-      held.endsWith(
-        '\nworker_activity=[' +
-          'w1: turns=9 source_reads=7 http_exchanges=0 browser_exchanges=0 proves=0 reads_since_live_probe=7; ' +
-          'w2: turns=4 source_reads=1 http_exchanges=2 browser_exchanges=1 proves=1 reads_since_live_probe=0]',
-      ),
-      held,
-    )
-    straggler.noteCommand()
-    const again = textOf(await h.finish())
-    assert.ok(
-      again.includes('w1: turns=9 source_reads=8 http_exchanges=0 '),
-      'live, not a snapshot',
-    )
+    assert.match(held, /active_children=2 uncollected_reports=0;/)
+    assert.doesNotMatch(held, /worker_activity=/)
+    active = 1
+    assert.match(textOf(await h.finish()), /active_children=1 /, 'live, not a snapshot')
     assert.equal(h.counters.filter(c => c === 'root.finish.refused_children_in_flight').length, 2)
     assert.equal(h.root.disposition, null)
   })

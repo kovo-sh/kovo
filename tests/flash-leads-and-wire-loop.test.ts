@@ -1,9 +1,8 @@
 /**
  * Flash W1 (`flash-w1-leads-and-wire-loop`): the D1–D7 lead pipeline and the closed wire-anomaly -> board-lead loop.
  *   1. D1–D7: an audit child's final reply enters the live board on its spawn area (persisted once), a label area falls
- *      back to the poster's spawn area, leads reach only overlapping non-audit workers, identical leads dedupe, only a
- *      confirmation of the lead's exact route (+ oracle) settles it (an unrelated one in the same area never does),
- *      and `openLeads` rows carry the lead text;
+ *      back to the poster's spawn area, leads reach only overlapping non-audit workers, identical leads dedupe, a
+ *      `--route` / `--oracle` lead renders its canonical anchor, and `openLeads` rows carry the lead text;
  *   2. `SwarmRouteLedger` folds `status_split` (with attested auth tags), `multi_persona_write`, `foreign_canary`,
  *      `redirect_canary`, browser `unexplored_template` and auto-matrix `wire_leak_unconfirmed` anomalies;
  *   3. unbound anomalies fail closed (`wire_lead.unbound`), bound ones post once with a `--from r<N>` handle (host
@@ -21,10 +20,7 @@ import type {
   RuntimeSourceLead,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
-import {
-  boardLeadClaims,
-  openBoardLeadsSince,
-} from '../src/server/engine/coding-swarm/board-lead-claims.ts'
+import { boardLeadRows } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import type { SwarmConfirmationInput } from '../src/server/engine/coding-swarm/shared-plane-receipts.ts'
 import {
   postWireFactLead,
@@ -149,7 +145,7 @@ describe('D1–D7 lead pipeline', () => {
     assert.equal(leadsOf(board.readDeltaSince(0).events).length, 1)
   })
 
-  it('D6: kovo-board lead --route/--oracle; only the exact operation settles it', () => {
+  it('D6: kovo-board lead --route/--oracle renders the canonical anchor; a bad route is a usage error', () => {
     const { board } = newBoard()
     const argv = [
       'lead',
@@ -170,25 +166,15 @@ describe('D1–D7 lead pipeline', () => {
       runKovoBoardCommand(board, 'w9', ['lead', 'a', '--route', 'items', 'x'], undefined).exitCode,
       2,
     )
-    board.recordWorkerLifecycle('w1', { phase: 'spawned', mode: 'verify', area: 'src/api' })
-    const claim = () => boardLeadClaims(board.readDeltaSince(0).events)[0]!.claim.kind
-    board.markConfirmed(confirm('w1', 'r1', 'GET /items/:id'))
-    board.markConfirmed(confirm('w1', 'r2', 'PATCH /users/:id'))
-    board.markConfirmed(confirm('w1', 'r3', '/items/{id}'))
-    assert.equal(claim(), 'covering', 'unrelated confirmations in the same area never settle')
-    board.markConfirmed({ ...confirm('w1', 'r4', 'PATCH /items/9'), oracle: 'mass_assignment' })
-    assert.equal(claim(), 'covering', 'a different oracle never settles an oracle-anchored lead')
-    board.markConfirmed(confirm('w1', 'r5', 'PATCH /items/9'))
-    assert.equal(claim(), 'settled')
   })
 
-  it('D6: a route-less lead is never settled by a confirmation; D7 openLeads carry the text', () => {
+  it('D7: lead rows stay verbatim through spawns, stops and confirmations and carry the text', () => {
     const { board } = newBoard()
     board.postLead('w9', 'src/billing', 'tenant id flows unchecked')
     board.recordWorkerLifecycle('w1', { phase: 'spawned', mode: 'verify', area: 'src/billing' })
     board.markConfirmed(confirm('w1', 'r1', 'GET /billing'))
     board.recordWorkerLifecycle('w1', { phase: 'stopped', reason: 'finished', proveCalls: 1 })
-    assert.deepEqual(openBoardLeadsSince(board.readDeltaSince(0).events, 0).openLeads, [
+    assert.deepEqual(boardLeadRows(board.readDeltaSince(0).events), [
       {
         seq: 1,
         workerId: 'w9',

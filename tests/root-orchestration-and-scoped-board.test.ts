@@ -7,7 +7,7 @@ import { describe, it } from 'node:test'
 
 import { resolveMaxSubWorkers } from '../src/server/core/budgets/run-safety-budgets-workload.ts'
 import type { KovoConcurrencyTopology } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { openBoardLeadsSince } from '../src/server/engine/coding-swarm/board-lead-claims.ts'
+import { boardLeadRows } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import {
   recordSharedReconRefusal,
   SeamBrokerRefusal,
@@ -74,7 +74,6 @@ function harness(topology: KovoConcurrencyTopology, provesRun = 0) {
     stopWorker: () => 'not_running',
     activeChildren: () => launched.length,
     uncollectedReports: () => 0,
-    activeWorkerFacts: () => [],
     waitForWorkers: async waitSec => ({
       text: JSON.stringify({ wokeOn: 'heartbeat', waitSec: waitSec ?? null }),
       reports: 0,
@@ -86,7 +85,6 @@ function harness(topology: KovoConcurrencyTopology, provesRun = 0) {
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
       split: { notApplicable: 0, gap: 0, transient: 0 },
-      lastByWorker: new Map(),
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
@@ -363,7 +361,7 @@ describe('SwarmBoard scoped deltas and canonical leases', () => {
   })
 })
 
-describe('c90 M4-A: zero-lease audit workers and coverage-aware open board leads', () => {
+describe('c90 M4-A: zero-lease audit workers and raw board lead counts', () => {
   const spawn = (mode: string, area: string) =>
     call('spawn_worker', { mode, area, brief: `${mode} ${area}` })
   const out = (o: Awaited<ReturnType<RootOrchestrator['dispatch']>>): string =>
@@ -398,73 +396,17 @@ describe('c90 M4-A: zero-lease audit workers and coverage-aware open board leads
     )
   })
 
-  it('a lead stays open through an audit spawn and clears once a verify worker covers it', async () => {
+  it('board_leads counts every lead note: neither an audit nor a verify spawn clears one host-side', async () => {
     const { board, root } = harness({ explicitOverride: 5 })
     board.postLead('w9', 'src/billing', 'tenant id flows unchecked')
-    assert.match(root.hostFacts(), / board_leads_unclaimed=1 /)
+    assert.match(root.hostFacts(), / board_leads=1 /)
     await root.dispatch(spawn('audit', 'src/billing'))
-    assert.match(
-      root.hostFacts(),
-      / board_leads_unclaimed=1 /,
-      'an audit spawn never clears a lead',
-    )
     await root.dispatch(spawn('verify', 'src/billing/invoices'))
-    assert.doesNotMatch(root.hostFacts(), /board_leads_unclaimed=/)
-  })
-
-  it('a verify stop without a prove re-opens the lead; a proving stop without a confirmation is only attempted', () => {
-    const board = new SwarmBoard(() => {})
-    board.postLead('w9', 'src/billing', 'lead')
-    board.recordWorkerLifecycle('w1', { phase: 'spawned', mode: 'verify', area: 'src/billing' })
-    const open = () =>
-      openBoardLeadsSince(board.readDeltaSince(0).events, 0).openLeads.map(l => l.seq)
-    assert.deepEqual(open(), [])
-    board.recordWorkerLifecycle('w1', { phase: 'stopped', reason: 'finished', proveCalls: 0 })
-    assert.deepEqual(open(), [1], 'stopped without a prove: the lead is open again')
-    board.recordWorkerLifecycle('w2', { phase: 'spawned', mode: 'verify', area: 'src' })
-    board.recordWorkerLifecycle('w3', { phase: 'spawned', mode: 'verify', area: 'src/billing/x' })
-    board.recordWorkerLifecycle('w3', { phase: 'stopped', reason: 'finished', proveCalls: 0 })
-    assert.deepEqual(open(), [], 'w2 still covers it after w3 stops')
-    board.recordWorkerLifecycle('w2', { phase: 'stopped', reason: 'finished', proveCalls: 3 })
-    assert.deepEqual(
-      open(),
-      [1],
-      'proving without a board confirmation leaves the lead attempted, unclaimed',
-    )
-    // A verify worker running when a lead is posted covers it; a lead posted after every verify stop is open.
-    board.postLead('w9', 'web', 'later lead')
-    assert.deepEqual(open(), [1, 8])
-    board.recordWorkerLifecycle('w4', { phase: 'spawned', mode: 'audit', area: 'web' })
-    board.recordWorkerLifecycle('w4', { phase: 'stopped', reason: 'finished', proveCalls: 0 })
-    assert.deepEqual(open(), [1, 8], 'audit lifecycle never covers a lead')
-  })
-
-  it('a lead never counts its own poster as cover: running, proving stop, or re-cover hand-off', () => {
-    const board = new SwarmBoard(() => {})
-    const open = () =>
-      openBoardLeadsSince(board.readDeltaSince(0).events, 0).openLeads.map(l => l.seq)
-    board.recordWorkerLifecycle('w1', { phase: 'spawned', mode: 'verify', area: 'src' })
-    board.postLead('w1', 'src/billing', 'hand-off from inside my own lease')
-    assert.deepEqual(open(), [2], 'the poster is not delivered its own lead, so it never covers it')
-    board.recordWorkerLifecycle('w1', { phase: 'stopped', reason: 'finished', proveCalls: 4 })
-    assert.deepEqual(open(), [2], "the poster's own proves never settle its hand-off")
-    // A peer covers the poster's lead; when the peer stops without a prove, the hand-off skips the poster.
-    board.recordWorkerLifecycle('w2', { phase: 'spawned', mode: 'verify', area: 'src/billing' })
-    board.recordWorkerLifecycle('w3', { phase: 'spawned', mode: 'verify', area: 'src' })
-    board.postLead('w3', 'src/billing/refunds', 'second hand-off')
-    assert.deepEqual(open(), [], 'w2 covers both leads')
-    board.recordWorkerLifecycle('w2', { phase: 'stopped', reason: 'finished', proveCalls: 0 })
-    assert.deepEqual(open(), [6], "w3 re-covers w1's lead but never its own")
-    board.recordWorkerLifecycle('w3', { phase: 'stopped', reason: 'finished', proveCalls: 2 })
-    assert.deepEqual(
-      open(),
-      [2, 6],
-      "w3's proving stop without a confirmation settles neither lead",
-    )
+    assert.match(root.hostFacts(), / board_leads=1 /, 'the Root judges coverage, not the host')
   })
 })
 
-describe('W5-5: Root refused writes, whole-target leads, idle open-lead re-surfacing, out-of-lens hand-off', () => {
+describe('W5-5: Root refused writes, whole-target leads, delta-only lead delivery, out-of-lens hand-off', () => {
   const ORIGIN = 'http://127.0.0.1:4013'
 
   it("the Root's refused DELETE becomes a board lead and a tier0Open obligation (root_agent caller)", async () => {
@@ -501,7 +443,7 @@ describe('W5-5: Root refused writes, whole-target leads, idle open-lead re-surfa
       open.tier0Open.map(l => l.key),
       ['refused_write:DELETE /api/items/{id}'],
     )
-    const leads = openBoardLeadsSince(board.readDeltaSince(0).events, 0).openLeads
+    const leads = boardLeadRows(board.readDeltaSince(0).events)
     assert.deepEqual(
       leads.map(l => [l.workerId, l.targetArea, l.route]),
       [['root', 'api/items/{id}', 'DELETE /api/items/{id}']],
@@ -509,7 +451,7 @@ describe('W5-5: Root refused writes, whole-target leads, idle open-lead re-surfa
     assert.deepEqual(counters, ['board.refused_write_posted'])
   })
 
-  it("a 'whole-target' lead reaches running verify workers but only a whole-target worker covers it", () => {
+  it("a 'whole-target' lead reaches running sub-area verify workers", () => {
     assert.equal(leaseAreasOverlap(WHOLE_TARGET_LEASE_AREA, 'src/api'), true)
     assert.equal(leaseAreasOverlap('src/api', ` ${WHOLE_TARGET_LEASE_AREA} `), true)
     assert.equal(leaseAreasOverlap('src/api', 'web'), false)
@@ -527,19 +469,13 @@ describe('W5-5: Root refused writes, whole-target leads, idle open-lead re-surfa
       delivered.some(e => e.kind === 'note' && e.audience === 'lead'),
       'the whole-target lead reaches the running sub-area verify worker',
     )
-    const open = () =>
-      openBoardLeadsSince(board.readDeltaSince(0).events, 0).openLeads.map(l => l.targetArea)
-    assert.deepEqual(open(), [WHOLE_TARGET_LEASE_AREA], 'a sub-area verify worker never covers it')
-    board.recordWorkerLifecycle('w1', { phase: 'stopped', reason: 'finished', proveCalls: 0 })
-    board.recordWorkerLifecycle('w2', {
-      phase: 'spawned',
-      mode: 'verify',
-      area: WHOLE_TARGET_LEASE_AREA,
-    })
-    assert.deepEqual(open(), [], 'a whole-target verify worker covers it')
+    assert.deepEqual(
+      boardLeadRows(board.readDeltaSince(0).events).map(l => l.targetArea),
+      [WHOLE_TARGET_LEASE_AREA],
+    )
   })
 
-  it('an idle worker slot re-surfaces every unclaimed lead when none changed since the last wait', async () => {
+  it('wait_for_workers delivers each lead once, idle or busy slots alike (no host re-surfacing)', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'w5-5-idle-'))
     const controller = new AbortController()
     const board = new SwarmBoard(() => {})
@@ -585,8 +521,8 @@ describe('W5-5: Root refused writes, whole-target leads, idle open-lead re-surfa
       assert.deepEqual(await leadsOf(null), [1, [1]], 'a new lead is delivered once')
       assert.deepEqual(await leadsOf(busy), [1, []], 'busy slots: no re-delivery')
       assert.deepEqual(await leadsOf(null), [1, []])
-      assert.deepEqual(await leadsOf(idle), [1, [1]], 'an idle slot re-surfaces the unclaimed lead')
-      assert.deepEqual(counters.filter(n => n === 'root.idle_open_leads_resurfaced').length, 1)
+      assert.deepEqual(await leadsOf(idle), [1, []], 'an idle slot re-delivers nothing')
+      assert.deepEqual(counters.filter(n => n === 'root.idle_open_leads_resurfaced').length, 0)
     } finally {
       controller.abort()
       rmSync(dir, { recursive: true, force: true })
@@ -604,11 +540,11 @@ describe('W5-5: Root refused writes, whole-target leads, idle open-lead re-surfa
     assert.ok(!plain.includes(handoff))
   })
 
-  it('the KV-cached session prompts stay at the exact token budget (2074/1698/1940)', () => {
+  it('the KV-cached session prompts stay at the exact token budget (2071/1698/1940)', () => {
     const r = spawnSync(process.execPath, ['scripts/lib/session-prompt-token-budget.mts'], {
       encoding: 'utf8',
     })
     assert.equal(r.status, 0, r.stderr)
-    assert.match(r.stdout, /"root":2074,"child_audit":1698,"child_verify":1940/)
+    assert.match(r.stdout, /"root":2071,"child_audit":1698,"child_verify":1940/)
   })
 })

@@ -53,7 +53,6 @@ function harness(budgetUsd: number, windowSec: number, topology?: KovoConcurrenc
     stopWorker: () => 'not_running',
     activeChildren: () => launched.length,
     uncollectedReports: () => 0,
-    activeWorkerFacts: () => [],
     waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
@@ -61,7 +60,6 @@ function harness(budgetUsd: number, windowSec: number, topology?: KovoConcurrenc
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
       split: { notApplicable: 0, gap: 0, transient: 0 },
-      lastByWorker: new Map(),
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
@@ -142,15 +140,15 @@ describe('spawn_worker defaults to verify', () => {
   })
 })
 
-describe('unclaimed board leads ride the footer, never a finish hold', () => {
-  it('counts lead hand-offs no worker was spawned on; finish_scan is accepted on call #1', async () => {
+describe('board leads ride the footer, never a finish hold', () => {
+  it('counts every lead note (a covering spawn clears none); finish_scan is accepted on call #1', async () => {
     const { root, board, clock, counters } = harness(6, 1200)
     clock.spend = 1
     board.postLead('w9', 'src/claimed', 'already picked up')
     board.recordWorkerLifecycle('w8', { phase: 'spawned', mode: 'verify', area: 'src/claimed/sub' })
     board.postLead('w9', 'src/open', 'unprobed write path on items')
-    assert.match(root.hostFacts(), / board_leads_unclaimed=1 tier0_open=1 /)
-    // `verified` at confirmed=0 with an unclaimed lead and an unattempted tier-0 row: an advisory label, accepted.
+    assert.match(root.hostFacts(), / board_leads=2 tier0_open=1 /)
+    // `verified` at confirmed=0 with posted leads and an unattempted tier-0 row: an advisory label, accepted.
     const out = await root.dispatch(call('finish_scan', { disposition: 'verified', summary: 's' }))
     assert.deepEqual(out, { kind: 'finished', disposition: 'verified', summary: 's' })
     assert.ok(
@@ -160,11 +158,10 @@ describe('unclaimed board leads ride the footer, never a finish hold', () => {
     assert.ok(!counters.includes('root.finish.refused_tier0_unattempted'), counters.join(','))
   })
 
-  it('omits the segment when every lead was claimed', () => {
+  it('omits the segment while the board holds no lead note', () => {
     const { root, board } = harness(6, 1200)
-    board.postLead('w9', 'src/claimed', 'already picked up')
     board.recordWorkerLifecycle('w8', { phase: 'spawned', mode: 'verify', area: 'src/claimed' })
-    assert.doesNotMatch(root.hostFacts(), /board_leads_unclaimed=/)
+    assert.doesNotMatch(root.hostFacts(), /board_leads=/)
   })
 })
 

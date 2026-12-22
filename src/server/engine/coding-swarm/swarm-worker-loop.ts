@@ -17,9 +17,9 @@
  *     heartbeat, and returns raw per-child facts `{ workerId, area, status, turns, sourceReads, liveProbes,
  *     proveCalls, live401, live5xx, probesSinceProve, unprovedDiffs, lastReject, ... }` in native units (one shared
  *     `WorkerActivity` tally per child: the same counts its own `[host progress]` line shows), plus the board's
- *     `openLeadCount` plus the delta `openLeads` opened or changed since the previous wake (`openBoardLeadsSince`; a
- *     surfaced non-empty delta counts `root.host_facts_injected`). A settled child's
- *     `stopped` board event carries its `proveCalls` (the coverage fact that settles an overlapping lead).
+ *     `openLeadCount` (every `kovo-board lead` note) plus the delta `openLeads` posted since the previous wake
+ *     (`boardLeadRows`; a surfaced non-empty delta counts `root.host_facts_injected`). A settled child's
+ *     `stopped` board event carries its `proveCalls`.
  *   - A settled child's report `summary` is its actual final text, else an explicit `empty_exit (...)` fact line.
  *   - Isolated child failure (edge `C43-E7`): a child whose LLM provider failed in a way the priority pool could not
  *     route around (typed `ProviderFailureError` with a failover status, or a status-less transport-retryable kind)
@@ -55,8 +55,7 @@ import { workerSandboxStartupFailureOf } from '../../runtime/sandbox/worker-sand
 import { errorSummary, type SwarmWorkspace } from './run-artifacts.ts'
 import { renderRootWorkerBrief } from './coordinator-prompts.ts'
 import { WorkerSettlementGrace } from './worker-settlement-grace.ts'
-import type { OpenBoardLead } from './root-finish-telemetry.ts'
-import { idleSlotOpenLeads, openBoardLeadsSince } from './board-lead-claims.ts'
+import { boardLeadRows, type OpenBoardLead } from './root-finish-telemetry.ts'
 import { refusedWriteLeadSink, type RefusedWriteFrontier } from './refused-write-lead.ts'
 import type {
   RootIdleSurfaceFacts,
@@ -293,9 +292,9 @@ export interface SwarmWaitResult {
   readonly wokeOn: readonly SwarmWakeReason[]
   readonly reports: readonly SwarmWorkerReport[]
   readonly workers: readonly SwarmWorkerFacts[]
-  /** Every board lead no `verify` worker covers now (`audit` spawns never clear one); the full set is on the board. */
+  /** Every `kovo-board lead` note on the board (the host never marks one covered or settled). */
   readonly openLeadCount: number
-  /** Only the uncovered leads opened or whose claim changed since the previous `wait()` (`openBoardLeadsSince`). */
+  /** Only the lead notes posted since the previous `wait()` (`boardLeadRows`, board order). */
   readonly openLeads: readonly OpenBoardLead[]
   /** Untouched-surface names (`slots: 'idle'`) or busy-slot live write-sibling gaps; `null`: nothing to name. */
   readonly idleSurface: RootIdleSurfaceFacts | null
@@ -464,11 +463,7 @@ export class SwarmWorkerPool {
     let result: SwarmWaitResult
     try {
       const waited = await this.wait(this.o.signal, waitSec)
-      const surface = idleSurface()
-      const events = () => this.o.board.readDeltaSince(0).events
-      const openLeads = idleSlotOpenLeads(waited, surface?.slots === 'idle', events)
-      if (openLeads !== waited.openLeads) this.o.counter('root.idle_open_leads_resurfaced')
-      result = { ...waited, openLeads, idleSurface: surface }
+      result = { ...waited, idleSurface: idleSurface() }
     } catch (err) {
       if (err instanceof RangeError) return { text: err.message, reports: 0, openLeads: 0 }
       throw err
@@ -517,10 +512,9 @@ export class SwarmWorkerPool {
     const reports = this.unreported
     this.unreported = []
     const board = this.o.board.readDeltaSince(0)
-    const { openLeadCount, openLeads } = openBoardLeadsSince(
-      board.events,
-      this.lastOpenLeadsBoardSeq,
-    )
+    const leads = boardLeadRows(board.events)
+    const openLeadCount = leads.length
+    const openLeads = leads.filter(l => l.seq > this.lastOpenLeadsBoardSeq)
     this.lastOpenLeadsBoardSeq = board.cursor
     if (openLeads.length > 0) this.o.counter('root.host_facts_injected')
     return { wokeOn, reports, workers: this.activeFacts(), openLeadCount, openLeads }

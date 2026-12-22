@@ -23,7 +23,7 @@ import { renderPersonaAuth401Counts, type PersonaSendTally } from './persona-aut
 import { renderPersonaExchanges, type PersonaExchangeCount } from './persona-exchange-coverage.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import type { SourceModulesProgress } from './root-orchestration.ts'
-import { proveDispositionOf, type ProveDisposition } from './prove-rejection-disposition.ts'
+import { proveDispositionOf } from './prove-rejection-disposition.ts'
 import { assertNever } from './seam-contracts.ts'
 import {
   isStateChangingOp,
@@ -32,6 +32,7 @@ import {
   templateOf,
 } from './route-write-siblings.ts'
 import type { RouteLedgerCoverage, RouteStrataGap } from './swarm-route-ledger.ts'
+import type { SwarmBoardEvent } from './swarm-board.ts'
 import type { ThrashRoute } from './root-route-probe-coverage.ts'
 
 /** A `finish_scan` disposition argument the tool schema admits. */
@@ -78,10 +79,9 @@ export interface RejectSplit {
   readonly transient: number
 }
 
-/** The run's prove rejects as the Root reads them: the disposition split and each worker's latest reject. */
+/** The run's prove rejects as the Root reads them: the disposition split. */
 export interface ProveRejectFacts {
   readonly split: RejectSplit
-  readonly lastByWorker: ReadonlyMap<string, ProveDisposition>
 }
 
 /** The prove a verdict answered: its oracle / operation and the worker that ran it. */
@@ -92,12 +92,11 @@ export interface ProveRejectAttempt {
 
 /**
  * Every non-confirmed, non-dry-run prove: its machine reject code (`classifyProveSettlement`) keyed by code, its
- * disposition split, and the latest disposition per worker.
+ * and its disposition split.
  */
 export class ProveRejectTally {
   private readonly counts = new Map<string, number>()
   private readonly split = { notApplicable: 0, gap: 0, transient: 0 }
-  private readonly lastByWorker = new Map<string, ProveDisposition>()
 
   settle(outcome: ProofScriptOutcome, attempt: ProveRejectAttempt): void {
     if (outcome.confirmed) return
@@ -120,7 +119,6 @@ export class ProveRejectTally {
       default:
         assertNever(disposition.kind, 'ProveDispositionKind')
     }
-    this.lastByWorker.set(attempt.workerId, disposition)
   }
 
   /** Codes more than one prove ended on, most frequent first (ties in code order). */
@@ -132,7 +130,7 @@ export class ProveRejectTally {
   }
 
   facts(): ProveRejectFacts {
-    return { split: { ...this.split }, lastByWorker: new Map(this.lastByWorker) }
+    return { split: { ...this.split } }
   }
 }
 
@@ -159,8 +157,8 @@ export interface RootFooterFacts {
   readonly authenticatedSends: readonly PersonaSendTally[]
   /** The target-surface collapse segment (`targetSurfaceCollapseFact`, `''` when none). */
   readonly surfaceCollapse: string
-  /** Board leads no `verify` worker covers (`boardLeadClaims`). */
-  readonly boardLeadsUnclaimed: number
+  /** `kovo-board lead` notes posted on the run board so far (the host never marks one covered or settled). */
+  readonly boardLeads: number
   readonly tier0Open: number
   readonly sourceModules: SourceModulesProgress
   /** Route families observed on the wire that no settled prove named (`SwarmRouteLedger.unprobedRouteFamilies`). */
@@ -253,7 +251,7 @@ const counted = (key: RootFooterKey, n: number): RootFooterSegment[] =>
 
 /**
  * The footer's segments in render order. Elided segments (`transport_error_unresolved`, `reject_split`, `status_403`,
- * `board_leads_unclaimed`, `unprobed_route_families`, `unproved_2xx_ops`, `untested_strata_ops`,
+ * `board_leads`, `unprobed_route_families`, `unproved_2xx_ops`, `untested_strata_ops`,
  * `unprobed_routes`, `unprobed_write_routes`, `notfound_only_routes`, `no_write_sibling`, `prove_thrash_max`) are lossless `0`s / `none` (`route_coverage` is elided with all of
  * them, or before the first spill); `dirs_touched` is elided with no tracked directory (`0/0`, a black-box run).
  */
@@ -287,7 +285,7 @@ function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
     ...spaced('persona_exchanges', renderPersonaExchanges(f.personaExchanges)),
     ...spaced('persona_401', renderPersonaAuth401Counts(f.authenticatedSends)),
     ...spaced('target_surface_collapsed', f.surfaceCollapse),
-    ...counted('board_leads_unclaimed', f.boardLeadsUnclaimed),
+    ...counted('board_leads', f.boardLeads),
     { key: 'tier0_open', text: `tier0_open=${f.tier0Open}` },
     { key: 'source_modules', text: `source_modules=${inspected}/${total}` },
     ...(dirsTotal === 0
@@ -366,9 +364,10 @@ export function renderRootFooterDelta(
 }
 
 /**
- * One lead uncovered by any `verify` worker (the `board_leads_unclaimed` footer + `wait_for_workers.openLeads` row):
- * its exact route / oracle anchor and its text (bounded at the board entry ceiling, `SWARM_BOARD_ENTRY_TEXT_MAX_BYTES`)
- * so the Root can re-dispatch it without re-reading the board history.
+ * One `kovo-board lead` note (the `board_leads` footer count + `wait_for_workers.openLeads` row): its exact route /
+ * oracle anchor and its text (bounded at the board entry ceiling, `SWARM_BOARD_ENTRY_TEXT_MAX_BYTES`) so the Root can
+ * re-dispatch it without re-reading the board history. Raw board facts only: whether a lead is covered or settled is
+ * the Root's judgment from worker reports and confirmations, never a host-side claim fold.
  */
 export interface OpenBoardLead {
   readonly seq: number
@@ -377,6 +376,17 @@ export interface OpenBoardLead {
   readonly route: string | null
   readonly oracle: string | null
   readonly text: string
+}
+
+/** Every `kovo-board lead` note in `events` (board order), as its row without the note's `kind` / `audience` tags. */
+export function boardLeadRows(events: readonly SwarmBoardEvent[]): OpenBoardLead[] {
+  const rows: OpenBoardLead[] = []
+  for (const e of events)
+    if (e.kind === 'note' && e.audience === 'lead') {
+      const { kind: _note, audience: _lead, ...row } = e
+      rows.push(row)
+    }
+  return rows
 }
 
 /** The spill doc on the run-shared plane (`/kovo-shared/finish-facts.json`, the latest `finish_scan` call). */
@@ -391,8 +401,8 @@ export interface FinishFacts<Lead> {
   readonly footer: RootFooterFacts
   readonly elapsedSec: number
   readonly repeatedRejectClasses: readonly RejectClassCount[]
-  /** Board leads no `verify` worker covers (`boardLeadClaims`: `audit` spawns never clear one). */
-  readonly boardLeadsUnclaimed: readonly OpenBoardLead[]
+  /** Every `kovo-board lead` note on the run board (board order). */
+  readonly boardLeads: readonly OpenBoardLead[]
   /** The open tier-0 frontier, every row (ledger frontier order). */
   readonly tier0Open: readonly Lead[]
 }

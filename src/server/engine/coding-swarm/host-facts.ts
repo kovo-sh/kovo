@@ -134,7 +134,7 @@ export type RootFooterKey =
   | 'persona_exchanges'
   | 'persona_401'
   | 'target_surface_collapsed'
-  | 'board_leads_unclaimed'
+  | 'board_leads'
   | 'tier0_open'
   | 'source_modules'
   | 'dirs_touched'
@@ -162,7 +162,7 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   persona_exchanges: 'brokered sends per configured persona as <id>:<n>,...',
   persona_401: 'per authenticated persona <id>:<401 answers>/<sends>',
   target_surface_collapsed: 'paths silent after one mutation (its METHOD path, persona, board seq)',
-  board_leads_unclaimed: 'board leads no verify worker covers',
+  board_leads: 'kovo-board lead notes posted so far',
   tier0_open: 'tier-0 coverage obligations still owed an attempt',
   source_modules: '<inspected>/<total> white-box source modules read',
   dirs_touched: '<touched>/<total> source directories with a module read',

@@ -3,7 +3,7 @@
  * is deleted, the rejection carries only its script position `unsatDiagnostic.span`):
  *   (a) it forwards no second class beside `kind`;
  *   (b) the script position never re-classifies `kind`: the settlement (`classifyProveSettlement`) stays the authority;
- *   (c) the worker tail `last_reject` and the Root `worker_activity` carry no `diag=` fact.
+ *   (c) the worker tail `last_reject` carries no `diag=` fact.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -16,7 +16,6 @@ import {
   renderProveDisposition,
 } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import { ProveRejectTally } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
-import { renderWorkerActivity } from '../src/server/engine/coding-swarm/root-worker-activity.ts'
 
 const op = { oracle: 'intra_tenant_rbac', opId: 'PATCH /api/items/7' }
 const unsat = (): ProveUnsatDiagnosticWire => ({ span: { line: 3, col: 7 } })
@@ -58,7 +57,7 @@ describe('(b) the script position never re-classifies the settled kind', () => {
 })
 
 describe('(c) last_reject carries no diag= fact', () => {
-  it('renders kind, operation and reason only on the worker tail and Root worker_activity', () => {
+  it('renders kind, operation and reason only on the worker tail', () => {
     const tagged = proveDispositionOf(
       op,
       verdict({ errorClass: 'script_error', unsatDiagnostic: unsat() }),
@@ -76,22 +75,5 @@ describe('(c) last_reject carries no diag= fact', () => {
       workerId: 'w1',
     })
     assert.deepEqual(tally.facts().split, { notApplicable: 1, gap: 0, transient: 0 })
-    assert.match(
-      renderWorkerActivity(
-        [
-          {
-            workerId: 'w1',
-            turns: 1,
-            sourceReads: 0,
-            readsSinceLiveProbe: 0,
-            httpExchanges: 1,
-            browserExchanges: 0,
-            proveCalls: 1,
-          },
-        ],
-        tally.facts().lastByWorker,
-      ),
-      / last_reject=not_applicable PATCH \/api\/items\/:id intra_tenant_rbac \(not_applicable\)\]$/,
-    )
   })
 })

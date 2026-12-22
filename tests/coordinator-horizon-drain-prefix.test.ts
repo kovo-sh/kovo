@@ -88,7 +88,6 @@ function rootFacts(cfg: KovoEngineConfig, now: () => number): RootOrchestrator {
     stopWorker: () => 'not_running',
     activeChildren: () => 1,
     uncollectedReports: () => 0,
-    activeWorkerFacts: () => [],
     waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
@@ -96,7 +95,6 @@ function rootFacts(cfg: KovoEngineConfig, now: () => number): RootOrchestrator {
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
       split: { notApplicable: 0, gap: 0, transient: 0 },
-      lastByWorker: new Map(),
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
