@@ -530,6 +530,12 @@ describe('pre-enqueue scope: the worker-preflight selector (fixture repo)', () =
 
 describe('real repo: the dj-prove parity shards run only when their closure or corpus changes', () => {
   const SHARD = /^tests\/dj-prove-cross-oracle-parity-shard-(0|[1-9][0-9]*)\.test\.ts$/
+  // One selection session for the block: the repo does not change while it runs and every call asks
+  // for the identical graph, so the graph build and clean-tree probe happen once (as in production).
+  let graphs: ImportGraphSession
+  before(() => {
+    graphs = importGraphSession()
+  })
   /** The shard suites the merge-gate graph lane selects for `changed` (FULL fails: it must stay scoped). */
   const selectedShards = (
     changed: readonly string[],
@@ -540,6 +546,8 @@ describe('real repo: the dj-prove parity shards run only when their closure or c
       changed,
       () => ({ kind: 'scoped', newKernelTests: [] }),
       base,
+      'full',
+      graphs,
     )
     assert.equal(sel.kind, 'graph', `expected a graph-scoped selection, got FULL: ${sel.reason}`)
     return sel.kind === 'graph' ? sel.selectedTests.filter(t => SHARD.test(t)).sort() : []
@@ -591,6 +599,8 @@ describe('real repo: the dj-prove parity shards run only when their closure or c
       [corpus, 'src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts'],
       () => ({ kind: 'scoped', newKernelTests: [] }),
       head,
+      'full',
+      graphs,
     )
     assert.equal(kernel.kind, 'full', kernel.reason)
   })
