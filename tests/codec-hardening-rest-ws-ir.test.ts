@@ -76,7 +76,12 @@ describe('REST codec: error-envelope classification (RJ-04, RJ-10, WD-15, GQL-14
       const res = { status: 200, json }
       assert.notEqual(restOutcome(json), 'ok', JSON.stringify(json))
       assert.equal(restResponseServesRecord(REST_GET, res), true, JSON.stringify(json))
-      const typed = foldOutcome({ ...res, method: 'GET', pathAndQuery: REST_GET.path, responseJson: json })
+      const typed = foldOutcome({
+        ...res,
+        method: 'GET',
+        pathAndQuery: REST_GET.path,
+        responseJson: json,
+      })
       assert.deepEqual([typed.kind, typed.source], ['error', 'envelope'], JSON.stringify(json))
     }
     // Bare envelopes (no record, request-id metadata only) keep the typed refusal.
@@ -86,11 +91,19 @@ describe('REST codec: error-envelope classification (RJ-04, RJ-10, WD-15, GQL-14
     ]) {
       assert.equal(restOutcome(json), 'denied')
       assert.equal(restResponseServesRecord(REST_GET, { status: 200, json }), false)
-      const typed = foldOutcome({ status: 200, method: 'GET', pathAndQuery: REST_GET.path, responseJson: json })
+      const typed = foldOutcome({
+        status: 200,
+        method: 'GET',
+        pathAndQuery: REST_GET.path,
+        responseJson: json,
+      })
       assert.notEqual(typed.kind, 'error', JSON.stringify(json))
     }
     // A wire non-2xx is never re-read.
-    assert.equal(restResponseServesRecord(REST_GET, { status: 403, json: { id: 1, error: 'FORBIDDEN' } }), false)
+    assert.equal(
+      restResponseServesRecord(REST_GET, { status: 403, json: { id: 1, error: 'FORBIDDEN' } }),
+      false,
+    )
   })
 
   test('error: 0 / "0" is success, not an error envelope', () => {

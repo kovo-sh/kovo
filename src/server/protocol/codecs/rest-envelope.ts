@@ -192,18 +192,14 @@ export function decodeEnvelopeOutcome<S extends EnvelopeOutcomeSource>(
         env.error,
         ...(Array.isArray(env.errors) ? env.errors : []),
       ])
-      return source === 'envelope' && REFUSAL_OUTCOMES.has(hit.outcome) && carriesRecord(env, cls)
+      // A refusal hit (an `invalid` / `error` hit is never a refusal credit) beside a served record is `mixed`.
+      const refusal = hit.outcome === 'denied' || hit.outcome === 'not_found'
+      return source === 'envelope' && refusal && carriesRecord(env, cls)
         ? { kind: 'mixed', source, hit }
         : { kind, source, hit }
     }
   }
 }
-
-/** Refusal readings a served record contradicts (an `invalid` / `error` hit is never a refusal credit). */
-const REFUSAL_OUTCOMES: ReadonlySet<SemanticOutcome> = new Set<SemanticOutcome>([
-  'denied',
-  'not_found',
-])
 
 /**
  * The envelope carries a record: a substantive member outside the envelope grammar (scalar separator metadata such as

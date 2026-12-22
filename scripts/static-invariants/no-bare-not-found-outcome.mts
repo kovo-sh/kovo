@@ -16,14 +16,19 @@
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
-import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
+import { isTransparentExpressionWrapper, unwrapExpression } from '../lib/ts-unwrap-expression.mts'
 
 const ROOT = 'src'
 const PREDICATES = 'src/server/kernel/fact-graph/predicates.ts'
 const TYPED_OUTCOME = 'src/server/kernel/support/typed-outcome.ts'
 const MEMBER = 'semanticOutcome'
 const FOLD = 'foldTranscriptEntryOutcome'
-const REFUSALS: ReadonlySet<string> = new Set(['denied', 'not_found', 'unauthenticated', 'forbidden'])
+const REFUSALS: ReadonlySet<string> = new Set([
+  'denied',
+  'not_found',
+  'unauthenticated',
+  'forbidden',
+])
 const SOURCE_EXTS = ['.ts', '.tsx', '.mts', '.cts'] as const
 const EQUALITY: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.EqualsEqualsToken,
@@ -58,8 +63,7 @@ const isFoldKindRead = (n: ts.Node): n is ts.PropertyAccessExpression => {
 const comparedToNonRefusal = (read: ts.Node): boolean => {
   let child: ts.Node = read
   let p = read.parent
-  while (p && (ts.isParenthesizedExpression(p) || ts.isNonNullExpression(p) || ts.isAsExpression(p)))
-    [child, p] = [p, p.parent]
+  while (p && isTransparentExpressionWrapper(p)) [child, p] = [p, p.parent]
   if (!p || !ts.isBinaryExpression(p) || !EQUALITY.has(p.operatorToken.kind)) return false
   const other = p.left === child ? p.right : p.left
   const lit = literalOf(other)
