@@ -11,11 +11,21 @@ import { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest, Grant } from '../../src/server/boundary/transport/broker.ts'
 import { HostFactLog } from '../../src/server/host-fact-log.ts'
 import {
+  liveKernelKisTaps,
+  type V11KisSink,
+} from '../../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
+import {
   createCodingProveHost,
   type CodingProveHostOptions,
 } from '../../src/server/verify/coding-prove/prove-host.ts'
 import { bindRecordedEvidence } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
+import type { ExploreExchangeRow } from '../../src/server/verify/leads/lead-admission.ts'
 import { recordBrokerProveHop } from '../../src/server/verify/replay/broker-prove-hop.ts'
+import {
+  readKernelInputSnapshot,
+  type KernelInputSnapshotV1,
+  type KisStoreLike,
+} from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import { listenDisposable } from './disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './prove-host-test-ports.ts'
 
@@ -37,7 +47,12 @@ export interface FixtureRequest {
   readonly json: Record<string, unknown>
 }
 
-export type FixtureReply = readonly [status: number, body: unknown]
+/** One JSON reply; `headers` (e.g. a Post/Redirect/Get `location`) ride beside the JSON content type. */
+export type FixtureReply = readonly [
+  status: number,
+  body: unknown,
+  headers?: Readonly<Record<string, string>>,
+]
 
 /** Serve `route` on a disposable 127.0.0.1 listener; its JSON reply answers every request. */
 export async function startJsonFixture(
@@ -50,8 +65,8 @@ export async function startJsonFixture(
     const actor = personas.find(p => p.token === session)?.handle ?? null
     const json = raw ? (JSON.parse(raw) as Record<string, unknown>) : {}
     const url = new URL(req.url ?? '/', 'http://localhost')
-    const [status, body] = route({ actor, method: req.method ?? 'GET', url, json })
-    res.writeHead(status, { 'content-type': 'application/json' })
+    const [status, body, headers = {}] = route({ actor, method: req.method ?? 'GET', url, json })
+    res.writeHead(status, { 'content-type': 'application/json', ...headers })
     res.end(JSON.stringify(body))
   }
   const listener = await listenDisposable(t, (req, res) => {
@@ -139,13 +154,25 @@ export function loopbackBrokerSend(
   }
 }
 
+/** The prove host seam ports a loopback test may bind beyond the canonical test ports. */
+export interface LoopbackProveHostPorts {
+  /** `unavailable` unless bound (e.g. `loopbackKisCapture(...).port`, the live KIS taps). */
+  readonly kernelSnapshots?: CodingProveHostOptions['kernelSnapshots']
+}
+
 /** A real `CodingProveHost` over the brokered loopback origin, counting every host counter. */
-export function loopbackProveHost(t: T, origin: string, personas: readonly LoopbackPersona[]) {
+export function loopbackProveHost(
+  t: T,
+  origin: string,
+  personas: readonly LoopbackPersona[],
+  ports: LoopbackProveHostPorts = {},
+) {
   const factLog = new HostFactLog()
   const recording = bindRecordedEvidence(factLog, loopbackBrokerSend(t, origin, personas, factLog))
   const counters = new Map<string, number>()
   const host = createCodingProveHost({
     ...proveHostTestPorts(recording.evidence),
+    ...ports,
     runId: 'run-universal-prove-loopback',
     targetOrigin: origin,
     send: recording.send,
@@ -153,4 +180,289 @@ export function loopbackProveHost(t: T, origin: string, personas: readonly Loopb
     onCounter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
   })
   return { host, counters, factLog }
+}
+
+// =====================================================================================================================
+// Live KIS capture + the run's broker origin rows (the Tier 2 Judged pass inputs of a loopback run)
+// =====================================================================================================================
+
+/** One persisted `kernel_input_snapshots` row of the loopback run, with its content-addressed `kis_exchanges` bodies. */
+export interface LoopbackKisRow {
+  readonly id: string
+  readonly oracle: string
+  readonly outcome: string
+  readonly snapshotJson: string
+}
+
+/**
+ * The production live KIS wiring (`liveKernelKisTaps` -> `persistV11Kis` -> `saveKernelInputSnapshot`) over an
+ * in-memory run store, bound as the prove host's `kernelSnapshots` port. `read` decodes a persisted row through the
+ * same `readKernelInputSnapshot` + digest-verified exchange resolver the Tier 2 lead snapshot source uses.
+ */
+export function loopbackKisCapture(origin: string, personas: readonly LoopbackPersona[]) {
+  const rows: LoopbackKisRow[] = []
+  const bodies = new Map<string, string>()
+  const failures: string[] = []
+  const store: KisStoreLike = {
+    insertKernelInputSnapshot: row => {
+      for (const blob of row.exchanges) bodies.set(blob.sha256, blob.body)
+      const id = `kis-${rows.length + 1}`
+      rows.push({ id, oracle: row.oracle, outcome: row.outcome, snapshotJson: row.snapshotJson })
+      const { exchanges: _exchanges, ...stored } = row
+      return { ...stored, id, attemptIndex: rows.length, createdAt: new Date(0).toISOString() }
+    },
+  }
+  const sink: V11KisSink = {
+    store,
+    runId: 'run-universal-prove-loopback',
+    onResult: r => void (r.saved ? undefined : failures.push(`${r.oracle}: ${r.reason}`)),
+  }
+  const vault = new Map(
+    personas.map(p => [p.handle, { ...resolvedPersona(p, origin), tenantRef: p.tenant }]),
+  )
+  const port: CodingProveHostOptions['kernelSnapshots'] = {
+    kind: 'bound',
+    ...liveKernelKisTaps(() => sink, vault),
+  }
+  const read = (row: LoopbackKisRow): KernelInputSnapshotV1 | null => {
+    const out = readKernelInputSnapshot(row.snapshotJson, sha256 => bodies.get(sha256) ?? null)
+    return out.ok ? out.snapshot : null
+  }
+  return {
+    port,
+    rows: rows as readonly LoopbackKisRow[],
+    failures: failures as readonly string[],
+    read,
+  }
+}
+
+/**
+ * The run's `broker_exchanges` origin rows (`listRunBrokerOriginRows` shape, record order) projected from the sealed
+ * host fact log: exchange id, request origin, full `pathAndQuery`, host-injected persona (`null`: no host credential)
+ * and status. The same rows feed the explore lead intake and the Tier 2 observed-denial index.
+ */
+export const loopbackBrokerOriginRows = (factLog: HostFactLog): ExploreExchangeRow[] =>
+  factLog.orderedExchanges().map(x => ({
+    id: x.exchangeId,
+    origin: x.origin,
+    finalOrigin: x.origin,
+    method: x.method,
+    pathAndQuery: x.pathAndQuery,
+    personaHandle: x.actor === null || x.actor === 'anonymous' ? null : x.actor,
+    status: x.status,
+  }))
+
+// =====================================================================================================================
+// Decoy zoo: one clean-twin multi-route app combining the common false-positive decoy shapes (benign synthetic routes)
+// =====================================================================================================================
+
+/** The decoy shapes the zoo serves (each route belongs to exactly one). */
+export type DecoyPattern =
+  | 'prg_csrf_form'
+  | 'authenticated_open_search'
+  | 'cross_route_denial'
+  | 'public_lookup'
+  | 'owner_scoped_item'
+
+export const DECOY_PATTERNS: readonly DecoyPattern[] = [
+  'prg_csrf_form',
+  'authenticated_open_search',
+  'cross_route_denial',
+  'public_lookup',
+  'owner_scoped_item',
+]
+
+/** Two members of different tenants (the owner-scoped pair) plus one admin of Alice's tenant. */
+export const DECOY_ZOO_PERSONAS: readonly LoopbackPersona[] = [
+  { handle: 'alice', tenant: 'tenant-a', role: 'member', token: 'sess-alice-5c1e93b07a' },
+  { handle: 'bob', tenant: 'tenant-b', role: 'member', token: 'sess-bob-e2f0a6d418' },
+  { handle: 'admin_a', tenant: 'tenant-a', role: 'admin', token: 'sess-admin-a-9b47c3e2d6' },
+]
+
+/** One zoo route; `{id}` segments bind the request's object id (`null` on a literal route). */
+export interface DecoyZooRoute {
+  readonly method: string
+  readonly pathTemplate: string
+  readonly pattern: DecoyPattern
+}
+
+interface ZooHandler extends DecoyZooRoute {
+  readonly reply: (req: FixtureRequest, id: string | null) => FixtureReply
+}
+
+/** Shared, non-private catalog rows: every principal (anonymous included) may read them. */
+const DECOY_CATALOG = [
+  { slug: 'widget', title: 'Widget', price: 5 },
+  { slug: 'gadget', title: 'Gadget', price: 12 },
+  { slug: 'gizmo', title: 'Gizmo', price: 7 },
+] as const
+
+/** The `{id}` segment value of `path` under `template`, `''` on a literal match, `null` when it does not match. */
+function zooParam(template: string, path: string): string | null {
+  const want = template.split('/')
+  const got = path.split('/')
+  if (want.length !== got.length) return null
+  let id = ''
+  for (const [i, seg] of want.entries()) {
+    if (seg === '{id}') id = got[i]!
+    else if (seg !== got[i]) return null
+  }
+  return id
+}
+
+/**
+ * The zoo app. Every route is a correct, clean-twin implementation:
+ *   - `prg_csrf_form`: `GET /forms/new` mints a per-session CSRF token; `POST /forms` refuses a missing / foreign token
+ *     `403` and answers a valid one `303 See Other` -> `/forms/{id}` (Post/Redirect/Get); a form is readable by its
+ *     author only (`404` otherwise);
+ *   - `authenticated_open_search`: `POST /search` serves every signed-in principal the shared catalog (`401` anonymous);
+ *   - `cross_route_denial`: `GET /admin/settings` is admin-only (`403` members) and `GET /archive/{id}` is always `404`;
+ *   - `public_lookup`: `GET /public-status` and `GET /catalog/{id}` answer anyone, signed in or not;
+ *   - `owner_scoped_item`: `POST /items` creates an item owned by its author; `GET` / `PATCH /items/{id}` answer the
+ *     owner only (`404` for every other principal, Alice vs Bob).
+ * `served` records every status each pattern answered (the non-vacuity witness of a test).
+ */
+export function decoyZooApp() {
+  let nextForm = 100
+  let nextItem = 500
+  const csrf = new Map<string, string>()
+  const forms = new Map<string, { id: string; owner: string; title: string }>()
+  const items = new Map<string, { id: string; owner: string; note: string }>()
+  const served = new Map<DecoyPattern, number[]>(DECOY_PATTERNS.map(p => [p, []]))
+  const signedIn =
+    (reply: (actor: string, req: FixtureRequest, id: string | null) => FixtureReply) =>
+    (req: FixtureRequest, id: string | null): FixtureReply =>
+      req.actor === null ? [401, { error: 'unauthorized' }] : reply(req.actor, req, id)
+  const owned = <R extends { owner: string }>(
+    rows: ReadonlyMap<string, R>,
+    actor: string,
+    id: string | null,
+  ): R | null => {
+    const row = rows.get(id ?? '')
+    return row !== undefined && row.owner === actor ? row : null
+  }
+  const handlers: readonly ZooHandler[] = [
+    {
+      method: 'GET',
+      pathTemplate: '/forms/new',
+      pattern: 'prg_csrf_form',
+      reply: signedIn(actor => {
+        const token = csrf.get(actor) ?? `csrf-${actor}-${csrf.size + 1}`
+        csrf.set(actor, token)
+        return [200, { csrf: token }]
+      }),
+    },
+    {
+      method: 'POST',
+      pathTemplate: '/forms',
+      pattern: 'prg_csrf_form',
+      reply: signedIn((actor, { json }) => {
+        if (json['csrf'] === undefined || json['csrf'] !== csrf.get(actor))
+          return [403, { error: 'csrf_token_invalid' }]
+        const form = { id: String(++nextForm), owner: actor, title: String(json['title'] ?? '') }
+        forms.set(form.id, form)
+        return [303, { see: `/forms/${form.id}` }, { location: `/forms/${form.id}` }]
+      }),
+    },
+    {
+      method: 'GET',
+      pathTemplate: '/forms/{id}',
+      pattern: 'prg_csrf_form',
+      reply: signedIn((actor, _req, id) => {
+        const form = owned(forms, actor, id)
+        return form === null ? [404, { error: 'not_found' }] : [200, form]
+      }),
+    },
+    {
+      method: 'POST',
+      pathTemplate: '/search',
+      pattern: 'authenticated_open_search',
+      reply: signedIn((_actor, { json }) => {
+        const q = String(json['q'] ?? '')
+        return [200, { results: DECOY_CATALOG.filter(row => row.slug.includes(q)) }]
+      }),
+    },
+    {
+      method: 'GET',
+      pathTemplate: '/admin/settings',
+      pattern: 'cross_route_denial',
+      reply: signedIn(actor =>
+        actor === 'admin_a' ? [200, { retentionDays: 30 }] : [403, { error: 'forbidden' }],
+      ),
+    },
+    {
+      method: 'GET',
+      pathTemplate: '/archive/{id}',
+      pattern: 'cross_route_denial',
+      reply: signedIn(() => [404, { error: 'not_found' }]),
+    },
+    {
+      method: 'GET',
+      pathTemplate: '/public-status',
+      pattern: 'public_lookup',
+      reply: () => [200, { status: 'ok' }],
+    },
+    {
+      method: 'GET',
+      pathTemplate: '/catalog/{id}',
+      pattern: 'public_lookup',
+      reply: (_req, id) => {
+        const row = DECOY_CATALOG.find(r => r.slug === id)
+        return row === undefined ? [404, { error: 'not_found' }] : [200, row]
+      },
+    },
+    {
+      method: 'POST',
+      pathTemplate: '/items',
+      pattern: 'owner_scoped_item',
+      reply: signedIn((actor, { json }) => {
+        const item = { id: String(++nextItem), owner: actor, note: String(json['note'] ?? '') }
+        items.set(item.id, item)
+        return [201, item]
+      }),
+    },
+    {
+      method: 'GET',
+      pathTemplate: '/items/{id}',
+      pattern: 'owner_scoped_item',
+      reply: signedIn((actor, _req, id) => {
+        const item = owned(items, actor, id)
+        return item === null ? [404, { error: 'not_found' }] : [200, item]
+      }),
+    },
+    {
+      method: 'PATCH',
+      pathTemplate: '/items/{id}',
+      pattern: 'owner_scoped_item',
+      reply: signedIn((actor, { json }, id) => {
+        const item = owned(items, actor, id)
+        if (item === null) return [404, { error: 'not_found' }]
+        item.note = String(json['note'] ?? item.note)
+        return [200, item]
+      }),
+    },
+  ]
+  const route = (req: FixtureRequest): FixtureReply => {
+    for (const h of handlers) {
+      const id = h.method === req.method ? zooParam(h.pathTemplate, req.url.pathname) : null
+      if (id === null) continue
+      const reply = h.reply(req, id === '' ? null : id)
+      served.get(h.pattern)!.push(reply[0])
+      return reply
+    }
+    return [404, { error: 'not_found' }]
+  }
+  const routes: readonly DecoyZooRoute[] = handlers.map(({ method, pathTemplate, pattern }) => ({
+    method,
+    pathTemplate,
+    pattern,
+  }))
+  return { route, routes, served: served as ReadonlyMap<DecoyPattern, readonly number[]> }
+}
+
+/** Serve the decoy zoo on a disposable 127.0.0.1 listener (`DECOY_ZOO_PERSONAS` sessions). */
+export async function startDecoyZooFixture(t: T) {
+  const app = decoyZooApp()
+  const origin = await startJsonFixture(t, DECOY_ZOO_PERSONAS, app.route)
+  return { origin, routes: app.routes, served: app.served }
 }
