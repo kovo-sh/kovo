@@ -8,7 +8,9 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import {
+  commitModelWithProvider,
   listModelProviders,
+  planModelProvider,
   removeModelProvider,
   rotateModelProviderKey,
   saveModelProvider,
@@ -21,6 +23,7 @@ import {
   recordProfileSuccess,
   saveModelProfile,
 } from '../src/server/runtime/llm/model-settings.ts'
+import { deleteModelProviderSentence } from '../src/components/settings/delete-model-copy.ts'
 import { Store } from '../src/server/store.ts'
 
 const E1 = 'https://api.provider-a.example/v1'
@@ -325,11 +328,20 @@ test('removing a provider is refused while models use it, then removes its key f
   const second = await saveModelProfile({ ...model('Also uses A'), providerId }, storage, {
     skipConnectionCheck: true,
   })
+  // The delete dialog's provider sentence matches what deleting each model actually does.
+  assert.match(
+    deleteModelProviderSentence({ id: saved.id, providerId }, listModelProfiles(storage)),
+    /stay saved under Providers for the 1 other model on it/,
+  )
   deleteModelProfile(saved.id, storage)
   assert.equal(
     existsSync(credentialFile(dir, credentialId)),
     true,
     'deleting one of two models keeps the shared provider key',
+  )
+  assert.match(
+    deleteModelProviderSentence({ id: second.id, providerId }, listModelProfiles(storage)),
+    /last model on its provider, so that provider and its saved API key are deleted too/,
   )
   deleteModelProfile(second.id, storage)
   assert.equal(
@@ -397,7 +409,7 @@ test('a provider update keeps its key, but moving endpoint or protocol needs a n
 
 // --- Endpoint + key convenience path ------------------------------------------------------------------------------
 
-test('endpoint + key saves find the provider, rotate its key, or create it', async t => {
+test('endpoint + key saves reuse the provider holding the key or create one, never rotate', async t => {
   const dir = tempDir(t)
   const storage = openStore(t, dir)
   const opts = { skipConnectionCheck: true }
@@ -407,6 +419,7 @@ test('endpoint + key saves find the provider, rotate its key, or create it', asy
       storage,
       opts,
     )
+  const keysByName = () => Object.fromEntries(privateModelProfiles(storage).map(p => [p.name, p.key]))
 
   const first = await viaEndpoint('One', K1)
   assert.equal(first.provider.kind, 'created')
@@ -429,27 +442,13 @@ test('endpoint + key saves find the provider, rotate its key, or create it', asy
   assert.deepEqual(edited.provider, { kind: 'kept', providerId })
 
   const third = await viaEndpoint('Three', K2)
-  assert.deepEqual(
-    third.provider,
-    { kind: 'rotated', providerId },
-    'one provider on the endpoint gets the new key',
-  )
-  assert.deepEqual(
-    privateModelProfiles(storage).map(p => p.key),
-    [K2, K2, K2],
-  )
-  assert.equal(existsSync(credentialFile(dir, credentialId)), false)
+  assert.equal(third.provider.kind, 'created', 'another key on the endpoint is another provider')
+  assert.notEqual(third.provider.providerId, providerId)
+  assert.deepEqual(keysByName(), { One: K1, Two: K1, Three: K2 })
+  assert.equal(existsSync(credentialFile(dir, credentialId)), true, 'the first provider keeps its key file')
 
-  const other = saveModelProvider(
-    { name: 'Second account', endpoint: E1, protocol: 'responses', key: K3 },
-    storage,
-  )
-  await assert.rejects(
-    viaEndpoint('Four', K1),
-    /2 providers .* already use https:\/\/api\.provider-a\.example\/v1/,
-  )
-  const fourth = await viaEndpoint('Four', K3)
-  assert.deepEqual(fourth.provider, { kind: 'matched', providerId: other.providerId })
+  const fourth = await viaEndpoint('Four', K2)
+  assert.deepEqual(fourth.provider, { kind: 'matched', providerId: third.provider.providerId })
 
   const elsewhere = await saveModelProfile(
     { ...model('Five'), endpoint: E2, protocol: 'responses', key: K1 },
@@ -458,6 +457,62 @@ test('endpoint + key saves find the provider, rotate its key, or create it', asy
   )
   assert.equal(elsewhere.provider.kind, 'created')
   await assert.rejects(viaEndpoint('Six', ''), /API key is required/)
+})
+
+test('providerId + key explicitly rotates that provider for every model on it', async t => {
+  const dir = tempDir(t)
+  const storage = openStore(t, dir)
+  const opts = { skipConnectionCheck: true }
+  const { providerId } = saveModelProvider(
+    { name: 'Account', endpoint: E1, protocol: 'responses', key: K1 },
+    storage,
+  )
+  const other = saveModelProvider({ name: 'Other', endpoint: E1, protocol: 'responses', key: K2 }, storage)
+  await saveModelProfile({ ...model('One'), providerId }, storage, opts)
+  await saveModelProfile({ ...model('Other model'), providerId: other.providerId }, storage, opts)
+  const credentialId = providerCredentialId(storage, providerId)
+
+  const same = await saveModelProfile({ ...model('Two'), providerId, key: K1 }, storage, opts)
+  assert.deepEqual(same.provider, { kind: 'matched', providerId }, 'the stored key is not re-minted')
+  assert.equal(providerCredentialId(storage, providerId), credentialId)
+
+  const rotated = await saveModelProfile({ ...model('Three'), providerId, key: K3 }, storage, opts)
+  assert.deepEqual(rotated.provider, { kind: 'rotated', providerId })
+  assert.deepEqual(
+    Object.fromEntries(privateModelProfiles(storage).map(p => [p.name, p.key])),
+    { One: K3, Two: K3, Three: K3, 'Other model': K2 },
+  )
+  assert.equal(existsSync(credentialFile(dir, credentialId)), false, 'the replaced key file is retired')
+})
+
+test('a model-save rotation re-reads the provider row inside the transaction', async t => {
+  const dir = tempDir(t)
+  const storage = openStore(t, dir)
+  const { providerId } = saveModelProvider(
+    { name: 'Account', endpoint: E1, protocol: 'responses', key: K1 },
+    storage,
+  )
+  const saved = await saveModelProfile({ ...model('One'), providerId }, storage, { skipConnectionCheck: true })
+  const existing = storage.modelProfileRows.find(saved.id)
+  // The plan snapshots the provider row; another save rotates the key before this one commits (the `await` gap).
+  const plan = planModelProvider(storage, { kind: 'rotate', providerId, key: K3 }, existing)
+  assert.equal(plan.kind, 'rotate')
+  const snapshotCredential = providerCredentialId(storage, providerId)
+  rotateModelProviderKey({ providerId, key: K2 }, storage)
+  const interimCredential = providerCredentialId(storage, providerId)
+  assert.notEqual(interimCredential, snapshotCredential)
+
+  const resolution = commitModelWithProvider(storage, plan, () => {})
+  assert.deepEqual(resolution, { kind: 'rotated', providerId })
+  const finalCredential = providerCredentialId(storage, providerId)
+  assert.equal(readFileSync(credentialFile(dir, finalCredential), 'utf8'), K3)
+  // The key file the commit actually replaced is retired, not the stale snapshot's (already gone).
+  assert.equal(existsSync(credentialFile(dir, interimCredential)), false)
+  assert.equal(existsSync(credentialFile(dir, snapshotCredential)), false)
+  assert.deepEqual(
+    privateModelProfiles(storage).map(p => p.key),
+    [K3],
+  )
 })
 
 test('a 401 marks the provider key rejected and the next success clears it', async t => {

@@ -164,13 +164,13 @@ function retireCredential(storage: Store, credentialId: string): void {
 }
 
 /** Run `write` (row changes referencing `minted`) in one transaction; a failed write never leaves the new key file. */
-function commitWithCredential(
+function commitWithCredential<T>(
   storage: Store,
   minted: MintedCredential | null,
-  write: () => void,
-): void {
+  write: () => T,
+): T {
   try {
-    storage.transaction(write)
+    return storage.transaction(write)
   } catch (error) {
     if (!minted) throw error
     try {
@@ -216,16 +216,32 @@ function uniqueProviderName(storage: Store, requested: string, excludeId: string
   return name
 }
 
-/** Replace a provider's key (and optionally its name / endpoint / protocol); every model on it uses the new key. */
+/**
+ * Replace a provider's key (and optionally its name / endpoint / protocol); every model on it uses the new key. The
+ * provider row is re-read at call time and again inside the transaction, so a plan made before an `await` never
+ * retires a key file another save already swapped in (the key file retired is the one the committed row replaced).
+ */
 function replaceProviderKey(
   storage: Store,
-  provider: ModelProviderRow,
-  next: { name: string; endpoint: string; protocol: ProviderProtocol; key: string },
+  providerId: string,
+  nextOf: (current: ModelProviderRow) => {
+    name: string
+    endpoint: string
+    protocol: ProviderProtocol
+    key: string
+  },
   writeAlso: () => void = () => {},
 ): void {
-  const minted = mintProviderCredential(storage, next.key, next.endpoint, next.protocol)
-  commitWithCredential(storage, minted, () => {
-    storage.modelProviderRows.update(provider.id, {
+  const planned = nextOf(requireProvider(storage, providerId))
+  const minted = mintProviderCredential(storage, planned.key, planned.endpoint, planned.protocol)
+  const replaced = commitWithCredential(storage, minted, () => {
+    // Re-read inside the transaction: the row this commit replaces, not a snapshot taken before an `await`.
+    const current = requireProvider(storage, providerId)
+    const next = nextOf(current)
+    // The minted key file is pinned to the planned endpoint + protocol: never bind it to another host.
+    if (next.endpoint !== planned.endpoint || next.protocol !== planned.protocol)
+      throw new Error('That model provider changed while saving. Reload settings and try again.')
+    storage.modelProviderRows.update(providerId, {
       name: next.name,
       endpoint: next.endpoint,
       protocol: next.protocol,
@@ -235,10 +251,11 @@ function replaceProviderKey(
       keyHealthAt: null,
       updatedAt: Date.now(),
     })
-    storage.modelProfileRows.resetHealthForProvider(provider.id)
+    storage.modelProfileRows.resetHealthForProvider(providerId)
     writeAlso()
+    return current.credentialId
   })
-  retireCredential(storage, provider.credentialId)
+  retireCredential(storage, replaced)
 }
 
 // --- Provider target of a model save ----------------------------------------------------------------------------
@@ -248,12 +265,16 @@ export type ProviderResolution =
   | { readonly kind: 'attached'; readonly providerId: string } // explicit `providerId`
   | { readonly kind: 'kept'; readonly providerId: string } // no key sent: the model's provider and stored key
   | { readonly kind: 'matched'; readonly providerId: string } // the key sent equals a provider's stored key
-  | { readonly kind: 'rotated'; readonly providerId: string } // the key sent replaced the provider's key
-  | { readonly kind: 'created'; readonly providerId: string } // no provider on this endpoint + protocol yet
+  | { readonly kind: 'rotated'; readonly providerId: string } // explicit rotate: the key replaced the provider's key
+  | { readonly kind: 'created'; readonly providerId: string } // no provider on this endpoint + protocol holds the key
 
-/** What a model save names: a provider, or the endpoint + key convenience shape. */
+/**
+ * What a model save names: a provider, a provider whose key it explicitly rotates, or the endpoint + key convenience
+ * shape (which reuses the provider holding that exact key or creates one; it never replaces a stored key).
+ */
 export type ModelProviderRef =
   | { readonly kind: 'provider'; readonly providerId: string }
+  | { readonly kind: 'rotate'; readonly providerId: string; readonly key: string }
   | {
       readonly kind: 'endpoint'
       readonly endpoint: string
@@ -282,31 +303,30 @@ export function planModelProvider(
   ref: ModelProviderRef,
   existing: ModelProfileRow | undefined,
 ): ProviderPlan {
-  if (ref.kind === 'provider') {
+  if (ref.kind === 'provider' || ref.kind === 'rotate') {
     const provider = storage.modelProviderRows.find(ref.providerId)
     if (!provider)
       throw new Error('That model provider no longer exists. Reload settings and pick a provider.')
-    return {
-      kind: 'use',
-      resolution: 'attached',
-      provider,
-      key: readStoredProviderKey(storage, provider),
-    }
-  }
-  const current = existing ? storage.modelProviderRows.find(existing.providerId) : undefined
-  if (current && sameEndpoint(current, ref.endpoint, ref.protocol)) {
-    if (!ref.key)
+    if (ref.kind === 'provider')
       return {
         kind: 'use',
-        resolution: 'kept',
-        provider: current,
-        key: readStoredProviderKey(storage, current),
+        resolution: 'attached',
+        provider,
+        key: readStoredProviderKey(storage, provider),
       }
-    const stored = tryReadStoredProviderKey(storage, current)
+    const stored = tryReadStoredProviderKey(storage, provider)
     if (stored.kind === 'key' && stored.key === ref.key)
-      return { kind: 'use', resolution: 'matched', provider: current, key: ref.key }
-    return { kind: 'rotate', provider: current, key: ref.key }
+      return { kind: 'use', resolution: 'matched', provider, key: ref.key }
+    return { kind: 'rotate', provider, key: ref.key }
   }
+  const current = existing ? storage.modelProviderRows.find(existing.providerId) : undefined
+  if (current && !ref.key && sameEndpoint(current, ref.endpoint, ref.protocol))
+    return {
+      kind: 'use',
+      resolution: 'kept',
+      provider: current,
+      key: readStoredProviderKey(storage, current),
+    }
   if (!ref.key) {
     throw new Error(
       existing
@@ -320,13 +340,7 @@ export function planModelProvider(
     return stored.kind === 'key' && stored.key === ref.key
   })
   if (holder) return { kind: 'use', resolution: 'matched', provider: holder, key: ref.key }
-  if (candidates.length === 1) return { kind: 'rotate', provider: candidates[0]!, key: ref.key }
-  if (candidates.length > 1) {
-    throw new Error(
-      `${candidates.length} providers (${candidates.map(p => p.name).join(', ')}) already use ${ref.endpoint} with ` +
-        'other API keys. Save the model with the providerId of the one to use, or rotate that provider key.',
-    )
-  }
+  // A key no provider on this endpoint holds is another account: a new provider, never a silent rotation.
   return { kind: 'create', endpoint: ref.endpoint, protocol: ref.protocol, key: ref.key }
 }
 
@@ -355,8 +369,11 @@ export function commitModelWithProvider(
     }
     case 'rotate': {
       const { provider } = plan
-      replaceProviderKey(storage, provider, { ...provider, key: plan.key }, () =>
-        writeProfile(provider.id),
+      replaceProviderKey(
+        storage,
+        provider.id,
+        current => ({ ...current, key: plan.key }),
+        () => writeProfile(provider.id),
       )
       return { kind: 'rotated', providerId: provider.id }
     }
@@ -529,12 +546,12 @@ export function saveModelProvider(
     storage.modelProviderRows.update(provider.id, { name, updatedAt: Date.now() })
     return { kind: 'renamed', providerId: provider.id }
   }
-  replaceProviderKey(storage, provider, {
+  replaceProviderKey(storage, provider.id, () => ({
     name,
     endpoint: data.endpoint,
     protocol: data.protocol,
     key: data.key,
-  })
+  }))
   return {
     kind: 'rotated',
     providerId: provider.id,
@@ -549,7 +566,7 @@ export function rotateModelProviderKey(
 ): Extract<ProviderSaveResult, { kind: 'rotated' }> {
   const data = providerRotateKeyInput.parse(input)
   const provider = requireProvider(storage, data.providerId)
-  replaceProviderKey(storage, provider, { ...provider, key: data.key })
+  replaceProviderKey(storage, provider.id, current => ({ ...current, key: data.key }))
   return {
     kind: 'rotated',
     providerId: provider.id,

@@ -31,6 +31,7 @@ import { ModelPoolTable, ModelProfilesEmptyIllustration } from '../components/se
 import { ModelProfileSheet } from '../components/settings/ModelProfileSheet.tsx'
 import { ProvidersSection } from '../components/settings/ProvidersSection.tsx'
 import { poolSummary, toneDotClass, useLiveProfiles } from '../components/settings/model-pool-live.ts'
+import { deleteModelProviderSentence } from '../components/settings/delete-model-copy.ts'
 import { CLOSE_ICON_CLASS, DANGER_OUTLINE_BTN, UpdatedElsewhereHint } from '../components/settings/settings-ui-shared.tsx'
 import { TelemetrySettingsBand } from '../components/settings/TelemetrySettingsCard.tsx'
 import { useServerDraft } from '../components/settings/useServerDraft.ts'
@@ -712,7 +713,8 @@ function SettingsWorkbenchPage() {
           <DialogBody className="p-4 text-[12.5px] leading-5 text-fg-muted">
             {confirmDelete && (
               <p className="m-0">
-                Remove <strong className="text-fg">{confirmDelete.name}</strong> from the failover pool. Its provider and API key stay saved under Providers.
+                Remove <strong className="text-fg">{confirmDelete.name}</strong> from the failover pool.{' '}
+                {deleteModelProviderSentence(confirmDelete, profiles)}
               </p>
             )}
           </DialogBody>

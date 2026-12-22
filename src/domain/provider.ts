@@ -279,10 +279,23 @@ export const modelOnProviderInput = /* @__PURE__ */ providerSettingsFields
   .strict()
 
 /**
- * `saveModel` / `testModel` wire schema: either a model on a named provider, or the endpoint + key convenience shape
- * (the CLI's OpenRouter sign-in and the pre-provider dashboard form), which finds or creates the provider.
+ * Save-model wire shape that explicitly rotates a named provider's key: every model on that provider switches to
+ * `key`. The only model-save shape that may replace a stored key (the endpoint + key shape never rotates).
  */
-export const modelSaveInput = /* @__PURE__ */ z.union([modelOnProviderInput, providerSettingsInput])
+export const modelRotatingProviderInput = /* @__PURE__ */ modelOnProviderInput
+  .extend({ key: providerKey })
+  .strict()
+
+/**
+ * `saveModel` / `testModel` wire schema: a model on a named provider, a model on a named provider whose key it
+ * explicitly rotates, or the endpoint + key convenience shape (the CLI's OpenRouter sign-in and the "Add a new
+ * provider…" form), which reuses the provider holding that exact key or creates a new one.
+ */
+export const modelSaveInput = /* @__PURE__ */ z.union([
+  modelOnProviderInput,
+  modelRotatingProviderInput,
+  providerSettingsInput,
+])
 export type ModelSaveInput = z.input<typeof modelSaveInput>
 
 /** Create a provider (key required) or update one (`id`): a new key rotates it for every model on the provider. */

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { z } from 'zod'
-import { modelOnProviderInput, providerSettings, providerSettingsInput } from '../../../domain.ts'
+import { modelOnProviderInput, modelRotatingProviderInput, providerSettings, providerSettingsInput } from '../../../domain.ts'
 import type { ModelSaveInput, ProviderSettings, PublicModelProfile, RoleAffinity } from '../../../domain.ts'
 import { preserveExistingContextWindow, resolveProfilePricing } from '../../provider-runtime-policy.ts'
 import { classifyProviderFailure, ProviderFailureError, QuotaExhaustedError, testProvider } from './provider.ts'
@@ -380,7 +380,13 @@ interface PreparedModelSave {
 }
 
 function modelProviderRefOf(input: ModelSaveInput): ModelProviderRef {
-  if ('providerId' in input) return { kind: 'provider', providerId: modelOnProviderInput.parse(input).providerId }
+  if ('providerId' in input) {
+    if ('key' in input) {
+      const parsed = modelRotatingProviderInput.parse(input)
+      return { kind: 'rotate', providerId: parsed.providerId, key: parsed.key }
+    }
+    return { kind: 'provider', providerId: modelOnProviderInput.parse(input).providerId }
+  }
   const parsed = providerSettingsInput.parse(input)
   return { kind: 'endpoint', endpoint: parsed.endpoint, protocol: parsed.protocol, key: parsed.key }
 }
@@ -389,7 +395,9 @@ type ModelOnlyFields = Omit<z.input<typeof providerSettings>, 'endpoint' | 'prot
 
 function modelFieldsOf(input: ModelSaveInput): ModelOnlyFields {
   if ('providerId' in input) {
-    const { providerId: _providerId, ...fields } = input
+    const { providerId: _providerId, ...rest } = input
+    if (!('key' in rest)) return rest
+    const { key: _key, ...fields } = rest
     return fields
   }
   const { endpoint: _endpoint, protocol: _protocol, key: _key, ...fields } = input
@@ -459,8 +467,9 @@ export interface ModelSaveResult {
 }
 
 /**
- * Save a model profile. The model either names a provider (`providerId`), or sends endpoint + protocol + key: the
- * provider on that endpoint gets the key (rotated for every model on it when it differs), or a provider is created.
+ * Save a model profile. The model names a provider (`providerId`), names one and explicitly rotates its key
+ * (`providerId` + `key`: every model on it switches), or sends endpoint + protocol + key: the provider already holding
+ * that exact key is reused, else a new provider is created (another provider's stored key is never replaced).
  */
 export async function saveModelProfile(
   input: ModelSaveInput,
