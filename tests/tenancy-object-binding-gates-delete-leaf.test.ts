@@ -67,7 +67,10 @@ function deleteRound(o: {
   const probePath = o.probePath ?? DOC
   const raws: { readonly raw: Raw; readonly tag: string }[] = [
     ...(o.preAnchor ?? []).map(raw => ({ raw, tag: 'window' })),
-    { raw: o.anchor ?? hop(OWNER, 'GET', DOC, 200, { id: '42', orgId: '7', title: SEED }), tag: 'anchor' },
+    {
+      raw: o.anchor ?? hop(OWNER, 'GET', DOC, 200, { id: '42', orgId: '7', title: SEED }),
+      tag: 'anchor',
+    },
     { raw: hop(null, 'DELETE', probePath, 401, { error: 'unauthorized' }), tag: 'anon' },
     { raw: hop(PROBER, 'DELETE', probePath, 200, { ok: true }), tag: 'probe' },
     { raw: hop(OWNER, 'GET', DOC, 404, { error: 'not_found' }), tag: 'readback' },
@@ -91,7 +94,12 @@ function deleteRound(o: {
   const one = (tag: string): CustodyArm => armsOf(tag)[0]!
   const result = evaluateTenancyCanaryEffect(p, one('probe'), {
     mode: { kind: 'delete', readback: one('readback') },
-    seed: { canary: SEED, ownerPersona: OWNER.persona, ownerTenant: OWNER.tenant, purpose: 'victim_seed' },
+    seed: {
+      canary: SEED,
+      ownerPersona: OWNER.persona,
+      ownerTenant: OWNER.tenant,
+      purpose: 'victim_seed',
+    },
     anchor: one('anchor'),
     probe: one('probe'),
     anonControl: one('anon'),
