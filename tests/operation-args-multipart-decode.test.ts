@@ -63,7 +63,7 @@ function sealedUpload(r: ProtocolRequestInput): SealedOutcome {
         method: r.method,
         pathAndQuery: r.path,
         requestHeaders: r.headers,
-        requestBody: typeof r.body === 'string' ? r.body : undefined,
+        ...(typeof r.body === 'string' ? { requestBody: r.body } : {}),
         status: 200,
         responseHeaders: { 'content-type': 'application/json' },
         responseBody: JSON.stringify({ id: 'doc_7d4a1e9c', title: 'quarterly-report' }),

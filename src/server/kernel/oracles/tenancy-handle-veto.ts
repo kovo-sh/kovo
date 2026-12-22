@@ -179,10 +179,7 @@ const isHandleGradeToken = (t: string, url?: string): boolean =>
 /** KFIX-2B (R3-05): `operation-args.ts` now decodes a framed REST `multipart/form-data` body, but this veto keeps reading it as
  * undecoded: principal_b's upload values never join `skip` (`wholeArgs`) and file bytes stay excluded via {@link issuerArgText}. */
 const restMultipart = (f: FactExchange): boolean =>
-  f.transport === 'rest' &&
-  hasMediaType(f.requestHeaders, 'multipart/form-data') &&
-  !!f.requestBody?.trim() &&
-  !(typeof f.requestJson === 'object' && f.requestJson !== null && !Array.isArray(f.requestJson))
+  f.transport === 'rest' && hasMediaType(f.requestHeaders, 'multipart/form-data')
 const selectorValues = (f: FactExchange): readonly string[] | null =>
   restMultipart(f) ? null : factSelectorValues(f)
 const argText = (cx: Custody, f: FactExchange): readonly string[] | null => {
