@@ -23,7 +23,6 @@ import {
   type MultipartPart,
 } from '../../protocol/operation-ir.ts'
 import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
-import { safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 
 /** The decoded operation arguments: every key and every scalar value (`null` on the plane: the decode failed). */
@@ -66,6 +65,20 @@ export interface PrincipalPlanes {
 const UNSEALED: PrincipalRequestPlanes = Object.freeze({ kind: 'unsealed' })
 const UNREADABLE: PrincipalResponsePlanes = Object.freeze({ kind: 'unreadable' })
 
+/**
+ * The serialized parsed JSON reading of a request body (`''`: none or unserializable). Local, never the fact adapter's
+ * `safeSerialize`: the builder reads {@link sealedResponseJsonReadings}, so this module stays below the builder.
+ */
+function serializedJson(json: unknown): string {
+  if (typeof json === 'string') return json
+  if (json === null || json === undefined) return ''
+  try {
+    return JSON.stringify(json)
+  } catch {
+    return ''
+  }
+}
+
 /** Whether decoded arg `v` carries part body `body` verbatim (a REST form field decodes to its raw part body). */
 const argCarries = (v: unknown, body: string): boolean =>
   v === body || (Array.isArray(v) && v.some(x => x === body))
@@ -101,7 +114,7 @@ function requestPlanes(f: FactExchange, text: string, json: unknown): PrincipalR
     query: q >= 0 ? beforeFragment.slice(q + 1) : '',
     headers: Object.entries(f.requestHeaders),
     bodyText: text,
-    bodyJson: json === undefined ? '' : safeSerialize(json),
+    bodyJson: serializedJson(json),
     decoded: extractSelectorPlanes(f.args, f.decodeSucceeded),
     framing: framingOf(f, text),
   })
@@ -221,7 +234,7 @@ export function structuredResultOf(f: FactExchange, planes: PrincipalPlanes): St
   const readings = sealed.kind === 'cut' ? [f.responseJson] : sealed.readings
   if (readings.some(r => (Array.isArray(r) ? r : [r]).some(member => surviving(f, member))))
     return 'served'
-  return sealed.kind
+  return sealed.kind === 'cut' ? 'cut' : 'none'
 }
 
 /**

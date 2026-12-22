@@ -6,7 +6,10 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { evaluateEconomicConservation, type HostSignedRecord } from '../src/server/v8-oracle-families.ts'
+import {
+  evaluateEconomicConservation,
+  type HostSignedRecord,
+} from '../src/server/v8-oracle-families.ts'
 
 const T0 = 1_760_000_000_000
 const rec = (o: Partial<HostSignedRecord> & { id: string }): HostSignedRecord => ({

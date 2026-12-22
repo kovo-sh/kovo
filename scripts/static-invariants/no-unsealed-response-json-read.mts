@@ -153,7 +153,9 @@ function check(ctx: RepoInvariantContext): string[] {
   }
   for (const rel of LEGACY_RESPONSE_JSON_ALLOWLIST)
     if (!readers.has(rel))
-      out.push(`stale LEGACY_RESPONSE_JSON_ALLOWLIST entry '${rel}': it no longer reads responseJson, drop it`)
+      out.push(
+        `stale LEGACY_RESPONSE_JSON_ALLOWLIST entry '${rel}': it no longer reads responseJson, drop it`,
+      )
   return out
 }
 
