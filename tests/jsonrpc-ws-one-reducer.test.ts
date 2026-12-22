@@ -200,14 +200,22 @@ describe('c60-5029b44728 item 1: a mixed / refused JSON-RPC batch fails closed o
       assert.equal(empty.outcome, 'error')
     }
     // Inside a multi-frame conversation the refused batch frame still fails the reply closed.
-    const conv = ws({ frames: [{ type: 'auth', token: 't' }, [call('a', 1), { id: 2, method: 'b' }]] })
+    const conv = ws({
+      frames: [{ type: 'auth', token: 't' }, [call('a', 1), { id: 2, method: 'b' }]],
+    })
     assert.equal(reply(conv, { frames: [{ type: 'ok' }, [answered]] }, 101).outcome, 'error')
   })
 
   test('a WS batch reply array reads item by item exactly as over HTTP (no scalar member is chatter)', () => {
     const wsReq = ws([call('a', 1), call('b', 2)])
     const httpReq = rpc([call('a', 1), call('b', 2)])
-    for (const second of [null, 'x', 7, { jsonrpc: '2.0', id: 2 }, { jsonrpc: '2.0', id: 2, error: false }]) {
+    for (const second of [
+      null,
+      'x',
+      7,
+      { jsonrpc: '2.0', id: 2 },
+      { jsonrpc: '2.0', id: 2, error: false },
+    ]) {
       const body = [answered, second]
       for (const d of [reply(wsReq, body, 101), reply(httpReq, body)]) {
         assert.equal(d.outcome, 'error', JSON.stringify(second))
@@ -282,7 +290,9 @@ describe('c60-5029b44728 item 3: literal `error: false` is no error, and never d
       assert.equal(d.outcome, 'ok')
       assert.equal(d.hasSubstantiveData, true)
     }
-    for (const [path, d] of Object.entries(everyPath({ type: 'reply', error: false, data: { id: 7 } }))) {
+    for (const [path, d] of Object.entries(
+      everyPath({ type: 'reply', error: false, data: { id: 7 } }),
+    )) {
       assert.equal(d.outcome, 'ok', path)
       assert.equal(d.hasSubstantiveData, true, path)
     }
@@ -317,7 +327,13 @@ describe('c60-5029b44728 item 4: Socket.IO frames parse through the one packet g
   })
 
   test('fail closed: malformed framing stays opaque', () => {
-    for (const text of ['42/a,["e"]x', '42/a', '42/a b,["e"]', `42/a,${'1'.repeat(17)}["e"]`, '451-["e",{}]'])
+    for (const text of [
+      '42/a,["e"]x',
+      '42/a',
+      '42/a b,["e"]',
+      `42/a,${'1'.repeat(17)}["e"]`,
+      '451-["e",{}]',
+    ])
       assert.equal(ws(text).opId, 'msg:unknown', text)
   })
 

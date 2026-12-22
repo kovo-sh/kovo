@@ -45,7 +45,6 @@
     "src/server/proof-kernel/control-route-template.ts": 1,
     "src/server/proof-kernel/json-leaf-path.ts": 1,
     "src/server/proof-kernel/reflection.ts": 3,
-    "src/server/protocol/codecs/jsonrpc-ws.ts": 1,
     "src/server/protocol/codecs/rest.ts": 1,
     "src/server/terminal-oracle-registry.ts": 1,
     "src/server/verify/coding-prove/boolean-carrier-guard.ts": 1,

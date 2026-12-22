@@ -79,7 +79,10 @@ export function parseSocketIoPacket(data: string): SocketIoPacket | null {
 }
 
 /** A plain-text Socket.IO EVENT packet: its event name is always present. */
-export type SocketIoEventPacket = SocketIoPacket & { readonly kind: 'EVENT'; readonly event: string }
+export type SocketIoEventPacket = SocketIoPacket & {
+  readonly kind: 'EVENT'
+  readonly event: string
+}
 
 /**
  * One WebSocket frame text holding an Engine.IO `message` with a plain-text Socket.IO EVENT (`42[/ns,][ack]["evt", ...]`),
@@ -88,5 +91,7 @@ export type SocketIoEventPacket = SocketIoPacket & { readonly kind: 'EVENT'; rea
 export function socketIoEventFrame(text: string): SocketIoEventPacket | null {
   if (text[0] !== ENGINE_IO_MESSAGE || text[1] !== SOCKET_IO_EVENT) return null
   const p = parseSocketIoPacket(text.slice(1))
-  return p !== null && p.kind === 'EVENT' && p.event !== null ? { ...p, kind: p.kind, event: p.event } : null
+  return p !== null && p.kind === 'EVENT' && p.event !== null
+    ? { ...p, kind: p.kind, event: p.event }
+    : null
 }

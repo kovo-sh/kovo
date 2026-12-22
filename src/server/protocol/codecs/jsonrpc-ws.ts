@@ -95,7 +95,9 @@ const wireOpId = Object.freeze({
 /** The request batch op id carries a refusal member (`+invalid` / `+overflow:<n>`): its response fails closed. */
 function rpcBatchRefused(opId: string): boolean {
   if (!opId.startsWith(RPC_BATCH_PREFIX)) return false
-  return splitEscapedList(opId.slice(RPC_BATCH_PREFIX.length)).some(m => m.startsWith(REFUSAL_SIGIL))
+  return splitEscapedList(opId.slice(RPC_BATCH_PREFIX.length)).some(m =>
+    m.startsWith(REFUSAL_SIGIL),
+  )
 }
 
 /** Members of a `,`-joined op-id list, each unescaped (inverse of {@link escListMember} / `escToken` joins). */
@@ -345,10 +347,15 @@ function frameType(frame: unknown): string | null {
  * so the one bare `:` ends the namespace: `42/a:b,["c"]` (`/a\:b:c`) never aliases `42/a,["b:c"]` (`/a:b\:c`). An event
  * always starts with a letter or `_` (`METHOD_RE`), never a namespace's `/`.
  */
-function socketIoEvent(text: string | undefined): { opId: WireOpId; args: readonly unknown[] } | null {
+function socketIoEvent(
+  text: string | undefined,
+): { opId: WireOpId; args: readonly unknown[] } | null {
   const p = typeof text === 'string' ? socketIoEventFrame(text.trim()) : null
   if (p === null || !METHOD_RE.test(p.event)) return null
-  return { opId: wireOpId.socketIo(p.namespace === '/' ? null : p.namespace, p.event), args: p.args }
+  return {
+    opId: wireOpId.socketIo(p.namespace === '/' ? null : p.namespace, p.event),
+    args: p.args,
+  }
 }
 
 /** GraphQL-over-WS `subscribe` / `start` frame -> `msg:<type>|gql:<op>` (`|` is no type char) with variables as args; `null` when not GraphQL. */
@@ -577,10 +584,7 @@ export function decodeWsResponse(
   }
   if (res.status === 101 && res.json === undefined && !res.bodyText)
     return { outcome: refusal.length > 0 ? 'error' : 'ok', hasSubstantiveData: false }
-  const one = toCodecDecode(
-    foldWsMemberOutcomes([frameOutcome(res.json), ...refusal]),
-    'ws_error',
-  )
+  const one = toCodecDecode(foldWsMemberOutcomes([frameOutcome(res.json), ...refusal]), 'ws_error')
   return one.outcome === 'ok' ? { ...one, dataPayload: res.json } : one
 }
 
@@ -667,9 +671,7 @@ function decodeWsFrameOutcome(frame: unknown): WsFrameOutcome {
   const carriesMember = 'payload' in frame || 'data' in frame || 'result' in frame
   const rpc = rpcFraming(frame)
   const dataMember =
-    rpc !== 'none'
-      ? frame.result
-      : (present ?? (carriesMember ? null : recordRemainder(frame)))
+    rpc !== 'none' ? frame.result : (present ?? (carriesMember ? null : recordRemainder(frame)))
   const read = recordFrameEnvelope(frame, type ?? '', frame.error ?? payload ?? frame, [
     payload,
     data,
