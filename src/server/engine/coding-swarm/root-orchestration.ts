@@ -104,13 +104,6 @@ import type { SwarmLlmToolCall } from './swarm-llm-types.ts'
 import { targetSurfaceCollapseFact } from './target-collapse-watchdog.ts'
 import { renderTopThrash } from './root-route-probe-coverage.ts'
 import { AgentBurnMeter } from './root-burn-meter.ts'
-import {
-  InfoGainWindow,
-  proofProximityFactsOf,
-  proofProximityRadar,
-  resolvedMassOf,
-  type ProofProximityFacts,
-} from './proof-proximity.ts'
 import { forkBranchFactor } from './worker-prefix-fork.ts'
 
 // ---- Root orchestration port ----
@@ -285,8 +278,6 @@ export class RootOrchestrator {
   private readonly burnMeter: AgentBurnMeter
   private spawned = 0
   private finished: TerminalDisposition | null = null
-  /** Resolved-mass samples, one per Root turn (`info_gain_5t`). */
-  private readonly infoGain = new InfoGainWindow()
   /** Results `wait_for_workers` delivered since the Root's current turn began (`beginTurn`). */
   private turnDelivery: TurnDelivery = NO_TURN_DELIVERY
   /** The run-shared plane `finish-facts.json` is spilled into (`null` until `bindSharedPlane`). */
@@ -343,14 +334,6 @@ export class RootOrchestrator {
    */
   beginTurn(): void {
     this.turnDelivery = NO_TURN_DELIVERY
-    const rows = proofProximityRadar(this.o.host.routeCoverage())
-    this.infoGain.observe(resolvedMassOf(rows, this.o.board.confirmedCount))
-  }
-
-  /** The proof-proximity radar facts over `routes` (`proof-proximity.ts`). */
-  private proximity(routes: RouteCoverageFacts): ProofProximityFacts {
-    const rows = proofProximityRadar(routes)
-    return proofProximityFactsOf(rows, this.o.board.confirmedBySeverity, this.infoGain.gain())
   }
 
   /** Dispatch one Root control-tool call (`bash` and every other tool stay with the caller's tool surface). */
@@ -446,7 +429,6 @@ export class RootOrchestrator {
       unprobedRouteFamilies: () => host.unprobedRouteFamilies(),
       routes: host.routeCoverage(),
       routeCoverageFile: this.routeCoverageFile,
-      proofProximity: routes => this.proximity(routes),
     })
   }
 

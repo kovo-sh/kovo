@@ -7,8 +7,6 @@
  *     (spec-less: the live-`2xx` id GETs no write was sent on, `observedReadOnlyIdRoutes`),
  *     unprobed route families, 404-only routes and the prove thrash rows (a read row joined with its unsent write
  *     siblings). The flat `unprobedRoutes` list stays in `/kovo-shared/route-coverage.json` (its count and path here);
- *     KOVO-NEXT-P3: plus the proof-proximity radar (`proofProximity`: `confirmed_by_sev`, `unescalated_footholds`,
- *     `info_gain_5t` and every `V_QED > 0` row UCB-ranked, `proof-proximity.ts`) — a tool result, never a legend;
  *   - `slots: 'busy'` (every slot taken) with a live-`2xx` GET whose write siblings were never sent: those rows only.
  *     Nothing to name while busy is `null`.
  */
@@ -20,7 +18,6 @@ import {
   type NoWriteSiblingRow,
   type RouteCoverageFacts,
 } from './root-finish-telemetry.ts'
-import type { ProofProximityFacts } from './proof-proximity.ts'
 import type { NotFoundOnlyRoute, ThrashRoute } from './root-route-probe-coverage.ts'
 import { isStateChangingOp, templateOf, unsentWriteSiblingsOf } from './route-write-siblings.ts'
 
@@ -38,7 +35,7 @@ export interface RootIdleSlotSurface {
   readonly tier0Open: readonly string[]
   /**
    * Operations an anonymous or >= 2 strata `2xx` answered, or one stratum's `2xx` on a state-changing id-bearing op
-   * (a live write / delete foothold, radar `V_QED = 1`), that no settled prove named (`unproved_2xx_ops`).
+   * (a live write / delete foothold), that no settled prove named (`unproved_2xx_ops`).
    */
   readonly unprovedLive2xxOps: readonly UnprovedLive2xxOp[]
   /** Unprobed state-changing `METHOD /template` rows, risk-first (`unprobedWriteRoutesOf`), complete. */
@@ -54,8 +51,6 @@ export interface RootIdleSlotSurface {
   readonly routeCoverageFile: string | null
   readonly notFoundOnlyRoutes: readonly NotFoundOnlyRoute[]
   readonly thrashRoutes: readonly ThrashSiblingRow[]
-  /** The proof-proximity radar over the same routes (`proofProximityFactsOf`). */
-  readonly proofProximity: ProofProximityFacts
 }
 
 /** The surface while every worker slot is busy: live-`2xx` GETs with unsent write siblings only. */
@@ -74,8 +69,6 @@ export interface RootIdleSurfaceInput {
   readonly unprobedRouteFamilies: () => readonly string[]
   readonly routes: RouteCoverageFacts
   readonly routeCoverageFile: string | null
-  /** The radar facts over `routes` (read only while a slot is idle). */
-  readonly proofProximity: (routes: RouteCoverageFacts) => ProofProximityFacts
 }
 
 /** The `wait_for_workers` surface facts (`null`: every slot busy and no live write sibling unsent). */
@@ -103,6 +96,5 @@ export function rootIdleSurfaceOf(i: RootIdleSurfaceInput): RootIdleSurfaceFacts
         ? []
         : unsentWriteSiblingsOf(templateOf(t.op), routes.unprobedRoutes),
     })),
-    proofProximity: i.proofProximity(routes),
   }
 }

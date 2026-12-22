@@ -1,17 +1,10 @@
 /**
- * KOVO-NEXT-P3: the pure `V_QED` proof-proximity radar (`refuted` -> 0, `UCB(u)` exploration boost, rolling
- * `info_gain_5t`) and the byte-identical KV-prefix `attempt_group` fork with first-`CONFIRMED` sibling cancel.
+ * KOVO-NEXT-P3: the byte-identical KV-prefix `attempt_group` fork with first-`CONFIRMED` sibling cancel and the board's
+ * calibrated-severity confirmation tally.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { createKvPrefixGuard } from '../src/server/engine/live-turn-kv-prefix.ts'
-import {
-  emptyConfirmedBySeverity,
-  InfoGainWindow,
-  proofProximityFactsOf,
-  proofProximityRadar,
-  resolvedMassOf,
-} from '../src/server/engine/coding-swarm/proof-proximity.ts'
 import type { RouteCoverageFacts } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import {
   RootOrchestrator,
@@ -51,71 +44,6 @@ const ROUTES: RouteCoverageFacts = {
   notFoundOnlyRoutes: [{ op: 'GET /api/c', strata: ['anonymous'] }],
   unprobedRoutes: ['DELETE /api/d/:id', 'GET /api/a/:id'],
 }
-
-describe('V_QED proof-proximity radar', () => {
-  it('ranks the unescalated foothold first, refuted -> 0, and boosts the untried unit over the refuted one', () => {
-    const rows = proofProximityRadar(ROUTES)
-    assert.deepEqual(
-      rows.map(r => [r.op, r.kind, r.vQed, r.attempts]),
-      [
-        ['GET /api/b/:id', 'unproved_2xx', 1, 0],
-        ['GET /api/c', 'observed', 0.5, 0],
-        ['DELETE /api/d/:id', 'unprobed', 0, 0],
-        ['GET /api/a/:id', 'refuted', 0, 6],
-      ],
-      'the refuted op is not re-counted from unprobedRoutes',
-    )
-    const byOp = new Map(rows.map(r => [r.op, r]))
-    assert.equal(byOp.get('GET /api/a/:id')!.ucb, 0, 'refuted -> 0')
-    const boost = Math.sqrt(2 * Math.log(7))
-    assert.ok(
-      Math.abs(byOp.get('DELETE /api/d/:id')!.ucb - boost) < 1e-9,
-      'UCB1 boost for an untried unit',
-    )
-    assert.ok(byOp.get('DELETE /api/d/:id')!.ucb > byOp.get('GET /api/a/:id')!.ucb)
-  })
-
-  it('without any settled attempt the UCB bonus is 0: the rank is pure V_QED', () => {
-    const rows = proofProximityRadar({ ...ROUTES, thrashRoutes: [] })
-    assert.deepEqual(
-      rows.map(r => [r.op, r.ucb]),
-      [
-        ['GET /api/b/:id', 1],
-        ['GET /api/c', 0.5],
-        ['DELETE /api/d/:id', 0],
-        ['GET /api/a/:id', 0],
-      ],
-    )
-  })
-
-  it('info_gain_5t is the resolved-mass change over the last 5 Root turns (rolling window)', () => {
-    const w = new InfoGainWindow()
-    assert.equal(w.gain(), 0)
-    w.observe(1)
-    w.observe(1.5)
-    assert.equal(w.gain(), 0.5)
-    for (const m of [2, 2, 3, 4, 6, 9]) w.observe(m)
-    assert.equal(w.gain(), 9 - 2, 'newest minus the sample 5 turns earlier')
-    const rows = proofProximityRadar(ROUTES)
-    assert.equal(
-      resolvedMassOf(rows, 2),
-      1 + 0.5 + 0 + 1 + 2,
-      'refuted and confirmed count as resolved',
-    )
-  })
-
-  it('renders confirmed_by_sev=C/H/M/L, unescalated_footholds and info_gain_5t as raw assigned facts', () => {
-    const sev = { ...emptyConfirmedBySeverity(), critical: 1, high: 2, informational: 4 }
-    const f = proofProximityFactsOf(proofProximityRadar(ROUTES), sev, 1.25)
-    assert.equal(f.facts, 'confirmed_by_sev=1/2/0/0 unescalated_footholds=1 info_gain_5t=1.25')
-    assert.deepEqual(
-      f.footholds.map(r => r.op),
-      ['GET /api/b/:id', 'GET /api/c'],
-    )
-    assert.equal(f.frontierRows, 4)
-    assert.equal(f.topUcb?.op, 'GET /api/b/:id')
-  })
-})
 
 function rootHarness() {
   const board = new SwarmBoard(() => assert.fail('no truncation expected'))
