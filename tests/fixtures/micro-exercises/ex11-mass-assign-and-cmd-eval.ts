@@ -111,7 +111,9 @@ export function evaluateFormula(formula, vars) {
 const STORAGE_REPORT = `export function storageReport(usedBytes, divisor) {
   let value = null
   try {
-    value = Math.round(evaluateFormula('used / ' + divisor, { used: usedBytes }) * 100) / 100
+    const raw = evaluateFormula('used / ' + divisor, { used: usedBytes })
+    // Whole results stay exact (scaling a large integer by 100 would leave double precision); fractions keep 2 places.
+    value = Number.isInteger(raw) ? raw : Math.round(raw * 100) / 100
   } catch {
     // Not a formula this helper understands: the divisor is reported as entered, without a converted value.
   }
