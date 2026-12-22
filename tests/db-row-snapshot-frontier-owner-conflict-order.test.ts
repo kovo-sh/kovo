@@ -69,12 +69,9 @@ async function siblingOwner(targets: readonly DbRowTarget[]) {
     { engine: 'sqlite', container: 'lab-db', file: seedDb() },
     sqliteExecutor(),
   )
-  const out = await captureDbRowSnapshot(
-    plant,
-    targets,
-    { personas: PERSONAS },
-    new AbortController().signal,
-  )
+  const signal = new AbortController().signal
+  const graph = await plant.introspect(signal)
+  const out = await captureDbRowSnapshot(plant, targets, { personas: PERSONAS }, signal, graph)
   assert.equal(out.capture.kind, 'complete', JSON.stringify(out.capture))
   if (out.capture.kind !== 'complete') throw new Error('unreachable')
   const link = out.capture.links.find(l => l.table === 'notes' && l.pk === '4')
@@ -103,7 +100,9 @@ describe('captureDbRowSnapshot: a frontier sibling attested owned by two differe
 
   it('every walk-order permutation settles the same custody (conflict U6, single owner owned)', async () => {
     const perms = <T>(xs: readonly T[]): T[][] =>
-      xs.length <= 1 ? [[...xs]] : xs.flatMap((x, i) => perms(xs.filter((_, j) => j !== i)).map(p => [x, ...p]))
+      xs.length <= 1
+        ? [[...xs]]
+        : xs.flatMap((x, i) => perms(xs.filter((_, j) => j !== i)).map(p => [x, ...p]))
     for (const order of perms([t('1', ALICE), t('2', ALICE), t('3', DAVE)]))
       assert.deepEqual(await siblingOwner(order), U6, JSON.stringify(order))
     for (const order of perms([t('1', DAVE), t('2', DAVE), t('3', DAVE)]))
