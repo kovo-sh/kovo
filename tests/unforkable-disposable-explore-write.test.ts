@@ -337,8 +337,16 @@ describe('P24-BS1b: run session seeds + live egress feed + production v9 grant (
       if (prior === undefined) delete process.env.KOVO_ALLOW_LOCAL_LAB
       else process.env.KOVO_ALLOW_LOCAL_LAB = prior
     })
-    const seeds = { approvedOrigins: [LAB], resourceSamples: [], phase0Frames: [], personas: new Map() }
-    assert.equal(openRunDisposableObjects({ ...seeds, environment: 'public' }), UNTRACKED_DISPOSABLE_OBJECTS)
+    const seeds = {
+      approvedOrigins: [LAB],
+      resourceSamples: [],
+      phase0Frames: [],
+      personas: new Map(),
+    }
+    assert.equal(
+      openRunDisposableObjects({ ...seeds, environment: 'public' }),
+      UNTRACKED_DISPOSABLE_OBJECTS,
+    )
     const port = openRunDisposableObjects({
       environment: 'local-lab',
       approvedOrigins: [LAB],
