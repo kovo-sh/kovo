@@ -281,6 +281,13 @@ describe('KFIX-C query swap: rejecting FP clean twins', () => {
     rejects(round({ denied: other }).result, 'denied_unbound')
   })
 
+  test('a method-drifted swap or denied read rejects through the binding layer', () => {
+    const headSwap = round({ swap: swapHop({ method: 'HEAD', res: undefined }) }).result
+    assert.equal(headSwap.ok, false, JSON.stringify(headSwap))
+    const headDenied = round({ denied: { ...DENIED_403, method: 'HEAD', responseBody: '' } }).result
+    assert.equal(headDenied.ok, false, JSON.stringify(headDenied))
+  })
+
   test('a swap that still serves the seed or the key (ignored parameter) rejects', () => {
     rejects(round({ swap: swapHop({ res: HIT }) }).result, 'swap_not_refused')
     rejects(round({ swap: swapHop({ res: { items: [{ id: KEY }] } }) }).result, 'swap_not_refused')

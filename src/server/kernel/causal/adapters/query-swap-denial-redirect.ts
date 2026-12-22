@@ -113,7 +113,8 @@ function strictBounce(
   const to = request === null ? null : urlOrNull(raw, request.href)
   if (request === null || to === null || to.origin !== request.origin) return false
   if (to.search !== '' || to.hash !== '') return false
-  const [from, dest] = [request.pathname, to.pathname].map(requestPathSegments)
+  const from = requestPathSegments(request.pathname)
+  const dest = requestPathSegments(to.pathname)
   if (from === null || dest === null || dest.length > Math.min(depth, from.length)) return false
   if (!dest.every((seg, i) => seg === from[i])) return false
   if (dest.length === from.length && request.search === '') return false
@@ -204,7 +205,6 @@ export function querySwapMiss(
   const exact =
     su !== null &&
     q.swap.fact.isReadOperation &&
-    probe.fact.method === q.swap.fact.method &&
     exactSlotSwap(pu, su, q) &&
     requestCarries(p, q.swap, key) === false &&
     requestCarries(p, q.swap, fresh) === true &&
@@ -221,8 +221,8 @@ export function querySwapMiss(
   if (keyAt < 0 || segs!.lastIndexOf(key) !== keyAt || !own.fact.isReadOperation || !served(p, own))
     return 'owner_read_unbound'
   if (text(own, 'response')?.includes(seed) !== true) return 'owner_read_unbound'
-  if (deny.fact.pathAndQuery !== own.fact.pathAndQuery || deny.fact.method !== own.fact.method)
-    return 'denied_read_unbound'
+  // The layer binds the pair's origin, operation and object; the canonical address is also href-identical.
+  if (requestUrl(deny)?.href !== ou!.href) return 'denied_read_unbound'
   const arms = {
     anchor: anchor.fact.exchangeId,
     probe: probe.fact.exchangeId,
