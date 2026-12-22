@@ -121,6 +121,34 @@ export function hostPinVerdict(
   }
 }
 
+/** Where a dispatched worker's `node` / `npm` / `npx` come from: the pinned bin dir, or why the host has none. */
+export type WorkerNodeBin = { kind: 'pinned'; binDir: string } | { kind: 'missing'; line: string }
+
+/**
+ * The pinned Node bin dir a worker child's PATH must start with (`scripts/dispatch-worker.mjs` `resolveWorkerEnv`):
+ * the mise install under `miseDataDir(env)`, else the dispatcher's own bin dir when its node IS exactly the pin
+ * (a fixture with a scratch HOME, or a host whose pinned node is not a mise install). Anything else is `missing`:
+ * the dispatcher refuses the worker with NODE_RUNTIME_MISMATCH and never falls back to the system node.
+ */
+export function resolveWorkerNodeBin(
+  env: Record<string, string | undefined>,
+  runtime: { version: string; execPath: string } = process,
+  pinFile: string = PIN_FILE,
+): WorkerNodeBin {
+  const pin = readNodePin(pinFile)
+  const dataDir = miseDataDir(env)
+  const installed = pinnedNodeBinDir(dataDir, pinFile)
+  if (installed !== null) return { kind: 'pinned', binDir: installed }
+  if (runtime.version === `v${pin}`) return { kind: 'pinned', binDir: dirname(runtime.execPath) }
+  const install = join(dataDir, 'installs', 'node', pin)
+  return {
+    kind: 'missing',
+    line:
+      `${NODE_RUNTIME_MISMATCH} running=${runtime.version} pinned=v${pin} node=${runtime.execPath}: ` +
+      `no pinned mise install at ${install}; remediation: mise install node@${pin}`,
+  }
+}
+
 export const processRuntime = (): PinnedRuntime => ({
   version: process.version,
   execPath: process.execPath,
