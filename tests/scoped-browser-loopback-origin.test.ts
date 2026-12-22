@@ -62,7 +62,12 @@ async function loopbackTarget(t: TestContext) {
 }
 
 /** Drive one document navigation through the real WireTap seam; returns the abort code or the fulfilled status. */
-async function navigate(broker: RequestBroker, url: string, pageOrigin: string, allowed: readonly string[]) {
+async function navigate(
+  broker: RequestBroker,
+  url: string,
+  pageOrigin: string,
+  allowed: readonly string[],
+) {
   const site: WireTapSite = {
     broker,
     grant: grantFor(allowed),
@@ -134,7 +139,10 @@ describe('scoped-browser loopback origin scope', () => {
     const target = await loopbackTarget(t)
     const other = await loopbackTarget(t)
     for (const url of [`${other.origin}/`, `${FOREIGN}/`, `${PLAINTEXT_PUBLIC}/`]) {
-      const out = await navigate(target.broker, url, target.origin, [target.origin, PLAINTEXT_PUBLIC])
+      const out = await navigate(target.broker, url, target.origin, [
+        target.origin,
+        PLAINTEXT_PUBLIC,
+      ])
       assert.equal(out.aborted, 'blockedbyclient', url)
       assert.equal(out.fulfilled, null, url)
     }

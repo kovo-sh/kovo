@@ -172,7 +172,11 @@ describe('scoped-browser unauthenticated persona reaches the broker as no person
       assert.equal((await api.visit(alias, '/home')).title, 'Public')
       await api.session(alias, '/home', [{ kind: 'click', selector: '#go' }])
       assert.deepEqual(trace.visit, ['-', '-'], 'the visit request carries no persona')
-      assert.deepEqual(trace.broker, ['-', '-', '-', '-'], 'no request on the wire carries a credential')
+      assert.deepEqual(
+        trace.broker,
+        ['-', '-', '-', '-'],
+        'no request on the wire carries a credential',
+      )
       assert.deepEqual(trace.routes, [...OK_ROUTES, ...OK_ROUTES], 'nothing is aborted')
     })
   }
