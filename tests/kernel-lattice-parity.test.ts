@@ -123,7 +123,8 @@ function referenceLattice(
       for (const [p, sp] of by)
         for (const [q, sq] of by)
           // pmr-5b283de37076 review: an `unstable` tally may be either outcome (both counter sides).
-          if (p !== q && sp.s + sp.u > 0 && sq.d + sq.u > 0) counter[idx.get(p)!]![idx.get(q)!] = true
+          if (p !== q && sp.s + sp.u > 0 && sq.d + sq.u > 0)
+            counter[idx.get(p)!]![idx.get(q)!] = true
     for (const [k, by] of exact) {
       const opStats = op.get(k.split('/')[0]!)!
       for (const [p, sp] of by) {
