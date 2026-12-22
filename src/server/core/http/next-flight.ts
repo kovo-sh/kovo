@@ -75,14 +75,9 @@ export const httpAuthDenialKind = (status: number | null): AuthDenialKind | null
   status === HTTP_UNAUTHORIZED ? 'unauthenticated' : status === HTTP_FORBIDDEN ? 'forbidden' : null
 export const isHttpAuthDeniedStatus = (status: number | null): boolean =>
   httpAuthDenialKind(status) !== null
-const HTTP_SUCCESS_MIN = 200
-const HTTP_SUCCESS_MAX = 299
 /** RFC 9110 §15.3 successful class: an integer `2xx` status (absent / fractional statuses are never a success). */
 export const isHttp2xxStatus = (status: number | null): boolean =>
-  status !== null &&
-  Number.isInteger(status) &&
-  status >= HTTP_SUCCESS_MIN &&
-  status <= HTTP_SUCCESS_MAX
+  status !== null && Number.isInteger(status) && status >= 200 && status < 300
 const FLIGHT_AUTH_FALLBACK_DIGEST_RE = /^NEXT_HTTP_ERROR_FALLBACK;(?:401|403)(?:;|$)/
 const FLIGHT_NOT_FOUND_DIGEST_RE = /^(?:NEXT_NOT_FOUND|NEXT_HTTP_ERROR_FALLBACK;404)(?:;|$)/
 // Positional auth-page segments: group 1 = login challenge; ungrouped = denial / step-up / non-challenge auth sink.
