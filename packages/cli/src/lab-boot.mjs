@@ -32,7 +32,8 @@ import {
 import { basename, isAbsolute, join, posix, relative, resolve, sep, win32 } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
 import { redactText } from './fix-prompt.mjs'
-import { chooseLabEntry, labComposeViolations } from './lab-compose-policy.mjs'
+import { chooseLabEntry } from './lab-compose-policy.mjs'
+import { validateLabCompose } from './lab-compose-validate.mjs'
 import {
   diagnoseOutOfMemory,
   existingLabVolumes,
@@ -45,7 +46,6 @@ import {
   checkLabNetworksSealed,
   diagnoseBuildBlocks,
   egressOverride,
-  egressViolations,
   groupBlockedHosts,
   mergeEgressReports,
   runtimeEgressReport,
@@ -55,7 +55,7 @@ import { diagnoseBuilder, removeLabBuilder, startLabBuild, stopLabBuild } from '
 import { planTransparentMode, removeLabCa } from './lab-ca.mjs'
 import { labVolumes, mountedVolumes } from './lab-down-volumes.mjs'
 import { planLabSubnets, readHostRoutes } from './lab-dns.mjs'
-import { checkEmulateLab, probeEmulateCredentials } from './lab-emulate.mjs'
+import { probeEmulateCredentials } from './lab-emulate.mjs'
 import { aliasesOverride, entryTargets, settleEntry } from './lab-entry.mjs'
 import {
   boundedLogTail,
@@ -172,8 +172,10 @@ export const LAB_UP_ARGS = Object.freeze(['up', '-d', '--wait', '--wait-timeout'
  *   the `kovo` WSL distro); `composeFile` is relative to `repo` and must live under `<repo>/.kovo/`; `onProgress`
  *   receives each stage (the background job publishes it for `kovo lab boot --json`); `knownProjectId` is the
  *   project setup already registered for this repo (reused when the lab record is gone), null when none
- * @typedef {{ args: string[], override: string, service: string, network: string, alias: string }} LabRestoreSpec
- *   how to bring the booted lab back with `compose up -d` (engine-view compose args + the alias override)
+ * @typedef {{ args: string[], override: string, service: string, network: string, alias: string, root: string,
+ *   composeFile: string }} LabRestoreSpec how to bring the booted lab back with `compose up -d` (engine-view compose
+ *   args + the alias override); `root`: the repo as the engine sees it and `composeFile`: the lab file's repo-relative
+ *   POSIX path, so a restore re-runs the boot policy on the current lab file (records without them restore nothing)
  * @typedef {{ projectId: string, origin: string, restore: LabRestoreSpec | null, hostPorts: number[] }} LabRecord
  *   `hostPorts`: the lab ports forwarded from host 127.0.0.1 on the Kovo VM (`recordLabHostPorts`); a fresh boot
  *   clears them until its ports are published again
@@ -297,9 +299,9 @@ const isStringArray = v => Array.isArray(v) && v.every(x => typeof x === 'string
 /** @returns {LabRestoreSpec | null} */
 function parseRestore(raw) {
   if (!raw || typeof raw !== 'object') return null
-  const { args, override, service, network, alias } = raw
-  const strings = [override, service, network, alias].every(v => typeof v === 'string' && v !== '')
-  return strings && isStringArray(args) ? { args, override, service, network, alias } : null
+  const { args, override, service, network, alias, root, composeFile } = raw
+  const strings = [override, service, network, alias, root, composeFile].every(v => typeof v === 'string' && v !== '')
+  return strings && isStringArray(args) ? { args, override, service, network, alias, root, composeFile } : null
 }
 
 /**
@@ -464,28 +466,9 @@ async function bootLab(ctx, input, secrets, egress) {
     )
   }
   const text = readFileSync(composePath, 'utf8')
-  const emulate = checkEmulateLab(model, { root: input.labRoot, hostRoot: repoDir, text })
-  const violations = [
-    ...labComposeViolations(model, { root: input.labRoot, hostRoot: repoDir, project, text }),
-    ...emulate.violations,
-    ...egressViolations(model, text),
-  ]
-  if (violations.length) {
-    const byService = new Map()
-    for (const v of violations) {
-      const where = `${shown}${v.line === null ? '' : ` line ${v.line}`} (${v.path})`
-      const key = v.service ?? 'top-level'
-      byService.set(key, [...(byService.get(key) ?? []), `${where}: ${v.problem}. ${v.fix}`])
-    }
-    const first = violations[0]
-    return failed(
-      'validate',
-      'compose_file',
-      [...byService].map(([name, logTail]) => ({ name, healthy: false, logTail })),
-      `Kovo refuses this lab file: ${shown}${first.line === null ? '' : ` line ${first.line}`} (${first.path}) ${first.problem}. ` +
-        `${first.fix}${violations.length > 1 ? ` ${violations.length - 1} more problem(s) are listed in the logs.` : ''}`,
-    )
-  }
+  const policy = validateLabCompose(model, { root: input.labRoot, hostRoot: repoDir, project, text, shown })
+  if (policy.kind === 'refused') return failed('validate', 'compose_file', policy.services, policy.hint)
+  const { emulate } = policy
   const fakes = await checkVendorFakes(repoDir, vendors.vendors, emulate.services)
   if (fakes.kind === 'invalid') return failed('validate', 'compose_file', [], fakes.reason)
   if (fakes.kind === 'ask') return { kind: 'vendor_choice', reason: fakes.reason, questions: fakes.questions }
@@ -678,7 +661,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const knownId = readLabRecord(input.home, project)?.projectId ?? input.knownProjectId
   const registered = await registerLabProject(input.rpc, knownId, origin, basename(repoDir))
   if (registered.kind === 'failed') return failed('register', 'kovo', [], registered.reason)
-  const restore = { args: base, override, service, network: network.name, alias }
+  const restore = { args: base, override, service, network: network.name, alias, root: input.labRoot, composeFile: shown }
   writeLabRecord(input.home, project, { projectId: registered.projectId, origin, restore, hostPorts: [] })
   const copied = await copyRepo(ctx, engine, kovo.id, repoDir, registered.projectId)
   if (copied.kind === 'failed') return failed('register', 'kovo', [], copied.reason)

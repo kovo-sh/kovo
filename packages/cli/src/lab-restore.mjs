@@ -4,7 +4,9 @@
 // Kovo to its network and probes again, so status/setup never report ready for a dead lab. On the Kovo VM a lab is
 // also down when a port it had forwarded to host 127.0.0.1 no longer accepts (a reboot restarts the VM without its
 // lab forwards); the restore job publishes the ports again.
+import { readFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
+import { join, resolve } from 'node:path'
 import {
   boundedLogTail,
   diagnoseReach,
@@ -24,7 +26,7 @@ import {
   serviceStates,
   unreachableHint,
 } from './lab-boot.mjs'
-import { labNetworkModeAllowed } from './lab-compose-policy.mjs'
+import { validateLabCompose } from './lab-compose-validate.mjs'
 import { checkLabNetworksSealed, groupBlockedHosts, runtimeEgressReport } from './lab-egress.mjs'
 import { readLabManifest, readLabSecrets, scrubLabSecrets } from './lab-repo-config.mjs'
 import { settleLabVendors } from './lab-vendors.mjs'
@@ -133,9 +135,18 @@ async function restoreLab(ctx, input, externalServices, vendors) {
   const total = 3
   input.onProgress({ label: 'restarting the lab', step: 1, total })
   const deadline = ctx.now() + LAB_BOOT_WAIT_MS
-  // `compose up` re-reads the lab file, which may have changed since the boot: check what it will start, as a boot does.
+  // `compose up` re-reads the lab file, which may have changed since the boot: refuse what a boot refuses, on the same
+  // base model a boot checks (without the egress override, whose gate service and out-network are Kovo's own).
   const stdin = { input: Buffer.from(spec.override) }
-  const normalized = await lab(['-f', '-', 'config', '--format', 'json'], stdin)
+  const hostRoot = resolve(input.repo)
+  const composePath = join(hostRoot, ...spec.composeFile.split('/'))
+  let text
+  try {
+    text = readFileSync(composePath, 'utf8')
+  } catch (error) {
+    return fail('validate', 'compose_file', [], `Kovo could not read the lab file ${spec.composeFile}: ${String(error)}. ${REBOOT}.`)
+  }
+  const normalized = await lab(['config', '--format', 'json'])
   let model
   try {
     if (normalized.code !== 0) throw new Error(lastLine(normalized))
@@ -143,12 +154,8 @@ async function restoreLab(ctx, input, externalServices, vendors) {
   } catch (error) {
     return fail('validate', 'compose_file', [], `docker compose could not read the recorded lab: ${String(error)}. ${REBOOT}.`)
   }
-  const services = model?.services ?? {}
-  const bypass = Object.keys(services).sort().filter(name => !labNetworkModeAllowed(services, services[name]?.network_mode))
-  if (bypass.length > 0) {
-    const hint = `Kovo refuses to restart this lab: service(s) ${bypass.join(', ')} set a network_mode outside the lab networks the egress gate seals. Remove that network_mode, then run \`kovo lab boot --json\`.`
-    return fail('validate', 'compose_file', [], hint)
-  }
+  const policy = validateLabCompose(model, { root: spec.root, hostRoot, project, text, shown: spec.composeFile })
+  if (policy.kind === 'refused') return fail('validate', 'compose_file', policy.services, policy.hint)
   const up = await lab(['-f', '-', ...LAB_UP_ARGS], stdin)
   if (up.code !== 0) {
     const logs = await lab(['logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), '--no-color'])
