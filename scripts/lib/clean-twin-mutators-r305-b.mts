@@ -17,6 +17,7 @@ import {
 } from '../../src/server/host-db-snapshot-log.ts'
 import {
   done,
+  grantInWindow,
   insertExchangeBefore,
   isRec,
   parseObject,
@@ -47,7 +48,7 @@ export const R305_B_VARIANTS = {
     'sibling_replay_target',
     'management_sub_resource',
   ],
-  moveProbeBeforeMemberRefusal: ['owner_bracket_swap'],
+  moveProbeBeforeMemberRefusal: ['owner_bracket_swap', 'post_probe_owner_write'],
   injectPreCreationDeepMentionOrAliasSighting: [
     'deep_json_201',
     'bare_pk_json_sighting',
@@ -144,41 +145,50 @@ const swapRevocationEffectArmToWriteOrSibling =
 /**
  * E2. Inside the owner bracket the probe and the prober's own earlier membership refusal swap host order: the probe
  * was served while the prober was still a member, and its refusal came only after (a revocation, not a bypass).
+ * `post_probe_owner_write` also lands an owner share/grant write between the probe and that later refusal: the
+ * refusal witnesses non-entitlement after the owner's post-probe write, never at the probe.
  */
 const moveProbeBeforeMemberRefusal =
-  (_v: V<'moveProbeBeforeMemberRefusal'>): Mutate =>
+  (v: V<'moveProbeBeforeMemberRefusal'>): Mutate =>
   s => {
-    const roles = rolesOf(s)
-    const probe = roleEx(s, roles.probe)
-    if (probe === undefined || typeof probe.seq !== 'number') return skip('probe has no host seq')
-    const refusal = roles.refusalArms
-      .map(id => roleEx(s, id))
-      .find(
-        x =>
-          x !== undefined &&
-          typeof x.seq === 'number' &&
-          (x.seq as number) < (probe.seq as number) &&
-          [401, 403, 404].includes(x.status as number) &&
-          sameActor(x, probe),
-      )
-    if (refusal === undefined) return skip('no earlier refusal of the prober itself')
-    const swap = (a: Rec, b: Rec): Rec => {
-      const next: Rec = { ...a }
-      for (const k of ['seq', 'factLogSeq', 'sentOrder', 'doneOrder'] as const)
-        if (typeof a[k] === 'number' && typeof b[k] === 'number') next[k] = b[k]
-      return next
-    }
-    return done(
-      s,
-      patchExchanges(subjectRoot(s), x =>
-        x.exchangeId === probe.exchangeId
-          ? swap(x, refusal)
-          : x.exchangeId === refusal.exchangeId
-            ? swap(x, probe)
-            : null,
-      ),
-    )
+    if (v === 'owner_bracket_swap') return swapProbeAndRefusal(s)
+    const g = grantInWindow(s, 'owner')
+    return g.applied ? swapProbeAndRefusal(g.mutated) : g
   }
+
+/** The probe and the prober's own earlier 401/403/404 refusal swap host order (every recorded order key). */
+const swapProbeAndRefusal: Mutate = s => {
+  const roles = rolesOf(s)
+  const probe = roleEx(s, roles.probe)
+  if (probe === undefined || typeof probe.seq !== 'number') return skip('probe has no host seq')
+  const refusal = roles.refusalArms
+    .map(id => roleEx(s, id))
+    .find(
+      x =>
+        x !== undefined &&
+        typeof x.seq === 'number' &&
+        (x.seq as number) < (probe.seq as number) &&
+        [401, 403, 404].includes(x.status as number) &&
+        sameActor(x, probe),
+    )
+  if (refusal === undefined) return skip('no earlier refusal of the prober itself')
+  const swap = (a: Rec, b: Rec): Rec => {
+    const next: Rec = { ...a }
+    for (const k of ['seq', 'factLogSeq', 'sentOrder', 'doneOrder'] as const)
+      if (typeof a[k] === 'number' && typeof b[k] === 'number') next[k] = b[k]
+    return next
+  }
+  return done(
+    s,
+    patchExchanges(subjectRoot(s), x =>
+      x.exchangeId === probe.exchangeId
+        ? swap(x, refusal)
+        : x.exchangeId === refusal.exchangeId
+          ? swap(x, probe)
+          : null,
+    ),
+  )
+}
 
 /** F1. Before the owner's creating anchor, a prober exchange already sighted the owner canary (deep, bare, query). */
 const injectPreCreationDeepMentionOrAliasSighting =

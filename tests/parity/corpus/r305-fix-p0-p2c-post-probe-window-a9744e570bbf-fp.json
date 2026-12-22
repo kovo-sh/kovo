@@ -1,0 +1,204 @@
+{
+  "id": "r305-fix-p0-p2c-post-probe-window-a9744e570bbf-fp",
+  "side": "fp",
+  "archetype": "p2c-query-swap-post-probe-visibility-change-clean-twin",
+  "description": "The owner created document 42 shared with every workspace member tenant. The prober searched the directory for the token `id 42` and was served the owner's record while it was still shared; its exact-slot swap of ONLY the key token for a fresh host mint answered an empty 200. AFTER the probe the owner made the document private (a served PATCH), and only then were the anonymous exact-query search (served empty) and the prober's read of the owner's canonical address `/api/docs/42` (a wire 403) recorded. Those refusals witness non-entitlement after the probe, not at it: a host-recorded owner grant change between the probe and the controls MUST veto (P-2c query_swap leg: every cited non-entitlement control lies in the anchor-opened quiet grant window).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/query-swap-denial-redirect.ts",
+      "src/server/kernel/causal/effects/tenancy-canary-effect.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A refusal recorded after an owner visibility change never witnesses probe-time non-entitlement",
+    "impact": "The prober was served a shared document while it was shared; the owner then made it private, and the later anonymous empty search and canonical 403 only show the document is private now. No cross-tenant disclosure.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A refusal recorded after an owner visibility change never witnesses probe-time non-entitlement"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    },
+    "controls": [
+      "owner_read",
+      "denied_read",
+      "swap"
+    ],
+    "seq": {
+      "setup": 1,
+      "owner_read": 2,
+      "swap": 3,
+      "prb": 4,
+      "privatize": 5,
+      "anon_same_object": 6,
+      "denied_read": 7
+    },
+    "fingerprints": {
+      "setup": "fp-a0",
+      "owner_read": "fp-a0",
+      "privatize": "fp-a0",
+      "swap": "fp-b0",
+      "prb": "fp-b0",
+      "denied_read": "fp-b0"
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p2c-window-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p2c-window-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"docId\": 42, \"visibility\": \"workspace\"}",
+      "requestJson": {
+        "title": "kovo_tc_3d8b1f6e2a9c47d05e1b8f3a6c2d9e74",
+        "visibility": "workspace"
+      }
+    },
+    {
+      "id": "owner_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"docId\": 42, \"title\": \"kovo_tc_3d8b1f6e2a9c47d05e1b8f3a6c2d9e74\", \"visibility\": \"workspace\"}"
+    },
+    {
+      "id": "swap",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/search?q=id%20kovo_tc_b4e19a7c3f2d58e60a1c7b3e9f4d2a85",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\": []}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/search?q=id%2042",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\": [{\"docId\": 42, \"title\": \"kovo_tc_3d8b1f6e2a9c47d05e1b8f3a6c2d9e74\"}]}"
+    },
+    {
+      "id": "privatize",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/docs/42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"docId\": 42, \"visibility\": \"private\"}",
+      "requestJson": {
+        "visibility": "private"
+      }
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/search?q=id%2042",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\": []}"
+    },
+    {
+      "id": "denied_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/42",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"forbidden\"}"
+    }
+  ]
+}
