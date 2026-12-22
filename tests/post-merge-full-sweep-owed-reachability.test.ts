@@ -206,14 +206,45 @@ test('cross-check: the batched read equals the literal per-pair merge-base --is-
   )
 })
 
-test('fail closed: an unknown covering head makes the read throw and status unreadable', t => {
+test('a gc-pruned covering head retires (infra-0f7fba3a1b); a rev-list fault still makes the read throw', t => {
   const f = fixture(t)
+  const pruned = 'ab'.repeat(20)
   f.writeLedger([
     { sha: f.dag.sha('c5'), event: 'scheduled', base: 'main' },
-    { sha: 'ab'.repeat(20), event: 'passed', logPath: '/x.log' },
+    { sha: pruned, event: 'passed', logPath: '/x.log' },
   ])
-  assert.throws(() => owedFullSweeps(f.repo, f.stateDir), /rev-list/)
-  const s = readFullSweepOverdue(f.repo, f.stateDir, Date.parse(AT))
-  assert.equal(s.kind, 'unreadable')
-  assert.equal(s.kind === 'unreadable' && s.fault, 'ledger')
+  assert.deepEqual(
+    owedFullSweeps(f.repo, f.stateDir).map(r => r.sha),
+    [f.dag.sha('c5')],
+    'the pruned head covers nothing and never reaches rev-list',
+  )
+  assert.equal(
+    readFullSweepOverdue(f.repo, f.stateDir, Date.parse(AT)).kind,
+    'on_time',
+    'readable, not wedged',
+  )
+
+  // Any other git fault on a present head fails closed.
+  f.writeLedger([
+    { sha: f.dag.sha('c5'), event: 'scheduled', base: 'main' },
+    { sha: f.dag.sha('c9'), event: 'passed', logPath: '/x.log' },
+  ])
+  const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim()
+  const faulty = mkdtempSync(join(tmpdir(), 'sweep-owed-fault-'))
+  t.after(() => rmSync(faulty, { recursive: true, force: true }))
+  writeFileSync(
+    join(faulty, 'git'),
+    `#!/bin/sh\n[ "$1" = rev-list ] && { echo 'fatal: injected' >&2; exit 128; }\nexec '${realGit}' "$@"\n`,
+  )
+  chmodSync(join(faulty, 'git'), 0o755)
+  const saved = process.env.PATH
+  process.env.PATH = `${faulty}${delimiter}${saved ?? ''}`
+  try {
+    assert.throws(() => owedFullSweeps(f.repo, f.stateDir), /rev-list/)
+    const s = readFullSweepOverdue(f.repo, f.stateDir, Date.parse(AT))
+    assert.equal(s.kind, 'unreadable')
+    assert.equal(s.kind === 'unreadable' && s.fault, 'ledger')
+  } finally {
+    process.env.PATH = saved
+  }
 })
