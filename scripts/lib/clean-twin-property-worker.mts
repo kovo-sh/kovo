@@ -3,7 +3,10 @@
  * message with exactly one `PoolReply` — a world chunk's `PropertyShard` over the job's precomputed tables, the
  * relational model check's report, or a fuzz shard's report. It reads no disk and recomputes no other job's inputs; a
  * job that throws replies `threw` (a deterministic fault), so only a dead worker is an infra fault. The pool's `close`
- * message closes the port: the thread exits on its own, running its `process` `exit` hooks.
+ * message ends the thread with `process.exit(0)`: its `process` `exit` hooks run (the gate unit tracer's exit
+ * handshake), but a natural exit's `beforeExit` work does not. A worker inherits its parent's `--import` preloads, so a
+ * test's leak-detector preload starts a `node:test` root in the worker too, and a worker that left its event loop to
+ * drain (`port.close()`) printed that root's report into the parent test's TAP stream.
  */
 import { parentPort } from 'node:worker_threads'
 
@@ -39,5 +42,5 @@ function replyTo(job: PoolJob): PoolReply {
 const port = parentPort
 if (port === null) throw new Error('clean-twin-property-worker runs only as a worker thread')
 port.on('message', (m: PoolMessage) =>
-  m.kind === 'close' ? port.close() : port.postMessage(replyTo(m)),
+  m.kind === 'close' ? process.exit(0) : port.postMessage(replyTo(m)),
 )

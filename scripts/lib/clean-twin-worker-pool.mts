@@ -12,7 +12,7 @@
  * (a deterministic harness / fixture fault: the CLI exits 2, exactly as when the lane ran on the main thread); a worker
  * that cannot start, errors or exits fails the whole pool, and every in-flight and queued job rejects with that infra
  * fault (the CLI exits 75: no verdict, never a blame) and every worker is terminated. `close()` (the CLI's `finally`)
- * drains instead: each worker gets a {@link PoolClose}, closes its port and exits on its own, so its `process` `exit`
+ * drains instead: each worker gets a {@link PoolClose} and ends itself with `process.exit(0)`, so its `process` `exit`
  * hooks run (a terminated worker skips them: the gate unit tracer's exit handshake never lands and the unit that ran
  * the pool is uncacheable, `worker_or_child_no_handshake:exit`).
  */
@@ -37,7 +37,7 @@ export interface FuzzJob {
 
 export type PoolJob = PropertyJob | ModelJob | FuzzJob
 
-/** The pool's last message to a worker: close the port and let the thread exit cleanly. */
+/** The pool's last message to a worker: end the thread with `process.exit(0)` (its `exit` hooks run). */
 export interface PoolClose {
   readonly kind: 'close'
 }

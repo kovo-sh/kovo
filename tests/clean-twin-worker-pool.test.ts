@@ -9,7 +9,8 @@
  * - a world's verdict never depends on the partition: the pool's chunks merge to the one-range in-thread report;
  * - the real CLI (`--no-scenarios --input`, one fuzz job): the job that throws exits 2, the pool starts one worker for
  *   it and `close()` drains it (its `process` `exit` hooks run: a terminated worker leaves the gate unit tracer's exit
- *   handshake unwritten and the unit uncacheable), and a worker that cannot start exits 75 (pmr-2070c21535ae);
+ *   handshake unwritten and the unit uncacheable), a drained worker under the gate's leak-detector preload adds no
+ *   `node:test` report of its own to the run's output, and a worker that cannot start exits 75 (pmr-2070c21535ae);
  * - the 100-second pre-enqueue suite (`tests/pre-enqueue-clean-twin-fuzz.test.ts`) never loads the pool or its worker
  *   body in its own process (its module-load closure as the gate's selector scans it, `scanSource`), so it reaches the
  *   pool only through the spawned CLI; this suite's own closure reaches both (the control).
@@ -164,6 +165,15 @@ test('one fuzz job that throws: the CLI exits 2, starts one worker and drains it
   assert.equal(r.status, 2, r.stderr)
   assert.match(r.stderr, /fuzz: unsupported oracle-input oracle "not_an_oracle"/)
   assert.deepEqual(readFileSync(lifecycle, 'utf8').split('\n').filter(Boolean), ['start', 'exit'])
+})
+
+test("under the gate's leak-detector preload a drained worker prints no node:test report of its own", () => {
+  // Every thread loading the preload starts a `node:test` root (its `after` hook); the CLI's main thread reports once.
+  const r = cliWithPreload(join(REPO, 'scripts', 'lib', 'leak-detector-preload.ts'), {
+    KOVO_LEAK_DETECT: 'enforce',
+  })
+  assert.equal(r.status, 2, r.stderr)
+  assert.equal(r.stdout.match(/\btests 0\b/g)?.length, 1, r.stdout)
 })
 
 test('a pool worker that cannot start exits the real CLI 75 (inconclusive), never 2', () => {
