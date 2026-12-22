@@ -236,7 +236,10 @@ function dropMintedId(s: FuzzSubject): MutationResult {
     return skip('created-ID custody is a tenancy_canary object-binding gate')
   const pair = probeAndOwner(s)
   if (typeof pair === 'string') return skip(pair)
-  const id = pathOnly(targetOf(pair.probe) ?? '').split('/').pop() ?? ''
+  const id =
+    pathOnly(targetOf(pair.probe) ?? '')
+      .split('/')
+      .pop() ?? ''
   const create = mintingCreate(s, pair.probe, id)
   const reply = parseObject(create?.responseBody)
   if (create === undefined || reply === null)

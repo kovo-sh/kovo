@@ -181,7 +181,10 @@ describe('tenancyDeleteBinding requires the owner create that minted the deleted
     assert.ok(r.applied, r.applied ? '' : r.reason)
     if (!r.applied || r.mutated.kind !== 'oracle_input') return
     const mutated = (r.mutated.input as { transcript: Ex[] }).transcript
-    assert.equal(mutated.find(x => x.exchangeId === 'window-1')?.responseBody, JSON.stringify({ body: SEED }))
+    assert.equal(
+      mutated.find(x => x.exchangeId === 'window-1')?.responseBody,
+      JSON.stringify({ body: SEED }),
+    )
     rejectsUnbound(judge(mutated))
   })
 
