@@ -12,6 +12,7 @@
  * `priorRunGrants` still attribute each hop to the tombstoned incarnation that rode it (tenant, fingerprint,
  * creationSeq), and a plain static / anonymous hop keeps its own attribution (no host persona leaks onto it).
  */
+import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -162,6 +163,7 @@ function liveProveCore() {
     metrics: { terminationReason: 'completed', probesSent: 0 },
     recordedExchanges: [],
     exchangeMeta: new Map(),
+    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
     principalTiers: new Map(),
     deadlineMs: Date.now() + 60_000,
     breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),

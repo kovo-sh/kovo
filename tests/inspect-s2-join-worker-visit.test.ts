@@ -10,6 +10,7 @@
  *
  * Real loopback: a production `RequestBroker` against one host-owned 127.0.0.1 fixture; defensive QA only.
  */
+import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -102,6 +103,7 @@ function egressCtx(rows: RecordedRow[]): V9EgressCtx {
     metrics: { terminationReason: 'completed', probesSent: 0 },
     recordedExchanges: [],
     exchangeMeta: new Map(),
+    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
     principalTiers: new Map(),
     deadlineMs: Date.now() + 60_000,
     breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),

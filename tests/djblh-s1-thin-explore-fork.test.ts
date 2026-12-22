@@ -14,6 +14,7 @@
  * with the production persona projection (`resolvePersonas(...).prove`) and the real local-lab approval judge
  * (`buildV9Grant(...).isStateChangeApproved`) inside the fake transport.
  */
+import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
 import type { PersonaCustodyPolicy } from '../src/domain/persona.ts'
@@ -103,6 +104,7 @@ function localLabJudge() {
     new Map(),
     [],
     'prove_or_fork',
+    UNTRACKED_DISPOSABLE_OBJECTS,
   ).isStateChangeApproved!
   return (method: string, path: string, hopCustody: HopCustody) =>
     approve(ORIGIN, method, path, { hopCustody, body: null, headers: {} })

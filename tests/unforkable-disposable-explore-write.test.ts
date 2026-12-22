@@ -1,0 +1,378 @@
+/**
+ * P24-BS1a: on an unforkable local-lab DB, a `shared_explore` hop may DELETE/PATCH an object the host attests the run
+ * itself created over the wire (`RunDisposableObjectLedger`), and may POST a benign create on a high-risk subject route;
+ * seeded `S_0` rows, read-observed IDs, privilege / credential routes and destructive RPC stay refused.
+ */
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import { isPrivilegeOrCredentialPath } from '../src/domain/approval.ts'
+import { authorizeStateChange } from '../src/server/boundary/transport/approval-judge.ts'
+import type { StateChangeApprovalContext } from '../src/server/boundary/transport/approval-judge.ts'
+import { sharedReconDestructiveRefused } from '../src/server/boundary/transport/request-admission.ts'
+import {
+  NOT_DISPOSABLE_TARGET,
+  RunDisposableObjectLedger,
+} from '../src/server/boundary/transport/run-disposable-objects.ts'
+import {
+  UNTRACKED_DISPOSABLE_OBJECTS,
+  type DisposableTargetAttestation,
+  type RunDisposableObjectPort,
+} from '../src/server/boundary/transport/run-disposable-objects.ts'
+import type { LiveRunGraph } from '../src/server/engine/live-adapters.ts'
+import { feedDisposableObjects } from '../src/server/engine/live-egress-disposable.ts'
+import { buildV9Grant } from '../src/server/engine/live-seam-helpers.ts'
+import { openRunDisposableObjects } from '../src/server/orchestration/run-disposable-objects-seed.ts'
+import type { Run } from '../src/server/store.ts'
+
+const LAB = 'http://127.0.0.1:4013'
+
+function create(
+  ledger: RunDisposableObjectLedger,
+  pathAndQuery: string,
+  responseJson: unknown,
+  extra: { status?: number; location?: string | null; mints?: string[]; origin?: string } = {},
+) {
+  ledger.recordCreateExchange({
+    origin: extra.origin ?? LAB,
+    method: 'POST',
+    pathAndQuery,
+    status: extra.status ?? 201,
+    locationHeader: extra.location ?? null,
+    responseJson,
+    exchangeId: `ex-${pathAndQuery}`,
+    roundMints: extra.mints ?? [],
+  })
+}
+
+function exploreWrite(
+  method: string,
+  pathAndQuery: string,
+  disposableTarget: DisposableTargetAttestation,
+  body: string | null = null,
+  headers: Record<string, string> = { 'content-type': 'application/json' },
+) {
+  const context: StateChangeApprovalContext = {
+    hopCustody: 'shared_explore',
+    body,
+    headers,
+    disposableTarget,
+  }
+  return authorizeStateChange({
+    origin: LAB,
+    method,
+    pathAndQuery,
+    context,
+    localLabAutoApproval: true,
+  })
+}
+
+describe('RunDisposableObjectLedger binds only host-attested run-created objects', () => {
+  it('binds a JSON create response at the shallowest self-ID depth, never FK keys', () => {
+    const ledger = new RunDisposableObjectLedger()
+    create(ledger, '/api/items', { data: { id: 9876, ownerId: 7, owner: { id: 7 } } })
+    const hit = ledger.lookup(LAB, '/api/items/9876')
+    assert.equal(hit.kind, 'disposable_run_created')
+    assert.deepEqual(hit, {
+      kind: 'disposable_run_created',
+      collectionPath: '/api/items',
+      resourceId: '9876',
+      createdByExchangeId: 'ex-/api/items',
+    })
+    assert.equal(ledger.lookup(LAB, '/api/items/7').kind, 'not_disposable')
+    assert.equal(
+      ledger.lookup('HTTP://127.0.0.1:4013/', '/api/items/9876').kind,
+      'disposable_run_created',
+    )
+    assert.equal(ledger.lookup('http://127.0.0.1:4014', '/api/items/9876').kind, 'not_disposable')
+  })
+
+  it('fails closed on an ambiguous shallowest depth and on FK-only responses', () => {
+    const ledger = new RunDisposableObjectLedger()
+    create(ledger, '/api/items', { item: { id: 11 }, owner: { id: 12 } })
+    create(ledger, '/api/notes', { ownerId: 13, tenantId: 14 })
+    assert.equal(ledger.lookup(LAB, '/api/items/11').kind, 'not_disposable')
+    assert.equal(ledger.lookup(LAB, '/api/items/12').kind, 'not_disposable')
+    assert.equal(ledger.lookup(LAB, '/api/notes/13').kind, 'not_disposable')
+  })
+
+  it('binds a same-origin Location under the POST collection, never a foreign origin or sibling route', () => {
+    const ledger = new RunDisposableObjectLedger()
+    create(ledger, '/api/invoices', null, { status: 303, location: '/api/invoices/5001' })
+    create(ledger, '/api/orders', null, { status: 302, location: 'http://evil.test/api/orders/77' })
+    create(ledger, '/api/carts', null, { status: 302, location: '/api/users/78' })
+    assert.equal(ledger.lookup(LAB, '/api/invoices/5001').kind, 'disposable_run_created')
+    assert.equal(ledger.lookup(LAB, '/api/orders/77').kind, 'not_disposable')
+    assert.equal(ledger.lookup(LAB, '/api/users/78').kind, 'not_disposable')
+  })
+
+  it('never binds a non-POST, a non-create status, a seeded PK or a read-observed ID', () => {
+    const ledger = new RunDisposableObjectLedger()
+    ledger.seedBaseline(LAB, ['7', 'seed-marker'])
+    ledger.recordReadExchange({
+      origin: LAB,
+      method: 'GET',
+      pathAndQuery: '/api/entries/42',
+      status: 200,
+      responseJson: [{ id: 43 }, { nested: { _id: '64b7f0c2a1b2c3d4e5f60718' } }],
+    })
+    create(ledger, '/api/entries', { id: 7 })
+    create(ledger, '/api/entries', { id: 42 })
+    create(ledger, '/api/entries', { id: 43 })
+    create(ledger, '/api/entries', { id: '64b7f0c2a1b2c3d4e5f60718' })
+    create(ledger, '/api/entries', { id: 44 }, { status: 400 })
+    ledger.recordCreateExchange({
+      origin: LAB,
+      method: 'PUT',
+      pathAndQuery: '/api/entries',
+      status: 201,
+      locationHeader: null,
+      responseJson: { id: 45 },
+      exchangeId: 'ex-put',
+      roundMints: [],
+    })
+    for (const id of ['7', '42', '43', '64b7f0c2a1b2c3d4e5f60718', '44', '45']) {
+      assert.equal(ledger.lookup(LAB, `/api/entries/${id}`).kind, 'not_disposable', id)
+    }
+  })
+
+  it('keeps a created object disposable when the run reads it back, and binds echoed round mints', () => {
+    const ledger = new RunDisposableObjectLedger()
+    create(ledger, '/api/items', { id: 9876 })
+    ledger.recordReadExchange({
+      origin: LAB,
+      method: 'GET',
+      pathAndQuery: '/api/items/9876',
+      status: 200,
+      responseJson: { id: 9876 },
+    })
+    assert.equal(ledger.lookup(LAB, '/api/items/9876').kind, 'disposable_run_created')
+    const mint = 'kovo_canary1234abcd'
+    create(
+      ledger,
+      '/api/tags',
+      { tags: [{ id: mint }, { id: 'kovo_other5678efgh' }] },
+      { mints: [mint] },
+    )
+    assert.equal(ledger.lookup(LAB, `/api/tags/${mint}`).kind, 'disposable_run_created')
+    assert.equal(ledger.lookup(LAB, '/api/tags/kovo_other5678efgh').kind, 'not_disposable')
+  })
+
+  it('fails closed on globs, nested concrete IDs and parent IDs named by the POST route', () => {
+    const ledger = new RunDisposableObjectLedger()
+    create(ledger, '/api/items', { id: 9876 })
+    create(ledger, '/api/projects/7/archive', { id: 7 })
+    assert.equal(ledger.lookup(LAB, '/api/items/*').kind, 'not_disposable')
+    assert.equal(ledger.lookup(LAB, '/api/items/**').kind, 'not_disposable')
+    assert.equal(ledger.lookup(LAB, '/api/items/9876/attachments/5').kind, 'not_disposable')
+    assert.equal(ledger.lookup(LAB, '/api/items/9876/archive').kind, 'disposable_run_created')
+    assert.equal(ledger.lookup(LAB, '/api/projects/7/archive/7').kind, 'not_disposable')
+  })
+})
+
+describe('sharedReconStateChangeRefusal admits disposable local-lab explore writes only', () => {
+  const ledger = new RunDisposableObjectLedger()
+  ledger.seedBaseline(LAB, ['7'])
+  create(ledger, '/api/items', { id: 9876 })
+  create(ledger, '/api/invoices', { invoice: { id: 5001 } })
+  create(ledger, '/api/admin/users', { id: 9877 })
+
+  it('Arm A: DELETE / PATCH of a run-created object is admitted', () => {
+    assert.deepEqual(
+      exploreWrite('DELETE', '/api/items/9876', ledger.lookup(LAB, '/api/items/9876')),
+      {
+        approved: true,
+        via: 'local_lab',
+      },
+    )
+    const patch = exploreWrite(
+      'PATCH',
+      '/api/invoices/5001',
+      ledger.lookup(LAB, '/api/invoices/5001'),
+      '{"memo":"recon"}',
+    )
+    assert.deepEqual(patch, { approved: true, via: 'local_lab' })
+  })
+
+  it('Arm B: a benign POST create on a high-risk subject route is admitted', () => {
+    assert.deepEqual(
+      exploreWrite('POST', '/api/invoices', NOT_DISPOSABLE_TARGET, '{"memo":"recon"}'),
+      {
+        approved: true,
+        via: 'local_lab',
+      },
+    )
+  })
+
+  it('seeded rows, destructive RPC, privilege / credential routes and multipart stay refused', () => {
+    const refused = [
+      exploreWrite('DELETE', '/api/entries/7', ledger.lookup(LAB, '/api/entries/7')),
+      exploreWrite(
+        'PATCH',
+        '/api/invoices/7',
+        ledger.lookup(LAB, '/api/invoices/7'),
+        '{"memo":"x"}',
+      ),
+      exploreWrite('POST', '/api/rpc/organisation.delete', NOT_DISPOSABLE_TARGET, '{"id":"org_1"}'),
+      exploreWrite('DELETE', '/api/admin/users/9877', ledger.lookup(LAB, '/api/admin/users/9877')),
+      exploreWrite('POST', '/api/roles', NOT_DISPOSABLE_TARGET, '{"name":"x"}'),
+      exploreWrite('POST', '/api/users/reset-password', NOT_DISPOSABLE_TARGET, '{"email":"a@b.c"}'),
+      exploreWrite('DELETE', '/api/items/9876', NOT_DISPOSABLE_TARGET),
+      exploreWrite(
+        'POST',
+        '/api/invoices',
+        NOT_DISPOSABLE_TARGET,
+        '--b\r\nContent-Disposition: form-data; name="f"\r\n\r\nx\r\n--b--\r\n',
+        { 'content-type': 'multipart/form-data; boundary=b' },
+      ),
+    ]
+    for (const verdict of refused) {
+      assert.equal(verdict.approved, false)
+      assert.equal(verdict.via, 'local_lab_recon_refused')
+      assert.equal(verdict.refusal?.code, 'shared_recon_destructive_refused')
+    }
+  })
+
+  it('an isolated prove round stays unrestricted and the refusal text names the disposable admission', () => {
+    const prove = authorizeStateChange({
+      origin: LAB,
+      method: 'DELETE',
+      pathAndQuery: '/api/entries/7',
+      context: { hopCustody: 'isolated_prove' },
+      localLabAutoApproval: true,
+    })
+    assert.deepEqual(prove, { approved: true, via: 'local_lab' })
+    const verdict = exploreWrite('DELETE', '/api/entries/7', NOT_DISPOSABLE_TARGET)
+    assert.ok(verdict.refusal)
+    const decision = sharedReconDestructiveRefused(
+      'DELETE',
+      '/api/entries/7',
+      verdict.refusal,
+      'prove_or_fork',
+    )
+    assert.equal(decision.kind, 'denied')
+    assert.match(decision.kind === 'denied' ? decision.message : '', /freshly POST-created/)
+  })
+})
+
+describe('isPrivilegeOrCredentialPath', () => {
+  it('flags privilege / credential subjects at word boundaries and worker globs', () => {
+    for (const path of [
+      '/api/admin/users',
+      '/api/userRoles/1',
+      '/api/reset-password',
+      '/api/apikeys',
+      '/api/x/*',
+    ]) {
+      assert.equal(isPrivilegeOrCredentialPath(path), true, path)
+    }
+    for (const path of ['/api/invoices/5001', '/api/items/9876', '/api/entries']) {
+      assert.equal(isPrivilegeOrCredentialPath(path), false, path)
+    }
+  })
+})
+
+describe('P24-BS1b: run session seeds + live egress feed + production v9 grant (end to end)', () => {
+  function labGrant(disposableObjects: RunDisposableObjectPort) {
+    const events: { kind: string; meta: Record<string, unknown> }[] = []
+    const run = {
+      id: 'run-lab',
+      projectId: 'proj-lab',
+      candidates: [{ id: 'c1', origin: LAB }],
+      approved: ['c1'],
+      capabilityTier: 3,
+      approvalPolicy: 'auto_review',
+      status: 'running',
+      scopeRevision: 1,
+      maxRpsPerOrigin: 10,
+    } as unknown as Run
+    const host = {
+      storage: {
+        project: () => ({ environment: 'local-lab', tenantId: 't1' }),
+        scopePolicy: () => ({}),
+        run: () => run,
+        worker: () => undefined,
+        event: (_runId: string, kind: string, _msg: string, meta: Record<string, unknown>) =>
+          events.push({ kind, meta }),
+      },
+      canaryBroker: {},
+      signal: new AbortController().signal,
+      permitted: () => true,
+    } as unknown as LiveRunGraph
+    const grant = buildV9Grant(host, run, 'asg-lab', new Map(), [], 'prove_or_fork', disposableObjects)
+    return { approve: grant.isStateChangeApproved!, events }
+  }
+  const explore = (body: string | null = null): StateChangeApprovalContext => ({
+    hopCustody: 'shared_explore',
+    body,
+    headers: body !== null ? { 'content-type': 'application/json' } : {},
+  })
+  const egress = (
+    port: RunDisposableObjectPort,
+    method: string,
+    pathAndQuery: string,
+    status: number,
+    responseJson: unknown,
+    respHeaders: Record<string, string> = {},
+  ) =>
+    feedDisposableObjects(
+      port,
+      { origin: LAB, method, pathAndQuery, status, respHeaders },
+      responseJson,
+      `ex-${method}-${pathAndQuery}`,
+      [],
+    )
+
+  it('admits DELETE / PATCH on an egress-created object (evented), refuses seeded / read-observed IDs', t => {
+    const prior = process.env.KOVO_ALLOW_LOCAL_LAB
+    process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+    t.after(() => {
+      if (prior === undefined) delete process.env.KOVO_ALLOW_LOCAL_LAB
+      else process.env.KOVO_ALLOW_LOCAL_LAB = prior
+    })
+    const port = openRunDisposableObjects({
+      approvedOrigins: [LAB],
+      personas: new Map([['alice', { canaryMarkers: ['cnry_a1'], plantedRows: [{ plaintext: 'cnry_a1', table: 'items', pk: '41' }] }]]),
+      resourceSamples: [{ origin: LAB, resourceId: '42' }],
+      phase0Frames: [{ origin: LAB, entityIds: ['43'] }],
+    })
+    // The run reads a seeded list, then creates two objects (JSON body + same-origin Location redirect).
+    egress(port, 'GET', '/api/items', 200, [{ id: 44 }])
+    egress(port, 'POST', '/api/items', 201, { id: 9876 })
+    egress(port, 'POST', '/api/invoices', 303, undefined, { Location: `${LAB}/api/invoices/5001` })
+    // A create echoing a seeded / read-observed ID never makes it disposable.
+    egress(port, 'POST', '/api/items', 201, { id: 44 })
+    const { approve, events } = labGrant(port)
+
+    assert.deepEqual(approve(LAB, 'DELETE', '/api/items/9876', explore()), { kind: 'approved' })
+    assert.deepEqual(approve(LAB, 'PATCH', '/api/invoices/5001', explore('{"memo":"x"}')), {
+      kind: 'approved',
+    })
+    const admitted = events.filter(e => e.kind === 'v9.local_lab_disposable_write_admitted')
+    assert.equal(admitted.length, 2)
+    assert.equal(admitted[0]?.meta.collectionPath, '/api/items')
+    assert.equal(admitted[0]?.meta.createdByExchangeId, 'ex-POST-/api/items')
+
+    for (const id of ['41', '42', '43', '44']) {
+      const verdict = approve(LAB, 'DELETE', `/api/items/${id}`, explore())
+      assert.equal(verdict.kind, 'denied', id)
+      assert.equal(verdict.kind === 'denied' ? verdict.reason : null, 'shared_recon_destructive_refused')
+    }
+    // An untracked run and a forged caller-supplied attestation stay refused: the host stamps the target.
+    const untracked = labGrant(UNTRACKED_DISPOSABLE_OBJECTS)
+    assert.equal(untracked.approve(LAB, 'DELETE', '/api/items/9876', explore()).kind, 'denied')
+    const forged: StateChangeApprovalContext = {
+      ...explore(),
+      disposableTarget: {
+        kind: 'disposable_run_created',
+        collectionPath: '/api/items',
+        resourceId: '41',
+        createdByExchangeId: 'forged',
+      },
+    }
+    assert.equal(approve(LAB, 'DELETE', '/api/items/41', forged).kind, 'denied')
+    assert.equal(
+      untracked.events.filter(e => e.kind === 'v9.local_lab_disposable_write_admitted').length,
+      0,
+    )
+  })
+})

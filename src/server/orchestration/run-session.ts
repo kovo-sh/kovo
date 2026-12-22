@@ -66,6 +66,7 @@ import {
   type RuntimeServerAction,
 } from '../engine/probing-helpers.ts'
 import { resumeRunFrontierOnOpen } from './run-coverage-summary.ts'
+import { openRunDisposableObjects } from './run-disposable-objects-seed.ts'
 import { closeRunSession } from './run-session-close.ts'
 import { startLiveTier2JudgedPass } from './run-session-judged.ts'
 import { bindRunLabSensors, type RunLabSensors } from './run-lab-sensors.ts'
@@ -348,6 +349,13 @@ export function openRunSession(
     labBooted: labRunner?.oobPeerTopologyFor(run.id) !== undefined,
     primaryOrigin,
   })
+  // P24-BS1b: run-created disposable objects; every pre-session world ID (seeds, samples, Phase-0 wire) is baseline.
+  const disposableObjects = openRunDisposableObjects({
+    approvedOrigins,
+    personas,
+    resourceSamples: storage.listResourceSamples(run.id),
+    phase0Frames: graph.capturedWireVault.listReplayable(),
+  })
   const grant = buildV9Grant(
     graph,
     run,
@@ -355,6 +363,7 @@ export function openRunSession(
     personas,
     secrets,
     reconIsolatedAlternativeOf(forkUniverse),
+    disposableObjects,
   )
   // Phase-0 `transport_dead` origins only: they pre-trip the breaker and drive the `$0` preflight; 401 / 403 roots stay live.
   const priorQuarantine: readonly V9PriorQuarantine[] = graph.priorQuarantine(run)
@@ -505,6 +514,7 @@ export function openRunSession(
     scopePolicy,
     secrets,
     grant,
+    disposableObjects,
     personaLedger,
     wireCatalog,
     entityFactory,

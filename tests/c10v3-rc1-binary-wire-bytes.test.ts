@@ -8,6 +8,7 @@
  * prove host's `provePriorRunGrants` packages it and the kernel's own `sealFactCustodyView` decides completeness.
  * Defensive QA verification only: benign GETs against one host-owned loopback fixture.
  */
+import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -98,6 +99,7 @@ function egressCtx(factLog: HostFactLog): V9EgressCtx {
     metrics: { terminationReason: 'completed', probesSent: 0 },
     recordedExchanges: [],
     exchangeMeta: new Map(),
+    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
     principalTiers: new Map(),
     deadlineMs: Date.now() + 60_000,
     breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),

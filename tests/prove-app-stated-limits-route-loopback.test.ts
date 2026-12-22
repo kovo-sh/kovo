@@ -8,6 +8,7 @@
  * (confirmed); a request-context gate that denies every principal without that header rejects on the entitled control.
  * Every hop is a raw 429 probe (no broker pacing).
  */
+import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { createServer, type RequestListener } from 'node:http'
@@ -139,6 +140,7 @@ async function sandwich(app: RequestListener, steps: readonly Step[]) {
       metrics: { terminationReason: 'completed', probesSent: 0 },
       recordedExchanges: [],
       exchangeMeta: new Map(),
+      disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
       principalTiers: new Map(),
       deadlineMs: Date.now() + 60_000,
       breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),

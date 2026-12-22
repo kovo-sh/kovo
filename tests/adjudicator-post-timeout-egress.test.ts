@@ -11,6 +11,7 @@
  * Real loopback: a production `RequestBroker` behind `createV9BrokerTransport` / `openAdjudicatorEgress` against one
  * host-owned 127.0.0.1 HTTP fixture. Defensive QA verification only.
  */
+import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -93,6 +94,7 @@ function phase1TimedOut(): Fixture {
     metrics: { terminationReason: 'timed_out', probesSent: 0 }, // Phase 1 ended at its wall
     recordedExchanges: [],
     exchangeMeta: new Map(),
+    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
     principalTiers: new Map(),
     deadlineMs: Date.now() - 1, // Phase 1's wall already passed
     breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),

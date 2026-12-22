@@ -4,6 +4,7 @@
  * structured `reasonCode` → `buildCoverageGapReport` → exactly one `prod_readonly_skipped` gap. A non-readonly denial
  * (out-of-scope host) persists its own `reasonCode` and yields no `prod_readonly_skipped` gap.
  */
+import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -128,7 +129,7 @@ const SINKS: readonly Sink[] = [
         permitted: () => true,
       } as unknown as LiveRunGraph
       return {
-        grant: buildV9Grant(host, storage.run(runId), assignment.id, new Map(), [], 'prove_only'),
+        grant: buildV9Grant(host, storage.run(runId), assignment.id, new Map(), [], 'prove_only', UNTRACKED_DISPOSABLE_OBJECTS),
         broker: makeBroker(),
       }
     },

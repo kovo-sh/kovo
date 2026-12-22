@@ -17,6 +17,7 @@
  * Real seams: `createCodingProveHost` (`prove-host-dispatch` -> `prove-fork-universe` -> recording transport ->
  * `prove-prior-run-grants` -> untouched tenancy kernel) over an in-memory per-universe target and a fake `LabForkPort`.
  */
+import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
 import { describe, it } from 'node:test'
@@ -446,7 +447,7 @@ describe('DJBLH W0-B: the local-lab approval judge admits a destructive isolated
       signal: new AbortController().signal,
       permitted: () => true,
     } as unknown as LiveRunGraph
-    const grant = buildV9Grant(host, runRow, 'asg-lab', new Map(), [], 'prove_or_fork')
+    const grant = buildV9Grant(host, runRow, 'asg-lab', new Map(), [], 'prove_or_fork', UNTRACKED_DISPOSABLE_OBJECTS)
     const approve = grant.isStateChangeApproved!
     const ctx = (hopCustody: HopCustody): StateChangeApprovalContext => ({
       hopCustody,

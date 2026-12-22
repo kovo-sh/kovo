@@ -3,6 +3,7 @@
  * `hopCustody` on a local-lab project. A shared explore/recon hop's destructive write (DELETE, structural JSON-RPC
  * delete) is refused and audited; an isolated prove round and a benign shared-explore create stay approved.
  */
+import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -71,7 +72,7 @@ function labGrant(t: { after(fn: () => void): void }) {
     signal: new AbortController().signal,
     permitted: () => true,
   } as unknown as LiveRunGraph
-  const grant = buildV9Grant(host, storage.run(runId), worker.id, new Map(), [], 'prove_or_fork')
+  const grant = buildV9Grant(host, storage.run(runId), worker.id, new Map(), [], 'prove_or_fork', UNTRACKED_DISPOSABLE_OBJECTS)
   assert.ok(grant.isStateChangeApproved)
   return { approve: grant.isStateChangeApproved, storage, runId }
 }

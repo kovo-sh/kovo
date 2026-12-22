@@ -4,6 +4,7 @@
  * `kovo.fork()` — never the misleading "Tier 3 operator approval required" prompt. An isolated prove round stays
  * approved, and a genuine non-lab Tier-3 destructive request still fails closed as `tier3_approval_required`.
  */
+import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
 import type { StateChangeApprovalContext } from '../src/server/boundary/transport/approval-judge.ts'
@@ -65,7 +66,7 @@ function v9Grant(environment: 'local-lab' | 'production', origin: string) {
     signal: new AbortController().signal,
     permitted: () => true,
   } as unknown as LiveRunGraph
-  const grant = buildV9Grant(host, run, `asg-${environment}`, new Map(), [], 'prove_or_fork')
+  const grant = buildV9Grant(host, run, `asg-${environment}`, new Map(), [], 'prove_or_fork', UNTRACKED_DISPOSABLE_OBJECTS)
   assert.ok(grant.isStateChangeApproved)
   return { grant, approve: grant.isStateChangeApproved, events }
 }

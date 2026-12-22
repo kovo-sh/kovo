@@ -10,6 +10,7 @@
  *
  * Defensive QA verification only: every exchange is a benign loopback GET against a host-owned fixture.
  */
+import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -152,6 +153,7 @@ function seamRuntime(): RuntimeUnderTest {
     metrics: { terminationReason: 'completed', probesSent: 0 },
     recordedExchanges: [],
     exchangeMeta: new Map(),
+    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
     principalTiers: new Map(),
     deadlineMs: Date.now() + 120_000,
     breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
