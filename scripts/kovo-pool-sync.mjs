@@ -15,29 +15,22 @@
  * `--with-creds` mirrors model profiles, their credentials, and the state files listed in STATE_FILES.
  * Drifted files travel base64 over SSH stdin and are replaced atomically with mode 0600.
  * Missing lab manifests produce a warning because lab admission requires them.
- * GitHub credentials and pin ledgers stay node-local.
+ * GitHub credentials and pin ledgers stay node-local. Each registered node also gets ONLY its own registry entry as
+ * its ~/.config/kovo/compute-pool.json (0600; lib/pool-node-registry.mts), so nodeRole() there resolves headless.
  * `--check` reports drift without repairing it. Only structured remote state is reported.
  * Exit: 0 every node converged/synced, 1 drift or node error, 2 usage/config error.
  */
 import { spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import {
-  closeSync,
-  constants,
-  existsSync,
-  fstatSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs as parseCliArgs } from 'node:util'
 import { findRemoteNode, remoteLayoutDir } from './lib/kovo-paths.mts'
 import { CYBER_ENV_FILENAME, cyberEnvFile } from './lib/dispatch-cyber-env.mts'
-import { CANONICAL_LAYOUT } from './lib/pool-registry.mts'
 import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
+import * as ownRegistry from './lib/pool-node-registry.mts'
+import * as stateFiles from './lib/pool-sync-state-files.mjs'
 import {
   PoolConfigError,
   REMOTE_PATH_PREFIX,
@@ -177,9 +170,9 @@ export function resolveNodes(
     ? opts.nodes.map(n => {
         const reg = findRemoteNode(registry, n.name)
         const host = n.host !== n.name ? n.host : (reg?.host ?? n.host)
-        return { ...reg, name: n.name, host, local: n.name === 'local' }
+        return { ...reg, name: n.name, host, local: n.name === 'local', registryEntry: reg }
       })
-    : registry
+    : registry.map(n => ({ ...n, registryEntry: n }))
   const targets = nodes
     .filter(n => !n.local)
     .map(n => ({
@@ -189,6 +182,7 @@ export function resolveNodes(
       foundryDir: remoteLayoutDir(n, 'foundry'),
       dataDir: remoteLayoutDir(n, 'data', opts.remoteDataDir ?? null),
       ...(n.layout?.tmp ? { tmpDir: n.layout.tmp } : {}),
+      ownRegistry: n.registryEntry ? ownRegistry.ownNodeRegistry(n.registryEntry) : null,
     }))
   return { nodes: targets, warnings: opts.nodes.length ? [] : source.warnings }
 }
@@ -338,99 +332,19 @@ export function buildCredsScript({ repoDir, dataDir, mode }) {
 }
 
 // Dispatch and lab admission use canonical paths on workers.
-const REMOTE_STATE_DIR = remotePathExpr(CANONICAL_LAYOUT.state)
 const STATE_FILES = [
   ['cyberEnv', CYBER_ENV_FILENAME, 'CYBER_ENV'],
   ['frozenBlindTargets', 'frozen-blind-targets.json', 'FROZEN_BLIND_TARGETS'],
   ['ossCorpusManifest', 'oss-corpus-manifest.json', 'OSS_CORPUS_MANIFEST'],
 ]
-
-function readManifestBytes(path) {
-  const fd = openSync(path, constants.O_NOFOLLOW | constants.O_NONBLOCK | constants.O_RDONLY)
-  try {
-    if (!fstatSync(fd).isFile()) throw new PoolSyncError('not_regular_file')
-    return readFileSync(fd)
-  } finally {
-    closeSync(fd)
-  }
-}
-
-function readLocalStateFile(path, marker, readFile) {
-  try {
-    const bytes = readFile(path)
-    if (!bytes.length) return null
-    return {
-      b64: bytes.toString('base64'),
-      digest: createHash('sha256').update(bytes).digest('hex'),
-    }
-  } catch (err) {
-    if (err?.code === 'ENOENT') return null
-    throw new PoolSyncError(
-      `${marker.toLowerCase()}_unreadable`,
-      `cannot read ${path} (${err?.code ?? 'error'})`,
-    )
-  }
-}
+const NODE_REGISTRY_FILE = ['nodeRegistry', ownRegistry.NODE_REGISTRY_FILENAME, ownRegistry.NODE_REGISTRY_MARKER]
 
 export const readLocalCyberEnv = (env, readFile = readFileSync) =>
-  readLocalStateFile(cyberEnvFile(env), 'CYBER_ENV', readFile)
-
-/** Probe digest and mode, or verify the incoming bytes and atomically replace the file before probing. */
-function buildStateFileScript(name, marker, mode, digest) {
-  if (mode !== 'check' && mode !== 'apply') throw new PoolSyncError('invalid_state_file_mode')
-  const write = [
-    'mkdir -p -m 700 "$d"',
-    `t=$(mktemp "$d/.${name}.XXXXXX")`,
-    `trap 'rm -f -- "$t"' EXIT`,
-    `trap 'exit 1' HUP INT TERM`,
-    'base64 -d >"$t"',
-    ...(digest ? [`[ "$(sha256sum <"$t" | cut -d' ' -f1)" = ${shellQuote(digest)} ]`] : []),
-    'chmod 600 "$t"',
-    'mv -fT -- "$t" "$f"',
-  ]
-  return [
-    'set -e; umask 077',
-    `d=${REMOTE_STATE_DIR}; f="$d/${name}"`,
-    ...(mode === 'apply' ? write : []),
-    `if [ -f "$f" ] && [ ! -L "$f" ]; then`,
-    '  digest=$(sha256sum <"$f"); mode=$(stat -c %a "$f")',
-    `  printf '${marker}=%s %s\\n' "\${digest%% *}" "$mode"; else echo ${marker}=missing; fi`,
-  ].join('\n')
-}
-
-function parseStateFileProbe(stdout, marker) {
-  const m = new RegExp(`^${marker}=(?:missing|([0-9a-f]{64}) ([0-7]{3,4}))$`, 'm').exec(
-    String(stdout ?? ''),
-  )
-  if (!m) return { digest: null, mode: null, error: 'no_probe_line' }
-  return { digest: m[1] ?? null, mode: m[2] ?? null, error: null }
-}
+  stateFiles.readLocalStateFile(cyberEnvFile(env), 'CYBER_ENV', readFile)
 
 export const buildCyberEnvScript = mode =>
-  buildStateFileScript(CYBER_ENV_FILENAME, 'CYBER_ENV', mode)
-export const parseCyberEnvState = stdout => parseStateFileProbe(stdout, 'CYBER_ENV')
-
-async function syncNodeStateFile(node, ctx, [key, name, marker]) {
-  const local = ctx.local.stateFiles[key]
-  if (!local) return { state: 'skip', detail: 'not_provisioned' }
-  const probe = async (mode, input) => {
-    const r = await ctx.ssh(node, buildStateFileScript(name, marker, mode, local.digest), { input })
-    return r.code === 0 && !r.stdinError
-      ? parseStateFileProbe(r.stdout, marker)
-      : { error: `${mode}_${r.stdinError ?? `exit_${r.code}`}` }
-  }
-  const first = await probe('check')
-  if (first.error) return { state: 'error', detail: first.error }
-  const synced = st => st.digest === local.digest && st.mode === '600'
-  if (synced(first)) return { state: 'ok', detail: null }
-  const why = !first.digest ? 'missing' : first.digest === local.digest ? 'mode' : 'digest'
-  if (ctx.check) return { state: why === 'missing' ? 'missing' : 'drift', detail: why }
-  // The file bytes travel only on drift, over SSH stdin.
-  const after = await probe('apply', local.b64)
-  return synced(after)
-    ? { state: 'synced', detail: why }
-    : { state: 'error', detail: after.error ?? 'apply_unverified' }
-}
+  stateFiles.buildStateFileScript(CYBER_ENV_FILENAME, 'CYBER_ENV', mode)
+export const parseCyberEnvState = stdout => stateFiles.parseStateFileProbe(stdout, 'CYBER_ENV')
 
 // --------------------------------------------------------------------------------------------- per-node sync
 
@@ -510,6 +424,7 @@ const emptyResult = (node, local) => ({
   foundry: blankRepo(local.foundry ? 'error' : 'skip'),
   image: blankImage('error'),
   creds: { state: 'skip' },
+  nodeRegistry: { state: 'skip' },
 })
 
 export async function syncNode(node, ctx) {
@@ -591,12 +506,14 @@ export async function syncNode(node, ctx) {
       ...(await syncNodeCreds(node, ctx)),
       ...Object.fromEntries(
         await Promise.all(
-          STATE_FILES.map(async file => [file[0], await syncNodeStateFile(node, ctx, file)]),
+          STATE_FILES.map(async file => [file[0], await stateFiles.syncNodeStateFile(node, ctx, file)]),
         ),
       ),
     }
   }
-  const stateFileCells = STATE_FILES.map(([key]) => result.creds[key])
+  // The node's own single-entry registry (never a sibling's): skip for a node absent from the registry.
+  result.nodeRegistry = await stateFiles.syncNodeStateFile(node, ctx, NODE_REGISTRY_FILE, node.ownRegistry)
+  const stateFileCells = [...STATE_FILES.map(([key]) => result.creds[key]), result.nodeRegistry]
   const cells = [result.guardian, result.foundry, result.image, result.creds, ...stateFileCells]
   const states = cells.filter(Boolean).map(c => c.state)
   const ladder = [
@@ -670,7 +587,7 @@ export async function poolSync(opts, deps = {}) {
       local.stateFiles[key] =
         key === 'cyberEnv'
           ? readLocalCyberEnv(env)
-          : readLocalStateFile(join(stateDir, name), marker, readManifestBytes)
+          : stateFiles.readLocalStateFile(join(stateDir, name), marker, stateFiles.readManifestBytes)
       if (key !== 'cyberEnv' && !local.stateFiles[key])
         warnings.push(
           `coordinator ${name} missing: workers fail closed at lab admission without it`,
@@ -747,7 +664,7 @@ export function formatTable(res) {
     rows.push([
       n.node,
       ...[n.guardian, n.foundry, n.creds, n.image].map(cell),
-      words(n.status, n.error),
+      words(n.status, n.error, `registry=${n.nodeRegistry?.state ?? 'skip'}`),
     ])
   const widths = rows[0].map((_, i) => Math.max(...rows.map(r => r[i].length)))
   const { local: l } = res
