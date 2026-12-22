@@ -40,6 +40,7 @@ import {
   type RoundCanaries,
 } from '../effects/observational-quotient-effect.ts'
 import { parseDecodedFormUrlEncodedPlane } from '../../../core/http/decoded-param-plane.ts'
+import { unicodeTokens } from '../../../core/text/unicode-tokens.ts'
 import { decodeMultipartEnvelope } from '../../../protocol/codecs/multipart-envelope.ts'
 import { decodeProtocolRequest } from '../../../protocol/operation-ir.ts'
 import { sealLiveEvidenceView } from '../../evidence-view/seal.ts'
@@ -188,18 +189,32 @@ const headerValues = (e: QueryDiffExchange): Map<string, string> =>
 
 /**
  * Request headers that never ride the slot plane: `content-length` (the body's framing, whose bytes are already leaves)
- * and per-request nonces (a value fresh on each injected arm, never the baseline's: it cannot split one polarity from
- * the other). Every other header is a `header:` leaf, so a header that varies with polarity fails `slot_variance`.
+ * and per-request nonces. A nonce is credited only when its value is witnessed uncorrelated with polarity
+ * (c60-a69af2433d), all three of:
+ *  - sent on every arm, both baselines included: a header the baselines never carry rides only the injected arms, so
+ *    its very presence tracks the injection;
+ *  - fresh on each injected arm: four pairwise distinct values, none a baseline's, so no value repeats within or
+ *    across polarities;
+ *  - no word-token splits the true arms from the false arms (none rides both arms of one polarity and neither of the
+ *    other): a value carrying a fresh host handle beside constant polarity-bearing text stays a leaf.
+ * Every other header is a `header:` leaf, so a header that varies with polarity fails `slot_unresolved` /
+ * `slot_variance`.
  */
 function unslottedHeaders(arms: Readonly<Record<QuotientArmName, QueryDiffExchange>>): Set<string> {
   const maps = new Map(ARM_NAMES.map(n => [n, headerValues(arms[n])] as const))
   const names = new Set([...maps.values()].flatMap(m => [...m.keys()]))
   const out = new Set(['content-length'])
   for (const h of names) {
-    const base = [maps.get('base_1')!.get(h), maps.get('base_2')!.get(h)]
-    const injected = ARM_NAMES.slice(2).map(n => maps.get(n)!.get(h))
+    const at = (n: QuotientArmName): string | undefined => maps.get(n)!.get(h)
+    const base = [at('base_1'), at('base_2')]
+    const injected = ARM_NAMES.slice(2).map(at)
     const fresh = injected.every(v => v !== undefined && !base.includes(v))
-    if (fresh && new Set(injected).size === injected.length) out.add(h)
+    if (base.includes(undefined) || !fresh || new Set(injected).size !== injected.length) continue
+    const tokens = (n: QuotientArmName): ReadonlySet<string> => new Set(unicodeTokens(at(n)!))
+    const [t1, t2, f1, f2] = (['true_1', 'true_2', 'false_1', 'false_2'] as const).map(tokens)
+    const splits = (a: ReadonlySet<string>, b: ReadonlySet<string>, c: ReadonlySet<string>, d: ReadonlySet<string>) =>
+      [...a].some(x => b.has(x) && !c.has(x) && !d.has(x))
+    if (!splits(t1!, t2!, f1!, f2!) && !splits(f1!, f2!, t1!, t2!)) out.add(h)
   }
   return out
 }
