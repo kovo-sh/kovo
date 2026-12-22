@@ -177,6 +177,16 @@ export const isNotFoundOutcome = (exchange: FactExchange): boolean =>
  */
 export const decodesNotFound = (exchange: FactExchange): boolean =>
   exchange.semanticOutcome === 'not_found'
+/**
+ * Denied / not found (HTTP or envelope), VETO polarity: a served 2xx's body decode counts. A caller crediting "this write
+ * did not land" also needs `!mutationMayHaveCommitted` (c60-481b8fb72b).
+ */
+export const isDeniedOrNotFoundFact = (fact: FactExchange): boolean =>
+  isHttpDeniedOrNotFound(fact.status) ||
+  isAuthDenied(fact) ||
+  isNotFoundOutcome(fact) ||
+  fact.semanticOutcome === 'denied' ||
+  decodesNotFound(fact)
 interface RequestParts {
   readonly parts: readonly string[]
   /** A walk ceiling truncated the request JSON and no complete serialization could replace it (fail closed). */
