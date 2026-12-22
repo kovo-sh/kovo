@@ -51,7 +51,7 @@ import {
   runtimeEgressReport,
 } from './lab-egress.mjs'
 import { planBaseImages, stageBaseImages } from './lab-base-images.mjs'
-import { removeLabBuilder, startLabBuild, stopLabBuild } from './lab-build.mjs'
+import { diagnoseBuilder, removeLabBuilder, startLabBuild, stopLabBuild } from './lab-build.mjs'
 import { planTransparentMode, removeLabCa } from './lab-ca.mjs'
 import { labVolumes, mountedVolumes } from './lab-down-volumes.mjs'
 import { planLabSubnets, readHostRoutes } from './lab-dns.mjs'
@@ -549,6 +549,9 @@ async function bootLab(ctx, input, secrets, egress) {
         const services = [{ name, healthy: false, logTail: boundedLogTail(output(built)) }]
         const oom = await outOfMemory(`Building ${name}`, [output(built)], false)
         if (oom.kind === 'out_of_memory') return failed('build', oom.fixBy, services, oom.hint)
+        const builder = gate === null ? null : await diagnoseBuilder(engine, gate, name, built)
+        if (builder?.kind === 'builder_failed')
+          return failed('build', 'kovo', [...services, { name: 'kovo-builder', healthy: false, logTail: builder.logTail }], builder.reason)
         // A registry host Kovo's build list misses is Kovo's to fix: read what the gate blocked first.
         buildReport = gate === null ? null : await stopLabBuild(engine, gate)
         const blocks = buildReport === null ? null : diagnoseBuildBlocks(buildReport, name, fakedHosts)

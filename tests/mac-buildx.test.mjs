@@ -2,7 +2,7 @@
  * macOS: the sandbox engine is ready only when `docker buildx version` runs through the docker client Kovo drives.
  *   - A fresh Kovo Colima install downloads and verifies the pinned buildx plugin with the rest of its binaries.
  *   - A reused engine (Docker Desktop, a docker context, DOCKER_HOST) whose client has no buildx gets Kovo's pinned
- *     buildx (and compose) in Kovo's own docker config dir; Kovo then runs the user's client with `--config <that dir>`
+ *     buildx (and compose) in Kovo's own docker config dir; Kovo then runs the user's client with `DOCKER_CONFIG=<that dir>`
  *     and the same explicit `--host` endpoint, and never writes to the user's `~/.docker`.
  *   - A client whose buildx already runs is left alone; a buildx download failing its SHA-256 check fails closed.
  *   - `kovo doctor` runs its buildx check through that same client on macOS.
@@ -34,8 +34,9 @@ const bytesFor = url => new TextEncoder().encode(`fake bytes of ${url}`)
 
 /**
  * A fake Mac. `engines` maps an endpoint host to whether its engine answers; the user's `docker` client has compose
- * through the user's config and buildx only when `userBuildx`; under `--config <Kovo's dir>` its plugins are Kovo's
- * placed files. `colima start` makes Kovo's socket answer.
+ * through the user's config and buildx only when `userBuildx`; under `env DOCKER_CONFIG=<Kovo's dir>` (or the `--config`
+ * flag) its plugins are Kovo's placed files. `colima start` makes Kovo's socket answer; `colima ssh` runs Kovo's
+ * Chromium userns repair in the VM, whose kernel here has no userns restriction.
  */
 function fakeMac({
   env = {},
@@ -86,7 +87,13 @@ function fakeMac({
   }
   const paths = macos.macPaths(ctx)
 
-  function answer(cmd, args) {
+  function answer(argv0, argv) {
+    let [cmd, args, config] = [argv0, argv, null]
+    if (cmd === 'env') {
+      config = args[0].slice('DOCKER_CONFIG='.length)
+      ;[cmd, ...args] = args.slice(1)
+    }
+    if (cmd === paths.colima && args[0] === 'ssh') return ok('kovo-chromium-userns: unrestricted\n')
     if (cmd === 'sw_vers') return ok('14.5\n')
     if (cmd === 'sysctl') return ok('1\n')
     if (cmd === paths.colima && args[0] === 'start') {
@@ -98,7 +105,6 @@ function fakeMac({
     if (cmd === 'docker' && args[0] === 'context')
       return contextHost ? ok(`${contextHost}\n`) : { code: 1, stdout: '', stderr: 'no context' }
     const rest = [...args]
-    let config = null
     let host = null
     while (rest[0] === '--config' || rest[0] === '--host') {
       const [flag, value] = rest.splice(0, 2)
@@ -175,9 +181,9 @@ test("a fresh Kovo Colima install downloads buildx, checks it runs, and is ready
     ),
   )
   assert.deepEqual(result.dockerArgv(['buildx', 'version']), [
+    'env',
+    `DOCKER_CONFIG=${mac.paths.dockerConfig}`,
     mac.paths.docker,
-    '--config',
-    mac.paths.dockerConfig,
     '--host',
     `unix://${mac.paths.kovoSocket}`,
     'buildx',
@@ -214,18 +220,18 @@ for (const { name, env, contextHost, source } of [
     assert.equal(result.dockerHost, host)
     // The user's own client, Kovo's config dir (its pinned plugins), the user's endpoint carried explicitly.
     assert.deepEqual(result.dockerArgv(['buildx', 'version']), [
+      'env',
+      `DOCKER_CONFIG=${mac.paths.dockerConfig}`,
       'docker',
-      '--config',
-      mac.paths.dockerConfig,
       '--host',
       host,
       'buildx',
       'version',
     ])
     assert.deepEqual(result.composeArgv(['up']), [
+      'env',
+      `DOCKER_CONFIG=${mac.paths.dockerConfig}`,
       'docker',
-      '--config',
-      mac.paths.dockerConfig,
       '--host',
       host,
       'compose',
@@ -320,13 +326,18 @@ async function macDoctor(t, { setupDone }) {
   mkdirSync(kovoHome, { recursive: true })
   if (setupDone) writeFileSync(join(kovoHome, 'setup-state.json'), '{}')
   const calls = []
-  const runner = async (command, args) => {
-    calls.push([command, ...args])
-    if (command !== 'docker') return ok('1\n')
+  const runner = async (command, argv) => {
+    calls.push([command, ...argv])
+    let [cmd, args, config] = [command, argv, null]
+    if (cmd === 'env') {
+      config = args[0].slice('DOCKER_CONFIG='.length)
+      ;[cmd, ...args] = args.slice(1)
+    }
+    if (cmd !== 'docker') return ok('1\n')
     if (args[0] === 'context') return { code: 1, stdout: '', stderr: 'no context' }
     const sub = args.includes('--host') ? args.slice(args.lastIndexOf('--host') + 2) : args
     if (sub[0] === 'buildx')
-      return args.includes('--config') && args.includes(managed) ? ok(BUILDX_OK) : NO_BUILDX
+      return config === managed ? ok(BUILDX_OK) : NO_BUILDX
     if (sub[0] === 'info') return ok('29.0.0\n')
     if (sub[0] === 'compose' && sub[1] === 'version') return ok('2.40.0\n')
     return ok('')
@@ -357,7 +368,7 @@ test("kovo doctor on macOS checks buildx through the client Kovo runs (the user 
   assert.equal(buildx.detail, BUILDX_OK.trim())
   assert.ok(
     calls.some(
-      c => c[0] === 'docker' && c[1] === '--config' && c[2] === managed && c.at(-2) === 'buildx',
+      c => c[0] === 'env' && c[1] === `DOCKER_CONFIG=${managed}` && c[2] === 'docker' && c.at(-2) === 'buildx',
     ),
   )
 })

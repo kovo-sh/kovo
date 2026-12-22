@@ -8,7 +8,8 @@ import {
 import { ServerMismatchError, assertImagePin, describePin, serverMismatchEnvelope } from './server-pin.mjs'
 import { maybePrintUpdateHint } from './stack-release.mjs'
 import {
-  assertDockerPreflights, compose, composeUpFailure, dockerFailure, materializeStack, pullStackImages, readContainerSessionToken,
+  assertChromiumSandbox, assertDockerPreflights, compose, composeUpFailure, dockerFailure, materializeStack, pullStackImages,
+  readContainerSessionToken,
   recordServerPin, renderPinFile, requireStack, resolveStackConfig, runCompose, stackPaths, waitForHealth, writeAtomic, writeState,
 } from './stack.mjs'
 import { CliError, isNonTerminalRunStatus, parseIntOption, readState } from './util.mjs'
@@ -161,6 +162,8 @@ async function upgradeStack(ctx, flags) {
       })
     }
     healthy = true
+    const sandbox = await assertChromiumSandbox(ctx, config)
+    if (sandbox.kind === 'unknown') log(`[kovo] Chromium sandbox: ${sandbox.detail}`)
   }
 
   const summary = {

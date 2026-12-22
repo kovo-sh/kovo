@@ -466,8 +466,19 @@ test('kovo down keeps volumes unless --volumes; logs/status route to compose; mi
 
 // --- doctor ---------------------------------------------------------------------------------------
 
-function doctorDocker({ sockMount = false, proxyEnv = ['EXEC=0', 'CONTAINERS=1'], composeExec = '0', infoCode = 0, buildxCode = 0 } = {}) {
+/** The Chromium sandbox probe (`sandbox-userns.mjs`) in the kovo container: started, denied, or never ran. */
+const SANDBOX_PROBE = {
+  ok: { code: 0, stdout: 'kovo-sandbox-probe: ok\n' },
+  denied: { code: 1, stdout: 'kovo-sandbox-probe: launch_failed\n', stderr: 'browserType.launch: No usable sandbox!\n' },
+  down: { code: 1, stderr: 'service "kovo" is not running\n' },
+}
+
+function doctorDocker({
+  sockMount = false, proxyEnv = ['EXEC=0', 'CONTAINERS=1'], composeExec = '0', infoCode = 0, buildxCode = 0,
+  sandbox = 'ok' as keyof typeof SANDBOX_PROBE,
+} = {}) {
   return mockDocker(sub => {
+    if (sub[0] === 'exec' && sub[2] === 'kovo' && sub[3] === 'node') return SANDBOX_PROBE[sandbox]
     if (sub[0] === 'buildx' && sub[1] === 'version')
       return buildxCode === 0 ? { code: 0, stdout: 'github.com/docker/buildx v0.39.1\n' } : { code: buildxCode, stderr: "docker: unknown command: docker buildx" }
     if (sub[0] === 'info') return infoCode === 0 ? { code: 0, stdout: '27.3.1\n' } : { code: infoCode, stderr: 'Cannot connect to the Docker daemon' }
@@ -574,6 +585,17 @@ test('kovo doctor FAILs on docker.sock in kovo, docker-proxy without EXEC=0, old
   assert.equal(noBuildx.envelope.status, 'error')
   assert.match(noBuildx.envelope.data.message, /required checks failed: buildx/)
   assert.match(noBuildx.byId.buildx.hint, /kovo setup --json/)
+
+  // The Chromium sandbox row is the probe in the kovo container: a denied launch FAILs with its own error line, a probe
+  // that cannot run is a non-required WARN (never a PASS).
+  const denied = await run(doctorDocker({ sandbox: 'denied' }))
+  assert.equal(denied.code, 1)
+  assert.equal(denied.byId['apparmor-userns'].status, 'FAIL')
+  assert.match(denied.byId['apparmor-userns'].detail, /No usable sandbox!/)
+  const down = await run(doctorDocker({ sandbox: 'down' }))
+  assert.equal(down.byId['apparmor-userns'].status, 'WARN')
+  assert.equal(down.byId['apparmor-userns'].required, false)
+  assert.match(down.byId['apparmor-userns'].detail, /^unknown: .*service "kovo" is not running/)
 
   rmSync(join(home, 'docker', 'chromium-seccomp.json'))
   const noSeccomp = await run(doctorDocker())
