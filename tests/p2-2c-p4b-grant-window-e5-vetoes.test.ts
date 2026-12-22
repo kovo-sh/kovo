@@ -323,9 +323,10 @@ describe('E5-3: run-wide prior grants (priorRunGrantVeto)', () => {
       ...denials(`/api/notes/${r2}`),
     ]
     assert.equal(verdict([prior, r1Probe, ...round2]), 'admitted')
-    // Control: the same earlier hop on ANOTHER operation (not the claim's) is a pre-anchor redemption of an owner value.
+    // Control: the same earlier hop on ANOTHER operation (not the claim's) is a pre-anchor redemption of an owner value;
+    // the cross-tenant link rule reads before the E5-3 pre-anchor relay, so it keeps the `unattested_link` code.
     const elsewhere = { ...r1Probe, pathAndQuery: `/api/share?note=${r1}` }
-    assert.equal(verdict([prior, elsewhere, ...round2]), 'grant_window_token_relay')
+    assert.equal(verdict([prior, elsewhere, ...round2]), 'grant_window_unattested_link')
   })
 
   test('an in-window owner role write adding a member by plain account name vetoes', () => {

@@ -389,16 +389,23 @@ export function evaluateGrantWindow(input: GrantWindowInput): GrantWindowVerdict
   }
   // An earlier round's probe of the same claimed attack addresses an earlier owner object by its minted handle: that
   // is the claimed target, never a redeemed grant (`isPriorRoundProbe`, as the link rule reads it).
-  const runRedeemers = proberHops.filter(h => inWindow(h) || !isPriorRoundProbe(priorRound, h))
-  for (const r of [probe, ...runRedeemers]) {
-    const sent = candidates(relay(r), exempt)
-    for (const i of issuers) {
-      // The probe addresses the proof object by the handles the anchor issued (the claimed target, not a relay).
-      if (i.id === r.id || (r === probe && i === anchor) || precedes(order, r, i)) continue
-      if (mayShare(sent, candidates(issuedOf(i), exempt)))
-        return veto('grant_window_token_relay', r)
+  const preAnchorRedeemers = proberHops.filter(
+    h => !inWindow(h) && !isPriorRoundProbe(priorRound, h),
+  )
+  const tokenRelay = (rs: readonly GrantWindowHop[]): GrantWindowVerdict | null => {
+    for (const r of rs) {
+      const sent = candidates(relay(r), exempt)
+      for (const i of issuers) {
+        // The probe addresses the proof object by the handles the anchor issued (the claimed target, not a relay).
+        if (i.id === r.id || (r === probe && i === anchor) || precedes(order, r, i)) continue
+        if (mayShare(sent, candidates(issuedOf(i), exempt)))
+          return veto('grant_window_token_relay', r)
+      }
     }
+    return null
   }
+  const inWindowRelay = tokenRelay(redeemers)
+  if (inWindowRelay !== null) return inWindowRelay
 
   const refusedProber = others.filter(
     h => h.principal === 'prober' && replayMayHaveBeenRefused(h.outcome),
@@ -419,16 +426,22 @@ export function evaluateGrantWindow(input: GrantWindowInput): GrantWindowVerdict
     if (!precedes(order, probe, h) && actionRead(h, probe, objectSegment))
       return veto('grant_window_action_read', h)
 
+  // The link rule reads before the E5-3 pre-anchor relay so a hop both vetoes keeps its `unattested_link` code; the
+  // pre-anchor relay still vetoes every window the link rule admits (precedence only, never fewer vetoes).
   switch (scope.kind) {
     case 'same_tenant':
-      return ADMITTED
-    case 'cross_tenant':
+      break
+    case 'cross_tenant': {
       // A prober that already sent a grantor-carried value before the anchor is itself a sign of a pre-run link, so
       // the link rule never takes the persona-static exemption.
-      return unattestedLink(priorRound, others, hostExempt, input.hostMinted) ?? ADMITTED
+      const link = unattestedLink(priorRound, others, hostExempt, input.hostMinted)
+      if (link !== null) return link
+      break
+    }
     default:
       return unreachableScope(scope)
   }
+  return tokenRelay(preAnchorRedeemers) ?? ADMITTED
 }
 
 /**
