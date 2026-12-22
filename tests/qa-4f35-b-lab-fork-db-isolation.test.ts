@@ -130,7 +130,7 @@ test('POSTGRES_DB or a blank PGDATABASE never names the client DB: the user-name
   // The live DB reached through the default: `POSTGRES_DB` / blank `PGDATABASE` cannot pin it, so the rewrite refuses.
   const shared: DbConnection = { ...LIVE, user: 'app', database: 'app' }
   const refused = { kind: 'refused', reason: 'db_env_unrewritable' } as const
-  for (const slots of [{ POSTGRES_DB: 'app' }, { PGDATABASE: '' }]) {
+  for (const slots of [{ POSTGRES_DB: 'app' }, { PGDATABASE: '' }] as Record<string, string>[]) {
     const out = rewriteForkDbEnv({
       env: { DATABASE_URL: 'postgres://app:pw@db/app', ...slots, PGUSER: 'app' },
       extraEnv: {},
