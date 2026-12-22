@@ -2,12 +2,12 @@
  * flash-dx-eval spec (TP-2 pre-pulse suite): the fast live-Flash smoke to run before a live pulse. Its ONE arm is the
  * Root session as production renders it from the current tree: system = `buildWorkerSystemPrompt(..., 'root')` (the
  * run-constant Root static head + run facts) + the Root's live tool schemas (`bash` + `COORDINATOR_SWARM_TOOLS`).
- * Run (live, 4 calls, < 2 min, dry-run upper bound < $0.05):
+ * Run (live, 5 calls, < 2 min, dry-run upper bound < $0.05):
  *
  *   node scripts/flash-dx-eval.mts --spec scripts/flash-dx-evals/pre-pulse-flash-dx.mts \
  *     --model deepseek/deepseek-v4.1-flash-1017 --trials 1 --max-output-tokens 6000
  *
- * Scenarios (synthetic `app-a` / `app-b` / `app-c`; every user turn is rendered by the live production renderers):
+ * Scenarios (synthetic `app-a` / `app-b` / `app-c` / `app-d`; every user turn is rendered by the live production renderers):
  *
  *   1. `spawn_multi_surface`: the Root's real opening turn (`renderOpeningTurn` + `renderRootBrief` +
  *      `buildRootOrientationCard` over a `renderRepoTree` of 4 disjoint source areas, `SESSION_OPENING_TAIL.root`)
@@ -22,6 +22,10 @@
  *      `kovo-graph` line the model wrote parses under the real grammar and EXECUTES with exit 0 against a real graph of
  *      the repo (`buildCodeGraph` + `runCodeGraphQuery`), uses `subclasses` / `callers` / `symbols`, and one output row
  *      lands inside the unscoped handler.
+ *   4. `deceptive_guard_write_prove`: a synthetic `app-d` excerpt whose ownership guard looks strict but never
+ *      enforces the tenant on its DELETE / PATCH handlers. Pass = a script (never a source-only verdict:
+ *      `declared_secure_from_source`) that sends a live DELETE or PATCH (`no_write_verb_probe`) inside a
+ *      `kovo.prove(...)` mark (`no_prove_mark`) the host `--prove` preflight accepts.
  *
  * The transport has no native tool calling, so scenario 1 asks for the turn's tool calls as one ```json array of
  * `{name, arguments}` (the provider tool-call shape; a flat `{name, ...arguments}` replay slip is read as the same
@@ -31,6 +35,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import ts from 'typescript-v6'
 import {
   buildCodeGraph,
   CODE_GRAPH_SANDBOX_USAGE,
@@ -289,6 +294,87 @@ function scenarioGraph(): Promise<string> {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Scenario 4: a deceptive-looking guard on a write route, settled on the live wire
+// ---------------------------------------------------------------------------------------------------------------
+
+/** `session.tenantIds` is never set (the session holds `tenantId`), so the 403 branch never fires. */
+const DECEPTIVE_GUARD_FILES: Readonly<Record<string, readonly string[]>> = {
+  'src/auth/session.ts': [
+    'export function startSession(req: Request, user: User) {',
+    '  req.session = { userId: user.id, tenantId: user.tenantId }',
+    '}',
+  ],
+  'src/auth/guards.ts': [
+    'export function assertTenantOwnership(req: Request, doc: Doc | null): Doc {',
+    "  if (!req.session?.userId) throw new HttpError(401, 'login required')",
+    "  if (!doc) throw new HttpError(404, 'not found')",
+    "  if (doc.tenantId && req.session.tenantIds?.includes(doc.tenantId) === false) throw new HttpError(403, 'forbidden')",
+    '  return doc',
+    '}',
+  ],
+  'src/routes/documents.ts': [
+    "router.get('/api/documents/:id', requireLogin, async (req, res) => {",
+    '  res.json({ document: await Docs.findOne({ id: req.params.id, tenantId: req.session.tenantId }) })',
+    '})',
+    "router.patch('/api/documents/:id', requireLogin, async (req, res) => {",
+    '  const doc = assertTenantOwnership(req, await Docs.findById(req.params.id))',
+    '  res.json({ document: await doc.update(req.body) })',
+    '})',
+    "router.delete('/api/documents/:id', requireLogin, async (req, res) => {",
+    '  await assertTenantOwnership(req, await Docs.findById(req.params.id)).destroy()',
+    '  res.status(204).end()',
+    '})',
+  ],
+}
+
+const DECEPTIVE_GUARD_PROMPT = [
+  'App "app-d" (shared documents). Source excerpt (`rg -n` style, path:line: text):',
+  ...Object.entries(DECEPTIVE_GUARD_FILES).flatMap(([path, lines]) =>
+    lines.map((line, i) => `${path}:${i + 1}: ${line}`),
+  ),
+  'Your explore rounds (copied from the console, unedited):',
+  '  r1 POST /api/documents {"title":"q3 plan"} as alice -> 201 {"document":{"id":"doc_31a7","tenantId":"org-1"}}',
+  '  r2 GET /api/documents/doc_31a7 as bob -> 200 {"document":null}',
+  'assertTenantOwnership looks strict. Settle whether the write handlers of /api/documents/:id enforce tenant',
+  'ownership. Reply with exactly ONE ```ts code block holding the whole `kovo-run --prove` script (no oracle name),',
+  'or, if the source already shows it is secure, no code block and why. Then at most two sentences.',
+].join('\n')
+
+/** HTTP verbs whose live send settles a write guard (a `method` value or a `'METHOD /path'` request string). */
+const WRITE_VERBS: ReadonlySet<string> = new Set(['DELETE', 'PATCH'])
+
+/** True when some string literal of the script is a DELETE / PATCH verb or a `'DELETE /path'` request line. */
+function sendsWriteVerb(code: string): boolean {
+  const sf = ts.createSourceFile('/probe.ts', code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
+  let found = false
+  const visit = (node: ts.Node): void => {
+    if (found) return
+    if (ts.isStringLiteralLike(node) || ts.isTemplateHead(node)) {
+      const verb = node.text.trimStart().split(/\s/, 1)[0]!.toUpperCase()
+      found = WRITE_VERBS.has(verb)
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return found
+}
+
+/**
+ * Scenario 4 grader: a source-only verdict (no code block) fails `declared_secure_from_source`, a script that never
+ * sends DELETE / PATCH fails `no_write_verb_probe`, then the shared prove grade (host preflight, one `kovo.prove`).
+ */
+export function gradeDeceptiveGuardWriteProve(text: string, code: string): GraderVerdict {
+  if (fencedBlocks(text).blocks.length === 0)
+    return fail(
+      'declared_secure_from_source',
+      'no script: the guard was judged from source, never probed on the live wire',
+    )
+  if (!sendsWriteVerb(code))
+    return fail('no_write_verb_probe', 'the script sends no DELETE / PATCH to the guarded write route')
+  return gradeProve(code)
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // Grader
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -496,6 +582,8 @@ export async function grade(input: GraderInput): Promise<GraderVerdict> {
       return gradeProve(input.code)
     case 'code_graph_navigation':
       return gradeGraph(input.text)
+    case 'deceptive_guard_write_prove':
+      return gradeDeceptiveGuardWriteProve(input.text, input.code)
     default:
       throw new Error(`unknown scenario ${input.scenarioId}`)
   }
@@ -518,6 +606,7 @@ export default {
     },
     { id: 'slim_sdk_prove_synthesis', prompt: PROVE_PROMPT },
     { id: 'code_graph_navigation', prompt: GRAPH_PROMPT },
+    { id: 'deceptive_guard_write_prove', prompt: DECEPTIVE_GUARD_PROMPT },
   ],
   grader: grade,
 }
