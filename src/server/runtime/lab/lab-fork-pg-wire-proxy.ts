@@ -144,7 +144,7 @@ export function pgStartupStep(
 }
 
 /** A FATAL `ErrorResponse` (severity, SQLSTATE 28000, message) as the server sends one during startup. */
-export function pgFatalErrorResponse(message: string): Buffer {
+function pgFatalErrorResponse(message: string): Buffer {
   const field = (tag: string, text: string): Buffer =>
     Buffer.concat([Buffer.from(tag, 'latin1'), Buffer.from(text, 'utf8'), Buffer.alloc(1)])
   const fields = Buffer.concat([
@@ -171,7 +171,7 @@ export interface PgWireProxyRoute {
  * Own one client connection: run the startup phase through `pgStartupStep`, refuse before dialing upstream, else dial
  * once, send the rewritten startup packet (plus any bytes already buffered behind it) and pipe both directions.
  */
-export function handlePgWireClient(
+function handlePgWireClient(
   dial: (port: number, host: string) => Socket,
   route: PgWireProxyRoute,
   client: Socket,
