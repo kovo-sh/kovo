@@ -181,9 +181,9 @@ const FULL_DTS_FROM_SHARED = './kovo-sdk/kovo.d.ts'
 
 /**
  * Render the compact `/kovo-shared/kovo.d.ts` entry point: one line per live `kovo.*` member (its exact
- * `SDK_SURFACE_SPEC` type), the mint kinds, and the topic doc files. It re-declares the
- * `KovoSandbox` members over a `/// <reference>` to the full declarations, so a type-checked index fails on any drift
- * between the two (`tests/kovo-sdk-dts-contract.test.ts`).
+ * `SDK_SURFACE_SPEC` type), the `KovoCanonicalOracle` names, the mint kinds, and the topic doc files. It
+ * re-declares the `KovoSandbox` members over a `/// <reference>` to the full declarations, so a type-checked index fails
+ * on any drift between the two (`tests/kovo-sdk-dts-contract.test.ts`).
  * Supporting `Kovo*` types, `kovo.mint` overloads and every doc comment stay in `/kovo-sdk/kovo.d.ts` and
  * `/kovo-shared/docs/*.md`.
  */
@@ -200,6 +200,9 @@ export function renderSlimKovoSdkDts(): string {
       `Topic docs (/kovo-shared/${PROVE_SDK_DOCS_DIRNAME}/): ${docs.join(', ')}.`,
       `Oracle contracts: /kovo-sdk/${KOVO_SDK_ORACLE_DOCS_DIR}/<oracle>.md. Run every script with ONE command:`,
       `  kovo-run ${renderKovoRunArgs()} <<'EOF' ... EOF`,
+      `\`KovoCanonicalOracle\` (\`--oracle <o>\`): ${describeOracles()
+        .map(r => r.canonical)
+        .join(' | ')}.`,
       `\`kovo.mint(kind, opts?)\` kinds: ${Object.keys(SDK_SURFACE_SPEC.mints).join(', ')}.`,
       `Typed mints: ${Object.keys(SDK_SURFACE_SPEC.typedMints)
         .map(t => `kovo.mint.${t}()`)
