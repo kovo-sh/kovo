@@ -8,6 +8,7 @@
  * `servers[0].url` keeps its origin on the template only when that origin is in scope; an out-of-scope (placeholder)
  * origin rebinds to the live target while its mounted pathname stays on the template.
  */
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
@@ -18,6 +19,13 @@ import { parseJsonOrYaml } from '../../discovery/providers/phase0/surface-parser
 import { extractDeclaredRouteIR } from '../../discovery/route-ir/declared-spec-routes.ts'
 import { declaredReferenceOrigins } from '../../discovery/providers/phase0/declared-surface.ts'
 import type { RouteIRTruncation } from '../../discovery/route-ir/types.ts'
+import {
+  buildMountedSpecProbePlan,
+  extractSwaggerSpecLinks,
+} from '../../discovery/providers/runtime-spec-discovery.ts'
+import type { KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
+import { ANONYMOUS_PERSONA } from '../../core/ports/kernel-host-ports.ts'
+import type { MinimalSwarmRuntime } from './worker-loop.ts'
 import type { ProjectSpec } from '../../storage/store-session-types.ts'
 import type { ProveExploreExchange } from '../../verify/coding-prove/prove-explore.ts'
 import { statusBucketOf } from './kovo-run-render.ts'
@@ -91,6 +99,8 @@ export interface ServedSpecScan {
   readonly wireOrigins: Set<string>
   /** Body digests of the served documents already folded (one read per distinct document). */
   readonly digests: Set<string>
+  /** Mounted spec / discovery-config paths `probeObservedMountSpecs` already sent (each path is fetched once per run). */
+  readonly mountProbed: Set<string>
   readonly counter: (name: string, delta?: number) => void
 }
 
@@ -119,18 +129,118 @@ export function servedSpecOpsOf(
       s.counter('route_ledger.served_body_read_error')
       continue
     }
-    const spec = servedSpecRoutesOf(body, ex.archive.artifact, s.target, s.wireOrigins)
-    for (const t of spec.truncated)
-      s.counter(`route_ledger.served_spec_truncated.${t.budget}`, t.dropped)
-    if (spec.parseFailures > 0)
-      s.counter('route_ledger.served_spec_parse_failures', spec.parseFailures)
-    if (spec.rows.length === 0) continue
-    s.digests.add(ex.bodyDigest)
-    s.counter('route_ledger.served_spec_documents')
-    if (spec.rebound) s.counter('route_ledger.served_spec_server_origin_rebound')
-    out.push(...spec.rows)
+    out.push(
+      ...admitServedSpec(
+        s,
+        ex.bodyDigest,
+        servedSpecRoutesOf(body, ex.archive.artifact, s.target, s.wireOrigins),
+      ),
+    )
   }
   return out
+}
+
+/** Tally one parsed body's codec telemetry; a structural spec's digest joins `digests` and its rows are returned. */
+function admitServedSpec(
+  s: ServedSpecScan,
+  digest: string,
+  spec: ServedSpecRoutes,
+): ServedSpecRoutes['rows'][number][] {
+  for (const t of spec.truncated)
+    s.counter(`route_ledger.served_spec_truncated.${t.budget}`, t.dropped)
+  if (spec.parseFailures > 0)
+    s.counter('route_ledger.served_spec_parse_failures', spec.parseFailures)
+  if (spec.rows.length === 0) return []
+  s.digests.add(digest)
+  s.counter('route_ledger.served_spec_documents')
+  if (spec.rebound) s.counter('route_ledger.served_spec_server_origin_rebound')
+  return [...spec.rows]
+}
+
+/** The run broker egress `probeObservedMountSpecs` sends its GETs through (one persona, the run's stop signal). */
+export interface MountSpecProbePort {
+  readonly send: KovoScanRuntime['broker']['send']
+  readonly persona: string
+  readonly signal: AbortSignal
+  /** The run's attested persona auth pathnames (`auth_path` mount evidence). */
+  readonly authPaths: readonly string[]
+}
+
+/** The run's mount-spec probe egress: the broker as the roster's first persona (anonymous without a roster). */
+export function mountSpecProbePortOf(
+  rt: Pick<MinimalSwarmRuntime, 'broker' | 'personas' | 'authPaths'>,
+  signal: AbortSignal,
+): MountSpecProbePort {
+  return {
+    send: (persona, req) => rt.broker.send(persona, req),
+    persona: rt.personas?.[0]?.id ?? ANONYMOUS_PERSONA,
+    signal,
+    authPaths: rt.authPaths ?? [],
+  }
+}
+
+/**
+ * Live-observed mount-prefix spec probing: once live traffic reveals mount prefixes Phase-0 never saw, GET the
+ * conventional spec locations under each (`buildMountedSpecProbePlan`, root locations dropped: Phase-0 owns them)
+ * through the run broker, then the discovery-config locations with one hop to each same-origin spec they name
+ * (`extractSwaggerSpecLinks`). The first body the ONE declared-spec codec admits wins (`servedSpecRoutesOf`). Each path
+ * is sent at most once per run (`mountProbed`); a non-`2xx`, a body shorter than its `content-length` (clipped: never
+ * parsed) or a refused send is skipped and counted.
+ */
+export async function probeObservedMountSpecs(
+  port: MountSpecProbePort,
+  prefixes: readonly string[],
+  s: ServedSpecScan,
+): Promise<ServedSpecRoutes['rows'][number][]> {
+  const plan = buildMountedSpecProbePlan(prefixes)
+  const mounted = (path: string): boolean => prefixes.some(p => path.startsWith(`${p}/`))
+  const origin = new URL(s.target).origin
+  const fetchBody = async (path: string): Promise<string | null> => {
+    if (s.mountProbed.has(path) || port.signal.aborted) return null
+    s.mountProbed.add(path)
+    s.counter('route_ledger.mount_spec_probe_sends')
+    let res: Awaited<ReturnType<MountSpecProbePort['send']>>
+    try {
+      res = await port.send(port.persona, {
+        method: 'GET',
+        url: new URL(path, origin).href,
+        followRedirects: true,
+      })
+    } catch {
+      s.counter('route_ledger.mount_spec_probe_send_failed') // broker refusal / transport error: counted, skipped
+      return null
+    }
+    if (statusBucketOf(res.status) !== '2xx') return null
+    const declared = Number(res.headers['content-length'])
+    if (Number.isFinite(declared) && Buffer.byteLength(res.body) < declared) {
+      s.counter('route_ledger.mount_spec_probe_body_truncated')
+      return null
+    }
+    return res.body
+  }
+  const project = (path: string, body: string): ServedSpecRoutes['rows'][number][] => {
+    const digest = createHash('sha256').update(body).digest('hex')
+    if (s.digests.has(digest)) return []
+    const href = new URL(path, origin).href
+    return admitServedSpec(s, digest, servedSpecRoutesOf(body, href, s.target, s.wireOrigins))
+  }
+  for (const path of plan.directPaths.filter(mounted)) {
+    const body = await fetchBody(path)
+    const rows = body === null ? [] : project(path, body)
+    if (rows.length > 0) return rows
+  }
+  for (const configPath of plan.discoveryConfigPaths.filter(mounted)) {
+    const body = await fetchBody(configPath)
+    if (body === null) continue
+    const self = project(configPath, body)
+    if (self.length > 0) return self
+    for (const link of extractSwaggerSpecLinks(body, origin, configPath)) {
+      const hop = await fetchBody(link) // one hop: a linked document is never followed again
+      const rows = hop === null ? [] : project(link, hop)
+      if (rows.length > 0) return rows
+    }
+  }
+  return []
 }
 
 /** The two `Store` reads `projectSpecOpenapiRowsOf` needs (the project's stored specs + the run event log). */

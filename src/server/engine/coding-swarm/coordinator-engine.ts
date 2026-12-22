@@ -60,6 +60,7 @@ import { ProveThrashTally } from './root-route-probe-coverage.ts'
 import { foldExploreRound } from './kovo-run-diff.ts'
 import { runOuterWaves } from './multi-wave-search.ts'
 import { SwarmRouteLedger } from './swarm-route-ledger.ts'
+import { mountSpecProbePortOf } from './served-openapi-ops.ts'
 import {
   extractUnconfirmedCrossPrincipalFacts,
   formatHostAutoProveLines,
@@ -336,12 +337,11 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
             wireIndexFile,
           })
           const { scratchDir, shared } = input.archive
+          const { exchanges } = outcome
           const exchangesDir = exploreExchangesHostDir(scratchDir)
-          routeLedger.foldServedSpecs({
-            exchanges: outcome.exchanges,
-            exchangesDir,
-            plane: shared.dir,
-          })
+          routeLedger.foldServedSpecs({ exchanges, exchangesDir, plane: shared.dir })
+          // Live traffic revealed a mount prefix no spec probe covered yet: probe its spec locations once.
+          await routeLedger.probeMountSpecs(mountSpecProbePortOf(srt, gate.signal), shared.dir)
         }
         // DJ-WRM S2: inline host auto-prove lines + raw Option C facts (never leads / ledger rows / footer counts).
         const crossPrincipal = extractUnconfirmedCrossPrincipalFacts(
