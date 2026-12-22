@@ -142,7 +142,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
   {
     path: S('{kovo.d.ts,docs/*.md}'),
     writer:
-      'plane preparation: the SDK v2 entry points, the same generated kovo.d.ts plus eleven short topic docs ' +
+      'plane preparation: the SDK v2 entry points, a compact kovo.d.ts member index (full types: ' +
+      'kovo-sdk/kovo.d.ts) plus eleven short topic docs ' +
       '(quickstart, users, mints, DOM / forms, sync, afterEach cleanup, browser, websockets, HAR, preflight, verdict)',
     schema: 'TypeScript declarations / markdown',
     oneLiner: `rg -n 'afterEach' ${S('docs/')}`,

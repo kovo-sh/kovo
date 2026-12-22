@@ -24,6 +24,7 @@ import { bindEvidence, operationRequirement } from '../support/evidence-binding.
 import { repeatsJsonKey } from '../support/json-leaves.ts'
 import { requestHeaderIdentity } from '../support/resource-identity.ts'
 import {
+  exchangeIsPostRedirectGet,
   foldSealedOutcome,
   foldStatus,
   outcomeAdmits,
@@ -767,9 +768,11 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
   if (!mintEx || mint.persona !== victim || mintEx.canonicalActor !== victim) {
     return reject('canary_not_victim_attributed', 'mint not by victim', ctx)
   }
-  if (!isHttp2xx(mintEx.status) || !hasReflectionInRequest(mintEx, c)) {
-    return reject('canary_mint_unbound', 'mint not a 2xx write of c', ctx)
-  }
+  // A write's same-origin 302/303 Post-Redirect-Get bounce answered it too (never a read, login sink or canonical move).
+  const answered =
+    isHttp2xx(mintEx.status) || (!mintEx.isReadOperation && exchangeIsPostRedirectGet(mintEx))
+  if (!answered || !hasReflectionInRequest(mintEx, c))
+    return reject('canary_mint_unbound', 'mint not a 2xx/PRG write of c', ctx)
   if (!k.before(mintEx, r)) return reject('canary_minted_after_read', 'mint after R', ctx)
   if (f.origin !== r.origin || mintEx.origin !== r.origin)
     return reject('origin_mismatch', 'origins differ', ctx)

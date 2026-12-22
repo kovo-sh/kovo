@@ -14,7 +14,10 @@ import { after, describe, it } from 'node:test'
 import ts from 'typescript-v6'
 import { createSeamSandbox } from '../src/server/engine/coding-swarm/seam-workspace.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
-import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
+import {
+  renderKovoSdkDts,
+  renderSlimKovoSdkDts,
+} from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
 import { ALLOWED_MINT_KINDS } from '../src/server/verify/coding-prove/prove-dialects-catalog.ts'
 import {
@@ -267,6 +270,26 @@ describe('kovo.d.ts proof-script SDK contract', () => {
     assert.deepEqual(Object.keys(SDK_SURFACE_SPEC.mints).sort(), [...surface.mintKinds].sort())
   })
 
+  it('the slim /kovo-shared/kovo.d.ts index type-checks over the full d.ts it references; a drifted member fails', () => {
+    const slim = renderSlimKovoSdkDts()
+    const script = `
+      const o: string = kovo.origin
+      const r: 0 | 1 | 2 = kovo.round
+      void [o, r]
+    `
+    // Checked as a `.ts` module (`skipLibCheck` skips `.d.ts` bodies): its `/// <reference>` pulls in the full file.
+    const index = '/kovo-shared/kovo-index.ts'
+    const files = { '/kovo-shared/kovo-sdk/kovo.d.ts': dts, [index]: slim }
+    assert.deepEqual(compile({ ...files, '/work/proof.ts': script }), [])
+    const drifted = slim.replace('  readonly origin: string\n', '  readonly origin: number\n')
+    assert.notEqual(drifted, slim)
+    const errors = compile({ ...files, [index]: drifted, '/work/proof.ts': script })
+    assert.ok(
+      errors.some(e => e.includes('Subsequent property declarations must have the same type')),
+      errors.join('\n'),
+    )
+  })
+
   it('declares kovo as an ambient global visible to ES-module proof scripts under --strict', () => {
     const moduleScript = `
       export async function proof(): Promise<number> {
@@ -469,6 +492,11 @@ describe('kovo.d.ts proof-script SDK contract', () => {
       assert.equal(statSync(file).mode & 0o777, 0o644)
       const res = await ws.sandbox.execBash({ command: 'cat "$KOVO_SHARED/kovo-sdk/kovo.d.ts"' })
       assert.equal(res.stdout, dts)
+      // `/kovo-shared/kovo.d.ts` is the compact member index over the full file above.
+      assert.equal(
+        readFileSync(join(ws.shared.hostDir, 'kovo.d.ts'), 'utf8'),
+        renderSlimKovoSdkDts(),
+      )
       await ws.release()
       await sandbox.dispose()
     })

@@ -19,7 +19,11 @@ import { modeRoles } from './prove-explicit-binding-keys.ts'
 import { SDK_SURFACE_SPEC, unionOf, type SdkMintSpec } from './sdk-surface-spec.ts'
 import { KOVO_CROSS_SITE_DECLARATIONS } from './sdk-cross-site-spec.ts'
 import { KOVO_TARGET_LOGS_DECLARATIONS } from './sdk-logs-spec.ts'
-import { KOVO_PAGE_DECLARATIONS } from './prove-sdk-docs.ts'
+import {
+  KOVO_PAGE_DECLARATIONS,
+  PROVE_SDK_DOCS_DIRNAME,
+  renderProveSdkDocs,
+} from './prove-sdk-docs.ts'
 import { KOVO_AUTH_JAR_DECLARATIONS } from './prove-auth-jar-transition.ts'
 
 const docComment = (lines: readonly string[], indent = ''): string =>
@@ -167,6 +171,46 @@ export function renderKovoSdkDts(): string {
     ' * every user that sent a state-changing request in the settled round (a host-synthesized twin included).',
     ' */',
     'function afterEach(fn: (ctx: { readonly mutatedUsers: readonly KovoUser[] }) => unknown): void',
+    '}',
+    '',
+  ].join('\n')
+}
+
+/** The full declarations, relative to the slim index at `/kovo-shared/kovo.d.ts` (`/kovo-shared/kovo-sdk/kovo.d.ts`). */
+const FULL_DTS_FROM_SHARED = './kovo-sdk/kovo.d.ts'
+
+/**
+ * Render the compact `/kovo-shared/kovo.d.ts` entry point: one line per live `kovo.*` member (its exact
+ * `SDK_SURFACE_SPEC` type), the mint kinds, and the topic doc files. It re-declares the
+ * `KovoSandbox` members over a `/// <reference>` to the full declarations, so a type-checked index fails on any drift
+ * between the two (`tests/kovo-sdk-dts-contract.test.ts`).
+ * Supporting `Kovo*` types, `kovo.mint` overloads and every doc comment stay in `/kovo-sdk/kovo.d.ts` and
+ * `/kovo-shared/docs/*.md`.
+ */
+export function renderSlimKovoSdkDts(): string {
+  const members = Object.entries(SDK_SURFACE_SPEC.members).map(
+    ([name, m]) => `  readonly ${name}${m.optional ? '?' : ''}: ${m.type}`,
+  )
+  const docs = renderProveSdkDocs().map(d => d.file)
+  return [
+    `/// <reference path="${FULL_DTS_FROM_SHARED}" />`,
+    docComment([
+      'Kovo proof-script SDK index (generated at run start; read-only): the `kovo.*` members with their exact types.',
+      'Full declarations (every `Kovo*` type, `kovo.mint` overloads, member docs): /kovo-sdk/kovo.d.ts.',
+      `Topic docs (/kovo-shared/${PROVE_SDK_DOCS_DIRNAME}/): ${docs.join(', ')}.`,
+      `Oracle contracts: /kovo-sdk/${KOVO_SDK_ORACLE_DOCS_DIR}/<oracle>.md. Run every script with ONE command:`,
+      `  kovo-run ${renderKovoRunArgs()} <<'EOF' ... EOF`,
+      `\`kovo.mint(kind, opts?)\` kinds: ${Object.keys(SDK_SURFACE_SPEC.mints).join(', ')}.`,
+      `Typed mints: ${Object.keys(SDK_SURFACE_SPEC.typedMints)
+        .map(t => `kovo.mint.${t}()`)
+        .join(', ')}.`,
+    ]),
+    'export {}',
+    '',
+    'declare global {',
+    'interface KovoSandbox {',
+    members.join('\n'),
+    '}',
     '}',
     '',
   ].join('\n')
