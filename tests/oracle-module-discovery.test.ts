@@ -17,6 +17,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -47,6 +48,8 @@ const ORACLES_REL = 'src/server/verify/coding-prove/oracles'
 const SPECS_REL = `${ORACLES_REL}/generated-oracle-specs.ts`
 const SETTLEMENTS_REL = `${ORACLES_REL}/generated-oracle-settlements.ts`
 const PROJECTORS_REL = `${ORACLES_REL}/generated-oracle-projectors.ts`
+const SURFACE_REL = 'src/server/verify/coding-prove/sdk-minimal-surface.ts'
+const MINIMAL_DTS_REL = 'src/server/verify/coding-prove/projector/generated-kovo-minimal.d.ts'
 /** The runtime import closure of the committed route rows (so a temp root can load the generated index). */
 const ROUTE_ROW_DEPS = [
   // The settlement-kind vocabulary the zero-contention route-branch ratchet reads (`SETTLEMENT_KINDS`).
@@ -389,7 +392,7 @@ describe('zero-contention wiring', () => {
   it('the merge train regenerates every per-oracle index output from the discovery root', () => {
     const [kind] = ZERO_CONTENTION_KINDS
     assert.ok(kind)
-    assert.deepEqual(kind.outputs, [SPECS_REL, SETTLEMENTS_REL, PROJECTORS_REL])
+    assert.deepEqual(kind.outputs, [SPECS_REL, SETTLEMENTS_REL, PROJECTORS_REL, MINIMAL_DTS_REL])
     for (const path of kind.outputs) {
       const row = GENERATED_JSON_REGISTRY.find(r => r.path === path)
       assert.ok(row, `${path} has a merge-train regen row`)
@@ -398,11 +401,48 @@ describe('zero-contention wiring', () => {
       if (res.kind !== 'regen') continue
       assert.deepEqual(res.regen.argv.slice(-2), ['scripts/gen-oracle-module-index.mts', '--write'])
       assert.deepEqual(res.regen.host.writes, kind.outputs)
-      assert.deepEqual(res.inputs, [ORACLES_REL])
+      assert.deepEqual(res.inputs, kind.inputs)
+      assert.ok(res.inputs.includes(ORACLES_REL) && res.inputs.includes(SURFACE_REL))
       assert.equal(res.baseReset, 'none')
       assert.deepEqual(row.check.argv.slice(-2), ['scripts/gen-oracle-module-index.mts', '--check'])
     }
   })
+})
+
+it('the minimal kovo.d.ts is a kind output: --write regenerates it, --check and the kind contract agree', async t => {
+  // The .d.ts is rendered by the generator's own checkout: run a generator copy inside the temp root, beside a stub
+  // surface (the real one's import closure spans the server tree).
+  const root = tempRoot(t, [
+    'scripts/gen-oracle-module-index.mts',
+    'scripts/lib/ts-unwrap-expression.mts',
+  ])
+  symlinkSync(join(REPO, 'node_modules'), join(root, 'node_modules'))
+  const gen = join(root, 'scripts', 'gen-oracle-module-index.mts')
+  mkdirSync(dirname(join(root, MINIMAL_DTS_REL)), { recursive: true })
+  writeFileSync(
+    join(root, SURFACE_REL),
+    `export const MINIMAL_KOVO_SDK = { renderDts: () => '// kovo.d.ts v1\\n' }\n`,
+  )
+  assert.equal(run(gen, ['--write']).status, 0)
+  assert.equal(read(root, MINIMAL_DTS_REL), '// kovo.d.ts v1\n')
+  const contract = async (): Promise<unknown> =>
+    (
+      (await import(pathToFileURL(gen).href)) as {
+        checkGeneratedIndex: (r: string) => Promise<unknown>
+      }
+    ).checkGeneratedIndex(root)
+  assert.equal(run(gen, ['--check']).status, 0)
+  assert.deepEqual(await contract(), { kind: 'fresh' })
+  writeFileSync(join(root, MINIMAL_DTS_REL), '// hand-edited\n')
+  const check = run(gen, ['--check'])
+  assert.equal(check.status, 1)
+  assert.ok(check.stderr.includes(`${MINIMAL_DTS_REL} is stale`), check.stderr)
+  assert.deepEqual(await contract(), {
+    kind: 'drift',
+    drift: [{ path: MINIMAL_DTS_REL, state: 'stale' }],
+  })
+  assert.equal(run(gen, ['--write']).status, 0)
+  assert.equal(read(root, MINIMAL_DTS_REL), '// kovo.d.ts v1\n')
 })
 
 it('zero-contention kinds: empty root is not_shipped; missing generator beside its outputs fails', async t => {
