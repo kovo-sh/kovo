@@ -177,7 +177,12 @@ test('scan CLI --seed-manifest: bindRun hands the rehydrated IdP alias to the ru
     const seed = await openSeed(t, runner, gen)
     assert.equal(seed.generation.bootGenerationId, BOOT_ID)
     const runId = `run-${randomUUID()}`
-    await seed.bindRun(runId, runner, labRunAttachScope(false, ORIGIN))
+    await seed.bindRun(
+      runId,
+      runner,
+      labRunAttachScope(false, ORIGIN),
+      new AbortController().signal,
+    )
     assert.deepEqual(
       runner
         .extResolverFor(runId)
@@ -203,7 +208,7 @@ test('scan CLI --seed-manifest: a refused binding fails closed and leaves nothin
     const seed = await openSeed(t, runner, gen)
     const runId = `run-${randomUUID()}`
     await assert.rejects(
-      seed.bindRun(runId, runner, labRunAttachScope(false, ORIGIN)),
+      seed.bindRun(runId, runner, labRunAttachScope(false, ORIGIN), new AbortController().signal),
       /not an allowlisted lab external alias/,
     )
     assert.deepEqual(

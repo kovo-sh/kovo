@@ -71,7 +71,7 @@ import { LabForkRouter, labForkTemplateOf } from './runtime/lab/lab-fork-router.
 import { discoverLabForkLiveDbs } from './runtime/lab/lab-fork-universe-discovery.ts'
 import { LabAttachForkRouter, discoverAttachLiveDbs, labSensorContainers, type LabRunAttachScope } from './runtime/lab/lab-attach-fork.ts'
 import type { DbPlantExecutor } from './runtime/lab/db-plant.ts'
-import { LAB_COLD_BOOT_DISCOVERY_MAX_MS } from './run-safety-budgets.ts'
+import { LAB_ATTACH_BOOT_FACTS_PROBE_TIMEOUT_MS, LAB_COLD_BOOT_DISCOVERY_MAX_MS } from './run-safety-budgets.ts'
 import type { LabForkPort, LabForkPrimaryLaunch } from './runtime/lab/lab-fork-router.ts'
 import type { LabExtResolverMap } from './runtime/lab/lab-ext-resolver.ts'
 import {
@@ -150,12 +150,7 @@ export type {
 } from './lab-proxy.ts'
 // Re-export the extracted lab-runner base, repo-sandbox, and type sub-modules (runtime/lab/lab-runner-*.ts).
 export { applyUnifiedDiffToDirectory, assertLabRunnerAllowed, assertLocalLabAllowed, safeResolveUnderRoot }
-export type {
-  LabRunnerOptions,
-  LabTargetHandle,
-  SeededPersonaSummary,
-  StartLabTargetParams,
-} from './runtime/lab/lab-runner-types.ts'
+export type { LabRunnerOptions, LabTargetHandle, SeededPersonaSummary, StartLabTargetParams } from './runtime/lab/lab-runner-types.ts'
 
 export {
   DEFAULT_LAB_CPUS, DEFAULT_LAB_MEMORY_LIMIT, DEFAULT_LAB_PIDS_LIMIT, MAX_LAB_CPUS, MAX_LAB_MEMORY_LIMIT_MB, MAX_LAB_PIDS_LIMIT,
@@ -205,13 +200,18 @@ export class LabRunner extends LabRunnerBase {
   }
   /**
    * Bind the run's started lab external services (OIDC IdP / HTTP sink / SMTP mocks) and build its split-horizon
-   * resolver map; the host closes on stop/stopAll. A refused canonical origin closes the host before rethrowing.
+   * resolver map; the host closes on stop/stopAll. A refused canonical origin, the run `signal`, or a wedged attach engine
+   * read past `probeTimeoutMs` closes the host before rethrowing.
    */
-  async bindExternalServices(runId: string, binding: LabRunExtServicesBinding, scope: LabRunAttachScope): Promise<LabExtResolverMap> {
+  async bindExternalServices(
+    runId: string, binding: LabRunExtServicesBinding, scope: LabRunAttachScope, signal: AbortSignal,
+    probeTimeoutMs: number = LAB_ATTACH_BOOT_FACTS_PROBE_TIMEOUT_MS,
+  ): Promise<LabExtResolverMap> {
     // Physical sensors watch the run's own / adopted lab's live target containers, else the attached origin's holder.
     const labRunId = this.labLogRunIdFor(runId) ?? runId
     const booted = this.supervisor.getActiveRun(labRunId)?.containerIds ?? []
-    const containers = await labSensorContainers(this.forkExec, scope, booted, new AbortController().signal)
+    const engineSignal = AbortSignal.any([signal, AbortSignal.timeout(probeTimeoutMs)])
+    const containers = await labSensorContainers(this.forkExec, scope, booted, engineSignal)
       .catch(async (err: unknown) => {
         await binding.close() // fail closed: nothing left listening for a binding that never bound
         throw err

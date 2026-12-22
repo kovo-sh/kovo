@@ -648,6 +648,7 @@ test('LabRunner.extPlaneCapturesFor serves the bound planes and is unbound befor
       },
     },
     { kind: 'lab' },
+    new AbortController().signal,
   )
   const bound = runner.extPlaneCapturesFor('run-ext-planes')
   assert.equal(bound.kind, 'bound')
