@@ -13,10 +13,12 @@ import { after, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { unicodeTokens } from '../src/server/core/text/unicode-tokens.ts'
 import {
-  evaluateQueryDifferentialOracle,
+  assertQdiffPin,
+  settleQueryDiffFixture,
+  withHostCanaries,
   type QueryDiffExchange,
   type QueryDiffInput,
-} from '../src/server/kernel/oracles/query-differential.ts'
+} from './helpers/query-diff-canaries.ts'
 import {
   buildBooleanPairChallengeBase,
   verifyHostBooleanPairShape,
@@ -40,7 +42,6 @@ import {
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { qdiffPinInput, withHostCanaries } from './helpers/query-diff-canaries.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE = 'r305-distilled-v4-quote-frame-asymmetry-fp'
@@ -166,7 +167,7 @@ describe('distilled v4 boolean-differential comment-free quote-balanced frame (@
 
   it('TP: a vulnerable quoted predicate confirms on the quote-balanced pair', () => {
     for (const [style] of QUOTED) {
-      const v = evaluateQueryDifferentialOracle(
+      const v = settleQueryDiffFixture(
         round(mint(style, undefined, 'r1'), mint(style, undefined, 'r2'), (_, truth) =>
           truth === false ? MISS : ROW,
         ),
@@ -178,9 +179,7 @@ describe('distilled v4 boolean-differential comment-free quote-balanced frame (@
   it('clean twin: quote-parity-checked coercing endpoint never confirms (0 FP)', () => {
     for (const [style, q] of QUOTED) {
       for (let i = 0; i < 25; i += 1) {
-        const v = evaluateQueryDifferentialOracle(
-          round(mint(style), mint(style), val => cleanBody(val, q)),
-        )
+        const v = settleQueryDiffFixture(round(mint(style), mint(style), val => cleanBody(val, q)))
         assert.equal(v.confirmed, false, v.reasonCode)
       }
     }
@@ -214,11 +213,7 @@ describe('distilled v4 boolean-differential comment-free quote-balanced frame (@
     assert.equal(c.expected.confirmed, false)
     assert.ok(c.covers.files.includes('src/server/proof-kernel/boolean-differential.ts'))
     assert.equal(readPin<{ id: string }>('pin-signatures').id, CASE)
-    for (const p of c.qdiffPins) {
-      const v = evaluateQueryDifferentialOracle(qdiffPinInput(p))
-      assert.equal(v.confirmed, p.expected.confirmed, p.id)
-      assert.equal(v.reasonCode, p.expected.reasonCode, p.id)
-    }
+    for (const p of c.qdiffPins) assertQdiffPin(p)
   })
 })
 
@@ -501,10 +496,6 @@ describe('quote-balanced frame independent review pin', () => {
       assert.deepEqual([q(t), q(f)], [p.trueValue, p.falseValue])
       assert.equal(verifyHostBooleanPairShape(p).ok, true)
     }
-    for (const p of c.qdiffPins) {
-      const v = evaluateQueryDifferentialOracle(qdiffPinInput(p))
-      assert.equal(v.confirmed, p.expected.confirmed, p.id)
-      assert.equal(v.reasonCode, p.expected.reasonCode, p.id)
-    }
+    for (const p of c.qdiffPins) assertQdiffPin(p)
   })
 })

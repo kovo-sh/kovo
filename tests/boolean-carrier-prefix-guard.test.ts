@@ -15,14 +15,14 @@ import { after, describe, it } from 'node:test'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import {
-  evaluateQueryDifferentialOracle,
+  settleQueryDiffFixture,
+  withHostCanaries,
   type QueryDiffExchange,
-} from '../src/server/kernel/oracles/query-differential.ts'
+} from './helpers/query-diff-canaries.ts'
 import { booleanCarrierRejection } from '../src/server/kernel/support/boolean-pair.ts'
 import { defaultHostMintedOracle } from '../src/server/proof-receipt.ts'
 import { booleanPairCarrierRejection } from '../src/server/verify/coding-prove/boolean-carrier-guard.ts'
 import { nestedArmSeq } from './helpers/query-diff-send-order.ts'
-import { withHostCanaries } from './helpers/query-diff-canaries.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
 after(async () => {
@@ -95,7 +95,7 @@ describe('booleanPairCarrierRejection (prove-host decoded carrier)', () => {
   })
 })
 
-describe('evaluateQueryDifferentialOracle carrier-prefix bypass (@kernel)', () => {
+describe('settleQueryDiffFixture carrier-prefix bypass (@kernel)', () => {
   const pair = (n: number) =>
     defaultHostMintedOracle.mintBooleanPair('1', {
       style: 'numeric',
@@ -131,15 +131,15 @@ describe('evaluateQueryDifferentialOracle carrier-prefix bypass (@kernel)', () =
 
   it('rejects a scalar base embedded at the tail of a query-DSL carrier', () => {
     for (const prefix of DSL_PREFIXES) {
-      const v = evaluateQueryDifferentialOracle(input(prefix))
+      const v = settleQueryDiffFixture(input(prefix))
       assert.equal(v.confirmed, false, prefix)
       assert.equal(v.reasonCode, 'intentional_query_dsl_slot', prefix)
-      assert.equal(v.witnessExchangeId, 'base')
+      assert.equal(v.witnessExchangeId, 'f2')
     }
   })
 
   it('still confirms the whole-value scalar carrier twin', () => {
-    const v = evaluateQueryDifferentialOracle(input(''))
+    const v = settleQueryDiffFixture(input(''))
     assert.equal(v.confirmed, true, v.reasonCode)
   })
 })
@@ -199,7 +199,8 @@ describe('CodingProveHost carrier-prefix bypass', () => {
       `,
     })
     assert.equal(split.confirmed, false, JSON.stringify(split))
-    assert.equal(split.reasonCode, 'intentional_query_dsl_slot', JSON.stringify(split))
+    // P2-2D-4a2: a repeated query key has two readings, so the six-arm round never decodes it.
+    assert.equal(split.reasonCode, 'request_contradicted', JSON.stringify(split))
   })
 })
 
@@ -241,7 +242,7 @@ describe('SQL truth/null literal bases (intentional query-DSL slot, @kernel)', (
     })
     for (const base of ['TRUE', 'null']) {
       const [a, b] = [pair(1), pair(2)]
-      const v = evaluateQueryDifferentialOracle(
+      const v = settleQueryDiffFixture(
         withHostCanaries({
           vulnClass: 'sqli_boolean' as const,
           baseline: qx('base', base, 1),

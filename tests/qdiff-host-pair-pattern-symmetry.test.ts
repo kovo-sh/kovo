@@ -11,14 +11,14 @@ import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
-  evaluateQueryDifferentialOracle,
+  settleQueryDiffFixture,
+  withHostCanaries,
   type QueryDiffExchange,
-} from '../src/server/kernel/oracles/query-differential.ts'
+} from './helpers/query-diff-canaries.ts'
 import {
   buildBooleanPairChallengeBase,
   hasEqualLengthAndCharMultiset,
 } from '../src/server/proof-kernel/boolean-differential.ts'
-import { withHostCanaries } from './helpers/query-diff-canaries.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE = 'r305-qdiff-review-operator-pattern-filter-fp'
@@ -86,7 +86,7 @@ describe('host booleanPair arm pattern symmetry (@kernel)', () => {
       for (let i = 0; i < 25; i += 1) {
         const [p1, p2] = [0, 1].map(() => buildBooleanPairChallengeBase('7', { style }))
         // Real host mints: the arms carry the host's round canaries, so the reject is never freshness alone.
-        const v = evaluateQueryDifferentialOracle(
+        const v = settleQueryDiffFixture(
           withHostCanaries({
             vulnClass: 'sqli_boolean',
             baseline: cleanArm(filter, 'b1', 1, '7'),

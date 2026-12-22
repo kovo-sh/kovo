@@ -207,10 +207,10 @@ describe('(b) query_differential untried boolean style auto-replay', () => {
   test('clean twin: every replayed style still rejects (0 FP) and the hint names them', async () => {
     const { out, counters } = await prove('clean')
     assert.equal(out.confirmed, false)
-    assert.match(out.reasonCode ?? '', /identical_error_envelopes/)
+    assert.match(out.reasonCode ?? '', /true_arm_error/)
     assert.match(
       out.hint ?? '',
-      /host replayed untried boolean styles: numeric -> identical_error_envelopes, double_quote -> identical_error_envelopes/,
+      /host replayed untried boolean styles: numeric -> true_arm_error, double_quote -> true_arm_error/,
     )
     assert.ok(counters.includes('coding_prove.query_diff.style_replay'))
   })

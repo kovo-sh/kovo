@@ -39,7 +39,10 @@ import {
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
-import type { RuntimeBrowserSubresources } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import type {
+  RuntimeBrowserHydration,
+  RuntimeBrowserSubresources,
+} from '../src/server/core/ports/kovo-scan-runtime.ts'
 
 const RUN_ID = 'run-browser-exec-rung1'
 const BINDING = '__kovoAttestExecution'
@@ -180,6 +183,7 @@ async function visit(
   armed: string,
   frame: CallbackFrame = 'page',
   persona = 'bob',
+  hydration: RuntimeBrowserHydration | null = null,
 ): Promise<void> {
   const startedAtMs = Date.now()
   const priorExchangeCount = state.exchanges.length
@@ -225,6 +229,7 @@ async function visit(
         },
       ],
     },
+    hydration,
     rejectedAttempts,
     shortAlias: { status: 'unattached' },
     priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
@@ -232,6 +237,13 @@ async function visit(
     endedAtMs,
     priorExchangeCount,
   })
+}
+
+const EXHAUSTED: RuntimeBrowserHydration = {
+  kind: 'budget_exhausted',
+  cycles: 3,
+  inflightRequests: 2,
+  elapsedMs: 900,
 }
 
 const payload = (nonce: string): string => `<script>${BINDING}("${nonce}")</script>`
@@ -254,6 +266,8 @@ async function storedRound(
     readonly probeFrame?: CallbackFrame
     readonly viewer?: string
     readonly twinViewer?: string
+    readonly probeHydration?: RuntimeBrowserHydration
+    readonly twinHydration?: RuntimeBrowserHydration
   } = {},
 ) {
   const state = newState()
@@ -268,9 +282,26 @@ async function storedRound(
   const benign = await plant(state, twinText, [])
   const viewer = opts.viewer ?? 'bob'
   // The viewer's clean twin renders before the planting write (the causal stored view's host order).
-  await visit(state, `/comments/${benign}`, 'control', armed, 'page', opts.twinViewer ?? viewer)
+  const twinViewer = opts.twinViewer ?? viewer
+  await visit(
+    state,
+    `/comments/${benign}`,
+    'control',
+    armed,
+    'page',
+    twinViewer,
+    opts.twinHydration,
+  )
   const evil = await plant(state, payload(armed), opts.forge ? [] : [mint.handle])
-  await visit(state, `/comments/${evil}`, 'probe', armed, opts.probeFrame, viewer)
+  await visit(
+    state,
+    `/comments/${evil}`,
+    'probe',
+    armed,
+    opts.probeFrame,
+    viewer,
+    opts.probeHydration,
+  )
   return state
 }
 
@@ -304,6 +335,26 @@ describe('browser_exec settlement (Rung-1 loopback, paired vulnerable / clean tw
     const out = settle(await storedRound())
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'binding_not_invoked')
+  })
+
+  it('settles a silent probe whose hydration budget closed first as inconclusive, never refuted', async () => {
+    twin = 'clean'
+    const out = settle(await storedRound({ probeHydration: EXHAUSTED }))
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'browser_exec_probe_hydration_unsettled')
+  })
+
+  it('never confirms on a silent clean twin whose hydration budget closed first (0 FP)', async () => {
+    twin = 'vulnerable'
+    const out = settle(await storedRound({ twinHydration: EXHAUSTED }))
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'browser_exec_twin_hydration_unsettled')
+  })
+
+  it('an attested probe still confirms when its hydration budget closed after the callback', async () => {
+    twin = 'vulnerable'
+    const out = settle(await storedRound({ probeHydration: EXHAUSTED }))
+    assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
   })
 
   it('rejects a forged (script-made) nonce even when the payload executes', async () => {

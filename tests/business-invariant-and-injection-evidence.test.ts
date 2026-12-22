@@ -8,10 +8,10 @@ import {
   type ImpactStep,
 } from '../src/server/oracle-invariants.ts'
 import {
-  evaluateQueryDifferentialOracle,
+  MODEL_SUPPLIED_CANARIES,
+  settleQueryDiffFixture,
   type QueryDiffExchange,
-} from '../src/server/kernel/oracles/query-differential.ts'
-import { MODEL_SUPPLIED_CANARIES } from './helpers/query-diff-canaries.ts'
+} from './helpers/query-diff-canaries.ts'
 
 const owner = {
   handle: 'owner_a',
@@ -172,7 +172,8 @@ test('a repeatable server error without independent semantic evidence rejects', 
     },
     roundCanaries: MODEL_SUPPLIED_CANARIES,
   } as const
-  const verdict = evaluateQueryDifferentialOracle(input)
+  const verdict = settleQueryDiffFixture(input)
   assert.equal(verdict.confirmed, false)
-  assert.equal(verdict.reasonCode, 'error_only_evidence')
+  // P2-2D-4a2: a non-2xx false arm is no observable predicate result on the six-arm round.
+  assert.equal(verdict.reasonCode, 'false_arm_error')
 })

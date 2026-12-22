@@ -55,7 +55,12 @@ the user says it is done, run `kovo setup --json` again.
   a working Docker, or installs rootless Docker, which may need one root step) and `message` says why.
   `kovo setup --runtime native --json` picks that path on purpose; `kovo setup --runtime vm --json` switches back.
   After a reboot, the next `kovo setup --json` or `kovo up` restarts the VM.
-- `start`: starts the Kovo server in containers.
+- macOS and the Linux Kovo VM: the `runtime` step (and every later `kovo setup --json` or stack command) also lets
+  Chromium's sandbox start inside Kovo's own VM. It installs the scoped AppArmor profile `kovo-chromium-userns` there,
+  so browser sign-in works. Kovo never changes a Docker engine it does not own (Docker Desktop, OrbStack, your own
+  Colima): if `kovo doctor` fails its `apparmor-userns` row there, show the user its hint, which has the root commands.
+- `start`: starts the Kovo server in containers. It then launches Chromium with its sandbox in the `kovo` container;
+  if that fails, `kovo up` stops with the fix.
 - `model_key`: one-click OpenRouter sign-in. The default model is OpenRouter `deepseek/deepseek-v4.1-flash-1017`. The
   sign-in continues in the background; `--skip-model-key` moves on without a key. A key without credit is saved with a
   `model_credit_low` warning and setup continues.

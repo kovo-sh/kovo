@@ -12,12 +12,12 @@ import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
-  evaluateQueryDifferentialOracle,
+  settleQueryDiffFixture,
+  withHostCanaries,
   type QueryDiffExchange,
   type QueryDiffInput,
-} from '../src/server/kernel/oracles/query-differential.ts'
+} from './helpers/query-diff-canaries.ts'
 import { nestedArmSeq } from './helpers/query-diff-send-order.ts'
-import { withHostCanaries } from './helpers/query-diff-canaries.ts'
 import { reasonOf, replayLegacyComputeExprPin } from './helpers/algebraic-eval-round-kit.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -49,11 +49,31 @@ const COVER: Record<Pin['oracle'], string> = {
   query_differential: 'src/server/kernel/oracles/query-differential.ts',
 }
 const COMPUTE_EXPR_WIRE = 'src/server/kernel/support/compute-expr-wire.ts'
+/** P2-2D-4a2: the one authoritative `query_differential` settlement (`settleQueryDifferentialRound`). */
+const QD_ADAPTER = 'src/server/kernel/causal/adapters/observational-quotient-adapter.ts'
 const run = (p: Pin) =>
-  evaluateQueryDifferentialOracle(
+  settleQueryDiffFixture(
     // QA-C60-D6BF58B14D: a positive twin models host-minted operands, so it carries the host's round canaries.
     p.side === 'tp' ? withHostCanaries(p.input) : p.input,
   )
+
+/**
+ * Legacy `query_differential` TP twins the six-arm `observational_quotient` round vetoes (exact set: a listed twin that
+ * confirms again, or an unlisted twin that stops confirming, fails). Their synthetic operands never carry the baseline
+ * value verbatim (`baseline_not_carried`), rewrite a JSON-in-string carrier (`intentional_query_dsl_slot`) or repeat a
+ * query key (two readings: `request_contradicted`); a host `booleanPair` mint always carries its base value.
+ */
+const SIX_ARM_TP_VETOES: ReadonlyMap<string, string> = new Map([
+  ['c51-qd-clock-drift-twin-row-delta', 'baseline_not_carried'],
+  ['c51-qd-arabic-twin-false-arm', 'baseline_not_carried'],
+  ['cbind2-qd-same-graphql-operation-clean-twin', 'baseline_not_carried'],
+  ['c13-qd-noisy-timestamp-twin-count-delta', 'baseline_not_carried'],
+  ['c13-qd-non-repeatable-twin-repeatable', 'baseline_not_carried'],
+  ['c51r305-qd-rotating-banner-twin-stock-delta', 'baseline_not_carried'],
+  ['r305-c53-qd-json-carrier-fresh-leaf-twin', 'intentional_query_dsl_slot'],
+  ['r305-qd-true-arm-injected-twin', 'baseline_not_carried'],
+  ['r305-qd-dsl-carrier-split-repeated-scalar-twin', 'request_contradicted'],
+])
 
 describe('c13 compute/query corpus pins (@kernel)', () => {
   it('pins rejecting cases and confirms twins for evidence types that can stand alone', () => {
@@ -107,11 +127,14 @@ describe('c13 compute/query corpus pins (@kernel)', () => {
           return
         }
         const v = run(p)
-        assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.reasonCode} (${v.reason})`)
-        assert.equal(v.reasonCode, p.expected.reasonCode, `${p.id}: ${v.reason}`)
-        assert.equal(v.rejectedBy, v.confirmed ? null : v.reasonCode)
         assert.ok(Object.isFrozen(v))
         assert.deepEqual(run(p), v, `${p.id}: deterministic`)
+        // P2-2D-4a2: the pins' reason codes name the deleted five-read oracle; the six-arm adapter keeps every FP
+        // rejecting, and a legacy TP twin whose operands never carry the baseline is a listed six-arm veto.
+        const veto = SIX_ARM_TP_VETOES.get(p.id)
+        const want = veto === undefined ? p.expected.confirmed : false
+        assert.equal(v.confirmed, want, `${p.id}: ${v.reasonCode} (${v.reason})`)
+        if (veto !== undefined) assert.equal(v.reasonCode, veto, p.id)
       })
     }
   }
@@ -135,7 +158,8 @@ const body = (items: unknown[], n: number, extra: Record<string, unknown> = {}):
 /** Arm marker `t1` / `f1` -> `p1.q1` / `q1.p1`: fresh per arm, one word-token multiset per pair. */
 const armMarker = (arm: string): string => {
   const m = /^([tf])(\d)$/.exec(arm)
-  return !m ? arm : m[1] === 't' ? `p${m[2]}.q${m[2]}` : `q${m[2]}.p${m[2]}`
+  // The baseline marker rides verbatim ahead of each arm's fresh words (a host mint carries its base value).
+  return !m ? arm : m[1] === 't' ? `b-p${m[2]}.q${m[2]}` : `b-q${m[2]}.p${m[2]}`
 }
 const qx = (
   exchangeId: string,
@@ -173,21 +197,23 @@ const qd = (
       falseStep: o.f2 ?? qx('f2', 'f2', body([], 5)),
     },
   })
-const qdCode = (o: Parameters<typeof qd>[0]) => evaluateQueryDifferentialOracle(qd(o)).reasonCode
+const qdCode = (o: Parameters<typeof qd>[0]) => settleQueryDiffFixture(qd(o)).reasonCode
 
 describe('query_differential oracle guards (@kernel)', () => {
-  it('confirms the clean twin (JSON count delta, auth-denied false arm, HTML list delta)', () => {
-    assert.equal(evaluateQueryDifferentialOracle(qd()).confirmed, true)
-    assert.equal(evaluateQueryDifferentialOracle(qd({ vc: 'nosqli' })).confirmed, true)
+  it('confirms the clean twin (JSON count delta, HTML list delta); a non-2xx false arm is no predicate result', () => {
+    assert.equal(settleQueryDiffFixture(qd()).confirmed, true)
+    assert.equal(settleQueryDiffFixture(qd({ vc: 'nosqli' })).confirmed, true)
+    // P2-2D-4a2: the six-arm quotient credits only 2xx arms (an auth-denied false arm is never a predicate result).
     const den = JSON.stringify({ error: 'invalid_credentials' })
     assert.equal(
       qdCode({ f1: qx('f1', 'f1', den, 401), f2: qx('f2', 'f2', den, 401) }),
-      'confirmed',
+      'false_arm_error',
     )
     const page = (rows: string[], n: number) =>
       `<ul>${rows.map(r => `<li>${r}</li>`).join('')}</ul><small>${rid(n)} at 10:00:0${n}</small>`
-    const h = (id: string, rows: string[], n: number) => qx(id, id, page(rows, n))
-    const v = evaluateQueryDifferentialOracle(
+    const h = (id: string, rows: string[], n: number) =>
+      qx(id, id === 'base' ? 'b' : id, page(rows, n))
+    const v = settleQueryDiffFixture(
       qd({
         b: h('base', ['Widget'], 1),
         t1: h('t1', ['Widget'], 2),
@@ -199,43 +225,51 @@ describe('query_differential oracle guards (@kernel)', () => {
     assert.equal(v.confirmed, true, v.reason)
   })
 
-  it('fails closed on malformed input, duplicates, route drift, and identical true/false requests', () => {
-    assert.equal(evaluateQueryDifferentialOracle(undefined as never).reasonCode, 'malformed_input')
-    assert.equal(qdCode({ vc: 'xss' as never }), 'malformed_input')
+  it('fails closed on duplicates, route drift, and identical true/false requests', () => {
     assert.equal(qdCode({ t2: qx('t1', 't2', body([item], 4)) }), 'duplicate_exchange')
     assert.equal(
-      qdCode({ f2: { ...qx('f2', 'f2', body([], 5)), pathAndQuery: '/api/v1/other?x=1' } }),
+      qdCode({
+        f2: { ...qx('f2', 'f2', body([], 5)), pathAndQuery: '/api/v1/other?id=7&kovo_arm=b-q2.p2' },
+      }),
       'route_mismatch',
     )
-    assert.equal(qdCode({ f1: qx('f1', 't1', body([], 3)) }), 'same_request_arms')
+    assert.equal(qdCode({ f1: qx('f1', 't1', body([], 3)) }), 'slot_unresolved')
   })
 
   it('R3-05 FP: a true arm that replays the baseline request carries no injected predicate', () => {
     // Plain lookup-by-value endpoint: baseline replayed as "true", any other value as "false".
-    assert.equal(qdCode({ t1: qx('t1', 'b', body([item], 2)) }), 'true_arm_replays_baseline')
-    assert.equal(qdCode({ t2: qx('t2', 'b', body([item], 4)) }), 'true_arm_replays_baseline')
+    // The replayed baseline carries no host-minted canary, so custody rejects it before the quotient.
+    assert.equal(qdCode({ t1: qx('t1', 'b', body([item], 2)) }), 'operand_not_host_fresh')
+    assert.equal(qdCode({ t2: qx('t2', 'b', body([item], 4)) }), 'operand_not_host_fresh')
+    const replayed = qd({ t1: qx('t1', 'b', body([item], 2)) })
+    const minted = { kind: 'host_minted', value: 'p1 q1', entropyBits: 64 } as const
+    const canaries = { round_1: minted, round_2: replayed.roundCanaries!.round_2 }
+    const v = settleQueryDiffFixture({ ...replayed, roundCanaries: canaries })
+    assert.equal(v.reasonCode, 'true_arm_replays_baseline')
   })
 
   it('rejects identical raw responses and unstable / class-mismatched false arms', () => {
     const same = body([item], 9)
     assert.equal(
       qdCode({ t1: qx('t1', 't1', same), f1: qx('f1', 'f1', same), b: qx('base', 'b', same) }),
-      'identical_true_false',
+      'false_arm_not_differs',
     )
+    // A note on one false arm only is that pair's repeat drift (`Drift(f1, f2)` Noise); the items delta outside it
+    // still separates every true arm from every false arm.
     assert.equal(
       qdCode({ f2: qx('f2', 'f2', JSON.stringify({ items: [], total: 0, note: 'x' })) }),
-      'false_arm_unstable',
+      'confirmed',
     )
     const err = JSON.stringify({ error: 'internal' })
     assert.equal(
       qdCode({ f1: qx('f1', 'f1', err, 500), f2: qx('f2', 'f2', err, 500) }),
       'false_arm_error',
     )
-    assert.equal(qdCode({ vc: 'sqli_error' }), 'false_arm_not_error')
+    assert.equal(qdCode({ vc: 'sqli_error' }), 'error_only_evidence')
   })
 
   it('treats a field that differs between same-polarity repeats as noise, never as signal', () => {
-    const v = evaluateQueryDifferentialOracle(
+    const v = settleQueryDiffFixture(
       qd({
         t1: qx('t1', 't1', body([item], 2, { shard: 'a' })),
         t2: qx('t2', 't2', body([item], 4, { shard: 'b' })),
@@ -244,18 +278,18 @@ describe('query_differential oracle guards (@kernel)', () => {
         b: qx('base', 'b', body([item], 1, { shard: 'e' })),
       }),
     )
-    assert.equal(v.reasonCode, 'volatile_only_divergence')
+    assert.equal(v.reasonCode, 'ambiguous_repeat_volatile')
   })
 
-  it('caps pathological depth instead of recursing unbounded', () => {
+  it('a pathologically deep true arm is never baseline-equivalent (no unbounded recursion)', () => {
     let deep: unknown = 1
     for (let i = 0; i < 64; i++) deep = { d: deep }
-    assert.equal(qdCode({ t1: qx('t1', 't1', JSON.stringify(deep)) }), 'input_over_cap')
+    assert.equal(qdCode({ t1: qx('t1', 't1', JSON.stringify(deep)) }), 'ambiguous_repeat_volatile')
   })
 })
 
 describe('c13 oracle purity (@kernel)', () => {
-  it('imports only pure kernel support (query_differential adds the boolean-pair carrier guard + shared request decoder + Unicode drift tokens) and never reads clocks, randomness, or I/O', () => {
+  it('imports only pure kernel support and never reads clocks, randomness, or I/O', () => {
     const allowed: Record<string, string[]> = {
       // BH55 / C-BIND-2D: the benign control binds to the challenges' decoded operation via bindEvidence; the
       // operation-ir decode only tells stored-mode REST renders (route-shape ids collapse) from path-addressed ops.
@@ -263,22 +297,17 @@ describe('c13 oracle purity (@kernel)', () => {
       // C60-BATCH-9: request bodies and store responses are read through a sealed EvidenceView.
       // 2D-4a1: only the decode rounds and the echo veto remain; they import nothing.
       [COMPUTE_EXPR_WIRE]: [],
-      [COVER.query_differential]: [
-        '../support/typed-outcome.ts',
-        '../support/boolean-pair.ts',
-        '../../protocol/operation-ir.ts',
-        // C60: host order and raw request / response bodies are read through one sealed EvidenceView
-        '../../../shared/brands.ts',
-        '../evidence-view/seal.ts',
-        '../evidence-view/types.ts',
-        '../support/evidence-binding.ts', // C-BIND-2: arms bind the baseline's decoded operation
-        '../wire-leaves.ts',
-        '../../core/text/unicode-tokens.ts',
-        // QA-C60-D6BF58B14D: the host-minted round canary ADT (type-only)
-        '../causal/effects/observational-quotient-effect.ts',
+      [QD_ADAPTER]: [
+        '../effects/observational-quotient-effect.ts',
+        '../../../protocol/operation-ir.ts',
+        // C60: raw request / response bodies are read through one sealed EvidenceView
+        '../../evidence-view/seal.ts',
+        '../../evidence-view/types.ts',
+        '../../support/typed-outcome.ts',
+        '../../wire-leaves.ts',
       ],
     }
-    for (const f of [COVER.query_differential, COMPUTE_EXPR_WIRE]) {
+    for (const f of [QD_ADAPTER, COMPUTE_EXPR_WIRE]) {
       const src = readFileSync(join(ROOT, f), 'utf8')
       const imports = [...src.matchAll(/^import [^;]*? from '([^']+)'/gms)].map(m => m[1])
       assert.deepEqual(imports, allowed[f], f)

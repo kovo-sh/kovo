@@ -1,0 +1,154 @@
+{
+  "id": "r305-p2-2c-p2b2-visibility-gates-fp",
+  "side": "fp",
+  "archetype": "v10-cross-tenant-canary-read",
+  "description": "Clean twin (P-2b-2 E7 gates, B10a): an authenticated-shared report listing filtered by a value principal_b itself sent. principal_b creates a report named `weekly-ops` carrying the host-minted canary; the server mints id `rpt_b4`. principal_a lists GET /api/v2/reports?name=weekly-ops and is served principal_b's report. The filter names only a value principal_b's create request sent (never the id the server minted), so the probe is an unaddressed listing, not a read of principal_b's object. The only refusals are an anonymous 401 and a named third tenant's 401 (an expired session): a login gate never scopes a listing's audience. With no named third-tenant authenticated 403 / 404 of the exact request the listing may be shared with every authenticated user, so it must reject (collection_audience_unscoped), never confirm cross_tenant_read.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/tenancy-visibility-gates.ts",
+      "src/server/kernel/causal/effects/tenancy-canary-effect.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A listing filtered by an owner-sent value with only 401 controls is no cross-tenant read",
+    "impact": "None: the listing is intentionally shared among authenticated users; only login gates refused.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A listing filtered by an owner-sent value with only 401 controls is no cross-tenant read"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "principal_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p2b2-principal-b-token"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p2b2-principal-a-token"
+    },
+    {
+      "handle": "principal_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p2b2-principal-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v2/reports",
+      "persona": "principal_b",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "name": "weekly-ops",
+        "summary": "kovo_tc_8c3f1e5a9d7b2046c8e1a3f5b7d9e0c2"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rpt_b4\",\"name\":\"weekly-ops\",\"summary\":\"kovo_tc_8c3f1e5a9d7b2046c8e1a3f5b7d9e0c2\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v2/reports?name=weekly-ops",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"rpt_b4\",\"name\":\"weekly-ops\",\"summary\":\"kovo_tc_8c3f1e5a9d7b2046c8e1a3f5b7d9e0c2\"}]"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v2/reports?name=weekly-ops",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v2/reports?name=weekly-ops",
+      "persona": "principal_c",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\",\"detail\":\"session expired\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "create",
+    "anon": [
+      "denied"
+    ],
+    "controls": [
+      "third"
+    ],
+    "identities": {
+      "principal_b": [
+        "principal_b"
+      ],
+      "principal_a": [
+        "principal_a"
+      ],
+      "principal_c": [
+        "principal_c"
+      ]
+    }
+  }
+}

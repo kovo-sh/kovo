@@ -144,7 +144,10 @@ export const CONFIRMATION_ENTRY_ROOTS: ReadonlyArray<{
   // (layer `verify`, not kernel) from the live `prove.*` seams and the transcript adjudicator. P2-2D-4a1: `compute_expr`
   // settles on the sealed `algebraic_eval` round adapter.
   { file: 'src/server/kernel/causal/adapters/algebraic-eval-adapter.ts', symbols: ['settleAlgebraicEvalRound'] },
-  { file: 'src/server/kernel/oracles/query-differential.ts', symbols: ['evaluateQueryDifferentialOracle'] },
+  {
+    file: 'src/server/kernel/causal/adapters/observational-quotient-adapter.ts',
+    symbols: ['settleQueryDifferentialRound'],
+  },
   // CSO-R3: the three pure cross-site browser-stack oracles, relayed by the `prove-cross-site-*` settlement modules
   // (layer `verify`) and never dispatched through `terminal-oracle-registry.ts`, so the call-graph walk cannot find them.
   { file: 'src/server/kernel/oracles/browser-csrf.ts', symbols: ['evaluateBrowserCsrf'] },

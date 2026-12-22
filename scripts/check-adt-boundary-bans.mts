@@ -709,7 +709,6 @@ if (isMainModule) process.exitCode = main(process.argv.slice(2))
     "src/server/kernel/oracles/protocol-state-helpers.ts": 1,
     "src/server/kernel/oracles/protocol-state-reauth.ts": 1,
     "src/server/kernel/oracles/protocol-state.ts": 1,
-    "src/server/kernel/oracles/query-differential.ts": 1,
     "src/server/kernel/oracles/signed-url-upload-policy.ts": 1,
     "src/server/kernel/oracles/tenancy-context-swap.ts": 4,
     "src/server/kernel/oracles/tenancy-handle-veto.ts": 1,

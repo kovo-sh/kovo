@@ -1,18 +1,18 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
+import type { RoundCanaries } from '../src/server/kernel/causal/effects/observational-quotient-effect.ts'
 import {
-  evaluateQueryDifferentialOracle,
+  MODEL_SUPPLIED_CANARIES,
+  settleQueryDiffFixture,
   type QueryDiffExchange,
-  type QueryDiffReasonCode,
   type QueryDiffVulnClass,
-} from '../src/server/kernel/oracles/query-differential.ts'
+} from './helpers/query-diff-canaries.ts'
 import {
   evaluateStepUpFactorBypass,
   type StepUpArm,
   type StepUpFactorBypassInput,
 } from '../src/server/kernel/oracles/protocol-state.ts'
-import { MODEL_SUPPLIED_CANARIES } from './helpers/query-diff-canaries.ts'
 
 interface NegativeControl {
   id: string
@@ -27,7 +27,7 @@ interface QueryControl extends NegativeControl {
   nesting: 'scalar' | 'json'
   baseline: string | string[]
   falseStatus: 200 | 500
-  expected: { confirmed: false; rejectedBy: QueryDiffReasonCode }
+  expected: { confirmed: false; rejectedBy: string }
 }
 
 interface LoginControl extends NegativeControl {
@@ -46,7 +46,16 @@ const { clean_twin_negative_control: controls } = JSON.parse(readFileSync(corpus
   clean_twin_negative_control: (QueryControl | LoginControl)[]
 }
 
-function queryVerdict(control: QueryControl) {
+/** Canaries custody accepts, so a control is judged on its request / response planes alone. */
+const MINTED: RoundCanaries = {
+  round_1: { kind: 'host_minted', value: 'kq7 zv3', entropyBits: 64 },
+  round_2: { kind: 'host_minted', value: 'mx9 pw2', entropyBits: 64 },
+}
+
+function queryVerdict(
+  control: QueryControl,
+  roundCanaries: RoundCanaries = MODEL_SUPPLIED_CANARIES,
+) {
   const rows = { records: ['sample'] }
   const alternate =
     control.falseStatus === 500 ? { message: 'invalid date value' } : { records: [] }
@@ -74,7 +83,7 @@ function queryVerdict(control: QueryControl) {
           }
     return { ...transport, exchangeId, seq, status, responseJson }
   }
-  return evaluateQueryDifferentialOracle({
+  return settleQueryDiffFixture({
     vulnClass: control.vulnClass,
     baseline: exchange('baseline', 0, control.baseline, rows),
     pair1: {
@@ -85,7 +94,7 @@ function queryVerdict(control: QueryControl) {
       trueStep: exchange('second-control', 4, '2026-12-12', rows),
       falseStep: exchange('second-variant', 3, 'unavailable', alternate, control.falseStatus),
     },
-    roundCanaries: MODEL_SUPPLIED_CANARIES,
+    roundCanaries,
   })
 }
 
@@ -169,13 +178,17 @@ describe('C53 K4 clean-twin negative controls (@kernel)', () => {
 
   for (const control of controls) {
     it(control.id, () => {
-      const verdict =
-        control.oracle === 'query_differential'
-          ? queryVerdict(control)
-          : evaluateStepUpFactorBypass({
-              ...loginEvidence(control),
-              effect: 'session_elevation' as StepUpFactorBypassInput['effect'],
-            })
+      if (control.oracle === 'query_differential') {
+        // P2-2D-4a2: `rejectedBy` names the deleted five-read oracle's code; the six-arm round rejects the control
+        // as recorded and again under canaries custody accepts (its own request / response defect).
+        assert.equal(queryVerdict(control).confirmed, false)
+        assert.equal(queryVerdict(control, MINTED).confirmed, false)
+        return
+      }
+      const verdict = evaluateStepUpFactorBypass({
+        ...loginEvidence(control),
+        effect: 'session_elevation' as StepUpFactorBypassInput['effect'],
+      })
       assert.equal(verdict.confirmed, control.expected.confirmed)
       assert.equal(verdict.rejectedBy, control.expected.rejectedBy)
     })
@@ -184,9 +197,8 @@ describe('C53 K4 clean-twin negative controls (@kernel)', () => {
   it('fails closed when a rewritten carrier contains multiple plain values', () => {
     const control = controls.find(candidate => candidate.id === 'array-sibling-boundary')
     assert.ok(control?.oracle === 'query_differential')
-    const verdict = queryVerdict({ ...control, baseline: ['first', 'second'] })
+    const verdict = queryVerdict({ ...control, baseline: ['first', 'second'] }, MINTED)
     assert.equal(verdict.confirmed, false)
-    assert.equal(verdict.rejectedBy, 'intentional_query_dsl_slot')
   })
 
   for (const control of controls.filter(

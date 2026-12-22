@@ -1,34 +1,59 @@
 import type { OracleRejectCodes } from './types.ts'
 
-/** `query_differential` oracle reject codes (`kernel/oracles/query-differential.ts`). */
+/**
+ * `query_differential` reject codes: the six-arm `observational_quotient` round settled by
+ * `settleQueryDifferentialRound` (`kernel/causal/adapters/observational-quotient-adapter.ts`) and its effect
+ * (`kernel/causal/effects/observational-quotient-effect.ts`). `duplicate_exchange`, `route_mismatch` and
+ * `operation_unbound` are shared (`shared.ts`).
+ */
 export const QUERY_DIFFERENTIAL_REJECT_CODES: OracleRejectCodes = {
   registry: 'query-differential',
   kernel: {
-    // query_differential: the host re-sends nested (ABBA) rounds with freshly minted operands itself.
-    arms_not_nested: 'flash_suppliable',
+    // The host re-sends a full ABBA window (base_1 < base_2 < t1 < f1 < f2 < t2) with freshly minted operands itself.
+    arms_not_ordered: 'flash_suppliable',
     same_request_repeats: 'flash_suppliable',
     // Arms carry different word-token multisets (a token search ranks them apart): re-mint a token-symmetric pair.
     operand_token_asymmetry: 'flash_suppliable',
     // QA-C60-D6BF58B14D: a round's separating operands are not host-minted canaries: re-send with booleanPair /
-    // booleanOperands handles (the host replays its own fresh second pair).
+    // booleanOperands handles (the host replays its own fresh window).
     operand_not_host_fresh: 'flash_suppliable',
+    canary_not_host_minted: 'flash_suppliable',
+    canary_entropy_too_narrow: 'flash_suppliable',
+    // The operands never carry the baseline value verbatim: re-send the host pair's `trueArm` / `falseArm` handles.
+    baseline_not_carried: 'flash_suppliable',
+    // Exactly one decoded request leaf (the slot) may vary: vary only the minted slot, never a second leaf / header
+    // (`slot_unresolved` is shared with `compute_expr`: `shared.ts`).
+    slot_variance: 'flash_suppliable',
+    // A repeated query / JSON key or a second `?` has two readings: re-send one unambiguous request.
+    request_contradicted: 'flash_suppliable',
     // QA-B5CBADA71 n3: a response that repeats a JSON key has two readings: missing evidence, never a refutation.
     response_duplicate_key: 'inconclusive',
+    request_truncated: 'inconclusive',
+    response_truncated: 'inconclusive',
+    response_over_ceiling: 'inconclusive',
+    // Every true / false difference lies inside repeat-drift Noise: ambiguous, never evidence either way.
+    ambiguous_baseline_volatile: 'inconclusive',
+    ambiguous_repeat_volatile: 'inconclusive',
+    baseline_not_repeated: 'integrity',
+    arm_unsealable: 'integrity',
+    arm_missing: 'integrity',
+    arm_uncited: 'integrity',
+    arm_unstamped: 'integrity',
+    arm_stamp_malformed: 'integrity',
+    ledger_duplicate: 'integrity',
+    effect_omits_probe: 'integrity',
+    plane_unsupported: 'integrity',
   },
   host: {},
   refuted: {
     baseline_error: true,
     error_only_evidence: true,
     false_arm_error: true,
-    false_arm_not_error: true,
-    false_arm_unstable: true,
-    identical_error_envelopes: true,
-    identical_true_false: true,
+    false_arm_not_differs: true,
     intentional_query_dsl_slot: true,
-    non_repeatable_pair: true,
     same_request_arms: true,
+    true_arm_error: true,
     true_arm_replays_baseline: true,
     true_not_baseline_equivalent: true,
-    volatile_only_divergence: true,
   },
 }

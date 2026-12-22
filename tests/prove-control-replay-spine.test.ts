@@ -117,7 +117,7 @@ describe('query_differential booleanPair control replay', () => {
     const { origin } = await loopback(rows(false))
     const out = await prove(origin, 'query_differential', 'sqli_boolean', ARMS_ONLY)
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'identical_true_false', 'the kernel judged the replayed sequence')
+    assert.equal(out.reasonCode, 'false_arm_not_differs', 'the kernel judged the replayed sequence')
   })
 })
 

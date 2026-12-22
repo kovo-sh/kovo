@@ -60,9 +60,10 @@ function hop(
   }
 }
 const EMPTY = { items: [] }
-const DOC = { id: KEY, title: SEED, visibility: 'workspace' }
+/** No anchor-declared audience: an unrefuted `visibility` value vetoes (P-2b-2 `victim_anchor_public_or_shared`). */
+const DOC = { id: KEY, title: SEED }
 const STEP = {
-  anchor: hop(OWNER, 'POST', '/api/docs', 201, DOC, { title: SEED, visibility: 'workspace' }),
+  anchor: hop(OWNER, 'POST', '/api/docs', 201, DOC, { title: SEED }),
   owner: hop(OWNER, 'GET', READ, 200, DOC),
   swap: hop(PROBER, 'GET', at(FRESH), 200, EMPTY),
   probe: hop(PROBER, 'GET', at(KEY), 200, { items: [DOC] }),

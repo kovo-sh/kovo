@@ -24,7 +24,71 @@ export type KovoArm = () => Promise<unknown>
  */
 export type KovoProveSpec =
   | {
+      oracle: 'anti_abuse_parity'
+    }
+  | {
+      oracle: 'app_stated_limits'
+      /** Fills `variedAllowedId`. */
+      probe?: KovoArm
+      /** Fills `entitledControlId`. */
+      control?: KovoArm
+      /** Fills `baselineDeniedId`. */
+      before?: KovoArm
+      /** Fills `recheckDeniedId`. */
+      after?: KovoArm
+    }
+  | {
+      oracle: 'auth_state_machine'
+    }
+  | {
+      oracle: 'blind_exec'
+      /** Fills `probe`. */
+      probe?: KovoArm
+      /** Fills `literalControl`. */
+      control?: KovoArm
+    }
+  | {
+      oracle: 'browser_clickjacking'
+    }
+  | {
+      oracle: 'browser_csrf'
+    }
+  | {
+      oracle: 'browser_exec'
+    }
+  | {
+      oracle: 'browser_sso'
+    }
+  | {
+      oracle: 'cross_tenant_causal'
+      /** Fills `probe`. */
+      probe?: KovoArm
+      /** Fills `anon`. */
+      anonControl?: KovoArm
+    }
+  | {
+      oracle: 'economic_conservation'
+    }
+  | {
       oracle: 'field_scope_rls'
+    }
+  | {
+      oracle: 'file_boundary'
+    }
+  | {
+      oracle: 'flow_canary'
+      /** Fills `probeExchangeId`. */
+      probe?: KovoArm
+      /** Fills `anonControlExchangeId`. */
+      anonControl?: KovoArm
+      /** Fills `seedExchangeId`. */
+      setup?: KovoArm
+    }
+  | {
+      oracle: 'header_contract'
+    }
+  | {
+      oracle: 'identity_binding'
     }
   | {
       oracle: 'intra_tenant_rbac'
@@ -48,6 +112,52 @@ export type KovoProveSpec =
       priorRunGrants?: KovoArm
     }
   | {
+      oracle: 'intra_tenant_role_causal'
+      /** Fills `probe`. */
+      probe?: KovoArm
+    }
+  | {
+      oracle: 'jwt_oauth_bypass'
+      /** Fills `probe`. */
+      probe?: KovoArm
+    }
+  | {
+      oracle: 'missing_authentication'
+      /** Fills `probe`. */
+      probe?: KovoArm
+    }
+  | {
+      oracle: 'mixed_op_race'
+      /** Fills `racers`. */
+      probe?: KovoArm
+    }
+  | {
+      oracle: 'oob_custody'
+      /** Fills `probe`. */
+      probe?: KovoArm
+    }
+  | {
+      oracle: 'protocol_state'
+    }
+  | {
+      oracle: 'resource_scoped_rbac'
+      /** Fills `probeId`. */
+      probe?: KovoArm
+      /** Fills `privControlId`. */
+      control?: KovoArm
+      /** Fills `anonDeniedId`. */
+      anonControl?: KovoArm
+      /** Fills `aliveAfterDenialId`. */
+      after?: KovoArm
+    }
+  | {
+      oracle: 'same_tenant_refused_then_done'
+      /** Fills `replayId`. */
+      probe?: KovoArm
+      /** Fills `deniedId`. */
+      before?: KovoArm
+    }
+  | {
       oracle: 'self_role_grant'
       /** Fills `mutationId`. */
       probe?: KovoArm
@@ -67,6 +177,29 @@ export type KovoProveSpec =
       aliveAfterId?: KovoArm
     }
   | {
+      oracle: 'sensitive_disclosure'
+    }
+  | {
+      oracle: 'signed_url_upload_policy'
+    }
+  | {
+      oracle: 'small_domain_transition'
+      /** Fills `probe`. */
+      probe?: KovoArm
+    }
+  | {
+      oracle: 'stream_wire_event'
+      /** Fills `carrier`. */
+      probe?: KovoArm
+    }
+  | {
+      oracle: 'temporal_revocation'
+      /** Fills `postRevokeReplay`. */
+      probe?: KovoArm
+      /** Fills `revoke`. */
+      setup?: KovoArm
+    }
+  | {
       oracle: 'tenancy_canary'
       /** Fills `probeExchange`. */
       probe?: KovoArm
@@ -84,6 +217,18 @@ export type KovoProveSpec =
       attackerBaselineExchange?: KovoArm
       /** Kernel intent key (no base-key alias). */
       priorRunGrants?: KovoArm
+    }
+  | {
+      oracle: 'tenancy_handle_squat'
+    }
+  | {
+      oracle: 'terminal'
+    }
+  | {
+      oracle: 'timing_dose'
+    }
+  | {
+      oracle: 'xff_ratelimit_bypass'
     }
 
 export interface KovoProveResult {
