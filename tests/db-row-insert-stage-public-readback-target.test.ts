@@ -80,7 +80,12 @@ const denied = { status: 401, responseBody: '{"error":"unauthenticated"}' }
 /** The vulnerable round's wire (every arm on the round's host counter). */
 function baseRows(): Row[] {
   return [
-    owner({ exchangeId: 'ownerBefore', at: 50, pathAndQuery: LIBRARY, responseBody: library(SEED_NAME) }),
+    owner({
+      exchangeId: 'ownerBefore',
+      at: 50,
+      pathAndQuery: LIBRARY,
+      responseBody: library(SEED_NAME),
+    }),
     anon({
       exchangeId: 'guard',
       at: 60,
@@ -140,10 +145,19 @@ const noise = (table: string, pk: string): DbRowObservation => ({
   pk,
   presence: 'present',
   owner: { kind: 'no_owner_fk' },
-  cells: [{ column: 'note', valueClass: 'text', value: { kind: 'text', spelling: `${table}-${pk}` } }],
+  cells: [
+    { column: 'note', valueClass: 'text', value: { kind: 'text', spelling: `${table}-${pk}` } },
+  ],
 })
 
-type Slot = 'sWarm0' | 'sWarm1' | 's0PreControl' | 's1PostControl' | 's2PostNeg' | 's3PostProbe' | 's4Persist'
+type Slot =
+  | 'sWarm0'
+  | 'sWarm1'
+  | 's0PreControl'
+  | 's1PostControl'
+  | 's2PostNeg'
+  | 's3PostProbe'
+  | 's4Persist'
 const SLOT_AT: Readonly<Record<Slot, number>> = {
   sWarm0: 100,
   sWarm1: 130,
@@ -180,7 +194,12 @@ function read(slot: Slot, rows: readonly DbRowObservation[]): HostDbRowSnapshotF
       span: { startOrder: SLOT_AT[slot], endOrder: SLOT_AT[slot] + 3 },
       catalogDigest: 'c'.repeat(64),
       tables: ['audit', 'media', 'sessions'],
-      capture: { kind: 'complete', rows, rowCount: rows.length, digest: computeDbSnapshotDigest(rows) },
+      capture: {
+        kind: 'complete',
+        rows,
+        rowCount: rows.length,
+        digest: computeDbSnapshotDigest(rows),
+      },
     },
     KEY,
   )
@@ -214,7 +233,11 @@ function settle(rows: readonly Row[]): CausalSealedEvaluation {
     ledger: [...rows].sort((a, b) => a.at - b.at).map(raw),
     premises: [],
     probe: 'probe',
-    control: { kind: 'anon_read_denied', anonRead: 'anonReadback', outsiderRead: 'outsiderReadback' },
+    control: {
+      kind: 'anon_read_denied',
+      anonRead: 'anonReadback',
+      outsiderRead: 'outsiderReadback',
+    },
     mutation: {
       kind: 'create',
       create: 'authControl',
@@ -233,7 +256,8 @@ function settle(rows: readonly Row[]): CausalSealedEvaluation {
 function reason(e: CausalSealedEvaluation): string {
   if (e.confirmed) return 'confirmed'
   const unsat: unknown = 'unsat' in e ? e.unsat : null
-  const code = unsat !== null && typeof unsat === 'object' && 'reason' in unsat ? unsat.reason : null
+  const code =
+    unsat !== null && typeof unsat === 'object' && 'reason' in unsat ? unsat.reason : null
   return typeof code === 'string' ? code : e.rejectCode
 }
 
@@ -258,7 +282,10 @@ describe('SL-1BA9-B db_row_insert publicReadback reads the served request target
     ["the anonymous row's id in the path", `${FILES}/${ANON_NAME}`],
     ["the authenticated row's id in the path", `${FILES}/${AUTH_NAME}`],
     ["the anonymous row's id in the query", `${FILES}?name=${ANON_NAME}`],
-    ["the authenticated row's id percent-encoded in the query", `${FILES}?name=%${AUTH_NAME.charCodeAt(0).toString(16)}${AUTH_NAME.slice(1)}`],
+    [
+      "the authenticated row's id percent-encoded in the query",
+      `${FILES}?name=%${AUTH_NAME.charCodeAt(0).toString(16)}${AUTH_NAME.slice(1)}`,
+    ],
   ] as const) {
     it(`FP: a served credential-free read addressing ${label} is a public readback`, () => {
       const e = settle([...baseRows(), targetRead(target)])
@@ -268,12 +295,21 @@ describe('SL-1BA9-B db_row_insert publicReadback reads the served request target
   }
 
   it('FP: a served credential-free redirect addressing the row by id is a public readback', () => {
-    const e = settle([...baseRows(), targetRead(`${FILES}/${ANON_NAME}`, { status: 302, responseHeaders: { location: '/cdn/blob-1' } })])
+    const e = settle([
+      ...baseRows(),
+      targetRead(`${FILES}/${ANON_NAME}`, {
+        status: 302,
+        responseHeaders: { location: '/cdn/blob-1' },
+      }),
+    ])
     assert.equal(reason(e), 'db_row_insert_readback_public')
   })
 
   it('TP: a refused credential-free read addressing the row by id is no public readback', () => {
-    const e = settle([...baseRows(), targetRead(`${FILES}/${ANON_NAME}`, { ...denied, responseHeaders: JSON_CT })])
+    const e = settle([
+      ...baseRows(),
+      targetRead(`${FILES}/${ANON_NAME}`, { ...denied, responseHeaders: JSON_CT }),
+    ])
     assert.equal(e.confirmed, true, reason(e))
   })
 
