@@ -99,7 +99,7 @@ test('the written layer is self-contained: it loads a fix list for every service
   const { repo, context } = repoFixture(t, { seed: true })
   emulate.prepareEmulateBuild(repo)
   const layer = await import(pathToFileURL(join(context, 'kovo-compat', 'layer.mjs')).href)
-  const fixes = await layer.loadFixes(['clerk', 'github', 'slack', 'stripe'], SEED)
+  const fixes = await layer.loadFixes(['clerk', 'github', 'slack', 'stripe'], SEED, { env: {}, log: () => {} })
   assert.deepEqual([...fixes.keys()], ['clerk', 'github', 'slack', 'stripe'])
   for (const [service, list] of fixes) assert.ok(list.length > 0, `${service} has fixes`)
 })

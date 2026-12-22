@@ -63,7 +63,7 @@ test('a vendor whose used features all work through the fake is faked silently a
 test('a used feature the fake lacks becomes one question per vendor, with a command per option', async t => {
   const manifest = {
     vendors: {
-      stripe: { uses: ['checkout_sessions', 'subscriptions'] },
+      stripe: { uses: ['checkout_sessions', 'other'] },
       slack: { uses: ['chat', 'events_api'] },
     },
   }
@@ -73,9 +73,9 @@ test('a used feature the fake lacks becomes one question per vendor, with a comm
   assert.match(asked.reason, /never pick test mode for them/)
   const [stripe, slack] = asked.questions
   assert.equal(stripe.vendor, 'stripe')
-  assert.deepEqual(stripe.lacks, ['subscriptions'])
+  assert.deepEqual(stripe.lacks, ['other'])
   assert.equal(stripe.recommended, 'fake')
-  assert.match(stripe.question, /lacks subscriptions \(no \/v1\/subscriptions\)/)
+  assert.match(stripe.question, /lacks other \(not checked against the fake\)/)
   assert.deepEqual(
     stripe.options.map(o => o.command),
     [
@@ -94,20 +94,20 @@ test('a used feature the fake lacks becomes one question per vendor, with a comm
 })
 
 test('the user decision is reused on the next boot and the ready report names the untested features', async t => {
-  const repo = repoWith(t, { vendors: { stripe: { uses: ['subscriptions', 'customers'] } } })
+  const repo = repoWith(t, { vendors: { stripe: { uses: ['other', 'customers'] } } })
   const chosen = await vendors.chooseVendor(repo, 'stripe', 'fake', () =>
     assert.fail('no key prompt for fake'),
   )
   assert.equal(chosen.kind, 'recorded')
   const settled = await vendors.settleLabVendors(repo)
   assert.equal(settled.kind, 'settled')
-  assert.equal(settled.vendors[0].note, 'Stripe faked; subscriptions not tested')
-  assert.deepEqual(settled.vendors[0].untested, ['subscriptions'])
+  assert.equal(settled.vendors[0].note, 'Stripe faked; other not tested')
+  assert.deepEqual(settled.vendors[0].untested, ['other'])
   assert.equal(readManifest(repo).vendors.stripe.decidedBy, 'user')
 })
 
 test('--use test refuses a live key and records nothing; a test key is saved to .kovo/.env and its host allowed', async t => {
-  const repo = repoWith(t, { vendors: { stripe: { uses: ['subscriptions'] } } })
+  const repo = repoWith(t, { vendors: { stripe: { uses: ['other'] } } })
   const before = readManifest(repo)
   const live = await vendors.chooseVendor(repo, 'stripe', 'test', typed(`sk_live_${BODY}`))
   assert.equal(live.kind, 'needs_human')
@@ -133,7 +133,7 @@ test('--use test refuses a live key and records nothing; a test key is saved to 
   assert.match(readFileSync(join(repo, '.kovo', '.gitignore'), 'utf8'), /^\.env$/m)
   const manifest = readManifest(repo)
   assert.deepEqual(manifest.vendors.stripe, {
-    uses: ['subscriptions'],
+    uses: ['other'],
     use: 'test',
     decidedBy: 'user',
   })
@@ -180,7 +180,7 @@ test('every layer service file exports feature coverage with a gap for each miss
 })
 
 test('kovo lab boot stops for the vendor question before touching the engine', async t => {
-  const repo = repoWith(t, { vendors: { stripe: { uses: ['subscriptions'] } } })
+  const repo = repoWith(t, { vendors: { stripe: { uses: ['other'] } } })
   writeFileSync(join(repo, '.kovo', 'lab.compose.yml'), 'services: {}\n')
   const engine = {
     kovoProject: 'kovo',
@@ -215,7 +215,7 @@ test('kovo lab vendor and kovo lab boot --json speak kovo.agent/v1', async t => 
   mkdirSync(join(h.repo, '.kovo'), { recursive: true })
   writeFileSync(
     join(h.repo, '.kovo', 'lab.json'),
-    JSON.stringify({ vendors: { stripe: { uses: ['subscriptions'] } } }),
+    JSON.stringify({ vendors: { stripe: { uses: ['other'] } } }),
   )
   const args = ['lab', 'vendor', 'stripe', '--use', 'test', '--json', '--repo', h.repo]
 
@@ -244,7 +244,7 @@ test('kovo lab vendor and kovo lab boot --json speak kovo.agent/v1', async t => 
     {
       vendor: 'stripe',
       question: 'Use the fake, your Stripe test account, or turn Stripe off?',
-      lacks: ['subscriptions'],
+      lacks: ['other'],
       recommended: 'fake',
       options: [{ use: 'fake', text: 'fake', command: 'kovo lab vendor stripe --use fake' }],
     },
@@ -274,8 +274,8 @@ test('kovo lab vendor and kovo lab boot --json speak kovo.agent/v1', async t => 
     vendor: 'stripe',
     use: 'fake',
     decidedBy: 'user',
-    untested: ['subscriptions'],
-    note: 'Stripe faked; subscriptions not tested',
+    untested: ['other'],
+    note: 'Stripe faked; other not tested',
     routes: ['api.stripe.com -> Kovo fake Stripe'],
   }
   const ready = {
@@ -295,7 +295,7 @@ test('kovo lab vendor and kovo lab boot --json speak kovo.agent/v1', async t => 
   assert.equal(booted.envelope?.status, 'ok')
   assert.match(
     booted.data.message,
-    /Stripe faked; subscriptions not tested\. Routed inside the lab: api\.stripe\.com -> Kovo fake Stripe\. Lab folder: /,
+    /Stripe faked; other not tested\. Routed inside the lab: api\.stripe\.com -> Kovo fake Stripe\. Lab folder: /,
   )
   assert.deepEqual(booted.data.vendors, [report])
 })
@@ -311,10 +311,10 @@ test('a fake Kovo picked is re-evaluated when the agent later adds a feature the
   assert.equal((await vendors.settleLabVendors(repo)).kind, 'settled')
   assert.equal(readManifest(repo).vendors.stripe.decidedBy, 'kovo')
 
-  setUses(repo, 'stripe', ['checkout_sessions', 'subscriptions'])
+  setUses(repo, 'stripe', ['checkout_sessions', 'other'])
   const asked = await vendors.settleLabVendors(repo)
   assert.equal(asked.kind, 'ask')
-  assert.deepEqual(asked.questions[0].lacks, ['subscriptions'])
+  assert.deepEqual(asked.questions[0].lacks, ['other'])
   assert.match(
     asked.questions[0].question,
     /^Kovo had picked "fake" for Stripe before the app's uses changed/,
@@ -331,35 +331,35 @@ test('a fake Kovo picked is re-evaluated when the agent later adds a feature the
 })
 
 test('a user-picked fake is kept for the gaps the user accepted and asked again for a new gap, never overridden', async t => {
-  const repo = repoWith(t, { vendors: { stripe: { uses: ['subscriptions'] } } })
-  await vendors.chooseVendor(repo, 'stripe', 'fake', () => assert.fail('no key prompt for fake'))
-  assert.deepEqual(readManifest(repo).vendors.stripe, {
-    uses: ['subscriptions'],
+  const repo = repoWith(t, { vendors: { clerk: { uses: ['session_tokens'] } } })
+  await vendors.chooseVendor(repo, 'clerk', 'fake', () => assert.fail('no key prompt for fake'))
+  assert.deepEqual(readManifest(repo).vendors.clerk, {
+    uses: ['session_tokens'],
     use: 'fake',
     decidedBy: 'user',
-    accepted: ['subscriptions'],
+    accepted: ['session_tokens'],
   })
   // A feature the fake covers changes nothing the user accepted.
-  setUses(repo, 'stripe', ['subscriptions', 'customers'])
+  setUses(repo, 'clerk', ['session_tokens', 'users'])
   assert.equal((await vendors.settleLabVendors(repo)).kind, 'settled')
 
   const catalog = await vendors.vendorCatalog()
   const otherGap = catalog
-    .get('stripe')
-    .features.find(f => f.fake === 'lacks' && f.id !== 'subscriptions').id
-  setUses(repo, 'stripe', ['subscriptions', otherGap])
+    .get('clerk')
+    .features.find(f => f.fake === 'lacks' && f.id !== 'session_tokens').id
+  setUses(repo, 'clerk', ['session_tokens', otherGap])
   const before = readManifest(repo)
   const asked = await vendors.settleLabVendors(repo)
   assert.equal(asked.kind, 'ask')
   assert.match(
     asked.questions[0].question,
-    new RegExp(`^The user picked Kovo's Stripe fake, but the app now also uses ${otherGap}\\.`),
+    new RegExp(`^The user picked Kovo's Clerk fake, but the app now also uses ${otherGap}\\.`),
   )
   assert.deepEqual(readManifest(repo), before, 'the user decision is left as the user made it')
 
   // A user decision for test mode or off covers any uses.
-  await vendors.chooseVendor(repo, 'stripe', 'off', () => assert.fail('no key prompt for off'))
-  assert.equal(readManifest(repo).vendors.stripe.accepted, undefined)
+  await vendors.chooseVendor(repo, 'clerk', 'off', () => assert.fail('no key prompt for off'))
+  assert.equal(readManifest(repo).vendors.clerk.accepted, undefined)
   assert.equal((await vendors.settleLabVendors(repo)).kind, 'settled')
 })
 
@@ -438,7 +438,7 @@ test('a vendor host both faked and listed in externalServices is refused; a test
   for (const stripe of [
     { uses: ['checkout_sessions'] },
     { uses: ['checkout_sessions'], use: 'fake', decidedBy: 'kovo' },
-    { uses: ['subscriptions'], use: 'fake', decidedBy: 'user', accepted: ['subscriptions'] },
+    { uses: ['other'], use: 'fake', decidedBy: 'user', accepted: ['other'] },
   ]) {
     const manifest = { vendors: { stripe }, externalServices: [listing] }
     const repo = repoWith(t, manifest)
