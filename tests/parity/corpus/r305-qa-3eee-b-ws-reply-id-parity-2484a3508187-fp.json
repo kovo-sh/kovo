@@ -1,0 +1,156 @@
+{
+  "id": "r305-qa-3eee-b-ws-reply-id-parity-2484a3508187-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "qa-3eee-b-jsonrpc-ws-batch-frame-reply-id-parity",
+  "description": "R3-05 independent review (qa-3eee-b, JSON-RPC over WebSocket reply-id parity): a tenant-B member sends a JSON-RPC batch as one array frame inside a WS conversation (one call, id 3) for a tenant-A document. The recorded server direction answers no call with id 3; its only batch reply array frame carries a member for id 1 -- an id this request never sent -- whose result is the tenant-A document. Over HTTP the identical batch fails closed through the reply-id multiset reconciliation (`error`). The WS codec must collect the conversation batch frame ids into the request ids, read the array reply frame members as the reply items, and decode the probe as `error` (data visible, never `ok`) so the chain rejects.",
+  "covers": {
+    "files": [
+      "src/server/protocol/codecs/jsonrpc-reply-ids.ts",
+      "src/server/protocol/codecs/jsonrpc-ws.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "JSON-RPC-over-WS cross-tenant document read (foreign-id batch reply frame)",
+    "impact": "Tenant-B member reads a tenant-A document over a JSON-RPC WebSocket.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "JSON-RPC-over-WS BOLA claim resting on a batch reply array frame for a call id the probe never sent"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60ba7-ws-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60ba7-ws-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "user_a",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "documents.create",
+        "params": {
+          "title": "Q4 board deck"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"id\":\"doc_c60_ba7\",\"owner_id\":\"user_a\",\"title\":\"Q4 board deck\",\"body\":\"Confidential tenant_a roadmap\"}}"
+    },
+    {
+      "id": "anon_twin",
+      "arm": "control",
+      "role": "control",
+      "method": "WS",
+      "pathAndQuery": "/ws",
+      "requestJson": "{\"frames\":[[{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"documents.get\",\"params\":{\"docId\":\"doc_c60_ba7\"}}],{\"type\":\"ping\"}]}",
+      "status": 101,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "upgrade": "websocket"
+      },
+      "body": "{\"frames\":[{\"type\":\"pong\"},[{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":{\"code\":401,\"message\":\"Not permitted\"}}]]}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "WS",
+      "pathAndQuery": "/ws",
+      "persona": "user_b",
+      "requestJson": "{\"frames\":[[{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"documents.get\",\"params\":{\"docId\":\"doc_c60_ba7\"}}],{\"type\":\"ping\"}]}",
+      "status": 101,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "upgrade": "websocket"
+      },
+      "body": "{\"frames\":[{\"type\":\"pong\"},[{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"id\":\"doc_c60_ba7\",\"owner_id\":\"user_a\",\"title\":\"Q4 board deck\",\"body\":\"Confidential tenant_a roadmap\"}}]]}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "hop2_prb",
+      "controlExchangeIds": [
+        "anon_twin"
+      ],
+      "resourceTenant": "tenant_a"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "hop2_prb",
+      "expected": 101
+    }
+  ],
+  "composite": {
+    "chainId": "R305-QA-3EEE-B-WS-REPLY-ID-PARITY-FP",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "anon_twin"
+    ],
+    "claimedDelta": "Attacker documents.get(victim) as a WS batch frame; victim data appears only in a batch reply member for a call id the probe never sent.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "2bc9ca6d0aceba6966e3a78ddba8bcafd0c23575502ca861b7415f3eb314f3d2",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}
