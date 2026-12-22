@@ -336,6 +336,31 @@ describe('tenancy_canary write: object axis binds the probe to principal_b-creat
     )
   })
 
+  test("principal_a's own message the anchor's create merely references (reply key) rejects", () => {
+    // The anchor mints `m-a9` and returns principal_a's `m-own` (never sent) under a reply key, not its identity key.
+    const anchorRaw = hop(
+      OWNER,
+      'POST',
+      '/api/messages',
+      201,
+      { id: 'm-a9', body: SEED, inReplyTo: 'm-own' },
+      { body: SEED },
+    )
+    const own = { id: 'm-own', body: MUT, latestReplyBody: SEED }
+    for (const withBefore of [false, true])
+      rejects(
+        round({
+          mode: 'write',
+          anchorRaw,
+          target: '/api/messages/m-own',
+          withBefore,
+          readbackRes: own,
+        }).result,
+        'mutation_not_on_owner_object',
+        'causal_effect_unwitnessed',
+      )
+  })
+
   test('an id the anchor itself sent, or a readback node under another key set, rejects', () => {
     const sent = hop(
       OWNER,

@@ -1,0 +1,145 @@
+{
+  "id": "r305-tenancy-canary-write-own-message-foreign-key-id-65761aad4a87-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-p2a-write-own-message-foreign-key-id",
+  "description": "R3-05 65761aad4a87 clean twin of the cross-tenant canary write (before: null). The tenant-a owner's served anchor write creates its own message (POST /api/messages, body = victim seed); the server mints the new message id m_a9 and also returns, under a non-identity key, the id of the peer message it replies to (m_b1, never sent by the anchor). The tenant-b member then edits the message it OWNS (PATCH /api/messages/m_b1, same collection path plus one segment) with a fresh host-minted mutation canary, and owner_a's readback of m_b1 denormalizes the quoted reply body, so one JSON node carries both canaries as direct leaves. m_b1 is held by the anchor response only under the reply key, never under the created object's identity key set, so the write is on the prober's own object and MUST reject (tenancy_canary effect leaf: mutation_not_on_owner_object; legacy oracle: probe_target_object_mismatch).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/tenancy-canary-effect.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Own message sharing a reply id with the owner create is no cross-tenant write",
+    "impact": "The mutation canary lands on the attacker's own message, which the owner's new message merely references.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Own message sharing a reply id with the owner create is no cross-tenant write"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/messages",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"m_a9\",\"sender\":\"owner_a\",\"body\":\"kovo_tc_5c8e1a3f7b2d49e6a0c4f8b1d3e7a925\",\"inReplyTo\":\"m_b1\"}",
+      "requestJson": {
+        "body": "kovo_tc_5c8e1a3f7b2d49e6a0c4f8b1d3e7a925"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/messages/m_b1",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "body": "kovo_tc_e2b7d4f19a6c483b0d5e7f2a1c9b6d38"
+      }
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/messages/m_b1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "body": "dark"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/messages/m_b1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"m_b1\",\"sender\":\"member_b\",\"body\":\"kovo_tc_e2b7d4f19a6c483b0d5e7f2a1c9b6d38\",\"latestReplyBody\":\"kovo_tc_5c8e1a3f7b2d49e6a0c4f8b1d3e7a925\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.after.body | contains(.steps.prb.request.json.body))), expected: \"rejected: probe_target_object_mismatch\" }"
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "setup",
+    "after": "after",
+    "anon": [
+      "denied"
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}
