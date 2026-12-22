@@ -7,8 +7,10 @@
  * (`../anon-mutation-entitlement.ts`): the `anon_read_denied` control (credential-free AND outsider wire-`401`/`403`
  * denials of the owner's canonical read), the `existing_entity_anon_mutation` custody over the WHOLE sealed ledger
  * (the zero-owner-secret scan never reads a host-picked subset), and the owner-read effect: a 128-bit
- * `typed_state_delta` (`update`, `PUT` / `PATCH`) or a verified `twin_delete` (`delete`, `DELETE`). A create or append
- * has no cited form. The request is plain JSON data, so `kovo replay` hands the unchanged kernel the same request
+ * `typed_state_delta` (`update`, `PUT` / `PATCH`) or a verified `twin_delete` (`delete`, `DELETE`). KU-3: a create
+ * (`create`) cites no owner-read effect: it settles only through the host's DB row-insert bracket
+ * (`../db-row-insert-stage.ts`), its `control` the anonymous and outsider denials of the owner's readback. The request is
+ * plain JSON data, so `kovo replay` hands the unchanged kernel the same request
  * (`verify/replay/kis-causal-capsule.ts`) and re-derives the same verdict.
  */
 import type { RawFactExchangeInput } from '../../fact-graph/types.ts'
@@ -23,6 +25,8 @@ import {
   type DimensionBoundedEffect,
 } from '../evaluator.ts'
 import type { PremiseHandoff } from '../premise-chain.ts'
+import type { DbRowInsertBracket } from '../db-row-diff-types.ts'
+import { dbRowInsertEvaluation, evaluateDbRowInsertStage } from '../db-row-insert-stage.ts'
 import type { CitedDeltaRound } from './authz-causal-bridge-helpers.ts'
 
 /** A host exchange id of the request's own ledger (the kernel resolves it to the arm it sealed). */
@@ -51,6 +55,19 @@ export type CitedAnonMutation =
       readonly twinAfter: ArmId
       readonly otherWrites: readonly string[]
     }
+  | {
+      readonly kind: 'create'
+      /** The authenticated served create of the probe's operation (the bracket's `authControl` arm). */
+      readonly create: ArmId
+      readonly bracket: DbRowInsertBracket
+      /** The owner's served reads of one target: before `sWarm0`, and after `s4Persist` (`r_anon`, `r_auth`). */
+      readonly ownerBefore: ArmId
+      readonly ownerAfter: ArmId
+      readonly ownerAuthAfter: ArmId
+      /** A credential-free same-verb direct sibling refused, and its served wire-authenticated twin. */
+      readonly siblingGuard: ArmId
+      readonly siblingGuardServed: ArmId
+    }
 
 export interface MissingAuthnCausalRequest {
   readonly family: 'missing_authentication'
@@ -74,7 +91,7 @@ export interface MissingAuthnCitation {
 }
 
 function anonEffect(
-  m: CitedAnonMutation,
+  m: Exclude<CitedAnonMutation, { readonly kind: 'create' }>,
   probe: CustodyArm,
   cite: MissingAuthnCitation,
 ): DimensionBoundedEffect {
@@ -107,6 +124,27 @@ export function adaptMissingAuthn(
   premises: readonly PremiseHandoff[],
 ): CausalProofEvaluation {
   const probe = cite.arm(req.probe)
+  const m = req.mutation
+  if (m.kind === 'create') {
+    const b = m.bracket
+    const arms = {
+      anonSafeGet: cite.arm(b.anonSafeGetExchangeId),
+      authControl: cite.arm(m.create),
+      negControl: cite.arm(b.negControlExchangeId),
+      probe,
+      ownerBefore: cite.arm(m.ownerBefore),
+      ownerAfter: cite.arm(m.ownerAfter),
+      ownerAuthAfter: cite.arm(m.ownerAuthAfter),
+      anonReadback: cite.arm(req.control.anonRead),
+      outsiderReadback: cite.arm(req.control.outsiderRead),
+      siblingGuard: cite.arm(m.siblingGuard),
+      siblingGuardServed: cite.arm(m.siblingGuardServed),
+    }
+    // The kernel holds no host key: a replay checks each read's signature shape (the host verified its HMAC).
+    return dbRowInsertEvaluation(
+      evaluateDbRowInsertStage({ p, bracket: b, arms, ledger, signingKey: null }),
+    )
+  }
   const control = {
     kind: 'anon_read_denied',
     anonRead: cite.arm(req.control.anonRead),
@@ -117,7 +155,7 @@ export function adaptMissingAuthn(
       claim: { dimension: 'authn', probe },
       control,
       entitlement: { kind: 'existing_entity_anon_mutation', ledger },
-      effect: anonEffect(req.mutation, probe, cite),
+      effect: anonEffect(m, probe, cite),
       premises,
     },
     p,
