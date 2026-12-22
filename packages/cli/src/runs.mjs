@@ -576,7 +576,12 @@ async function scan(ctx, flags, emit) {
       lastLine = line
     }
     if (ctx.now() >= deadline) {
-      await rpcCall(ctx, conn, 'commandRun', { requestId: randomUUID(), runId, action: 'stop' }).catch(() => {})
+      try {
+        await rpcCall(ctx, conn, 'commandRun', { requestId: randomUUID(), runId, action: 'stop' })
+      } catch (error) {
+        const reason = `stopping run ${runId} failed (${error.message}); it may still be running`
+        throw new CliError(`Scan timed out after ${timeoutSec}s, but ${reason}.`, { hint: `kovo runs stop ${runId}` })
+      }
       throw new CliError(`Scan timed out after ${timeoutSec}s; run ${runId} was stopped.`, { hint: `kovo runs inspect ${runId} --json` })
     }
     await ctx.sleep(pollMs)
