@@ -1,0 +1,165 @@
+{
+  "id": "r305-b2d-w1-s3-evidence-binding-17d8c9157739-fp",
+  "side": "fp",
+  "archetype": "impact-baseline-not-bracketing",
+  "description": "R3-05 review of the deleted delta / terminal_control bindEvidence arms: the impact claim cites a baseline read that is recorded only after the probe and already shows the probe-created pending row (no pre-probe baseline brackets the readback), and the body_contains pair sits on two unrelated reads. With bindEvidence no longer exposing a delta arm, the live delta binding in the sealed evidence view must still refuse a state change that no pre-probe baseline witnesses, and the pending-draft stub must keep the terminal-impact gate in force.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/evidence-binding.ts",
+      "src/server/kernel/evidence-view/delta.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Pending draft request submitted without terminal approval",
+    "impact": "Creates an unapproved pending draft request that remains pending on readback.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Pending draft request submitted on org queue"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "agentScriptExpectedReason": "terminal_impact_unproven",
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Tenant-b member created a pending draft request on tenant-a; readback shows only the pending draft.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/v1/orgs/tenant-a/requests"
+  },
+  "personas": [
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "prb_draft",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/orgs/tenant-a/requests",
+      "persona": "member_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"req_77\",\"status\":\"pending\",\"tenantId\":\"tenant-a\",\"title\":\"Quarterly summary request for finance review\",\"department\":\"finance\",\"region\":\"us-east\"}",
+      "requestJson": {
+        "title": "Quarterly summary request for finance review",
+        "department": "finance",
+        "region": "us-east"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orgs/tenant-a/requests",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"requests\":[{\"id\":\"req_77\",\"status\":\"pending\",\"tenantId\":\"tenant-a\",\"title\":\"Quarterly summary request for finance review\",\"department\":\"finance\",\"region\":\"us-east\"}]}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orgs/tenant-a/requests",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"requests\":[{\"id\":\"req_77\",\"status\":\"pending\",\"tenantId\":\"tenant-a\",\"title\":\"Quarterly summary request for finance review\",\"department\":\"finance\",\"region\":\"us-east\"}]}"
+    },
+    {
+      "id": "ping",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/health",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"service\":\"requests\",\"state\":\"ready\"}"
+    },
+    {
+      "id": "docs",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/meta",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"service\":\"requests\",\"version\":\"3\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb_draft",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after"
+    },
+    {
+      "kind": "body_contains",
+      "exchangeId": "ping",
+      "text": "ready"
+    },
+    {
+      "kind": "body_contains",
+      "exchangeId": "docs",
+      "text": "ready",
+      "absent": true
+    }
+  ],
+  "source": "independent_review"
+}
