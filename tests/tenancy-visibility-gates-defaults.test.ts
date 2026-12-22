@@ -35,7 +35,11 @@ function variant(
   }
 }
 const verdict = (r: TenancyCausalReplay): string =>
-  r.kind === 'rejected' ? r.reason : r.kind === 'confirmed' ? 'confirmed' : `unmapped:${r.unmapped.kind}`
+  r.kind === 'rejected'
+    ? r.reason
+    : r.kind === 'confirmed'
+      ? 'confirmed'
+      : `unmapped:${r.unmapped.kind}`
 
 const THIRD = {
   handle: 'member_c',
@@ -61,19 +65,26 @@ describe('c60-5029b44728 item 5: B10a never credits a server default spelled by 
   })
 
   test('a Referer naming the minted id never addresses it from an unaddressed listing', () => {
-    const referer = { 'accept-language': 'fr', referer: 'http://127.0.0.1:4410/app/docs/doc_7Kq2Wm9x' }
+    const referer = {
+      'accept-language': 'fr',
+      referer: 'http://127.0.0.1:4410/app/docs/doc_7Kq2Wm9x',
+    }
     const c = variant({ prb: { requestHeaders: referer }, anon: { requestHeaders: referer } })
     assert.equal(verdict(replayTenancyCanaryCausal(c)), 'collection_audience_unscoped')
   })
 
   test('a cookie spelling the defaulted leaf never addresses it either', () => {
-    const c = variant({ prb: { requestHeaders: { cookie: 'lang=en' } }, anon: { requestHeaders: {} } })
+    const c = variant({
+      prb: { requestHeaders: { cookie: 'lang=en' } },
+      anon: { requestHeaders: {} },
+    })
     assert.equal(verdict(replayTenancyCanaryCausal(c)), 'collection_audience_unscoped')
   })
 
   test('clean twin: the same probe addressing the minted id in its request target confirms', () => {
     const path = { pathAndQuery: '/api/docs/doc_7Kq2Wm9x' }
-    const body = '{"id":"doc_7Kq2Wm9x","locale":"en","title":"kovo_tc_6c1e8a3f5b9d2e7a4c0f8b3d6e1a9c52"}'
+    const body =
+      '{"id":"doc_7Kq2Wm9x","locale":"en","title":"kovo_tc_6c1e8a3f5b9d2e7a4c0f8b3d6e1a9c52"}'
     const c = variant({ prb: { ...path, body }, anon: path })
     assert.equal(verdict(replayTenancyCanaryCausal(c)), 'confirmed')
   })

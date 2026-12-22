@@ -247,7 +247,8 @@ function addressesMintedObject(p: FactEvidenceProjection, r: TenancyVisibilityRo
   if (r.anchor.fact.isReadOperation)
     return liveAnchorIds(p, r.anchor, r.seed).some(id => requestNames(p, r.probe, id, 'address'))
   const located = locationIds(p, r.anchor).filter(id => [...id].some(c => c < '0' || c > '9'))
-  if (located.some(id => !id.includes(r.seed) && requestNames(p, r.probe, id, 'address'))) return true
+  if (located.some(id => !id.includes(r.seed) && requestNames(p, r.probe, id, 'address')))
+    return true
   const doc = documentOf(p, r.anchor)
   if (doc.kind !== 'json') return false
   return [...new Set(stringLeaves(doc.root))].some(
