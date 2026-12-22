@@ -60,6 +60,20 @@ export type DbRowDiffOriginQuiesce =
     }
   | { readonly kind: 'unquiesced' }
 
+/**
+ * KU-1: the host's peer command-transition window after `s3Persist`: `s3 ≺ peerOwn ≺ s4PeerPost ≺ s5PeerPersist ≺
+ * peerOwnRepeat ≺ s6PeerRepeat` on the round's counter, every read of the bracket's own epoch and catalog. It lets a
+ * canary-less scalar / enum command write credit (`peer_command_transition`) only when the discharging peer's own run of
+ * the probe's request moved the peer's row through the exact transition the probe moved the judged row through, and a
+ * byte re-send of that run proves the transition is no counter tick (`db-row-diff-stage.ts`).
+ */
+export interface PeerCommandTransitionWindow {
+  readonly kind: 'peer_command_transition'
+  readonly s4PeerPost: HostDbRowSnapshotFact
+  readonly s5PeerPersist: HostDbRowSnapshotFact
+  readonly s6PeerRepeat: HostDbRowSnapshotFact
+}
+
 export interface DbRowDiffBracket {
   readonly kind: 'db_row_diff'
   readonly targetTable: string
@@ -74,6 +88,11 @@ export interface DbRowDiffBracket {
   /** S9: retired own-row calibration; any bracket carrying one fails closed (`db_row_diff_calibration_unsound`). */
   readonly calibration?: DbRowDiffCalibration
   readonly originQuiesce: DbRowDiffOriginQuiesce
+  /**
+   * KU-1: the peer command-transition window (absent: a recorded or window-less bracket, whose credit never rides a
+   * peer transition: the stage judges only its delete, typed-intent and mutation-canary credits).
+   */
+  readonly transition?: PeerCommandTransitionWindow
   /**
    * The host's sealed planted-row custody of the judged row (`hostPlantedRowCustodyOf`), or `unattested`: without it
    * (or the run's fresh-tenant attestation) a stage credit never stands (a pre-run grant on the row is not ruled out).
@@ -144,6 +163,7 @@ export type DbRowDiffRejectCode =
   | 'db_row_diff_anon_not_denied'
   | 'db_row_diff_public_or_shared'
   | 'db_row_diff_small_int_slot_unbound'
+  | 'db_row_diff_counter_not_idempotent'
 
 /**
  * Which credit path confirmed the victim row's change, or (read bracket) the canary-located row the probe disclosed
@@ -153,11 +173,28 @@ export type DbRowDiffCredit =
   | { readonly kind: 'delete' }
   | { readonly kind: 'typed_intent'; readonly column: string }
   | {
+      readonly kind: 'peer_command_transition'
+      /** The state columns whose transition the peer's repeat proved no counter tick (`>= 1`). */
+      readonly columns: readonly string[]
+      readonly boundary: DbRowWriteBoundary
+    }
+  | {
       readonly kind: 'read_disclosure'
       readonly table: string
       readonly pk: string
       readonly entropyBits: number
     }
+
+/**
+ * KU-1: the object boundary a `peer_command_transition` credit discharged on. `canonical_op_denied`: a third-tenant peer
+ * was cleanly refused the probe's own command on the judged row and served it on its own row (`candidateDischarges`).
+ */
+export type DbRowWriteBoundary = {
+  readonly kind: 'canonical_op_denied'
+  readonly ctrlExchangeId: string
+  readonly peerOwnExchangeId: string
+  readonly peerOwnRepeatExchangeId: string
+}
 
 /** A discharging peer control: its denied replay, its served own-row run of the probe's request and that row's key. */
 export interface PeerDischarge {

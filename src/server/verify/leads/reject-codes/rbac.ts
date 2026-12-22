@@ -126,6 +126,17 @@ export const RBAC_REJECT_CODES: OracleRejectCodes = {
     // dj-w0 G4: no readback field binds the probe's marker (a bodyless `204` write, or an after-read that never serves
     // the probe's field): the effect was never observed, an ambiguity the kernel never judged, never a refutation.
     missing_readback_field: 'inconclusive',
+    // KU-2 wire_role_dominance: a citation whose role order, object binding or effect order cannot hold is a premise
+    // gap; a missing / unordered witness arm, alive read, anonymous control, quiet window or readback is resuppliable.
+    wire_dominance_arm_unresolved: 'flash_suppliable',
+    wire_dominance_personas_invalid: 'premise_gap',
+    wire_dominance_role_order_unproven: 'premise_gap',
+    wire_dominance_separating_pair_unproven: 'flash_suppliable',
+    wire_dominance_object_mismatch: 'premise_gap',
+    wire_dominance_non_monotonic_effect: 'premise_gap',
+    wire_dominance_window_mutated: 'flash_suppliable',
+    wire_dominance_anon_control_missing: 'flash_suppliable',
+    wire_dominance_readback_unbound: 'flash_suppliable',
   },
   host: {
     // intra_tenant_rbac settlement (`prove-rbac-settlement.ts`): no member-role probe exchange; never judged.

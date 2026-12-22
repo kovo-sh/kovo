@@ -12,6 +12,7 @@ import type {
   RuntimeProveInput,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
+  isRuntimeDeclaredSpecProbePath,
   runRuntimeDeclaredSpecDiscovery,
   type RuntimeSpecDiscoveryParams,
 } from '../src/server/discovery/providers/runtime-spec-discovery.ts'
@@ -171,6 +172,9 @@ describe('swarm floor soft-404 body differential', () => {
         liveOrigins: [TARGET.slice(0, -1)],
         staticRowsByOrigin: {},
         prepassRequestsUsed: 0,
+        observedPathsByOrigin: {
+          [TARGET.slice(0, -1)]: [{ kind: 'root_redirect', path: '/ctx/' }],
+        },
       },
     } as unknown as RuntimeSpecDiscoveryParams
     await runRuntimeDeclaredSpecDiscovery(params)
@@ -183,15 +187,42 @@ describe('swarm floor soft-404 body differential', () => {
         ...probedPaths.map(pathTemplate => ({ method: 'GET', pathTemplate })),
         { method: 'GET', pathTemplate: '/api/orders' },
       ],
-      reply: persona => ({ status: 200, body: `{"persona":"${persona}"}` }),
+      reply: (persona, url) =>
+        new URL(url).pathname === '/api/orders'
+          ? { status: 200, body: `{"persona":"${persona}"}` }
+          : { status: 200, body: SOFT_404 },
     })
     const r = await runFloor(f.rt)
-    assert.equal(r.opsProbed, 1, 'only the application route is a floor operation')
-    assert.ok(f.sentUrls.every(u => new URL(u).pathname === '/api/orders'))
+    // Only the exact conventional root spec locations are skipped up front; mounted / config probes are ordinary GETs
+    // that the anonymous soft-404 body differential rejects before the kernel.
+    const rootSpecProbes = probedPaths.filter(p => isRuntimeDeclaredSpecProbePath(p))
+    assert.ok(rootSpecProbes.includes('/openapi.json'))
+    assert.equal(f.counters.get('t.floor.spec_probe_path_skipped'), rootSpecProbes.length)
     assert.deepEqual(
       f.proves.map(p => p.opId),
       ['GET /api/orders'],
     )
-    assert.equal(f.counters.get('t.floor.spec_probe_path_skipped'), probedPaths.length)
+    assert.equal(r.proveCalls, 1)
+    assert.ok(
+      probedPaths.includes('/ctx/swagger-ui/index.html'),
+      'the root-redirect mount is probed',
+    )
+  })
+
+  it('never drops a never-probed application GET that merely ends in a spec-like suffix', async () => {
+    // No mount prefix: the host never probed `/api/docs` or `/reports/reports.json`, so both are application routes.
+    const appRoutes = ['/api/docs', '/reports/reports.json', '/api/v3/api-docs']
+    for (const p of appRoutes) assert.equal(isRuntimeDeclaredSpecProbePath(p), false, p)
+    const f = floorRuntime({
+      templates: appRoutes.map(pathTemplate => ({ method: 'GET', pathTemplate })),
+      reply: (persona, url) =>
+        persona === 'anonymous'
+          ? { status: 403, body: SOFT_404 }
+          : { status: 200, body: `{"path":"${new URL(url).pathname}"}` },
+    })
+    const r = await runFloor(f.rt)
+    assert.equal(r.opsProbed, appRoutes.length)
+    assert.equal(f.counters.get('t.floor.spec_probe_path_skipped'), undefined)
+    assert.deepEqual(f.proves.map(p => p.opId).sort(), appRoutes.map(p => `GET ${p}`).sort())
   })
 })

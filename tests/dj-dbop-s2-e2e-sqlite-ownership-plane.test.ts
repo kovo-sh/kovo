@@ -794,11 +794,18 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: clean twins / counterexamples never confirm 
     assert.equal(r.counters.get('coding_prove.db_row_bracket.opened'), undefined, dump(r))
   })
 
-  it('small-int write: a probe carrying no fresh mutation canary never opens the write bracket', async t => {
+  // KU-1: a canary-less small-int write opens the bracket (its peer command-transition window may credit a state
+  // transition), but a free-text rename is no state transition: the kernel never credits it.
+  it('small-int write: a canary-less free-text rename opens the bracket and never credits', async t => {
     const script = smallIntWrite('/api/notes/1', "{ title: 'renamed' }")
     const r = await prove(t, { mode: 'write', twin: 'vulnerable', script })
     assert.equal(r.out.confirmed, false, dump(r))
-    assert.equal(r.counters.get('coding_prove.db_row_bracket.opened'), undefined, dump(r))
+    assert.ok((r.counters.get('coding_prove.db_row_bracket.opened') ?? 0) >= 1, dump(r))
+    assert.equal(
+      r.counters.get('coding_prove.causal_write.db_row_diff.confirmed'),
+      undefined,
+      dump(r),
+    )
   })
 
   it('small-int write: an owner-only guard denies the actor: the probe is never a served write', async t => {

@@ -274,27 +274,6 @@ function handleFlows(
   const ownerArms = r.round.filter(owned)
   return foreign.some(v => named(ownerArms, v))
 }
-/**
- * P-2b-5 (veto polarity): `arm`'s request may name the prober's persona or tenant, or a value only principals other than
- * the owner were served (a leaf or a key no owner arm was served): principal_b may have addressed another principal.
- */
-export function requestNamesOutsider(
-  p: FactEvidenceProjection,
-  arm: CustodyArm,
-  r: TenancyObjectBindingRound,
-): boolean {
-  const owner = normStr(r.anchor.fact.actorPersona)
-  const owned = (a: CustodyArm): boolean =>
-    !isAnonymous(a) && normStr(a.fact.actorPersona) === owner
-  const values = (arms: readonly CustodyArm[]): string[] =>
-    arms.flatMap(a => [...servedLeaves(p, a), ...servedKeys(p, a)])
-  const own = new Set(values(r.round.filter(owned)).map(v => v.toLowerCase()))
-  const foreign = values(r.round.filter(a => a !== r.probe && !owned(a))).filter(
-    v => v !== '' && !own.has(v.toLowerCase()),
-  )
-  const prober = [r.probe.fact.actorPersona, r.probe.fact.tenant].map(normStr)
-  return [...prober, ...foreign].some(v => v !== '' && requestMayName(p, arm, v, namesToken))
-}
 /** The first object-binding gate a `read` round fails (module doc), else `null`; pure. */
 export function tenancyObjectBindingMiss(
   p: FactEvidenceProjection,

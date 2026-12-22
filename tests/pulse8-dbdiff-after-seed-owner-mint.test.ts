@@ -245,17 +245,19 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
     connections: async () => [{ engine: 'sqlite', container: 'lab-db', file }],
   })
   assert.equal(lab.kind, 'bound')
-  let snapshots = 0
-  // A lab fixture reset (never on the wire) restores the planted rows before each later round's first (`s0`) snapshot.
+  let scope: unknown = null
+  // A lab fixture reset (never on the wire) restores the planted rows before each later round's first (`s0`) snapshot:
+  // a new bracket scope is a later round (a round reads `s0..s3` and, KU-1, its peer window `s4..s6`).
   const dbSnapshots: ProveDbSnapshotPort = {
     kind: 'bound',
     capture: async (targets, ownership, signal) => {
-      if (snapshots > 0 && snapshots % 4 === 0) {
+      const later = scope !== null && targets !== scope
+      scope = targets
+      if (later) {
         const db = new DatabaseSync(file)
         db.exec(RESET_ROWS)
         db.close()
       }
-      ++snapshots
       return lab.capture(targets, ownership, signal)
     },
     locate: (canaries, ownership, signal) => lab.locate(canaries, ownership, signal),

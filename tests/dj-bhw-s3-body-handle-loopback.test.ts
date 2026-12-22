@@ -940,16 +940,18 @@ async function proveRecords(
     connections: async () => [{ engine: 'sqlite', container: 'lab-db', file }],
   })
   assert.equal(lab.kind, 'bound')
-  let snapshots = 0
+  let scope: unknown = null
   const dbSnapshots: typeof lab = {
     kind: 'bound',
     capture: async (targets, ownership, signal) => {
-      if (reset !== undefined && snapshots > 0 && snapshots % 4 === 0) {
+      // A new bracket scope is a later round: reset before its first (`s0`) read, never inside a bracket.
+      const later = scope !== null && targets !== scope
+      scope = targets
+      if (reset !== undefined && later) {
         const db = new DatabaseSync(file)
         db.exec(reset)
         db.close()
       }
-      ++snapshots
       return lab.capture(targets, ownership, signal)
     },
     locate: (canaries, ownership, signal) => lab.locate(canaries, ownership, signal),

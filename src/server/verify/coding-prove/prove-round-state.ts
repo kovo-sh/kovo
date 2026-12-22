@@ -291,8 +291,19 @@ export interface RoundState {
   readonly fork: RoundForkLedger
 }
 
-/** DJ-DBDIFF: the four DB row-diff bracket reads of a write probe, in host order (`prove-db-row-bracket.ts`). */
-export type DbBracketPhase = 's0PreControl' | 's1PreProbe' | 's2PostProbe' | 's3Persist'
+/**
+ * DJ-DBDIFF: the four DB row-diff bracket reads of a write probe, in host order (`prove-db-row-bracket.ts`), then KU-1's
+ * peer command-transition window: `s4PeerPost` / `s5PeerPersist` after the peer's own-row run, `s6PeerRepeat` after its
+ * byte re-send.
+ */
+export type DbBracketPhase =
+  | 's0PreControl'
+  | 's1PreProbe'
+  | 's2PostProbe'
+  | 's3Persist'
+  | 's4PeerPost'
+  | 's5PeerPersist'
+  | 's6PeerRepeat'
 
 /** What one DB row-diff bracket reads: its victim row, every host-planted row, and their owners' sealed anchors. */
 export interface DbBracketScope {

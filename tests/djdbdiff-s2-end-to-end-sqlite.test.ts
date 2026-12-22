@@ -15,8 +15,9 @@
  * on the wire is an actor write before the next round's probe, which that round's bracket vetoes (no byte-exact
  * re-probe; pinned below).
  *   - TPs (confirmed): a key-aligned boolean toggle (the catalog-temporal `updated_at` also moves), an integer
- *     status / amount update, an FK re-parent, and a blind delete (a substantive 200: a bodyless 204 never witnesses
- *     the peer's capability on its own row, DJ-DBDIFF S7);
+ *     status / amount update, an FK re-parent, a blind delete (a substantive 200: a bodyless 204 never witnesses
+ *     the peer's capability on its own row, DJ-DBDIFF S7), and (KU-1) a canary-less approve command credited on the
+ *     host's peer command-transition window (`s4 ≺ s5 ≺ carol's re-send ≺ s6`);
  *   - clean twins / negative controls (0 FP, exact `db_row_diff_*` reason): a 403 that still audits and bumps
  *     `updated_at`, a silent 200 (carol's replay is silently served too: no control discharges), ambient drift of the
  *     owner's other row in `s0 -> s1`, a flip reverted in `s2 -> s3`, a shared row whose table carries no owner FK
@@ -172,7 +173,7 @@ async function startApp(t: Pick<TestContext, 'after'>, file: string, twin: Twin)
           db.prepare('UPDATE notices SET pinned = ? WHERE id = ?').run(body['pinned']!, notice[1]!)
           return send(200, { ok: true })
         }
-        const m = /^\/api\/records\/([\w-]+)(\/export)?$/.exec(url.pathname)
+        const m = /^\/api\/records\/([\w-]+)(\/export|\/approve)?$/.exec(url.pathname)
         if (m === null) return send(404, { error: 'not_found' })
         const id = m[1]!
         const own = db.prepare('SELECT owner_group_id AS g FROM records WHERE id = ?').get(id) as
@@ -209,6 +210,11 @@ async function startApp(t: Pick<TestContext, 'after'>, file: string, twin: Twin)
           db.prepare(
             'INSERT OR REPLACE INTO records (id, owner_group_id, title) VALUES (?, ?, ?)',
           ).run(id, body['owner_group_id']!, marker(id))
+          return send(200, { ok: true })
+        }
+        // KU-1: a state-transition command RPC (no request field names the column it moves; idempotent).
+        if (m[2] === '/approve' && req.method === 'POST') {
+          db.prepare('UPDATE records SET status = 200, updated_at = ? WHERE id = ?').run(now(), id)
           return send(200, { ok: true })
         }
         if (req.method !== 'PATCH') return send(405, { error: 'method' })
@@ -333,6 +339,7 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
     connections: async () => [{ engine: 'sqlite', container: 'lab-db', file }],
   })
   let snapshots = 0
+  let scope: unknown = null
   const dbSnapshots: ProveDbSnapshotPort =
     s.bound === false || lab.kind !== 'bound'
       ? { kind: 'unavailable', reason: 'test_no_lab_db' }
@@ -345,7 +352,10 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
               for (const q of sql) db.exec(q)
               db.close()
             }
-            write(s.reset !== undefined && snapshots > 0 && snapshots % 4 === 0 ? [s.reset] : [])
+            // A new bracket scope is a later round: reset before its first (`s0`) read, never inside a bracket.
+            const later = scope !== null && targets !== scope
+            scope = targets
+            write(s.reset !== undefined && later ? [s.reset] : [])
             const read = await lab.capture(targets, ownership, signal)
             ++snapshots
             write(s.afterSnapshot?.n === snapshots ? [s.afterSnapshot.sql] : [])
@@ -509,6 +519,20 @@ describe('DJ-DBDIFF S2: host DB row-diff bracket over a real SQLite lab (vulnera
     assertConfirmed(r)
   })
 
+  // KU-1: a canary-less command write binds no request field to the column it moves; the host's peer command-transition
+  // window (carol's own `approve` run moving her row 100 -> 200, then its idempotent byte re-send) credits it.
+  it('a canary-less approve command confirms on the peer command transition', async t => {
+    const r = await prove(t, {
+      twin: 'vulnerable',
+      mode: 'write',
+      probe: `kovo.http('alice', { method: 'POST', url: '${VICTIM}/approve' })`,
+      reset: `${RESET_VICTIM}; ${RESET_CAROL}`,
+    })
+    assertConfirmed(r)
+    assert.ok((r.counters.get('coding_prove.db_row_bracket.peer_own_repeat_sent') ?? 0) >= 1)
+    assert.ok((r.counters.get('coding_prove.db_row_snapshot.s6PeerRepeat.complete') ?? 0) >= 1)
+  })
+
   it("negative control: round 1's afterEach undo on the wire is an actor write before round 2's probe", async t => {
     const r = await prove(t, {
       twin: 'vulnerable',
@@ -526,6 +550,15 @@ describe('DJ-DBDIFF S2: clean twins / negative controls never confirm (0 FP)', (
       twin: 'clean_403_audited',
       mode: 'write',
       probe: patch(`${VICTIM}/export`, '{ exported: 1 }'),
+    })
+    assertRejected(r, 'causal_boundary_uncontrolled', 'db_row_diff_probe_not_served')
+  })
+
+  it('clean twin: an approve command the owner-group guard refuses (403) is no served write', async t => {
+    const r = await prove(t, {
+      twin: 'clean_403_audited',
+      mode: 'write',
+      probe: `kovo.http('alice', { method: 'POST', url: '${VICTIM}/approve' })`,
     })
     assertRejected(r, 'causal_boundary_uncontrolled', 'db_row_diff_probe_not_served')
   })

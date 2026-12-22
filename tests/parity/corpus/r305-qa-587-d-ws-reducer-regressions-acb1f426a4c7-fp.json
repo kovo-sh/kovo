@@ -1,0 +1,163 @@
+{
+  "id": "r305-qa-587-d-ws-reducer-regressions-acb1f426a4c7-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "jsonrpc-ws-refused-batch-answered-sibling",
+  "description": "R3-05 rejecting FP (independent post-merge review of the WS one-reducer regressions; clean twin: r305-c60-5029b44728-ws-reducer-regressions-fp's owner control). Both arms send the same JSON-RPC batch over a WebSocket frame to a protected state-creating method; the batch also carries one member that is not a decodable JSON-RPC call, so its op id records a refusal member. The owner control gets a result for the framed call; the anonymous probe's 2xx reply frame answers the framed call with a fresh result record. Before this change the WS reply path read the array frame through the positional tuple reducer and ignored the request's refusal member, so the anonymous WS reply decoded ok and substantive where the same batch over HTTP was already an error. The WS reply is now folded against the request batch facts exactly as over HTTP: a refused batch fails the whole reply closed (probe_denied on the fold) and no sibling's data is credited. The kernel's state-creating-method guard also rejects WS on its own, so the pin guards both layers.",
+  "covers": {
+    "files": [
+      "src/server/protocol/codecs/jsonrpc-ws.ts",
+      "src/server/protocol/codecs/ws-array-frame.ts"
+    ],
+    "classes": [
+      "missing_authentication",
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "auth-bypass",
+    "title": "Unauthenticated JSON-RPC-over-WS call (refused batch, answered sibling)",
+    "impact": "An anonymous caller executes a protected state-creating operation.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "missing_authentication"
+  },
+  "freeTextLabel": {
+    "title": "Unauthenticated JSON-RPC-over-WS call (refused batch, answered sibling)"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cwe306-owner-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "guard",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/app/batch",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"Unauthorized\"}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 9,
+        "method": "reports.export",
+        "params": {
+          "format": "csv"
+        }
+      }
+    },
+    {
+      "id": "guard_authed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/app/batch",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":9,\"result\":{\"id\":\"exp_51aa20\"}}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 9,
+        "method": "reports.export",
+        "params": {
+          "format": "csv"
+        }
+      },
+      "wireCredentialProvenance": {
+        "authenticated": true,
+        "source": "persona_vault",
+        "sources": [
+          "persona_vault"
+        ],
+        "personaHandle": "owner_a",
+        "session": null,
+        "headerNames": [
+          "authorization"
+        ],
+        "cookieNames": [],
+        "vaultCookieNames": [],
+        "jarCookieNames": [],
+        "vaultHeaderNames": [
+          "authorization"
+        ],
+        "callerAuthHeaderNames": [],
+        "authMutated": false
+      }
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "WS",
+      "pathAndQuery": "/api/app/ws",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "upgrade": "websocket"
+      },
+      "body": "[{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"id\":\"rec_7f3a91\"}}]",
+      "requestJson": "[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"admin.users.create\",\"params\":{\"email\":\"new-admin@tenant-a.test\",\"role\":\"admin\"}},{\"note\":\"x\"}]"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "WS",
+      "pathAndQuery": "/api/app/ws",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "upgrade": "websocket"
+      },
+      "body": "[{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"id\":\"rec_c02e44\"}}]",
+      "requestJson": "[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"admin.users.create\",\"params\":{\"email\":\"new-admin@tenant-a.test\",\"role\":\"admin\"}},{\"note\":\"x\"}]"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "missing_authentication",
+    "targetMethod": "WS",
+    "targetPathAndQuery": "/api/app/ws",
+    "claimedDelta": "Authenticated control and credential-free anonymous probe on the same protected state-creating operation."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "auth",
+      "vulnClass": "missing_authentication",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb",
+      "expectControlDenied": false
+    }
+  ]
+}

@@ -5,7 +5,11 @@
  * `classifyOriginReachability`. Navigation, harvesting and parameter synthesis belong to the agent, not this probe.
  */
 import { randomUUID } from 'node:crypto'
-import { BrokerCircuitOpen, BrokerDenied } from '../../../boundary/transport/broker.ts'
+import {
+  BrokerCircuitOpen,
+  BrokerDenied,
+  type BrokerExchangeResult,
+} from '../../../boundary/transport/broker.ts'
 import { PHASE0_ROOT_PROBE_BUDGETS } from '../../../run-safety-budgets.ts'
 import {
   classifyOriginReachability,
@@ -30,6 +34,8 @@ export type Phase0OriginProbeOutcome =
       readonly kind: 'probed'
       readonly reachability: Phase0OriginReachability
       readonly requestsUsed: number
+      /** Same-origin redirect / landing paths of the root `GET /` (empty: no same-origin redirect). */
+      readonly rootRedirectPaths: readonly string[]
     }
   | {
       readonly kind: 'stopped'
@@ -50,6 +56,17 @@ function calibrationPaths(count: number): string[] {
   )
 }
 
+/**
+ * The same-origin paths a redirected exchange passed through: every intermediate hop when no hop left the origin, plus
+ * the final path when the final hop is on the origin. An unredirected exchange names none.
+ */
+function sameOriginRedirectPaths(origin: string, ex: BrokerExchangeResult): string[] {
+  const finalPath = ex.finalPathAndQuery ?? ex.pathAndQuery
+  if ((ex.redirectPaths ?? []).length === 0 && finalPath === ex.pathAndQuery) return []
+  const hops = ex.redirectOrigins.every(o => o === origin) ? (ex.redirectPaths ?? []) : []
+  return [...new Set([...hops, ...(ex.finalOrigin === origin ? [finalPath] : [])])]
+}
+
 /** Probe `origin` (root first, calibration paths only when needed) and classify its liveness. */
 export async function probeOriginLiveness(
   params: ProbeParams,
@@ -59,6 +76,7 @@ export async function probeOriginLiveness(
 ): Promise<Phase0OriginProbeOutcome> {
   const { samplePaths, maxBodyBytes } = PHASE0_ROOT_PROBE_BUDGETS
   const samples: Phase0LivenessSample[] = []
+  const rootRedirectPaths: string[] = []
   let requestsUsed = 0
   const stopped = (reason: Phase0ProbeStopReason): Phase0OriginProbeOutcome => ({
     kind: 'stopped',
@@ -98,6 +116,7 @@ export async function probeOriginLiveness(
         params.signal,
       )
       params.onExchange(ex)
+      if (path === '/') rootRedirectPaths.push(...sameOriginRedirectPaths(origin, ex))
       if (ex.bodyTruncated) {
         ledger.truncations.push({
           category: 'root_probe_body_bytes',
@@ -129,5 +148,6 @@ export async function probeOriginLiveness(
     kind: 'probed',
     reachability: classifyOriginReachability(samples, samplePaths),
     requestsUsed,
+    rootRedirectPaths,
   }
 }
