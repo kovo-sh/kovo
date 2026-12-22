@@ -23,19 +23,27 @@ export function rpcFraming(frame: Record<string, unknown>): 'reply' | 'push' | '
 }
 
 /**
- * The reply items one JSON-RPC exchange reconciles. `idShaped`: the reply is batch-shaped or carries an `id` member, so
- * a refusal reading is still held to the request ids (a bare id-less refusal envelope keeps its decode).
+ * The reply items one JSON-RPC exchange reconciles. `idShaped`: the reply is batch-shaped or carries a non-null `id`
+ * member, so a refusal reading is still held to the request ids (a bare id-less refusal envelope keeps its decode).
+ * SL-1BA9-A: a single `"id": null` reply is JSON-RPC 2.0's unattributed error form (the server could not read or would
+ * not attribute the call id), so it reconciles like an id-less envelope: a refusal keeps its decode, an `ok` still
+ * fails closed (its `null` key never equals a call id).
  */
 interface RpcReplyItems {
   readonly items: readonly unknown[]
   readonly idShaped: boolean
 }
 
+/** A record carries an attributed reply id: an `id` member that is not JSON-RPC's unattributed `null`. */
+function hasAttributedId(frame: Record<string, unknown>): boolean {
+  return hasOwn.call(frame, 'id') && frame.id !== null
+}
+
 /** An HTTP JSON-RPC body is exactly one reply: a batch array (its members) or one item. */
 export function httpRpcReplyItems(json: unknown): RpcReplyItems {
   return Array.isArray(json)
     ? { items: json, idShaped: true }
-    : { items: [json], idShaped: isRecord(json) && hasOwn.call(json, 'id') }
+    : { items: [json], idShaped: isRecord(json) && hasAttributedId(json) }
 }
 
 /**
@@ -51,9 +59,8 @@ export function wsRpcReplyItems(frames: readonly unknown[]): RpcReplyItems {
       items.push(...frame)
       idShaped = true
     } else if (isRecord(frame) && rpcFraming(frame) !== 'push') {
-      const hasId = hasOwn.call(frame, 'id')
-      if (hasId || rpcFraming(frame) === 'reply') items.push(frame)
-      idShaped ||= hasId
+      if (hasOwn.call(frame, 'id') || rpcFraming(frame) === 'reply') items.push(frame)
+      idShaped ||= hasAttributedId(frame)
     }
   }
   return { items, idShaped }
