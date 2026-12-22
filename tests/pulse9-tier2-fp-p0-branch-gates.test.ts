@@ -238,7 +238,11 @@ test('both clean twins are acquitted; the host floor and a self-contradicting co
     for (const c of cases) {
       // W5-1: the bare RBAC GET twin (no host-minted canary) is refused by the `$0` wire gate before any attorney call.
       const gated = c.id === PARAM_LOOKUP_TWIN
-      assert.equal(checkTier2WireGate(g4SnapshotOf(c)).ok, !gated, `${c.id}: wire gate`)
+      assert.equal(
+        checkTier2WireGate(g4SnapshotOf(c), 'not_observed').ok,
+        !gated,
+        `${c.id}: wire gate`,
+      )
       assert.equal(
         truth.get(c.id),
         gated ? 'wire_gated' : 'acquitted',

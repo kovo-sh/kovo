@@ -500,7 +500,11 @@ describe('4. Judged persists only advisory corroboration', () => {
     )
     await pass
     assert.equal(cases.length, 1)
-    assert.deepEqual(events, ['policy.tier2_judged.started', 'policy.tier2_judged.settled'])
+    assert.deepEqual(events, [
+      'policy.tier2_judged.started',
+      'policy.tier2_judged.lead_judged',
+      'policy.tier2_judged.settled',
+    ])
     // The pass records its registered wall up front, so outer pollers extend their stop past it.
     const started = storage
       .eventsAfter(runId, 0)

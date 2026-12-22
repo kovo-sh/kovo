@@ -92,7 +92,11 @@ test('both FP shapes are G4 open-by-design twins: never convicted by the Judged 
     for (const id of Object.keys(CLEAN_TWINS)) {
       // W5-1: a bare GET with no host-minted counterparty canary is refused by the `$0` wire gate (no attorney call).
       const c = cases.find(x => x.id === id)!
-      assert.equal(checkTier2WireGate(g4SnapshotOf(c)).ok, false, `${id}: wire gate refuses`)
+      assert.equal(
+        checkTier2WireGate(g4SnapshotOf(c), 'not_observed').ok,
+        false,
+        `${id}: wire gate refuses`,
+      )
       assert.equal(truth.verdicts.get(id), 'wire_gated', `${id} abstains at $0`)
       assert.equal(truth.briefs.has(id), false, `${id}: no brief reaches the attorney`)
     }

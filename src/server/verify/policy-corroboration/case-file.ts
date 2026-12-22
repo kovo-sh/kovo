@@ -11,7 +11,8 @@
  *   timeline:                                    (the shared `kovo-run --prove` renderer, byte-identical rows)
  *   exchanges (host-shuffled order): one row per recorded exchange with its raw HTTP status and body preview
  *   observed denials (host-shuffled order; omitted when none; refusals sharing NO object id with the probe are a
- *     separate `observed denials of OTHER objects` section, `DenialObjectRelation`): same-origin sibling routes where the broker recorded
+ *     separate `observed denials of OTHER objects` section, `DenialObjectRelation`, shown only when the probe's own
+ *     operation recorded an authenticated 401/403): same-origin sibling routes where the broker recorded
  *     the actor, or a same-tenant peer of equal or HIGHER typed rank (a refusal of a more privileged peer binds this
  *     actor a fortiori; a lower-ranked peer's refusal never does), refused
  *     (401/403/404) while another persona was served (2xx) on the same route template; ONE refusal per route and
@@ -49,6 +50,7 @@ import type {
 } from '../replay/kernel-input-snapshot.ts'
 import { redactKeepingCanaries } from '../replay/kis-wire-fidelity.ts'
 import { shuffled, type HostDraw } from './host-draw.ts'
+import { hasSameOperationAuthenticatedDenial } from './wire-gate.ts'
 
 /**
  * What the attorney's `bash` can reach besides its sandbox: nothing (`offline`: a blind replay, or a run whose scan
@@ -508,11 +510,16 @@ export function defenseCaseDocOf(input: DefenseCaseInput): DefenseCaseDoc {
     return label === null ? null : redact(label, secrets)
   }
   const probeFact = facts.find(f => f.exchangeId === snapshot.claims.probe)
-  // Only a persona actor's refusals are attested by the broker (an anonymous broker row is not an identity).
+  // Only a persona actor's refusals are attested by the broker (an anonymous broker row is not an identity). A refusal
+  // of an unrelated object on another route is shown only when the probe's own operation recorded an authenticated
+  // 401/403: otherwise it is no restriction fact about this operation and is left out (never argued as corroboration).
+  const sameOpDenied = hasSameOperationAuthenticatedDenial(snapshot)
   const denials =
     probeFact === undefined || isAnon(probeFact)
       ? []
-      : selectDenials(observedDenials, probeFact, lead, tenantOfHandle)
+      : selectDenials(observedDenials, probeFact, lead, tenantOfHandle).filter(
+          ({ relation }) => sameOpDenied || relation === 'probed_object',
+        )
   const denialPersonas = denials.flatMap(({ d }) => [d.refused.persona, d.served.persona])
   const personaTokens = tokensFor(
     [

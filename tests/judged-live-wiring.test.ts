@@ -189,6 +189,29 @@ test('Tier 2 Judged persists a git-pinned verdict and exports it under policy_co
     (session.repoIntake as { repo: { intakeHeadSha: string } }).repo.intakeHeadSha,
   )
 
+  // The conviction's argued case and branch facts round-trip through the store, keyed to the persisted row.
+  const [stored] = storage.listPolicyCorroboratedAssessmentsForRun(runId)
+  const judgedFacts = storage
+    .eventsAfter(runId, 0)
+    .filter(e => e.kind === 'policy.tier2_judged.lead_judged')
+  assert.equal(judgedFacts.length, 1)
+  assert.deepEqual(
+    {
+      leadId: judgedFacts[0]!.detail['leadId'],
+      violationCase: judgedFacts[0]!.detail['violationCase'],
+      executedBranchPolicy: judgedFacts[0]!.detail['executedBranchPolicy'],
+      restrictionBasis: judgedFacts[0]!.detail['restrictionBasis'],
+      packetSha256: judgedFacts[0]!.detail['packetSha256'],
+    },
+    {
+      leadId: stored!.leadId,
+      violationCase: 'Rotation may be admin-only.',
+      executedBranchPolicy: 'restricted_or_bypassed',
+      restrictionBasis: 'same_entity_read_restricted',
+      packetSha256: stored!.packetSha256,
+    },
+  )
+
   const after = sarif(storage, runId)
   assert.equal(after.judged.length, 1)
   const row = after.judged[0]!

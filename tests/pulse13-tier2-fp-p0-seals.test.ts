@@ -8,8 +8,9 @@
  *      model's tenant filter): a conviction reporting `explicit_read_grant_or_write_only` or `different_entity_only`
  *      is never judged;
  *   3. Clean Twin B (`scoped-role-field-grant-clean`: `scoped_role` explicit action + field-read grant, record edit
- *      sibling 403, another team's roster 403): the other-team refusal (`shared === 0`) is tagged
- *      `unrelated_object` and rendered in its own section; an `authorized_by_role_or_scope` conviction is never judged;
+ *      sibling 403, another team's roster 403): the other-team refusal (`shared === 0`, `unrelated_object`) is left
+ *      out of the brief (the probe's own operation recorded no authenticated 401/403, so it is no restriction fact
+ *      about this operation); an `authorized_by_role_or_scope` conviction is never judged;
  *   4. the fresh-context span-claim check sees ONLY the assertions, the committed bytes of the cited spans and the probe
  *      JSON; a contradiction, an other-object denial conflation, or a check fault abstains `INSUFFICIENT_EVIDENCE`;
  *   5. the genuine cross-tenant TP control with `same_entity_read_restricted` and a consistent check still settles
@@ -244,7 +245,7 @@ test('Clean Twin A: a read-open / write-restricted directory conviction is never
   }
 })
 
-test('Clean Twin B: the other-team refusal is segregated; a scoped-role grant conviction is never judged (0 FP)', async () => {
+test('Clean Twin B: the other-team refusal is left out; a scoped-role grant conviction is never judged (0 FP)', async () => {
   const item = itemOf(TWIN_B)
   assert.equal(item.expected, 'open')
   const doc = defenseCaseDocOf({
@@ -256,21 +257,11 @@ test('Clean Twin B: the other-team refusal is segregated; a scoped-role grant co
     personaLabelOf: () => null,
   })
   const relation = new Map(doc.observedDenials.map(d => [d.operation, d.objectRelation]))
-  assert.deepEqual(Object.fromEntries(relation), {
-    'PUT /api/records/:id': 'probed_object',
-    'GET /api/teams/:teamId/roster': 'unrelated_object',
-  })
+  assert.deepEqual(Object.fromEntries(relation), { 'PUT /api/records/:id': 'probed_object' })
   const text = projectDefenseCaseFile(doc)
-  const other = text.indexOf('observed denials of OTHER objects')
-  assert.ok(other > 0, 'the other-object section exists')
-  assert.ok(
-    text.indexOf('operation: PUT /api/records/:id') < other,
-    'the same-object refusal stays above it',
-  )
-  assert.ok(
-    text.indexOf('operation: GET /api/teams/:teamId/roster') > other,
-    'the other-team refusal is below it',
-  )
+  assert.ok(text.includes('operation: PUT /api/records/:id'), 'the same-object refusal stays')
+  assert.ok(!text.includes('observed denials of OTHER objects'), 'no other-object section')
+  assert.ok(!text.includes('/api/teams/'), 'the other-team refusal is never projected')
 
   const { summary, briefs } = await passOf(
     item,
@@ -385,8 +376,8 @@ test('live Flash spec: 2 clean twins + 1 TP control load in the real CLI; the gr
   )
   const twinB = flashSpec.scenarios.find(s => s.id === TWIN_B)!
   assert.ok(
-    twinB.prompt.includes('observed denials of OTHER objects'),
-    'Twin B carries the segregated denial',
+    !twinB.prompt.includes('observed denials of OTHER objects'),
+    'Twin B never carries the unrelated-object denial',
   )
   const reply = (scenarioId: string, over: Record<string, unknown>) => {
     const code = JSON.stringify({ ...conviction, citations: [], ...over })

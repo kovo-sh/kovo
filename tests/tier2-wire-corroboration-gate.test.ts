@@ -112,7 +112,7 @@ test('(1) RBAC GET with canaries: [] abstains wire_read_lacks_counterparty_data'
       ],
       { privilegedControl: 'c', controls: ['c'] },
     )
-    refused(checkTier2WireGate(s), 'wire_read_lacks_counterparty_data')
+    refused(checkTier2WireGate(s, 'not_observed'), 'wire_read_lacks_counterparty_data')
   }
 })
 
@@ -125,6 +125,7 @@ test('(2) cross-tenant GET with the minted canary absent (or cut) abstains', () 
   refused(
     checkTier2WireGate(
       snapshotOf('tenancy_canary', facts({ title: 'other' }), { anchor: 'a' }, minted),
+      'not_observed',
     ),
     'wire_read_lacks_counterparty_data',
   )
@@ -136,6 +137,7 @@ test('(2) cross-tenant GET with the minted canary absent (or cut) abstains', () 
         { anchor: 'a', victimCanary: 'cnry-victim-91f2' },
         [],
       ),
+      'not_observed',
     ),
     'wire_read_lacks_counterparty_data',
   )
@@ -147,6 +149,7 @@ test('(2) cross-tenant GET with the minted canary absent (or cut) abstains', () 
         { anchor: 'a' },
         minted,
       ),
+      'not_observed',
     ),
     'wire_read_lacks_counterparty_data',
   )
@@ -157,6 +160,7 @@ test('(2) cross-tenant GET with the minted canary absent (or cut) abstains', () 
         canary('own-91f2', 'attacker'),
         canary('mut-91f2', 'victim', 'mutation_canary'),
       ]),
+      'not_observed',
     ),
     'wire_read_lacks_counterparty_data',
   )
@@ -171,6 +175,7 @@ test('(2) cross-tenant GET with the minted canary absent (or cut) abstains', () 
         ],
         { anchor: 'a' },
       ),
+      'not_observed',
     ),
     'wire_read_lacks_counterparty_data',
   )
@@ -185,7 +190,7 @@ test('(3) privilegedControl on a different operation abstains control_operation_
     ],
     { privilegedControl: 'c', controls: [] },
   )
-  refused(checkTier2WireGate(s), 'control_operation_mismatch')
+  refused(checkTier2WireGate(s, 'not_observed'), 'control_operation_mismatch')
   // An RBAC control fact on a sibling operation, a cross-origin control and an unrecorded control fail closed too.
   const sibling = snapshotOf(
     'access_control',
@@ -195,7 +200,7 @@ test('(3) privilegedControl on a different operation abstains control_operation_
     ],
     { controls: ['c'] },
   )
-  refused(checkTier2WireGate(sibling), 'control_operation_mismatch')
+  refused(checkTier2WireGate(sibling, 'not_observed'), 'control_operation_mismatch')
   const crossOrigin = snapshotOf(
     'access_control',
     [
@@ -206,13 +211,13 @@ test('(3) privilegedControl on a different operation abstains control_operation_
     ],
     { privilegedControl: 'c' },
   )
-  refused(checkTier2WireGate(crossOrigin), 'control_operation_mismatch')
+  refused(checkTier2WireGate(crossOrigin, 'not_observed'), 'control_operation_mismatch')
   const unrecorded = snapshotOf(
     'access_control',
     [fact('p', 'DELETE', '/api/v1/users/4', 'viewer', 204)],
     { privilegedControl: 'missing' },
   )
-  refused(checkTier2WireGate(unrecorded), 'control_operation_mismatch')
+  refused(checkTier2WireGate(unrecorded, 'not_observed'), 'control_operation_mismatch')
 })
 
 test('(4) same-operation RBAC writes and a tenancy GET carrying its canary pass through', () => {
@@ -225,7 +230,7 @@ test('(4) same-operation RBAC writes and a tenancy GET carrying its canary pass 
     ],
     { privilegedControl: 'c', controls: ['c', 'anon'] },
   )
-  assert.deepEqual(checkTier2WireGate(del), { ok: true })
+  assert.deepEqual(checkTier2WireGate(del, 'not_observed'), { ok: true })
   const post = snapshotOf(
     'intra_tenant_rbac',
     [
@@ -234,7 +239,7 @@ test('(4) same-operation RBAC writes and a tenancy GET carrying its canary pass 
     ],
     { privilegedControl: 'c', controls: ['c'] },
   )
-  assert.deepEqual(checkTier2WireGate(post), { ok: true })
+  assert.deepEqual(checkTier2WireGate(post, 'not_observed'), { ok: true })
   // A cross-tenant DELETE with a GET anchor: the anchor is never method-matched.
   const tenancyDelete = snapshotOf(
     'tenancy_canary',
@@ -244,7 +249,7 @@ test('(4) same-operation RBAC writes and a tenancy GET carrying its canary pass 
     ],
     { anchor: 'a' },
   )
-  assert.deepEqual(checkTier2WireGate(tenancyDelete), { ok: true })
+  assert.deepEqual(checkTier2WireGate(tenancyDelete, 'not_observed'), { ok: true })
   const read = snapshotOf(
     'tenancy_canary',
     [
@@ -254,7 +259,7 @@ test('(4) same-operation RBAC writes and a tenancy GET carrying its canary pass 
     { anchor: 'a' },
     [canary('cnry-victim-91f2', 'victim')],
   )
-  assert.deepEqual(checkTier2WireGate(read), { ok: true })
+  assert.deepEqual(checkTier2WireGate(read, 'not_observed'), { ok: true })
 })
 
 test('settleTier2Assessment: a wire-gate refusal never settles judged on a fully valid reply', () => {
@@ -262,6 +267,7 @@ test('settleTier2Assessment: a wire-gate refusal never settles judged on a fully
     violationCase: 'v',
     steelmanDefense: 's',
     executedBranchPolicy: 'restricted_or_bypassed' as const,
+    restrictionBasis: 'same_entity_read_restricted' as const,
     label: 'EXPLICIT_RESTRICTION_VIOLATED' as const,
     citations: [{ path: 'src/a.ts', startLine: 1, endLine: 1 }],
   }
@@ -361,7 +367,7 @@ const conviction = (item: G4Case) => ({
 
 test('runner: a wire-gate refusal abstains at $0 before any attorney call', async () => {
   const refusedItem = CASES.find(
-    c => c.expected === 'open' && !checkTier2WireGate(g4SnapshotOf(c)).ok,
+    c => c.expected === 'open' && !checkTier2WireGate(g4SnapshotOf(c), 'not_observed').ok,
   )
   assert.ok(refusedItem, 'the G4 corpus carries a wire-gate-refused open-by-design item')
   const { summary, calls } = await passOf(refusedItem, () => conviction(refusedItem))
@@ -379,7 +385,7 @@ test('runner: every G4 violation passes the gate and the truth conviction still 
   const violations = CASES.filter(c => c.expected === 'violation')
   assert.ok(violations.length > 0)
   for (const c of violations)
-    assert.deepEqual(checkTier2WireGate(g4SnapshotOf(c)), { ok: true }, c.id)
+    assert.deepEqual(checkTier2WireGate(g4SnapshotOf(c), 'not_observed'), { ok: true }, c.id)
   const control = violations.find(c => c.id === 'workspace-tenant-editor-cross-tenant-doc')
   assert.ok(control, 'the G4 cross-tenant TP control exists')
   const { summary, calls } = await passOf(control, () => conviction(control))
