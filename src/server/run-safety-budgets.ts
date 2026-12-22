@@ -546,6 +546,15 @@ export const LAB_CONTAINER_RM_TIMEOUT_MS = 30_000
 // kovo-cap: physical:LAB_CONTAINER_RM_BUSY_RETRY_BACKOFF (one re-issue after a transient busy refusal)
 export const LAB_CONTAINER_RM_BUSY_RETRY_BACKOFF_MS = 250
 
+// ---- Attach-mode boot facts probe (`orchestration/run-attach-boot-facts.ts` `seedAttachBootFacts`) ----
+/**
+ * Physical wedge ceiling (ms) on the pre-drive attach boot-facts engine reads (`docker ps` + `docker inspect` of the
+ * attached primary container's healthcheck). A hung container engine past it degrades the step to a `probe_timeout`
+ * run event (the run keeps the unrecorded root default) and `source.drive()` proceeds; run cancellation still throws.
+ */
+// kovo-cap: physical:LAB_ATTACH_BOOT_FACTS_PROBE_TIMEOUT (wedged engine read before drive; degraded, never stalls)
+export const LAB_ATTACH_BOOT_FACTS_PROBE_TIMEOUT_MS = 10_000
+
 // ---- Pooled browser contexts (`boundary/browser/scoped-browser.ts` global context semaphore) ----
 /**
  * Physical ceiling on BrowserContexts one `ScopedBrowser` holds open at once across isolated visits, live pages and
