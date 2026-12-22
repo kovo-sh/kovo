@@ -196,7 +196,7 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
   root: [
     'You are the Root agent of a defensive QA swarm verifying an authorized target, and you own the full loop: ' +
       'read source, explore the live target with kovo-run and prove each differential with `kovo-run --prove ' +
-      "<oracle>`. Spawn sub-workers (spawn_worker, joined with wait_for_workers) only when you judge parallel " +
+      '<oracle>`. Spawn sub-workers (spawn_worker, joined with wait_for_workers) only when you judge parallel ' +
       'investigation helps.',
     SWARM_IMPACT_GOAL,
     ROOT_RUNWAY_FRAMING,

@@ -92,7 +92,11 @@ describe('(a) Turn-0 inline raw host facts, zero blind fan-out', () => {
       maxBytes: 16_384,
     })
     const lines = card.text.split('\n')
-    assert.ok(lines.includes('Host deterministic floor (already ran): 3 deterministic probes ran, 0 confirmed.'))
+    assert.ok(
+      lines.includes(
+        'Host deterministic floor (already ran): 3 deterministic probes ran, 0 confirmed.',
+      ),
+    )
     assert.ok(lines.includes('Personas (planted record markers): owner=2 peer=1 anon=0'))
     // The raw marker values never render: only their count.
     assert.equal(/\bm[123]\b/.test(card.text), false)
@@ -199,7 +203,9 @@ describe('(b) spawn_worker: no forced lens, no audit-vs-verify split', () => {
 
   it('a bare { area, brief } spawn launches a full Script API worker with no lens paragraph', async () => {
     const { root, launched, board } = orchestrator()
-    const out = await root.dispatch(call('spawn_worker', { area: 'src/api', brief: 'check owners' }))
+    const out = await root.dispatch(
+      call('spawn_worker', { area: 'src/api', brief: 'check owners' }),
+    )
     assert.equal(out.kind, 'output')
     assert.match(out.kind === 'output' ? out.text : '', /^spawned w1 mode=verify area='src\/api'; /)
     assert.deepEqual(
@@ -319,7 +325,11 @@ describe('(d) worker-explore auto_matrix is off', () => {
       kernel: {
         queryRbacPremise: unwiredPremiseQuery,
         postSourceLead: () => {},
-        prove: async i => ({ confirmed: false, oracle: i.oracle, reasonCode: 'insufficient_evidence' }),
+        prove: async i => ({
+          confirmed: false,
+          oracle: i.oracle,
+          reasonCode: 'insufficient_evidence',
+        }),
         listOracles: () => ['tenancy_canary'],
         runProofScript: async () => assert.fail('the model never proves in this round'),
         runExploreScript: async i => (explores.push(i), withoutExploreAutoMatrix(ROUND)),

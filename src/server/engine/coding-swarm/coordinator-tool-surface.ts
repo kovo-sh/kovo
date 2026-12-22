@@ -71,8 +71,7 @@ export const SPAWN_WORKER_PI_TOOL: Tool = {
     properties: {
       area: {
         type: 'string',
-        description:
-          'Repo-relative path prefix or short label the worker covers (its lease).',
+        description: 'Repo-relative path prefix or short label the worker covers (its lease).',
       },
       brief: {
         type: 'string',
