@@ -432,7 +432,7 @@ export function generateKernelManifest(rootDir: string = REPO_ROOT): KernelManif
   }
 
   // Seed 4: Include pure star-re-export kernel barrels (`export * from './x'`) whose targets
-  // are confirmation-kernel files (e.g. `src/server/proof-kernel/index.ts`).
+  // are confirmation-kernel files (e.g. `src/server/kernel/primitives/index.ts`).
   for (const [rel, sf] of sourceByRel) {
     if (reasonsByFile.has(rel) || isInfraBoundary(rel)) continue
     for (const stmt of sf.statements) {
