@@ -126,8 +126,14 @@ test('an unanchored alive target surfaces aliveProbe=unavailable:no_alive_probe_
     arms.aliveProbe,
   )
   assert.ok(hint.includes('aliveProbe=unavailable:no_alive_probe_target'), hint)
-  const quiet = missingPremiseHint(reason, { method: 'PUT', template: SETTINGS, status: 200 }, 1, null, {
-    kind: 'not_probed',
-  })
+  const quiet = missingPremiseHint(
+    reason,
+    { method: 'PUT', template: SETTINGS, status: 200 },
+    1,
+    null,
+    {
+      kind: 'not_probed',
+    },
+  )
   assert.ok(!quiet.includes('aliveProbe='), quiet)
 })
