@@ -58,10 +58,12 @@ const RUNTIME_DECLARED_SPEC_PATHS: readonly string[] = Object.keys(RUNTIME_DECLA
 
 /**
  * Conventional Swagger-UI / API-doc landing locations (framework-default discovery resources, not app routes). Their
- * bodies name the served spec (`url`, `urls[].url`, `configUrl`, `spec-url`), followed at most one hop.
+ * bodies name the served spec (`url`, `urls[].url`, `configUrl`, `spec-url`), followed up to
+ * `MAX_SPEC_DISCOVERY_HOP_DEPTH` hops.
  */
 const RUNTIME_SPEC_DISCOVERY_CONFIG_PATHS: readonly string[] = [
   '/v3/api-docs/swagger-config',
+  '/api-docs/swagger-config',
   '/swagger-config',
   '/swagger-ui/swagger-initializer.js',
   '/swagger-ui/index.html',
@@ -294,11 +296,19 @@ export type MountedSpecWalkOutcome<Hit, Stop> =
   | { readonly kind: 'stopped'; readonly reason: Stop }
 
 /**
+ * Link depth followed from a discovery-config body: the Swagger-UI chain is initializer (depth 0) -> swagger-config
+ * (depth 1) -> served spec (depth 2). Structural depth of that chain, not a count over items; every hop is also metered
+ * by the caller's `fetch` adapter (request budget / deadline `stop`).
+ */
+const MAX_SPEC_DISCOVERY_HOP_DEPTH = 2
+
+/**
  * The ONE mounted spec-probe walk (Phase-0 `probeOrigin` and the swarm's live-observed mount probe): each direct spec
- * location in plan order, then each discovery-config location (the body itself projected first) with one hop to every
- * same-origin spec / config location it names (`extractSwaggerSpecLinks`, never followed again). The first non-null
- * projection wins; a fetch `stop` ends the walk at once. The caller's `fetch` adapter owns egress, ceilings and the
- * complete-body check (a clipped body is a `skip`, never projected).
+ * location in plan order, then each discovery-config location (the body itself projected first) followed breadth-first
+ * through every same-origin spec / config location it names (`extractSwaggerSpecLinks`), down to
+ * `MAX_SPEC_DISCOVERY_HOP_DEPTH`. Every location is fetched at most once (the `probed` visited set ends link cycles).
+ * The first non-null projection wins; a fetch `stop` ends the walk at once. The caller's `fetch` adapter owns egress,
+ * ceilings and the complete-body check (a clipped body is a `skip`, never projected or followed).
  */
 export async function walkMountedSpecPlan<Hit, Stop>(
   plan: MountedSpecProbePlan,
@@ -324,13 +334,23 @@ export async function walkMountedSpecPlan<Hit, Stop>(
     if (fetched.kind === 'skip') continue
     const self = project(configPath, fetched.text)
     if (self !== null) return { kind: 'found', hit: self }
-    for (const link of extractSwaggerSpecLinks(fetched.text, origin, configPath)) {
-      if (probed.has(link)) continue
-      const hop = await visit(link)
-      if (hop.kind === 'stop') return { kind: 'stopped', reason: hop.reason }
-      if (hop.kind === 'skip') continue
-      const found = project(link, hop.text)
-      if (found !== null) return { kind: 'found', hit: found }
+    let frontier: { readonly path: string; readonly text: string }[] = [
+      { path: configPath, text: fetched.text },
+    ]
+    for (let depth = 1; depth <= MAX_SPEC_DISCOVERY_HOP_DEPTH && frontier.length > 0; depth += 1) {
+      const next: { readonly path: string; readonly text: string }[] = []
+      for (const parent of frontier) {
+        for (const link of extractSwaggerSpecLinks(parent.text, origin, parent.path)) {
+          if (probed.has(link)) continue
+          const hop = await visit(link)
+          if (hop.kind === 'stop') return { kind: 'stopped', reason: hop.reason }
+          if (hop.kind === 'skip') continue
+          const found = project(link, hop.text)
+          if (found !== null) return { kind: 'found', hit: found }
+          next.push({ path: link, text: hop.text })
+        }
+      }
+      frontier = next
     }
   }
   return { kind: 'absent' }
