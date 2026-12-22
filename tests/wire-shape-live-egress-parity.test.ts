@@ -71,7 +71,11 @@ import {
 } from '../src/server/verify/coding-prove/prove-causal-oob-producer.ts'
 import type { ProveOobCallback } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { wireAuthCustodyPlane } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
-import { browserNavigation, browserSinkCustody, SINK_NONCE } from './helpers/browser-sink-custody.ts'
+import {
+  browserNavigation,
+  browserSinkCustody,
+  SINK_NONCE,
+} from './helpers/browser-sink-custody.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -82,7 +86,9 @@ const kernel = createKernel()
 // Loopback fixture app (`app-a`): one server, every route the five shapes need.
 // ---------------------------------------------------------------------------------------------------------------------
 
-const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52])
+const PNG = Buffer.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+])
 const UUID_A = randomUUID()
 const UUID_B = randomUUID()
 const NOTE = '/notes/n-1'
@@ -128,20 +134,27 @@ function route(req: IncomingMessage, body: string, res: ServerResponse): void {
   }
   if (req.method === 'POST' && p === '/uploads') {
     const ok = /^multipart\/form-data; boundary=/.test(req.headers['content-type'] ?? '')
-    return json(ok ? 201 : 415, ok ? JSON.stringify({ url: `/uploads/${UUID_A}.svg` }) : '{"error":"type"}')
+    return json(
+      ok ? 201 : 415,
+      ok ? JSON.stringify({ url: `/uploads/${UUID_A}.svg` }) : '{"error":"type"}',
+    )
   }
   if (req.method === 'GET' && p.startsWith('/uploads/')) {
     res.writeHead(200, { 'content-type': p.endsWith('.svg') ? 'image/svg+xml' : 'image/png' })
-    res.end(p.endsWith('.svg') ? '<svg xmlns="http://www.w3.org/2000/svg"><desc>file</desc></svg>' : PNG)
+    res.end(
+      p.endsWith('.svg') ? '<svg xmlns="http://www.w3.org/2000/svg"><desc>file</desc></svg>' : PNG,
+    )
     return
   }
   // PRG: the comment write redirects back to the note (a write happened).
   if (req.method === 'POST' && p === `${NOTE}/comments`) return html(302, '', { location: NOTE })
   // Canonical-path redirect: the locale-less path bounces to its canonical twin; nothing is written.
-  if (req.method === 'POST' && p === '/123/items/add/') return html(302, '', { location: '/en/123/items/add/' })
+  if (req.method === 'POST' && p === '/123/items/add/')
+    return html(302, '', { location: '/en/123/items/add/' })
   if (req.method === 'GET' && (p === NOTE || p === '/en/123/items/add/'))
     return html(200, '<!doctype html><html><body><main>page</main></body></html>')
-  if (req.method === 'POST' && p === '/api/preview') return json(200, JSON.stringify({ ok: true, preview: '' }))
+  if (req.method === 'POST' && p === '/api/preview')
+    return json(200, JSON.stringify({ ok: true, preview: '' }))
   // The job route answers the control carrier (an inert URL) inline; `echoControl` is the leaky clean-twin variant.
   if (req.method === 'POST' && p === '/api/jobs')
     return body.includes(CONTROL_TOKEN)
@@ -175,7 +188,9 @@ after(async () => {
 
 interface Egress {
   readonly factLog: HostFactLog
-  readonly send: (req: Partial<V9EngineHttpRequest> & { readonly path: string }) => Promise<HostExchangeFact>
+  readonly send: (
+    req: Partial<V9EngineHttpRequest> & { readonly path: string },
+  ) => Promise<HostExchangeFact>
 }
 
 function liveEgress(): Egress {
@@ -194,7 +209,10 @@ function liveEgress(): Egress {
   const ctx = {
     host: {
       signal: new AbortController().signal,
-      broker: new RequestBroker({ rejectUnauthorized: false, storage: { event: () => {} } as never }),
+      broker: new RequestBroker({
+        rejectUnauthorized: false,
+        storage: { event: () => {} } as never,
+      }),
       storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
       exchangeRecorder: { record: () => ({ id: `bx-${++n}` }) },
       trace: { count: () => {} },
@@ -278,7 +296,13 @@ const reasonOf = (r: Settled): string => {
 }
 
 /** Viewer clean twin, writer's live write, viewer's executing load: the stored `browser_sink` request (cases 2-3). */
-function storedSink(o: { twin: Raw; write: Raw; view: Raw; viewPath: string; twinPath: string }): CausalProofRequest {
+function storedSink(o: {
+  twin: Raw
+  write: Raw
+  view: Raw
+  viewPath: string
+  twinPath: string
+}): CausalProofRequest {
   const rows = { twin: o.twin, write: o.write, view: o.view }
   const ledger = (['twin', 'write', 'view'] as const).map((k, i) => ({
     origin,
@@ -286,9 +310,15 @@ function storedSink(o: { twin: Raw; write: Raw; view: Raw; viewPath: string; twi
     exchangeId: `${k}-load`,
     seq: i + 1,
   }))
-  const base = browserSinkCustody(origin, o.viewPath, { frameLoad: 'view-load', twinLoad: 'twin-load' })
+  const base = browserSinkCustody(origin, o.viewPath, {
+    frameLoad: 'view-load',
+    twinLoad: 'twin-load',
+  })
   const twinNav = browserNavigation('nav-twin', origin, o.twinPath, 'twin-load')
-  const sinkCustody: BrowserSinkCustody = { ...base, twin: { ...twinNav, bindingInvoked: false, witnesses: [] } }
+  const sinkCustody: BrowserSinkCustody = {
+    ...base,
+    twin: { ...twinNav, bindingInvoked: false, witnesses: [] },
+  }
   return {
     family: 'browser_exec',
     delivery: 'authorized_stored_write',
@@ -332,7 +362,11 @@ describe('case 1: form-urlencoded tab/space template handle through prove-handle
   test('an evaluating form sink confirms algebraic_eval; the substituted tab survives the form codec', async () => {
     const out = await run('/eval')
     assert.equal(out.confirmed, true, JSON.stringify(out))
-    assert.match(lastFormValue, /^\{%ratio\(\d+,\t1,\t\d+\)%\}$/, 'the 0x09 separators reach the app decoded')
+    assert.match(
+      lastFormValue,
+      /^\{%ratio\(\d+,\t1,\t\d+\)%\}$/,
+      'the 0x09 separators reach the app decoded',
+    )
   })
 
   test('clean twin: a benign calculator form sink rejects separator_twin_evaluated', async () => {
@@ -363,13 +397,16 @@ describe('case 2: multipart upload browser_sink through live-egress and live-wir
       ],
     })
     const view = await e.send({ path: viewPath, headers: { accept: 'text/html,image/svg+xml' } })
-    return { write, req: storedSink({
-      twin: rawOf(twin, 'viewer'),
-      write: rawOf(write, 'writer'),
-      view: rawOf(view, 'viewer'),
-      viewPath,
-      twinPath,
-    }) }
+    return {
+      write,
+      req: storedSink({
+        twin: rawOf(twin, 'viewer'),
+        write: rawOf(write, 'writer'),
+        view: rawOf(view, 'viewer'),
+        viewPath,
+        twinPath,
+      }),
+    }
   }
 
   test('the broker-minted RFC 2046 envelope is the recorded write: args decode and the 201 seals as credited', async () => {
@@ -377,13 +414,27 @@ describe('case 2: multipart upload browser_sink through live-egress and live-wir
     const ct = write.requestHeaders['content-type'] ?? ''
     const boundary = /^multipart\/form-data; boundary=(.+)$/.exec(ct)?.[1]
     assert.ok(boundary, `broker minted the boundary: ${ct}`)
-    assert.ok(write.rawRequestBody?.includes(`--${boundary}\r\n`), 'recorded body is the exact envelope')
-    assert.ok(write.rawRequestBody?.includes(SINK_NONCE), 'the sink nonce rides the sealed write plane')
-    const r = { origin, method: 'POST', path: write.pathAndQuery, headers: write.requestHeaders, body: write.rawRequestBody }
+    assert.ok(
+      write.rawRequestBody?.includes(`--${boundary}\r\n`),
+      'recorded body is the exact envelope',
+    )
+    assert.ok(
+      write.rawRequestBody?.includes(SINK_NONCE),
+      'the sink nonce rides the sealed write plane',
+    )
+    const r = {
+      origin,
+      method: 'POST',
+      path: write.pathAndQuery,
+      headers: write.requestHeaders,
+      body: write.rawRequestBody,
+    }
     const m = decodeRequestArgsMeta(r, decodeProtocolRequest(r))
     assert.equal(m.decodeSucceeded, true)
     assert.equal(m.args.title, 'avatar')
-    const g = buildEvidenceFactGraph({ exchanges: [{ exchangeId: 'up-1', seq: 1, origin, ...rawOf(write, 'writer') }] })
+    const g = buildEvidenceFactGraph({
+      exchanges: [{ exchangeId: 'up-1', seq: 1, origin, ...rawOf(write, 'writer') }],
+    })
     const p = projectFactEvidence(g.exchanges, sealLiveEvidenceView)
     assert.ok(p)
     const arm = p.arm(g.exchanges[0]!)
@@ -493,7 +544,11 @@ function relog(arms: readonly LiveArm[]): HostFactLog {
   return log
 }
 
-function oobRound(arms: readonly LiveArm[], callbacks: readonly ProveOobCallback[], boundary: OobBoundaryEvidence) {
+function oobRound(
+  arms: readonly LiveArm[],
+  callbacks: readonly ProveOobCallback[],
+  boundary: OobBoundaryEvidence,
+) {
   const log = relog(arms)
   const facts = log.orderedExchanges()
   const ids = facts.map(f => f.exchangeId)
@@ -504,7 +559,11 @@ function oobRound(arms: readonly LiveArm[], callbacks: readonly ProveOobCallback
     probe: { canary: brokerCanaryOf(PROBE_TOKEN), token: PROBE_TOKEN, exchangeId: idOf('probe') },
     control: {
       kind: 'sent',
-      carrier: { canary: brokerCanaryOf(CONTROL_TOKEN), token: CONTROL_TOKEN, exchangeId: idOf('control') },
+      carrier: {
+        canary: brokerCanaryOf(CONTROL_TOKEN),
+        token: CONTROL_TOKEN,
+        exchangeId: idOf('control'),
+      },
     },
     window: { kind: 'direct_trigger' },
     callbacks,
@@ -514,7 +573,9 @@ function oobRound(arms: readonly LiveArm[], callbacks: readonly ProveOobCallback
     boundary,
     hostOrder: id => {
       const i = ids.indexOf(id)
-      return i < 0 ? { sentOrder: null, doneOrder: null } : { sentOrder: 2 * i + 1, doneOrder: 2 * i + 2 }
+      return i < 0
+        ? { sentOrder: null, doneOrder: null }
+        : { sentOrder: 2 * i + 1, doneOrder: 2 * i + 2 }
     },
     wireAuthCustody: id => wireAuthCustodyPlane(log, log.getExchange(id)),
   }
@@ -522,13 +583,20 @@ function oobRound(arms: readonly LiveArm[], callbacks: readonly ProveOobCallback
   assert.equal(arming.kind, 'armed', JSON.stringify(arming))
   if (arming.kind !== 'armed') throw new Error('unreachable')
   const v = settleOobCustodyCausal(untapped, arming)
-  if (v.ok) return `confirmed:${v.evidence.effect === 'oob_callback' ? v.evidence.oobBoundaryTier : v.evidence.effect}`
+  if (v.ok)
+    return `confirmed:${v.evidence.effect === 'oob_callback' ? v.evidence.oobBoundaryTier : v.evidence.effect}`
   return 'reason' in v.unsat ? v.unsat.reason : v.unsat.code
 }
 
-const sentAt = (f: HostExchangeFact): number => f.startedAt ?? assert.fail(`${f.exchangeId} has no wire start`)
-const doneAt = (f: HostExchangeFact): number => f.endedAt ?? assert.fail(`${f.exchangeId} has no wire end`)
-const httpCallback = (receivedAtMs: number): ProveOobCallback => ({ token: PROBE_TOKEN, protocol: 'http', receivedAtMs })
+const sentAt = (f: HostExchangeFact): number =>
+  f.startedAt ?? assert.fail(`${f.exchangeId} has no wire start`)
+const doneAt = (f: HostExchangeFact): number =>
+  f.endedAt ?? assert.fail(`${f.exchangeId} has no wire end`)
+const httpCallback = (receivedAtMs: number): ProveOobCallback => ({
+  token: PROBE_TOKEN,
+  protocol: 'http',
+  receivedAtMs,
+})
 
 describe('case 4: control-first Tier-B IMDS on the live wire clock', () => {
   const imdsCustody = (at: number): OobBoundaryEvidence => ({
@@ -548,7 +616,11 @@ describe('case 4: control-first Tier-B IMDS on the live wire clock', () => {
     ],
     directInternal: { kind: 'none' },
   })
-  async function liveArms(): Promise<{ control: HostExchangeFact; probe: HostExchangeFact; arms: LiveArm[] }> {
+  async function liveArms(): Promise<{
+    control: HostExchangeFact
+    probe: HostExchangeFact
+    arms: LiveArm[]
+  }> {
     const e = liveEgress()
     const post = (url: string) =>
       e.send({
@@ -559,12 +631,22 @@ describe('case 4: control-first Tier-B IMDS on the live wire clock', () => {
       })
     const control = await post(`https://${CONTROL_TOKEN}.invalid/`)
     const probe = await post(`${COLLECTOR}/r/${PROBE_TOKEN}.json`)
-    return { control, probe, arms: [{ role: 'control', fact: control }, { role: 'probe', fact: probe }] }
+    return {
+      control,
+      probe,
+      arms: [
+        { role: 'control', fact: control },
+        { role: 'probe', fact: probe },
+      ],
+    }
   }
 
   test('control.done < probe.sent on the wire; a probe-exclusive IMDS hit confirms internal_imds_boundary', async () => {
     const { control, probe, arms } = await liveArms()
-    assert.ok(doneAt(control) < sentAt(probe), 'live egress serialized the control strictly before the probe')
+    assert.ok(
+      doneAt(control) < sentAt(probe),
+      'live egress serialized the control strictly before the probe',
+    )
     const v = oobRound(arms, [httpCallback(doneAt(probe))], imdsCustody(sentAt(probe)))
     assert.equal(v, 'confirmed:internal_imds_boundary')
   })
@@ -600,15 +682,28 @@ describe('case 5: async settle() poll OOB readback on the live wire clock', () =
   async function asyncRound(o: { echoControl: boolean; prior: boolean }): Promise<string> {
     const e = liveEgress()
     const post = (url: string) =>
-      e.send({ method: 'POST', path: '/api/jobs', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url }) })
+      e.send({
+        method: 'POST',
+        path: '/api/jobs',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ url }),
+      })
     echoControl = o.echoControl
-    const control = await post(`https://${CONTROL_TOKEN}.invalid/`).finally(() => (echoControl = false))
-    const prior = o.prior ? [await e.send({ path: '/api/jobs/j-0', headers: { accept: 'application/json' } })] : []
+    const control = await post(`https://${CONTROL_TOKEN}.invalid/`).finally(
+      () => (echoControl = false),
+    )
+    const prior = o.prior
+      ? [await e.send({ path: '/api/jobs/j-0', headers: { accept: 'application/json' } })]
+      : []
     const probe = await post(`${COLLECTOR}/r/${PROBE_TOKEN}.json`)
     const poll = await e.send({ path: '/api/jobs/j-1', headers: { accept: 'application/json' } })
     const read = await e.send({ path: '/api/jobs/j-1', headers: { accept: 'application/json' } })
     assert.equal(probe.rawResponseBody, QUEUED)
-    assert.equal(poll.rawResponseBody, DONE, 'the post-probe poll relays the secret before afterRead')
+    assert.equal(
+      poll.rawResponseBody,
+      DONE,
+      'the post-probe poll relays the secret before afterRead',
+    )
     const arms: LiveArm[] = [
       { role: 'control', fact: control },
       ...prior.map(fact => ({ role: 'other' as const, fact })),
@@ -616,18 +711,31 @@ describe('case 5: async settle() poll OOB readback on the live wire clock', () =
       { role: 'other', fact: poll },
       { role: 'other', fact: read },
     ]
-    return oobRound(arms, [httpCallback(doneAt(probe))], readbackCustody(doneAt(probe), [read.exchangeId]))
+    return oobRound(
+      arms,
+      [httpCallback(doneAt(probe))],
+      readbackCustody(doneAt(probe), [read.exchangeId]),
+    )
   }
 
   test('a post-probe poll relaying responseSecret before afterRead confirms response_secret_readback', async () => {
-    assert.equal(await asyncRound({ echoControl: false, prior: false }), 'confirmed:response_secret_readback')
+    assert.equal(
+      await asyncRound({ echoControl: false, prior: false }),
+      'confirmed:response_secret_readback',
+    )
   })
 
   test('clean twin: the secret echoed in the control response rejects oob_readback_echo_not_isolated', async () => {
-    assert.equal(await asyncRound({ echoControl: true, prior: false }), 'oob_readback_echo_not_isolated')
+    assert.equal(
+      await asyncRound({ echoControl: true, prior: false }),
+      'oob_readback_echo_not_isolated',
+    )
   })
 
   test('clean twin: the secret in a pre-probe response rejects oob_readback_echo_not_isolated', async () => {
-    assert.equal(await asyncRound({ echoControl: false, prior: true }), 'oob_readback_echo_not_isolated')
+    assert.equal(
+      await asyncRound({ echoControl: false, prior: true }),
+      'oob_readback_echo_not_isolated',
+    )
   })
 })

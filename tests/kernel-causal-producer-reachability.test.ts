@@ -58,11 +58,16 @@ type Parsed = {
 const rel = (abs: string): string => relative(ROOT, abs).split('\\').join('/')
 
 const walkTs = (dir: string): string[] =>
-  readdirSync(join(ROOT, dir), { withFileTypes: true }).flatMap((e) =>
-    e.isDirectory() ? walkTs(`${dir}/${e.name}`) : e.name.endsWith('.ts') ? [`${dir}/${e.name}`] : [],
+  readdirSync(join(ROOT, dir), { withFileTypes: true }).flatMap(e =>
+    e.isDirectory()
+      ? walkTs(`${dir}/${e.name}`)
+      : e.name.endsWith('.ts')
+        ? [`${dir}/${e.name}`]
+        : [],
   )
 
-const isTestFile = (file: string): boolean => /\.test\.ts$/.test(file) || file.split('/').includes('__tests__')
+const isTestFile = (file: string): boolean =>
+  /\.test\.ts$/.test(file) || file.split('/').includes('__tests__')
 
 const resolveSpec = (from: string, spec: string): string | null => {
   if (!spec.startsWith('.')) return null
@@ -76,12 +81,18 @@ const parsedCache = new Map<string, Parsed>()
 const parse = (file: string): Parsed => {
   const hit = parsedCache.get(file)
   if (hit) return hit
-  const sf = ts.createSourceFile(file, readFileSync(join(ROOT, file), 'utf8'), ts.ScriptTarget.Latest, false)
+  const sf = ts.createSourceFile(
+    file,
+    readFileSync(join(ROOT, file), 'utf8'),
+    ts.ScriptTarget.Latest,
+    false,
+  )
   const imports: ImportEdge[] = []
   const reExports: ReExport[] = []
   const localExports = new Set<string>()
   const hasExport = (n: ts.Node): boolean =>
-    ts.canHaveModifiers(n) && (ts.getModifiers(n) ?? []).some((m) => m.kind === ts.SyntaxKind.ExportKeyword)
+    ts.canHaveModifiers(n) &&
+    (ts.getModifiers(n) ?? []).some(m => m.kind === ts.SyntaxKind.ExportKeyword)
   const visitDynamic = (n: ts.Node): void => {
     if (
       ts.isCallExpression(n) &&
@@ -93,7 +104,10 @@ const parse = (file: string): Parsed => {
     ts.forEachChild(n, visitDynamic)
   }
   // `import { a as b } from './x'; export { b }` re-exports `a` from `./x` (local name -> its import origin).
-  const importedBindings = new Map<string, { readonly spec: string; readonly name: string | null }>()
+  const importedBindings = new Map<
+    string,
+    { readonly spec: string; readonly name: string | null }
+  >()
   const localReExports: { readonly exported: string; readonly local: string }[] = []
   for (const st of sf.statements) {
     if (ts.isImportDeclaration(st) && ts.isStringLiteral(st.moduleSpecifier)) {
@@ -101,32 +115,44 @@ const parse = (file: string): Parsed => {
       const clause = st.importClause
       const bindings = clause?.namedBindings
       if (clause?.name) importedBindings.set(clause.name.text, { spec, name: 'default' })
-      if (bindings && ts.isNamespaceImport(bindings)) importedBindings.set(bindings.name.text, { spec, name: null })
+      if (bindings && ts.isNamespaceImport(bindings))
+        importedBindings.set(bindings.name.text, { spec, name: null })
       else
         for (const e of bindings?.elements ?? [])
           importedBindings.set(e.name.text, { spec, name: (e.propertyName ?? e.name).text })
       const names =
         !clause || clause.name || (bindings && ts.isNamespaceImport(bindings))
           ? 'all'
-          : (bindings?.elements.map((e) => (e.propertyName ?? e.name).text) ?? [])
+          : (bindings?.elements.map(e => (e.propertyName ?? e.name).text) ?? [])
       imports.push({ spec, names })
-    } else if (ts.isExportDeclaration(st) && !st.moduleSpecifier && st.exportClause && ts.isNamedExports(st.exportClause)) {
+    } else if (
+      ts.isExportDeclaration(st) &&
+      !st.moduleSpecifier &&
+      st.exportClause &&
+      ts.isNamedExports(st.exportClause)
+    ) {
       for (const e of st.exportClause.elements)
         localReExports.push({ exported: e.name.text, local: (e.propertyName ?? e.name).text })
-    } else if (ts.isExportDeclaration(st) && st.moduleSpecifier && ts.isStringLiteral(st.moduleSpecifier)) {
+    } else if (
+      ts.isExportDeclaration(st) &&
+      st.moduleSpecifier &&
+      ts.isStringLiteral(st.moduleSpecifier)
+    ) {
       const clause = st.exportClause
-      if (!clause || ts.isNamespaceExport(clause)) reExports.push({ spec: st.moduleSpecifier.text, names: 'all' })
+      if (!clause || ts.isNamespaceExport(clause))
+        reExports.push({ spec: st.moduleSpecifier.text, names: 'all' })
       else
         reExports.push({
           spec: st.moduleSpecifier.text,
-          names: new Map(clause.elements.map((e) => [e.name.text, (e.propertyName ?? e.name).text])),
+          names: new Map(clause.elements.map(e => [e.name.text, (e.propertyName ?? e.name).text])),
         })
     } else if (hasExport(st)) {
       if (ts.isVariableStatement(st))
         for (const d of st.declarationList.declarations) {
           if (ts.isIdentifier(d.name)) localExports.add(d.name.text)
         }
-      else if ('name' in st && st.name && ts.isIdentifier(st.name as ts.Node)) localExports.add((st.name as ts.Identifier).text)
+      else if ('name' in st && st.name && ts.isIdentifier(st.name as ts.Node))
+        localExports.add((st.name as ts.Identifier).text)
     }
   }
   for (const { exported, local } of localReExports) {
@@ -181,7 +207,7 @@ const kernelEdges = (file: string): string[] => {
 /** BFS from every production `coding-prove/` file; returns each reached kernel file's predecessor. */
 const reachFromProve = (): ReadonlyMap<string, string> => {
   const parent = new Map<string, string>()
-  const queue = walkTs(PROVE).filter((f) => !isTestFile(f))
+  const queue = walkTs(PROVE).filter(f => !isTestFile(f))
   for (const f of queue) parent.set(f, '')
   while (queue.length) {
     const f = queue.shift() as string
@@ -197,11 +223,11 @@ const reachFromProve = (): ReadonlyMap<string, string> => {
 
 const registeredModules = (): string[] => [
   ...readdirSync(join(ROOT, CAUSAL, 'effects'))
-    .filter((f) => f.endsWith('-effect.ts'))
-    .map((f) => `${CAUSAL}/effects/${f}`),
+    .filter(f => f.endsWith('-effect.ts'))
+    .map(f => `${CAUSAL}/effects/${f}`),
   ...readdirSync(join(ROOT, CAUSAL))
-    .filter((f) => f.endsWith('-premise.ts') || f === 'db-row-insert-stage.ts')
-    .map((f) => `${CAUSAL}/${f}`),
+    .filter(f => f.endsWith('-premise.ts') || f === 'db-row-insert-stage.ts')
+    .map(f => `${CAUSAL}/${f}`),
 ]
 
 const chain = (parent: ReadonlyMap<string, string>, file: string): string => {
@@ -213,8 +239,11 @@ const chain = (parent: ReadonlyMap<string, string>, file: string): string => {
 test('every registered causal effect/premise module has a production coding-prove producer path', () => {
   const parent = reachFromProve()
   const modules = registeredModules()
-  assert.ok(modules.length > 0, 'expected registered causal effect/premise modules under src/server/kernel/causal')
-  const newlyUnwired = modules.filter((m) => !parent.has(m) && !UNWIRED_ALLOWLIST.has(m))
+  assert.ok(
+    modules.length > 0,
+    'expected registered causal effect/premise modules under src/server/kernel/causal',
+  )
+  const newlyUnwired = modules.filter(m => !parent.has(m) && !UNWIRED_ALLOWLIST.has(m))
   assert.deepEqual(
     newlyUnwired,
     [],
@@ -226,7 +255,10 @@ test('the unwired allowlist is shrink-only: every entry still exists and still l
   const parent = reachFromProve()
   const modules = new Set(registeredModules())
   for (const entry of UNWIRED_ALLOWLIST) {
-    assert.ok(modules.has(entry), `${entry} is no longer a registered module: delete it from UNWIRED_ALLOWLIST`)
+    assert.ok(
+      modules.has(entry),
+      `${entry} is no longer a registered module: delete it from UNWIRED_ALLOWLIST`,
+    )
     assert.ok(
       !parent.has(entry),
       `${entry} now has a live producer path (${chain(parent, entry)}): delete it from UNWIRED_ALLOWLIST`,
@@ -238,7 +270,10 @@ test('dispatch hubs exist, are reached, and never forward reachability', () => {
   const parent = reachFromProve()
   for (const hub of DISPATCH_HUBS) {
     assert.ok(existsSync(join(ROOT, hub)), `${hub} no longer exists: delete it from DISPATCH_HUBS`)
-    assert.ok(parent.has(hub), `${hub} is no longer reached from ${PROVE}: delete it from DISPATCH_HUBS`)
+    assert.ok(
+      parent.has(hub),
+      `${hub} is no longer reached from ${PROVE}: delete it from DISPATCH_HUBS`,
+    )
   }
   for (const [file, from] of parent)
     assert.ok(!DISPATCH_HUBS.has(from), `${file} was reached through dispatch hub ${from}`)
@@ -248,13 +283,16 @@ test('a barrel import resolves to the defining file, not to every module the bar
   const barrel = 'src/server/kernel/index.ts'
   assert.ok(parse(barrel).reExports.length > 0, `${barrel} is expected to be a re-export barrel`)
   const viaBarrel = walkTs(PROVE)
-    .filter((f) => !isTestFile(f))
-    .flatMap((f) => parse(f).imports.filter((e) => resolveSpec(f, e.spec) === barrel))
-    .flatMap((e) => (e.names === 'all' ? [] : e.names))
+    .filter(f => !isTestFile(f))
+    .flatMap(f => parse(f).imports.filter(e => resolveSpec(f, e.spec) === barrel))
+    .flatMap(e => (e.names === 'all' ? [] : e.names))
   assert.ok(viaBarrel.length > 0, `expected ${PROVE} to import named symbols from ${barrel}`)
   for (const name of viaBarrel) {
     const defs = definersOf(barrel, name)
     assert.ok(defs.length > 0, `${name} (imported from ${barrel}) resolves to a defining file`)
-    assert.ok(!defs.includes(barrel) || parse(barrel).localExports.has(name), `${name} resolved past the barrel`)
+    assert.ok(
+      !defs.includes(barrel) || parse(barrel).localExports.has(name),
+      `${name} resolved past the barrel`,
+    )
   }
 })
