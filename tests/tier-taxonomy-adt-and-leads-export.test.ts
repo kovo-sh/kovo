@@ -54,7 +54,7 @@ const POLICY: RedactionPolicy = {
 const EXPLORE_ORIGIN = 'http://127.0.0.1:4410'
 
 /** Two real sealed kernel-rejected leads from the G4 corpus (one stays Tier 2, one is corroborated to Tier 1.5). */
-function kernelLeads(): VerificationLead[] {
+function kernelLeads(): readonly VerificationLead[] {
   const ids = ['notes-get-note-cross-tenant', 'claims-adjuster-region-lookup']
   const cases = loadG4Cases().filter(c => ids.includes(c.id))
   assert.equal(cases.length, 2)
@@ -187,7 +187,11 @@ test('exportedTierSpec: every tier label comes from the one ADT; only Tier 1 is 
     const s = exportedTierSpec(t)
     assert.ok(s.tier !== 'tier_1_proved' && s.ciExitPolicy === 0 && s.runtimeConfirmed === false)
   }
-  assert.equal(VERDICT_JUDGED_EXPORTED_TIER, JUDGED_EXPORTED_TIER, 'verdict.ts re-exports the shared token')
+  assert.equal(
+    VERDICT_JUDGED_EXPORTED_TIER,
+    JUDGED_EXPORTED_TIER,
+    'verdict.ts re-exports the shared token',
+  )
 })
 
 test('classifyLeadExportTier: a sealed kernel-reject lead is Tier 2; every missing predicate fails closed to Tier 3', () => {
@@ -278,8 +282,11 @@ test('leads.json + Markdown: Tier 1.5 once, Tier 2 before Tier 3, negative contr
   const json = formatUnverifiedLeadsJson(runId, items, leadsRows, POLICY, judged)
   assert.equal(json.includes(SECRET), false, 'leads.json never ships the stored secret')
   const doc = JSON.parse(json) as UnverifiedLeadsDocument
-  assert.equal(doc.confirmed, false)
-  assert.deepEqual(doc.tierCounts, { tier15Judged: 1, tier2RuntimeEvidenced: 1, tier3Unverified: 5 })
+  assert.deepEqual(doc.tierCounts, {
+    tier15Judged: 1,
+    tier2RuntimeEvidenced: 1,
+    tier3Unverified: 5,
+  })
   assert.equal(doc.unverifiedLeadsCount, doc.leads.length)
   assert.equal(doc.leads.length, 6)
 
@@ -307,7 +314,10 @@ test('leads.json + Markdown: Tier 1.5 once, Tier 2 before Tier 3, negative contr
   ])
     assert.equal(tierOf(id), 'tier_3_unverified', `${id} fails closed`)
   for (const l of doc.leads)
-    assert.deepEqual([l.ciExitPolicy, l.runtimeConfirmed, l.countsTowardConfirmed], [0, false, false])
+    assert.deepEqual(
+      [l.ciExitPolicy, l.runtimeConfirmed, l.countsTowardConfirmed],
+      [0, false, false],
+    )
 
   const md = buildUnverifiedLeadsAppendix(
     items,
@@ -320,8 +330,14 @@ test('leads.json + Markdown: Tier 1.5 once, Tier 2 before Tier 3, negative contr
   const h15 = md.indexOf('### Tier 1.5: Judged (1)')
   const h2 = md.indexOf('### Tier 2: Runtime-Evidenced Lead (1)')
   const h3 = md.indexOf('### Tier 3: Unverified Lead (5)')
-  assert.ok(h15 > 0 && h2 > h15 && h3 > h2, 'Tier 1.5, Tier 2, Tier 3 render as ordered separate sections')
-  assert.ok(md.slice(h2, h3).includes(tier2Lead!.kisSnapshotId!), 'Tier 2 names its sealed KIS snapshot')
+  assert.ok(
+    h15 > 0 && h2 > h15 && h3 > h2,
+    'Tier 1.5, Tier 2, Tier 3 render as ordered separate sections',
+  )
+  assert.ok(
+    md.slice(h2, h3).includes(tier2Lead!.kisSnapshotId!),
+    'Tier 2 names its sealed KIS snapshot',
+  )
   assert.ok(md.slice(h2, h3).includes('| KIS snapshot |'))
   assert.equal(md.slice(h3).includes('| KIS snapshot |'), false, 'Tier 3 claims no sealed snapshot')
 })

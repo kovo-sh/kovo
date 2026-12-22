@@ -337,7 +337,9 @@ export function buildUnverifiedLeadsAppendix(
     )
     for (const j of judged) {
       const spans = j.citedSpans.length
-        ? j.citedSpans.map(sp => codeSpan(`${sp.path}:${sp.startLine}-${sp.endLine}`, policy)).join(', ')
+        ? j.citedSpans
+            .map(sp => codeSpan(`${sp.path}:${sp.startLine}-${sp.endLine}`, policy))
+            .join(', ')
         : '—'
       lines.push(
         `| ${cell(j.operationKey)} (judged) | ${cell(j.method)} | ${cell(j.pathTemplate)} | ${cell(j.label)} | ` +
