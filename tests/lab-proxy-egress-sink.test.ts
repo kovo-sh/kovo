@@ -19,7 +19,10 @@ import { fromTest, listenDisposable, spawnDisposable } from './helpers/disposabl
 
 const RUN_ID = 'run-egress-a'
 const NETWORK = 'kovo-lab-runegrss-0011aabb'
+const FORK_BRIDGE = 'kovo-lab-forknet-0011aabb'
+const PROXY = 'kovo-lab-proxy-0011aabb'
 const OWN_IP = '172.30.0.5'
+const FORK_IP = '10.220.0.3'
 const COTENANT_IP = '172.30.0.9'
 
 interface Emitted {
@@ -27,18 +30,25 @@ interface Emitted {
   detail: Record<string, unknown>
 }
 
-/** Docker fake: one own-run container and one warm-farm co-tenant attached to the same network. */
-function fakeDocker(
-  members: Record<string, { Name: string; IPv4Address: string }>,
-  calls: string[][] = [],
-) {
+type Members = Record<string, { Name: string; IPv4Address: string }>
+
+/**
+ * Docker fake: one own-run container and one warm-farm co-tenant attached to the same network; the proxy container is
+ * attached to `NETWORK` plus every network in `extra` (a fork bridge it was dual-homed onto).
+ */
+function fakeDocker(members: Members, calls: string[][] = [], extra: Record<string, Members> = {}) {
   const labels: Record<string, Record<string, string>> = {
     cidown: { 'dev.kovo.lab': '1', 'dev.kovo.run': RUN_ID },
     cidother: { 'dev.kovo.lab': '1', 'dev.kovo.run': 'run-egress-b' },
+    cidfork: { 'dev.kovo.lab': '1', 'dev.kovo.run': RUN_ID },
   }
+  const networks: Record<string, Members> = { [NETWORK]: members, ...extra }
   return async (args: string[]): Promise<string> => {
     calls.push(args)
-    if (args[0] === 'network' && args.at(-1) === NETWORK) return JSON.stringify(members)
+    if (args[0] === 'network' && networks[args.at(-1) ?? ''])
+      return JSON.stringify(networks[args.at(-1) ?? ''])
+    if (args[0] === 'inspect' && args.at(-1) === PROXY)
+      return JSON.stringify(Object.fromEntries(Object.keys(networks).map(n => [n, {}])))
     if (args[0] === 'inspect') return JSON.stringify(labels[args.at(-1) ?? ''] ?? null)
     throw new Error(`unexpected docker argv ${args.join(' ')}`)
   }
@@ -89,7 +99,7 @@ async function setup(t: TestContext, docker = fakeDocker(DEFAULT_MEMBERS)) {
   const events: Emitted[] = []
   const binding = await bindLabProxyEgressSink({
     runId: RUN_ID,
-    networkName: NETWORK,
+    proxyContainer: PROXY,
     proxyDir: dir,
     env: { KOVO_CANARY_RELAY_SOCKET: canaryPath },
     docker,
@@ -114,6 +124,38 @@ describe('lab proxy egress sink', () => {
     assert.equal(attributed?.detail.containerName, 'kovo-lab-app-own')
     assert.equal(attributed?.detail.containerId, 'cidown')
     assert.equal(attributed?.detail.peerIp, OWN_IP)
+  })
+
+  it('attributes a fork primary reaching kovo-egress on a fork bridge the proxy was dual-homed onto', async t => {
+    const fork = { cidfork: { Name: 'kovo-lab-fork-app', IPv4Address: `${FORK_IP}/18` } }
+    const { received, events, sink } = await setup(
+      t,
+      fakeDocker(DEFAULT_MEMBERS, [], { [FORK_BRIDGE]: fork }),
+    )
+    const reply = await exchange(
+      { path: sink.socketPath },
+      preamble(FORK_IP) + 'GET /fork-cb HTTP/1.0\r\n\r\n',
+    )
+    assert.match(reply, /\r\n\r\nACK GET \/fork-cb$/)
+    assert.deepEqual(received, ['GET /fork-cb'])
+    const attributed = events.find(e => e.kind === 'lab.egress_sink.attributed')
+    assert.equal(attributed?.detail.containerId, 'cidfork')
+    assert.equal(attributed?.detail.containerName, 'kovo-lab-fork-app')
+  })
+
+  it('fails closed when one peer IP is held on two of the proxy networks', async t => {
+    const clash = { cidfork: { Name: 'kovo-lab-fork-app', IPv4Address: `${OWN_IP}/18` } }
+    const { received, events, sink } = await setup(
+      t,
+      fakeDocker(DEFAULT_MEMBERS, [], { [FORK_BRIDGE]: clash }),
+    )
+    assert.equal(
+      await exchange({ path: sink.socketPath }, preamble(OWN_IP) + 'GET / HTTP/1.0\r\n\r\n'),
+      '',
+    )
+    assert.deepEqual(received, [])
+    const rejected = events.find(e => e.kind === 'lab.egress_sink.rejected')
+    assert.equal(rejected?.detail.reason, 'peer_unattributed')
   })
 
   it('rejects a warm-farm co-tenant on the same network before any byte reaches the canary', async t => {
@@ -190,7 +232,7 @@ describe('lab proxy egress sink', () => {
     const events: Emitted[] = []
     const binding = await bindLabProxyEgressSink({
       runId: RUN_ID,
-      networkName: NETWORK,
+      proxyContainer: PROXY,
       proxyDir: dir,
       env: {},
       docker: fakeDocker(DEFAULT_MEMBERS),

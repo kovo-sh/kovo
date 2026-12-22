@@ -12,7 +12,8 @@
  *     `kovo-egress` sink, a `kovo-ext` pipe, a booted compose sidecar) or an unlabelled compose sibling, none of whose
  *     names a clone answers. The fork bridge carries it, dual-homed under exactly those names
  *     (`lab-fork-pg-bridge.ts`); a container never forwards packets between its networks, so no live server becomes
- *     L3-reachable through it.
+ *     L3-reachable through it. The egress sink attributes peers across every network the proxy is attached to
+ *     (`lab-proxy-egress-sink.ts`), so a fork primary's tunnel through the bridged `kovo-egress` keeps its wire witness.
  *   - unreachable (the caller refuses `fork_peers_unreachable`): a container of another Kovo run, an uninspectable
  *     member, a front answering some but not every name of a live server (a clone cannot replace it and the fork
  *     bridge must never carry a live-server front), or one answering a name no `network connect --alias` can carry.
