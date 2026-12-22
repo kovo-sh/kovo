@@ -174,7 +174,10 @@ describe('KU-1 mandatory rejecting clean-twin FP bypass pins', () => {
     })
 
     test('the row is the actor’s own', () => {
-      assert.equal(reasonOf(settle(command({}, { owner: owned(ACTOR) }))), 'db_row_diff_row_owned_by_actor')
+      assert.equal(
+        reasonOf(settle(command({}, { owner: owned(ACTOR) }))),
+        'db_row_diff_row_owned_by_actor',
+      )
     })
 
     test('the peer is served the probe’s own request (no read isolation): no denied control', () => {
@@ -187,10 +190,7 @@ describe('KU-1 mandatory rejecting clean-twin FP bypass pins', () => {
         snap('s2'),
         snap('s3'),
       ]
-      assert.equal(
-        reasonOf(settle(command({}, { timeline }))),
-        'db_row_diff_control_not_denied',
-      )
+      assert.equal(reasonOf(settle(command({}, { timeline }))), 'db_row_diff_control_not_denied')
     })
   })
 })
@@ -210,13 +210,10 @@ describe('KU-1 window guards fail closed', () => {
   })
 
   test('no repeat ran: the anti-counter proof is unwitnessed', () => {
-    assert.equal(
-      reasonOf(settle(command({ repeat: null }))),
-      'db_row_diff_counter_not_idempotent',
-    )
+    assert.equal(reasonOf(settle(command({ repeat: null }))), 'db_row_diff_counter_not_idempotent')
   })
 
-  for (const status of [401, 403, 404, 429, 500]) {
+  for (const status of [401, 403, 404, 412, 429, 500]) {
     test(`a repeat answered ${status} is no state conflict`, () => {
       assert.equal(
         reasonOf(settle(command({ repeat: resend(status) }))),
@@ -248,7 +245,10 @@ describe('KU-1 window guards fail closed', () => {
   })
 
   test('a free-text column moving beside the state column never credits', () => {
-    const v = { before: rec('100', null), after: { ...rec('200', '2'), title: ['text', 'x'] } as Cells }
+    const v = {
+      before: rec('100', null),
+      after: { ...rec('200', '2'), title: ['text', 'x'] } as Cells,
+    }
     const p = {
       before: peerRec('100', null),
       after: { ...peerRec('200', '3'), title: ['text', 'x'] } as Cells,

@@ -133,7 +133,10 @@ export function dbRowDiffEvaluation(outcome: DbRowStageOutcome): CausalProofEval
   // A read discloses the host's planted canary (its random bits); a delete or typed transition carries no host entropy.
   const read = outcome.credit.kind === 'read_disclosure' ? outcome.credit : null
   // KU-1: a peer command transition names the object boundary it discharged on (one arm today: the peer's denial).
-  const control = outcome.credit.kind === 'peer_command_transition' ? controlOf(outcome.credit.boundary) : 'peer_denied'
+  const control =
+    outcome.credit.kind === 'peer_command_transition'
+      ? controlOf(outcome.credit.boundary)
+      : 'peer_denied'
   return Object.freeze({
     ok: true,
     confirmed: true,

@@ -44,7 +44,7 @@
  */
 import type { DbCellObservation, DbRowValueClass } from '../../host-db-snapshot-log.ts'
 import type { HostOrderArm } from '../support/host-order.ts'
-import type { CustodyArm } from '../support/typed-outcome.ts'
+import { foldStatus, type CustodyArm } from '../support/typed-outcome.ts'
 import { isCleanClientRejection } from './adapters/authz-causal-bridge-helpers.ts'
 import { candidateDischarges, isServed, type DischargeCandidate } from './db-row-diff-controls.ts'
 import {
@@ -535,7 +535,8 @@ function soleMovers(j: TransitionJudged, pKey: string): Code | null {
   ] as const
   for (const [chain, mover] of chains) {
     const sole = soleMover(chain, mover)
-    if (sole !== true) return sole === 'scope' ? 'db_row_diff_scope_mismatch' : 'db_row_diff_ambient_drift'
+    if (sole !== true)
+      return sole === 'scope' ? 'db_row_diff_scope_mismatch' : 'db_row_diff_ambient_drift'
   }
   const table = br.s0.rows.get(key)!.row.table
   for (const [k, r0] of br.s0.rows) {
@@ -545,7 +546,8 @@ function soleMovers(j: TransitionJudged, pKey: string): Code | null {
       return moved === 'scope' ? 'db_row_diff_scope_mismatch' : 'db_row_diff_ambient_drift'
   }
   const settled = rowMoved(w.s4.rows.get(pKey)!, w.s5.rows.get(pKey)!)
-  if (settled !== false) return settled === 'scope' ? 'db_row_diff_scope_mismatch' : 'db_row_diff_readback_unstable'
+  if (settled !== false)
+    return settled === 'scope' ? 'db_row_diff_scope_mismatch' : 'db_row_diff_readback_unstable'
   return null
 }
 
@@ -655,8 +657,9 @@ function peerCommandTransition(
     if (held.length === 0) return 'db_row_diff_counter_not_idempotent'
     return { kind: 'peer_command_transition', columns: held, boundary }
   }
-  const status = input.p.view.read(input.p.view.status(repeat.ref))
-  const conflict = status === 400 || status === 409 || status === 422
+  // A state conflict: a conflict or validation refusal (never a precondition miss, an auth, rate or server status).
+  const o = foldStatus(input.p.view.read(input.p.view.status(repeat.ref)))
+  const conflict = o.kind === 'refused' && o.refusal !== 'precondition'
   if (!conflict || !isCleanClientRejection(input.p, repeat))
     return 'db_row_diff_counter_not_idempotent'
   const moved = rowMoved(p5, p6)
