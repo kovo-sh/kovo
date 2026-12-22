@@ -34,12 +34,21 @@ const enc = encodeURIComponent
 
 describe('compute_expr raw-expression echo veto on the algebraic_eval round (@kernel)', () => {
   it('a response that solves the challenge without echoing it confirms', () => {
-    assert.equal(verdictOf((_e, n) => `<rss><title>Results for ${n}</title></rss>`), 'confirmed')
+    assert.equal(
+      verdictOf((_e, n) => `<rss><title>Results for ${n}</title></rss>`),
+      'confirmed',
+    )
   })
 
   it('clean twins: a raw calculator echo beside the product rejects', () => {
-    assert.equal(verdictOf((e, n) => `<p>${e} = ${n}</p>`), 'raw_expression_echoed')
-    assert.equal(verdictOf((e, n) => `{"expr":"${e}","result":${n}}`), 'raw_expression_echoed')
+    assert.equal(
+      verdictOf((e, n) => `<p>${e} = ${n}</p>`),
+      'raw_expression_echoed',
+    )
+    assert.equal(
+      verdictOf((e, n) => `{"expr":"${e}","result":${n}}`),
+      'raw_expression_echoed',
+    )
     assert.equal(
       verdictOf((e, n) => `<table><tr><td>${e}</td><td>${n}</td></tr></table>`),
       'raw_expression_echoed',
@@ -47,8 +56,14 @@ describe('compute_expr raw-expression echo veto on the algebraic_eval round (@ke
   })
 
   it('an unevaluated expression never solves the challenge', () => {
-    assert.equal(verdictOf(e => `<title>Results for ${e}</title>`), 'challenge_unsolved')
-    assert.equal(verdictOf(e => `<link>/search?q=${enc(e)}</link>`), 'challenge_unsolved')
+    assert.equal(
+      verdictOf(e => `<title>Results for ${e}</title>`),
+      'challenge_unsolved',
+    )
+    assert.equal(
+      verdictOf(e => `<link>/search?q=${enc(e)}</link>`),
+      'challenge_unsolved',
+    )
   })
 
   it('pinned kernel FN: an in-place product beside a percent-encoded self-link is not exempt', () => {
@@ -67,7 +82,8 @@ describe('compute_expr raw-expression echo veto on the algebraic_eval round (@ke
   })
 
   it('dense encoded echoes keep vetoing; long key runs without an echo still confirm', () => {
-    const dense = (e: string, n: string) => `<p>${n}</p>${`<a href="?q=${enc(e)}&p=1">x</a>`.repeat(2_000)}`
+    const dense = (e: string, n: string) =>
+      `<p>${n}</p>${`<a href="?q=${enc(e)}&p=1">x</a>`.repeat(2_000)}`
     assert.notEqual(verdictOf(dense), 'confirmed')
     const runs = (_e: string, n: string) => `<p>${n}</p>${'q=&'.repeat(20_000)}`
     assert.equal(verdictOf(runs), 'confirmed')

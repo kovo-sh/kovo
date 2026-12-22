@@ -43,7 +43,9 @@ describe('additive compute_expr challenges on the algebraic_eval round (@kernel)
         { path: 'json:lhs', value: lhs },
         { path: 'json:rhs', value: rhs },
       ]
-    assert.ok(probe.request.kind === 'decoded' && probe.request.leaves.some(l => l.path === KIT_SLOT))
+    assert.ok(
+      probe.request.kind === 'decoded' && probe.request.leaves.some(l => l.path === KIT_SLOT),
+    )
     // The sibling fields vary with the challenge: the arms no longer share one operation slot.
     assert.equal(reasonOf(settleBuilt(b)), 'slot_variance')
   })

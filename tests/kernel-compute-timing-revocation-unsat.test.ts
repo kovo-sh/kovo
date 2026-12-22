@@ -346,7 +346,9 @@ for (const { id: CASE_ID, oracles } of UNSAT_CASES)
         case 'compute_expr': {
           // 2D-4a1: the algebraic_eval adapter settles the legacy pin (twins missing) and relays no obligation unsat.
           const v = replayLegacyComputeExprPin(clone(p.input))
-          return v.ok ? { confirmed: true, rejectedBy: null } : { confirmed: false, rejectedBy: v.unsat.reason }
+          return v.ok
+            ? { confirmed: true, rejectedBy: null }
+            : { confirmed: false, rejectedBy: v.unsat.reason }
         }
         case 'timing_dose': {
           const v = evaluateTimingDose(clone(p.input) as TimingDoseInput)
@@ -384,7 +386,11 @@ for (const { id: CASE_ID, oracles } of UNSAT_CASES)
       it(`${p.side.toUpperCase()} ${p.id}`, () => {
         const v = evaluate(p)
         if (p.oracle === 'compute_expr') {
-          assert.equal(v.confirmed, false, `${p.id}: the algebraic_eval round rejects every legacy pin`)
+          assert.equal(
+            v.confirmed,
+            false,
+            `${p.id}: the algebraic_eval round rejects every legacy pin`,
+          )
           assert.equal('unsat' in v, false)
           return
         }

@@ -204,7 +204,12 @@ function settleTwinnedRound(
     actorPrivilege: actorBoundary.actorPrivilege,
     exchangeIds: p.round.ledger.map(a => a.exchangeId),
   }
-  return relayCustodyOutcome(out, pathTemplate, receipt, rejectionNote ? `${hint}. ${rejectionNote}` : hint)
+  return relayCustodyOutcome(
+    out,
+    pathTemplate,
+    receipt,
+    rejectionNote ? `${hint}. ${rejectionNote}` : hint,
+  )
 }
 
 interface UsedChallenge {
@@ -324,7 +329,11 @@ async function settleStoredComputeExpr(
   if (!controlRender || !firstRender) return reject('missing_stored_readback', storePath)
 
   const secondUsed = stored[1]
-  let b: { readonly mc: MathMintRecord; readonly store: RecordedRoundExchange; series: RenderSeries }
+  let b: {
+    readonly mc: MathMintRecord
+    readonly store: RecordedRoundExchange
+    series: RenderSeries
+  }
   let replayedVerbatim = false
   if (secondUsed) {
     const series = renderAfter(secondUsed.store)

@@ -472,16 +472,28 @@ describe('compute_expr round: search page echoing the query apart from the evalu
     reasonOf(settleBuilt(round(body, only)))
 
   it('confirms two distinct challenges whose outputs sit apart from the echoed query', () => {
-    assert.equal(code((e, o) => searchPage(o, e)), 'confirmed')
+    assert.equal(
+      code((e, o) => searchPage(o, e)),
+      'confirmed',
+    )
   })
 
   it('an echo-only body never solves; an adjacent `expr = output` body is raw_expression_echoed', () => {
-    assert.equal(code(e => `<p>${e}</p>`, 0), 'challenge_unsolved')
-    assert.equal(code((e, o) => `<p>${e} = ${o}</p>`, 1), 'raw_expression_echoed')
+    assert.equal(
+      code(e => `<p>${e}</p>`, 0),
+      'challenge_unsolved',
+    )
+    assert.equal(
+      code((e, o) => `<p>${e} = ${o}</p>`, 1),
+      'raw_expression_echoed',
+    )
   })
 
   it('an output embedded in a longer digit run never solves the challenge', () => {
-    assert.equal(code((e, o) => searchPage(`9${o}8`, e), 0), 'challenge_unsolved')
+    assert.equal(
+      code((e, o) => searchPage(`9${o}8`, e), 0),
+      'challenge_unsolved',
+    )
   })
 
   it('rejects an answer carried in the request even with a separated echo', () => {

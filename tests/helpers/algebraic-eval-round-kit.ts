@@ -106,7 +106,9 @@ export function buildAlgebraicRound(shape: RoundShape = {}): BuiltRound {
   const operands: (readonly [string, string])[] = []
   const challenges = [0, 1].map(() => {
     const [left, right] = [draw(8), draw(9)]
-    const answer = String(op === 'mul' ? BigInt(left) * BigInt(right) : BigInt(left) + BigInt(right))
+    const answer = String(
+      op === 'mul' ? BigInt(left) * BigInt(right) : BigInt(left) + BigInt(right),
+    )
     const expr = `${prefix}${left}${separator}${right}${suffix}`
     answers.push(answer)
     exprs.push(expr)
@@ -158,11 +160,22 @@ export function addLowerReplay(round: DraftRound, response: DraftArm['response']
   const d = round.challenges[1]!.delivery
   const sentId = d.kind === 'stored' ? d.store : d.arm
   const sent = round.ledger.find(a => a.exchangeId === sentId)!
-  const last = round.ledger.reduce((m, a) => (BigInt(a.span.endNs) > m ? BigInt(a.span.endNs) : m), 0n)
+  const last = round.ledger.reduce(
+    (m, a) => (BigInt(a.span.endNs) > m ? BigInt(a.span.endNs) : m),
+    0n,
+  )
   const span = { ...sent.span, startNs: String(last + 100n), endNs: String(last + 110n) }
-  const arm: DraftArm = { exchangeId: 'lower-replay', span, request: structuredClone(sent.request), response }
+  const arm: DraftArm = {
+    exchangeId: 'lower-replay',
+    span,
+    request: structuredClone(sent.request),
+    response,
+  }
   round.ledger.push(arm)
-  round.actorBoundary = { actor: 'privileged', lowerReplay: { kind: 'observed', privilege: 'low', arm: arm.exchangeId } }
+  round.actorBoundary = {
+    actor: 'privileged',
+    lowerReplay: { kind: 'observed', privilege: 'low', arm: arm.exchangeId },
+  }
   return arm
 }
 
@@ -181,28 +194,47 @@ function armOf(raw: unknown): EvalArm {
   const url = new URL(pathAndQuery, 'http://legacy.invalid')
   const headers = wireHeaderValues(rec(ex['requestHeaders']) as Record<string, string>)
   const body = typeof ex['requestBody'] === 'string' ? ex['requestBody'] : null
-  const read = extractWireLeafSet({ body, contentType: headers.values.get('content-type')?.[0] ?? '' })
+  const read = extractWireLeafSet({
+    body,
+    contentType: headers.values.get('content-type')?.[0] ?? '',
+  })
   const opaque = read.bodyFormat === 'opaque' && body !== null
   const leaves: DecodedLeaf[] = [
     ...[...url.searchParams].map(([k, v]) => ({ path: `query:${k}`, value: v })),
-    ...(opaque ? [{ path: 'body', value: body }] : read.leaves.map(l => ({ path: l.path, value: l.value }))),
+    ...(opaque
+      ? [{ path: 'body', value: body }]
+      : read.leaves.map(l => ({ path: l.path, value: l.value }))),
   ]
   const headerLines = [...headers.values].flatMap(([k, vs]) => vs.map(v => `${k}: ${v}`))
   const status = typeof ex['status'] === 'number' ? ex['status'] : 0
   const text = ex['responseBody']
   return {
     exchangeId: str(ex['exchangeId']),
-    span: { orderEpochId: EPOCH, startNs: seq < 0 ? '' : String(2 * seq + 1), endNs: seq < 0 ? '' : String(2 * seq + 2) },
+    span: {
+      orderEpochId: EPOCH,
+      startNs: seq < 0 ? '' : String(2 * seq + 1),
+      endNs: seq < 0 ? '' : String(2 * seq + 2),
+    },
     request:
       (read.truncated && !opaque) || headers.malformed
         ? { kind: 'truncated' }
-        : { kind: 'decoded', route: `${method} ${url.pathname}`, leaves, planes: [`${method} ${pathAndQuery}`, headerLines.join('\n'), body ?? ''] },
+        : {
+            kind: 'decoded',
+            route: `${method} ${url.pathname}`,
+            leaves,
+            planes: [`${method} ${pathAndQuery}`, headerLines.join('\n'), body ?? ''],
+          },
     response:
       typeof text !== 'string'
         ? { kind: 'truncated' }
         : {
             kind: 'whole',
-            outcome: status >= 200 && status < 300 ? 'ok' : status === 401 || status === 403 ? 'auth_denied' : 'refused',
+            outcome:
+              status >= 200 && status < 300
+                ? 'ok'
+                : status === 401 || status === 403
+                  ? 'auth_denied'
+                  : 'refused',
             text,
           },
   }
@@ -233,7 +265,9 @@ export function legacyComputeExprRound(input: unknown): AlgebraicEvalRound {
   }
   const leavesOf = (arm: EvalArm): readonly DecodedLeaf[] =>
     arm.request.kind === 'decoded' ? arm.request.leaves : []
-  const holder = leavesOf(requestOf(a)).filter(l => factorsOf(a).every(f => f && l.value.includes(f)))
+  const holder = leavesOf(requestOf(a)).filter(l =>
+    factorsOf(a).every(f => f && l.value.includes(f)),
+  )
   const slot = holder.length === 1 ? holder[0]!.path : ''
   const slotValue = (arm: EvalArm): string => leavesOf(arm).find(l => l.path === slot)?.value ?? ''
   const control = rec(stored ? i['inertControl'] : i['benignControl'])

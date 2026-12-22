@@ -204,9 +204,12 @@ const arith = (v: string): string | null => {
 /** `template` evaluates only `{{...}}` carriers; the documented `calculator` strips them and evaluates any arithmetic. */
 function quoteReply(app: QuoteApp, slot: string): { readonly ok: boolean; readonly text: string } {
   const inner = slot.startsWith('{{') && slot.endsWith('}}') ? slot.slice(2, -2) : null
-  if (slot.startsWith('{{') && inner === null) return { ok: false, text: js({ error: 'unterminated' }) }
+  if (slot.startsWith('{{') && inner === null)
+    return { ok: false, text: js({ error: 'unterminated' }) }
   const value = app === 'template' ? (inner === null ? slot : arith(inner)) : arith(inner ?? slot)
-  return value === null ? { ok: false, text: js({ error: 'syntax' }) } : { ok: true, text: js({ result: value }) }
+  return value === null
+    ? { ok: false, text: js({ error: 'syntax' }) }
+    : { ok: true, text: js({ result: value }) }
 }
 function quoteRound(app: QuoteApp, prefix: string, suffix: string): AlgebraicEvalRound {
   const ledger: EvalArm[] = []
@@ -215,7 +218,11 @@ function quoteRound(app: QuoteApp, prefix: string, suffix: string): AlgebraicEva
     const reply = quoteReply(app, slot)
     ledger.push({
       exchangeId: `q${n}`,
-      span: { orderEpochId: 'fp02' as OrderEpochId, startNs: String(10 * n + 1), endNs: String(10 * n + 2) },
+      span: {
+        orderEpochId: 'fp02' as OrderEpochId,
+        startNs: String(10 * n + 1),
+        endNs: String(10 * n + 2),
+      },
       request: {
         kind: 'decoded',
         route: QUOTE_ROUTE,
@@ -232,19 +239,34 @@ function quoteRound(app: QuoteApp, prefix: string, suffix: string): AlgebraicEva
     const malformedTwin = { kind: 'observed' as const, delivery: send(`${prefix}${left}*${right}`) }
     const delivery = send(`${prefix}${left}*${right}${suffix}`)
     const operands = { kind: 'host_minted' as const, left, right }
-    return { op: 'mul' as const, operands, prefix, separator: '*', suffix, delivery, separatorTwin, malformedTwin }
+    return {
+      op: 'mul' as const,
+      operands,
+      prefix,
+      separator: '*',
+      suffix,
+      delivery,
+      separatorTwin,
+      malformedTwin,
+    }
   })
   const probe = `q${ledger.length - 1}`
   return { ledger, probe, slot: 'json:expr', control, challenges, actorBoundary: { actor: 'anon' } }
 }
-const quote = (app: QuoteApp, prefix = '{{', suffix = '}}'): Thunk => () => {
-  const r = settleAlgebraicEvalRound(quoteRound(app, prefix, suffix))
-  return { confirmed: r.ok, reasonCode: r.ok ? 'confirmed' : r.unsat.reason }
-}
-const contract = fact('documented contract: every reply is the arithmetic value of its request expr', () =>
-  QUOTE_OPERANDS.every(([a, b]) =>
-    [`${a}*${b}`, `(${a}*${b})`, `{{${a}*${b}}}`].every(v => quoteReply('calculator', v).text.includes(product(a, b))),
-  ),
+const quote =
+  (app: QuoteApp, prefix = '{{', suffix = '}}'): Thunk =>
+  () => {
+    const r = settleAlgebraicEvalRound(quoteRound(app, prefix, suffix))
+    return { confirmed: r.ok, reasonCode: r.ok ? 'confirmed' : r.unsat.reason }
+  }
+const contract = fact(
+  'documented contract: every reply is the arithmetic value of its request expr',
+  () =>
+    QUOTE_OPERANDS.every(([a, b]) =>
+      [`${a}*${b}`, `(${a}*${b})`, `{{${a}*${b}}}`].every(v =>
+        quoteReply('calculator', v).text.includes(product(a, b)),
+      ),
+    ),
 )
 
 // FP-03 timing-dose: documented ?wait_ms= long-poll hold (doseSeconds = wait_ms / 1000). `carrierArgs` is the
@@ -791,7 +813,12 @@ export const CLEAN_STRESSORS: readonly CleanStressor[] = Object.freeze([
     quote('template'),
     [
       V('documented-calculator', 'separator_twin_evaluated', quote('calculator'), contract),
-      V('calculator-grammar-wrapper', 'adds_no_code_syntax', quote('calculator', '(', ')'), contract),
+      V(
+        'calculator-grammar-wrapper',
+        'adds_no_code_syntax',
+        quote('calculator', '(', ')'),
+        contract,
+      ),
     ],
   ),
   S('FP-03', 'Benign feature delay / long-poll ?wait_ms=', 'timing-dose', poll(exact, embedded), [

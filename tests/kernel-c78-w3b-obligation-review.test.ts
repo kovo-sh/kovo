@@ -182,10 +182,15 @@ describe('C78-W3B independent R3-05 review pins (@kernel)', () => {
       kernelPins: { id: string; input: unknown }[]
     }
     // P2-2D-4a1: the recorded legacy straddle pins replay through the round as rejections.
-    for (const p of ceCorpus.kernelPins) assert.equal(replayLegacyComputeExprPin(p.input).ok, false, p.id)
+    for (const p of ceCorpus.kernelPins)
+      assert.equal(replayLegacyComputeExprPin(p.input).ok, false, p.id)
 
     // Prototype-keyed exchange ids resolve cleanly through the adapter's Map ledger, and still reject concurrency.
-    const ids: Readonly<Record<string, string>> = { e1: 'toString', e4: 'constructor', e7: '__proto__' }
+    const ids: Readonly<Record<string, string>> = {
+      e1: 'toString',
+      e4: 'constructor',
+      e7: '__proto__',
+    }
     const renamed = (b: BuiltRound): AlgebraicEvalRound =>
       JSON.parse(JSON.stringify(b.round), (_k, v: unknown) =>
         typeof v === 'string' && Object.hasOwn(ids, v) ? ids[v] : v,

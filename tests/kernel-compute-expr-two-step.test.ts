@@ -37,7 +37,9 @@ interface StoredCase {
   storedPins: { id: string; side: 'fp' | 'tp'; input: unknown }[]
 }
 const load = (id: string): StoredCase =>
-  JSON.parse(readFileSync(join(ROOT, 'tests', 'parity', 'corpus', `${id}.json`), 'utf8')) as StoredCase
+  JSON.parse(
+    readFileSync(join(ROOT, 'tests', 'parity', 'corpus', `${id}.json`), 'utf8'),
+  ) as StoredCase
 
 for (const id of CASES) {
   const c = load(id)
@@ -94,9 +96,7 @@ describe('compute_expr stored round guards (@kernel)', () => {
     const d = b.round.control.delivery
     assert.equal(d.kind, 'stored')
     if (d.kind === 'stored') b.round.control.delivery = { kind: 'same_exchange', arm: d.store }
-    b.round.ledger = b.round.ledger.filter(
-      a => d.kind !== 'stored' || a.exchangeId !== d.render,
-    )
+    b.round.ledger = b.round.ledger.filter(a => d.kind !== 'stored' || a.exchangeId !== d.render)
     assert.equal(reasonOf(settleBuilt(b)), 'delivery_mode_mixed')
   })
 })

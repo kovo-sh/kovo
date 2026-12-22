@@ -261,12 +261,8 @@ describe('c13 oracle purity (@kernel)', () => {
       // operation-ir decode only tells stored-mode REST renders (route-shape ids collapse) from path-addressed ops.
       // BH89: wire decode views + the shared operand-provenance check (type-only support imports).
       // C60-BATCH-9: request bodies and store responses are read through a sealed EvidenceView.
-      [COMPUTE_EXPR_WIRE]: [
-        '../evidence-view/seal.ts',
-        '../evidence-view/types.ts',
-        './evidence-binding.ts',
-        './typed-outcome.ts',
-      ],
+      // 2D-4a1: only the decode rounds and the echo veto remain; they import nothing.
+      [COMPUTE_EXPR_WIRE]: [],
       [COVER.query_differential]: [
         '../support/typed-outcome.ts',
         '../support/boolean-pair.ts',

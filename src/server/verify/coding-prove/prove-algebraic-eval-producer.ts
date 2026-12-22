@@ -99,7 +99,10 @@ function decode(ex: ComputeExprExchange, state: RoundState, epoch: OrderEpochId)
   const leaves =
     (read.truncated && !opaque) || headers.malformed
       ? null
-      : [...[...url.searchParams].map(([k, v]) => ({ path: `query:${k}`, value: v })), ...bodyLeaves]
+      : [
+          ...[...url.searchParams].map(([k, v]) => ({ path: `query:${k}`, value: v })),
+          ...bodyLeaves,
+        ]
   const headerLines = [...headers.values].flatMap(([k, vs]) => vs.map(v => `${k}: ${v}`))
   const planes = [`${ex.method} ${ex.pathAndQuery}`, headerLines.join('\n'), body ?? '']
   const order = roundHostOrder(state, ex.exchangeId)

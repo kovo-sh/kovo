@@ -31,7 +31,9 @@ const controlRequest = (b: BuiltRound): DraftArm => {
 function otherOperation(a: DraftArm): void {
   assert.equal(a.request.kind, 'decoded')
   if (a.request.kind !== 'decoded') return
-  a.request.leaves = a.request.leaves.map(l => (l.path === KIT_SLOT ? l : { ...l, value: 'noteOp' }))
+  a.request.leaves = a.request.leaves.map(l =>
+    l.path === KIT_SLOT ? l : { ...l, value: 'noteOp' },
+  )
 }
 
 describe('compute_expr benign control is bound to the challenged operation (@kernel)', () => {

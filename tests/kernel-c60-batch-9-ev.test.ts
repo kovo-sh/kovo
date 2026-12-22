@@ -100,11 +100,14 @@ describe('C60-BATCH-9 EvidenceView corpus pins (@kernel)', () => {
   for (const p of corpus.evPins)
     it(`${p.side} ${p.id}`, () => {
       const v = verdict(p)
-      if (p.oracle === 'compute_expr_wire') assert.notEqual(v, null, `${p.id} replays as a rejection`)
+      if (p.oracle === 'compute_expr_wire')
+        assert.notEqual(v, null, `${p.id} replays as a rejection`)
       else if (p.side === 'tp') assert.equal(v, null, String(v))
       else
         assert.ok(
-          v !== null && v.startsWith('terminal_impact_unproven') && v.includes(p.expectedRejectedBy!),
+          v !== null &&
+            v.startsWith('terminal_impact_unproven') &&
+            v.includes(p.expectedRejectedBy!),
           String(v),
         )
     })

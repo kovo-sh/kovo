@@ -86,11 +86,19 @@ const decoded = (q: DraftRound) =>
   q.ledger.flatMap(a => (a.request.kind === 'decoded' ? [a.request] : []))
 const computeExpr = spec<DraftRound>('compute_expr', {
   gen: r => {
-    const wrappers = [['{{', '}}'], ['${', '}'], ['<%= ', ' %>'], ['#{', '}']] as const
+    const wrappers = [
+      ['{{', '}}'],
+      ['${', '}'],
+      ['<%= ', ' %>'],
+      ['#{', '}'],
+    ] as const
     const [prefix, suffix] = r.pick(wrappers)
     const draw = (n: number): string =>
       `${r.int(1, 9)}${Array.from({ length: n - 1 }, () => r.int(0, 9)).join('')}`
-    const [mode, op] = [r.pick(['same_exchange', 'stored'] as const), r.pick(['mul', 'add'] as const)]
+    const [mode, op] = [
+      r.pick(['same_exchange', 'stored'] as const),
+      r.pick(['mul', 'add'] as const),
+    ]
     return buildAlgebraicRound({ mode, op, prefix, suffix, draw }).round
   },
   run: p => {
@@ -139,7 +147,8 @@ const computeExpr = spec<DraftRound>('compute_expr', {
   }),
   tp_shared_non_slot_leaf: edit(q => {
     for (const rq of decoded(q))
-      if (rq.leaves.some(l => l.path === KIT_SLOT)) rq.leaves.push({ path: 'json:locale', value: 'en-US' })
+      if (rq.leaves.some(l => l.path === KIT_SLOT))
+        rq.leaves.push({ path: 'json:locale', value: 'en-US' })
   }),
   tp_mixed_case_request_header_plane: edit(q => {
     for (const rq of decoded(q)) rq.planes.push('Content-Type: application/json\nX-Qa: qa')

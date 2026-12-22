@@ -34,7 +34,12 @@ describe('compute_expr operand-outside-expression guard (@kernel)', () => {
     const b = buildAlgebraicRound()
     const [qty, price] = b.operands[1]!
     const c = b.round.challenges[1]!
-    for (const d of [c.delivery, ...[c.separatorTwin, c.malformedTwin].flatMap(t => (t.kind === 'observed' ? [t.delivery] : []))]) {
+    for (const d of [
+      c.delivery,
+      ...[c.separatorTwin, c.malformedTwin].flatMap(t =>
+        t.kind === 'observed' ? [t.delivery] : [],
+      ),
+    ]) {
       const a = b.arm(d.kind === 'stored' ? d.store : observedId(d))
       addSibling(a, 'json:qty', qty)
       addSibling(a, 'json:price', price)
@@ -58,7 +63,6 @@ describe('compute_expr operand-outside-expression guard (@kernel)', () => {
     assert.equal(reasonOf(settleBuilt(b)), 'bare_operand_request')
   })
 })
-
 
 const CASE_IDS = [
   'bh89-compute-expr-same-exchange-operand-outside-expr-fp',

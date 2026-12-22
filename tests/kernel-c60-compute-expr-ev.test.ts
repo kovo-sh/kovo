@@ -49,7 +49,9 @@ describe('C60-1FILE-COMPUTE-EXPR compute_expr on the algebraic_eval round (@kern
       assert.equal(new Set(ids).size, ids.length, 'pin ids are unique')
     }
     assert.ok(corpus.kernelPins.some(p => p.side === 'fp'))
-    assert.ok(review.kernelPins.some(p => p.expected.reasonCode === 'privileged_actor_arithmetic_only'))
+    assert.ok(
+      review.kernelPins.some(p => p.expected.reasonCode === 'privileged_actor_arithmetic_only'),
+    )
   })
 
   for (const p of [...corpus.kernelPins, ...review.kernelPins]) {
