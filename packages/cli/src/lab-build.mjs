@@ -39,10 +39,18 @@ const NO_OPEN_BUILD =
   'Kovo builds lab images only on the sealed lab network (a Docker buildx builder with the docker-container driver ' +
   'attached to it) and never with open network access. This is not a problem in your lab file: show the user this ' +
   'message and the logs, then retry `kovo lab boot --json`.'
-const NO_BUILDX =
-  'Kovo builds lab images only with Docker buildx, on the sealed lab network. For Kovo\'s own sandbox engine, run ' +
-  '`kovo setup --json` to repair it; for a Docker engine the user runs themselves, ask the user to install its buildx ' +
-  'plugin. Then retry `kovo lab boot --json`.'
+/**
+ * Advice for a client without buildx. On macOS `kovo setup --json` installs Kovo's pinned buildx for any engine's
+ * client (`runtime/macos.mjs`); elsewhere it repairs only Kovo's own engine.
+ * @param {string} platform `process.platform`
+ */
+const noBuildx = platform =>
+  'Kovo builds lab images only with Docker buildx, on the sealed lab network. ' +
+  (platform === 'darwin'
+    ? 'Run `kovo setup --json`: it installs Kovo\'s pinned buildx plugin for the docker client Kovo runs. '
+    : 'For Kovo\'s own sandbox engine, run `kovo setup --json` to repair it; for a Docker engine the user runs ' +
+      'themselves, ask the user to install its buildx plugin. ') +
+  'Then retry `kovo lab boot --json`.'
 /** Docker's closing pointer to its usage text, which says nothing about the failure. */
 const DOCKER_HELP_POINTER = /^(?:Run|See) '?docker\b.*--help/
 
@@ -64,7 +72,7 @@ const buildkitdConfig = net => `[dns]\n  nameservers = [${JSON.stringify(net.gat
 
 /**
  * Create the sealed build network, its gate and the builder. On failure nothing is left running.
- * @param {{ now: () => number, sleep: (ms: number) => Promise<void> }} ctx @param {LabEngine} engine
+ * @param {{ now: () => number, sleep: (ms: number) => Promise<void>, platform: string }} ctx @param {LabEngine} engine
  * @param {{ project: string, externalServices: ExternalService[], buildHosts: string[], fakedHosts: string[],
  *   net: LabNet, deadline: number }} where `net`: the build /24 (`planLabSubnets`); `buildHosts`: `.kovo/lab.json`
  *   hosts only the build may reach; `fakedHosts`: hosts the build gate blocks (`startBuildGate`)
@@ -76,7 +84,7 @@ export async function startLabBuild(ctx, engine, { project, externalServices, bu
   const buildx = await engine.docker(['buildx', 'version'])
   if (buildx.code !== 0) {
     const reason = `The Docker client Kovo drives has no working buildx plugin (\`docker buildx version\`: ${dockerError(buildx)}).`
-    return { kind: 'failed', reason: `${reason} ${NO_BUILDX}`, logTail: dockerErrorLines(buildx) }
+    return { kind: 'failed', reason: `${reason} ${noBuildx(ctx.platform)}`, logTail: dockerErrorLines(buildx) }
   }
   // Leftovers of a boot that stopped mid-build; each is absent on a clean engine, so their failures say nothing.
   await engine.docker(['buildx', 'rm', '--keep-state', builder])

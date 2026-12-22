@@ -391,17 +391,27 @@ function stackFilesCheck(home, paths) {
 
 /**
  * `docker buildx version` through the client Kovo drives: lab boot refuses to build without it, so a missing or broken
- * plugin fails here rather than only at the first lab boot.
- * @param {{ code: number, stdout?: string, stderr?: string }} res
+ * plugin fails here rather than only at the first lab boot. On macOS setup installs Kovo's pinned buildx for any
+ * engine's client (`runtime/macos.mjs`); elsewhere only for Kovo's own engine.
+ * @param {{ code: number, stdout?: string, stderr?: string }} res @param {string} platform `process.platform`
  */
-function buildxCheck(res) {
+function buildxCheck(res, platform) {
   const ok = res.code === 0
+  // The first error line: docker ends a missing-plugin error with its `Run 'docker --help'` pointer.
+  const firstError = String(res.stderr ?? '').trim().split('\n')[0]?.slice(0, 200)
   const detail = ok
     ? firstLine(res.stdout)
-    : firstLine(res.stderr) || firstLine(res.stdout) || `docker buildx version exited ${res.code}`
-  return check('buildx', 'docker buildx (lab image builds)', true, ok ? PASS : FAIL, detail,
-    'For Kovo\'s own sandbox engine, run `kovo setup --json` to reinstall its buildx plugin; for a Docker engine you run ' +
-    'yourself, install its buildx plugin (https://docs.docker.com/build/install-buildx/).')
+    : firstError || firstLine(res.stdout) || `docker buildx version exited ${res.code}`
+  return check('buildx', 'docker buildx (lab image builds)', true, ok ? PASS : FAIL, detail, buildxHint(platform))
+}
+
+/** @param {string} platform */
+function buildxHint(platform) {
+  return platform === 'darwin'
+    ? 'Run `kovo setup --json`: it installs Kovo\'s pinned buildx plugin for the docker client Kovo runs (in Kovo\'s ' +
+        'own docker config dir, never ~/.docker).'
+    : 'For Kovo\'s own sandbox engine, run `kovo setup --json` to reinstall its buildx plugin; for a Docker engine you ' +
+        'run yourself, install its buildx plugin (https://docs.docker.com/build/install-buildx/).'
 }
 
 /**
@@ -524,7 +534,7 @@ export async function runDoctor(ctx, flags) {
     }),
 
     // 3b. docker buildx through the same client lab boot drives (`lab-build.mjs` builds lab images only with buildx)
-    timed(ctx, async () => buildxCheck(await probes.docker(['buildx', 'version']))),
+    timed(ctx, async () => buildxCheck(await probes.docker(['buildx', 'version']), ctx.platform)),
 
     // 4. Materialized stack files (compose + seccomp)
     timed(ctx, async () => stackFilesCheck(home, paths)),

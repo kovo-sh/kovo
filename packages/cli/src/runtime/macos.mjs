@@ -1,6 +1,10 @@
 // macOS sandbox runtime for `kovo setup`: reuse a working Docker (Docker Desktop, OrbStack, Colima, DOCKER_HOST,
-// the active docker context), else install pinned Colima + Lima + docker CLI + compose plugin into
+// the active docker context), else install pinned Colima + Lima + docker CLI + compose and buildx plugins into
 // `~/.kovo/runtime/mac` (no admin, no Homebrew) and boot a Kovo-owned Colima profile on Apple virtualization.
+// An engine is ready only when `docker buildx version` runs through the client Kovo drives (lab images build only with
+// buildx, `lab-build.mjs`): a reused engine whose client lacks it (Docker Desktop links its plugins per user, so a new
+// macOS account can have none) gets Kovo's pinned buildx in Kovo's own docker config dir, and Kovo runs that client
+// with `--config <that dir> --host <the user's endpoint>`; the user's `~/.docker` is never written.
 // Every process, download and file write goes through the injected `ctx`, so tests never touch the real host.
 // This path is first exercised on a real Mac by a human, so every step logs verbosely to `~/.kovo/logs/runtime.log`.
 import { createHash } from 'node:crypto'
@@ -28,7 +32,7 @@ const SIGKILL_EXIT = 137
  * @typedef {{ kind: 'raw', name: string } | { kind: 'tar', stripComponents: number }} AssetLayout
  * @typedef {{ id: string, version: string, url: string, sha256: string, layout: AssetLayout, dest: (p: MacPaths) => string }} PinnedAsset
  * @typedef {{ root: string, bin: string, dockerConfig: string, plugins: string, downloads: string, colima: string,
- *   limactl: string, docker: string, compose: string, colimaProfileDir: string, kovoSocket: string, logFile: string, colimaLogDir: string }} MacPaths
+ *   limactl: string, docker: string, compose: string, buildx: string, colimaProfileDir: string, kovoSocket: string, logFile: string, colimaLogDir: string }} MacPaths
  * @typedef {{ title: string, command: string }} Remediation
  * @typedef {{ code: number, stdout: string, stderr: string }} ExecResult
  * @typedef {{ env: Record<string, string | undefined>, timeoutMs: number }} ExecOpts
@@ -59,11 +63,16 @@ const COLIMA_VERSION = 'v0.10.3'
 const LIMA_VERSION = '2.3.1'
 const DOCKER_VERSION = '29.10.2'
 const COMPOSE_VERSION = 'v5.8.1'
+/** Same buildx as Kovo's Linux runtime (`BUILDX_VERSION` in `linux.mjs`). */
+const BUILDX_VERSION = '0.39.1'
 
 /**
  * Pinned official release assets per arch. Hashes come from each project's published checksum file (Colima
  * `*.sha256sum`, Lima `SHA256SUMS`, compose `checksums.txt`); download.docker.com publishes none, so the docker
- * CLI tarball hashes were computed from the official download.
+ * CLI tarball hashes were computed from the official download. buildx `checksums.txt` lists no darwin assets and the
+ * darwin binaries are code-signed after the build (provenance subject digests differ), so the buildx hashes are the
+ * SHA-256 digests GitHub recorded for the release assets (`gh api repos/docker/buildx/releases/tags/v0.39.1`, field
+ * `digest`).
  * @type {Record<MacArch, PinnedAsset[]>}
  */
 export const PINNED_ASSETS = Object.freeze({
@@ -72,12 +81,14 @@ export const PINNED_ASSETS = Object.freeze({
     limaAsset('arm64', '79d2b6c357cfd1c4a93ead440d7f545c5b5e159d1c2090c4a2b418cfa4198bc1'),
     dockerAsset('aarch64', 'd014808f55a299eb8f61c8c13c47fc673bf8092a92ff87c48b33dc975fe895f6'),
     composeAsset('aarch64', '775ddf9cfad37b21a29dd83707481d3806c2a83ed2139bc5f19543857d341d81'),
+    buildxAsset('arm64', '7a7f10602f0826d36b046e8db012b4cbfaa4ba56f9d2a5d374fe5bb7ae864fc4'),
   ],
   x86_64: [
     colimaAsset('x86_64', '3082737fe8a98afda11cba7d9a20b6e56fe80c6153464beda04bec630758770b'),
     limaAsset('x86_64', '56a2c9f6a78267d333ebd48da3e254898dc5dce81eb16757e8908404de909baf'),
     dockerAsset('x86_64', '9c6e016313cca6e838e902a8506e3da2aed0ebcbe0f1d40ca483e65e5523a14d'),
     composeAsset('x86_64', '59ddcb7f6a077b2b11b361fca4c62a1de20fd44054ec6c98188c9bb993db4fbb'),
+    buildxAsset('amd64', '52f6c18ba57d1d103aaaecd9c38087af124909c83aa8aa66fd6f130fc6c0619d'),
   ],
 })
 
@@ -98,6 +109,16 @@ function composeAsset(arch, sha256) {
   const url = `https://github.com/docker/compose/releases/download/${COMPOSE_VERSION}/docker-compose-darwin-${arch}`
   return { id: 'compose', version: COMPOSE_VERSION, url, sha256, layout: { kind: 'raw', name: 'docker-compose' }, dest: p => p.plugins }
 }
+/** @param {'arm64' | 'amd64'} arch the docker/buildx release asset arch */
+function buildxAsset(arch, sha256) {
+  const url = `https://github.com/docker/buildx/releases/download/v${BUILDX_VERSION}/buildx-v${BUILDX_VERSION}.darwin-${arch}`
+  return { id: 'buildx', version: BUILDX_VERSION, url, sha256, layout: { kind: 'raw', name: 'docker-buildx' }, dest: p => p.plugins }
+}
+/**
+ * The CLI plugins a reused engine's client gets when it lacks buildx: Kovo runs that client with Kovo's config dir,
+ * where the user's own plugins (e.g. compose linked into `~/.docker/cli-plugins`) are not found, so compose comes too.
+ */
+const CLIENT_PLUGIN_IDS = new Set(['compose', 'buildx'])
 
 /** @param {RuntimeCtx} ctx @returns {MacPaths} */
 export function macPaths(ctx) {
@@ -113,6 +134,7 @@ export function macPaths(ctx) {
     limactl: join(bin, 'limactl'),
     docker: join(bin, 'docker'),
     compose: join(plugins, 'docker-compose'),
+    buildx: join(plugins, 'docker-buildx'),
     colimaProfileDir: join(home, '.colima', COLIMA_PROFILE),
     kovoSocket: join(home, '.colima', COLIMA_PROFILE, 'docker.sock'),
     logFile: join(home, '.kovo', 'logs', 'runtime.log'),
@@ -170,14 +192,28 @@ async function hardwareArch(ctx) {
 }
 
 /**
- * A docker CLI + config pair: the user's own `docker` on PATH, or Kovo's pinned CLI with its private config dir
- * (where the compose plugin lives, so the user's `~/.docker` is never touched).
- * @typedef {{ kind: 'system' } | { kind: 'kovo', docker: string, config: string }} DockerCli
+ * A docker CLI + config pair: the user's own `docker` on PATH with the user's config (`system`) or with Kovo's private
+ * config dir holding Kovo's pinned compose and buildx plugins (`system_managed`), or Kovo's pinned CLI with that dir
+ * (`kovo`). Every variant names the engine with `--host`, so switching the config dir never loses the user's endpoint
+ * (DOCKER_HOST or the active context's host, resolved through the user's own config in {@link candidateEndpoints}).
+ * @typedef {{ kind: 'system' } | { kind: 'system_managed', config: string } | { kind: 'kovo', docker: string, config: string }} DockerCli
+ * @typedef {{ host: string, source: string }} Endpoint
  */
-const cliArgv = (cli, host) =>
-  cli.kind === 'system' ? ['docker', '--host', host] : [cli.docker, '--config', cli.config, '--host', host]
+/** @param {DockerCli} cli @param {string} host @returns {string[]} */
+function cliArgv(cli, host) {
+  switch (cli.kind) {
+    case 'system':
+      return ['docker', '--host', host]
+    case 'system_managed':
+      return ['docker', '--config', cli.config, '--host', host]
+    case 'kovo':
+      return [cli.docker, '--config', cli.config, '--host', host]
+    default:
+      throw new Error(`unknown docker client ${JSON.stringify(cli)}`)
+  }
+}
 
-/** Candidate engine endpoints in priority order (deduplicated). */
+/** Candidate engine endpoints in priority order (deduplicated). @returns {Promise<Endpoint[]>} */
 async function candidateEndpoints(ctx, paths) {
   const home = ctx.homedir()
   const out = []
@@ -199,11 +235,22 @@ async function candidateEndpoints(ctx, paths) {
   return out.filter(c => !seen.has(c.host) && seen.add(c.host))
 }
 
-/** First endpoint where `docker info` and `docker compose version` both succeed through one of `clis`. */
-async function findWorkingEngine(ctx, paths, clis) {
+/**
+ * @typedef {Ready | { kind: 'needs_buildx', endpoint: Endpoint } | { kind: 'none' }} EngineProbe
+ *   `needs_buildx`: the first endpoint whose engine and compose answer has no client with a working buildx.
+ */
+
+/**
+ * The first endpoint where `docker info` and `docker compose version` succeed through one of `clis`; it is ready when
+ * `docker buildx version` also runs through one of them. A lower-priority endpoint never replaces the user's engine
+ * because its client lacks buildx: Kovo repairs the client instead ({@link repairBuildx}).
+ * @param {RuntimeCtx} ctx @param {MacPaths} paths @param {DockerCli[]} clis @returns {Promise<EngineProbe>}
+ */
+async function probeEngine(ctx, paths, clis) {
   const endpoints = await candidateEndpoints(ctx, paths)
   log(ctx, `engine candidates: ${endpoints.map(e => `${e.source}=${e.host}`).join(', ') || 'none'}`)
   for (const endpoint of endpoints) {
+    let answered = false
     for (const cli of clis) {
       const [cmd, ...base] = cliArgv(cli, endpoint.host)
       const info = await run(ctx, cmd, [...base, 'info', '--format', '{{.ServerVersion}}'])
@@ -213,12 +260,20 @@ async function findWorkingEngine(ctx, paths, clis) {
         log(ctx, `${endpoint.source}: engine ${info.stdout.trim()} answers but docker compose is unavailable via ${cli.kind} CLI`)
         continue
       }
-      log(ctx, `using ${endpoint.source} (${endpoint.host}), engine ${info.stdout.trim()}, compose ${composeVersion.stdout.trim()}`)
+      answered = true
+      const buildx = await run(ctx, cmd, [...base, 'buildx', 'version'])
+      if (buildx.code !== 0) {
+        log(ctx, `${endpoint.source}: engine ${info.stdout.trim()} answers but docker buildx does not run via ${cli.kind} CLI`)
+        continue
+      }
+      log(ctx, `using ${endpoint.source} (${endpoint.host}) via ${cli.kind} CLI, engine ${info.stdout.trim()}, ` +
+        `compose ${composeVersion.stdout.trim()}, ${firstLine(buildx.stdout)}`)
       const reuse = endpoint.source === KOVO_ENGINE_SOURCE ? reusedVm(paths, 'is already running') : FRESH
       return readyFor(endpoint, cli, reuse)
     }
+    if (answered) return { kind: 'needs_buildx', endpoint }
   }
-  return null
+  return { kind: 'none' }
 }
 
 /** @type {Reuse} */
@@ -252,9 +307,11 @@ function readyFor(endpoint, cli, reuse) {
   }
 }
 
+/** The user's client first, then (once Kovo installed its buildx) that client with Kovo's config, then Kovo's CLI. */
 async function availableClis(ctx, paths) {
   /** @type {DockerCli[]} */
   const clis = [{ kind: 'system' }]
+  if (await exists(ctx, paths.buildx)) clis.push({ kind: 'system_managed', config: paths.dockerConfig })
   if ((await exists(ctx, paths.docker)) && (await exists(ctx, paths.compose))) {
     clis.push({ kind: 'kovo', docker: paths.docker, config: paths.dockerConfig })
   }
@@ -274,15 +331,33 @@ function oldMacosBlocked(version) {
 }
 
 /**
- * Find a working Docker engine (with compose) to reuse. Never installs or starts anything.
+ * Find a working Docker engine (with compose and buildx) to reuse. Never installs or starts anything.
  * @param {RuntimeCtx} ctx
  * @returns {Promise<DetectResult>}
  */
 export async function detect(ctx) {
   const paths = macPaths(ctx)
   log(ctx, 'detect: looking for a working Docker engine')
-  const ready = await findWorkingEngine(ctx, paths, await availableClis(ctx, paths))
-  if (ready) return ready
+  const found = await probeEngine(ctx, paths, await availableClis(ctx, paths))
+  switch (found.kind) {
+    case 'ready':
+      return found
+    case 'needs_buildx':
+      return {
+        kind: 'missing',
+        plan:
+          `Docker works (${found.endpoint.source}) but the docker client Kovo runs has no working buildx; Kovo will ` +
+          `install docker buildx v${BUILDX_VERSION} and compose ${COMPOSE_VERSION} into ${paths.plugins} (never ~/.docker).`,
+      }
+    case 'none':
+      return noEngine(ctx, paths)
+    default:
+      throw new Error(`unknown engine probe ${JSON.stringify(found)}`)
+  }
+}
+
+/** What `detect` reports when no engine answers: macOS too old for Kovo's VM, else the install plan. */
+async function noEngine(ctx, paths) {
   const mac = await macosVersion(ctx)
   if (mac.kind === 'ok' && mac.major < MIN_VZ_MACOS_MAJOR) return oldMacosBlocked(mac.version)
   const installed = await exists(ctx, paths.colima)
@@ -290,22 +365,26 @@ export async function detect(ctx) {
     kind: 'missing',
     plan: installed
       ? `Start Kovo's Colima VM (profile "${COLIMA_PROFILE}") from ${paths.root}.`
-      : `Download pinned Colima ${COLIMA_VERSION}, Lima ${LIMA_VERSION}, docker CLI ${DOCKER_VERSION} and compose ` +
-        `${COMPOSE_VERSION} into ${paths.root} (no admin password), then start a Colima VM (profile ` +
+      : `Download pinned Colima ${COLIMA_VERSION}, Lima ${LIMA_VERSION}, docker CLI ${DOCKER_VERSION}, compose ` +
+        `${COMPOSE_VERSION} and buildx v${BUILDX_VERSION} into ${paths.root} (no admin password), then start a Colima VM (profile ` +
         `"${COLIMA_PROFILE}", Apple virtualization, 2 CPU, 4 GiB RAM, 30 GiB disk).`,
   }
 }
 
 /**
- * Bring an already installed Kovo Colima VM back (e.g. after a reboot) without downloading anything: a working
- * engine is reused, a stopped `kovo` profile is started, anything else reports what `detect` reports.
+ * Bring an already installed Kovo Colima VM back (e.g. after a reboot): a working engine is reused, a stopped `kovo`
+ * profile is started, anything else reports what `detect` reports. The only download is the pinned buildx (and
+ * compose) plugin for a client that lacks a working buildx, so every stack command and `kovo setup --json` repair it.
  * @param {RuntimeCtx} ctx
  * @returns {Promise<DetectResult>}
  */
 export async function ensureRunning(ctx) {
-  const found = await detect(ctx)
   const paths = macPaths(ctx)
-  if (found.kind !== 'missing' || !(await exists(ctx, paths.colima))) return found
+  log(ctx, 'ensureRunning: looking for a working Docker engine')
+  const found = await probeEngine(ctx, paths, await availableClis(ctx, paths))
+  if (found.kind === 'ready') return found
+  if (found.kind === 'needs_buildx') return repairBuildx(ctx, paths, PINNED_ASSETS, found)
+  if (!(await exists(ctx, paths.colima))) return noEngine(ctx, paths)
   log(ctx, `ensureRunning: starting the Kovo Colima profile "${COLIMA_PROFILE}"`)
   const env = kovoEnv(ctx, paths)
   const start = await run(ctx, paths.colima, ['start', '--profile', COLIMA_PROFILE], { env, timeoutMs: COLIMA_START_TIMEOUT_MS })
@@ -313,8 +392,10 @@ export async function ensureRunning(ctx) {
     const tail = start.stderr.trim().split('\n').slice(-3).join('\n') || `exit ${start.code}`
     return blocked(paths, `Starting the Kovo Colima VM failed (exit ${start.code}):\n${tail}`)
   }
-  return (await findWorkingEngine(ctx, paths, await availableClis(ctx, paths)))
-    ?? blocked(paths, `Colima started but Docker at ${paths.kovoSocket} does not answer.`)
+  const started = await probeEngine(ctx, paths, await availableClis(ctx, paths))
+  if (started.kind === 'ready') return started
+  if (started.kind === 'needs_buildx') return repairBuildx(ctx, paths, PINNED_ASSETS, started)
+  return blocked(paths, `Colima started but Docker at ${paths.kovoSocket} does not answer.`)
 }
 
 /** Download, SHA-256 verify, then place one asset. Returns null on success, else a human-readable failure. */
@@ -353,6 +434,58 @@ async function installAsset(ctx, paths, asset) {
   return res.kind === 'extracted' ? null : `extracting ${asset.id} into ${dest} failed: ${firstLine(res.reason)}`
 }
 
+/**
+ * Download and place `assets` in order, skipping one whose marker (and raw target) already exists. Returns null on
+ * success, else the first failure in plain words; nothing is placed from a download that fails its SHA-256 check.
+ * @param {RuntimeCtx} ctx @param {MacPaths} paths @param {PinnedAsset[]} assets @returns {Promise<string | null>}
+ */
+async function installAssets(ctx, paths, assets) {
+  await ctx.fs.mkdir(paths.downloads, { recursive: true })
+  for (const asset of assets) {
+    const target = asset.layout.kind === 'raw' ? join(asset.dest(paths), asset.layout.name) : null
+    const marker = join(paths.downloads, `${asset.id}-${asset.version}-${asset.sha256.slice(0, 12)}.ok`)
+    if ((await exists(ctx, marker)) && (target === null || (await exists(ctx, target)))) {
+      log(ctx, `${asset.id} ${asset.version} already installed`)
+      continue
+    }
+    const failure = await installAsset(ctx, paths, asset)
+    if (failure) return failure
+    await ctx.fs.writeFile(marker, `${asset.url}\n`)
+  }
+  return null
+}
+
+/**
+ * The user's engine answers but no client Kovo can run has a working buildx: install Kovo's pinned buildx (and
+ * compose) into Kovo's docker config dir, then probe again; the user's client now runs with `--config` = that dir and
+ * the same `--host` endpoint. Ready only when `docker buildx version` runs, else blocked with the reason.
+ * @param {RuntimeCtx} ctx @param {MacPaths} paths @param {Record<MacArch, PinnedAsset[]>} assets
+ * @param {Extract<EngineProbe, { kind: 'needs_buildx' }>} found
+ * @returns {Promise<Ready | Blocked>}
+ */
+async function repairBuildx(ctx, paths, assets, found) {
+  const { source, host } = found.endpoint
+  log(ctx, `${source} (${host}): installing Kovo's pinned docker buildx v${BUILDX_VERSION} into ${paths.plugins}`)
+  const arch = await hardwareArch(ctx)
+  const failure = await installAssets(ctx, paths, assets[arch].filter(a => CLIENT_PLUGIN_IDS.has(a.id)))
+  if (failure) return blocked(paths, `Installing docker buildx for ${source} failed: ${failure}.`)
+  const again = await probeEngine(ctx, paths, await availableClis(ctx, paths))
+  switch (again.kind) {
+    case 'ready':
+      return again
+    case 'needs_buildx':
+      return blocked(
+        paths,
+        `Kovo installed docker buildx v${BUILDX_VERSION} into ${paths.plugins}, but \`docker buildx version\` still fails ` +
+          `through the docker client for ${again.endpoint.source} (${again.endpoint.host}).`,
+      )
+    case 'none':
+      return blocked(paths, `Docker at ${host} (${source}) stopped answering while Kovo installed docker buildx.`)
+    default:
+      throw new Error(`unknown engine probe ${JSON.stringify(again)}`)
+  }
+}
+
 const RETRY_SETUP = { title: 'Retry the macOS sandbox setup (resumes where it stopped)', command: RESUME_COMMAND }
 
 /** @param {MacPaths} paths @param {string} reason @param {Remediation} remediation @returns {Blocked} */
@@ -367,6 +500,7 @@ async function verifyBinaries(ctx, paths, env) {
     [paths.limactl, ['--version']],
     [paths.docker, ['--version']],
     [paths.docker, ['--config', paths.dockerConfig, 'compose', 'version', '--short']],
+    [paths.docker, ['--config', paths.dockerConfig, 'buildx', 'version']],
   ]
   for (const [bin, args] of checks) {
     const res = await run(ctx, bin, args, { env })
@@ -410,8 +544,9 @@ export const install = makeInstall(PINNED_ASSETS)
 async function installWith(ctx, assets) {
   const paths = macPaths(ctx)
   log(ctx, `install: start (log: ${paths.logFile})`)
-  const existing = await findWorkingEngine(ctx, paths, await availableClis(ctx, paths))
-  if (existing) return existing
+  const existing = await probeEngine(ctx, paths, await availableClis(ctx, paths))
+  if (existing.kind === 'ready') return existing
+  if (existing.kind === 'needs_buildx') return repairBuildx(ctx, paths, assets, existing)
 
   const mac = await macosVersion(ctx)
   if (mac.kind === 'unknown') return blocked(paths, `Could not read the macOS version via \`sw_vers\` (${mac.detail}).`)
@@ -419,18 +554,8 @@ async function installWith(ctx, assets) {
   const arch = await hardwareArch(ctx)
   log(ctx, `arch: ${arch}`)
 
-  await ctx.fs.mkdir(paths.downloads, { recursive: true })
-  for (const asset of assets[arch]) {
-    const target = asset.layout.kind === 'raw' ? join(asset.dest(paths), asset.layout.name) : null
-    const marker = join(paths.downloads, `${asset.id}-${asset.version}-${asset.sha256.slice(0, 12)}.ok`)
-    if ((await exists(ctx, marker)) && (target === null || (await exists(ctx, target)))) {
-      log(ctx, `${asset.id} ${asset.version} already installed`)
-      continue
-    }
-    const failure = await installAsset(ctx, paths, asset)
-    if (failure) return blocked(paths, failure)
-    await ctx.fs.writeFile(marker, `${asset.url}\n`)
-  }
+  const failure = await installAssets(ctx, paths, assets[arch])
+  if (failure) return blocked(paths, failure)
 
   const env = kovoEnv(ctx, paths)
   const binaryFailure = await verifyBinaries(ctx, paths, env)
