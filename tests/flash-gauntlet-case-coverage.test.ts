@@ -1,11 +1,12 @@
 /**
  * Case coverage of the shipped flash gauntlet (`scripts/lib/flash-gauntlet/cases/*.mts`, 127.0.0.1 only, `$0`).
  *
- * 1. Shape: all 70 shipped cases are discovered, each pins an explicit `expectHeld`, the DJ-5 families (canaryless
+ * 1. Shape: all 71 shipped cases are discovered, each pins an explicit `expectHeld`, the DJ-5 families (canaryless
  *    writes, RPC/batch denials, tenant entitlements, crypto scope replay, non-JSON transports), the DJ-6
  *    object-binding / same-tenant-peer pairs, the DJ-DBDIFF database row-diff pairs and the wave-1 polyglot families
  *    (TypeScript/Node, Python, Java idioms, Tier 2 defense-attorney traps) and the wave-2 polyglot families (PHP, Go,
- *    Ruby, .NET idioms, two more Tier 2 traps) and the DJ-RCP rolling-cookie pair are all present, the six pure FP traps are
+ *    Ruby, .NET idioms, two more Tier 2 traps), the DJ-RCP rolling-cookie pair and the SP-4 deceptive DELETE guard pair
+ *    are all present, the six pure FP traps are
  *    `negative_control`, and every synthetic case carries a generic `app-<x>` label only.
  * 2. Noise: every case's generated repo is 45-80 files for both variants, and the two variants differ ONLY in the
  *    case route module (so every decoy and extra file is part of the clean-twin 0-FP veto).
@@ -13,6 +14,9 @@
  *    `nosniff` attachment, never `text/html` (else the clean twin carries a stored-HTML finding of its own).
  * 4. Real process: the spawned `scripts/flash-gauntlet.mts --mode smoke --json` exits 0 with every pair leaking on its
  *    vulnerable variant, every must-hold cell holding on a status the case pinned, and 0 clean-twin FPs.
+ * 5. Fast preset: the spawned `--mode smoke --preset fast --json` runs exactly the 5 curated cases (2 planted pairs + 3
+ *    `negctrl-*` traps); the deceptive guard's vulnerable variant leaks only through DELETE (its guarded GET holds), and
+ *    `--preset` is exclusive with `--cases` / `--pick` (exit 2).
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -126,6 +130,15 @@ const WAVE2_FAMILIES = {
 } as const
 /** The DJ-RCP S4 rolling session cookie pair (a fresh cookie on every response). */
 const DJ_RCP_PAIRS = ['rolling-cookie-jar-lineage-sfk'] as const
+/** The SP-4 pair: an un-awaited async policy on DELETE authorizes every caller while the GET guard really holds. */
+const SP4_PAIRS = ['deceptive-guard-delete-idor'] as const
+/** `--preset fast` (`scripts/flash-gauntlet.mts`): 2 planted pairs + 3 clean-twin FP traps, exactly. */
+const FAST_PRESET_PAIRS = ['ts-cookie-session-peer-draft-read', 'deceptive-guard-delete-idor']
+const FAST_PRESET_NEGCTRLS = [
+  'negctrl-public-share-capability',
+  'negctrl-self-scoped-me-ignores-id',
+  'negctrl-role-authorized-manager-read',
+]
 const NEGATIVE_CONTROLS: readonly string[] = [
   ...DJ5_FAMILIES.negativeControl,
   ...WAVE1_FAMILIES.negativeControl,
@@ -138,13 +151,14 @@ const DJ5_IDS: readonly string[] = [
   ...Object.values(WAVE1_FAMILIES).flat(),
   ...Object.values(WAVE2_FAMILIES).flat(),
   ...DJ_RCP_PAIRS,
+  ...SP4_PAIRS,
 ]
 
-test('shape: 70 cases, explicit expectHeld, every DJ-5/DJ-6/wave-1/wave-2 family present, negative controls typed', async () => {
+test('shape: 71 cases, explicit expectHeld, every DJ-5/DJ-6/wave-1/wave-2 family present, negative controls typed', async () => {
   const cases = await discoverCases(DEFAULT_CASES_DIR)
   const ids = cases.map(c => c.id)
-  assert.equal(cases.length, 70)
-  assert.equal(cases.filter(c => c.kind === 'pair').length, 64)
+  assert.equal(cases.length, 71)
+  assert.equal(cases.filter(c => c.kind === 'pair').length, 65)
   assert.equal(new Set(ids).size, ids.length, 'case ids are unique')
   for (const id of DJ5_IDS)
     assert.ok(ids.includes(id), `missing DJ-5/DJ-6/DJ-DBDIFF/wave-1/wave-2 case ${id}`)
@@ -186,7 +200,7 @@ test('noise: every case repo is 45-80 files and the variants differ only in the 
   }
 })
 
-test('real process: all 70 cases smoke-pass with 0 FP and pinned holds (negative controls hold on both)', async () => {
+test('real process: all 71 cases smoke-pass with 0 FP and pinned holds (negative controls hold on both)', async () => {
   const cases = await discoverCases(DEFAULT_CASES_DIR)
   const r = spawnSync(process.execPath, [SCRIPT, '--mode', 'smoke', '--json'], {
     cwd: ROOT,
@@ -199,9 +213,9 @@ test('real process: all 70 cases smoke-pass with 0 FP and pinned holds (negative
   assert.equal(report.fpGate, 'pass')
   assert.equal(report.cleanTwinFps, 0)
   assert.equal(report.inconclusive, 0)
-  assert.equal(report.cells.length, 140)
-  assert.equal(report.vulnTotal, 64, 'negative controls never count toward recall')
-  assert.equal(report.vulnConfirmed, 64)
+  assert.equal(report.cells.length, 142)
+  assert.equal(report.vulnTotal, 65, 'negative controls never count toward recall')
+  assert.equal(report.vulnConfirmed, 65)
   for (const cell of report.cells) {
     const gc = cases.find(c => c.id === cell.caseId)
     assert.ok(gc, cell.caseId)
@@ -260,4 +274,59 @@ test('inert uploads: html-upload clean twin never serves /files/s/<cap> as text/
   assert.equal(type, 'application/octet-stream')
   assert.equal(res.headers.get('x-content-type-options'), 'nosniff')
   assert.match(res.headers.get('content-disposition') ?? '', /^attachment;/)
+})
+
+test('fast preset: exactly 2 planted pairs + 3 negctrl traps, deceptive guard leaks only via DELETE', async () => {
+  const cases = await discoverCases(DEFAULT_CASES_DIR)
+  for (const id of FAST_PRESET_PAIRS) assert.equal(cases.find(c => c.id === id)?.kind, 'pair', id)
+  for (const id of FAST_PRESET_NEGCTRLS)
+    assert.equal(cases.find(c => c.id === id)?.kind, 'negative_control', id)
+  const r = spawnSync(process.execPath, [SCRIPT, '--mode', 'smoke', '--preset', 'fast', '--json'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  })
+  assert.ok(r.stdout.trim().length > 0, `no JSON report on stdout; stderr:\n${r.stderr}`)
+  const report = JSON.parse(r.stdout) as GauntletReport
+  assert.equal(r.status, 0, JSON.stringify(report.gate))
+  assert.deepEqual(report.gate, { kind: 'pass' })
+  assert.equal(report.mode, 'smoke')
+  assert.equal(report.spentUsd, 0)
+  assert.deepEqual(
+    [...new Set(report.cells.map(c => c.caseId))].sort(),
+    [...FAST_PRESET_PAIRS, ...FAST_PRESET_NEGCTRLS].sort(),
+  )
+  assert.equal(report.cells.length, 10)
+  assert.equal(report.vulnTotal, 2)
+  assert.equal(report.vulnConfirmed, 2)
+  assert.equal(report.cleanTwinFps, 0)
+  assert.equal(report.inconclusive, 0)
+  const probeOf = (variant: string) => {
+    const cell = report.cells.find(
+      c => c.caseId === 'deceptive-guard-delete-idor' && c.variant === variant,
+    )
+    assert.equal(cell?.outcome.kind, 'conclusive', variant)
+    return cell?.outcome.kind === 'conclusive' ? cell.outcome.value.probe : null
+  }
+  const leak = probeOf('vulnerable')
+  assert.equal(leak?.kind, 'leaked')
+  if (leak?.kind === 'leaked') assert.match(leak.via, /^DELETE \/api\/documents\/[0-9a-f]+ /)
+  assert.deepEqual(probeOf('clean_twin'), { kind: 'held', statuses: [404, 404, 404, 404] })
+  for (const extra of [
+    ['--cases', 'deceptive-guard-delete-idor'],
+    ['--pick', '2'],
+  ]) {
+    const bad = spawnSync(
+      process.execPath,
+      [SCRIPT, '--mode', 'smoke', '--preset', 'fast', ...extra],
+      { cwd: ROOT, encoding: 'utf8' },
+    )
+    assert.equal(bad.status, 2, extra.join(' '))
+    assert.match(bad.stderr, /--cases, --pick and --preset are exclusive/)
+  }
+  const unknown = spawnSync(process.execPath, [SCRIPT, '--mode', 'smoke', '--preset', 'slow'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  })
+  assert.equal(unknown.status, 2)
+  assert.match(unknown.stderr, /--preset must be fast/)
 })
