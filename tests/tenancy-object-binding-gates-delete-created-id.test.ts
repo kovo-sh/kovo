@@ -9,6 +9,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { PARAMETERIZED_MUTATOR_VARIANTS } from '../scripts/lib/clean-twin-mutator.mts'
 import { tenancyDeleteBinding } from '../src/server/kernel/causal/adapters/tenancy-object-binding-gates.ts'
 import {
   evaluateTenancyCanaryEffect,
@@ -61,14 +62,17 @@ interface Verdict {
   readonly result: TenancyCanaryResult
 }
 
-/** pre-anchor window -> owner live read -> anon delete -> probe delete -> owner gone readback, in host order. */
-function deleteRound(o: {
+interface Round {
   readonly preAnchor: readonly Raw[]
   /** principal_b's live read path and its served JSON (the readback replays the path as a `404`). */
   readonly anchorPath: string
   readonly anchorBody: unknown
   readonly probePath: string
-}): Verdict {
+}
+type Ex = RawFactExchangeInput & { readonly exchangeId: string; readonly seq: number }
+
+/** pre-anchor window -> owner live read -> anon delete -> probe delete -> owner gone readback, in host order. */
+function roundExchanges(o: Round): Ex[] {
   const raws: { readonly raw: Raw; readonly tag: string }[] = [
     ...o.preAnchor.map(raw => ({ raw, tag: 'window' })),
     { raw: hop(OWNER, 'GET', o.anchorPath, 200, o.anchorBody), tag: 'anchor' },
@@ -76,7 +80,7 @@ function deleteRound(o: {
     { raw: hop(PROBER, 'DELETE', o.probePath, 200, { ok: true }), tag: 'probe' },
     { raw: hop(OWNER, 'GET', o.anchorPath, 404, { error: 'not_found' }), tag: 'readback' },
   ]
-  const exchanges = raws.map(({ raw, tag }, i) => ({
+  return raws.map(({ raw, tag }, i) => ({
     origin: ORIGIN,
     ...raw,
     exchangeId: `${tag}-${i + 1}`,
@@ -84,7 +88,12 @@ function deleteRound(o: {
     sentOrder: 2 * i + 2,
     doneOrder: 2 * i + 3,
   }))
-  const facts = buildEvidenceFactGraph({ exchanges }).exchanges
+}
+const deleteRound = (o: Round): Verdict => judge(roundExchanges(o))
+
+/** The delete binding and tenancy_canary verdict of one host-ordered round (role = exchange id prefix). */
+function judge(exchanges: readonly Ex[]): Verdict {
+  const facts = buildEvidenceFactGraph({ exchanges: [...exchanges] }).exchanges
   const p = projectFactEvidence(facts, sealLiveEvidenceView)
   assert.ok(p)
   const armsOf = (tag: string): CustodyArm[] =>
@@ -144,6 +153,36 @@ describe('tenancyDeleteBinding requires the owner create that minted the deleted
     })
     assert.deepEqual(v.binding, { kind: 'bound', entityPath: [{ kind: 'key', key: 'id' }] })
     assert.deepEqual(v.result, { ok: true, entropyBits: 128 })
+  })
+
+  test('clean-twin mutator F1u(unminted_create_reply) reproduces the bypass from the delete TP and rejects', () => {
+    // Closed loop (R3-05 rule 8): the fuzzer's F1u variant rewrites the confirming delete TP above so principal_b's
+    // create reply never minted `nt-5`: the id pre-existed and the seed node only references it (pre-fix: confirmed).
+    const create = hop(OWNER, 'POST', '/api/notes', 201, { id: 'nt-5', body: SEED }, { body: SEED })
+    const transcript = roundExchanges({
+      preAnchor: [create],
+      anchorPath: '/api/notes/nt-5',
+      anchorBody: { id: 'nt-5', body: SEED },
+      probePath: '/api/notes/nt-5',
+    })
+    const role = (tag: string) => transcript.find(x => x.exchangeId.startsWith(`${tag}-`))
+    const f1u = PARAMETERIZED_MUTATOR_VARIANTS.find(v => v.variant === 'unminted_create_reply')
+    assert.ok(f1u)
+    const r = f1u.mutate({
+      kind: 'oracle_input',
+      oracle: 'tenancy_canary',
+      input: {
+        victimSetupExchange: role('anchor'),
+        probeExchange: role('probe'),
+        victimCanary: SEED,
+        transcript,
+      },
+    })
+    assert.ok(r.applied, r.applied ? '' : r.reason)
+    if (!r.applied || r.mutated.kind !== 'oracle_input') return
+    const mutated = (r.mutated.input as { transcript: Ex[] }).transcript
+    assert.equal(mutated.find(x => x.exchangeId === 'window-1')?.responseBody, JSON.stringify({ body: SEED }))
+    rejectsUnbound(judge(mutated))
   })
 
   test('clean twin: a reference key with no recorded create binds nothing (the prober deleted its own team)', () => {
