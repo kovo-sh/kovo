@@ -3,7 +3,8 @@
  * (`--local-lab --origin <url>`), where the run booted no lab stack.
  *
  * - `LabAttachForkRouter` reads the fork template from the running primary (the container publishing the origin's
- *   port), forks SQLite (shared named volume) and Postgres (attached DB container) universes, and launches each fork
+ *   port), forks SQLite (a per-fork clone of the primary's named volume, however deep the file sits in it) and
+ *   Postgres (attached DB container, every reached sibling DB atomically) universes, and launches each fork
  *   hardened: `--cap-drop ALL`, `no-new-privileges`, non-root numeric user, the compose network (never `host`),
  *   `--publish 127.0.0.1:0:<port>`, no `docker.sock`, admitted by `assertSandboxRuleArgv`.
  * - An unforkable engine is `engine_unforkable` (the engine never runs a container); teardown reaps the container
@@ -25,8 +26,10 @@ import {
   labRunAttachScope,
 } from '../src/server/runtime/lab/lab-attach-fork.ts'
 import type { LabRunSensorContainers } from '../src/server/runtime/lab/lab-run-ext-services.ts'
+import type { LabForkLiveDbDiscovery } from '../src/server/runtime/lab/lab-fork-router.ts'
 import type {
   LabUniverseForkHandle,
+  LabUniverseMembers,
   LabUniversePort,
 } from '../src/server/runtime/lab/lab-runner-types.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
@@ -131,20 +134,23 @@ function fakeEngine(primary: PrimaryShape, forkHostPort: number, opts: EngineOpt
 }
 
 function fakeUniverse(
-  fork: DbConnection,
+  fork: DbConnection | LabUniverseMembers,
   start: 'warm' | 'engine_unforkable' = 'warm',
 ): {
   port: Pick<LabUniversePort, 'start' | 'checkout' | 'disposeRun'>
   drops: string[]
   disposedRuns: string[]
+  started: (readonly DbConnection[])[]
 } {
   const drops: string[] = []
   const disposedRuns: string[] = []
-  const backend = fork.engine === 'sqlite' ? 'sqlite_tmpfs' : 'postgres_template'
+  const started: (readonly DbConnection[])[] = []
+  const connections: LabUniverseMembers = 'engine' in fork ? [fork] : fork
+  const backend = connections[0].engine === 'sqlite' ? 'sqlite_tmpfs' : 'postgres_template'
   const handle: LabUniverseForkHandle = {
     forkId: 'fork-00112233aabbccdd',
     backend,
-    connections: [fork],
+    connections,
     dispose: async () => {
       drops.push(handle.forkId)
     },
@@ -152,11 +158,14 @@ function fakeUniverse(
   return {
     drops,
     disposedRuns,
+    started,
     port: {
-      start: async () =>
-        start === 'warm'
+      start: async (_runId, live) => {
+        started.push(live)
+        return start === 'warm'
           ? { kind: 'warm', backend, standby: 1 }
-          : { kind: 'unsupported', reason: 'engine_unforkable' },
+          : { kind: 'unsupported', reason: 'engine_unforkable' }
+      },
       checkout: () => ({ kind: 'forked', handle, checkoutMs: 0, backend }),
       disposeRun: async runId => {
         disposedRuns.push(runId)
@@ -168,7 +177,7 @@ function fakeUniverse(
 function harness(
   t: TestContext,
   engine: ReturnType<typeof fakeEngine>,
-  live: DbConnection | readonly DbConnection[],
+  live: DbConnection | readonly DbConnection[] | LabForkLiveDbDiscovery,
   universe: ReturnType<typeof fakeUniverse>,
 ) {
   const stateDir = mkdtempSync(join(tmpdir(), 'ks2-'))
@@ -180,7 +189,12 @@ function harness(
   })
   const router = new LabAttachForkRouter({
     exec: { run: (argv, signal) => engine.docker([...argv], signal) },
-    discover: async () => (Array.isArray(live) ? live : [live as DbConnection]),
+    discover: async () =>
+      Array.isArray(live)
+        ? { kind: 'discovered', conns: live }
+        : 'kind' in live
+          ? live
+          : { kind: 'discovered', conns: [live as DbConnection] },
     supervisor,
     universe: universe.port,
     healthTimeoutMs: 3_000,
@@ -250,28 +264,76 @@ test('attach fork (Postgres): hardened loopback-published fork against the forke
   assert.deepEqual(universe.disposedRuns, ['run-attach-pg'])
 })
 
-test('attach fork (Postgres): several reached sibling DBs stay ambiguous (attach redirects exactly one)', async t => {
+const REPORTS_PG: DbConnection = { ...LIVE_PG, database: 'reports' }
+const FORK_REPORTS: DbConnection = { ...LIVE_PG, database: 'kovo_fork_reports_00112233' }
+const SIBLING_ENV = [
+  'DATABASE_URL=postgres://app:pw@db:5432/appdb',
+  'REPORTS_URL=postgres://app:pw@db:5432/reports',
+]
+
+test('attach fork (Postgres sibling cluster): both reached DBs fork atomically, every DB env value rewritten', async t => {
   const engine = fakeEngine(
     {
-      env: ['DATABASE_URL=postgres://app:pw@db:5432/appdb', 'REPORTS_URL=postgres://ro@db/reports'],
+      env: SIBLING_ENV,
       user: 'node',
       mounts: [],
-      networks: ['app-a_backend'],
+      networks: ['app-a_frontend', 'app-a_backend'],
     },
     await healthServer(t),
   )
-  const universe = fakeUniverse(FORK_PG)
-  const h = harness(t, engine, [LIVE_PG, { ...LIVE_PG, database: 'reports' }], universe)
-  assert.deepEqual(
-    await h.router.portFor('run-attach-multi', ORIGIN).fork(AbortSignal.timeout(4_000)),
-    { kind: 'unavailable', reason: 'db_connections_ambiguous' },
-  )
-  assert.ok(!engine.calls.some(argv => argv[0] === 'run'), 'no fork launched')
-  assert.deepEqual(universe.drops, [])
+  const universe = fakeUniverse([FORK_PG, FORK_REPORTS])
+  const h = harness(t, engine, [LIVE_PG, REPORTS_PG], universe)
+  const outcome = await h.router.portFor('run-attach-multi', ORIGIN).fork(AbortSignal.timeout(4_000))
+  assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
+  if (outcome.kind !== 'forked') return
+  assert.deepEqual(universe.started, [[LIVE_PG, REPORTS_PG]], 'one universe over the whole tuple')
+  assert.deepEqual(outcome.fork.connections, [FORK_PG, FORK_REPORTS])
+  const run = engine.calls.find(argv => argv[0] === 'run')
+  assert.ok(run)
+  assertHardened(run)
+  // The one network the primary shares with the (single) DB server, inspected once for both sibling DBs.
+  assert.equal(run[run.indexOf('--network') + 1], 'app-a_backend')
+  assert.ok(run.includes(`DATABASE_URL=postgres://app:pw@db:5432/${FORK_PG.database}`))
+  assert.ok(run.includes(`REPORTS_URL=postgres://app:pw@db:5432/${FORK_REPORTS.database}`))
+  assert.ok(!run.some(a => a.endsWith('/appdb') || a.endsWith('/reports')), 'no live DB is named')
   await h.router.disposeRun('run-attach-multi')
+  assert.deepEqual(universe.drops, ['fork-00112233aabbccdd'])
 })
 
-test('attach fork (SQLite): VACUUM INTO sibling on the shared named volume, only the DB path rewritten', async t => {
+test('attach fork (Postgres sibling cluster) fails closed: a sibling listing gap or a short fork tuple', async t => {
+  const port = await healthServer(t)
+  const gapped = fakeEngine({ env: SIBLING_ENV, user: 'node', mounts: [], networks: ['n'] }, port)
+  const u1 = fakeUniverse([FORK_PG, FORK_REPORTS])
+  const h1 = harness(t, gapped, { kind: 'gaps', gaps: [`${DB_ID}: permission denied`] }, u1)
+  assert.deepEqual(await h1.router.portFor('run-gap', ORIGIN).fork(AbortSignal.timeout(2_000)), {
+    kind: 'unavailable',
+    reason: 'db_sibling_discovery_gap',
+  })
+  assert.deepEqual(u1.started, [], 'no universe starts over an unattested DB set')
+  assert.ok(!gapped.calls.some(a => a[0] === 'run'), 'no fork launched')
+
+  // A fork tuple that does not pair index-for-index with the live tuple is never launched.
+  const short = fakeEngine({ env: SIBLING_ENV, user: 'node', mounts: [], networks: ['n'] }, port)
+  const u2 = fakeUniverse(FORK_PG)
+  const h2 = harness(t, short, [LIVE_PG, REPORTS_PG], u2)
+  assert.deepEqual(await h2.router.portFor('run-short', ORIGIN).fork(AbortSignal.timeout(2_000)), {
+    kind: 'unavailable',
+    reason: 'db_env_unrewritable',
+  })
+  assert.ok(!short.calls.some(a => a[0] === 'run'), 'no fork launched')
+  assert.deepEqual(u2.drops, ['fork-00112233aabbccdd'], 'the DB fork is dropped')
+  await h1.router.disposeRun('run-gap')
+  await h2.router.disposeRun('run-short')
+})
+
+const forkRunOf = (calls: readonly string[][]): string[] | undefined =>
+  calls.find(argv => argv[0] === 'run' && argv[1] === '--detach')
+const mountsOf = (argv: readonly string[]): string[] =>
+  argv.flatMap((a, i) => (argv[i - 1] === '--mount' ? [a] : []))
+const helperOf = (calls: readonly string[][], entrypoint: string): string[] | undefined =>
+  calls.find(a => a[0] === 'run' && a[a.indexOf('--entrypoint') + 1] === entrypoint)
+
+test('attach fork (SQLite, named volume): the fork mounts its own clone with S_0 over the live file', async t => {
   const engine = fakeEngine(
     {
       env: ['DATABASE_URL=file:/data/app.db'],
@@ -287,15 +349,108 @@ test('attach fork (SQLite): VACUUM INTO sibling on the shared named volume, only
     .portFor('run-attach-sqlite', ORIGIN)
     .fork(AbortSignal.timeout(4_000))
   assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
-  const run = engine.calls.find(argv => argv[0] === 'run')
+  const run = forkRunOf(engine.calls)
   assert.ok(run)
   assertHardened(run)
   assert.equal(run[run.indexOf('--user') + 1], '1000:1000')
-  assert.ok(run.includes('type=volume,source=app-a_data,target=/data'))
-  assert.ok(run.includes(`DATABASE_URL=file:${FORK_SQLITE.file}`))
+  const [clone] = mountsOf(run)
+  assert.match(clone ?? '', /^type=volume,source=kovo-lab-vol-runattachsql-fork-[0-9a-f]{8},target=\/data$/)
+  assert.ok(!run.some(a => a.includes('app-a_data')), 'the live data volume is never mounted')
+  assert.ok(run.includes('DATABASE_URL=file:/data/app.db'), 'the env rides verbatim')
   assert.ok(!engine.calls.some(a => a[0] === 'exec'), 'a numeric Config.User needs no exec')
   await h.router.disposeAll()
   assert.equal(readLabRunRecord(h.stateDir, 'run-attach-sqlite'), null)
+})
+
+test('attach fork (SQLite nested in a named volume, code-configured): exact volume clone, cloned volume reaped', async t => {
+  const live: DbConnection = { engine: 'sqlite', container: PRIMARY_ID, file: '/var/lib/app/sub/app.db' }
+  const fork: DbConnection = { ...live, file: '/var/lib/app/sub/kovo-fork-00112233aabbccdd.sqlite' }
+  const engine = fakeEngine(
+    {
+      env: ['NODE_ENV=production'],
+      user: '1000:1000',
+      mounts: [
+        { Type: 'volume', Name: 'app-a_state', Destination: '/var/lib/app', RW: true },
+        { Type: 'bind', Source: '/srv/checkout/app-a', Destination: '/srv/app', RW: false },
+      ],
+      networks: ['app-a_default'],
+    },
+    await healthServer(t),
+  )
+  const universe = fakeUniverse(fork)
+  const h = harness(t, engine, live, universe)
+  const outcome = await h.router.portFor('run-nested', ORIGIN).fork(AbortSignal.timeout(4_000))
+  assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
+  if (outcome.kind !== 'forked') return
+  const create = engine.calls.find(a => a[0] === 'volume' && a[1] === 'create')
+  assert.ok(create)
+  const cloneName = create.at(-1)!
+  assert.ok(create.includes('dev.kovo.role=fork') && create.includes('dev.kovo.run=run-nested'))
+  assert.ok(
+    readLabRunRecord(h.stateDir, 'run-nested')?.volumes.includes(cloneName),
+    'the clone is named write-ahead',
+  )
+  // The clone copies the live volume read-only, rooted at the volume target (not the file's own dir).
+  const cp = helperOf(engine.calls, 'cp')
+  assert.ok(cp)
+  assertSandboxRuleArgv(cp, 'lab')
+  assert.deepEqual(mountsOf(cp), [
+    'type=volume,source=app-a_state,target=/kovo-baseline,readonly',
+    `type=volume,source=${cloneName},target=/var/lib/app`,
+  ])
+  assert.equal(cp[cp.indexOf('--network') + 1], 'none')
+  const rm = helperOf(engine.calls, 'rm')
+  const mv = helperOf(engine.calls, 'mv')
+  assert.deepEqual(rm?.slice(-4), ['--', `${live.file}-wal`, `${live.file}-shm`, `${live.file}-journal`])
+  assert.deepEqual(mv?.slice(-3), ['--', fork.file, live.file])
+  assert.ok(mountsOf(mv ?? []).every(m => m.startsWith(`type=volume,source=${cloneName},`)))
+
+  const run = forkRunOf(engine.calls)
+  assert.ok(run)
+  assertHardened(run)
+  assert.deepEqual(mountsOf(run), [
+    `type=volume,source=${cloneName},target=/var/lib/app`,
+    'type=bind,source=/srv/checkout/app-a,target=/srv/app,readonly',
+  ])
+  assert.ok(!run.some(a => a.includes('app-a_state')), 'the live data volume is never mounted')
+  assert.deepEqual(
+    run.filter((_, i) => run[i - 1] === '--env'),
+    ['NODE_ENV=production'],
+    'zero env keys rewritten: the env rides verbatim',
+  )
+  assert.deepEqual(outcome.fork.connections, [fork])
+
+  await outcome.fork.dispose()
+  const reap = engine.calls.findIndex(a => a[0] === 'container' && a[1] === 'rm')
+  const drop = engine.calls.findIndex(a => a[0] === 'volume' && a[1] === 'rm' && a.includes(cloneName))
+  assert.ok(reap >= 0 && drop > reap, 'the container is reaped before its cloned volume is removed')
+  assert.equal(readLabRunRecord(h.stateDir, 'run-nested'), null, 'the record is cleared')
+  assert.deepEqual(universe.drops, ['fork-00112233aabbccdd'])
+  await h.router.disposeRun('run-nested')
+})
+
+test('attach fork (SQLite named volume) fails closed: a more specific bind shadows the volume at the live dir', async t => {
+  const engine = fakeEngine(
+    {
+      env: ['NODE_ENV=production'],
+      user: '1000:1000',
+      mounts: [
+        { Type: 'volume', Name: 'app-a_data', Destination: '/', RW: true },
+        SHARED_DATA_BIND,
+      ],
+      networks: ['app-a_default'],
+    },
+    await healthServer(t),
+    { snapshot: sqliteImage() },
+  )
+  const universe = fakeUniverse(FORK_SQLITE)
+  const h = harness(t, engine, LIVE_SQLITE, universe)
+  assert.deepEqual(await h.router.portFor('run-shadow', ORIGIN).fork(AbortSignal.timeout(2_000)), {
+    kind: 'unavailable',
+    reason: 'db_env_unrewritable',
+  })
+  assert.ok(!engine.calls.some(a => a[0] === 'volume'), 'no clone of a volume the file is not on')
+  assert.ok(!engine.calls.some(a => a[0] === 'run'), 'never launched beside the live file')
 })
 
 test('attach fork fails closed: engine_unforkable, root-owned SQLite, and a primary docker.sock bind', async t => {
@@ -607,7 +762,7 @@ const PG_SHAPE: PrimaryShape = {
 }
 const OTHER_PG: DbConnection = { ...LIVE_PG, container: 'e'.repeat(64), database: 'analytics' }
 
-test('attach fork (multi-DB Postgres): the one DB the env reaches is selected; two reached stay ambiguous', async t => {
+test('attach fork (multi-DB Postgres): the DBs the env reaches are selected; same-named or mixed stay ambiguous', async t => {
   const port = await healthServer(t)
   const one = fakeEngine(PG_SHAPE, port)
   const h1 = harness(t, one, [OTHER_PG, LIVE_PG], fakeUniverse(FORK_PG))
@@ -625,16 +780,19 @@ test('attach fork (multi-DB Postgres): the one DB the env reaches is selected; t
     kind: 'unavailable',
     reason: 'db_connections_ambiguous',
   })
-  // The env names both DBs: redirecting one would leave the other live DB reachable.
+  // The env names both DBs (two servers): both are redirected atomically, never just one.
   const twoNamed = fakeEngine(
     { ...PG_SHAPE, env: [...PG_SHAPE.env, 'ANALYTICS_URL=postgres://app:pw@db2:5432/analytics'] },
     port,
   )
-  const h3 = harness(t, twoNamed, [LIVE_PG, OTHER_PG], fakeUniverse(FORK_PG))
-  assert.deepEqual(await h3.router.portFor('run-m3', ORIGIN).fork(AbortSignal.timeout(2_000)), {
-    kind: 'unavailable',
-    reason: 'db_connections_ambiguous',
-  })
+  const forkAnalytics: DbConnection = { ...OTHER_PG, database: 'kovo_fork_analytics_0011' }
+  const h3 = harness(t, twoNamed, [LIVE_PG, OTHER_PG], fakeUniverse([FORK_PG, forkAnalytics]))
+  const both3 = await h3.router.portFor('run-m3', ORIGIN).fork(AbortSignal.timeout(4_000))
+  assert.equal(both3.kind, 'forked', JSON.stringify(both3))
+  const run3 = twoNamed.calls.find(a => a[0] === 'run')
+  assert.ok(run3?.includes(`DATABASE_URL=postgres://app:pw@db:5432/${FORK_PG.database}`))
+  assert.ok(run3?.includes(`ANALYTICS_URL=postgres://app:pw@db2:5432/${forkAnalytics.database}`))
+  await h3.router.disposeRun('run-m3')
   // A SQLite DB among several is reachable without any env value: ambiguous.
   const mixed = fakeEngine(PG_SHAPE, port)
   const h4 = harness(t, mixed, [LIVE_PG, LIVE_SQLITE], fakeUniverse(FORK_PG))
@@ -642,6 +800,6 @@ test('attach fork (multi-DB Postgres): the one DB the env reaches is selected; t
     kind: 'unavailable',
     reason: 'db_connections_ambiguous',
   })
-  for (const engine of [both, twoNamed, mixed])
+  for (const engine of [both, mixed])
     assert.ok(!engine.calls.some(a => a[0] === 'run'), 'an ambiguous stack never launches')
 })

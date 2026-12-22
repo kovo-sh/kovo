@@ -35,6 +35,7 @@ import {
 } from '../sandbox/container-supervisor-reaper.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import { discoverKovoLabDbConnections } from './lab-db-scope-kovo.ts'
+import type { KovoLabDbScope } from './lab-db-scope-kovo.ts'
 import { expandPostgresSiblingDatabases } from './lab-db-postgres-siblings.ts'
 import {
   carriesComponent,
@@ -313,7 +314,7 @@ export function rewriteForkDbEnv(input: {
 }
 
 /** Index-aligned `(live_i, fork_i)` pairs of one universe tuple, or null when the tuple shapes differ. */
-function forkDbPairs(
+export function forkDbPairs(
   live: LabUniverseMembers,
   forks: LabUniverseMembers,
 ): readonly [LabForkDbPair, ...LabForkDbPair[]] | null {
@@ -444,15 +445,16 @@ export type LabForkLiveDbDiscovery =
   | { readonly kind: 'gaps'; readonly gaps: readonly string[] }
 
 /**
- * The run's own lab DBs: every container stamped `dev.kovo.run=<runId>` (`kovo_lab` discovery scope), each Postgres
- * server expanded to its sibling databases (`expandPostgresSiblingDatabases`); any listing gap fails closed.
+ * A fork's candidate live DBs in `scope`: a booted run's own lab DBs (`kovo_lab`: every container stamped
+ * `dev.kovo.run=<runId>`) or an attached stack's (`attach_origin`), each Postgres server expanded to its sibling
+ * databases (`expandPostgresSiblingDatabases`); any listing gap fails closed.
  */
 export async function discoverLabForkLiveDbs(
   exec: DbPlantExecutor,
-  runId: string,
+  scope: KovoLabDbScope,
   signal: AbortSignal,
 ): Promise<LabForkLiveDbDiscovery> {
-  const conns = await discoverKovoLabDbConnections(exec, { kind: 'kovo_lab', runId }, signal)
+  const conns = await discoverKovoLabDbConnections(exec, scope, signal)
   const expanded = await expandPostgresSiblingDatabases(conns, exec, signal)
   return expanded.gaps.length > 0
     ? { kind: 'gaps', gaps: expanded.gaps }

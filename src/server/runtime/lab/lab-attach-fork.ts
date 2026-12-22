@@ -8,44 +8,78 @@
  *     volume / bind mounts, compose networks and the container port behind the origin. The primary's user is resolved
  *     to a numeric `uid:gid` (`Config.User`, else `exec id -u` / `id -g`); a root primary forks as the unprivileged
  *     lab user, which cannot share a root-owned SQLite file (`sqlite_root_owned`).
- *   - DB: the attached stack's ONE live DB freezes into the shared universe pool (`LabUniversePort`): Postgres forks
- *     `CREATE DATABASE ... TEMPLATE` on the attached DB container, SQLite `VACUUM INTO` a sibling file on the primary's
- *     named data volume, or (a tmpfs / bind / rootfs data dir of the primary itself) a sibling snapshot streamed out
- *     over `exec base64` into a private `<stateDir>/attach-sqlite-forks/<forkId>` host dir the fork bind-mounts at
- *     `/kovo-sqlite-fork` (`lab-attach-sqlite-stage.ts`); a foreign SQLite container stays `sqlite_tmpfs_unshareable`.
+ *   - DB: the attached stack's live DBs (each Postgres server expanded to its sibling databases; a listing gap is
+ *     `db_sibling_discovery_gap`) are narrowed to those the primary's env reaches ({@link selectForkDbConnections})
+ *     and freeze as ONE tuple into the shared universe pool (`LabUniversePort`): Postgres forks
+ *     `CREATE DATABASE ... TEMPLATE` per DB on the attached DB containers (every reached sibling redirected
+ *     atomically); SQLite `VACUUM INTO` a sibling file. A SQLite file on a writable named volume of the primary (at
+ *     any depth beneath its target) forks into a per-fork clone of that volume with `S_0` moved over the live file
+ *     path (`lab-fork-volume-clone.ts`; the env rides verbatim); a tmpfs / bind / rootfs data dir of the primary
+ *     itself streams its sibling snapshot out over `exec base64` into a private
+ *     `<stateDir>/attach-sqlite-forks/<forkId>` host dir the fork bind-mounts at `/kovo-sqlite-fork`
+ *     (`lab-attach-sqlite-stage.ts`); a foreign SQLite container stays `sqlite_tmpfs_unshareable`.
  *     MySQL / MariaDB are `engine_unforkable` (never a live-DB fallback). Only the DB env is
- *     rewritten ({@link rewriteForkDbEnv}), failing closed on any value that could still reach the live DB.
+ *     rewritten ({@link rewriteForkDbEnv}), failing closed on any value that could still reach a live DB.
  *   - Container: `--cap-drop ALL`, `no-new-privileges`, a non-root numeric `--user`, the stack's own compose network
  *     (never `host`; no live alias), `--publish 127.0.0.1:0:<port>` (an ephemeral loopback host port), zero compose
  *     labels, every argv admitted by `assertSandboxRuleArgv` (a primary's `docker.sock` bind is refused, never copied).
  *     Each fork container is named in a supervisor write-ahead record (network `''`: the operator network is never
  *     removed) before `docker run`, so `ContainerSupervisor.recoverAll` reaps it after a crash.
  *   - Teardown (a fork's `dispose`, `disposeRun`, `disposeAll`, a failed launch) reaps the container through the
- *     supervisor, drops the DB fork, and `disposeRun` drops the run's universe (`S_0` + standby) too.
+ *     supervisor, then removes its cloned volume (named write-ahead too), drops the DB fork, and `disposeRun` drops the run's universe (`S_0` + standby) too.
  */
 import { randomBytes } from 'node:crypto'
 import { posix } from 'node:path'
 import { assertNever } from '../../../shared/run-status.ts'
 import { waitForHealthCheck, DEFAULT_UNPRIVILEGED_LAB_USER } from '../../lab-proxy.ts'
-import {
-  readLabRunRecord,
-  removeLabRunRecord,
-  writeLabRunRecord,
-} from '../sandbox/container-supervisor.ts'
 import type { ContainerSupervisor } from '../sandbox/container-supervisor.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
-import { discoverKovoLabDbConnections } from './lab-db-scope-kovo.ts'
-import { rewriteForkDbEnv, selectForkDbConnections, untilAborted } from './lab-fork-router.ts'
+import {
+  attachPrimaryData,
+  buildAttachForkRunArgs,
+  forgetAttachForkArtifact,
+  liveDirOf,
+  writeAheadAttachFork,
+} from './lab-attach-fork-launch.ts'
+import type {
+  AttachForkTemplate,
+  AttachForkVolumeMount,
+  AttachMount,
+  PrimaryUser,
+  StagedForkMount,
+} from './lab-attach-fork-launch.ts'
+import {
+  discoverLabForkLiveDbs,
+  forkDbPairs,
+  rewriteForkDbEnv,
+  selectForkDbConnections,
+  untilAborted,
+} from './lab-fork-router.ts'
 import type {
   LabForkDbEnvLaunch,
+  LabForkDbPair,
+  LabForkLiveDbDiscovery,
   LabForkOutcome,
   LabForkPort,
   LabForkUnavailableReason,
   LabForkUniverse,
 } from './lab-fork-router.ts'
+import {
+  copyIntoLabVolumeClone,
+  createLabVolumeClone,
+  installForkSqliteSnapshot,
+  labVolumeCloneLabels,
+  removeForkVolume,
+} from './lab-fork-volume-clone.ts'
+import { labDataVolumeName } from './lab-proxy-container-args.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
-import type { LabPrimaryData } from './lab-runner-base.ts'
-import type { LabUniverseForkHandle, LabUniversePort } from './lab-runner-types.ts'
+import type { DockerRunner } from './lab-proxy-spec.ts'
+import type { LabPrimaryData, LabPrimaryVolume } from './lab-runner-base.ts'
+import type {
+  LabUniverseForkHandle,
+  LabUniverseMembers,
+  LabUniversePort,
+} from './lab-runner-types.ts'
 import {
   ATTACH_SQLITE_FORK_MOUNT,
   attachSqliteForkDir,
@@ -56,8 +90,8 @@ import {
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 import { isAttachableOrigin, resolveAttachContainersByOrigin } from './target-log-reader.ts'
 
-/** The env launches an attach fork admits (it never clones a booted primary's data volume). */
-type AttachForkDbEnvLaunch = Exclude<LabForkDbEnvLaunch, { readonly kind: 'exact_volume_clone' }>
+/** Teardown runs after the run's lifetime may have aborted: volume removal is never cut short by it. */
+const TEARDOWN_SIGNAL = new AbortController().signal
 
 /**
  * Which stack a run's fork / physical-sensor bindings target: the lab this runner booted or adopted for it (`lab`), or
@@ -96,45 +130,15 @@ export async function labSensorContainers(
   }
 }
 
-type AttachMount =
-  | {
-      readonly kind: 'volume'
-      readonly name: string
-      readonly target: string
-      readonly readOnly: boolean
-    }
-  | {
-      readonly kind: 'bind'
-      readonly source: string
-      readonly target: string
-      readonly readOnly: boolean
-    }
-
-type PrimaryUser = { readonly kind: 'non_root'; readonly user: string } | { readonly kind: 'root' }
-
 /** Where the fork's SQLite file lives: in place (shared volume / Postgres) or streamed to a private host dir. */
 type AttachDbPlacement =
   | { readonly kind: 'in_place' }
   | { readonly kind: 'host_staged'; readonly snapshotFile: string; readonly hostDir: string }
 
-/** Everything one attach fork launch needs, read once from the running primary. */
-interface AttachForkTemplate {
-  readonly image: string
-  readonly primaryContainer: { readonly name: string; readonly id: string }
-  readonly env: Readonly<Record<string, string>>
-  readonly entrypoint: readonly string[]
-  readonly cmd: readonly string[]
-  readonly workdir: string
-  readonly user: PrimaryUser
-  readonly mounts: readonly AttachMount[]
-  readonly networks: readonly string[]
-  readonly internalPort: number
-}
-
 type AttachStart =
   | {
       readonly kind: 'ready'
-      readonly live: DbConnection
+      readonly live: LabUniverseMembers
       readonly template: AttachForkTemplate
       readonly network: string
       readonly forkUser: string
@@ -150,19 +154,22 @@ interface AttachRun {
   readonly inflight: Set<Promise<LabForkOutcome>>
 }
 
-/** The attached stack's candidate live DBs (the DB snapshot's `attach_origin` discovery). */
+/**
+ * The attached stack's candidate live DBs (the DB snapshot's `attach_origin` discovery), each Postgres server expanded
+ * to its sibling databases; a listing gap makes the candidate set unattestable (`db_sibling_discovery_gap`).
+ */
 export function discoverAttachLiveDbs(
   exec: DbPlantExecutor,
   origin: string,
   signal: AbortSignal,
-): Promise<readonly DbConnection[]> {
-  return discoverKovoLabDbConnections(exec, { kind: 'attach_origin', origin }, signal)
+): Promise<LabForkLiveDbDiscovery> {
+  return discoverLabForkLiveDbs(exec, { kind: 'attach_origin', origin }, signal)
 }
 
 export interface LabAttachForkDeps {
   readonly exec: DbPlantExecutor
   /** The attached stack's candidate live DBs (live: {@link discoverAttachLiveDbs}). */
-  readonly discover: (origin: string, signal: AbortSignal) => Promise<readonly DbConnection[]>
+  readonly discover: (origin: string, signal: AbortSignal) => Promise<LabForkLiveDbDiscovery>
   readonly supervisor: Pick<
     ContainerSupervisor,
     'stateDir' | 'ownerPid' | 'ownerExtraLabels' | 'removeContainerOutcome'
@@ -267,19 +274,19 @@ export class LabAttachForkRouter {
     const resolved = await resolveAttachContainersByOrigin(exec, origin, signal)
     if (resolved.kind === 'unresolved') return { kind: 'unavailable', reason: 'no_lab_target' }
     const template = await this.#inspectPrimary(resolved.server, origin, signal)
-    const conns = await this.#deps.discover(origin, signal)
-    const selected = selectForkDbConnections(conns, template.env, {})
+    const discovery = await this.#deps.discover(origin, signal)
+    if (discovery.kind === 'gaps')
+      return { kind: 'unavailable', reason: 'db_sibling_discovery_gap' }
+    const selected = selectForkDbConnections(discovery.conns, template.env, {})
     if (selected.kind === 'unavailable') return selected
-    // Attach forks redirect exactly one live DB (no per-fork multi-DB launch here).
-    if (selected.live.length !== 1)
-      return { kind: 'unavailable', reason: 'db_connections_ambiguous' }
-    const [live] = selected.live
+    const { live } = selected
     const network = await this.#forkNetwork(template, live, signal)
     if (network === null) return { kind: 'unavailable', reason: 'attach_network_ambiguous' }
-    const primaryData = attachPrimaryData(template, live)
-    if (live.engine === 'sqlite' && template.user.kind === 'root')
+    // Several selected DBs are all Postgres (`selectForkDbConnections`): only a lone SQLite DB has primary data.
+    const primaryData = attachPrimaryData(template, live[0])
+    if (live.some(conn => conn.engine === 'sqlite') && template.user.kind === 'root')
       return { kind: 'unavailable', reason: 'sqlite_root_owned' }
-    const outcome = await universe.start(runId, [live], exec, signal)
+    const outcome = await universe.start(runId, live, exec, signal)
     if (outcome.kind !== 'warm') return { kind: 'unavailable', reason: outcome.reason }
     const forkUser =
       template.user.kind === 'non_root' ? template.user.user : DEFAULT_UNPRIVILEGED_LAB_USER
@@ -358,23 +365,29 @@ export class LabAttachForkRouter {
       : { kind: 'non_root', user: `${ids.uid}:${ids.gid}` }
   }
 
-  /** The primary's one network, else the one it shares with the live DB container; null when still ambiguous. */
+  /**
+   * The primary's one network, else the ONE network it shares with every live DB container (each DB container shares
+   * exactly one network with the primary, and it is the same one for all); null when still ambiguous.
+   */
   async #forkNetwork(
     t: AttachForkTemplate,
-    live: DbConnection,
+    live: LabUniverseMembers,
     signal: AbortSignal,
   ): Promise<string | null> {
     if (t.networks.length === 1) return t.networks[0]!
-    const inPrimary =
-      live.container === t.primaryContainer.id || live.container === t.primaryContainer.name
-    if (inPrimary) return null
-    const raw = await this.#run(
-      ['inspect', '--format', '{{json .NetworkSettings.Networks}}', live.container],
-      signal,
-    )
-    const dbNetworks = new Set(Object.keys(asRecord(JSON.parse(raw.trim()) as unknown)))
-    const shared = t.networks.filter(n => dbNetworks.has(n))
-    return shared.length === 1 ? shared[0]! : null
+    let network: string | null = null
+    for (const container of new Set(live.map(conn => conn.container))) {
+      if (container === t.primaryContainer.id || container === t.primaryContainer.name) return null
+      const raw = await this.#run(
+        ['inspect', '--format', '{{json .NetworkSettings.Networks}}', container],
+        signal,
+      )
+      const dbNetworks = new Set(Object.keys(asRecord(JSON.parse(raw.trim()) as unknown)))
+      const shared = t.networks.filter(n => dbNetworks.has(n))
+      if (shared.length !== 1 || (network !== null && network !== shared[0])) return null
+      network = shared[0]!
+    }
+    return network
   }
 
   async #forkIn(runId: string, run: AttachRun, signal: AbortSignal): Promise<LabForkOutcome> {
@@ -384,39 +397,45 @@ export class LabAttachForkRouter {
     const checkout = this.#deps.universe.checkout(runId)
     if (checkout.kind === 'unsupported') return { kind: 'unavailable', reason: checkout.reason }
     const { template } = started
-    const [forkConn] = checkout.handle.connections
+    const pairs = forkDbPairs(started.live, checkout.handle.connections)
+    if (pairs === null) {
+      await checkout.handle.dispose()
+      return { kind: 'unavailable', reason: 'db_env_unrewritable' }
+    }
     const placement = attachDbPlacement(
       started,
-      forkConn,
+      pairs,
       this.#deps.supervisor.stateDir,
       checkout.handle.forkId,
     )
-    const staged = placement.kind === 'host_staged' && forkConn.engine === 'sqlite'
+    const [head] = pairs
+    const staged =
+      placement.kind === 'host_staged' &&
+      pairs.length === 1 &&
+      head.live.engine === 'sqlite' &&
+      head.fork.engine === 'sqlite'
+    const { primaryData } = started
     const rewrite = rewriteForkDbEnv({
       env: template.env,
       extraEnv: {},
-      pairs: [
-        {
-          live: started.live,
-          fork: staged ? { ...forkConn, file: attachSqliteForkFile(forkConn.file) } : forkConn,
-        },
-      ],
+      pairs:
+        staged && head.fork.engine === 'sqlite'
+          ? [{ live: head.live, fork: { ...head.fork, file: attachSqliteForkFile(head.fork.file) } }]
+          : pairs,
       primaryData: staged
         ? {
             kind: 'host_staged',
             mountDir: ATTACH_SQLITE_FORK_MOUNT,
-            liveDir: liveDirOf(template, started.live),
+            liveDir: liveDirOf(template, head.live),
           }
-        : started.primaryData,
+        : primaryData.kind === 'volume'
+          ? { kind: 'volume_clone', volume: primaryData }
+          : primaryData,
       primaryContainer: template.primaryContainer,
     })
-    // An attach primary is never a booted volume clone, so `exact_volume_clone` cannot arise: refuse it all the same.
-    if (rewrite.kind === 'refused' || rewrite.kind === 'exact_volume_clone') {
+    if (rewrite.kind === 'refused') {
       await checkout.handle.dispose()
-      return {
-        kind: 'unavailable',
-        reason: rewrite.kind === 'refused' ? rewrite.reason : 'db_env_unrewritable',
-      }
+      return { kind: 'unavailable', reason: rewrite.reason }
     }
     const fork = await this.#launch(
       runId,
@@ -440,7 +459,7 @@ export class LabAttachForkRouter {
     run: AttachRun,
     started: Extract<AttachStart, { kind: 'ready' }>,
     handle: LabUniverseForkHandle,
-    rewrite: AttachForkDbEnvLaunch,
+    rewrite: LabForkDbEnvLaunch,
     placement: AttachDbPlacement,
     signal: AbortSignal,
   ): Promise<LabForkUniverse> {
@@ -448,16 +467,30 @@ export class LabAttachForkRouter {
     const { forkId } = handle
     const containerName = `kovo-lab-fork-${randomBytes(6).toString('hex')}`
     let named = false
+    /** The cloned data volume: named write-ahead before `volume create`, `created` once the engine made it. */
+    let clone: { readonly volume: LabPrimaryVolume; created: boolean } | undefined
     let teardown: Promise<void> | null = null
     const dispose = (): Promise<void> =>
       (teardown ??= (async () => {
         const failures: unknown[] = []
+        let containerGone = !named
         if (named) {
           try {
             const removed = await supervisor.removeContainerOutcome(undefined, runId, containerName)
             if (removed === 'retained')
               throw new Error(`lab attach fork: container ${containerName} was not removed`)
-            forgetForkContainer(supervisor, runId, containerName)
+            forgetAttachForkArtifact(supervisor, runId, { kind: 'container', name: containerName })
+            containerGone = true
+          } catch (error) {
+            failures.push(error)
+          }
+        }
+        // The clone is removed only once its container is gone; a retained one stays named for `recoverAll`.
+        if (clone !== undefined && containerGone) {
+          const { volume, created } = clone
+          try {
+            if (created) await removeForkVolume(this.#docker, volume, TEARDOWN_SIGNAL)
+            forgetAttachForkArtifact(supervisor, runId, { kind: 'volume', name: volume.volumeName })
           } catch (error) {
             failures.push(error)
           }
@@ -476,8 +509,9 @@ export class LabAttachForkRouter {
         throwAll(failures, `lab attach fork ${forkId} teardown failed`)
       })())
     try {
-      let [connection] = handle.connections
+      let stagedConnection: DbConnection | null = null
       let staged: StagedForkMount = { kind: 'none' }
+      let volume: AttachForkVolumeMount = { kind: 'live_mounts' }
       if (placement.kind === 'host_staged') {
         const hostFile = await stageAttachSqliteFork({
           exec: this.#deps.exec,
@@ -492,7 +526,7 @@ export class LabAttachForkRouter {
           rewrite.kind === 'exact_file_mount'
             ? { kind: 'file', hostFile, targetFile: rewrite.targetFile }
             : { kind: 'dir', hostDir: placement.hostDir }
-        connection = {
+        stagedConnection = {
           engine: 'sqlite',
           container: containerName,
           file:
@@ -503,16 +537,28 @@ export class LabAttachForkRouter {
       } else if (rewrite.kind === 'exact_file_mount') {
         throw new Error(`lab attach fork: ${forkId} has an exact-file DB mount but no staged file`)
       }
+      if (rewrite.kind === 'exact_volume_clone') {
+        // The fork mounts its own clone of the live data volume with `S_0` moved over the live file path.
+        const live = rewrite.volume
+        const into: LabPrimaryVolume = {
+          ...live,
+          volumeName: labDataVolumeName(runId, 'fork', randomBytes(4).toString('hex')),
+        }
+        clone = { volume: into, created: false }
+        await this.#cloneVolume(runId, started.template.image, live, clone, rewrite, signal)
+        volume = { kind: 'clone', live, cloneName: into.volumeName }
+      }
       const argv = buildAttachForkRunArgs({
         ...started,
         runId,
         containerName,
         rewrite,
         staged,
+        volume,
         owner: supervisor.ownerExtraLabels(),
       })
       assertSandboxRuleArgv(argv, 'lab')
-      writeAheadAttachFork(supervisor, runId, containerName)
+      writeAheadAttachFork(supervisor, runId, { kind: 'container', name: containerName })
       named = true
       await this.#deps.exec.run(argv, signal)
       const port = await this.#publishedPort(containerName, started.template.internalPort, signal)
@@ -523,7 +569,7 @@ export class LabAttachForkRouter {
         backend: handle.backend,
         origin,
         containerName,
-        connections: [connection],
+        connections: stagedConnection === null ? handle.connections : [stagedConnection],
         dispose,
       }
     } catch (err) {
@@ -535,6 +581,38 @@ export class LabAttachForkRouter {
       })
       throw err
     }
+  }
+
+  /** The attach executor as a `DockerRunner` (every argv admitted by the sandbox rule, as {@link #run}). */
+  readonly #docker: DockerRunner = (argv, signal) => this.#run(argv, signal ?? TEARDOWN_SIGNAL)
+
+  /**
+   * Names `clone` write-ahead, creates it labelled `role=fork`, copies the live volume into it and installs the fork's
+   * `S_0` file over the live file path (its live journals removed); `clone.created` lets teardown remove it.
+   */
+  async #cloneVolume(
+    runId: string,
+    imageName: string,
+    live: LabPrimaryVolume,
+    clone: { readonly volume: LabPrimaryVolume; created: boolean },
+    rewrite: Extract<LabForkDbEnvLaunch, { kind: 'exact_volume_clone' }>,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const { supervisor } = this.#deps
+    const into = clone.volume
+    const labels = labVolumeCloneLabels(runId, {
+      [LAB_LABELS.role]: 'fork',
+      ...supervisor.ownerExtraLabels(),
+    })
+    writeAheadAttachFork(supervisor, runId, { kind: 'volume', name: into.volumeName })
+    await createLabVolumeClone(this.#docker, { volumeName: into.volumeName, labels }, signal)
+    clone.created = true
+    const context = 'lab attach fork volume clone'
+    const copy = { into, fromVolume: live.volumeName, imageName, labels, context }
+    await copyIntoLabVolumeClone(this.#docker, copy, signal)
+    const { liveFile, forkFile } = rewrite
+    const install = { runId, forkVolume: into, imageName, liveFile, forkFile }
+    await installForkSqliteSnapshot(this.#docker, install, signal)
   }
 
   /** The ephemeral loopback host port the engine bound for the fork's `internalPort` (fail closed: exactly one). */
@@ -562,66 +640,20 @@ export class LabAttachForkRouter {
 }
 
 /**
- * The SQLite live file's data dir as shared primary data: only a named volume of the primary mounted exactly at the
- * file's directory is shareable in place (a bind mount, tmpfs or rootfs file is `none` -> host-staged).
- */
-function attachPrimaryData(t: AttachForkTemplate, live: DbConnection): LabPrimaryData {
-  if (live.engine !== 'sqlite' || t.user.kind !== 'non_root') return { kind: 'none' }
-  const dataDir = posix.dirname(live.file)
-  const volume = t.mounts.find(
-    m => m.kind === 'volume' && !m.readOnly && posix.normalize(m.target) === dataDir,
-  )
-  if (volume?.kind !== 'volume') return { kind: 'none' }
-  return {
-    kind: 'volume',
-    volumeName: volume.name,
-    volumeNonce: '',
-    dataDir,
-    baselineVolume: null,
-    user: t.user.user,
-  }
-}
-
-/** Whether mount target `target` covers absolute path `path` (the path itself or anything beneath it). */
-const mountCovers = (target: string, path: string): boolean => {
-  const t = posix.normalize(target)
-  return t === '/' || path === t || path.startsWith(`${t}/`)
-}
-
-/**
- * Whether the live SQLite file's directory (and the file itself) is the fork's own: no primary mount (volume or bind,
- * read-only included: stricter than writable-only, since mounting a file inside a host bind would create its
- * mountpoint in the shared source) covers it, so a fork bind-mounting its staged file at the exact live path keeps
- * every `-wal` / `-shm` / `-journal` sibling in its own rootfs, never beside the live primary's file.
- */
-function liveDirOf(t: AttachForkTemplate, live: DbConnection): 'fork_private' | 'shared_mount' {
-  if (live.engine !== 'sqlite' || !posix.isAbsolute(live.file)) return 'shared_mount'
-  const file = posix.normalize(live.file)
-  const dir = posix.dirname(file)
-  return t.mounts.some(m => mountCovers(m.target, dir) || mountCovers(m.target, file))
-    ? 'shared_mount'
-    : 'fork_private'
-}
-
-/** The staged SQLite fork the fork container mounts: none, the staged dir, or the staged file at the live path. */
-type StagedForkMount =
-  | { readonly kind: 'none' }
-  | { readonly kind: 'dir'; readonly hostDir: string }
-  | { readonly kind: 'file'; readonly hostFile: string; readonly targetFile: string }
-
-/**
  * A SQLite fork whose primary data dir is unshareable (no named volume at the file's dir) is host-staged when the live
  * file is the primary's own; a foreign SQLite container (or any other engine) stays in place, so its env rewrite still
  * refuses `sqlite_tmpfs_unshareable`.
  */
 function attachDbPlacement(
   started: Extract<AttachStart, { kind: 'ready' }>,
-  fork: DbConnection,
+  pairs: readonly [LabForkDbPair, ...LabForkDbPair[]],
   stateDir: string,
   forkId: string,
 ): AttachDbPlacement {
-  const { live, template, primaryData } = started
+  const { template, primaryData } = started
   const { id, name } = template.primaryContainer
+  const [{ live, fork }] = pairs
+  if (pairs.length !== 1) return { kind: 'in_place' }
   if (live.engine !== 'sqlite' || fork.engine !== 'sqlite' || primaryData.kind !== 'none')
     return { kind: 'in_place' }
   if (template.user.kind !== 'non_root') return { kind: 'in_place' }
@@ -632,111 +664,4 @@ function attachDbPlacement(
     snapshotFile: fork.file,
     hostDir: attachSqliteForkDir(stateDir, forkId),
   }
-}
-
-/** The fork's hardened `docker run` argv (every value from the inspected primary rides as one argv element). */
-function buildAttachForkRunArgs(input: {
-  readonly runId: string
-  readonly containerName: string
-  readonly template: AttachForkTemplate
-  readonly network: string
-  readonly forkUser: string
-  readonly rewrite: AttachForkDbEnvLaunch
-  /** The streamed SQLite fork snapshot's mount (its private host dir at `/kovo-sqlite-fork`, or its file). */
-  readonly staged: StagedForkMount
-  readonly owner: Record<string, string>
-}): string[] {
-  const { template: t } = input
-  const labels = {
-    [LAB_LABELS.lab]: '1',
-    [LAB_LABELS.run]: input.runId,
-    [LAB_LABELS.role]: 'fork',
-    ...input.owner,
-  }
-  const argv = ['run', '--detach', '--name', input.containerName]
-  for (const [key, value] of Object.entries(labels)) argv.push('--label', `${key}=${value}`)
-  argv.push(
-    '--cap-drop',
-    'ALL',
-    '--security-opt',
-    'no-new-privileges:true',
-    '--user',
-    input.forkUser,
-    '--network',
-    input.network,
-    '--publish',
-    `127.0.0.1:0:${t.internalPort}`,
-    '--pull',
-    'never',
-  )
-  for (const m of t.mounts) {
-    const source =
-      m.kind === 'volume' ? `type=volume,source=${m.name}` : `type=bind,source=${m.source}`
-    argv.push('--mount', `${source},target=${m.target}${m.readOnly ? ',readonly' : ''}`)
-  }
-  const { staged } = input
-  switch (staged.kind) {
-    case 'none':
-      break
-    case 'dir':
-      argv.push('--mount', `type=bind,source=${staged.hostDir},target=${ATTACH_SQLITE_FORK_MOUNT}`)
-      break
-    case 'file':
-      argv.push('--mount', `type=bind,source=${staged.hostFile},target=${staged.targetFile}`)
-      break
-    default:
-      return assertNever(staged)
-  }
-  for (const [key, value] of Object.entries(input.rewrite.env))
-    argv.push('--env', `${key}=${value}`)
-  if (t.workdir !== '') argv.push('--workdir', t.workdir)
-  const [entrypoint, ...entryArgs] = t.entrypoint
-  if (entrypoint !== undefined) argv.push('--entrypoint', entrypoint)
-  argv.push(t.image, ...entryArgs, ...t.cmd)
-  return argv
-}
-
-/** Name the fork container in the run's write-ahead record (created owner-only; network `''` is never removed). */
-function writeAheadAttachFork(
-  supervisor: Pick<ContainerSupervisor, 'stateDir' | 'ownerPid'>,
-  runId: string,
-  containerName: string,
-): void {
-  const record = readLabRunRecord(supervisor.stateDir, runId)
-  if (record !== null && record.pid !== supervisor.ownerPid)
-    throw new Error(
-      `lab attach fork: run ${runId} write-ahead record is owned by pid ${record.pid}`,
-    )
-  const now = Date.now()
-  writeLabRunRecord(supervisor.stateDir, {
-    ...(record ?? {
-      version: 1,
-      runId,
-      networkName: '',
-      containerIds: [],
-      volumes: [],
-      startedAt: now,
-    }),
-    containerNames: [...(record?.containerNames ?? []), containerName],
-    pid: supervisor.ownerPid,
-    updatedAt: now,
-  })
-}
-
-/** Drop a reaped fork container from the record; an attach-only record left with nothing to reap is removed. */
-function forgetForkContainer(
-  supervisor: Pick<ContainerSupervisor, 'stateDir' | 'ownerPid'>,
-  runId: string,
-  containerName: string,
-): void {
-  const record = readLabRunRecord(supervisor.stateDir, runId)
-  if (record === null || record.pid !== supervisor.ownerPid) return
-  const containerNames = record.containerNames.filter(n => n !== containerName)
-  const empty =
-    containerNames.length === 0 && record.volumes.length === 0 && record.networkName === ''
-  if (empty && (record.images ?? []).length === 0 && record.proxyDir === undefined) {
-    removeLabRunRecord(supervisor.stateDir, runId)
-    return
-  }
-  writeLabRunRecord(supervisor.stateDir, { ...record, containerNames, updatedAt: Date.now() })
 }

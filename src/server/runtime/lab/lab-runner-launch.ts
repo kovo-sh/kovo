@@ -26,6 +26,11 @@ import { LAB_LABELS, LabBootError, assertSafeLabImageReference } from './lab-pro
 import type { LabPrimaryVolume } from './lab-runner-base.ts'
 import type { DockerRunner, LabConfig, LabServiceSpec } from './lab-proxy-spec.ts'
 import { safeResolveUnderRoot } from './lab-runner-repo-sandbox.ts'
+import {
+  copyIntoLabVolumeClone,
+  createLabVolumeClone,
+  labVolumeCloneLabels,
+} from './lab-fork-volume-clone.ts'
 
 /** Exclusive `0600` create (`wx`: never follows or reuses an existing path) for secret-bearing lab files. */
 function writeOwnerOnlyFile(path: string, body: string): void {
@@ -265,11 +270,6 @@ export async function reapLabLaunchContainers(
   })
 }
 
-/** Wall-clock bound on the `cp -a` helper that clones a primary's baseline data volume for a patch swap. */
-const LAB_VOLUME_CLONE_TIMEOUT_MS = 120_000
-/** Read-only mount point of the baseline volume inside the clone helper. */
-const LAB_VOLUME_CLONE_SOURCE = '/kovo-baseline'
-
 /**
  * Create a fresh labelled data volume holding a copy of `fromVolume` (an unprivileged `--network none` `cp -a` helper
  * on `imageName`, run as the primary's own user) and return the primary data that mounts it. Removes its own volume
@@ -290,50 +290,15 @@ export async function cloneLabPrimaryVolume(
   if (!service) throw new Error(`No active local-lab target found for run ${runId}.`)
   const volumeNonce = randomBytes(4).toString('hex')
   const volumeName = labDataVolumeName(runId, service, volumeNonce)
-  const labels = [
-    `${LAB_LABELS.lab}=1`,
-    `${LAB_LABELS.run}=${runId}`,
-    `${LAB_LABELS.service}=${service}`,
-  ].flatMap(label => ['--label', label])
-  await deps.docker(['volume', 'create', ...labels, volumeName], signal)
-  // Mounting the fresh volume at the primary's data dir seeds the image's ownership; `cp -a` as the lab user.
-  const cloneSignal = AbortSignal.any([
-    AbortSignal.timeout(LAB_VOLUME_CLONE_TIMEOUT_MS),
-    ...(signal ? [signal] : []),
-  ])
+  const labels = labVolumeCloneLabels(runId, { [LAB_LABELS.service]: service })
+  await createLabVolumeClone(deps.docker, { volumeName, labels }, signal)
+  const into = { ...data, volumeName, volumeNonce }
   try {
-    await deps.docker(
-      [
-        'run',
-        '--rm',
-        '--pull=never',
-        '--network',
-        'none',
-        '--user',
-        data.user,
-        '--cap-drop',
-        'ALL',
-        '--security-opt',
-        'no-new-privileges',
-        '--read-only',
-        ...labels,
-        '--entrypoint',
-        'cp',
-        '--mount',
-        `type=volume,source=${fromVolume},target=${LAB_VOLUME_CLONE_SOURCE},readonly`,
-        '--mount',
-        `type=volume,source=${volumeName},target=${data.dataDir}`,
-        '--',
-        assertSafeLabImageReference(imageName, `lab volume clone "${service}"`),
-        '-a',
-        `${LAB_VOLUME_CLONE_SOURCE}/.`,
-        `${data.dataDir}/`,
-      ],
-      cloneSignal,
-    )
+    const context = `lab volume clone "${service}"`
+    await copyIntoLabVolumeClone(deps.docker, { into, fromVolume, imageName, labels, context }, signal)
   } catch (err) {
     await deps.supervisor.cleanupDockerArtifacts({ runId, volumes: [volumeName] })
     throw err
   }
-  return { ...data, volumeName, volumeNonce }
+  return into
 }
