@@ -488,17 +488,32 @@ describe('pre-enqueue scope: the worker-preflight selector (fixture repo)', () =
         ticket('agents/superseded', 'superseded', sha('4'), '2026-12-01T00:00:00Z'),
         // Failed, then a renamed re-dispatch of the same stream landed after it: closed.
         ticket('agents/fix', 'failed', sha('5'), '2026-12-01T00:00:00Z'),
-        { branch: 'agents/fix-v2', stream: 'fix-v2', slice: { base: 'fix', n: 2 }, state: 'landed', updatedAt: '2026-12-02T00:00:00Z' },
+        {
+          branch: 'agents/fix-v2',
+          stream: 'fix-v2',
+          slice: { base: 'fix', n: 2 },
+          state: 'landed',
+          updatedAt: '2026-12-02T00:00:00Z',
+        },
         // Failed AFTER its stream's earlier landing: still open.
         ticket('agents/again', 'failed', sha('6'), '2026-12-03T00:00:00Z'),
-        { branch: 'agents/again-old', slice: { base: 'again', n: 1 }, state: 'landed', updatedAt: '2026-12-02T00:00:00Z' },
+        {
+          branch: 'agents/again-old',
+          slice: { base: 'again', n: 1 },
+          state: 'landed',
+          updatedAt: '2026-12-02T00:00:00Z',
+        },
       ]
       writeFileSync(join(state, 'merge-train-queue.json'), JSON.stringify({ entries }))
       const diffed: string[] = []
-      const history = readGateFailureHistory('/nonexistent', { KOVO_STATE_DIR: state }, (_r, _b, head) => {
-        diffed.push(head)
-        return [`src/${head.slice(0, 1)}.ts`]
-      })
+      const history = readGateFailureHistory(
+        '/nonexistent',
+        { KOVO_STATE_DIR: state },
+        (_r, _b, head) => {
+          diffed.push(head)
+          return [`src/${head.slice(0, 1)}.ts`]
+        },
+      )
       assert.deepEqual(diffed, [sha('1'), sha('6')])
       assert.deepEqual(history, {
         records: [

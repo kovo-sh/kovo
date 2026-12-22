@@ -120,5 +120,8 @@ test('two concurrent appends past the read ceiling both survive the compaction (
   assert.equal(await exited, 0)
   const nodes = readHealthRows(dir, () => {}).map(r => r.node)
   assert.ok(nodes.includes('kovo-main'), 'the main append was lost')
-  assert.ok(nodes.includes('kovo-peer'), 'the concurrent peer append was lost to the compaction rename')
+  assert.ok(
+    nodes.includes('kovo-peer'),
+    'the concurrent peer append was lost to the compaction rename',
+  )
 })

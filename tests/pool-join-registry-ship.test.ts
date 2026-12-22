@@ -486,10 +486,7 @@ describe('kovo-pool-sync worker-deps repair takes the shared install lock', asyn
     return { root, home, repo, peerMarker, log, lock: join(repo, '.git', NPM_INSTALL_LOCK) }
   }
 
-  const runRepair = async (
-    t: TestContext,
-    s: ReturnType<typeof scratch>,
-  ): Promise<number | null> =>
+  const runRepair = async (t: TestContext, s: ReturnType<typeof scratch>): Promise<number | null> =>
     (
       await spawnAsync(t, 'sh', ['-c', buildWorkerDepsScript({ dir: s.repo })], {
         cwd: s.root,
@@ -527,8 +524,14 @@ describe('kovo-pool-sync worker-deps repair takes the shared install lock', asyn
     try {
       assert.equal(await runRepair(t, s), 0)
       assert.deepEqual(readFileSync(s.log, 'utf8').trim().split('\n'), ['peer_idle'])
-      assert.ok(statSync(join(s.repo, 'worker', 'node_modules', '.kovo-worker-lock.sha256')).isFile())
-      assert.throws(() => statSync(s.lock), /ENOENT/, 'repair must not leave the shared install lock behind')
+      assert.ok(
+        statSync(join(s.repo, 'worker', 'node_modules', '.kovo-worker-lock.sha256')).isFile(),
+      )
+      assert.throws(
+        () => statSync(s.lock),
+        /ENOENT/,
+        'repair must not leave the shared install lock behind',
+      )
     } finally {
       rmSync(s.root, { recursive: true, force: true })
     }

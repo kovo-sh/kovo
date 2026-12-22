@@ -70,39 +70,35 @@ export function updatePoolRegistry<T>(
   path: string,
   edit: (text: string | null) => PoolRegistryEdit<T>,
 ): T {
-  return withStateFileLockSync(
-    path,
-    'pool-registry',
-    () => {
-      const text = readPoolRegistryText(path)
-      const change = edit(text)
-      if (change.kind === 'keep') return change.result
-      loadPoolConfig({
-        env: {},
-        exists: () => true,
-        readFile: () => change.text,
-        warn: () => {},
-        includeDisabled: true,
-        includeBrokerNodes: true,
-      })
-      const mode = text === null ? 0o600 : statSync(path).mode & 0o777
-      const tmp = join(dirname(path), `.${basename(path)}.${process.pid}.tmp`)
+  return withStateFileLockSync(path, 'pool-registry', () => {
+    const text = readPoolRegistryText(path)
+    const change = edit(text)
+    if (change.kind === 'keep') return change.result
+    loadPoolConfig({
+      env: {},
+      exists: () => true,
+      readFile: () => change.text,
+      warn: () => {},
+      includeDisabled: true,
+      includeBrokerNodes: true,
+    })
+    const mode = text === null ? 0o600 : statSync(path).mode & 0o777
+    const tmp = join(dirname(path), `.${basename(path)}.${process.pid}.tmp`)
+    try {
+      const fd = openSync(tmp, 'wx', mode)
       try {
-        const fd = openSync(tmp, 'wx', mode)
-        try {
-          fchmodSync(fd, mode) // the open mode is umask-filtered; the registry keeps its exact mode
-          writeSync(fd, change.text)
-          fsyncSync(fd)
-        } finally {
-          closeSync(fd)
-        }
-        renameSync(tmp, path)
+        fchmodSync(fd, mode) // the open mode is umask-filtered; the registry keeps its exact mode
+        writeSync(fd, change.text)
+        fsyncSync(fd)
       } finally {
-        rmSync(tmp, { force: true })
+        closeSync(fd)
       }
-      return change.result
-    },
-  )
+      renameSync(tmp, path)
+    } finally {
+      rmSync(tmp, { force: true })
+    }
+    return change.result
+  })
 }
 
 /**
