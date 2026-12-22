@@ -213,7 +213,11 @@ function exchange(fields: Partial<BrokerExchangeResult>): BrokerExchangeResult {
 /** A brokered exchange the WireTap attested as a top-level document navigation (the only `documentLoad` hops). */
 function documentNav(fields: Partial<BrokerExchangeResult>): BrokerExchangeResult {
   const e = exchange(fields)
-  bindDocumentNavigation(e, { kind: 'top_level_document', method: e.method })
+  bindDocumentNavigation(
+    e,
+    { kind: 'top_level_document', method: e.method },
+    new URL(e.pathAndQuery, e.origin),
+  )
   return e
 }
 

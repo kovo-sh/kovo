@@ -65,6 +65,18 @@ export function isTokenShaped(value: string): boolean {
   return /[0-9_~+/=]/.test(value) || /[A-Z]/.test(value.slice(1)) || /\.[A-Za-z0-9]/.test(value)
 }
 
+/**
+ * True when an object / JSON key names a credential under the SAME rule the text path applies to `"key": "…"` fields
+ * (`SECRET_JSON_FIELD_RE`): `refreshToken`, `clientSecret`, `access_key`, `credentials` match; `tokenizerVersion` and
+ * `userId` do not. Object walks (clipboard, header maps) use this so they never diverge from free-text redaction.
+ */
+export function isCredentialFieldName(name: string): boolean {
+  const key = String(name ?? '').trim()
+  if (key.includes('"') || key.includes('\n')) return false
+  // `String.prototype.search` ignores the shared global regex's `lastIndex`.
+  return `"${key}":"v"`.search(SECRET_JSON_FIELD_RE) === 0
+}
+
 export function isSensitiveHttpHeaderName(name: string): boolean {
   return SENSITIVE_HTTP_HEADER_RE.test(String(name ?? '').trim())
 }

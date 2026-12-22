@@ -15,7 +15,12 @@ const HOST_INJECTED_TENANT_HEADERS: Readonly<Record<string, true>> = {
   'x-kovo-run-id': true,
 }
 
-const STATIC_ASSET_PATH_RE = /\.(?:css|js|mjs|map|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|otf)$/i
+/**
+ * Inert static-asset suffixes: a stylesheet, source map, image or font is never an action's rendered format. Script
+ * suffixes (`.js`, `.mjs`) are excluded: optional format segments (`/keys/regenerate(.:format)`) route them to the
+ * action itself.
+ */
+const INERT_ASSET_PATH_RE = /\.(?:css|map|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|otf)$/i
 export type ReadOnlyPrivilegedReason = 'privileged_mutation' | 'privileged_side_effect_get'
 
 /**
@@ -29,8 +34,10 @@ function hasPrivilegedSideEffectToken(pathAndQuery: string): boolean {
   } catch {
     /* malformed percent-encoding: judge the raw spelling */
   }
-  if (STATIC_ASSET_PATH_RE.test(decoded.split(/[?#]/, 1)[0]!)) return false
-  return hasSessionEndToken(decoded) || hasDestructiveActionToken(decoded)
+  // A session end kills the persona jar whatever suffix the route carries (`/logout.css`, `/logout;x.css`).
+  if (hasSessionEndToken(decoded)) return true
+  if (INERT_ASSET_PATH_RE.test(decoded.split(/[?#]/, 1)[0]!)) return false
+  return hasDestructiveActionToken(decoded)
 }
 
 /**

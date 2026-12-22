@@ -103,7 +103,11 @@ const documentExchange = (
     ...{ method: 'GET', origin, finalOrigin: origin, redirectOrigins: [], pathAndQuery, status },
     ...{ reqHeaders: {}, respHeaders: location === null ? {} : { location } },
   } as unknown as BrokerExchangeResult
-  bindDocumentNavigation(e, { kind: 'top_level_document', method: 'GET' })
+  bindDocumentNavigation(
+    e,
+    { kind: 'top_level_document', method: 'GET' },
+    new URL(pathAndQuery, origin),
+  )
   return e
 }
 
