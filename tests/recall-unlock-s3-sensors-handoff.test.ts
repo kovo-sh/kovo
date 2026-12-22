@@ -248,7 +248,10 @@ async function scanHandoff(
   try {
     if (handoff.kind === 'opened')
       await runner.bindExternalServices(
-        runId, handoff.binding, labRunAttachScope(false, ORIGIN), new AbortController().signal,
+        runId,
+        handoff.binding,
+        labRunAttachScope(false, ORIGIN),
+        new AbortController().signal,
       )
     return { planes: runner.extPlaneCapturesFor(runId).kind, runner }
   } finally {

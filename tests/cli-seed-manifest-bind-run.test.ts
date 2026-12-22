@@ -177,7 +177,12 @@ test('scan CLI --seed-manifest: bindRun hands the rehydrated IdP alias to the ru
     const seed = await openSeed(t, runner, gen)
     assert.equal(seed.generation.bootGenerationId, BOOT_ID)
     const runId = `run-${randomUUID()}`
-    await seed.bindRun(runId, runner, labRunAttachScope(false, ORIGIN), new AbortController().signal)
+    await seed.bindRun(
+      runId,
+      runner,
+      labRunAttachScope(false, ORIGIN),
+      new AbortController().signal,
+    )
     assert.deepEqual(
       runner
         .extResolverFor(runId)

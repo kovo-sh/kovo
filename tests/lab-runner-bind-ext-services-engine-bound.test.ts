@@ -10,7 +10,10 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { LabRunner, type DockerRunner } from '../src/server/lab-runner.ts'
 import { labRunAttachScope } from '../src/server/runtime/lab/lab-attach-fork.ts'
-import type { LabExtPlaneCapturePort, LabRunExtServicesBinding } from '../src/server/runtime/lab/lab-run-ext-services.ts'
+import type {
+  LabExtPlaneCapturePort,
+  LabRunExtServicesBinding,
+} from '../src/server/runtime/lab/lab-run-ext-services.ts'
 
 const ORIGIN = 'http://127.0.0.1:18080'
 
@@ -65,7 +68,13 @@ test('a wedged engine read times out at the probe budget and fails the bind clos
   const lab = runner(t, wedgedEngine(calls))
   const b = binding()
   await assert.rejects(
-    lab.bindExternalServices('run-wedged', b.binding, labRunAttachScope(false, ORIGIN), new AbortController().signal, 50),
+    lab.bindExternalServices(
+      'run-wedged',
+      b.binding,
+      labRunAttachScope(false, ORIGIN),
+      new AbortController().signal,
+      50,
+    ),
     (err: unknown) => err instanceof DOMException && err.name === 'TimeoutError',
   )
   assert.deepEqual(calls[0]?.slice(0, 2), ['ps', '-q'], 'the attach read reached the engine')
@@ -77,7 +86,13 @@ test('aborting the run signal cancels the wedged engine read and fails the bind 
   const lab = runner(t, wedgedEngine([]))
   const b = binding()
   const run = new AbortController()
-  const pending = lab.bindExternalServices('run-cancel', b.binding, labRunAttachScope(false, ORIGIN), run.signal, 60_000)
+  const pending = lab.bindExternalServices(
+    'run-cancel',
+    b.binding,
+    labRunAttachScope(false, ORIGIN),
+    run.signal,
+    60_000,
+  )
   run.abort(new Error('run cancelled'))
   await assert.rejects(pending, /run cancelled/)
   assert.equal(b.closes(), 1)
@@ -91,7 +106,12 @@ test('a responsive engine binds under the default registered budget', async t =>
     return '' // no running container: the attached origin is unresolved (`[]` sensor targets)
   })
   const b = binding()
-  await lab.bindExternalServices('run-ok', b.binding, labRunAttachScope(false, ORIGIN), new AbortController().signal)
+  await lab.bindExternalServices(
+    'run-ok',
+    b.binding,
+    labRunAttachScope(false, ORIGIN),
+    new AbortController().signal,
+  )
   assert.equal(signals.length, 1)
   assert.equal(signals[0]?.aborted, false)
   assert.equal(b.closes(), 0, 'a bound ext host stays open until stop')
