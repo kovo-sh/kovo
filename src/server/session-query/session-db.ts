@@ -99,6 +99,7 @@ function assistantTurn(
   turn: number,
   entryId: string,
   commitSeq: number,
+  rowData: Rec,
   calls: Map<string, CallSlot>,
   rowUsage: Option7TurnUsage | undefined,
 ) {
@@ -125,6 +126,8 @@ function assistantTurn(
     turn,
     entryId,
     commitSeq,
+    branchId: str(rowData.branchId),
+    branchTurn: num(rowData.turn),
     timestamp: num(msg.timestamp),
     durationMs: num(msg.durationMs) ?? rowUsage?.durationMs ?? null,
     model: str(msg.model) ?? rowUsage?.model ?? null,
@@ -162,12 +165,16 @@ export function readSessionDb(dataDir: string, sessionId: SessionId): SessionRea
       }
       const entryId = String(row.id)
       const commitSeq = Number(row.commit_seq)
-      // v9 coding-swarm rows carry the served turn's usage on the entry (`data.usage`), one assistant message per row.
+      // v9 coding-swarm rows carry the served turn's branch, turn and usage on the entry (`data`), one assistant
+      // message per row.
+      const rowData = isRec(record.data) ? record.data : {}
       let rowUsage = readTurnUsage(isRec(record.data) ? record.data : undefined)
       for (const msg of Array.isArray(record.model) ? record.model : []) {
         if (!isRec(msg)) continue
         if (msg.role === 'assistant') {
-          built.push(assistantTurn(msg, built.length + 1, entryId, commitSeq, calls, rowUsage))
+          built.push(
+            assistantTurn(msg, built.length + 1, entryId, commitSeq, rowData, calls, rowUsage),
+          )
           rowUsage = undefined
         } else if (msg.role === 'toolResult') {
           const slot = calls.get(typeof msg.toolCallId === 'string' ? msg.toolCallId : '')

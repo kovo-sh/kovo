@@ -35,6 +35,7 @@ import {
 } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import { readKernelInputSnapshot, type KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { sqliteKisExchangeResolvers, type KisExchangeResolver } from '../src/server/verify/replay/kis-v3-store-codec.ts'
+import { readKisSnapshots } from '../src/server/session-query/run-db.ts'
 import { isCredentialShapedCode } from './lib/secret-code-sanitizer.mts'
 
 export const KOVO_WHY_SCHEMA = 'kovo.why/v1'
@@ -165,21 +166,23 @@ export interface KisModeReport {
   readonly topUnlocks: readonly CounterfactualUnlockSummary[]
   readonly topRejectTuples: readonly KisRejectTuple[]
 }
+/**
+ * Every snapshot in scope in `(run_id, attempt_index)` order, decoded per run by the `kovo inspect` query core
+ * (`readKisSnapshots`); the scan stops at `MAX_SNAPSHOTS` rows and a clipped run or skipped run reports `truncated`.
+ */
 function readSnapshots(db: DatabaseSync, runId: string | undefined): { snapshots: KernelInputSnapshotV1[]; invalid: number; truncated: boolean } {
-  const sql = `SELECT run_id AS runId, snapshot_json AS j FROM kernel_input_snapshots ${runId ? 'WHERE run_id = ? ' : ''}`
-    + 'ORDER BY run_id, attempt_index LIMIT ?'
-  const rows = (runId ? db.prepare(sql).all(runId, MAX_SNAPSHOTS + 1) : db.prepare(sql).all(MAX_SNAPSHOTS + 1)) as
-    Array<{ runId: string; j: string }>
-  const truncated = rows.length > MAX_SNAPSHOTS
+  const runIds = runId !== undefined ? [runId]
+    : (db.prepare('SELECT DISTINCT run_id AS r FROM kernel_input_snapshots ORDER BY run_id').all() as Array<{ r: string }>).map(x => x.r)
   const snapshots: KernelInputSnapshotV1[] = []
-  const exchangesOf = sqliteKisExchangeResolvers(db)
-  let invalid = 0
-  for (const r of rows.slice(0, MAX_SNAPSHOTS)) {
-    const read = readKernelInputSnapshot(r.j, exchangesOf(r.runId))
-    if (read.ok) snapshots.push(read.snapshot)
-    else invalid++
+  let invalid = 0, remaining = MAX_SNAPSHOTS
+  for (const id of runIds) {
+    const read = readKisSnapshots(db, id, { oracle: null, opSubstring: null, limit: remaining })
+    snapshots.push(...read.snapshots)
+    invalid += read.invalid
+    remaining -= read.snapshots.length + read.invalid
+    if (read.matchedRows > read.snapshots.length + read.invalid) return { snapshots, invalid, truncated: true }
   }
-  return { snapshots, invalid, truncated }
+  return { snapshots, invalid, truncated: false }
 }
 export function kisModeReport(
   snapshots: readonly KernelInputSnapshotV1[], top: number, extra: { invalid?: number; truncated?: boolean; maxSnapshots?: number } = {},

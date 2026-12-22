@@ -65,6 +65,10 @@ export interface SessionTurn {
   readonly turn: number
   readonly entryId: string
   readonly commitSeq: number
+  /** The entry row's `data.branchId` (the conversation it belongs to), `null` when the row carries none. */
+  readonly branchId: string | null
+  /** The entry row's `data.turn` (the branch's own turn counter), `null` when the row carries none. */
+  readonly branchTurn: number | null
   readonly timestamp: number | null
   readonly durationMs: number | null
   readonly model: string | null

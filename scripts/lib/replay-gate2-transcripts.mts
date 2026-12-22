@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync, readdirSync } from 'node:fs'
+import { lstatSync, readFileSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -18,7 +18,7 @@ import type {
 import { evaluateSnapshot } from '../../src/server/verify/diagnostics/counterfactual-diff.ts'
 import { readKernelInputSnapshot } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import { sqliteKisExchangeResolvers } from '../../src/server/verify/replay/kis-v3-store-codec.ts'
-import { runDirOf, runLabelOf, SQLITE_NAME } from '../bench-trajectory-digest.mts'
+import { discoverRunDbs, runDirOf, runLabelOf, WALK_DEPTH } from '../bench-trajectory-digest.mts'
 import { classifyPairMember, PAIR_ROLES, type PairRole } from './arena-pair-eligibility.mts'
 
 const VERIFY_RESULT = 'v9.option7.verify_result'
@@ -26,16 +26,11 @@ const VERIFY_RESULT = 'v9.option7.verify_result'
 const VERIFY_RESULT_LINKAGE = 'v9.option7.verify_result_linkage'
 const TWIN_SUFFIX = /-(?:clean-twin|clean|twin)$/
 
-function* runDatabases(root: string): Generator<string> {
-  const pending = [root]
-  while (pending.length > 0) {
-    const dir = pending.pop()!
-    const entries = readdirSync(dir, { withFileTypes: true })
-    for (const entry of entries) {
-      if (entry.isDirectory()) pending.push(join(dir, entry.name))
-      if (entry.isFile() && entry.name === SQLITE_NAME) yield join(dir, entry.name)
-    }
-  }
+/** Every run DB under `root` (`discoverRunDbs`); a depth-truncated walk fails closed (a partial corpus is no gate). */
+function runDatabases(root: string): readonly string[] {
+  const { found, truncated } = discoverRunDbs(root)
+  if (truncated) throw new Error(`Run discovery under ${root} exceeded WALK_DEPTH ${WALK_DEPTH}`)
+  return found
 }
 
 function runIdentity(dbPath: string, root: string): { app: string; label: string; role: PairRole } {
