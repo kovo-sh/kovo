@@ -8,12 +8,15 @@
  *    so its prefixes stay open and the next round resends exactly the locations that never drew a response.
  */
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, it } from 'node:test'
+import { after, describe, it } from 'node:test'
 
-import type { Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import type {
   CausalEdgeBinding,
   CompositeProofReceipt,
@@ -30,10 +33,26 @@ import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-
 import '../src/server/remediation/patch-workflow.ts'
 import { replayBrokerCompositeHop } from '../src/server/remediation/patch-workflow-generate.ts'
 import { createBrokerReplayRunnerState } from '../src/server/remediation/patch-workflow-replay-state.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 // ---- 1. patch retest async poll records ----
 
-const origin = 'http://127.0.0.1:4595'
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+
+/** Loopback job API: `GET /jobs/42` answers `{"state":"done"}` with the status the current case scripts. */
+const jobRequests: string[] = []
+let jobStatus = 200
+const jobServer = createServer((req, res) => {
+  jobRequests.push(`${req.method} ${req.url}`)
+  res.writeHead(jobStatus, { 'content-type': 'application/json' }).end('{"state":"done"}')
+})
+jobServer.listen(0, '127.0.0.1')
+await once(jobServer, 'listening')
+after(() => {
+  jobServer.closeAllConnections()
+  jobServer.close()
+})
+const origin = `http://127.0.0.1:${(jobServer.address() as AddressInfo).port}`
 const grant = {
   origin,
   tier: 2,
@@ -71,18 +90,8 @@ const receipt = {
 } as unknown as CompositeProofReceipt
 
 async function replayPollHop(status: number, triggerTs: number | undefined) {
-  const broker = {
-    executeHttp: async (req: { method: string; pathAndQuery: string }) => ({
-      method: req.method,
-      pathAndQuery: req.pathAndQuery,
-      status,
-      body: '{"state":"done"}',
-      bodyBytes: 16,
-      reqHeaders: {},
-      respHeaders: {},
-      durationMs: 1,
-    }),
-  } as unknown as RequestBroker
+  jobStatus = status
+  const broker = new RequestBroker({})
   let clock = 1_800_000_000_000
   const s = createBrokerReplayRunnerState(
     { broker, grant, runId: 'run-qa-5a51-d' },
@@ -93,7 +102,8 @@ async function replayPollHop(status: number, triggerTs: number | undefined) {
     exchangeId: 'ex-trigger',
     ...(triggerTs !== undefined ? { timestampMs: triggerTs } : {}),
   }
-  return replayBrokerCompositeHop(s, {
+  const before = jobRequests.length
+  const res = await replayBrokerCompositeHop(s, {
     receipt,
     hop: pollHop,
     hopIndex: 1,
@@ -106,6 +116,10 @@ async function replayPollHop(status: number, triggerTs: number | undefined) {
     } as never,
     transcriptSoFar: { entries: [trigger] } as unknown as HostSignedTranscript,
   })
+  await broker.closeTransport()
+  // The poll hop's read reaches the loopback target exactly once, at the receipt's recorded location.
+  assert.deepEqual(jobRequests.slice(before), ['GET /jobs/42'])
+  return res
 }
 
 describe('patch retest async poll records (host-timed, never invented)', () => {
@@ -148,7 +162,6 @@ describe('patch retest async poll records (host-timed, never invented)', () => {
 
 // ---- 2. route-ledger mount-spec probe retry hygiene ----
 
-const TARGET = 'http://127.0.0.1:9'
 const SPEC = JSON.stringify({
   openapi: '3.0.3',
   info: { title: 'app-a', version: '1' },
@@ -157,60 +170,78 @@ const SPEC = JSON.stringify({
 })
 const SPEC_PATH = '/app-ctx/v3/api-docs'
 
-type Send = MountSpecProbePort['send']
+type Mode = 'serve' | 'refuse' | 'fail'
 
-function ledgerHarness() {
+/**
+ * A real seam scan runtime (production in-process broker) over a loopback target that 404s every location but the
+ * spec, which it serves (`serve`) or answers with a socket reset (`fail`). `refuse` is fault injection on the wire
+ * edge: the send throws the circuit-open refusal before any byte leaves (a real breaker needs its cooldown clock).
+ */
+async function ledgerHarness() {
+  const sent: string[] = []
+  let mode: (path: string) => Mode = () => 'serve'
+  const server = createServer((req, res) => {
+    const path = new URL(req.url ?? '/', 'http://loopback').pathname
+    sent.push(path)
+    if (mode(path) === 'fail') return void req.socket.destroy()
+    if (path !== SPEC_PATH) return void res.writeHead(404).end('not found')
+    res.writeHead(200, { 'content-type': 'application/json' }).end(SPEC)
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const target = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const rt = await createSeamScanRuntime({ target })
   const counters = new Map<string, number>()
   const ledger = new SwarmRouteLedger({
-    target: TARGET,
+    target,
     counter: (n, d = 1) => counters.set(n, (counters.get(n) ?? 0) + d),
     personas: [{ id: 'alice', authenticated: true, tenant: 't1', role: null }],
     onAnomaly: () => {},
   })
-  const sent: string[] = []
-  let mode: (path: string) => 'serve' | 'refuse' | 'fail' = () => 'serve'
-  const send: Send = async (_persona, req) => {
-    const path = new URL(req.url).pathname
-    sent.push(path)
-    const m = mode(path)
-    if (m === 'refuse') throw new SeamBrokerRefusal('BROKER_CIRCUIT_OPEN', TARGET, null)
-    if (m === 'fail') throw new Error('ECONNRESET')
-    const none: Record<string, string> = {}
-    if (path !== SPEC_PATH) return { status: 404, headers: none, body: 'not found' }
-    return {
-      status: 200,
-      headers: { 'content-length': String(Buffer.byteLength(SPEC)) },
-      body: SPEC,
-    }
-  }
-  const port = mountSpecProbePortOf(
-    {
-      broker: { send, factLogCount: () => 0 },
-      personas: [],
-      authPaths: ['/app-ctx/api/v1/auth/login'],
-    },
+  const live = mountSpecProbePortOf(
+    { ...rt, authPaths: ['/app-ctx/api/v1/auth/login'] },
     new AbortController().signal,
   )
+  let refused = 0
+  const port: MountSpecProbePort = {
+    ...live,
+    send: async (persona, req) => {
+      if (mode(new URL(req.url).pathname) === 'refuse') {
+        refused += 1
+        throw new SeamBrokerRefusal('BROKER_CIRCUIT_OPEN', target, null)
+      }
+      return live.send(persona, req)
+    },
+  }
   const plane = mkdtempSync(join(tmpdir(), 'qa-5a51-d-plane-'))
   return {
+    target,
     ledger,
     port,
     plane,
     sent,
+    refused: () => refused,
     counters,
     setMode: (m: typeof mode) => {
       mode = m
+    },
+    dispose: async () => {
+      rmSync(plane, { recursive: true, force: true })
+      await rt.dispose()
+      server.closeAllConnections()
+      server.close()
     },
   }
 }
 
 describe('mount-spec probe retry hygiene (unsettled walks stay open)', () => {
   it('a broker refusal leaves the prefixes open; the next round resumes and finds the spec', async t => {
-    const h = ledgerHarness()
-    t.after(() => rmSync(h.plane, { recursive: true, force: true }))
+    const h = await ledgerHarness()
+    t.after(h.dispose)
     h.setMode(() => 'refuse')
     await h.ledger.probeMountSpecs(h.port, h.plane)
-    assert.equal(h.sent.length, 1)
+    assert.equal(h.refused(), 1, 'the refusal stops the walk at its first location')
+    assert.equal(h.sent.length, 0, 'a refused send leaves no byte on the wire')
     assert.equal(h.counters.get('route_ledger.mount_spec_probe_stopped.BROKER_CIRCUIT_OPEN'), 1)
     h.setMode(() => 'serve')
     await h.ledger.probeMountSpecs(h.port, h.plane)
@@ -219,8 +250,8 @@ describe('mount-spec probe retry hygiene (unsettled walks stay open)', () => {
   })
 
   it('a transport error retries only the failed location; answered locations are never resent', async t => {
-    const h = ledgerHarness()
-    t.after(() => rmSync(h.plane, { recursive: true, force: true }))
+    const h = await ledgerHarness()
+    t.after(h.dispose)
     h.setMode(path => (path === SPEC_PATH ? 'fail' : 'serve'))
     await h.ledger.probeMountSpecs(h.port, h.plane)
     const firstRound = [...h.sent]
@@ -236,15 +267,16 @@ describe('mount-spec probe retry hygiene (unsettled walks stay open)', () => {
     assert.equal(h.sent.length, settled, 'a settled walk retires its prefixes')
   })
 
-  it('probeObservedMountSpecs reports found / absent / unsettled explicitly', async () => {
+  it('probeObservedMountSpecs reports found / absent / unsettled explicitly', async t => {
+    const h = await ledgerHarness()
+    t.after(h.dispose)
     const scan = () => ({
-      target: TARGET,
-      wireOrigins: new Set([new URL(TARGET).origin]),
+      target: h.target,
+      wireOrigins: new Set([new URL(h.target).origin]),
       digests: new Set<string>(),
       mountProbed: new Set<string>(),
       counter: () => {},
     })
-    const h = ledgerHarness()
     const found = await probeObservedMountSpecs(h.port, ['/app-ctx'], scan() as never)
     assert.equal(found.kind, 'found')
     h.setMode(path => (path === SPEC_PATH ? 'fail' : 'serve'))
@@ -253,6 +285,5 @@ describe('mount-spec probe retry hygiene (unsettled walks stay open)', () => {
     h.setMode(() => 'serve')
     const absent = await probeObservedMountSpecs(h.port, ['/other-ctx'], scan() as never)
     assert.deepEqual(absent, { kind: 'absent' })
-    rmSync(h.plane, { recursive: true, force: true })
   })
 })

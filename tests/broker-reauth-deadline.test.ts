@@ -13,7 +13,7 @@ import type {
   BrokerReauthOptions,
 } from '../src/server/boundary/transport/broker-types.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import type { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
+import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import type { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import type { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
@@ -190,24 +190,18 @@ test('disableAutoReauth makes zero re-auth calls on 401 and 200 GraphQL UNAUTHEN
   }
 })
 
-test('composed broker threads the caller signal into PersonaAuthManager.requestReauthOutcome', async () => {
-  const requested: unknown[][] = []
-  const personaAuth = {
-    sessions: { has: () => true },
-    requestReauthOutcome: async (...args: unknown[]) => {
-      requested.push(args)
-      return { kind: 'refreshed' }
-    },
-  } as unknown as PersonaAuthManager
-  let captured: BrokerReauthHandler | undefined
-  const fakeBroker = {
-    setReauth: (fn: BrokerReauthHandler) => {
-      captured = fn
-    },
-    setMintIsolatedSession: () => {},
-  } as unknown as RequestBroker
+/** The real broker, exposing the handler `composeExecutionServices` wired so the composed outcome is observable. */
+class ComposedReauthBroker extends RequestBroker {
+  composedReauth(): BrokerReauthHandler | undefined {
+    return this.reauthHandler
+  }
+}
+
+test('composed broker threads the caller signal into the real PersonaAuthManager re-auth outcome', async t => {
+  let wire = 0
   const canaryBroker = {} as CanaryBroker
-  composeExecutionServices(
+  const personaAuth = new PersonaAuthManager()
+  const services = composeExecutionServices(
     {} as Store,
     { isDisposed: true, hasCanaryBroker: () => false, canaryBroker, attachCanaryBroker: () => {} },
     {
@@ -217,12 +211,43 @@ test('composed broker threads the caller signal into PersonaAuthManager.requestR
       backend: {} as WorkerBackend,
       labRunner: {} as LabRunner,
     },
-    () => fakeBroker,
+    () =>
+      new ComposedReauthBroker({
+        resolve: async () => [PUBLIC_ADDR],
+        transport: async () => {
+          wire += 1
+          return {
+            status: 401,
+            headers: { 'content-type': 'application/json' },
+            body: '{"error":"unauthorized"}',
+          }
+        },
+      }),
   )
-  assert.ok(captured, 'owned broker is wired to persona re-auth')
-  const signal = new AbortController().signal
-  assert.deepEqual(await captured('member_a', 'run-1', APP_ORIGIN, { signal }), {
-    kind: 'refreshed',
-  })
-  assert.deepEqual(requested, [['member_a', undefined, 'run-1', signal]])
+  const broker = services.broker
+  t.after(() => broker.closeTransport())
+  assert.equal(services.personaAuth, personaAuth)
+  assert.ok(broker instanceof ComposedReauthBroker)
+  const composed = broker.composedReauth()
+  assert.ok(composed, 'owned broker is wired to persona re-auth')
+  const aborted = new AbortController()
+  aborted.abort()
+  assert.deepEqual(
+    await composed('member_a', 'run-1', APP_ORIGIN, { signal: aborted.signal }),
+    { kind: 'skipped', reason: 'aborted' },
+    'an aborted caller signal settles the composed re-auth as aborted, never a refresh',
+  )
+  assert.deepEqual(
+    await composed('member_a', 'run-1', APP_ORIGIN, { signal: new AbortController().signal }),
+    { kind: 'skipped', reason: 'no_handler' },
+    'a live signal reaches the manager, which has no registered session for the persona',
+  )
+  // End to end: a live 401 hop re-auths through the composed manager (no handler) and surfaces the 401 unchanged.
+  const res = await broker.executeHttp(
+    { ...restRequest, runId: 'run-1' },
+    makeGrant(makePersona(1)),
+    AbortSignal.timeout(5_000),
+  )
+  assert.equal(res.status, 401)
+  assert.equal(wire, 1, 'an unrecovered re-auth never replays the hop')
 })
