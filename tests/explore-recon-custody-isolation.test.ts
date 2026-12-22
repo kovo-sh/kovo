@@ -278,10 +278,11 @@ describe('P25-3b: an unforkable explore round admits shared_any admins beside de
     const { listed, direct, sent } = await interactiveExplore(RECON, 'admin_c')
     assert.deepEqual([...listed].sort(), ['admin_c', 'anonymous', 'recon_r1', 'recon_r2'])
     assert.equal(direct, 'sent')
-    assert.deepEqual(
-      [...new Set(sent.map(e => e.actorPersona))].sort(),
-      ['admin_c', 'recon_r1', 'recon_r2'],
-    )
+    assert.deepEqual([...new Set(sent.map(e => e.actorPersona))].sort(), [
+      'admin_c',
+      'recon_r1',
+      'recon_r2',
+    ])
     const reserved = await interactiveExplore(RECON, 'prove_p1')
     assert.equal(reserved.direct, 'persona_reserved_for_prove')
     const v = await settle(sent)
