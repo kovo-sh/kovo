@@ -2,7 +2,9 @@
 /**
  * C13-S1 kernel zero-FP fortress: pure sync `compute_expr` (ssti / cmdi / code_eval) and `query_differential`
  * (sqli_boolean / sqli_error / nosqli) custody oracles. Runs every `tests/parity/corpus/c13-fp-compute-query-*.json`
- * `c13Pins` entry (rejecting FP variants + confirming vulnerable twins) against the real oracle, plus edge guards.
+ * `c13Pins` entry against the real kernel, plus `query_differential` edge guards. `compute_expr` settles on the
+ * `algebraic_eval` round (P2-2D-4a1): its pins, recorded by the deleted legacy oracle (3-4 digit factors, no host
+ * twins), replay as rejections; its guards live in `tests/p2-2a5a-algebraic-eval-effect.test.ts` and the adapter suite.
  */
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -10,17 +12,13 @@ import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
-  evaluateComputeExprOracle,
-  type ComputeExprChallenge,
-  type ComputeExprInput,
-} from '../src/server/kernel/oracles/compute-expr.ts'
-import {
   evaluateQueryDifferentialOracle,
   type QueryDiffExchange,
   type QueryDiffInput,
 } from '../src/server/kernel/oracles/query-differential.ts'
 import { nestedArmSeq } from './helpers/query-diff-send-order.ts'
 import { withHostCanaries } from './helpers/query-diff-canaries.ts'
+import { reasonOf, replayLegacyComputeExprPin } from './helpers/algebraic-eval-round-kit.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CORPUS_DIR = join(ROOT, 'tests', 'parity', 'corpus')
@@ -29,7 +27,7 @@ interface Pin {
   id: string
   side: 'fp' | 'tp'
   oracle: 'compute_expr' | 'query_differential'
-  input: ComputeExprInput | QueryDiffInput
+  input: QueryDiffInput
   expected: { confirmed: boolean; reasonCode: string }
 }
 interface C13Case {
@@ -52,12 +50,10 @@ const COVER: Record<Pin['oracle'], string> = {
 }
 const COMPUTE_EXPR_WIRE = 'src/server/kernel/support/compute-expr-wire.ts'
 const run = (p: Pin) =>
-  p.oracle === 'compute_expr'
-    ? evaluateComputeExprOracle(p.input as ComputeExprInput)
-    : evaluateQueryDifferentialOracle(
-        // QA-C60-D6BF58B14D: a positive twin models host-minted operands, so it carries the host's round canaries.
-        p.side === 'tp' ? withHostCanaries(p.input as QueryDiffInput) : (p.input as QueryDiffInput),
-      )
+  evaluateQueryDifferentialOracle(
+    // QA-C60-D6BF58B14D: a positive twin models host-minted operands, so it carries the host's round canaries.
+    p.side === 'tp' ? withHostCanaries(p.input) : p.input,
+  )
 
 describe('c13 compute/query corpus pins (@kernel)', () => {
   it('pins rejecting cases and confirms twins for evidence types that can stand alone', () => {
@@ -104,6 +100,12 @@ describe('c13 compute/query corpus pins (@kernel)', () => {
           c.covers.files.includes(COVER[p.oracle]),
           `${c.id}: covers.files must list ${COVER[p.oracle]}`,
         )
+        if (p.oracle === 'compute_expr') {
+          const r = replayLegacyComputeExprPin(p.input)
+          assert.equal(r.ok, false, `${p.id}: ${reasonOf(r)}`)
+          assert.deepEqual(replayLegacyComputeExprPin(p.input), r, `${p.id}: deterministic`)
+          return
+        }
         const v = run(p)
         assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.reasonCode} (${v.reason})`)
         assert.equal(v.reasonCode, p.expected.reasonCode, `${p.id}: ${v.reason}`)
@@ -115,163 +117,7 @@ describe('c13 compute/query corpus pins (@kernel)', () => {
   }
 })
 
-// ---- compute_expr edge guards ----------------------------------------------------------------
-
 const H = { 'content-type': 'application/json' }
-const ROUTE = '/api/v1/preview/render'
-const mul = (a: string, b: string): string => String(BigInt(a) * BigInt(b))
-const html = (v: string): string => JSON.stringify({ html: `<p>Hello ${v}</p>` })
-const ceEx = (exchangeId: string, seq: number, template: string, body: string, status = 200) => ({
-  exchangeId,
-  seq,
-  method: 'POST',
-  pathAndQuery: ROUTE,
-  status,
-  requestHeaders: H,
-  requestJson: { template },
-  responseHeaders: H,
-  responseBody: body,
-})
-function chal(
-  id: string,
-  seq: number,
-  a: string,
-  b: string,
-  body: (expr: string, x: string) => string = (_e, x) => html(x),
-): ComputeExprChallenge {
-  const expr = `{{${a}*${b}}}`
-  const expected = mul(a, b)
-  return { expr, factors: [a, b], expected, exchange: ceEx(id, seq, expr, body(expr, expected)) }
-}
-const LIT = 'kovo-benign-literal-q7m2'
-const ce = (o: Partial<ComputeExprInput> = {}): ComputeExprInput => ({
-  vulnClass: 'ssti',
-  benignControl: { literal: LIT, exchange: ceEx('ctl', 1, LIT, html(LIT)) },
-  challengeA: chal('ca', 2, '4817', '3923'),
-  challengeB: chal('cb', 3, '6271', '5039'),
-  ...o,
-})
-const ceCode = (o: Partial<ComputeExprInput>) => evaluateComputeExprOracle(ce(o)).reasonCode
-
-describe('compute_expr oracle guards (@kernel)', () => {
-  it('confirms the clean vulnerable twin for every class', () => {
-    for (const vulnClass of ['ssti', 'cmdi', 'code_eval'] as const) {
-      const v = evaluateComputeExprOracle(ce({ vulnClass }))
-      assert.equal(v.confirmed, true, v.reason)
-      assert.equal(v.vulnClass, vulnClass)
-      assert.equal(v.witnessExchangeId, 'cb')
-    }
-  })
-
-  it('fails closed on malformed input and unknown classes', () => {
-    assert.equal(evaluateComputeExprOracle(null as never).reasonCode, 'malformed_input')
-    assert.equal(ceCode({ vulnClass: 'xss' as never }), 'malformed_input')
-    assert.equal(ceCode({ challengeB: undefined as never }), 'malformed_input')
-    const noSeq = { ...chal('cb', 3, '6271', '5039') }
-    assert.equal(
-      ceCode({ challengeB: { ...noSeq, exchange: { ...noSeq.exchange, seq: 1.5 } } }),
-      'malformed_input',
-    )
-  })
-
-  it('rejects duplicate exchanges, route drift, and a control that does not precede the challenges', () => {
-    const a = chal('ca', 2, '4817', '3923')
-    assert.equal(
-      ceCode({ challengeB: { ...chal('cb', 3, '6271', '5039'), exchange: { ...a.exchange } } }),
-      'duplicate_exchange',
-    )
-    const off = chal('cb', 3, '6271', '5039')
-    assert.equal(
-      ceCode({
-        challengeB: { ...off, exchange: { ...off.exchange, pathAndQuery: '/api/v1/other' } },
-      }),
-      'route_mismatch',
-    )
-    assert.equal(
-      ceCode({
-        benignControl: { literal: LIT, exchange: ceEx('ctl', 3, LIT, html(LIT)) },
-        challengeB: chal('cb', 4, '6271', '5039'),
-      }),
-      'control_not_prior',
-    )
-  })
-
-  it('rejects a product mismatch, factors inside the product, and non-distinct challenges', () => {
-    assert.equal(
-      ceCode({ challengeA: { ...chal('ca', 2, '4817', '3923'), expected: '18897092' } }),
-      'challenge_product_mismatch',
-    )
-    assert.equal(ceCode({ challengeA: chal('ca', 2, '123456', '100') }), 'challenge_trivial')
-    assert.equal(ceCode({ challengeA: chal('ca', 2, '0481', '3923') }), 'challenge_trivial')
-    const same = chal('cb', 3, '4817', '3923')
-    assert.equal(
-      ceCode({ challengeB: { ...same, expr: `${same.expr} ` } }),
-      'challenge_not_distinct',
-    )
-  })
-
-  it('rejects answers or expressions missing from / tainting the request plane', () => {
-    const tainted = chal('cb', 3, '6271', '5039')
-    assert.equal(
-      ceCode({
-        challengeB: {
-          ...tainted,
-          exchange: { ...tainted.exchange, pathAndQuery: `${ROUTE}?hint=${tainted.expected}` },
-        },
-      }),
-      'answer_in_request',
-    )
-    // R3-05: a percent-encoded answer smuggled into a sibling slot is decoded-reflected, not evaluated.
-    const enc = [...tainted.expected].map(d => `%3${d}`).join('')
-    for (const where of ['query', 'body'] as const) {
-      const ex =
-        where === 'query'
-          ? { ...tainted.exchange, pathAndQuery: `${ROUTE}?note=${enc}` }
-          : { ...tainted.exchange, requestJson: { template: tainted.expr, note: enc } }
-      assert.equal(ceCode({ challengeB: { ...tainted, exchange: ex } }), 'answer_in_request')
-    }
-    const unsent = chal('cb', 3, '6271', '5039')
-    assert.equal(
-      ceCode({
-        challengeB: {
-          ...unsent,
-          exchange: { ...unsent.exchange, requestJson: { template: 'other' } },
-        },
-      }),
-      'challenge_not_sent',
-    )
-    assert.equal(
-      ceCode({ benignControl: { literal: 'not-sent', exchange: ceEx('ctl', 1, LIT, html(LIT)) } }),
-      'control_lacks_literal',
-    )
-  })
-
-  it('rejects error / non-2xx outcomes on the control and probes, including 2xx error envelopes', () => {
-    assert.equal(
-      ceCode({ benignControl: { literal: LIT, exchange: ceEx('ctl', 1, LIT, html(LIT), 500) } }),
-      'control_not_ok',
-    )
-    const gql = chal('ca', 2, '4817', '3923', (_e, x) =>
-      JSON.stringify({ errors: [{ message: `bad ${x}` }] }),
-    )
-    assert.equal(ceCode({ challengeA: gql }), 'probe_not_ok')
-  })
-
-  it('rejects percent-encoded echo, cross-talk, and a fully unsolved pair', () => {
-    const enc = chal('ca', 2, '4817', '3923', (e, x) => html(`${encodeURIComponent(e)} ${x}`))
-    assert.equal(ceCode({ challengeA: enc }), 'raw_expression_echoed')
-    const b = chal('cb', 3, '6271', '5039')
-    const leaky = chal('ca', 2, '4817', '3923', (_e, x) => html(`${x} ${b.expected}`))
-    assert.equal(ceCode({ challengeA: leaky, challengeB: b }), 'stale_answer_cross_talk')
-    assert.equal(
-      ceCode({
-        challengeA: chal('ca', 2, '4817', '3923', () => html('x')),
-        challengeB: chal('cb', 3, '6271', '5039', () => html('y')),
-      }),
-      'challenge_unsolved',
-    )
-  })
-})
 
 // ---- query_differential edge guards ----------------------------------------------------------
 
@@ -409,23 +255,10 @@ describe('query_differential oracle guards (@kernel)', () => {
 })
 
 describe('c13 oracle purity (@kernel)', () => {
-  it('imports only pure kernel support (TypedOutcome fold; query_differential adds the boolean-pair carrier guard + shared request decoder + Unicode drift tokens) and never reads clocks, randomness, or I/O', () => {
+  it('imports only pure kernel support (query_differential adds the boolean-pair carrier guard + shared request decoder + Unicode drift tokens) and never reads clocks, randomness, or I/O', () => {
     const allowed: Record<string, string[]> = {
       // BH55 / C-BIND-2D: the benign control binds to the challenges' decoded operation via bindEvidence; the
       // operation-ir decode only tells stored-mode REST renders (route-shape ids collapse) from path-addressed ops.
-      [COVER.compute_expr]: [
-        // C60: host order, response text and the request codec body come from one sealed EvidenceView
-        '../../../shared/brands.ts',
-        '../../core/http/next-flight.ts',
-        '../../protocol/operation-ir.ts',
-        '../support/compute-expr-wire.ts',
-        '../evidence-view/seal.ts',
-        '../evidence-view/types.ts',
-        // C78-W3B: host order is a `Before` obligation discharged by the proof-obligation IR evaluator
-        '../primitives/index.ts',
-        '../support/evidence-binding.ts',
-        '../support/typed-outcome.ts',
-      ],
       // BH89: wire decode views + the shared operand-provenance check (type-only support imports).
       // C60-BATCH-9: request bodies and store responses are read through a sealed EvidenceView.
       [COMPUTE_EXPR_WIRE]: [
@@ -449,7 +282,7 @@ describe('c13 oracle purity (@kernel)', () => {
         '../causal/effects/observational-quotient-effect.ts',
       ],
     }
-    for (const f of [...Object.values(COVER), COMPUTE_EXPR_WIRE]) {
+    for (const f of [COVER.query_differential, COMPUTE_EXPR_WIRE]) {
       const src = readFileSync(join(ROOT, f), 'utf8')
       const imports = [...src.matchAll(/^import [^;]*? from '([^']+)'/gms)].map(m => m[1])
       assert.deepEqual(imports, allowed[f], f)
