@@ -69,7 +69,9 @@ const capsule = (
 
 describe('wire gate: explore_unproved reads', () => {
   test('admits a decodable 2xx read with a same-operation distinct-principal 403', () => {
-    assert.deepEqual(checkTier2WireGate(capsule([PROBE, DENIED], ['x-deny']), 'not_observed'), { ok: true })
+    assert.deepEqual(checkTier2WireGate(capsule([PROBE, DENIED], ['x-deny']), 'not_observed'), {
+      ok: true,
+    })
   })
 
   const refusals: Array<[string, KernelInputSnapshotV1]> = [
