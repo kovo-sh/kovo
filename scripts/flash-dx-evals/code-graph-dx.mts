@@ -415,7 +415,7 @@ function shellWords(segment: string): string[] {
 }
 
 /** Every `kovo-graph ...` argv in the reply's sh blocks (pipeline / `&&` / `;` segments, `$ ` prompts stripped). */
-function kovoGraphCalls(text: string): string[][] {
+export function kovoGraphCalls(text: string): string[][] {
   const shLangs = new Set(['sh', 'bash', 'shell', 'console', 'zsh', ''])
   return fencedBlocks(text)
     .blocks.filter(b => shLangs.has(b.lang))
