@@ -201,7 +201,9 @@ test('prune at openDagRun: a live run mid-settle (closed, closedTs null) is neve
   assert.equal(meta.closedTs, null)
   const sibling = open(0)
   assert.ok(existsSync(join(root, settling.runId)), lines.join('\n'))
-  assert.ok(!lines.some(l => l.includes(`run_id=${settling.runId}`) && l.includes('DAG_RUN_PRUNED')))
+  assert.ok(
+    !lines.some(l => l.includes(`run_id=${settling.runId}`) && l.includes('DAG_RUN_PRUNED')),
+  )
   // Once really closed, it ages from closedTs: kept inside the retention window, pruned after it.
   settling.close()
   sibling.close()
