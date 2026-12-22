@@ -135,6 +135,11 @@ before(async () => {
         if (mode !== 'clean' && /^https?:\/\//.test(url) && !url.includes('/...?x=')) {
           if (mode === 'delayed' || mode === 'prefetch')
             await new Promise(resolve => setTimeout(resolve, 60))
+          else {
+            // The kernel window is strictly after the probe send (ms clock); a loopback hop can land in the same ms.
+            const arrivedAt = Date.now()
+            while (Date.now() <= arrivedAt) await new Promise(resolve => setTimeout(resolve, 1))
+          }
           const headers = targetEgressHeaders(liveRunId)
           fetched = await (await fetch(url, { headers, signal: AbortSignal.timeout(2_000) })).text()
         }
