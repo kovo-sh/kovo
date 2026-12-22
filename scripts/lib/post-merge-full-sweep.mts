@@ -103,7 +103,7 @@ import {
   verdictExitsReading,
 } from './merge-infra-verdict.mts'
 import type { TicketPriority } from './merge-train-priority.mts'
-import { computeImpactedTests, type ImpactResult } from './test-impact.ts'
+import { computeImpactedTests, importGraphSession, type ImpactResult } from './test-impact.ts'
 
 export { FAST_IMPACT_P0_LANE }
 export type { ScheduledSweep, SweepRecord }
@@ -258,13 +258,16 @@ interface FastImpactPorts {
 /** The admission ports evaluated inside checkout `root` (this module's copy there: the tip's on a pool node). */
 function portsInCheckout(root: string, baseSha: string): FastImpactPorts {
   const changedFiles = changedBetween(root, baseSha, 'HEAD')
+  // One tree, one import-graph + repo-guard scan for both answers.
+  const graphs = importGraphSession()
   return {
     changedFiles,
     impact: computeImpactedTests(root, changedFiles, {
       kernelScope: 'pre-enqueue-closure',
       maxClosureRatio: 1,
+      graphs,
     }),
-    selection: selectMergeGateTests(root, changedFiles, baseSha),
+    selection: selectMergeGateTests(root, changedFiles, baseSha, 'full', graphs),
     missingGuards: FAST_IMPACT_GUARD_SUITES.filter(g => !existsSync(join(root, g))),
   }
 }
@@ -351,6 +354,7 @@ export async function planFastImpactInTip(req: FastImpactRequest): Promise<FastI
     gitOut(req.repo, ['worktree', 'add', '--quiet', '--detach', wt, req.tipSha])
     linkWorktreeDeps(req.repo, wt)
     const root = wt
+    const graphs = importGraphSession()
     return planFastImpactGate({
       priorities,
       changedFiles,
@@ -358,8 +362,9 @@ export async function planFastImpactInTip(req: FastImpactRequest): Promise<FastI
         computeImpactedTests(root, files, {
           kernelScope: 'pre-enqueue-closure',
           maxClosureRatio: 1,
+          graphs,
         }),
-      select: files => selectMergeGateTests(root, files, req.baseSha),
+      select: files => selectMergeGateTests(root, files, req.baseSha, 'full', graphs),
       exists: f => existsSync(join(root, f)),
     })
   } catch (err) {

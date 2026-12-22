@@ -20,14 +20,12 @@
  * - Auth-Lifecycle invariant (`403_revocation`): every invariant is
  *   realized on the corpus and rejected by its family's real oracle; a blind oracle is caught with a skeleton.
  * - Budget: the relational model, the DB sub-cube and the lifecycle invariants together run in < 3s.
- * - Real process: `node scripts/kernel-clean-twin-fuzzer.mts --fast --worlds 0` exits 0 with the model summary. It is
- *   the first test and runs alone (no in-process suite contends for the CPU or blocks the event loop while it runs).
- *   The 10k property worlds run once, in `tests/pre-enqueue-clean-twin-fuzz.test.ts`, never again here.
+ * - Real process: the `--fast --worlds 0` CLI's model summary is pinned on its one real run, the dispatcher pre-check's
+ *   spawn in `tests/kernel-clean-twin-fuzzer.test.ts`; the 10k property worlds run in
+ *   `tests/pre-enqueue-clean-twin-fuzz.test.ts`.
  */
 import assert from 'node:assert/strict'
-import { dirname, join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
 
 import {
   corpusCausalSeeds,
@@ -55,42 +53,12 @@ import {
 } from '../scripts/lib/clean-twin-model-checker.mts'
 import { exchangeIndex, rolesOf, subjectRoot } from '../scripts/lib/clean-twin-subject.mts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
-import { spawnAsync } from './helpers/spawn-async.ts'
-
-const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
 const corpus = corpusCausalSeeds()
 const seeds = modelSeedsOf(corpus)
 const dbSeeds = dbFrameSeeds()
 const lifecycleSeeds = corpusLifecycleSeeds()
 
-// First and alone: no in-process suite of this file runs (or blocks this event loop) while the real CLI runs, so its
-// wall clock measures the fuzzer, not this file's own contention.
-describe('kernel-clean-twin-fuzzer --fast --worlds 0 (real process)', () => {
-  test('exits 0 with the relational model summary', async t => {
-    const started = performance.now()
-    const r = await spawnAsync(
-      t,
-      process.execPath,
-      [join('scripts', 'kernel-clean-twin-fuzzer.mts'), '--fast', '--worlds', '0'],
-      { cwd: REPO, signal: t.signal },
-    )
-    checkPerfBudget({
-      file: import.meta.filename,
-      name: 'clean-twin-fuzzer-fast-cli',
-      ms: performance.now() - started,
-      budgetMs: 5000,
-    })
-    assert.equal(r.status, 0, r.stderr)
-    assert.match(
-      r.stdout,
-      /OK fixtures=\d+ applied=\d+ skipped=\d+ fp=0 model_seeds=\d+ model_cells=1024 model_checked=\d+ .*db_frame_cells=48 db_frame_realized=\d+ known_live_p0=0 lifecycle_checked=\d+/,
-    )
-    assert.doesNotMatch(r.stdout, /property_worlds=/)
-    assert.doesNotMatch(r.stderr, /CLEAN_TWIN_FP/)
-    assert.equal((r.stderr.match(/^KNOWN_LIVE_P0 /gm) ?? []).length, 0, r.stderr)
-  })
-})
 describe('relational model', () => {
   test('enumerates exactly the 1,024-cell Cartesian product, each cell once', () => {
     const cells = enumerateCells()

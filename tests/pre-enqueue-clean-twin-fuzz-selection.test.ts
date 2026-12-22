@@ -6,19 +6,27 @@
  * clean-twin scripts and mutators, the parity corpus) plus the gate lane it pins (`clean-twin-fuzz-grader.mts`).
  * - not selected: an unrelated `scripts/` file, an unrelated `src/` file, and the full run's twin-cell scenario entry;
  * - selected: a clean-twin script, the fuzzer, the gate lane; a confirmation-kernel file is FULL (every suite).
+ * Every probe reads this one unchanged checkout, so they share one import-graph + repo-guard session (built once).
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { selectGraphTests } from '../scripts/lib/gate-graph-select.mts'
+import { importGraphSession } from '../scripts/lib/test-impact.ts'
 import { REPO_ROOT } from './helpers/test-impact-fixture.ts'
 
 const FUZZ_10K = 'tests/pre-enqueue-clean-twin-fuzz.test.ts'
+const graphs = importGraphSession()
 
 /** Whether the merge gate's graph lane runs the 10k suite for a diff of `file` alone. */
 function selects10k(file: string): { readonly selected: boolean; readonly how: string } {
-  const sel = selectGraphTests(REPO_ROOT, [file], () => ({ kind: 'scoped', newKernelTests: [] }), {
-    kind: 'unknown',
-  })
+  const sel = selectGraphTests(
+    REPO_ROOT,
+    [file],
+    () => ({ kind: 'scoped', newKernelTests: [] }),
+    { kind: 'unknown' },
+    'full',
+    graphs,
+  )
   if (sel.kind === 'full') return { selected: true, how: `FULL (${sel.reason})` }
   return { selected: sel.selectedTests.includes(FUZZ_10K), how: sel.reason }
 }
