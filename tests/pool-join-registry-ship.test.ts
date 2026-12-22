@@ -21,11 +21,13 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { after, describe, it } from 'node:test'
-import { loadPoolConfig } from '../scripts/lib/pool-registry.mts'
 import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
-// Untyped .mjs modules: loaded by URL, as tests/worker-memcap-host-shape.test.ts does.
+// Script modules load by URL, as tests/worker-memcap-host-shape.test.ts does: the scripts run as real processes below.
+const { loadPoolConfig } = await import(
+  pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'pool-registry.mts')).href
+)
 const memcap = await import(
   pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'worker-memcap.mjs')).href
 )

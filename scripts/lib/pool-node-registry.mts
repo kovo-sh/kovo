@@ -7,11 +7,11 @@
  * Shipped by pool-join.sh step 6 (this file as a CLI: `script` prints the remote step) and kept converged by
  * kovo-pool-sync.mjs (`ownNodeRegistry` feeds its atomic, digest-verified state-file sync).
  *
- * CLI: node scripts/lib/pool-node-registry.mts doc|script <pool-join register JSON | registry entry JSON>
+ * CLI: node scripts/lib/pool-node-registry.mts path | doc|script <pool-join register JSON | registry entry JSON>
  * Exit: 0 printed, 1 the entry does not parse as a single dispatchable registry node, 2 usage.
  */
 import { createHash } from 'node:crypto'
-import { PoolConfigError, loadPoolConfig } from './pool-registry.mts'
+import { CANONICAL_LAYOUT, PoolConfigError, loadPoolConfig } from './pool-registry.mts'
 import { shellQuote } from './pool-remote-run.mts'
 import { buildStateFileScript } from './pool-sync-state-files.mts'
 
@@ -63,8 +63,13 @@ function shipScript(own: OwnNodeRegistry): string {
 
 function main(argv: readonly string[]): number {
   const [cmd, json] = argv
+  // The node-side display path (`~/` = the node's $HOME), from the canonical layout: never a second literal.
+  if (cmd === 'path' && json === undefined) {
+    process.stdout.write(`${CANONICAL_LAYOUT.state}/${NODE_REGISTRY_FILENAME}\n`)
+    return 0
+  }
   if ((cmd !== 'doc' && cmd !== 'script') || !json) {
-    process.stderr.write('usage: pool-node-registry.mts doc|script <register-json|entry-json>\n')
+    process.stderr.write('usage: pool-node-registry.mts path | doc|script <register-json|entry-json>\n')
     return 2
   }
   let own: OwnNodeRegistry

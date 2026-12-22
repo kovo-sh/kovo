@@ -263,8 +263,7 @@ sandbox_pool_report() {
 }
 
 # The node's own single-entry registry (scripts/lib/pool-node-registry.mts): what nodeRole() reads on the node.
-# shellcheck disable=SC2088 # a display path on the node, never expanded here
-OWN_REGISTRY='~/.config/kovo/compute-pool.json'
+OWN_REGISTRY="$(node "$SCRIPT_DIR/lib/pool-node-registry.mts" path)" || fail "step=local reason=node-registry-path-unresolved"
 own_registry() { # $1 = doc|script, from REG_JSON
   node "$SCRIPT_DIR/lib/pool-node-registry.mts" "$1" "$REG_JSON" || fail "node=${NAME} step=registry-ship reason=entry-invalid"
 }
