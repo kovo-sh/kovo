@@ -10,10 +10,11 @@
  *     lab user, which cannot share a root-owned SQLite file (`sqlite_root_owned`).
  *   - DB: the attached stack's live DBs (each Postgres server expanded to its sibling databases; a listing gap is
  *     `db_sibling_discovery_gap`) are selected ({@link selectForkDbConnections}: every Postgres database, or the one
- *     SQLite file) and freeze as ONE tuple into the shared universe pool (`LabUniversePort`). Postgres: each live
- *     server is frozen once per run into an `S_0` volume and every fork runs ONLY on its own `--internal` bridge with a
- *     clone of each server answering its names (`lab-fork-pg-route.ts`: env verbatim; a primary sharing a socket dir or
- *     mount source with a live server is `db_env_unrewritable`); SQLite `VACUUM INTO` a sibling file. A SQLite file
+ *     SQLite file), with ONE `S_0` per engine. Postgres (never the pool): each live server is frozen once per run into
+ *     an `S_0` volume and every fork runs ONLY on its own `--internal` bridge with a clone of each server answering its
+ *     names (`lab-fork-pg-route.ts`: env verbatim; a primary sharing a socket dir or mount source with a live server is
+ *     `db_env_unrewritable`, one whose network holds a peer that bridge lacks is `fork_peers_unreachable`). SQLite
+ *     freezes into the shared universe pool (`LabUniversePort`, `VACUUM INTO` a sibling file). A SQLite file
  *     on a writable named volume of the primary (at any depth beneath its target) forks into a per-fork clone of that volume with `S_0` moved over the live file
  *     path (`lab-fork-volume-clone.ts`; the env rides verbatim); a tmpfs / bind / rootfs data dir of the primary
  *     itself streams its sibling snapshot out over `exec base64` into a private
@@ -52,7 +53,11 @@ import type {
   PrimaryUser,
   StagedForkMount,
 } from './lab-attach-fork-launch.ts'
-import { rewriteForkDbEnv, selectForkDbConnections } from './lab-fork-router.ts'
+import {
+  pgClonedServerLaunch,
+  rewriteForkDbEnv,
+  selectForkDbConnections,
+} from './lab-fork-router.ts'
 import type {
   LabForkDbEnvLaunch,
   LabForkDbPair,
@@ -61,10 +66,10 @@ import type {
   LabForkUnavailableReason,
   LabForkUniverse,
 } from './lab-fork-router.ts'
+import { pgForkUnreachablePeers } from './lab-fork-pg-peers.ts'
 import {
   dropPgForkServers,
   freezePgForkServers,
-  pgForkConnections,
   pgForkSharesLiveMount,
 } from './lab-fork-pg-route.ts'
 import type { PgForkRunServers } from './lab-fork-pg-route.ts'
@@ -73,7 +78,12 @@ import {
   startForkPgIsolation,
   stopForkPgIsolation,
 } from './lab-fork-pg-server.ts'
-import type { ForkPgIsolation, ForkPgLedger, LabForkRelayImage } from './lab-fork-pg-server.ts'
+import type {
+  ForkPgIsolation,
+  ForkPgLedger,
+  LabForkRelayImage,
+  PgServerS0,
+} from './lab-fork-pg-server.ts'
 import { discoverLabForkLiveDbs, forkDbPairs, untilAborted } from './lab-fork-universe-discovery.ts'
 import type { LabForkLiveDbDiscovery } from './lab-fork-universe-discovery.ts'
 import {
@@ -171,6 +181,20 @@ function attachForkHealthPath(origin: string): string {
   const facts = originBootFactsOf(origin)
   return facts === null ? '/' : facts.healthPath
 }
+
+/** One attach fork's DB: a warm-pool checkout (SQLite), or whole clones of every frozen live Postgres server. */
+type AttachForkDb =
+  | {
+      readonly kind: 'pool'
+      readonly handle: LabUniverseForkHandle
+      readonly rewrite: LabForkDbEnvLaunch
+      readonly placement: AttachDbPlacement
+    }
+  | {
+      readonly kind: 'pg_cloned_server'
+      readonly forkId: string
+      readonly servers: readonly [PgServerS0, ...PgServerS0[]]
+    }
 
 interface AttachRun {
   readonly origin: string
@@ -320,22 +344,11 @@ export class LabAttachForkRouter {
       return { kind: 'unavailable', reason: 'sqlite_root_owned' }
     // An attached stack runs no kovo-db-tap: its servers answer their own names.
     const freeze = { runId, live, networkName: network, fronts: () => [], signal }
+    // ONE `S_0` per universe: the frozen Postgres servers, else the warm pool (never both).
     const pg = await freezePgForkServers(this.#io, freeze)
-    let outcome: Awaited<ReturnType<LabUniversePort['start']>>
-    try {
-      outcome = await universe.start(runId, live, exec, signal)
-    } catch (err) {
-      await dropPgForkServers(this.#io, runId, pg).catch((dropErr: unknown) => {
-        throw new AggregateError(
-          [err, dropErr],
-          `lab attach fork: run ${runId} pool start and S_0 drop failed`,
-        )
-      })
-      throw err
-    }
-    if (outcome.kind !== 'warm') {
-      await dropPgForkServers(this.#io, runId, pg)
-      return { kind: 'unavailable', reason: outcome.reason }
+    if (pg.kind === 'none') {
+      const outcome = await universe.start(runId, live, exec, signal)
+      if (outcome.kind !== 'warm') return { kind: 'unavailable', reason: outcome.reason }
     }
     const forkUser =
       template.user.kind === 'non_root' ? template.user.user : DEFAULT_UNPRIVILEGED_LAB_USER
@@ -449,9 +462,25 @@ export class LabAttachForkRouter {
     const started = await untilAborted(run.started, signal)
     if (started.kind === 'unavailable') return started
     if (this.#runs.get(runId) !== run) return { kind: 'unavailable', reason: 'run_disposed' }
+    const launchSignal = AbortSignal.any([signal, run.lifetime.signal])
+    const { template, pg } = started
+    if (pg.kind === 'frozen') {
+      const { servers } = pg
+      if (await pgForkSharesLiveMount(this.#io, template.mounts, servers, launchSignal))
+        return { kind: 'unavailable', reason: 'db_env_unrewritable' }
+      const {
+        network: networkName,
+        template: { primaryContainer: primary },
+      } = started
+      const peers = { runId, networkName, primary, servers, signal: launchSignal }
+      if ((await pgForkUnreachablePeers(this.#deps.exec, peers)).length > 0)
+        return { kind: 'unavailable', reason: 'fork_peers_unreachable' }
+      const forkId = `kovo-pgfork-${randomBytes(8).toString('hex')}`
+      const db = { kind: 'pg_cloned_server', forkId, servers } as const
+      return this.#settle(runId, run, await this.#launch(runId, run, started, db, launchSignal))
+    }
     const checkout = this.#deps.universe.checkout(runId)
     if (checkout.kind === 'unsupported') return { kind: 'unavailable', reason: checkout.reason }
-    const { template } = started
     const pairs = forkDbPairs(started.live, checkout.handle.connections)
     if (pairs === null) {
       await checkout.handle.dispose()
@@ -493,26 +522,18 @@ export class LabAttachForkRouter {
           : primaryData,
       primaryContainer: template.primaryContainer,
     })
-    if (rewrite.kind === 'refused') {
+    // The pool never forks Postgres (a Postgres universe forks its cloned servers above): refuse it all the same.
+    if (rewrite.kind === 'refused' || rewrite.kind === 'pg_cloned_server') {
       await checkout.handle.dispose()
-      return { kind: 'unavailable', reason: rewrite.reason }
+      const reason = rewrite.kind === 'refused' ? rewrite.reason : 'db_env_unrewritable'
+      return { kind: 'unavailable', reason }
     }
-    const { pg } = started
-    const release = async (err: unknown): Promise<never> => {
-      await checkout.handle.dispose()
-      throw err
-    }
-    if (
-      (rewrite.kind === 'pg_cloned_server') !== (pg.kind === 'frozen') ||
-      (pg.kind === 'frozen' &&
-        (await pgForkSharesLiveMount(this.#io, template.mounts, pg.servers, signal).catch(release)))
-    ) {
-      await checkout.handle.dispose()
-      return { kind: 'unavailable', reason: 'db_env_unrewritable' }
-    }
-    const launchSignal = AbortSignal.any([signal, run.lifetime.signal])
-    const launch = { rewrite, placement }
-    const fork = await this.#launch(runId, run, started, checkout.handle, launch, launchSignal)
+    const db = { kind: 'pool', handle: checkout.handle, rewrite, placement } as const
+    return this.#settle(runId, run, await this.#launch(runId, run, started, db, launchSignal))
+  }
+
+  /** Register a launched fork, or tear it down when its run was disposed meanwhile. */
+  async #settle(runId: string, run: AttachRun, fork: LabForkUniverse): Promise<LabForkOutcome> {
     if (this.#runs.get(runId) !== run) {
       await fork.dispose()
       return { kind: 'unavailable', reason: 'run_disposed' }
@@ -525,16 +546,12 @@ export class LabAttachForkRouter {
     runId: string,
     run: AttachRun,
     started: Extract<AttachStart, { kind: 'ready' }>,
-    handle: LabUniverseForkHandle,
-    launch: {
-      readonly rewrite: LabForkDbEnvLaunch
-      readonly placement: AttachDbPlacement
-    },
+    db: AttachForkDb,
     signal: AbortSignal,
   ): Promise<LabForkUniverse> {
     const { supervisor } = this.#deps
-    const { rewrite, placement } = launch
-    const { forkId } = handle
+    const forkId = db.kind === 'pool' ? db.handle.forkId : db.forkId
+    const placement: AttachDbPlacement = db.kind === 'pool' ? db.placement : { kind: 'in_place' }
     const containerName = `kovo-lab-fork-${randomBytes(6).toString('hex')}`
     let named = false
     /** Isolation resources (bridge, cloned servers, relay): reaped once the fork container is gone. */
@@ -579,7 +596,7 @@ export class LabAttachForkRouter {
           failures.push(error)
         }
         try {
-          await handle.dispose()
+          if (db.kind === 'pool') await db.handle.dispose()
         } catch (error) {
           failures.push(error)
         }
@@ -587,6 +604,18 @@ export class LabAttachForkRouter {
         throwAll(failures, `lab attach fork ${forkId} teardown failed`)
       })())
     try {
+      const readyTimeoutMs = this.#deps.healthTimeoutMs
+      let rewrite: LabForkDbEnvLaunch
+      let isolation: ForkPgIsolation | null = null
+      let connections: LabUniverseMembers | null = null
+      if (db.kind === 'pg_cloned_server') {
+        const { servers } = db
+        const isolate = { runId, servers, readyTimeoutMs, signal }
+        isolation = await startForkPgIsolation(this.#io, isolate, ledger)
+        const { env, primaryContainer } = started.template
+        const launch = { env, extraEnv: {}, primaryContainer, live: started.live, isolation }
+        ;({ rewrite, connections } = pgClonedServerLaunch(launch))
+      } else rewrite = db.rewrite
       let stagedConnection: DbConnection | null = null
       let staged: StagedForkMount = { kind: 'none' }
       let volume: AttachForkVolumeMount = { kind: 'live_mounts' }
@@ -626,16 +655,6 @@ export class LabAttachForkRouter {
         await this.#cloneVolume(runId, started.template.image, live, clone, rewrite, signal)
         volume = { kind: 'clone', live, cloneName: into.volumeName }
       }
-      const readyTimeoutMs = this.#deps.healthTimeoutMs
-      const { pg } = started
-      const isolation: ForkPgIsolation | null =
-        pg.kind === 'frozen'
-          ? await startForkPgIsolation(
-              this.#io,
-              { runId, servers: pg.servers, readyTimeoutMs, signal },
-              ledger,
-            )
-          : null
       const argv = buildAttachForkRunArgs({
         ...started,
         runId,
@@ -674,6 +693,10 @@ export class LabAttachForkRouter {
                 ledger,
               )
             ).container
+      if (connections === null) {
+        if (db.kind !== 'pool') throw new Error(`lab attach fork ${forkId}: no clone connections`)
+        connections = stagedConnection === null ? db.handle.connections : [stagedConnection]
+      }
       const port = await this.#publishedPort(published, internalPort, signal)
       const origin = `http://127.0.0.1:${port}`
       await waitForHealthCheck(
@@ -685,15 +708,10 @@ export class LabAttachForkRouter {
       )
       return {
         forkId,
-        backend: handle.backend,
+        backend: db.kind === 'pool' ? db.handle.backend : 'pg_cloned_server',
         origin,
         containerName,
-        connections:
-          isolation !== null
-            ? pgForkConnections(started.live, isolation)
-            : stagedConnection === null
-              ? handle.connections
-              : [stagedConnection],
+        connections,
         dispose,
       }
     } catch (err) {

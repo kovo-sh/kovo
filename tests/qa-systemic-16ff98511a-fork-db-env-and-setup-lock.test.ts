@@ -3,13 +3,21 @@
  *
  * - `rewriteForkDbEnv` keeps every postgres env value verbatim (the fork runs isolated on its own bridge against a
  *   clone of the live server), and still refuses a SQLite env value that names the live file.
- * - `LabForkRouter`: one caller's `AbortSignal` never reaches the shared warm pool, and a fork launch racing
- *   `disposeRun` is torn down (container, server clone, bridge, target file, DB fork) before `disposeRun` resolves.
+ * - `LabForkRouter`: one caller's `AbortSignal` never reaches the run's shared `S_0` freeze, and a fork launch racing
+ *   `disposeRun` is torn down (container, server clone, bridge, target file, `S_0`) before `disposeRun` resolves.
  * - `setup-lock.mjs`: a lock whose pid was recycled (boot / start-time identity mismatch) or belongs to another user
  *   (`EPERM`) is stale and taken over.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import type { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -21,11 +29,7 @@ import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner
 import { LabForkRouter, rewriteForkDbEnv } from '../src/server/runtime/lab/lab-fork-router.ts'
 import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-router.ts'
 import { LAB_FORK_SOCKET_FILE } from '../src/server/runtime/lab/lab-proxy-relay.ts'
-import type {
-  LabUniverseForkHandle,
-  LabUniversePort,
-  LabUniverseStartOutcome,
-} from '../src/server/runtime/lab/lab-runner-types.ts'
+import type { LabUniversePort } from '../src/server/runtime/lab/lab-runner-types.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import { fromTest } from './helpers/disposable.ts'
 import { pgForkEngine } from './helpers/pg-fork-server-engine.ts'
@@ -40,7 +44,6 @@ const LIVE_PG = {
   auth: { kind: 'container_local' },
 } as const
 const FORK_DB = 'kovo_fork_00112233aabbccdd'
-const FORK_PG = { ...LIVE_PG, database: FORK_DB } as const
 const PRIMARY = { name: 'kovo-lab-app-aabbccdd00', id: 'a'.repeat(64) }
 const BASE = { primaryData: { kind: 'none' }, primaryContainer: PRIMARY } as const
 
@@ -116,7 +119,7 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
 
 async function routerHarness(
   t: TestContext,
-  opts: { start: () => Promise<LabUniverseStartOutcome>; dockerRun: () => Promise<void> },
+  opts: { freeze: () => Promise<void>; dockerRun: () => Promise<void> },
 ) {
   const stateDir = mkdtempSync(join(tmpdir(), 'kqs-'))
   const proxyDir = mkdtempSync(join(tmpdir(), 'kqd-'))
@@ -153,22 +156,11 @@ async function routerHarness(
   await listenDisposableStream(fromTest(t), onFork, {
     socketPath: join(proxyDir, LAB_FORK_SOCKET_FILE),
   })
-  const drops: string[] = []
   const startSignals: AbortSignal[] = []
-  const handle: LabUniverseForkHandle = {
-    forkId: FORK_DB,
-    backend: 'postgres_template',
-    connections: [FORK_PG],
-    dispose: async () => {
-      drops.push(FORK_DB)
-    },
-  }
+  // A Postgres universe has ONE `S_0` (its frozen servers): the warm DB pool is never started nor checked out.
   const universe: Pick<LabUniversePort, 'start' | 'checkout'> = {
-    start: (_runId, _conn, _exec, signal) => {
-      startSignals.push(signal)
-      return opts.start()
-    },
-    checkout: () => ({ kind: 'forked', handle, checkoutMs: 0, backend: 'postgres_template' }),
+    start: () => assert.fail('a Postgres universe never starts the warm DB pool'),
+    checkout: () => assert.fail('a Postgres fork never checks out a pool fork'),
   }
   const template: LabForkTemplate = {
     runArgs: {
@@ -202,7 +194,15 @@ async function routerHarness(
   }
   const router = new LabForkRouter({
     docker,
-    exec: { run: async argv => engine.answer(argv) ?? assert.fail(argv.join(' ')) },
+    exec: {
+      run: async (argv, signal) => {
+        if (argv.includes('pg_dumpall')) {
+          startSignals.push(signal)
+          await opts.freeze()
+        }
+        return engine.answer(argv) ?? assert.fail(argv.join(' '))
+      },
+    },
     discover: async () => ({ kind: 'discovered', conns: [LIVE_PG] }),
     volumes: { clone: () => assert.fail('a postgres fork never clones the primary volume') },
     supervisor,
@@ -211,39 +211,44 @@ async function routerHarness(
     dbFronts: () => () => [],
     relayImage: { kind: 'lab_proxy_default' },
   })
-  return { router, calls, drops, startSignals, proxyDir, engine }
+  return { router, calls, startSignals, proxyDir, engine }
 }
 
-const WARM: LabUniverseStartOutcome = { kind: 'warm', backend: 'postgres_template', standby: 1 }
-
-test("one caller's abort never tears down the shared warm pool for another caller", async t => {
-  const warm = deferred<LabUniverseStartOutcome>()
-  const h = await routerHarness(t, { start: () => warm.promise, dockerRun: async () => {} })
+test("one caller's abort never tears down the shared S_0 freeze for another caller", async t => {
+  const warm = deferred<void>()
+  const h = await routerHarness(t, { freeze: () => warm.promise, dockerRun: async () => {} })
   const port = h.router.portFor('run-fork-a')
   const first = new AbortController()
   const firstFork = port.fork(first.signal)
   const secondFork = port.fork(AbortSignal.timeout(4_000))
   await new Promise(r => setImmediate(r))
-  assert.equal(h.startSignals.length, 1, 'the pool starts once for the run')
+  for (let i = 0; i < 100 && h.startSignals.length === 0; i++)
+    await new Promise(r => setTimeout(r, 5))
+  assert.equal(h.startSignals.length, 1, 'the run freezes its S_0 once')
   first.abort(new Error('caller 1 gave up'))
   await assert.rejects(firstFork, /caller 1 gave up/)
   assert.equal(
     h.startSignals[0]?.aborted,
     false,
-    "the pool's lifetime is the run's, not caller 1's",
+    "the freeze's lifetime is the run's, not caller 1's",
   )
-  warm.resolve(WARM)
+  warm.resolve()
   const outcome = await secondFork
   assert.equal(outcome.kind, 'forked')
+  if (outcome.kind === 'forked') assert.equal(outcome.fork.backend, 'pg_cloned_server')
   assert.equal(h.startSignals[0]?.aborted, false)
   await h.router.disposeRun('run-fork-a')
-  assert.equal(h.startSignals[0]?.aborted, true, 'disposeRun ends the pool lifetime')
-  assert.deepEqual(h.drops, [FORK_DB])
+  assert.equal(h.startSignals[0]?.aborted, true, 'disposeRun ends the run lifetime')
+  assert.deepEqual(
+    [...h.engine.removedVolumes].sort(),
+    [...h.engine.volumes].sort(),
+    'every clone volume and S_0 is removed',
+  )
 })
 
 test('a fork launched concurrently with disposeRun is torn down, never leaked', async t => {
   const engine = deferred<void>()
-  const h = await routerHarness(t, { start: async () => WARM, dockerRun: () => engine.promise })
+  const h = await routerHarness(t, { freeze: async () => {}, dockerRun: () => engine.promise })
   const forking = h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000))
   const forkRun = (argv: string[]) => argv[0] === 'run' && argv.includes('dev.kovo.role=fork')
   for (let i = 0; i < 100 && !h.calls.some(forkRun); i++) await new Promise(r => setTimeout(r, 5))
@@ -267,8 +272,15 @@ test('a fork launched concurrently with disposeRun is torn down, never leaked', 
   const cloneName = nameIn(h.engine.clones[0])
   assert.ok(cloneName && removed(cloneName), 'its server clone is reaped too')
   assert.deepEqual(h.engine.removedNetworks, h.engine.networks, 'and its bridge')
-  assert.equal(existsSync(join(h.proxyDir, `fork-${FORK_DB}.target`)), false)
-  assert.deepEqual(h.drops, [FORK_DB])
+  assert.deepEqual(
+    readdirSync(h.proxyDir).filter(f => f.endsWith('.target')),
+    [],
+  )
+  assert.deepEqual(
+    [...h.engine.removedVolumes].sort(),
+    [...h.engine.volumes].sort(),
+    'and every clone volume and S_0',
+  )
 })
 
 interface SetupLockModule {

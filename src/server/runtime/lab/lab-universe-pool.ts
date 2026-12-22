@@ -3,13 +3,14 @@
  * `S_0`, and a warm standby of isolated `S_0` copies is kept pre-minted in the background so a differential or
  * destructive probe checks one out without any engine round trip and can never write to the live run universe.
  *
- *   - Backends (`LabUniverseBackend`): `postgres_template` clones databases on the lab server
- *     (`db-plant-template-fork.ts`); `sqlite_tmpfs` snapshots the DB file with `VACUUM INTO` (a consistent
+ *   - Backend (`LabUniverseBackend`): `sqlite_tmpfs` snapshots the DB file with `VACUUM INTO` (a consistent
  *     transactional copy, run read-only against the source) into sibling files of the DB's own data dir, the per-run
  *     writable overlay `buildWritableDataOverlay` mounts (tmpfs unless volume-backed), and removes a fork's file set
- *     with `rm -f`. MySQL / MariaDB have no fork primitive: `engine_unforkable`, never a live-DB fallback.
- *   - A universe has one or more members (every Postgres DB the primary reaches): each member has its own forker and
- *     every fork is one atomic tuple of member forks (`createTupleForker`), index-aligned with the members.
+ *     with `rm -f`. PostgreSQL never forks here: a Postgres universe forks whole cloned servers
+ *     (`lab-fork-pg-route.ts`), so the pool answers it `engine_unforkable` like MySQL / MariaDB (no fork primitive),
+ *     never a live-DB fallback.
+ *   - A universe has one or more members: each member has its own forker and every fork is one atomic tuple of member
+ *     forks (`createTupleForker`), index-aligned with the members.
  *   - Every engine statement is one container `exec` argv admitted by `assertSandboxRuleArgv` (role `lab`), through
  *     the DB plant's own runner and SQLite client ladder; fork paths / names are host-minted and hex-encoded into SQL.
  *   - `checkout` hands out a ready standby fork synchronously and queues one background refill; an empty standby
@@ -22,7 +23,6 @@ import { randomBytes } from 'node:crypto'
 import { posix } from 'node:path'
 import { assertNever } from '../../../shared/run-status.ts'
 import { type DbConnection, type DbPlantExecutor, sqlRunner } from './db-plant.ts'
-import { createPostgresTemplateForker, type LabUniverseForker } from './db-plant-template-fork.ts'
 import type {
   LabUniverseBackend,
   LabUniverseEphemeralOutcome,
@@ -34,6 +34,19 @@ import type {
   LabUniverseStartOutcome,
 } from './lab-runner-types.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
+
+/**
+ * The engine-level fork primitive one run's warm pool drives. `nextForkId` is synchronous so the pool records a fork's
+ * id BEFORE its mint starts and teardown drops it even when the mint is interrupted.
+ */
+interface LabUniverseForker {
+  readonly backend: LabUniverseForkBackend
+  freeze(signal: AbortSignal): Promise<void>
+  nextForkId(): string
+  mint(forkId: string, signal: AbortSignal): Promise<DbConnection>
+  drop(forkId: string, signal: AbortSignal): Promise<void>
+  dropFrozen(signal: AbortSignal): Promise<void>
+}
 
 /** A SQL text literal carrying `text` hex-encoded (no caller byte reaches the SQL text verbatim). */
 const sqliteTextLiteral = (text: string): string =>
@@ -87,7 +100,6 @@ function backendOf(conn: DbConnection, exec: DbPlantExecutor): LabUniverseBacken
     case 'sqlite':
       return { kind: 'sqlite_tmpfs', conn, exec }
     case 'postgres':
-      return { kind: 'postgres_template', conn: { ...conn, engine: 'postgres' }, exec }
     case 'mysql':
     case 'mariadb':
       return { kind: 'unforkable', engine: conn.engine }
@@ -324,11 +336,7 @@ export function createLabUniversePort(options: { readonly standby: number }): La
           runs.set(runId, { kind: 'unforkable' })
           return { kind: 'unsupported', reason: 'engine_unforkable' }
         }
-        memberForkers.push(
-          backend.kind === 'sqlite_tmpfs'
-            ? createSqliteTmpfsForker(backend)
-            : createPostgresTemplateForker(backend),
-        )
+        memberForkers.push(createSqliteTmpfsForker(backend))
       }
       const [first, ...rest] = memberForkers
       if (first === undefined) throw new Error(`lab universe for run ${runId} has no members`)

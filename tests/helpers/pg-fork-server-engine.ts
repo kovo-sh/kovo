@@ -6,7 +6,9 @@
  * (or a test's `volumes` doc); `stat`,
  * `pg_dumpall`, the `S_0` init container, volume / network creation, the cloned servers, their readiness probes, the
  * ingress relay, its probe and `network connect` all succeed and are recorded. A fork app launched on a fork bridge
- * answers its endpoint inspect at the next bridge IPv4.
+ * answers its endpoint inspect at the next bridge IPv4. `network inspect` of the live network lists, by engine id, every
+ * server the fork inspected (the discovered universe), every front and every extra `peers` member (a compose sibling, a
+ * run infra container with its labels).
  *
  * `answer(argv)` returns the engine's stdout for those argvs and `undefined` for anything else, so a test's own
  * scripted docker / exec answers the rest.
@@ -18,7 +20,11 @@ export interface PgForkEngineHost {
   readonly aliases: readonly string[]
   /** Engine-reported mounts (`Type` / `Name` / `Source` / `Destination` / `RW`). */
   readonly mounts?: readonly Record<string, unknown>[]
+  /** Engine-reported `Config.Labels`. */
+  readonly labels?: Readonly<Record<string, string>>
 }
+
+const idOf = (container: string): string => createHash('sha256').update(container).digest('hex')
 
 export interface PgForkEngine {
   answer(argv: readonly string[]): string | undefined
@@ -72,6 +78,8 @@ export function pgForkEngine(input: {
   readonly network: string
   readonly servers: readonly PgForkEngineHost[]
   readonly fronts?: readonly PgForkEngineHost[]
+  /** Other live-network members (neither a server nor a front of one). */
+  readonly peers?: readonly PgForkEngineHost[]
   readonly port?: number
   /** The live identity's `pg_authid` read privilege (default `t`: a superuser). */
   readonly authid?: 't' | 'f'
@@ -79,7 +87,7 @@ export function pgForkEngine(input: {
   /** `volume inspect` docs by volume name (default: a plain local volume under `/var/lib/docker/volumes`). */
   readonly volumes?: Readonly<Record<string, Record<string, unknown>>>
 }): PgForkEngine {
-  const hosts = [...input.servers, ...(input.fronts ?? [])]
+  const hosts = [...input.servers, ...(input.fronts ?? []), ...(input.peers ?? [])]
   const engine: PgForkEngine = {
     answer,
     dumps: [],
@@ -94,17 +102,29 @@ export function pgForkEngine(input: {
     removedVolumes: [],
   }
   const appIps = new Map<string, { network: string; ip: string }>()
+  const inspected = new Set<string>()
   function answer(argv: readonly string[]): string | undefined {
     const [verb, sub] = argv
     const target = argv.at(-1) ?? ''
+    if (verb === 'network' && sub === 'inspect' && target === input.network)
+      return JSON.stringify(
+        Object.fromEntries(
+          [
+            ...input.servers.filter(h => inspected.has(h.container)),
+            ...(input.fronts ?? []),
+            ...(input.peers ?? []),
+          ].map(h => [idOf(h.container), { Name: h.container }]),
+        ),
+      )
     if (verb === 'inspect' && argv[2] === '{{json .}}') {
-      const host = hosts.find(h => h.container === target)
+      const host = hosts.find(h => h.container === target || idOf(h.container) === target)
       if (host === undefined) return undefined
-      const id = createHash('sha256').update(host.container).digest('hex')
+      inspected.add(host.container)
       return JSON.stringify({
-        Id: id,
+        Id: idOf(host.container),
         Name: `/${host.container}`,
         Image: PG_FORK_ENGINE_IMAGE,
+        Config: { Labels: host.labels ?? {} },
         Mounts: host.mounts ?? [
           { Type: 'volume', Name: `${host.container}-data`, Destination: PG_FORK_ENGINE_DATA_DIR },
         ],
