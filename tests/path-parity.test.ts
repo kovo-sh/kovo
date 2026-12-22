@@ -5,7 +5,7 @@
  * confirmation entry points:
  *   1. `verifyReplaySpec` (retired declarative jq VM; fails closed under every label permutation)
  *   2. `verifyCompositeReceipt` (multi-hop composite chains + decoy twins)
- *   3. `buildAgentScriptReceipt` -> `evaluateSingleHopEnvelope` (agent-script single-hop receipts)
+ *   3. `buildAgentScriptReceipt` -> `evaluateSingleHopReceipt` (agent-script single-hop receipts)
  *   4. `verifyReceipt` (single-hop proof receipts with host-minted oracles)
  *
  * and pins all closed per-path fail-open seams.
@@ -60,7 +60,7 @@ import {
   type ReceiptTranscriptEntry,
 } from '../src/server/proof-receipt.ts'
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
-import { evaluateSingleHopEnvelope } from './helpers/single-hop-envelope.ts'
+import { evaluateSingleHopReceipt } from './helpers/single-hop-envelope.ts'
 import { verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
 import type { RetestFailureReason } from '../src/server/retest-health.ts'
 import {
@@ -172,7 +172,7 @@ interface ParityCase {
     composite: boolean
     proofReceipt?: boolean
     retest?: boolean
-    /** `buildAgentScriptReceipt` -> registry single-hop composite envelope (`evaluateSingleHopEnvelope`). */
+    /** `buildAgentScriptReceipt` -> registry single-hop path (`evaluateSingleHopReceipt`). */
     agentScriptReceipt?: boolean
     /** Modern-SaaS kernel path (`RequestBroker` + `captureV9ExchangeCustody` -> `HostFactLog` -> `modern_saas` terminal oracle). */
     modernSaas?: boolean
@@ -581,7 +581,7 @@ function populateTranscriptStore(
 /**
  * Production agent-script single-hop path: the host-recorded transcript is signed with the session key (with
  * host capability emission/consumption provenance), and the host-built receipt must confirm through the production
- * single-hop envelope with the grant's persona policy.
+ * single-hop path with the grant's persona policy.
  */
 function evaluateAgentScriptReceiptPath(c: ParityCase, origin: string): { built: boolean; confirmed: boolean; reason: string } {
   // Production verify-rpc records the host-resolved TYPED persona tenant (never a label-derived one).
@@ -605,7 +605,7 @@ function evaluateAgentScriptReceiptPath(c: ParityCase, origin: string): { built:
   if (!built) return { built: false, confirmed: false, reason: 'receipt_unbuildable' }
   const grant = buildGrant(origin, c.personas)
   const personaRoleLabels = Object.fromEntries(c.personas.map(p => [p.handle, p.roleLabel]))
-  const res = evaluateSingleHopEnvelope(built.factLog, built, {
+  const res = evaluateSingleHopReceipt(built.factLog, built, {
     signingKey: SIGNING_KEY,
     compositeOptions: { personaRoleLabels, ...buildCompositeVerifyOptionsFromGrant(grant) },
   })
@@ -1039,7 +1039,7 @@ test('path parity [verifyReplaySpec]: retired declarative jq VM fails closed and
     }
   }
   // TP/FP verdict parity for the same corpus is enforced through `verifyCompositeReceipt`, the agent-script
-  // single-hop envelope, and `verifyReceipt`, which remain the live confirmation entry points.
+  // single-hop path, and `verifyReceipt`, which remain the live confirmation entry points.
 })
 
 // ============================================================================
@@ -1184,10 +1184,10 @@ test('parity corpus: R4-H-5/R4-H-6 role-mutation protected-effect cases are pres
 })
 
 // ============================================================================
-// 5a. Entry point 6: agent-script single-hop receipt via the production envelope (R3-05 Classes A/B/C)
+// 5a. Entry point 6: agent-script single-hop receipt via the production single-hop path (R3-05 Classes A/B/C)
 // ============================================================================
 
-/** TP cases whose structured claims build an agent-script receipt: recall through the production envelope is pinned. */
+/** TP cases whose structured claims build an agent-script receipt: recall through the production single-hop path is pinned. */
 const AGENT_SCRIPT_TP_RECALL_CASES: readonly string[] = [
   'bfla-vertical-tp',
   'cross-tenant-bola-tp',
@@ -1195,7 +1195,7 @@ const AGENT_SCRIPT_TP_RECALL_CASES: readonly string[] = [
   'race-conserved-balance-tp',
 ]
 
-test('path parity [agentScriptReceipt]: single-hop script receipts run the production envelope; rejected composites, stub handles, derived credentials and fabricated refusals never confirm', () => {
+test('path parity [agentScriptReceipt]: single-hop script receipts run the production single-hop path; rejected composites, stub handles, derived credentials and fabricated refusals never confirm', () => {
   const origin = 'http://127.0.0.1:4500'
   const corpus = loadCorpus()
   const fpCases = corpus.filter(c => c.paths.agentScriptReceipt)

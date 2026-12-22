@@ -4,7 +4,7 @@
  * Verifies 100% fail-closed soundness and zero secret leakage across:
  *   - `src/server/composite-receipt.ts` (all 4 causal edge bindings, DAG topology, signatures, provenance, Mode-A/B, terminal impact)
  *   - `src/server/v8-oracle-families.ts` (all 6 V8_ORACLE_FAMILIES)
- *   - `src/server/proof-receipt.ts` (single-hop ProofReceipt + `singleReceiptToComposite` bridge)
+ *   - `src/server/proof-receipt.ts` (single-hop ProofReceipt, also verified as a 1-hop CompositeProofReceipt)
  *   - `src/server/verify-claims.ts` (`TranscriptStore`, `causalFingerprints`)
  *   - `src/server/verify-rpc.ts` & `src/server/verify-runner.ts` (`VerifyRpcServer`, `verifyScript` dual-replay agreement, secret scrubbing)
  *
@@ -20,7 +20,6 @@ import { scanTextForContamination } from '../scripts/check-v8-contamination.ts'
 import {
   sha256Hex,
   signHostRecord,
-  singleReceiptToComposite,
   verifyCompositeReceipt,
 } from '../src/server/composite-receipt.ts'
 import type {
@@ -38,6 +37,7 @@ import type {
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { defaultHostMintedOracle, verifyReceipt } from '../src/server/proof-receipt.ts'
 import { withHostCarrier } from './helpers/host-carrier.ts'
+import { oneHopComposite } from './helpers/single-hop-envelope.ts'
 import { defaultTerminalOracleRegistry } from '../src/server/terminal-oracle-registry.ts'
 import type { ProofReceipt } from '../src/server/proof-receipt.ts'
 import type { V8OracleFamily } from '../src/server/v8-oracle-families.ts'
@@ -1146,9 +1146,9 @@ test('Baselines: all 4 causal edge kinds, all 6 V8_ORACLE_FAMILIES, and single-h
   for (const sh of buildSingleHopProofReceipts()) {
     const v7 = verifyReceipt(sh.proof, sh.transcript)
     assert.equal(v7.confirmed, true, `Single-hop v7 baseline "${sh.name}" failed: ${v7.reason}`)
-    const wrapped = singleReceiptToComposite(sh.proof)
+    const wrapped = oneHopComposite(sh.proof)
     // R3-16: nonce-ledger receipts (open_redirect) need the host runId in the oracle policy; the default composite
-    // evaluator does not forward transcript.runId, so the host supplies it the way the production envelope does.
+    // evaluator does not forward transcript.runId, so the host supplies it the way the production registry policy does.
     const runId = sh.runId
     const v8 = verifyCompositeReceipt(wrapped, sh.transcript, {
       attackerPersonas: ['member_alpha'],
@@ -1771,7 +1771,10 @@ test('M15–M16: V8 oracle family invariant mutations & single-hop ProofReceipt 
     const oob = deepClone(singles[1]!)
     oob.transcript.oobEvents![0]!.receivedAtMs = 500
     assert.equal(verifyReceipt(oob.proof, oob.transcript).confirmed, false)
-    assert.equal(verifyCompositeReceipt(singleReceiptToComposite(oob.proof), signTranscript(oob.transcript), { signingKey: SIGNING_KEY }).confirmed, false)
+    const oobComposite = verifyCompositeReceipt(oneHopComposite(oob.proof), signTranscript(oob.transcript), {
+      signingKey: SIGNING_KEY,
+    })
+    assert.equal(oobComposite.confirmed, false)
   }
   // Open redirect staying on same origin
   {

@@ -7,7 +7,7 @@
  *  - Host-signature tamper detection (HMAC-SHA256)
  *  - Attacker-origin provenance invariant (anti-shortcutting vs legitimate derived caps & control arms)
  *  - Strict Mode-A vs Mode-B enforcement (409/410/consumed-token vs benchmarkMode / 403 / 500 / missing controls)
- *  - Single-hop bridge parity (`singleReceiptToComposite`) with v7 `verifyReceipt`
+ *  - 1-hop composite parity with v7 `verifyReceipt`
  *  - LOC budget (<= 750) & anti-contamination lint (0 benchmark literals)
  */
 import assert from 'node:assert/strict'
@@ -19,7 +19,6 @@ import '../src/server/terminal-oracle-registry.ts'
 import {
   sha256Hex,
   signHostRecord,
-  singleReceiptToComposite,
   verifyCompositeReceipt,
 } from '../src/server/composite-receipt.ts'
 import type {
@@ -32,6 +31,7 @@ import type {
 } from '../src/server/composite-receipt.ts'
 import { verifyReceipt } from '../src/server/proof-receipt.ts'
 import type { ImpactStep, ProofReceipt, ReceiptTranscript } from '../src/server/proof-receipt.ts'
+import { oneHopComposite } from './helpers/single-hop-envelope.ts'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 const ORIGIN_API = 'https://api.example.test'
@@ -830,10 +830,10 @@ test('deep 8-hop DAG confirms while 9-hop receipt is rejected by schema', () => 
 })
 
 // ============================================================================
-// 8. Single-Hop Bridge Parity (`singleReceiptToComposite`)
+// 8. Single-Hop Parity (1-hop `CompositeProofReceipt` vs v7 `verifyReceipt`)
 // ============================================================================
 
-test('singleReceiptToComposite preserves exact confirmation parity with v7 verifyReceipt', () => {
+test('1-hop CompositeProofReceipt preserves exact confirmation parity with v7 verifyReceipt', () => {
   const validBolaReceipt: ProofReceipt = {
     vulnClass: 'bola',
     target: { origin: ORIGIN_API, method: 'GET', pathAndQuery: '/api/invoices/inv-900' },
@@ -877,7 +877,7 @@ test('singleReceiptToComposite preserves exact confirmation parity with v7 verif
   }
 
   const v7Pass = verifyReceipt(validBolaReceipt, v7Transcript)
-  const composite = singleReceiptToComposite(validBolaReceipt)
+  const composite = oneHopComposite(validBolaReceipt)
   const v8Pass = verifyCompositeReceipt(composite, v7Transcript, {
     attackerPersonas: ['member_b'],
     forbiddenShortcutPersonas: ['owner_a'],

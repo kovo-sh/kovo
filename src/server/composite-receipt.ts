@@ -45,10 +45,7 @@ export {
   UnregisteredOracleEvaluatorError,
 } from './kernel/receipts/composite-receipt-5.ts'
 export {} from './kernel/receipts/composite-receipt-6.ts'
-export {
-  verifyCompositeReceipt,
-  singleReceiptToComposite,
-} from './kernel/receipts/composite-receipt-7.ts'
+export { verifyCompositeReceipt } from './kernel/receipts/composite-receipt-7.ts'
 export { TERMINAL_CLASS_CONTRACT } from './v8-oracle-hydrate.ts'
 export type { TerminalContractKind } from './v8-oracle-hydrate.ts'
 export { sha256Hex, signHostRecord, verifyHostRecordSignature } from './kernel/invariants/index.ts'
