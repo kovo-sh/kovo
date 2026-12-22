@@ -121,7 +121,9 @@ export function parseReviewerStdout(
     const ruleId = String(f?.ruleId || '').toUpperCase()
     const severity = String(f?.severity || '').toUpperCase()
     if (!SEAM_RULE_IDS.includes(ruleId) || !['P0', 'P1'].includes(severity)) {
-      invalid.push(`finding #${i} has invalid ruleId/severity (${ruleId || '?'}/${severity || '?'})`)
+      invalid.push(
+        `finding #${i} has invalid ruleId/severity (${ruleId || '?'}/${severity || '?'})`,
+      )
       return []
     }
     const out: ReviewFinding = {

@@ -100,7 +100,9 @@ export function decodedLastSegment(target: string): string {
     return decodeURIComponent(raw)
   } catch (err) {
     if (!(err instanceof URIError)) throw err
-    throw new Error(`malformed percent escape in probe path segment ${JSON.stringify(raw)}`, { cause: err })
+    throw new Error(`malformed percent escape in probe path segment ${JSON.stringify(raw)}`, {
+      cause: err,
+    })
   }
 }
 /** A copy of `ex` without its host JSON view and cut flag (a rewritten body never keeps a stale parse). */

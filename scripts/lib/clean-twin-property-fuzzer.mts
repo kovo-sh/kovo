@@ -81,7 +81,9 @@ export function worldTables(fixtures: readonly FuzzFixture[]): WorldTables {
     baselines: MODEL_EVALUATORS.map(e =>
       fixtures.flatMap((f, i) => (e.evaluate(f.subject).confirmed ? [i] : [])),
     ),
-    applicable: fixtures.map(f => CLEAN_TWIN_MUTATORS.flatMap((m, k) => (applies(m, f) ? [k] : []))),
+    applicable: fixtures.map(f =>
+      CLEAN_TWIN_MUTATORS.flatMap((m, k) => (applies(m, f) ? [k] : [])),
+    ),
   }
 }
 
