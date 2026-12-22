@@ -81,7 +81,7 @@ export function resolveProveWire(
     : undefined
   const resolvedBody = resolvedWireBody
     ? proveWireBodyRequestText(resolvedWireBody)
-    : substituteBodyHandles(raw.body, mints)
+    : substituteBodyHandles(raw.body, raw.headers, mints)
   const resolvedUrl = new URL(resolvedHref)
   return { resolvedHref, resolvedUrl, resolvedHeaders, resolvedWireBody, resolvedBody }
 }

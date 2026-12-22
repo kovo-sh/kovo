@@ -4,6 +4,8 @@
  * while keeping every other byte exactly as the script wrote it.
  */
 
+import { hasMediaType, type HeaderBag } from '../../core/http/header-read.ts'
+
 /** Fewest random hex chars in a handle (64 bits); a handle grows past it to match its plaintext's byte length. */
 export const MINT_HANDLE_MIN_HEX = 16
 /** The fixed `__KOVO_MINT_` + `__` frame around a handle's hex run. */
@@ -172,12 +174,22 @@ export function substituteUrlHandles(
 
 export function substituteBodyHandles(
   rawBody: string | undefined,
+  headers: HeaderBag,
   mints: MintLookup,
 ): string | undefined {
   if (rawBody === undefined) return undefined
   // No handle => the script's exact bytes go on the wire (in-memory byte bodies are never re-serialized).
   // @syntactic-regex: wire-grammar
   if (rawBody.search(MINT_HANDLE_RE) === -1) return rawBody
+  // A form-urlencoded body is a query string on the wire: the plaintext is percent-encoded exactly as a query-string
+  // handle is, so a space/tab/`&`/`=` in it stays one field value instead of breaking the form grammar.
+  if (hasMediaType(headers, 'application/x-www-form-urlencoded')) {
+    // @syntactic-regex: wire-grammar
+    return rawBody.replace(MINT_HANDLE_RE, token => {
+      const plaintext = mints.get(token)?.plaintext
+      return plaintext === undefined ? token : encodeURIComponent(plaintext)
+    })
+  }
   // Valid JSON: a handle can only sit inside a string literal, so a raw-text swap of the JSON-escaped plaintext keeps
   // every other byte (2^53+ integers, signed/HMAC whitespace, key order) exactly as the script wrote it.
   if (tryParseJson(rawBody) === undefined) return replaceHandlesRaw(rawBody, mints)

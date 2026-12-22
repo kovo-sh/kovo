@@ -106,8 +106,8 @@ test('mint-handle grammar substitutes exact host handles byte-exactly in URL and
     'http://127.0.0.1/p/a%20b%22c?q=a%20b%22c&flag',
   )
   assert.equal(
-    substituteBodyHandles(`{"v":"${h}", "n":9007199254740993}`, mints),
+    substituteBodyHandles(`{"v":"${h}", "n":9007199254740993}`, {}, mints),
     '{"v":"a b\\"c", "n":9007199254740993}',
   )
-  assert.equal(substituteBodyHandles('raw body', mints), 'raw body')
+  assert.equal(substituteBodyHandles('raw body', {}, mints), 'raw body')
 })
