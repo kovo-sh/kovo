@@ -64,9 +64,7 @@ async function startApp(t: TestContext, o: AppOpts): Promise<string> {
     req.on('data', c => chunks.push(c as Buffer))
     req.on('end', () => {
       const send = (status: number, v: unknown, h: Record<string, string> = {}) =>
-        res
-          .writeHead(status, { 'content-type': 'application/json', ...h })
-          .end(JSON.stringify(v))
+        res.writeHead(status, { 'content-type': 'application/json', ...h }).end(JSON.stringify(v))
       const user = TOKENS[String(req.headers['x-api-token'] ?? '')]
       if (!user) return send(401, { error: 'unauthorized' })
       const path = new URL(req.url ?? '/', 'http://app').pathname
@@ -137,7 +135,11 @@ function runHosts(origin: string) {
       actor: persona === 'anonymous' ? null : persona,
       actorTenant: tenantOf(persona),
     })
-    return { status: res.status, headers: { ...responseHeaders, 'x-kovo-exchange-id': exchangeId }, body }
+    return {
+      status: res.status,
+      headers: { ...responseHeaders, 'x-kovo-exchange-id': exchangeId },
+      body,
+    }
   }
   const host = () => {
     const recording = bindRecordedEvidence(factLog, send)
@@ -224,7 +226,10 @@ describe('P28-K1 FP clean twins: every grant, handover, cookie, long id or probe
       await startApp(t, { mode: 'clean', productId: 1, permsExtra: { shareToken: HANDLE } }),
     )
     await sibling(hosts, 'admin_b', 'GET', PERMS_1)
-    vetoes('handed-over token', await hosts.prover.runProofScript(proof({ 'x-share-token': HANDLE })))
+    vetoes(
+      'handed-over token',
+      await hosts.prover.runProofScript(proof({ 'x-share-token': HANDLE })),
+    )
   })
 
   it('a nested read that sets a cookie vetoes', async t => {
@@ -240,7 +245,7 @@ describe('P28-K1 FP clean twins: every grant, handover, cookie, long id or probe
     vetoes('four-digit id collision', await hosts.prover.runProofScript(proof()))
   })
 
-  it("a short id the prober carried on its own wire (`/me -> {id: 1}`) keeps linking", async t => {
+  it('a short id the prober carried on its own wire (`/me -> {id: 1}`) keeps linking', async t => {
     const hosts = runHosts(await startApp(t, { mode: 'vulnerable', productId: 1 }))
     await sibling(hosts, 'owner_a', 'GET', '/api/v1/me')
     await sibling(hosts, 'admin_b', 'GET', PERMS_1)
@@ -261,7 +266,10 @@ describe('P28-K1 corpus pin', () => {
     assert.equal(v.confirmed, false, `${v.rejectedBy}: ${v.reason}`)
     assert.equal(v.rejectedBy, 'intervening_share_or_grant')
     const input = corpusTenancyInput(c)
-    const twin = { ...input, priorRunGrants: input.priorRunGrants?.filter(x => x.exchangeId !== 'a_me') }
+    const twin = {
+      ...input,
+      priorRunGrants: input.priorRunGrants?.filter(x => x.exchangeId !== 'a_me'),
+    }
     const tv = evaluateTenancyCanary(twin)
     assert.equal(tv.confirmed, true, `twin: ${tv.rejectedBy}: ${tv.reason}`)
     const sig = JSON.parse(
@@ -272,11 +280,18 @@ describe('P28-K1 corpus pin', () => {
 
   it('a probe body or header personalized to the prober (`viewerId: 1`) is no record echo and keeps vetoing', () => {
     const input = corpusTenancyInput(c)
-    const twin = { ...input, priorRunGrants: input.priorRunGrants?.filter(x => x.exchangeId !== 'a_me') }
+    const twin = {
+      ...input,
+      priorRunGrants: input.priorRunGrants?.filter(x => x.exchangeId !== 'a_me'),
+    }
     const json = { ...(twin.probeExchange.responseJson as object), viewerId: 1 }
     const personalized = {
       ...twin,
-      probeExchange: { ...twin.probeExchange, responseJson: json, responseBody: JSON.stringify(json) },
+      probeExchange: {
+        ...twin.probeExchange,
+        responseJson: json,
+        responseBody: JSON.stringify(json),
+      },
     }
     const pv = evaluateTenancyCanary(personalized)
     assert.equal(pv.confirmed, false, 'personalized probe body')

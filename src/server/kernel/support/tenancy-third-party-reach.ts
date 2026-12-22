@@ -679,8 +679,7 @@ function victimRecordEcho(g: OracleExchangeLike, ctx: ScopeCtx): ReadonlySet<str
     const runs = identityRuns(texts),
       lower = texts.flatMap(t => [t.toLowerCase(), percentDecode(t).toLowerCase()])
     for (const s of ids)
-      if (leaves.vals.has(s) || runs.has(s) || lower.some(t => boundedContains(t, s)))
-        ids.delete(s)
+      if (leaves.vals.has(s) || runs.has(s) || lower.some(t => boundedContains(t, s))) ids.delete(s)
   }
   return ids
 }
