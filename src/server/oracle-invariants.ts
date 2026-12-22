@@ -11,6 +11,7 @@ export {
   ROLE_RANK,
   normalizeRole,
   roleRank,
+  comparePrivilege,
   parseRoleMemberships,
   parseRoleTenants,
   parseRoleLabel,

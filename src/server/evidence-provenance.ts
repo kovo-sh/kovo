@@ -14,10 +14,9 @@ import type { EvidenceView, TimelineEpoch } from './kernel/evidence-view/types.t
 import { isHttp2xx as is2xxStep } from './kernel/fact-graph/predicates.ts'
 import { bindEvidence } from './kernel/support/evidence-binding.ts'
 import { exactResourceKey } from './kernel/support/resource-identity.ts'
-import { comparePrivilege } from './kernel/invariants/oracle-invariants-1.ts'
-import { contradictedAttestedLadders } from './kernel/invariants/oracle-invariants-role-premise.ts'
 import { normalizedPersonaHandle } from './kernel/support/signed-url-exchange.ts'
 import {
+  comparePrivilege,
   deniedControlTenantCompatible,
   stepMutatesState,
   stepReadsState,
@@ -434,9 +433,14 @@ function peerRanksAtLeastProbe(
   probe: ImpactStep,
   steps: readonly ImpactStep[],
 ): boolean {
-  const contradicted = contradictedAttestedLadders([...steps, control, probe])
-  const ladders = [control.actor.attestedTier?.ladder, probe.actor.attestedTier?.ladder]
-  if (ladders.some(l => l !== undefined && contradicted.has(l))) return false
+  // ORACLE-SHAPE-10 over the same primitive: a ladder orders nothing once any two principals attested on it are
+  // incomparable (one label or handle at two tiers), so either side's ladder must be pairwise consistent transcript-wide.
+  const actors = [...steps, control, probe].map(step => step.actor)
+  for (const ladder of new Set([control, probe].map(step => step.actor.attestedTier?.ladder))) {
+    if (ladder === undefined) continue
+    const onLadder = actors.filter(a => a.attestedTier?.ladder === ladder)
+    if (onLadder.some(a => onLadder.some(b => comparePrivilege(a, b) === 'incomparable'))) return false
+  }
   const order = comparePrivilege(control.actor, probe.actor)
   return order === 'equal' || order === 'above'
 }
