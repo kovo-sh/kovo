@@ -83,14 +83,20 @@ const html = `<!doctype html><html><body><p>Share pending review</p><code>${REF}
 
 test('a 403 owner write with an HTML body is no refusal proof: it stays a grant', () => {
   assert.equal(
-    shareMayGrant({ responseHeaders: { 'content-type': 'text/html; charset=utf-8' }, responseBody: html }),
+    shareMayGrant({
+      responseHeaders: { 'content-type': 'text/html; charset=utf-8' },
+      responseBody: html,
+    }),
     true,
   )
 })
 
 test('a 403 owner write with a plain-text body stays a grant', () => {
   assert.equal(
-    shareMayGrant({ responseHeaders: { 'content-type': 'text/plain' }, responseBody: `pending ${REF}` }),
+    shareMayGrant({
+      responseHeaders: { 'content-type': 'text/plain' },
+      responseBody: `pending ${REF}`,
+    }),
     true,
   )
 })
@@ -113,14 +119,20 @@ test('a served empty 204 owner write stays a grant', () => {
 
 test('clean twin: a 403 JSON refusal handing on nothing another request spells stays inert', () => {
   assert.equal(
-    shareMayGrant({ responseHeaders: JSON_CT, responseBody: JSON.stringify({ error: 'forbidden' }) }),
+    shareMayGrant({
+      responseHeaders: JSON_CT,
+      responseBody: JSON.stringify({ error: 'forbidden' }),
+    }),
     false,
   )
 })
 
 test('a 403 JSON refusal handing on the ref the prober presents stays a grant', () => {
   assert.equal(
-    shareMayGrant({ responseHeaders: JSON_CT, responseBody: JSON.stringify({ error: 'forbidden', ref: REF }) }),
+    shareMayGrant({
+      responseHeaders: JSON_CT,
+      responseBody: JSON.stringify({ error: 'forbidden', ref: REF }),
+    }),
     true,
   )
 })
