@@ -10,7 +10,11 @@ import type { ResolvedPersona } from '../../src/server/boundary/custody/vault.ts
 import { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest, Grant } from '../../src/server/boundary/transport/broker.ts'
 import { HostFactLog } from '../../src/server/host-fact-log.ts'
-import { createCodingProveHost } from '../../src/server/verify/coding-prove/prove-host.ts'
+import {
+  createCodingProveHost,
+  type CodingProveHostOptions,
+} from '../../src/server/verify/coding-prove/prove-host.ts'
+import { bindRecordedEvidence } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import { recordBrokerProveHop } from '../../src/server/verify/replay/broker-prove-hop.ts'
 import { listenDisposable } from './disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './prove-host-test-ports.ts'
@@ -72,8 +76,28 @@ function resolvedPersona(p: LoopbackPersona, origin: string): ResolvedPersona {
   } as ResolvedPersona
 }
 
-/** A real `CodingProveHost` over the brokered loopback origin, counting every host counter. */
-export function loopbackProveHost(t: T, origin: string, personas: readonly LoopbackPersona[]) {
+/** The loopback run's attested persona declarations (the prove host's / seam kernel port's `personas`). */
+export const loopbackPersonaInfos = (personas: readonly LoopbackPersona[]) =>
+  attestedPersonas(
+    personas.map(p => ({
+      id: p.handle,
+      tenant: p.tenant,
+      role: p.role,
+      authenticated: true,
+      routingHeaders: {},
+    })),
+  )
+
+/**
+ * The brokered loopback transport: a real `RequestBroker` (persona header injection) whose every hop the production
+ * hop recorder (`recordBrokerProveHop`) seals into `factLog`. A real seam kernel port binds it as its `proveSend`.
+ */
+export function loopbackBrokerSend(
+  t: T,
+  origin: string,
+  personas: readonly LoopbackPersona[],
+  factLog: HostFactLog,
+): CodingProveHostOptions['send'] {
   const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
   t.after(() => broker.closeTransport())
   const grant: Grant = {
@@ -86,51 +110,46 @@ export function loopbackProveHost(t: T, origin: string, personas: readonly Loopb
     personas: new Map(personas.map(p => [p.handle, resolvedPersona(p, origin)])),
     secrets: personas.map(p => ({ value: p.token, placeholder: `[redacted:${p.handle}]` })),
   }
-  const factLog = new HostFactLog()
-  const recordedIds = new Set<string>()
-  const counters = new Map<string, number>()
   let seq = 0
+  return async (actor, req, signal) => {
+    const url = new URL(req.url)
+    const brokerReq: BrokerHttpRequest = {
+      hopCustody: 'host_choreography',
+      origin: url.origin,
+      method: req.method.toUpperCase() as HttpMethod,
+      pathAndQuery: `${url.pathname}${url.search}`,
+      headers: { ...(req.headers ?? {}) },
+      ...(req.body !== undefined ? { body: req.body } : {}),
+      ...(actor === 'anonymous' ? {} : { persona: actor }),
+    }
+    // The production hop recorder (`broker-prove-hop.ts`): host clock stamp, wire-auth + credential custody.
+    const startedAt = Date.now()
+    const response = await broker.executeHttp(brokerReq, grant, signal)
+    return recordBrokerProveHop({
+      factLog,
+      exchangeId: `universal-loopback:x${++seq}`,
+      scriptRequest: req,
+      brokerRequest: brokerReq,
+      response,
+      raw: null,
+      grant,
+      actorTenant: personas.find(p => p.handle === actor)?.tenant ?? null,
+      startedAt,
+    })
+  }
+}
+
+/** A real `CodingProveHost` over the brokered loopback origin, counting every host counter. */
+export function loopbackProveHost(t: T, origin: string, personas: readonly LoopbackPersona[]) {
+  const factLog = new HostFactLog()
+  const recording = bindRecordedEvidence(factLog, loopbackBrokerSend(t, origin, personas, factLog))
+  const counters = new Map<string, number>()
   const host = createCodingProveHost({
-    ...proveHostTestPorts({ kind: 'recorded', factLog, recordedIds }),
+    ...proveHostTestPorts(recording.evidence),
     runId: 'run-universal-prove-loopback',
     targetOrigin: origin,
-    send: async (actor, req, signal) => {
-      const url = new URL(req.url)
-      const brokerReq: BrokerHttpRequest = {
-        hopCustody: 'host_choreography',
-        origin: url.origin,
-        method: req.method.toUpperCase() as HttpMethod,
-        pathAndQuery: `${url.pathname}${url.search}`,
-        headers: { ...(req.headers ?? {}) },
-        ...(req.body !== undefined ? { body: req.body } : {}),
-        ...(actor === 'anonymous' ? {} : { persona: actor }),
-      }
-      // The production hop recorder (`broker-prove-hop.ts`): host clock stamp, wire-auth + credential custody.
-      const startedAt = Date.now()
-      const response = await broker.executeHttp(brokerReq, grant, signal)
-      const exchangeId = `universal-loopback:x${++seq}`
-      recordedIds.add(exchangeId)
-      return recordBrokerProveHop({
-        factLog,
-        exchangeId,
-        scriptRequest: req,
-        brokerRequest: brokerReq,
-        response,
-        raw: null,
-        grant,
-        actorTenant: personas.find(p => p.handle === actor)?.tenant ?? null,
-        startedAt,
-      })
-    },
-    personas: attestedPersonas(
-      personas.map(p => ({
-        id: p.handle,
-        tenant: p.tenant,
-        role: p.role,
-        authenticated: true,
-        routingHeaders: {},
-      })),
-    ),
+    send: recording.send,
+    personas: loopbackPersonaInfos(personas),
     onCounter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
   })
   return { host, counters, factLog }

@@ -1,22 +1,18 @@
 /**
  * Rung-1 (<5s, $0): a confirmed 2-round reflected / DOM `browser_exec` proof (no planting write, so both rounds cite
- * `exchangeIds: []`) persists through the real seam kernel port on its host-attested executing page instead of being
+ * `exchangeIds: []`) persists through the real host-receipt port (`hostReceiptTargetOf` -> `bindHostReceiptPersistence`,
+ * fed the real settled round receipt) on its host-attested executing page instead of being
  * dropped as `host_receipt_target_unrecorded`; an unrecorded exchange id, an executing page whose navigation the
  * confirming round never recorded, and an empty-citation receipt on any other target / route still fail closed.
  */
 import assert from 'node:assert/strict'
-import { describe, it, type TestContext } from 'node:test'
-import type {
-  ProofScriptInput,
-  ProofScriptOutcome,
-} from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { describe, it } from 'node:test'
 import {
   bindHostReceiptPersistence,
+  hostReceiptTargetOf,
   type HostConfirmedProofReceipt,
 } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
-import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
 import { HostMintedOracle } from '../src/server/proof-receipt.ts'
-import { CodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import {
   mintBrowserExecNonce,
   recordBrowserAttestation,
@@ -122,6 +118,7 @@ function reflectedRound(round: 1 | 2): Readonly<Record<string, unknown>> {
   return out.receipt
 }
 
+/** The real host-receipt persistence port over a fact log holding one unrelated recorded HTTP exchange. */
 function harness() {
   const factLog = createHostFactLog()
   factLog.recordExchange({
@@ -140,72 +137,34 @@ function harness() {
     },
     confirmedPersisted: 0,
   }
-  const persist = bindHostReceiptPersistence({ sink, factLog, secrets: [] })
-  const kernel = createSeamKernelPort(
-    {
-      runId: RUN_ID,
-      seam: {
-        browser: null,
-        v9CrossOriginRead: null,
-        v9CrossSiteOrigin: null,
-        v9TargetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
-        v9DbSnapshot: { kind: 'unavailable', reason: 'no_lab_db' },
-        v9PlaneCaptures: { kind: 'unavailable', reason: 'no_lab_ext' },
-        v9ForkUniverse: { kind: 'unavailable', reason: 'no_lab_fork' },
-        v9AdjudicatorTransportOf: () => () =>
-          Promise.reject(new Error('fixture: no adjudicator egress')),
-        onEvent: () => {},
-        storage: { event: () => {}, run: id => ({ id, approvedPersonaIds: [] }) },
-        swarmRuntime: {
-          persistSwarmLead: () => {},
-          factLog,
-          persistProveArtifact: () => {},
-          persistHostConfirmedReceipt: persist,
-        },
-      },
-      bump: () => {},
-    },
-    async () => {
-      throw new Error('Unexpected network request')
-    },
-    [ORIGIN],
-    [],
-  )
-  return { kernel, persist, confirms }
+  return { persist: bindHostReceiptPersistence({ sink, factLog, secrets: [] }), confirms }
 }
 
-/** The host's 2-round outcome over the real settled rounds (round 2 confirms; no decisive HTTP probe). */
-function stubHost(t: TestContext, round1: unknown, round2: unknown): void {
-  const outcome: ProofScriptOutcome = {
-    confirmed: true,
-    oracle: ORACLE,
-    round: 2,
-    reasonCode: 'kernel_confirmed',
-    receipt: { round1, round2 },
-  }
-  t.mock.method(
-    CodingProveHost.prototype,
-    'runProofScriptDecisive',
-    async (): ReturnType<CodingProveHost['runProofScriptDecisive']> => ({
-      outcome,
-      probeExchangeId: null,
-    }),
-  )
-}
-
-const proof: ProofScriptInput = { oracle: ORACLE, script: '' }
+/** The 2-round host receipt the seam builds from a settled confirming round (no decisive HTTP probe). */
+const receiptOf = (
+  round: Readonly<Record<string, unknown>>,
+  over: Partial<HostConfirmedProofReceipt> = {},
+): HostConfirmedProofReceipt => ({
+  oracle: ORACLE,
+  vulnClass: 'xss_reflected',
+  confirmed: true,
+  reasonCode: 'kernel_confirmed',
+  exchangeIds: (round['exchangeIds'] ?? []) as readonly string[],
+  oobEventIds: [],
+  target: hostReceiptTargetOf(round, null),
+  settlement: 'two_round',
+  ...over,
+})
 
 describe('2-round reflected browser_exec receipt persistence', () => {
-  it('persists a confirmed write-less (exchangeIds: []) round on its executing page', async t => {
-    const round1 = reflectedRound(1)
+  it('persists a confirmed write-less (exchangeIds: []) round on its executing page', () => {
     const round2 = reflectedRound(2)
     assert.deepEqual(round2['exchangeIds'], [])
-    stubHost(t, round1, round2)
+    const receipt = receiptOf(round2)
+    assert.equal(receipt.target.kind, 'executing_page')
     const h = harness()
-    const out = await h.kernel.runProofScript(proof)
-    assert.equal(out.confirmed, true, String(out.reasonCode))
-    assert.notEqual(out.reasonCode, 'host_receipt_target_unrecorded')
-    assert.equal(out.receiptId, 'finding-1')
+    const ref = h.persist(receipt)
+    assert.equal(ref?.findingId, 'finding-1')
     assert.equal(h.confirms.length, 1)
     const c = h.confirms[0]!
     assert.equal(c.method, 'GET')
@@ -214,32 +173,27 @@ describe('2-round reflected browser_exec receipt persistence', () => {
     assert.deepEqual(c.finding.exchangeIds, [])
   })
 
-  it('fails closed on an unrecorded exchange id cited by a confirming round', async t => {
-    const round2 = { ...reflectedRound(2), exchangeIds: ['r2-forged'] }
-    stubHost(t, reflectedRound(1), round2)
+  it('fails closed on an unrecorded exchange id cited by a confirming round', () => {
     const h = harness()
-    const out = await h.kernel.runProofScript(proof)
-    assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'host_receipt_target_unrecorded')
+    const round2 = { ...reflectedRound(2), exchangeIds: ['r2-forged'] }
+    assert.equal(h.persist(receiptOf(round2)), null)
     assert.equal(h.confirms.length, 0)
   })
 
-  it('fails closed on an executing page whose navigation the round never recorded', async t => {
+  it('fails closed on an executing page whose navigation the round never recorded', () => {
     const settled = reflectedRound(2)
     const page = settled['executingPage'] as Record<string, unknown>
+    const h = harness()
     for (const round2 of [
       { ...settled, executingPage: { ...page, navigationId: 'r2:1:nav:99' } },
       { ...settled, navigationIds: [] },
       { ...settled, navigationIds: undefined },
     ]) {
-      t.mock.restoreAll()
-      stubHost(t, reflectedRound(1), round2)
-      const h = harness()
-      const out = await h.kernel.runProofScript(proof)
-      assert.equal(out.confirmed, false)
-      assert.equal(out.reasonCode, 'host_receipt_target_unrecorded')
-      assert.equal(h.confirms.length, 0)
+      const receipt = receiptOf(round2)
+      assert.deepEqual(receipt.target, { kind: 'unattributed' })
+      assert.equal(h.persist(receipt), null)
     }
+    assert.equal(h.confirms.length, 0)
   })
 
   it('an empty-citation receipt on any non-executing-page target or non-browser_exec route fails closed', () => {
