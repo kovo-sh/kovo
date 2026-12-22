@@ -1311,12 +1311,17 @@ export function victimIssuedHandle(
       }
       // FIX-C10V14-P0-2: the value plane keeps dotted code identifiers whole, like the key plane (`data`).
       const re = reDownload(f),
-        got = standing === 'blind' ? null : strip(respToks(cx, f, free(false), false, re, false)),
+        val = (skip: boolean) =>
+          standing === 'blind' ? null : strip(respToks(cx, f, free(false), false, skip, false)),
+        got = val(re),
         data = standing === 'blind' ? null : strip(respToks(cx, f, free(false), true, re))
-      return { f, at: at.get(f)!, got, data }
+      // R3-05 P0 (QA c60-42b6b6753b fix-forward): exemptions (`isIssued`, sibling-write slot) read `shown`, the plane WITHOUT any
+      // file-media body, so scanning a server-made file only widens the veto side (`got` / `data`), never removes a redeemer hop.
+      return { f, at: at.get(f)!, got, data, shown: isFileMediaResponse(f) ? val(true) : got }
     }),
     // Only what an issuer was SEEN to issue makes a hop's response "victim-issued data" (a blind issuer never exempts a hop).
-    isIssued = (t: string) => issued.some(i => i.got?.has(t))
+    isIssued = (t: string) => issued.some(i => i.shown?.has(t)),
+    shownIssuers = issued.map(i => ({ f: i.f, got: i.shown }))
   // Redeemer side: the whole raw request of the probe AND of each non-victim-side hop (round + run-wide) that may have redeemed a handle:
   // its response points at the victim object or sets a cookie (any name / jar / status: a denied hop's cookie can be hand-copied into
   // the probe; only a same-persona session roll on a clean refusal is exempt), or a non-DELETE hop succeeded (2xx / 3xx) without
@@ -1507,7 +1512,7 @@ export function victimIssuedHandle(
                 slotActorOf(probe, pf),
                 vid,
                 ownBound,
-                issued,
+                shownIssuers,
               ),
           },
         ]
