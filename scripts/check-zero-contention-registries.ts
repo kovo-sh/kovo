@@ -483,11 +483,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     generatedIndexes.every(zeroContentionKindOk) &&
     tpScenarios.kind === 'ok'
   const out = argv.includes('--json')
-    ? JSON.stringify(
-        { ok, reports, ceilingDiff, generatedIndexes, tpScenarios },
-        null,
-        2,
-      )
+    ? JSON.stringify({ ok, reports, ceilingDiff, generatedIndexes, tpScenarios }, null, 2)
     : [
         `zero-contention-registries ${ok ? 'PASS' : 'FAIL'}`,
         ...formatReports(reports),
