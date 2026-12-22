@@ -10,18 +10,11 @@ import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import { runIsolatedVisit } from '../src/server/boundary/browser/scoped-browser-isolated-visit.ts'
 import type { IsolatedBrowserHost } from '../src/server/boundary/browser/scoped-browser-isolated-visit.ts'
 import type { EgressLoopbackProxy } from '../src/server/boundary/egress/gateway-types.ts'
-import type { Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
 
 const TARGET = 'https://target.example'
-
-function makeBroker(): RequestBroker {
-  return {
-    sessionCookiesForBrowser: () => [],
-    getRegisteredSecrets: () => [],
-    getStorage: () => undefined,
-  } as unknown as RequestBroker
-}
 
 function makeGrant(): Grant {
   return {
@@ -33,9 +26,9 @@ function makeGrant(): Grant {
 }
 
 /** Real ScopedBrowser host whose launcher always rejects; records every real loopback proxy it creates. */
-function makeFailingLaunchHost() {
+function makeFailingLaunchHost(broker: RequestBroker) {
   const launchError = new Error('chromium launch failed: executable missing')
-  const scoped = new ScopedBrowser(makeBroker(), {
+  const scoped = new ScopedBrowser(broker, {
     launchBrowser: async () => {
       throw launchError
     },
@@ -92,7 +85,9 @@ async function assertProxyReleased(proxies: ReturnType<typeof makeFailingLaunchH
 
 describe('scoped browser loopback proxy cleanup on launch failure', () => {
   test('runIsolatedVisit closes the loopback proxy and rethrows the launch error', async t => {
-    const { scoped, host, proxies, launchError } = makeFailingLaunchHost()
+    const broker = new RequestBroker()
+    t.after(() => broker.closeTransport())
+    const { scoped, host, proxies, launchError } = makeFailingLaunchHost(broker)
     t.after(() => scoped.close())
     await assert.rejects(
       runIsolatedVisit(
