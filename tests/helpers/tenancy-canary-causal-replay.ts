@@ -22,7 +22,10 @@ import type {
   TenancyCanaryInput,
 } from '../../src/server/kernel/support/tenancy-types.ts'
 import { UNATTESTED_TENANT_HIERARCHY } from '../../src/server/kernel/support/tenant-boundary-relation.ts'
-import { projectFactEvidence, type CustodyArm } from '../../src/server/kernel/support/typed-outcome.ts'
+import {
+  projectFactEvidence,
+  type CustodyArm,
+} from '../../src/server/kernel/support/typed-outcome.ts'
 import {
   corpusTenancyInput,
   stampHostOrderBySeq,
