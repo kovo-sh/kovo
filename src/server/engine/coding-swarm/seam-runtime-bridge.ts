@@ -39,6 +39,7 @@
  */
 import type { CoverageSummary } from '../../core/coverage/coverage-summary.ts'
 import { wireTemplateIdentity } from '../../core/coverage/obligation-priority.ts'
+import { indexSourceModules } from '../../core/coverage/source-map-frontier.ts'
 import type {
   KovoEngineConfig,
   KovoScanRuntime,
@@ -48,6 +49,7 @@ import type {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { type CapturedWireFrame, isSeamCounter } from '../../core/ports/run-graph.ts'
 import type { RuntimeConcreteGet } from '../../core/ports/runtime-concrete-get.ts'
+import { buildRepoSourceIndex } from '../../discovery/repo-walk.ts'
 import { TURN_ERROR_REASON_MAX_CHARS } from '../../run-safety-budgets.ts'
 import {
   lookupRunTokenTelemetry,
@@ -338,6 +340,11 @@ function bindSeamCoverage(
     factLog: seam.swarmRuntime!.factLog!,
     bump: st.bump,
   })
+  // White-box: the live scan's source-module frontier (Root `untouchedDirs`) from the SAME walker the `/surface/`
+  // projector uses, seeded at bind time so Turn 0 sees it; a later projection seed is idempotent per module path.
+  const repoRoot = targetModeRepoRoot(contract.targetMode)
+  if (repoRoot !== null)
+    coverage.seedSourceModules(indexSourceModules(repoRoot, buildRepoSourceIndex).modules)
   if (!seam.frontierStore) {
     st.bump('coverage.frontier_unbound')
     return coverage

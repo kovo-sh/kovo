@@ -59,6 +59,7 @@ import {
 import { ProveThrashTally } from './root-route-probe-coverage.ts'
 import { foldExploreRound } from './kovo-run-diff.ts'
 import { SwarmRouteLedger } from './swarm-route-ledger.ts'
+import { opPathsOf } from './route-mount-prefix.ts'
 import { mountSpecProbePortOf } from './served-openapi-ops.ts'
 import { exploreExchangesHostDir } from '../../verify/coding-prove/prove-explore.ts'
 import { postWireFactLead } from './source-leads.ts'
@@ -419,6 +420,12 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
     ctx.receiptCapsules.bindPlane(scratch.shared)
     orchestrator.bindSharedPlane(scratch.shared) // `finish_scan` spills `/kovo-shared/finish-facts.json`
     routeLedger.seedDeclaredRoutes(planeOpenapiRoutesOf(scratch.shared.hostDir)) // raw coverage only
+    // Turn 0 sees context-mounted served specs: probe the floor's live 2xx mount prefixes before the brief renders
+    // (the run's stop signal cancels the walk; `route-coverage.json` then carries `untouchedDirs` from turn 0).
+    const floorPaths = opPathsOf(ctx.ledger.ok2xxOps)
+    const bootProbe = mountSpecProbePortOf(srt, gate.signal)
+    await routeLedger.probeMountSpecs(bootProbe, scratch.shared.hostDir, floorPaths)
+    orchestrator.spillRouteCoverage()
     const brief = renderRootBriefFor({ ctx, scratch, maxChildren, contextWindow })
     let rootExit: MinimalWorkerStopReason | null = null
     // ONE continuous Root session on the Root's workspace: it ends on its accepted `finish_scan` or the run's stop.

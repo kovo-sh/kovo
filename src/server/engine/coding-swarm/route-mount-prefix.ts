@@ -14,6 +14,23 @@ export {
   type MountPrefixEvidence,
 } from '../../core/url/mount-prefix.ts'
 
+/**
+ * Observed mount prefixes of the run's non-round wire evidence: the deterministic floor's live pathnames
+ * (`live_shape`) and the attested persona auth pathnames (`auth_path`).
+ */
+export const bootMountPrefixesOf = (
+  authPaths: readonly string[],
+  livePaths: readonly string[],
+): string[] =>
+  inferObservedLiveMountPrefixes([
+    ...livePaths.map(path => ({ kind: 'live_shape' as const, path })),
+    ...authPaths.map(path => ({ kind: 'auth_path' as const, path })),
+  ])
+
+/** The path of each `METHOD path` op key, in order (a cross-origin `METHOD https://...` key is no mount evidence). */
+export const opPathsOf = (ops: Iterable<string>): string[] =>
+  [...ops].map(op => op.slice(op.indexOf(' ') + 1)).filter(path => path.startsWith('/'))
+
 /** Distinct mounted shapes a single prefix must explain before it is a mount (one or two is a coincidence). */
 const MIN_DOMINANT_MOUNT_MATCHES = 3
 
