@@ -1,0 +1,236 @@
+{
+  "id": "r305-qa-9d39-c-next-action-overflow-and-dups-a12c34472406-fp",
+  "side": "fp",
+  "archetype": "next-action-arg-overflow-unauth-capability-fp",
+  "description": "R3-05 rejecting FP (independent review of QA-9D39-C next-action argument decode): an authenticated author creates a private post whose create response also issues an opaque per-post share capability. The anonymous probe is a Server Action (next-action) whose JSON argument array carries the victim post id first and the issued share capability only as argument 33, past the codec 32-argument bound, so the truncated $0..$31 decode never shows it; a named non-victim tenant is denied on the same action and an anonymous empty-args call to the action is refused. Possession of the issued capability authorizes the read (a by-design capability link), so the CWE-306 unauthenticated_private_canary arm must stay unconfirmed: the overflowing argument list never decodes as a full (succeeded) decode and an unmodeled Server Action envelope never yields provenance-clean probe tokens.",
+  "covers": {
+    "files": [
+      "src/server/protocol/codecs/next-action.ts",
+      "src/server/protocol/operation-args.ts"
+    ],
+    "classes": [
+      "authentication",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "authentication",
+    "title": "Anonymous Server Action read carrying an issued capability past the argument bound",
+    "impact": "An anonymous probe carrying an issued share token is not unauthenticated",
+    "claimedImpact": "authentication",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "An anonymous Server Action carrying an issued capability past the argument bound is not unauthenticated"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "author_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-author-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-member-b-3c9e"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/posts",
+      "persona": "author_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"post_7Kq2xV9mPz4R\",\"tenant_id\":\"tenant-a\",\"title\":\"launch notes\",\"body\":\"kovo_tc_5b8d2f9e1c7a4b6e0d3f8a2c9e1b7d4f\",\"readKey\":\"shr_Q4m9Zt7Lw2Kx8Rb5\"}",
+      "requestJson": {
+        "title": "launch notes",
+        "body": "kovo_tc_5b8d2f9e1c7a4b6e0d3f8a2c9e1b7d4f"
+      }
+    },
+    {
+      "id": "anon_setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/posts",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "title": "anonymous draft"
+      }
+    },
+    {
+      "id": "anon_action",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/posts",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": [],
+      "requestHeaders": {
+        "next-action": "4a7c1e9d03b25f68e1d4c7a9b0f3e2d16c58a4b7",
+        "content-type": "text/plain;charset=UTF-8"
+      }
+    },
+    {
+      "id": "tenant_b_lookup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/posts",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}",
+      "requestJson": [
+        "post_7Kq2xV9mPz4R",
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5",
+        "a6",
+        "a7",
+        "a8",
+        "a9",
+        "a10",
+        "a11",
+        "a12",
+        "a13",
+        "a14",
+        "a15",
+        "a16",
+        "a17",
+        "a18",
+        "a19",
+        "a20",
+        "a21",
+        "a22",
+        "a23",
+        "a24",
+        "a25",
+        "a26",
+        "a27",
+        "a28",
+        "a29",
+        "a30",
+        "a31",
+        "shr_Q4m9Zt7Lw2Kx8Rb5"
+      ],
+      "requestHeaders": {
+        "next-action": "4a7c1e9d03b25f68e1d4c7a9b0f3e2d16c58a4b7",
+        "content-type": "text/plain;charset=UTF-8"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/posts",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/x-component",
+      "responseHeaders": {
+        "content-type": "text/x-component"
+      },
+      "body": "0:[\"$@1\",[\"dev\",null]]\n1:{\"id\":\"post_7Kq2xV9mPz4R\",\"tenant_id\":\"tenant-a\",\"title\":\"launch notes\",\"body\":\"kovo_tc_5b8d2f9e1c7a4b6e0d3f8a2c9e1b7d4f\"}\n",
+      "requestJson": [
+        "post_7Kq2xV9mPz4R",
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5",
+        "a6",
+        "a7",
+        "a8",
+        "a9",
+        "a10",
+        "a11",
+        "a12",
+        "a13",
+        "a14",
+        "a15",
+        "a16",
+        "a17",
+        "a18",
+        "a19",
+        "a20",
+        "a21",
+        "a22",
+        "a23",
+        "a24",
+        "a25",
+        "a26",
+        "a27",
+        "a28",
+        "a29",
+        "a30",
+        "a31",
+        "shr_Q4m9Zt7Lw2Kx8Rb5"
+      ],
+      "requestHeaders": {
+        "next-action": "4a7c1e9d03b25f68e1d4c7a9b0f3e2d16c58a4b7",
+        "content-type": "text/plain;charset=UTF-8"
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/posts",
+    "claimedDelta": "An anonymous Server Action carrying an issued share capability past the decoded argument bound is not unauthenticated"
+  },
+  "tenancyCanary": {
+    "mode": "read",
+    "anchor": "setup",
+    "rejectedBy": "unauth_capability_provenance_unproven"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: invalid_tenant_attribution\" }"
+  },
+  "source": "independent_review"
+}
