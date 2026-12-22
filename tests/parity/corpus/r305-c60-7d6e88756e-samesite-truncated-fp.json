@@ -5,8 +5,7 @@
   "description": "R3-05 clean twin (C60-7D6E88756E): a pure cookie-authenticated persona performs a cross-origin simple form POST mutating profile email after an earlier bound exchange issued its session cookie on one Set-Cookie line longer than the broker header ceiling (HEADER_VALUE_CEILING_CHARS) ending in `SameSite=Strict`. Recorded whole, the over-ceiling line still reads Strict and the CSRF claim fails closed (confirmed: false). Its broker-cut twin (responseSetCookieHeaderTruncated, trailing SameSite lost) is not expressible as a ReceiptTranscriptEntry and is pinned in tests/host-fact-log-samesite-truncated-set-cookie.test.ts: HostFactLog seals every SameSite of a cut plane as Strict, never the CSRF-permissive 'omitted'.",
   "covers": {
     "files": [
-      "src/server/host-fact-log.ts",
-      "src/server/host-fact-samesite-cut.ts"
+      "src/server/host-fact-log.ts"
     ],
     "classes": [
       "csrf"

@@ -68,7 +68,11 @@ describe('HostFactLog.resolveSameSite over a broker-truncated Set-Cookie line', 
 
   it('a cut landing inside the SameSite attribute reads Strict, never the clipped-token Lax', () => {
     const clippedInAttribute = FULL_LINE.slice(0, FULL_LINE.length - 'ict'.length)
-    assert.equal(resolveProbeSameSite(clippedInAttribute, false), 'Lax', 'premise: the clipped token alone reads Lax')
+    assert.equal(
+      resolveProbeSameSite(clippedInAttribute, false),
+      'Lax',
+      'premise: the clipped token alone reads Lax',
+    )
     assert.equal(resolveProbeSameSite(clippedInAttribute, true), 'Strict')
   })
 
