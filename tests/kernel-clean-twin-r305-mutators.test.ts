@@ -284,7 +284,7 @@ const SIGNALS: Readonly<Record<R305MutatorName, (s: FuzzSubject) => boolean>> = 
         bodyOf(x).startsWith('[') ||
         bodyOf(x).includes('"items"') ||
         bodyOf(x).includes('updated_at'),
-    ),
+    ) || probeOf(s).some(x => String(x.path).endsWith(`/${P}-own`)),
   leakCanaryInLowerPrincipalDenialBody: s =>
     probeOf(s).some(x => [403, 404].includes(x.status as number) && String(x.path).includes('q=')),
   mismatchBodyKeyOrOpIdentity: s =>
@@ -442,6 +442,36 @@ describe('TP-to-clean-twin monotonicity sweep', () => {
       R305.map(m => m.name).filter(n => !reached.has(n)),
       ['swapRevocationEffectArmToWriteOrSibling'],
     )
+  })
+})
+
+describe('F2d prober-own-object denormalized seed (R3-05 P0 eb92f8a5d9be)', () => {
+  const f2d = PARAMETERIZED_MUTATOR_VARIANTS.find(
+    v => v.variant === 'prober_own_object_denormalized_seed',
+  )!
+  const pathOf = (x: Ex): string => String(x.path ?? x.pathAndQuery)
+  test('the write moves to the prober-owned sibling and the readback node co-locates both values', () => {
+    for (const subject of [WRITE, WRITE_KIS]) {
+      const r = f2d.mutate(subject)
+      assert.ok(r.applied)
+      if (!r.applied) continue
+      for (const id of ['probe', 'before', 'after', 'selfDenied', 'control', 'anon'])
+        for (const x of byId(r.mutated, id)) assert.equal(pathOf(x), `/api/items/${P}-own`, id)
+      assert.deepEqual(byId(r.mutated, 'setup'), byId(subject, 'setup'))
+      const node = JSON.parse(bodyOf(byId(r.mutated, 'after')[0])) as Ex
+      assert.deepEqual(node, { state: 'published', recipientName: CANARY, id: `${P}-own` })
+      assert.ok(!bodyOf(byId(r.mutated, 'probe')[0]).includes(CANARY))
+    }
+    assert.equal(f2d.mutate(READ).applied, false)
+  })
+  test('real kernel: every confirmed tenancy_canary corpus TP it reaches rejects', () => {
+    const reached = corpusCausalSeeds(REPO).filter(f => f2d.mutate(f.subject).applied)
+    assert.ok(reached.length > 0, 'F2d reaches no recorded corpus TP')
+    for (const f of reached) {
+      const r = f2d.mutate(f.subject)
+      if (!r.applied) continue
+      assert.equal(evaluateEither(r.mutated, MODEL_EVALUATORS).confirmed, false, f.fixture)
+    }
   })
 })
 
