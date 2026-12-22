@@ -117,6 +117,8 @@ export type DbSnapshotPort =
         ownership: DbSnapshotOwnershipContext,
         signal: AbortSignal,
       ) => Promise<readonly CanaryLocation[]>
+      /** KU-3: one whole-scope read of the ONE lab database (`captureDbScopeSnapshot`). */
+      readonly captureScope: (signal: AbortSignal) => Promise<DbSnapshotReadOutcome>
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
@@ -268,6 +270,67 @@ export async function captureDbRowSnapshot(
       { kind: 'refused', reason: `read_failed: ${errText(err)}` },
       digest,
     )
+  }
+}
+
+/**
+ * KU-3: the whole-scope read of a credential-free create's row-insert bracket (`prove-db-insert-bracket.ts`): EVERY row
+ * of every single-key table of `graph`, each cell typed by the engine catalog's `DbValueClass` (never a column name),
+ * sorted by `(table, pk)`. The scope is the catalog's single-key tables (a composite-key table has no one row key, so
+ * it is outside the scope, the same in every read of one catalog). Row custody is not classified (no persona plane is
+ * read): every row is `owner_identity_unresolved`; the insert stage never reads custody. A null or repeated key is
+ * refused; over `DB_ROW_SNAPSHOT_MAX_ROWS` rows or `DB_ROW_SNAPSHOT_MAX_CELLS_PER_ROW` columns the read is `truncated`.
+ * Never throws (a `refused` capture naming the read error; an aborted read is `truncated`).
+ */
+export async function captureDbScopeSnapshot(
+  plant: DbPlant,
+  graph: DbSchemaGraph,
+  signal: AbortSignal,
+): Promise<DbSnapshotReadOutcome> {
+  const tables = [...graph.tables.keys()].filter(t => singlePkOf(graph, t) !== null).sort(byText)
+  const catalogDigest = catalogDigestOf(graph, tables)
+  const outcome = (capture: DbRowRead): DbSnapshotReadOutcome => ({
+    catalogDigest,
+    tables,
+    ownershipDigest: '',
+    capture,
+    ownerProofs: new Map(),
+    unresolvedParties: [],
+  })
+  const scans: { table: string; key: string; columns: [string, ...string[]] }[] = []
+  for (const table of tables) {
+    const [first, ...rest] = [...graph.tables.get(table)!.columns.keys()].sort(byText)
+    if (first === undefined) return outcome({ kind: 'refused', reason: `no_columns:${table}` })
+    if (rest.length + 1 > DB_ROW_SNAPSHOT_MAX_CELLS_PER_ROW)
+      return outcome({ kind: 'truncated', cause: 'cell_ceiling' })
+    scans.push({ table, key: singlePkOf(graph, table)!, columns: [first, ...rest] })
+  }
+  try {
+    const outs = await plant.scanRows(scans, signal)
+    if (outs.length !== scans.length) return outcome({ kind: 'truncated', cause: 'count_mismatch' })
+    const rows: DbRowObservation[] = []
+    for (const [i, scan] of scans.entries()) {
+      const out = outs[i]!
+      if (out.kind === 'refused') return outcome({ kind: 'refused', reason: `${out.reason}:${scan.table}` })
+      if (rows.length + out.rows.length > DB_ROW_SNAPSHOT_MAX_ROWS)
+        return outcome({ kind: 'truncated', cause: 'row_ceiling' })
+      const at = scan.columns.indexOf(scan.key)
+      const schema = graph.tables.get(scan.table)!
+      for (const values of out.rows) {
+        const pk = values[at] ?? null
+        if (pk === null || values.length !== scan.columns.length)
+          return outcome({ kind: 'refused', reason: `row_unkeyed:${scan.table}` })
+        const ref = { table: scan.table, pk }
+        rows.push(observeRow(schema, ref, scan.columns, values, { kind: 'owner_identity_unresolved' }))
+      }
+    }
+    rows.sort((a, b) => byText(a.table, b.table) || byText(a.pk, b.pk))
+    if (rows.some((r, i) => i > 0 && r.table === rows[i - 1]!.table && r.pk === rows[i - 1]!.pk))
+      return outcome({ kind: 'refused', reason: 'key_not_unique' })
+    return outcome({ kind: 'complete', rows, links: [] })
+  } catch (err) {
+    if (signal.aborted) return outcome({ kind: 'truncated', cause: 'read_aborted' })
+    return outcome({ kind: 'refused', reason: `read_failed: ${errText(err)}` })
   }
 }
 

@@ -112,6 +112,7 @@ function coalescingPlant(plant: DbPlant, seeded: ReadonlyMap<string, DbRowSelect
     lookupKeys: (reqs, signal) => plant.lookupKeys(reqs, signal),
     lookupContainingKeys: (reqs, signal) => plant.lookupContainingKeys(reqs, signal),
     selectRows,
+    scanRows: (reqs, signal) => plant.scanRows(reqs, signal),
     raiseSequenceFloors: (floorBase, signal) => plant.raiseSequenceFloors(floorBase, signal),
     deletePlantedRows: (rows, signal) => plant.deletePlantedRows(rows, signal),
   }

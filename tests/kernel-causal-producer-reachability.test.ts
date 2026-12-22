@@ -41,7 +41,6 @@ const DISPATCH_HUBS: ReadonlySet<string> = new Set([
  * `kernel/oracles/intra-tenant-rbac-primitives.ts` -> `rbac-dynamic-premise-eval.ts`.)
  */
 const UNWIRED_ALLOWLIST: ReadonlySet<string> = new Set([
-  `${CAUSAL}/db-row-insert-stage.ts`,
   `${CAUSAL}/effects/exported-artifact-read-effect.ts`,
   `${CAUSAL}/effects/retained-read-effect.ts`,
   `${CAUSAL}/effects/tenancy-canary-effect.ts`,

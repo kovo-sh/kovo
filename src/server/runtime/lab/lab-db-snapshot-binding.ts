@@ -26,6 +26,7 @@ import {
 } from './db-plant.ts'
 import {
   captureDbRowSnapshot,
+  captureDbScopeSnapshot,
   locateDbCanaries,
   type CanaryLocation,
   type DbSnapshotPort,
@@ -148,6 +149,29 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
         return refused(resolved.skipped.length > 0 ? unverifiedReason : 'lab_db_tables_unmatched')
       if (holding.length > 1) return refused('lab_db_ambiguous')
       return captureDbRowSnapshot(holding[0]!.plant, targets, ownership, signal, holding[0]!.graph)
+    },
+    // KU-3: every row of the ONE verified lab database (an unverified candidate may be the one the app writes).
+    captureScope: async (signal): Promise<DbSnapshotReadOutcome> => {
+      const refused = (reason: string): DbSnapshotReadOutcome => ({
+        catalogDigest: '',
+        tables: [],
+        ownershipDigest: '',
+        capture: { kind: 'refused', reason },
+        ownerProofs: new Map(),
+        unresolvedParties: [],
+      })
+      let resolved: Resolved
+      try {
+        resolved = await raceAbort(resolve(signal), signal)
+      } catch (err) {
+        if (signal.aborted) return { ...refused(''), capture: { kind: 'truncated', cause: 'read_aborted' } }
+        return refused(`lab_db_discovery_failed: ${errText(err)}`)
+      }
+      if (resolved.skipped.length > 0) return refused([unverified, ...resolved.skipped].join('; '))
+      const [only, ...more] = resolved.plants
+      if (only === undefined) return refused('lab_db_tables_unmatched')
+      if (more.length > 0) return refused('lab_db_ambiguous')
+      return captureDbScopeSnapshot(only.plant, only.graph, signal)
     },
     locate: async (canaries, ownership, signal): Promise<readonly CanaryLocation[]> => {
       // Every refusal here fails closed with its cause named (`detail`), never an erased exception.
