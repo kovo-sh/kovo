@@ -13,10 +13,11 @@
  * renders one line by route, actor and readback persona: `[auto-refused-then-done-confirmed]` for a persisted finding,
  * else `auto_refused_then_done:` with the kernel / FindingSink code.
  *
- * Auto-settle: the worker's plan of the round's `kovo.diff` reading (`kovo-run-auto-settle.ts`) renders one line:
- * `[auto-settle]` + the exact `--prove ... --from r<N>` command a promotion runs now (its verdict follows the round's
- * output; with `--json` as a second JSON document of the stream), else `auto_settle:` with the bail / repeat / abort
- * fact or, fail closed, the ambiguous reading's copy-paste candidate override list.
+ * Diff settle: the host's reading of the round's `kovo.diff` (`prove-auto-settle.ts`) renders as raw facts only — the
+ * host never replays a round on its own. A cross-principal `2xx` with one registry fit cites the exact
+ * `kovo-run --prove ... --from r<N>` command to run; a held fit cites it beside why a replay would re-mutate state;
+ * an ambiguous reading lists its copy-paste candidate commands (none when no registry mode fits); a refused probe
+ * renders its bail. With `--json` the same facts ride the `diffSettle` key.
  *
  * Target logs: a round whose `kovo.targetLogs` is bound and that saw a 5xx or an empty-body 422 renders ONE `hint:`
  * line pointing at the redacted log read (JSON: `hint`); a clean round or an unbound reader renders none.
@@ -41,8 +42,11 @@ import {
   SHARED_BUNDLES_INDEX_FILE,
   SHARED_BUNDLES_SUBDIR,
 } from '../../verify/coding-prove/prove-shared-plane.ts'
-import type { AutoSettleCandidate } from '../../core/ports/explore-auto-settle.ts'
-import type { AutoSettlePlan } from './kovo-run-auto-settle.ts'
+import type {
+  AutoSettleCandidate,
+  CrossPrincipalMatch,
+  ExploreAutoSettle,
+} from '../../core/ports/explore-auto-settle.ts'
 import { cleanupWarningsKey, renderCleanupWarningLine } from './kovo-run-cleanup-warnings.ts'
 import { renderExploreRun } from './kovo-run-render.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
@@ -133,76 +137,85 @@ function renderAutoRefusedThenDoneRow(row: AutoRefusedThenDoneRow): string {
   }
 }
 
-/** The copy-paste proof command of one auto-settle candidate, replaying round `id`. */
-const autoSettleProveOf = (id: string, c: AutoSettleCandidate): string =>
+/** The copy-paste proof command of one diff-settle candidate, replaying round `id`. */
+const diffSettleProveOf = (id: string, c: AutoSettleCandidate): string =>
   `kovo-run --prove ${shellWord(c.oracle)} --mode ${shellWord(c.mode)} --op ${shellWord(c.op)} --from ${id}`
 
-/** The model-facing lines of a round's auto-settle plan (`[]`: the round made no settle-relevant `kovo.diff`). */
-export function renderAutoSettlePlan(id: string, plan: AutoSettlePlan): readonly string[] {
-  switch (plan.kind) {
+const matchFactOf = (m: CrossPrincipalMatch): string =>
+  `${m.op} control=${m.control} probe=${m.probe} 2xx`
+
+/** The model-facing lines of a round's `kovo.diff` reading (`[]`: the round made no settle-relevant `kovo.diff`). */
+export function renderDiffSettle(id: string, settle: ExploreAutoSettle): readonly string[] {
+  switch (settle.kind) {
     case 'none':
       return []
     case 'bail_denied': {
-      const { op, probe, status } = plan.settle
+      const { op, probe, status } = settle
       return [
-        `auto_settle: bail_denied ${op} probe=${probe} status=${status} (explore round only, no proof round)`,
+        `diff_settle: bail_denied ${op} probe=${probe} status=${status} (refused: nothing to prove)`,
       ]
     }
-    case 'promote': {
-      const { match: m } = plan.settle
-      const head = `[auto-settle] ${m.op} control=${m.control} probe=${m.probe} 2xx`
-      return [`${head} -> ${autoSettleProveOf(id, plan.settle)}`]
-    }
-    case 'already_promoted':
+    case 'promote':
       return [
-        `auto_settle: ${plan.settle.op} already promoted once as ${plan.settle.oracle} --mode ${plan.settle.mode}; ` +
-          `explicit replay: ${autoSettleProveOf(id, plan.settle)}`,
+        `diff_settle: ${matchFactOf(settle.match)}; one registry fit, prove it: ${diffSettleProveOf(id, settle)}`,
       ]
-    case 'aborted':
-      return [`auto_settle: ${plan.settle.op} not promoted: the run was aborted`]
     case 'held_destructive': {
-      const { match: m, cause } = plan.settle
       const why =
-        cause === 'cleanup_warnings'
+        settle.cause === 'cleanup_warnings'
           ? 'an afterEach restore of this round failed'
           : 'this round wrote state no kovo.diff victimSetup created'
       return [
-        `auto_settle: held ${m.op} control=${m.control} probe=${m.probe} 2xx: ${why}, and a proof replays the ` +
-          'script twice more; not promoted. Create the mutated object in victimSetup (or fix the restore), ' +
-          `or replay explicitly: ${autoSettleProveOf(id, plan.settle)}`,
+        `diff_settle: held ${matchFactOf(settle.match)}: ${why}, and a proof replays the script twice more. ` +
+          'Create the mutated object in victimSetup (or fix the restore), ' +
+          `or replay explicitly: ${diffSettleProveOf(id, settle)}`,
       ]
     }
     case 'ambiguous': {
-      const { diffCalls, matches, candidates } = plan.settle
-      const ops = matches.map(m => `${m.op} control=${m.control} probe=${m.probe} 2xx`).join('; ')
+      const { diffCalls, matches, candidates } = settle
+      const ops = matches.map(matchFactOf).join('; ')
       const why =
         diffCalls > 1
-          ? `${diffCalls} kovo.diff calls in one round (one diff per round auto-settles)`
+          ? `${diffCalls} kovo.diff calls in one round`
           : `${candidates.length} registry (oracle, mode) fit`
-      const head = `auto_settle: ambiguous ${ops}: ${why}; not promoted`
+      const head = `diff_settle: ambiguous ${ops}: ${why}`
       // No registry fit: no concrete proof command to cite (never a placeholder `--prove` line).
       if (candidates.length === 0) return [head]
       return [
-        `${head}, pass one explicitly:`,
-        ...candidates.map(c => `  ${autoSettleProveOf(id, c)}`),
+        `${head}; pass one explicitly:`,
+        ...candidates.map(c => `  ${diffSettleProveOf(id, c)}`),
       ]
     }
     default:
-      return assertNever(plan, 'AutoSettlePlan')
+      return assertNever(settle, 'ExploreAutoSettle')
   }
 }
 
-/** JSON view of a round's auto-settle plan: the plan kind, the reading's raw facts and its proof command(s). */
-function autoSettleJson(id: string, plan: AutoSettlePlan) {
-  if (plan.kind === 'none') return { plan: plan.kind }
-  const { kind: reading, ...facts } = plan.settle
+/** The cross-principal `2xx` matches a reading leaves unproved (`unproved_signals` until a settled verdict). */
+export function crossPrincipalMatchesOf(settle: ExploreAutoSettle): readonly CrossPrincipalMatch[] {
+  switch (settle.kind) {
+    case 'ambiguous':
+      return settle.matches
+    case 'promote':
+    case 'held_destructive':
+      return [settle.match]
+    case 'none':
+    case 'bail_denied':
+      return []
+    default:
+      return assertNever(settle, 'ExploreAutoSettle')
+  }
+}
+
+/** JSON view of a round's `kovo.diff` reading: the reading's raw facts and its proof command(s). */
+function diffSettleJson(id: string, settle: ExploreAutoSettle) {
+  const { kind: reading, ...facts } = settle
   const prove =
-    plan.settle.kind === 'ambiguous'
-      ? plan.settle.candidates.map(c => autoSettleProveOf(id, c))
-      : plan.settle.kind === 'promote' || plan.settle.kind === 'held_destructive'
-        ? [autoSettleProveOf(id, plan.settle)]
+    settle.kind === 'ambiguous'
+      ? settle.candidates.map(c => diffSettleProveOf(id, c))
+      : settle.kind === 'promote' || settle.kind === 'held_destructive'
+        ? [diffSettleProveOf(id, settle)]
         : []
-  return { plan: plan.kind, reading, ...facts, prove }
+  return { reading, ...facts, prove }
 }
 
 /** JSON view of an auto refused-then-done row: the verdict kind + its code / finding id (no receipt body). */
@@ -273,7 +286,6 @@ export function renderExploreOutput(
   out: ExploreScriptOutcome,
   plane: RunSharedPlane,
   json: boolean,
-  autoSettle: AutoSettlePlan,
 ): string {
   const artifacts = artifactsOf(id, out, plane)
   const hint = targetLogsHintOf(out)
@@ -323,7 +335,7 @@ export function renderExploreOutput(
       ...(out.autoRefusedThenDone
         ? { autoRefusedThenDone: out.autoRefusedThenDone.map(autoRefusedThenDoneJson) }
         : {}),
-      ...(autoSettle.kind !== 'none' ? { autoSettle: autoSettleJson(id, autoSettle) } : {}),
+      ...(out.autoSettle.kind !== 'none' ? { diffSettle: diffSettleJson(id, out.autoSettle) } : {}),
       ...(hint.length > 0 ? { hint: hint[0] } : {}),
       artifacts,
     }
@@ -333,7 +345,7 @@ export function renderExploreOutput(
   const hitLines = [
     ...(out.autoMatrix ?? []).flatMap(row => renderAutoMatrixRow(id, row)),
     ...(out.autoRefusedThenDone ?? []).map(renderAutoRefusedThenDoneRow),
-    ...renderAutoSettlePlan(id, autoSettle),
+    ...renderDiffSettle(id, out.autoSettle),
     ...hint,
   ]
   const cleanup = (out.cleanupWarnings ?? []).map(renderCleanupWarningLine)

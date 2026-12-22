@@ -21,10 +21,9 @@ import { resolveIsolatedSessionKey } from '../src/server/broker-session-isolatio
 import type { ExploreAutoSettle } from '../src/server/core/ports/explore-auto-settle.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
-  AutoSettlePromotions,
-  unpromotedMatchesOf,
-} from '../src/server/engine/coding-swarm/kovo-run-auto-settle.ts'
-import { renderAutoSettlePlan } from '../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
+  crossPrincipalMatchesOf,
+  renderDiffSettle,
+} from '../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import {
@@ -304,7 +303,7 @@ describe('auto-settle: a lone fit is held when its explore round left state a re
     assert.equal(restore.kind === 'held_destructive' && restore.cause, 'cleanup_warnings')
   })
 
-  it('the worker never proves a held reading; it renders the explicit replay and surfaces the match', () => {
+  it('a held reading renders the explicit replay and surfaces the match', () => {
     const match = { op: 'GET /items/:id', control: 'alice', probe: 'bob' }
     const held: ExploreAutoSettle = {
       kind: 'held_destructive',
@@ -314,11 +313,9 @@ describe('auto-settle: a lone fit is held when its explore round left state a re
       op: 'GET /items/:id',
       match,
     }
-    const plan = new AutoSettlePromotions().plan(held, false)
-    assert.equal(plan.kind, 'held_destructive')
-    assert.deepEqual(unpromotedMatchesOf(plan), [match])
-    const [line] = renderAutoSettlePlan('r3', plan)
-    assert.match(line ?? '', /^auto_settle: held GET \/items\/:id .*not promoted/)
+    assert.deepEqual(crossPrincipalMatchesOf(held), [match])
+    const [line] = renderDiffSettle('r3', held)
+    assert.match(line ?? '', /^diff_settle: held GET \/items\/:id .*replay explicitly/)
     assert.ok(line?.includes('kovo-run --prove cross_tenant_read --mode read'))
   })
 })

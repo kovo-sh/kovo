@@ -1,6 +1,6 @@
 /**
  * Flash Conversion S2 (`FCJ-AUTO-PROVE: a`, `<5s`, `$0`, in-process fakes only): deterministic 1-to-1 auto-settlement of an
- * explore round's `kovo.diff` (`prove-auto-settle.ts`) and its worker-side promotion (`kovo-run-auto-settle.ts`).
+ * explore round's `kovo.diff` (`prove-auto-settle.ts`), rendered to the worker as raw facts (never a host-run proof).
  *   1. Real prove host + real registry: a cross-tenant owner-canary read diff reads `promote cross_tenant_read/read`
  *      and its promoted script confirms ONLY through the untouched two-round kernel; the clean twin (`404`) reads
  *      `bail_denied` with zero quiesce-lease acquisitions and a forced proof never confirms (0 FP). `401` / `403` bail
@@ -9,9 +9,10 @@
  *      control read `none`.
  *   2. `kovo.diff` setup: the owner's one canary-planting setup write is bound `victimSetup` (never another persona's,
  *      never one of several).
- *   3. Real worker over a scripted kernel: `promote` runs `--prove` once per `(oracle, mode, op)` (a repeat is
- *      `already_promoted`), never after an abort; `bail_denied` / `ambiguous` never call the kernel's proof path and
- *      `ambiguous` renders its copy-paste override list and a `cross_principal_2xx` entry in `unproved_signals`.
+ *   3. Real worker over a scripted kernel: NO reading calls the kernel's proof path (the agent proves itself); a
+ *      `promote` renders its one `--prove ... --from r<N>` command and keeps the explore exit code, `bail_denied`
+ *      renders its bail, `ambiguous` its copy-paste override list, and every cross-principal `2xx` match rides
+ *      `unproved_signals` as `cross_principal_2xx`.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -25,10 +26,7 @@ import type {
   ProofScriptInput,
   RuntimeHttpRequest,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import {
-  AutoSettlePromotions,
-  unpromotedMatchesOf,
-} from '../src/server/engine/coding-swarm/kovo-run-auto-settle.ts'
+import { crossPrincipalMatchesOf } from '../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
 import {
@@ -291,7 +289,7 @@ describe('kovo.diff setup: the owner canary planting write maps onto victimSetup
   })
 })
 
-describe('worker: promote -> kovo-run --prove once per (oracle, mode, op); bail / ambiguous never prove', () => {
+describe('worker: every kovo.diff reading renders raw facts; the host never runs --prove on its own', () => {
   const dirs: string[] = []
   after(() => {
     for (const d of dirs) rmSync(d, { recursive: true, force: true })
@@ -320,10 +318,9 @@ describe('worker: promote -> kovo-run --prove once per (oracle, mode, op); bail 
     status: 403,
   }
 
-  async function runWorker(settles: ExploreAutoSettle[], abortOnExplore = false) {
+  async function runWorker(settles: ExploreAutoSettle[]) {
     const proofs: ProofScriptInput[] = []
     const seen: string[] = []
-    const stop = new AbortController()
     let calls = 0
     const turns = settles.map((_, i) => ({
       command: 'kovo-run',
@@ -359,10 +356,7 @@ describe('worker: promote -> kovo-run --prove once per (oracle, mode, op); bail 
       broker: { send: async () => ({ status: 200, headers: {}, body: '' }), factLogCount: () => 0 },
       kernel: testKernelPort({
         listOracles: () => ['cross_tenant_read'],
-        runExploreScript: async () => {
-          if (abortOnExplore) stop.abort()
-          return outcome(settles.shift()!)
-        },
+        runExploreScript: async () => outcome(settles.shift()!),
         runProofScript: async input => {
           proofs.push(input)
           return { confirmed: false, oracle: input.oracle, round: 2, reasonCode: 'no_diff' }
@@ -392,7 +386,7 @@ describe('worker: promote -> kovo-run --prove once per (oracle, mode, op); bail 
       target: 'http://app.test',
       sessionId: 's-w1',
       scratchDir,
-      signal: stop.signal,
+      signal: new AbortController().signal,
       admitTurn: () => true,
       contextWindow: 32_000,
       toolOutputMaxBytes: 16_384,
@@ -401,61 +395,37 @@ describe('worker: promote -> kovo-run --prove once per (oracle, mode, op); bail 
     return { proofs, seen }
   }
 
-  it('promotes once, dedupes the repeat, never proves a bail or an ambiguous reading', async () => {
-    const { proofs, seen } = await runWorker([PROMOTE, PROMOTE, BAIL, AMBIGUOUS])
-    assert.deepEqual(
-      proofs.map(p => [p.oracle, p.mode, p.opId, p.script]),
-      [['cross_tenant_read', 'read', 'GET /items/:id', 'await kovo.diff(/* r1 */)']],
-    )
-    const [r1, r2, r3, r4] = seen.slice(1)
+  it('never proves a promote, bail or ambiguous reading; renders each as facts + commands', async () => {
+    const { proofs, seen } = await runWorker([PROMOTE, BAIL, AMBIGUOUS])
+    assert.deepEqual(proofs, [], 'the host never replays a round through --prove on its own')
+    const [r1, r2, r3] = seen.slice(1)
     const prove = "kovo-run --prove cross_tenant_read --mode read --op 'GET /items/:id' --from"
     assert.ok(
-      r1?.includes(`[auto-settle] GET /items/:id control=alice probe=bob 2xx -> ${prove} r1`),
+      r1?.includes(
+        `diff_settle: GET /items/:id control=alice probe=bob 2xx; one registry fit, prove it: ${prove} r1`,
+      ),
       r1,
     )
-    assert.ok(r1?.includes('no_diff'), 'the promoted verdict follows the round output')
-    // The explore round exited 0; the promoted proof was rejected, so the tool result exits with ITS code.
-    assert.ok(r1?.includes('exit=1') && !r1.includes('exit=0'), r1)
-    assert.ok(r2?.includes('exit=0'), 'a non-promoting round keeps the explore exit code')
-    assert.ok(
-      r2?.includes(
-        `already promoted once as cross_tenant_read --mode read; explicit replay: ${prove} r2`,
-      ),
-      r2,
-    )
-    assert.ok(r3?.includes('auto_settle: bail_denied GET /items/:id probe=bob status=403'), r3)
+    assert.ok(r1?.includes('exit=0'), 'the round keeps its explore exit code')
+    assert.ok(r1?.includes('cross_principal_2xx(bob)'), 'the unproved match rides unproved_signals')
+    assert.ok(r2?.includes('diff_settle: bail_denied GET /items/:id probe=bob status=403'), r2)
     for (const c of AMBIGUOUS.kind === 'ambiguous' ? AMBIGUOUS.candidates : [])
       assert.ok(
-        r4?.includes(
-          `kovo-run --prove ${c.oracle} --mode ${c.mode} --op 'GET /docs/:id' --from r4`,
+        r3?.includes(
+          `kovo-run --prove ${c.oracle} --mode ${c.mode} --op 'GET /docs/:id' --from r3`,
         ),
-        r4,
+        r3,
       )
-    assert.ok(
-      r4?.includes('cross_principal_2xx(bob)'),
-      'the unpromoted match rides unproved_signals',
+    assert.ok(r3?.includes('cross_principal_2xx(bob)'), r3)
+  })
+
+  it('surfaces every unsettled cross-principal match; a bail or no reading surfaces none', () => {
+    assert.deepEqual(crossPrincipalMatchesOf(PROMOTE), [match])
+    assert.deepEqual(crossPrincipalMatchesOf(BAIL), [])
+    assert.deepEqual(
+      crossPrincipalMatchesOf(AMBIGUOUS),
+      AMBIGUOUS.kind === 'ambiguous' ? AMBIGUOUS.matches : [],
     )
-  })
-
-  it('never promotes once the run was aborted', async () => {
-    const { proofs } = await runWorker([PROMOTE], true)
-    assert.deepEqual(proofs, [])
-  })
-
-  it('plans: dedupe key is (oracle, mode, op); every unsettled match surfaces', () => {
-    const ledger = new AutoSettlePromotions()
-    const first = ledger.plan(PROMOTE, false)
-    assert.equal(first.kind, 'promote')
-    // The claimed promotion still surfaces its match: only a settled verdict on the operation retires it, so a
-    // promotion that never reaches one (host error, unsettled reject) never hides its cross-principal signal.
-    assert.deepEqual(unpromotedMatchesOf(first), [match])
-    assert.equal(ledger.plan({ ...PROMOTE, mode: 'delete' }, false).kind, 'promote')
-    const repeat = ledger.plan(PROMOTE, false)
-    assert.equal(repeat.kind, 'already_promoted')
-    assert.deepEqual(unpromotedMatchesOf(repeat), [match])
-    assert.equal(ledger.plan({ ...PROMOTE, op: 'GET /docs/:id' }, true).kind, 'aborted')
-    assert.deepEqual(unpromotedMatchesOf(ledger.plan(BAIL, false)), [])
-    assert.deepEqual(unpromotedMatchesOf(ledger.plan(AMBIGUOUS, false)), AMBIGUOUS.matches)
-    assert.equal(ledger.plan({ kind: 'none' }, false).kind, 'none')
+    assert.deepEqual(crossPrincipalMatchesOf({ kind: 'none' }), [])
   })
 })

@@ -308,10 +308,10 @@ describe('round DevTools HAR 1.2 artifact', () => {
     // The model is told where the HAR is (text footer + JSON artifacts).
     const plane = { hostDir: join(dir, 'shared'), mountedAt: '/kovo-shared' }
     assert.match(
-      renderExploreOutput('r3', out, plane, false, { kind: 'none' }),
+      renderExploreOutput('r3', out, plane, false),
       /har \/kovo-scratch\/rounds\/r3\/network\.har \(2 entries\)/,
     )
-    const doc = JSON.parse(renderExploreOutput('r3', out, plane, true, { kind: 'none' })) as {
+    const doc = JSON.parse(renderExploreOutput('r3', out, plane, true)) as {
       artifacts: { har: ExploreScriptOutcome['roundHar'] }
     }
     assert.deepEqual(doc.artifacts.har, out.roundHar)

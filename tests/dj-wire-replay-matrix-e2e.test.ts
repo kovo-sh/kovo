@@ -374,7 +374,6 @@ const render = (id: string, out: ExploreScriptOutcome) =>
     out,
     { hostDir: '/nonexistent-dj-wrm-e2e', mountedAt: '/kovo-shared' },
     false,
-    { kind: 'none' },
   )
 
 const onlyRow = (out: ExploreScriptOutcome) => {
