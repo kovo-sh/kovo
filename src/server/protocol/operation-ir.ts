@@ -31,8 +31,8 @@ import {
   decodeWsRequest,
   decodeWsResponse,
   isWebSocketRequest,
-  rpcIdKey,
 } from './codecs/jsonrpc-ws.ts'
+import { rpcIdKey } from './codecs/jsonrpc-reply-ids.ts'
 import { decodeNextActionRequest, decodeNextActionResponse } from './codecs/next-action.ts'
 import {
   decodeSocketIoRequest,
@@ -118,7 +118,6 @@ export const PROTOCOL_FRAMING_HEADERS: readonly string[] = Object.freeze([
   'apollo-require-preflight',
 ])
 
-const hasOwn = Object.prototype.hasOwnProperty
 
 function toResponseView(res: ProtocolResponseInput): ProtocolResponseView {
   const json = res.json !== undefined ? res.json : parseJsonLoose(res.body)
@@ -267,9 +266,8 @@ export function decodeProtocolResponse(
 
 const DIGIT_KEY_RE = /^\d+$/
 /**
- * SL4-05: GraphQL / tRPC batch under-arity or JSON-RPC response ids != request ids fail closed (`error`). A
- * non-batch-shaped refusal without a JSON-RPC `id` keeps its decode; a non-batch-shaped `ok` fails closed.
- * R3-05: the failure keeps `hasSubstantiveData` so an id-mismatched anon reply still feeds the public-route veto.
+ * SL4-05: GraphQL / tRPC batch under-arity fails closed (`error`); a non-batch-shaped `ok` fails closed. JSON-RPC reply
+ * ids reconcile inside the HTTP and WS codecs (`reconcileRpcReplyIds`). R3-05: the failure keeps `hasSubstantiveData`.
  */
 function guardBatchArity(
   transport: ProtocolTransport,
@@ -281,17 +279,6 @@ function guardBatchArity(
   const failed: CodecResponseDecode = {
     outcome: 'error',
     hasSubstantiveData: body.hasSubstantiveData,
-  }
-  if (transport === 'jsonrpc' && decoded.rpcIds !== undefined && decoded.rpcIds.length > 0) {
-    if (
-      !Array.isArray(json) &&
-      !(isRecord(json) && hasOwn.call(json, 'id')) &&
-      body.outcome !== 'ok'
-    )
-      return body
-    const want = decoded.rpcIds.filter(id => id !== '').sort(),
-      got = (Array.isArray(json) ? json : [json]).map(rpcIdKey).sort()
-    return want.length === got.length && want.every((id, i) => id === got[i]) ? body : failed
   }
   const expected =
     decoded.isBatch === true && (transport === 'graphql' || transport === 'trpc')

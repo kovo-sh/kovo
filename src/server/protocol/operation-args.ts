@@ -19,7 +19,7 @@ import {
   parseMultipartFields,
   setArg,
 } from './codecs/rest.ts'
-import { jsonRpcArgsOverflow } from './codecs/jsonrpc-ws.ts'
+import { jsonRpcArgsDecodable, wsJsonRpcArgsDecodable } from './codecs/jsonrpc-ws.ts'
 import { isSocketIoDecodeFailure, isSocketIoOverflow } from './codecs/socketio.ts'
 import type {
   DecodedRequest,
@@ -259,14 +259,10 @@ export function decodeRequestArgsMeta(
     return ret(!isSocketIoDecodeFailure(decoded.opId) && !isSocketIoOverflow(decoded.opId))
   if (decoded.transport === 'jsonrpc') {
     if (Object.keys(v.query).length || (hasB && v.bodyJson === undefined)) return ret(false)
-    if (jsonRpcArgsOverflow(v.bodyJson)) return ret(false)
-    const calls = Array.isArray(v.bodyJson) ? v.bodyJson : [v.bodyJson]
-    return ret(
-      calls.every(
-        c => isRecord(c) && (c.params == null || Array.isArray(c.params) || isRecord(c.params)),
-      ),
-    )
+    return ret(jsonRpcArgsDecodable(v.bodyJson))
   }
+  // WS JSON-RPC call frames (single or in a conversation) fail closed exactly as the same body over HTTP.
+  if (decoded.transport === 'ws' && !wsJsonRpcArgsDecodable(v)) return ret(false)
   return ret(decoded.opId !== 'msg:unknown' && (!hasB || isRecord(v.bodyJson)))
 }
 export function extractSelectorValues(
