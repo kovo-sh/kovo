@@ -5,7 +5,10 @@ import { recordBrokerExchange } from '../exec-exchange.ts'
 import { adoptOwnScopeAdmissions } from '../run-revision-ownership.ts'
 import { runPhase0Recon } from '../../discovery/providers/phase0-recon.ts'
 import { runRuntimeDeclaredSpecDiscovery } from '../../discovery/providers/runtime-spec-discovery.ts'
-import { getRunWireCatalog } from '../../engine/wire-template-catalog.ts'
+import { getRunWireCatalog, type WireTemplateCatalog } from '../../engine/wire-template-catalog.ts'
+import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
+import type { MountPrefixEvidence } from '../../core/url/mount-prefix.ts'
+import type { Phase0ActiveDiscoveryHandoff } from '../../discovery/providers/phase0/types.ts'
 import {
   applyDiscoveredSubdomainsToRun,
   discoverSubdomainsForOrigins,
@@ -34,6 +37,46 @@ export type Phase0Context = Phase0Grant & {
 export type Phase0Outcome = Phase0Grant & {
   freshRun: ReturnType<Store['run']>
   phase0RootExchanges: Map<string, BrokerExchangeResult>
+}
+
+/** Live wire statuses that attest a route exists (`2xx`, RFC 9110 `401` / `403`); a `404` never does. */
+const isLiveRouteStatus = (status: number): boolean =>
+  (status >= 200 && status < 300) || status === 401 || status === 403
+
+/**
+ * The hand-off with each live origin's mount-prefix evidence completed from host-attested, non-secret facts: the
+ * same-origin pathnames of every persona's login URL, verify path and liveness-calibration URL (`auth_path`; query
+ * dropped, never a credential) and the live (`2xx` / `401` / `403`) wire-catalog paths on that origin (`live_shape`).
+ */
+function withObservedMountEvidence(
+  handoff: Phase0ActiveDiscoveryHandoff,
+  personas: readonly ResolvedPersona[],
+  catalog: WireTemplateCatalog | undefined,
+): Phase0ActiveDiscoveryHandoff {
+  const live = catalog && !catalog.disposed ? catalog : null
+  const observedPathsByOrigin = Object.fromEntries(
+    handoff.liveOrigins.map(origin => {
+      const authPaths = personas.flatMap(p =>
+        [p.loginConfig?.loginUrl, p.loginConfig?.verifyPath, p.livenessCalibration?.url].flatMap(
+          u => {
+            if (typeof u !== 'string' || !URL.canParse(u, origin)) return []
+            const url = new URL(u, origin)
+            return url.origin === origin ? [url.pathname] : []
+          },
+        ),
+      )
+      const liveShapes = (live?.list({ origin }) ?? [])
+        .filter(ex => isLiveRouteStatus(ex.responseStatus))
+        .map(ex => ex.path)
+      const evidence: MountPrefixEvidence[] = [
+        ...(handoff.observedPathsByOrigin[origin] ?? []),
+        ...authPaths.map(path => ({ kind: 'auth_path' as const, path })),
+        ...liveShapes.map(path => ({ kind: 'live_shape' as const, path })),
+      ]
+      return [origin, evidence]
+    }),
+  )
+  return { ...handoff, observedPathsByOrigin }
 }
 
 /** Phase-0 pool order: persona-allowlisted origins, then project seeds, then the rest (stable), so authenticated crawling starts first and a hanging tail host cannot starve it. */
@@ -210,7 +253,11 @@ export async function runPhase0InWorker(
           signal: task.controller.signal,
           assignmentId: claimed.id,
           onExchange,
-          handoff: reconResult.activeDiscovery,
+          handoff: withObservedMountEvidence(
+            reconResult.activeDiscovery,
+            [...(grant.personas?.values() ?? [])],
+            getRunWireCatalog(freshRun.id),
+          ),
         })
       }
     } catch (err) {
