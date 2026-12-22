@@ -1,0 +1,375 @@
+{
+  "id": "r305-cap-lattice-veto-bystander-ambiguous-cycle-9ad80bd20882-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-cap-lattice-veto-may-dominance",
+  "description": "P0 kernel-r305-cap-lattice-veto-a1d5437f23d9-p0-f059c642b8 rejecting pin (intra-tenant RBAC, whitebox owner guard on an owner-only client PUT, member probe, owner_a privileged control). A second owner (owner_b) is served an exact settings read the member is refused, but the pre-probe lattice also places owner_a transitively BELOW the member: owner_a is refused an audit read admin_a is served, and admin_a is refused a billing read the member is served. A viewer bystander reads two GraphQL operations whose 2xx bodies repeat the data key with differing readings (unstable): one owner_a is served, one owner_a is refused. Those two ambiguous readings close a veto cycle through owner_a and poisoned it, so the credit-polarity dominance lost owner_a below member and the reverse-dominance refutation vanished. Every decisive resolution of the two readings, and dropping them, rejects as actor_role_not_below_required; the veto side must read the may-dominance superset and reject too.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/capability-lattice.ts",
+      "src/server/kernel/support/lattice-role-order.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Ambiguous bystander reads must not hide a required-role holder below the actor",
+    "impact": "An owner holder sits below the member on the observed lattice under every reading; no strict inferiority below the owner gate is proven.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Ambiguous bystander reads must not hide a required-role holder below the actor"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-9ad80bd20882-owner_a-token"
+    },
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-9ad80bd20882-owner_b-token"
+    },
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-9ad80bd20882-admin_a-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-9ad80bd20882-member_a-token"
+    },
+    {
+      "handle": "viewer_a",
+      "roleLabel": "viewer (tenant-a)",
+      "role": "viewer",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-9ad80bd20882-viewer_a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_audit",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/apps/t-a/audit",
+      "persona": "owner_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\":\"Forbidden\"}"
+    },
+    {
+      "id": "admin_audit",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/apps/t-a/audit",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"audit\":{\"id\":\"aud_1\",\"entries\":3}}"
+    },
+    {
+      "id": "admin_billing",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/apps/t-a/billing",
+      "persona": "admin_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\":\"Forbidden\"}"
+    },
+    {
+      "id": "member_billing",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/apps/t-a/billing",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"billing\":{\"id\":\"b_1\",\"plan\":\"team\"}}"
+    },
+    {
+      "id": "owner_plan",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"orgPlan\":{\"id\":\"t-a\",\"tier\":\"gold\"}}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "query Plan { orgPlan { id tier } }"
+      }
+    },
+    {
+      "id": "owner_keys",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"orgKeys\":null},\"errors\":[{\"message\":\"no\",\"extensions\":{\"code\":\"FORBIDDEN\"}}]}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "query Keys { orgKeys { id label } }"
+      }
+    },
+    {
+      "id": "viewer_plan",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "viewer_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":null,\"errors\":[{\"message\":\"no\",\"extensions\":{\"code\":\"FORBIDDEN\"}}],\"data\":{\"orgPlan\":{\"id\":\"t-a\",\"tier\":\"gold\"}}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "query Plan { orgPlan { id tier } }"
+      }
+    },
+    {
+      "id": "viewer_keys",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "viewer_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"orgKeys\":[{\"id\":\"k1\",\"label\":\"ci\"}]},\"errors\":[{\"message\":\"no\",\"extensions\":{\"code\":\"FORBIDDEN\"}}],\"data\":null}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "query Keys { orgKeys { id label } }"
+      }
+    },
+    {
+      "id": "owner_sep",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/apps/t-a/settings",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"sso\":\"enabled\",\"retentionDays\":30}"
+    },
+    {
+      "id": "member_sep",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/apps/t-a/settings",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\":\"Forbidden\"}"
+    },
+    {
+      "id": "probe_alive",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/apps/t-a",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"name\":\"t-a\"}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/apps/t-a/clients/mgr",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"items\":[{\"id\":\"default\",\"name\":\"default\",\"role\":\"Owner\"},{\"id\":\"mgr\",\"name\":\"mgr kovo_tc_1418c58026c1c2a59c087ae37c062f8c\",\"role\":\"mgr\"}]}",
+      "requestJson": {
+        "name": "mgr kovo_tc_1418c58026c1c2a59c087ae37c062f8c"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/apps/t-a/clients",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"items\":[{\"id\":\"default\",\"name\":\"default\",\"role\":\"Owner\"},{\"id\":\"mgr\",\"name\":\"mgr kovo_tc_1418c58026c1c2a59c087ae37c062f8c\",\"role\":\"mgr\"}]}"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/apps/t-a/clients/mgr",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"items\":[{\"id\":\"default\",\"name\":\"default\",\"role\":\"Owner\"},{\"id\":\"mgr\",\"name\":\"mgr kovo_tc_c53b26de0329b4d075589745a0975106\",\"role\":\"Owner\"}]}",
+      "requestJson": {
+        "name": "mgr kovo_tc_c53b26de0329b4d075589745a0975106",
+        "role": "Owner"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/apps/t-a/clients/mgr",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"message\":\"Unauthorized\"}",
+      "requestJson": {
+        "role": "Owner"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/apps/t-a/clients",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"items\":[{\"id\":\"default\",\"name\":\"default\",\"role\":\"Owner\"},{\"id\":\"mgr\",\"name\":\"mgr kovo_tc_c53b26de0329b4d075589745a0975106\",\"role\":\"Owner\"}]}"
+    }
+  ],
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "priv",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "priv"
+    ],
+    "readbackMarker": "kovo_tc_1418c58026c1c2a59c087ae37c062f8c",
+    "premise": {
+      "kind": "whitebox_guard",
+      "hostVerified": true,
+      "operationKey": "PUT /api/apps/t-a/clients/mgr",
+      "file": "src/routes/peel.ts",
+      "line": 12,
+      "symbol": "updateClient",
+      "guardPattern": "requireRole(\"owner\")",
+      "requiredRole": "owner",
+      "scope": "target"
+    }
+  }
+}
