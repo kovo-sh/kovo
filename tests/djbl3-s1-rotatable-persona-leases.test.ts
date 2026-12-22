@@ -1,5 +1,6 @@
 /**
- * DJ-BL3 S1 (in-process, no network, < 1s): rotatable per-round persona leases replace the session-destructive path
+ * DJ-BL3 S1 (real in-process `RequestBroker` + real custody, a table-driven app transport and a real `127.0.0.1`
+ * form-login server for round logins, < 1s): rotatable per-round persona leases replace the session-destructive path
  * vocabulary.
  *
  * TP-1 (`variant_arm`):
@@ -14,77 +15,36 @@
  * exactly ONE probe out and re-arms; a disposed run ignores late lease updates.
  */
 import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
-import { PersonaSessionKeeper } from '../src/server/boundary/auth/session-liveness.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import {
-  type CustodyExchange,
-  type CustodyHost,
-  PersonaAuthCustody,
-  type PersonaReauth,
-} from '../src/server/boundary/transport/persona-auth-custody.ts'
-import {
-  NOT_RECOVERED,
-  type PersonaRecoveryOutcome,
-} from '../src/server/boundary/transport/broker-reauth-recovery.ts'
+import { describe, test, type TestContext } from 'node:test'
+import type { ReauthOutcome } from '../src/server/boundary/auth/session-liveness.ts'
+import { brokerSessionHandle } from '../src/server/broker-session-isolation.ts'
+import { BrokerDenied } from '../src/server/boundary/transport/broker-types.ts'
+import { PersonaAuthCustody } from '../src/server/boundary/transport/persona-auth-custody.ts'
 import {
   createPersonaLeaseRegistry,
   type PersonaLane,
-  type PersonaRoundLease,
 } from '../src/server/boundary/transport/persona-round-lease.ts'
-import { runPersonaSessionSentinel } from '../src/server/boundary/transport/persona-session-sentinel.ts'
 import { PERSONA_SESSION_KEEPER_LIMITS } from '../src/server/core/budgets/run-safety-budgets-auth.ts'
+import {
+  type LabWireRequest,
+  type LabWireReply,
+  labPersona,
+  labTemplate,
+  personaBrokerLab,
+  tick,
+} from './helpers/persona-broker-lab.ts'
+import { loopbackLoginApp } from './helpers/persona-loopback-login-lab.ts'
 
 const ORIGIN = 'http://127.0.0.1:1'
 const RUN = 'run-djbl3-s1'
 const PRINCIPAL_A_ID = 'pa-7f3a9c2e'
 const PRINCIPAL_B_ID = 'pb-1d4e8b60'
 const INTERVAL = PERSONA_SESSION_KEEPER_LIMITS.minSoftRefreshIntervalMs
-const STATIC: PersonaReauth = { kind: 'static_unrecoverable', reason: 'static' }
-const NO_HEADERS = { headers: {}, body: '', mediaType: 'application/json' }
-const CLEARED = { ...NO_HEADERS, headers: { 'set-cookie': 'sid=; Max-Age=0; Path=/' } }
-const OK_SIGNAL = { expired: false, reason: null } as const
-const EXPIRED = { expired: true, reason: 'http_401' } as const
+const CLEARED = { 'set-cookie': 'sid=; Max-Age=0; Path=/' }
+const REFRESHED: ReauthOutcome = { kind: 'refreshed' }
+const ROUND = { session: brokerSessionHandle('r1:1') }
 
 const noTruncation = { event: () => assert.fail('no truncation') }
-
-const persona = (handle: string): ResolvedPersona =>
-  ({
-    ...{ id: `p_${handle}`, handle, authKind: 'cookie', secret: `sid=${handle}-1` },
-    headerName: null,
-  }) as unknown as ResolvedPersona
-
-function fakeHost() {
-  let clock = 0
-  const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
-  const host: CustodyHost = {
-    probe: async () => 'dead',
-    registerSecret: () => {},
-    event: (kind, _message, detail) => void events.push({ kind, detail }),
-    probeAnonymous: async () => ({ status: 401, redirect: null }),
-    reauthSignal: () => new AbortController().signal,
-    now: () => clock,
-  }
-  return {
-    host,
-    all: (kind: string) => events.filter(e => e.kind === kind),
-    set: (ms: number) => void (clock = ms),
-  }
-}
-
-function exchange(
-  handle: string,
-  path: string,
-  status: number,
-  startedAt: number,
-): CustodyExchange {
-  return {
-    ...{ runKey: RUN, personaKey: `${RUN}\0${handle}\0shared`, handle, persona: persona(handle) },
-    ...{ origin: ORIGIN, pathAndQuery: path, template: `${ORIGIN}\0${path}\0GET`, method: 'GET' },
-    ...{ mutating: false, status, startedAt, callerAuthHeaders: [] },
-    wireCookies: { sent: new Map(), jarAdopts: false },
-  }
-}
 
 const hop = (lane: PersonaLane | null, method: string, path: string, handle = 'admin') => ({
   ...{ runKey: RUN, handle, lane, isolated: false, method, origin: ORIGIN },
@@ -111,35 +71,6 @@ const proveLease = (custody: PersonaAuthCustody, handle = 'principal_a', roundKe
     ...{ runKey: RUN, lane: 'prove', handle, assignmentId: 'w1', roundKey, origin: ORIGIN },
     isolatedKey: `session:w1:${roundKey}`,
   })
-
-/** Drive the always-on sentinel exactly as the broker does; `refresh` counts re-mints / re-auths. */
-async function sentinel(
-  custody: PersonaAuthCustody,
-  keeper: PersonaSessionKeeper,
-  x: CustodyExchange,
-  h: ReturnType<typeof fakeHost>,
-  o: {
-    readonly lease: PersonaRoundLease | null
-    readonly autoReauth?: boolean
-    readonly response?: typeof NO_HEADERS
-    readonly refreshes: { count: number }
-    readonly outcome?: PersonaRecoveryOutcome
-  },
-) {
-  return runPersonaSessionSentinel({
-    ...{ keeper, custody, exchange: x, signal: x.status === 401 ? EXPIRED : OK_SIGNAL },
-    ...{ lease: o.lease, callerRevocation: false, autoReauth: o.autoReauth ?? true },
-    ...{ livenessProbe: false, response: o.response ?? NO_HEADERS },
-    personaHeaders: { Cookie: `sid=${x.handle}-1` },
-    host: h.host,
-    refresh: async (): Promise<PersonaRecoveryOutcome> => (
-      o.refreshes.count++,
-      o.outcome ?? { kind: 'recovered', rebuilt: { Cookie: `sid=${x.handle}-2` } }
-    ),
-    clearJoinedJar: () => {},
-    callerSignal: undefined,
-  })
-}
 
 describe('variant_arm: Tier A lane isolation', () => {
   test('an admin_mutation write naming an active prove persona principal is denied LANE_ISOLATION', () => {
@@ -187,111 +118,161 @@ describe('clean_twin_negative_control: Tier A lane isolation', () => {
   })
 })
 
+/**
+ * The real round login: one form `POST /login` against the `127.0.0.1` login server (counted there); the session
+ * cookie its `Set-Cookie` mints is the isolated round's credential.
+ */
+async function realRoundLogin(origin: string): Promise<{ headers: Record<string, string> }> {
+  const res = await fetch(`${origin}/login`, {
+    method: 'POST',
+    body: new URLSearchParams({ username: 'alice@lab.test', password: 'loopback-pass-1' }),
+    redirect: 'manual',
+  })
+  const cookie = res.headers.getSetCookie()[0]?.split(';')[0]
+  assert.ok(cookie?.startsWith('sid='), 'the login server minted a session cookie')
+  return { headers: { Cookie: cookie } }
+}
+
+/**
+ * The app: every live `sid` authenticates (`200`); `/abmelden` is where a ROUND session dies (`401`) and where a
+ * shared session's cookie is cleared (kill). `singleSession` = each round login evicts the persona's shared session.
+ * A broker-wide re-auth revives the persona's shared session.
+ */
+async function leaseLab(t: TestContext, o: { readonly singleSession: boolean }) {
+  const logins = { posts: 0 }
+  const loginOrigin = await loopbackLoginApp(t, () => void logins.posts++)
+  const live = new Set(['principal_a-1', 'principal_b-1'])
+  let roundSid = ''
+  const route = (req: LabWireRequest): LabWireReply => {
+    const sid = /(?:^|;\s*)sid=([^;]*)/.exec(req.cookie)?.[1] ?? ''
+    const round = sid !== '' && sid === roundSid
+    if (!round && !live.has(sid)) return { status: 401 }
+    if (req.pathname !== '/abmelden') return { status: 200 }
+    if (round) return { status: 401 }
+    live.delete(sid)
+    return { status: 200, headers: CLEARED }
+  }
+  const reauths: string[] = []
+  const lab = personaBrokerLab(t, {
+    personas: [labPersona('principal_a', 'cookie', 'sid=principal_a-1'), labPersona('principal_b', 'cookie', 'sid=principal_b-1')],
+    route,
+    mintIsolatedSession: async ({ personaHandle }) => {
+      const minted = await realRoundLogin(loginOrigin)
+      roundSid = minted.headers.Cookie?.slice('sid='.length) ?? ''
+      if (o.singleSession) live.delete(`${personaHandle}-1`)
+      return minted
+    },
+    reauth: async handle => {
+      reauths.push(handle)
+      live.add(`${handle}-1`)
+      return REFRESHED
+    },
+  })
+  const get = async (persona: string, path: string, extras = {}) => {
+    const res = await lab.send(persona, 'GET', path, extras)
+    await tick()
+    return res.status
+  }
+  /** The server ends `handle`'s shared session on its side (no cookie cleared on the wire). */
+  const revoke = (handle: string) => void live.delete(`${handle}-1`)
+  return { ...lab, logins, reauths, get, revoke }
+}
+
 describe('variant_arm: rotatable lease re-mint + shared cookie-kill quarantine', () => {
-  test('a rotatable lease dying on a non-English route re-mints once; the retry never loops', async () => {
-    const custody = new PersonaAuthCustody()
-    const lease = proveLease(custody)
-    assert.equal(lease.rotatable, true)
-    assert.deepEqual(custody.leases.tierOf(RUN), { kind: 'round_isolated' })
-    const keeper = new PersonaSessionKeeper({ now: () => 0 })
-    const h = fakeHost()
-    const refreshes = { count: 0 }
-    const dead = exchange('principal_a', '/abmelden', 401, 10)
-    const minted = await sentinel(custody, keeper, dead, h, { lease, refreshes })
-    assert.deepEqual(minted, { kind: 'recovered', rebuilt: { Cookie: 'sid=principal_a-2' } })
-    assert.equal(refreshes.count, 1, 'one fresh login generation')
-    // The broker retries once with auto re-auth spent: a second death never re-mints again.
-    const retry = await sentinel(custody, keeper, dead, h, { lease, refreshes, autoReauth: false })
-    assert.equal(retry, null)
-    assert.equal(refreshes.count, 1, 'never loops')
-    custody.disposeRun(RUN)
+  test('a rotatable lease dying on a non-English route re-mints once; the retry never loops', async t => {
+    const lab = await leaseLab(t, { singleSession: false })
+    assert.equal(await lab.get('principal_a', '/api/items', ROUND), 200)
+    assert.equal(lab.logins.posts, 1, 'the round logged in once')
+    const mark = lab.mark()
+    assert.equal(await lab.get('principal_a', '/abmelden', ROUND), 401)
+    assert.equal(lab.logins.posts, 2, 'one fresh login generation')
+    // The broker retried once with the fresh login and auto re-auth spent: a second death never re-mints again.
+    assert.deepEqual(
+      lab.credentialedSince(mark).filter(p => p === '/abmelden'),
+      ['/abmelden', '/abmelden'],
+    )
+    assert.equal(await lab.get('principal_a', '/api/items', ROUND), 200)
+    assert.equal(lab.logins.posts, 2, 'never loops')
+    assert.deepEqual(lab.reauths, [], 'a round re-mint never runs the shared persona re-auth')
   })
 
-  test('a shared cookie kill that a broker re-auth silently healed quarantines the route', async () => {
-    const custody = new PersonaAuthCustody()
-    const keeper = new PersonaSessionKeeper({ now: () => 0 })
-    const h = fakeHost()
-    const refreshes = { count: 0 }
-    const run = (x: CustodyExchange, response = NO_HEADERS) =>
-      sentinel(custody, keeper, x, h, { lease: null, refreshes, response })
-    h.set(100)
-    await run(exchange('principal_a', '/api/me', 200, 100))
-    h.set(200)
-    await run(exchange('principal_a', '/abmelden', 200, 190), CLEARED)
-    h.set(300)
-    const healed = await run(exchange('principal_a', '/api/feed', 401, 290))
-    assert.equal(healed?.kind, 'recovered', 'the broker-wide re-auth healed the session')
-    const routes = h.all('broker.session_route_quarantined')
+  test('a shared cookie kill that a broker re-auth silently healed quarantines the route', async t => {
+    const lab = await leaseLab(t, { singleSession: false })
+    assert.equal(await lab.get('principal_a', '/api/me'), 200)
+    assert.equal(await lab.get('principal_a', '/abmelden'), 200)
+    assert.equal(await lab.get('principal_a', '/api/feed'), 200, 'the broker-wide re-auth healed it')
+    assert.deepEqual(lab.reauths, ['principal_a'])
+    const routes = lab.events('broker.session_route_quarantined')
     assert.equal(routes.length, 1)
-    assert.equal(routes[0]?.detail.template, `${ORIGIN}\0/abmelden\0GET`)
+    assert.equal(routes[0]?.detail.template, labTemplate('/abmelden'))
     // Every shared persona is refused the killing route before the wire; an isolated session is not.
-    const replay = {
-      ...hop(null, 'GET', '/abmelden', 'principal_b'),
-      template: `${ORIGIN}\0/abmelden\0GET`,
-    }
-    const denial = custody.preWireDenial(replay, {}, 400)
-    assert.equal(denial?.reasonCode, 'broker_denied')
-    assert.match(denial?.message ?? '', /^Quarantined: GET /)
-    assert.equal(custody.preWireDenial({ ...replay, isolated: true }, {}, 400), null)
-    custody.disposeRun(RUN)
+    const mark = lab.mark()
+    await assert.rejects(lab.send('principal_b', 'GET', '/abmelden'), (e: unknown) => {
+      assert.ok(e instanceof BrokerDenied)
+      assert.match(e.message, /^Quarantined: GET /)
+      return true
+    })
+    assert.deepEqual(lab.wire.slice(mark), [], 'refused before the wire')
+    await lab.get('principal_b', '/abmelden', ROUND)
+    assert.ok(lab.credentialedSince(mark).includes('/abmelden'), 'the isolated round reached the app')
   })
 })
 
 describe('clean_twin_negative_control: rotation, refresh, fence and disposal', () => {
-  test('a fixed pair never re-mints; a refresh with no cookie kill quarantines nothing', async () => {
-    const custody = new PersonaAuthCustody()
-    const lease = proveLease(custody)
-    custody.leases.pinFixedPair(RUN, 'single_session')
-    const pinned = custody.leases.lease(lease.id)
-    assert.equal(pinned?.rotatable, false)
-    const keeper = new PersonaSessionKeeper({ now: () => 0 })
-    const h = fakeHost()
-    const refreshes = { count: 0 }
-    const dead = exchange('principal_a', '/abmelden', 401, 10)
-    assert.equal(await sentinel(custody, keeper, dead, h, { lease: pinned, refreshes }), null)
-    assert.equal(refreshes.count, 0, 'a single-session pair never logs in under its sibling')
+  test('a fixed pair never re-mints; a refresh with no cookie kill quarantines nothing', async t => {
+    const lab = await leaseLab(t, { singleSession: true })
+    assert.equal(await lab.get('principal_a', '/api/me'), 200)
+    // The round login evicts the shared session: the broker's ONE sibling-mint liveness GET pins a fixed pair.
+    assert.equal(await lab.get('principal_a', '/api/items', ROUND), 200)
+    const classified = lab.find('broker.persona_session_concurrency_classified')
+    assert.equal(classified?.detail.mode, 'single_session')
+    assert.equal(await lab.get('principal_a', '/abmelden', ROUND), 401)
+    assert.equal(lab.logins.posts, 1, 'a single-session pair never logs in under its sibling')
     // Shared persona: a plain 401 healed by re-auth, no cookie kill before it.
-    h.set(100)
-    await sentinel(custody, keeper, exchange('principal_b', '/api/me', 200, 100), h, {
-      ...{ lease: null, refreshes },
-    })
-    h.set(300)
-    const healed = await sentinel(
-      custody,
-      keeper,
-      exchange('principal_b', '/api/feed', 401, 290),
-      h,
-      {
-        ...{ lease: null, refreshes },
-      },
-    )
-    assert.equal(healed?.kind, 'recovered')
-    assert.equal(h.all('broker.session_route_quarantined').length, 0)
-    const replay = hop(null, 'GET', '/api/feed', 'principal_b')
-    assert.equal(custody.preWireDenial(replay, {}, 400), null)
-    custody.disposeRun(RUN)
+    assert.equal(await lab.get('principal_b', '/api/me'), 200)
+    lab.revoke('principal_b')
+    assert.equal(await lab.get('principal_b', '/api/feed'), 200, 'healed by the re-auth')
+    assert.deepEqual(lab.reauths, ['principal_b'])
+    assert.equal(lab.count('broker.session_route_quarantined'), 0)
+    const mark = lab.mark()
+    assert.equal(await lab.get('principal_b', '/api/feed'), 200)
+    assert.deepEqual(lab.credentialedSince(mark), ['/api/feed'], 'never quarantined')
   })
 
-  test('the half-open degraded fence admits exactly ONE probe per interval and re-arms', async () => {
-    const custody = new PersonaAuthCustody()
-    const h = fakeHost()
-    h.set(100)
-    custody.observe(exchange('principal_a', '/api/me', 200, 100), NO_HEADERS, h.host)
-    h.set(300)
-    const dead = exchange('principal_a', '/api/feed', 401, 290)
-    await custody.recover(dead, { Cookie: 'sid=principal_a-1' }, STATIC, false, h.host)
-    assert.equal(h.all('broker.persona_auth.degraded').length, 1)
-    const send = (now: number) =>
-      custody.preWireDenial(hop(null, 'GET', '/api/items', 'principal_a'), {}, now)?.reasonCode ??
-      null
-    assert.equal(send(300 + 1), 'persona_degraded', 'fenced inside the interval')
-    const slot = 300 + INTERVAL
-    assert.equal(send(slot), null, 'the ONE half-open probe')
-    assert.equal(send(slot), 'persona_degraded', 'a concurrent send stays fenced')
-    assert.equal(send(slot + 1), 'persona_degraded')
-    assert.equal(send(slot + INTERVAL), null, 'the next interval admits the next single probe')
-    assert.equal(send(slot + INTERVAL), 'persona_degraded')
-    custody.disposeRun(RUN)
+  test('the half-open degraded fence admits exactly ONE probe per interval and re-arms', async t => {
+    // No re-auth handler: a confirmed death of the static cookie persona is unrecoverable (degraded).
+    const session = { alive: true }
+    const lab = personaBrokerLab(t, {
+      personas: [labPersona('principal_a', 'cookie', 'sid=principal_a-1')],
+      route: req => ({ status: session.alive && req.cookie === 'sid=principal_a-1' ? 200 : 401 }),
+    })
+    await lab.send('principal_a', 'GET', '/api/me')
+    await tick()
+    session.alive = false
+    assert.equal((await lab.send('principal_a', 'GET', '/api/feed')).status, 401)
+    assert.equal(lab.count('broker.persona_auth.degraded'), 1)
+    /** Two concurrent sends: how many reached the app vs were fenced `persona_degraded` before the wire. */
+    const burst = async () => {
+      const mark = lab.mark()
+      const settled = await Promise.allSettled([
+        lab.send('principal_a', 'GET', '/api/items'),
+        lab.send('principal_a', 'GET', '/api/items'),
+      ])
+      const fenced = settled.filter(
+        r =>
+          r.status === 'rejected' &&
+          r.reason instanceof BrokerDenied &&
+          r.reason.reasonCode === 'persona_degraded',
+      ).length
+      const sent = lab.credentialedSince(mark).filter(p => p === '/api/items').length
+      return { sent, fenced }
+    }
+    assert.deepEqual(await burst(), { sent: 0, fenced: 2 }, 'fenced inside the interval')
+    lab.advance(INTERVAL)
+    assert.deepEqual(await burst(), { sent: 1, fenced: 1 }, 'the ONE half-open probe; its sibling fenced')
+    assert.deepEqual(await burst(), { sent: 0, fenced: 2 }, 're-armed')
+    lab.advance(INTERVAL)
+    assert.deepEqual(await burst(), { sent: 1, fenced: 1 }, 'the next interval admits the next single probe')
   })
 
   test('a disposed run ignores late lease acquires and fixed-pair pins', () => {

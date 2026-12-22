@@ -8,110 +8,98 @@
  * strict RFC 9110 safe-method set of the principal shields keeps `QUERY` out.
  */
 import assert from 'node:assert/strict'
-import test from 'node:test'
-import { PersonaSessionKeeper } from '../src/server/boundary/auth/session-liveness.ts'
+import test, { type TestContext } from 'node:test'
+import type { ReauthOutcome } from '../src/server/boundary/auth/session-liveness.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import {
-  type CustodyExchange,
-  type CustodyHost,
-  PersonaAuthCustody,
-} from '../src/server/boundary/transport/persona-auth-custody.ts'
+import { brokerSessionHandle } from '../src/server/broker-session-isolation.ts'
+import type { CustodyExchange } from '../src/server/boundary/transport/persona-auth-custody.ts'
 import {
   exchangeSessionEnd,
   sessionExpiryTrigger,
 } from '../src/server/boundary/transport/persona-custody-host.ts'
 import { exchangeSessionCookieEffect } from '../src/server/boundary/transport/persona-death-attribution.ts'
-import { runPersonaSessionSentinel } from '../src/server/boundary/transport/persona-session-sentinel.ts'
-import { createPersonaLeaseRegistry } from '../src/server/boundary/transport/persona-round-lease.ts'
 import { SAFE_METHODS } from '../src/server/boundary/transport/persona-self-principal.ts'
 import {
-  NOT_RECOVERED,
-  type PersonaRecoveryOutcome,
-} from '../src/server/boundary/transport/broker-reauth-recovery.ts'
+  LAB_ORIGIN,
+  labPersona,
+  labTemplate,
+  personaBrokerLab,
+} from './helpers/persona-broker-lab.ts'
 
-const ORIGIN = 'http://127.0.0.1:1'
 const RUN = 'run-wire-keeper-refresh'
-const SIGNED_OUT = { expired: true, reason: 'login_redirect', redirectTarget: '/login' } as const
 const CLEARS_SID = { 'set-cookie': 'sid=; Max-Age=0; Path=/', location: '/login' }
 const CLEARS_OTHER = { 'set-cookie': 'theme=; Max-Age=0; Path=/', location: '/login' }
 const ROTATES_SID = { 'set-cookie': 'sid=a2; Path=/', location: '/login' }
 const UNTOUCHED = { location: '/login' }
+const REFRESH_FAILED: ReauthOutcome = { kind: 'failed', reason: 'refresh_failed' }
 
-const persona = {
-  id: 'p_alice',
-  handle: 'alice',
-  headerName: null,
-  authKind: 'cookie',
-  secret: 'sid=a1',
-} as unknown as ResolvedPersona
+/** A cookie persona whose declared login page makes a `302` to it a signed-out answer (`login_redirect`). */
+const alice: ResolvedPersona = {
+  ...labPersona('alice', 'cookie', 'sid=a1'),
+  loginConfig: { adapter: 'browser_session', email: 'alice@lab.test', loginUrl: `${LAB_ORIGIN}/login` },
+}
 
+/** One persona exchange as the broker records it (for the pure wire-fact classifier). */
 function exchange(path: string): CustodyExchange {
   return {
-    ...{ runKey: RUN, personaKey: `${RUN}\0alice\0shared`, handle: 'alice', persona },
-    ...{ origin: ORIGIN, pathAndQuery: path, template: `${ORIGIN}\0${path}\0GET`, method: 'GET' },
+    ...{ runKey: RUN, personaKey: `${RUN}\0alice\0shared`, handle: 'alice', persona: alice },
+    ...{ origin: LAB_ORIGIN, pathAndQuery: path, template: labTemplate(path), method: 'GET' },
     ...{ mutating: false, status: 302, startedAt: 10, callerAuthHeaders: [] },
     wireCookies: { sent: new Map([['sid', 'a1']]), jarAdopts: false },
   }
 }
 
-function fakeHost(): CustodyHost {
-  return {
-    probe: async () => 'inconclusive',
-    probeAnonymous: async () => ({ status: 401, redirect: null }),
-    registerSecret: () => {},
-    event: () => {},
-    reauthSignal: () => new AbortController().signal,
-    now: () => 20,
-  }
-}
-
-/** A rotatable isolated round lease of `alice` (the broker acquires one per isolated round login hop). */
-const roundLease = () =>
-  createPersonaLeaseRegistry().acquire({
-    ...{ runKey: RUN, lane: 'prove', handle: 'alice', assignmentId: 'a1' },
-    ...{ roundKey: 'r1:1', origin: ORIGIN, isolatedKey: 'session:a1:r1:1' },
-  })
-
-/** Drive the always-on sentinel as the broker does on a signed-out `302`; counts broker-wide refreshes. */
+/**
+ * Send `path` through a fresh real broker whose app answers it with a signed-out `302` to `/login` carrying `headers`
+ * (the login page itself answers `200`); returns how many broker-wide re-auths (shared persona) or isolated round
+ * re-mints (rotatable round lease, `isolated`) the always-on sentinel ran.
+ */
 async function signedOutRefreshes(
+  t: TestContext,
   path: string,
   headers: Record<string, string>,
   callerRevocation = false,
   isolated = false,
 ): Promise<number> {
-  const refreshes = { count: 0 }
-  await runPersonaSessionSentinel({
-    ...{ keeper: new PersonaSessionKeeper({ now: () => 20 }), custody: new PersonaAuthCustody() },
-    ...{ exchange: exchange(path), signal: SIGNED_OUT, callerRevocation },
-    lease: isolated ? roundLease() : null,
-    ...{ autoReauth: true, livenessProbe: false, personaHeaders: { Cookie: 'sid=a1' } },
-    response: { headers, body: '', mediaType: 'text/html' },
-    host: fakeHost(),
-    refresh: async (): Promise<PersonaRecoveryOutcome> => (refreshes.count++, NOT_RECOVERED),
-    clearJoinedJar: () => {},
-    callerSignal: undefined,
+  const counts = { reauth: 0, mints: 0 }
+  const lab = personaBrokerLab(t, {
+    personas: [alice],
+    route: req =>
+      req.pathname === '/login'
+        ? { status: 200, headers: { 'content-type': 'text/html' }, body: '<form></form>' }
+        : req.pathAndQuery === path
+          ? { status: 302, headers: { 'content-type': 'text/html', ...headers }, body: '' }
+          : { status: 200 },
+    reauth: async () => (counts.reauth++, REFRESH_FAILED),
+    mintIsolatedSession: async () => (counts.mints++, { headers: { Cookie: 'sid=iso1' } }),
   })
-  return refreshes.count
+  await lab.send('alice', 'GET', path, {
+    followRedirects: false,
+    ...(callerRevocation ? { allowSessionDestructive: true } : {}),
+    ...(isolated ? { session: brokerSessionHandle('r1:1') } : {}),
+  })
+  // The isolated round's first mint is its login, never a refresh.
+  return isolated ? counts.mints - 1 : counts.reauth
 }
 
-test('a server-side expiry that clears the carried session cookie still refreshes (pmr-16ad1f63e3aa)', async () => {
+test('a server-side expiry that clears the carried session cookie still refreshes (pmr-16ad1f63e3aa)', async t => {
   // Django-style: the stale session cookie is deleted (Max-Age=0) in the same 302 to the login page.
   for (const path of ['/api/feed', '/abmelden', '/se-deconnecter?next=/'])
-    assert.equal(await signedOutRefreshes(path, CLEARS_SID), 1, path)
-  assert.equal(await signedOutRefreshes('/api/feed', CLEARS_SID, false, true), 1, 'isolated feed')
+    assert.equal(await signedOutRefreshes(t, path, CLEARS_SID), 1, path)
+  assert.equal(await signedOutRefreshes(t, '/api/feed', CLEARS_SID, false, true), 1, 'isolated feed')
 })
 
-test('a signed-out answer that leaves the carried session cookie alive still refreshes, whatever the path', async () => {
+test('a signed-out answer that leaves the carried session cookie alive still refreshes, whatever the path', async t => {
   for (const path of ['/abmelden', '/logout', '/api/feed'])
     for (const headers of [UNTOUCHED, CLEARS_OTHER, ROTATES_SID])
-      assert.equal(await signedOutRefreshes(path, headers), 1, `${path} ${JSON.stringify(headers)}`)
+      assert.equal(await signedOutRefreshes(t, path, headers), 1, `${path} ${JSON.stringify(headers)}`)
 })
 
-test('a rotatable round lease ending its own session re-mints it, whatever the route spells', async () => {
+test('a rotatable round lease ending its own session re-mints it, whatever the route spells', async t => {
   for (const path of ['/logout', '/abmelden'])
     for (const headers of [CLEARS_SID, UNTOUCHED])
       assert.equal(
-        await signedOutRefreshes(path, headers, false, true),
+        await signedOutRefreshes(t, path, headers, false, true),
         1,
         `${path} ${JSON.stringify(headers)}`,
       )
@@ -125,11 +113,11 @@ test('the wire fact is the exchange response clearing the cookie it SENT, path-i
   assert.equal(exchangeSessionCookieEffect(exchange('/abmelden'), UNTOUCHED), null)
 })
 
-test('a caller-declared revocation suppresses keeper refresh with no cookie to clear (bearer / header logout)', async () => {
+test('a caller-declared revocation suppresses keeper refresh with no cookie to clear (bearer / header logout)', async t => {
   for (const path of ['/logout', '/abmelden', '/api/tokens/revoke'])
-    assert.equal(await signedOutRefreshes(path, UNTOUCHED, true), 0, path)
+    assert.equal(await signedOutRefreshes(t, path, UNTOUCHED, true), 0, path)
   assert.equal(
-    await signedOutRefreshes('/logout', UNTOUCHED, false),
+    await signedOutRefreshes(t, '/logout', UNTOUCHED, false),
     1,
     'no opt-in, no wire fact: refresh',
   )

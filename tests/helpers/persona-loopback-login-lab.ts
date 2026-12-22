@@ -22,9 +22,14 @@ const LOGIN_PAGE = `<!doctype html><html><body>
   <button type="submit">Go</button>
 </form></body></html>`
 
-export async function loopbackLoginApp(t: TestContext): Promise<string> {
+/** `onLoginPost` observes every form-login `POST /login` the real server receives (login counting). */
+export async function loopbackLoginApp(
+  t: TestContext,
+  onLoginPost: () => void = () => {},
+): Promise<string> {
   const server = createServer((req, res) => {
     if (req.method === 'POST' && req.url === '/login') {
+      onLoginPost()
       let body = ''
       req.on('data', chunk => (body += chunk))
       req.on('end', () => {

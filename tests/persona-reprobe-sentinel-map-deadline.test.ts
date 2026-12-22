@@ -7,18 +7,13 @@
  *   (3) the multi-origin FS sentinel map resolves each origin to its own mounted lab and consumes its env entry.
  */
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import {
-  type CustodyExchange,
-  type CustodyHost,
-  PersonaAuthCustody,
-  personaAuthHealthFeed,
-  type PersonaReauth,
-} from '../src/server/boundary/transport/persona-auth-custody.ts'
+import { BrokerDenied } from '../src/server/boundary/transport/broker-types.ts'
+import { personaAuthHealthFeed } from '../src/server/boundary/transport/persona-auth-custody.ts'
 import { PERSONA_SESSION_KEEPER_LIMITS } from '../src/server/core/budgets/run-safety-budgets-auth.ts'
 import type { V9LiveMetrics } from '../src/server/engine/live-bootstrap.ts'
 import { assertRunLimit, checkRunLimit } from '../src/server/engine/live-egress.ts'
@@ -31,6 +26,14 @@ import {
   writeLabFsSentinelDescriptor,
 } from '../src/server/runtime/lab/lab-fs-sentinel-handoff.ts'
 import { mintLabFsSentinel } from '../src/server/runtime/lab/oss-onboarder.ts'
+import {
+  type LabWireRequest,
+  type LabWireReply,
+  labPersona,
+  personaBrokerLab,
+  tick,
+} from './helpers/persona-broker-lab.ts'
+import { openPrimedStore } from './helpers/store-template.ts'
 
 // ---- (1) stall-credited egress deadline ----
 
@@ -42,100 +45,89 @@ const metrics = (): V9LiveMetrics => ({
   startedAt: Date.now(),
   terminationReason: 'completed',
 })
-const limitHost = {
-  signal: new AbortController().signal,
-  storage: { checkBudgetExceeded: () => false },
-} as unknown as Parameters<typeof checkRunLimit>[0]
 
-test('egress run limit re-reads the stall-credited deadline accessor (+240s credit keeps the run alive)', () => {
+/** A real primed store holding one in-budget run: the egress gate reads its budget from SQLite. */
+function limitRun(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-egress-limit-'))
+  const storage = openPrimedStore(dir)
+  t.after(() => {
+    storage.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const { id: projectId } = storage.createProject({
+    ...{ requestId: randomUUID(), name: 'Egress limit', seeds: ['https://app-a.example'] },
+    environment: 'public',
+  })
+  const { id: runId } = storage.createRun({
+    ...{ requestId: randomUUID(), projectId, goal: 'egress deadline', sourceMode: 'public' },
+    ...{ capabilityTier: 1, budgetUsd: 1, budgetRequests: 10, maxRpsPerOrigin: 1 },
+    ...{ workerConcurrency: 1, workerMaxTurns: 1 },
+  })
+  return { host: { signal: new AbortController().signal, storage }, runId }
+}
+
+test('egress run limit re-reads the stall-credited deadline accessor (+240s credit keeps the run alive)', t => {
+  const { host, runId } = limitRun(t)
   const baseDeadlineMs = Date.now() - 1 // the frozen base deadline already passed
   let creditedMs = 0
   const effective = () => baseDeadlineMs + creditedMs
   creditedMs = 240_000
   const live = metrics()
-  assert.equal(checkRunLimit(limitHost, 'run-d', live, effective), null)
-  assert.doesNotThrow(() => assertRunLimit(limitHost, 'run-d', live, effective))
+  assert.equal(checkRunLimit(host, runId, live, effective), null)
+  assert.doesNotThrow(() => assertRunLimit(host, runId, live, effective))
   assert.equal(live.terminationReason, 'completed')
 
   const frozen = metrics()
-  assert.equal(checkRunLimit(limitHost, 'run-d', frozen, baseDeadlineMs), 'timed_out')
-  assert.throws(
-    () => assertRunLimit(limitHost, 'run-d', metrics(), baseDeadlineMs),
-    /duration limit/,
-  )
+  assert.equal(checkRunLimit(host, runId, frozen, baseDeadlineMs), 'timed_out')
+  assert.throws(() => assertRunLimit(host, runId, metrics(), baseDeadlineMs), /duration limit/)
 
   creditedMs = 0 // the accessor is re-read on every check: a withdrawn credit times out
-  assert.equal(checkRunLimit(limitHost, 'run-d', metrics(), effective), 'timed_out')
+  assert.equal(checkRunLimit(host, runId, metrics(), effective), 'timed_out')
 })
 
 // ---- (2) cooled active liveness re-probe + multi-template death corroboration ----
 
-const RUN = 'run-c52'
-const ORIGIN = 'http://127.0.0.1:1'
 const INTERVAL = PERSONA_SESSION_KEEPER_LIMITS.minSoftRefreshIntervalMs
-const STATIC: PersonaReauth = { kind: 'static_unrecoverable', reason: 'arena static credential' }
-const HEADERS = { Authorization: 'Bearer tok-static' }
+const TOKEN = 'tok_static_0123456789'
 
-const staticPersona = (handle: string): ResolvedPersona =>
-  ({
-    id: `p_${handle}`,
-    handle,
-    authKind: 'bearer',
-    secret: 'Bearer tok-static',
-    headerName: null,
-  }) as unknown as ResolvedPersona
-
-function exchange(
-  handle: string,
-  template: string,
-  status: number,
-  startedAt: number,
-): CustodyExchange {
-  return {
-    runKey: RUN,
-    personaKey: `${RUN}\0${handle}\0shared`,
-    handle,
-    persona: staticPersona(handle),
-    origin: ORIGIN,
-    pathAndQuery: template,
-    template,
-    method: 'GET',
-    mutating: false,
-    status,
-    startedAt,
-    wireCookies: { sent: new Map(), jarAdopts: false },
-    callerAuthHeaders: [],
-  }
-}
-
-type Verdict = 'alive' | 'dead' | 'drifted' | 'inconclusive'
-function fakeHost(verdicts: Verdict[]) {
-  let clock = 50_000
-  const probed: string[] = []
-  const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
-  const host: CustodyHost = {
-    probe: async liveness => {
-      probed.push(liveness.template)
-      return verdicts.shift() ?? 'inconclusive'
+/**
+ * A static-bearer persona (no re-auth handler: a confirmed death is unrecoverable) on a real broker whose app
+ * answers `route` overrides, then `200` to the live bearer and `401` otherwise; `/admin` is restricted (`401` on a
+ * live session too) and `/` is public.
+ */
+function staticLab(t: TestContext, route: Record<string, (req: LabWireRequest) => LabWireReply> = {}) {
+  const session = { alive: true }
+  const lab = personaBrokerLab(t, {
+    personas: [labPersona('s', 'bearer', TOKEN)],
+    route: req => {
+      if (req.pathname === '/') return { status: 200, headers: { 'content-type': 'text/html' } }
+      if (req.authorization !== `Bearer ${TOKEN}` || !session.alive) return { status: 401 }
+      if (req.pathname === '/admin') return { status: 401 }
+      return route[req.pathname]?.(req) ?? { status: 200 }
     },
-    registerSecret: () => {},
-    event: (kind, _message, detail) => void events.push({ kind, detail }),
-    probeAnonymous: async () => ({ status: 401, redirect: null }),
-    reauthSignal: () => new AbortController().signal,
-    now: () => clock,
+  })
+  const get = async (path: string) => {
+    const res = await lab.send('s', 'GET', path)
+    await tick()
+    return res.status
   }
-  return {
-    host,
-    probed,
-    count: (kind: string) => events.filter(e => e.kind === kind).length,
-    at: (ms: number) => void (clock = ms),
+  /** A send the degraded fence refuses before the wire. */
+  const fenced = async (path: string) => {
+    const mark = lab.mark()
+    await assert.rejects(lab.send('s', 'GET', path), (e: unknown) => {
+      assert.ok(e instanceof BrokerDenied)
+      assert.equal(e.reasonCode, 'persona_degraded')
+      return true
+    })
+    assert.deepEqual(lab.wire.slice(mark), [], 'fenced before the wire')
   }
+  return { ...lab, session, get, fenced }
 }
 
 /** `persona_auth.degraded_active` as the run telemetry derives it from the health feed. */
-function degradedActive(t: TestContext): () => number {
+function degradedActive(t: TestContext, runId: string): () => number {
   const active = new Set<string>()
-  const off = personaAuthHealthFeed.subscribe(RUN, e => {
+  const off = personaAuthHealthFeed.subscribe(runId, e => {
     if (e.kind === 'degraded') active.add(e.persona)
     else active.delete(e.persona)
   })
@@ -143,105 +135,105 @@ function degradedActive(t: TestContext): () => number {
   return () => active.size
 }
 
-const NO_RESPONSE = { headers: {}, body: '', mediaType: 'application/json' }
-
 test('degraded static persona heals by a cooled active liveness re-probe (401 -> 200)', async t => {
-  const active = degradedActive(t)
-  const custody = new PersonaAuthCustody()
-  const f = fakeHost(['dead', 'alive'])
-  custody.observe(exchange('s', '/me', 200, 1), NO_RESPONSE, f.host)
+  const me = { status: 200 }
+  const lab = staticLab(t, { '/me': () => me })
+  const active = degradedActive(t, lab.runId)
+  assert.equal(await lab.get('/me'), 200)
   // Restricted route 401 -> liveness /me confirmed dead (no other known-good GET) -> degraded.
-  const first = await custody.recover(
-    exchange('s', '/admin', 401, 2),
-    HEADERS,
-    STATIC,
-    false,
-    f.host,
-  )
-  assert.equal(first.kind === 'recovered', false)
-  assert.equal(f.count('broker.persona_auth.degraded'), 1)
+  me.status = 401
+  assert.equal(await lab.get('/admin'), 401)
+  assert.equal(lab.count('broker.persona_auth.degraded'), 1)
+  assert.equal(active(), 1)
+  assert.equal(lab.credentialedSince(0).filter(p => p === '/me').length, 2, 'one liveness probe')
+
+  // Inside the cooldown: the fence refuses the send and no active probe goes out; still degraded.
+  lab.advance(INTERVAL - 1_000)
+  await lab.fenced('/admin')
   assert.equal(active(), 1)
 
-  // Inside the cooldown: no active probe, still degraded.
-  f.at(50_000 + INTERVAL - 1)
-  await custody.recover(exchange('s', '/admin', 401, 3), HEADERS, STATIC, false, f.host)
-  assert.deepEqual(f.probed, ['/me'])
-  assert.equal(active(), 1)
-
-  // Cooldown elapsed: ONE liveness re-probe answers 200 -> healed; the restricted 401 itself is not retried.
-  f.at(50_000 + INTERVAL)
-  const healed = await custody.recover(
-    exchange('s', '/admin', 401, 4),
-    HEADERS,
-    STATIC,
-    false,
-    f.host,
-  )
-  assert.equal(healed.kind === 'recovered', false)
-  assert.deepEqual(f.probed, ['/me', '/me'])
-  assert.equal(f.count('broker.persona_auth.healed'), 1)
+  // Cooldown elapsed: the ONE half-open send's re-probe answers 200 -> healed; the restricted 401 itself stands.
+  me.status = 200
+  lab.advance(1_000)
+  const mark = lab.mark()
+  assert.equal(await lab.get('/admin'), 401)
+  assert.deepEqual(lab.credentialedSince(mark), ['/admin', '/me'])
+  assert.equal(lab.count('broker.persona_auth.healed'), 1)
   assert.equal(active(), 0)
 })
 
 test('a degraded persona whose re-probe stays dead is re-probed at most once per interval', async t => {
-  const active = degradedActive(t)
-  const custody = new PersonaAuthCustody()
-  const f = fakeHost(['dead', 'dead', 'alive'])
-  custody.observe(exchange('d', '/me', 200, 1), NO_RESPONSE, f.host)
-  await custody.recover(exchange('d', '/admin', 401, 2), HEADERS, STATIC, false, f.host)
-  f.at(50_000 + INTERVAL)
-  await custody.recover(exchange('d', '/admin', 401, 3), HEADERS, STATIC, false, f.host)
-  await custody.recover(exchange('d', '/admin', 401, 4), HEADERS, STATIC, false, f.host)
-  assert.deepEqual(f.probed, ['/me', '/me'], 'second recover inside the new cooldown sends nothing')
-  assert.equal(f.count('broker.persona_auth.degraded'), 1)
+  const me = { status: 200 }
+  const lab = staticLab(t, { '/me': () => me })
+  const active = degradedActive(t, lab.runId)
+  assert.equal(await lab.get('/me'), 200)
+  me.status = 401
+  await lab.get('/admin')
+  lab.advance(INTERVAL)
+  const mark = lab.mark()
+  assert.equal(await lab.get('/admin'), 401)
+  await lab.fenced('/admin')
+  assert.deepEqual(
+    lab.credentialedSince(mark),
+    ['/admin', '/me'],
+    'the second send inside the new cooldown sends nothing',
+  )
+  assert.equal(lab.count('broker.persona_auth.degraded'), 1)
   assert.equal(active(), 1)
 })
 
 test('single-endpoint 401 with another healthy okGets template never bricks the persona', async t => {
-  const active = degradedActive(t)
-  const custody = new PersonaAuthCustody()
-  const f = fakeHost(['alive', 'alive'])
-  custody.observe(exchange('c', '/me', 200, 1), NO_RESPONSE, f.host)
-  custody.observe(exchange('c', '/projects', 200, 2), NO_RESPONSE, f.host)
+  const me = { status: 200 }
+  const lab = staticLab(t, { '/me': () => me })
+  const active = degradedActive(t, lab.runId)
+  await lab.get('/me')
+  await lab.get('/projects')
   // The liveness template itself now answers 401; /projects still answers 200 -> death not corroborated.
-  await custody.recover(exchange('c', '/me', 401, 3), HEADERS, STATIC, false, f.host)
-  assert.deepEqual(f.probed, ['/projects'])
-  assert.equal(f.count('broker.persona_auth.death_uncorroborated'), 1)
-  assert.equal(f.count('broker.persona_auth.degraded'), 0)
-  assert.equal(f.count('broker.session_self_brick_quarantined'), 0)
+  me.status = 401
+  const mark = lab.mark()
+  assert.equal(await lab.get('/me'), 401)
+  assert.deepEqual(lab.credentialedSince(mark), ['/me', '/projects'])
+  assert.equal(lab.count('broker.persona_auth.death_uncorroborated'), 1)
+  assert.equal(lab.count('broker.persona_auth.degraded'), 0)
+  assert.equal(lab.count('broker.session_self_brick_quarantined'), 0)
   assert.equal(active(), 0)
   // The alive witness paces the next liveness probe like an `alive` verdict.
-  await custody.recover(exchange('c', '/admin', 401, 4), HEADERS, STATIC, false, f.host)
-  assert.deepEqual(f.probed, ['/projects'])
-  assert.equal(f.count('broker.persona_auth.degraded'), 0)
+  const paced = lab.mark()
+  assert.equal(await lab.get('/admin'), 401)
+  assert.deepEqual(lab.credentialedSince(paced), ['/admin'])
+  assert.equal(lab.count('broker.persona_auth.degraded'), 0)
 })
 
 test('a liveness template superseded by promotion never corroborates (public first GET)', async t => {
-  const active = degradedActive(t)
-  const custody = new PersonaAuthCustody()
-  const f = fakeHost(['alive'])
-  custody.observe(exchange('p', '/', 200, 1), NO_RESPONSE, f.host)
-  custody.observe(exchange('p', '/api/projects', 200, 2), NO_RESPONSE, f.host)
-  // `/` answered 2xx first (liveness), but a previously-2xx authenticated GET now answers 401 -> promoted.
-  await custody.recover(exchange('p', '/api/projects', 401, 3), HEADERS, STATIC, false, f.host)
-  assert.deepEqual(f.probed, [], 'the superseded public `/` is never probed as a witness')
-  assert.equal(f.count('broker.persona_auth.degraded'), 1)
+  const lab = staticLab(t)
+  const active = degradedActive(t, lab.runId)
+  await lab.get('/')
+  await lab.get('/api/projects')
+  // `/` answered 2xx first, but a previously-2xx authenticated GET now answers 401 -> promoted.
+  lab.session.alive = false
+  const mark = lab.mark()
+  assert.equal(await lab.get('/api/projects'), 401)
+  assert.deepEqual(
+    lab.credentialedSince(mark),
+    ['/api/projects'],
+    'the superseded public `/` is never probed as a witness',
+  )
+  assert.equal(lab.count('broker.persona_auth.degraded'), 1)
   assert.equal(active(), 1)
-  custody.disposeRun(RUN)
 })
 
 test('clean twin: a corroborated death (both known-good GETs dead) still degrades', async t => {
-  const active = degradedActive(t)
-  const custody = new PersonaAuthCustody()
-  const f = fakeHost(['dead'])
-  custody.observe(exchange('x', '/me', 200, 1), NO_RESPONSE, f.host)
-  custody.observe(exchange('x', '/projects', 200, 2), NO_RESPONSE, f.host)
-  await custody.recover(exchange('x', '/me', 401, 3), HEADERS, STATIC, false, f.host)
-  assert.deepEqual(f.probed, ['/projects'])
-  assert.equal(f.count('broker.persona_auth.death_uncorroborated'), 0)
-  assert.equal(f.count('broker.persona_auth.degraded'), 1)
+  const lab = staticLab(t)
+  const active = degradedActive(t, lab.runId)
+  await lab.get('/me')
+  await lab.get('/projects')
+  lab.session.alive = false
+  const mark = lab.mark()
+  assert.equal(await lab.get('/me'), 401)
+  assert.deepEqual(lab.credentialedSince(mark), ['/me', '/projects'])
+  assert.equal(lab.count('broker.persona_auth.death_uncorroborated'), 0)
+  assert.equal(lab.count('broker.persona_auth.degraded'), 1)
   assert.equal(active(), 1)
-  custody.disposeRun(RUN)
 })
 
 // ---- (3) multi-origin FS sentinel map ----

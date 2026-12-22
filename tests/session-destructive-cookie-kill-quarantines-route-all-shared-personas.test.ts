@@ -1,127 +1,122 @@
 /**
- * Origin-wide shared-persona cookie-kill quarantine (in-process, no network): a confirmed death blamed on a route whose
- * response cleared persona A's session cookie (`GET /abmelden`, `GET /logout`: no path vocabulary either way)
- * quarantines that `(method, template)` for EVERY shared persona of the run — persona B is denied before the wire — and
- * emits `broker.session_route_quarantined`. Isolated sessions stay exempt, and `disposeRun` releases the quarantine.
+ * Origin-wide shared-persona cookie-kill quarantine through the real broker (in-process `RequestBroker` + real custody
+ * + a table-driven app transport, no network): a confirmed death blamed on a route whose response cleared persona A's
+ * session cookie (`GET /abmelden`, `GET /logout`: no path vocabulary either way) quarantines that `(method, template)`
+ * for EVERY shared persona of the run — persona B's `executeHttp` is refused before the wire — and emits
+ * `broker.session_route_quarantined`. Isolated sessions and explicit opt-ins stay exempt, and `disposeRun` releases
+ * the quarantine.
  */
 import assert from 'node:assert/strict'
-import test from 'node:test'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
+import test, { type TestContext } from 'node:test'
+import { brokerSessionHandle } from '../src/server/broker-session-isolation.ts'
+import { BrokerDenied } from '../src/server/boundary/transport/broker-types.ts'
 import {
-  type CustodyExchange,
-  type CustodyHost,
-  PersonaAuthCustody,
-  type PersonaReauth,
-} from '../src/server/boundary/transport/persona-auth-custody.ts'
-import type { WireSessionCookies } from '../src/server/boundary/transport/persona-death-attribution.ts'
+  type LabWireRequest,
+  type LabWireReply,
+  labPersona,
+  labTemplate,
+  personaBrokerLab,
+  tick,
+} from './helpers/persona-broker-lab.ts'
 
-const ORIGIN = 'http://127.0.0.1:1'
-const RUN = 'run-shared-route-quarantine'
-const STATIC: PersonaReauth = { kind: 'static_unrecoverable', reason: 'static' }
-const NO_JAR: WireSessionCookies = { sent: new Map(), jarAdopts: false }
-const NO_HEADERS = { headers: {}, body: '', mediaType: 'application/json' }
-const CLEARED = { ...NO_HEADERS, headers: { 'set-cookie': 'sid=; Max-Age=0; Path=/' } }
+const CLEARED = { 'set-cookie': 'sid=; Max-Age=0; Path=/' }
 
-const persona = (handle: string, secret: string): ResolvedPersona =>
-  ({
-    id: `p_${handle}`,
-    handle,
-    authKind: 'cookie',
-    secret,
-    headerName: null,
-  }) as unknown as ResolvedPersona
-
-function fakeHost() {
-  let clock = 0
-  const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
-  const host: CustodyHost = {
-    probe: async () => 'dead',
-    registerSecret: () => {},
-    event: (kind, _message, detail) => void events.push({ kind, detail }),
-    probeAnonymous: async () => ({ status: 401, redirect: null }),
-    reauthSignal: () => new AbortController().signal,
-    now: () => clock,
+/** The app: every live `sid` authenticates; `killPath` ends the carried session and clears its cookie. */
+function sessionApp(t: TestContext, killPath: string) {
+  const live = new Set(['a1', 'b1', 'iso1'])
+  const route = (req: LabWireRequest): LabWireReply => {
+    const sid = /(?:^|;\s*)sid=([^;]*)/.exec(req.cookie)?.[1] ?? ''
+    if (!live.has(sid)) return { status: 401 }
+    if (req.pathname !== killPath) return { status: 200 }
+    live.delete(sid)
+    return { status: 200, headers: CLEARED }
   }
-  const all = (kind: string) => events.filter(e => e.kind === kind)
-  return { host, all, set: (ms: number) => void (clock = ms) }
+  return personaBrokerLab(t, {
+    personas: [labPersona('alice', 'cookie', 'sid=a1'), labPersona('bob', 'cookie', 'sid=b1')],
+    route,
+    mintIsolatedSession: async () => ({ headers: { Cookie: 'sid=iso1' } }),
+  })
 }
-
-function exchange(
-  p: ResolvedPersona,
-  path: string,
-  status: number,
-  startedAt: number,
-): CustodyExchange {
-  const handle = String((p as { handle: string }).handle)
-  return {
-    ...{ runKey: RUN, personaKey: `${RUN}\0${handle}\0shared`, handle, persona: p },
-    ...{ origin: ORIGIN, pathAndQuery: path, template: `${ORIGIN}\0${path}\0GET`, method: 'GET' },
-    ...{ mutating: false, status, startedAt, wireCookies: NO_JAR, callerAuthHeaders: [] },
-  }
-}
-
-const hop = (handle: string, path: string, isolated = false) => ({
-  ...{ runKey: RUN, handle, isolated, method: 'GET', lane: null, origin: ORIGIN },
-  ...{ template: `${ORIGIN}\0${path}\0GET`, pathname: path },
-})
 
 /** Persona A answers `2xx` on `/api/me`, then `path` clears its cookie, then its next request confirms death. */
-async function killPersonaA(path: string) {
-  const a = persona('alice', 'sid=a1')
-  const custody = new PersonaAuthCustody()
-  const h = fakeHost()
-  h.set(100)
-  custody.observe(exchange(a, '/api/me', 200, 100), NO_HEADERS, h.host)
-  h.set(200)
-  custody.observe(exchange(a, path, 200, 190), CLEARED, h.host)
-  h.set(300)
-  await custody.recover(
-    exchange(a, '/api/feed', 401, 290),
-    { Cookie: 'sid=a1' },
-    STATIC,
-    false,
-    h.host,
-  )
-  return { custody, ...h }
+async function killPersonaA(t: TestContext, path: string) {
+  const lab = sessionApp(t, path)
+  assert.equal((await lab.send('alice', 'GET', '/api/me')).status, 200)
+  await tick()
+  assert.equal((await lab.send('alice', 'GET', path)).status, 200)
+  await tick()
+  assert.equal((await lab.send('alice', 'GET', '/api/feed')).status, 401)
+  return lab
 }
 
-test('a logout that killed persona A is quarantined for persona B and reported, whatever it spells', async () => {
-  const { custody, all } = await killPersonaA('/abmelden')
-  const quarantined = all('broker.session_self_brick_quarantined')
+/** `executeHttp` of `persona` on `path` is refused before the wire with the shared-route quarantine. */
+async function refusedPreWire(
+  lab: ReturnType<typeof sessionApp>,
+  persona: string,
+  path: string,
+): Promise<string> {
+  const mark = lab.mark()
+  let message = ''
+  await assert.rejects(lab.send(persona, 'GET', path), (e: unknown) => {
+    assert.ok(e instanceof BrokerDenied)
+    message = e.message
+    return true
+  })
+  assert.deepEqual(lab.wire.slice(mark), [], `${persona} ${path} never reached the app`)
+  return message
+}
+
+/** `executeHttp` reached the app with this request, carrying the session `cookie`. */
+async function reachedWire(
+  lab: ReturnType<typeof sessionApp>,
+  persona: string,
+  path: string,
+  cookie: string,
+  extras: Parameters<ReturnType<typeof sessionApp>['send']>[3] = {},
+) {
+  const mark = lab.mark()
+  await lab.send(persona, 'GET', path, extras)
+  assert.ok(
+    lab.wire.slice(mark).some(r => r.pathAndQuery === path && r.cookie === cookie),
+    `${persona} ${path} reached the app with ${cookie}`,
+  )
+}
+
+test('a logout that killed persona A is quarantined for persona B and reported, whatever it spells', async t => {
+  const lab = await killPersonaA(t, '/abmelden')
+  const quarantined = lab.events('broker.session_self_brick_quarantined')
   assert.equal(quarantined.length, 1)
   assert.equal(quarantined[0]?.detail.cause, 'session_cookie_cleared')
-  // Persona B never touched the route, yet it is denied before the wire.
-  const denial = custody.preWireDenial(hop('bob', '/abmelden'), {}, 400)
-  assert.equal(denial?.reasonCode, 'broker_denied')
-  assert.match(String(denial?.message), /^Quarantined: GET [^]*abmelden[^]*every shared persona/)
-  assert.ok(custody.preWireDenial(hop('alice', '/abmelden'), {}, 400), 'the killed persona too')
-  // Other routes, isolated sessions and explicit opt-ins stay admitted.
-  assert.equal(custody.preWireDenial(hop('bob', '/api/me'), {}, 400), null)
-  assert.equal(custody.preWireDenial(hop('bob', '/abmelden', true), {}, 400), null)
-  const optIn = custody.preWireDenial(
-    hop('bob', '/abmelden'),
-    { allowSessionDestructive: true },
-    400,
+  // Persona B never touched the route, yet its `executeHttp` is denied before the wire.
+  assert.match(
+    await refusedPreWire(lab, 'bob', '/abmelden'),
+    /^Quarantined: GET [^]*abmelden[^]*every shared persona/,
   )
-  assert.equal(optIn, null)
+  assert.match(await refusedPreWire(lab, 'alice', '/abmelden'), /^Quarantined/, 'the killed persona too')
 
-  const routes = all('broker.session_route_quarantined')
+  const routes = lab.events('broker.session_route_quarantined')
   assert.equal(routes.length, 1)
   assert.deepEqual(
     { ...routes[0]?.detail },
     {
       ...{ persona: 'alice', blamedPersona: 'alice', method: 'GET' },
-      ...{ template: `${ORIGIN}\0/abmelden\0GET`, effect: 'cleared', pathname: '/abmelden' },
+      ...{ template: labTemplate('/abmelden'), effect: 'cleared', pathname: '/abmelden' },
     },
   )
 
-  custody.disposeRun(RUN)
-  assert.equal(custody.preWireDenial(hop('bob', '/abmelden'), {}, 400), null, 'run-scoped')
+  // Other routes, isolated sessions and explicit opt-ins stay admitted.
+  await reachedWire(lab, 'bob', '/api/me', 'sid=b1')
+  const isolated = { session: brokerSessionHandle('r1:1') }
+  await reachedWire(lab, 'bob', '/abmelden', 'sid=iso1', isolated)
+  await reachedWire(lab, 'bob', '/abmelden', 'sid=b1', { allowSessionDestructive: true })
+
+  // Run-scoped: disposing the run releases the quarantine.
+  lab.broker.disposeRun(lab.runId)
+  await reachedWire(lab, 'alice', '/abmelden', 'sid=a1')
 })
 
-test('an English logout gets the same wire-attested quarantine and report (one path, no vocabulary)', async () => {
-  const { custody, all } = await killPersonaA('/logout')
-  assert.ok(custody.preWireDenial(hop('bob', '/logout'), {}, 400))
-  assert.equal(all('broker.session_route_quarantined').length, 1)
-  custody.disposeRun(RUN)
+test('an English logout gets the same wire-attested quarantine and report (one path, no vocabulary)', async t => {
+  const lab = await killPersonaA(t, '/logout')
+  assert.match(await refusedPreWire(lab, 'bob', '/logout'), /^Quarantined/)
+  assert.equal(lab.count('broker.session_route_quarantined'), 1)
 })
