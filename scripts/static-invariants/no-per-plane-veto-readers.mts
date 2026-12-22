@@ -48,7 +48,10 @@ const MIGRATED: readonly (readonly [string, FoldedRecord])[] = [
   [`${KERNEL}/support/clean-wire-refusal.ts`, { kind: 'banned' }],
   [
     `${KERNEL}/causal/adapters/authz-causal-bridge-cross-tenant.ts`,
-    { kind: 'kept', why: 'attach-exemption leaf rewrites and codec-root projections, never a veto plane' },
+    {
+      kind: 'kept',
+      why: 'attach-exemption leaf rewrites and codec-root projections, never a veto plane',
+    },
   ],
   [
     `${KERNEL}/support/tenancy-visibility-defaults.ts`,

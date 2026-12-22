@@ -131,7 +131,9 @@ describe('QA-CAAB-B entityTenantMiss reads every response header @kernel', () =>
     ],
     [
       'a percent-encoded create Location names the actor tenant',
-      round({ create: create({ location: `/api/inboxes/${ACTOR.replace('_', '%5F')}/notes/n-1` }) }),
+      round({
+        create: create({ location: `/api/inboxes/${ACTOR.replace('_', '%5F')}/notes/n-1` }),
+      }),
     ],
     [
       "the owner baseline read's response header names the actor tenant",

@@ -121,10 +121,20 @@ test('QA-CAAB-B: a hand-picked plane subset (a ternary query drop, a body read w
   const DB = 'src/server/kernel/causal/db-row-insert-stage.ts'
   const BRIDGE = 'src/server/kernel/causal/adapters/authz-causal-bridge-cross-tenant.ts'
   const v = check(t, invariant.fixtures.violating)
-  assert.ok(v.some(x => x.startsWith(`${DB}:`) && x.includes('response-headers-dropped')), v.join('\n'))
-  assert.ok(v.some(x => x.startsWith(`${BRIDGE}:`) && x.includes('query-plane-dropped')), v.join('\n'))
+  assert.ok(
+    v.some(x => x.startsWith(`${DB}:`) && x.includes('response-headers-dropped')),
+    v.join('\n'),
+  )
+  assert.ok(
+    v.some(x => x.startsWith(`${BRIDGE}:`) && x.includes('query-plane-dropped')),
+    v.join('\n'),
+  )
   const cases: readonly (readonly [string, string, readonly string[]])[] = [
-    [OWNER, 'export const b = r => (r.decoded ? [...r.decoded.values] : [r.query, r.bodyText])', ['query-plane-dropped']],
+    [
+      OWNER,
+      'export const b = r => (r.decoded ? [...r.decoded.values] : [r.query, r.bodyText])',
+      ['query-plane-dropped'],
+    ],
     [OWNER, 'export const b = r => (r.decoded ? [r.query, ...r.decoded.values] : [r.query])', []],
     [OWNER, 'export const b = r => (r.ok ? r.decoded : r.framing)', []],
     [DB, 'export const b = x => principalPlanesOf(x).response.text', ['response-headers-dropped']],

@@ -293,7 +293,11 @@ describe('QA-CAAB-B db_row_insert publicReadback reads every response header', (
 
   for (const [label, status, headers] of [
     ["a 302 Location naming the anonymous row's id", 302, { location: `${FILES}/${ANON_NAME}` }],
-    ["a 303 Location naming the authenticated row's id", 303, { location: `${FILES}/${AUTH_NAME}` }],
+    [
+      "a 303 Location naming the authenticated row's id",
+      303,
+      { location: `${FILES}/${AUTH_NAME}` },
+    ],
     ['a percent-encoded Location id', 302, { location: `${FILES}/${pct(ANON_NAME)}` }],
     ['a custom header naming the id', 200, { 'x-upload-name': AUTH_NAME, ...JSON_CT }],
     ['a refused read whose header still names the id', 401, { 'x-upload-name': AUTH_NAME }],

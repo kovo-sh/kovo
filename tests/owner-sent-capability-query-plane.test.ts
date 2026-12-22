@@ -53,7 +53,11 @@ describe('QA-CAAB-B: an owner token sent only in a decoded hop query vetoes deri
   })
 
   it('a query key NAME both principals send is schema, never a capability (recall kept)', () => {
-    const c = at(at(pinned(), ['ownerLink'], `${LINK}?pageSize=20`), ['probe', 'anonDerive'], `${CLONE}?pageSize=20`)
+    const c = at(
+      at(pinned(), ['ownerLink'], `${LINK}?pageSize=20`),
+      ['probe', 'anonDerive'],
+      `${CLONE}?pageSize=20`,
+    )
     const v = verdict(c)
     assert.equal(v.confirmed, true, v.reason)
   })
