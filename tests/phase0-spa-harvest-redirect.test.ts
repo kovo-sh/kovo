@@ -22,7 +22,11 @@ import type {
 } from '../src/server/boundary/browser/wire-tap.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import type { Grant, PublicAddress, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
+import type {
+  Grant,
+  PublicAddress,
+  RawHttpResponse,
+} from '../src/server/boundary/transport/broker.ts'
 import { runAllRunDisposers } from '../src/server/run-disposers.ts'
 
 const APP = 'https://app.redirect.example'
@@ -139,7 +143,7 @@ function tapSite(respond: (pathAndQuery: string) => Served, runId?: string) {
 
 describe('WireTap document redirect passthrough + jar mirroring + chunk cache', () => {
   test('a document 3xx reaches Chromium with its scope-validated location; XHR keeps broker-followed redirects', async () => {
-    const { site, hits, denied } = tapSite(path =>
+    const { site, hits, denied } = tapSite((path): Served =>
       path === '/'
         ? { status: 302, headers: { location: '/app/dashboard' } }
         : path === '/away'
@@ -168,7 +172,11 @@ describe('WireTap document redirect passthrough + jar mirroring + chunk cache', 
 
     const xhr = fakeRoute({ url: `${APP}/api/me`, resourceType: 'fetch' })
     await interceptBrowserRequest(xhr.route, noopContext, deps, site)
-    assert.deepEqual(hits.slice(2), ['/api/me', '/api/me/v2'], 'the broker follows the XHR redirect')
+    assert.deepEqual(
+      hits.slice(2),
+      ['/api/me', '/api/me/v2'],
+      'the broker follows the XHR redirect',
+    )
     assert.equal(xhr.out.fulfilled?.status, 200)
 
     const created = fakeRoute({ url: `${APP}/api/items`, resourceType: 'fetch' })
@@ -182,7 +190,7 @@ describe('WireTap document redirect passthrough + jar mirroring + chunk cache', 
   })
 
   test('jar cookies mirror only for responses that rotate the jar', async () => {
-    const { site, mirrorContext, mirrors } = tapSite(path =>
+    const { site, mirrorContext, mirrors } = tapSite((path): Served =>
       path === '/login-done'
         ? { headers: { 'set-cookie': 'sid=sess_mirror_fixture_0001; Path=/' } }
         : { headers: { 'content-type': 'application/javascript' }, body: 'self.a=1' },
