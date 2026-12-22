@@ -276,6 +276,7 @@ describe('C104a Edge E3: carrier-isolated persona rides', () => {
         method: 'GET',
         url: `${ORIGIN}/api/items`,
         headers: { Cookie: 'sid=vault-cookie-value', 'x-a': '1' },
+        hopCustody: 'isolated_prove',
       },
       new AbortController().signal,
     )

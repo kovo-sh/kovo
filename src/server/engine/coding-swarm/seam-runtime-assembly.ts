@@ -16,7 +16,9 @@ import {
   BrokerThrottled,
 } from '../../boundary/transport/broker-types.ts'
 import type {
+  HopCustody,
   KovoScanRuntime,
+  ProveHopRequest,
   RuntimeHttpRequest,
   RuntimeHttpResponse,
   RuntimeTranscriptPort,
@@ -312,6 +314,7 @@ export function createSeamSend(
     requested: string,
     req: RuntimeHttpRequest,
     proveHop: boolean,
+    hopCustody: HopCustody,
     signal?: AbortSignal,
     custody?: ProveExchangeStamper,
     hold?: V9QuiesceHold,
@@ -356,8 +359,8 @@ export function createSeamSend(
       // P5C: a `kovo.fork` round's hop dials its lab fork universe (canonical URL); an explore hop never carries it.
       ...(proveHop && req.forkDial ? { forkDial: req.forkDial } : {}),
       ...(custody ? { hostCustody: custody } : {}),
-      // The agent's shared send is always recon; a prove-host send is isolated unless its round stamps it explore.
-      hopCustody: proveHop ? (req.hopCustody ?? 'isolated_prove') : 'shared_explore',
+      // The agent's shared send is always recon; a prove-host hop carries its round's required host-stamped custody.
+      hopCustody,
       // The round's host canary ledger: the egress attests exactly these values inside a binary upload's bytes.
       ...(req.roundMints !== undefined ? { roundMints: req.roundMints } : {}),
       // The prove round's held exclusive quiesce lease (its worker + token ride the broker request).
@@ -398,16 +401,16 @@ export function createSeamSend(
     return toRuntimeResponse(st, res)
   }
   return {
-    send: (persona, req) => dispatch(persona, req, false),
+    send: (persona, req) => dispatch(persona, req, false, 'shared_explore'),
     // The broker carries `multipartParts` / `bodyBase64` as raw bytes (the prove host's byte-body capability).
     proveSend: Object.assign(
       (
         persona: string,
-        req: RuntimeHttpRequest,
+        req: ProveHopRequest,
         signal: AbortSignal,
         custody?: ProveExchangeStamper,
         hold?: V9QuiesceHold,
-      ) => dispatch(persona, req, true, signal, custody, hold),
+      ) => dispatch(persona, req, true, req.hopCustody, signal, custody, hold),
       { byteBodies: true as const },
     ),
   }

@@ -114,7 +114,7 @@ async function gate6Send(origin: string, path: string) {
   if (deps.evidence.kind !== 'recorded') throw new Error('unreachable')
   const res = await deps.send(
     'bob',
-    { method: 'GET', url: `${origin}${path}` },
+    { method: 'GET', url: `${origin}${path}`, hopCustody: 'isolated_prove' },
     AbortSignal.timeout(4_000),
   )
   const exchangeId = res.headers['x-kovo-exchange-id']

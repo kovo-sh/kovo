@@ -59,7 +59,7 @@ import type { RoundState } from './prove-round-state.ts'
 import { NO_REALM_HANDLES, snapshotRealmInput } from './prove-realm-snapshot.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
-import { assertCanonicalUniverse } from './prove-fork-universe.ts'
+import { assertCanonicalUniverse, hopCustodyOf } from './prove-fork-universe.ts'
 import type { UserLoginTarget } from './prove-actor-surface.ts'
 import type { AuthHandshakeFailureReason } from './sdk-surface-spec.ts'
 
@@ -237,7 +237,9 @@ export function openRoundAuthHandshake(
       FRESH_JAR_GENERATION_HOP,
     )
     const lease = quiesce.kind === 'round_lease' ? { leaseToken: quiesce.leaseToken } : {}
-    const hop = { ...req, caller: state.caller, ...lease }
+    // The hop rides its round's custody: an explore round's handshake is shared recon (never silently `isolated_prove`).
+    const hopCustody = hopCustodyOf(core, state.explore, { kind: 'canonical' })
+    const hop = { ...req, caller: state.caller, ...lease, hopCustody }
     const sentOrder = handshakeHopTick(state)
     const res = await core.sendFn(sendAs, hop, state.signal)
     const secrets = new Set([...handshakeSecrets(), ...extraSecrets])

@@ -249,7 +249,7 @@ describe('Gate-6 retest wiring binds a recording fact log', () => {
     assert.ok(deps.evidence.kind === 'recorded')
     const res = await deps.send(
       'alice',
-      { method: 'GET', url: `${ORIGIN}/api/me` },
+      { method: 'GET', url: `${ORIGIN}/api/me`, hopCustody: 'isolated_prove' },
       new AbortController().signal,
     )
     const id = res.headers['x-kovo-exchange-id']

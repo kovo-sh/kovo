@@ -6,7 +6,7 @@ import type { PersonaPlantedRow } from '../../../domain.ts'
 import type { PersonaCustodyPolicy, PersonaPrivilege } from '../../../domain/persona.ts'
 import type {
   ProofScriptOutcome,
-  RuntimeHttpRequest,
+  ProveHopRequest,
   RuntimeHttpResponse,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import type { BoundKernel } from '../../kernel/index.ts'
@@ -147,7 +147,7 @@ export interface CodingProveHostOptions {
    */
   readonly send: ((
     persona: string,
-    req: RuntimeHttpRequest,
+    req: ProveHopRequest,
     signal: AbortSignal,
     /** Per-exchange host custody stamper; a fact-log recording transport binds it to the recorded exchange id. */
     custody?: ProveExchangeStamper,

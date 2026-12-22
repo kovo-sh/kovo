@@ -589,7 +589,11 @@ describe('concurrent same-label external_flow handshakes', () => {
       const fingerprint = info?.credentialFingerprint
       const slot = h.core.hostPersonaSessions.get(ID)
       assert.ok(slot?.kind === 'registered' && slot.owner === r1.state)
-      const me = await h.core.sendFn(ID, { method: 'GET', url: `${h.target}/me` }, r1.state.signal)
+      const me = await h.core.sendFn(
+        ID,
+        { method: 'GET', url: `${h.target}/me`, hopCustody: 'isolated_prove' },
+        r1.state.signal,
+      )
       assert.equal(me.body, '{"account":"acct-b"}')
       if (r2 !== r1) {
         r2.teardown()
