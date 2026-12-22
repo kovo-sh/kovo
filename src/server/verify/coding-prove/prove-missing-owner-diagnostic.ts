@@ -6,7 +6,11 @@
  */
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import { assertNever } from '../../run-status.ts'
-import { deferredSetupLine, redirectedSetupLine } from './prove-redirect-create.ts'
+import {
+  deferredSetupLine,
+  redirectCreatedSetupOf,
+  redirectedSetupLine,
+} from './prove-redirect-create.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
   ineligibleTargetedIdNote,
@@ -96,7 +100,8 @@ function probeDeniedNote(exchanges: readonly RecordedProveExchange[]): string {
  *   - a minted handle never reached the wire verbatim, or a `victimSetup` send carried a mangled (case-changed /
  *     sliced) handle instead of a seed handle (`victim_canary_handle_not_transmitted`);
  *   - every owner setup send carrying the seed got a non-2xx (`setup_rejected_non2xx`): `victimSetup` statuses are
- *     reported apart from owner baseline / readback sends, so an unrelated 500 never masks the setup's own status;
+ *     reported apart from owner baseline / readback sends, so an unrelated 500 never masks the setup's own status; a
+ *     302 / 303 PRG create a later owner readback proves is an accepted send, never a rejected one;
  *   - the seed was sent only by an authenticated persona with no configured tenant
  *     (`victim_owner_not_tenant_attributed`);
  *   - the seed was sent, but only anonymously or under the `probe` tag (`victim_canary_not_owner_sent`);
@@ -146,7 +151,9 @@ function missingVictimHop(
   }
   const seedSends = exchanges.filter(carriesSeed)
   const ownerSends = seedSends.filter(e => isTenantAttributedActor(e) && e.roleTag !== 'probe')
-  if (ownerSends.length > 0 && ownerSends.every(e => !isHttp2xx(e.status))) {
+  // A PRG create a later owner readback proves (`redirectCreatedSetupOf`) was accepted: never a rejected non-2xx setup.
+  const provenPrg = new Set(seeds.map(m => redirectCreatedSetupOf(exchanges, m)))
+  if (ownerSends.length > 0 && ownerSends.every(e => !isHttp2xx(e.status) && !provenPrg.has(e))) {
     const tagged = ownerSends.filter(e => e.roleTag === 'victimSetup')
     const setups = tagged.length > 0 ? tagged : ownerSends
     const others = ownerSends.filter(e => !setups.includes(e))
