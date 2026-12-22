@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { extractTarGz } from '../extract-tgz.mjs'
 import { readUsernsRepair, usernsRepairCommand } from './chromium-userns.mjs'
-import { mirrorRegistryLogins } from './docker-registry-logins.mjs'
+import { mirrorRegistryLogins, userDockerConfigDir } from './docker-registry-logins.mjs'
 
 /** Colima profile Kovo owns; never the user's `default` profile. */
 export const COLIMA_PROFILE = 'kovo'
@@ -135,7 +135,7 @@ export function macPaths(ctx) {
   const plugins = join(dockerConfig, 'cli-plugins')
   return {
     root, bin, dockerConfig, plugins,
-    userDockerConfig: join(home, '.docker'),
+    userDockerConfig: userDockerConfigDir(home, ctx.env),
     downloads: join(root, 'downloads'),
     colima: join(bin, 'colima'),
     limactl: join(bin, 'limactl'),

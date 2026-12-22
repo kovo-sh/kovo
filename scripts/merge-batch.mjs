@@ -106,6 +106,7 @@ import { composeMergeStep, preflightMergeStep } from './lib/merge-batch-git-verd
 import { USAGE, formatTable, parseArgs } from './lib/merge-batch-cli.mts'
 import { findStaleReverts, formatStaleRevert } from './lib/stale-revert-guard.mts'
 import { normalizeGeneratedTip } from './lib/merge-train-generated-reset.mts'
+import { blameBranchDefect } from './lib/merge-batch-defect-blame.mts'
 import { defaultBisectHosts, defaultSoloFanoutHosts, git, localGateState, makeDefaultGate } from './lib/merge-batch-default-gate.mts'
 export { DEFAULT_GATE_CMD, USAGE, buildReusable, fastForward, formatTable, parseArgs, runPostLandingHooks }
 // Default gate + its pool placement: lib/merge-batch-default-gate.mts (re-exported: one public surface).
@@ -449,12 +450,11 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
       set(c.name, 'CONFLICT_DEFERRED', c.sha, `conflicts on ${short(baseSha)}: ${c.reason}`)
     for (const c of built.faults) fault([c], 'compose', c.fault, `compose on ${short(baseSha)} faulted: ${c.detail}`)
     if (!built.included.length) return { group: [], pass: false }
-    if (built.generatedReset.kind === 'branch_defect') { // a culprit's own commits broke a train-owned row: blame it
-      const { culprits, line } = built.generatedReset
-      for (const b of built.included) if (culprits.includes(b.name)) set(b.name, 'GATE_FAILED', b.sha, line)
-      return test(built.included.filter((b) => !culprits.includes(b.name)), hint, host, regate) // batchmates re-compose
-    }
-    if (built.generatedReset.kind === 'infra_fault') { // the train's own regen never ran clean: never blame the branch
+    const blame = built.generatedReset.kind === 'branch_defect' // a culprit's own commits broke a train-owned row
+      ? blameBranchDefect(built.included, built.generatedReset.culprits) : null // the origin carry is never blamed
+    for (const b of blame?.kind === 'blame' ? blame.blamed : []) set(b.name, 'GATE_FAILED', b.sha, built.generatedReset.line)
+    if (blame?.kind === 'blame') return test(blame.rest, hint, host, regate) // batchmates re-compose
+    if (blame || built.generatedReset.kind === 'infra_fault') { // own regen / carry-only defect: never blame the branch
       fault(built.included, 'gate', 'setup', built.generatedReset.line)
       return { group: [], pass: false }
     }

@@ -9,7 +9,7 @@ import { extractTarGz } from '../extract-tgz.mjs'
 import {
   APPARMOR_RESTRICT_SYSCTL, CHROMIUM_PROFILE_NAME, CHROMIUM_PROFILE_PATH, chromiumProfileLines, profileLines,
 } from './chromium-userns.mjs'
-import { mirrorRegistryLogins } from './docker-registry-logins.mjs'
+import { mirrorRegistryLogins, userDockerConfigDir } from './docker-registry-logins.mjs'
 import { dockerdDns } from './linux-dns.mjs'
 import { cgroupDriverArgs, kvmGroupRoute, stopDockerd, waitForUserManager } from './linux-session.mjs'
 
@@ -99,14 +99,17 @@ const SUBID_COUNT = 65_536
 const SUBID_FLOOR = 100_000
 const USERNS_DENIED = 'fork/exec /proc/self/exe: permission denied'
 
-/** All Kovo-owned paths, derived from `ctx.homedir`. */
-export function linuxPaths(home) {
+/**
+ * All Kovo-owned paths, derived from `ctx.homedir`.
+ * @param {string} home @param {Record<string, string | undefined>} [env] `DOCKER_CONFIG` source (default: the process env)
+ */
+export function linuxPaths(home, env) {
   const root = join(home, '.kovo', 'runtime', 'docker')
   const run = join(home, '.kovo', 'run')
   return {
     root,
-    /** The user's own docker config dir, read (never written) for registry logins ({@link mirrorRegistryLogins}). */
-    userDockerConfig: join(home, '.docker'),
+    /** The user's own docker config dir (`$DOCKER_CONFIG`, else `~/.docker`), read (never written) for registry logins. */
+    userDockerConfig: userDockerConfigDir(home, env),
     bin: join(root, 'bin'),
     docker: join(root, 'bin', 'docker'),
     rootlesskit: join(root, 'bin', 'rootlesskit'),
