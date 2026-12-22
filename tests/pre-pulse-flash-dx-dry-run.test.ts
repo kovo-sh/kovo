@@ -298,6 +298,8 @@ describe('pre-pulse flash-dx suite', () => {
   for (const { changed, triggers } of [
     { changed: 'docs/notes.md', triggers: false },
     { changed: 'src/server/engine/coding-swarm/coordinator-prompts.ts', triggers: true },
+    // Imported only by the spec (it renders the Root opening turn): a hand-kept path list missed it and skipped.
+    { changed: 'src/server/engine/coding-swarm/worker-checkpoint.ts', triggers: true },
   ])
     test(`--if-changed: a diff touching ${changed} ${triggers ? 'runs the eval' : 'skips at $0'}`, async t => {
       const root = mkdtempSync(join(tmpdir(), 'pre-pulse-if-changed-'))
@@ -310,9 +312,11 @@ describe('pre-pulse flash-dx suite', () => {
       )
       assert.equal(res.status, 0, res.stderr)
       if (triggers) {
-        assert.match(
+        assert.ok(
+          res.stdout
+            .split('\n')
+            .includes(`FLASH_DX_TRIGGERED base=main changed=1 model_facing=1 paths=${changed}`),
           res.stdout,
-          /^FLASH_DX_TRIGGERED base=main changed=1 model_facing=1 paths=src\/server\/engine\/coding-swarm\/coordinator-prompts\.ts$/m,
         )
         assert.match(res.stdout, /^dry-run: spec OK \(1 arms x 5 scenarios x 1 trials\)$/m)
       } else
