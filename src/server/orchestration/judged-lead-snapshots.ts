@@ -96,7 +96,9 @@ function exploreUnprovedSnapshotOf(
     if (fact === null) return null
     facts.push(fact)
   }
-  const handles = [...new Set(facts.flatMap(f => (f.actorPersona === null ? [] : [f.actorPersona])))]
+  const handles = [
+    ...new Set(facts.flatMap(f => (f.actorPersona === null ? [] : [f.actorPersona]))),
+  ]
   return {
     schemaVersion: 1,
     oracle: EXPLORE_UNPROVED,

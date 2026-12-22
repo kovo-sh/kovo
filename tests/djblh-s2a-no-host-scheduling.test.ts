@@ -196,7 +196,10 @@ describe('(b) spawn_worker: no forced lens, no audit-vs-verify split', () => {
     const text = JSON.stringify(SPAWN_WORKER_PI_TOOL)
     for (const token of ['lens', 'audit', 'mode=', 'cross_tenant', 'browser_client'])
       assert.equal(text.includes(token), false, token)
-    assert.match(SPAWN_WORKER_PI_TOOL.description, /^Launch one parallel sub-worker on an independent area while you investigate another/)
+    assert.match(
+      SPAWN_WORKER_PI_TOOL.description,
+      /^Launch one parallel sub-worker on an independent area while you investigate another/,
+    )
   })
 
   it('a bare { area, brief } spawn launches a full Script API worker with no lens paragraph', async () => {

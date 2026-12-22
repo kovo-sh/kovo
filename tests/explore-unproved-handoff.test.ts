@@ -42,9 +42,17 @@ const fact = (over: Partial<KisFact> & Pick<KisFact, 'exchangeId'>): KisFact => 
 })
 
 const PROBE = fact({ exchangeId: 'x-probe', responseBody: '{"id":7,"total":42}' })
-const DENIED = fact({ exchangeId: 'x-deny', path: '/api/orgs/o1/invoices/8', status: 403, actorPersona: 'viewer' })
+const DENIED = fact({
+  exchangeId: 'x-deny',
+  path: '/api/orgs/o1/invoices/8',
+  status: 403,
+  actorPersona: 'viewer',
+})
 
-const capsule = (facts: readonly KisFact[], controls: readonly string[]): KernelInputSnapshotV1 => ({
+const capsule = (
+  facts: readonly KisFact[],
+  controls: readonly string[],
+): KernelInputSnapshotV1 => ({
   schemaVersion: 1,
   oracle: 'explore_unproved',
   opId: null,
@@ -66,21 +74,45 @@ describe('wire gate: explore_unproved reads', () => {
 
   const refusals: Array<[string, KernelInputSnapshotV1]> = [
     ['no denial fact', capsule([PROBE], [])],
-    ['denial by the probe actor itself', capsule([PROBE, { ...DENIED, actorPersona: 'member' }], ['x-deny'])],
-    ['anonymous denial only', capsule([PROBE, { ...DENIED, actorPersona: null, isAnonymous: true }], ['x-deny'])],
+    [
+      'denial by the probe actor itself',
+      capsule([PROBE, { ...DENIED, actorPersona: 'member' }], ['x-deny']),
+    ],
+    [
+      'anonymous denial only',
+      capsule([PROBE, { ...DENIED, actorPersona: null, isAnonymous: true }], ['x-deny']),
+    ],
     ['a 404, not 401/403', capsule([PROBE, { ...DENIED, status: 404 }], ['x-deny'])],
-    ['denial on another operation', capsule([PROBE, { ...DENIED, path: '/api/admin/keys' }], ['x-deny'])],
+    [
+      'denial on another operation',
+      capsule([PROBE, { ...DENIED, path: '/api/admin/keys' }], ['x-deny']),
+    ],
     ['denial on another method', capsule([PROBE, { ...DENIED, method: 'DELETE' }], ['x-deny'])],
     ['denial not cited as a control', capsule([PROBE, DENIED], [])],
-    ['probe JSON without leaves', capsule([{ ...PROBE, responseBody: '{}', responseJson: {} }, DENIED], ['x-deny'])],
+    [
+      'probe JSON without leaves',
+      capsule([{ ...PROBE, responseBody: '{}', responseJson: {} }, DENIED], ['x-deny']),
+    ],
     ['bodyless probe', capsule([{ ...PROBE, responseBody: undefined }, DENIED], ['x-deny'])],
     [
       'cut-marked probe',
       capsule([{ ...PROBE, responseHeaders: { 'x-kovo-truncated': '1' } }, DENIED], ['x-deny']),
     ],
     ['non-2xx probe', capsule([{ ...PROBE, status: 302 }, DENIED], ['x-deny'])],
-    ['anonymous probe', capsule([{ ...PROBE, actorPersona: null, isAnonymous: true }, DENIED], ['x-deny'])],
-    ['write probe', capsule([{ ...PROBE, method: 'POST' }, { ...DENIED, method: 'POST' }], ['x-deny'])],
+    [
+      'anonymous probe',
+      capsule([{ ...PROBE, actorPersona: null, isAnonymous: true }, DENIED], ['x-deny']),
+    ],
+    [
+      'write probe',
+      capsule(
+        [
+          { ...PROBE, method: 'POST' },
+          { ...DENIED, method: 'POST' },
+        ],
+        ['x-deny'],
+      ),
+    ],
   ]
   for (const [name, snapshot] of refusals)
     test(`fails closed: ${name}`, () => {
@@ -104,11 +136,18 @@ async function fixture(t: TestContext, rows: readonly Row[]) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-explore-handoff-'))
   const repo = join(dir, 'repo')
   mkdirSync(join(repo, 'src'), { recursive: true })
-  writeFileSync(join(repo, 'src/invoices.js'), 'export const show = (req, res) => res.json(load(req.params.id))\n')
+  writeFileSync(
+    join(repo, 'src/invoices.js'),
+    'export const show = (req, res) => res.json(load(req.params.id))\n',
+  )
   const git = (...args: string[]) =>
-    execFileSync('git', ['-C', repo, '-c', 'user.email=qa@kovo.test', '-c', 'user.name=qa', ...args], {
-      stdio: 'ignore',
-    })
+    execFileSync(
+      'git',
+      ['-C', repo, '-c', 'user.email=qa@kovo.test', '-c', 'user.name=qa', ...args],
+      {
+        stdio: 'ignore',
+      },
+    )
   git('init', '-q')
   git('add', '.')
   git('commit', '-qm', 'fixture')
@@ -161,9 +200,19 @@ async function fixture(t: TestContext, rows: readonly Row[]) {
   const findingsRepo = new Proxy(storage.findingsRepo, {
     get(target, prop) {
       if (prop === 'listRunBrokerOriginRows')
-        return () => rows.map(r => ({ id: r.id, origin: ORIGIN, method: 'GET', pathAndQuery: r.path, personaHandle: r.persona, status: r.status }))
+        return () =>
+          rows.map(r => ({
+            id: r.id,
+            origin: ORIGIN,
+            method: 'GET',
+            pathAndQuery: r.path,
+            personaHandle: r.persona,
+            status: r.status,
+          }))
       const value: unknown = Reflect.get(target, prop, target)
-      return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value
+      return typeof value === 'function'
+        ? (value as (...a: unknown[]) => unknown).bind(target)
+        : value
     },
   })
   const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
@@ -178,7 +227,9 @@ async function fixture(t: TestContext, rows: readonly Row[]) {
           return target.event(id, kind, message, detail)
         }
       const value: unknown = Reflect.get(target, prop, target)
-      return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value
+      return typeof value === 'function'
+        ? (value as (...a: unknown[]) => unknown).bind(target)
+        : value
     },
   })
   const session: Tier2JudgedSession = {
@@ -191,7 +242,12 @@ async function fixture(t: TestContext, rows: readonly Row[]) {
     routes: [],
     personas: new Map(),
     maxDurationMs: 60_000,
-    graph: { storage: recording, signal: new AbortController().signal, backend: null, profiles: [] },
+    graph: {
+      storage: recording,
+      signal: new AbortController().signal,
+      backend: null,
+      profiles: [],
+    },
   }
   return { session, events }
 }
@@ -213,8 +269,20 @@ const abstainingAttorney = (cases: string[]): Tier2AttorneyBinder => {
   })
 }
 
-const SERVED: Row = { id: 'x-probe', path: '/api/orgs/o1/invoices/7', persona: 'member', status: 200, body: '{"id":7,"total":42}' }
-const REFUSED: Row = { id: 'x-deny', path: '/api/orgs/o1/invoices/8', persona: 'viewer', status: 403, body: '' }
+const SERVED: Row = {
+  id: 'x-probe',
+  path: '/api/orgs/o1/invoices/7',
+  persona: 'member',
+  status: 200,
+  body: '{"id":7,"total":42}',
+}
+const REFUSED: Row = {
+  id: 'x-deny',
+  path: '/api/orgs/o1/invoices/8',
+  persona: 'viewer',
+  status: 403,
+  body: '',
+}
 
 describe('Judged pass: explore_unproved handoff', () => {
   test('an explore_unproved lead is a Judged slot and its wire capsule reaches the attorney', async t => {
@@ -223,10 +291,16 @@ describe('Judged pass: explore_unproved handoff', () => {
     const pass = startTier2JudgedPass(session, abstainingAttorney(cases))
     assert.ok(pass !== null, 'never skipped as no_open_leads')
     await pass
-    assert.equal(events.find(e => e.kind === 'policy.tier2_judged.skipped'), undefined)
+    assert.equal(
+      events.find(e => e.kind === 'policy.tier2_judged.skipped'),
+      undefined,
+    )
     assert.equal(events.find(e => e.kind === 'policy.tier2_judged.started')?.detail.leads, 1)
     assert.equal(cases.length, 1, 'the gate admitted the capsule to one attorney call')
-    assert.ok(!cases[0]!.includes('explore_unproved: no prove round'), 'the host verdict text stays blind')
+    assert.ok(
+      !cases[0]!.includes('explore_unproved: no prove round'),
+      'the host verdict text stays blind',
+    )
   })
 
   test('fails closed before any attorney call when no distinct-principal 401/403 is recorded', async t => {
@@ -249,18 +323,28 @@ describe('Judged pass: explore_unproved handoff', () => {
   test('a cited exchange the run never recorded keeps the lead Tier 3 (no attorney call)', async t => {
     const { session, events } = await fixture(t, [SERVED, REFUSED])
     const missing = { ...session }
-    const lead = (session.graph.storage.listVerificationLeadsForRun(session.run.id, { disposition: 'open' }))[0]!
+    const lead = session.graph.storage.listVerificationLeadsForRun(session.run.id, {
+      disposition: 'open',
+    })[0]!
     const storage = new Proxy(session.graph.storage, {
       get(target, prop) {
         if (prop === 'listVerificationLeadsForRun')
           return () => [{ ...lead, exchangeIds: [...lead.exchangeIds, 'x-unrecorded'] }]
         const value: unknown = Reflect.get(target, prop, target)
-        return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value
+        return typeof value === 'function'
+          ? (value as (...a: unknown[]) => unknown).bind(target)
+          : value
       },
     })
     const cases: string[] = []
-    await startTier2JudgedPass({ ...missing, graph: { ...session.graph, storage } }, abstainingAttorney(cases))
+    await startTier2JudgedPass(
+      { ...missing, graph: { ...session.graph, storage } },
+      abstainingAttorney(cases),
+    )
     assert.equal(cases.length, 0)
-    assert.equal(events.find(e => e.kind === 'policy.tier2_judged.failed'), undefined)
+    assert.equal(
+      events.find(e => e.kind === 'policy.tier2_judged.failed'),
+      undefined,
+    )
   })
 })
