@@ -409,7 +409,9 @@ function retestSinksOf(
     case 'budget_exhausted':
     case 'unreadable': {
       const sinks = retestSinkTagsOf(visit.attestedSinks, visit.domSinkTraces)
-      return sinks.length > 0 ? { kind: 'observed', sinks } : { kind: 'unsettled', visitKind: visit.kind }
+      return sinks.length > 0
+        ? { kind: 'observed', sinks }
+        : { kind: 'unsettled', visitKind: visit.kind }
     }
     default:
       return assertNever(visit, 'BrowserVisitResult')
@@ -417,7 +419,9 @@ function retestSinksOf(
 }
 
 /** A signed retest browser trace, or a silent visit the host never observed settled (nothing signed). */
-type RetestBrowserTrace = { readonly kind: 'signed'; readonly status: number | null } | UnsettledRetestVisit
+type RetestBrowserTrace =
+  | { readonly kind: 'signed'; readonly status: number | null }
+  | UnsettledRetestVisit
 
 /** Visits the hop target in ScopedBrowser (sink hook on) and records a host-signed browser trace. */
 async function visitAndSignBrowserTrace(

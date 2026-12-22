@@ -124,7 +124,9 @@ function scanUncheckedVisitReads(sf: ts.SourceFile): UncheckedVisitRead[] {
     if (ts.isIdentifier(receiver) && receiver.text === 'hydration') return true
     if (ts.isPropertyAccessExpression(receiver) && receiver.name.text === 'hydration') return true
     return (
-      ts.isIdentifier(receiver) && receiver.text === root && lookup(clause, root)?.settledKind === true
+      ts.isIdentifier(receiver) &&
+      receiver.text === root &&
+      lookup(clause, root)?.settledKind === true
     )
   }
   const relaysHydration = (obj: ts.ObjectLiteralExpression): boolean =>
@@ -149,11 +151,18 @@ function scanUncheckedVisitReads(sf: ts.SourceFile): UncheckedVisitRead[] {
   }
   const visit = (node: ts.Node): void => {
     const member = memberName(node)
-    if (member !== null && (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node))) {
+    if (
+      member !== null &&
+      (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node))
+    ) {
       const root = rootOf(node.expression)
       if (root) flag(node, member, root.text)
     }
-    if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name) && node.initializer) {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isObjectBindingPattern(node.name) &&
+      node.initializer
+    ) {
       const root = rootOf(node.initializer)
       if (root)
         for (const el of node.name.elements)

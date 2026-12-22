@@ -503,7 +503,10 @@ export type ArmedVisitFacts = Pick<
  * frame-URL-derived origin; none = null.
  */
 export function armedVisitFactsOf(
-  result: Pick<RuntimeBrowserVisitResult, 'c8Attested' | 'c8Attestation' | 'domHtml' | 'documentLoad'> & {
+  result: Pick<
+    RuntimeBrowserVisitResult,
+    'c8Attested' | 'c8Attestation' | 'domHtml' | 'documentLoad'
+  > & {
     /** The isolated visit's hydration outcome; `null` = a live page (no isolated visit drove it). */
     readonly hydration: RuntimeBrowserHydration | null
   },
