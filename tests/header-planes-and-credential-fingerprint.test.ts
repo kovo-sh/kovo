@@ -39,6 +39,9 @@ import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/
 import type { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { NamedSecret } from '../src/server/redact.ts'
 import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
+import { primedEventStore } from './helpers/primed-event-store.ts'
+
+const brokerStore = primedEventStore('header-planes-and-credential-fingerprint', after)
 
 const repoFile = (rel: string): string =>
   readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
@@ -250,7 +253,7 @@ describe('loopback: live-egress carries the pre-redaction fingerprint', () => {
         signal: new AbortController().signal,
         broker: new RequestBroker({
           rejectUnauthorized: false,
-          storage: { event: () => {} } as never,
+          storage: brokerStore,
         }),
         storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
         exchangeRecorder: { record: () => ({ id: `bx-${++n}` }) },

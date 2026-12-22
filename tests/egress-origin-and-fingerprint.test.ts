@@ -42,6 +42,9 @@ import {
   factCredentialCustodyOf,
   factCredentialFingerprintOf,
 } from '../src/server/verify/fact-credential-custody.ts'
+import { primedEventStore } from './helpers/primed-event-store.ts'
+
+const brokerStore = primedEventStore('egress-origin-and-fingerprint', after)
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -107,7 +110,7 @@ function egressCtx(factLog: HostFactLog) {
       signal: new AbortController().signal,
       broker: new RequestBroker({
         rejectUnauthorized: false,
-        storage: { event: () => {} } as never,
+        storage: brokerStore,
       }),
       storage: {
         checkBudgetExceeded: () => false,

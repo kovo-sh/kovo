@@ -46,6 +46,8 @@ test('pool-test.mts: through pool-exec off a pool node, exact node --test exit c
     KOVO_COMPUTE_POOL: JSON.stringify({ nodes: ['local'] }),
     KOVO_POOL_LEASES_PATH: join(dir, 'pool-leases.json'),
     KOVO_STATE_DIR: join(dir, 'state'),
+    // Port 0 = no pool daemon: a pool host's live daemon would otherwise place on its real pool, not this fixture.
+    KOVO_POOL_DAEMON_PORT: '0',
     // Fixed idle probe: admission never depends on the gate host's live load.
     KOVO_POOL_PROBE_FIXTURE: probeFixture({ local: IDLE_PROBE }),
   }

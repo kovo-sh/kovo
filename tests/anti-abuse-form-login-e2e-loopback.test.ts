@@ -56,6 +56,9 @@ import { dispatchExchange } from '../src/server/verify/coding-prove/prove-host-d
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { primedEventStore } from './helpers/primed-event-store.ts'
+
+const brokerStore = primedEventStore('anti-abuse-form-login-e2e-loopback', after)
 
 const EMAIL = 'member@app-a.example.test'
 const PASSWORD = 'correct-horse-battery-7'
@@ -163,7 +166,7 @@ function liveProveCore(origin: string) {
     void counters.set(name, (counters.get(name) ?? 0) + delta)
   const broker = new RequestBroker({
     rejectUnauthorized: false,
-    storage: { event: () => {} } as never,
+    storage: brokerStore,
   })
   const factLog = new HostFactLog({
     authCustodyFacts: freezeObservedAuthCustodyFacts({

@@ -27,6 +27,9 @@ import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visib
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { sealFactCustodyView } from '../src/server/kernel/support/scoped-capability-lattice.ts'
 import { provePriorRunGrantsWithCustody } from './helpers/prior-grant-custody.ts'
+import { primedEventStore } from './helpers/primed-event-store.ts'
+
+const brokerStore = primedEventStore('c10v3-rc1-binary-wire-bytes', after)
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -86,7 +89,7 @@ function egressCtx(factLog: HostFactLog): V9EgressCtx {
       signal: new AbortController().signal,
       broker: new RequestBroker({
         rejectUnauthorized: false,
-        storage: { event: () => {} } as never,
+        storage: brokerStore,
       }),
       storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
       exchangeRecorder: { record: () => ({ id: `bx-${++n}` }) },
