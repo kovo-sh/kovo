@@ -141,10 +141,16 @@ function ordered(b: DbRowInsertBracket, a: DbRowInsertArms): boolean {
 /**
  * The shared quiescence judge over `[sWarm0, s4Persist]` (no discharge): every member of the broker's attestation, so a
  * foreign mutation, an uncertain epoch or an origin mutation count beyond the round's own never passes. `windowQuiet`
- * scans only the round's ledger, so this counter alone excludes a foreign insert landing in the `s2 → s3` window.
+ * scans only the round's ledger, so this counter alone excludes a foreign insert landing in the `s2 → s3` window. The
+ * replay capsule gate never shapes a `create` bracket's quiescence, so an absent member (an unattested epoch, or both
+ * counters missing and so "equal") fails closed here before the shared judge reads it.
  */
+const attested = (q: DbRowInsertBracket['originQuiesce']): boolean =>
+  q.kind === 'broker_origin_quiesced' &&
+  q.uncertainEpoch === false &&
+  [q.ownMutatingExchanges, q.epochDelta].every(n => Number.isSafeInteger(n) && n >= 0)
 const quiesced = (b: DbRowInsertBracket): boolean =>
-  quiescedOver(b.originQuiesce, b.sWarm0, b.s4Persist, null)
+  attested(b.originQuiesce) && quiescedOver(b.originQuiesce, b.sWarm0, b.s4Persist, null)
 
 /** Every round exchange but the four bracket arms lies strictly outside `[sWarm0, s4Persist]`. */
 function windowQuiet(input: DbRowInsertStageInput): boolean {

@@ -393,6 +393,10 @@ describe('KU-3 db_row_insert: credential-free binary upload persistence witness'
     ],
     ['an uncertain epoch', { uncertainEpoch: true }],
     ['an origin mutation count beyond the round own mutating exchanges', { epochDelta: 3 }],
+    // R3-05 review: a replayed bracket omitting members never passes as "equal" or "certain" by absence.
+    ['no mutation counters at all', { epochDelta: undefined, ownMutatingExchanges: undefined }],
+    ['no epoch certainty member', { uncertainEpoch: undefined }],
+    ['non-integer mutation counters', { epochDelta: 1.5, ownMutatingExchanges: 1.5 }],
   ] as const) {
     it(`a quiescence attesting ${label} never confirms`, () => {
       const e = settle(baseRows(), quiesce(over))
