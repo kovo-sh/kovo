@@ -5,7 +5,10 @@
  * (`normalizeRouteShape`: every id placeholder is `{id}`); no config parser, no framework vocabulary.
  */
 import { normalizeRouteShape } from '../../core/coverage/obligation-priority.ts'
-import { inferObservedLiveMountPrefixes } from '../../core/url/mount-prefix.ts'
+import {
+  inferObservedLiveMountPrefixes,
+  type MountPrefixEvidence,
+} from '../../core/url/mount-prefix.ts'
 
 // The observed live mount-prefix primitive lives in `core` (shared with Phase-0 runtime spec discovery).
 export {
@@ -15,15 +18,15 @@ export {
 } from '../../core/url/mount-prefix.ts'
 
 /**
- * Observed mount prefixes of the run's non-round wire evidence: the deterministic floor's live pathnames
- * (`live_shape`) and the attested persona auth pathnames (`auth_path`).
+ * Observed mount prefixes of the run's non-round wire evidence: the boot evidence (`bootMountEvidenceOf`: floor and
+ * Phase-0 vault live pathnames, the target pathname) and the attested persona auth pathnames (`auth_path`).
  */
 export const bootMountPrefixesOf = (
   authPaths: readonly string[],
-  livePaths: readonly string[],
+  evidence: readonly MountPrefixEvidence[],
 ): string[] =>
   inferObservedLiveMountPrefixes([
-    ...livePaths.map(path => ({ kind: 'live_shape' as const, path })),
+    ...evidence,
     ...authPaths.map(path => ({ kind: 'auth_path' as const, path })),
   ])
 

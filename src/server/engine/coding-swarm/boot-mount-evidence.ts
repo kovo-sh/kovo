@@ -1,0 +1,36 @@
+/**
+ * The run's pre-Turn-0 mount-prefix evidence (`SwarmRouteLedger.probeMountSpecs` `extra`): every host-attested wire fact
+ * that already exists before the Root's first LLM call, so a context-mounted served spec (`/app-ctx/v3/api-docs`) is
+ * probed even when no persona auth pathname and no `GET /` landing exist (a Basic-Auth target whose root is a `404`).
+ * Pure projection of host facts: no regex, no framework vocabulary.
+ */
+import type { KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
+import type { MountPrefixEvidence } from '../../core/url/mount-prefix.ts'
+import { opPathsOf } from './route-mount-prefix.ts'
+
+/** The boot evidence sources: the operator target URL, the Phase-0 vault frames, and the floor's live `2xx` ops. */
+export interface BootMountEvidenceInput {
+  readonly target: string
+  readonly vault: Pick<KovoScanRuntime['vault'], 'listTemplates' | 'listConcreteGets'>
+  readonly ok2xxOps: Iterable<string>
+}
+
+/**
+ * `live_shape` evidence: the floor's `2xx` op paths, the vault's wire templates, and the vault-attested concrete `2xx`
+ * GETs on the target's origin (`pathAndQuery`); plus the target URL's own pathname (`target_path`) when it is not `/`.
+ */
+export function bootMountEvidenceOf(i: BootMountEvidenceInput): MountPrefixEvidence[] {
+  const target = new URL(i.target)
+  const live = [
+    ...opPathsOf(i.ok2xxOps),
+    ...i.vault.listTemplates().map(t => t.pathTemplate),
+    ...i.vault
+      .listConcreteGets()
+      .filter(g => g.origin === target.origin)
+      .map(g => g.pathAndQuery),
+  ]
+  return [
+    ...[...new Set(live)].map(path => ({ kind: 'live_shape' as const, path })),
+    ...(target.pathname === '/' ? [] : [{ kind: 'target_path' as const, path: target.pathname }]),
+  ]
+}

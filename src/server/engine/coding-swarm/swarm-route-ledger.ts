@@ -36,7 +36,11 @@ import { statusBucketOf } from './kovo-run-render.ts'
 import { proveDispositionOf, type ProveDisposition } from './prove-rejection-disposition.ts'
 import { routeShapeKeyOf, unprobedRoutesOf } from './route-mount-prefix.ts'
 import { observedLivePrefixCoverageOf } from './route-mount-prefix.ts'
-import { bootMountPrefixesOf, expandMountPrefixAncestors } from './route-mount-prefix.ts'
+import {
+  bootMountPrefixesOf,
+  expandMountPrefixAncestors,
+  type MountPrefixEvidence,
+} from './route-mount-prefix.ts'
 import { isLiveWriteFoothold, isStateChangingOp } from './route-write-siblings.ts'
 import { methodClassFamilyOf, observedReadOnlyIdRoutesOf } from './route-write-siblings.ts'
 import { unsentWriteSiblingsOf, type ObservedReadOnlyIdRouteGap } from './route-write-siblings.ts'
@@ -335,8 +339,12 @@ export class SwarmRouteLedger {
     this.admitServedOps(servedSpecOpsOf(f, this.servedSpecs), f.plane)
   }
 
-  /** No declared/served spec: probe observed (+ `extra` floor path) mount prefixes + ancestors, single-flight. */
-  async probeMountSpecs(port: MountSpecProbePort, plane: string, extra: readonly string[] = []) {
+  /** No declared/served spec: probe observed (+ `extra` boot evidence) mount prefixes + ancestors, single-flight. */
+  async probeMountSpecs(
+    port: MountSpecProbePort,
+    plane: string,
+    extra: readonly MountPrefixEvidence[] = [],
+  ) {
     if (this.declaredShapes.size > 0 || this.servedSpecs.digests.size > 0) return
     const prefixes = [
       ...observedLivePrefixCoverageOf(this.routes, []).observedLivePrefixes,
