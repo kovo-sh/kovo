@@ -43,12 +43,17 @@ const brokerStore = primedEventStore('llm-first-page-bundle-discovery', after)
 const { id: brokerProjectId } = brokerStore.createProject({
   requestId: randomUUID(),
   name: 'Page bundles',
-  seeds: ['http://127.0.0.1'],
+  seeds: ['https://app-a.example'],
   environment: 'public',
 })
 /** Real run row: the broker's custody events key on the run id (`events.run_id` foreign key). */
 const { id: RUN_ID } = brokerStore.createRun({
-  ...{ requestId: randomUUID(), projectId: brokerProjectId, goal: 'page bundles', sourceMode: 'public' },
+  ...{
+    requestId: randomUUID(),
+    projectId: brokerProjectId,
+    goal: 'page bundles',
+    sourceMode: 'public',
+  },
   ...{ capabilityTier: 3, budgetUsd: 5, budgetRequests: 1_000, maxRpsPerOrigin: 300 },
   ...{ workerConcurrency: 1, workerMaxTurns: 1 },
 })
