@@ -15,6 +15,7 @@ import { createHash } from 'node:crypto'
 import { decodeProtocolRequest } from '../protocol/operation-ir.ts'
 import { CREDENTIAL_HEADERS } from '../core/http/credential-headers.ts'
 import { isReplaySafeReadMethod } from '../core/http/method-semantics.ts'
+import { isHttp2xxStatus, isHttpAuthDeniedStatus } from '../core/http/next-flight.ts'
 import { sealLiveEvidenceView, witnessedExchangeError } from './evidence-view/seal.ts'
 import type { AttestedExchangeRef } from '../../shared/brands.ts'
 import type { EvidenceView, WirePlane } from './evidence-view/types.ts'
@@ -350,17 +351,8 @@ export function exchangeSurface(ex: WitnessedWireExchange): string {
   ])
 }
 export const exchangePathname = (ex: WitnessedWireExchange): string => ex.path.split('?', 1)[0]!
-/**
- * QA-CF0E-A: the wire status band of a witnessed exchange, read here (evidence layer) so this module never imports the
- * fact-graph predicates above it. Only an integer status has a band; it agrees with the typed fold's wire-only reading
- * (`foldStatus`: every `2xx` is `ok`, exactly `401` / `403` is an authorization denial).
- */
-const wireStatusIs = (status: number | null, band: 'ok' | 'auth_denied'): boolean => {
-  if (status === null || !Number.isInteger(status)) return false
-  return band === 'ok' ? status >= 200 && status <= 299 : status === 401 || status === 403
-}
-export const exchangeSucceeded = (ex: WitnessedWireExchange): boolean =>
-  wireStatusIs(ex.status, 'ok')
+/** QA-CF0E-A: the core wire status classes (this evidence-layer module never imports the fact-graph predicates). */
+export const exchangeSucceeded = (ex: WitnessedWireExchange): boolean => isHttp2xxStatus(ex.status)
 
 export const requestHeaderValues = (ex: WitnessedWireExchange, name: string): string[] =>
   (wireHeaderValues(ex.requestHeaders).values.get(name) ?? []).map(v => v.trim()).filter(Boolean)
@@ -394,7 +386,7 @@ export function exchangeLocationOrigin(ex: WitnessedWireExchange): string | null
 
 /** Decisive anon control: 2xx, 401 / 403, or 3xx to a same-site Location. A null / 404 / 429 / 5xx control proves nothing. */
 export function anonControlInconclusive(anon: WitnessedWireExchange): boolean {
-  if (exchangeSucceeded(anon) || wireStatusIs(anon.status, 'auth_denied')) return false
+  if (exchangeSucceeded(anon) || isHttpAuthDeniedStatus(anon.status)) return false
   const loc =
     anon.status !== null && anon.status >= 300 && anon.status <= 399
       ? exchangeLocationOrigin(anon)

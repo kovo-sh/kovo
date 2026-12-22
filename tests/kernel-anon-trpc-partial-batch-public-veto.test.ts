@@ -13,7 +13,10 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
-import { hasPublicAccessVeto, servedBesideRefusal } from '../src/server/kernel/fact-graph/predicates.ts'
+import {
+  hasPublicAccessVeto,
+  servedBesideRefusal,
+} from '../src/server/kernel/fact-graph/predicates.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import { protocolOperationsOverlapForPublicVeto } from '../src/server/protocol/operation-ir.ts'
 
@@ -24,7 +27,11 @@ const UNAUTH = (path: string): string =>
   `{"error":{"message":"no","code":-32001,"data":{"code":"UNAUTHORIZED","httpStatus":401,"path":"${path}"}}}`
 const BATCH_PATH = '/api/trpc/notes.list,user.me?batch=1&input=%7B%7D'
 
-const ex = (id: string, seq: number, over: Partial<RawFactExchangeInput>): RawFactExchangeInput => ({
+const ex = (
+  id: string,
+  seq: number,
+  over: Partial<RawFactExchangeInput>,
+): RawFactExchangeInput => ({
   exchangeId: id,
   seq,
   origin: ORIGIN,
@@ -86,7 +93,11 @@ describe('operation-ir: exact SuperJSON unwrap of a tRPC result.data', () => {
   const overlaps = (anonData: string): boolean =>
     protocolOperationsOverlapForPublicVeto(
       req(BATCH_PATH),
-      { status: 200, headers: JSON_CT, body: `[{"result":{"data":${anonData}}},${UNAUTH('user.me')}]` },
+      {
+        status: 200,
+        headers: JSON_CT,
+        body: `[{"result":{"data":${anonData}}},${UNAUTH('user.me')}]`,
+      },
       req('/api/trpc/notes.list?batch=1&input=%7B%7D'),
       probeRes,
     )

@@ -109,9 +109,21 @@ test('QA-CF0E-A: a non-GraphQL 2xx serving data beside a typed refusal classifie
   const rpcReq = '{"jsonrpc":"2.0","id":1,"method":"org.settings","params":{}}'
   const facts = buildEvidenceFactGraph({
     exchanges: [
-      ex(TARGET, 'GET', trpcPath, `{"result":{"data":{"id":"o1","plan":"gold"}},"error":${forbidden}}`, ''),
+      ex(
+        TARGET,
+        'GET',
+        trpcPath,
+        `{"result":{"data":{"id":"o1","plan":"gold"}},"error":${forbidden}}`,
+        '',
+      ),
       ex(TARGET, 'GET', trpcPath, `{"error":${forbidden}}`, ''),
-      ex(TARGET, 'POST', '/rpc', `{"jsonrpc":"2.0","id":1,"result":{"plan":"gold"},"error":${rpcErr}}`, rpcReq),
+      ex(
+        TARGET,
+        'POST',
+        '/rpc',
+        `{"jsonrpc":"2.0","id":1,"result":{"plan":"gold"},"error":${rpcErr}}`,
+        rpcReq,
+      ),
       ex(TARGET, 'POST', '/rpc', `{"jsonrpc":"2.0","id":1,"error":${rpcErr}}`, rpcReq),
     ],
   }).exchanges as SealedCapabilityFact[]

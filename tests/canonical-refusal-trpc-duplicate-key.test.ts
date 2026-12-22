@@ -113,7 +113,10 @@ describe('canonical refusal: JSON-RPC served result beside a typed refusal (QA-C
   }
 
   test('clean twin: a typed FORBIDDEN JSON-RPC error serving no result is an attested refusal', () => {
-    assert.equal(exchangeRefusal(rpcFact(`{"jsonrpc":"2.0","id":1,"error":${RPC_ERR}}`)), 'auth_denied')
+    assert.equal(
+      exchangeRefusal(rpcFact(`{"jsonrpc":"2.0","id":1,"error":${RPC_ERR}}`)),
+      'auth_denied',
+    )
   })
 
   test('a JSON-RPC result served beside the typed error is never a refusal', () => {

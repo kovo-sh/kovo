@@ -146,7 +146,8 @@ function hitsIn(sf: ts.SourceFile, rel: string): Hit[] {
   const outsideAllowed = !DEFINITIONS.has(rel) && !LEGACY_CALLERS.has(rel)
   const visit = (n: ts.Node): void => {
     const gated = gatedReader(n)
-    if (gated !== null) out.push({ line: at(n), shape: 'transport-gated-served-reader', name: gated })
+    if (gated !== null)
+      out.push({ line: at(n), shape: 'transport-gated-served-reader', name: gated })
     if (ts.isCallExpression(n) && outsideAllowed) {
       const name = calleeName(n)
       if (name !== null && TRANSPORT_SERVED_READERS.has(name))
@@ -212,7 +213,7 @@ const CLEAN_ORACLE = [
   "/** Docs may say f.transport === 'trpc' && structuredResultOf(f) freely. */",
   'export const refused = f => decodesRefusal(f) && !servedBesideRefusal(f)',
   "export const gql = f => f.transport === 'graphql' && gqlPartialSurvivingData(f.responseJson) !== null",
-  "export const label = \"f.transport === 'rest' && decodesRefusal(f)\"",
+  'export const label = "f.transport === \'rest\' && decodesRefusal(f)"',
   '',
 ].join('\n')
 const VIOLATING_ORACLE = [

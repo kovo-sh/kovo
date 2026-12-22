@@ -226,6 +226,8 @@ export const isDeniedOrNotFoundFact = (fact: FactExchange): boolean =>
   isAuthDenied(fact) ||
   isNotFoundOutcome(fact) ||
   decodesRefusal(fact)
+/** Transports whose response grammar this reading knows (frame / event transports keep their own veto readers). */
+const SERVED_READING_TRANSPORTS = wordSet('graphql trpc jsonrpc rest')
 const isPlainRecord = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
 /** A tRPC streaming batch body indexes its members by canonical decimal keys (`{ "0": .., "1": .. }`). */
@@ -273,10 +275,12 @@ function readingServes(f: FactExchange, status: number, json: unknown): boolean 
  * ({@link sealedResponseJsonReadings}: both readings of a repeated key, never the last-wins fold alone) serves data in
  * ANY batch member: a GraphQL `data` root, a tRPC `result` (`result.data`, SuperJSON `json` / `meta` framed or not), a
  * JSON-RPC `result`, or a REST record beside its error member. A cut / truncated body, or a structured body no reading
- * parses, may serve one, so it reads served (fail closed). A served refusal never credits a refusal
+ * parses, may serve one, so it reads served (fail closed). Frame / event transports (WebSocket, Socket.IO, SSE, Server
+ * Actions) have no such member grammar here and keep their own veto readers. A served refusal never credits a refusal
  * ({@link isRefusalOutcome}), never drops a public-access veto ({@link servedRecord}) and never closes a commit window.
  */
 export const servedBesideRefusal = (f: FactExchange): boolean => {
+  if (!SERVED_READING_TRANSPORTS.has(f.transport)) return false
   if (f.status === null || !(decodesRefusal(f) || f.hasTypedDenialError)) return false
   const status = f.status
   const sealed = sealedResponseJsonReadings(f)

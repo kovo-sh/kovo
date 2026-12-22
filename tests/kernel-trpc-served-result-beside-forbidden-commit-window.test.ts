@@ -23,7 +23,11 @@ const TRPC_ERR =
   '{"message":"no","code":-32003,"data":{"code":"FORBIDDEN","httpStatus":403,"path":"note.update"}}'
 const REC = '{"id":"n-1","body":"rewritten by user-b"}'
 
-const write = (id: string, seq: number, over: Partial<RawFactExchangeInput>): RawFactExchangeInput => ({
+const write = (
+  id: string,
+  seq: number,
+  over: Partial<RawFactExchangeInput>,
+): RawFactExchangeInput => ({
   exchangeId: id,
   seq,
   origin: ORIGIN,
