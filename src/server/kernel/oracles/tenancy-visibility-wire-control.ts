@@ -658,7 +658,8 @@ function writeProtectedReadPairs(q: AnchorWireControlQuery): string[] {
     credFree(f) || ![vp, ap].includes(normStr(f.actorPersona))
   const onTarget = facts.filter(f => sameConcreteTarget(f, probe) && !hv.before(f, anchor))
   const writes = onTarget.filter(f => outsider(f) && (!f.isReadOperation || isMethodOverridden(f)))
-  if (writes.some(f => !isDeniedOrNotFoundFact(f))) return []
+  // c60-481b8fb72b: a 2xx write whose body decodes denied / not-found beside a commit still landed (C47 reading).
+  if (writes.some(f => !isDeniedOrNotFoundFact(f) || mutationMayHaveCommitted(f))) return []
   const replay = (f: FactExchange): boolean =>
     hv.before(anchor, f) &&
     hv.before(f, probe) &&

@@ -25,6 +25,7 @@ import {
   isHttp2xx,
   isNotFoundOutcome,
   isSubstantiveMetaKey,
+  mayBeNotFoundOutcome,
   jsonSubstantiveness,
 } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
@@ -104,7 +105,7 @@ function refused(f: FactExchange): boolean {
   if (write && mutationMayHaveCommitted(f)) return false
   // A GraphQL 2xx read that served any root refuses nothing.
   if (!write && two && f.transport === 'graphql' && gqlServedRoot(f.responseJson)) return false
-  if (!(f.semanticOutcome === 'denied' || f.semanticOutcome === 'not_found')) return false
+  if (!(f.semanticOutcome === 'denied' || mayBeNotFoundOutcome(f))) return false
   // C70-W1A: a non-wire refusal counts only on a structured-code basis (or the GraphQL no-data grammar), never prose.
   const code = f.semanticOutcomeBasis === 'code'
   if (!two) return code
@@ -123,9 +124,9 @@ export function exchangeRefusal(f: FactExchange): ExchangeRefusal {
   if (!refused(f)) return 'none'
   const wire = foldStatus(f.status)
   if (outcomeIsAuthDenial(wire))
-    return f.semanticOutcome === 'not_found' ? 'not_found' : 'auth_denied'
-  if (wire.kind === 'not_found' || f.semanticOutcome === 'not_found' || isNotFoundOutcome(f))
-    return 'not_found'
+    return mayBeNotFoundOutcome(f) ? 'not_found' : 'auth_denied'
+  // Label only: `refused` above already settled the strict credit, so the loose decode names the refusal kind.
+  if (wire.kind === 'not_found' || mayBeNotFoundOutcome(f)) return 'not_found'
   // kernel-r305 P0: a login / IdP bounce (a REST `3xx`, or a Server Action redirect whose codec flags it typed, `2xx`
   // or `3xx`) is never an attested authz denial; nor is any other non-`2xx` code-basis denial without a typed error.
   if (isLoginBounce(f)) return 'untyped_denial'

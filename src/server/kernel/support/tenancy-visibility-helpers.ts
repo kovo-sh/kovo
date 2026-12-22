@@ -14,7 +14,7 @@ import {
   hasShareOrGrantInput,
   isAuthDenied,
   isHttpDeniedOrNotFound,
-  isNotFoundOutcome,
+  mayBeNotFoundOutcome,
 } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import {
@@ -252,13 +252,15 @@ export const sameBasePath = (a: string, b: string): boolean => pathOnly(a) === p
  * out-of-band capability or a private record value (the same 8-char floor as `support/value-provenance.ts` baseline ids). */
 export const CAPABILITY_FLOOR_CHARS = 8
 
-/** Denied / not found (HTTP or envelope). */
+/**
+ * Denied / not found (HTTP or envelope), VETO polarity: a body decode alone counts, a served 2xx included. A caller
+ * crediting "this write did not land" also needs `!mutationMayHaveCommitted` (c60-481b8fb72b).
+ */
 export const isDeniedOrNotFoundFact = (fact: FactExchange): boolean =>
   isHttpDeniedOrNotFound(fact.status) ||
   isAuthDenied(fact) ||
-  isNotFoundOutcome(fact) ||
   fact.semanticOutcome === 'denied' ||
-  fact.semanticOutcome === 'not_found'
+  mayBeNotFoundOutcome(fact)
 
 /** A request as the sealed EvidenceView reads it: raw wire text (`null` = no body) and the builder's own decode of it. */
 export interface SealedRequest {
