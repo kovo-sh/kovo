@@ -7,11 +7,14 @@
  *     `{ liveDb -> forkDb }` map each (every fork database on its live server, names distinct, never a live name).
  *   - {@link planPgForkRoutes}: each server's engine-attested endpoint on the fork's network, folded with every
  *     host-known front of it (a booted lab's `kovo-db-tap`, which answers the server's service aliases). An env value
- *     carrying any of those IPv4s would bypass every `/etc/hosts` pin: `db_env_unrewritable`, nothing is launched.
+ *     carrying any of those IPv4s would bypass every `/etc/hosts` pin, and so would a Postgres URL / conninfo /
+ *     `PGHOST` naming any host outside the pinned aliases ({@link envNamesUnpinnedPgHost}: a pooler, a gateway, a
+ *     socket dir): `db_env_unrewritable`, nothing is launched.
  *   - {@link startPgForkProxies}: one hardened sidecar per server, each named write-ahead before it is created and
  *     pushed onto the caller's teardown list as soon as it runs; the fork's `--add-host` pins come back.
  */
 import { LAB_PROXY_IMAGE_ENV } from './lab-proxy-spec.ts'
+import { envNamesUnpinnedPgHost } from './lab-fork-pg-env-hosts.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import {
@@ -89,7 +92,8 @@ export type PgForkRoutePlan =
 
 /**
  * A checked-out fork's Postgres routes: none unless the launch is `pg_wire_proxy`, else every server (and its fronts)
- * inspected on `networkName`. Any env value carrying one of their IPv4s is refused. A refusal or failure drops the
+ * inspected on `networkName`. Any env value carrying one of their IPv4s, or naming by Postgres syntax a host outside
+ * their pinned aliases, is refused. A refusal or failure drops the
  * checked-out DB fork (`drop`) before it returns / rejects.
  */
 export async function planPgForkRoutes(input: {
@@ -102,17 +106,20 @@ export async function planPgForkRoutes(input: {
 }): Promise<PgForkRoutePlan> {
   const { rewrite, exec, networkName, signal } = input
   if (rewrite.kind !== 'pg_wire_proxy') return { kind: 'routed', routes: [] }
+  const envs = [rewrite.env, rewrite.extraEnv]
   try {
     const routes: PgForkRoute[] = []
     for (const server of rewrite.servers) {
       let endpoint = await inspectPgServerEndpoint(exec, networkName, server.live, signal)
       for (const front of input.fronts(endpoint.aliases))
         endpoint = await withPgServerFront(exec, networkName, endpoint, front, signal)
-      if ([rewrite.env, rewrite.extraEnv].some(env => envContainsLivePgIp(env, endpoint.ipv4s))) {
-        await input.drop()
-        return { kind: 'refused', reason: 'db_env_unrewritable' }
-      }
       routes.push({ server, endpoint })
+    }
+    const pinned = routes.flatMap(route => route.endpoint.aliases)
+    const ipv4s = routes.flatMap(route => route.endpoint.ipv4s)
+    if (envs.some(env => envContainsLivePgIp(env, ipv4s)) || envNamesUnpinnedPgHost(envs, pinned)) {
+      await input.drop()
+      return { kind: 'refused', reason: 'db_env_unrewritable' }
     }
     return { kind: 'routed', routes }
   } catch (err) {

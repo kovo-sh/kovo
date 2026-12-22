@@ -129,7 +129,10 @@ async function routerHarness(
   const calls: string[][] = []
   const engine = pgWireEngine({
     network: 'kovo-lab-runfork-0011aabb',
-    servers: [{ container: LIVE_PG.container, ip: '172.18.0.2', aliases: [LIVE_PG.container] }],
+    // The env's `db` host is an engine-attested alias: the fork pins it to its wire proxy.
+    servers: [
+      { container: LIVE_PG.container, ip: '172.18.0.2', aliases: [LIVE_PG.container, 'db'] },
+    ],
   })
   const docker: DockerRunner = async args => {
     calls.push(args)

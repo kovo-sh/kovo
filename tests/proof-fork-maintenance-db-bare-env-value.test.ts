@@ -215,3 +215,65 @@ test('negative: an env value carrying the live server IPv4 fails closed before l
   })
   assert.equal(routed.kind, 'routed')
 })
+
+test('negative (pmr-058b0d710e9f): a Postgres connection form naming a host outside the pinned aliases fails closed', async () => {
+  const { pairs } = await forkTuple('app')
+  const plan = async (env: Record<string, string>, extraEnv: Record<string, string>) => {
+    const rewrite = wireRewrite(pairs, { ...env }, { ...extraEnv })
+    assert.equal(rewrite.kind, 'pg_wire_proxy')
+    if (rewrite.kind !== 'pg_wire_proxy') throw new Error('unreachable')
+    let drops = 0
+    const planned = await planPgForkRoutes({
+      rewrite,
+      exec: engine,
+      networkName: 'app_default',
+      fronts: () => [],
+      signal: AbortSignal.timeout(5_000),
+      drop: async () => void drops++,
+    })
+    return { planned, drops }
+  }
+  // A pooler / forwarder service, the network gateway, a unix socket dir or `hostaddr` reaches the live server
+  // without ever resolving through the fork's `/etc/hosts` pins.
+  const unpinned: readonly Readonly<Record<string, string>>[] = [
+    { DATABASE_URL: 'postgres://app:pw@pgbouncer:6432/app' },
+    { DATABASE_URL: 'postgresql://app:pw@db:5432,pooler:6432/app' },
+    { DATABASE_URL: 'postgres://app:pw@172.18.0.1:5432/app' },
+    { DATABASE_URL: 'postgres://app:pw@db/app?host=pooler' },
+    { DATABASE_URL: 'postgres://app:pw@db/app?hostaddr=10.0.0.9' },
+    { DATABASE_URL: 'postgres:///app?host=%2Fvar%2Frun%2Fpostgresql' },
+    { JDBC_URL: 'jdbc:postgresql://pooler:5432/app' },
+    { ASYNC_URL: 'postgresql+asyncpg://app:pw@pooler/app' },
+    { PG_DSN: "host=pooler port=6432 dbname='app' user=app" },
+    { PG_DSN: 'host=db hostaddr=172.18.0.1 dbname=app' },
+    { PGHOST: 'pooler' },
+    { PGHOSTADDR: '172.18.0.1' },
+  ]
+  for (const extra of unpinned) {
+    for (const [env, extraEnv] of [
+      [{ ...ENV_BASE, ...extra }, {}],
+      [ENV_BASE, extra],
+    ]) {
+      const { planned, drops } = await plan({ ...env }, { ...extraEnv })
+      assert.deepEqual(
+        planned,
+        { kind: 'refused', reason: 'db_env_unrewritable' },
+        JSON.stringify(extra),
+      )
+      assert.equal(drops, 1, 'the checked-out DB fork is dropped')
+    }
+  }
+  // Clean twins: every named host is a pinned alias (any case, any port, multi-host), or the form names no host.
+  const pinned: readonly Readonly<Record<string, string>>[] = [
+    { DATABASE_URL: 'postgresql://app:pw@DB:5433,app-db-1/app?host=postgres' },
+    { PG_DSN: "host='db,postgres' dbname=app" },
+    { PGHOST: 'c0ffee012345' },
+    { JDBC_OPAQUE: 'jdbc:postgresql:app' },
+    { API_URL: 'http://pooler:8080/api' },
+  ]
+  for (const extra of pinned) {
+    const { planned, drops } = await plan({ ...ENV_BASE, ...extra }, {})
+    assert.equal(planned.kind, 'routed', JSON.stringify(extra))
+    assert.equal(drops, 0)
+  }
+})
