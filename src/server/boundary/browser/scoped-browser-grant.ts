@@ -9,12 +9,14 @@ import { availableParallelism } from 'node:os'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { resolveHostComputePoolConcurrency } from '../../core/budgets/run-safety-budgets-llm.ts'
 import type {
+  RuntimeBrowserHydration,
   RuntimeBrowserSubresources,
   RuntimeBrowserScratch,
   RuntimeBrowserStep,
   RuntimeBrowserVisitOptions,
   RuntimeBrowserVisitResult,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { redact, redactExactValues } from '../../redact.ts'
 import { personaSecrets } from '../custody/vault.ts'
 import type { BrokerExchangeResult, Grant } from '../transport/broker.ts'
@@ -23,6 +25,7 @@ import { mintExecutionAttestationNonce } from './scoped-browser.ts'
 import { emitHydrationTelemetry } from './scoped-browser-hydration-csp.ts'
 import type {
   BrowserActionOutcome,
+  BrowserHydrationQuiescence,
   BrowserInteractiveAction,
   BrowserJsChunk,
   BrowserVisitResult,
@@ -261,6 +264,31 @@ function scrubSubresources(
   }
 }
 
+/**
+ * The visit's host-observed hydration quiescence outcome, relayed (never reduced to counters): a `budget_exhausted`
+ * visit was never observed settled, so its silent attestation binding is no refutation downstream.
+ */
+function hydrationOutcomeOf(
+  q: BrowserHydrationQuiescence,
+  scrub: (text: string) => string,
+): RuntimeBrowserHydration {
+  switch (q.kind) {
+    case 'quiesced':
+      return { kind: q.kind, cycles: q.cycles, network: q.network, elapsedMs: q.elapsedMs }
+    case 'budget_exhausted':
+      return {
+        kind: q.kind,
+        cycles: q.cycles,
+        inflightRequests: q.inflightRequests,
+        elapsedMs: q.elapsedMs,
+      }
+    case 'unreadable':
+      return { kind: q.kind, reason: redact(scrub(q.reason)), elapsedMs: q.elapsedMs }
+    default:
+      return assertNever(q, 'BrowserHydrationQuiescence')
+  }
+}
+
 /** A live page's pool slot that failed to release: surfaced, never swallowed. */
 function reportLiveLeaseCloseFailure(error: unknown): void {
   console.warn(
@@ -358,6 +386,7 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
           }
         : null,
       ...(documentLoad ? { documentLoad } : {}),
+      ...(r.hydration ? { hydration: hydrationOutcomeOf(r.hydration.quiescence, scrub) } : {}),
       ...(r.subresources ? { subresources: scrubSubresources(r.subresources, scrub) } : {}),
       // The visit's `<visitId>.meta.json` sidecar joins its JSONL to every exchange id the broker recorded for it.
       ...(scratch ? { har: scratch.close(r.exchangeIds) } : {}),
