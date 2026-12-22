@@ -56,7 +56,6 @@ import {
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 import { isAttachableOrigin, resolveAttachContainersByOrigin } from './target-log-reader.ts'
 
-
 /** The env launches an attach fork admits (it never clones a booted primary's data volume). */
 type AttachForkDbEnvLaunch = Exclude<LabForkDbEnvLaunch, { readonly kind: 'exact_volume_clone' }>
 
@@ -272,7 +271,8 @@ export class LabAttachForkRouter {
     const selected = selectForkDbConnections(conns, template.env, {})
     if (selected.kind === 'unavailable') return selected
     // Attach forks redirect exactly one live DB (no per-fork multi-DB launch here).
-    if (selected.live.length !== 1) return { kind: 'unavailable', reason: 'db_connections_ambiguous' }
+    if (selected.live.length !== 1)
+      return { kind: 'unavailable', reason: 'db_connections_ambiguous' }
     const [live] = selected.live
     const network = await this.#forkNetwork(template, live, signal)
     if (network === null) return { kind: 'unavailable', reason: 'attach_network_ambiguous' }

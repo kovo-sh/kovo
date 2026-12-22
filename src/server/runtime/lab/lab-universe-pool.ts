@@ -121,7 +121,9 @@ const settleAll = async (
  * minted (a partial mint stays recorded under the tuple id, so teardown drops every member of it), and a drop tries
  * every member and rejects with each failure. The tuple id is its first member's fork id.
  */
-function createTupleForker(members: readonly [LabUniverseForker, ...LabUniverseForker[]]): TupleForker {
+function createTupleForker(
+  members: readonly [LabUniverseForker, ...LabUniverseForker[]],
+): TupleForker {
   const [head] = members
   if (members.some(member => member.backend !== head.backend))
     throw new Error('lab universe members must share one fork backend')
@@ -146,7 +148,8 @@ function createTupleForker(members: readonly [LabUniverseForker, ...LabUniverseF
     async mint(forkId, signal) {
       const ids = idsOf(forkId)
       const conns: DbConnection[] = []
-      for (const [at, member] of members.entries()) conns.push(await member.mint(ids[at] ?? '', signal))
+      for (const [at, member] of members.entries())
+        conns.push(await member.mint(ids[at] ?? '', signal))
       const [first, ...rest] = conns
       if (first === undefined) throw new Error('lab universe tuple has no members')
       return [first, ...rest]

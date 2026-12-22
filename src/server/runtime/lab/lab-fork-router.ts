@@ -177,7 +177,10 @@ export type LabForkDbEnvRewrite =
 export type LabForkDbEnvLaunch = Exclude<LabForkDbEnvRewrite, { readonly kind: 'refused' }>
 
 /** Booted lab: each fork of the primary's volume-backed SQLite gets its own clone of `volume`. */
-export type LabForkSqliteVolumeClone = { readonly kind: 'volume_clone'; readonly volume: LabPrimaryVolume }
+export type LabForkSqliteVolumeClone = {
+  readonly kind: 'volume_clone'
+  readonly volume: LabPrimaryVolume
+}
 
 /** One live DB and its checked-out fork (index-aligned members of one universe tuple). */
 export interface LabForkDbPair {
@@ -224,8 +227,10 @@ export function rewriteForkDbEnv(input: {
     case 'postgres': {
       const pairs: PostgresForkPair[] = []
       for (const pair of input.pairs) {
-        if (pair.live.engine !== 'postgres' || pair.fork.engine !== 'postgres') return REFUSED_UNREWRITABLE
-        if (envDefaultsToDatabase([input.env, input.extraEnv], pair.live.database)) return REFUSED_UNREWRITABLE
+        if (pair.live.engine !== 'postgres' || pair.fork.engine !== 'postgres')
+          return REFUSED_UNREWRITABLE
+        if (envDefaultsToDatabase([input.env, input.extraEnv], pair.live.database))
+          return REFUSED_UNREWRITABLE
         pairs.push({ live: pair.live, fork: pair.fork.database })
       }
       const names = new Set(pairs.flatMap(p => [p.live.database, p.fork]))
@@ -570,15 +575,12 @@ export class LabForkRouter {
   async #startUniverse(runId: string, signal: AbortSignal): Promise<UniverseStart> {
     const { exec, universe } = this.#deps
     const discovery = await this.#deps.discover(runId, signal)
-    if (discovery.kind === 'gaps') return { kind: 'unavailable', reason: 'db_sibling_discovery_gap' }
+    if (discovery.kind === 'gaps')
+      return { kind: 'unavailable', reason: 'db_sibling_discovery_gap' }
     const { conns } = discovery
     const template = this.#deps.templateFor(runId)
     if (template === undefined) return { kind: 'unavailable', reason: 'no_lab_target' }
-    const selected = selectForkDbConnections(
-      conns,
-      template.runArgs.env,
-      template.runArgs.extraEnv,
-    )
+    const selected = selectForkDbConnections(conns, template.runArgs.env, template.runArgs.extraEnv)
     if (selected.kind === 'unavailable') return selected
     const { live } = selected
     const outcome = await universe.start(runId, live, exec, signal)
