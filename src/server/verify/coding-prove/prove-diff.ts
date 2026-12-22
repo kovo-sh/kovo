@@ -98,6 +98,27 @@ const DIFF_USAGE =
 
 const DIFF_KEYS = ['setup', 'observe', 'control', 'probe'] as const
 
+/**
+ * `kovo.prove` arm names a script passes to `kovo.diff` by mistake. They stay unknown keys (no alias): the refusal
+ * names the primitive that owns them so the caller switches in one turn.
+ */
+const PROVE_ONLY_ARM_KEYS: readonly string[] = ['before', 'after']
+const PROVE_ARMS_HINT =
+  'owner `before`/`after` reads are kovo.prove arms: kovo.prove({ before, after, ... }) ' +
+  '(kovo.diff takes one `observe` read for both)'
+
+/** Refuse `before`/`after` on `kovo.diff` with a pointer to `kovo.prove`, before the generic unknown-key refusal. */
+function rejectProveOnlyArms(raw: unknown): void {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return
+  const key = Object.keys(raw).find(k => PROVE_ONLY_ARM_KEYS.includes(k))
+  if (key === undefined) return
+  const allowed = [...DIFF_KEYS].sort().join(', ')
+  throw new ProveSandboxApiMisuseError(
+    `kovo.diff: unknown option "${key}" (allowed: ${allowed}); ${PROVE_ARMS_HINT}`,
+    DIFF_USAGE,
+  )
+}
+
 /** An attributed `kovo.diff` phase: the `kovo.bind` slot its one exchange is bound to. */
 type DiffArmLabel = 'control' | 'probe' | 'beforeRead' | 'afterRead'
 
@@ -416,6 +437,7 @@ export interface DiffResult {
 /** `kovo.diff(opts)`: see the module doc. */
 export function kovoDiffApi(deps: KovoDiffDeps): (raw: unknown) => Promise<DiffResult> {
   return raw => {
+    rejectProveOnlyArms(raw)
     const opts = primitiveOptions(raw, 'diff', DIFF_KEYS, DIFF_USAGE)
     const optional = (k: (typeof DIFF_KEYS)[number]): ScriptCallback | null => {
       const fn = opts[k]
