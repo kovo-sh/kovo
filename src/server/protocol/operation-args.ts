@@ -10,10 +10,12 @@ import { normalizePathTemplate } from '../core/url/path-shape.ts'
 import { inspectGraphqlRequestView, parseGraphqlOperationSelection } from './codecs/graphql.ts'
 import {
   decodeFormFields,
+  decodeMultipartEnvelope,
   hasMediaType,
   headerCI,
   isOversizedJsonText,
   isRecord,
+  MAX_JSON_PARSE_CHARS,
   multipartJsonField,
   parseJsonLoose,
   parseMultipartFields,
@@ -170,6 +172,19 @@ function rawGqlEnvs(v: ProtocolRequestView): unknown[] | null {
 /** Whether JSON wire text repeats an object key (lossless lexer); malformed text is left to the caller's own decode. */
 const repeatsWireJsonKey = (text: string): boolean =>
   parseWireJsonText(text).kind === 'duplicate_key'
+/**
+ * A REST `multipart/form-data` body decodes to the args `decodeRestRequest` reads only when its envelope is framed by the
+ * header-declared boundary, within the parse bound, and carries >= 1 part, every one named, none repeated in the body or
+ * shadowing a query arg (two readings, like a repeated form key). Anything else fails closed.
+ */
+function multipartArgsDecodable(v: ProtocolRequestView): boolean {
+  const body = v.bodyText
+  if (typeof body !== 'string' || body.length > MAX_JSON_PARSE_CHARS) return false
+  const env = decodeMultipartEnvelope(headerCI(v.headers, 'content-type'), body)
+  if (env?.boundarySource !== 'header' || env.parts.length === 0) return false
+  const named = env.parts.flatMap(p => (p.name === null ? [] : [[p.name, p.rawBody]]))
+  return named.length === env.parts.length && !decodeFormFields(named, v.query).dup
+}
 export function decodeRequestArgsMeta(
   req: ProtocolRequestInput,
   decoded: DecodedRequest,
@@ -198,6 +213,8 @@ export function decodeRequestArgsMeta(
       const s = raw.split('&').filter(Boolean)
       return ret(s.length > 0 && s.every(x => x.includes('=') && !BAD_PERCENT_RE.test(x)))
     }
+    if (typeof req.body === 'string' && hasMediaType(v.headers, 'multipart/form-data'))
+      return ret(multipartArgsDecodable(v))
     return ret(false)
   }
   if (decoded.transport === 'graphql') {
