@@ -34,15 +34,13 @@ import { sealedResponseHeaderValues } from '../src/server/kernel/support/object-
 import type { BindingExchange } from '../src/server/kernel/support/object-binding-types.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
-import type {
-  CodingProvePersonaInfo,
-  ProveHostCore,
-} from '../src/server/verify/coding-prove/prove-host-core.ts'
+import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { recordHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { tenancyBindingLedgerOf } from '../src/server/verify/coding-prove/prove-tenancy-kernel-input.ts'
 import type { AttestedExchangeRef, AttestedObjectId } from '../src/shared/brands.ts'
+import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4655'
 const CANARY = 'kovo_obr5_bracket_5e8a1c'
@@ -125,9 +123,7 @@ function hostLedger(hops: readonly Hop[]) {
   const exchanges = hops.map(exchangeOf)
   const state = { exchanges } as unknown as RoundState
   exchanges.forEach((x, i) => recordHostOrder(state, x.exchangeId, 10 * i + 1, 10 * i + 2))
-  const core = {
-    personaMap: new Map(['alice', 'bob'].map(id => [id, personaOf(id)])),
-  } as unknown as ProveHostCore
+  const core = testProveHostCore({ personas: ['alice', 'bob'].map(personaOf) })
   return tenancyBindingLedgerOf(core, state, {
     victimCanary: CANARY,
     victimSetup: exchanges[1],
@@ -461,7 +457,7 @@ function liveLedgerOf(c: CorpusCase): SealedHostBindingLedger {
   const state = { exchanges } as unknown as RoundState
   for (const x of exchanges) recordHostOrder(state, x.exchangeId, ...pin.hostOrder[x.exchangeId]!)
   const personas = c.personas.map(p => ({ ...personaOf(p.handle), tenant: p.tenant, role: p.role }))
-  const core = { personaMap: new Map(personas.map(p => [p.id, p])) } as unknown as ProveHostCore
+  const core = testProveHostCore({ personas })
   const setup = exchanges.find(x => x.exchangeId === 'setup')
   const hops = {
     victimCanary: E2E_CANARY,

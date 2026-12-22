@@ -30,6 +30,7 @@ import {
   freezeObservedAuthCustodyFacts,
 } from '../src/server/core/http/auth-custody-facts.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { roundMintedCanaries } from '../src/server/verify/coding-prove/prove-fact-exchange-views.ts'
@@ -462,14 +463,12 @@ function round(
     ...(h.role ? { roleTag: h.role } : {}),
     usedHandles: h.handles ?? [],
   }))
-  const core = {
+  const core = testProveHostCore({
     runId: 'run-c55-k2',
     targetOrigin: ORIGIN,
     kernel: createProveHostKernel(),
     evidence: { kind: 'recorded', factLog, recordedIds: new Set<string>() },
-    personaMap: new Map(),
-    onCounter: undefined,
-  } as unknown as ProveHostCore
+  })
   const canaries = [{ handle: HANDLE, kind: 'victimCanary', plaintext: C }]
   const state = {
     round: 1,
@@ -548,7 +547,10 @@ describe('C55-K2 settlement: identity_binding under the auth_state_machine route
   })
   test('a host custody gap (unobserved / digest-free custody, unbound fact log) is never a refutation', () => {
     const unbound = round(HOPS)
-    const core = { ...unbound.core, evidence: { kind: 'unbound' } } as unknown as ProveHostCore
+    const core: ProveHostCore = {
+      ...unbound.core,
+      evidence: { kind: 'unbound', reason: 'test_no_fact_log' },
+    }
     const gaps = [
       [settle(HOPS, new HostFactLog()), 'principal_custody_unattested'],
       [settle(HOPS, custodyLog([])), 'principal_custody_unattested'],

@@ -13,11 +13,17 @@ import type { PersonaAuthCustody } from '../../src/server/boundary/transport/per
 import { sharedPrincipalAddressedAmong } from '../../src/server/boundary/transport/persona-principal-vetoes.ts'
 import type { RuntimeHttpRequest } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import type { RecordedRequestExchange } from '../../src/server/core/ports/recorded-exchange.ts'
+import { HostFactLog } from '../../src/server/host-fact-log.ts'
 import { createKernel } from '../../src/server/kernel/index.ts'
-import type {
-  CodingProvePersonaInfo,
-  ProveOriginQuiescePort,
+import {
+  buildProveHostCore,
+  type CodingProveHostOptions,
+  type CodingProvePersonaInfo,
+  type ProveHostCore,
+  type ProveKernelSnapshotPort,
+  type ProveOriginQuiescePort,
 } from '../../src/server/verify/coding-prove/prove-host-core.ts'
+import type { RecordedProveExchange } from '../../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   NO_ROLE_DENIAL_WITNESSES,
   NO_SESSION_JARS,
@@ -68,6 +74,89 @@ export function barrierQuiescePort(
     snapshot: leaseToken => barrier.snapshotLease(leaseToken),
     holdDeadline: leaseToken => barrier.holdDeadlineMs(leaseToken),
     assignmentOf: () => workerId,
+  }
+}
+
+/** The loopback origin a core-only test's prove host targets when the round's exchanges name no other. */
+export const TEST_PROVE_ORIGIN = 'http://127.0.0.1:9'
+
+/** A prove send bound to no wire: a core-only test settles recorded exchanges and must never dispatch a hop. */
+const noWireProveSend: CodingProveHostOptions['send'] = async () => {
+  throw new Error('test prove core: no wire transport bound (settle recorded exchanges only)')
+}
+
+/**
+ * The ONE canonical typed test `ProveHostCore`: the production `buildProveHostCore` over {@link proveHostTestPorts}
+ * (explicit `unavailable` / `unbound` ports), no personas, a wire-less send and {@link TEST_PROVE_ORIGIN}; a test binds
+ * any host option by overriding it (`personas`, `evidence`, `kernelSnapshots`, `onCounter`, ...). Never a hand-rolled
+ * partial core cast through `unknown`: every member a settlement reads is the real run-scoped state.
+ */
+export function testProveHostCore(opts: Partial<CodingProveHostOptions> = {}): ProveHostCore {
+  return buildProveHostCore({
+    runId: 'test-run',
+    targetOrigin: TEST_PROVE_ORIGIN,
+    send: noWireProveSend,
+    personas: [],
+    ...proveHostTestPorts(),
+    ...opts,
+  })
+}
+
+/** An authenticated test persona with no attested routing headers (the grant projection's `{}`). */
+export function testProvePersona(
+  id: string,
+  tenant: string | null,
+  role: string | null = 'member',
+): CodingProvePersonaInfo {
+  return { id, tenant, role, authenticated: true, routingHeaders: {} }
+}
+
+/**
+ * A `recorded` evidence binding over a REAL `HostFactLog` that sealed every round exchange except `unsealed` (the
+ * host-recorded request / response planes of each hop, attributed to its actor persona).
+ */
+export function sealedRoundEvidence(
+  exchanges: readonly RecordedProveExchange[],
+  unsealed: ReadonlySet<string> = new Set(),
+): Extract<ProveEvidenceBinding, { readonly kind: 'recorded' }> {
+  const factLog = new HostFactLog()
+  const recordedIds = new Set<string>()
+  for (const ex of exchanges) {
+    if (unsealed.has(ex.exchangeId)) continue
+    factLog.recordExchange({
+      exchangeId: ex.exchangeId,
+      method: ex.method,
+      origin: ex.origin,
+      pathAndQuery: ex.pathAndQuery,
+      status: ex.status,
+      requestHeaders: ex.requestHeaders,
+      rawRequestBody: ex.requestBody ?? null,
+      responseHeaders: ex.responseHeaders,
+      rawResponseBody: ex.responseBody,
+      actor: ex.actorPersona,
+    })
+    recordedIds.add(ex.exchangeId)
+  }
+  return { kind: 'recorded', factLog, recordedIds }
+}
+
+type BoundKernelSnapshotTaps = Omit<
+  Extract<ProveKernelSnapshotPort, { readonly kind: 'bound' }>,
+  'kind'
+>
+
+/** A `bound` Kernel-Input Snapshot port: the taps a test observes, every other tap a no-op (never persisted). */
+export function boundKernelSnapshotTestPort(
+  taps: Partial<BoundKernelSnapshotTaps>,
+): ProveKernelSnapshotPort {
+  return {
+    kind: 'bound',
+    onRbacKernel: () => undefined,
+    onTenancyCanaryEvaluated: () => undefined,
+    onHeaderContractEvaluated: () => undefined,
+    onCausalProofEvaluated: () => undefined,
+    onScenarioOracleEvaluated: () => undefined,
+    ...taps,
   }
 }
 

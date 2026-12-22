@@ -17,7 +17,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import { settleExploreAutoMatrix } from '../src/server/verify/coding-prove/prove-explore-auto-matrix.ts'
 import { ExploreReplayLedger } from '../src/server/verify/coding-prove/wire-replay-matrix.ts'
@@ -50,19 +50,16 @@ import { unarmedControlGapOf } from '../src/server/verify/coding-prove/prove-sen
 import { tenancyRejectFactsOf } from '../src/server/verify/coding-prove/prove-tenancy-reject-facts.ts'
 import { settleXffRateLimitRound } from '../src/server/verify/coding-prove/prove-xff-ratelimit-route.ts'
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
+import { testProveHostCore, testProvePersona } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 
-const core = {
+const core = testProveHostCore({
   runId: 'run-witness-families',
+  targetOrigin: ORIGIN,
   evidence: { kind: 'unbound', reason: 'fact_log_unbound' },
-  personaMap: new Map([
-    ['alice', { id: 'alice', authenticated: true, tenant: 't1', role: 'member' }],
-    ['bob', { id: 'bob', authenticated: true, tenant: 't2', role: 'member' }],
-  ]),
-  attestedCredentials: new Map(),
-  kernel: {},
-} as unknown as ProveHostCore
+  personas: [testProvePersona('alice', 't1'), testProvePersona('bob', 't2')],
+})
 
 let seq = 0
 function ex(
@@ -158,11 +155,13 @@ describe('role_slot_gap', () => {
     const two = [ex('baseline'), ex('baseline'), ex('spoofed')]
     const gap = contractRoleSlotGap(['alice'], two, modes, { baseline: 3 })
     assert.deepEqual(gap?.missing, ['baseline', 'spoofedFollowUp', 'postSpoofControl'])
-    const recorded = {
-      ...core,
-      evidence: { kind: 'recorded', factLog: {}, recordedIds: new Set() },
-    }
-    const out = settleXffRateLimitRound(recorded as unknown as ProveHostCore, roundState(two), {
+    const recorded = testProveHostCore({
+      runId: 'run-witness-families',
+      targetOrigin: ORIGIN,
+      evidence: { kind: 'recorded', factLog: new HostFactLog(), recordedIds: new Set() },
+      personas: [testProvePersona('alice', 't1'), testProvePersona('bob', 't2')],
+    })
+    const out = settleXffRateLimitRound(recorded, roundState(two), {
       oracle: 'xff_ratelimit_bypass',
       mode: 'xff_bypass',
       script: '',

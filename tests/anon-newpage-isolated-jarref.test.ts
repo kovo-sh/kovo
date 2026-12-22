@@ -27,6 +27,7 @@ import type {
 } from '../src/server/boundary/browser/scoped-browser-live-page-types.ts'
 import { HOP_LEASE_ONLY, type WireTapBrokerScope } from '../src/server/boundary/browser/wire-tap.ts'
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { OriginQuiesceBarrierRegistry } from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type {
   BrokerHttpRequest,
@@ -36,9 +37,9 @@ import type {
 import { createHostVerifiedExchangeWitness } from '../src/server/kernel/index.ts'
 import { liveArmBindingError } from '../src/server/kernel/support/redirect-live-nav.ts'
 import type { WitnessedWireExchange } from '../src/server/kernel/wire-leaves.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { openPlaywrightRoundRecorder } from '../src/server/verify/coding-prove/prove-playwright-round-recorder.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { barrierQuiescePort, testProveHostCore } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'https://app.anon-jar.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -97,10 +98,11 @@ function harness() {
 
 /** The real round tap of a structural proof round keyed under `ASSIGNMENT`. */
 function roundTap(): LiveRoundTap {
-  const core = {
+  const core = testProveHostCore({
     runId: RUN,
-    originQuiesce: { kind: 'bound', assignmentOf: () => ASSIGNMENT },
-  } as unknown as ProveHostCore
+    targetOrigin: ORIGIN,
+    originQuiesce: barrierQuiescePort(new OriginQuiesceBarrierRegistry().forRun(RUN), ASSIGNMENT),
+  })
   const state = { session: 'r1:3', exchanges: [], seq: 0 } as unknown as RoundState
   return openPlaywrightRoundRecorder(core, state)
 }

@@ -10,8 +10,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { TIMING_DOSE_DEADLINE_CEILING_RATIO } from '../src/server/run-safety-budgets.ts'
-import { DEFAULT_PROVE_DIALECTS_CATALOG } from '../src/server/verify/coding-prove/prove-dialects-catalog.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import {
   nonAuthzMintLedgerOf,
   roundMintApi,
@@ -31,6 +29,7 @@ import {
   timingDoseSchedulePlan,
 } from '../src/server/verify/coding-prove/prove-timing-dose-budget.ts'
 import { settleTimingDose } from '../src/server/verify/coding-prove/prove-timing-dose-settlement.ts'
+import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 
 const RESCALED = 'coding_prove.timing_dose.unit_rescaled'
 /** A shuffled `0 / u / 2u` block order (6 blocks, like the host mint), fixed so order preservation is checkable. */
@@ -83,10 +82,7 @@ describe('timingDoseRescaledSchedule', () => {
 })
 
 const ORIGIN = 'http://127.0.0.1:4100'
-const core = {
-  runId: 'run-abn-live-timing-rescale',
-  catalog: DEFAULT_PROVE_DIALECTS_CATALOG,
-} as unknown as ProveHostCore
+const core = testProveHostCore({ runId: 'run-abn-live-timing-rescale', targetOrigin: ORIGIN })
 
 function roundState(): RoundState {
   return {

@@ -45,10 +45,7 @@ import {
 import type { CausalArm } from '../src/server/verify/coding-prove/prove-arm-plan.ts'
 import { settleCanarylessCausalWrite } from '../src/server/verify/coding-prove/prove-canaryless-write-settlement.ts'
 import { brokerControlFirstWriteArms } from '../src/server/verify/coding-prove/prove-control-first-arms.ts'
-import type {
-  CodingProvePersonaInfo,
-  ProveHostCore,
-} from '../src/server/verify/coding-prove/prove-host-core.ts'
+import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { PreProbeHop } from '../src/server/verify/coding-prove/prove-pre-probe-arms.ts'
 import { completeRbacCausalArms } from '../src/server/verify/coding-prove/prove-rbac-arm-broker.ts'
 import type { RbacMemberAlivePort } from '../src/server/verify/coding-prove/prove-rbac-cutover-wiring.ts'
@@ -66,6 +63,11 @@ import {
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import {
+  boundKernelSnapshotTestPort,
+  boundRoleWitnessTestPort,
+  testProveHostCore,
+} from './helpers/prove-host-test-ports.ts'
 
 const TENANT = 'tenant-a'
 // The pulse11 fixture entity: its read template is object-unscoped, so Galois calibration admits its `403`.
@@ -626,13 +628,11 @@ describe('(6) CONTROL_FIRST on an owner-canary round', () => {
       settlementIntent: { kind: 'tenancy', mode: 'write' },
     } as unknown as RoundState
     const counters: string[] = []
-    const core = {
-      personaMap: new Map(PERSONAS.map(p => [p.id, p])),
-      hostPersonaSessions: new Map(),
-      attestedCredentials: new Map(),
+    const core = testProveHostCore({
+      personas: PERSONAS,
       evidence: { kind: 'unbound', reason: 'test' },
-      onCounter: (name: string) => counters.push(name),
-    } as unknown as ProveHostCore
+      onCounter: name => void counters.push(name),
+    })
     const sent: CausalArm[] = []
     const dispatch = async (arm: CausalArm) => {
       sent.push(arm)
@@ -840,16 +840,18 @@ async function rebracketRound(t: TestContext, twin: RebracketTwin) {
     settlementIntent: { kind: 'tenancy', mode: 'write' },
   } as unknown as RoundState
   const counters: string[] = []
-  const core = {
-    personaMap: new Map([...PERSONAS_7, ANON_7].map(p => [p.id, p])),
-    hostPersonaSessions: new Map(),
-    attestedCredentials: new Map(),
+  const core = testProveHostCore({
+    personas: [...PERSONAS_7, ANON_7],
     evidence: { kind: 'recorded', factLog: log, recordedIds: new Set() },
-    roleWitnesses: { kind: 'bound', witnesses: () => [], dispatchOrderOf: () => null },
+    getRoleDenialWitnesses: boundRoleWitnessTestPort(
+      () => [],
+      () => null,
+      () => null,
+    ),
     kernel: createKernel(),
-    kernelSnapshots: { kind: 'bound', onCausalProofEvaluated: () => {} },
-    onCounter: (name: string) => counters.push(name),
-  } as unknown as ProveHostCore
+    kernelSnapshots: boundKernelSnapshotTestPort({}),
+    onCounter: name => void counters.push(name),
+  })
   await send('peer', 'PATCH', '/api/records/7302', { title: 'peer-own-2' })
   await send('owner', 'GET', SEED_ITEM, undefined, 'beforeRead')
   await send('attacker', 'PATCH', SEED_ITEM, { title: mintSlug(state) }, 'probe')
