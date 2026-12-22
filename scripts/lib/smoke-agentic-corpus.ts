@@ -173,7 +173,9 @@ export function loadCorpus(path: string): LoadedCorpus {
     } else if (isAssessorKind(archetype.assessor)) {
       loaded.direct.push({ ...archetype, assessor: archetype.assessor })
     } else {
-      fail(`corpus ${path} archetype '${archetype.id}' has unknown assessor '${archetype.assessor}'`)
+      fail(
+        `corpus ${path} archetype '${archetype.id}' has unknown assessor '${archetype.assessor}'`,
+      )
     }
   }
   return loaded
