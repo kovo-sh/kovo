@@ -6,8 +6,8 @@
 //            and `RUN --mount=...,from=<image>` references, after `ARG` / compose `build.args` substitution; stage
 //            names, `scratch`, the lab's own named contexts and images another lab service builds are not pulled.
 //            A reference must resolve from the Dockerfile text or a non-secret build arg: one using a build arg whose
-//            value comes from `.kovo/.env` is refused, since the boot output lists what was pulled. A Dockerfile the
-//            repo does not hold (a remote context, a missing file) pulls nothing: its build reports the problem
+//            value holds a `.kovo/.env` value, or an image context that does, is refused, since the boot output lists
+//            what was pulled. A Dockerfile the repo does not hold (a remote context, a missing file) pulls nothing: its build reports the problem
 //   pull     `docker pull <ref>` through the engine
 //   export   `docker save` into `<kovo home>/lab-images/<project>/`, unpacked into an OCI layout (the engine's images are
 //            not the builder's: the docker-container driver keeps its own store)
@@ -280,14 +280,26 @@ export function planBaseImages(model, { root, hostRoot, secrets }) {
       uses[name] = []
       continue
     }
+    // An image context the lab file names is pulled and its registry listed in the boot output: none may carry a secret.
+    for (const named of Object.values(contexts)) {
+      if (typeof named !== 'string' || !named.startsWith(DOCKER_IMAGE_CONTEXT)) continue
+      const secret = secrets.find(s => s.value !== '' && named.includes(s.value))
+      if (secret !== undefined)
+        return refuse(
+          `${name}'s \`build.additional_contexts\` names a docker-image:// reference holding the value of ${secret.name} ` +
+            'from .kovo/.env. Kovo pulls base images before the sealed build and lists their registries in the boot output, ' +
+            'so an image context may not use a secret: give the image reference in the lab file directly',
+        )
+    }
     const found = dockerfileBaseImages(text, /** @type {Record<string, unknown>} */ (build.args ?? {}))
     if (found.kind === 'unresolved')
       return refuse(`${shown} line ${found.line}: ${found.reason}. Give it a value in the Dockerfile or in the lab file's \`build.args\``)
     /** @type {BaseImageUse[]} */
     const own = []
     for (const image of found.images) {
-      // A secret reaches the reference directly or through ARG defaults (`ARG IMAGE=${REG}/app`, `FROM ${IMAGE}`).
-      const leaked = image.args.flatMap(lineage).find(a => a.from === 'build_args' && secrets.some(s => s.value !== '' && s.value === a.value))
+      // A secret reaches the reference directly, interpolated into a longer build arg value (`REG=https://${TOKEN}@reg`),
+      // or through ARG defaults (`ARG IMAGE=${REG}/app`, `FROM ${IMAGE}`).
+      const leaked = image.args.flatMap(lineage).find(a => a.from === 'build_args' && secrets.some(s => s.value !== '' && a.value.includes(s.value)))
       if (leaked !== undefined)
         return refuse(
           `${shown} line ${image.line}: the image reference uses the build arg ${leaked.name}, whose value comes from ` +
