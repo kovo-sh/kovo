@@ -273,3 +273,10 @@ export interface RequestMutationHost {
     headers?: Record<string, string>,
   ): JsonRpcInspection
 }
+
+/**
+ * `matchedRule` of an explicit-denylist hit on one path prefix (the origin stays reachable). Every other
+ * `explicit_denylist` rule (`explicit_denylist:origin:<origin>`, redirect-hop `explicit_denylist`) is origin-wide or
+ * unscoped, so callers that keep walking an origin past a denial must match this exact rule and fail closed otherwise.
+ */
+export const EXPLICIT_DENYLIST_PATH_RULE = 'explicit_denylist:path'

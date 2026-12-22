@@ -31,6 +31,7 @@ import type {
   GrantApprovalContext,
   RequestAdmissionEngineOptions,
 } from './request-admission-types.ts'
+import { EXPLICIT_DENYLIST_PATH_RULE } from './request-admission-types.ts'
 import type { AdmissionGrant } from './request-admission.ts'
 import type { AdmitInternalOptions, RequestAdmitHost } from './request-admission-admit-stages.ts'
 import { scopeDenialReasonCode } from './request-admission-admit-stages.ts'
@@ -86,7 +87,7 @@ export function checkExplicitDenylist(
     }
     if (isRouteDenylisted(pseudoPolicy, pathAndQuery)) {
       return {
-        matchedRule: 'explicit_denylist:path',
+        matchedRule: EXPLICIT_DENYLIST_PATH_RULE,
         reason: `Route ${pathAndQuery} is explicitly denylisted.`,
       }
     }
