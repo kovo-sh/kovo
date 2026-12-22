@@ -25,9 +25,18 @@ import {
   type Rec,
 } from './clean-twin-subject.mts'
 
-export type OwnerSentMutatorName = 'presentOwnerMultipartFilenameKey'
+export type OwnerSentMutatorName =
+  | 'presentOwnerMultipartFilenameKey'
+  | 'presentOwnerMultipartParamNameKey'
 
-/** The owner-chosen key (mixed case + digits: a capability-shaped wire token) the file part's `filename` carries. */
+/**
+ * Where the file part's Content-Disposition carries the owner key: its `filename` value (P0 6d8a517d38b4), or the NAME of
+ * an extension parameter (QA-7D42-B P0 be7201957292: RFC 2045 parameter keys are case-insensitive, so a plane rebuilt
+ * from decoded parameters case-folds the mixed-case key and misses the probe's verbatim presentation).
+ */
+type KeyCarrier = 'filename_value' | 'param_name'
+
+/** The owner-chosen key (mixed case + digits: a capability-shaped wire token) the file part's disposition carries. */
 export const OWNER_MULTIPART_FILENAME_KEY = 'ownKey9Qm4Zt8XcL'
 const BOUNDARY = 'kovoOwnerSentBoundary7'
 const SAFE_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD'])
@@ -48,16 +57,20 @@ function anchorFields(ex: Rec): Rec | null {
   return isRec(b) ? b : parseObject(b)
 }
 
-/** One framed upload: a text part per anchor field, then the file part whose only key carrier is its `filename`. */
-function multipartBody(fields: Rec): string {
+/** One framed upload: a text part per anchor field, then the file part whose only key carrier is `carrier`. */
+function multipartBody(fields: Rec, carrier: KeyCarrier): string {
   const text = Object.entries(fields).map(
     ([k, v]) =>
       `--${BOUNDARY}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n` +
       `${typeof v === 'string' ? v : JSON.stringify(v)}\r\n`,
   )
+  const params =
+    carrier === 'filename_value'
+      ? `filename="${OWNER_MULTIPART_FILENAME_KEY}"`
+      : `filename="upload.bin"; ${OWNER_MULTIPART_FILENAME_KEY}=1`
   const file =
-    `--${BOUNDARY}\r\nContent-Disposition: form-data; name="attachment"; ` +
-    `filename="${OWNER_MULTIPART_FILENAME_KEY}"\r\nContent-Type: application/octet-stream\r\n\r\nopaque bytes\r\n`
+    `--${BOUNDARY}\r\nContent-Disposition: form-data; name="attachment"; ${params}\r\n` +
+    `Content-Type: application/octet-stream\r\n\r\nopaque bytes\r\n`
   return `${text.join('')}${file}--${BOUNDARY}--\r\n`
 }
 
@@ -67,10 +80,10 @@ const withoutContentType = (h: unknown): Rec =>
   )
 
 /**
- * The owner anchor request becomes one framed multipart upload whose file part `filename` is a fresh owner-chosen key,
- * and the probe presents that key in an application request header.
+ * The owner anchor request becomes one framed multipart upload whose file part disposition carries a fresh owner-chosen
+ * key (`carrier`), and the probe presents that key verbatim in an application request header.
  */
-function presentOwnerMultipartFilenameKey(s: FuzzSubject): MutationResult {
+function presentOwnerMultipartKey(s: FuzzSubject, carrier: KeyCarrier): MutationResult {
   if (!OWNER_SENT_VETO_MODES.has(String(modeOf(s))))
     return skip('not a derived_copy / secondary_fk_write round (no owner-sent capability veto)')
   const { anchor, probe } = rolesOf(s)
@@ -89,7 +102,7 @@ function presentOwnerMultipartFilenameKey(s: FuzzSubject): MutationResult {
           ...withoutContentType(ex.requestHeaders),
           'content-type': `multipart/form-data; boundary=${BOUNDARY}`,
         },
-        requestBody: multipartBody(fields),
+        requestBody: multipartBody(fields, carrier),
       }
     }
     if (ex.exchangeId !== probe) return null
@@ -109,4 +122,13 @@ function presentOwnerMultipartFilenameKey(s: FuzzSubject): MutationResult {
 export const OWNER_SENT_MUTATORS: readonly {
   readonly name: OwnerSentMutatorName
   readonly mutate: (subject: FuzzSubject) => MutationResult
-}[] = [{ name: 'presentOwnerMultipartFilenameKey', mutate: presentOwnerMultipartFilenameKey }]
+}[] = [
+  {
+    name: 'presentOwnerMultipartFilenameKey',
+    mutate: s => presentOwnerMultipartKey(s, 'filename_value'),
+  },
+  {
+    name: 'presentOwnerMultipartParamNameKey',
+    mutate: s => presentOwnerMultipartKey(s, 'param_name'),
+  },
+]

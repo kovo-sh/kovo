@@ -15,8 +15,8 @@ export interface MultipartPart {
   readonly partContentType?: string
   /**
    * Every part header value the sender chose except the `Content-Disposition` field `name` (a field name is schema, like a
-   * JSON object key): each other header line verbatim, the disposition type, and each other disposition parameter as
-   * `key=value` (`filename`, RFC 5987 `filename*`, any extension parameter).
+   * JSON object key), all verbatim wire text (never case-folded or unescaped): each other header line, the disposition
+   * type, and each other disposition parameter segment (`filename`, RFC 5987 `filename*`, any extension parameter).
    */
   readonly headerValues: readonly string[]
 }
@@ -39,12 +39,20 @@ export function multipartBoundaryOf(
   return resolveBoundary(contentType, body)?.boundary ?? null
 }
 
+/** One RFC 2045 header parameter: its decoded `value` (quoted-string unescaped) and its verbatim `raw` wire segment. */
+interface HeaderParam {
+  readonly value: string
+  /** The `key[=value]` segment exactly as sent (key case, quotes and escapes kept): a veto plane, never case-folded. */
+  readonly raw: string
+}
+
 /**
- * RFC 2045 `;` parameters after a header's first value (keys lower-cased, quoted-string aware). `null` when ambiguous across
- * server parsers: an unterminated quote, junk after a quoted value, whitespace / `"` in a token, or a repeated key.
+ * RFC 2045 `;` parameters after a header's first value (keys lower-cased, quoted-string aware; each keeps its verbatim
+ * segment). `null` when ambiguous across server parsers: an unterminated quote, junk after a quoted value, whitespace /
+ * `"` in a token, or a repeated key.
  */
-function headerParams(v: string): Map<string, string> | null {
-  const out = new Map<string, string>()
+function headerParams(v: string): Map<string, HeaderParam> | null {
+  const out = new Map<string, HeaderParam>()
   for (let i = v.indexOf(';'); i >= 0 && i < v.length;) {
     let j = i + 1,
       val = ''
@@ -73,7 +81,7 @@ function headerParams(v: string): Map<string, string> | null {
       }
     }
     if (key && out.has(key)) return null
-    if (key) out.set(key, val)
+    if (key) out.set(key, { value: val, raw: v.slice(i + 1, j).trim() })
     i = j
   }
   return out
@@ -83,7 +91,7 @@ function resolveBoundary(
   contentType: string | undefined,
   body: string | undefined,
 ): Pick<MultipartEnvelope, 'boundary' | 'boundarySource'> | null {
-  const declared = headerParams(contentType ?? '')?.get('boundary')
+  const declared = headerParams(contentType ?? '')?.get('boundary')?.value
   if (declared && declared.length <= 200) return { boundary: declared, boundarySource: 'header' }
   const dash = body ? body.indexOf('--') : -1,
     nl = dash >= 0 ? body!.indexOf('\n', dash) : -1
@@ -113,7 +121,7 @@ function decodePart(chunk: string, eol: string): MultipartPart | null {
     headerSeparator = useLf ? '\n\n' : '\r\n\r\n'
   if (at < 0) return null
   const rawHeaders = chunk.slice(0, at)
-  let cd: Map<string, string> | null | undefined, partContentType: string | undefined
+  let cd: Map<string, HeaderParam> | null | undefined, partContentType: string | undefined
   const headerValues: string[] = []
   for (const line of rawHeaders.split(/\r?\n/)) {
     const colon = line.indexOf(':'),
@@ -127,12 +135,14 @@ function decodePart(chunk: string, eol: string): MultipartPart | null {
     // A repeated disposition (parsers disagree on first- vs last-wins) or an unparseable one makes the part ambiguous.
     if (cd !== undefined || (cd = headerParams(v)) === null) return null
     headerValues.push(v.split(';', 1)[0] ?? '')
-    for (const [k, pv] of cd) if (k !== 'name') headerValues.push(`${k}=${pv}`)
+    // Verbatim segments (QA-7D42-B P0 be7201957292): a parameter rebuilt from its lower-cased key / unescaped value would
+    // case-fold an owner-chosen token the prober then presents exactly as sent.
+    for (const [k, p] of cd) if (k !== 'name') headerValues.push(p.raw)
   }
   // RFC 5987 `name*` is decoded by some server parsers and ignored by others: the field name is ambiguous.
   if (cd && [...cd.keys()].some(k => k.startsWith('name*'))) return null
-  const name = cd?.get('name') ?? null,
-    filename = cd?.get('filename') ?? cd?.get('filename*')
+  const name = cd?.get('name')?.value ?? null,
+    filename = (cd?.get('filename') ?? cd?.get('filename*'))?.value
   return {
     rawHeaders,
     headerSeparator,

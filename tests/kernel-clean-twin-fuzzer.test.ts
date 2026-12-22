@@ -180,6 +180,7 @@ type CoreMutatorName = Exclude<
   | R305MutatorName
   | 'frameAlgebraicEvalSlotLeaf'
   | 'presentOwnerMultipartFilenameKey'
+  | 'presentOwnerMultipartParamNameKey'
 >
 type Signals<N extends MutatorName> = Readonly<Record<N, (s: FuzzSubject) => boolean>>
 
