@@ -31,6 +31,7 @@ import {
 } from '../sandbox/container-supervisor-reaper.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import { discoverKovoLabDbConnections } from './lab-db-scope-kovo.ts'
+import { envDefaultsToDatabase, POSTGRES_ENV_SLOTS } from './lab-fork-pg-env-slots.ts'
 import { buildLabContainerRunArgs } from './lab-proxy-container-args.ts'
 import type { LabContainerRunArgsInput } from './lab-proxy-container-args.ts'
 import {
@@ -254,19 +255,6 @@ function carriesComponent(value: string, name: string): boolean {
   return false
 }
 
-/**
- * Env slots whose meaning is fixed by spec: the libpq env vars (`PGDATABASE` / `PGUSER` / `PGPASSWORD`) and the
- * official postgres image's init vars (`POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD`).
- */
-const POSTGRES_ENV_SLOTS: ReadonlyMap<string, 'database' | 'credential'> = new Map([
-  ['PGDATABASE', 'database'],
-  ['POSTGRES_DB', 'database'],
-  ['PGUSER', 'credential'],
-  ['PGPASSWORD', 'credential'],
-  ['POSTGRES_USER', 'credential'],
-  ['POSTGRES_PASSWORD', 'credential'],
-])
-
 type PostgresEnvValue =
   | { readonly kind: 'unchanged' }
   | { readonly kind: 'rewritten'; readonly value: string }
@@ -325,7 +313,8 @@ function rewritePostgresEnvValue(
     switch (POSTGRES_ENV_SLOTS.get(key)) {
       case 'database':
         return { kind: 'rewritten', value: target }
-      case 'credential':
+      case 'user':
+      case 'password':
         return { kind: 'unchanged' }
       case undefined:
         break
@@ -361,7 +350,11 @@ export function rewriteForkDbEnv(input: {
     case 'mariadb':
       return { kind: 'refused', reason: 'db_env_unrewritable' }
     case 'postgres': {
-      if (fork.engine !== 'postgres') return { kind: 'refused', reason: 'db_env_unrewritable' }
+      if (
+        fork.engine !== 'postgres' ||
+        envDefaultsToDatabase([input.env, input.extraEnv], live.database)
+      )
+        return { kind: 'refused', reason: 'db_env_unrewritable' }
       rewrite = (key, value) => rewritePostgresEnvValue(key, value, live, fork.database)
       break
     }
@@ -447,7 +440,7 @@ export type LabPrimaryDbSelection =
 /**
  * The ONE live DB a fork redirects. A single discovered DB is it. Several are narrowed only when every one is
  * Postgres and exactly one is reached by the primary's env (dry-running the env rewrite per DB, by its spec-exact
- * URL / conninfo / env-slot database components): the others are then provably unnamed by the env, so redirecting
+ * URL / conninfo / env-slot database components, or the libpq user-named default database): the others are then provably unnamed by the env, so redirecting
  * the selected one leaves no env value reaching any other discovered live DB. Zero or several reached, or any
  * non-Postgres DB among several (a code-configured SQLite file is reachable without any env value): ambiguous.
  */
@@ -463,7 +456,12 @@ export function selectPrimaryDbConnection(
   for (const conn of conns) {
     if (conn.engine !== 'postgres')
       return { kind: 'unavailable', reason: 'db_connections_ambiguous' }
-    if (envReachesPostgres(env, conn) || envReachesPostgres(extraEnv, conn)) reached.push(conn)
+    if (
+      envReachesPostgres(env, conn) ||
+      envReachesPostgres(extraEnv, conn) ||
+      envDefaultsToDatabase([env, extraEnv], conn.database)
+    )
+      reached.push(conn)
   }
   const [only] = reached
   return reached.length === 1 && only !== undefined
