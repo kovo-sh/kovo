@@ -11,7 +11,7 @@ meaningful changed and stays **100% silent on green**.
 
 > State (outside repo, atomic write; corrupt ledger exits `2`, never overwritten):
 > `~/.config/kovo/bug-hunt-ledger.json` (`KOVO_STATE_DIR`, `--ledger`) & `~/.config/kovo/main-red.lock` (`KOVO_GATE_STATE_DIR`, `--red-lock`).
-> Full manifest JSON, lens contracts, prosecutor/proof passes & CLI commands: **[`reference.md`](reference.md)**.
+> Full manifest JSON, lens contracts, proof-lens & CLI commands: **[`reference.md`](reference.md)**.
 
 ## Step 1 — `$0` diff-gate
 
@@ -38,8 +38,7 @@ git log --no-merges --format='%h %s' <range> -- src scripts packages worker > "$
 git diff -w <range> -- <shard-paths> ':!**/*.test.*' ':!tests' > "$SCRATCH/delta-shard-<id>.diff"
 ```
 
-Dispatch **Lens A (`deltaShards`) with `--pool remote`**, giving each shard job `"attach": ["$SCRATCH/delta-commits.txt", "$SCRATCH/delta-shard-<id>.diff"]` (remote workers cannot see untracked scratch files) alongside the `--pool auto` `--dag` batch
-([`reference.md` §2](reference.md#2-batch-manifest--lens-prompt-contract)) while running Lens D locally (`$0`).
+Dispatch per the Pool column below ([`reference.md` §2](reference.md#2-batch-manifest--lens-prompt-contract)); each Lens A job sets `"attach": ["$SCRATCH/delta-commits.txt", "$SCRATCH/delta-shard-<id>.diff"]` because remote workers cannot see untracked scratch files.
 
 | Lens                 | Pool                         | Scope                                                                                                                              |
 | :------------------- | :--------------------------- | :--------------------------------------------------------------------------------------------------------------------------------- |

@@ -9,8 +9,6 @@ description: >-
 
 # Merge Train CI Skill
 
-Use in the Merge Ops room (`@merge-ops`) only.
-
 ## 0. Mission & invariants
 
 Maximise **landed commits/hour** and minimise **enqueue→land latency** without ever trading these invariants:
@@ -94,8 +92,7 @@ Publish them on the merge-train dashboard artifact (live, refreshed from the que
 - **Async review outage:** a `REVIEWER_AUTH_OUTAGE` line (state in `<gate state>/post-merge-review-health.json`, also
   in the P0 log) means reviewer auth is failing for every async review: restore reviewer login first; only one probe
   review runs until a verdict prints `REVIEWER_AUTH_RECOVERED` and drains the backlog.
-- **Code refs:** `scripts/merge-queue-daemon.mjs` (`acquireQueueLock`, `--status`, `--fast-lane`) and
-  `scripts/lib/merge-train-queue.mjs`.
+- **Code refs:** `scripts/merge-queue-daemon.mjs` (`--status`, `--fast-lane`), `scripts/lib/merge-train-consumer-flock.mts` (`acquireConsumerFlock`), `scripts/lib/merge-train-stall.mts` and `scripts/lib/merge-train-queue.mjs`.
 
 ## 4. Improve loop (continuous)
 
