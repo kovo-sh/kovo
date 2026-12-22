@@ -318,11 +318,13 @@ test('M2.1 session jar isolation: regex BVA, LRU caps, origin/path/secure scopin
     // untouched jar cookies are merged in. Neither value may leak into the exchange result.
     await broker.executeHttp({
       hopCustody: 'host_choreography',
-      origin: fx1.origin, method: 'GET', pathAndQuery: '/vault-collision', persona: 'vault_cookie', session: 'jar-vault', runId, assignmentId }, grant, sig)
+      origin: fx1.origin, method: 'GET', pathAndQuery: '/vault-collision', persona: 'vault_cookie', session: 'jar-vault', runId,
+        assignmentId }, grant, sig)
     assert.ok(String(fx1.requests.at(-1)?.headers.cookie ?? '').includes('VAULT_AUTHORITATIVE_777'), 'Vault credential must seed the first persona request')
     const vaultEx = await broker.executeHttp({
       hopCustody: 'host_choreography',
-      origin: fx1.origin, method: 'GET', pathAndQuery: '/echo', persona: 'vault_cookie', session: 'jar-vault', runId, assignmentId }, grant, sig)
+      origin: fx1.origin, method: 'GET', pathAndQuery: '/echo', persona: 'vault_cookie', session: 'jar-vault', runId, assignmentId }, grant,
+        sig)
     const vaultBody = JSON.parse(vaultEx.body)
     assert.equal(vaultBody.hasVaultAuth, false, 'stale Vault cookie must not clobber the first server-issued rotation')
     assert.equal(vaultBody.hasVaultOverwrite, true)
@@ -543,10 +545,12 @@ test('M2.3 authMutation: all 7 primitives mutate JWT on wire, mint canary when u
       origin: fx.origin, method: 'GET', pathAndQuery: '/', authMutation: { kind: 'alg_none' } }, grant, sig), BrokerDenied)
     await assert.rejects(broker.executeHttp({
       hopCustody: 'host_choreography',
-      origin: fx.origin, method: 'GET', pathAndQuery: '/', persona: 'jwt_p', authMutation: { kind: 'alg_none' } }, makeLabGrant(fx.origin, { tier: 1, personas }), sig), BrokerDenied)
+      origin: fx.origin, method: 'GET', pathAndQuery: '/', persona: 'jwt_p', authMutation: { kind: 'alg_none' } }, makeLabGrant(fx.origin,
+        { tier: 1, personas }), sig), BrokerDenied)
     await assert.rejects(broker.executeHttp({
       hopCustody: 'host_choreography',
-      origin: fx.origin, method: 'GET', pathAndQuery: '/', persona: 'jwt_p', authMutation: { kind: 'claim_swap', claims: { role: 'admin' } } }, makePublicGrant(fx.origin, { tier: 2, personas }), sig), BrokerDenied)
+      origin: fx.origin, method: 'GET', pathAndQuery: '/', persona: 'jwt_p', authMutation: { kind: 'claim_swap',
+        claims: { role: 'admin' } } }, makePublicGrant(fx.origin, { tier: 2, personas }), sig), BrokerDenied)
 
     const cases = [
       { kind: 'alg_none' as const },
@@ -600,7 +604,8 @@ test('M2.4 Tier-2 sandboxWriteAllowlist: explicit [] blocks even in local-lab, w
     await assert.rejects(
       broker.executeHttp({
         hopCustody: 'host_choreography',
-        origin: fx.origin, method: 'POST', pathAndQuery: '/api/search', body: '{}' }, makeLabGrant(fx.origin, { tier: 2, sandboxWriteAllowlist: [] }), sig),
+        origin: fx.origin, method: 'POST', pathAndQuery: '/api/search', body: '{}' }, makeLabGrant(fx.origin, { tier: 2,
+          sandboxWriteAllowlist: [] }), sig),
       BrokerDenied,
     )
 
@@ -631,7 +636,8 @@ test('M2.4 Tier-2 sandboxWriteAllowlist: explicit [] blocks even in local-lab, w
       origin: fx.origin, method: 'DELETE', pathAndQuery: '/api/search' }, grant, sig), BrokerDenied)
     await assert.rejects(broker.executeHttp({
       hopCustody: 'host_choreography',
-      origin: fx.origin, method: 'POST', pathAndQuery: '/api/search', multipartParts: [{ name: 'f', contentType: 'text/plain', content: 'x' }] }, grant, sig), BrokerDenied)
+      origin: fx.origin, method: 'POST', pathAndQuery: '/api/search', multipartParts: [{ name: 'f', contentType: 'text/plain',
+        content: 'x' }] }, grant, sig), BrokerDenied)
     await assert.rejects(broker.executeHttp({
       hopCustody: 'host_choreography',
       origin: fx.origin, method: 'POST', pathAndQuery: '/api/search', body: 'rm -rf /' }, grant, sig), BrokerDenied)

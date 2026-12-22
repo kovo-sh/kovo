@@ -92,7 +92,15 @@ function harness(respond: (url: URL, n: number) => RawHttpResponse | Promise<Raw
   }
   const get = (pathAndQuery: string, extra: Record<string, unknown> = {}) =>
     broker.executeHttp(
-      { hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery, persona: 'member_a', runId, ...extra },
+      {
+        hopCustody: 'host_choreography',
+        origin,
+        method: 'GET',
+        pathAndQuery,
+        persona: 'member_a',
+        runId,
+        ...extra,
+      },
       grant,
       AbortSignal.timeout(10_000),
     )

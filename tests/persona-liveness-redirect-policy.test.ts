@@ -84,7 +84,10 @@ function harness() {
       AbortSignal.timeout(2_000),
     )
   const warm = async () => {
-    assert.equal((await send({ hopCustody: 'host_choreography', method: 'GET', pathAndQuery: '/app' })).status, 200)
+    assert.equal(
+      (await send({ hopCustody: 'host_choreography', method: 'GET', pathAndQuery: '/app' })).status,
+      200,
+    )
 
     wire.length = 0
   }
@@ -97,7 +100,11 @@ test('dead session on a login-redirecting gated template is detected on the firs
   t.after(h.dispose)
   await h.warm()
   h.state.dead = true
-  const res = await h.send({ hopCustody: 'host_choreography', method: 'GET', pathAndQuery: '/api/feed' })
+  const res = await h.send({
+    hopCustody: 'host_choreography',
+    method: 'GET',
+    pathAndQuery: '/api/feed',
+  })
   assert.equal(res.status, 401)
   assert.ok(
     !h.wire.some(w => w.startsWith('GET /login')),
@@ -114,7 +121,11 @@ test('clean twin: a live session refused on a restricted route probes alive on t
   const h = harness()
   t.after(h.dispose)
   await h.warm()
-  const res = await h.send({ hopCustody: 'host_choreography', method: 'GET', pathAndQuery: '/api/admin' })
+  const res = await h.send({
+    hopCustody: 'host_choreography',
+    method: 'GET',
+    pathAndQuery: '/api/admin',
+  })
   assert.equal(res.status, 401)
   assert.ok(h.wire.includes(`GET /app ${TOKEN}`), 'the persona probe ran on the template')
   assert.equal(h.kinds().includes('broker.persona_dead'), false)

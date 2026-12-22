@@ -213,7 +213,13 @@ describe('grant-scoped loopback origin remap on the broker', () => {
     })
     const res = await withLocalLab(() =>
       broker.executeHttp(
-        { hopCustody: 'host_choreography', origin: logical, method: 'GET', pathAndQuery: '/login', followRedirects: false },
+        {
+          hopCustody: 'host_choreography',
+          origin: logical,
+          method: 'GET',
+          pathAndQuery: '/login',
+          followRedirects: false,
+        },
         grantFor(logical, remap),
         AbortSignal.timeout(5_000),
       ),
@@ -253,7 +259,12 @@ describe('grant-scoped loopback origin remap on the broker', () => {
     await assert.rejects(
       withLocalLab(() =>
         broker.executeHttp(
-          { hopCustody: 'host_choreography', origin: lab.origin, method: 'GET', pathAndQuery: '/direct' },
+          {
+            hopCustody: 'host_choreography',
+            origin: lab.origin,
+            method: 'GET',
+            pathAndQuery: '/direct',
+          },
           grantFor(logical, remap, [logical, lab.origin]),
           AbortSignal.timeout(5_000),
         ),
@@ -273,7 +284,13 @@ describe('grant-scoped loopback origin remap on the broker', () => {
     const [remapped, live, bareLogical] = await withLocalLab(() =>
       Promise.allSettled([
         broker.executeHttp(
-          { hopCustody: 'host_choreography', origin: logical, method: 'GET', pathAndQuery: '/retest', headers: { Origin: logical } },
+          {
+            hopCustody: 'host_choreography',
+            origin: logical,
+            method: 'GET',
+            pathAndQuery: '/retest',
+            headers: { Origin: logical },
+          },
           grantFor(logical, remap),
           AbortSignal.timeout(5_000),
         ),
@@ -290,7 +307,12 @@ describe('grant-scoped loopback origin remap on the broker', () => {
         ),
         // Same logical origin, no remap: it dials the dead logical port and never reaches the physical lab.
         broker.executeHttp(
-          { hopCustody: 'host_choreography', origin: logical, method: 'GET', pathAndQuery: '/bare' },
+          {
+            hopCustody: 'host_choreography',
+            origin: logical,
+            method: 'GET',
+            pathAndQuery: '/bare',
+          },
           grantFor(logical),
           AbortSignal.timeout(5_000),
         ),

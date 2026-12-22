@@ -121,7 +121,8 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     const ok32 = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
       broker.executeHttp({
         hopCustody: 'host_choreography',
-        origin: fx.origin, method: 'GET', pathAndQuery: '/', session: 'jar_0123456789abcdef0123456789ab' }, grant, AbortSignal.timeout(5000)),
+        origin: fx.origin, method: 'GET', pathAndQuery: '/', session: 'jar_0123456789abcdef0123456789ab' }, grant,
+          AbortSignal.timeout(5000)),
     )
     assert.equal(ok32.status, 200)
 
@@ -152,7 +153,8 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
-        origin: fx.origin, method: 'GET', pathAndQuery: '/bake-many', session: 'cap-jar', assignmentId: 'a1' }, grant, AbortSignal.timeout(5000))
+        origin: fx.origin, method: 'GET', pathAndQuery: '/bake-many', session: 'cap-jar', assignmentId: 'a1' }, grant,
+          AbortSignal.timeout(5000))
       await broker.executeHttp({
         hopCustody: 'host_choreography',
         origin: fx.origin, method: 'GET', pathAndQuery: '/echo', session: 'cap-jar', assignmentId: 'a1' }, grant, AbortSignal.timeout(5000))
@@ -207,10 +209,12 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
-        origin: fx.origin, method: 'GET', pathAndQuery: '/login', session: 'prec-jar', persona: 'vault_user' }, grant, AbortSignal.timeout(5000))
+        origin: fx.origin, method: 'GET', pathAndQuery: '/login', session: 'prec-jar', persona: 'vault_user' }, grant,
+          AbortSignal.timeout(5000))
       await broker.executeHttp({
         hopCustody: 'host_choreography',
-        origin: fx.origin, method: 'GET', pathAndQuery: '/me', session: 'prec-jar', persona: 'vault_user' }, grant, AbortSignal.timeout(5000))
+        origin: fx.origin, method: 'GET', pathAndQuery: '/me', session: 'prec-jar', persona: 'vault_user' }, grant,
+          AbortSignal.timeout(5000))
       const last = fx.requests.at(-1)!
       assert.equal(last.headers.authorization, 'Bearer VAULT_JWT_AUTHORITATIVE')
       assert.match(String(last.headers.cookie ?? ''), /sid=/)
@@ -1205,11 +1209,13 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
-        origin: fx.origin, method: 'GET', pathAndQuery: '/search', persona: 'user_a', runId, assignmentId: aid }, grant, AbortSignal.timeout(5000))
+        origin: fx.origin, method: 'GET', pathAndQuery: '/search', persona: 'user_a', runId, assignmentId: aid }, grant,
+          AbortSignal.timeout(5000))
       assert.equal(listSecondOrderCanaryRows(storage, runId, 'surfaced').length, 0, 'Same-endpoint + same-persona reflection must not mark surfaced')
       await broker.executeHttp({
         hopCustody: 'host_choreography',
-        origin: fx.origin, method: 'GET', pathAndQuery: '/admin/users', persona: 'admin', runId, assignmentId: aid }, grant, AbortSignal.timeout(5000))
+        origin: fx.origin, method: 'GET', pathAndQuery: '/admin/users', persona: 'admin', runId, assignmentId: aid }, grant,
+          AbortSignal.timeout(5000))
       assert.equal(listSecondOrderCanaryRows(storage, runId, 'surfaced').length, 1)
     })
   })
@@ -1955,10 +1961,12 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       const ex1 = await broker.executeHttp({
         hopCustody: 'host_choreography',
-        origin: fx.origin, method: 'GET', pathAndQuery: '/login', session: 'jar-main', runId, assignmentId: aid }, grant, AbortSignal.timeout(5000))
+        origin: fx.origin, method: 'GET', pathAndQuery: '/login', session: 'jar-main', runId, assignmentId: aid }, grant,
+          AbortSignal.timeout(5000))
       const ex2 = await broker.executeHttp({
         hopCustody: 'host_choreography',
-        origin: fx.origin, method: 'GET', pathAndQuery: '/me', session: 'jar-main', runId, assignmentId: aid }, grant, AbortSignal.timeout(5000))
+        origin: fx.origin, method: 'GET', pathAndQuery: '/me', session: 'jar-main', runId, assignmentId: aid }, grant,
+          AbortSignal.timeout(5000))
       assert.equal(JSON.parse(ex2.body).authed, true)
       assert.ok(!JSON.stringify(ex1).includes(secretCookie))
       assert.ok(!JSON.stringify(ex2).includes(secretCookie))
@@ -2019,7 +2027,8 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
         origin: originA.origin, method: 'GET', pathAndQuery: '/login', session: 'redir-jar' }, grant, AbortSignal.timeout(5000))
       await broker.executeHttp({
         hopCustody: 'host_choreography',
-        origin: originA.origin, method: 'GET', pathAndQuery: '/redir', session: 'redir-jar', followRedirects: true }, grant, AbortSignal.timeout(5000))
+        origin: originA.origin, method: 'GET', pathAndQuery: '/redir', session: 'redir-jar', followRedirects: true }, grant,
+          AbortSignal.timeout(5000))
       assert.equal(originB.requests.at(-1)?.headers.cookie ?? undefined, undefined)
     })
   })
@@ -2247,14 +2256,16 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
-        origin: fx.origin, method: 'GET', pathAndQuery: '/1', persona: 'jwt_u', authMutation: { kind: 'alg_none' } }, grant, AbortSignal.timeout(5000))
+        origin: fx.origin, method: 'GET', pathAndQuery: '/1', persona: 'jwt_u', authMutation: { kind: 'alg_none' } }, grant,
+          AbortSignal.timeout(5000))
       const tok1 = String(fx.requests[0].headers.authorization).slice(7)
       assert.equal(decodeJwtParts(tok1).header.alg, 'none')
       assert.equal(decodeJwtParts(tok1).signature, '')
 
       await broker.executeHttp({
         hopCustody: 'host_choreography',
-        origin: fx.origin, method: 'GET', pathAndQuery: '/2', persona: 'jwt_u', authMutation: { kind: 'strip_signature' } }, grant, AbortSignal.timeout(5000))
+        origin: fx.origin, method: 'GET', pathAndQuery: '/2', persona: 'jwt_u', authMutation: { kind: 'strip_signature' } }, grant,
+          AbortSignal.timeout(5000))
       const tok2 = String(fx.requests[1].headers.authorization).slice(7)
       assert.equal(decodeJwtParts(tok2).signature, '')
     })
@@ -2984,7 +2995,8 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
       broker.executeHttp({
         hopCustody: 'host_choreography',
-        origin: fx.origin, method: 'GET', pathAndQuery: '/admin/audit', runId, assignmentId: aid }, makeLabGrant(fx.origin), AbortSignal.timeout(5000)),
+        origin: fx.origin, method: 'GET', pathAndQuery: '/admin/audit', runId, assignmentId: aid }, makeLabGrant(fx.origin),
+          AbortSignal.timeout(5000)),
     )
     const surfaced = listSecondOrderCanaryRows(storage, runId, 'surfaced')
     assert.equal(surfaced.length, 1)
@@ -4786,18 +4798,21 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp(asBrokerRequest({
         hopCustody: 'host_choreography',
-        origin: fx.origin, method: 'POST', pathAndQuery: '/comments', persona: 'persona_a', body: JSON.stringify({ text: `<img src=x onerror=1>${marker}` }), runId, assignmentId: aid }), grant, AbortSignal.timeout(5000))
+        origin: fx.origin, method: 'POST', pathAndQuery: '/comments', persona: 'persona_a',
+          body: JSON.stringify({ text: `<img src=x onerror=1>${marker}` }), runId, assignmentId: aid }), grant, AbortSignal.timeout(5000))
       await Promise.all(
         Array.from({ length: 18 }, (_, i) =>
           broker.executeHttp(asBrokerRequest({
             hopCustody: 'host_choreography',
-            origin: fx.origin, method: 'GET', pathAndQuery: `/neutral/${i}`, persona: i % 2 === 0 ? 'persona_a' : 'persona_b', runId, assignmentId: aid }), grant, AbortSignal.timeout(5000)),
+            origin: fx.origin, method: 'GET', pathAndQuery: `/neutral/${i}`, persona: i % 2 === 0 ? 'persona_a' : 'persona_b', runId,
+              assignmentId: aid }), grant, AbortSignal.timeout(5000)),
         ),
       )
       assert.equal(listSecondOrderCanaryRows(storage, runId, 'surfaced').length, 0, 'Neutral endpoints must not surface canary')
       await broker.executeHttp(asBrokerRequest({
         hopCustody: 'host_choreography',
-        origin: fx.origin, method: 'GET', pathAndQuery: '/admin/reports', persona: 'persona_b', runId, assignmentId: aid }), grant, AbortSignal.timeout(5000))
+        origin: fx.origin, method: 'GET', pathAndQuery: '/admin/reports', persona: 'persona_b', runId, assignmentId: aid }), grant,
+          AbortSignal.timeout(5000))
       const surfacedRows = listSecondOrderCanaryRows(storage, runId, 'surfaced')
       assert.equal(surfacedRows.length, 1, 'Expected cross-persona GET /admin/reports to surface canary')
       assert.equal(surfacedRows[0].surfacedPersona ?? surfacedRows[0].surfaced_persona, 'persona_b')

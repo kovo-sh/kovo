@@ -176,7 +176,12 @@ describe('prod_readonly refusal → broker.denied reasonCode → coverage gap (r
       const { grant, broker } = sink.build(t, storage, runId)
       await assert.rejects(
         broker.executeHttp(
-          { hopCustody: 'host_choreography', origin: 'https://elsewhere.example.test', method: 'GET', pathAndQuery: '/' },
+          {
+            hopCustody: 'host_choreography',
+            origin: 'https://elsewhere.example.test',
+            method: 'GET',
+            pathAndQuery: '/',
+          },
           grant,
           AbortSignal.timeout(5_000),
         ),

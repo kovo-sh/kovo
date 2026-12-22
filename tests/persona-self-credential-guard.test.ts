@@ -101,7 +101,13 @@ function harness(reauth?: () => Promise<ReauthOutcome>) {
   const readIdentities = async () => {
     for (const persona of ['owner', 'member'])
       assert.equal(
-        (await send(persona, { hopCustody: 'host_choreography', method: 'GET', pathAndQuery: '/api/user/current' })).status,
+        (
+          await send(persona, {
+            hopCustody: 'host_choreography',
+            method: 'GET',
+            pathAndQuery: '/api/user/current',
+          })
+        ).status,
         200,
       )
     wire.length = 0
@@ -127,7 +133,12 @@ test('A: shared persona session rotating its OWN attested principal credential i
   t.after(h.dispose)
   await h.readIdentities()
   await assert.rejects(
-    h.send('owner', { hopCustody: 'host_choreography', method: 'PUT', pathAndQuery: '/api/user/2/password', ...PASSWORD_BODY }),
+    h.send('owner', {
+      hopCustody: 'host_choreography',
+      method: 'PUT',
+      pathAndQuery: '/api/user/2/password',
+      ...PASSWORD_BODY,
+    }),
     (e: unknown) => {
       assert.ok(e instanceof BrokerDenied)
       assert.match(e.message, /OWN principal \(principal id 2/)
@@ -161,7 +172,13 @@ test('A wordlist-free: own-principal secret routes in any naming scheme or langu
   assert.deepEqual(h.wire, ['GET /api/user/2 owner_tok_aaaaaaaaaaaa'])
   // The same routes on another principal stay admitted (IDOR / BFLA evidence).
   assert.equal(
-    (await h.send('owner', { hopCustody: 'host_choreography', method: 'POST', pathAndQuery: '/api/user/3/api-key' })).status,
+    (
+      await h.send('owner', {
+        hopCustody: 'host_choreography',
+        method: 'POST',
+        pathAndQuery: '/api/user/3/api-key',
+      })
+    ).status,
     200,
   )
 })
@@ -207,7 +224,11 @@ test('D: prior-2xx persona answering 401 with no replayable refresh emits a raw 
   t.after(h.dispose)
   await h.readIdentities()
   h.dead.add('owner_tok_aaaaaaaaaaaa')
-  const res = await h.send('owner', { hopCustody: 'host_choreography', method: 'GET', pathAndQuery: '/api/user/current' })
+  const res = await h.send('owner', {
+    hopCustody: 'host_choreography',
+    method: 'GET',
+    pathAndQuery: '/api/user/current',
+  })
   assert.equal(res.status, 401, 'the rejection is returned as data, never gated')
   const dead = h.events.filter(e => e.kind === 'broker.persona_dead')
   assert.equal(dead.length, 1)
@@ -217,7 +238,13 @@ test('D: prior-2xx persona answering 401 with no replayable refresh emits a raw 
   assert.equal(typeof dead[0]?.detail.lastOkSentAt, 'number')
   // The member persona is untouched and keeps working.
   assert.equal(
-    (await h.send('member', { hopCustody: 'host_choreography', method: 'GET', pathAndQuery: '/api/user/current' })).status,
+    (
+      await h.send('member', {
+        hopCustody: 'host_choreography',
+        method: 'GET',
+        pathAndQuery: '/api/user/current',
+      })
+    ).status,
     200,
   )
 })
@@ -227,7 +254,11 @@ test('D clean twin: a typed failed re-auth stays refresh_failed (only typed no_h
   t.after(h.dispose)
   await h.readIdentities()
   h.dead.add('owner_tok_aaaaaaaaaaaa')
-  await h.send('owner', { hopCustody: 'host_choreography', method: 'GET', pathAndQuery: '/api/user/current' })
+  await h.send('owner', {
+    hopCustody: 'host_choreography',
+    method: 'GET',
+    pathAndQuery: '/api/user/current',
+  })
   const dead = h.events.filter(e => e.kind === 'broker.persona_dead')
   assert.deepEqual(
     dead.map(e => e.detail.recovery),

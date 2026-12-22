@@ -161,7 +161,12 @@ describe('granted loopback egress (exact origin, fail-closed siblings)', () => {
     assert.equal(ok.status, 200)
     await assert.rejects(
       broker.executeHttp(
-        { hopCustody: 'host_choreography', origin: `http://127.0.0.1:${port + 1}`, method: 'GET', pathAndQuery: '/plain' },
+        {
+          hopCustody: 'host_choreography',
+          origin: `http://127.0.0.1:${port + 1}`,
+          method: 'GET',
+          pathAndQuery: '/plain',
+        },
         grantFor(false, 1),
         signal(),
       ),
@@ -270,12 +275,24 @@ describe('content-type defaults + canary readback', () => {
     const broker = new RequestBroker({ transportConfig: { http2: false } })
     seen.length = 0
     await broker.executeHttp(
-      { hopCustody: 'host_choreography', origin, method: 'POST', pathAndQuery: '/raw', body: 'a=1&b=2' },
+      {
+        hopCustody: 'host_choreography',
+        origin,
+        method: 'POST',
+        pathAndQuery: '/raw',
+        body: 'a=1&b=2',
+      },
       grantFor(true),
       signal(),
     )
     await broker.executeHttp(
-      { hopCustody: 'host_choreography', origin, method: 'POST', pathAndQuery: '/json', body: '{"a":1}' },
+      {
+        hopCustody: 'host_choreography',
+        origin,
+        method: 'POST',
+        pathAndQuery: '/json',
+        body: '{"a":1}',
+      },
       grantFor(true),
       signal(),
     )
@@ -377,7 +394,13 @@ test('H2 session-refresh retry reuses the admitted request: consuming admission 
     },
   }
   const res = await broker.executeHttp2Exchange(
-    { hopCustody: 'host_choreography', origin: h2Origin, method: 'GET', pathAndQuery: '/h2-data', persona: persona.handle },
+    {
+      hopCustody: 'host_choreography',
+      origin: h2Origin,
+      method: 'GET',
+      pathAndQuery: '/h2-data',
+      persona: persona.handle,
+    },
     grant,
     signal(),
   )

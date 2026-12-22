@@ -851,7 +851,8 @@ test('Q4.4: provenance-bound ephemeral signed tokens pass within same run with a
     broker.executeHttp(
       {
         hopCustody: 'host_choreography',
-        origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/api/me', runId: 'run-A', headers: { Authorization: `Bearer ${adminMintedJwt}` } },
+        origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/api/me', runId: 'run-A',
+          headers: { Authorization: `Bearer ${adminMintedJwt}` } },
       grant,
       sig,
     ),
@@ -869,7 +870,8 @@ test('Q4.4: provenance-bound ephemeral signed tokens pass within same run with a
     broker.executeHttp(
       {
         hopCustody: 'host_choreography',
-        origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/api/me', runId: 'run-A', headers: { Authorization: `Bearer ${vaultSecretJwt}` } },
+        origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/api/me', runId: 'run-A',
+          headers: { Authorization: `Bearer ${vaultSecretJwt}` } },
       grant,
       sig,
     ),
@@ -883,7 +885,8 @@ test('Q4.4: provenance-bound ephemeral signed tokens pass within same run with a
     broker.executeHttp(
       {
         hopCustody: 'host_choreography',
-        origin: API_ORIGIN, method: 'GET', pathAndQuery: '/api/me', runId: 'run-A', scopeRevision: 1, headers: { Authorization: `Bearer ${mintedJwt}` } },
+        origin: API_ORIGIN, method: 'GET', pathAndQuery: '/api/me', runId: 'run-A', scopeRevision: 1,
+          headers: { Authorization: `Bearer ${mintedJwt}` } },
       grant,
       sig,
     ),

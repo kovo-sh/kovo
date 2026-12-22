@@ -136,7 +136,12 @@ async function replayProbe(
   } as unknown as HopReplayScope
   const run = await executeHopTargets(scope, [
     {
-      req: { hopCustody: 'host_choreography', origin: 'http://127.0.0.1:9', method: 'POST', pathAndQuery: '/session' },
+      req: {
+        hopCustody: 'host_choreography',
+        origin: 'http://127.0.0.1:9',
+        method: 'POST',
+        pathAndQuery: '/session',
+      },
       originalStatus: 200,
       arm: 'probe',
       persona: null,

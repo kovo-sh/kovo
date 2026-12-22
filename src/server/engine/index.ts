@@ -18,11 +18,7 @@ import type { OpenapiRouteRow } from './coding-swarm/seam-surface.ts'
 import type { ProveOobCustodyPort } from '../verify/coding-prove/prove-host-ports.ts'
 import type { LiveRoleDenialLedger } from './live-role-denial-ledger.ts'
 import type { NamedSecret } from '../redact.ts'
-import type {
-  EngineHttpResponse,
-  Option7RunResult,
-  Option7TurnDriver,
-} from './engine-contracts.ts'
+import type { EngineHttpResponse, Option7RunResult, Option7TurnDriver } from './engine-contracts.ts'
 import type { AssetFrontierStoreOptions } from './engine-types.ts'
 import type { V9WebSocketTransport } from './live-adapters.ts'
 import type { RunDeadline, V9EngineHttpRequest } from './live-egress.ts'

@@ -87,7 +87,12 @@ describe('seam origin recovery re-admits only pre-dispatch refusals', () => {
   it('a 502 that trips the origin breaker on response-capture is never re-sent', async t => {
     const h = await harness(t, BACKOFF_MS)
     let waits = 0
-    const write = { method: 'POST' as const, pathAndQuery: '/write', body: '{"n":1}', hopCustody: 'host_choreography' as const }
+    const write = {
+      method: 'POST' as const,
+      pathAndQuery: '/write',
+      body: '{"n":1}',
+      hopCustody: 'host_choreography' as const,
+    }
     await assert.rejects(
       sendThroughOriginRecovery(
         () => h.exchange(write),
@@ -111,7 +116,13 @@ describe('seam origin recovery re-admits only pre-dispatch refusals', () => {
     h.o.setWriteStatus(200)
     let waits = 0
     const out = await sendThroughOriginRecovery(
-      () => h.exchange({ hopCustody: 'host_choreography', method: 'POST', pathAndQuery: '/write', body: '{"n":2}' }),
+      () =>
+        h.exchange({
+          hopCustody: 'host_choreography',
+          method: 'POST',
+          pathAndQuery: '/write',
+          body: '{"n":2}',
+        }),
       'unconnected',
       AbortSignal.timeout(2_000),
       policy,

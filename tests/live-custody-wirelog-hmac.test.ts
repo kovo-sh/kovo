@@ -158,7 +158,14 @@ describe('broker E1: HTTP exchanges land on the run wire-event log', () => {
     }
     for (const path of ['/me', '/me?page=2'])
       await broker.executeHttp(
-        { hopCustody: 'host_choreography', origin: ORIGIN, method: 'GET', pathAndQuery: path, runId: 'run-e1', persona: 'alice' },
+        {
+          hopCustody: 'host_choreography',
+          origin: ORIGIN,
+          method: 'GET',
+          pathAndQuery: path,
+          runId: 'run-e1',
+          persona: 'alice',
+        },
         grant,
         AbortSignal.timeout(5_000),
       )

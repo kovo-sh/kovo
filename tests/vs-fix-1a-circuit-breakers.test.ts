@@ -90,7 +90,11 @@ describe('broker breaker: HTTP 500/501 are captured evidence, never a circuit tr
       assert.equal(res.status, 502)
     }
     await assert.rejects(
-      broker.executeHttp({ hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery: '/gateway' }, grant, signal),
+      broker.executeHttp(
+        { hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery: '/gateway' },
+        grant,
+        signal,
+      ),
       (err: unknown) => err instanceof BrokerCircuitOpen,
     )
     assert.equal(broker.isCircuitOpen(origin), true)

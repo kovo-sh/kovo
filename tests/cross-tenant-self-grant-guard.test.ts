@@ -337,7 +337,15 @@ test('broker egress: org_a_owner adding org_b_owner is refused before the broker
   const shape = (principalId: string, method: string, path: string, body?: string) =>
     toBrokerRequest(
       e,
-      { hopCustody: 'isolated_prove', origin, method, path, headers: {}, principalId, ...(body ? { body } : {}) },
+      {
+        hopCustody: 'isolated_prove',
+        origin,
+        method,
+        path,
+        headers: {},
+        principalId,
+        ...(body ? { body } : {}),
+      },
       () => {},
     )
   assert.equal(

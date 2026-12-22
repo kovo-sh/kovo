@@ -154,7 +154,13 @@ describe('broker projection carries the cross-persona witness (real 127.0.0.1 se
       }
       try {
         const res = await broker.executeHttp(
-          { hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery: '/clients', persona: 'alice' },
+          {
+            hopCustody: 'host_choreography',
+            origin,
+            method: 'GET',
+            pathAndQuery: '/clients',
+            persona: 'alice',
+          },
           grant,
           AbortSignal.timeout(4_000),
         )

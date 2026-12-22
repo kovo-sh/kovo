@@ -54,7 +54,14 @@ function throttlingBroker(threshold429: number) {
   })
   const send = (path: string) =>
     broker.executeHttp(
-      { hopCustody: 'host_choreography', origin: ORIGIN, method: 'GET', pathAndQuery: path, runId: 'run-g2', timeoutMs: 2_000 },
+      {
+        hopCustody: 'host_choreography',
+        origin: ORIGIN,
+        method: 'GET',
+        pathAndQuery: path,
+        runId: 'run-g2',
+        timeoutMs: 2_000,
+      },
       grantFor(ORIGIN),
       AbortSignal.timeout(2_500),
     )

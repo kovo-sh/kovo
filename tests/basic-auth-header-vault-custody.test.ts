@@ -97,7 +97,14 @@ test('vault-sent Basic and API-key headers bind host custody; only the Basic use
     headers: Record<string, string>,
   ) => {
     const res = await broker.executeHttp(
-      { hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery: '/api/me', headers, ...(as ? { persona: as } : {}) },
+      {
+        hopCustody: 'host_choreography',
+        origin,
+        method: 'GET',
+        pathAndQuery: '/api/me',
+        headers,
+        ...(as ? { persona: as } : {}),
+      },
       grant,
       new AbortController().signal,
     )

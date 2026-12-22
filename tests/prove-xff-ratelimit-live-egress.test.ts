@@ -127,7 +127,14 @@ async function liveRound(app: RequestListener): Promise<LiveRound> {
     const transport = createV9BrokerTransport(ctx)
     const exchanges: RecordedProveExchange[] = []
     const session = 'xff-anon-round'
-    await transport({ hopCustody: 'isolated_prove', origin, method: 'GET', path: '/', headers: {}, session })
+    await transport({
+      hopCustody: 'isolated_prove',
+      origin,
+      method: 'GET',
+      path: '/',
+      headers: {},
+      session,
+    })
     for (const [i, [roleTag, ip]] of ROLES.entries()) {
       // Host order is strict on the ms clock: hold each arm off until the previous one's window has closed.
       await new Promise(r => setTimeout(r, 3))

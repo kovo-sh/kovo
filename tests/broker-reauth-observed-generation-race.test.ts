@@ -175,7 +175,13 @@ test(
     })
     t.after(() => broker.closeTransport())
     const res = await broker.executeHttp(
-      { hopCustody: 'host_choreography', origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/api/me', persona: HANDLE },
+      {
+        hopCustody: 'host_choreography',
+        origin: APP_ORIGIN,
+        method: 'GET',
+        pathAndQuery: '/api/me',
+        persona: HANDLE,
+      },
       grant,
       AbortSignal.timeout(1_500),
     )

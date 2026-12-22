@@ -227,7 +227,8 @@ test('R4-H-19.2: shared/cloned jar reference counting preserves setup jar secret
   await broker.executeHttp(
     {
       hopCustody: 'host_choreography',
-      origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/setup', runId: 'run-refcount', assignmentId: 'a1', sessionGroupRole: 'setup', session: 's1' },
+      origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/setup', runId: 'run-refcount', assignmentId: 'a1', sessionGroupRole: 'setup',
+        session: 's1' },
     grant,
     signal,
   )
@@ -237,7 +238,8 @@ test('R4-H-19.2: shared/cloned jar reference counting preserves setup jar secret
   const probeRes = await broker.executeHttp(
     {
       hopCustody: 'host_choreography',
-      origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/probe', runId: 'run-refcount', assignmentId: 'a1', sessionGroupRole: 'probe', session: 's1' },
+      origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/probe', runId: 'run-refcount', assignmentId: 'a1', sessionGroupRole: 'probe',
+        session: 's1' },
     grant,
     signal,
   )
@@ -252,7 +254,8 @@ test('R4-H-19.2: shared/cloned jar reference counting preserves setup jar secret
   await broker.executeHttp(
     {
       hopCustody: 'host_choreography',
-      origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/probe', runId: 'run-refcount', assignmentId: 'a1', sessionGroupRole: 'probe', session: 's1' },
+      origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/probe', runId: 'run-refcount', assignmentId: 'a1', sessionGroupRole: 'probe',
+        session: 's1' },
     grant,
     signal,
   )

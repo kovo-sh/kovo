@@ -117,7 +117,14 @@ test('vault-sent cookie jars bind host custody; only a vault JWT cookie sub atte
     headers: Record<string, string>,
   ) => {
     const res = await broker.executeHttp(
-      { hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery: '/api/me', headers, ...(as ? { persona: as } : {}) },
+      {
+        hopCustody: 'host_choreography',
+        origin,
+        method: 'GET',
+        pathAndQuery: '/api/me',
+        headers,
+        ...(as ? { persona: as } : {}),
+      },
       grant,
       new AbortController().signal,
     )

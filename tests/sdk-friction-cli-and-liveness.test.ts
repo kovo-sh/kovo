@@ -328,7 +328,13 @@ async function brokerFor(origin: string, runId: string) {
   })
   const grant = makeGrant(origin)
   const send = async () => {
-    const req = { origin, method: 'GET' as const, pathAndQuery: '/health', runId, hopCustody: 'host_choreography' as const }
+    const req = {
+      origin,
+      method: 'GET' as const,
+      pathAndQuery: '/health',
+      runId,
+      hopCustody: 'host_choreography' as const,
+    }
     try {
       return (await broker.executeHttp(req, grant, AbortSignal.timeout(4_000))).status
     } catch (err) {

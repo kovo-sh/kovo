@@ -259,7 +259,14 @@ describe('broker response cut at the body cap (real 127.0.0.1 server)', () => {
       }
       try {
         return await broker.executeHttp(
-          { hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery: '/account', persona: 'alice', maxBodyBytes },
+          {
+            hopCustody: 'host_choreography',
+            origin,
+            method: 'GET',
+            pathAndQuery: '/account',
+            persona: 'alice',
+            maxBodyBytes,
+          },
           grant,
           AbortSignal.timeout(4_000),
         )

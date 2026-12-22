@@ -559,7 +559,8 @@ test('B2 RequestBroker v3: DELETE & multipart/form-data hard-blocked at Tiers 0-
       await assert.rejects(
         broker.executeHttp({
           hopCustody: 'host_choreography',
-          origin: lab.origin, method: 'DELETE', pathAndQuery: '/api/orgs/org-a/members/mem_a_2', persona: tier >= 2 ? 'user_a' : undefined }, makeLabGrant(lab.origin, { tier, personas }), sig),
+          origin: lab.origin, method: 'DELETE', pathAndQuery: '/api/orgs/org-a/members/mem_a_2',
+            persona: tier >= 2 ? 'user_a' : undefined }, makeLabGrant(lab.origin, { tier, personas }), sig),
         BrokerDenied,
         `DELETE must be denied at Tier ${tier}`,
       )
@@ -594,7 +595,8 @@ test('B2 RequestBroker v3: DELETE & multipart/form-data hard-blocked at Tiers 0-
       await assert.rejects(
         broker.executeHttp({
           hopCustody: 'host_choreography',
-          origin: lab.origin, method: 'POST', pathAndQuery: '/api/uploads', multipartParts: benignPart }, makeLabGrant(lab.origin, { tier }), sig),
+          origin: lab.origin, method: 'POST', pathAndQuery: '/api/uploads', multipartParts: benignPart }, makeLabGrant(lab.origin,
+            { tier }), sig),
         BrokerDenied,
         `multipart must be denied at Tier ${tier}`,
       )
@@ -614,7 +616,8 @@ test('B2 RequestBroker v3: DELETE & multipart/form-data hard-blocked at Tiers 0-
       broker.executeHttp(
         {
           hopCustody: 'host_choreography',
-          origin: lab.origin, method: 'POST', pathAndQuery: '/api/uploads', multipartParts: [{ name: 'file', filename: 'x.txt', contentType: 'text/plain', content: blockedMarker }] },
+          origin: lab.origin, method: 'POST', pathAndQuery: '/api/uploads', multipartParts: [{ name: 'file', filename: 'x.txt',
+            contentType: 'text/plain', content: blockedMarker }] },
         makeLabGrant(lab.origin, { tier: 3, isStateChangeApproved: () => ({ kind: 'approved' as const }) }),
         sig,
       ),
@@ -624,7 +627,8 @@ test('B2 RequestBroker v3: DELETE & multipart/form-data hard-blocked at Tiers 0-
       broker.executeHttp(
         {
           hopCustody: 'host_choreography',
-          origin: lab.origin, method: 'POST', pathAndQuery: '/api/uploads', multipartParts: [{ name: 'file', filename: 'big.txt', contentType: 'text/plain', content: 'A'.repeat(260 * 1024) }] },
+          origin: lab.origin, method: 'POST', pathAndQuery: '/api/uploads', multipartParts: [{ name: 'file', filename: 'big.txt',
+            contentType: 'text/plain', content: 'A'.repeat(260 * 1024) }] },
         makeLabGrant(lab.origin, { tier: 3, isStateChangeApproved: () => ({ kind: 'approved' as const }) }),
         sig,
       ),

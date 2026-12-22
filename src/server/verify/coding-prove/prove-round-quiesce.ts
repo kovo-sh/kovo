@@ -225,7 +225,13 @@ export function settleRoundIsolation(core: ProveHostCore, session: string): void
 export function roundBrowserQuiesceOf(core: ProveHostCore, state: RoundState): ProveRoundQuiesceOf {
   // Page hops dial the canonical universe: an explore round's page is a `shared_explore` hop, a proof round's isolated.
   return async origin => ({
-    ...(await roundHopQuiesceOf(core, state, origin, effectiveRoundSignal(state.signal), UNPLANTED_HOP)),
+    ...(await roundHopQuiesceOf(
+      core,
+      state,
+      origin,
+      effectiveRoundSignal(state.signal),
+      UNPLANTED_HOP,
+    )),
     hopCustody: hopCustodyOf(core, state.explore, { kind: 'canonical' }),
   })
 }

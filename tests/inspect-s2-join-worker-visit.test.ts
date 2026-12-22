@@ -121,9 +121,30 @@ describe('live egress: per-worker worker_id attribution', () => {
     const rows: RecordedRow[] = []
     const send = createV9BrokerTransport(egressCtx(rows))
     const results = await Promise.all([
-      send({ hopCustody: 'isolated_prove', origin, method: 'GET', path: '/w1/a', headers: {}, caller: worker('w-1') }),
-      send({ hopCustody: 'isolated_prove', origin, method: 'GET', path: '/w2/a', headers: {}, caller: worker('w-2') }),
-      send({ hopCustody: 'isolated_prove', origin, method: 'GET', path: '/w1/b', headers: {}, caller: worker('w-1') }),
+      send({
+        hopCustody: 'isolated_prove',
+        origin,
+        method: 'GET',
+        path: '/w1/a',
+        headers: {},
+        caller: worker('w-1'),
+      }),
+      send({
+        hopCustody: 'isolated_prove',
+        origin,
+        method: 'GET',
+        path: '/w2/a',
+        headers: {},
+        caller: worker('w-2'),
+      }),
+      send({
+        hopCustody: 'isolated_prove',
+        origin,
+        method: 'GET',
+        path: '/w1/b',
+        headers: {},
+        caller: worker('w-1'),
+      }),
       send({ hopCustody: 'isolated_prove', origin, method: 'GET', path: '/session', headers: {} }),
     ])
     assert.equal(rows.length, 4)

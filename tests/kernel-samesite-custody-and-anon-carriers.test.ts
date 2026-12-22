@@ -1040,14 +1040,24 @@ describe('shared H1/H2 CSRF carrier binder', () => {
       test('urlencoded + multipart submits carry the form-field token only (no server-scraped companions)', async () => {
         await withTransport(transport, async (send, twin) => {
           const session = `${transport}-form`
-          await send({ hopCustody: 'host_choreography', method: 'GET', pathAndQuery: '/form', ...scope(session) })
+          await send({
+            hopCustody: 'host_choreography',
+            method: 'GET',
+            pathAndQuery: '/form',
+            ...scope(session),
+          })
           const urlencoded = await send({
             hopCustody: 'host_choreography',
             ...{ method: 'POST', pathAndQuery: '/submit', ...scope(session) },
             headers: { 'content-type': 'application/x-www-form-urlencoded' },
             body: 'title=first',
           })
-          await send({ hopCustody: 'host_choreography', method: 'GET', pathAndQuery: '/form', ...scope(session) })
+          await send({
+            hopCustody: 'host_choreography',
+            method: 'GET',
+            pathAndQuery: '/form',
+            ...scope(session),
+          })
           await send({
             hopCustody: 'host_choreography',
             ...{ method: 'POST', pathAndQuery: '/submit', ...scope(session) },
@@ -1084,7 +1094,12 @@ describe('shared H1/H2 CSRF carrier binder', () => {
       test('a response-header token echoes under its discovered header name; a configured name wins', async () => {
         await withTransport(transport, async (send, twin) => {
           const session = `${transport}-hdr`
-          await send({ hopCustody: 'host_choreography', method: 'GET', pathAndQuery: '/bootstrap', ...scope(session) })
+          await send({
+            hopCustody: 'host_choreography',
+            method: 'GET',
+            pathAndQuery: '/bootstrap',
+            ...scope(session),
+          })
           const json = { 'content-type': 'application/json' }
           await send({
             hopCustody: 'host_choreography',
@@ -1111,7 +1126,12 @@ describe('shared H1/H2 CSRF carrier binder', () => {
       test('csrfBind off carries neither header nor field nor companion (0-FP clean twin)', async () => {
         await withTransport(transport, async (send, twin) => {
           const session = `${transport}-off`
-          await send({ hopCustody: 'host_choreography', method: 'GET', pathAndQuery: '/form', ...scope(session) })
+          await send({
+            hopCustody: 'host_choreography',
+            method: 'GET',
+            pathAndQuery: '/form',
+            ...scope(session),
+          })
           await send({
             hopCustody: 'host_choreography',
             ...{ method: 'POST', pathAndQuery: '/submit', session, runId: `run-${session}` },

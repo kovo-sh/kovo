@@ -83,7 +83,13 @@ async function fetchStream(origin: string, seen: SeenEvent[] | null) {
     })
     try {
       return await broker.executeHttp(
-        { hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery: '/stream', persona: HANDLE },
+        {
+          hopCustody: 'host_choreography',
+          origin,
+          method: 'GET',
+          pathAndQuery: '/stream',
+          persona: HANDLE,
+        },
         grantFor(origin, seen),
         AbortSignal.timeout(SSE.durationWindowMs + 5_000),
       )
