@@ -125,7 +125,11 @@ test('FP pin 1: a conviction on an unspecified executed branch is rejected (stri
   }
   // The same open-override reply under a non-violation label still decodes (the fact itself is never refused).
   const acquit = decodeSubmitVerdict(
-    { ...conviction, executedBranchPolicy: 'unspecified', label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED' },
+    {
+      ...conviction,
+      executedBranchPolicy: 'unspecified',
+      label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
+    },
     OFFERED,
   )
   assert.equal(acquit.kind === 'parsed' && acquit.reply.executedBranchPolicy, 'unspecified')
@@ -274,7 +278,9 @@ test('FP pin 2 + TP pin: executedBranchPolicy reaches the span-claim check; a co
     },
   })
   // A stand-in for the model: contradicted exactly when the restricted fact meets a steelman conceding an open override.
-  const conceded = checkOf(i => i.executedBranchPolicy === 'restricted_or_bypassed' && i.steelmanDefense === concede)
+  const conceded = checkOf(
+    i => i.executedBranchPolicy === 'restricted_or_bypassed' && i.steelmanDefense === concede,
+  )
   const attorneyOf =
     (steelmanDefense: string, spanClaims: SpanClaimCheck): G4Attorney =>
     caseOfLead => ({
@@ -293,12 +299,16 @@ test('FP pin 2 + TP pin: executedBranchPolicy reaches the span-claim check; a co
     const repos = new Map([[tp.app, stageAppRepo(tp.app, scratch)] as const])
     const staged = [{ item: tp, snapshot: g4SnapshotOf(tp) }]
     const pass = async (attorney: G4Attorney) =>
-      (await runG4Pass({ staged, repos, attorney, seed: 1, overlay: G4_NO_OVERLAY })).verdicts.get(tp.id)
+      (await runG4Pass({ staged, repos, attorney, seed: 1, overlay: G4_NO_OVERLAY })).verdicts.get(
+        tp.id,
+      )
     // FP pin 2: the restricted fact contradicted by the steelman's own concession never settles judged.
     assert.equal(await pass(attorneyOf(concede, conceded)), 'acquitted')
     const [input] = seen
     assert.equal(input?.executedBranchPolicy, 'restricted_or_bypassed')
-    assert.ok(spanClaimUserMessageOf(input).includes('executedBranchPolicy: restricted_or_bypassed'))
+    assert.ok(
+      spanClaimUserMessageOf(input).includes('executedBranchPolicy: restricted_or_bypassed'),
+    )
     // TP pin: an accidental guard omission on a direct record lookup (restricted_or_bypassed + same-entity read
     // restriction) with no conceded override passes the same check and is judged.
     assert.equal(await pass(attorneyOf(conviction.steelmanDefense, conceded)), 'judged')

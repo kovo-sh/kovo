@@ -542,6 +542,7 @@ describe('3: spanClaimProbeOf carries the host-recorded timeline and probed-obje
     const message = spanClaimUserMessageOf({
       violationCase: 'GET /api/records/7 -> 404 for the actor, and the list shows totalCount: 0',
       steelmanDefense: '',
+      executedBranchPolicy: 'restricted_or_bypassed',
       citedSpans: [],
       probe,
     })
