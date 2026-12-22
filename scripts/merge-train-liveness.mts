@@ -16,7 +16,10 @@
  *     is no holder: this host cannot see its process tree);
  *   - the process table (`/proc`) and the parked runs of `merge-train-pressure.mts status`.
  *
- * States: `idle_queue` (no live tickets), `no_holder`, `progressing`, `stall`, `deadlock`.
+ * States: `idle_queue` (no live tickets), `no_holder`, `orphaned_queue`, `progressing`, `stall`, `deadlock`.
+ *   TRAIN_ORPHANED  live tickets and no live holder on this host (no lock, or a dead / recycled local owner) on two
+ *                   consecutive ticks (one tick is a batch boundary; a holder on another host is never judged). On
+ *                   entering the state, one `train_orphaned` row goes to the same `--status` ledger.
  *   TRAIN_STALL     live tickets, a live local holder, idle longer than the registered gate wall budget
  *                   (`MERGE_GATE_HANG_BUDGETS.remoteGateWallMs`; no new constant). On entering the state, one
  *                   `train_stall` row (holder pid, its descendant process tree, idle seconds) goes to
@@ -25,7 +28,7 @@
  *                   run that only a landing (which needs the holder's lock) would release. The stream is released at
  *                   once through `merge-train-pressure.mts` `release` (fail-safe: it only admits work the train
  *                   already asked for) and a `train_deadlock_released` row is written per release.
- * A stall or deadlock seen on ESCALATION_TICKS consecutive ticks files one coord-backlog `pull` row per episode (the
+ * A stall, deadlock or orphaned queue seen on ESCALATION_TICKS consecutive ticks files one coord-backlog `pull` row per episode (the
  * coord-backlog helpers the orphan-repair escalation uses). The tick record `<gate state>/merge-train-liveness.json`
  * (last tick, state, idle seconds, streak) is what `--status` shows as `merge_train_liveness`.
  *
@@ -82,6 +85,8 @@ interface TreeNode {
 export type LivenessState =
   | { readonly kind: 'idle_queue' }
   | { readonly kind: 'no_holder'; readonly liveTickets: number }
+  /** Live tickets with no live holder (no lock, or a dead / recycled local owner) on consecutive ticks. */
+  | { readonly kind: 'orphaned_queue'; readonly liveTickets: number; readonly ownerPid: number | null }
   | { readonly kind: 'progressing'; readonly holderPid: number; readonly idleMs: number }
   | {
       readonly kind: 'stall'
@@ -104,7 +109,7 @@ export interface LivenessRecord {
   readonly state: LivenessKind
   readonly idleSeconds: number | null
   readonly holderPid: number | null
-  /** Consecutive stall/deadlock ticks ending at this one (0 when healthy). */
+  /** Consecutive stall/deadlock/orphaned_queue ticks ending at this one (0 when healthy). */
   readonly streak: number
   /** First tick of the current stall/deadlock episode; null when healthy. */
   readonly episodeSince: string | null
@@ -150,7 +155,8 @@ const assertNever = (x: never): never => {
 }
 const errText = (err: unknown): string => String((err as Error)?.message ?? err)
 const iso = (ms: number): string => new Date(ms).toISOString()
-const unhealthy = (k: LivenessKind): boolean => k === 'stall' || k === 'deadlock'
+const unhealthy = (k: LivenessKind): boolean =>
+  k === 'stall' || k === 'deadlock' || k === 'orphaned_queue'
 
 // ---------------------------------------------------------------------------------------------
 // Pure decision
@@ -198,6 +204,11 @@ interface DecideInput {
   readonly tickets: readonly LiveTicket[]
   readonly clockMs: number | null
   readonly holder: { readonly pid: number; readonly atMs: number | null } | null
+  /** The lock names a holder on another host: this host cannot judge it, never an orphaned queue. */
+  readonly remoteHolder: boolean
+  /** A local lock owner that is not alive (dead or recycled pid); null when no local owner. */
+  readonly deadOwnerPid: number | null
+  readonly priorKind: LivenessKind | null
   readonly table: readonly ProcRow[]
   readonly parked: ReadonlySet<string>
 }
@@ -206,10 +217,16 @@ const latest = (ts: readonly (number | null)[]): number | null =>
   ts.reduce<number | null>((m, t) => (t !== null && (m === null || t > m) ? t : m), null)
 
 function decide(i: DecideInput): LivenessState {
-  if (!i.holder)
-    return i.tickets.length === 0
-      ? { kind: 'idle_queue' }
-      : { kind: 'no_holder', liveTickets: i.tickets.length }
+  if (!i.holder) {
+    if (i.tickets.length === 0) return { kind: 'idle_queue' }
+    const liveTickets = i.tickets.length
+    // One tick with no holder is a batch boundary; the same on the next tick means nobody will take the lock.
+    const orphaned =
+      !i.remoteHolder && (i.priorKind === 'no_holder' || i.priorKind === 'orphaned_queue')
+    return orphaned
+      ? { kind: 'orphaned_queue', liveTickets, ownerPid: i.deadOwnerPid }
+      : { kind: 'no_holder', liveTickets }
+  }
   const holderPid = i.holder.pid
   const tree = descendants(holderPid, i.table)
   // Idle since the latest of: train progress, the holder taking the lock, the oldest live ticket arriving.
@@ -234,6 +251,7 @@ const holderPidOf = (s: LivenessState): number | null => {
   switch (s.kind) {
     case 'idle_queue':
     case 'no_holder':
+    case 'orphaned_queue':
       return null
     case 'progressing':
     case 'stall':
@@ -247,6 +265,7 @@ const idleMsOf = (s: LivenessState): number | null => {
   switch (s.kind) {
     case 'idle_queue':
     case 'no_holder':
+    case 'orphaned_queue':
       return null
     case 'progressing':
     case 'stall':
@@ -274,10 +293,8 @@ export async function runLivenessTick(ports: LivenessPorts): Promise<TickResult>
   const tickets = fs.liveTickets()
   const owner = fs.mergeLockOwner()
   const local = owner?.pid != null && (owner.host === null || owner.host === ps.hostname)
-  const holder =
-    local && owner?.pid != null && ps.alive(owner.pid, owner.identity)
-      ? { pid: owner.pid, atMs: owner.atMs }
-      : null
+  const ownerLive = local && owner?.pid != null && ps.alive(owner.pid, owner.identity)
+  const holder = ownerLive && owner?.pid != null ? { pid: owner.pid, atMs: owner.atMs } : null
   const parked = holder ? new Set(await ports.pressure.parked()) : new Set<string>()
   const state = decide({
     nowMs,
@@ -285,6 +302,9 @@ export async function runLivenessTick(ports: LivenessPorts): Promise<TickResult>
     tickets,
     clockMs: fs.progressClockMs(),
     holder,
+    remoteHolder: owner?.pid != null && !local,
+    deadOwnerPid: local && !ownerLive ? (owner?.pid ?? null) : null,
+    priorKind: prior?.state ?? null,
     table: holder ? ps.table() : [],
     parked,
   })
@@ -299,6 +319,21 @@ export async function runLivenessTick(ports: LivenessPorts): Promise<TickResult>
     case 'idle_queue':
     case 'no_holder':
     case 'progressing':
+      break
+    case 'orphaned_queue':
+      // One row per orphaned episode: the queue holds live tickets and no live process holds the merge lock.
+      if (prior?.state !== 'orphaned_queue') {
+        const owner = state.ownerPid === null ? 'no merge-lock owner' : `owner pid=${state.ownerPid} not alive`
+        ledger({
+          stream: '-',
+          streams: [],
+          reason: 'train_orphaned',
+          message: `${state.liveTickets} live ticket(s) and no live merge-lock holder on consecutive ticks (${owner})`,
+          ownerPid: state.ownerPid,
+          liveTickets: state.liveTickets,
+        })
+        say(`TRAIN_ORPHANED tickets=${state.liveTickets} owner=${state.ownerPid ?? '-'}`)
+      }
       break
     case 'stall':
       // One row per stall episode: entering the state, not every tick it persists.
@@ -352,7 +387,10 @@ export async function runLivenessTick(ports: LivenessPorts): Promise<TickResult>
       backlog = ports.fileBacklog({
         summary:
           `Merge train ${state.kind} for ${streak} consecutive liveness ticks since ${episodeSince}: ` +
-          `merge-lock holder pid=${holderPid} idle=${idleSeconds}s (merge-train-liveness.mts)`,
+          (state.kind === 'orphaned_queue'
+            ? `${state.liveTickets} live ticket(s), no live merge-lock holder (owner pid=${state.ownerPid ?? '-'})`
+            : `merge-lock holder pid=${holderPid} idle=${idleSeconds}s`) +
+          ' (merge-train-liveness.mts)',
         ref: `merge-train-liveness:${episodeSince}`,
       })
       say(`MERGE_TRAIN_LIVENESS_ESCALATED state=${state.kind} streak=${streak} backlog=${backlog}`)
