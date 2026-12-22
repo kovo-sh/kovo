@@ -147,17 +147,19 @@ function proveRoundSendable(grant: readonly ResolvedPersona[]) {
 describe('PULSE6: >= 2 recon_only seats isolate explore to the seats alone', () => {
   it('explore lists and sends only as the 2 recon_only seats (0 shared_any traffic)', async () => {
     const r = await explore(STRICT, 'shared_s1')
+    // P25-3b: an unforkable round also admits the elevated `shared_any` admin (the shared recon judge guards it).
     assert.deepEqual(r.views, [
+      ['admin', 'shared_any', true],
       ['recon_r1', 'recon_only', true],
       ['recon_r2', 'recon_only', true],
       ['anonymous', 'shared_any', true],
     ])
-    assert.deepEqual(r.sent, ['recon_r1', 'recon_r2'])
+    assert.deepEqual(r.sent, ['admin', 'recon_r1', 'recon_r2'])
     assert.equal(r.http, 'persona_reserved_for_prove')
     assert.equal(r.user.code, 'persona_reserved_for_prove')
     assert.match(
       r.user.message,
-      /kovo\.user: persona shared_s1 is reserved for prove rounds \(excluded in explore\); use a sendable explore persona: recon_r1, recon_r2, anonymous/,
+      /kovo\.user: persona shared_s1 is reserved for prove rounds \(excluded in explore\); use a sendable explore persona: admin, recon_r1, recon_r2, anonymous/,
     )
   })
 
@@ -177,20 +179,16 @@ describe('PULSE6: >= 2 recon_only seats isolate explore to the seats alone', () 
 })
 
 describe('PULSE6: sidecar-less roster keeps the non-elevated recon lane; no mid-tier admin rebind', () => {
-  it('explores as lead + members; kovo.users.admin is undefined (never lead); kovo.user(admin) is reserved', async () => {
+  it('explores as lead + members + the elevated admin (P25-3b); kovo.users.admin never binds the lead', async () => {
     const r = await explore(SIDECARLESS, 'admin')
     assert.deepEqual(
       r.views.map(v => v[0]),
-      ['lead', 'member_a', 'member_b', 'anonymous'],
+      ['admin', 'lead', 'member_a', 'member_b', 'anonymous'],
     )
-    assert.deepEqual(r.sent, ['lead', 'member_a', 'member_b'])
-    assert.equal(r.admin, 'undefined')
-    assert.equal(r.http, 'persona_reserved_for_prove')
-    assert.equal(r.user.code, 'persona_reserved_for_prove')
-    assert.match(
-      r.user.message,
-      /use a sendable explore persona: lead, member_a, member_b, anonymous/,
-    )
+    assert.deepEqual(r.sent, ['admin', 'lead', 'member_a', 'member_b', 'admin'])
+    assert.notEqual(r.admin, 'lead')
+    assert.equal(r.http, 'sent')
+    assert.equal(r.user.code, 'returned')
   })
 
   it('a member-owned view never binds the outranking mid-tier lead as admin; a real admin binds', () => {

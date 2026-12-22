@@ -161,12 +161,22 @@ describe('explore persona_reserved_for_prove refusal', () => {
     secret: `secret-${id}`,
     canaryMarkers: [],
   })
-  /** Sidecar-less roster: two members and a lead explore; the `shared_any` admin is left to proof rounds. */
+  /**
+   * Two members and a lead explore; the `prove_lane` admin is left to proof rounds (an elevated `shared_any` admin is
+   * explore-sendable on an unforkable target, P25-3b).
+   */
   const GRANT = [
     grantPersona('member_a', 'shared_any', 'member'),
     grantPersona('member_b', 'shared_any', 'member'),
     grantPersona('lead', 'shared_any', 'manager'),
-    grantPersona('admin', 'shared_any', 'admin'),
+    grantPersona('admin', 'prove_lane', 'admin'),
+  ]
+  /** Dedicated `recon_only` seats beside a non-elevated account whose custody policy is stripped below. */
+  const RECON_GRANT = [
+    grantPersona('member_a', 'recon_only', 'member'),
+    grantPersona('member_b', 'recon_only', 'member'),
+    grantPersona('lead', 'recon_only', 'manager'),
+    grantPersona('admin', 'shared_any', 'member'),
   ]
   const provePersonasOf = (grant: readonly ResolvedPersona[]): CodingProvePersonaInfo[] => {
     const personas = new Map(grant.map(p => [p.id, p]))
@@ -212,13 +222,15 @@ describe('explore persona_reserved_for_prove refusal', () => {
     )
   }
 
-  test('a declared shared_any admin reserved for proof rounds is described prove-only, sendables listed', async () => {
+  test('a declared prove_lane admin reserved for proof rounds is described prove-only, sendables listed', async () => {
     assertClear(await refusalOf(provePersonasOf(GRANT)))
   })
 
   test('a reserved persona with no custody policy is never described as shared_any', async () => {
-    const personas = provePersonasOf(GRANT).map(({ custody: _custody, ...p }) => p)
-    assert.ok(personas.every(p => !('custody' in p)))
+    const personas = provePersonasOf(RECON_GRANT).map(({ custody, ...p }) =>
+      p.id === 'admin' ? p : { ...p, custody },
+    )
+    assert.ok(!('custody' in personas.find(p => p.id === 'admin')!))
     assertClear(await refusalOf(personas))
   })
 })
