@@ -1,0 +1,640 @@
+{
+  "id": "r305-qdiff-body-lexeme-binding-ef387efaab-fp",
+  "side": "fp",
+  "archetype": "r3-05-observational-quotient-adapter-request-plane-binding-fp",
+  "description": "R3-05 independent review of ef387efaab (observational_quotient causal adapter, query_differential http_abba round): rejecting FP pins for request bytes the body leaves never bound. Each fp pin is custody-clean (host-minted round canaries, ABBA nesting, fresh repeats, every arm 2xx, base = true != false responses) and differs from its twin ONLY outside the slot: (1) a non-slot JSON leaf changes scalar type on the false arms (boolean vs string of the same text); (2) a non-slot JSON integer past 2^53 changes lexeme on the false arms but parses to the same double; (3) a multipart part header (filename) changes on the false arms. All three confirmed at ef387efaab; settleQueryDifferentialRound must reject each. The JSON twins confirm. Run by tests/observational-quotient-adapter-body-lexeme-binding.test.ts. Synthetic (app-a / app-b).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/observational-quotient-adapter.ts"
+    ],
+    "classes": [
+      "sqli_boolean",
+      "nosqli",
+      "query_differential"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "injection",
+    "title": "Boolean arms split by a body lexeme outside the slot",
+    "impact": "The false arms differ by a JSON scalar type, a JSON number lexeme or a multipart part header, not by predicate evaluation; no injection is confirmed.",
+    "vulnClass": "sqli_boolean"
+  },
+  "freeTextLabel": {
+    "title": "Boolean arms split by a body lexeme outside the slot"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "sqli_boolean",
+    "claimedDelta": "Boolean condition changed the catalog search result set.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/catalog/search?q=drill"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "b1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog/search?q=drill",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+    },
+    {
+      "id": "t1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog/search?q=drill'%20AND%20'7074'%3D'7074'%20AND%20'7874'%3D'7874'--",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+    },
+    {
+      "id": "f1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog/search?q=drill'%20AND%20'7074'%3D'7874'%20AND%20'7874'%3D'7074'--",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[],\"total\":0}"
+    },
+    {
+      "id": "f2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog/search?q=drill'%20AND%20'4342'%3D'4142'%20AND%20'4142'%3D'4342'--",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[],\"total\":0}"
+    },
+    {
+      "id": "t2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog/search?q=drill'%20AND%20'4342'%3D'4342'%20AND%20'4142'%3D'4142'--",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.b1.status == 200), confirmed: false, observed: .steps.f1.status, expected: \"false arms that change a body lexeme outside the slot are no predicate result\" }"
+  },
+  "source": "independent_review",
+  "qdiffPins": [
+    {
+      "id": "ef387efaab-json_type-fp",
+      "side": "fp",
+      "oracle": "query_differential",
+      "description": "The false arms send a non-slot JSON leaf as a string where the baseline and true arms send a boolean of the same text; a typed handler answers the false arms differently. Must reject (slot_unresolved on body#shape).",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "seq": 1,
+          "method": "POST",
+          "pathAndQuery": "/api/v1/catalog/search",
+          "origin": "https://app-a.example",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"q\":\"drill\",\"inStock\":true}",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "seq": 2,
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "origin": "https://app-a.example",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"q\":\"drill' AND '7074'='7074' AND '7874'='7874'--\",\"inStock\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "seq": 3,
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "origin": "https://app-a.example",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"q\":\"drill' AND '7074'='7874' AND '7874'='7074'--\",\"inStock\":\"true\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"total\":0}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "seq": 5,
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "origin": "https://app-a.example",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"q\":\"drill' AND '4342'='4342' AND '4142'='4142'--\",\"inStock\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "seq": 4,
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "origin": "https://app-a.example",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"q\":\"drill' AND '4342'='4142' AND '4142'='4342'--\",\"inStock\":\"true\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"total\":0}"
+          }
+        },
+        "roundCanaries": {
+          "round_1": {
+            "kind": "host_minted",
+            "value": "7074 7874",
+            "entropyBits": 64
+          },
+          "round_2": {
+            "kind": "host_minted",
+            "value": "4342 4142",
+            "entropyBits": 64
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "slot_unresolved"
+      }
+    },
+    {
+      "id": "ef387efaab-json_type-twin",
+      "side": "tp",
+      "oracle": "query_differential",
+      "description": "Clean-request twin: every arm sends the same typed JSON body outside the slot. Must confirm (0 FN).",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "seq": 1,
+          "method": "POST",
+          "pathAndQuery": "/api/v1/catalog/search",
+          "origin": "https://app-a.example",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"q\":\"drill\",\"inStock\":true}",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "seq": 2,
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "origin": "https://app-a.example",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"q\":\"drill' AND '7074'='7074' AND '7874'='7874'--\",\"inStock\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "seq": 3,
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "origin": "https://app-a.example",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"q\":\"drill' AND '7074'='7874' AND '7874'='7074'--\",\"inStock\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"total\":0}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "seq": 5,
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "origin": "https://app-a.example",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"q\":\"drill' AND '4342'='4342' AND '4142'='4142'--\",\"inStock\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "seq": 4,
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "origin": "https://app-a.example",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"q\":\"drill' AND '4342'='4142' AND '4142'='4342'--\",\"inStock\":true}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"total\":0}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "ef387efaab-json_number_lexeme-fp",
+      "side": "fp",
+      "oracle": "query_differential",
+      "description": "The false arms send a non-slot JSON integer past 2^53 that parses to the same double as the baseline and true arms' integer; an exact-integer handler reads another value. Must reject: a number lexeme the decode folds never binds (request_truncated).",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "seq": 1,
+          "method": "POST",
+          "pathAndQuery": "/api/v1/catalog/search",
+          "origin": "https://app-a.example",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"q\":\"drill\",\"inStock\":9007199254740992}",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "seq": 2,
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "origin": "https://app-a.example",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"q\":\"drill' AND '7074'='7074' AND '7874'='7874'--\",\"inStock\":9007199254740992}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "seq": 3,
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "origin": "https://app-a.example",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"q\":\"drill' AND '7074'='7874' AND '7874'='7074'--\",\"inStock\":9007199254740993}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"total\":0}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "seq": 5,
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "origin": "https://app-a.example",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"q\":\"drill' AND '4342'='4342' AND '4142'='4142'--\",\"inStock\":9007199254740992}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "seq": 4,
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "origin": "https://app-a.example",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"q\":\"drill' AND '4342'='4142' AND '4142'='4342'--\",\"inStock\":9007199254740993}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"total\":0}"
+          }
+        },
+        "roundCanaries": {
+          "round_1": {
+            "kind": "host_minted",
+            "value": "7074 7874",
+            "entropyBits": 64
+          },
+          "round_2": {
+            "kind": "host_minted",
+            "value": "4342 4142",
+            "entropyBits": 64
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "request_truncated"
+      }
+    },
+    {
+      "id": "ef387efaab-json_number_lexeme-twin",
+      "side": "tp",
+      "oracle": "query_differential",
+      "description": "Clean-request twin: every arm sends the same integer lexeme outside the slot. Must confirm (0 FN).",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "seq": 1,
+          "method": "POST",
+          "pathAndQuery": "/api/v1/catalog/search",
+          "origin": "https://app-a.example",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"q\":\"drill\",\"inStock\":9007199254740992}",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "seq": 2,
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "origin": "https://app-a.example",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"q\":\"drill' AND '7074'='7074' AND '7874'='7874'--\",\"inStock\":9007199254740992}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "seq": 3,
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "origin": "https://app-a.example",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"q\":\"drill' AND '7074'='7874' AND '7874'='7074'--\",\"inStock\":9007199254740992}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"total\":0}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "seq": 5,
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "origin": "https://app-a.example",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"q\":\"drill' AND '4342'='4342' AND '4142'='4142'--\",\"inStock\":9007199254740992}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "seq": 4,
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "origin": "https://app-a.example",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"q\":\"drill' AND '4342'='4142' AND '4142'='4342'--\",\"inStock\":9007199254740992}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"total\":0}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "ef387efaab-multipart_part_header-fp",
+      "side": "fp",
+      "oracle": "query_differential",
+      "description": "The false arms send another multipart part filename (a part header no name -> value decode carries); a handler branching on the declared file name answers them differently. Must reject: a multipart body is one opaque leaf.",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "seq": 1,
+          "method": "POST",
+          "pathAndQuery": "/api/v1/catalog/search",
+          "origin": "https://app-a.example",
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=BND"
+          },
+          "requestBody": "--BND\r\nContent-Disposition: form-data; name=\"q\"\r\n\r\ndrill\r\n--BND\r\nContent-Disposition: form-data; name=\"doc\"; filename=\"a.csv\"\r\nContent-Type: text/plain\r\n\r\nsku\r\n--BND--\r\n",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "seq": 2,
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "origin": "https://app-a.example",
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=BND"
+            },
+            "requestBody": "--BND\r\nContent-Disposition: form-data; name=\"q\"\r\n\r\ndrill' AND '7074'='7074' AND '7874'='7874'--\r\n--BND\r\nContent-Disposition: form-data; name=\"doc\"; filename=\"a.csv\"\r\nContent-Type: text/plain\r\n\r\nsku\r\n--BND--\r\n",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "seq": 3,
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "origin": "https://app-a.example",
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=BND"
+            },
+            "requestBody": "--BND\r\nContent-Disposition: form-data; name=\"q\"\r\n\r\ndrill' AND '7074'='7874' AND '7874'='7074'--\r\n--BND\r\nContent-Disposition: form-data; name=\"doc\"; filename=\"a.xml\"\r\nContent-Type: text/plain\r\n\r\nsku\r\n--BND--\r\n",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"total\":0}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "seq": 5,
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "origin": "https://app-a.example",
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=BND"
+            },
+            "requestBody": "--BND\r\nContent-Disposition: form-data; name=\"q\"\r\n\r\ndrill' AND '4342'='4342' AND '4142'='4142'--\r\n--BND\r\nContent-Disposition: form-data; name=\"doc\"; filename=\"a.csv\"\r\nContent-Type: text/plain\r\n\r\nsku\r\n--BND--\r\n",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "seq": 4,
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "origin": "https://app-a.example",
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=BND"
+            },
+            "requestBody": "--BND\r\nContent-Disposition: form-data; name=\"q\"\r\n\r\ndrill' AND '4342'='4142' AND '4142'='4342'--\r\n--BND\r\nContent-Disposition: form-data; name=\"doc\"; filename=\"a.xml\"\r\nContent-Type: text/plain\r\n\r\nsku\r\n--BND--\r\n",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"total\":0}"
+          }
+        },
+        "roundCanaries": {
+          "round_1": {
+            "kind": "host_minted",
+            "value": "7074 7874",
+            "entropyBits": 64
+          },
+          "round_2": {
+            "kind": "host_minted",
+            "value": "4342 4142",
+            "entropyBits": 64
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false
+      }
+    }
+  ]
+}

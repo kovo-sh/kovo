@@ -39,11 +39,13 @@ import {
   type QuotientResponse,
   type RoundCanaries,
 } from '../effects/observational-quotient-effect.ts'
+import { parseDecodedFormUrlEncodedPlane } from '../../../core/http/decoded-param-plane.ts'
 import { decodeProtocolRequest } from '../../../protocol/operation-ir.ts'
 import { sealLiveEvidenceView } from '../../evidence-view/seal.ts'
 import type { EvidenceView } from '../../evidence-view/types.ts'
 import { asJson } from '../../support/json-leaves.ts'
 import { foldOutcome, outcomeIsOk, type OutcomeExchange } from '../../support/typed-outcome.ts'
+import { wireTextIdentity } from '../../support/wire-text-identity.ts'
 import { walkJsonLeaves } from '../../wire-leaves.ts'
 
 /** A host exchange id of the round's sealed ledger (the adapter resolves it to the arm the host sealed). */
@@ -201,7 +203,7 @@ function unslottedHeaders(arms: Readonly<Record<QuotientArmName, QueryDiffExchan
   return out
 }
 
-/** A parsed JSON body with every scalar folded to `0`: keys, nesting, array arity and `null` slots only. */
+/** A parsed JSON body with every scalar folded to its type: keys, nesting, array arity, `null` slots and scalar types. */
 const jsonShape = (node: unknown): unknown =>
   Array.isArray(node)
     ? node.map(jsonShape)
@@ -209,32 +211,44 @@ const jsonShape = (node: unknown): unknown =>
       ? Object.fromEntries(Object.entries(node).map(([k, v]) => [k, jsonShape(v)]))
       : node === null
         ? null
-        : 0
+        : typeof node
 
 /**
  * The body plane as leaves: a JSON body (any transport: a GraphQL document and its variables, a JSON-RPC method and
- * params) is every scalar leaf plus its `body#shape` (the null / empty-container structure no scalar leaf carries); a
- * body the REST decoder reads args from (form, multipart) is those args; any other body (opaque text / XML) is one
- * whole-text `body:` leaf. `truncated` past the walk bound.
+ * params) is every scalar leaf plus its `body#shape` (the null / empty-container structure and scalar types no
+ * `String(value)` leaf carries), bound to its wire text (`wireTextIdentity`: a repeated key is `contradicted`, a number
+ * lexeme the decode folds — `1.0`, an integer past 2^53 — is `truncated`); an `application/x-www-form-urlencoded` body
+ * is its own lossless pairs (`form:` leaves; a repeated key or malformed escape is `contradicted`, as the query's); any other body (opaque text / XML, and multipart, whose part
+ * headers no name -> value decode carries) is one whole-text `body:` leaf. `truncated` past the walk bound.
  */
 function bodyLeaves(
   e: QueryDiffExchange,
-  headers: Readonly<Record<string, string>>,
   body: string | undefined,
-  pathname: string,
-): readonly QuotientLeaf[] | 'truncated' {
+): readonly QuotientLeaf[] | 'contradicted' | 'truncated' {
   if (body === undefined || body === '') return []
   const json = asJson(body)
-  const b =
-    json === undefined
-      ? decodeProtocolRequest({ method: e.method, path: pathname, headers, body })
-      : null
-  const w = walkJsonLeaves(json ?? b?.args, { onOverflow: 'fail', prefix: 'body:' })
-  if (!w.ok) return 'truncated'
-  const leaves = w.leaves.map(l => ({ path: l.path, value: l.value }))
-  if (json !== undefined)
-    return [...leaves, { path: 'body#shape', value: JSON.stringify(jsonShape(json)) }]
-  return b?.transport === 'rest' && leaves.length > 0 ? leaves : [{ path: 'body:', value: body }]
+  if (json !== undefined) {
+    const id = wireTextIdentity(body, json)
+    if (id.kind === 'unbound')
+      return id.reason === 'duplicate_json_key' ? 'contradicted' : 'truncated'
+    const w = walkJsonLeaves(json, { onOverflow: 'fail', prefix: 'body:' })
+    if (!w.ok) return 'truncated'
+    return [
+      ...w.leaves.map(l => ({ path: l.path, value: l.value })),
+      { path: 'body#shape', value: JSON.stringify(jsonShape(json)) },
+    ]
+  }
+  const mediaType = (headerValues(e).get('content-type') ?? '')
+    .split(';', 1)[0]!
+    .trim()
+    .toLowerCase()
+  if (mediaType === 'application/x-www-form-urlencoded') {
+    // As the query string's: a repeated key has two readings, a malformed escape none.
+    const form = parseDecodedFormUrlEncodedPlane(body)
+    if (form.kind !== 'unique') return 'contradicted'
+    return form.entries.map(([k, value]) => ({ path: `form:${k}`, value }))
+  }
+  return [{ path: 'body:', value: body }]
 }
 
 /**
@@ -262,8 +276,8 @@ function sealedQuotientRequest(
   const headers = e.requestHeaders ?? {}
   const body = 'kind' in raw ? undefined : view.read(raw)
   const url = new URL(e.pathAndQuery, 'http://round.invalid')
-  const bodyPlane = bodyLeaves(e, headers, body, url.pathname)
-  if (bodyPlane === 'truncated') return { kind: 'truncated' }
+  const bodyPlane = bodyLeaves(e, body)
+  if (typeof bodyPlane === 'string') return { kind: bodyPlane }
   const d = decodeProtocolRequest({ method: e.method, path: e.pathAndQuery, headers, body })
   return {
     kind: 'decoded',

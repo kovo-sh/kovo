@@ -299,6 +299,8 @@ describe('c13 oracle purity (@kernel)', () => {
       [COMPUTE_EXPR_WIRE]: [],
       [QD_ADAPTER]: [
         '../effects/observational-quotient-effect.ts',
+        // a form body binds its lossless decoded pairs (repeated key / malformed escape fail closed)
+        '../../../core/http/decoded-param-plane.ts',
         '../../../protocol/operation-ir.ts',
         // C60: raw request / response bodies are read through one sealed EvidenceView
         '../../evidence-view/seal.ts',
@@ -306,6 +308,8 @@ describe('c13 oracle purity (@kernel)', () => {
         // the request body plane parses through the canonical JSON codec (C-BIND-2 whole-request binding)
         '../../support/json-leaves.ts',
         '../../support/typed-outcome.ts',
+        // JSON body leaves bind their wire text (repeated key / folded number lexeme fail closed)
+        '../../support/wire-text-identity.ts',
         '../../wire-leaves.ts',
       ],
     }
