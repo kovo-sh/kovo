@@ -4,7 +4,8 @@
  *      closest-match fix, and the target is never touched;
  *   2. valid dynamic scripts (real verbs, computed members, optional chains, shadowed `kovo`, non-literal kinds)
  *      pass the preflight untouched;
- *   3. drift guards: every member of a live round's `kovo` object and every mint kind the host accepts lint clean;
+ *   3. drift guards: every member of a live round's `kovo` object is declared in `kovo.d.ts` (an unguarded undeclared
+ *      member is a preflight refusal) and every mint kind the host accepts lints clean;
  *   4. a settled rejection carries `diagnostic <code>` with host-count `observed` and fact-derived `fix` lines.
  */
 import assert from 'node:assert/strict'
@@ -107,12 +108,9 @@ describe('valid dynamic scripts pass the lint', () => {
     const members = out.returnValue as Array<[string, string]>
     const names = members.map(([m]) => m)
     assert.ok(names.includes('http') && names.includes('mint'), JSON.stringify(names))
-    // A data member (`kovo.round`) is read, never called: calling it is a real preflight TypeError refusal.
-    for (const [m, type] of members) {
-      const script =
-        type === 'function' ? `await kovo.${m}(kovo.args.x)\nkovo.${m}.x` : `kovo.${m}.x`
-      assert.equal(lint(script), null, m)
-    }
+    // The SDK-surface preflight refuses an unguarded member kovo.d.ts lacks: every live member must be declared.
+    for (const [m] of members) assert.equal(lint(`const v = kovo.${m}\nvoid v`), null, m)
+    assert.equal(lint(`const v = kovo.noSuchMember\nvoid v`)?.diagnostic.code, 'script_error')
   })
 
   it('drift guard: every mint kind the host accepts lints clean', async () => {
