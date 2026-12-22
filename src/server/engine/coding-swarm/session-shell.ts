@@ -33,7 +33,7 @@ export interface SessionShellOptions {
   readonly toolOutputMaxBytes: number
   readonly health: WorkerShellHealth
   readonly signal: AbortSignal
-  /** The run's absolute deadline (epoch ms; absent = unbounded): bounds a `relayed_prove` shell timeout. */
+  /** The run's absolute deadline (epoch ms; absent = unbounded): bounds a `relayed_kovo_run` shell timeout. */
   readonly deadlineMs: number | undefined
   readonly now: () => number
   readonly counter: (name: string) => void

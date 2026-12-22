@@ -234,7 +234,7 @@ const EXPLORE_FORK_USAGE =
  */
 export async function exploreHopDialOf(
   core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin'>,
-  state: Pick<RoundState, 'fork' | 'signal' | 'explore'>,
+  state: Pick<RoundState, 'fork' | 'signal' | 'clock' | 'explore'>,
   origin: string,
 ): Promise<HopDial> {
   const ledger = state.fork
@@ -352,13 +352,18 @@ type ForkCheckout =
   | { readonly kind: 'forked'; readonly fork: ProveForkUniverse }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
-/** Check out one fresh fork of `S_0` (a failed launch is `unavailable` with its message, never a bare throw). */
+/**
+ * Check out one fresh fork of `S_0` (a failed launch is `unavailable` with its message, never a bare throw). The round
+ * clock is paused while the fork boots (`holdForForkWait`): a cold freeze + container start is host wait, not script
+ * time, so it never aborts the round as `sandbox_timeout`; the round's own deadline bounds everything after.
+ */
 async function checkoutFork(
-  core: Pick<ProveHostCore, 'forkUniverse'>,
-  state: Pick<RoundState, 'signal'>,
+  core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter'>,
+  state: Pick<RoundState, 'signal' | 'clock'>,
 ): Promise<ForkCheckout> {
   const universe = core.forkUniverse
   if (universe.kind === 'unavailable') return universe
+  const release = state.clock.holdForForkWait()
   try {
     const outcome = await universe.port.fork(effectiveRoundSignal(state.signal))
     return outcome.kind === 'forked' ? outcome : { kind: 'unavailable', reason: outcome.reason }
@@ -367,6 +372,12 @@ async function checkoutFork(
       kind: 'unavailable',
       reason: `checkout failed: ${(err as Error).message ?? String(err)}`,
     }
+  } finally {
+    const credit = release()
+    if (credit.creditedMs > 0)
+      core.onCounter?.(`${FORK_COUNTER}.checkout_wait_credited_ms`, credit.creditedMs)
+    if (credit.uncreditedMs > 0)
+      core.onCounter?.(`${FORK_COUNTER}.checkout_wait_credit_exhausted_ms`, credit.uncreditedMs)
   }
 }
 
@@ -383,7 +394,7 @@ const dialOf = (role: ForkScopeRole, fork: ProveForkUniverse, targetOrigin: stri
 /** Run `body` on one checked-out fork as `role`, always disposing it (a teardown failure surfaces). */
 async function onFork<T>(
   core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin'>,
-  state: Pick<RoundState, 'fork' | 'signal'>,
+  state: Pick<RoundState, 'fork' | 'signal' | 'clock'>,
   entry: string,
   usage: string,
   role: ForkScopeRole,
@@ -435,7 +446,7 @@ async function withForkEntry<T>(
 /** `kovo.fork(fn)`: run `fn` on one fresh probe fork of the booted target; resolves to `fn`'s result. */
 export function runInFork(
   core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin'>,
-  state: Pick<RoundState, 'fork' | 'signal' | 'exchanges'>,
+  state: Pick<RoundState, 'fork' | 'signal' | 'clock' | 'exchanges'>,
   rawFn: unknown,
   call: (fn: (...a: unknown[]) => unknown) => Promise<unknown>,
 ): Promise<unknown> {
@@ -451,7 +462,7 @@ export function runInFork(
 /** `kovo.raceFork(fn)`: `fn('serial')` on one fresh fork, then `fn('parallel')` on another (never interleaved). */
 export function runRaceFork(
   core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin'>,
-  state: Pick<RoundState, 'fork' | 'signal' | 'exchanges'>,
+  state: Pick<RoundState, 'fork' | 'signal' | 'clock' | 'exchanges'>,
   rawFn: unknown,
   call: (fn: (...a: unknown[]) => unknown, args: readonly unknown[]) => Promise<unknown>,
 ): Promise<void> {
@@ -476,7 +487,7 @@ export function runRaceFork(
  */
 export async function sendForkIsolatedDecoy(
   core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'wire' | 'targetOrigin'>,
-  state: Pick<RoundState, 'fork' | 'signal'>,
+  state: Pick<RoundState, 'fork' | 'signal' | 'clock'>,
   decoy: PreparedExchange,
   send: (hop: PreparedExchange) => Promise<SentExchange>,
 ): Promise<{ readonly decoy: PreparedExchange; readonly sent: SentExchange }> {

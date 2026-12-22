@@ -278,7 +278,7 @@ export class LabRunner extends LabRunnerBase {
       primaryData: this.primaryDataOf(runId),
       target: this.getTarget(runId),
       proxyDir: this.supervisor.getActiveRun(runId)?.proxyDir,
-      healthTimeoutMs: this.supervisor.getActiveRun(runId)?.labConfig.healthTimeoutMs ?? DEFAULT_LAB_HEALTH_TIMEOUT_MS,
+      healthTimeoutMs: this.supervisor.getActiveRun(runId)?.labConfig.healthTimeoutMs ?? LAB_COLD_BOOT_DISCOVERY_MAX_MS,
     }),
   })
   /** Attach-mode fork universes (`--local-lab --origin`): the template is read from the running stack itself. */
