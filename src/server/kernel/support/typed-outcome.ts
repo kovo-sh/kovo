@@ -50,6 +50,8 @@ export type RefusalKind = 'conflict' | 'precondition' | 'validation'
 export type RedirectKind = 'auth_sink' | 'canonical' | 'other'
 export type AmbiguousBand = 'informational' | 'client' | 'unknown'
 export type OutcomeSource = 'wire' | 'envelope'
+/** The refusal kind a served-record REST 2xx envelope decode read (veto polarity only; see `TypedOutcome` `error`). */
+export type ServedRefusalVeto = 'none' | 'unauthenticated' | 'forbidden' | 'not_found'
 
 interface OutcomeBase {
   /** Integer wire status (`null` when absent / non-finite / fractional). Informational only — classify through the predicates. */
@@ -70,7 +72,12 @@ export type TypedOutcome =
     })
   | (OutcomeBase & { readonly kind: 'throttled' })
   | (OutcomeBase & { readonly kind: 'redirect'; readonly redirect: RedirectKind })
-  | (OutcomeBase & { readonly kind: 'error' })
+  /**
+   * `servedRefusal` (QA-5A51-A, VETO polarity only): the refusal a REST 2xx envelope decode read from an error member
+   * beside a served record (`none` for every other error). It never credits a refusal; it only keeps a veto (e.g. the
+   * session-boundary classifier) reading the refusal the fold no longer reports as its kind.
+   */
+  | (OutcomeBase & { readonly kind: 'error'; readonly servedRefusal: ServedRefusalVeto })
   | (OutcomeBase & { readonly kind: 'ambiguous'; readonly band: AmbiguousBand })
 
 export type TypedOutcomeKind = TypedOutcome['kind']
@@ -174,7 +181,7 @@ function foldWire(status: number | null, ex: OutcomeExchange): TypedOutcome {
     )
     return { kind: 'redirect', redirect, status, source: 'wire' }
   }
-  if (band === 5) return { kind: 'error', status, source: 'wire' }
+  if (band === 5) return { kind: 'error', servedRefusal: 'none', status, source: 'wire' }
   return {
     kind: 'ambiguous',
     band: band === 4 ? 'client' : band === 1 ? 'informational' : 'unknown',
@@ -297,12 +304,23 @@ export function foldOutcome(ex: OutcomeExchange, ctx: FoldContext = {}): TypedOu
   // A REST 400 / 422 re-labels only as a typed auth denial; any other decode keeps the wire refusal.
   const typedDenial = decoded.outcome === 'denied'
   if (refusal && !typedDenial) return wire
-  // QA-5A51-A: a served 2xx record beside a refusal error member is never a refusal kind (it admits every veto).
+  // QA-5A51-A: a served 2xx record beside a refusal error member is never a refusal kind; it keeps the refusal it
+  // decoded as `servedRefusal` so every veto (a session boundary included) still reads it.
   if (
     (decoded.outcome === 'denied' || decoded.outcome === 'not_found') &&
     restResponseServesRecord(req, res)
   )
-    return { kind: 'error', status, source: 'envelope' }
+    return {
+      kind: 'error',
+      servedRefusal:
+        decoded.outcome === 'not_found'
+          ? 'not_found'
+          : isUnauthenticatedDenialReason(decoded.denialReason)
+            ? 'unauthenticated'
+            : 'forbidden',
+      status,
+      source: 'envelope',
+    }
   switch (decoded.outcome) {
     case 'ok':
       return { kind: 'ok', substantive: decoded.hasSubstantiveData, status, source: 'wire' }
@@ -323,7 +341,7 @@ export function foldOutcome(ex: OutcomeExchange, ctx: FoldContext = {}): TypedOu
         source: 'envelope',
       }
     default:
-      return { kind: 'error', status, source: 'envelope' }
+      return { kind: 'error', servedRefusal: 'none', status, source: 'envelope' }
   }
 }
 

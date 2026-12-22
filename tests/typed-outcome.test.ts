@@ -143,7 +143,7 @@ describe('envelope refinement (2xx contradictions only)', () => {
   })
 
   test('non-2xx never re-labelled by the envelope; envelope:false folds the wire only', () => {
-    assert.deepEqual(foldOutcome({ ...GQL, status: 500, responseJson: gqlDenial('FORBIDDEN') }), { kind: 'error', status: 500, source: 'wire' })
+    assert.deepEqual(foldOutcome({ ...GQL, status: 500, responseJson: gqlDenial('FORBIDDEN') }), { kind: 'error', servedRefusal: 'none', status: 500, source: 'wire' })
     assert.equal(foldOutcome({ ...GQL, status: 200, responseJson: gqlDenial('FORBIDDEN') }, { envelope: false }).kind, 'ok')
   })
 

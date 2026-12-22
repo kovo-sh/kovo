@@ -2,7 +2,8 @@
  * C69-W1-K1-FLOORS-AND-VSI (G4 / G6 / G7, M3): one structural session-boundary classifier (pure k2 leaf).
  *
  * `boundary` — the exchange sits on an authentication boundary: an `unauthenticated` typed outcome (401 / typed
- * envelope denial), an auth-sink redirect, a `WWW-Authenticate` challenge, or an HTML document carrying a
+ * envelope denial), a served 2xx record beside an unauthenticated error member (`error` + `servedRefusal`, veto only),
+ * an auth-sink redirect, a `WWW-Authenticate` challenge, or an HTML document carrying a
  * credential-entry form (a password input, or a form posting to a sign-in endpoint). `authenticated` — a credentialed
  * request the typed outcome folds `ok` with none of those signals (session liveness). Anything else (a refusal, a
  * not-found, an uncredentialed success) is `UnobservedFact`: neither proven live nor proven expired.
@@ -17,15 +18,13 @@ import type { UnobservedFact } from '../ir/types-wire.ts'
 export type SessionOutcomeView =
   | { readonly kind: 'unauthenticated' }
   | { readonly kind: 'redirect'; readonly redirect: string }
+  /** QA-5A51-A: a served 2xx record beside an error member folds `error`; `servedRefusal` keeps the decoded refusal. */
   | {
-      readonly kind:
-        | 'ok'
-        | 'forbidden'
-        | 'not_found'
-        | 'refused'
-        | 'throttled'
-        | 'error'
-        | 'ambiguous'
+      readonly kind: 'error'
+      readonly servedRefusal: 'none' | 'unauthenticated' | 'forbidden' | 'not_found'
+    }
+  | {
+      readonly kind: 'ok' | 'forbidden' | 'not_found' | 'refused' | 'throttled' | 'ambiguous'
     }
 
 export interface SessionBoundaryExchange {
@@ -71,6 +70,8 @@ export function classifySessionBoundary(ex: SessionBoundaryExchange): SessionBou
   const o = ex.outcome
   if (
     o.kind === 'unauthenticated' ||
+    // QA-5A51-A (veto polarity): an UNAUTHENTICATED error member beside a served record still marks the boundary.
+    (o.kind === 'error' && o.servedRefusal === 'unauthenticated') ||
     (o.kind === 'redirect' && o.redirect === 'auth_sink') ||
     headerValues(ex.responseHeaders, 'www-authenticate').some(v => v.length > 0) ||
     isCredentialEntryDocument(ex)
