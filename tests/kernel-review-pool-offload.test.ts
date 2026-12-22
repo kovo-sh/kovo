@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import test, { type TestContext } from 'node:test'
 import { IDLE_PROBE, probeFixture } from './helpers/pool-probe-fixture.ts'
 import { runFuzzGateStep } from '../scripts/lib/kernel-review-fuzz-gate.mts'
@@ -99,6 +100,48 @@ test('fuzz gate: local enabled runs through the loop runner (here), never the sc
   assert.deepEqual(step, { kind: 'ran', where: 'here', run: { code: 0, output: 'pass' } })
   assert.ok(!calls.includes('scheduler'))
   assert.ok(calls.some(l => /POST_JOB_OFFLOAD host=local .*reason=local_enabled/.test(l)))
+})
+
+test('fuzz gate: a local run holds the host-wide post-job lock until runHere settles', async t => {
+  const dir = scratch(t)
+  const lock = join(dir, 'state', 'locks', 'post-job-kernel-review-fuzz.lock')
+  const calls: string[] = []
+  const opts = fuzzOpts(dir, { KOVO_COMPUTE_POOL: JSON.stringify({ nodes: ['local'] }) }, calls)
+  let heldDuringRun = false
+  const step = await runFuzzGateStep({
+    ...opts,
+    runHere: async () => {
+      await delay(5)
+      heldDuringRun = existsSync(lock)
+      return { code: 0, output: 'pass' }
+    },
+  })
+  assert.equal(step.kind, 'ran')
+  assert.equal(heldDuringRun, true, 'runHere ran after the post-job lock was released')
+  assert.equal(existsSync(lock), false, 'lock released once runHere settled')
+})
+
+test('fuzz gate: two concurrent local loops never run the fuzz test at the same time', async t => {
+  const dir = scratch(t)
+  let active = 0
+  let peak = 0
+  const step = (calls: string[]) => {
+    const opts = fuzzOpts(dir, { KOVO_COMPUTE_POOL: JSON.stringify({ nodes: ['local'] }) }, calls)
+    return runFuzzGateStep({
+      ...opts,
+      runHere: async () => {
+        active += 1
+        peak = Math.max(peak, active)
+        await delay(100)
+        active -= 1
+        return { code: 0, output: 'pass' }
+      },
+    })
+  }
+  const [a, b] = await Promise.all([step([]), step([])])
+  assert.equal(a.kind, 'ran')
+  assert.equal(b.kind, 'ran')
+  assert.equal(peak, 1, 'both loops ran node --test <fuzz> concurrently')
 })
 
 test('fuzz gate: local disabled never runs on the devbox; an unplaced pick is no verdict', async t => {

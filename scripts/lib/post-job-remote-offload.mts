@@ -28,7 +28,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { withFileLockSync } from './file-lock.mts'
+import { withFileLock, withFileLockSync } from './file-lock.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { INFRA_FAULT_EXIT } from './merge-infra-verdict.mts'
 import { holdLeaseForWork, type PoolLeaseHold } from './pool-lease-hold.mts'
@@ -148,18 +148,35 @@ export function isLocalNodeDisabled(poolConfigFile?: string, env: Env = process.
   return !loadPoolConfig(io).some(n => n.local)
 }
 
-/** Run `fn` while holding the host-wide local post-job lock `lockName` (concurrency 1 across processes). */
-export function withLocalPostJobLock<T>(lockName: string, fn: () => T, env: Env = process.env): T {
+const postJobLock = (lockName: string, env: Env) => {
   if (!LOCK_NAME_RE.test(lockName))
     throw new Error(`invalid post-job lock name ${JSON.stringify(lockName)}`)
-  const path = join(envLayoutPath('state', env), 'locks', `post-job-${lockName}`)
-  return withFileLockSync(path, fn, {
-    staleMs: Number.POSITIVE_INFINITY, // a live holder is never reclaimed; a dead one is (pid check)
-    timeoutMs: Number.POSITIVE_INFINITY,
-    retryMs: LOCK_RETRY_MS,
-    label: 'post-job-lock',
-    busyCode: 'POST_JOB_LOCK_BUSY',
-  })
+  return {
+    path: join(envLayoutPath('state', env), 'locks', `post-job-${lockName}`),
+    opts: {
+      staleMs: Number.POSITIVE_INFINITY, // a live holder is never reclaimed; a dead one is (pid check)
+      timeoutMs: Number.POSITIVE_INFINITY,
+      retryMs: LOCK_RETRY_MS,
+      label: 'post-job-lock',
+      busyCode: 'POST_JOB_LOCK_BUSY',
+    },
+  }
+}
+
+/** Run `fn` while holding the host-wide local post-job lock `lockName` (concurrency 1 across processes). */
+export function withLocalPostJobLock<T>(lockName: string, fn: () => T, env: Env = process.env): T {
+  const { path, opts } = postJobLock(lockName, env)
+  return withFileLockSync(path, fn, opts)
+}
+
+/** `withLocalPostJobLock` for an async local run: the lock is held until `fn()`'s promise settles. */
+function withLocalPostJobLockAsync<T>(
+  lockName: string,
+  fn: () => Promise<T>,
+  env: Env = process.env,
+): Promise<T> {
+  const { path, opts } = postJobLock(lockName, env)
+  return withFileLock(path, fn, opts)
 }
 
 const shellQuote = (v: string): string => `'${v.replace(/'/g, `'\\''`)}'`
@@ -331,7 +348,7 @@ function remoteExec(
 const realSchedulerUnderTest = (o: Pick<OffloadedPostJobCommand, 'scheduler' | 'env'>): boolean =>
   o.scheduler === spawnPoolScheduler && (underTestRunner() || underTestRunner(o.env, []))
 
-function localRoute(o: OffloadedPostJobCommand): LocalRoute | null {
+function localRoute(o: Omit<OffloadedPostJobCommand, 'runLocal'>): LocalRoute | null {
   if (poolOffByEnv(o.env)) return 'pool_off'
   if (!isLocalNodeDisabled(undefined, o.env)) return 'local_enabled'
   if (realSchedulerUnderTest(o)) {
@@ -360,6 +377,36 @@ export function runOffloadedPostJobCommand(o: OffloadedPostJobCommand): OffloadO
     }
   }
   return runOnPoolNodeAtRef({ ...o, baseRef: snapshotWorktree(o.cwd, o.env) })
+}
+
+/** A post-job command whose local route runs through the caller's own async runner (`runHere`). */
+export interface AsyncOffloadedPostJobCommand<T> extends Omit<OffloadedPostJobCommand, 'runLocal'> {
+  /** Runs `argv` here; called only on a local route, while the host-wide `label` lock is held until it settles. */
+  readonly runHere: () => Promise<T>
+}
+export type AsyncOffloadOutcome<T> =
+  | { readonly where: 'local'; readonly route: LocalRoute; readonly result: T }
+  | PoolOutcome
+
+/**
+ * `runOffloadedPostJobCommand` for an async local runner: the same ONE routing decision and POST_JOB_OFFLOAD line,
+ * but a local route holds `withLocalPostJobLock(label)` until `runHere()` settles, so concurrent local runs of the
+ * same label serialize. The remote half is the same blocking `runOnPoolNodeAtRef`.
+ */
+export async function runOffloadedPostJobCommandAsync<T>(
+  o: AsyncOffloadedPostJobCommand<T>,
+): Promise<AsyncOffloadOutcome<T>> {
+  const route = localRoute(o)
+  if (route !== null) {
+    offloadLog(o)('local', route)
+    return {
+      where: 'local',
+      route,
+      result: await withLocalPostJobLockAsync(o.label, o.runHere, o.env),
+    }
+  }
+  const { runHere: _runHere, ...rest } = o
+  return runOnPoolNodeAtRef({ ...rest, baseRef: snapshotWorktree(o.cwd, o.env) })
 }
 
 /**
