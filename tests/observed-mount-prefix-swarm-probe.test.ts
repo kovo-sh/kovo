@@ -18,6 +18,8 @@ import {
   type MountSpecProbePort,
 } from '../src/server/engine/coding-swarm/served-openapi-ops.ts'
 import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import { SeamBrokerRefusal } from '../src/server/engine/coding-swarm/broker-refusal.ts'
+import { BROKER_CUT_MARK_HEADER } from '../src/server/core/http/stream-horizon.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 
@@ -140,5 +142,35 @@ describe('probeMountSpecs (live-observed mount-prefix spec probing)', () => {
     await h.ledger.probeMountSpecs(clipped, h.plane)
     assert.ok((h.counters.get('route_ledger.mount_spec_probe_body_truncated') ?? 0) > 0)
     assert.equal(h.counters.get('route_ledger.served_spec_documents'), undefined)
+  })
+
+  it('skips a broker-cut body that carries the reserved cut mark but no content-length (chunked)', async t => {
+    const h = harness(['/app-ctx/api/v1/auth/login'], {})
+    t.after(() => rmSync(h.plane, { recursive: true, force: true }))
+    // A YAML prefix that still parses as a (partial) spec: only the broker's cut mark says it is not whole.
+    const cut: MountSpecProbePort = {
+      ...h.port,
+      send: async () => ({ status: 200, headers: { [BROKER_CUT_MARK_HEADER]: '1' }, body: SPEC }),
+    }
+    await h.ledger.probeMountSpecs(cut, h.plane)
+    assert.ok((h.counters.get('route_ledger.mount_spec_probe_body_truncated') ?? 0) > 0)
+    assert.equal(h.counters.get('route_ledger.served_spec_documents'), undefined)
+  })
+
+  it('stops the walk on a structural broker refusal instead of sending every remaining location', async t => {
+    const h = harness(['/app-ctx/api/v1/auth/login'], {})
+    t.after(() => rmSync(h.plane, { recursive: true, force: true }))
+    let sends = 0
+    const refused: MountSpecProbePort = {
+      ...h.port,
+      send: async () => {
+        sends += 1
+        throw new SeamBrokerRefusal('BROKER_CIRCUIT_OPEN', TARGET, null)
+      },
+    }
+    await h.ledger.probeMountSpecs(refused, h.plane)
+    assert.equal(sends, 1)
+    assert.equal(h.counters.get('route_ledger.mount_spec_probe_stopped.BROKER_CIRCUIT_OPEN'), 1)
+    assert.equal(h.counters.get('route_ledger.mount_spec_probe_send_failed'), undefined)
   })
 })
