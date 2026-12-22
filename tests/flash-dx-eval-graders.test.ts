@@ -5,11 +5,12 @@
  *   - a raw DeepSeek DSML `<｜DSML｜invoke name="bash">` tool call wrapping `kovo-run --prove <<'EOF' ... EOF` (and the
  *     `<<EOF` / `<<"EOF"` / sh-fence forms) yields the heredoc body as the graded script, never the raw markup;
  *   - a heredoc cut off before its delimiter fails closed (`unterminated_heredoc`), never grades a partial script;
- *   - `modelFacingChanges` keeps prompt / SDK / tool-schema paths and drops unrelated diffs.
+ *   - `modelFacingChanges` keeps paths in the spec's transitive import closure (incl. prompt renderers only the spec
+ *     imports) and drops unrelated diffs.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { modelFacingChanges } from '../scripts/flash-dx-eval.mts'
+import { modelFacingChanges, modelFacingClosure } from '../scripts/flash-dx-eval.mts'
 import {
   dsmlBashCommandsOf,
   outputShapeOf,
@@ -78,24 +79,27 @@ describe('flash-dx-eval proof-script extraction', () => {
 })
 
 describe('flash-dx-eval --if-changed path matching', () => {
-  test('prompt / SDK / tool-schema paths trigger; unrelated diffs skip', () => {
+  test('the spec import closure triggers (incl. spec-only prompt renderers); unrelated diffs skip', async () => {
+    const closure = await modelFacingClosure('scripts/flash-dx-evals/pre-pulse-flash-dx.mts')
     const facing = [
-      'src/server/engine/coding-swarm/swarm-prompt-doctrine.ts',
-      'src/server/engine/coding-swarm/coordinator-prompts.ts',
-      'src/server/engine/coding-swarm/coordinator-tool-surface.ts',
-      'src/server/verify/coding-prove/projector/generated-kovo-minimal.d.ts',
-      'src/server/verify/coding-prove/kovo-sdk-dts.ts',
+      'scripts/flash-dx-eval.mts',
       'scripts/flash-dx-evals/pre-pulse-flash-dx.mts',
+      'scripts/lib/flash-dx-eval-graders.mts',
+      'scripts/lib/ts-unwrap-expression.mts',
+      'src/server/engine/coding-swarm/coordinator-prompts.ts',
+      'src/server/engine/coding-swarm/worker-checkpoint.ts',
+      'src/server/discovery/repo-topology.ts',
+      'src/server/discovery/code-graph/index.ts',
+      'src/server/verify/coding-prove/kovo-run-grammar.ts',
+      'src/server/verify/coding-prove/oracle-spec-registry.ts',
     ]
     const unrelated = [
-      'src/server/discovery/repo-topology.ts',
-      'src/server/engine/coding-swarm/swarm-board.ts',
       'tests/flash-dx-eval-graders.test.ts',
       'docs/coding-swarm-prompt-doctrine.md',
       'scripts/flash-dx-evals-notes.md',
     ]
-    for (const path of facing) assert.deepEqual(modelFacingChanges([path]), [path], path)
-    assert.deepEqual(modelFacingChanges(unrelated), [])
-    assert.deepEqual(modelFacingChanges([...unrelated, facing[0]!]), [facing[0]])
+    for (const path of facing) assert.deepEqual(modelFacingChanges([path], closure), [path], path)
+    assert.deepEqual(modelFacingChanges(unrelated, closure), [])
+    assert.deepEqual(modelFacingChanges([...unrelated, facing[5]!], closure), [facing[5]])
   })
 })
