@@ -163,8 +163,7 @@ function freshRebracketOf(state: RoundState, ports: SettlementBrokerPorts) {
   return async (_goal: OpenGoal): Promise<TacticDischarge> => {
     if (RESENT.has(state)) return unavailable('probe_already_resent')
     const probe = taggedProbeOf(state)
-    const intent =
-      probe === null ? state.settlementIntent : recordedProbeIntentOf(state, probe)
+    const intent = probe === null ? state.settlementIntent : recordedProbeIntentOf(state, probe)
     const declaredOther =
       intent.kind !== 'universal' && (intent.kind !== 'tenancy' || intent.mode !== 'write')
     if (state.explore || declaredOther) return unavailable('not_tenancy_write_round')

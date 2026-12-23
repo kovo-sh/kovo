@@ -27,6 +27,7 @@ import {
   GENERATED_ROUTE_CAN_SETTLE,
 } from './oracles/generated-oracle-specs.ts'
 import { settleTerminalRound } from './oracles/terminal.settle.ts'
+import { roundSettlementIntentOf } from './prove-arm-plan.ts'
 import { settleUnderRoleSlots } from './prove-candidate-role-slots.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { resolveOracleRoute, settlementOracleName } from './prove-oracle-routing.ts'
@@ -119,11 +120,12 @@ export async function settleRound(
  * HTTP `DELETE`, which settles as the `delete` its pre-probe arms were sent for (`prove-universal-intent.ts`).
  */
 function candidateModeOf(state: RoundState, oracle: string): string | undefined {
-  const route = resolveOracleRoute(oracle)
-  if (route?.settlement !== 'tenancy' || route.defaultMode !== 'write') return route?.defaultMode
+  const mode = resolveOracleRoute(oracle)?.defaultMode
+  const declared = roundSettlementIntentOf(1, { oracle, mode })
   const [probe, ...more] = state.exchanges.filter(e => e.roleTag === 'probe')
-  if (probe === undefined || more.length > 0) return route.defaultMode
-  return recordedProbeModeOf(probe) === 'delete' ? 'delete' : route.defaultMode
+  if (declared.kind !== 'tenancy' || declared.mode !== 'write') return mode
+  if (probe === undefined || more.length > 0) return mode
+  return recordedProbeModeOf(probe) === 'delete' ? 'delete' : mode
 }
 
 /**
