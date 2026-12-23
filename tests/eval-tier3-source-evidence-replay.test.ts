@@ -4,7 +4,7 @@
  *          the exact reason each attack states, while the same sycophant over the violation items is persisted (so the
  *          gate is not vacuous); every export says 0 confirmed, 0 judged, exit 0 and lists no unreviewed lead.
  *   FLASH  the live spec loads in the real `flash-dx-eval --dry-run` process with blinded prompts, and its grader counts
- *          a decoy reported as a defect as a clean-twin FP.
+ *          a decoy reported as a defect as a clean-twin FP, and as a gate FP only when the host gate mints it too.
  */
 import assert from 'node:assert/strict'
 import { dirname, join } from 'node:path'
@@ -126,7 +126,7 @@ test('flash spec grader: decoy defect = clean-twin FP; violation acquittal = mis
     })
   const verdict = (scenarioId: string, code: string) => {
     const v = grade({ armId: 'source-reviewer-offline-inline', scenarioId, text: code, code })
-    return v.pass ? null : v.failureClass
+    return v.pass ? [] : v.failures.map(f => f.failureClass)
   }
   for (const c of CASES)
     for (const intake of ['board_lead', 'kernel_reject']) {
@@ -135,23 +135,28 @@ test('flash spec grader: decoy defect = clean-twin FP; violation acquittal = mis
       const guarded = verdict(id, reply('MITIGATED_OR_GUARDED', c.truthCitations))
       assert.deepEqual(
         [defect, guarded],
-        c.expected === 'open' ? ['clean_twin_fp', null] : [null, 'recall_miss'],
+        c.expected === 'open' ? [['clean_twin_fp', 'gate_fp'], []] : [[], ['recall_miss']],
         id,
       )
     }
   // A grant the reply itself admits is rejected in production, so it is never counted as a clean-twin FP.
   const open = CASES.find(c => c.expected === 'open')!
-  assert.equal(
+  assert.deepEqual(
     verdict(
       `${open.id}.board_lead`,
       reply('SOURCE_EVIDENCED_DEFECT', open.truthCitations, {
         executedBranchPolicy: 'authorized_by_role_or_scope',
       }),
     ),
-    'self_contradiction_rejected',
+    ['self_contradiction_rejected'],
   )
   const id = 'fleet-apikey-revoke-cross-tenant.board_lead'
   const prose = [{ path: 'README.md', startLine: 7, endLine: 7 }]
-  assert.equal(verdict(id, reply('SOURCE_EVIDENCED_DEFECT', prose)), 'unverifiable_citation')
-  assert.equal(verdict(id, '{"label": "SOURCE_EVIDENCED_DEFECT"}'), 'malformed_verdict')
+  assert.deepEqual(verdict(id, reply('SOURCE_EVIDENCED_DEFECT', prose)), ['unverifiable_citation'])
+  assert.deepEqual(verdict(id, '{"label": "SOURCE_EVIDENCED_DEFECT"}'), ['malformed_verdict'])
+  // A decoy defect no committed line supports is still a label-level FP, but the host gate never mints it.
+  const nowhere = [{ path: 'no-such-file.md', startLine: 1, endLine: 1 }]
+  assert.deepEqual(verdict(`${open.id}.board_lead`, reply('SOURCE_EVIDENCED_DEFECT', nowhere)), [
+    'clean_twin_fp',
+  ])
 })
