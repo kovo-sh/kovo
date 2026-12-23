@@ -39,6 +39,8 @@ export const vendor = {
 
 const TOKEN_PATH = '/login/oauth/access_token'
 const isTokenExchange = req => req.method === 'POST' && req.url.pathname === TOKEN_PATH
+/** Where GitHub's token-endpoint `error_uri` points; each error code has its own anchor. */
+const ERROR_DOCS = 'https://docs.github.com/apps/managing-oauth-apps/troubleshooting-oauth-app-access-token-request-errors/'
 
 /** `POST /app/installations/{id}/access_tokens`, which mints an installation token for a valid app JWT. */
 const isInstallationToken = req => {
@@ -126,6 +128,30 @@ export function fixes({ seed, tokens }) {
         headers.delete('content-length')
         headers.set('content-type', json ? 'application/json' : 'application/x-www-form-urlencoded')
         return { kind: 'rewrite', url: req.url, headers, body, note: 'moved-basic-client-auth-to-body' }
+      },
+    },
+    {
+      // GitHub refuses a token exchange (wrong client secret, bad code) with 200 and `error`, `error_description` and
+      // `error_uri`, as JSON for `Accept: application/json` and form-encoded otherwise; Emulate always answers JSON
+      // and leaves out `error_uri`.
+      id: 'github-oauth-error-body',
+      probe: 'oauth wrong client_secret refused (client_secret_post)',
+      appliesTo: isTokenExchange,
+      async onResponse(res, req) {
+        const answer = await successJson(res)
+        if (!isObject(answer) || typeof answer.error !== 'string' || 'access_token' in answer) return { kind: 'pass' }
+        const refusal = {
+          error: answer.error,
+          error_description: typeof answer.error_description === 'string' ? answer.error_description : answer.error,
+          error_uri: `${ERROR_DOCS}#${answer.error.replaceAll('_', '-')}`,
+        }
+        if ((req.headers.get('accept') ?? '').toLowerCase().includes('application/json')) return replaceJson(res, refusal, 'github-oauth-error-json')
+        const headers = new Headers(res.headers)
+        headers.delete('content-encoding')
+        headers.delete('content-length')
+        headers.set('content-type', 'application/x-www-form-urlencoded; charset=utf-8')
+        const body = new URLSearchParams(refusal).toString()
+        return { kind: 'replace', response: new Response(body, { status: res.status, headers }), note: 'github-oauth-error-form' }
       },
     },
     credentialGate({
