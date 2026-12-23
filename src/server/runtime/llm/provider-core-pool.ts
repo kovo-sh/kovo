@@ -12,7 +12,7 @@ import { redact, type NamedSecret } from '../../redact.ts'
 import { LLM_POOL_COOLDOWN_WAIT_BOUNDS } from '../../core/budgets/run-safety-budgets-llm.ts'
 import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { defaultRuntimeEnv } from '../../core/fx/runtime-env.ts'
-import { ModelPool, orderProfiles } from './model-pool.ts'
+import { ModelPool, orderProfiles, roundRobinTickForRuntime } from './model-pool.ts'
 import type { ResolvedModelProfile } from './model-settings.ts'
 import {
   BudgetExceededError,
@@ -574,7 +574,8 @@ export function providerPoolWithHost(
   const runtime = options.runtime ?? liveHostRuntime
   const governorFor = (profileId: string) =>
     options.governor ?? llmConcurrencyGovernorFor(profileId, runtime)
-  const pool = new ModelPool(profiles, { roleAffinity: options.roleAffinity, runtime })
+  const tick = roundRobinTickForRuntime(runtime)
+  const pool = new ModelPool(profiles, { roleAffinity: options.roleAffinity, runtime, tick })
   // V9-A5: sticky-session circuit breaker over `ModelPool` ordering.
   const circuitRouter =
     options.circuitBreaker ?? new ProviderCircuitBreakerRouter({ now: runtime.wallNow })

@@ -90,6 +90,28 @@ describe('TP-1: the stop gate trips while three workers prove', () => {
     const landed = at(s, 'finding.verified')
     assert.equal(landed.length, 2)
     assert.ok(landed[0]! < trip && trip < landed[1]!, `one finding lands after the trip: ${landed}`)
+    assert.equal(s.confirmedRows.length, 2)
+    // The late finding's proof was already on the wire: it began (its first create) and sent its decisive read before
+    // the trip, and nothing was admitted to the target afterwards.
+    const late = only(
+      s.events.filter(
+        e =>
+          e.kind === 'v9.option7.verify_result' &&
+          e.detail['verified'] === true &&
+          e.atMs === landed[1],
+      ),
+      'confirmed verdict after the trip',
+    )
+    const path = String(late.detail['targetPath'])
+    const sentAt = (route: string): number => {
+      const sent = s.targetRequests.find(r => r.route === route)
+      assert.ok(sent !== undefined, `${route} reached the target`)
+      return sent.atMs
+    }
+    const started = sentAt(`POST ${path.slice(0, path.lastIndexOf('/'))}`)
+    const decisive = sentAt(`GET ${path}`)
+    assert.ok(started < decisive && decisive < trip, `${started} < ${decisive} < ${trip}`)
+    assert.ok(s.targetRequests.every(r => r.atMs < trip))
   })
 
   test('one seed replays one schedule; another seed is another schedule', async () => {

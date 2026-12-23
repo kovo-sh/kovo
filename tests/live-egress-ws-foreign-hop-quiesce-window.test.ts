@@ -8,7 +8,7 @@
  *
  * Defensive QA verification only: an in-process broker double, host-minted fixture facts, no network.
  */
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { type HostRuntime, liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -33,6 +33,7 @@ import {
   type ProveQuiesceWindow,
 } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
 
 const ORIGIN = 'http://127.0.0.1:4823'
 const SECRET = 'tok-sibling-secret-3e8a1f'
@@ -76,10 +77,19 @@ interface SiblingPlan {
 
 const ANON_PLAN: SiblingPlan = { persona: null, headers: { 'x-ref': `r-${SECRET}` } }
 
-function siblingTransport(factLog: HostFactLog, step: BrokerStep, plan: SiblingPlan = ANON_PLAN) {
+type GrantPersonas = NonNullable<V9EgressCtx['grant']['personas']>
+const PERSONAS: GrantPersonas = new Map([['alice', { tenantRef: 't1', privilege: 'member' }]])
+
+function siblingTransport(
+  factLog: HostFactLog,
+  step: BrokerStep,
+  plan: SiblingPlan = ANON_PLAN,
+  runtime: HostRuntime = liveHostRuntime,
+  personas: GrantPersonas = PERSONAS,
+) {
   const egress = {
     host: {
-      runtime: liveHostRuntime,
+      runtime,
       broker: { probeWebsocket: step },
       signal: new AbortController().signal,
       storage: { checkBudgetExceeded: () => false, event: () => {} },
@@ -89,7 +99,7 @@ function siblingTransport(factLog: HostFactLog, step: BrokerStep, plan: SiblingP
     grant: {
       origin: ORIGIN,
       tier: 2,
-      personas: new Map([['alice', { tenantRef: 't1', privilege: 'member' }]]),
+      personas,
       canRead: () => true,
       audit: () => {},
     },
@@ -271,6 +281,34 @@ describe('live-egress kovo.ws hops bound by dispatch order', () => {
     const readback = hop(log, 'b-readback', 'GET')
     assert.equal(log.getExchange('run-ws-sibling:ws:3'), undefined)
     assert.equal(foreign(windowOf(log, [anchor, readback])), 1)
+  })
+
+  test('the conversation deadline is released on success, on rejection and on a throw before the send', async () => {
+    const runtime = virtualHostRuntime()
+    const plan: SiblingPlan = { persona: 'alice', headers: {} }
+    const armed: number[] = []
+    const served: BrokerStep = async req => (armed.push(runtime.pendingTimers()), result(req))
+    await siblingTransport(new HostFactLog(), served, plan, runtime)('run-ws-sibling:ws:7')
+    assert.ok(armed[0]! >= 1, 'the deadline is armed while the conversation runs')
+    assert.equal(runtime.pendingTimers(), 0)
+    const failed: BrokerStep = async () => Promise.reject(new Error('socket hang up'))
+    await assert.rejects(
+      siblingTransport(new HostFactLog(), failed, plan, runtime)('run-ws-sibling:ws:8'),
+    )
+    assert.equal(runtime.pendingTimers(), 0)
+    /** Admits the persona, then throws where the custody is composed: no conversation promise exists yet. */
+    class ThrowingPersonas extends Map {
+      override get(): never {
+        throw new Error('custody lookup failed')
+      }
+    }
+    const throwing = new ThrowingPersonas(PERSONAS)
+    await assert.rejects(
+      siblingTransport(new HostFactLog(), served, plan, runtime, throwing)('run-ws-sibling:ws:9'),
+      /custody lookup failed/,
+    )
+    assert.equal(armed.length, 1, 'nothing was sent')
+    assert.equal(runtime.pendingTimers(), 0)
   })
 
   test('clean twin: refused before the barrier, settled before the anchor, or no sibling traffic stays quiesced', async () => {

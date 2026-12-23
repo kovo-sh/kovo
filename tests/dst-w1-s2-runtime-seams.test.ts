@@ -289,6 +289,34 @@ describe('llm runtime', () => {
     assert.equal(runtime.pendingTimers(), 0)
   })
 
+  test('equal-tier pools replay one profile sequence per runtime, whatever the process built before', async () => {
+    const tier = ['a', 'b'].map(id =>
+      profile(`dst-s2-tier-${id}`, { endpoint: `https://${id}.provider.test/v1` }),
+    )
+    /** The profile host each of `pools` successive pools on `runtime` sends its first turn to. */
+    const sequence = async (runtime: VirtualHostRuntime, pools: number): Promise<string[]> => {
+      const hosts: string[] = []
+      for (let i = 0; i < pools; i++) {
+        const pool = providerPool(tier, 'dst-s2', optionsOver(runtime), {
+          fetch: async input => {
+            hosts.push(new URL(String(input)).hostname)
+            return served()
+          },
+        })
+        assert.equal((await drive(runtime, complete(pool), 500)).stopReason, 'stop')
+      }
+      return hosts
+    }
+    const [a, b] = ['a.provider.test', 'b.provider.test']
+    // An odd number of pools before each replay flips the parity of any cursor the runtimes would share.
+    const first = virtualHostRuntime()
+    assert.deepEqual(await sequence(first, 3), [a, b, a])
+    assert.deepEqual(await sequence(virtualHostRuntime(), 3), [a, b, a])
+    providerPool(tier, 'dst-s2', { timeouts: optionsOver(first).timeouts }, {}) // a pool on the live runtime
+    assert.deepEqual(await sequence(virtualHostRuntime(), 3), [a, b, a])
+    assert.deepEqual(await sequence(first, 1), [b], 'one runtime keeps rotating its own cursor')
+  })
+
   test('a silent provider stalls on the virtual first-event watchdog', async () => {
     const runtime = virtualHostRuntime()
     const { models, model, lastFailure } = provider(

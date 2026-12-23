@@ -285,6 +285,7 @@ test('sim-gate.sh runs tests/stateful-sim-* suites and fails when one fails', t 
     cpSync(join(import.meta.dirname, '..', path), join(root, path))
   put('scripts/check-boundaries-fast.ts', '')
   for (const name of [
+    'dst-vertical-slice',
     'recall-default-on-replay',
     'synth-llm-ideal-and-schema',
     'synth-llm-property',
@@ -300,9 +301,13 @@ test('sim-gate.sh runs tests/stateful-sim-* suites and fails when one fails', t 
   put('tests/stateful-sim-probe.test.ts', suite(''))
   const passing = gate()
   assert.equal(passing.status, 0, passing.output)
-  assert.match(passing.output, /running 4 zero-LLM suite/)
+  assert.match(passing.output, /running 5 zero-LLM suite/)
   put('tests/stateful-sim-probe.test.ts', suite("throw new Error('invariant broken')"))
   const failing = gate()
   assert.notEqual(failing.status, 0, failing.output)
   assert.match(failing.output, /invariant broken/)
+  rmSync(join(root, 'tests/sim/dst-vertical-slice.test.ts'))
+  const dropped = gate()
+  assert.notEqual(dropped.status, 0, dropped.output)
+  assert.match(dropped.output, /suite missing: tests\/sim\/dst-vertical-slice\.test\.ts/)
 })

@@ -462,30 +462,35 @@ export function createV9BrokerWebSocketTransport(e: V9EgressCtx): V9WebSocketTra
     }
     const timeoutMs = Math.max(1, Math.min(req.timeoutMs ?? B.defaultTimeoutMs, B.maxTimeoutMs))
     const deadline = e.host.runtime.deadline(timeoutMs + B.admissionGraceMs)
-    const signal = AbortSignal.any([e.host.signal, deadline.signal])
-    e.metrics.probesSent += 1
-    const res = await sendRecordedWsConversation(
-      wsConversationCustody(e, actor, exchangeId),
-      { ...req, originHeader: req.originHeader ?? req.origin },
-      sent =>
-        viaHostBreaker(e, sent.origin, () =>
-          executeV9BrokerWebSocket(broker, e.grant, signal, e.secrets, {
-            origin: sent.origin,
-            path: sent.pathAndQuery,
-            originHeader: sent.originHeader ?? sent.origin,
-            ...(sent.headers ? { headers: sent.headers } : {}),
-            ...(actor ? { principalId: actor } : {}),
-            ...(sent.subprotocols ? { subprotocols: sent.subprotocols } : {}),
-            ...(sent.sendMessages ? { sendMessages: sent.sendMessages } : {}),
-            ...(sent.graphqlSubscription ? { graphqlSubscription: sent.graphqlSubscription } : {}),
-            ...wsHostHooksOf(sent),
-            maxFrames: B.maxFrames,
-            maxBytes: B.maxBytes,
-            timeoutMs,
-            quiesce,
-          }),
-        ),
-    ).finally(() => deadline.dispose())
+    let res: BrokerWebsocketResult
+    try {
+      const signal = AbortSignal.any([e.host.signal, deadline.signal])
+      e.metrics.probesSent += 1
+      res = await sendRecordedWsConversation(
+        wsConversationCustody(e, actor, exchangeId),
+        { ...req, originHeader: req.originHeader ?? req.origin },
+        sent =>
+          viaHostBreaker(e, sent.origin, () =>
+            executeV9BrokerWebSocket(broker, e.grant, signal, e.secrets, {
+              origin: sent.origin,
+              path: sent.pathAndQuery,
+              originHeader: sent.originHeader ?? sent.origin,
+              ...(sent.headers ? { headers: sent.headers } : {}),
+              ...(actor ? { principalId: actor } : {}),
+              ...(sent.subprotocols ? { subprotocols: sent.subprotocols } : {}),
+              ...(sent.sendMessages ? { sendMessages: sent.sendMessages } : {}),
+              ...(sent.graphqlSubscription ? { graphqlSubscription: sent.graphqlSubscription } : {}),
+              ...wsHostHooksOf(sent),
+              maxFrames: B.maxFrames,
+              maxBytes: B.maxBytes,
+              timeoutMs,
+              quiesce,
+            }),
+          ),
+      )
+    } finally {
+      deadline.dispose()
+    }
     const gql = res.graphqlWs?.outcome
     const frameBudget = res.receivedFrames >= B.maxFrames || gql === 'frame_budget_exhausted'
     const byteBudget = res.totalBytes >= B.maxBytes || gql === 'byte_budget_exhausted'

@@ -4,7 +4,7 @@
  * warm short-`Retry-After` same-provider retry).
  *
  * Deterministic by construction: the clock (`runtime`) and the `FAILURE_POLICY` table are injectable,
- * and the only module-level state is the process-wide round-robin counter that balances
+ * and the only module-level state is the per-`HostRuntime` round-robin cursor that balances
  * equal-tier candidates ACROSS sessions (a pool instance pins one tick for its whole lifetime).
  * I/O side effects (handoff caches, persistence callbacks, telemetry) stay in `provider.ts`.
  */
@@ -46,11 +46,23 @@ export interface ModelPoolOptions {
   readonly runtime?: HostRuntime
   /** Injectable failure policy (defaults to `FAILURE_POLICY`). */
   readonly policy?: FailurePolicy
-  /** Fixed round-robin tick (defaults to the next process-wide tick). */
-  readonly tick?: number
+  /** Draws the pool's round-robin tick, once at construction (`roundRobinTickForRuntime` in production). */
+  readonly tick: () => number
 }
 
-let rrCounter = 0
+const rrCursors = new WeakMap<HostRuntime, { next: number }>()
+
+/** The round-robin cursor of `runtime`: process-wide on the live one; a run on its own clock counts from zero, so its
+ *  equal-tier order never depends on pools the process built before it. */
+export function roundRobinTickForRuntime(runtime: HostRuntime): () => number {
+  return () => {
+    let cursor = rrCursors.get(runtime)
+    if (!cursor) rrCursors.set(runtime, (cursor = { next: 0 }))
+    return cursor.next++
+  }
+}
+
+const liveRoundRobinTick = roundRobinTickForRuntime(liveHostRuntime)
 
 function roleRank(profile: ResolvedModelProfile, preferredRole?: RoleAffinity): number {
   if (!preferredRole || preferredRole === 'any') return 0
@@ -87,7 +99,7 @@ export function orderProfiles(
     : [...pool].sort((a, b) => (a.cooldownUntil ?? 0) - (b.cooldownUntil ?? 0)).slice(0, 1)
 
   // Round-robin within equal (roleRank, priority) groups; pools pass a per-session tick (balance across sessions, not turns).
-  const tick = affinity?.tick ?? rrCounter++
+  const tick = affinity?.tick ?? liveRoundRobinTick()
   const out: ResolvedModelProfile[] = []
   for (let i = 0; i < base.length;) {
     let j = i + 1
@@ -110,13 +122,13 @@ export class ModelPool {
   private readonly now: () => number
   private readonly policy: FailurePolicy
 
-  constructor(profiles: readonly ResolvedModelProfile[], options: ModelPoolOptions = {}) {
+  constructor(profiles: readonly ResolvedModelProfile[], options: ModelPoolOptions) {
     if (!profiles.length) throw new Error('No enabled workspace model profiles are configured.')
     this.roleAffinity = options.roleAffinity
     this.now = (options.runtime ?? liveHostRuntime).wallNow
     this.policy = options.policy ?? FAILURE_POLICY
     this.sorted = [...profiles].sort((a, b) => compareProfiles(a, b, this.roleAffinity))
-    this.affinity = { tick: options.tick ?? rrCounter++, pinnedId: null }
+    this.affinity = { tick: options.tick(), pinnedId: null }
   }
 
   /** The first not-cooling-down candidate (else the top-ranked one) — used to build the pool's nominal model. */
