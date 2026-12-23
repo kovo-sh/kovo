@@ -31,6 +31,7 @@ import {
   str,
   subjectRoot,
   withCredential,
+  withCredentialOf,
   type FuzzSubject,
   type MutationResult,
   type Rec,
@@ -747,7 +748,7 @@ const injectUnprimedOrStaleBurstJar =
       s,
       patchExchanges(subjectRoot(s), x =>
         x.exchangeId === pair.probe.exchangeId
-          ? withCredential(x, stale)
+          ? withCredentialOf(x, pair.owner)
           : identityOf(x) === ownerId && typeof x.seq === 'number' && x.seq > at
             ? withCredential(x, rotated)
             : null,
