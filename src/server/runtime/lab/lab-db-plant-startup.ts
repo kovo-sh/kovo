@@ -47,8 +47,8 @@ import {
   type DbPlantExecutor,
   type DbPlantRefusal,
   type DbSchemaGraph,
-  listOtherPostgresDatabases,
 } from './db-plant.ts'
+import { listOtherPostgresDatabases } from './lab-db-server-siblings.ts'
 import { randomSequenceFloorBase, type SequenceFloorReport } from './db-plant-sequence-floor.ts'
 import {
   discoverSqliteFiles,
@@ -391,6 +391,8 @@ export async function candidateConnections(
       if (server.kind === 'connection') conns.push(server.conn)
       else if (server.kind === 'refused')
         gaps.push({ reason: 'secret_file_refused', detail: `${engine}@${at}: ${server.detail}` })
+      else if (server.kind === 'unattested')
+        gaps.push({ reason: 'db_unreachable', detail: `${engine}@${at}: ${server.detail}` })
     } catch (err) {
       signal.throwIfAborted()
       const detail = `${engine}@${at}: secret file unreadable: ${errText(err)}`

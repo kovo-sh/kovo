@@ -1,6 +1,7 @@
 /**
  * Lab DB plant host port (`layer: runtime`, sandbox-lab only): schema / FK introspection and canary planting for the
- * three SQL engines lab compose stacks ship (`postgres` via `psql`, `mysql` / `mariadb` via their client, `sqlite` via
+ * three SQL engines lab compose stacks ship (`postgres` via `psql`, `mysql` / `mariadb` via the client binary the
+ * container ships (`lab-db-mysql-client.ts`), `sqlite` via
  * the client ladder of `db-plant-sqlite-client.ts`: `sqlite3`, else `python3` / `node`, else a hardened helper
  * container sharing the app's volumes): `insertOwned` adds a fresh owner row the plant itself inserts; `plant` UPDATEs an operator-named cell.
  *
@@ -63,6 +64,7 @@ import {
 import { raiseSequenceFloors, type SequenceFloorReport } from './db-plant-sequence-floor.ts'
 import { type SqliteAccess, type SqliteClient, sqliteClientArgv } from './db-plant-sqlite-client.ts'
 import { describeSqliteClientResolution, resolveSqliteClient } from './lab-db-discovery.ts'
+import { serverClientBin } from './lab-db-mysql-client.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 export type DbEngine = 'postgres' | 'mysql' | 'mariadb' | 'sqlite'
@@ -307,14 +309,14 @@ export interface DbPlantedRowRef extends DbCellRef {
 type ServerConnection = Exclude<DbConnection, { readonly engine: 'sqlite' }>
 
 /** The structured server-engine argv running `sql` once inside the DB container (no shell, no host network). */
-function engineArgv(conn: ServerConnection, sql: string): string[] {
+function engineArgv(conn: ServerConnection, sql: string, bin: string): string[] {
   switch (conn.engine) {
     case 'postgres':
       return [
         'exec',
         ...authEnv(conn.auth, 'PGPASSWORD'),
         conn.container,
-        'psql',
+        bin,
         '--no-psqlrc',
         '--quiet',
         '--tuples-only',
@@ -330,7 +332,7 @@ function engineArgv(conn: ServerConnection, sql: string): string[] {
         'exec',
         ...authEnv(conn.auth, 'MYSQL_PWD'),
         conn.container,
-        conn.engine,
+        bin,
         '--batch',
         '--raw',
         '--skip-column-names',
@@ -368,8 +370,8 @@ export function sqlRunner(
     return executor.run(argv, signal)
   }
   if (conn.engine !== 'sqlite')
-    return createPersistentReadRunner(conn, executor, (sql, _a, signal) =>
-      exec(engineArgv(conn, sql), signal),
+    return createPersistentReadRunner(conn, executor, async (sql, _a, signal) =>
+      exec(engineArgv(conn, sql, await serverClientBin(conn, executor, signal)), signal),
     )
   let ladder: SqliteLadderState = { kind: 'fast_path' }
   // Until one fast-path exec succeeds or the ladder resolves, ONE exec probes the client and concurrent execs wait on
@@ -760,26 +762,6 @@ export function createDbPlant(conn: DbConnection, executor: DbPlantExecutor): Db
         )
     },
   }
-}
-
-/**
- * The other connectable, non-template databases of a Postgres lab server (sorted), read through `conn` itself: an app
- * whose schema lives outside the image's `POSTGRES_DB` is planted there (the names come from the engine catalog).
- */
-export async function listOtherPostgresDatabases(
-  conn: Extract<DbConnection, { engine: 'postgres' | 'mysql' | 'mariadb' }> & {
-    readonly engine: 'postgres'
-  },
-  executor: DbPlantExecutor,
-  signal: AbortSignal,
-): Promise<string[]> {
-  const argv = engineArgv(
-    conn,
-    "SELECT COALESCE(json_agg(json_build_object('n', datname) ORDER BY datname), '[]'::json) " +
-      'FROM pg_catalog.pg_database WHERE NOT datistemplate AND datallowconn AND datname <> current_database()',
-  )
-  assertSandboxRuleArgv(argv, 'lab')
-  return rowsOf(await executor.run(argv, signal), 'databases').map(r => str(r, 'n', 'databases'))
 }
 
 function assertNever(value: never): never {

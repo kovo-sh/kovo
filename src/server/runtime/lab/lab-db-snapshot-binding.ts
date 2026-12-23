@@ -1,7 +1,7 @@
 /**
  * DJ-DBDIFF S2: the run's lab DB row snapshot port (`layer: runtime`). `bindLabDbSnapshotPort` resolves the run's lab
- * databases once (`connections`: `discoverKovoLabDbConnections` in production, expanded to every PostgreSQL server's
- * sibling databases by `expandPostgresSiblingDatabases`), introspects each candidate through a
+ * databases once (`connections`: `discoverKovoLabDbConnections` in production, expanded to every DB server's
+ * sibling databases by `expandServerSiblingDatabases`), introspects each candidate through a
  * `DbPlant`, and reads every capture through `captureDbRowSnapshot` on the ONE plant whose catalog holds every target
  * table (several or none: a `refused` capture naming why, never a guess), and every canary location through
  * `locateDbCanaries` across ALL reachable databases. Verification is tracked per database (PULSE13 S3, narrowing
@@ -32,7 +32,7 @@ import {
   type DbSnapshotPort,
   type DbSnapshotReadOutcome,
 } from './db-row-snapshot.ts'
-import { expandPostgresSiblingDatabases } from './lab-db-postgres-siblings.ts'
+import { expandServerSiblingDatabases } from './lab-db-server-siblings.ts'
 
 /** The run's lab DB discovery plus the sandbox-ruled engine executor its reads ride. */
 export interface LabDbSnapshotBindingArgs {
@@ -81,9 +81,9 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
   let resolving: Promise<Resolved> | null = null
   const resolve = (signal: AbortSignal): Promise<Resolved> => {
     resolving ??= (async () => {
-      // Every PostgreSQL server's sibling databases too (an app schema outside `POSTGRES_DB`); a server whose
+      // Every DB server's sibling databases too (an app schema outside the image's default database); a server whose
       // databases cannot all be read is a failed discovery, so a table there can never hide an ambiguous match.
-      const expanded = await expandPostgresSiblingDatabases(
+      const expanded = await expandServerSiblingDatabases(
         await args.connections(signal),
         args.exec,
         signal,

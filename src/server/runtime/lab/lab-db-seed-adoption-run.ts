@@ -17,7 +17,7 @@ import {
   type DbSchemaGraph,
 } from './db-plant.ts'
 import { labDbConnections } from './lab-db-plant-startup.ts'
-import { expandPostgresSiblingDatabases } from './lab-db-postgres-siblings.ts'
+import { expandServerSiblingDatabases } from './lab-db-server-siblings.ts'
 import {
   adoptInDatabase,
   partitionReachableDatabases,
@@ -99,7 +99,7 @@ async function adoptionDatabases(
   readonly databases: readonly { readonly plant: DbPlant; readonly graph: DbSchemaGraph }[]
   readonly skipped: readonly DatabaseReachabilityWarning[]
 }> {
-  const expanded = await expandPostgresSiblingDatabases(conns, exec, signal)
+  const expanded = await expandServerSiblingDatabases(conns, exec, signal)
   discoveryGaps.push(...expanded.gaps)
   const all = expanded.conns
   const candidates: CandidateDatabase[] = []
