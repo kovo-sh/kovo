@@ -317,14 +317,33 @@ test('PID 1 flags: clone-owned flags are stripped in every spelling; a non-serve
   )
 })
 
-test('SET PERSIST: a value that may be cut or spans columns refuses the freeze', async t => {
-  for (const value of ['x'.repeat(1024), 'a\tb'])
+test('SET PERSIST: a value that may be cut or no argument can hold refuses the freeze', async t => {
+  for (const value of ['x'.repeat(1024), '\u00e9'.repeat(512), 'a\u0000b'])
     await assert.rejects(
       freeze(t, 'mysql', { persisted: [['init_connect', value]] }),
       /persisted setting .* is not whole/,
     )
   const { spec } = await freeze(t, 'mysql', { persisted: [['init_connect', 'SET NAMES utf8mb4']] })
   assert.deepEqual(spec.passthroughArgs, ['--loose-init_connect=SET NAMES utf8mb4'])
+})
+
+test('SET PERSIST: tabs and line breaks stay in their value; SQL NULL is no setting, the text NULL is one', async t => {
+  const value = "SET @a = 'x\ty';\nb\tc\r\nSET @n = '\u00e9'\n"
+  const { engine, spec } = await freeze(t, 'mysql', {
+    persisted: [
+      ['init_connect', value],
+      ['ssl_fips_mode', null],
+      ['init_replica', 'NULL'],
+      ['sql_mode', ''],
+    ],
+  })
+  const kept = [`--loose-init_connect=${value}`, '--loose-init_replica=NULL', '--loose-sql_mode=']
+  assert.deepEqual(spec.passthroughArgs, kept)
+  const [init = []] = engine.mysqlS0Inits
+  assert.deepEqual(
+    flagValues(init, '--env').filter(e => e.startsWith('KOVO_MYARG_')),
+    kept.map((arg, at) => `KOVO_MYARG_${at}=${arg}`),
+  )
 })
 
 test('accounts: only network-independent hosts restore; any network-spelled host refuses the freeze', async t => {

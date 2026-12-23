@@ -40,6 +40,7 @@ import type {
 } from './lab-fork-cloned-server.ts'
 import {
   accountSource,
+  hexCell,
   mysqlAccountsSql,
   oneRow,
   plainValue,
@@ -209,15 +210,26 @@ async function optionFileArgs(
   return options.map(option => `--${option}`)
 }
 
-/** `performance_schema`'s `VARIABLE_VALUE` column width: a value filling it may be cut. */
-const VARIABLE_VALUE_COLUMN_CHARS = 1024
+/** `performance_schema`'s `VARIABLE_VALUE` width: a value filling it may be cut. */
+const VARIABLE_VALUE_COLUMN_BYTES = 1024
+
+/**
+ * Saved settings that are the live server's place in a replication topology, never the clone's (a standalone server):
+ * `super_read_only` refuses the `S_0` restore itself, and a group member's settings name peers no fork reaches.
+ */
+// @syntactic-regex: wire-grammar MySQL system variable names — server option grammar, never a semantic classification
+const REPLICA_ONLY_VARIABLES = new Set(['read_only', 'super_read_only', 'server_id'])
+const isReplicaOnly = (name: string): boolean =>
+  REPLICA_ONLY_VARIABLES.has(name) || name.startsWith('group_replication_')
 
 /**
  * Every setting saved with `SET PERSIST` (MySQL 8's `<datadir>/mysqld-auto.cnf`, which the server applies over its
  * option files and command line and `--print-defaults` never lists), at the value the live server RUNS:
  * `VARIABLE_SOURCE` says `PERSISTED` only after a restart (`DYNAMIC` until then), and a `PERSIST_ONLY` value is not live
- * yet. `loose-`: as with `mysqld-auto.cnf` itself, a variable the server does not know (an absent component's) warns
- * instead of aborting it. A server without `persisted_globals_load` (MariaDB, MySQL 5.7) has no such settings.
+ * yet. Values are read as hex (they may hold tabs and line breaks); an SQL `NULL` one is no setting, and replica-only
+ * ones ({@link REPLICA_ONLY_VARIABLES}) stay out. `loose-`: as with `mysqld-auto.cnf` itself, a variable the server does
+ * not know (an absent component's) warns instead of aborting it; a value a known variable refuses still aborts. A server
+ * without `persisted_globals_load` (MariaDB, MySQL 5.7) has no such settings.
  */
 async function persistedArgs(
   run: Run,
@@ -227,17 +239,24 @@ async function persistedArgs(
   const supportSql = "SHOW VARIABLES WHERE Variable_name = 'persisted_globals_load'"
   if ((await query(run, login, clientBin, supportSql)).length === 0) return []
   const sql =
-    'SELECT g.VARIABLE_NAME, g.VARIABLE_VALUE FROM performance_schema.global_variables g ' +
+    'SELECT g.VARIABLE_NAME, HEX(g.VARIABLE_VALUE) FROM performance_schema.global_variables g ' +
     'JOIN performance_schema.variables_info i ON i.VARIABLE_NAME = g.VARIABLE_NAME ' +
     "WHERE i.VARIABLE_SOURCE = 'PERSISTED' " +
     'OR g.VARIABLE_NAME IN (SELECT VARIABLE_NAME FROM performance_schema.persisted_variables) ' +
     'ORDER BY g.VARIABLE_NAME'
-  const args = (await query(run, login, clientBin, sql)).map(row => {
-    const [name = '', value = ''] = row
-    if (row.length !== 2 || name === '' || value.length >= VARIABLE_VALUE_COLUMN_CHARS)
+  const args: string[] = []
+  for (const row of await query(run, login, clientBin, sql)) {
+    const [name = '', cell = ''] = row
+    if (row.length !== 2 || name === '')
       throw new Error(`lab fork mysql: persisted setting ${JSON.stringify(row)} is not whole`)
-    return `--${name}=${value}`
-  })
+    if (isReplicaOnly(name)) continue
+    const value = hexCell(cell, `persisted setting ${name}`)
+    if (value === null) continue
+    // An argument holds any character but NUL.
+    if (Buffer.byteLength(value) >= VARIABLE_VALUE_COLUMN_BYTES || value.includes('\u0000'))
+      throw new Error(`lab fork mysql: persisted setting ${name} is not whole`)
+    args.push(`--${name}=${value}`)
+  }
   return cloneMysqlServerArgs(args).map(arg => arg.replace('--', '--loose-'))
 }
 
@@ -296,9 +315,10 @@ async function inspectMysqlEngine(input: {
     clientBin,
     dumpBin,
     adminBin,
-    passthroughArgs: [...cloneMysqlServerArgs(args), ...persisted].map(arg =>
-      plainValue(arg, 'server flag'),
-    ),
+    passthroughArgs: [
+      ...cloneMysqlServerArgs(args).map(arg => plainValue(arg, 'server flag')),
+      ...persisted,
+    ],
     lowerCaseTableNames: lctn,
     cloneSocket: socket,
     accounts,

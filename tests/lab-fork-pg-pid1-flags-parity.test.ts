@@ -315,6 +315,25 @@ test('mysql: SET PERSIST settings come last, over the option files and the live 
   assert.ok(initEnv.includes('KOVO_MYARG_2=--loose-sql_mode=ANSI_QUOTES'), initEnv)
 })
 
+test('mysql: replica-only SET PERSIST settings reach neither the S_0 restore nor the clone', async t => {
+  const live = persistCase('mysql', [
+    ['group_replication_group_seeds', 'db-0:33061,db-1:33061'],
+    ['group_replication_start_on_boot', 'ON'],
+    ['max_connections', '77'],
+    ['read_only', 'ON'],
+    ['server_id', '4021'],
+    ['super_read_only', 'ON'],
+  ])
+  const { command, initEnv } = await cloneAndInit(t, live, ['mysqld'])
+  const own = command.args.indexOf('--datadir=/var/lib/mysql')
+  const kept = ['--sql_mode=TRADITIONAL', '--loose-max_connections=77']
+  assert.deepEqual(command.args.slice(0, own), ['--no-defaults', ...kept])
+  assert.deepEqual(
+    initEnv.split('\n').filter(line => line.startsWith('KOVO_MYARG_')),
+    kept.map((arg, at) => `KOVO_MYARG_${at}=${arg}`),
+  )
+})
+
 // The engine helper fails any read of the persistence tables these servers do not have.
 for (const [name, flavor] of [
   ['mariadb', 'mariadb'],

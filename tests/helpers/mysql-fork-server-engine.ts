@@ -108,8 +108,11 @@ export function mysqlForkEngine(input: {
   readonly cmdline?: readonly string[]
   /** The live option files' settings, as `--print-defaults` lists them (default: none), by the flags naming the files. */
   readonly optionFiles?: (fileFlags: readonly string[]) => readonly string[]
-  /** The running value of each `SET PERSIST` setting (`null`: a MySQL 5.7, which has none; default: none saved). */
-  readonly persisted?: readonly (readonly [string, string])[] | null
+  /**
+   * The running value of each `SET PERSIST` setting (a `null` value: SQL `NULL`), answered as hex only when the read asks
+   * for `HEX(...)`, else verbatim as `--raw` prints it (`null`: a MySQL 5.7, which has none; default: none saved).
+   */
+  readonly persisted?: readonly (readonly [string, string | null])[] | null
   /** Sibling databases the `SCHEMATA` listing answers (default `app2`). */
   readonly siblings?: readonly string[]
   readonly roleEdges?: readonly (readonly [string, string])[]
@@ -159,6 +162,11 @@ export function mysqlForkEngine(input: {
     input.servers.some(h => h.container === container)
   const rows = (lines: readonly (readonly string[])[]): string =>
     lines.map(cols => `${cols.join('\t')}\n`).join('')
+  const valueCell = (sql: string, value: string | null): string => {
+    if (value === null) return 'NULL'
+    const hex = sql.includes('HEX(g.VARIABLE_VALUE)')
+    return hex ? Buffer.from(value).toString('hex').toUpperCase() : value
+  }
   function statementsFor(sql: string): string | undefined {
     const parts = sql.split('; ').filter(p => !p.startsWith('SET SESSION'))
     const out: string[] = []
@@ -201,7 +209,9 @@ export function mysqlForkEngine(input: {
     if (sql === "SHOW VARIABLES WHERE Variable_name = 'persisted_globals_load'")
       return persisted === null ? '' : rows([['persisted_globals_load', 'ON']])
     if (sql.includes('performance_schema.persisted_variables'))
-      return persisted === null ? undefined : rows(persisted)
+      return persisted === null
+        ? undefined
+        : rows(persisted.map(([name, value]) => [name, valueCell(sql, value)]))
     if (sql.startsWith('SELECT CURRENT_USER(), (SELECT COUNT(*)'))
       return rows([[currentUser, admin ? '1' : '0']])
     if (sql.startsWith('SELECT User, Host, '))
