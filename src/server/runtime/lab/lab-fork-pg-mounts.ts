@@ -183,12 +183,48 @@ function inspectedMounts(
   return mounts
 }
 
+/** One inspected container's mounts, `skip` for the primary or this run's own forks, or why it is unattested. */
+function containerMounts(
+  doc: Record<string, unknown>,
+  id: string,
+  input: { readonly runId: string; readonly primary: { readonly name: string } },
+): AttachMount[] | 'skip' | { readonly unattested: string } {
+  if (asString(doc.Id) !== id) return { unattested: `inspect of ${id} answered id ${JSON.stringify(doc.Id)}` }
+  const rawName = asString(doc.Name)
+  const name = rawName.startsWith('/') ? rawName.slice(1) : rawName
+  if (name === input.primary.name) return 'skip'
+  const labels = asRecord(asRecord(doc.Config).Labels)
+  const ownFork =
+    labels[LAB_LABELS.lab] === '1' && labels[LAB_LABELS.run] === input.runId && labels[LAB_LABELS.role] === 'fork'
+  if (ownFork) return 'skip'
+  return inspectedMounts(doc, name === '' ? shortId(id) : name)
+}
+
+/** The engine's running container ids but `primary`'s (`ps --quiet --no-trunc`). */
+async function runningOthers(
+  exec: DbPlantExecutor,
+  primary: { readonly id: string },
+  signal: AbortSignal,
+): Promise<string[]> {
+  const ps = ['ps', '--quiet', '--no-trunc']
+  assertSandboxRuleArgv(ps, 'lab')
+  const ids = (await exec.run(ps, signal)).split('\n').map(line => line.trim())
+  return ids.filter(id => id !== '' && id !== primary.id && shortId(id) !== primary.id)
+}
+
+const errDetail = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+
 /**
  * The mounts of every running container but the fork's live `primary` (which every fork already shares) and this run's
  * own host-stamped forks (`dev.kovo.lab=1`, `dev.kovo.run=<runId>`, `dev.kovo.role=fork`: each sits on its own
  * `--internal` bridge with clones, never a live server, and mounts the primary's mounts verbatim). Env and network
  * never matter. A failed `ps` / `inspect`, an id the engine did not answer for (a truncated `ps` id answers its full
  * `Id`), or a mount without an attested source is `unattested` (an abort still rejects).
+ *
+ * A batched `inspect` that rejects (an unrelated container exiting between `ps` and `inspect` fails the whole batch)
+ * falls back once to a fresh `ps` and per-container `inspect`s: a container whose own `inspect` fails is skipped only
+ * when a confirming `ps` no longer lists it (an exited container holds no live socket or mount); one still running
+ * stays `unattested`.
  */
 export async function otherContainerMounts(
   exec: DbPlantExecutor,
@@ -198,17 +234,20 @@ export async function otherContainerMounts(
     readonly signal: AbortSignal
   },
 ): Promise<OtherContainerMounts> {
-  const { primary, runId, signal } = input
+  const { primary, signal } = input
   try {
-    const ps = ['ps', '--quiet', '--no-trunc']
-    assertSandboxRuleArgv(ps, 'lab')
-    const ids = (await exec.run(ps, signal)).split('\n').map(line => line.trim())
-    const running = ids.filter(id => id !== '')
-    const others = running.filter(id => id !== primary.id && shortId(id) !== primary.id)
+    const others = await runningOthers(exec, primary, signal)
     if (others.length === 0) return { kind: 'attested', mounts: [] }
     const inspect = ['inspect', '--type', 'container', ...others]
     assertSandboxRuleArgv(inspect, 'lab')
-    const docs = JSON.parse((await exec.run(inspect, signal)).trim()) as unknown
+    let batch: string
+    try {
+      batch = await exec.run(inspect, signal)
+    } catch {
+      signal.throwIfAborted()
+      return await inspectEachLive(exec, input)
+    }
+    const docs = JSON.parse(batch.trim()) as unknown
     if (!Array.isArray(docs) || docs.length !== others.length)
       return {
         kind: 'unattested',
@@ -216,29 +255,45 @@ export async function otherContainerMounts(
       }
     const mounts: AttachMount[] = []
     for (const [at, raw] of docs.entries()) {
-      const doc = asRecord(raw)
-      const id = others[at]
-      if (asString(doc.Id) !== id)
-        return {
-          kind: 'unattested',
-          detail: `inspect of ${id} answered id ${JSON.stringify(doc.Id)}`,
-        }
-      const rawName = asString(doc.Name)
-      const name = rawName.startsWith('/') ? rawName.slice(1) : rawName
-      if (name === primary.name) continue
-      const labels = asRecord(asRecord(doc.Config).Labels)
-      const ownFork =
-        labels[LAB_LABELS.lab] === '1' &&
-        labels[LAB_LABELS.run] === runId &&
-        labels[LAB_LABELS.role] === 'fork'
-      if (ownFork) continue
-      const own = inspectedMounts(doc, name === '' ? shortId(id) : name)
+      const own = containerMounts(asRecord(raw), others[at], input)
+      if (own === 'skip') continue
       if ('unattested' in own) return { kind: 'unattested', detail: own.unattested }
       mounts.push(...own)
     }
     return { kind: 'attested', mounts }
   } catch (err) {
     signal.throwIfAborted()
-    return { kind: 'unattested', detail: err instanceof Error ? err.message : String(err) }
+    return { kind: 'unattested', detail: errDetail(err) }
   }
+}
+
+/** {@link otherContainerMounts}' single-pass fallback after a batched `inspect` rejected. */
+async function inspectEachLive(
+  exec: DbPlantExecutor,
+  input: Parameters<typeof otherContainerMounts>[1],
+): Promise<OtherContainerMounts> {
+  const { primary, signal } = input
+  const live = await runningOthers(exec, primary, signal)
+  const mounts: AttachMount[] = []
+  for (const id of live) {
+    const inspect = ['inspect', '--type', 'container', id]
+    assertSandboxRuleArgv(inspect, 'lab')
+    let out: string
+    try {
+      out = await exec.run(inspect, signal)
+    } catch (err) {
+      signal.throwIfAborted()
+      if ((await runningOthers(exec, primary, signal)).includes(id))
+        return { kind: 'unattested', detail: `running container ${id}: ${errDetail(err)}` }
+      continue
+    }
+    const docs = JSON.parse(out.trim()) as unknown
+    if (!Array.isArray(docs) || docs.length !== 1)
+      return { kind: 'unattested', detail: `inspect answered container ${id} otherwise` }
+    const own = containerMounts(asRecord(docs[0]), id, input)
+    if (own === 'skip') continue
+    if ('unattested' in own) return { kind: 'unattested', detail: own.unattested }
+    mounts.push(...own)
+  }
+  return { kind: 'attested', mounts }
 }
