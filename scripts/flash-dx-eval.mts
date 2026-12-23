@@ -593,9 +593,7 @@ function outputTokensOf(
 ): Pick<EvalOptions, 'maxOutputTokens' | 'maxReasoningTokens'> {
   const { maxReasoningTokens } = spec
   const maxOutputTokens =
-    flag === undefined
-      ? (spec.maxOutputTokens ?? 8000)
-      : positiveInt(flag, '--max-output-tokens')
+    flag === undefined ? (spec.maxOutputTokens ?? 8000) : positiveInt(flag, '--max-output-tokens')
   if (maxReasoningTokens !== null && maxReasoningTokens >= maxOutputTokens)
     throw new SpecError([
       `maxReasoningTokens ${maxReasoningTokens} leaves no visible answer within ${maxOutputTokens} output tokens`,
