@@ -126,8 +126,12 @@ describe('clean-twin Family Q: own row under a peer-slug mailbox suffix', () => 
       )
       for (const [id, mutated] of mutants) {
         assert.equal(mutated.kind, 'oracle_input')
-        const v = replayCase((mutated as { input: CorpusCase }).input)
-        assert.equal(v.confirmed, false, `${p.variant} on ${id} confirms`)
+        // Nothing foreign is served: the authorization impact oracle disagrees with the claimed crossing.
+        assert.deepEqual(
+          replayCase((mutated as { input: CorpusCase }).input),
+          { confirmed: false, reason: 'proof_receipt/impact:oracle_disagreement' },
+          `${p.variant} on ${id}`,
+        )
       }
     })
   }

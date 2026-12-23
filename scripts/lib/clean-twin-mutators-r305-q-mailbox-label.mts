@@ -45,7 +45,10 @@ const SHAPE: {
   second_level_label: { slug: 'co', domain: 'kovoqmail.co.uk' },
 }
 
-function mutate(s: FuzzSubject, variant: V<'serveOwnRowUnderPeerSlugMailboxSuffix'>): MutationResult {
+function mutate(
+  s: FuzzSubject,
+  variant: V<'serveOwnRowUnderPeerSlugMailboxSuffix'>,
+): MutationResult {
   if (s.kind !== 'oracle_input' || s.oracle !== PROOF_RECEIPT_ORACLE || !isRec(s.input))
     return skip('not a proof-receipt corpus case')
   const c = s.input
@@ -61,7 +64,8 @@ function mutate(s: FuzzSubject, variant: V<'serveOwnRowUnderPeerSlugMailboxSuffi
     str(personas.find(p => p.handle === handle)?.tenant)
   const own = tenantOf(probe.persona)
   const { slug, domain } = SHAPE[variant]
-  if (own === null || own.toLowerCase() === slug) return skip('probe persona has no distinct own tenant')
+  if (own === null || own.toLowerCase() === slug)
+    return skip('probe persona has no distinct own tenant')
   const peers = new Set(
     personas.flatMap(p => {
       const t = str(p.tenant)
@@ -86,7 +90,8 @@ function mutate(s: FuzzSubject, variant: V<'serveOwnRowUnderPeerSlugMailboxSuffi
   const target = str(probe.pathAndQuery)
   const path = target?.split(/[?#]/)[0] ?? ''
   const collection = path.slice(0, path.lastIndexOf('/'))
-  if (target === null || collection.length <= 1) return skip('probe target has no parent collection path')
+  if (target === null || collection.length <= 1)
+    return skip('probe target has no parent collection path')
   const onCollection = (x: Rec): Rec =>
     x.pathAndQuery !== target
       ? x
@@ -109,7 +114,9 @@ function mutate(s: FuzzSubject, variant: V<'serveOwnRowUnderPeerSlugMailboxSuffi
     ),
     proofReceipt: {
       ...c.proofReceipt,
-      ...(c.proofReceipt.targetPathAndQuery !== undefined ? { targetPathAndQuery: collection } : {}),
+      ...(c.proofReceipt.targetPathAndQuery !== undefined
+        ? { targetPathAndQuery: collection }
+        : {}),
     },
   })
 }
