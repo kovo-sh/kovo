@@ -24,7 +24,8 @@ import { regenTargetManifests } from '../scripts/lib/dispatch-target-manifest-re
 import { preflightAutoRepair } from '../scripts/lib/kovo-dispatch-preflight-repair.mts'
 
 // Untyped .mjs module: loaded by URL (the repo's idiom for scripts/lib/*.mjs in typed tests).
-const REVIEW_LIB = new URL('../scripts/lib/kovo-dispatch-preflight-review.mjs', import.meta.url).href
+const REVIEW_LIB = new URL('../scripts/lib/kovo-dispatch-preflight-review.mjs', import.meta.url)
+  .href
 const { PREFLIGHT_GATE_FAILED, runPreMergeChain } = await import(REVIEW_LIB)
 
 const MANIFEST = KERNEL_MANIFEST_LEASE_PATH
