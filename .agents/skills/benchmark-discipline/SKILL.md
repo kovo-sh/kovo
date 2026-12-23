@@ -12,7 +12,7 @@ Canonical protocol for warm-farm sweeps, recall forensics, and ablations. Every 
 
 ### Gate 0 — Pre-Sweep Direct GT Proof-Feasibility (`$0` Flash)
 
-- **When:** mandatory **before** spending live LLM tokens on any warm-farm cohort (plus Hard Invariant 7).
+- **When:** mandatory **before** spending live LLM tokens on any warm-farm cohort (plus Hard Invariants 7–8).
 - **Command:** run `~/foundry/scripts/bench-proof-feasibility-gate.mjs`
   (`oracle-upper-bound.ts --mode farm` against `<app>` + `<app>-clean`).
 - **Pass bar:** every scored app must classify `PROVABLE_0FP`
