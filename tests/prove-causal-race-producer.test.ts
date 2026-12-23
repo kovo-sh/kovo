@@ -162,22 +162,28 @@ function round(burstWinners: readonly number[] = [11, 12]): RaceCausalRound {
   }
 }
 
-/** Appends one un-run POST (`ex-11`) with the given host (sent, done) stamps to both the round and its ledger. */
+const AUDIT: Spec = {
+  method: 'POST',
+  path: '/api/audit',
+  status: 201,
+  role: 'setup',
+  body: { kind: 'note' },
+  res: {},
+}
+
+/** Appends one un-run exchange (`ex-11`) with the given host (sent, done) stamps to both the round and its ledger. */
 function withOtherWrite(
   r: RaceCausalRound,
   [sent, done]: readonly [number, number],
+  spec: Spec = AUDIT,
+  responseHeaders: Readonly<Record<string, string>> = {},
 ): RaceCausalRound {
-  const [ex] = recorded([
-    {
-      method: 'POST',
-      path: '/api/audit',
-      status: 201,
-      role: 'setup',
-      body: { kind: 'note' },
-      res: {},
-    },
-  ])
-  assert.ok(ex)
+  const [recordedEx] = recorded([spec])
+  assert.ok(recordedEx)
+  const ex = {
+    ...recordedEx,
+    responseHeaders: { ...recordedEx.responseHeaders, ...responseHeaders },
+  }
   const other = { ...ex, exchangeId: 'ex-11', seq: 11 }
   const fact: RawFactExchangeInput = {
     exchangeId: other.exchangeId,
@@ -279,11 +285,36 @@ describe('prove-causal-race-producer', () => {
     assert.ok(v.ok, JSON.stringify(v))
   })
 
-  test('an other write overlapping a run span is never armed', () => {
-    assert.deepEqual(buildMixedOpRaceCausalRequest(withOtherWrite(round(), [9, 22])), {
-      kind: 'unarmed',
-      reason: 'other_write_inside_run',
-    })
+  test('an other write overlapping a run span is left to the kernel floor, which refuses the window', () => {
+    const request = armed(withOtherWrite(round(), [9, 22]))
+    assert.deepEqual(request.race.otherWrites, [])
+    const v = kernel.evaluateCausalProof(request)
+    assert.ok(!v.ok, JSON.stringify(v))
+    assert.equal(v.rejectCode, 'causal_effect_unwitnessed')
+    assert.ok('reason' in v.unsat)
+    assert.equal(v.unsat.reason, 'intervening_mutations_not_excluded')
+  })
+
+  test('a clean client rejection inside a run mutated nothing: never cited, still confirms', () => {
+    const refused: Spec = { ...AUDIT, status: 404, res: { error: 'not_found' } }
+    const request = armed(withOtherWrite(round(), [9, 22], refused))
+    assert.deepEqual(request.race.otherWrites, [])
+    const v = kernel.evaluateCausalProof(request)
+    assert.ok(v.ok, JSON.stringify(v))
+  })
+
+  test('a cookie-setting GET is a floor write: cited outside every run, refused by the kernel inside one', () => {
+    const session: Spec = { method: 'GET', path: '/api/session', status: 200, role: 'setup', res: {} }
+    const cookie = { 'set-cookie': 'sid=rotated; Path=/' }
+    const outside = armed(withOtherWrite(round(), [22, 23], session, cookie))
+    assert.deepEqual(outside.race.otherWrites, [
+      { id: 'ex-11', tick: 22, requestText: 'GET /api/session' },
+    ])
+    const quiet = kernel.evaluateCausalProof(outside)
+    assert.ok(quiet.ok, JSON.stringify(quiet))
+    const inside = armed(withOtherWrite(round(), [9, 22], session, cookie))
+    assert.deepEqual(inside.race.otherWrites, [])
+    assert.equal(kernel.evaluateCausalProof(inside).ok, false)
   })
 
   test('a round with no race runs is not applicable', () => {

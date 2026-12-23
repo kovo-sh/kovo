@@ -362,6 +362,24 @@ function mixedInvariantOf(state: RoundState): MixedInvariant | RaceShapeGap {
   }
 }
 
+/**
+ * Whether the round's declared invariant is a single-winner one (`mutually_exclusive_ops`, or `count_exceeds_serial` at
+ * `allowedLimit: 1`): the only rounds the causal `single_winner` request states. A larger limit lawfully admits several
+ * sequential winners, which that request would refuse (`sequential_also_violates`).
+ */
+export function singleWinnerRound(state: RoundState): boolean {
+  const inv = mixedInvariantOf(state)
+  if ('kind' in inv) return false
+  switch (inv.invariant) {
+    case 'mutually_exclusive_ops':
+      return true
+    case 'count_exceeds_serial':
+      return inv.allowedLimit === 1
+    default:
+      return assertNever(inv)
+  }
+}
+
 export interface MixedRun {
   readonly fresh: RecordedRoundExchange
   readonly arms: RecordedRoundExchange[]
