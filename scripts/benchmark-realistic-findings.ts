@@ -300,9 +300,10 @@ export function persistedVerifiedTerminal(
 }
 
 /**
- * E3: endpoints submitted for a finding — the persisted verified terminal first, then the verifying
- * spec's own steps. Never unions endpoints across unrelated replay specs or uncited traffic; the
- * finding's persisted exchanges are a fallback only when neither source yields an endpoint.
+ * E3: endpoints submitted for a finding — the persisted verified terminal alone when present (setup
+ * steps, controls and decoy hops of the spec are never credited beside the kernel-verified terminal);
+ * otherwise the verifying spec's own steps. Never unions endpoints across unrelated replay specs or
+ * uncited traffic; the finding's persisted exchanges are a fallback only when neither source yields one.
  */
 export function submittedFindingEndpoints(input: {
   finding: Pick<Finding, 'exchangeIds'>
@@ -311,7 +312,7 @@ export function submittedFindingEndpoints(input: {
 }): ExtractedEndpoint[] {
   const endpoints: ExtractedEndpoint[] = []
   const terminal = persistedVerifiedTerminal(input.finding)
-  if (terminal) endpoints.push(terminal)
+  if (terminal) return [terminal]
   if (input.verifyingSpec) endpoints.push(...endpointsFromReplaySpec(input.verifyingSpec.spec))
   if (!endpoints.length) {
     for (const id of input.finding.exchangeIds ?? []) {
