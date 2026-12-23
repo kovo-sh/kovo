@@ -89,7 +89,12 @@ function staleRows(wt: string, target: string, env: Env): readonly GeneratedJson
 }
 
 /** Run one row's generator in `wt`; a kept shrink-only copy is restored. -> null, or the fail-closed reason. */
-function regenRow(wt: string, row: GeneratedJsonRegen, target: string, i: TargetManifestRegenInput) {
+function regenRow(
+  wt: string,
+  row: GeneratedJsonRegen,
+  target: string,
+  i: TargetManifestRegenInput,
+) {
   const file = join(wt, row.path)
   const pre = readFileSync(file, 'utf8')
   const out = runGeneratedJsonRegen(row, wt, i.env, i.say)
@@ -102,7 +107,11 @@ function regenRow(wt: string, row: GeneratedJsonRegen, target: string, i: Target
     return out.kind === 'passed' ? null : `${row.path}: generator ${out.kind}: ${out.detail}`
   if (out.kind !== 'passed') return keep(`generator ${out.kind}: ${out.detail}`)
   try {
-    const v = ratchetRegenVerdict(readFileSync(file, 'utf8'), pre, blobAt(wt, target, row.path, i.env))
+    const v = ratchetRegenVerdict(
+      readFileSync(file, 'utf8'),
+      pre,
+      blobAt(wt, target, row.path, i.env),
+    )
     return v.kind === 'shrink-only' ? null : keep(`growth refused: ${v.growth.join(', ')}`)
   } catch (err) {
     return keep(`unjudgeable output: ${(err as Error).message}`)
@@ -137,7 +146,11 @@ export function regenTargetManifests(i: TargetManifestRegenInput): TargetManifes
     if (dirty.length === 0) return { kind: 'fresh' }
     git(wt, ['add', '--', ...dirty], i.env)
     const subject = `${ENQUEUE_AUTOFIX_SUBJECT}: regen ${dirty.join(', ')} for ${i.target}`
-    git(wt, [...BOT_IDENT, 'commit', '--no-verify', '-q', '-m', `${subject}\n\n${CO_AUTHOR}\n`], i.env)
+    git(
+      wt,
+      [...BOT_IDENT, 'commit', '--no-verify', '-q', '-m', `${subject}\n\n${CO_AUTHOR}\n`],
+      i.env,
+    )
     const sha = git(wt, ['rev-parse', 'HEAD'], i.env).trim()
     i.say(`${PREFIX} target=${i.target} head=${sha.slice(0, 12)} paths=${dirty.join(',')}`)
     return { kind: 'committed', sha, paths: dirty }

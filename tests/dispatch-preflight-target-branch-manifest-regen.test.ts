@@ -22,10 +22,10 @@ import {
 } from '../scripts/lib/dispatch-lease-rules.mts'
 import { regenTargetManifests } from '../scripts/lib/dispatch-target-manifest-regen.mts'
 import { preflightAutoRepair } from '../scripts/lib/kovo-dispatch-preflight-repair.mts'
-import {
-  PREFLIGHT_GATE_FAILED,
-  runPreMergeChain,
-} from '../scripts/lib/kovo-dispatch-preflight-review.mjs'
+
+// Untyped .mjs module: loaded by URL (the repo's idiom for scripts/lib/*.mjs in typed tests).
+const REVIEW_LIB = new URL('../scripts/lib/kovo-dispatch-preflight-review.mjs', import.meta.url).href
+const { PREFLIGHT_GATE_FAILED, runPreMergeChain } = await import(REVIEW_LIB)
 
 const MANIFEST = KERNEL_MANIFEST_LEASE_PATH
 const TARGET = 'agents/c-int'
@@ -116,9 +116,14 @@ test('non-main target: the host regenerates the stale kernel manifest before the
   assert.notEqual(tip, before)
   assert.equal(out.head, tip, 'the attested head is the host regen commit')
   assert.equal(f.git(f.repo, 'rev-parse', `${tip}^`), before)
-  const [name, email, subject] = f.git(f.repo, 'log', '-1', '--format=%an%n%ae%n%s', tip).split('\n')
+  const [name, email, subject] = f
+    .git(f.repo, 'log', '-1', '--format=%an%n%ae%n%s', tip)
+    .split('\n')
   assert.deepEqual([name, email], [ENQUEUE_AUTOFIX_AUTHOR.name, ENQUEUE_AUTOFIX_AUTHOR.email])
-  assert.match(subject!, /^style\(autofix\): regen scripts\/kernel-manifest\.json for agents\/c-int$/)
+  assert.match(
+    subject!,
+    /^style\(autofix\): regen scripts\/kernel-manifest\.json for agents\/c-int$/,
+  )
   assert.deepEqual(f.git(f.repo, 'diff', '--name-only', before, tip).split('\n'), [MANIFEST])
   const files = JSON.parse(f.git(f.repo, 'show', `${tip}:${MANIFEST}`)).files
   assert.deepEqual(files, ['src/server/kernel/a.ts', 'src/server/kernel/arm-port.ts'])
@@ -129,7 +134,12 @@ test('non-main target: the host regenerates the stale kernel manifest before the
   const exempt = withAutofixRegenerated(audit, { allowLedgers: true, kernelOptIn: true }, where)
   assert.deepEqual([exempt.ok, exempt.regenerated], [true, [MANIFEST]])
   // A second pass on the fresh head commits nothing.
-  const again = regenTargetManifests({ target: TARGET, attach: () => j.wt, env: f.env, say: () => {} })
+  const again = regenTargetManifests({
+    target: TARGET,
+    attach: () => j.wt,
+    env: f.env,
+    say: () => {},
+  })
   assert.equal(again.kind, 'fresh')
 })
 
@@ -150,7 +160,12 @@ test('main target stays strict: no regen, a stale manifest fails the gate closed
   assert.match(String(out.reason), /kernel-manifest\.json is stale/)
   assert.equal(f.git(f.repo, 'rev-parse', stale.branch), before, 'main never gets a host commit')
   const fresh = f.job('fresh', 'main', 'main')
-  f.write(fresh.wt, MANIFEST, JSON.stringify({ files: ['src/server/kernel/a.ts', 'src/server/kernel/fresh.ts'] }, null, 2) + '\n')
+  f.write(
+    fresh.wt,
+    MANIFEST,
+    JSON.stringify({ files: ['src/server/kernel/a.ts', 'src/server/kernel/fresh.ts'] }, null, 2) +
+      '\n',
+  )
   f.commit(fresh.wt, 'matching manifest')
   assert.equal(runPreMergeChain(fresh.ctx, f.deps).kind, 'ok', f.lines.join('\n'))
 })
@@ -161,7 +176,10 @@ test('a worker repair commit touching the manifest is still refused as outside t
   assert.match(String(autofixOwnedLeaseRefusal('repair', [MANIFEST])), /never hand-edit it/)
   const head = f.git(f.repo, 'rev-parse', j.branch)
   const range = { head, base: head, gateBase: head }
-  const first = { range, gate: { ok: false, infra: null, output: 'not ok 1 - tests/repair.test.ts\n' } }
+  const first = {
+    range,
+    gate: { ok: false, infra: null, output: 'not ok 1 - tests/repair.test.ts\n' },
+  }
   const outcome = preflightAutoRepair({ ...j.ctx, noPreflightRepair: false }, first, {
     repoRoot: f.repo,
     say: () => {},
