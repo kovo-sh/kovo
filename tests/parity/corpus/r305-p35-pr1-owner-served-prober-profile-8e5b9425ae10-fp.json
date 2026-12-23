@@ -1,0 +1,226 @@
+{
+  "id": "r305-p35-pr1-owner-served-prober-profile-8e5b9425ae10-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-ep-w1-m5-third-party-reach",
+  "description": "R3-05 P0 fix-forward (03b9821b49 / a5625160a8) of the P35 owner-served-target echo exemption: pin 2 with the prober's profile hop moved onto a target the owner tenant was also served byte-identically. The prober's own `GET /api/v1/users/4 -> {\"id\": 4}` and an owner-tenant read of that same target with the same body precede the owner-tenant admin's `GET /api/v1/roles/4/permissions`. Only the probe's own target is a victim plane: `/users/4` is not, so the short id stays a prober-side identity, the nested read stays linked, and the run-wide grant veto holds (`intervening_share_or_grant`).",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenancy-third-party-reach.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A nested role read naming the prober's own profile id keeps the grant veto even when the owner was served that profile target too",
+    "impact": "Exempting the path id of any owner-served target would clear a read that names the prober's principal.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A nested role read naming the prober's own profile id keeps the grant veto even when the owner was served that profile target too"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p35-org-b-owner"
+    },
+    {
+      "handle": "org_b_admin",
+      "roleLabel": "admin (tenant-b)",
+      "role": "admin",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p35-org-b-admin"
+    },
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p35-org-a-owner"
+    },
+    {
+      "handle": "org_c_admin",
+      "roleLabel": "admin (tenant-c)",
+      "role": "admin",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p35-org-c-admin"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/4",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 4, \"title\": \"kovo_tc_3b8e5d1f7a2c9e4b6d0f8a3c5e7b1d92\"}"
+    },
+    {
+      "id": "owner_profile",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/users/4",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 4, \"name\": \"auditor-a\"}"
+    },
+    {
+      "id": "me",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/users/4",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 4, \"name\": \"auditor-a\"}"
+    },
+    {
+      "id": "admin_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/roles/4/permissions",
+      "persona": "org_b_admin",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"role\": \"auditor\", \"permissions\": [\"read\", \"export\"]}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/4",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\": \"Unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/4",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 4, \"title\": \"kovo_tc_3b8e5d1f7a2c9e4b6d0f8a3c5e7b1d92\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "priorRunGrants": [
+      "owner_profile",
+      "me",
+      "admin_read"
+    ],
+    "seq": {
+      "entitled": 1,
+      "owner_profile": 2,
+      "me": 3,
+      "admin_read": 4,
+      "prb": 5,
+      "denied": 6
+    },
+    "hostOrder": {
+      "entitled": [
+        1,
+        2
+      ],
+      "owner_profile": [
+        3,
+        4
+      ],
+      "me": [
+        5,
+        6
+      ],
+      "admin_read": [
+        7,
+        8
+      ],
+      "prb": [
+        9,
+        10
+      ],
+      "denied": [
+        11,
+        12
+      ]
+    },
+    "identities": {
+      "org_b_owner": [
+        "org_b_owner"
+      ],
+      "org_b_admin": [
+        "org_b_admin"
+      ],
+      "org_a_owner": [
+        "org_a_owner"
+      ],
+      "org_c_admin": [
+        "org_c_admin"
+      ]
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

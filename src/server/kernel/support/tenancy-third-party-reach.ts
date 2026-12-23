@@ -666,7 +666,7 @@ function withoutIdSegments(t: string, ids: ReadonlySet<string>): string {
  * non-owner hop of the run (`g` aside) carries at most in a record body the owner tenant was served too: a plain `GET`
  * / `HEAD` whose complete, uniquely-keyed JSON response is byte-identical (wire text and parsed reading) to an
  * owner-tenant read of the same target (the probe and every earlier round's read of a victim record; P35: a hop sending
- * exactly that target carries nothing on its path id segments). A body personalized to its reader differs.
+ * exactly the owner-served probe target, no other, carries nothing on its path id segments). A personalized body differs.
  * `/roles/1/permissions` beside that record is a coincidental collision. Any request plane (an off-target path
  * included; raw text and every parsed JSON / query / form scalar, as `sideOf` reads it), any response header, any other
  * response, a blind request, a cut response / header plane, an undecodable query / form or a cut owner side keeps the
@@ -696,12 +696,13 @@ function victimRecordEcho(g: OracleExchangeLike, ctx: ScopeCtx): ReadonlySet<str
       ? null
       : JSON.stringify([m, fy.pathAndQuery, text, reading])
   }
-  // P35: an owner-served read's exact target too (method, raw path, fact target).
+  // P35: only the probe's own exact target (method, raw path, fact target), and only when an owner read was served on it.
   const targetOf = (y: OracleExchangeLike, fy = ctx.cv.fact(y)): string =>
     JSON.stringify([fy.method.toUpperCase(), y.path, fy.pathAndQuery])
   const reads = all.filter(o => victimHop(o) && recordOf(o) !== null)
   const ownerServed = new Set(reads.map(o => recordOf(o))),
-    ownerTargets = new Set(reads.map(o => targetOf(o)))
+    probeTarget = targetOf(ctx.probe)
+  const victimTarget = reads.some(o => targetOf(o) === probeTarget) ? probeTarget : null
   for (const y of all) {
     if (victimHop(y)) continue
     const fy = ctx.cv.fact(y),
@@ -714,9 +715,9 @@ function victimRecordEcho(g: OracleExchangeLike, ctx: ScopeCtx): ReadonlySet<str
       return new Set()
     const key = recordOf(y),
       served = key !== null && ownerServed.has(key)
-    // P35: a hop sending exactly an owner-served target (the probe, its anon control) names the owner's record on its
-    // WHOLE raw path id segments; its query, headers, request and (unless served) response still count.
-    const onTarget = ownerTargets.has(targetOf(y, fy))
+    // P35: a hop sending exactly the owner-served probe target (the probe, its anon control) names the owner's record on
+    // its WHOLE raw path id segments; its query, headers, request and (unless served) response still count.
+    const onTarget = victimTarget !== null && targetOf(y, fy) === victimTarget
     const texts = [y.path, fy.pathAndQuery].map(t => (onTarget ? withoutIdSegments(t, ids) : t))
     texts.push(req.text, ...sent, ...got)
     // R3-05 P0 5c0bea370186: the request plane is read like `sideOf` reads it (the prober-side sighting): every parsed
