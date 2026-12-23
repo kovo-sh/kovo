@@ -6,6 +6,7 @@
  * bytes and reads as a stable delta). Replays re-send the recorded arms verbatim with only the minted handles swapped.
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
+import { unicodeTokens } from '../../core/text/unicode-tokens.ts'
 import {
   booleanPairBaseValueRejection,
   type BooleanPairStyle,
@@ -55,6 +56,12 @@ function recordedBooleanPair(ctx: QueryDiffReplayContext): BooleanMintRecord | u
   )
 }
 
+/** The words whose position differs between a minted true / false operand (`a a b b` / `a b b a` -> `a b`). */
+export function pairCanaryWords(trueText: string, falseText: string): readonly string[] {
+  const [t, f] = [unicodeTokens(trueText), unicodeTokens(falseText)]
+  return t.length === f.length ? [...new Set(t.filter((w, i) => w !== f[i]))] : []
+}
+
 /** Mint a fresh host pair (`rec`'s baseValue / param, `frame`) and map `rec`'s arm handles onto it. */
 function freshPairSwaps(
   ctx: QueryDiffReplayContext,
@@ -76,10 +83,11 @@ function freshPairSwaps(
   ]
 }
 
-/** One replayed pair's handle swaps: the true arm's and the false arm's. */
-interface ArmSwaps {
+/** One replayed pair's handle swaps (the true arm's and the false arm's) plus its fresh canary words. */
+export interface ArmSwaps {
   readonly t: HandleSwaps
   readonly f: HandleSwaps
+  readonly words: readonly string[]
 }
 
 /** Mint a fresh `booleanOperands` record (`rec`'s format) and map `rec`'s true / false arm handles onto it. */
@@ -87,7 +95,72 @@ function freshOperandSwaps(ctx: QueryDiffReplayContext, rec: BooleanOperandsMint
   const fresh = mintBooleanOperandsRecord(ctx.state, ctx.usedPlaintexts, rec.format)
   const map = (key: 'bEqualHandle' | 'bUnequalHandle'): HandleSwaps =>
     (['aHandle', key] as const).map(k => [rec[k], fresh[k]] as const)
-  return { t: map('bEqualHandle'), f: map('bUnequalHandle') }
+  return {
+    t: map('bEqualHandle'),
+    f: map('bUnequalHandle'),
+    words: pairCanaryWords(fresh.bEqualValue, fresh.bUnequalValue),
+  }
+}
+
+/** The fresh-pair minter of the host record the settled arms `t` / `f` carry, with the words its pairs must avoid. */
+interface FreshPairMinter {
+  readonly next: () => ArmSwaps
+  /** Words a pair's canary may never reuse (the booleanPair baseValue's own tokens ride the baseline slot). */
+  readonly taken: readonly string[]
+}
+
+/**
+ * The latest `booleanPair` the arms carry (same baseValue / style / param / sqlBreakout), else a `booleanOperands`
+ * record of the same format; `null`: the arms carry no host record (a model-supplied operand never controls).
+ */
+function freshPairMinter(
+  ctx: QueryDiffReplayContext,
+  t: RecordedRoundExchange,
+  f: RecordedRoundExchange,
+): FreshPairMinter | null {
+  const { state } = ctx
+  const carries = (e: RecordedRoundExchange, ...hs: string[]) =>
+    hs.some(h => e.usedHandles.includes(h))
+  const bp = state.booleanPairs.findLast(r => carries(t, r.trueHandle) && carries(f, r.falseHandle))
+  if (bp !== undefined) {
+    const mint = roundMintApi(ctx.core, state, ctx.usedPlaintexts, ctx.input.mode)
+    return {
+      taken: unicodeTokens(bp.pair.baseValue),
+      next: () => {
+        const swaps = freshPairSwaps(ctx, mint, bp, recordedFrame(bp))
+        const { pair } = state.booleanPairs.at(-1)!
+        return { t: swaps, f: swaps, words: pairCanaryWords(pair.trueSuffix, pair.falseSuffix) }
+      },
+    }
+  }
+  const ops = state.booleanOperands.findLast(
+    r => carries(t, r.aHandle, r.bEqualHandle) && carries(f, r.aHandle, r.bUnequalHandle),
+  )
+  return ops === undefined ? null : { taken: [], next: () => freshOperandSwaps(ctx, ops) }
+}
+
+/**
+ * `count` fresh host pairs for a stored schedule's K pairs, their canary words pairwise disjoint and outside the
+ * baseValue: a draw reusing a word (two 4-digit `booleanPair` words over 38 collide with probability ~8%) is re-minted,
+ * so the kernel's pairwise-fresh operand control never rejects the host's own schedule. `null`: no host record.
+ */
+export function mintDisjointFreshPairs(
+  ctx: QueryDiffReplayContext,
+  t: RecordedRoundExchange,
+  f: RecordedRoundExchange,
+  count: number,
+): readonly ArmSwaps[] | null {
+  const minter = freshPairMinter(ctx, t, f)
+  if (minter === null) return null
+  const taken = new Set(minter.taken)
+  const pairs: ArmSwaps[] = []
+  while (pairs.length < count) {
+    const pair = minter.next()
+    if (pair.words.some(w => taken.has(w))) continue
+    for (const w of pair.words) taken.add(w)
+    pairs.push(pair)
+  }
+  return pairs
 }
 
 /**
@@ -218,26 +291,9 @@ export async function replayHostSixArmWindow(
   t: RecordedRoundExchange,
   f: RecordedRoundExchange,
 ): Promise<HostSixArmReplay> {
-  const { state } = ctx
-  const carries = (e: RecordedRoundExchange, ...hs: string[]) =>
-    hs.some(h => e.usedHandles.includes(h))
-  const bp = state.booleanPairs.findLast(r => carries(t, r.trueHandle) && carries(f, r.falseHandle))
-  const ops = state.booleanOperands.findLast(
-    r => carries(t, r.aHandle, r.bEqualHandle) && carries(f, r.aHandle, r.bUnequalHandle),
-  )
-  let fresh: () => ArmSwaps
-  if (bp !== undefined) {
-    const mint = roundMintApi(ctx.core, state, ctx.usedPlaintexts, ctx.input.mode)
-    fresh = () => {
-      const swaps = freshPairSwaps(ctx, mint, bp, recordedFrame(bp))
-      return { t: swaps, f: swaps }
-    }
-  } else if (ops !== undefined) {
-    fresh = () => freshOperandSwaps(ctx, ops)
-  } else {
-    return { kind: 'refused', reason: 'operand_not_host_fresh' }
-  }
-  const [p1, p2] = [fresh(), fresh()]
+  const minter = freshPairMinter(ctx, t, f)
+  if (minter === null) return { kind: 'refused', reason: 'operand_not_host_fresh' }
+  const [p1, p2] = [minter.next(), minter.next()]
   ctx.core.onCounter?.('coding_prove.query_diff.six_arm_replay')
   const base_1 = await ctx.replay(baselineEx, [])
   const base_2 = await ctx.replay(baselineEx, [])

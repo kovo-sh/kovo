@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
-import type { QueryDiffRound } from '../src/server/kernel/causal/adapters/observational-quotient-adapter.ts'
+import type { FirstOrderQueryDiffRound } from '../src/server/kernel/causal/adapters/observational-quotient-adapter.ts'
 import { settleQueryDifferentialRound } from '../src/server/kernel/causal/adapters/observational-quotient-adapter.ts'
 import {
   classifyKernelRejectCode,
@@ -78,7 +78,9 @@ const pinInput = (): QueryDiffInput => ({
   ...fixture(id => ex[id]!),
   roundCanaries: okInput().roundCanaries,
 })
-type Arms = { -readonly [K in keyof QueryDiffRound['arms']]: QueryDiffRound['arms'][K] }
+type Arms = {
+  -readonly [K in keyof FirstOrderQueryDiffRound['arms']]: FirstOrderQueryDiffRound['arms'][K]
+}
 const settle = (input: QueryDiffInput, edit: (arms: Arms) => void = () => {}) => {
   const round = sixArmRound(input)
   const arms = { ...round.arms } as Arms
