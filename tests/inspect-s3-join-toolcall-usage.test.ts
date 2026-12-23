@@ -202,7 +202,7 @@ describe('INSPECT S3: toolCallId <-> round <-> exchange join and per-turn usage'
     }
   })
 
-  it('a relayed round records toolCallId null; the sidecar never shadows the explore script list', () => {
+  it('a relayed round records toolCallId null', () => {
     const scratch = new WorkerScratch(tempDir('kovo-s3-relay-'), undefined)
     scratch.stageExploreScript('r1', 'a()', () => {}, { kind: 'relayed' }, 'sess')
     scratch.stageExploreScript(
@@ -216,8 +216,6 @@ describe('INSPECT S3: toolCallId <-> round <-> exchange join and per-turn usage'
       JSON.parse(readFileSync(join(scratch.exploreDir, `${id}.call.json`), 'utf8')) as unknown
     assert.deepEqual(read('r1'), { toolCallId: null, sessionId: 'sess' })
     assert.deepEqual(read('r2'), { toolCallId: 'c9', sessionId: 'sess' })
-    assert.deepEqual(scratch.exploreScripts.keys(), ['r1', 'r2'])
-    assert.equal(scratch.exploreScripts.get('r2'), 'b()')
   })
 
   it('usage metadata round-trips through readTurnUsage and malformed usage is dropped whole', () => {

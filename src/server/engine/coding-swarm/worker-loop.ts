@@ -76,6 +76,7 @@ import { SourceLeadEmitter } from './source-leads.ts'
 import { isContextLengthRejection } from './swarm-llm-types.ts'
 import type { SwarmLlmPort, SwarmLlmResponse } from './swarm-llm-types.ts'
 import type { RouteHopTap } from './swarm-hop-tap.ts'
+import { RunReplayStore } from './run-replay-store.ts'
 import { WorkerSession } from './worker-checkpoint.ts'
 import { runKovoGraphBuiltin } from './code-graph-plane.ts'
 import { emptyShellHealthTally, type ShellHealthTally, WorkerShellHealth } from './shell-health.ts'
@@ -119,6 +120,8 @@ export interface SwarmRunLedger extends SwarmFloorLedger {
   turns: number
   /** Every session's settled sandbox shell calls (the run-end dead-shell gate reads it: `shell-health.ts`). */
   readonly shell: ShellHealthTally
+  /** Every explore round's script + `kovo.state` by `<worker>:r<N>`: what `--prove --from` replays, run-wide. */
+  readonly replays: RunReplayStore
 }
 
 export function createSwarmRunLedger(): SwarmRunLedger {
@@ -128,6 +131,7 @@ export function createSwarmRunLedger(): SwarmRunLedger {
     turns: 0,
     confirmedByOracle: {},
     shell,
+    replays: new RunReplayStore(),
   }
 }
 
@@ -543,18 +547,12 @@ class MinimalCodingWorker {
     if (route === 'explore') return this.kovoRunExplore(script, args, origin)
     // `prove_inline` without a `--prove` token settles through the universal set settlement (bare `--prove`).
     const prove = { ...args, prove: args.prove ?? UNIVERSAL_PROVE_ORACLE }
-    let source: ReturnType<typeof proveScriptSourceOf>
-    try {
-      source = proveScriptSourceOf(prove, script, this.scratch.exploreScripts)
-    } catch (err) {
-      this.counter('kovo_run.from_read_error')
-      return kovoRunHostError('kovo-run: host error: ', err)
-    }
+    const source = proveScriptSourceOf(prove, script, this.o.ledger.replays.viewOf(this.o.workerId))
     if ('usage' in source) {
       this.counter(source.counter)
       return usageError(source.usage)
     }
-    return this.kovoRunProve(prove.prove, source.script, prove)
+    return this.kovoRunProve(prove.prove, source, prove)
   }
 
   /** `kovo-run --premise`: the host's zero-send RBAC premise cascade answer (no round, no lease, no request). */
@@ -572,7 +570,7 @@ class MinimalCodingWorker {
   }
 
   private async kovoRunExplore(script: string | undefined, a: KovoRunArgs, origin: KovoRunOrigin) {
-    const { rt } = this.o
+    const { rt, ledger, workerId } = this.o
     if (script === undefined) {
       this.counter('tool.invalid_args')
       return usageError("kovo-run: provide an explore script (kovo-run <<'EOF' ... EOF, or stdin)")
@@ -584,6 +582,7 @@ class MinimalCodingWorker {
       this.counter('kovo_run.explore_script_stage_error')
       return kovoRunHostError('kovo-run: host error: ', err)
     }
+    ledger.replays.begin(workerId, id, script)
     this.progress?.noteExplore()
     let out: ExploreScriptOutcome
     try {
@@ -597,6 +596,8 @@ class MinimalCodingWorker {
     } catch (err) {
       this.counter('kovo_run.error')
       return kovoRunHostError('kovo-run: host error: ', err)
+    } finally {
+      ledger.replays.settle(workerId, id, () => readExploreStateSnapshot(this.scratch.root))
     }
     // The seam's auto-matrix receipts board under the floor's method-exact `<METHOD> <path>` key (replay: `--from id`).
     for (const c of exploreAutoMatrixConfirmationsOf(out, n => this.swarmCounter(`explore.${n}`)))
@@ -635,14 +636,16 @@ class MinimalCodingWorker {
 
   private async kovoRunProve(
     oracle: string,
-    script: string,
+    { script, state }: Exclude<ReturnType<typeof proveScriptSourceOf>, { readonly usage: string }>,
     args: KovoRunArgs,
   ): Promise<ToolOutput> {
     const { rt } = this.o
-    // The worker's explore `kovo.state`, frozen once for both rounds (unreadable state fails closed, never reset).
+    // The replayed round's `kovo.state`, else the worker's own, frozen once for both rounds (unreadable state fails closed, never reset).
     let stateSnapshot: Readonly<Record<string, unknown>>
     try {
-      stateSnapshot = readExploreStateSnapshot(this.scratch.root)
+      if (state.kind === 'unreadable') throw state.error
+      stateSnapshot =
+        state.kind === 'settled' ? state.snapshot : readExploreStateSnapshot(this.scratch.root)
     } catch (err) {
       this.counter('prove.state_snapshot_error')
       return kovoRunHostError('kovo-run --prove: explore kovo.state unreadable: ', err)

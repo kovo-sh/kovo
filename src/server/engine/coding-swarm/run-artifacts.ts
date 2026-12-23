@@ -17,14 +17,14 @@
  *   - `last-run.out`: EVERY `kovo-run` output (any exit) is staged there, so the full output of a compacted or
  *     shell-filtered call (`kovo-run ... | jq ...` runs in the workspace bash through the relay) stays readable.
  *   - Explore scripts: each `kovo-run` explore round's script is persisted BEFORE the round runs as `exchanges/r<N>.js`
- *     beside that round's `r<N>-e<M>.*` exchange archive; that file is the single source `--prove --from r<N>` replays
- *     (no in-memory copy, no eviction) and survives every checkpoint rollover.
+ *     beside that round's `r<N>-e<M>.*` exchange archive, for the worker to read; `--prove --from` replays the run-wide
+ *     `RunReplayStore` record instead (it outlives this workspace and is addressable by every worker).
  *   - Prove runs: every `kovo-run --prove` execution that reached the prove host (confirmed, rejected, refused, errored
  *     or dry run) is staged as `exchanges/p<N>.{js,out,json}` (script, stdout, structured outcome), each written
  *     atomically through `redact()` / `redactJsonValue()`, so no rejection vanishes when `last-run.out` is overwritten.
  */
 import { assertNever } from '../../../shared/run-status.ts'
-import { lstatSync, readdirSync, readFileSync } from 'node:fs'
+import { lstatSync } from 'node:fs'
 import { readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { WIRE_INDEX_FILE } from '../../boundary/browser/har-scratch-sink.ts'
@@ -47,12 +47,7 @@ import {
 } from '../../core/scratch/shared-plane-files.ts'
 import { redact, redactJsonValue } from '../../redact.ts'
 import type { ProveExploreExchange } from '../../verify/coding-prove/prove-explore.ts'
-import {
-  KOVO_RUN_EXIT,
-  KOVO_SDK_DIR,
-  KOVO_SDK_DOCS,
-  type ExploreScriptStore,
-} from './kovo-run-render.ts'
+import { KOVO_RUN_EXIT, KOVO_SDK_DIR, KOVO_SDK_DOCS } from './kovo-run-render.ts'
 import { proveDiagnosticsOf, type ProveDiagnostics } from './kovo-run-prove-text.ts'
 import { KOVO_SHARED_DIR, listSharedPlaneDir, readSharedPlaneFile } from './shared-plane-readme.ts'
 import {
@@ -282,12 +277,6 @@ export class WorkerScratch {
   private readonly mounted: boolean
   /** Host dir of the explore exchange archive and the persisted `r<N>.js` explore scripts. */
   readonly exploreDir: string
-  /** The persisted explore scripts `--prove --from r<N>` reads (disk is the single source). */
-  readonly exploreScripts: ExploreScriptStore = {
-    get: id => this.readExploreScript(id),
-    keys: () => this.exploreScriptIds(),
-  }
-
   constructor(hostDir: string, workspace: SwarmWorkspaceMounts | undefined) {
     this.root = resolve(hostDir)
     this.shownRoot = workspace?.mountedAt ?? this.root
@@ -528,38 +517,5 @@ export class WorkerScratch {
     files.forEach((file, i) => writeFileAtomic(file, bodies[i]!, SHARED_FILE_MODE))
     this.shareWithWorker(this.exploreDir, ...files)
     counter('prove_run_staged')
-  }
-
-  /** `exchanges/<id>.js` text; `undefined` for a malformed id or a missing file; a non-regular file throws. */
-  private readExploreScript(id: string): string | undefined {
-    if (exploreRoundOf(id) === null) return undefined
-    const file = join(this.exploreDir, `${id}${EXPLORE_SCRIPT_EXT}`)
-    let isFile: boolean
-    try {
-      isFile = lstatSync(file).isFile()
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException | null)?.code === 'ENOENT') return undefined
-      throw err
-    }
-    if (!isFile) throw new Error(`explore script ${id} is not a regular file in the worker scratch`)
-    return readFileSync(file, 'utf8')
-  }
-
-  /** Persisted explore script ids in round order (`[]` before the first round). */
-  private exploreScriptIds(): string[] {
-    let names: string[]
-    try {
-      names = readdirSync(this.exploreDir)
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException | null)?.code === 'ENOENT') return []
-      throw err
-    }
-    const rounds: number[] = []
-    for (const name of names) {
-      if (!name.endsWith(EXPLORE_SCRIPT_EXT)) continue
-      const n = exploreRoundOf(name.slice(0, -EXPLORE_SCRIPT_EXT.length))
-      if (n !== null) rounds.push(n)
-    }
-    return rounds.sort((a, b) => a - b).map(n => `r${n}`)
   }
 }

@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { parseCodingSwarmCommand } from '../src/server/engine/coding-swarm/builtin-command-parser.ts'
+import { RunReplayStore } from '../src/server/engine/coding-swarm/run-replay-store.ts'
 import {
   isZeroEgressKovoRun,
   parseKovoRunArgv,
@@ -124,11 +125,11 @@ describe('--prove CLI usage errors are structured JSON', () => {
     const args = parseKovoRunArgv(['--prove', 'bola', '--from', 'r9'])
     assert.equal(typeof args, 'object')
     const a = args as Exclude<typeof args, string>
-    const missing = proveScriptSourceOf(a, undefined, new Map())
+    const missing = proveScriptSourceOf(a, undefined, new RunReplayStore().viewOf('w1'))
     assert.ok('usage' in missing)
     assert.match(json(missing.usage).usageError as string, /unknown explore script 'r9'/)
     const { from: _from, ...scriptless } = a
-    const noScript = proveScriptSourceOf(scriptless, undefined, new Map())
+    const noScript = proveScriptSourceOf(scriptless, undefined, new RunReplayStore().viewOf('w1'))
     assert.ok('usage' in noScript)
     assert.equal(json(noScript.usage).oracle, 'bola')
   })
