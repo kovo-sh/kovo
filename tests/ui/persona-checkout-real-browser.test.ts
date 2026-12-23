@@ -20,11 +20,13 @@ import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { chromium } from 'playwright-core'
 import { registerLabVendorRoutesSchema } from '../../src/domain.ts'
 import {
   launchDefaultChromium,
   PersonaAuthManager,
 } from '../../src/server/boundary/auth/persona-auth.ts'
+import type { PlaywrightFormBrowserLike } from '../../src/server/boundary/auth/persona-auth.ts'
 import { payPersonaCheckout } from '../../src/server/boundary/auth/persona-checkout.ts'
 import { registerLabVendorRoutes } from '../../src/server/boundary/custody/lab-vendor-routes.ts'
 import { createProjectPersona } from '../../src/server/boundary/custody/vault.ts'
@@ -39,8 +41,10 @@ const labCa = await import(pathToFileURL(join(ROOT, 'packages', 'cli', 'src', 'l
 const CHECKOUT = 'checkout.stripe.com'
 const EMAIL = 'ada@app-a.test'
 const PASSWORD = 'real-checkout-pass-91e0'
-/** Why the production sign-in launcher cannot start Chromium on this node; null when it can. */
-const chromiumGap = await launchDefaultChromium().then(
+/** Why Playwright's Chromium cannot start with the production sign-in launch options here; null when it can. */
+const chromiumGap = await launchDefaultChromium(undefined, {
+  launch: async options => (await chromium.launch(options)) as unknown as PlaywrightFormBrowserLike,
+}).then(
   async browser => {
     await browser.close()
     return null
