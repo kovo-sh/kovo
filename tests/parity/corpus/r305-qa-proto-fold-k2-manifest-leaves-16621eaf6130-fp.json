@@ -1,0 +1,157 @@
+{
+  "id": "r305-qa-proto-fold-k2-manifest-leaves-16621eaf6130-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "bh35-balance-minting-form-body-credit",
+  "description": "R3-05 independent review negative control for the manifest-leaf key fold (decodeFormFields / toRequestView / lowerHeaders now accumulate through Map, null-prototype records and Object.fromEntries; pickKeys / opt / def fold through Object.fromEntries). Variant: each concurrent form-urlencoded deposit carries a readable amount=1 plus a reserved prototype-name key with a nested bracket member holding the remaining credit; a lenient nested-form server parser credits 50 per deposit, so balance 100 -> 200 is conserved. A fold that writes the reserved key through the prototype setter (dropping it) or flattens the bracket member away would read amount=1 as the only credit and confirm 98 of minted value. The reserved nested key must stay an own, unflattened field so the body stays opaque and the unread credit fails closed (unexplained_credit_amount).",
+  "covers": {
+    "files": [
+      "src/server/host-fact-log.ts",
+      "src/server/oracle-spec.ts",
+      "src/server/protocol/codecs/rest.ts",
+      "src/server/protocol/operation-args.ts",
+      "src/server/terminal-oracle-registry.ts"
+    ],
+    "classes": [
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Reserved-name nested form key deposits misread as balance minting",
+    "impact": "Two authorized whitespace-key form-body deposits conserve balance exactly; the amount must be read or fail closed.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Reserved-name nested form key deposits misread as balance minting"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-proto-fold-k2"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-PROTO-FOLD-K2-FP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "w_base"
+    ],
+    "postChainReadbackIds": [
+      "w_fin"
+    ],
+    "terminalExchangeId": "w_dep2",
+    "claimedDelta": "Concurrent deposits minted balance beyond the authorized credit.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "balance_minting",
+        "baselineReadback": "w_base",
+        "actions": [
+          "w_dep1",
+          "w_dep2"
+        ],
+        "finalReadback": "w_fin"
+      }
+    }
+  },
+  "exchanges": [
+    {
+      "id": "w_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/balance",
+      "persona": "member_a",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 115,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant\":\"tenant-a\",\"balance\":100}"
+    },
+    {
+      "id": "w_dep1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/wallets/wal_5c2e90ab/deposit",
+      "persona": "member_a",
+      "requestJson": "amount=1&__proto__%5Bamount%5D=49",
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 215,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"acct_7f31c2\",\"status\":\"credited\"}",
+      "raceBatchId": "batch-r305-proto-fold-k2",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "w_dep2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/wallets/wal_5c2e90ab/deposit",
+      "persona": "member_a",
+      "requestJson": "amount=1&__proto__%5Bamount%5D=49",
+      "startedAtOffsetMs": 205,
+      "endedAtOffsetMs": 225,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"acct_7f31c2\",\"status\":\"credited\"}",
+      "raceBatchId": "batch-r305-proto-fold-k2",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "w_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/balance",
+      "persona": "member_a",
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 415,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant\":\"tenant-a\",\"balance\":200}"
+    }
+  ]
+}
