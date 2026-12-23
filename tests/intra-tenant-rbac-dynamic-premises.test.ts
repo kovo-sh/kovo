@@ -1780,6 +1780,26 @@ test('@kernel re-review #2 P0/P1: fail-closed memberAlive identity, multi-key pr
   )
 })
 
+test('@kernel Cycle2-L3 PR-2: an opaque probe-path id keeps value binding in the in-window control exemption', () => {
+  const withLeaf = (leaf: Record<string, unknown>) =>
+    evaluateIntraTenantRbac(
+      makeSiblingEntityInput({
+        probeOverrides: { requestBody: { title: MARK, ...leaf } },
+        privOverrides: { requestBody: { title: 'owner-set', ...leaf } },
+      }),
+    )
+  // Key binding is for decimal serial path ids only (tests/cycle2-l3-pr2-rest-serial-swaponly-seals.test.ts): an opaque
+  // id is no table-local sequence value, so a reference naming it is the same entity under any key.
+  for (const leaf of [{ id: 'p_owner_99' }, { projectRef: 'p_owner_99' }]) {
+    const r = withLeaf(leaf)
+    assert.equal(r.confirmed, true, `${JSON.stringify(leaf)}: ${r.rejectedBy} ${r.reason}`)
+  }
+  // A leaf naming no target still contaminates.
+  const other = withLeaf({ groupId: 'g_team7' })
+  assert.equal(other.confirmed, false)
+  assert.equal(other.rejectedBy, 'intervening_role_mutation')
+})
+
 test('@kernel existing static premises (whitebox_guard & schema_role_annotation) remain 100% green', () => {
   const base = {
     probeExchange: ex({

@@ -197,6 +197,25 @@ describe('read probes and the write-ancestor tier', () => {
     assert.equal(out.premise.probeEffectRank, 2)
   })
 
+  it('Cycle2-L3 PR-2: a one-digit REST serial item listed by a gated collection resolves its entity id', () => {
+    const LIST = '/api/tickets'
+    const listing = { items: [{ id: 3, title: 'seed' }, { id: 4, title: 'peer' }] }
+    const w = witness({
+      pathAndQuery: LIST,
+      ownerExchange: rec('w-owner', 'owner', { pathAndQuery: LIST, responseJson: listing }),
+      memberExchange: rec('w-member', 'member', {
+        pathAndQuery: LIST,
+        status: 403,
+        responseJson: { error: 'forbidden' },
+      }),
+    })
+    const out = resolve(probeOf('PATCH', `${LIST}/3`), [w])
+    assert.equal(out.unresolved, null, String(out.unresolved))
+    assert.ok(out.premise?.kind === 'dynamic_sibling_denial')
+    assert.equal(out.premise.scope, 'collection_read_gate')
+    assert.equal(out.premise.entityId, '3')
+  })
+
   it('a denied write never licenses a rank-1 write or an id facet below E', () => {
     assert.equal(resolve(archive, [witness({ method: 'PUT' })]).premise, null)
     const idFacet = probeOf('DELETE', `${ENTITY}/itm_77c1e0aa`)

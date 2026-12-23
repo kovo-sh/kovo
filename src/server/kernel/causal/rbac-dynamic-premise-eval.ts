@@ -282,11 +282,28 @@ function hasInterveningWindowMutation(
 ): boolean {
   const ids = new Set(canonicalCustodyAnchors([actor.actorSubject, ...(actor.actorCustody ?? [])]))
   for (const id of aliveSelf ?? []) ids.add(id)
-  const target = new Set(
-    [...pathSegs(ctx.pf.pathAndQuery), ...targetIds]
-      .map(t => normStr(t))
-      .filter(t => t.length >= 2 && !ids.has(t)),
-  )
+  // Cycle2-L3 PR-2: a one-digit serial id names a target only as a REST path parameter (`/tickets/3`) that sits once on
+  // the path and is no raw actor identity (custody / subject / persona / tenant, pre-anchor); every other stays >= 2.
+  const segs = pathSegs(ctx.pf.pathAndQuery),
+    tpl = pathSegs(ctx.pf.pathTemplate),
+    actorRaw = [actor.actorSubject, ...(actor.actorCustody ?? []), ctx.probe.actorPersona]
+  const raw = new Set([...actorRaw, ctx.pf.canonicalActor, ctx.tenant].map(t => normStr(t)))
+  const restParam = (t: string): boolean =>
+    ctx.pf.transport === 'rest' &&
+    tpl.length === segs.length &&
+    isSerialEntityId(t) &&
+    !raw.has(t) &&
+    segs.indexOf(t) === segs.lastIndexOf(t) &&
+    isParam(tpl[segs.indexOf(t)] ?? '')
+  // A decimal path id is a table-local sequence value: another field equal to it (`groupId: 12` on `/tickets/12`)
+  // carries no identity, so it binds only by primary-id key (`serialPath`); every other id binds by value.
+  const keep = (t: string): boolean => (t.length >= 2 || restParam(t)) && !ids.has(t)
+  const serialPath = new Set(segs.filter(t => keep(t) && isDigits(t)))
+  const byValue = [...segs, ...targetIds.map(t => normStr(t))]
+  const target: WindowTarget = {
+    serialPath,
+    value: new Set(byValue.filter(t => keep(t) && !serialPath.has(t))),
+  }
   const [w1, w2] = witnesses
   for (const mut of ctx.graph.interveningMutations) {
     if (excluded.has(mut.exchangeId)) continue
@@ -298,6 +315,11 @@ function hasInterveningWindowMutation(
     if (!cf || ids.size === 0 || namesSelf(cf, ids) || !swapOnly(cf, ctx, target)) return true
   }
   return false
+}
+/** `serialPath`: decimal probe-path ids (bind only by primary-id key); `value`: every other target id (by value). */
+interface WindowTarget {
+  readonly serialPath: ReadonlySet<string>
+  readonly value: ReadonlySet<string>
 }
 function hasContradictingMemberSuccess(
   ctx: DynamicPremiseContext,
@@ -602,29 +624,76 @@ function custodyRows(root: unknown, anchors: ReadonlySet<string>): CustodyRows |
  * name the probe's own target: a probe path segment, the page gate's `targetSubject`, or the collection gate's listed
  * pre-existing item. Query values and the codec `args` bind the same way; an undecoded raw body never swaps.
  */
-const swapOnly = (cf: FactExchange, ctx: Ctx, target: ReadonlySet<string>): boolean => {
+const swapOnly = (cf: FactExchange, ctx: Ctx, target: WindowTarget): boolean => {
   const [pr, cr] = [ctx.v.requestPayload(ctx.pf), ctx.v.requestPayload(cf)]
   if (unreadable(pr) || unreadable(cr)) return false
   const [p, c] = [pr, cr].map(r => (r.kind === 'wire' ? (r.json ?? r.text) : null))
   const mk = ctx.readbackMarker
   const swapped = mk ? markerSwapLeaves(p, c, mk, 0) : -1
   if (mk ? swapped < 0 : canonicalBodyText(p) !== canonicalBodyText(c)) return false
-  const bound = (v: unknown, d: number): boolean =>
-    v === null || v === undefined
-      ? true
-      : typeof v !== 'object'
-        ? (!!mk && typeof v === 'string' && v.includes(mk)) || target.has(normStr(String(v)))
-        : d < 32 && Object.values(v).every(x => bound(x, d + 1))
-  // Codec `args` carry form fields and every GraphQL variable / inline literal (the document itself is the operation).
-  const args = ctx.pf.args,
+  // Cycle2-L3 PR-2 key binding: a decimal probe-path id names the probe's own record only positionally (no enclosing
+  // record) or under a primary-id key (`readOwnPrimaryId`) of the first record; a colliding secondary leaf (`groupId: 12`
+  // on `/tickets/12`, a nested `group.id`) never binds. `byValue` = this leaf may bind a decimal path id.
+  const bound = (v: unknown, d: number, byValue: boolean): boolean => {
+    if (v === null || v === undefined) return true
+    if (typeof v !== 'object') {
+      const nv = normStr(String(v))
+      return (
+        (!!mk && typeof v === 'string' && v.includes(mk)) ||
+        target.value.has(nv) ||
+        (byValue && target.serialPath.has(nv))
+      )
+    }
+    return (
+      d < 32 &&
+      (Array.isArray(v)
+        ? v.every(x => bound(x, d + 1, byValue))
+        : Object.entries(v).every(([k, x]) => bound(x, d + 1, byValue && primaryLeaf(k, x))))
+    )
+  }
+  const recordBound = (
+    entries: Iterable<readonly [string, unknown]>,
+    keyOf: (k: string) => KeySlot,
+  ) =>
+    [...entries].every(([k, x]) => {
+      const s = keyOf(k)
+      return bound(x, 1, s.kind === 'positional' || primaryLeaf(s.key, x))
+    })
+  // Codec `args` carry form fields and every GraphQL variable / inline literal (the document itself is the operation);
+  // each arg key is read as a record key or a positional slot by `argKeySlot`.
+  const transport = ctx.pf.transport,
+    args = ctx.pf.args,
     q = ctx.pf.pathAndQuery.split('#', 1)[0]!.split('?')[1] ?? ''
   return (
     !(typeof p === 'string' && p.trim() && Object.keys(args).length === 0) &&
-    bound(args, 0) &&
-    (ctx.pf.transport === 'graphql' || typeof p === 'string' || bound(p, 0)) &&
-    [...new URLSearchParams(q).values()].every(v => bound(v, 0))
+    recordBound(Object.entries(args), k => argKeySlot(k, transport)) &&
+    (transport === 'graphql' || typeof p === 'string' || bound(p, 0, true)) &&
+    recordBound(new URLSearchParams(q), k => ({ kind: 'keyed', key: k }))
   )
 }
+type KeySlot = { readonly kind: 'positional' } | { readonly kind: 'keyed'; readonly key: string }
+const isDigits = (s: string): boolean => s.length > 0 && [...s].every(ch => ch >= '0' && ch <= '9')
+/**
+ * A codec arg key as a record key or a positional slot. REST keys (query / body / form fields) are verbatim. Other codecs
+ * drop a batch prefix `<n>.`; GraphQL then keys a variable by its name and a root field's inline argument
+ * (`<field>.<arg>`) by `<arg>` (a nested field's argument keeps its full dotted key, so it never reads as a primary id);
+ * any other codec's `$<n>` / `<n>` is an argument position.
+ */
+function argKeySlot(raw: string, transport: FactExchange['transport']): KeySlot {
+  if (transport === 'rest') return { kind: 'keyed', key: raw }
+  const dot = raw.indexOf('.'),
+    key = dot > 0 && isDigits(raw.slice(0, dot)) ? raw.slice(dot + 1) : raw
+  if (transport === 'graphql') {
+    const parts = key.split('.')
+    return { kind: 'keyed', key: parts.length === 2 ? parts[1]! : key }
+  }
+  return isDigits(key.startsWith('$') ? key.slice(1) : key)
+    ? { kind: 'positional' }
+    : { kind: 'keyed', key }
+}
+/** A scalar under `key` the record's own primary id would read (`id` / `_id` / `uuid`; serial-eligible). */
+const primaryLeaf = (key: string, v: unknown): boolean =>
+  (typeof v === 'string' || typeof v === 'number') && readOwnPrimaryId({ [key]: v }) !== null
 const namesSelf = (f: FactExchange, self: ReadonlySet<string>): boolean => {
   const toks = requestTokens(f)
   if (!toks) return true
@@ -971,7 +1040,10 @@ function findExistingCollectionTarget(
   const pfToks = requestTokens(ctx.pf),
     want = normStr(wantEid)
   for (const id of itemIds) {
-    if (id.length < 2 || excluded.has(id) || (want && id !== want)) continue
+    // Cycle2-L3 PR-2: a REST item binds by its exact path position, so a one-digit serial id (`isSerialEntityId`, via
+    // `readOwnPrimaryId`) is admitted there; a non-REST id binds only through request tokens and stays >= 2 chars.
+    if ((restItemSeg === null && id.length < 2) || excluded.has(id) || (want && id !== want))
+      continue
     if (respIds.size > 0 && !respIds.has(id)) continue
     const bound = restItemSeg !== null ? restItemSeg === id : !!pfToks?.has(id)
     if (bound && !entityCreatedByAttacker(ctx, id, isRest ? sc.length : null)) return id
