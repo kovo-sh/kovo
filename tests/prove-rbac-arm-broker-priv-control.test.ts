@@ -11,7 +11,11 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { misorderedControlHint, misorderedControlOf, selectPrivilegedControl } from '../src/server/verify/coding-prove/support/rbac-privileged-control.ts'
+import {
+  misorderedControlHint,
+  misorderedControlOf,
+  selectPrivilegedControl,
+} from '../src/server/verify/coding-prove/support/rbac-privileged-control.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 
 const FORM = { 'content-type': 'application/x-www-form-urlencoded' }

@@ -16,7 +16,11 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { ProveEvidenceBinding } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { roundRunAxisStamps } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { hostMintLedgerOf, type ProveCanaryMint, type OwnerBaselineBinding } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
+import {
+  hostMintLedgerOf,
+  type ProveCanaryMint,
+  type OwnerBaselineBinding,
+} from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { provePriorRunGrantsWithCustody } from './helpers/prior-grant-custody.ts'
 

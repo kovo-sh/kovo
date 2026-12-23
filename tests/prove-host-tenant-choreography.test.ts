@@ -5,9 +5,19 @@ import { after, describe, it } from 'node:test'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { withTenantPersonaHint } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { attributeCanaryMints, type ProveCanaryMint } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
-import { bindMutationCanary, taintedCanaryReuseNote } from '../src/server/verify/coding-prove/support/owner-canary-binding.ts'
-import { missingProbeTagHint, selectOwnerReadbacks, selectSettlementProbe } from '../src/server/verify/coding-prove/support/settlement-probe.ts'
+import {
+  attributeCanaryMints,
+  type ProveCanaryMint,
+} from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
+import {
+  bindMutationCanary,
+  taintedCanaryReuseNote,
+} from '../src/server/verify/coding-prove/support/owner-canary-binding.ts'
+import {
+  missingProbeTagHint,
+  selectOwnerReadbacks,
+  selectSettlementProbe,
+} from '../src/server/verify/coding-prove/support/settlement-probe.ts'
 import { missingOwnerCanaryDiagnostic } from '../src/server/verify/coding-prove/prove-missing-owner-diagnostic.ts'
 import {
   mapProveWireBodyText,
