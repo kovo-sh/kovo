@@ -354,6 +354,7 @@ test("persona add --create-in-clerk creates the test user in the user's own inst
   assert.equal(registered[0].publishableKey, APP.pk)
   assert.equal(registered[0].devApp, 'user')
   assert.match(out, /ada\+clerk_test@example\.com.*in your own Clerk development instance/)
+  assert.match(out, /Kovo answers its email-code step with Clerk's fixed development code/)
   for (const key of [APP.pk, APP.sk]) assert.ok(!out.includes(key))
 })
 

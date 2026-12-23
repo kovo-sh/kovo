@@ -26,7 +26,7 @@
 //             publishable key, and Kovo's sign-in browser may navigate and submit there, never scan it.
 //   personas  `kovo persona add --create-in-clerk` registers the persona, then creates the user through the Backend API
 //             with the lab's secret key, as a Clerk test address (`alice+clerk_test@example.com`) whose email-code
-//             step Kovo's sign-in answers with Clerk's fixed development code (only on an app Kovo created).
+//             step Kovo's sign-in answers with Clerk's fixed development code.
 import { randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
