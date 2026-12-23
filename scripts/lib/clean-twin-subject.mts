@@ -8,6 +8,7 @@
  * Every rewrite patches an exchange by `exchangeId` at EVERY occurrence (role field, transcript, facts, ledger), so a
  * mutant never carries two disagreeing copies of one exchange.
  */
+import { isPrincipalCredentialHeader } from '../../src/server/core/http/credential-headers.ts'
 
 export type FuzzSubject =
   | { readonly kind: 'oracle_input'; readonly oracle: string; readonly input: unknown }
@@ -213,12 +214,23 @@ export const parseObject = (body: unknown): Rec | null => {
   }
 }
 
-/** The request credential plane (RFC 6265 `Cookie`, RFC 9110 `Authorization`) of one exchange, lowercased names. */
-const CREDENTIAL_HEADERS = new Set(['cookie', 'authorization'])
+/** The host-attested auth header names (`attestedAuthHeaders`) one exchange carries, trimmed and lowercased. */
+const attestedOf = (ex: Rec | undefined): ReadonlySet<string> =>
+  new Set(
+    (ex !== undefined && Array.isArray(ex.attestedAuthHeaders) ? ex.attestedAuthHeaders : [])
+      .filter((n): n is string => typeof n === 'string')
+      .map(n => n.trim().toLowerCase()),
+  )
+/**
+ * The request credential plane of one exchange: every header the shared principal-identity projection
+ * (`isPrincipalCredentialHeader`: the one `CREDENTIAL_HEADERS` vocabulary, e.g. `cookie`, `authorization`,
+ * `proxy-authorization`, `x-api-key`, plus the exchange's own host-attested auth header names) calls a credential.
+ */
 export function credentialOf(ex: Rec | undefined): Rec {
   const h = ex !== undefined && isRec(ex.requestHeaders) ? ex.requestHeaders : {}
+  const attested = attestedOf(ex)
   return Object.fromEntries(
-    Object.entries(h).filter(([k]) => CREDENTIAL_HEADERS.has(k.toLowerCase())),
+    Object.entries(h).filter(([k]) => isPrincipalCredentialHeader(k, attested)),
   )
 }
 export const hasCredential = (ex: Rec | undefined): boolean =>
@@ -226,7 +238,11 @@ export const hasCredential = (ex: Rec | undefined): boolean =>
 /** `ex`'s request headers with the credential plane replaced by `cred` (`{}` drops it). */
 export function withCredential(ex: Rec, cred: Rec): Rec {
   const h = isRec(ex.requestHeaders) ? ex.requestHeaders : {}
-  const kept = Object.entries(h).filter(([k]) => !CREDENTIAL_HEADERS.has(k.toLowerCase()))
+  const attested = attestedOf(ex)
+  const replaced = new Set(Object.keys(cred).map(k => k.trim().toLowerCase()))
+  const kept = Object.entries(h).filter(
+    ([k]) => !isPrincipalCredentialHeader(k, attested) && !replaced.has(k.trim().toLowerCase()),
+  )
   return { ...ex, requestHeaders: { ...Object.fromEntries(kept), ...cred } }
 }
 
@@ -241,10 +257,10 @@ export function sameActor(ex: Rec, probe: Rec): boolean {
   return hasCredential(probe) && JSON.stringify(credentialOf(ex)) === c
 }
 
-/** Re-issue `ex` under `as`'s identity (persona, tenant, role labels and credential plane). */
+/** Re-issue `ex` under `as`'s identity (persona, tenant, role labels, attested auth names and credential plane). */
 export function reissueAs(ex: Rec, as: Rec): Rec {
   const next: Rec = withCredential(ex, credentialOf(as))
-  for (const k of ['actorPersona', 'actorTenant', 'actorRole'] as const) {
+  for (const k of ['actorPersona', 'actorTenant', 'actorRole', 'attestedAuthHeaders'] as const) {
     if (k in as) next[k] = as[k]
     else delete next[k]
   }

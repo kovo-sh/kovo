@@ -45,7 +45,10 @@ import { tierBCheck } from '../scripts/lib/clean-twin-tierb-axioms.mts'
 import {
   credentialOf,
   exchangeIndex,
+  identityOf,
   isExchange,
+  reissueAs,
+  sameActor,
   subjectRoot,
   type FuzzSubject,
 } from '../scripts/lib/clean-twin-subject.mts'
@@ -369,5 +372,52 @@ describe('Tier-B small-scope axiom check over the untouched kernel', () => {
       renamed.some(c => c.edit.startsWith('superstring-chain')),
       JSON.stringify(renamed),
     )
+  })
+})
+
+describe('clean-twin subject credential plane reuses the shared credential-header vocabulary', () => {
+  const owner = {
+    exchangeId: 'owner',
+    status: 200,
+    actorPersona: 'owner',
+    requestHeaders: { 'X-Api-Key': 'owner-key', Accept: 'application/json' },
+  }
+  const outsider = {
+    exchangeId: 'outsider',
+    status: 200,
+    requestHeaders: { 'Proxy-Authorization': 'Basic b3V0c2lkZXI=' },
+  }
+
+  test('an X-Api-Key-only exchange carries a non-empty identity', () => {
+    assert.deepEqual(credentialOf(owner), { 'X-Api-Key': 'owner-key' })
+    assert.notEqual(identityOf({ ...owner, actorPersona: undefined }), JSON.stringify([null, {}]))
+    assert.ok(sameActor({ ...owner, exchangeId: 'o2', actorPersona: undefined }, { ...owner, actorPersona: undefined }))
+  })
+
+  test('reissueAs drops the owner X-Api-Key and keeps non-credential headers', () => {
+    const next = reissueAs(owner, outsider)
+    assert.deepEqual(next.requestHeaders, {
+      Accept: 'application/json',
+      'Proxy-Authorization': 'Basic b3V0c2lkZXI=',
+    })
+    assert.equal('actorPersona' in next, false)
+    assert.equal(sameActor(next, owner), false)
+  })
+
+  test('host-attested custody headers are credentials, shaping headers never are', () => {
+    const attested = {
+      exchangeId: 'a',
+      status: 200,
+      attestedAuthHeaders: ['PRIVATE-TOKEN', 'x-csrf-token'],
+      requestHeaders: { 'private-token': 'tok-a', 'x-csrf-token': 'c', Accept: '*/*' },
+    }
+    assert.deepEqual(credentialOf(attested), { 'private-token': 'tok-a' })
+    const next = reissueAs(attested, owner)
+    assert.deepEqual(next.requestHeaders, {
+      'x-csrf-token': 'c',
+      Accept: '*/*',
+      'X-Api-Key': 'owner-key',
+    })
+    assert.equal('attestedAuthHeaders' in next, false)
   })
 })
