@@ -35,6 +35,7 @@ import {
   assertCanonicalUniverse,
   chainForkScopeRefusalOf,
   forkFreshStateOf,
+  releaseRoundFork,
   runInFork,
 } from '../src/server/verify/coding-prove/prove-fork-universe.ts'
 import {
@@ -470,6 +471,8 @@ async function forkedChain(h: ChainHarness) {
     () => issueThenAct(h),
     fn => Promise.resolve(fn()),
   )
+  // The round's end (`runIsolatedRound`): the probe fork outlives its scope for the settlement, never the round.
+  await releaseRoundFork(h.state, h.core)
 }
 
 describe('P5C kovo.fork chain ablation isolation (paired vulnerable / clean twins)', () => {
@@ -595,7 +598,7 @@ describe('P5C fail-closed fork scope', () => {
     )
     assert.equal(inner, 'done')
     assert.equal(h.forks.checkouts.length, 1)
-    assert.deepEqual(h.forks.disposed, h.forks.checkouts)
+    assert.deepEqual(h.forks.disposed, [], 'held for the settlement')
     assert.equal(h.state.fork.active.kind, 'canonical')
     assert.throws(() => assertCanonicalUniverse(h.state, 'kovo.ws'), /fork_scope_unsupported/)
     await assert.rejects(hop(h, '/issue', 'anonymous'), /fork_scope_unsupported/)
@@ -608,6 +611,10 @@ describe('P5C fail-closed fork scope', () => {
       ),
       /fork_nested/,
     )
+    await releaseRoundFork(h.state, h.core)
+    await releaseRoundFork(h.state, h.core)
+    assert.deepEqual(h.forks.disposed, h.forks.checkouts, 'disposed once, with the round')
+    await assert.rejects(hop(h, '/issue', 'anonymous'), /fork_scope_unsupported/)
   })
 
   it('a race run straddling universes or twins binds no fork fresh state', () => {

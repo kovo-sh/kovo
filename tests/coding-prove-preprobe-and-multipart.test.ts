@@ -154,6 +154,27 @@ describe('C93 W0-D shared sandwich (R1/R2 round-local isolation)', () => {
     assert.equal(out[0]!.kind, 'failed')
     assert.ok(counters.includes('coding_prove.causal_arm.attacker_baseline.failed'))
   })
+
+  it('a failed send holds no demand: the next pass sends the arm anew, then adopts it', async () => {
+    const round: RecordedProveExchange[] = []
+    const plan: ArmPlan = {
+      intent: { kind: 'tenancy', mode: 'read' },
+      arms: [armOf('op')],
+      onCounter: () => {},
+    }
+    let sends = 0
+    const flaky = async () => {
+      if ((sends += 1) === 1) throw new Error('transport down')
+      const ex = fakeExchange(`x${sends}`)
+      round.push(ex)
+      return ex
+    }
+    const kinds: string[] = []
+    for (let pass = 0; pass < 3; pass += 1)
+      kinds.push((await runArmSandwich(round, plan, flaky))[0]!.kind)
+    assert.deepEqual(kinds, ['failed', 'dispatched', 'adopted'])
+    assert.equal(sends, 2)
+  })
 })
 
 describe('C93 W0-D anonymous replay body', () => {

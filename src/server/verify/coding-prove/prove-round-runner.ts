@@ -62,6 +62,7 @@ import {
 } from './prove-settlement-tenancy-tap.ts'
 import { autoRefusedThenDoneOfRound } from './prove-auto-refused-then-done.ts'
 import { drainPageCreateLanding } from './prove-page-create-span.ts'
+import { enterSettlementFork, releaseRoundFork } from './prove-fork-universe.ts'
 import { settleRoundIsolation } from './prove-round-quiesce.ts'
 import {
   checkRoundPair,
@@ -234,6 +235,8 @@ async function runIsolatedRound(
       tapSettlement(settlementTap, async () => {
         // A live page create still landing its DB reads settles only after they sealed (or voided) its span.
         await drainPageCreateLanding(state)
+        // A `kovo.fork` round settles on the fork its probe ran in (disposed with the round, below).
+        enterSettlementFork(state)
         const result = await runner.settle(core, state, input, usedPlaintexts)
         return settleChainReceipt(core, state, result, input.oracle)
       }),
@@ -266,6 +269,7 @@ async function runIsolatedRound(
     // Nothing should still be on the wire when the round's quiesce leases release; a write that outlived the drain
     // grace is retired as an uncertain epoch by the release (`retireUncertainEpoch`).
     await closeAndDrainScope(core.runtime, scope, timeoutMs, core.onCounter)
+    await releaseRoundFork(state, core)
     if (releaseQuietWindow(core, state.session))
       countShortCircuit(core, round, 'lazy_quiesce_unacquired')
     releaseRoundQuiesce(core, state.session)

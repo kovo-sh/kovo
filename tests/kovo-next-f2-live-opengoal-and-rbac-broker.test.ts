@@ -14,6 +14,7 @@
  *   (6) CONTROL_FIRST arms a setup-less owner-canary round (its planted anchor's kernel cites a pre-probe anon control),
  *       and still skips a round with an in-round owner `victimSetup`.
  */
+import { runDeclaredLoop } from './helpers/opengoal-loop.ts'
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, test, type TestContext } from 'node:test'
@@ -39,7 +40,6 @@ import {
 } from '../src/server/verify/coding-prove/opengoal-settlement-brokers.ts'
 import {
   goalStateOf,
-  runOpenGoalTactics,
   settlementTacticTableOf,
 } from '../src/server/verify/coding-prove/opengoal-tactic-engine.ts'
 import type { CausalArm } from '../src/server/verify/coding-prove/prove-arm-plan.ts'
@@ -557,17 +557,16 @@ describe('(5) OpenGoal goals of typed reject facts', () => {
     assert.equal(live.kind, 'refuted')
   })
 
-  test('the production table binds live brokers for both; a universal candidate binds none', async () => {
+  test('the production table binds live brokers for both; a declined gate binds none', async () => {
     const calls: string[] = []
     const brokers = {
       freshRebracket: () => async () => (calls.push('rebracket'), { kind: 'sent' as const }),
       roleDominanceWitness: () => async () => (calls.push('role'), { kind: 'sent' as const }),
       thirdTenantControl: () => async () => assert.fail('not this goal'),
-      peerOwnTwin: () => async () => assert.fail('not this goal'),
+      anonControl: () => async () => assert.fail('not this goal'),
       secondMetamorphicPair: () => async () => assert.fail('not this goal'),
       freshPersistenceRead: () => async () => assert.fail('not this goal'),
     }
-    const live = { kind: 'live', brokers } as const
     for (const [initial, p, tactic] of [
       [
         transitionGap('control_first_anon_missing'),
@@ -580,10 +579,10 @@ describe('(5) OpenGoal goals of typed reject facts', () => {
         'NeedRoleDominanceWitness',
       ],
     ] as const) {
-      const table = settlementTacticTableOf(live, p)
+      const table = settlementTacticTableOf(brokers, p)
       assert.equal(table[tactic].kind, 'broker')
       const seen: string[] = []
-      const out = await runOpenGoalTactics({
+      const out = await runDeclaredLoop({
         initial,
         plan: p,
         tactics: table,
@@ -592,18 +591,19 @@ describe('(5) OpenGoal goals of typed reject facts', () => {
       })
       assert.equal(out.result.confirmed, true)
       assert.deepEqual(seen, [
+        'coding_prove.opengoal.goal_from_facts',
+        `coding_prove.opengoal.${tactic}.sent`,
         `coding_prove.opengoal.discharged.${tactic}`,
+        'coding_prove.opengoal.rerun.confirmed',
         'coding_prove.opengoal.end.qed',
       ])
-      const shared = settlementTacticTableOf({ kind: 'shared_transcript' }, p)
-      assert.deepEqual(shared[tactic], { kind: 'declined', reason: 'shared_transcript' })
     }
     assert.deepEqual(calls, ['rebracket', 'role'])
     const declined = {
       ...plan('cross_tenant_write'),
       anonControl: { kind: 'declined', reason: 'x' },
     }
-    assert.deepEqual(settlementTacticTableOf(live, declined as AutoArmerPlan).NeedFreshRebracket, {
+    assert.deepEqual(settlementTacticTableOf(brokers, declined as AutoArmerPlan).NeedFreshRebracket, {
       kind: 'declined',
       reason: 'gate_declined',
     })
@@ -891,6 +891,7 @@ async function rebracketRound(t: TestContext, twin: RebracketTwin) {
     },
     mintDelta: () => mintSlug(state),
     roleWitnesses: core.roleWitnesses,
+    anonControl: async () => assert.fail('not this goal'),
     peerReplay: foreignPeerReplayPort(core, state),
     onCounter: name => void counters.push(name),
   }
@@ -901,7 +902,7 @@ async function rebracketRound(t: TestContext, twin: RebracketTwin) {
     anonControl: { kind: 'armed', modes: ['write'] },
   } as unknown as AutoArmerPlan
   const tactics = settlementTacticTableOf(
-    { kind: 'live', brokers: settlementBrokersOf(state, ports) },
+    settlementBrokersOf(state, ports),
     p,
   )
   const judge = async (): Promise<RoundExecutionResult> => {
@@ -918,7 +919,7 @@ async function rebracketRound(t: TestContext, twin: RebracketTwin) {
     return out.kind === 'settled' ? out.result : assert.fail('not_applicable')
   }
   const initial = await judge()
-  const loop = await runOpenGoalTactics({
+  const loop = await runDeclaredLoop({
     initial,
     plan: p,
     tactics,
@@ -1049,6 +1050,7 @@ async function roleWitnessRound(t: TestContext, allowed: ReadonlySet<string>, me
     },
     mintDelta: () => assert.fail('a role re-witness never mints'),
     roleWitnesses,
+    anonControl: async () => assert.fail('not this goal'),
     peerReplay: foreignPeerReplayPort(testProveHostCore(), state),
     onCounter: name => void counters.push(name),
   }
@@ -1060,7 +1062,7 @@ async function roleWitnessRound(t: TestContext, allowed: ReadonlySet<string>, me
   } as unknown as AutoArmerPlan
   // The production table binds its broker (the ledger snapshot) before the settlement runs, as `settleDeclared` does.
   const tactics = settlementTacticTableOf(
-    { kind: 'live', brokers: settlementBrokersOf(state, ports) },
+    settlementBrokersOf(state, ports),
     p,
   )
   // The settlement's own witness broker, after the probe (it arms the NEXT round in the legacy flow).
@@ -1095,7 +1097,7 @@ async function roleWitnessRound(t: TestContext, allowed: ReadonlySet<string>, me
       aliveProbe: { kind: 'not_probed' },
     },
   } as RoundExecutionResult
-  const loop = await runOpenGoalTactics({
+  const loop = await runDeclaredLoop({
     initial: gap,
     plan: p,
     tactics,

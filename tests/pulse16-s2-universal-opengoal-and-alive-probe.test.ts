@@ -31,6 +31,8 @@ import {
 import {
   runOpenGoalTactics,
   settlementTacticTableOf,
+  type SettledCandidate,
+  universalPassOf,
 } from '../src/server/verify/coding-prove/opengoal-tactic-engine.ts'
 import {
   probeMemberAlive,
@@ -49,11 +51,6 @@ import {
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import type { SealedRoundFacts } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
 import { settleUniversalSet } from '../src/server/verify/coding-prove/route-settlement-dispatch.ts'
-import {
-  deferredOpenGoalOf,
-  settleUniversalWithLiveBrokers,
-  type DeferredOpenGoal,
-} from '../src/server/verify/coding-prove/universal-opengoal-brokers.ts'
 import { foreignPeerReplayPort } from '../src/server/verify/coding-prove/support/prove-armer-helpers.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
@@ -155,41 +152,34 @@ const FACTS = {
   mintKinds: new Set(),
 } as unknown as SealedRoundFacts
 
-/** The production universal pipeline over `candidates`: live table bound first, shared loop, deferral, set settle. */
+/** The production universal pipeline over `candidates`: live tables bound once, first, then the one tactic loop. */
 async function settleUniversal(candidates: readonly Candidate[]) {
   const counters: string[] = []
   const onCounter = (name: string) => void counters.push(name)
   let passes = 0
+  // As `settleRound`: a candidate's live table (and its ledger snapshot) binds BEFORE its first settlement.
+  const tables = candidates.map(c =>
+    settlementTacticTableOf(settlementBrokersOf(c.state, c.ports), c.plan),
+  )
   const pass = async () => {
     passes += 1
-    const deferredOf = new Map<string, DeferredOpenGoal>()
-    const universal = candidates.map(c => ({
+    const settled: SettledCandidate[] = []
+    const universal = candidates.map((c, i) => ({
       oracle: c.oracle,
       settle: async () => {
-        // As `settleDeclared`: the live table (and its ledger snapshot) binds BEFORE the candidate's first settlement.
-        const live = settlementTacticTableOf(
-          { kind: 'live', brokers: settlementBrokersOf(c.state, c.ports) },
-          c.plan,
-        )
-        const shared = settlementTacticTableOf({ kind: 'shared_transcript' }, c.plan)
-        const initial = await c.settleOnce()
-        const outcome = await runOpenGoalTactics({
-          initial,
-          plan: c.plan,
-          tactics: shared,
-          rejudge: c.settleOnce,
-          onCounter,
-        })
-        const d = deferredOpenGoalOf(c.oracle, outcome, c.plan, live)
-        if (d !== null) deferredOf.set(c.oracle, d)
-        return outcome.result
+        const result = await c.settleOnce()
+        settled.push({ result, plan: c.plan, tactics: tables[i]! })
+        return result
       },
     }))
-    const out = await settleUniversalSet(FACTS, universal, onCounter)
-    return { out, deferred: universal.flatMap(u => deferredOf.get(u.oracle) ?? []) }
+    return universalPassOf(await settleUniversalSet(FACTS, universal, onCounter), settled)
   }
-  const { out } = await settleUniversalWithLiveBrokers(pass, onCounter)
-  return { out, counters, passes }
+  const { settled } = await runOpenGoalTactics({
+    scope: 'coding_prove.universal.opengoal',
+    pass,
+    onCounter,
+  })
+  return { out: settled.out, counters, passes }
 }
 
 const confirmedBy = (oracle: string, exchangeIds: readonly string[]): RoundExecutionResult =>
@@ -279,6 +269,7 @@ async function roleRound(t: TestContext, twin: RoleTwin, shadow = false) {
     },
     mintDelta: () => assert.fail('a role re-witness never mints'),
     roleWitnesses,
+    anonControl: async () => assert.fail('not this goal'),
     peerReplay: foreignPeerReplayPort(testProveHostCore(), state),
     onCounter: () => {},
   }
@@ -474,6 +465,7 @@ async function writeRound(t: TestContext, twin: WriteTwin) {
     },
     mintDelta: () => mintSlug(state),
     roleWitnesses: { kind: 'unavailable', reason: 'test_write_round' },
+    anonControl: async () => assert.fail('not this goal'),
     peerReplay: foreignPeerReplayPort(testProveHostCore(), state),
     onCounter: () => {},
   }
@@ -549,10 +541,31 @@ describe('(1b) universal round: NeedFreshRebracket via the live broker', () => {
 })
 
 describe('(1c) only a 0-confirmation pass discharges a broker', () => {
-  const never: DeferredOpenGoal = {
-    oracle: 'x',
-    goal: { tactic: 'NeedRoleDominanceWitness', code: 'c', rewitness: [] },
-    discharge: async () => assert.fail('a settled or ambiguous pass never sends a broker hop'),
+  const refuse = () => async () => assert.fail('a settled or ambiguous pass never sends a hop')
+  const open: SettledCandidate = {
+    // SYNTHETIC: a candidate whose own reject still names a dischargeable goal.
+    result: {
+      confirmed: false,
+      reasonCode: 'causal_write_unarmed',
+      facts: {
+        kind: 'causal_transition_gap',
+        reason: 'control_first_anon_missing',
+        probeStep: 2,
+        ownerReadSteps: [1],
+      },
+    },
+    plan: WRITE_PLAN,
+    tactics: settlementTacticTableOf(
+      {
+        anonControl: refuse,
+        freshRebracket: refuse,
+        roleDominanceWitness: refuse,
+        thirdTenantControl: refuse,
+        secondMetamorphicPair: refuse,
+        freshPersistenceRead: refuse,
+      },
+      WRITE_PLAN,
+    ),
   }
   for (const out of [
     {
@@ -568,11 +581,12 @@ describe('(1c) only a 0-confirmation pass discharges a broker', () => {
   ] as unknown as RoundExecutionResult[])
     test(`${out.reasonCode}: the first pass stands verbatim`, async () => {
       let passes = 0
-      const got = await settleUniversalWithLiveBrokers(
-        async () => ((passes += 1), { out, deferred: [never] }),
-        () => {},
-      )
-      assert.equal(got.out, out)
+      const { settled } = await runOpenGoalTactics({
+        scope: 'coding_prove.universal.opengoal',
+        pass: async () => ((passes += 1), universalPassOf(out, [open])),
+        onCounter: () => {},
+      })
+      assert.equal(settled.out, out)
       assert.equal(passes, 1)
     })
 })

@@ -12,7 +12,7 @@ import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-router.ts'
 import { forkDbPairs } from '../src/server/runtime/lab/lab-fork-universe-discovery.ts'
 import { processHostOrderClock } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
-import { runInFork } from '../src/server/verify/coding-prove/prove-fork-universe.ts'
+import { releaseRoundFork, runInFork } from '../src/server/verify/coding-prove/prove-fork-universe.ts'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
@@ -147,7 +147,7 @@ describe('host seams', () => {
       const round = openRoundSandbox(core, 1, 1, io, new Set(), new Map(), [], PROOF_ROUND_IO, null)
       const script = async () => void (seen.ran += 1)
       const done = runInFork(core, round.state, script, fn => Promise.resolve(fn()))
-      return { seen, done }
+      return { seen, done, release: () => releaseRoundFork(round.state, core) }
     }
 
     await withEnv(LAB, async () => {
@@ -169,6 +169,7 @@ describe('host seams', () => {
     await withEnv(LAB, async () => {
       const isolated = attempt('http://127.0.0.1:42001')
       await isolated.done
+      await isolated.release()
       assert.deepEqual(isolated.seen, { disposed: 1, ran: 1 })
     })
   })

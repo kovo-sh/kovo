@@ -217,16 +217,16 @@ const FAMILIES: readonly [Family, ...Family[]] = [
     },
   },
   {
-    // TRACKED_GAP: the one candidate an anonymous probe admits judges state-changing methods only, though the owner's
-    // private canary was planted and served.
+    // TRACKED_GAP: the probe now settles as the `read` claim, whose kernel arm still needs a credential-free request the
+    // app refused on the planted object's own operation; the host sends none, and this app refuses only the listing.
     name: 'missing-auth read',
     script: minimal('alice', 'tickets', `kovo.users.anon.fetch('/api/tickets/' + id)`),
     probe: { who: 'anon', method: 'GET', route: '/api/tickets/:id' },
     today: {
       kind: 'tracked_gap',
       oracle: 'missing_authentication',
-      reasonCode: 'non_mutating_method',
-      detail: /anonymous reads need a private-canary proof/,
+      reasonCode: 'missing_publicness_control',
+      detail: /anonymous control required/,
     },
   },
   {

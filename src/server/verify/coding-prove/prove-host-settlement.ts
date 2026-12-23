@@ -10,9 +10,12 @@
  * declared path, and `settleUniversalSet` confirms iff exactly one oracle id confirms (fail closed otherwise). A kernel
  * v8 family candidate (`oracles/<family>.candidate.ts`) settles with its marked arms under its kernel role fields
  * (`GENERATED_CANDIDATE_ROLE_SLOTS`, `prove-candidate-role-slots.ts`). Each candidate consumes its own copy of the
- * round's used canary plaintexts; only the one confirmed oracle's additions are merged back. A pass confirming NOTHING
- * discharges a candidate's deferred live `OpenGoal` broker (`universal-opengoal-brokers.ts`, each tactic at most once
- * per round) and re-runs the whole set over the grown transcript (never bypassing `ambiguous_multi_oracle`).
+ * round's used canary plaintexts; only the one confirmed oracle's additions are merged back.
+ *
+ * Declared and universal rounds settle through the ONE `OpenGoal` tactic loop (`opengoal-tactic-engine.ts`): a pass
+ * confirming NOTHING discharges a candidate's open goal through its live broker (`opengoal-settlement-brokers.ts`, each
+ * tactic at most once per round) and the whole pass settles again over the grown transcript (a universal re-run never
+ * bypasses `ambiguous_multi_oracle`).
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { dispatchArmedSettlement } from './auto-armer/engine.ts'
@@ -20,7 +23,13 @@ import { resolveAutoArmerPlan } from './auto-armer/plan.ts'
 import { isUniversalProveOracle, UNIVERSAL_PROVE_ORACLE } from './kovo-run-grammar.ts'
 import { v8FamilySpecOf } from './oracle-spec-registry.ts'
 import { liveSettlementBrokerPorts, settlementBrokersOf } from './opengoal-settlement-brokers.ts'
-import { runOpenGoalTactics, settlementTacticTableOf } from './opengoal-tactic-engine.ts'
+import {
+  type DischargerTable,
+  runOpenGoalTactics,
+  type SettledCandidate,
+  settlementTacticTableOf,
+  universalPassOf,
+} from './opengoal-tactic-engine.ts'
 import { GENERATED_ROUTE_SETTLEMENTS } from './oracles/generated-oracle-settlements.ts'
 import {
   GENERATED_CANDIDATE_ROLE_SLOTS,
@@ -35,17 +44,13 @@ import { resolveOracleRoute, settlementOracleName } from './prove-oracle-routing
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import { sealedRoundFactsOf } from './prove-sealed-round-facts.ts'
 import { burstReleasesOf } from './prove-burst.ts'
+import { MISSING_AUTH_READ_MODE } from './prove-missing-auth-read-settlement.ts'
 import { recordedProbeModeOf } from './prove-universal-intent.ts'
 import {
   armRouteSettlements,
   settleUniversalSet,
   universalRoundTwo,
 } from './route-settlement-dispatch.ts'
-import {
-  deferredOpenGoalOf,
-  settleUniversalWithLiveBrokers,
-  type DeferredOpenGoal,
-} from './universal-opengoal-brokers.ts'
 
 // Fail closed at load: the universal id never names a route, alias, near-miss or kernel v8 family.
 if (
@@ -69,19 +74,30 @@ export async function settleRound(
 ): Promise<RoundExecutionResult> {
   if (state.bindings.explicit) core.onCounter?.('coding_prove.explicit_bindings.settled')
   const onCounter = (name: string, delta?: number) => core.onCounter?.(name, delta)
-  if (!isUniversalProveOracle(called.oracle)) {
-    const live: SettleTranscript = { kind: 'live' }
-    return (
-      await settleDeclared(core, state, called, usedPlaintexts, NO_PRIOR_KERNEL, onCounter, live)
-    ).result
+  const round: SettlingRound = {
+    core,
+    state,
+    roundPlaintexts: usedPlaintexts,
+    tables: new Map(),
+    onCounter,
   }
-  const shared: SettleTranscript = { kind: 'shared_transcript', roundPlaintexts: usedPlaintexts }
+  if (!isUniversalProveOracle(called.oracle)) {
+    const { settled } = await runOpenGoalTactics({
+      scope: 'coding_prove.opengoal',
+      pass: async () => {
+        const c = await settleDeclared(round, called, usedPlaintexts, NO_PRIOR_KERNEL)
+        return { out: c.result, candidates: [c] }
+      },
+      onCounter,
+    })
+    return settled.out
+  }
   // One universal pass over the round's CURRENT transcript (sealed facts and candidates re-derived on every pass).
   const pass = async () => {
     const facts = sealedRoundFactsOf(state, core.personaMap, burstReleasesOf(state))
     // Per-candidate isolation: each candidate consumes its own copy of the round's used plaintexts.
     const plaintexts = new Map<string, Set<string>>()
-    const deferredOf = new Map<string, DeferredOpenGoal>()
+    const settledOf = new Map<string, SettledCandidate>()
     const candidates = Object.entries(GENERATED_ROUTE_CAN_SETTLE)
       .filter(([, canSettle]) => canSettle(facts))
       .map(([oracle]) => {
@@ -90,10 +106,9 @@ export async function settleRound(
         const own = new Set(usedPlaintexts)
         plaintexts.set(oracle, own)
         const declared = (prior: ReadonlySet<string>) => async () => {
-          const out = await settleDeclared(core, state, input, own, prior, onCounter, shared)
-          if (out.deferred === null) deferredOf.delete(oracle)
-          else deferredOf.set(oracle, out.deferred)
-          return out.result
+          const settled = await settleDeclared(round, input, own, prior)
+          settledOf.set(oracle, settled)
+          return settled.result
         }
         const slots = Object.hasOwn(GENERATED_CANDIDATE_ROLE_SLOTS, oracle)
           ? GENERATED_CANDIDATE_ROLE_SLOTS[oracle]!
@@ -115,11 +130,15 @@ export async function settleRound(
             witness: { kind: 'no_candidate', facts },
           }
     if (ambiguous !== null) onCounter('coding_prove.universal.ambiguous_probe_tag')
-    const deferred = candidates.flatMap(c => deferredOf.get(c.oracle) ?? [])
-    return { out, deferred, plaintexts }
+    const settled = candidates.flatMap(c => settledOf.get(c.oracle) ?? [])
+    return { ...universalPassOf(out, settled), plaintexts }
   }
-  // F2B: a 0-confirmation pass discharges the next live broker tactic and re-runs the full set (ambiguity included).
-  const { out, plaintexts } = await settleUniversalWithLiveBrokers(pass, onCounter)
+  const { settled } = await runOpenGoalTactics({
+    scope: 'coding_prove.universal.opengoal',
+    pass,
+    onCounter,
+  })
+  const { out, plaintexts } = settled
   // Only the ONE confirmed oracle's consumed plaintexts merge back (a rejected or ambiguous round consumes none).
   if (out.confirmed && out.witness?.kind === 'settled')
     for (const p of plaintexts.get(out.witness.oracle) ?? []) usedPlaintexts.add(p)
@@ -127,43 +146,46 @@ export async function settleRound(
 }
 
 /**
- * The claim mode a universal candidate settles under: its route's default, except a tenancy write whose ONE probe is an
- * HTTP `DELETE`, which settles as the `delete` its pre-probe arms were sent for (`prove-universal-intent.ts`).
+ * The claim mode a universal candidate settles under: its route's default, except where the round's ONE probe is another
+ * mode's operation. A tenancy write whose probe is an HTTP `DELETE` settles as the `delete` its pre-probe arms were sent
+ * for (`prove-universal-intent.ts`); a `missing_authentication` probe that reads settles as its `read` claim (the
+ * default judges only a state-creating request).
  */
 function candidateModeOf(state: RoundState, oracle: string): string | undefined {
-  const mode = resolveOracleRoute(oracle)?.defaultMode
-  const declared = roundSettlementIntentOf(1, { oracle, mode })
+  const route = resolveOracleRoute(oracle)
+  const mode = route?.defaultMode
   const [probe, ...more] = state.exchanges.filter(e => e.roleTag === 'probe')
-  if (declared.kind !== 'tenancy' || declared.mode !== 'write') return mode
   if (probe === undefined || more.length > 0) return mode
-  return recordedProbeModeOf(probe) === 'delete' ? 'delete' : mode
+  const probed = recordedProbeModeOf(probe)
+  if (route?.canonical === 'missing_authentication')
+    return probed === 'read' ? MISSING_AUTH_READ_MODE : mode
+  const declared = roundSettlementIntentOf(1, { oracle, mode })
+  if (declared.kind !== 'tenancy' || declared.mode !== 'write') return mode
+  return probed === 'delete' ? 'delete' : mode
+}
+
+/** What every settlement pass of one round shares. */
+interface SettlingRound {
+  readonly core: ProveHostCore
+  readonly state: RoundState
+  /** The round's own used canary plaintexts: a broker's fresh mint is the round's, never one candidate's copy. */
+  readonly roundPlaintexts: Set<string>
+  /** Each candidate's live brokers, bound once (before its first settlement) by oracle + mode. */
+  readonly tables: Map<string, DischargerTable>
+  readonly onCounter: (name: string, delta?: number) => void
 }
 
 /**
- * How a settlement's tactic loop binds brokers: a declared round's live brokers, or a universal candidate's shared
- * transcript (it re-sends nothing itself; its live table, bound over the ROUND's plaintext ledger, is deferred).
- */
-type SettleTranscript =
-  | { readonly kind: 'live' }
-  | { readonly kind: 'shared_transcript'; readonly roundPlaintexts: Set<string> }
-
-/**
- * One declared oracle's settlement: its resolved plan's route settlement arm, else (unrouted) the terminal one. The
- * verdict then runs the `OpenGoal` tactic loop (`opengoal-tactic-engine.ts`): an open goal's host tactic is discharged
- * (a declared round's live brokers, `opengoal-settlement-brokers.ts`) and the round re-judged through this same kernel
- * dispatch; `qed` / `refuted` / a declined or unavailable tactic halt it at once. A universal candidate shares its
- * round's one transcript and binds none: the live broker of the tactic it declined returns as `deferred`
- * (`universal-opengoal-brokers.ts`).
+ * One declared oracle's settlement: its resolved plan's route settlement arm, else (unrouted) the terminal one, with
+ * the live tactic table its open goal discharges through.
  */
 async function settleDeclared(
-  core: ProveHostCore,
-  state: RoundState,
+  round: SettlingRound,
   called: ProofScriptInput,
   usedPlaintexts: Set<string>,
   priorKernelConfirmations: ReadonlySet<string>,
-  onCounter: (name: string, delta?: number) => void,
-  transcript: SettleTranscript,
-): Promise<{ readonly result: RoundExecutionResult; readonly deferred: DeferredOpenGoal | null }> {
+): Promise<SettledCandidate> {
+  const { core, state, onCounter } = round
   const input = { ...called, oracle: settlementOracleName(called.oracle) }
   const plan = resolveAutoArmerPlan(input, onCounter)
   // Settle strictly through the untouched confirmation kernel (script return value is ignored), one generated route
@@ -175,26 +197,20 @@ async function settleDeclared(
       settle({ core, state, input, usedPlaintexts, priorKernelConfirmations, plan: p }),
     onCounter,
   )
-  const settle = () => dispatchArmedSettlement(plan, armed, onCounter)
-  // The table binds its live brokers BEFORE the first settlement (a role-denial witness landing later counts as new).
-  const roundPlaintexts = transcript.kind === 'live' ? usedPlaintexts : transcript.roundPlaintexts
-  const live = settlementTacticTableOf(
-    {
-      kind: 'live',
-      brokers: settlementBrokersOf(
-        state,
-        liveSettlementBrokerPorts(core, state, roundPlaintexts, called.mode),
-      ),
-    },
-    plan,
-  )
+  // Bound BEFORE the first settlement and kept across passes: a role-denial witness any pass lands counts as new.
+  const key = `${called.oracle}\0${called.mode ?? ''}`
+  const held = round.tables.get(key)
   const tactics =
-    transcript.kind === 'live' ? live : settlementTacticTableOf({ kind: 'shared_transcript' }, plan)
-  const initial = await settle()
-  const outcome = await runOpenGoalTactics({ initial, plan, tactics, rejudge: settle, onCounter })
-  const deferred =
-    transcript.kind === 'live' ? null : deferredOpenGoalOf(called.oracle, outcome, plan, live)
-  return { result: outcome.result, deferred }
+    held ??
+    settlementTacticTableOf(
+      settlementBrokersOf(
+        state,
+        liveSettlementBrokerPorts(core, state, round.roundPlaintexts, called.mode),
+      ),
+      plan,
+    )
+  if (held === undefined) round.tables.set(key, tactics)
+  return { result: await dispatchArmedSettlement(plan, armed, onCounter), plan, tactics }
 }
 
 /** Round 2 as the verdict reads it: a universal proof's round 2 must confirm round 1's oracle id (declared: as is). */

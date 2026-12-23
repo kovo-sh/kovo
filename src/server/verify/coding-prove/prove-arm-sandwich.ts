@@ -2,8 +2,9 @@
  * Shared causal-arm sandwich executor (`layer: verify`), usable by every settlement family that brokers host arms
  * around a probe (tenancy now; RBAC next). Two structural invariants, no numeric cap:
  *
- * - **One dispatch per demand per round:** an arm is keyed on `(ArmDemandCode, decoded operation)`; a repeated demand
- *   in the same round adopts the first dispatch's recorded exchange instead of sending again.
+ * - **One recorded dispatch per demand per round:** an arm is keyed on `(ArmDemandCode, decoded operation)`; a repeated
+ *   demand in the same round adopts the first dispatch's recorded exchange instead of sending again. A failed send
+ *   recorded nothing, so it holds no demand: a later demand of the round (a re-judged settlement) sends the arm anew.
  * - **Strict R1 -> R2 round-local isolation:** the ledger is keyed on the round's own transcript array (a fresh array
  *   per proof round, `RoundState.exchanges`), so R2 re-derives and re-dispatches its own arms and never cites an R1 arm
  *   exchange. An adopted exchange that is not on the round's own transcript fails closed (`foreign_round_exchange`).
@@ -70,6 +71,7 @@ export async function runArmSandwich<A extends AnyCausalArm>(
       plan.onCounter(`coding_prove.causal_arm.${arm.code}.sent`)
       outcomes.push({ kind: 'dispatched', arm, exchange })
     } catch (error) {
+      if (ledger.get(id) === sent) ledger.delete(id)
       plan.onCounter(`coding_prove.causal_arm.${arm.code}.failed`)
       outcomes.push({ kind: 'failed', arm, reason: 'send_failed', error })
     }
