@@ -12,7 +12,6 @@
  * The measure strictly decreases, so the passes reach a fixed point. The final witness is replayed twice from fresh
  * kernels; two different verdicts throw.
  */
-import { stableCanonicalJson } from '../../src/server/kernel/support/json-leaves.ts'
 import type { RawFactExchangeInput } from '../../src/server/kernel/fact-graph/types.ts'
 import type {
   BmcFamilyFact,
@@ -62,11 +61,17 @@ const statusFamily = (status: number | null | undefined): readonly number[] =>
   STATUS_FAMILIES.find(f => f.some(s => s === status)) ?? []
 const canonicalId = (index: number): string => `x${index + 1}`
 
-/** Key-sorted canonical JSON of a trace (or verdict); a value nested past the codec's depth throws. */
+/**
+ * Key-sorted canonical JSON of a trace (or verdict), at any depth: a DB bracket's cells nest below the kernel codec's
+ * depth ceiling (`stableCanonicalJson`), and a trace is the harness's own finite plain data. Same bytes where both apply.
+ */
 export function canonicalJsonOf(value: unknown): string {
-  const json = stableCanonicalJson(value)
-  if (json === null) throw new Error('bmc: value nested past the canonical JSON depth')
-  return json
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null'
+  if (Array.isArray(value)) return `[${value.map(canonicalJsonOf).join(',')}]`
+  const members = Object.entries(value)
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  return `{${members.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJsonOf(v)}`).join(',')}}`
 }
 
 /** `[exchanges, arms, headers + cookies, non-canonical ids, non-canonical statuses, body bytes, canonical JSON]`. */
