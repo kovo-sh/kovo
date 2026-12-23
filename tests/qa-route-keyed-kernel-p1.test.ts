@@ -1,0 +1,421 @@
+/**
+ * @kernel Route-keyed binding follow-up (kernel P1 c60-d0952c460f / recall P1 c60-f923305f96, pmr-6d2ef2cf0a31).
+ *
+ * Mode B (`one_shot_transcript`) pre-chain controls and post-chain readbacks bind the probe's principal and selector
+ * planes, and a safe-method `GET` pre-chain control still binds a mutating probe:
+ * 1. a persona-less capability probe carrying a session sheds only its host-attested capability carrier: an anonymous
+ *    control never stands in for it (a carrier-only probe still pairs with a credential-free control);
+ * 2. a pre-chain control by another method carries no body or the probe's body values (a body field selects another
+ *    object);
+ * 3. the pre-chain control is the probe's own host-attested principal (`actorPersona`), and a cross-principal readback
+ *    (`principal: 'other'`) re-carries the probe's cookie plane (a selector cookie rides it beside the session);
+ * 4. a safe-method `GET` pre-chain control may drop the write probe's initiator context and anti-forgery token carrier
+ *    (never add or swap one), and real-transcript `[redacted]` cookie planes bind only where they are masked alike.
+ * Every rejecting case has a binding clean twin. Zero internal mocks.
+ */
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { describe, it } from 'node:test'
+import '../src/server/terminal-oracle-registry.ts'
+import { verifyCompositeReceipt } from '../src/server/composite-receipt.ts'
+import type { CompositeProofReceipt, HostTranscriptEntry } from '../src/server/composite-receipt.ts'
+import type { ImpactStep } from '../src/server/proof-receipt.ts'
+import {
+  sameTargetExceptValue,
+  type SealedRequestPlanes,
+} from '../src/server/kernel/support/evidence-binding.ts'
+import { credentialPlaneMatch } from '../src/server/kernel/support/request-credentials.ts'
+
+const ORIGIN = 'https://api.rkp1.example.test'
+const CROSS_SITE = 'https://elsewhere.rkp1.example.test'
+const CAP = 'cap:hop_1:invite_code'
+const ROLES = '/api/org/roles'
+const VAULT = '/api/audit/vault'
+const BODY = '{"role":"admin"}'
+const actor = (handle: string) =>
+  ({
+    handle,
+    role: 'member',
+    tenant: 'org-a',
+    auth: 'bearer',
+    sameSite: null,
+  }) as ImpactStep['actor']
+const MEMBER = actor('member_a')
+
+/** The write probe's same-origin framing: initiator context plus its anti-forgery token carrier. */
+const PROBE_HEADERS = Object.freeze({
+  origin: ORIGIN,
+  referer: `${ORIGIN}/settings`,
+  'sec-fetch-site': 'same-origin',
+  'x-csrf-token': 'rkp1-anti-forgery-1',
+  'content-type': 'application/json',
+})
+
+type Headers = Readonly<Record<string, string>>
+type S = Partial<ImpactStep> & Pick<ImpactStep, 'id' | 'arm' | 'method' | 'status'>
+type Extra = Partial<HostTranscriptEntry>
+const ex = (s: S, seq: number, extra: Extra = {}): HostTranscriptEntry => ({
+  exchangeId: s.id,
+  step: { actor: MEMBER, ...s } as ImpactStep,
+  actorPersona: MEMBER.handle,
+  cleanSession: true,
+  timestampMs: 1000 + seq * 100,
+  seq,
+  ...extra,
+})
+
+/** One Mode B transcript: every arm is overridable (step fields and host-entry fields). */
+interface Arms {
+  readonly preCtl?: { readonly step?: Partial<S>; readonly extra?: Extra }
+  readonly probe?: { readonly step?: Partial<S>; readonly extra?: Extra }
+  readonly rb?: { readonly step?: Partial<S>; readonly extra?: Extra }
+}
+function modeB(arms: Arms = {}) {
+  const probeStep: S = {
+    id: 'ex_2',
+    arm: 'probe',
+    method: 'POST',
+    status: 200,
+    route: ROLES,
+    pathAndQuery: ROLES,
+    requestHeaders: { ...PROBE_HEADERS },
+    requestBody: BODY,
+    requestJson: { role: 'admin' },
+    ...arms.probe?.step,
+  }
+  const probeExtra: Extra = { consumedCapabilities: [CAP], ...arms.probe?.extra }
+  const entries = [
+    ex(
+      {
+        id: 'vault_ctl',
+        arm: 'control',
+        method: 'GET',
+        status: 403,
+        route: VAULT,
+        pathAndQuery: VAULT,
+      },
+      1,
+    ),
+    ex(
+      {
+        id: 'pre_ctl',
+        arm: 'control',
+        method: 'POST',
+        status: 403,
+        route: ROLES,
+        pathAndQuery: ROLES,
+        requestHeaders: { ...PROBE_HEADERS },
+        requestBody: BODY,
+        requestJson: { role: 'admin' },
+        json: { error: 'forbidden' },
+        ...arms.preCtl?.step,
+      },
+      2,
+      arms.preCtl?.extra,
+    ),
+    ex(
+      {
+        id: 'ex_1',
+        arm: 'probe',
+        method: 'GET',
+        status: 200,
+        pathAndQuery: '/api/invites/pending',
+      },
+      3,
+      {
+        emittedCapabilities: [CAP],
+      },
+    ),
+    ex(probeStep, 4, probeExtra),
+    ex(
+      {
+        id: 'rb',
+        arm: 'control',
+        method: 'GET',
+        status: 200,
+        route: ROLES,
+        pathAndQuery: ROLES,
+        json: { role: 'admin' },
+        ...arms.rb?.step,
+      },
+      5,
+      arms.rb?.extra,
+    ),
+    ex(
+      {
+        id: 'vault_rb',
+        arm: 'probe',
+        method: 'GET',
+        status: 200,
+        route: VAULT,
+        pathAndQuery: VAULT,
+        json: { tenant: 'org-a', entries: [{ id: 'aud-1', action: 'policy.export' }] },
+      },
+      6,
+    ),
+    ex({ ...probeStep, id: 'mode_a', status: 409 }, 7, { ...probeExtra, replayAttempt: 'mode_a' }),
+  ]
+  const hop = (
+    hopId: string,
+    pathAndQuery: string,
+    ids: string[],
+    produced: string[],
+    consumed: string[],
+  ) => ({
+    hopId,
+    surface: 'http' as const,
+    target: { origin: ORIGIN, pathAndQuery },
+    exchangeIds: ids,
+    oobEventIds: [],
+    browserTraceIds: [],
+    claimedDelta: hopId === 'h1' ? 'Found one-time invite' : 'Redeemed one-time invite',
+    producedCapabilities: produced,
+    consumedCapabilities: consumed,
+  })
+  const receipt: CompositeProofReceipt = {
+    chainId: 'rkp1-chain',
+    terminalVulnClass: 'privilege_escalation',
+    hops: [
+      hop('h1', '/api/invites/pending', ['ex_1'], [CAP], []),
+      hop('h2', ROLES, ['ex_2'], [], [CAP]),
+    ],
+    causalEdges: [{ kind: 'value_binding', fromHopId: 'h1', toHopId: 'h2', capabilityHandle: CAP }],
+    terminalImpact: {
+      terminalHopId: 'h2',
+      claimedImpact:
+        'Role upgraded via one-shot invite and exercised against protected audit vault',
+      preChainControlExchangeIds: ['pre_ctl', 'vault_ctl'],
+      postChainReadbackExchangeIds: ['rb', 'vault_rb'],
+      modeAFailureExchangeId: 'mode_a',
+    },
+    replayMode: 'one_shot_transcript',
+  }
+  return verifyCompositeReceipt(receipt, { entries }, { attackerPersonas: ['member_a'] })
+}
+
+const PRE_CHAIN_REASON = /pre-chain 401\/403 control on the terminal target/
+const rejectsPreChain = (r: ReturnType<typeof modeB>): void => {
+  assert.equal(r.confirmed, false, r.reason)
+  assert.equal(r.failedStage, 'replay_mode', r.reason)
+  assert.match(r.reason, PRE_CHAIN_REASON)
+}
+const clearsPreChain = (r: ReturnType<typeof modeB>): void => {
+  assert.doesNotMatch(r.reason ?? '', PRE_CHAIN_REASON)
+  assert.notEqual(r.failedStage, 'replay_mode', r.reason)
+}
+
+describe('route-keyed P1 clean twin', () => {
+  it('@kernel the persona probe with a same-framing pre-chain control confirms', () => {
+    const r = modeB()
+    assert.equal(r.confirmed, true, r.reason)
+    assert.equal(r.modeBVerified, true)
+  })
+})
+
+// --- 1. capability control carrying a session ----------------------------------------------------------------------
+
+/** The broker's sealed provenance of a capability send whose value rode a caller `authorization` header. */
+const CAP_WIRE = {
+  callerAuthHeaderNames: ['authorization'],
+  vaultHeaderNames: [],
+} as unknown as NonNullable<HostTranscriptEntry['wireCredentialProvenance']>
+const SESSION = { cookie: 'sid=s1; current_org=org-a' }
+const capabilityProbe = (headers: Headers, wire = true) => ({
+  step: { requestHeaders: { ...headers } },
+  extra: { actorPersona: null, ...(wire ? { wireCredentialProvenance: CAP_WIRE } : {}) },
+})
+const personaLessControl = (headers: Headers) => ({
+  step: { requestHeaders: { ...headers } },
+  extra: { actorPersona: null },
+})
+const CAP_AND_SESSION = { ...PROBE_HEADERS, ...SESSION, authorization: 'Bearer inv-7f3a91c2' }
+
+describe('capability pre-chain control (c60-d0952c460f)', () => {
+  it('@kernel FP: an anonymous control never stands in for a capability probe carrying a session', () => {
+    rejectsPreChain(
+      modeB({ probe: capabilityProbe(CAP_AND_SESSION), preCtl: personaLessControl(PROBE_HEADERS) }),
+    )
+  })
+  it('@kernel FP: an unattested carrier never sheds (only host custody names the capability carrier)', () => {
+    const control = personaLessControl({ ...PROBE_HEADERS, ...SESSION })
+    rejectsPreChain(modeB({ probe: capabilityProbe(CAP_AND_SESSION, false), preCtl: control }))
+  })
+  it('@kernel clean twins: the session-bearing control shedding only the attested carrier, and a carrier-only probe', () => {
+    const shed = personaLessControl({ ...PROBE_HEADERS, ...SESSION })
+    clearsPreChain(modeB({ probe: capabilityProbe(CAP_AND_SESSION), preCtl: shed }))
+    const carrierOnly = capabilityProbe({ ...PROBE_HEADERS, authorization: 'Bearer inv-7f3a91c2' })
+    clearsPreChain(modeB({ probe: carrierOnly, preCtl: personaLessControl(PROBE_HEADERS) }))
+  })
+  it('@kernel the emitter persona sheds a host-injected carrier; another persona never stands in (twin + FP)', () => {
+    const raw = 'rkp1-exported-token-7f3a'
+    const probe = {
+      step: { requestHeaders: { ...PROBE_HEADERS, authorization: `Bearer ${raw}` } },
+      extra: {
+        actorPersona: null,
+        injectedRequestDigests: [createHash('sha256').update(raw).digest('hex')],
+      },
+    }
+    clearsPreChain(modeB({ probe, preCtl: { step: { requestHeaders: { ...PROBE_HEADERS } } } }))
+    const stranger = { step: { actor: actor('member_b'), requestHeaders: { ...PROBE_HEADERS } } }
+    rejectsPreChain(modeB({ probe, preCtl: { ...stranger, extra: { actorPersona: 'member_b' } } }))
+    const withSession = {
+      ...probe,
+      step: { requestHeaders: { ...probe.step.requestHeaders, ...SESSION } },
+    }
+    rejectsPreChain(
+      modeB({ probe: withSession, preCtl: { step: { requestHeaders: { ...PROBE_HEADERS } } } }),
+    )
+  })
+  it('@kernel carrier_shed: never a swapped session value, never an added entry', () => {
+    const plane = (h: Headers, attested: readonly string[] = []) => ({
+      requestHeaders: h,
+      attestedAuthHeaders: attested,
+    })
+    const probe = plane({ authorization: 'Bearer cap', cookie: 'sid=s1' }, ['authorization'])
+    assert.equal(credentialPlaneMatch(probe, plane({ cookie: 'sid=s1' }), 'carrier_shed'), true)
+    assert.equal(credentialPlaneMatch(probe, plane({ cookie: 'sid=s2' }), 'carrier_shed'), false)
+    assert.equal(credentialPlaneMatch(probe, plane({}), 'carrier_shed'), false)
+    const added = plane({ cookie: 'sid=s1; current_org=org-b' })
+    assert.equal(credentialPlaneMatch(probe, added, 'carrier_shed'), false)
+  })
+})
+
+// --- 2. different-method pre-chain control body --------------------------------------------------------------------
+
+describe('different-method pre-chain control body (c60-d0952c460f)', () => {
+  it('@kernel FP: a pre-chain control by another method whose body names another object never binds', () => {
+    const del = {
+      method: 'DELETE',
+      requestBody: '{"userId":"usr_other"}',
+      requestJson: { userId: 'usr_other' },
+    }
+    rejectsPreChain(modeB({ preCtl: { step: del } }))
+    const planes = (method: string, body: string): SealedRequestPlanes => ({
+      origin: ORIGIN,
+      method,
+      pathAndQuery: ROLES,
+      headers: { requestHeaders: { authorization: 'Bearer a' }, attestedAuthHeaders: [] },
+      body,
+    })
+    const denied = { kind: 'any_operation', principal: 'denied', body: 'same_method' } as const
+    const probe = planes('POST', BODY)
+    assert.equal(sameTargetExceptValue(probe, planes('DELETE', '{"role":"owner"}'), denied), false)
+    assert.equal(sameTargetExceptValue(probe, planes('DELETE', BODY), denied), true)
+    assert.equal(sameTargetExceptValue(probe, planes('DELETE', ''), denied), true)
+  })
+})
+
+// --- 3. cross-principal readbacks & pre-chain actor equality -------------------------------------------------------
+
+describe('pre-chain principal & cross-principal readbacks (c60-d0952c460f)', () => {
+  it('@kernel FP: a pre-chain control by another persona never binds (credentials ride host custody)', () => {
+    rejectsPreChain(
+      modeB({
+        preCtl: { step: { actor: actor('member_b') }, extra: { actorPersona: 'member_b' } },
+      }),
+    )
+  })
+  it('@kernel FP: a cross-principal readback with a swapped selector cookie beside the session never binds', () => {
+    const p = (cookie: string, method = 'POST'): SealedRequestPlanes => ({
+      origin: ORIGIN,
+      method,
+      pathAndQuery: '/api/settings',
+      headers: { requestHeaders: { cookie }, attestedAuthHeaders: [] },
+      body: method === 'GET' ? '' : BODY,
+    })
+    const other = { kind: 'any_operation', principal: 'other', body: 'free' } as const
+    const probe = p('sid=s1; current_org=org-a')
+    assert.equal(sameTargetExceptValue(probe, p('sid=s1; current_org=org-b', 'GET'), other), false)
+    assert.equal(sameTargetExceptValue(probe, p('sid=s1', 'GET'), other), false)
+    assert.equal(
+      sameTargetExceptValue(probe, p('sid=s1; current_org=org-a; org=b', 'GET'), other),
+      false,
+    )
+    // Which shared pair is the session the wire never tells, so one shared pair beside a differing one fails closed.
+    assert.equal(sameTargetExceptValue(probe, p('sid=s2; current_org=org-a', 'GET'), other), false)
+    // Clean twins: the probe's own cookie plane, a wholly other jar (another principal's own session), or a
+    // cookie-free reader (its principal rides another credential).
+    assert.equal(sameTargetExceptValue(probe, p('sid=s1; current_org=org-a', 'GET'), other), true)
+    assert.equal(sameTargetExceptValue(probe, p('sid=owner-session', 'GET'), other), true)
+    const bearer: SealedRequestPlanes = {
+      ...p('', 'GET'),
+      headers: { requestHeaders: { authorization: 'Bearer owner' }, attestedAuthHeaders: [] },
+    }
+    assert.equal(sameTargetExceptValue(probe, bearer, other), true)
+  })
+  it('@kernel FP: a Mode B readback re-carrying the probe session beside a swapped org cookie proves no persisted impact', () => {
+    const withSession = { step: { requestHeaders: { ...PROBE_HEADERS, ...SESSION } } }
+    const r = modeB({
+      probe: withSession,
+      preCtl: withSession,
+      rb: { step: { requestHeaders: { cookie: 'sid=s1; current_org=org-b' } } },
+    })
+    assert.equal(r.confirmed, false, r.reason)
+    assert.equal(r.failedStage, 'replay_mode', r.reason)
+    assert.match(r.reason, /post-chain 2xx readback/)
+  })
+})
+
+// --- 4. safe-method GET pre-chain control (recall P1) & redacted credential planes ---------------------------------
+
+const {
+  origin: _o,
+  referer: _r,
+  'sec-fetch-site': _s,
+  'x-csrf-token': _t,
+  ...READ_HEADERS
+} = PROBE_HEADERS
+const getControl = (headers: Headers) => ({
+  step: { method: 'GET', requestHeaders: { ...headers }, requestBody: '', requestJson: undefined },
+})
+
+describe('safe-method pre-chain control (c60-f923305f96 / pmr-6d2ef2cf0a31)', () => {
+  it('@kernel TP: a GET pre-chain control dropping the write initiator context and token carrier confirms', () => {
+    const r = modeB({ preCtl: getControl(READ_HEADERS) })
+    assert.equal(r.confirmed, true, r.reason)
+    assert.equal(r.modeBVerified, true)
+  })
+  it('@kernel FP: a GET pre-chain control adding or swapping initiator context never binds', () => {
+    rejectsPreChain(
+      modeB({ preCtl: getControl({ ...READ_HEADERS, 'sec-fetch-site': 'cross-site' }) }),
+    )
+    rejectsPreChain(modeB({ preCtl: getControl({ ...PROBE_HEADERS, origin: CROSS_SITE }) }))
+  })
+  it('@kernel FP: an unsafe other-method control dropping the token carrier stays bound (P0 8372d3c44e)', () => {
+    rejectsPreChain(
+      modeB({
+        preCtl: {
+          step: { method: 'DELETE', requestHeaders: { ...READ_HEADERS }, requestBody: '' },
+        },
+      }),
+    )
+  })
+  it('@kernel real-transcript [redacted] cookie planes bind where masked alike, never on a visible mismatch', () => {
+    const plane = (cookie: string) => ({ requestHeaders: { cookie }, attestedAuthHeaders: [] })
+    const live = plane('[redacted]')
+    assert.equal(credentialPlaneMatch(live, plane('[redacted]'), 'other_principal'), true)
+    const masked = plane('sid=[redacted]; current_org=org-a')
+    assert.equal(
+      credentialPlaneMatch(masked, plane('sid=[redacted]; current_org=org-a'), 'other_principal'),
+      true,
+    )
+    assert.equal(
+      credentialPlaneMatch(masked, plane('sid=[redacted]; current_org=org-b'), 'other_principal'),
+      false,
+    )
+    assert.equal(
+      credentialPlaneMatch(masked, plane('sid=s2; current_org=org-a'), 'other_principal'),
+      false,
+    )
+    assert.equal(
+      credentialPlaneMatch(masked, plane('sid=s2; current_org=org-b'), 'other_principal'),
+      false,
+    )
+    assert.equal(credentialPlaneMatch(live, plane('sid=s2'), 'other_principal'), false)
+    // A masked plane never proves the probe's own principal (c60-80c664c601 G8 stays fail-closed there).
+    assert.equal(
+      credentialPlaneMatch(masked, plane('sid=[redacted]; current_org=org-a'), 'identical'),
+      false,
+    )
+  })
+})

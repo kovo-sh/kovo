@@ -1,7 +1,11 @@
 import { isHttpAuthDenied, isHttpDeniedOrNotFound } from '../fact-graph/predicates.ts'
 import * as HO from '../support/host-order.ts'
 import { stepReadsState } from '../../oracle-invariants.ts'
-import { entryRequestPlanes, sameTargetExceptValue } from '../support/evidence-binding.ts'
+import {
+  entryRequestPlanes,
+  sameTargetExceptValue,
+  type SealedRequestPlanes,
+} from '../support/evidence-binding.ts'
 import {
   deriveHostDualTenantRawInput,
   isBoundModeAReplay,
@@ -20,6 +24,7 @@ import { type ReplayGate, verifyFreshCleanReplay } from './composite-clean-repla
 import {
   isReadOnlyDirectoryOrMetadataImpact,
   readbackRefsTargetEntity,
+  sha256Hex,
 } from '../invariants/index.ts'
 import {
   decodeEntryRequest,
@@ -78,7 +83,10 @@ import type { ReceiptCtx } from './composite-receipt-3.ts'
  * A pre-chain denied control: the terminal probe's exact object, another operation on it. c60-81a80963da: a persona
  * probe's control is that persona's own credential plane (`denied`: an anonymous 401 proves only that the route needs
  * some credential); a persona-less capability-derived probe (its principal is the host-tracked capability the chain
- * minted, as in `isBoundModeAReplay`) is denied without it: credential-free or its own plane (`same_or_anonymous`).
+ * minted, as in `isBoundModeAReplay`) is denied without it. Route-keyed P1: only the probe's host-attested capability
+ * carrier sheds (`capability` / `carrier_shed`: the broker's caller-auth and vault header names on the probe's sealed
+ * wire provenance), so a session cookie or credential riding beside the capability stays bound and an anonymous 401
+ * never stands in for a session-bearing capability probe.
  */
 const DENIED_PRE_CHAIN = Object.freeze({
   kind: 'any_operation',
@@ -87,13 +95,61 @@ const DENIED_PRE_CHAIN = Object.freeze({
 } as const)
 const DENIED_PRE_CAPABILITY = Object.freeze({
   kind: 'any_operation',
-  principal: 'same_or_anonymous',
+  principal: 'capability',
   body: 'same_method',
 } as const)
-const preChainVariation = (p: Ex) =>
+const isCapabilityProbe = (p: Ex): boolean =>
   !p.actorPersona?.trim() && (p.consumedCapabilities ?? []).some(cap => cap.trim() !== '')
-    ? DENIED_PRE_CAPABILITY
-    : DENIED_PRE_CHAIN
+const preChainVariation = (p: Ex) =>
+  isCapabilityProbe(p) ? DENIED_PRE_CAPABILITY : DENIED_PRE_CHAIN
+/**
+ * A non-cookie request header whose whole value or RFC 9110 credentials segment is a value the host recorded injecting
+ * (`injectedRequestDigests`: the consumed capability's minted value).
+ */
+const injectedCarrierNames = (p: Ex): string[] => {
+  const injected = new Set((p.injectedRequestDigests ?? []).map(d => d.toLowerCase()))
+  if (injected.size === 0) return []
+  return Object.entries(p.step.requestHeaders ?? {}).flatMap(([name, raw]) => {
+    const lk = name.trim().toLowerCase(),
+      v = raw.trim(),
+      sp = v.indexOf(' ')
+    const values = sp > 0 ? [v, v.slice(sp + 1).trim()] : [v]
+    return lk !== 'cookie' && values.some(x => x !== '' && injected.has(sha256Hex(x))) ? [lk] : []
+  })
+}
+/**
+ * A capability probe's planes attest its capability carrier: the custody header names the broker sealed on its wire,
+ * and every header carrying a value the host recorded injecting.
+ */
+const preChainProbePlanes = (p: Ex, planes: SealedRequestPlanes): SealedRequestPlanes => {
+  if (!isCapabilityProbe(p) || planes.headers === null) return planes
+  const wire = p.wireCredentialProvenance
+  const carriers = [
+    ...(wire?.callerAuthHeaderNames ?? []),
+    ...(wire?.vaultHeaderNames ?? []),
+    ...injectedCarrierNames(p),
+  ]
+  return { ...planes, headers: { ...planes.headers, attestedAuthHeaders: carriers } }
+}
+/**
+ * Route-keyed P1: the host-attested principal of a pre-chain pairing (`actorOf`, a `cap:` actor ref or anonymous alias
+ * folded to `null`). A recorded plane may hold no credential at all (the vault's persona credential rides host
+ * custody), so the credential plane alone never proves the principal.
+ */
+const prePrincipalOf = (e: Ex): string | null => {
+  const a = normAct(actorOf(e))
+  return a !== null && !isCapRef(a) ? a : null
+}
+/**
+ * The principals a pre-chain control of `p` may be: a persona probe's own persona; for a persona-less capability probe,
+ * persona-less or the host-indexed emitter persona of a capability it consumed (denied before the chain minted it).
+ */
+const prePrincipalsFor = (c: ReceiptCtx, p: Ex): ReadonlySet<string | null> => {
+  const own = prePrincipalOf(p)
+  if (own !== null) return new Set([own])
+  const emitters = consumedCapsOf(p).map(cap => normAct(c.capIdx.actorOf(cap)))
+  return new Set([null, ...emitters.filter(a => a !== null && !isCapRef(a))])
+}
 /** A post-chain readback: the terminal object read by any principal (the readback's reader binds elsewhere). */
 const READBACK = Object.freeze({ kind: 'any_operation', principal: 'other', body: 'free' } as const)
 
@@ -163,7 +219,7 @@ export function verifyReplayMode(c: ReceiptCtx): ReplayGate {
       e.step.arm !== 'control' ||
       !isHttpAuthDenied(effSt) ||
       !isFiniteTs(e.timestampMs) ||
-      !modeBRefs.every(p => p && modeBAfter(p, e))
+      !modeBRefs.every(p => p && modeBAfter(p, e) && prePrincipalsFor(c, p).has(prePrincipalOf(e)))
     )
       return false
     if (
@@ -183,7 +239,7 @@ export function verifyReplayMode(c: ReceiptCtx): ReplayGate {
     return modeBRefs.every(
       p =>
         p !== undefined &&
-        sameTargetExceptValue(planes(p), planes(e), preChainVariation(p)) &&
+        sameTargetExceptValue(preChainProbePlanes(p, planes(p)), planes(e), preChainVariation(p)) &&
         envelopeBinds(e, p),
     )
   })
