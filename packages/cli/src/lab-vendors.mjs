@@ -15,7 +15,9 @@
 // what it lacks, the vendor's test mode, or off), which the user answers with `kovo lab vendor <name> --use
 // fake|test|off`. A user decision is never overridden: a user-picked fake records the gaps the user accepted
 // (`accepted`), and a used feature the fake lacks beyond those asks again. `--use test` takes a test key at a hidden
-// prompt (refusing live keys), saves it to `.kovo/.env` and lists the vendor hosts in `externalServices`. Once compose
+// prompt (refusing live keys), saves it to `.kovo/.env` and lists the vendor hosts in `externalServices`; an
+// `accountless` vendor (Clerk) takes no key: Kovo creates a development app for the lab at boot (`lab-clerk.mjs`) unless
+// the user types their own keys at that prompt. Once compose
 // has normalized the lab file, `checkVendorFakes` holds every faked vendor against the Emulate services the lab runs,
 // and `fakeVendorRoutes` names the vendor hosts the lab routes to those fakes (transparent mode, `lab-ca.mjs`).
 import { randomBytes } from 'node:crypto'
@@ -25,7 +27,8 @@ import { createInterface } from 'node:readline/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { gitTopLevel } from './app-pick.mjs'
 import { writeFileDurable } from './durable-write.mjs'
-import { ensureLabGitignore, liveVendor, readLabSecrets } from './lab-repo-config.mjs'
+import { CLERK_ENV } from './lab-clerk.mjs'
+import { clerkFrontendHost, ensureLabGitignore, liveVendor, readLabSecrets } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { labCommand, labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
 import { readHiddenLine } from './openrouter-auth.mjs'
@@ -40,9 +43,10 @@ import { CliError } from './util.mjs'
  * @typedef {{ id: string, fake: 'works' } | { id: string, fake: 'lacks', gap: string }} VendorFeature
  * @typedef {{ env: string, prefixes: string[] }} VendorTestKey the `.kovo/.env` variable and the documented test-key
  *   prefixes
- * @typedef {{ label: string, hosts: string[], testKey: VendorTestKey | null, webhookSecret: { prefix: string } | null,
- *   features: VendorFeature[] }} VendorSpec a layer service file's `vendor` export; `hosts`: the vendor's API host
- *   names (faked: routed to the fake; test: allowed out); `testKey` is null for a vendor without test-mode keys;
+ * @typedef {{ label: string, hosts: string[], testKey: VendorTestKey | null, accountless: boolean,
+ *   webhookSecret: { prefix: string } | null, features: VendorFeature[] }} VendorSpec a layer service file's `vendor`
+ *   export; `hosts`: the vendor's API host names (faked: routed to the fake; test: allowed out); `testKey` is null for a
+ *   vendor without test-mode keys; `accountless`: test mode needs no key from the user (`lab-clerk.mjs`);
  *   `webhookSecret`: the prefix of the webhook signing secret Kovo mints for the fake (null: the fake signs no
  *   webhooks)
  * @typedef {{ kind: 'undecided' } | { kind: 'decided', use: VendorUse, decidedBy: 'kovo' }
@@ -63,8 +67,8 @@ import { CliError } from './util.mjs'
  *   | { kind: 'invalid', reason: string }} VendorSettlement
  * @typedef {{ kind: 'recorded', message: string } | { kind: 'needs_human', reason: string } | { kind: 'refused',
  *   reason: string }} VendorChoice
- * @typedef {(label: string) => Promise<{ kind: 'line', text: string } | { kind: 'too_long' } | { kind: 'cancelled' }
- *   | { kind: 'no_tty' }>} VendorKeyPrompt reads a test key at a hidden prompt labelled with the vendor
+ * @typedef {(prompt: string) => Promise<{ kind: 'line', text: string } | { kind: 'too_long' } | { kind: 'cancelled' }
+ *   | { kind: 'no_tty' }>} VendorKeyPrompt reads a test key at a hidden prompt (`prompt`: the text shown before it)
  */
 
 const SERVICES_DIR = fileURLToPath(new URL('../assets/emulate-compat/services/', import.meta.url))
@@ -88,9 +92,10 @@ export async function vendorCatalog() {
     const hosts = spec?.hosts
     const hostsOk = Array.isArray(hosts) && hosts.length > 0 && hosts.every(h => typeof h === 'string' && h === h.toLowerCase())
     const webhookOk = spec?.webhookSecret === null || typeof spec?.webhookSecret?.prefix === 'string'
-    if (typeof mod.service !== 'string' || typeof spec?.label !== 'string' || !Array.isArray(spec.features) || !hostsOk || !webhookOk)
+    const accountlessOk = typeof spec?.accountless === 'boolean' && (!spec.accountless || spec.testKey !== null)
+    if (typeof mod.service !== 'string' || typeof spec?.label !== 'string' || !Array.isArray(spec.features) || !hostsOk || !webhookOk || !accountlessOk)
       throw new Error(
-        `the Kovo compatibility layer's services/${file} does not export service and vendor (label, hosts, webhookSecret, features)`,
+        `the Kovo compatibility layer's services/${file} does not export service and vendor (label, hosts, accountless, webhookSecret, features)`,
       )
     out.set(mod.service, spec)
   }
@@ -204,9 +209,12 @@ function vendorOptions(v, fakeText) {
   if (testKey !== null)
     options.push({
       use: 'test',
-      text:
-        `Your ${label} test account: real test-mode calls to ${v.spec.hosts.join(', ')}; the user types a ${testKey.prefixes[0]}... ` +
-        'key in their own terminal',
+      text: v.spec.accountless
+        ? `${label} test mode with no ${label} account: Kovo creates a ${label} development app for this lab (real calls ` +
+          `to ${v.spec.hosts.join(', ')} and the app's Frontend API); the user may type their own development keys in ` +
+          'their own terminal instead'
+        : `Your ${label} test account: real test-mode calls to ${v.spec.hosts.join(', ')}; the user types a ${testKey.prefixes[0]}... ` +
+          'key in their own terminal',
       command: command('test'),
     })
   options.push({ use: 'off', text: `No ${label}: ${v.uses.join(', ')} not tested`, command: command('off') })
@@ -488,9 +496,15 @@ export async function chooseVendor(repo, name, use, promptKey) {
     return { kind: 'refused', reason: `.kovo/lab.json lists no vendors.${name}${known}: add it with its \`uses\` first.` }
   }
   const { label, testKey } = vendor.spec
+  if (use === 'test' && vendor.spec.accountless) {
+    const keyed = await chooseOwnKeys(repo, name, vendor.spec, promptKey)
+    if (keyed.kind !== 'recorded') return keyed
+    writeDecisions(repo, read.value, [{ vendor, use, by: 'user' }])
+    return { kind: 'recorded', message: `${label}: recorded "test". ${keyed.message}` }
+  }
   if (use === 'test') {
     if (testKey === null) return { kind: 'refused', reason: `${label} has no test-mode keys: choose fake or off.` }
-    const typed = await promptKey(label)
+    const typed = await promptKey(`${label} test key: `)
     const relay = `Run \`kovo lab vendor ${name} --use test\` in your own terminal and type the ${label} test key there.`
     if (typed.kind === 'no_tty')
       return {
@@ -516,10 +530,46 @@ export async function chooseVendor(repo, name, use, promptKey) {
   return { kind: 'recorded', message: `${label}: recorded "${use}".${saved}` }
 }
 
+/**
+ * `--use test` for an accountless vendor (Clerk): in the user's own terminal they may type their own development keys
+ * (secret, then publishable), which `.kovo/.env` keeps and which win over Kovo's app; Enter, or no terminal (an agent
+ * relaying the user's pick), leaves the keys to Kovo, which creates a development app for the lab at the next boot.
+ * @param {string} repo @param {string} name the vendor @param {VendorSpec} spec @param {VendorKeyPrompt} promptKey
+ * @returns {Promise<{ kind: 'recorded', message: string } | { kind: 'needs_human', reason: string }>}
+ */
+async function chooseOwnKeys(repo, name, spec, promptKey) {
+  const { label } = spec
+  const relay = `Run \`kovo lab vendor ${name} --use test\` in your own terminal and type both ${label} development keys there.`
+  const own = readLabSecrets(repo).some(s => s.name === CLERK_ENV.secret)
+  const kovo = own
+    ? `The lab uses the ${label} keys already in ${LAB_ENV_FILE}; delete ${CLERK_ENV.secret} there to let Kovo create a ${label} development app instead.`
+    : `At the next boot Kovo creates a ${label} development app for this lab (no ${label} account needed). To use your own ${label} ` +
+      `development keys instead, run \`kovo lab vendor ${name} --use test\` in your own terminal.`
+  const secret = await promptKey(`${label} secret key (sk_test_...; press Enter to let Kovo create a development app): `)
+  if (secret.kind === 'no_tty' || (secret.kind === 'line' && secret.text.trim() === '')) return { kind: 'recorded', message: kovo }
+  if (secret.kind !== 'line') return { kind: 'needs_human', reason: `Cancelled: no ${label} key was entered. ${relay}` }
+  const secretKey = secret.text.trim()
+  const shape = classifyVendorKey(spec, secretKey)
+  if (shape.kind === 'live')
+    return { kind: 'needs_human', reason: `That is a live ${shape.vendor} key; a lab only takes development keys. ${relay}` }
+  if (shape.kind === 'not_test') return { kind: 'needs_human', reason: `That is not a ${label} secret key (it starts with sk_test_). ${relay}` }
+  const publishable = await promptKey(`${label} publishable key (pk_test_...): `)
+  const publishableKey = publishable.kind === 'line' ? publishable.text.trim() : ''
+  if (!publishableKey.startsWith('pk_test_') || clerkFrontendHost(publishableKey) === null)
+    return { kind: 'needs_human', reason: `That is not a ${label} development publishable key (it starts with pk_test_). ${relay}` }
+  saveLabSecret(repo, CLERK_ENV.secret, secretKey)
+  saveLabSecret(repo, CLERK_ENV.publishable, publishableKey)
+  return {
+    kind: 'recorded',
+    message: `Your keys are in ${LAB_ENV_FILE} as ${CLERK_ENV.secret} and ${CLERK_ENV.publishable}, and the lab may reach ` +
+      `${spec.hosts.join(', ')} and the Frontend API host the publishable key names.`,
+  }
+}
+
 /** The hidden test-key prompt on this terminal. @type {VendorKeyPrompt} */
-const terminalKeyPrompt = async label => {
+const terminalKeyPrompt = async prompt => {
   if (!process.stdin.isTTY || typeof process.stdin.setRawMode !== 'function') return { kind: 'no_tty' }
-  return readHiddenLine({ input: process.stdin, output: process.stderr, prompt: `${label} test key: ` })
+  return readHiddenLine({ input: process.stdin, output: process.stderr, prompt })
 }
 
 /**

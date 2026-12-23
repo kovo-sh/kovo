@@ -280,8 +280,11 @@ const LIVE_KEY_PREFIXES = Object.freeze([
 /** Clerk publishable keys: `pk_test_` / `pk_live_` + base64 of `<frontend API host>$`. */
 const CLERK_PUBLISHABLE = ['pk_test_', 'pk_live_']
 
-/** The Clerk frontend host a publishable key encodes, or null when the value is not one. */
-function clerkHost(value) {
+/**
+ * The Clerk Frontend API host a publishable key encodes, or null when the value is not one.
+ * @param {string} value @returns {string | null}
+ */
+export function clerkFrontendHost(value) {
   const prefix = CLERK_PUBLISHABLE.find(p => value.startsWith(p))
   if (prefix === undefined) return null
   const body = value.slice(prefix.length)
@@ -297,7 +300,7 @@ function clerkHost(value) {
  * @param {string} value @returns {string | null}
  */
 export function liveVendor(value) {
-  const clerk = clerkHost(value)
+  const clerk = clerkFrontendHost(value)
   if (clerk !== null) return isPublicDnsShape(clerk) ? `Clerk (${clerk})` : null
   for (const { vendor, prefixes, body } of LIVE_KEY_PREFIXES) {
     const prefix = prefixes.find(p => value.startsWith(p))

@@ -145,7 +145,10 @@ With --json, the envelope holds only what comes next; add --full for every step'
         options: { json: bool, repo: str, 'compose-file': str, service: str, port: str },
         run: (ctx, flags, _positionals, overrides) => cmdLabBoot(ctx, flags, overrides.setup),
       },
-      down: { options: { json: bool, repo: str }, run: (ctx, flags, _positionals, overrides) => cmdLabDown(ctx, flags, overrides.setup) },
+      down: {
+        options: { json: bool, repo: str, purge: bool },
+        run: (ctx, flags, _positionals, overrides) => cmdLabDown(ctx, flags, overrides.setup),
+      },
       vendor: {
         options: { json: bool, repo: str, use: str },
         run: (ctx, flags, positionals, overrides) => cmdLabVendor(ctx, flags, overrides.setup, positionals),
@@ -153,7 +156,7 @@ With --json, the envelope holds only what comes next; add --full for every step'
     },
     help: `Usage:
   kovo lab boot [--json] [--repo <path>] [--compose-file <path>] [--service <name> --port <n>]
-  kovo lab down [--json] [--repo <path>]
+  kovo lab down [--purge] [--json] [--repo <path>]
   kovo lab vendor <name> --use fake|test|off [--json] [--repo <path>]
 
 boot: validate the selected app's (or the current git repository's) .kovo/lab.compose.yml, refusing
@@ -161,9 +164,11 @@ privileged/host-namespace services, added capabilities, devices, the Docker sock
 the repo and ports published beyond 127.0.0.1; then start it in Kovo's sandbox, connect Kovo to it and
 copy the code to Kovo. --service/--port choose the entry when several services publish ports.
 Reports which line to change, or lab health and log tails when a service fails.
-down: stop the lab and remove its containers, network and volumes.
+down: stop the lab and remove its containers, network and volumes. --purge also deletes the keys of the Clerk
+development app Kovo created for the lab (a plain down keeps them for the next boot).
 vendor: record the user's choice for a vendor in .kovo/lab.json vendors: Kovo's fake, the vendor's test mode
-(the user types a test key at a hidden prompt; live keys are refused), or off.`,
+(the user types a test key at a hidden prompt; live keys are refused), or off. Clerk test mode needs no key:
+Kovo creates a Clerk development app for the lab (no Clerk account), unless the user types their own keys.`,
   },
   uninstall: {
     options: { json: bool, purge: bool },
@@ -290,6 +295,7 @@ Common options: --url <url>, --token <hex>, --dir <path>`,
           ...DIR, ...CONN, project: str, handle: str, role: str, tenant: str, privilege: str, kind: str, email: str,
           'login-url': str, adapter: str, 'header-name': str, origin: { type: 'string', multiple: true },
           'verify-path': str, 'storage-state': str, 'secret-stdin': bool, 'secret-prompt': bool, json: bool,
+          'create-in-clerk': bool,
         },
         run: (ctx, flags, positionals, overrides) => cmdPersonaAdd(ctx, flags, positionals, overrides.personaIo),
       },
@@ -299,6 +305,7 @@ Common options: --url <url>, --token <hex>, --dir <path>`,
     help: `Usage:
   kovo persona list [--json]
   kovo persona add --handle <h> --kind login --email <email> (--secret-prompt | --secret-stdin) [options]
+  kovo persona add --handle <h> --kind login --email <email> --create-in-clerk [options]
   kovo persona add --handle <h> --kind cookie|bearer (--secret-prompt | --secret-stdin) [options]
   kovo persona add --handle <h> --kind header --header-name <name> (--secret-prompt | --secret-stdin) [options]
   kovo persona add --handle <h> --storage-state <file> [options]
@@ -328,6 +335,8 @@ Options:
   --storage-state <f>   Playwright storageState.json of a signed-in browser session
   --secret-prompt       Type the secret at a hidden prompt (terminal only)
   --secret-stdin        Read the secret from stdin
+  --create-in-clerk     Lab running Clerk in test mode: create the user in its Clerk app with a password Kovo
+                        makes up and keeps (no secret needed)
   --json                One kovo.agent/v1 envelope
   --url, --token, --dir Server, session and Kovo home (default: saved session / KOVO_URL / KOVO_TOKEN)`,
   },

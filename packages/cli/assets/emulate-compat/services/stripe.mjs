@@ -35,6 +35,7 @@ export const vendor = {
   // mode); with `use: 'test'` the egress gate lets them out to the real vendor.
   hosts: ['api.stripe.com'],
   testKey: { env: 'STRIPE_SECRET_KEY', prefixes: ['sk_test_', 'rk_test_'] },
+  accountless: false,
   webhookSecret: { prefix: 'whsec_' },
   features: [
     { id: 'customers', fake: 'works' },

@@ -22,6 +22,7 @@ export const vendor = {
   // mode); with `use: 'test'` the egress gate lets them out to the real vendor.
   hosts: ['slack.com'],
   testKey: null,
+  accountless: false,
   webhookSecret: null,
   features: [
     { id: 'chat', fake: 'works' },

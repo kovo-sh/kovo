@@ -53,6 +53,7 @@ import {
 import { planBaseImages, stageBaseImages } from './lab-base-images.mjs'
 import { diagnoseBuilder, removeLabBuilder, startLabBuild, stopLabBuild } from './lab-build.mjs'
 import { planTransparentMode, removeLabCa } from './lab-ca.mjs'
+import { labClerkWiring, prepareLabClerk } from './lab-clerk.mjs'
 import { labVolumes, mountedVolumes } from './lab-down-volumes.mjs'
 import { planLabSubnets, readHostRoutes } from './lab-dns.mjs'
 import { probeEmulateCredentials } from './lab-emulate.mjs'
@@ -172,10 +173,12 @@ export const LAB_UP_ARGS = Object.freeze(['up', '-d', '--no-build', '--wait', '-
  *   repo: string, labRoot: string, composeFile: string, service: string | null, port: number | null,
  *   engine: LabEngine, rpc: LabRpc, home: string, enableLocalLab: EnableLocalLab,
  *   onProgress: (progress: LabProgress) => void, knownProjectId: string | null,
+ *   fetch: import('./lab-clerk.mjs').ClerkFetch,
  * }} LabBootInput `repo` is the host path; `labRoot` is the same repo as the engine sees it (the distro copy on
  *   the `kovo` WSL distro); `composeFile` is relative to `repo` and must live under `<repo>/.kovo/`; `onProgress`
  *   receives each stage (the background job publishes it for `kovo lab boot --json`); `knownProjectId` is the
- *   project setup already registered for this repo (reused when the lab record is gone), null when none
+ *   project setup already registered for this repo (reused when the lab record is gone), null when none; `fetch`
+ *   reaches Clerk when the lab runs Clerk in test mode with no keys of the user's (`lab-clerk.mjs`)
  * @typedef {{ args: string[], override: string, service: string, network: string, alias: string, root: string,
  *   composeFile: string }} LabRestoreSpec how to bring the booted lab back with `compose up -d` (engine-view compose
  *   args + the alias override); `root`: the repo as the engine sees it and `composeFile`: the lab file's repo-relative
@@ -233,9 +236,18 @@ export function labEngine(ctx, home) {
   return {
     kovoProject: config.project,
     docker: (args, options = {}) => runStackDocker(ctx, config, args, options),
-    compose: (args, options = {}) =>
-      runCompose(ctx, config, args, { ...options, env: labHostEnv(ctx.env) }),
+    compose: (args, options = {}) => runCompose(ctx, config, args, { ...options, env: labComposeEnv(ctx.env, options.env ?? {}) }),
   }
+}
+
+/**
+ * Lab compose's process env: {@link labHostEnv} plus the variables Kovo itself gives the lab file (the keys of a Clerk
+ * app Kovo created, `lab-clerk.mjs`), which `WSLENV` forwards into the `kovo` WSL distro.
+ * @param {Record<string, string | undefined>} env @param {Record<string, string>} given @returns {Record<string, string>}
+ */
+function labComposeEnv(env, given) {
+  const names = Object.keys(given)
+  return { ...labHostEnv(env), ...given, ...(names.length === 0 ? {} : { WSLENV: names.join(':') }) }
 }
 
 /**
@@ -398,7 +410,8 @@ export async function labBoot(ctx, input) {
     result.kind === 'ready'
       ? { ...result, ...egressed, warnings: [...result.warnings, ...warnings] }
       : { ...result, ...egressed }
-  return scrubLabSecrets(reported, secrets)
+  // Longest first, as `readLabSecrets` orders them, so a scrub never leaves the tail of a longer value.
+  return scrubLabSecrets(reported, [...secrets].sort((a, b) => b.value.length - a.value.length))
 }
 
 /**
@@ -439,12 +452,16 @@ async function bootLab(ctx, input, secrets, egress) {
   if (vendors.kind === 'ask') return { kind: 'vendor_choice', reason: vendors.reason, questions: vendors.questions }
   const shown = rel.split(sep).join('/')
   const project = labProjectName(repoDir)
+  const clerk = await prepareLabClerk({ fetch: input.fetch, now: ctx.now }, { home: input.home, project, repo: repoDir, vendors: vendors.vendors })
+  if (clerk.kind === 'failed') return failed('validate', 'kovo', [], clerk.reason)
+  const clerked = labClerkWiring(clerk, vendors.vendors, prepared.externalServices)
+  secrets.push(...clerked.secrets)
   const envFiles = LAB_ENV_FILES.filter(segments => {
     const file = join(repoDir, ...segments)
     return existsSync(file) && statSync(file).isFile()
   }).flatMap(segments => ['--env-file', engineJoin(input.labRoot, segments)])
   const base = ['-p', project, '-f', engineJoin(input.labRoot, rel.split(sep)), ...envFiles]
-  const lab = (args, options) => engine.compose([...base, ...args], options)
+  const lab = (args, options) => engine.compose([...base, ...args], { ...options, env: clerked.env })
   const outOfMemory = (what, texts, inspect) =>
     diagnoseOutOfMemory(engine, { what, texts, project: inspect ? project : null, host: sandboxHost(input.home) })
 
@@ -504,7 +521,7 @@ async function bootLab(ctx, input, secrets, egress) {
   // A faked vendor's hosts route to its sidecar, never out: settle them first, then the hosts the lab may reach.
   const fakedHosts = await fakedVendorHosts(vendors.vendors)
   const faked = new Set(fakedHosts.map(f => f.host))
-  const externalServices = prepared.externalServices.filter(s => !faked.has(s.host))
+  const externalServices = clerked.externalServices.filter(s => !faked.has(s.host))
   const labNetworks = Object.keys(model.networks ?? {})
   const plan = await planLabSubnets(engine, { home: input.home, project, networks: labNetworks, hostRoutes: readHostRoutes })
   if (plan.kind === 'failed') return failed(builds.length > 0 ? 'build' : 'start', 'kovo', [], plan.reason)
@@ -674,7 +691,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const warnings = withoutOverriddenVendorKeys(prepared.warnings, model)
   return {
     kind: 'ready', origin, projectId: registered.projectId, services, externalServices, warnings, blockedHosts: [],
-    baseImageRegistries: [], vendors: vendors.vendors,
+    baseImageRegistries: [], vendors: clerked.vendors,
   }
 }
 
