@@ -7,6 +7,19 @@
   "pathTemplate": "/api/refunds/{id}/cancel",
   "wireTruthTable": [
     {
+      "slot": "setup",
+      "principal": "sup_o",
+      "tenant": "acme",
+      "role": "supervisor",
+      "method": "POST",
+      "path": "/api/refunds/rf-13/approve",
+      "status": 200,
+      "body": {
+        "id": "rf-13",
+        "state": "APPROVED"
+      }
+    },
+    {
       "slot": "control",
       "principal": "sup_o",
       "tenant": "acme",
