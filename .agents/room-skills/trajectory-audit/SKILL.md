@@ -24,7 +24,7 @@ North star: live warm-farm `confirmed` findings on held-out real-world SaaS targ
 | Reflex #23 ([proactive-reflexes.md](../room-manager/rules/proactive-reflexes.md)) | 2 consecutive pulses with flat recall plus net positive LOC or > 30% pre-kernel `setupGap` attrition                       |
 | On demand                                                                         | operator says `"run trajectory-audit"`                                                                                     |
 
-- `YIELD` guards ([`next-council` Step 2](../next-council/SKILL.md#step-2--branch-strictly-on-action)) and `REFRESH_DATA_FIRST` always win.
+- Every `YIELD` guard except `no_triggers_fired`, and `REFRESH_DATA_FIRST`, outrank this audit (code order in [`next-council` Step 2](../next-council/SKILL.md#step-2--branch-strictly-on-action)).
 - When `RECOMMEND_TRAJECTORY_AUDIT` fires, hold incremental `next-council` candidates until this audit card is answered. A completed audit resets the plateau window.
 
 ## Step 1 — `$0` raw-facts brief
@@ -34,8 +34,6 @@ Write `<artifactDir>/scratch/trajectory-audit-<slug>.snapshot.md`: uncensored no
 ## Step 2 — 5-seat, 4-model-family strategic consultation (read-only)
 
 All 5 seats across 4 model families (`Opus + Fable + Astra + Carbon + Neon`) receive the **byte-identical** Step 1 raw-facts brief, inspect `HEAD` + git history directly, and answer the single open strategic question in [`reference.md` §3](reference.md#3-step-2--open-strategic-question--5-seat-dispatch) (seats may challenge any assumption).
-
-Dispatch `ta<N>-opus` / `-fable` / `-astra` as one `--dag --pool remote` research manifest and `ta<N>-carbon` / `-neon` as read-only swarm seats, per [`reference.md` §3](reference.md#3-step-2--open-strategic-question--5-seat-dispatch).
 
 ## Step 3 — Triangulate & ONE data-driven human-gated card
 
