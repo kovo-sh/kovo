@@ -3,7 +3,12 @@
  * it, without `--seed-manifest`. The launcher (warm farm / pre-started stack) writes one 0600 descriptor and names it in
  * `KOVO_LAB_SENSORS_FILE` (mirrors `KOVO_LAB_FS_SENTINEL_FILE`):
  *
- *   `{ "origin": "<lab origin>", "extHost": { "statePath": "<abs ext-host-state.json>", "socketDir": "<abs dir>" } }`
+ *   `{ "origin": "<lab origin>", "extHost": { "statePath": "<abs ext-host-state.json>", "socketDir": "<abs dir>" },
+ *     "bridgePeers": ["<64-hex container id>", ...] }` (at least one of `extHost` / a non-empty `bridgePeers`)
+ *
+ * `bridgePeers` names, by full engine id only, the external stack's own sidecars an isolated Postgres fork's
+ * `--internal` bridge may dual-home (`attestPgForkPeers`): this owner-only, origin-pinned file is the ONLY attestation;
+ * a container's `kovo.harness.role` / `dev.kovo.*` labels or its name never are (a target compose file can stamp them).
  *
  * The scan process (the host) rehydrates the external stack's `LabExternalServicesHost` from a PRIVATE 0600 copy of
  * `statePath` and binds its SMTP inbox / HTTP-webhook sink / OIDC listeners into `socketDir` (the dir the stack's
@@ -59,12 +64,20 @@ export class LabSensorsHandoffError extends Error {
 
 const absolutePath = z.string().refine(isAbsolute, 'must be an absolute path')
 
-const descriptorSchema = z.strictObject({
-  origin: z.url(),
-  extHost: z.strictObject({ statePath: absolutePath, socketDir: absolutePath }),
-})
+/** A full engine container id (`docker inspect .Id`): never a short id, a name, or a label value. */
+const containerId = z.string().regex(/^[0-9a-f]{64}$/, 'must be a full 64-hex container id')
 
-/** Validated descriptor: the external stack's lab origin and its ext-host state + relay socket dir. */
+const descriptorSchema = z
+  .strictObject({
+    origin: z.url(),
+    extHost: z.strictObject({ statePath: absolutePath, socketDir: absolutePath }).optional(),
+    bridgePeers: z.array(containerId).optional(),
+  })
+  .refine(d => d.extHost !== undefined || (d.bridgePeers?.length ?? 0) > 0, {
+    message: 'needs extHost or a non-empty bridgePeers',
+  })
+
+/** Validated descriptor: the external stack's lab origin, its ext-host state + relay socket dir, its bridge peers. */
 export type LabSensorsDescriptor = z.infer<typeof descriptorSchema>
 
 function normalizeOrigin(raw: string): string | undefined {
@@ -145,14 +158,24 @@ export function readLabSensorsDescriptor(path: string): LabSensorsDescriptor {
   return parsed.data
 }
 
-/** The scan's external-sink hand-off: absent (`unset`, nothing changes) or an opened, run-bindable ext host. */
+/** The descriptor's ext host: a started, run-bindable host, or none (a bridge-peers-only descriptor). */
+export type LabSensorsExtHost =
+  | {
+      readonly kind: 'bound'
+      /** Hand to `LabRunner.bindExternalServices(runId, binding, scope)`; the runner closes it on stop / stopAll. */
+      readonly binding: LabRunExtServicesBinding
+    }
+  | { readonly kind: 'none' }
+
+/** The scan's external-stack hand-off: absent (`unset`, nothing changes) or opened (ext host and/or bridge peers). */
 export type LabSensorsHandoff =
   | { readonly kind: 'unset' }
   | {
       readonly kind: 'opened'
       readonly origin: string
-      /** Hand to `LabRunner.bindExternalServices(runId, binding, scope)`; the runner closes it on stop / stopAll. */
-      readonly binding: LabRunExtServicesBinding
+      readonly extHost: LabSensorsExtHost
+      /** Host-attested external sidecar ids (`LabRunner.attestAttachBridgePeers`); empty when none are named. */
+      readonly bridgePeers: ReadonlySet<string>
       /** Idempotent teardown (listeners, private state copy); shared with the binding's own `close`. */
       close(): Promise<void>
     }
@@ -179,6 +202,10 @@ export async function openLabSensorsHandoff(input: {
       'origin_mismatch',
       `descriptor origin ${origin} is not the scan origin.`,
     )
+  const bridgePeers: ReadonlySet<string> = new Set(descriptor.bridgePeers ?? [])
+  const { extHost } = descriptor
+  if (extHost === undefined)
+    return { kind: 'opened', origin, extHost: { kind: 'none' }, bridgePeers, close: async () => {} }
   const workDir = mkdtempSync(join(input.workBaseDir, 'kovo-lab-sensors-'))
   const statePath = join(workDir, 'ext-host-state.json')
   let host: LabExternalServicesHost | null = null
@@ -192,20 +219,17 @@ export async function openLabSensorsHandoff(input: {
       }
     })())
   try {
-    copyFileSync(descriptor.extHost.statePath, statePath, constants.COPYFILE_EXCL)
+    copyFileSync(extHost.statePath, statePath, constants.COPYFILE_EXCL)
     chmodSync(statePath, 0o600)
     host = await LabExternalServicesHost.load({
       statePath,
-      socketDir: descriptor.extHost.socketDir,
+      socketDir: extHost.socketDir,
       loopback: 'enabled',
       nowMs: () => Date.now(),
     })
     const opened = host
     const endpoints = await opened.start()
-    return {
-      kind: 'opened',
-      origin,
-      binding: {
+    const binding: LabRunExtServicesBinding = {
         endpoints,
         canonical: [{ service: 'oidc', origin: opened.oidc.issuer }],
         planeCaptures: { smtp: opened.smtp, http: opened.http, sensors: opened.sensors },
@@ -216,9 +240,8 @@ export async function openLabSensorsHandoff(input: {
             signal: input.signal,
           }),
         close,
-      },
-      close,
-    }
+      }
+    return { kind: 'opened', origin, extHost: { kind: 'bound', binding }, bridgePeers, close }
   } catch (err) {
     await close()
     throw err

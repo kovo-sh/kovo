@@ -333,6 +333,7 @@ test(
       networkName: liveNet,
       primary,
       servers: [s0],
+      externalBridgePeerIds: new Set<string>(),
       signal,
     })
     assert.deepEqual(attested.unreachable, [])

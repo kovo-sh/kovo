@@ -437,7 +437,10 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     const runScope = labRunAttachScope(labHandle !== undefined, validatedOrigins[0] ?? '') // booted lab, else attached origin
     // The attach-mode engine read is bounded by the operator discovery budget and the registered probe timeout.
     if (sensorsHandoff.kind === 'opened') {
-      await labRunner.bindExternalServices(runId, sensorsHandoff.binding, runScope, AbortSignal.timeout(discoveryMs))
+      labRunner.attestAttachBridgePeers(runId, sensorsHandoff.bridgePeers) // the descriptor is the only attestation
+      const { extHost } = sensorsHandoff
+      if (extHost.kind === 'bound')
+        await labRunner.bindExternalServices(runId, extHost.binding, runScope, AbortSignal.timeout(discoveryMs))
     }
     if (labHandle) labRunner.adoptLabTarget(runId, labHandle.runId) // `kovo.targetLogs` reads the CLI-booted lab directly
     diag.runId = runId

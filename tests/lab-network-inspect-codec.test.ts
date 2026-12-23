@@ -146,6 +146,7 @@ describe('lab sensors over both engines', () => {
           networkName,
           primary: { name: PRIMARY.name, id: PRIMARY.id },
           servers: [],
+          externalBridgePeerIds: new Set<string>(),
           signal: signal(),
         })
         assert.deepEqual(attested, {
@@ -164,6 +165,7 @@ describe('lab sensors over both engines', () => {
           networkName: NETWORK,
           primary: { name: PRIMARY.name, id: PRIMARY.id },
           servers: [],
+          externalBridgePeerIds: new Set<string>(),
           signal: signal(),
         },
       )
@@ -199,6 +201,7 @@ describe('lab sensors over both engines', () => {
           networkName: NETWORK,
           primary: { name: PRIMARY.name, id: PRIMARY.id },
           servers: [],
+          externalBridgePeerIds: new Set<string>(),
           signal: signal(),
         },
       ),

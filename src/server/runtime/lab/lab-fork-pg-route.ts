@@ -146,6 +146,8 @@ export async function admitPgFork(
     readonly primary: { readonly name: string; readonly id: string }
     readonly primaryMounts: readonly AttachMount[]
     readonly servers: readonly ClonedServerS0[]
+    /** Engine ids the host-only sensors descriptor attests as bridgeable external sidecars (booted mode: empty). */
+    readonly externalBridgePeerIds: ReadonlySet<string>
     readonly signal: AbortSignal
   },
 ): Promise<PgForkAdmission> {

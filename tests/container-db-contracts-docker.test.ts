@@ -578,6 +578,7 @@ for (const engine of TARGETS) {
           primary,
           primaryMounts: [{ kind: 'volume', name: sockets, target: '/sockets', readOnly: false }],
           servers: [],
+          externalBridgePeerIds: new Set<string>(),
           signal,
         },
       )
