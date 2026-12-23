@@ -10,7 +10,8 @@
  *   4. `target-token` — a word/slug token whose salted SHA-256 is in `TARGET_TOKENS` (the private benchmark and
  *      audited OSS target names; no plaintext list lives here). camelCase splits first, so `fooBar` never matches the
  *      compact `foobar`. Names that are plain English words are omitted from the public hash set; pass
- *      `--private-targets <file>` (one plaintext name per line, kept outside the repo) to also check them locally.
+ *      `--private-targets <file>` (one plaintext name per line, kept outside the repo) to also check them locally
+ *      (multi-part names in both their `-`-joined and compact spellings, as in `TARGET_TOKENS`).
  *
  * Every hit fails closed: there is no allowlist or pending-scrub ledger for file content, paths, or commit messages.
  *
@@ -300,12 +301,15 @@ function git(cwd: string, args: readonly string[]): string {
   return r.stdout
 }
 
+/** Plaintext private names as tokens, under the `TARGET_TOKENS` contract: `-`-joined parts plus, when multi-part, the compact join. */
 function readPrivateTargets(file: string): string[] {
   return readFileSync(file, 'utf8')
     .split('\n')
     .map(l => l.trim())
     .filter(l => l !== '' && !l.startsWith('#'))
     .map(normalizeName)
+    .filter(Boolean)
+    .flatMap(name => (name.includes('-') ? [name, name.replaceAll('-', '')] : [name]))
 }
 
 type Scan = {
