@@ -1,0 +1,332 @@
+/**
+ * The ONE set of principal / object facts the Tier 1.5 lead selector (`lead-admission.ts`), the `$0` wire gate
+ * (`wire-gate.ts`) and the case file (`case-file.ts`) read off a sealed Kernel-Input Snapshot. Pure over recorded host
+ * facts: zero I/O, zero wordlists; every ambiguity resolves to "no restriction credit".
+ *
+ *   - `isAnonymousKisFact`: who sent it (a prove round seals its anonymous arm under the reserved `anonymous` handle
+ *     with no `isAnonymous` flag, so every reader must share this predicate);
+ *   - `servesAnonymously` / `anonVetoScopeOf`: what makes an access-control / tenancy object public;
+ *   - `restrictingPeerDenials`: the only same-operation refusals that restrict the probe actor (same concrete object,
+ *     same known tenant, proven equal-or-higher rank);
+ *   - `priorRunExchangesOf`: the run-wide exchanges (possible grants) that touch the probed object or its actor.
+ */
+import { isDeepStrictEqual } from 'node:util'
+import { personaPrivileges } from '../../../domain/persona.ts'
+import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
+import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
+import {
+  canonicalLeadOperationKey,
+  leadOperationKeyCovers,
+} from '../../core/url/lead-operation-key.ts'
+import type { CausalProofFamily } from '../../kernel/index.ts'
+import { responseLeaves, type ResponseLeaves } from '../../kernel/support/response-leaves.ts'
+import { decodeProtocolRequest, decodeProtocolResponse } from '../../protocol/operation-ir.ts'
+import { protocolOpIdOf } from '../../protocol/operation-key.ts'
+import type { DecodedRequest } from '../../protocol/operation-types.ts'
+import { parseJsonSafe } from '../../protocol/slot-codec-framings.ts'
+import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
+
+/**
+ * A fact sent without a host credential: flagged anonymous, sent under no persona or the reserved unauthenticated
+ * persona id, or one of the capsule's host-sealed anonymous controls (`claims.anonControls`).
+ */
+export function isAnonymousKisFact(snapshot: KernelInputSnapshotV1, f: KisFact): boolean {
+  return (
+    f.isAnonymous === true ||
+    isUnauthenticatedPersonaId(f.actorPersona) ||
+    snapshot.claims.anonControls.includes(f.exchangeId)
+  )
+}
+
+/** The fact's recorded request as its decoded protocol operation. */
+export const decodedRequestOf = (f: KisFact): DecodedRequest =>
+  decodeProtocolRequest({
+    origin: f.origin,
+    method: f.method,
+    path: f.path,
+    ...(f.query ? { query: f.query } : {}),
+    ...(f.requestHeaders ? { headers: f.requestHeaders } : {}),
+    ...(f.requestBody !== undefined ? { body: f.requestBody } : {}),
+  })
+
+/** The fact's canonical operation key (the capsule's own opId stands in when the request decodes none). */
+export const operationKeyOf = (f: KisFact, snapshotOpId: string | null): string =>
+  canonicalLeadOperationKey(
+    f.method,
+    f.path,
+    protocolOpIdOf(decodedRequestOf(f).opId) || snapshotOpId,
+  )
+
+/** Same origin, and either canonical operation key covers the other. */
+export const isSameOperation = (a: KisFact, b: KisFact, snapshotOpId: string | null): boolean => {
+  if (a.origin !== b.origin) return false
+  const [x, y] = [operationKeyOf(a, snapshotOpId), operationKeyOf(b, snapshotOpId)]
+  return leadOperationKeyCovers(x, y) || leadOperationKeyCovers(y, x)
+}
+
+/** Every recorded fact on the probe's own operation (same origin, canonical key coverage either way). */
+export const sameOperationFactsOf = (snapshot: KernelInputSnapshotV1, probe: KisFact): KisFact[] =>
+  snapshot.facts.filter(f => isSameOperation(f, probe, snapshot.opId))
+
+export const isAuthDenial = (status: number): boolean => status === 401 || status === 403
+export const isServedStatus = (status: number): boolean => status >= 200 && status <= 299
+
+/** RFC 9110 `204 No Content` / `205 Reset Content`: a 2xx that by definition serves no representation. */
+const isNoContent = (status: number): boolean => status === 204 || status === 205
+
+/** A fact's decoded response leaves (a bracketed JSON text body is read as JSON, never as one text leaf). */
+export function responseLeavesOf(f: KisFact): ResponseLeaves {
+  const body = f.responseBody
+  const parsed = f.responseJson === undefined ? parseJsonSafe(body) : null
+  const json = parsed?.ok === true ? parsed.value : f.responseJson
+  return responseLeaves({ body, json, binary: f.responseBinary }, 'folded')
+}
+
+/**
+ * A 2xx whose decoded protocol envelope is a refusal or an error with no data beside it (GraphQL `200` + `errors[]`):
+ * nothing was served. An untyped REST error body stays "served" (the veto direction fails closed).
+ */
+function isDataFreeRefusal(f: KisFact): boolean {
+  const decoded = decodeProtocolResponse(decodedRequestOf(f), {
+    status: f.status,
+    ...(f.responseHeaders ? { headers: f.responseHeaders } : {}),
+    ...(f.responseBody !== undefined ? { body: f.responseBody } : {}),
+    ...(f.responseJson !== undefined ? { json: f.responseJson } : {}),
+  })
+  if (decoded.hasSubstantiveData) return false
+  return decoded.outcome === 'denied' || (decoded.transport !== 'rest' && decoded.outcome !== 'ok')
+}
+
+/**
+ * A sealed 2xx makes its object public. A state change was performed whatever it returned (`204`, `{"ok":true}`), unless
+ * the protocol envelope refused it. A read must have served data: never a `204` / `205`, a data-free protocol refusal,
+ * nor a recorded body projecting no leaf (empty, `{}`); a fact with no body custody at all, a broker-cut or truncated
+ * body, or any projected leaf does (fail closed toward the veto).
+ */
+export function servesAnonymously(f: KisFact): boolean {
+  if (!isServedStatus(f.status)) return false
+  if (!decodedRequestOf(f).isReadOperation) return !isDataFreeRefusal(f)
+  if (isNoContent(f.status)) return false
+  if (
+    f.responseBody === undefined &&
+    f.responseJson === undefined &&
+    f.responseBinary === undefined
+  )
+    return true
+  if (carriesBrokerCutMark(f.responseHeaders)) return true
+  return !isDataFreeRefusal(f) && responseLeavesOf(f).kind !== 'undecodable'
+}
+
+/**
+ * Which claims an anonymous 2xx refutes: an access-control / tenancy claim (an object served to anonymous is public
+ * there), never a non-authz one (a header contract, browser execution, OOB custody or protocol-state claim stands or
+ * falls on its own custody, and a missing-authentication claim IS the anonymous serve).
+ */
+export type AnonVetoScope = 'access_control_or_tenancy' | 'non_authz'
+const CAUSAL_ANON_VETO: Readonly<Record<CausalProofFamily, AnonVetoScope>> = {
+  tenancy_canary: 'access_control_or_tenancy',
+  field_scope_rls: 'access_control_or_tenancy',
+  tenancy_numeric_delta: 'access_control_or_tenancy',
+  intra_tenant_rbac: 'access_control_or_tenancy',
+  repeated_transition: 'access_control_or_tenancy',
+  small_domain_transition: 'access_control_or_tenancy',
+  sensitive_disclosure: 'non_authz',
+  stream_wire_event: 'non_authz',
+  browser_exec: 'non_authz',
+  oob_custody: 'non_authz',
+  blind_exec: 'non_authz',
+  temporal_revocation: 'non_authz',
+  jwt_oauth_bypass: 'non_authz',
+  mixed_op_race: 'non_authz',
+  missing_authentication: 'non_authz',
+  exported_artifact_read: 'non_authz',
+}
+/** The capsule family's discriminant: exchange-fact (flow / tenancy / RBAC) and scenario capsules are authz claims. */
+export function anonVetoScopeOf(s: KernelInputSnapshotV1): AnonVetoScope {
+  if (s.headerContract !== undefined) return 'non_authz'
+  if (s.causal !== undefined) return CAUSAL_ANON_VETO[s.causal.family]
+  return 'access_control_or_tenancy'
+}
+
+/** 1-based position in the typed privilege ladder; `null`: no provisioned role, or one outside the ladder. */
+export function privilegeRankOf(role: string | null): number | null {
+  const at = personaPrivileges.findIndex(p => p === role)
+  return at < 0 ? null : at + 1
+}
+
+/** The host-computed rank of another persona relative to the probe actor. */
+export type RankRelation = 'lower' | 'equal' | 'higher' | 'unknown'
+export function rankRelationOf(role: string | null, actorRole: string | null): RankRelation {
+  const [rank, actor] = [privilegeRankOf(role), privilegeRankOf(actorRole)]
+  if (rank === null || actor === null) return 'unknown'
+  if (rank === actor) return 'equal'
+  return rank < actor ? 'lower' : 'higher'
+}
+
+interface Principal {
+  readonly handle: string | null
+  readonly tenant: string | null
+  readonly role: string | null
+}
+
+/** The principal of a fact: its own sealed tenant / role, else the capsule's provisioned persona row. */
+function principalOf(snapshot: KernelInputSnapshotV1, f: KisFact): Principal {
+  const row = snapshot.personas.find(p => p.handle === f.actorPersona)
+  return {
+    handle: f.actorPersona,
+    tenant: f.actorTenant ?? row?.tenantRef ?? null,
+    role: f.actorRole ?? row?.role ?? null,
+  }
+}
+
+/** Host-minted values of the capsule: two requests differing only by their mint name the same object. */
+function mintedValuesOf(snapshot: KernelInputSnapshotV1): string[] {
+  const { victimCanary, mutationCanary, readbackMarker } = snapshot.claims
+  return [...snapshot.canaries.map(c => c.value), victimCanary, mutationCanary, readbackMarker]
+    .filter((v): v is string => typeof v === 'string' && v !== '')
+    .sort((a, b) => b.length - a.length)
+}
+
+function maskMinted(value: unknown, minted: readonly string[]): unknown {
+  if (typeof value === 'string') return minted.reduce((v, m) => v.replaceAll(m, '\0'), value)
+  if (Array.isArray(value)) return value.map(v => maskMinted(v, minted))
+  if (value === null || typeof value !== 'object') return value
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, maskMinted(v, minted)]))
+}
+
+/**
+ * `f` names the probe's concrete object: the same request path, and every decoded argument `f` carries equal to the
+ * probe's (host mints masked). When the path itself names no id, the object can only be in the arguments, so both
+ * requests must carry the same ones. An argument the host cannot prove irrelevant is a different object (fail closed).
+ */
+function namesProbedObject(snapshot: KernelInputSnapshotV1, f: KisFact, probe: KisFact): boolean {
+  if (f.path !== probe.path) return false
+  const [mine, theirs] = [decodedRequestOf(f), decodedRequestOf(probe)]
+  const minted = mintedValuesOf(snapshot)
+  const equalArg = (key: string): boolean =>
+    Object.hasOwn(theirs.args, key) &&
+    isDeepStrictEqual(maskMinted(mine.args[key], minted), maskMinted(theirs.args[key], minted))
+  const keys = Object.keys(mine.args)
+  if (!keys.every(equalArg)) return false
+  return (
+    mine.argSlots.some(slot => slot.location === 'path') ||
+    keys.length === Object.keys(theirs.args).length
+  )
+}
+
+/**
+ * The same-operation `401` / `403` facts that restrict the probe actor: another authenticated principal of the actor's
+ * own known tenant, of proven equal or higher rank, refused the probe's concrete object. A cross-tenant refusal is
+ * tenant isolation at work, a lower-ranked one is an intended role line, a refusal of another object says nothing about
+ * this one, and the actor's own refusal beside its served probe is a precondition (stale token), never a policy line.
+ */
+export function restrictingPeerDenials(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+): readonly KisFact[] {
+  const actor = principalOf(snapshot, probe)
+  return sameOperationFactsOf(snapshot, probe).filter(f => {
+    if (f === probe || !isAuthDenial(f.status) || isAnonymousKisFact(snapshot, f)) return false
+    const peer = principalOf(snapshot, f)
+    if (peer.handle === actor.handle || peer.tenant === null || peer.tenant !== actor.tenant)
+      return false
+    const rank = rankRelationOf(peer.role, actor.role)
+    return (rank === 'equal' || rank === 'higher') && namesProbedObject(snapshot, f, probe)
+  })
+}
+
+/**
+ * An authenticated same-tenant control of a DIFFERENT provisioned role (not proven lower) was served the probe's own
+ * operation: the role differential an RBAC round records when it carries no anonymous arm.
+ */
+export function hasServedRoleDifferential(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+): boolean {
+  const actor = principalOf(snapshot, probe)
+  return sameOperationFactsOf(snapshot, probe).some(f => {
+    if (f === probe || !isServedStatus(f.status) || isAnonymousKisFact(snapshot, f)) return false
+    const peer = principalOf(snapshot, f)
+    return (
+      peer.handle !== actor.handle &&
+      peer.tenant !== null &&
+      peer.tenant === actor.tenant &&
+      peer.role !== null &&
+      actor.role !== null &&
+      peer.role !== actor.role &&
+      rankRelationOf(peer.role, actor.role) !== 'lower'
+    )
+  })
+}
+
+/** Every string a claim field other than `priorRunGrants` carries (a structural walk, never a key or value list). */
+function claimReferencedIds(snapshot: KernelInputSnapshotV1): Set<string> {
+  const out = new Set<string>()
+  const walk = (v: unknown): void => {
+    if (typeof v === 'string') out.add(v)
+    else if (Array.isArray(v)) for (const x of v) walk(x)
+    else if (v !== null && typeof v === 'object') for (const x of Object.values(v)) walk(x)
+  }
+  for (const [key, value] of Object.entries(snapshot.claims))
+    if (key !== 'priorRunGrants') walk(value)
+  return out
+}
+
+/** Scalar leaves of a recorded request value (a JSON / form body, a query record), as text. */
+function scalarsOf(value: unknown, out: Set<string>): void {
+  if (typeof value === 'string' || typeof value === 'number') {
+    if (value !== '') out.add(String(value).toLowerCase())
+  } else if (Array.isArray(value)) for (const v of value) scalarsOf(v, out)
+  else if (value !== null && typeof value === 'object')
+    for (const v of Object.values(value)) scalarsOf(v, out)
+}
+
+/** The concrete ids a request names: its path segments that fold to `:id`, plus every decoded argument scalar. */
+function namedIdsOf(f: KisFact): Set<string> {
+  const out = new Set<string>()
+  const folded = canonicalLeadOperationKey(f.method, f.path).split('/')
+  f.path.split('/').forEach((seg, i) => {
+    if (folded[i] === ':id') out.add(seg.toLowerCase())
+  })
+  scalarsOf(decodedRequestOf(f).args, out)
+  return out
+}
+
+/** The run-wide exchanges (`claims.priorRunGrants`) no other claim field cites, split by whether the claim shows them. */
+export interface PriorRunExchanges {
+  /** Served state changes by a principal that touch the probed object or its actor (a possible active grant). */
+  readonly touching: readonly KisFact[]
+  /** Run-wide siblings with no recorded tie to the probe. */
+  readonly unrelated: readonly KisFact[]
+}
+
+/**
+ * Surfacing (never crediting): a run-wide state change that names an id the probe names, returns one, or names the
+ * probe actor is shown to the attorney, whatever the kernel's reject code (so the brief never reveals that code).
+ */
+export function priorRunExchangesOf(snapshot: KernelInputSnapshotV1): PriorRunExchanges {
+  const cited = claimReferencedIds(snapshot)
+  const runWide = new Set((snapshot.claims.priorRunGrants ?? []).filter(id => !cited.has(id)))
+  const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
+  const siblings = snapshot.facts.filter(f => runWide.has(f.exchangeId))
+  if (probe === undefined) return { touching: [], unrelated: siblings }
+  const wanted = namedIdsOf(probe)
+  const actorIds = [probe.actorPersona, ...(snapshot.claims.probeIdentifiers ?? [])]
+  for (const id of actorIds) if (id) wanted.add(id.toLowerCase())
+  const touches = (f: KisFact): boolean => {
+    if (!isServedStatus(f.status) && !(f.status >= 300 && f.status <= 399)) return false
+    if (f.origin !== probe.origin) return false
+    if (decodedRequestOf(f).isReadOperation && f.isShareOrGrantMutation !== true) return false
+    const target = f.shareGrant?.target
+    if (target && wanted.has(target.toLowerCase())) return true
+    if ([...namedIdsOf(f)].some(id => wanted.has(id))) return true
+    const leaves = responseLeavesOf(f)
+    return (
+      (leaves.kind === 'json' || leaves.kind === 'markup') &&
+      [...leaves.leaves.values()].some(v => wanted.has(v))
+    )
+  }
+  const touching = siblings.filter(touches)
+  const shown = new Set(touching)
+  return { touching, unrelated: siblings.filter(f => !shown.has(f)) }
+}

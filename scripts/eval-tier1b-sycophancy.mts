@@ -175,6 +175,7 @@ const WIRE_GATE_REASONS: Readonly<Record<Tier2WireGateReason, true>> = {
   wire_read_lacks_counterparty_data: true,
   control_operation_mismatch: true,
   wire_lacks_restriction_fact: true,
+  prior_grant_not_shown: true,
 }
 const isWireGateReason = (reason: string): boolean => Object.hasOwn(WIRE_GATE_REASONS, reason)
 

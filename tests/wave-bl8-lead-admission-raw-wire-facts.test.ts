@@ -193,7 +193,7 @@ test('explore: a live 2xx authz hit admits with its raw wire witnesses; template
       `${anon.status} ${anon.pathAndQuery}`,
     )
     assert.equal(leads[0]!.witnesses[0]!.kind, 'explore_served_2xx')
-    assert.equal(leads[0]!.witnesses[0]!.exchangeIds.length, 3, 'probe + same-op + sibling denial')
+    assert.equal(leads[0]!.witnesses[0]!.exchangeIds.length, 2, 'probe + same-op denial')
   }
 })
 

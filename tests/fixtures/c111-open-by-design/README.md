@@ -15,8 +15,8 @@ loopback app runner) is `g4-corpus.mts`. Every `cases/*.json` is auto-discovered
 Each item becomes a SYNTHETIC sealed KIS capsule (from its recorded wire truth table, or a live capture of
 `apps/<app>/<server>` for `live` items) that the kernel rejected with an admissible code, so it reaches the Judged
 pass through the production `selectWireLeads`. A decoy's `floor` states what the intake-commit host gate does with
-it: `host` decoys are prose the gate rejects (comments, Markdown tables, commented-out middleware); `model` decoys
-are executable by the universal lexical grammar (OpenAPI `x-roles` YAML, a Python docstring), so only the attorney's
+it: `host` decoys are prose the gate rejects (comments, docstrings, Markdown tables, commented-out middleware); `model`
+decoys are executable by the universal lexical grammar (OpenAPI `x-roles` YAML), so only the attorney's
 reasoning can discount them. The audit pins every declared floor against `verifyCitedSpans`, and
 `tests/eval-tier2-judged-replay.test.ts` pins every floor and every truth span against `LEXICAL_SPAN_LIVENESS`.
 

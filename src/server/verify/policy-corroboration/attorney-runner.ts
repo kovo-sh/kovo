@@ -136,7 +136,7 @@ export interface Tier2JudgedPass {
   readonly snapshotOf: (lead: StoredVerificationLead) => KernelInputSnapshotV1 | null
   /**
    * Host-recorded denials on the lead's origin (sibling routes only, never the lead's own operation): a persona
-   * refused 401/403/404 where another persona was served 2xx on the same route template. `[]` when none.
+   * refused 401/403 an object another persona was served 2xx on the same route template. `[]` when none.
    */
   readonly observedDenialsOf: (lead: StoredVerificationLead) => readonly ObservedDenialFact[]
   /** The host-sanitized operator `roleLabel` of a persona handle (`personaLabelOf`); `null` = none / withheld. */
@@ -278,7 +278,10 @@ async function spanClaimGated(
       {
         violationCase: reply.violationCase,
         steelmanDefense: reply.steelmanDefense,
+        platformGlobalAuthority: reply.platformGlobalAuthority,
+        executedBranchData: reply.executedBranchData,
         executedBranchPolicy: reply.executedBranchPolicy,
+        restrictionBasis: reply.restrictionBasis,
         citedSpans: verdict.citedSpans.map(({ path, startLine, endLine, text }) => ({
           path,
           startLine,

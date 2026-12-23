@@ -17,7 +17,7 @@
  *   - once the pass wall enters its wrap-up window (`tier2WrapUpNoticeOf`), ONE `[host notice]` user message is
  *     appended (earlier turns untouched) asking for `submit_verdict` now; no turn count is ever capped.
  * Each case file also carries the run's host-recorded same-origin observed denials (`judged-observed-denials.ts`: the
- * probe actor refused 401/403/404 on a sibling route where another persona was served 2xx; raw broker facts only).
+ * probe actor refused 401/403 on a sibling route an object another persona was served 2xx; raw broker facts only).
  * Phase 2 starts on a fresh run provider circuit (Phase 1's cooldowns are not inherited) and its stall-credited horizon
  * is hard-stopped at the pass wall, so no provider wait can outlive `maxWallMs`. Each lead settles on its own: a lead
  * still arguing at the wall never erases a sibling's persisted verdict.
@@ -220,6 +220,8 @@ const abstainDetailOf = ({ lead, assessment, reply }: LeadAbstention): Record<st
   packetSha256: assessment.packetSha256,
   label: reply?.label ?? null,
   violationCase: reply?.violationCase ?? null,
+  platformGlobalAuthority: reply?.platformGlobalAuthority ?? null,
+  executedBranchData: reply?.executedBranchData ?? null,
   executedBranchPolicy: reply?.executedBranchPolicy ?? null,
   restrictionBasis: reply?.restrictionBasis ?? null,
   steelmanDefense: reply?.steelmanDefense ?? null,
@@ -362,6 +364,8 @@ export function startTier2JudgedPass(
       operation: verdict.operation,
       packetSha256: verdict.packetSha256,
       violationCase: verdict.violationCase,
+      platformGlobalAuthority: verdict.platformGlobalAuthority,
+      executedBranchData: verdict.executedBranchData,
       executedBranchPolicy: verdict.executedBranchPolicy,
       restrictionBasis: verdict.restrictionBasis,
       ciExitPolicy: verdict.ciExitPolicy,

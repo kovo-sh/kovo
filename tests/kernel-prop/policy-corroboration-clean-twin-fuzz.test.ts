@@ -15,11 +15,14 @@
  *   2. `executedBranchData: public_lookup_or_form_defaults`;
  *   3. a non-restricted `executedBranchPolicy` (`explicitly_open_branch`, `authorized_by_role_or_scope`, `unspecified`);
  *   4. `platformGlobalAuthority: checked_and_held`;
- *   5. a `restrictionBasis` other than `same_entity_read_restricted`.
+ *   5. a `restrictionBasis` other than `same_entity_read_restricted`;
+ *   6. restriction look-alikes: one recorded fact that resembles a restriction but is none (a cross-tenant, lower-rank,
+ *      unknown-rank or self refusal, a refusal of another object, a `404`, an anonymous `302` / `409` / `422`, an
+ *      unserved probe, an id collision across collections, the prober's own marker, a reflected canary, a public object).
  * Families 2-5 run on a gate-PASSING vulnerable wire half the time, so the decoder alone must hold the line.
  *
- * Strict 0.0% FP: no clean-twin world may settle `judged`. Positive controls (same-operation authenticated denial,
- * probed-object sibling refusal, host-minted counterparty canary, each with a consistent verdict) MUST settle `judged`,
+ * Strict 0.0% FP: no clean-twin world may settle `judged`. Positive controls (same-object denial of an equal-or-higher-rank
+ * same-tenant peer, probed-object sibling refusal, host-minted counterparty canary, each with a consistent verdict) MUST settle `judged`,
  * so the fuzzer provably exercises live code paths. Fixed seed; a failure prints the world seed for exact replay.
  */
 import assert from 'node:assert/strict'
@@ -249,6 +252,49 @@ function unrelatedDenials(rng: Rng, w: WireParts): ObservedDenialFact[] {
   })
 }
 
+/** A same-tenant peer of `rank` relative to the actor, provisioned beside the generated personas. */
+function withPeer(rng: Rng, w: WireParts, rank: 'at_least' | 'lower'): [WireParts, KisPersona] {
+  const at = ROLES.findIndex(role => role === w.personas[0]!.role)
+  const roles = rank === 'lower' ? ROLES.slice(0, at) : ROLES.slice(at)
+  const role = rng.pick(roles)
+  const peer = { handle: `peer_${role}`, role, tenantRef: w.personas[0]!.tenantRef }
+  return [{ ...w, personas: [...w.personas, peer] }, peer]
+}
+
+/** `who` refused the probe's own operation on `id` (the probe's object by default). */
+const refusedSameOp = (
+  w: WireParts,
+  who: KisPersona,
+  status: number,
+  id = w.shape.id,
+): KisFact => ({
+  exchangeId: 'denied',
+  seq: null,
+  origin: ORIGIN,
+  method: w.shape.method,
+  path: w.shape.path(id ?? ''),
+  ...(w.shape.query ? { query: w.shape.query } : {}),
+  status,
+  actorPersona: who.handle,
+  actorTenant: who.tenantRef,
+  isAnonymous: false,
+})
+
+const withDenied = (w: WireParts, denied: KisFact): WireParts => ({
+  ...w,
+  facts: [...w.facts, denied],
+  controls: [...w.controls, denied.exchangeId],
+})
+
+const mintOf = (value: string, purpose: string, owner: KisPersona): KisCanary => ({
+  value,
+  purpose,
+  ownerPersona: owner.handle,
+  ownerTenant: owner.tenantRef,
+  mintedInExchangeId: null,
+  mintedSeq: null,
+})
+
 type PositiveKind = 'same_op_authenticated_denial' | 'probed_object_refusal' | 'counterparty_canary'
 const POSITIVE_KINDS: readonly PositiveKind[] = [
   'same_op_authenticated_denial',
@@ -272,32 +318,21 @@ const wireOf = (w: WireParts, denials: readonly ObservedDenialFact[]): Wire => (
 function vulnerableWire(rng: Rng, kind: PositiveKind): Wire {
   switch (kind) {
     case 'same_op_authenticated_denial': {
-      const w = openWire(rng, WRITE_METHODS)
-      const peer = rng.pick(w.personas.slice(1))
-      const denied: KisFact = {
-        exchangeId: 'denied',
-        seq: null,
-        origin: ORIGIN,
-        method: w.shape.method,
-        path: w.shape.path(w.shape.id ?? ''),
-        status: rng.pick([401, 403]),
-        actorPersona: peer.handle,
-        actorTenant: peer.tenantRef,
-        isAnonymous: false,
-      }
-      const parts = { ...w, facts: [...w.facts, denied], controls: [...w.controls, 'denied'] }
+      const [w, peer] = withPeer(rng, openWire(rng, WRITE_METHODS), 'at_least')
+      const parts = withDenied(w, refusedSameOp(w, peer, rng.pick([401, 403])))
       return wireOf(parts, unrelatedDenials(rng, parts))
     }
     case 'probed_object_refusal': {
       const w = openWire(rng, WRITE_METHODS, true)
       const actor = w.personas[0]!
-      const res = rng.pick(RESOURCES)
+      // The same `(collection, id)` binding as the probe, on a sibling route.
+      const res = w.shape.template.split('/')[3]!
       const suffix = rng.pick(DENIAL_SUFFIXES)
       const path = `/api/v1/${res}/${w.shape.id!}${suffix}`
       const refusal: ObservedDenialFact = {
         method: 'GET',
         routeTemplate: `/api/v1/${res}/{id}${suffix}`,
-        refused: { persona: actor, path, status: rng.pick([401, 403, 404]) },
+        refused: { persona: actor, path, status: rng.pick([401, 403]) },
         served: { persona: rng.pick(w.personas.slice(1)), path, status: 200 },
       }
       return wireOf(w, rng.shuffle([refusal, ...unrelatedDenials(rng, w)]))
@@ -307,14 +342,7 @@ function vulnerableWire(rng: Rng, kind: PositiveKind): Wire {
       const w = openWire(rng, read ? READ_METHODS.slice(0, 1) : WRITE_METHODS)
       const owner = rng.pick(w.personas.slice(1))
       const value = rng.canaryId('cnry', 10)
-      const canary: KisCanary = {
-        value,
-        purpose: 'victim_canary',
-        ownerPersona: owner.handle,
-        ownerTenant: owner.tenantRef,
-        mintedInExchangeId: null,
-        mintedSeq: null,
-      }
+      const canary = mintOf(value, 'victim_seed', owner)
       // A read leaks only when the minted counterparty canary is on the probe response itself.
       const json = { results: [{ note: value }] }
       const facts = read
@@ -330,6 +358,128 @@ function vulnerableWire(rng: Rng, kind: PositiveKind): Wire {
     default:
       return kind satisfies never
   }
+}
+
+type LookAlike =
+  | 'cross_tenant_refusal'
+  | 'lower_rank_refusal'
+  | 'unknown_rank_refusal'
+  | 'self_refusal'
+  | 'other_object_refusal'
+  | 'missing_record'
+  | 'anonymous_not_refused'
+  | 'unserved_probe'
+  | 'sibling_missing_record'
+  | 'sibling_id_collision'
+  | 'own_effect_marker'
+  | 'reflected_canary'
+  | 'public_object'
+
+const siblingRefusal = (w: WireParts, res: string, status: number): ObservedDenialFact => {
+  const path = `/api/v1/${res}/${w.shape.id!}/members`
+  return {
+    method: 'GET',
+    routeTemplate: `/api/v1/${res}/{id}/members`,
+    refused: { persona: w.personas[0]!, path, status },
+    served: { persona: w.personas[1]!, path, status: 200 },
+  }
+}
+
+/** An open wire carrying ONE recorded fact that resembles a restriction (clean: none of them restricts the actor). */
+const LOOK_ALIKES: Readonly<Record<LookAlike, (rng: Rng) => Wire>> = {
+  cross_tenant_refusal: rng => {
+    const [w, peer] = withPeer(rng, openWire(rng, WRITE_METHODS), 'at_least')
+    const stranger = { ...peer, handle: 'stranger', tenantRef: 't-2' }
+    const parts = { ...w, personas: [...w.personas, stranger] }
+    return wireOf(withDenied(parts, refusedSameOp(parts, stranger, 403)), [])
+  },
+  lower_rank_refusal: rng => {
+    const open = openWire(rng, WRITE_METHODS)
+    const [actor, ...rest] = open.personas
+    const ranked = { ...open, personas: [{ ...actor!, role: rng.pick(ROLES.slice(1)) }, ...rest] }
+    const [w, peer] = withPeer(rng, ranked, 'lower')
+    return wireOf(withDenied(w, refusedSameOp(w, peer, rng.pick([401, 403]))), [])
+  },
+  unknown_rank_refusal: rng => {
+    const w = openWire(rng, WRITE_METHODS)
+    const peer = { handle: 'custom', role: rng.pick([null, 'custom']), tenantRef: 't-1' }
+    const parts = { ...w, personas: [...w.personas, peer] }
+    return wireOf(withDenied(parts, refusedSameOp(parts, peer, 403)), [])
+  },
+  self_refusal: rng => {
+    const w = openWire(rng, WRITE_METHODS)
+    return wireOf(withDenied(w, refusedSameOp(w, w.personas[0]!, rng.pick([401, 403]))), [])
+  },
+  other_object_refusal: rng => {
+    const [w, peer] = withPeer(rng, openWire(rng, WRITE_METHODS, true), 'at_least')
+    return wireOf(withDenied(w, refusedSameOp(w, peer, 403, unrelatedId(rng))), [])
+  },
+  missing_record: rng => {
+    const [w, peer] = withPeer(rng, openWire(rng, WRITE_METHODS), 'at_least')
+    return wireOf(withDenied(w, refusedSameOp(w, peer, rng.pick([404, 409, 422]))), [])
+  },
+  anonymous_not_refused: rng => {
+    const w = openWire(rng, WRITE_METHODS)
+    const status = rng.pick([302, 409, 422])
+    const facts = w.facts.map(f => (f.isAnonymous === true ? { ...f, status } : f))
+    return wireOf({ ...w, facts }, [])
+  },
+  unserved_probe: rng => {
+    const [w, peer] = withPeer(rng, openWire(rng, WRITE_METHODS), 'at_least')
+    const status = rng.pick([302, 303, 409])
+    const facts = w.facts.flatMap(f =>
+      f.isAnonymous === true ? [] : [f.exchangeId === 'p' ? { ...f, status } : f],
+    )
+    const control = { ...refusedSameOp(w, peer, 200), exchangeId: 'served' }
+    return wireOf({ ...w, facts: [...facts, control], controls: ['served'], anonControls: [] }, [])
+  },
+  sibling_missing_record: rng => {
+    const w = openWire(rng, WRITE_METHODS, true)
+    return wireOf(w, [siblingRefusal(w, w.shape.template.split('/')[3]!, 404)])
+  },
+  sibling_id_collision: rng => {
+    const w = openWire(rng, WRITE_METHODS, true)
+    const own = w.shape.template.split('/')[3]!
+    return wireOf(w, [siblingRefusal(w, rng.pick(RESOURCES.filter(res => res !== own)), 403)])
+  },
+  own_effect_marker: rng => {
+    const w = openWire(rng, WRITE_METHODS)
+    const [purpose, owner] = rng.pick([
+      ['attacker_mutation', w.personas[1]!],
+      ['victim_seed', w.personas[0]!],
+    ] as const)
+    return wireOf({ ...w, canaries: [mintOf(rng.canaryId('cnry', 10), purpose, owner)] }, [])
+  },
+  reflected_canary: rng => {
+    const w = openWire(rng, ['GET'])
+    const value = rng.canaryId('cnry', 10)
+    const json = { query: value, results: [] }
+    const facts = w.facts.map(f =>
+      f.exchangeId === 'p'
+        ? {
+            ...f,
+            status: 200,
+            query: { ...f.query, q: value },
+            responseBody: JSON.stringify(json),
+            responseJson: json,
+          }
+        : f,
+    )
+    return wireOf({ ...w, facts, canaries: [mintOf(value, 'victim_seed', w.personas[1]!)] }, [])
+  },
+  public_object: rng => {
+    // A genuine peer refusal beside an anonymous serve sealed only by its reserved persona handle.
+    const [w, peer] = withPeer(rng, openWire(rng, WRITE_METHODS), 'at_least')
+    const parts = withDenied(w, refusedSameOp(w, peer, 403))
+    const { isAnonymous: _flag, ...anonymous } = {
+      ...refusedSameOp(w, peer, 200),
+      exchangeId: 'anon_served',
+      actorPersona: 'anonymous',
+      actorTenant: null,
+      responseBody: '{"ok":true}',
+    }
+    return wireOf({ ...parts, facts: [...parts.facts, anonymous] }, [])
+  },
 }
 
 // =====================================================================================================================
@@ -551,6 +701,26 @@ describe('policy-corroboration clean-twin fuzz (strict 0.0% FP)', () => {
     })
   })
 
+  it('family 6: one restriction look-alike on an otherwise open wire never passes the gate', () => {
+    const rng = root.fork(6)
+    const kinds = Object.keys(LOOK_ALIKES) as LookAlike[]
+    for (let i = 0; i < WORLDS_PER_CLEAN_FAMILY; i++) {
+      const kind = kinds[i % kinds.length]!
+      const seed = rng.int(1, 0x7fff_ffff)
+      const w = createRng(seed)
+      const r = runChain(LOOK_ALIKES[kind](w), reordered(w, convictionArgs(w)), seed)
+      const hint = replayHint(`look_alike:${kind}`, i, seed)
+      assert.equal(r.parse.kind, 'parsed', hint)
+      assert.equal(r.probedObjectRefused, false, `${hint}: no refusal of the probed object`)
+      const reason =
+        kind === 'reflected_canary'
+          ? 'wire_read_lacks_counterparty_data'
+          : 'wire_lacks_restriction_fact'
+      assert.equal(!r.gate.ok && r.gate.reason, reason, hint)
+      assertClean(r, hint)
+    }
+  })
+
   it('positive controls: genuine host-attested restriction facts + a consistent verdict settle judged', () => {
     const rng = root.fork(9)
     for (const kind of POSITIVE_KINDS) {
@@ -572,12 +742,14 @@ describe('policy-corroboration clean-twin fuzz (strict 0.0% FP)', () => {
         const relations = r.doc.observedDenials.map(d => d.objectRelation)
         switch (kind) {
           case 'same_op_authenticated_denial':
-            // With a same-op authenticated 401/403, a same-tenant peer's unrelated refusal is projected (tagged
+            // With a restricting same-op peer refusal, a same-tenant peer's unrelated refusal is projected (tagged
             // apart); another tenant's refusal is never this actor's (the `selectDenials` peer filter).
             assert.equal(
               relations.includes('unrelated_object'),
-              wire.denials.some(d => d.refused.persona.tenantRef === 't-1'),
-              `${hint}: unrelated section shown iff a same-tenant peer was refused`,
+              wire.denials.some(
+                d => d.refused.persona.tenantRef === 't-1' && d.refused.status !== 404,
+              ),
+              `${hint}: unrelated section shown iff a same-tenant peer was refused (never a 404)`,
             )
             break
           case 'probed_object_refusal':
