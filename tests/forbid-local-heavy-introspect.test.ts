@@ -6,7 +6,13 @@ const PARKED_POOL = JSON.stringify({ nodes: [{ name: 'local', disabled: true }, 
 
 const runGuard = (args: readonly string[]) => {
   const env: NodeJS.ProcessEnv = { ...process.env, KOVO_COMPUTE_POOL: PARKED_POOL }
-  for (const k of ['NODE_TEST_CONTEXT', 'KOVO_POOL_REMOTE', 'KOVO_ALLOW_LOCAL_HEAVY', 'KOVO_POOL_OFF', 'CI'])
+  for (const k of [
+    'NODE_TEST_CONTEXT',
+    'KOVO_POOL_REMOTE',
+    'KOVO_ALLOW_LOCAL_HEAVY',
+    'KOVO_POOL_OFF',
+    'CI',
+  ])
     delete env[k]
   return spawnSync(
     process.execPath,
