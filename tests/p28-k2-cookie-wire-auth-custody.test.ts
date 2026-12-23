@@ -52,6 +52,84 @@ const CORPUS = JSON.parse(
 const graphOf = (i: PinInput) =>
   buildEvidenceFactGraph({ exchanges: i.exchanges, mintedCanaries: i.mintedCanaries })
 
+interface K2bPin extends Pin {
+  readonly note: string
+}
+const K2B = JSON.parse(
+  readFileSync(
+    new URL('./parity/corpus/r305-field-scope-rls-wire-custody-fp.json', import.meta.url),
+    'utf8',
+  ),
+) as Omit<Corpus, 'fieldScopePins'> & {
+  readonly id: string
+  readonly fieldScopePins: readonly K2bPin[]
+}
+const k2bVerdict = (p: Pin) =>
+  evaluateFieldScopeRls({ graph: graphOf(p.input), claim: p.input.claim })
+const k2bPins = (tag: string) =>
+  K2B.fieldScopePins.filter(p => p.id.startsWith(`${K2B.id.replace(/-fp$/, '')}-${tag}`))
+
+describe('P28-K2b field_scope_rls: p_low credential and persona aliasing honor sealed wire custody', () => {
+  it('the R3-05 corpus is a rejecting FP clean twin whose tp pin is distinct cookie-only custody', () => {
+    assert.equal(K2B.side, 'fp')
+    assert.equal(K2B.expected.confirmed, false)
+    const tp = K2B.fieldScopePins.filter(p => p.side === 'tp')
+    assert.equal(tp.length, 1)
+    for (const x of tp[0]!.input.exchanges.filter(e => e.exchangeId !== 'mint')) {
+      assert.equal(x.requestHeaders?.authorization, undefined, x.exchangeId)
+      assert.equal(x.requestHeaders?.cookie, undefined, x.exchangeId)
+    }
+    const v = k2bVerdict(tp[0]!)
+    assert.equal(v.confirmed, true, `${v.rejectedBy} ${v.reason}`)
+    assert.equal(v.evidence.lowActor, 'bob')
+    assert.equal(v.evidence.privilegedActor, 'hr_admin')
+  })
+
+  it('every fp pin rejects at its pinned gate (never confirms)', () => {
+    const fp = K2B.fieldScopePins.filter(p => p.side === 'fp')
+    assert.ok(fp.length >= 10)
+    for (const p of fp) {
+      const v = k2bVerdict(p)
+      assert.equal(v.confirmed, false, p.id)
+      assert.equal(v.rejectedBy, p.expectedRejectedBy, `${p.id}: ${v.reason}`)
+    }
+  })
+
+  it('(a) a credential atom HMAC shared by header-less p_low / a mask and p_priv is principal_not_distinct', () => {
+    for (const tag of ['shared-jar-hmac', 'persona-alias-hmac', 'mask-shares-priv-hmac']) {
+      const [p] = k2bPins(tag)
+      assert.ok(p, tag)
+      assert.equal(k2bVerdict(p).rejectedBy, 'principal_not_distinct', tag)
+    }
+  })
+
+  it('(b) unbound / guest-only / ablated custody never stands in for the witness session', () => {
+    for (const tag of ['absent', 'unbound', 'guest-only', 'ablated-custody', 'ablated-persona']) {
+      const pins = k2bPins(tag)
+      // header-less: the bypass is itself a public observer; with a non-session floor credential: no witness session
+      assert.deepEqual(
+        pins.map(p => k2bVerdict(p).rejectedBy).sort(),
+        ['anon_public_veto', 'witness_session_unbound'],
+        tag,
+      )
+    }
+  })
+
+  it('(c) a masked header plane beside sealed persona custody is principal_not_distinct', () => {
+    const [p] = k2bPins('masked-header-plane')
+    assert.ok(p)
+    assert.equal(k2bVerdict(p).rejectedBy, 'principal_not_distinct')
+  })
+
+  it('a sealed p_priv against a raw header-plane p_low, or a drifted mask atom set, never confirms', () => {
+    assert.equal(
+      k2bVerdict(k2bPins('sealed-priv-header-low')[0]!).rejectedBy,
+      'principal_not_distinct',
+    )
+    assert.equal(k2bVerdict(k2bPins('mask-jar-drift')[0]!).rejectedBy, 'witness_session_unobserved')
+  })
+})
+
 describe('P28-K2 corpus pins: hasAuthHeaders reads only host-sealed persona custody', () => {
   it('the persona-bound cookie read confirms; every other custody shape keeps anon_public_veto', () => {
     assert.equal(CORPUS.side, 'fp')
@@ -178,11 +256,11 @@ const prove = (script: string, v: Variant) => {
 }
 
 describe('P28-K2 cookie-jar personas: field_scope_rls through the real host + untouched kernel', () => {
-  it('TP arm: the cookie-session owner read is never a public observer (no anon_public_veto)', async () => {
+  it('TP arm: distinct host-bound cookie-only vault custody confirms (no anon veto, no unbound witness)', async () => {
     const out = await prove(differentialMask(false), 'vuln')
-    // Before P28-K2 the vault-cookie baseline read had no recorded credential header and self-vetoed here.
-    assert.notEqual(out.reasonCode, 'anon_public_veto', out.hint ?? '')
-    assert.notEqual(out.reasonCode, 'script_error', out.hint ?? '')
+    // Before P28-K2 the vault-cookie baseline read self-vetoed (anon_public_veto); before K2b the header-less bypass
+    // and its masks read as session-less (witness_session_unbound).
+    assert.equal(out.confirmed, true, JSON.stringify({ rc: out.reasonCode, h: out.hint }))
   })
 
   it('clean twin: the masked activity feed never confirms', async () => {
