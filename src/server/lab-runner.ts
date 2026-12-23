@@ -586,7 +586,7 @@ export class LabRunner extends LabRunnerBase {
       forwarder = proxy.server
       trackForwarderSockets(proxy.server)
       const origin = `http://127.0.0.1:${proxy.port}`
-      const baseUrls: Record<string, string> = { [primaryService.name]: origin, primary: origin }
+      const baseUrls: Record<string, string> = Object.assign(Object.create(null), { [primaryService.name]: origin, primary: origin })
 
       this.launchProfiles.set(params.runId, {
         ...(params.fsSentinelMount ? { fsSentinelMount: params.fsSentinelMount } : {}),

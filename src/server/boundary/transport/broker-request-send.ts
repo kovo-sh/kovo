@@ -158,13 +158,13 @@ export function factRequestHeadersWithDeclaredRouting(
 ): Record<string, string> {
   const wire = new Map<string, string>()
   for (const [k, v] of Object.entries(scrubbedWireHeaders ?? {})) wire.set(k.toLowerCase(), v)
-  const out: Record<string, string> = { ...sentHeaders }
+  const out = new Map(Object.entries(sentHeaders ?? {}))
   for (const [lower, value] of declaredReplayRouting(routingHeaders)) {
     if (wire.get(lower) !== value) continue
-    for (const k of Object.keys(out)) if (k.toLowerCase() === lower) delete out[k]
-    out[lower] = value
+    for (const k of [...out.keys()]) if (k.toLowerCase() === lower) out.delete(k)
+    out.set(lower, value)
   }
-  return out
+  return Object.fromEntries(out)
 }
 
 /**

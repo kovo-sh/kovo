@@ -127,20 +127,19 @@ export const h2UnavailableCodes: ReadonlySet<string> = new Set([
 ])
 
 export function h2Headers(url: URL, method: string, headers: HeaderBag): OutgoingHttpHeaders {
-  const out: OutgoingHttpHeaders = {
+  const normalized = canonicalizeUniqueHeaders({ ...(headers ?? {}) }, 'HTTP/2 headers')
+  // Connection-specific fields (and every name `Connection` nominates) are illegal on HTTP/2 (RFC 9113 §8.2.2).
+  const nominated = connectionNominated(normalized)
+  const fields = Object.entries(normalized).filter(
+    ([k, v]) => !k.startsWith(':') && h2RequestFieldAllowed(k, String(v)) && !nominated.has(k),
+  )
+  return {
     ':method': method,
     ':scheme': url.protocol.replace(':', ''),
     ':authority': url.host,
     ':path': rawWirePathOf(url) ?? `${url.pathname}${url.search}`,
+    ...Object.fromEntries(fields),
   }
-  const normalized = canonicalizeUniqueHeaders({ ...(headers ?? {}) }, 'HTTP/2 headers')
-  // Connection-specific fields (and every name `Connection` nominates) are illegal on HTTP/2 (RFC 9113 §8.2.2).
-  const nominated = connectionNominated(normalized)
-  for (const [k, v] of Object.entries(normalized)) {
-    if (k.startsWith(':') || !h2RequestFieldAllowed(k, String(v)) || nominated.has(k)) continue
-    out[k] = v
-  }
-  return out
 }
 
 /**
