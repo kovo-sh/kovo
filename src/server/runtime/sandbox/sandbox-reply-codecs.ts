@@ -114,5 +114,7 @@ export function decodeComputeTaskReply(raw: unknown, taskId: string): ComputeTas
   if (raw.ok === true) return { kind: 'ok', result: raw.result }
   if (raw.ok !== false) return { kind: 'malformed', reason: 'missing_ok_flag' }
   const error = decodeComputeError(raw.error)
-  return error === null ? { kind: 'malformed', reason: 'malformed_error' } : { kind: 'error', error }
+  return error === null
+    ? { kind: 'malformed', reason: 'malformed_error' }
+    : { kind: 'error', error }
 }

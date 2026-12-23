@@ -68,7 +68,10 @@ describe('F4 / F5: private-field custody brands', () => {
     const descriptors = Object.getOwnPropertyDescriptors(genuine)
     const clone = Object.create(Object.getPrototypeOf(genuine), {
       ...descriptors,
-      receipt: { ...descriptors.receipt, value: { ...genuine.receipt, exchangeIds: ['ex-forged'] } },
+      receipt: {
+        ...descriptors.receipt,
+        value: { ...genuine.receipt, exchangeIds: ['ex-forged'] },
+      },
     })
     assert.equal(isHostEvidence(clone), false)
     assert.equal(isHostEvidence({ ...genuine }), false)
@@ -93,7 +96,12 @@ const signedRead = (phase: DbSnapshotPhase, rows: readonly DbRowObservation[]) =
       span: { startOrder: 1, endOrder: 2 },
       catalogDigest: 'b'.repeat(64),
       tables: ['notes'],
-      capture: { kind: 'complete', rows, rowCount: rows.length, digest: computeDbSnapshotDigest(rows) },
+      capture: {
+        kind: 'complete',
+        rows,
+        rowCount: rows.length,
+        digest: computeDbSnapshotDigest(rows),
+      },
     },
     ROUND_KEY,
   )

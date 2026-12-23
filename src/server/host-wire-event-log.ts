@@ -14,6 +14,7 @@
  * `wire_event_log.recorded.browser_sink`, `egress.ws.wire_frames_recorded`. `dispose()` releases all run state.
  */
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
+import { isSha256Hex } from './host-db-snapshot-log.ts'
 import type { WsCredentialAttestation } from './boundary/transport/broker-ws-plane1-custody.ts'
 import type { HostTick, StreamHorizon } from './core/http/stream-horizon.ts'
 import {
@@ -157,9 +158,6 @@ export function wireDigest(bytes: Uint8Array | string): string {
 }
 
 /** Run-scoped, HMAC-sealed, single-axis wire event log (module doc). */
-/** The canonical HMAC-SHA256 seal spelling `createHmac(...).digest('hex')` emits (64 lowercase hex digits). */
-const CANONICAL_SEAL_HEX_RE = /^[0-9a-f]{64}$/
-
 export class HostWireEventLog {
   readonly runId: string
   readonly epoch: WireEventEpoch
@@ -240,7 +238,7 @@ export class HostWireEventLog {
   verifyEventSeal(event: WireEvent): boolean {
     const { seal, ...body } = event
     // Audit 16 D8: `Buffer.from(hex)` stops at the first non-hex pair, so only the canonical spelling decodes.
-    if (typeof seal !== 'string' || !CANONICAL_SEAL_HEX_RE.test(seal)) return false
+    if (typeof seal !== 'string' || !isSha256Hex(seal)) return false
     const expected = Buffer.from(this.#sealOf(body), 'hex')
     const actual = Buffer.from(seal, 'hex')
     return actual.length === expected.length && timingSafeEqual(actual, expected)
