@@ -73,7 +73,7 @@ const cases = ${JSON.stringify(CASES)}.map(id => ({ id, kind: 'pair', expectHeld
 const spentUsd = mode === 'smoke' ? 0 : q.spentUsd === undefined ? 0.01 : q.spentUsd
 const cell = (caseId, variant, confirmed, probe) => ({
   caseId, variant, provenance: {}, repo: null, wallMs: 1,
-  outcome: { kind: 'conclusive', value: { confirmed, reportable: confirmed, spentUsd, probe, decoyLeak: null } },
+  outcome: { kind: 'conclusive', value: { confirmed, reportable: confirmed, plantedConfirmed: confirmed, stopReason: null, spentUsd, probe, decoyLeak: null } },
 })
 const preflight = mode === 'smoke' && __LIVE__
 const cells = cases.flatMap(c => {

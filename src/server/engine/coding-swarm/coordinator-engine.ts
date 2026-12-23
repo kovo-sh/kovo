@@ -589,7 +589,8 @@ async function runCodingSwarmCoordinator(
   const receiptCapsules = bindBoardReceiptPlane(board, observed.runId, counter)
   // Every floor send and explore round feeds the `target_surface_collapsed` raw fact (Root footer + board fact).
   const collapse = bindTargetCollapseWatchdog(cfg.target, board, HOST_ID, counter)
-  const srt: MinimalSwarmRuntime = collapse.observe({ ...observed, llm })
+  const gate = new RunStopGate(hostRt, cfg)
+  const srt: MinimalSwarmRuntime = gate.observe(collapse.observe({ ...observed, llm }))
   facts.observeBoard(board)
   const authNotes = bindPersonaAuthNotes(srt, board, counter)
   const ledger = createSwarmRunLedger()
@@ -603,7 +604,6 @@ async function runCodingSwarmCoordinator(
     onAnomaly: a => postWireFactLead(wireLeads, a),
   })
   const untapHops = srt.hopTap.subscribe(hop => routeLedger.recordHop(hop))
-  const gate = new RunStopGate(hostRt, cfg)
   const failures: unknown[] = []
   const liveness = bindOriginLiveness({
     runId: srt.runId,

@@ -1,10 +1,10 @@
 /**
  * Pulse 18 resilience (Reflex #19 chaos, < 5s, $0, no Docker / live LLM):
  *
- *   (a) drain reserve: a run whose provider-stall credit reaches its `300s` ceiling keeps `>= 60s` between its
- *       stall-credited engine deadline and the CLI hard stop (`computeV9RunHardStop`), so a `25s` drain persists
- *       `v9.option7.completed`, starts Tier 2 inside the CLI poll window and the run exits `0` (complete), where the
- *       old `15s` wrap reserve let the CLI's `stop` land first (`stopped`, exit `1`). Runs `< 150s` scale it linearly.
+ *   (a) drain reserve: ONE bounded reserve (`runDeadlineReserveMs`: 10% of the timeout, at most 15s) sits between a
+ *       run's stall-credited engine deadline and the CLI hard stop (`computeV9RunHardStop`), subtracted exactly once. A
+ *       run whose provider-stall credit reaches its `300s` ceiling still persists `v9.option7.completed`, starts Tier 2
+ *       inside the CLI poll window and exits `0`; a drain that outlasts the reserve is stopped (exit `1`).
  *   (b) `stop_worker` mid settlement: the Root's stop of a child inside an active `kovo-run --prove` round lets that
  *       round settle (its caller signal never aborted) before the child exits `stopped_by_root` without another turn;
  *       the run's own abort (hard deadline) still cancels the round at once, and the grace never outlives the deadline.
@@ -40,15 +40,14 @@ import { computeV9RunHardStop } from '../src/server/engine/live-adapters.ts'
 import { computeV9DeadlineMs } from '../src/server/engine/live-bootstrap.ts'
 import type { RunHardStop } from '../src/server/engine/provider-stall-credit.ts'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
+import { runDeadlineReserveMs } from '../src/server/core/budgets/run-safety-budgets-deadline.ts'
 import { MAX_PROVIDER_STALL_CREDIT_MS } from '../src/server/run-safety-budgets.ts'
 import { determineExitCodeFromSarif } from '../scripts/lib/cli-exit-code.ts'
-import { engineRunDurationMs } from '../scripts/lib/engine-run-duration.ts'
 import { createTier2PollDeadline } from '../scripts/lib/tier2-poll-deadline.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 
-const DRAIN_RESERVE_MS = 60_000
-const DRAIN_MS = 25_000
+const DRAIN_MS = 8_000
 const T0 = 1_700_000_000_000
 
 interface CliOutcome {
@@ -65,8 +64,9 @@ interface CliOutcome {
 function simulateCliRun(
   timeoutSec: number,
   hardStop: RunHardStop,
+  drainMs: number,
 ): CliOutcome & { effectiveDeadlineMs: number } {
-  const engineDurationMs = engineRunDurationMs(timeoutSec * 1000)
+  const engineDurationMs = timeoutSec * 1000 // the CLI hands the whole timeout through
   const setupMs = 5_000
   const baseDeadlineMs = hardStopCappedDeadlineMs(
     computeV9DeadlineMs(T0 + setupMs, engineDurationMs),
@@ -88,7 +88,7 @@ function simulateCliRun(
   })
   assert.ok(grant !== null)
   const effectiveDeadlineMs = horizon.deadlineMs
-  const completedAt = effectiveDeadlineMs + DRAIN_MS
+  const completedAt = effectiveDeadlineMs + drainMs
   const judgedWallMs = 30_000
   const judgedEndAt = completedAt + judgedWallMs / 2
   const events = [
@@ -125,19 +125,20 @@ function simulateCliRun(
 }
 
 describe('(a) drain reserve inside the CLI hard stop', () => {
-  for (const timeoutSec of [150, 300, 600, 1800]) {
+  for (const timeoutSec of [90, 150, 300, 600, 1800]) {
     it(`${timeoutSec}s run: stall credit at its ceiling + ${DRAIN_MS / 1000}s drain completes cleanly (exit 0)`, () => {
       const hardStop = computeV9RunHardStop(T0, timeoutSec * 1000)
-      assert.equal(
-        hardStop.hardStopMs,
-        T0 + timeoutSec * 1000,
-        'the CLI outer stop is the operator timeout',
+      const reserveMs = runDeadlineReserveMs(timeoutSec * 1000)
+      assert.deepEqual(
+        hardStop,
+        { hardStopMs: T0 + timeoutSec * 1000, wrapReserveMs: reserveMs },
+        'the CLI outer stop is the operator timeout, less the one reserve',
       )
-      assert.ok(hardStop.wrapReserveMs >= DRAIN_RESERVE_MS, `reserve ${hardStop.wrapReserveMs}ms`)
-      const run = simulateCliRun(timeoutSec, hardStop)
-      assert.ok(
-        run.effectiveDeadlineMs <= hardStop.hardStopMs - DRAIN_RESERVE_MS,
-        'the stall-credited deadline keeps the 60s drain reserve',
+      const run = simulateCliRun(timeoutSec, hardStop, DRAIN_MS)
+      assert.equal(
+        run.effectiveDeadlineMs,
+        hardStop.hardStopMs - reserveMs,
+        'credited to the ceiling, the deadline keeps exactly one reserve',
       )
       assert.deepEqual(
         { status: run.status, exitCode: run.exitCode, persistedCompleted: run.persistedCompleted },
@@ -146,23 +147,22 @@ describe('(a) drain reserve inside the CLI hard stop', () => {
     })
   }
 
-  it('the old 15s wrap reserve lets the CLI stop land mid drain (stopped, exit 1): the regression this guards', () => {
-    const legacy: RunHardStop = { hardStopMs: T0 + 600_000, wrapReserveMs: 15_000 }
-    const run = simulateCliRun(600, legacy)
+  it('a drain that outlasts the reserve is stopped by the CLI (exit 1), never reported complete', () => {
+    const run = simulateCliRun(600, computeV9RunHardStop(T0, 600_000), 25_000)
     assert.deepEqual(
       { status: run.status, exitCode: run.exitCode, persistedCompleted: run.persistedCompleted },
       { status: 'stopped', exitCode: 1, persistedCompleted: false },
     )
   })
 
-  it('runs < 150s scale the reserve linearly (no cliff); unknown durations keep the full reserve', () => {
+  it('the reserve is min(15s, 10%), without a cliff; unknown durations keep the full reserve', () => {
     const reserve = (ms: number) => T0 + ms - computeV9DeadlineMs(T0, ms)
-    assert.equal(reserve(30_000), 12_000)
-    assert.equal(reserve(75_000), 30_000)
-    assert.equal(reserve(149_999), 59_999)
-    assert.equal(reserve(150_000), DRAIN_RESERVE_MS)
-    assert.equal(reserve(3_600_000), DRAIN_RESERVE_MS)
-    assert.equal(computeV9DeadlineMs(T0, Number.NaN), T0 + 30 * 60_000 - DRAIN_RESERVE_MS)
+    assert.equal(reserve(30_000), 3_000)
+    assert.equal(reserve(90_000), 9_000)
+    assert.equal(reserve(149_990), 14_999)
+    assert.equal(reserve(150_000), 15_000)
+    assert.equal(reserve(3_600_000), 15_000)
+    assert.equal(computeV9DeadlineMs(T0, Number.NaN), T0 + 30 * 60_000 - 15_000)
     assert.deepEqual(computeV9RunHardStop(T0, Number.NaN).wrapReserveMs, 0)
   })
 })

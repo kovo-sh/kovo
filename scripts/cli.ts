@@ -41,7 +41,6 @@ import { exportReportSarif } from '../src/server/sarif-export.ts'
 import { store as operatorStore, Store } from '../src/server/store.ts'
 import { resolveLabColdBootDiscoveryMs } from '../src/server/run-safety-budgets.ts'
 import { hydrateCliResumeRun, loadCliResumeRun } from './lib/cli-resume-run.ts'
-import { engineRunDurationMs } from './lib/engine-run-duration.ts'
 import { createTier2PollDeadline } from './lib/tier2-poll-deadline.ts'
 import { armRunCodeAuditorBackend, disarmRunCodeAuditorBackend } from '../src/server/engine/code-auditor-backend.ts'
 import { cliScanVerdict } from './lib/cli-scan-termination.ts'
@@ -68,13 +67,13 @@ export { CLI_LOCAL_REPO_OWNER, cliLocalRepoName, computeGitDiffScope, mountLocal
 export { assertCliObjectPrototypeIntegrity, hardenCliProcess, type CliHardeningStatus } from './lib/cli-process-hardening.ts'
 
 /**
- * Operator-requested engine wall-clock budget for an explicit `--timeout-sec`: the timeout minus a finalize margin
- * (10%, capped at 2 minutes, never below 1 minute) so the engine winds down and writes its report before the CLI
- * deadline stops the run. `undefined` without an explicit `--timeout-sec` keeps the workload-scaled default.
+ * Operator-requested engine wall-clock budget for an explicit `--timeout-sec`: the whole timeout. The engine subtracts
+ * the run's one deadline reserve (`runDeadlineReserveMs`) itself, so it still writes its report before the CLI deadline
+ * stops the run. `undefined` without an explicit `--timeout-sec` keeps the workload-scaled default.
  */
 export function cliRequestedRunDurationMs(opts: Pick<CliOptions, 'timeoutSec' | 'timeoutExplicit'>): number | undefined {
   if (!opts.timeoutExplicit || !Number.isFinite(opts.timeoutSec) || opts.timeoutSec <= 0) return undefined
-  return engineRunDurationMs(Math.floor(opts.timeoutSec) * 1000)
+  return Math.floor(opts.timeoutSec * 1000)
 }
 
 /**

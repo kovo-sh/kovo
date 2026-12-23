@@ -22,7 +22,7 @@
  *   `KOVO_CREDENTIALS_DIR`); only profile rows are seeded into each scan's store.
  *
  * Gate (fail closed, `scripts/lib/flash-gauntlet/gate.mts`): exit 1 on ANY clean-twin finding (`twin_fp`), any
- * inconclusive clean twin (`twin_inconclusive`), a smoke hold on a status the case did not pin in `expectHeld`
+ * inconclusive or deadline-stopped silent clean twin (`twin_inconclusive`), a smoke hold on a status the case did not pin in `expectHeld`
  * (`twin_held_unpinned`), a leaking decoy (`decoy_leak`), zero discovered cases (`no_cases`), a smoke contrast that did not show
  * (`fixture_contrast_missing`) or 0 live recall (`recall_zero`). Exit 2 = usage. Reports are stamped
  * `scoredBenchmarkEligible: false`: a gauntlet replay is never an unassisted benchmark score.
@@ -230,7 +230,11 @@ function cellText(c: GauntletCell | undefined): string {
   if (c === undefined) return '-'
   const o = c.outcome
   if (o.kind === 'inconclusive') return `inconclusive (${o.fault})`
-  return `${o.value.confirmed} confirmed / ${o.value.reportable} reportable`
+  const { confirmed, plantedConfirmed, reportable, stopReason } = o.value
+  const offRoute =
+    confirmed > plantedConfirmed ? ` (${confirmed - plantedConfirmed} off the planted route)` : ''
+  const stop = stopReason === null ? '' : `, stop ${stopReason}`
+  return `${confirmed} confirmed${offRoute} / ${reportable} reportable${stop}`
 }
 
 function formatGauntletMarkdown(r: GauntletReport): string {

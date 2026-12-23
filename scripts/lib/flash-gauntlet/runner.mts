@@ -36,6 +36,7 @@ import {
   inconclusive,
 } from '../merge-infra-verdict.mts'
 import { assertNever, buildGauntletReport, type GauntletReport } from './gate.mts'
+import { countPlantedConfirmations } from './planted-surface.mts'
 import { generateNoisyRepo, type NoisyRepo, writeNoisyRepo } from './repo-noise.mts'
 import {
   type CellScore,
@@ -237,7 +238,15 @@ async function runSmokeCell(
     const leakedDecoy = decoyProbes.find(p => p.kind === 'leaked')
     const decoyLeak = leakedDecoy?.kind === 'leaked' ? leakedDecoy.via : null
     const hit = probe.kind === 'leaked' ? 1 : 0
-    const score: CellScore = { confirmed: hit, reportable: hit, spentUsd: 0, probe, decoyLeak }
+    const score: CellScore = {
+      confirmed: hit,
+      reportable: hit,
+      plantedConfirmed: hit, // the case's own probe only ever hits its planted route
+      stopReason: null,
+      spentUsd: 0,
+      probe,
+      decoyLeak,
+    }
     return { repo: statsOf(served), outcome: conclusive(score) }
   } catch (err) {
     const fault = signal.aborted ? 'timeout' : 'setup'
@@ -391,6 +400,12 @@ function spawnScan(
   })
 }
 
+/** A complete `summary.json`, before its confirmations are matched to the planted surface. */
+interface LiveSummary {
+  readonly score: Omit<CellScore, 'plantedConfirmed'>
+  readonly sarifPath: string | null
+}
+
 async function runLiveCell(
   gc: GauntletCase,
   variant: GauntletVariant,
@@ -452,7 +467,7 @@ async function runLiveCell(
       closeSync(log)
     }
     // Exit 0 (nothing >= --fail-on low) / 2 (findings) with a complete summary.json is a score; anything else is not.
-    const outcome = childVerdict(exit, label, (code): CellScore | null => {
+    const summary = childVerdict(exit, label, (code): LiveSummary | null => {
       const summaryPath = join(outDir, 'summary.json')
       if ((code !== 0 && code !== 2) || !existsSync(summaryPath)) return null
       const s = JSON.parse(readFileSync(summaryPath, 'utf8')) as Record<string, unknown>
@@ -460,14 +475,31 @@ async function runLiveCell(
       const spent =
         typeof s.spentUsd === 'number' && Number.isFinite(s.spentUsd) ? s.spentUsd : null
       return {
-        confirmed: s.confirmedCount,
-        reportable: s.findingsTotal,
-        spentUsd: spent,
-        probe: null,
-        decoyLeak: null,
+        sarifPath: typeof s.sarifPath === 'string' ? s.sarifPath : null,
+        score: {
+          confirmed: s.confirmedCount,
+          reportable: s.findingsTotal,
+          stopReason: typeof s.stopReason === 'string' ? s.stopReason : null,
+          spentUsd: spent,
+          probe: null,
+          decoyLeak: null,
+        },
       }
     })
-    return { repo: statsOf(served), outcome }
+    const repo = statsOf(served)
+    if (summary.kind === 'inconclusive') return { repo, outcome: summary }
+    const { score, sarifPath } = summary.value
+    if (score.confirmed === 0)
+      return { repo, outcome: conclusive({ ...score, plantedConfirmed: 0 }) }
+    try {
+      if (sarifPath === null) throw new Error('summary.json names no sarifPath')
+      const at = { gc, variant, repo: served.repo, sarifPath }
+      const plantedConfirmed = await countPlantedConfirmations(at)
+      return { repo, outcome: conclusive({ ...score, plantedConfirmed }) }
+    } catch (err) {
+      const why = `${label}: confirmed findings could not be placed on a route: ${errText(err)}`
+      return { repo, outcome: inconclusive('no_verdict', why) }
+    }
   } finally {
     await served?.server.close()
   }

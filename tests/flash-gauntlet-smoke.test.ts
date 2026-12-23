@@ -173,6 +173,8 @@ test('evaluateGauntletGate: a leaking negative control is a clean-twin FP; no ce
       value: {
         confirmed: 1,
         reportable: 1,
+        plantedConfirmed: 1,
+        stopReason: null,
         spentUsd: 0,
         probe: { kind: 'leaked', via: 'GET /x' },
         decoyLeak: null,
@@ -223,7 +225,15 @@ test('firstLeak keeps every held status: a vacuous 500 on an earlier probe fails
     wallMs: 1,
     outcome: {
       kind: 'conclusive',
-      value: { confirmed: 0, reportable: 0, spentUsd: 0, probe: held, decoyLeak: null },
+      value: {
+        confirmed: 0,
+        reportable: 0,
+        plantedConfirmed: 0,
+        stopReason: null,
+        spentUsd: 0,
+        probe: held,
+        decoyLeak: null,
+      },
     },
   }
   assert.deepEqual(evaluateGauntletGate([twin], 'smoke', [gc]), {

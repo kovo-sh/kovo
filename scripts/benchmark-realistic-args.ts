@@ -15,7 +15,6 @@ import {
 import { DEFAULT_SNAPSHOT_MAX_AGE_MS } from '../src/server/run-snapshot.ts'
 import { DEFAULT_LEDGER_PATH, defaultExposedSeedsPath } from './bench-ledger.ts'
 import { assertSmokeDrawSeeds } from './lib/heldout-seed-exposure.ts'
-import { engineRunDurationMs } from './lib/engine-run-duration.ts'
 
 // In-run worker concurrency + OOB callback port wiring (formerly scripts/benchmark-env.ts).
 
@@ -167,7 +166,7 @@ export interface RealisticArgs {
    * pins the width, no burn-rate re-sizing). `null`: budget-scaled and re-sized live by the realized USD burn.
    */
   workerConcurrencyOverride: number | null
-  /** Explicit `--max-duration-ms`: the engine's run wall clock (`engineRunDurationMs`). `null`: workload-scaled. */
+  /** Explicit `--max-duration-ms`: the engine's run wall clock (the engine keeps its own deadline reserve). `null`: workload-scaled. */
   engineMaxDurationMs: number | null
   dataDir?: string
   noLlm: boolean
@@ -701,8 +700,7 @@ export function parseRealisticArgs(
     concurrency,
     workerConcurrency,
     workerConcurrencyOverride,
-    engineMaxDurationMs:
-      a['max-duration-ms'] === undefined ? null : engineRunDurationMs(maxDurationMs),
+    engineMaxDurationMs: a['max-duration-ms'] === undefined ? null : maxDurationMs,
     ...(dataDirRaw ? { dataDir: isAbsolute(dataDirRaw) ? dataDirRaw : resolve(dataDirRaw) } : {}),
     noLlm,
     conventionalWordlist: a['conventional-wordlist'] === true,
