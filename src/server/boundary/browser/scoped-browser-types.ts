@@ -12,7 +12,7 @@ import type { BrokerExchangeResult } from '../transport/broker.ts'
 import type { SecondOrderStore } from '../transport/canary-broker.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { BrowserSeedCookie } from './scoped-browser.ts'
-import type { ObservedDialog } from './scoped-browser-attestor.ts'
+import type { HostCdpSession, ObservedDialog } from './scoped-browser-attestor.ts'
 import type { BrowserQuiesceOf, WireTapCapturedFrame, WireTapJsChunk } from './wire-tap.ts'
 import type { BrowserRequestGuard } from './wire-tap-request-guard.ts'
 
@@ -307,6 +307,17 @@ export interface BrowserAttestedCallback {
   channel: BrowserBindingChannel
 }
 
+/** A live attestor's verified callback with its host CDP frame binding (never re-derived from recorded custody). */
+export interface FrameBoundAttestedCallback extends BrowserAttestedCallback {
+  /** Chromium frame id the call's `executionContextId` was bound to (the host CDP session's own frame tree). */
+  readonly frameId: string
+  /** Which host CDP session carried the call: the visit's page, a popup it opened, or an out-of-process iframe. */
+  readonly target: BrowserAttestTarget
+}
+
+/** The host CDP target an attestor session is attached to (`attachToCdp`). */
+export type BrowserAttestTarget = 'page' | 'popup' | 'oopif'
+
 /**
  * Facts every rendered visit carries, whatever its settlement. Never consumed bare: the producer wraps them into a
  * {@link BrowserVisitResult} whose `kind` says whether the page was observed settled.
@@ -533,8 +544,15 @@ export interface HostExecutionAttestor {
    * when the page exposes no CDP channel or the install fails.
    */
   attachToPage(page: PlaywrightPage): Promise<boolean>
+  /**
+   * Install the same binding over an already-open host CDP session (a popup's, or an auto-attached OOPIF's child
+   * session BEFORE it resumes); callbacks carry `target`. `attachToPage` is this over the page's own session.
+   */
+  attachToCdp(session: HostCdpSession, target: BrowserAttestTarget): Promise<boolean>
   /** Immutable host-owned attestation state snapshot. */
   snapshot(): BrowserExecutionAttestation
+  /** Every verified callback with its CDP frame binding, in arrival order (the snapshot's `callbacks`, frame-bound). */
+  frameBoundCallbacks(): readonly FrameBoundAttestedCallback[]
   /** Compute verified `trace.sinks` backed strictly by a matching host-minted callback nonce. */
   verifySinks(input?: {
     executedSentinels?: readonly string[]

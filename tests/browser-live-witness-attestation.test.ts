@@ -232,8 +232,10 @@ function attestorHelper(calls: number) {
         bindingName: '__kovoAttestExecution',
         shortBindingName: null,
         attachToPage: async () => true,
+        attachToCdp: async () => true,
         settleShortBinding: async () => undefined,
         snapshot,
+        frameBoundCallbacks: () => [],
         verifySinks: () => [],
       } as ShortAliasHostExecutionAttestor
     },

@@ -90,7 +90,11 @@ function page(context: string, authenticated: boolean, at: number): CrossSitePag
     sessionCookies: [COOKIE],
     exchanges: () => [{ exchange, redirectFollowUp: false }],
   } as unknown as CrossSiteOriginPageSession
-  return { origin: CANARY, targetOrigin: TARGET, session, actions: () => [] }
+  const twinReplay = {
+    routes: new Map(),
+    replay: () => Promise.reject(new Error('twin replay unused')),
+  }
+  return { origin: CANARY, targetOrigin: TARGET, session, actions: () => [], twinReplay }
 }
 
 /** One cross-site diff: twin readbacks around the control page, victim readbacks around the probe page. */

@@ -271,7 +271,7 @@ export async function openCrossSiteBrowserSession(
       dispose: opened => opened.close(),
     })
     forbidRouting(page)
-    const witness = await attachCrossSiteCdpWitness(context, page)
+    const witness = await attachCrossSiteCdpWitness(context, page, { kind: 'unarmed' })
     req.signal.throwIfAborted()
     await page.goto(`${origin.origin}/`, { waitUntil: 'load' })
     return {
@@ -466,6 +466,11 @@ export async function runCrossSiteRead(
 // Script-drivable Mode 2 cross-site origin (`kovo.crossSite(routes?)`)
 // ---------------------------------------------------------------------------------------------
 
+/** Whether `CrossSiteLiveOrigin.newPage` arms the page's execution attestor with a host-minted sink nonce. */
+export type CrossSiteNonceArming =
+  | { readonly kind: 'armed'; readonly nonce: string }
+  | { readonly kind: 'unarmed' }
+
 export interface CrossSiteLiveOriginRequest {
   readonly targetOrigin: string
   /** Extra loopback virtual upstreams the run's browser reaches (lab aliases); empty when none. */
@@ -480,7 +485,12 @@ export interface CrossSiteLiveOrigin {
   setRoutes(routes: ReadonlyMap<string, CrossSiteServedRoute>): void
   requests(): readonly CrossSiteCapturedRequest[]
   onRequest(listener: (req: CrossSiteCapturedRequest) => void): () => void
-  newPage(persona: string | null, signal: AbortSignal): Promise<CrossSiteOriginPageSession>
+  /** `arming`: arm the page's host execution attestor with the round's sink nonce (bound to the target origin). */
+  newPage(
+    persona: string | null,
+    signal: AbortSignal,
+    arming: CrossSiteNonceArming,
+  ): Promise<CrossSiteOriginPageSession>
   close(): Promise<void>
 }
 
@@ -567,6 +577,7 @@ export async function openCrossSiteLiveOrigin(
   const newPage = async (
     persona: string | null,
     pageSignal: AbortSignal,
+    nonceArming: CrossSiteNonceArming,
   ): Promise<CrossSiteOriginPageSession> => {
     if (closed) throw new Error('cross_site_origin_closed')
     const resolved = persona === null ? undefined : grant.personas?.get(persona)
@@ -588,6 +599,10 @@ export async function openCrossSiteLiveOrigin(
     const session = await openCrossSiteOriginPage({
       ...{ browser, server, grant, persona, seeds, sessionCookies, sessionKey },
       ...{ originSignal: req.signal, pageSignal, forbidRouting, registeredSecrets },
+      arming:
+        nonceArming.kind === 'armed'
+          ? { kind: 'armed', nonce: nonceArming.nonce, expectedOrigin: target.origin }
+          : { kind: 'unarmed' },
       onClose: s => (openPages.delete(s), channel?.close(true)),
     }).catch((err: unknown) => {
       channel?.close(true)
