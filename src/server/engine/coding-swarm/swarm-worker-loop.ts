@@ -12,9 +12,10 @@
  *     `stop_worker` (`stop()`) aborts that one child (status `stopped_by_root`, its reason in the report summary),
  *     never a sibling nor the run; it settles through the same path as any other exit (lease released, report queued).
  *   - Root messages are targeted board notes (`SwarmBoard.postMessage`); a child reads them through its O(N) scoped
- *     board view before its next turn, in the same session (its KV-cached prefix stays byte-identical).
+ *     board view before its next turn, in the same session (its KV-cached prefix stays byte-identical). One no turn of
+ *     the child read before it settled is listed in its report (`undelivered_messages=#N`), never silently dropped.
  *   - `wait()` wakes on ANY swarm event — a child exits, posts to the board, or a finding is confirmed — or a physical
- *     heartbeat, and returns raw per-child facts `{ workerId, area, status, turns, wireHops, proves, confirmed,
+ *     heartbeat, never on a board event the Root's latest turn already read (`SwarmBoard.reads`), and returns raw per-child facts `{ workerId, area, status, turns, wireHops, proves, confirmed,
  *     elapsedSec }` (host-counted at the child's own runtime / board seams, never model claims), plus the board's
  *     `openLeadCount` (every `kovo-board lead` note) plus the delta `openLeads` posted since the previous wake
  *     (`boardLeadRows`; a surfaced non-empty delta counts `root.host_facts_injected`).
@@ -48,6 +49,7 @@ import { workerSandboxStartupFailureOf } from '../../runtime/sandbox/worker-sand
 import { errorSummary, type SwarmWorkspace } from './run-artifacts.ts'
 import { renderRootWorkerBrief } from './coordinator-prompts.ts'
 import { WorkerSettlementGrace } from './worker-settlement-grace.ts'
+import { messagesPast } from './board-read-cursors.ts'
 import { boardLeadRows, type OpenBoardLead } from './root-finish-telemetry.ts'
 import { refusedWriteLeadSink, type RefusedWriteFrontier } from './refused-write-lead.ts'
 import type {
@@ -267,7 +269,7 @@ export interface SwarmWaitResult {
   readonly workers: readonly SwarmWorkerFacts[]
   /** Every `kovo-board lead` note on the board (the host never marks one covered or settled). */
   readonly openLeadCount: number
-  /** Only the lead notes posted since the previous `wait()` (`boardLeadRows`, board order). */
+  /** Only the lead notes posted since the previous `wait()` that no Root turn has read (`boardLeadRows`, board order). */
   readonly openLeads: readonly OpenBoardLead[]
   /** Untouched-surface names (`slots: 'idle'`) or busy-slot live write-sibling gaps; `null`: nothing to name. */
   readonly idleSurface: RootIdleSurfaceFacts | null
@@ -329,7 +331,8 @@ export class SwarmWorkerPool {
   private readonly workers = new Map<string, PoolWorker>()
   private readonly running = new Set<PoolWorker>()
   private unreported: SwarmWorkerReport[] = []
-  private readonly wakeReasons = new Set<SwarmWakeReason>()
+  /** Newest board seq per wake kind since the previous `wait()` (`Infinity`: an exit no board read covers). */
+  private readonly wakes = new Map<SwarmWakeReason, number>()
   /** Pending `wait()` callers, each released once by the next swarm event (or its own abort signal). */
   private readonly waiters = new Set<() => void>()
   /** Peak live agents so far (the Root is agent #1 from boot). */
@@ -340,7 +343,7 @@ export class SwarmWorkerPool {
   private lastOpenLeadsBoardSeq = 0
   /** Host-isolation M3: the roster's disjoint tenant pairs; a running child holds one (overflow: `shared_fallback`). */
   private readonly lanes: TenantLanePool
-  /** KOVO-NEXT-P3: pass@k siblings forked over one verified KV prefix; the first confirmation cancels the rest. */
+  /** KOVO-NEXT-P3: pass@k siblings forked over one verified KV prefix; settling a sibling's own lead cancels it. */
   private readonly forks: AttemptGroupForks
 
   constructor(o: SwarmWorkerPoolOptions) {
@@ -350,12 +353,12 @@ export class SwarmWorkerPool {
     this.notePeak(1)
     o.board.listen(e => {
       if (e.kind === 'confirmed') {
-        this.forks.onConfirmed(e.workerId)
+        this.forks.onConfirmed(e)
         const w = this.workers.get(e.workerId)
         if (w !== undefined) w.confirmed += 1
       }
       const reason = boardWake(e)
-      if (reason !== null) this.notify(reason)
+      if (reason !== null) this.notify(reason, e.seq)
     })
   }
 
@@ -384,7 +387,10 @@ export class SwarmWorkerPool {
       throw new Error(`SwarmWorkerPool: worker id '${spec.workerId}' was already launched`)
     const group = this.o.board.attemptGroupOf(spec.workerId)
     if (group !== null)
-      this.forks.join(group, spec.workerId, reason => this.stop(spec.workerId, reason))
+      this.forks.join(group, spec.workerId, {
+        lead: spec.lead,
+        cancel: reason => void this.stop(spec.workerId, reason),
+      })
     const controller = new AbortController()
     const w: PoolWorker = {
       spec,
@@ -483,14 +489,15 @@ export class SwarmWorkerPool {
       })
       if (heartbeat) break
     }
-    const wokeOn = [...this.wakeReasons, ...(heartbeat ? ['heartbeat' as const] : [])]
-    this.wakeReasons.clear()
+    const wokeOn = [...this.unreadWakes(), ...(heartbeat ? ['heartbeat' as const] : [])]
+    this.wakes.clear()
     const reports = this.unreported
     this.unreported = []
     const board = this.o.board.readDeltaSince(0)
     const leads = boardLeadRows(board.events)
     const openLeadCount = leads.length
-    const openLeads = leads.filter(l => l.seq > this.lastOpenLeadsBoardSeq)
+    const seen = Math.max(this.lastOpenLeadsBoardSeq, this.rootReadSeq())
+    const openLeads = leads.filter(l => l.seq > seen)
     this.lastOpenLeadsBoardSeq = board.cursor
     if (openLeads.length > 0) this.o.counter('root.host_facts_injected')
     return { wokeOn, reports, workers: this.activeFacts(), openLeadCount, openLeads }
@@ -525,7 +532,7 @@ export class SwarmWorkerPool {
     this.workers.clear()
     this.running.clear()
     this.unreported = []
-    this.wakeReasons.clear()
+    this.wakes.clear()
     for (const release of [...this.waiters]) release()
   }
 
@@ -534,13 +541,24 @@ export class SwarmWorkerPool {
     await Promise.all([...this.running].map(w => w.done))
   }
 
-  /** A stored event, or nothing running at all. */
+  /** An event the Root has not read, or nothing running at all. */
   private wakePending(): boolean {
-    return this.wakeReasons.size > 0 || this.running.size === 0
+    return this.unreadWakes().length > 0 || this.running.size === 0
   }
 
-  private notify(reason: SwarmWakeReason): void {
-    this.wakeReasons.add(reason)
+  /** The board seq the Root's latest served turn had in context. */
+  private rootReadSeq(): number {
+    return this.o.board.reads.of(COORDINATOR_BOARD_ID)
+  }
+
+  /** The stored wake kinds whose newest event is past the Root's read cursor. */
+  private unreadWakes(): SwarmWakeReason[] {
+    const read = this.rootReadSeq()
+    return [...this.wakes].filter(([, seq]) => seq > read).map(([reason]) => reason)
+  }
+
+  private notify(reason: SwarmWakeReason, seq: number): void {
+    this.wakes.set(reason, seq)
     for (const release of [...this.waiters]) release()
   }
 
@@ -669,8 +687,20 @@ export class SwarmWorkerPool {
     this.running.delete(w)
     this.lanes.release(w.lane)
     o.counter(`worker.stop.${w.status}`)
+    this.noteUndeliveredMessages(w)
     this.unreported.push(this.report(w))
-    this.notify('worker_exit')
+    this.notify('worker_exit', Number.POSITIVE_INFINITY)
+  }
+
+  /** Root messages no served turn of the child read (it settled first): one raw fact line heading its report. */
+  private noteUndeliveredMessages(w: PoolWorker): void {
+    const { board, counter } = this.o
+    const { workerId } = w.spec
+    const unread = messagesPast(board, workerId, board.reads.of(workerId))
+    if (unread.length === 0) return
+    counter('worker.messages_undelivered', unread.length)
+    const line = `undelivered_messages=${unread.map(seq => `#${seq}`).join(',')} (no turn of ${workerId} read them)`
+    w.summary = w.summary === '' ? line : `${line}\n${w.summary}`
   }
 
   private facts(w: PoolWorker): SwarmWorkerFacts {

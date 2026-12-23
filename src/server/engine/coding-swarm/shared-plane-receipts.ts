@@ -12,16 +12,18 @@
  * `countHostMarkers(json) === 0` guard: a capsule still holding a host canary marker (or a receipt id the scrub would
  * alter, which would leak through the file name) is refused and nothing is written. A row confirmed before the run's
  * plane is bound (the floor runs before the Root workspace opens) is held run-scoped and written in order at binding.
+ * The plane is a projection of the board: a write the disk refuses never throws into the confirmation or prove that
+ * produced it. The row is `withheld: write_failed` (counted), stays held, and is retried on every later write.
  * Every kernel-settled unconfirmed prove appends one `outcome: 'rejected'` raw fact line to the same index
  * (`recordReject`, no capsule) so peers never repeat a failed probe blindly; confirmed lines carry `outcome: 'confirmed'`
  * (a prove outcome, never a finding-row `status`: only `FindingSink.confirm` confirms a finding).
  */
+import { appendFileSync, chmodSync, statSync, truncateSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Finding } from '../../../domain.ts'
 import { RunKeyedFeed } from '../../boundary/transport/run-keyed-feed.ts'
 import { normalizeRunKey } from '../../boundary/transport/broker-types.ts'
 import {
-  appendLineShared,
   mkdirShared,
   SHARED_FILE_MODE,
   writeFileAtomic,
@@ -168,7 +170,12 @@ export function rejectedProveOf(
 }
 
 /** Why a confirmed row has no capsule. */
-type CapsuleWithheldReason = 'receipt_plane_unbound' | 'host_marker_survived' | 'receipt_id_unsafe'
+type CapsuleWithheldReason =
+  | 'receipt_plane_unbound'
+  | 'host_marker_survived'
+  | 'receipt_id_unsafe'
+  /** The disk refused the write: the row is still boarded, its capsule held for the next write. */
+  | 'write_failed'
 
 /** The capsule pointer a `confirmed` board event carries (rendered on its board line). */
 export type ConfirmedCapsule =
@@ -319,13 +326,26 @@ interface PreparedCapsule {
 /** One plane write: a confirmed row's capsule + index line, or a rejected prove's index line only. */
 type PlaneWrite = PreparedCapsule | { readonly kind: 'reject'; readonly indexLine: string }
 
+/** Append one index line whole or not at all: a partial append (`ENOSPC`) is cut back, so a retry never tears a line. */
+function appendIndexLine(path: string, line: string): void {
+  const before = statSync(path, { throwIfNoEntry: false })?.size ?? 0
+  try {
+    appendFileSync(path, `${line}\n`, { mode: SHARED_FILE_MODE })
+    chmodSync(path, SHARED_FILE_MODE)
+  } catch (err) {
+    if (statSync(path, { throwIfNoEntry: false }) !== undefined) truncateSync(path, before)
+    throw err
+  }
+}
+
 /**
  * The run-scoped receipt plane (`SwarmBoard.bindReceiptPlane`): subscribes to the run's host proof feed, scrubs and
  * guards every capsule, writes it into the plane (held until `bindPlane`), and counts every outcome.
  */
 export class SharedReceiptCapsules implements SwarmBoardReceiptPlane {
   private plane: RunSharedPlane | null = null
-  private readonly held: PlaneWrite[] = []
+  /** Writes not on disk yet: made before the plane bound, or refused by the disk (retried on every later write). */
+  private held: PlaneWrite[] = []
   private readonly proofs = new Map<string, HostConfirmedProof>()
   /** Every confirmed row's calibration this run (board order): the capsules' `unescalatedFootholds` input. */
   private readonly confirmed: CapsuleCalibration[] = []
@@ -360,8 +380,7 @@ export class SharedReceiptCapsules implements SwarmBoardReceiptPlane {
       return prepared
     }
     const { capsule, label } = prepared
-    if (this.plane === null) this.held.push(capsule)
-    else this.write(this.plane, capsule)
+    if (!this.submit(capsule)) return { kind: 'withheld', reason: 'write_failed' }
     return { kind: 'written', path: `${KOVO_SHARED_DIR}/${capsule.file}`, label }
   }
 
@@ -375,23 +394,45 @@ export class SharedReceiptCapsules implements SwarmBoardReceiptPlane {
       this.count('shared_plane.reject_fact_refused.host_marker_survived')
       return
     }
-    const write = { kind: 'reject', indexLine } as const
-    if (this.plane === null) this.held.push(write)
-    else this.write(this.plane, write)
+    this.submit({ kind: 'reject', indexLine })
   }
 
   /** Bind the run's plane and write every held capsule / reject line in board order. */
   bindPlane(plane: RunSharedPlane): void {
     this.plane = plane
-    for (const write of this.held.splice(0)) this.write(plane, write)
+    this.flush(plane)
   }
 
   dispose(): void {
     this.unsubscribe()
+    if (this.plane !== null && this.held.length > 0)
+      this.count('shared_plane.receipt_writes_lost', this.held.length)
     this.plane = null
-    this.held.length = 0
+    this.held = []
     this.proofs.clear()
     this.confirmed.length = 0
+  }
+
+  /** Queue one write behind every held one and flush; `false` when the disk refused it (it stays held). */
+  private submit(write: PlaneWrite): boolean {
+    this.held.push(write)
+    if (this.plane === null) return true
+    this.flush(this.plane)
+    return !this.held.includes(write)
+  }
+
+  /** Write every held row in board order; each one the disk refuses is counted and stays held, never blocking the rest. */
+  private flush(plane: RunSharedPlane): void {
+    this.held = this.held.filter(write => {
+      try {
+        this.write(plane, write)
+        return false
+      } catch (err) {
+        const code = err instanceof Error && 'code' in err ? String(err.code) : 'unknown'
+        this.count(`shared_plane.receipt_write_failed.${code}`)
+        return true
+      }
+    })
   }
 
   private prepare(
@@ -440,12 +481,12 @@ export class SharedReceiptCapsules implements SwarmBoardReceiptPlane {
       case 'capsule':
         mkdirShared(join(plane.hostDir, RECEIPT_CAPSULES_SUBDIR))
         writeFileAtomic(join(plane.hostDir, w.file), w.capsuleJson, SHARED_FILE_MODE)
-        appendLineShared(join(plane.hostDir, CONFIRMED_FINDINGS_FILE), w.indexLine)
+        appendIndexLine(join(plane.hostDir, CONFIRMED_FINDINGS_FILE), w.indexLine)
         this.count('shared_plane.receipt_capsule_written')
         return
       case 'reject':
         mkdirShared(plane.hostDir)
-        appendLineShared(join(plane.hostDir, CONFIRMED_FINDINGS_FILE), w.indexLine)
+        appendIndexLine(join(plane.hostDir, CONFIRMED_FINDINGS_FILE), w.indexLine)
         this.count('shared_plane.reject_fact_written')
         return
       default:

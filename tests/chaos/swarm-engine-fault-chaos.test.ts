@@ -10,8 +10,8 @@
  *      confirmed verdict keeps the finding (`engine_failure`, never a fail-closed settlement).
  *   2. Target drop / restart: resets, a 502 and a refused dial mid-run are transport rejections the Root retries; the
  *      run confirms exactly the operations whose rounds settled, never a faulted one.
- *   3. `stop_worker` mid-settlement: with wall budget left the stop waits for the in-flight round, so its finding
- *      lands; with none the stop aborts the round at once (no finding from it) and the settled one stays.
+ *   3. `stop_worker` mid-settlement: the stop waits for the in-flight round, so its finding lands, on a run with wall
+ *      budget left and on one with no deadline alike (a reached deadline is the run's own cutoff, 3b).
  *   4. Fork teardown faults: a fork whose `dispose()` fails is counted `coding_prove.fork.dispose_retained` with a
  *      warning naming it; the round's output, every other fork's teardown and the confirmed finding are untouched.
  *
@@ -426,19 +426,20 @@ test('stop_worker while the child settles: the stop waits for the in-flight roun
   assert.equal(liveTimers(), timersBefore, 'the grace timer was cleared once the round settled')
 })
 
-test('stop_worker with no wall budget left aborts the in-flight round at once; the settled finding stays', async () => {
+test('stop_worker on a run with no deadline waits for the in-flight round: no wall bound is no reason to lose it', async () => {
   const timersBefore = liveTimers()
   const { run, receipts, aborted, c } = await stopMidSettlement(undefined)
   const diag = JSON.stringify({ run, receipts, aborted })
   assert.equal(run.kind, 'completed', diag)
   assert.ok(run.kind === 'completed')
-  assert.equal(c('worker.stop_grace_no_wall_budget'), 1, diag)
-  assert.equal(c('worker.stop_deferred_active_settlement'), undefined, diag)
+  assert.equal(c('worker.stop_grace_no_wall_budget'), undefined, diag)
+  assert.equal(c('worker.stop_deferred_active_settlement'), 1, diag)
+  assert.equal(c('worker.stop_grace_round_settled'), 1, diag)
   assert.equal(c('worker.stop.stopped_by_root'), 1, diag)
-  assert.deepEqual(aborted, [WRITE_OP], 'the cancelled round never settles a finding')
-  assert.deepEqual(receipts, [`${READ_OP} rcpt-1`], diag)
-  assert.equal(run.result.confirmedCount, 1, diag)
-  budget('stop-no-wall-budget', run.ms)
+  assert.deepEqual(aborted, [], 'the stop never cancelled the round')
+  assert.deepEqual(receipts, [`${READ_OP} rcpt-1`, `${WRITE_OP} rcpt-2`], diag)
+  assert.equal(run.result.confirmedCount, 2, diag)
+  budget('stop-no-deadline', run.ms)
   assert.equal(liveTimers(), timersBefore, 'the stop left no live timer behind')
 })
 

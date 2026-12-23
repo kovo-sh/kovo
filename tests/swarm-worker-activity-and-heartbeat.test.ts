@@ -16,7 +16,7 @@ import {
   SWARM_WAIT_HEARTBEAT_MAX_MS,
 } from '../src/server/core/budgets/run-safety-budgets-swarm.ts'
 import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
-import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
+import { SwarmBoard, UNANCHORED_LEAD } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type {
   SwarmLlmPort,
   SwarmLlmResponse,
@@ -91,7 +91,13 @@ function parkedPool(deadline: number | null) {
   })
   assert.equal(board.claimArea('w1', 'area'), true)
   board.recordWorkerLifecycle('w1', { phase: 'spawned', mode: 'verify', area: 'area' })
-  pool.launch({ workerId: 'w1', mode: 'verify', area: 'area', brief: 'verify' })
+  pool.launch({
+    workerId: 'w1',
+    mode: 'verify',
+    area: 'area',
+    brief: 'verify',
+    lead: UNANCHORED_LEAD,
+  })
   const close = async (): Promise<void> => {
     controller.abort()
     const usage = { inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, costUsd: 0 }
