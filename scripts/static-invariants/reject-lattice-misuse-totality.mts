@@ -109,18 +109,17 @@ function producerCodes(ctx: RepoInvariantContext): { codes: Set<string>; unresol
   const unresolved: string[] = []
   const where = (path: string, sf: ts.SourceFile, n: ts.Node): string =>
     `${path}:${sf.getLineAndCharacterOfPosition(n.getStart()).line + 1}`
-  const resolve = (path: string, sf: ts.SourceFile, arg: ts.Expression): boolean => {
-    if (ts.isStringLiteral(arg) || ts.isNoSubstitutionTemplateLiteral(arg)) {
-      codes.add(arg.text)
-      return true
-    }
-    if (ts.isIdentifier(arg)) {
-      const lit = constOf(ctx, path, sf, arg.text)
-      if (lit !== undefined) codes.add(lit)
-      return lit !== undefined
-    }
-    unresolved.push(`${where(path, sf, arg)} ${arg.getText()}`)
-    return true
+  // The ONE resolution path: a literal or resolvable const is counted, anything else is reported here, so no
+  // caller (subclass `super(..)`, forwarder default, call site) can drop an unresolvable argument silently.
+  const resolve = (path: string, sf: ts.SourceFile, arg: ts.Expression): void => {
+    const lit =
+      ts.isStringLiteral(arg) || ts.isNoSubstitutionTemplateLiteral(arg)
+        ? arg.text
+        : ts.isIdentifier(arg)
+          ? constOf(ctx, path, sf, arg.text)
+          : undefined
+    if (lit !== undefined) codes.add(lit)
+    else unresolved.push(`${where(path, sf, arg)} ${arg.getText()}`)
   }
   for (const { path, sf } of files) {
     const forwarders = new Map<string, { index: number; fallback: ts.Expression | undefined }>()
@@ -135,10 +134,7 @@ function producerCodes(ctx: RepoInvariantContext): { codes: Set<string>; unresol
         resolve(path, sf, n.arguments[2])
       if (ts.isNewExpression(n) && ts.isIdentifier(n.expression)) {
         const args = n.arguments ?? []
-        if (n.expression.text === 'ProveHttpBodyError' && args[0]) {
-          if (!resolve(path, sf, args[0]))
-            unresolved.push(`${where(path, sf, n)} ${args[0].getText()}`)
-        }
+        if (n.expression.text === 'ProveHttpBodyError' && args[0]) resolve(path, sf, args[0])
         if (n.expression.text === 'ProveSandboxApiMisuseError') {
           const arg = args[2]
           if (!arg) codes.add('sandbox_api_misuse')
@@ -156,7 +152,7 @@ function producerCodes(ctx: RepoInvariantContext): { codes: Set<string>; unresol
             const name = fn && functionName(fn)
             if (fn && name && index !== undefined && index >= 0) {
               forwarders.set(name, { index, fallback: fn.parameters[index]!.initializer })
-            } else if (!resolve(path, sf, arg)) unresolved.push(`${where(path, sf, n)} ${arg.text}`)
+            } else resolve(path, sf, arg)
           } else resolve(path, sf, arg)
         }
       }
@@ -168,8 +164,7 @@ function producerCodes(ctx: RepoInvariantContext): { codes: Set<string>; unresol
       const visitCall = (n: ts.Node): void => {
         if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === name) {
           const arg = n.arguments[index]
-          if (arg && !resolve(path, sf, arg))
-            unresolved.push(`${where(path, sf, n)} ${arg.getText()}`)
+          if (arg) resolve(path, sf, arg)
           if (!arg && !fallback)
             unresolved.push(`${where(path, sf, n)} (no reason code, no default)`)
         }
