@@ -175,7 +175,9 @@ const readbackReader = (c: ReceiptCtx, rb: Ex, anchor: Ex) => {
   if (reader === own) return READBACK_SAME
   const [rt, at] = [probeTenantsOf(rb, c.capIdx), probeTenantsOf(anchor, c.capIdx)]
   const sameTenant = rt.length > 0 && rt.length === at.length && rt.every(t => at.includes(t))
-  return sameTenant && !prePrincipalsFor(c, anchor).has(reader) ? READBACK_OTHER : READBACK_UNATTESTED
+  return sameTenant && !prePrincipalsFor(c, anchor).has(reader)
+    ? READBACK_OTHER
+    : READBACK_UNATTESTED
 }
 
 /**
@@ -244,7 +246,9 @@ export function verifyReplayMode(c: ReceiptCtx): ReplayGate {
       e.step.arm !== 'control' ||
       !isHttpAuthDenied(effSt) ||
       !isFiniteTs(e.timestampMs) ||
-      !modeBRefs.every(p => p && modeBAfter(p, e) && prePrincipalsFor(c, p).has(prePrincipalOf(c, e)))
+      !modeBRefs.every(
+        p => p && modeBAfter(p, e) && prePrincipalsFor(c, p).has(prePrincipalOf(c, e)),
+      )
     )
       return false
     if (

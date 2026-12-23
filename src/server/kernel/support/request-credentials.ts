@@ -427,7 +427,8 @@ function cookiePlanesBind(
   if (p === undefined || c === undefined) return true
   if (p === null || c === null) return false
   if (p.size === c.size && [...p].every(([k, v]) => c.has(k) && c.get(k) === v)) return true
-  if (mode === 'unattested_reader' || [...p.values(), ...c.values()].some(v => v === null)) return false
+  if (mode === 'unattested_reader' || [...p.values(), ...c.values()].some(v => v === null))
+    return false
   return [...p].every(([k, v]) => c.get(k) !== v)
 }
 

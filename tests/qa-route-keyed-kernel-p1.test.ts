@@ -435,7 +435,11 @@ describe('safe-method pre-chain control (c60-f923305f96 / pmr-6d2ef2cf0a31)', ()
 const CAP_BODY = `{"role":"admin","inviteCode":"${CAP_VALUE}"}`
 /** A capability whose value rides the body beside a caller-set session Bearer (caller-auth custody). */
 const bodyCapProbe = (headers: Headers) => ({
-  step: { requestHeaders: { ...headers }, requestBody: CAP_BODY, requestJson: JSON.parse(CAP_BODY) },
+  step: {
+    requestHeaders: { ...headers },
+    requestBody: CAP_BODY,
+    requestJson: JSON.parse(CAP_BODY),
+  },
   extra: {
     actorPersona: null,
     wireCredentialProvenance: CAP_WIRE,
@@ -443,7 +447,11 @@ const bodyCapProbe = (headers: Headers) => ({
   },
 })
 const bodyCapControl = (headers: Headers, extra: Extra = { actorPersona: null }) => ({
-  step: { requestHeaders: { ...headers }, requestBody: CAP_BODY, requestJson: JSON.parse(CAP_BODY) },
+  step: {
+    requestHeaders: { ...headers },
+    requestBody: CAP_BODY,
+    requestJson: JSON.parse(CAP_BODY),
+  },
   extra,
 })
 const BEARER_SESSION = { ...PROBE_HEADERS, authorization: 'Bearer rk2-session-a' }
@@ -486,7 +494,10 @@ describe('rk2 readback reader identity (c60-f5e7249f93)', () => {
   it('@kernel FP: another persona of another tenant on its own disjoint jar never binds', () => {
     const owner = actor('owner_b')
     const rb = {
-      step: { actor: { ...owner, tenant: 'org-b' }, requestHeaders: { cookie: 'current_org=org-b' } },
+      step: {
+        actor: { ...owner, tenant: 'org-b' },
+        requestHeaders: { cookie: 'current_org=org-b' },
+      },
       extra: { actorPersona: 'owner_b' },
     }
     const r = modeB({ probe, preCtl: probe, rb })
@@ -510,25 +521,43 @@ describe('rk2 readback reader identity (c60-f5e7249f93)', () => {
     assert.equal(credentialPlaneMatch(p, swap, 'unattested_reader'), false)
     assert.equal(credentialPlaneMatch(p, swap, 'other_principal'), true)
     assert.equal(credentialPlaneMatch(p, plane(OFF_PLANE), 'unattested_reader'), true)
-    assert.equal(credentialPlaneMatch(p, plane({ authorization: 'Bearer b' }), 'unattested_reader'), true)
+    assert.equal(
+      credentialPlaneMatch(p, plane({ authorization: 'Bearer b' }), 'unattested_reader'),
+      true,
+    )
   })
 })
 
 describe('rk2 G9 content negotiation binds (c60-f5e7249f93)', () => {
-  const vendor = (org: string): Headers => ({ ...PROBE_HEADERS, accept: `application/vnd.${org}+json` })
+  const vendor = (org: string): Headers => ({
+    ...PROBE_HEADERS,
+    accept: `application/vnd.${org}+json`,
+  })
   it('@kernel FP: a pre-chain control negotiating another org vendor media type never binds', () => {
-    rejectsPreChain(modeB({ probe: withHeaders(vendor('org-a')), preCtl: withHeaders(vendor('org-b')) }))
-    rejectsPreChain(modeB({ probe: withHeaders(vendor('org-a')), preCtl: withHeaders(PROBE_HEADERS) }))
+    rejectsPreChain(
+      modeB({ probe: withHeaders(vendor('org-a')), preCtl: withHeaders(vendor('org-b')) }),
+    )
+    rejectsPreChain(
+      modeB({ probe: withHeaders(vendor('org-a')), preCtl: withHeaders(PROBE_HEADERS) }),
+    )
   })
   it('@kernel FP: a readback negotiating another org vendor media type credits no persisted impact', () => {
     const probe = withHeaders(vendor('org-a'))
-    const r = modeB({ probe, preCtl: probe, rb: withHeaders({ accept: 'application/vnd.org-b+json' }) })
+    const r = modeB({
+      probe,
+      preCtl: probe,
+      rb: withHeaders({ accept: 'application/vnd.org-b+json' }),
+    })
     assert.equal(r.confirmed, false, r.reason)
     assert.match(r.reason, READBACK_REASON)
   })
   it('@kernel clean twin: every arm negotiating the probe media type confirms', () => {
     const probe = withHeaders(vendor('org-a'))
-    const r = modeB({ probe, preCtl: probe, rb: withHeaders({ accept: 'application/vnd.org-a+json' }) })
+    const r = modeB({
+      probe,
+      preCtl: probe,
+      rb: withHeaders({ accept: 'application/vnd.org-a+json' }),
+    })
     assert.equal(r.confirmed, true, r.reason)
   })
   it('@kernel denied_control and readback planes bind Accept; content-type stays free off a compared body', () => {
@@ -544,8 +573,17 @@ describe('rk2 G9 content negotiation binds (c60-f5e7249f93)', () => {
     const read = { kind: 'any_operation', principal: 'other', body: 'free' } as const
     const b = planes({ accept: 'application/vnd.org-b+json' })
     assert.equal(sameTargetExceptValue(a, b, denied), false)
-    assert.equal(sameTargetExceptValue(a, planes({ accept: 'application/vnd.org-b+json' }, 'GET', ''), read), false)
-    assert.equal(sameTargetExceptValue(a, planes({ accept: 'application/vnd.org-a+json' }), denied), true)
-    assert.equal(sameTargetExceptValue(a, planes({ accept: 'application/vnd.org-a+json' }, 'GET', ''), read), true)
+    assert.equal(
+      sameTargetExceptValue(a, planes({ accept: 'application/vnd.org-b+json' }, 'GET', ''), read),
+      false,
+    )
+    assert.equal(
+      sameTargetExceptValue(a, planes({ accept: 'application/vnd.org-a+json' }), denied),
+      true,
+    )
+    assert.equal(
+      sameTargetExceptValue(a, planes({ accept: 'application/vnd.org-a+json' }, 'GET', ''), read),
+      true,
+    )
   })
 })

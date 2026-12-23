@@ -600,7 +600,9 @@ export function sameTargetExceptValue(
           ph,
           ch,
           lk =>
-            isBodyFramingHeader(lk) || isInitiatorContextHeader(lk) || isAntiForgeryCarrierHeader(lk),
+            isBodyFramingHeader(lk) ||
+            isInitiatorContextHeader(lk) ||
+            isAntiForgeryCarrierHeader(lk),
         ) &&
         (varied.principal === 'other' || credentialPlaneMatch(ph, ch, 'control_subset'))
       : k === 'csrf_valid_control'
