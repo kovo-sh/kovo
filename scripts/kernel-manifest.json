@@ -51,6 +51,7 @@
     "src/server/kernel/causal/adapters/browser-message-parity.ts",
     "src/server/kernel/causal/adapters/browser-navigation-exec-adapter.ts",
     "src/server/kernel/causal/adapters/causal-request-sealer.ts",
+    "src/server/kernel/causal/adapters/disclosure-grant-provenance.ts",
     "src/server/kernel/causal/adapters/exported-artifact-causal-adapter.ts",
     "src/server/kernel/causal/adapters/grant-window-hops.ts",
     "src/server/kernel/causal/adapters/intra-tenant-causal-sealer.ts",
@@ -1586,6 +1587,14 @@
       "reachableFrom": [
         "src/server/kernel/index.ts::re-export"
       ]
+    },
+    {
+      "file": "src/server/kernel/causal/adapters/disclosure-grant-provenance.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/causal/adapters/exported-artifact-causal-adapter.ts",
