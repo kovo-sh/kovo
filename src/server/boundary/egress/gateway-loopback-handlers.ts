@@ -593,17 +593,7 @@ export async function handleLoopbackConnect(
 
   // Host-owned virtual upstreams: decided after auth + kill switch; the tunnel never carries `Proxy-Authorization`.
   const virtual = decideVirtualConnectUpstream(state.virtualUpstreams, parsed, req.headers.host)
-  const authority = parsed.hostHeader
-  const tunnel: ConnectTunnelContext = {
-    runtime,
-    state,
-    ks,
-    tenantId,
-    policy,
-    clientSocket,
-    head,
-    authority,
-  }
+  const tunnel: ConnectTunnelContext = { runtime, state, ks, tenantId, policy, clientSocket, head }
   if (virtual.kind !== 'not_virtual') return openVirtualConnectTunnel(tunnel, virtual, parsed)
 
   if (state.allowConnectPort) {
@@ -702,7 +692,8 @@ export async function handleLoopbackConnect(
     return
   }
 
-  openLoopbackConnectTunnel(tunnel, validated, parsed.port)
+  const tap = state.tapConnectTunnel?.(parsed.hostHeader) ?? null
+  openLoopbackConnectTunnel(tunnel, validated, parsed.port, tap)
 }
 
 /** The authenticated CONNECT flow a tunnel is spliced for (client leg, policy, kill-switch scope). */
@@ -714,7 +705,6 @@ interface ConnectTunnelContext {
   readonly policy: EgressPolicy
   readonly clientSocket: NetSocket
   readonly head: Buffer
-  readonly authority: string
 }
 
 /** Dial the validated pinned address (or a registered virtual upstream's loopback port) and splice the tunnel. */
@@ -722,6 +712,7 @@ function openLoopbackConnectTunnel(
   flow: ConnectTunnelContext,
   validated: ValidatedDial,
   port: number,
+  tap: ((chunk: Buffer) => void) | null,
 ): void {
   const { runtime, state, ks, tenantId, policy, clientSocket, head } = flow
   const pinned = validated.addresses[0]!
@@ -762,7 +753,6 @@ function openLoopbackConnectTunnel(
       return
     }
     clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
-    const tap = state.tapConnectTunnel?.(flow.authority) ?? null
     if (tap !== null) {
       tap(head)
       clientSocket.on('data', tap)
@@ -798,5 +788,6 @@ function openVirtualConnectTunnel(
     writeConnectError(flow.clientSocket, virtual.status, statusText, virtual.code)
     return
   }
-  openLoopbackConnectTunnel(flow, virtualDialTarget(url, virtual.upstream), virtual.upstream.port)
+  const { upstream } = virtual
+  openLoopbackConnectTunnel(flow, virtualDialTarget(url, upstream), upstream.port, null)
 }

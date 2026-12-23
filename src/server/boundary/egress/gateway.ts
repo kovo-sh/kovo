@@ -208,7 +208,8 @@ export interface LoopbackProxyPolicy extends Omit<EgressPolicy, 'allowLocalLab' 
   virtualUpstreams?: VirtualUpstreamMap
   /**
    * Read-only tap on an established `CONNECT host:port` tunnel: receives a copy of each client-to-target chunk, in
-   * order, or `null` to leave that tunnel unobserved. It never alters, delays or refuses the tunnel.
+   * order, or `null` to leave that tunnel unobserved. It never alters, delays or refuses the tunnel. Never asked for a
+   * virtual upstream.
    */
   tapConnectTunnel?: (authority: string) => ((chunk: Buffer) => void) | null
 }

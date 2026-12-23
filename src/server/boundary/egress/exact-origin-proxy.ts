@@ -55,7 +55,7 @@ export async function createCrossSiteLoopbackProxy(
   const targetAuthority = `${target.hostname}:${dialPort(target)}`
   const proxy = await defaultEgressBoundary.createLoopbackProxy({
     ...policy,
-    // Only the target's own tunnels: a virtual upstream's bytes are never read.
+    // Only the target's own tunnels (the gateway never offers a virtual upstream's).
     tapConnectTunnel: authority => (authority === targetAuthority ? observer.openTunnel() : null),
   })
   return { ...proxy, lookupWsHandshakeCookies: observer.lookupByKey }
