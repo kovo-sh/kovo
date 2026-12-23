@@ -270,7 +270,7 @@ export function captureScenarioSnapshot(
     outcome: v.confirmed ? 'confirmed' : 'rejected',
     reasonCode,
     failedStage: meta.failedStage ?? null,
-    facts: scenarioFactsOf(scenario),
+    facts: [],
     personas: [...merged.values()],
     claims,
     canaries: scenarioCanaries(scenario),
@@ -512,14 +512,25 @@ function factsOf<T>(arms: readonly T[], project: (arm: T) => KisFact | null): Ki
 }
 
 /**
- * The Tier 2 fact view (`facts`) of a causal capsule: every sealed ledger arm, cited by the claim ids
- * (`causalCapsuleClaimsOf`), so the wire selector, wire gate and case file read the probe the kernel judged.
+ * The Tier 2 fact view (`facts`) of a capsule whose kernel input is not exchange facts, derived on read from the ONE
+ * persisted copy of each arm (a causal request's sealed ledger, a header-contract input's wire arms, a scenario's round
+ * transcript / conservation arms), so the wire selector, wire gate and case file read the probe the kernel judged.
+ * Never persisted (capture writes `facts: []`): two copies of one exchange would drift. `null`: an exchange-fact family
+ * (flow / tenancy / RBAC), whose `facts` ARE its kernel input.
  */
-export const causalCapsuleFactsOf = (c: KisCausalProofInput): KisFact[] =>
-  factsOf(c.ledger, rawLedgerFactOf)
+export function capsuleFactViewOf(s: {
+  readonly causal?: KisCausalProofInput
+  readonly headerContract?: KisHeaderContractInput
+  readonly scenario?: KisScenarioCapsule
+}): KisFact[] | null {
+  if (s.causal !== undefined) return factsOf(s.causal.ledger, rawLedgerFactOf)
+  if (s.headerContract !== undefined) return headerContractFactsOf(s.headerContract)
+  if (s.scenario !== undefined) return scenarioFactsOf(s.scenario)
+  return null
+}
 
-/** The Tier 2 fact view of a `header_contract` capsule: every wire arm of its kernel input (witness ids). */
-export function headerContractFactsOf(h: KisHeaderContractInput): KisFact[] {
+/** Every wire arm of a `header_contract` kernel input (witness ids). */
+function headerContractFactsOf(h: KisHeaderContractInput): KisFact[] {
   const arms =
     h.mode === 'cors_credentialed_read'
       ? [h.victimRead, h.anonControl]
@@ -527,7 +538,7 @@ export function headerContractFactsOf(h: KisHeaderContractInput): KisFact[] {
   return factsOf(arms, wireExchangeFactOf)
 }
 
-/** The Tier 2 fact view of a scenario capsule: its raw round transcript, or every conservation wire arm. */
+/** A scenario capsule's raw round transcript, or every conservation wire arm. */
 function scenarioFactsOf(c: KisScenarioCapsule): KisFact[] {
   switch (c.family) {
     case 'same_tenant_refused_then_done':

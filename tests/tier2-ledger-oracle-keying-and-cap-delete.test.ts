@@ -1,8 +1,8 @@
 /**
  * OPUS56 C2: Tier 2 lead intake and the run route ledger, over real capture / selector / ledger code (no internal mocks).
- *   1. causal, `header_contract` and scenario capsules carry their kernel input's sealed arms as `facts` (they were
- *      `facts: []`, so the wire selector never bound their probe: `probe_operation_unbound`), and the persisted capsule
- *      reads back with the same facts and the same replayed verdict;
+ *   1. causal, `header_contract` and scenario capsules read back (the one capsule reader) with their kernel input's
+ *      sealed arms as `facts` (they read back `facts: []`, so the wire selector never bound their probe:
+ *      `probe_operation_unbound`); capture persists exactly one copy of each arm (`facts: []`) and replay is unchanged;
  *   2. a premise-verified bodyless `204` RBAC write captured by `captureIntraTenantRbacSnapshot` (persisted label
  *      `access_control`) routes to Tier 2 as `structural_block`, exactly like its `intra_tenant_rbac` spellings;
  *   3. the selector persists every admissible lead and every distinct-object alternate witness (no pre-persistence cap);
@@ -198,10 +198,12 @@ function openRedirectInput(): HeaderContractInput {
 }
 
 describe('Tier 2 facts on causal / header_contract / scenario capsules', () => {
-  test('a causal capsule carries every sealed ledger arm; the selector binds its probe and replay is unchanged', () => {
+  test('a causal capsule reads back every sealed ledger arm; the selector binds its probe and replay is unchanged', () => {
     const req = missingAuthRequest()
     const live = kernel.evaluateCausalProof(req)
-    const snap = captureCausalProofSnapshot(req, live, { opId: 'op-1' })
+    const captured = captureCausalProofSnapshot(req, live, { opId: 'op-1' })
+    assert.deepEqual(captured.facts, [], 'one persisted copy per arm: the ledger')
+    const snap = persistAndRead(captured)
     assert.deepEqual(
       snap.facts.map(f => f.exchangeId),
       ['ex-1', 'ex-2', 'ex-3', 'ex-4', 'ex-5', 'ex-6'],
@@ -218,11 +220,7 @@ describe('Tier 2 facts on causal / header_contract / scenario capsules', () => {
       [NOTE, { view: 'full' }, 401],
     )
 
-    const persisted = persistAndRead(snap)
-    assert.deepEqual(
-      persisted.facts.map(f => [f.exchangeId, f.method, f.path, f.status]),
-      snap.facts.map(f => [f.exchangeId, f.method, f.path, f.status]),
-    )
+    const persisted = snap
     const replay = evaluateSnapshot(persisted)
     assert.equal(replay?.confirmed, live.ok)
 
@@ -240,9 +238,11 @@ describe('Tier 2 facts on causal / header_contract / scenario capsules', () => {
     assert.deepEqual(Object.fromEntries(drops), { probe_not_live_authenticated_2xx: 1 })
   })
 
-  test('a header_contract capsule carries its wire arms (path / query split, principal, Location)', () => {
+  test('a header_contract capsule reads back its wire arms (path / query split, principal, Location)', () => {
     const input = openRedirectInput()
-    const snap = captureHeaderContractSnapshot(input, evaluateHeaderContract(input))
+    const captured = captureHeaderContractSnapshot(input, evaluateHeaderContract(input))
+    assert.deepEqual(captured.facts, [])
+    const snap = persistAndRead(captured)
     assert.deepEqual(
       snap.facts.map(f => f.exchangeId),
       ['or-variant', 'or-benign'],
@@ -254,13 +254,9 @@ describe('Tier 2 facts on causal / header_contract / scenario capsules', () => {
     assert.equal(probe?.responseHeaders?.location, `${CANARY}/x`)
     const benign = factById(snap, snap.claims.controls[0])
     assert.deepEqual([benign?.actorPersona, benign?.isAnonymous], [null, true])
-    assert.deepEqual(
-      persistAndRead(snap).facts.map(f => f.exchangeId),
-      ['or-variant', 'or-benign'],
-    )
   })
 
-  test('a refused-then-done scenario capsule carries its raw round transcript', () => {
+  test('a refused-then-done scenario capsule reads back its raw round transcript', () => {
     const transcript: RawFactExchangeInput[] = [
       {
         exchangeId: 'd',
@@ -290,7 +286,7 @@ describe('Tier 2 facts on causal / header_contract / scenario capsules', () => {
         status: 200,
       },
     ]
-    const snap = captureScenarioSnapshot({
+    const captured = captureScenarioSnapshot({
       family: 'same_tenant_refused_then_done',
       input: {
         transcript,
@@ -306,6 +302,8 @@ describe('Tier 2 facts on causal / header_contract / scenario capsules', () => {
         operationKey: null,
       },
     })
+    assert.deepEqual(captured.facts, [])
+    const snap = persistAndRead(captured)
     assert.deepEqual(
       snap.facts.map(f => [f.exchangeId, f.path, f.status, f.actorPersona]),
       [
