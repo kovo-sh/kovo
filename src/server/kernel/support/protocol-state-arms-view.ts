@@ -17,6 +17,7 @@ import type {
 } from '../evidence-view/types.ts'
 import type { ObservedOrAbsentBaseline } from './typed-baseline.ts'
 import { foldStatus, outcomeIsOk, outcomeIsWholeOk } from './typed-outcome.ts'
+import { multiplexedEnvelopeHasPartialData } from './typed-outcome-control.ts'
 
 /** The oracle-owned readings a sealed arms view needs (each single-sourced in the oracle family). */
 export interface ArmsPolicy<X extends ProtocolStateSealExchange> {
@@ -58,6 +59,63 @@ export function okReading(status: number | null | undefined): OkReading {
 function assertNeverOk(x: never): never {
   throw new TypeError(`unhandled ok reading: ${String(x)}`)
 }
+type Obj = Readonly<Record<string, unknown>>
+const isRecord = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/**
+ * Typed structured failure envelope inside a 2xx (`{ ok: false }` / `{ success: false }` / `{ error }` / a non-empty
+ * `errors`). c60-ebbb1d7765: a JSON array (a tRPC / JSON-RPC / REST batch) carries one when ANY item does, so a batch
+ * holding an error item is never credited as a whole-request success.
+ */
+export function isStructuredFailure(json: unknown): boolean {
+  if (Array.isArray(json)) return json.some(isStructuredFailure)
+  if (!isRecord(json)) return false
+  if (json.ok === false || json.success === false) return true
+  const e = json.error
+  if (e !== undefined && e !== null && e !== false && e !== '') return true
+  return Array.isArray(json.errors) && json.errors.length > 0
+}
+/** The envelope members `isStructuredFailure` reads (everything else beside them may be served data). */
+const FAILURE_MEMBERS: ReadonlySet<string> = new Set(['ok', 'success', 'error', 'errors'])
+/** Every transport a 2xx failure envelope may be read under (multiplexed partial data under any one counts). */
+const TRANSPORTS = ['rest', 'graphql', 'trpc', 'next-action', 'jsonrpc', 'ws', 'socketio'] as const
+
+/** A non-null scalar leaf sits anywhere in `v` (explicit stack: a parsed document is finite). */
+function carriesLeaf(v: unknown): boolean {
+  const stack: unknown[] = [v]
+  while (stack.length > 0) {
+    const n = stack.pop()
+    if (n === null || n === undefined) continue
+    if (typeof n !== 'object') return true
+    stack.push(...Object.values(n))
+  }
+  return false
+}
+/**
+ * One body slot served data: a non-failure slot carrying any leaf (a succeeded batch item), or a failure envelope with
+ * a structured (object / array) member beside its failure members carrying a leaf (`results`, `data`, ...). Scalar
+ * members beside a failure (`id`, `jsonrpc`, `message`, `code`) are envelope metadata, not served data.
+ */
+function slotServesData(it: unknown): boolean {
+  if (Array.isArray(it)) return it.some(slotServesData)
+  if (!isRecord(it)) return it !== null && it !== undefined
+  if (!isStructuredFailure(it)) return carriesLeaf(it)
+  return Object.entries(it).some(
+    ([k, v]) => !FAILURE_MEMBERS.has(k) && typeof v === 'object' && carriesLeaf(v),
+  )
+}
+/**
+ * c60-ebbb1d7765: a whole-`2xx` structured failure that still served data beside it: a mixed / partial batch (some
+ * items succeeded alongside errors: `{"ok":false,"results":[{"status":201}]}`, `{"errors":[...],"results":[...]}`, a
+ * tRPC / JSON-RPC batch array with a success item) or a multiplexed partial (`multiplexedEnvelopeHasPartialData` under
+ * any transport). Never a whole refusal, a denial or a failed grace-opener; credit readers already refuse it
+ * (`isStructuredFailure`). `false` for a body that carries no structured failure at all.
+ */
+export function failureServesPartialData(json: unknown): boolean {
+  if (!isStructuredFailure(json)) return false
+  return slotServesData(json) || TRANSPORTS.some(t => multiplexedEnvelopeHasPartialData(t, json))
+}
+
 /** A sealed response: complete raw text (`''` = a recorded empty body), its JSON (`undefined` = not JSON), and `text/html`. */
 export interface SealedResponse {
   readonly text: string
@@ -176,7 +234,7 @@ export function sealedAccepted<X extends ProtocolStateSealExchange>(
  * R3-05 veto-side sealed acceptance: true when `isAccepted(ex)` holds, on any per-item `207` (an item may have taken
  * effect whatever top-level envelope sits beside it: c60-7ae2b573b2), OR when a whole-`2xx` arm's sealed raw-wire
  * response is absent / cut / contradicted or lacks a structured failure envelope (a stale pre-parsed failure never
- * masks wire 2xx).
+ * masks wire 2xx), or whose structured failure still served data beside it (`failureServesPartialData`).
  */
 export function sealedControlAccepted<X extends ProtocolStateSealExchange>(
   ex: X,
@@ -190,8 +248,11 @@ export function sealedControlAccepted<X extends ProtocolStateSealExchange>(
     case 'multi_status':
       return true
     case 'whole_ok': {
+      // c60-ebbb1d7765: a mixed / partial 200 batch (data beside the failure envelope) is never a whole refusal.
       const r = av.response(ex)
-      return r.kind === 'absent' || !av.policy.isStructuredFailure(r.value.json)
+      if (r.kind === 'absent') return true
+      const j = r.value.json
+      return !av.policy.isStructuredFailure(j) || failureServesPartialData(j)
     }
     default:
       return assertNeverOk(ok)

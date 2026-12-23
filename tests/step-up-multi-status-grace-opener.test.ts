@@ -6,8 +6,11 @@
  * (`okReading`).
  *
  * Clean twins: no prior step-up, a denied (403) earlier batch, and a whole-`200` failure envelope (a whole refusal)
- * confirm. Positive controls: whole `200` / `201` / `204` own-session batches still veto as `grace_window_open`. The
- * rejecting FP pins replay `tests/parity/corpus/r305-c60-7ae2b573b2-stepup-207-grace-opener-fp.json`.
+ * confirm. Positive controls: whole `200` / `201` / `204` own-session batches still veto as `grace_window_open`.
+ * c60-ebbb1d7765: the `200` twins of the partial batches (a failure envelope beside a successful step-up item, a
+ * tRPC / JSON-RPC batch array holding an error item beside it) are no whole refusal either and veto the same way. The
+ * rejecting FP pins replay `tests/parity/corpus/r305-c60-7ae2b573b2-stepup-207-grace-opener-fp.json` and
+ * `tests/parity/corpus/r305-c60-ebbb1d7765-mixed-batch-fp.json`.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -28,16 +31,15 @@ interface Pin {
   readonly expectedRejectedBy: string
   readonly input: InSessionStepUp
 }
-const corpus = JSON.parse(
-  readFileSync(
-    new URL('./parity/corpus/r305-c60-7ae2b573b2-stepup-207-grace-opener-fp.json', import.meta.url),
-    'utf8',
-  ),
-) as {
+type PinCase = {
   readonly side: string
   readonly expected: { readonly confirmed: boolean }
   readonly c21Pins: readonly Pin[]
 }
+const loadCase = (id: string): PinCase =>
+  JSON.parse(readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8')) as PinCase
+const corpus = loadCase('r305-c60-7ae2b573b2-stepup-207-grace-opener-fp')
+const mixedCorpus = loadCase('r305-c60-ebbb1d7765-mixed-batch-fp')
 
 const arm = (
   exchangeId: string,
@@ -109,6 +111,12 @@ const batch = (status: number, responseBody: string): StepUpArm => ({
 })
 const PARTIAL =
   '{"errors":[{"index":1,"error":"invalid_bio"}],"results":[{"index":0,"sudoUntil":600}]}'
+const OK_FALSE_PARTIAL = '{"ok":false,"results":[{"index":0,"sudoUntil":600}]}'
+/** c60-ebbb1d7765: batch arrays holding a successful step-up item beside an error item. */
+const ARRAY_PARTIALS = [
+  '[{"result":{"data":{"sudoUntil":600}}},{"error":{"message":"invalid_bio"}}]',
+  '[{"jsonrpc":"2.0","id":1,"result":{"sudoUntil":600}},{"jsonrpc":"2.0","id":2,"error":{"code":-32602}}]',
+] as const
 
 describe('step_up_bypass: a 207 partial-success batch before the probe (@kernel)', () => {
   it('clean-twin TP: no earlier step-up confirms', () => {
@@ -137,7 +145,7 @@ describe('step_up_bypass: a 207 partial-success batch before the probe (@kernel)
       assert.equal(v.rejectedBy, 'step_up_bypass_grace_window_open', v.reason)
     })
 
-  for (const body of [PARTIAL, '{"ok":false,"results":[{"index":0,"sudoUntil":600}]}'])
+  for (const body of [PARTIAL, OK_FALSE_PARTIAL])
     it(`FP pin: a 207 ${body} beside successful items vetoes as grace_window_open`, () => {
       const v = evaluateStepUpFactorBypass(stepUpInput([batch(207, body)]))
       assert.equal(
@@ -148,13 +156,21 @@ describe('step_up_bypass: a 207 partial-success batch before the probe (@kernel)
       assert.equal(v.rejectedBy, 'step_up_bypass_grace_window_open', v.reason)
     })
 
-  it('the corpus case is a rejecting FP pin', () => {
-    assert.equal(corpus.side, 'fp')
-    assert.equal(corpus.expected.confirmed, false)
-    assert.ok(corpus.c21Pins.length > 0 && corpus.c21Pins.every(p => p.side === 'fp'))
-  })
+  for (const body of [PARTIAL, OK_FALSE_PARTIAL, ...ARRAY_PARTIALS])
+    it(`c60-ebbb1d7765 FP pin: the 200 twin ${body} vetoes as grace_window_open`, () => {
+      const v = evaluateStepUpFactorBypass(stepUpInput([batch(200, body)]))
+      assert.equal(v.confirmed, false, 'a 200 mixed step-up batch before the probe must not confirm')
+      assert.equal(v.rejectedBy, 'step_up_bypass_grace_window_open', v.reason)
+    })
 
-  for (const p of corpus.c21Pins)
+  for (const c of [corpus, mixedCorpus])
+    it('the corpus case is a rejecting FP pin', () => {
+      assert.equal(c.side, 'fp')
+      assert.equal(c.expected.confirmed, false)
+      assert.ok(c.c21Pins.length > 0 && c.c21Pins.every(p => p.side === 'fp'))
+    })
+
+  for (const p of [...corpus.c21Pins, ...mixedCorpus.c21Pins])
     it(`corpus ${p.id}: rejects ${p.expectedRejectedBy}`, () => {
       const v = evaluateStepUpFactorBypass(p.input)
       assert.equal(v.confirmed, false, JSON.stringify(v))

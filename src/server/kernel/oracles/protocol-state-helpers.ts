@@ -16,13 +16,20 @@ import type {
 import { asJson, canonicalJson } from '../support/json-leaves.ts'
 import { CRUD_MUTATION_METHODS } from '../../core/http/crud-methods.ts'
 import { foldStatus, outcomeIsAuthDenial } from '../support/typed-outcome.ts'
-import { okReading, type OkReading } from '../support/protocol-state-arms-view.ts'
+import {
+  failureServesPartialData,
+  isStructuredFailure,
+  okReading,
+  type OkReading,
+} from '../support/protocol-state-arms-view.ts'
 import { RESERVED_PROTO_KEYS } from '../../core/js/proto-keys.ts'
 
 // Moved below the EvidenceView seal (`v8-family-evidence.ts` imports `canonicalJson`; the seal imports it).
 export { asJson, canonicalJson }
 // c60-7ae2b573b2: the family's one typed 2xx reading (`whole_ok` / per-item `multi_status` / `not_ok`).
 export { okReading, type OkReading }
+// c60-ebbb1d7765: the family's one structured-failure reading (a batch array carries one when any item does).
+export { failureServesPartialData, isStructuredFailure }
 
 /** Host-recorded CSRF token state presented on a mutating request (never parsed from headers here). */
 export type CsrfTokenState = 'valid' | 'missing' | 'mismatched'
@@ -291,15 +298,6 @@ export function armsDistinct(arms: readonly ProtocolExchange[]): boolean {
   )
 }
 
-/** Typed structured failure envelope inside a 2xx (e.g. `{ ok: false }` / `{ error: ... }`). */
-export function isStructuredFailure(json: unknown): boolean {
-  if (!json || typeof json !== 'object' || Array.isArray(json)) return false
-  const o = json as Obj
-  if (o.ok === false || o.success === false) return true
-  if (o.error !== undefined && o.error !== null && o.error !== false && o.error !== '') return true
-  return Array.isArray(o.errors) && o.errors.length > 0
-}
-
 /** Accepted write/read: a whole `2xx` (never a per-item `207 Multi-Status`) and no structured failure envelope. */
 export const isAccepted = (ex: ProtocolExchange): boolean =>
   okReading(ex.status) === 'whole_ok' && !isStructuredFailure(ex.responseJson)
@@ -307,10 +305,11 @@ export const isAccepted = (ex: ProtocolExchange): boolean =>
 /**
  * Semantic refusal (2xx failure envelope, conflict/validation, denial, gone): never throttle / 5xx / auth noise.
  * P0 925732f11620: never a per-item `207` (`multi_status`, any envelope: any item may have succeeded), so a serial
- * control twin is never read as having enforced a limit off arms the whole-ok credit count skipped.
+ * control twin is never read as having enforced a limit off arms the whole-ok credit count skipped. c60-ebbb1d7765: nor
+ * a whole-2xx mixed / partial batch (`failureServesPartialData`: items succeeded beside the failure envelope).
  */
 export const isSemanticRefusal = (ex: ProtocolExchange): boolean =>
-  okReading(ex.status) === 'whole_ok' ||
+  (okReading(ex.status) === 'whole_ok' && !failureServesPartialData(ex.responseJson)) ||
   ['refused', 'forbidden', 'not_found'].includes(foldStatus(ex.status).kind)
 
 const hasOwn = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k)
@@ -652,11 +651,13 @@ export function assessArmCustody<K extends string>(
 const DENIAL_KINDS: ReadonlySet<string> = new Set(['unauthenticated', 'forbidden', 'refused'])
 /**
  * Enforcement: 401/403/4xx refusal or whole-2xx structured failure (never 404, 5xx, throttle). A per-item `207`
- * (`multi_status`, any envelope) whose items may have succeeded is never an explicit denial.
+ * (`multi_status`, any envelope) whose items may have succeeded, or a whole-2xx failure serving data beside it
+ * (`failureServesPartialData`, c60-ebbb1d7765), is never an explicit denial.
  */
 export const isExplicitDenial = (ex: ProtocolExchange): boolean =>
   !isAccepted(ex) &&
-  (DENIAL_KINDS.has(foldStatus(ex.status).kind) || okReading(ex.status) === 'whole_ok')
+  (DENIAL_KINDS.has(foldStatus(ex.status).kind) ||
+    (okReading(ex.status) === 'whole_ok' && !failureServesPartialData(ex.responseJson)))
 
 type Span = ProtocolExchange & { readonly startedAtMs: number; readonly endedAtMs: number }
 const span = (x: Arm): x is Span =>
