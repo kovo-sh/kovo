@@ -8,6 +8,8 @@
  *   3. its consumers read the same verdict: the dispatcher's `--after-branch` queue gate (`waitForQueuePreconditions`)
  *      stays parked behind a series-reverted prerequisite, and the merge train's until_landed hold release
  *      (`gitTipOnMain`) keeps a hold whose target was reverted (one revert or a series); un-reverted twins release;
+ *   3b. a target ticket landed before the hold was set (an older round) never releases it, neither by its ticket nor
+ *      by its tip on main (`holdVerdict`, `activeHold`); a landing stamped after the hold does;
  *   4. the series judgment stays linear in git reads: one chain read, and at most one segment diff and one revert diff
  *      per revert naming the landing (structural invariants only).
  */
@@ -20,7 +22,7 @@ import { join } from 'node:path'
 import { type GitRun, landedOnMain, spawnGitRun } from '../scripts/lib/landed-on-main.mts'
 import { waitForQueuePreconditions } from '../scripts/lib/kovo-dispatch-lease-queue.mts'
 import { gitTipOnMain, holdVerdict } from '../scripts/lib/merge-train-hold-sweep.mts'
-import type { OperatorHold } from '../scripts/lib/merge-train-operator.mts'
+import { activeHold, type OperatorHold } from '../scripts/lib/merge-train-operator.mts'
 
 const roots: string[] = []
 after(() => {
@@ -239,6 +241,43 @@ describe('an until_landed hold is released by a landing, never by a reverted one
     mergeNoFf(r.dir)
     revertEach(r.dir, r.commits[1]!, r.commits[0]!)
     assert.deepEqual(verdict(r.dir), { kind: 'keep' })
+  })
+})
+
+describe('an until_landed hold is released only by a target landing settled after the hold', () => {
+  const at = '2026-01-02T00:00:00.000Z'
+  const hold: OperatorHold = { branch: 'agents/held', untilLanded: BRANCH, at, reason: '' }
+  const facts = (tipOnMain: boolean) => ({
+    nowMs: Date.parse(at) + 1000,
+    tipOnMain: () => tipOnMain,
+    liveDispatcher: () => false,
+  })
+  const target = (updatedAt: string | null) => ({ branch: BRANCH, state: 'landed', updatedAt })
+  const queued = { branch: 'agents/held', state: 'queued' }
+
+  it('a target landed before the hold keeps it, even with the old round tip on main', () => {
+    const entries = [target('2026-01-01T00:00:00.000Z'), queued]
+    for (const tip of [false, true])
+      assert.deepEqual(holdVerdict(hold, entries, facts(tip)), { kind: 'keep' })
+    assert.equal(activeHold({ entries, holds: [hold] }, 'agents/held'), hold)
+  })
+
+  it('clean twin: a target landed after the hold releases it', () => {
+    const entries = [target('2026-01-03T00:00:00.000Z'), queued]
+    assert.deepEqual(holdVerdict(hold, entries, facts(false)), {
+      kind: 'release',
+      reason: 'until_landed',
+    })
+    assert.equal(activeHold({ entries, holds: [hold] }, 'agents/held'), null)
+  })
+
+  it('an unstamped landed target falls through to the git tip fact', () => {
+    const entries = [target(null), queued]
+    assert.deepEqual(holdVerdict(hold, entries, facts(false)), { kind: 'keep' })
+    assert.deepEqual(holdVerdict(hold, entries, facts(true)), {
+      kind: 'release',
+      reason: 'until_landed',
+    })
   })
 })
 
