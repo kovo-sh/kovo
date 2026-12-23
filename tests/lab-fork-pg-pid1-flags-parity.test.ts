@@ -314,9 +314,9 @@ test('mysql: SET PERSIST settings come last, over the option files and the live 
   const own = command.args.indexOf(STANDALONE)
   assert.deepEqual(command.args.slice(0, own), [
     ...['--no-defaults', '--sql_mode=TRADITIONAL', '--sql-mode=ANSI'],
-    ...['--loose-sql_mode=ANSI_QUOTES', '--loose-validate_password.policy=LOW'],
+    ...['--sql_mode=ANSI_QUOTES', '--validate_password.policy=LOW'],
   ])
-  assert.ok(initEnv.includes('KOVO_MYARG_2=--loose-sql_mode=ANSI_QUOTES'), initEnv)
+  assert.ok(initEnv.includes('KOVO_MYARG_2=--sql_mode=ANSI_QUOTES'), initEnv)
 })
 
 /** The live server's place in a replication topology and its write refusals, as `[name, value]`. */
@@ -344,21 +344,20 @@ for (const [source, live] of [
       engine: () => {
         const engine = mysqlForkEngine({
           ...{ network: NETWORK, servers: [SERVER], flavor: 'mysql' },
+          writeRefusals: { offline_mode: 'ON', read_only: 'ON', super_read_only: 'ON' },
           ...live,
         })
         return { answer: engine.answer, inits: engine.mysqlS0Inits }
       },
     }
     const { command, initEnv } = await cloneAndInit(t, scripted, live.cmdline)
-    const kept = asFlags
-      .filter(flag => !flag.startsWith('--group_replication_'))
-      .map(flag => (source === 'SET PERSIST' ? flag.replace('--', '--loose-') : flag))
+    const kept = ['--replica_parallel_workers=4', '--report_host=db-0', '--server_id=4021']
     const own = command.args.indexOf(STANDALONE)
     assert.deepEqual(command.args.slice(0, own), ['--no-defaults', ...kept])
-    assert.ok(
-      !command.args.slice(own).some(arg => arg.includes('read-only')),
-      'parity on the clone',
-    )
+    // The clone boots writable too, then its init file sets what the live server runs.
+    assert.equal(command.args[own + 1], '--init-file=/var/lib/mysql/kovo-running.sql')
+    for (const name of ['offline_mode', 'read_only', 'super_read_only'])
+      assert.ok(initEnv.includes(`SET GLOBAL ${name} = 'ON';`), name)
     // The last value of an option wins: every refusal is lifted after the live settings.
     assert.deepEqual(
       initEnv.split('\n').filter(line => line.startsWith('KOVO_MYARG_')),
@@ -376,7 +375,7 @@ test('mysql: a saved value the live server does not run (PERSIST_ONLY, load OFF)
     const { command } = await cloneAndInit(t, persistCase('mysql', settings, load), ['mysqld'])
     assert.deepEqual(command.args.slice(0, command.args.indexOf(STANDALONE)), [
       ...['--no-defaults', '--sql_mode=TRADITIONAL'],
-      ...['--loose-back_log=80', '--loose-max_connections=151'],
+      ...['--back_log=80', '--max_connections=151'],
     ])
   }
 })

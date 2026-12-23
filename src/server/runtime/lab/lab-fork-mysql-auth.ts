@@ -51,7 +51,7 @@ const NETWORK_INDEPENDENT_HOSTS = new Set(['%', 'localhost', '127.0.0.1', '::1']
 const ident = (name: string): string => `\`${name.replaceAll('`', '``')}\``
 const account = (user: string, host: string): string => `${ident(user)}@${ident(host)}`
 /** A string literal under `NO_BACKSLASH_ESCAPES` (the only escape is a doubled quote). */
-const literal = (value: string): string => `'${value.replaceAll("'", "''")}'`
+export const literal = (value: string): string => `'${value.replaceAll("'", "''")}'`
 function accountOf(a: MysqlAccount): string {
   switch (a.kind) {
     case 'role':

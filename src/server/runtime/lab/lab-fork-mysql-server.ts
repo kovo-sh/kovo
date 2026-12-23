@@ -9,8 +9,10 @@
  *     `mysqlx_socket`), `@@lower_case_table_names` and `@@hostname`; the client / dump / admin binaries the image ships
  *     (`resolveMysqlFamilyBin`); the server binary, its option files' settings
  *     (`--print-defaults`), its own flags (`lab-fork-live-primary.ts`) and, last, its `SET PERSIST` settings
- *     (`persistedArgs`), all through one filter (`cloneBootArgs`: every flag the clone sets itself stripped); and every account's host: an account answering only some network spelling
- *     (`'app'@'172.18.%'`, an IP, a hostname) would admit different clients on the fork bridge, so it throws.
+ *     (`persistedArgs`), all through one filter (`cloneBootArgs`: every flag the clone sets itself stripped); the write
+ *     refusals it runs right now, however they were set (`runningWriteRefusals`); and every account's host: an
+ *     account answering only some network spelling (`'app'@'172.18.%'`, an IP, a hostname) would admit
+ *     different clients on the fork bridge, so it throws.
  *   - `stageS0`: every user database dumped (`--single-transaction --routines --triggers --events --hex-blob`) between
  *     the accounts (`pre-users.sql`: plugins, roles, `CREATE USER` with each live hash) and their grants
  *     (`post-grants.sql`, after the tables they name exist), then the bootstrap `root@localhost` set to its live
@@ -19,9 +21,9 @@
  *   - The `S_0` init container initialises a fresh data dir offline (`--network none`, `--skip-networking`, a `/tmp`
  *     socket), writable whatever the live server is (`S0_WRITABLE_ARGS`), restores the three files in order and stops the server with `SIGTERM` (a clean InnoDB shutdown,
  *     exit 0 required; no SQL `SHUTDOWN` privilege involved).
- *   - Each clone is as read-only as the live server, but a member of no replication group (`STANDALONE_ARGS`). It
- *     serves `<server> --no-defaults <live flags> --datadir --port --bind-address=* --socket`, ready once the image's own
- *     admin tool answers `ping` over TCP.
+ *   - Each clone is as read-only as the live server runs (its init file, `RUNNING_SQL`), but a member of no
+ *     replication group (`STANDALONE_ARGS`). It serves `<server> --no-defaults <live flags> --init-file
+ *     --datadir --port --bind-address=* --socket`, ready once the image's own admin tool answers `ping` over TCP.
  */
 import { chmodSync, writeFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
@@ -42,6 +44,7 @@ import type {
 import {
   accountSource,
   hexCell,
+  literal,
   mysqlAccountsSql,
   oneRow,
   plainValue,
@@ -68,6 +71,8 @@ interface MysqlEngineFacts {
   readonly adminBin: string
   /** The live option files' settings, PID 1's own flags, then `SET PERSIST` ones, minus the live-only ones ({@link cloneBootArgs}). */
   readonly passthroughArgs: readonly string[]
+  /** The write refusals the live server runs, whatever its settings say: the clone's init file ({@link runningWriteRefusals}). */
+  readonly writeRefusalSql: readonly string[]
   readonly lowerCaseTableNames: '0' | '1' | '2'
   /** The live `@@socket`: the clone listens there too (its directory is the clone's own tmpfs). */
   readonly cloneSocket: string
@@ -80,11 +85,15 @@ export type MysqlServerSpec = ClonedServerSpec<MysqlLiveConnection, MysqlEngineF
 const PRE_USERS_TARGET = '/kovo-my-pre-users.sql'
 const DUMP_TARGET = '/kovo-my-dump.sql'
 const POST_GRANTS_TARGET = '/kovo-my-post-grants.sql'
+/** The clone's `--init-file`, in the `S_0` data dir: run after its plugins load and before it admits any client. */
+const RUNNING_SQL = 'kovo-running.sql'
 
 /**
  * The init container's script (binaries, paths, flags ride `--env`, never spliced into the script; the live flags as
  * `KOVO_MYARG_<i>`): initialise the data dir offline, serve it on a `/tmp` socket only, restore the three files in
- * order, then `SIGTERM` the server and require its clean exit.
+ * order, then `SIGTERM` the server and require its clean exit. MySQL's `--initialize` loads no plugin, so it would refuse
+ * the settings of one the live flags load: only that step takes them `loose-`. The restore server right after it loads
+ * those plugins and takes every flag as given, so a setting the clone could not honour ends the restore, by name.
  */
 const S0_RESTORE_SCRIPT = [
   'set -eu',
@@ -111,7 +120,15 @@ const S0_RESTORE_SCRIPT = [
   '    ) ;;',
   '  mysql)',
   '    X=--mysqlx=0',
-  '    "$KOVO_MYSERVER" --no-defaults "$@" --initialize-insecure --datadir="$KOVO_MYDATA" --lower-case-table-names="$KOVO_MYLCTN" ;;',
+  '    (',
+  '      n=$#',
+  '      while [ "$n" -gt 0 ]; do',
+  '        a=$1; shift; n=$((n-1))',
+  '        case "$a" in --loose[-_]*) ;; --*) a="--loose-${a#--}" ;; esac',
+  '        set -- "$@" "$a"',
+  '      done',
+  '      "$KOVO_MYSERVER" --no-defaults "$@" --initialize-insecure --datadir="$KOVO_MYDATA" --lower-case-table-names="$KOVO_MYLCTN"',
+  '    ) ;;',
   '  *) exit 64 ;;',
   'esac',
   '"$KOVO_MYSERVER" --no-defaults "$@" --datadir="$KOVO_MYDATA" --lower-case-table-names="$KOVO_MYLCTN" --skip-networking $X \\',
@@ -123,6 +140,7 @@ const S0_RESTORE_SCRIPT = [
   'done',
   'kill -TERM "$PID"',
   'wait "$PID"',
+  `printf '%s\\n' "$KOVO_MYRUNNING" > "$KOVO_MYDATA/${RUNNING_SQL}"`,
 ].join('\n')
 
 /** PID 1 argv0 basenames that are the server itself (`lab-fork-live-primary.ts` refuses any other PID 1). */
@@ -156,6 +174,12 @@ const CLONE_OWNED_FLAGS = new Set([
   'ssl-key',
   'ssl-crl',
   'ssl-crlpath',
+  // Every fork server boots writable: a plugin that writes on load fails under `transaction-read-only`. The clone's
+  // init file then sets what the live server runs.
+  'read-only',
+  'super-read-only',
+  'offline-mode',
+  'transaction-read-only',
 ])
 /** Their short spellings (`-u` user, `-h` datadir, `-P` port), each taking a value. */
 const CLONE_OWNED_SHORT = ['-u', '-h', '-P']
@@ -175,7 +199,7 @@ const STANDALONE_ARGS = ['--loose-group-replication-start-on-boot=OFF'] as const
 
 /**
  * The `S_0` restore server takes writes whatever the live one refuses: these follow the live arguments, and the last
- * value of an option wins in any spelling. The clone never gets them, so it stays as read-only as the live server.
+ * value of an option wins in any spelling (`skip-`, `enable-`). The clone's init file has the last word there.
  * `loose-`: a flavor or version without one of them ignores it.
  */
 const S0_WRITABLE_ARGS = [
@@ -215,9 +239,10 @@ function withoutLiveOnlyArgs(args: readonly string[]): string[] {
 
 /**
  * The ONE path from the live server's settings to a fork server's arguments, whichever source they came from: its
- * option files and command line (`started`), then its `SET PERSIST` settings (`persisted`), which win. A name the fork
- * server does not know is treated as the live one treats it there: refused in `started` unless spelled `loose-`, a
- * warning in `persisted` (`mysqld-auto.cnf` may name an absent component's variable).
+ * option files and command line (`started`), then its `SET PERSIST` settings (`persisted`), which win. Every persisted one
+ * is live ({@link persistedArgs}), so a fork server that does not know its name (a component or plugin installed in the
+ * live data dir, a variable with no command-line form) refuses to start on it: never softened to `loose-`, which would
+ * drop it with a warning.
  */
 function cloneBootArgs(live: {
   readonly started: readonly string[]
@@ -225,7 +250,7 @@ function cloneBootArgs(live: {
 }): string[] {
   return [
     ...withoutLiveOnlyArgs(live.started).map(arg => plainValue(arg, 'server flag')),
-    ...withoutLiveOnlyArgs(live.persisted).map(arg => arg.replace('--', '--loose-')),
+    ...withoutLiveOnlyArgs(live.persisted),
   ]
 }
 
@@ -301,6 +326,34 @@ async function persistedArgs(
   return args
 }
 
+/**
+ * The write refusals the live server RUNS, as the statements that set them: `SET GLOBAL` (an operator, a failover
+ * manager) changes them without touching an option file, a flag or `mysqld-auto.cnf`, in either direction. Each is set
+ * under the name the server lists it by (MariaDB has no `super_read_only` or `offline_mode`, an older server only
+ * `tx_read_only`), so the same binary knows it. A server that does not say whether it takes writes throws.
+ */
+async function runningWriteRefusals(
+  run: Run,
+  login: MysqlLiveConnection,
+  clientBin: string,
+): Promise<string[]> {
+  const sql =
+    'SHOW GLOBAL VARIABLES WHERE Variable_name IN ' +
+    "('read_only', 'super_read_only', 'offline_mode', 'transaction_read_only', 'tx_read_only')"
+  const running = new Map<string, string>()
+  for (const row of await query(run, login, clientBin, sql)) {
+    const [name = '', value = ''] = row
+    if (row.length !== 2 || name === '' || value === '')
+      throw new Error(`lab fork mysql: running setting ${JSON.stringify(row)} is not whole`)
+    running.set(name, value)
+  }
+  if (!running.has('read_only'))
+    throw new Error('lab fork mysql: the server lists no running read_only')
+  if (!running.has('transaction_read_only') && !running.has('tx_read_only'))
+    throw new Error('lab fork mysql: the server lists no running transaction_read_only')
+  return [...running].map(([name, value]) => `SET GLOBAL ${name} = ${literal(value)};`)
+}
+
 /** The server's own settings, binaries, flags and accounts; any odd answer throws. */
 async function inspectMysqlEngine(input: {
   readonly exec: DbPlantExecutor
@@ -348,6 +401,7 @@ async function inspectMysqlEngine(input: {
     configArgs: started => optionFileArgs(run, live.container, started),
   })
   const persisted = await persistedArgs(run, login, clientBin)
+  const writeRefusalSql = await runningWriteRefusals(run, login, clientBin)
   const accounts = await accountSource(run, { login, clientBin, flavor, hostname })
   const facts: MysqlEngineFacts = {
     flavor,
@@ -357,6 +411,7 @@ async function inspectMysqlEngine(input: {
     dumpBin,
     adminBin,
     passthroughArgs: cloneBootArgs({ started: args, persisted }),
+    writeRefusalSql,
     lowerCaseTableNames: lctn,
     cloneSocket: socket,
     accounts,
@@ -442,6 +497,7 @@ async function stageMysqlS0(
       `KOVO_MYADMIN=${spec.adminBin}`,
       `KOVO_MYDATA=${spec.dataDirectory}`,
       `KOVO_MYLCTN=${spec.lowerCaseTableNames}`,
+      `KOVO_MYRUNNING=${spec.writeRefusalSql.join('\n')}`,
       ...[...spec.passthroughArgs, ...STANDALONE_ARGS, ...S0_WRITABLE_ARGS].map(
         (arg, at) => `KOVO_MYARG_${at}=${arg}`,
       ),
@@ -477,6 +533,7 @@ function mysqlFamilyAdapter(
         '--no-defaults',
         ...spec.passthroughArgs,
         ...STANDALONE_ARGS,
+        `--init-file=${spec.dataDirectory}/${RUNNING_SQL}`,
         `--datadir=${spec.dataDirectory}`,
         `--lower-case-table-names=${spec.lowerCaseTableNames}`,
         `--port=${spec.port}`,

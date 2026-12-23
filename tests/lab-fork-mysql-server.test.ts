@@ -16,6 +16,7 @@
  *   bind does not. The init container is hardened and stops its server by `SIGTERM`; teardown is idempotent.
  */
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -46,7 +47,11 @@ import {
   mysqlForkEngine,
   stockAccounts,
 } from './helpers/mysql-fork-server-engine.ts'
-import type { MysqlForkAccount, MysqlForkFlavor } from './helpers/mysql-fork-server-engine.ts'
+import type {
+  MysqlForkAccount,
+  MysqlForkFlavor,
+  MysqlForkWriteRefusals,
+} from './helpers/mysql-fork-server-engine.ts'
 import { flagValues } from './helpers/pg-fork-server-engine.ts'
 
 const NET = 'app-a_default'
@@ -262,6 +267,7 @@ test('MySQL 8.4: mysql* ladder, mysqlx socket, caching_sha2 hex hashes, role hol
   assert.deepEqual(args, [
     '--no-defaults',
     '--loose-group-replication-start-on-boot=OFF',
+    '--init-file=/var/lib/mysql/kovo-running.sql',
     '--datadir=/var/lib/mysql',
     '--lower-case-table-names=0',
     '--port=3306',
@@ -310,12 +316,11 @@ test('PID 1 flags: clone-owned flags are stripped in every spelling; a non-serve
     '--loose-x=1',
   ])
   const { args } = MYSQL_ADAPTER.serverCommand(spec)
-  assert.deepEqual(args.slice(0, 5), [
+  assert.deepEqual(args.slice(0, 4), [
     '--no-defaults',
     '--character-set-server=utf8mb4',
     '--innodb-page-size=16k',
     '--loose-group-replication-start-on-boot=OFF',
-    '--datadir=/var/lib/mysql',
   ])
 
   await assert.rejects(
@@ -337,7 +342,7 @@ test('SET PERSIST: a value that may be cut or no argument can hold refuses the f
     )
   for (const value of ['SET NAMES utf8mb4', '\u20ac'.repeat(340), 'x'.repeat(1020)]) {
     const { spec } = await freeze(t, 'mysql', { persisted: [['init_connect', value]] })
-    assert.deepEqual(spec.passthroughArgs, [`--loose-init_connect=${value}`])
+    assert.deepEqual(spec.passthroughArgs, [`--init_connect=${value}`])
   }
 })
 
@@ -351,13 +356,127 @@ test('SET PERSIST: tabs and line breaks stay in their value; SQL NULL is no sett
       ['sql_mode', ''],
     ],
   })
-  const kept = [`--loose-init_connect=${value}`, '--loose-init_replica=NULL', '--loose-sql_mode=']
+  const kept = [`--init_connect=${value}`, '--init_replica=NULL', '--sql_mode=']
   assert.deepEqual(spec.passthroughArgs, kept)
   const [init = []] = engine.mysqlS0Inits
   assert.deepEqual(
     flagValues(init, '--env').filter(e => e.startsWith('KOVO_MYARG_')),
     [...kept, ...S0_OWN_ARGS].map((arg, at) => `KOVO_MYARG_${at}=${arg}`),
   )
+})
+
+/** The last value `args` give each option, as the server reads them (`_` spells `-`, `loose-` softens only the name). */
+const effective = (args: readonly string[]): Map<string, string> =>
+  new Map(
+    args.map(arg => {
+      const [name = '', ...value] = arg.slice(2).split('=')
+      return [name.replaceAll('_', '-').replace('loose-', ''), value.join('=')]
+    }),
+  )
+const REFUSALS = ['read-only', 'super-read-only', 'offline-mode', 'transaction-read-only'] as const
+const refusalsOf = (args: readonly string[]) => REFUSALS.map(name => effective(args).get(name))
+
+test('SET GLOBAL write refusals: the clone runs what the live server runs, the S_0 restore always writes', async t => {
+  const on = ['--read_only=ON', '--super-read-only=ON', '--offline_mode=ON']
+  const all = [...on, '--transaction-read-only=ON']
+  const running = (value: string) => ({
+    ...{ read_only: value, super_read_only: value },
+    ...{ offline_mode: value, transaction_read_only: value },
+  })
+  for (const [flags, value] of [
+    [[], 'ON'],
+    [all, 'OFF'],
+    [all, 'ON'],
+    [[], 'OFF'],
+  ] as const) {
+    const cmdline = ['mysqld', ...flags]
+    const { engine, spec } = await freeze(t, 'mysql', { cmdline, writeRefusals: running(value) })
+    const which = `started with ${flags.length} refusals, running ${value}`
+    // No boot flag names them (a plugin that writes on load would fail): the init file sets each, both ways.
+    const { args } = MYSQL_ADAPTER.serverCommand(spec)
+    assert.deepEqual(refusalsOf(args), [undefined, undefined, undefined, undefined], which)
+    assert.ok(args.includes('--init-file=/var/lib/mysql/kovo-running.sql'))
+    const env = flagValues(engine.mysqlS0Inits[0] ?? [], '--env')
+    const names = ['offline_mode', 'read_only', 'super_read_only', 'transaction_read_only']
+    const statements = names.map(name => `SET GLOBAL ${name} = '${value}';`)
+    assert.ok(env.includes(`KOVO_MYRUNNING=${statements.join('\n')}`), which)
+    const s0Args = env
+      .filter(entry => entry.startsWith('KOVO_MYARG_'))
+      .map(entry => entry.slice(entry.indexOf('=') + 1))
+    assert.deepEqual(refusalsOf(s0Args), ['OFF', 'OFF', 'OFF', 'OFF'], which)
+  }
+})
+
+test('SET GLOBAL write refusals: only what the flavor has, under the names it lists; an unsaid one refuses', async t => {
+  const refusals = async (writeRefusals: MysqlForkWriteRefusals) =>
+    (await freeze(t, 'mariadb', { writeRefusals })).spec.writeRefusalSql
+  assert.deepEqual(await refusals({ read_only: 'ON' }), [
+    "SET GLOBAL read_only = 'ON';",
+    "SET GLOBAL transaction_read_only = 'OFF';",
+    "SET GLOBAL tx_read_only = 'OFF';",
+  ])
+  // An older server has no `transaction_read_only`.
+  assert.deepEqual(await refusals({ transaction_read_only: null, tx_read_only: 'ON' }), [
+    "SET GLOBAL read_only = 'OFF';",
+    "SET GLOBAL tx_read_only = 'ON';",
+  ])
+  await assert.rejects(refusals({ read_only: null }), /lists no running read_only/)
+  await assert.rejects(
+    refusals({ transaction_read_only: null, tx_read_only: null }),
+    /lists no running transaction_read_only/,
+  )
+  await assert.rejects(refusals({ read_only: '' }), /is not whole/)
+})
+
+test('SET PERSIST: a component or plugin setting the restore server does not know ends the S_0 restore by name', async t => {
+  const { engine, spec } = await freeze(t, 'mysql', {
+    cmdline: ['mysqld', '--loose-x=1', '--plugin-load-add', 'mysql_clone.so'],
+    persisted: [
+      ['clone_max_concurrency', '4'],
+      ['validate_password.policy', 'LOW'],
+    ],
+  })
+  const strict = ['--clone_max_concurrency=4', '--validate_password.policy=LOW']
+  assert.deepEqual(spec.passthroughArgs, [
+    ...['--loose-x=1', '--plugin-load-add', 'mysql_clone.so'],
+    ...strict,
+  ])
+  // The real init script over a server as MySQL 8 answers: `--initialize` knows no plugin's or component's setting,
+  // the server itself the loaded plugin's only.
+  const dir = mkdtempSync(join(tmpdir(), 'kfms-s0-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const server = join(dir, 'mysqld')
+  const log = join(dir, 'argv')
+  const body = [
+    '#!/bin/sh',
+    `printf '%s\\n' "$@" -- >> '${log}'`,
+    'known=clone_max_concurrency',
+    'for a in "$@"; do [ "$a" = --initialize-insecure ] && known=none; done',
+    'for a in "$@"; do case "$a" in',
+    '  --$known=*) ;;',
+    `  --clone_*|--validate_password.*) echo "[ERROR] unknown variable '\${a#--}'." >&2; exit 1 ;;`,
+    'esac; done',
+  ]
+  writeFileSync(server, body.join('\n'), { mode: 0o755 })
+  const [init = []] = engine.mysqlS0Inits
+  const env = Object.fromEntries(
+    flagValues(init, '--env').map(e => [e.slice(0, e.indexOf('=')), e.slice(e.indexOf('=') + 1)]),
+  )
+  const ran = spawnSync('sh', ['-c', init.at(-1) ?? ''], {
+    env: { PATH: process.env.PATH, ...env, KOVO_MYSERVER: server, KOVO_MYADMIN: 'false' },
+    encoding: 'utf8',
+    timeout: 5_000,
+  })
+  assert.ok(ran.status !== null && ran.status !== 0, `exit ${ran.status}: ${ran.stderr}`)
+  assert.match(ran.stderr, /unknown variable 'validate_password\.policy=LOW'/)
+  const [initialize = [], boot = []] = readFileSync(log, 'utf8')
+    .split('\n--\n')
+    .map(argv => argv.split('\n'))
+  assert.deepEqual(initialize.slice(0, 6), [
+    ...['--no-defaults', '--loose-x=1', '--loose-plugin-load-add', 'mysql_clone.so'],
+    ...strict.map(arg => arg.replace('--', '--loose-')),
+  ])
+  assert.deepEqual(boot.slice(0, 6), ['--no-defaults', ...spec.passthroughArgs])
 })
 
 test('accounts: only network-independent hosts restore; any network-spelled host refuses the freeze', async t => {
@@ -449,6 +568,7 @@ test('S_0 init container: hardened, offline, env-only values, read-only staged f
       'KOVO_MYADMIN=mysqladmin',
       'KOVO_MYDATA=/var/lib/mysql',
       'KOVO_MYLCTN=1',
+      `KOVO_MYRUNNING=${spec.writeRefusalSql.join('\n')}`,
       ...['--character-set-server=utf8mb4', ...S0_OWN_ARGS].map(
         (arg, at) => `KOVO_MYARG_${at}=${arg}`,
       ),
@@ -471,7 +591,8 @@ test('S_0 init container: hardened, offline, env-only values, read-only staged f
   )
   assert.match(script, /--initialize-insecure/)
   assert.match(script, /--skip-networking \$X/)
-  assert.match(script, /kill -TERM "\$PID"\nwait "\$PID"$/)
+  assert.match(script, /kill -TERM "\$PID"\nwait "\$PID"\nprintf /)
+  assert.match(script, /"\$KOVO_MYRUNNING" > "\$KOVO_MYDATA\/kovo-running\.sql"$/)
   assert.doesNotMatch(script, /SHUTDOWN/i, 'no SQL shutdown privilege involved')
 })
 
