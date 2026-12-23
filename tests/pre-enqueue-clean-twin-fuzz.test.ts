@@ -2,7 +2,8 @@
  * The seeded clean-twin property fuzzer, the real `scripts/kernel-clean-twin-fuzzer.mts` CLI end to end over this
  * checkout (cwd = the repo, so the selector's edge is exactly the fuzzer's own import closure plus the corpus it reads):
  * - the real `--fast --worlds 10000` run exits 0 (0 FP) with `property_worlds=10000`; it is the pre-enqueue gate's
- *   exact lane (`clean-twin-fuzz-grader.mts`, pinned), so a change to that invocation selects this suite too;
+ *   lane (`clean-twin-fuzz-grader.mts`, pinned) minus its `--allow-sealed-known-live`, so a change to
+ *   that invocation selects this suite too;
  * - one corpus walk (`loadAllCorpusSeeds`) yields non-empty causal and lifecycle seed lanes (`corpusCausalSeeds` /
  *   `corpusLifecycleSeeds` are its projections, so comparing them against it would be circular);
  * - bad `--worlds` / `--seed` values exit 2.
@@ -46,11 +47,18 @@ test('the real --fast --worlds 10000 CLI exits 0 with the preserved summary + pr
   )
 })
 
-test("the 10k run above is the pre-enqueue gate's exact fuzzer lane", () => {
+// The run above stays strict: only the base-pinned gate tolerates a known-live pin the candidate sealed.
+test("the 10k run above is the pre-enqueue gate's fuzzer lane minus --allow-sealed-known-live", () => {
   const lane = cleanTwinFuzzGrader('0'.repeat(40), GATE_WORLDS)
   assert.deepEqual(
     [lane.entry, ...lane.args],
-    [join('scripts', 'kernel-clean-twin-fuzzer.mts'), '--fast', '--worlds', '10000'],
+    [
+      join('scripts', 'kernel-clean-twin-fuzzer.mts'),
+      '--fast',
+      '--allow-sealed-known-live',
+      '--worlds',
+      '10000',
+    ],
   )
 })
 

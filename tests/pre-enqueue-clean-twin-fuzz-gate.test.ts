@@ -242,7 +242,7 @@ test('PRE_ENQUEUE_CLEAN_TWIN_FUZZ: exit 0 passes, 1 / 2 fail static, 75 / 3 are 
   assert.deepEqual(pass.verdict, { kind: 'conclusive', value: null })
   assert.equal(
     pass.runs,
-    '--fast --worlds 10000 helper=base-helper corpus=base-corpus kernel=v2-exits',
+    '--fast --allow-sealed-known-live --worlds 10000 helper=base-helper corpus=base-corpus kernel=v2-exits',
   )
   assert.match(
     pass.lines.join('\n'),

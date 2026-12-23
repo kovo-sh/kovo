@@ -256,7 +256,8 @@ export type CleanTwinExpectation =
 
 /**
  * One false positive that is live on `main`, pinned to the guard whose clean twins it lets through. SHRINK-ONLY: a pin
- * no enumerated cell reproduces is stale and fails the run until it is deleted.
+ * no enumerated cell reproduces is stale and fails the run until it is deleted (only the base-pinned pre-enqueue grader
+ * tolerates it, `--allow-sealed-known-live`: the branch that seals the finding cannot delete the base's copy of the pin).
  */
 export interface KnownLiveBmcPin {
   readonly id: string
