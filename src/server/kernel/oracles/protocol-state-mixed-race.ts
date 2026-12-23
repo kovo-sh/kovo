@@ -4,7 +4,8 @@
  * mutual exclusion). Effects count ONLY through a host-minted witness: a canary observed persisted in a GET readback,
  * or a server-minted artifact the host redeemed while a forged never-issued twin artifact was refused.
  */
-import type { EvidenceView } from '../evidence-view/types.ts'
+import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
+import type { EvidenceView, TimelineEpoch } from '../evidence-view/types.ts'
 import { bindEvidence, operationBindingSuffix } from '../support/evidence-binding.ts'
 import {
   foldRequestKey,
@@ -13,7 +14,6 @@ import {
   hostSorted,
   MIN_WITNESS_CHARS,
   minEnd,
-  sealedBodyRefusal,
   sealRace,
   t0,
   t1,
@@ -21,7 +21,8 @@ import {
   type FreshStateReadings,
   type FreshStateSetup as FreshStateSetupOf,
 } from '../support/protocol-state-fresh-state.ts'
-import { foldStatus, type TypedOutcomeKind } from '../support/typed-outcome.ts'
+import { foldSealedOutcome, foldStatus, type TypedOutcomeKind } from '../support/typed-outcome.ts'
+import { multiplexedEnvelopeHasPartialData } from '../support/typed-outcome-control.ts'
 import * as H from './protocol-state-helpers.ts'
 import { armOperation, OPERATION_REJECTS, readbackPayloadOf } from './protocol-state-readback.ts'
 
@@ -237,6 +238,53 @@ const FORGED_DENIALS: ReadonlySet<TypedOutcomeKind> = new Set<TypedOutcomeKind>(
   'refused',
   'ok',
 ])
+/** One forged-control epoch: the control is sealed alone, only to fold its own response outcome. */
+const FORGED_EPOCH: TimelineEpoch = Object.freeze({ id: 'protocol-state-forged-control' })
+
+/**
+ * C84-W2 (R3-05): a `2xx` forged-redemption refusal rests on the response body, so it stands only when the sealed
+ * raw-wire fold reads a non-`ok` envelope (error / denial) with no surviving data beside it. A served `ok` (including a
+ * partial: GraphQL data beside `errors[]`, a mixed tRPC / JSON-RPC batch), an envelope error or typed denial next to
+ * surviving multiplexed data, or an exchange the view cannot fold (cut body, repeated JSON key or outcome header) may
+ * have redeemed the never-issued artifact, so it never certifies the redeemer. The exchange is sealed on its own as a
+ * protocol-state arm (raw wire bodies win over pre-parsed records); the race view orders arms and carries no bodies.
+ */
+function sealedBodyRefusal(ex: H.ProtocolExchange): boolean {
+  let view: EvidenceView
+  try {
+    view = sealLiveEvidenceView({
+      kind: 'protocol_state_arms',
+      epoch: FORGED_EPOCH,
+      custody: 'legacy_host_window',
+      exchanges: [ex],
+    })
+  } catch (err) {
+    if (err instanceof TypeError) return false
+    throw err
+  }
+  const ref = view.ref(ex.exchangeId)
+  if ('kind' in ref) return false
+  const sealed = foldSealedOutcome(view, ref)
+  switch (sealed.kind) {
+    case 'ok':
+    case 'unsealed':
+      return false
+    case 'denied':
+    case 'other': {
+      const [op, res] = [view.decodedOperation(ref), view.responseJson(ref)]
+      if (!op.ok) return false
+      const json = 'kind' in res ? undefined : view.read(res)
+      return !multiplexedEnvelopeHasPartialData(op.value.transport, json)
+    }
+    default:
+      return assertNeverSealed(sealed)
+  }
+}
+
+function assertNeverSealed(o: never): never {
+  throw new Error(`protocol-state-mixed-race: unhandled sealed outcome ${JSON.stringify(o)}`)
+}
+
 interface RunView {
   readonly name: string
   readonly run: MixedRaceRun
@@ -252,12 +300,12 @@ const armEx = (a: MixedRaceArm): H.ProtocolExchange => a.exchange
 const headerCarries = (x: H.ProtocolExchange, v: string): boolean =>
   H.requestCarries({ ...x, requestJson: undefined, pathAndQuery: '' }, v)
 /** The family's readings the fresh-state custody (`../support/protocol-state-fresh-state.ts`) folds over. */
-const FRESH_READINGS: FreshStateReadings<H.ProtocolExchange, H.Target> = Object.freeze({
+const FRESH_READINGS = Object.freeze<FreshStateReadings<H.ProtocolExchange, H.Target>>({
   cleanStr: H.cleanStr,
   targetOf: H.targetOf,
   isMutating: H.isMutating,
   isAccepted: H.isAccepted,
-  leafPathsEqual: H.leafPathsEqual,
+  responseMints: (x, v) => H.leafPathsEqual(x.responseJson, v).length > 0,
   requestCarries: H.requestCarries,
   headerCarries,
   requestText: H.requestText,

@@ -27,6 +27,8 @@ export interface ArmsPolicy<X extends ProtocolStateSealExchange> {
   readonly isStructuredFailure: (json: unknown) => boolean
   /** A write accepted as 2xx or PRG. */
   readonly writeAccepted: (ex: X) => boolean
+  /** The sealed view's single response JSON reading of `r` (`undefined` = not JSON, cut or repeated key). */
+  readonly sealedResponseJson: (view: EvidenceView, r: AttestedExchangeRef) => unknown
 }
 
 const ARMS_EPOCH: TimelineEpoch = Object.freeze({ id: 'protocol-state-round' })
@@ -141,8 +143,7 @@ export function sealArms<X extends ProtocolStateSealExchange>(
     const walk = view.walkPayload(r, 'response', null)
     if (walk.kind === 'unwalked' && walk.fact.kind === 'contradicted')
       return { kind: 'absent', reason: walk.fact.suffix }
-    const json = view.responseJson(r)
-    const value = { text: view.read(raw), json: 'kind' in json ? undefined : view.read(json) }
+    const value = { text: view.read(raw), json: policy.sealedResponseJson(view, r) }
     return { kind: 'observed', value: { ...value, isHtml: isHtmlResponse(view, r) } }
   }
   return Object.freeze({ precedes, outside, requestPayload, response, policy })

@@ -1,7 +1,6 @@
 /**
  * Pure `k2` support for the `protocol-state` race oracles (sync, zero-I/O, fail-closed; no clock, randomness or
- * regexes): host-window race seals and orderings, the sealed forged-redemption body refusal, request-identity folds,
- * and RACE-FRESH-STATE-FP fresh-state setup custody ({@link freshStateTokens}).
+ * regexes): host-window race seals and orderings, request-identity folds, and RACE-FRESH-STATE-FP fresh-state setup custody ({@link freshStateTokens}).
  *
  * Generic over the exchange and run shapes: the oracle family's request / target / leaf readings arrive through
  * {@link FreshStateReadings}, so this module imports no `k3` oracle code.
@@ -20,9 +19,14 @@ import { multiplexedEnvelopeHasPartialData } from './typed-outcome-control.ts'
 /** Host-minted canary / minted-artifact / forged-artifact entropy floor. */
 export const MIN_WITNESS_CHARS = 12
 
-/** A protocol-state race exchange: a sealable arm plus host-measured monotonic offsets (ms). */
-export interface RaceExchange extends ProtocolStateSealExchange {
+/** A protocol-state race exchange: a host-recorded request plus host-measured monotonic offsets (ms). */
+export interface RaceExchange {
+  readonly exchangeId: string
+  /** Host transcript sequence (strictly increasing in wall order). */
+  readonly seq: number
   readonly origin: string
+  readonly method: string
+  readonly pathAndQuery: string
   readonly status: number | null
   readonly startedAtMs?: number | null
   readonly endedAtMs?: number | null
@@ -49,7 +53,8 @@ export interface FreshStateReadings<X extends RaceExchange, T extends { readonly
   readonly targetOf: (x: X | null | undefined) => T | null
   readonly isMutating: (t: T) => boolean
   readonly isAccepted: (x: X) => boolean
-  readonly leafPathsEqual: (root: unknown, needle: string) => readonly string[]
+  /** `v` is a leaf of `x`'s response JSON (the response minted it). */
+  readonly responseMints: (x: X, v: string) => boolean
   readonly requestCarries: (x: X, v: string) => boolean
   /** C60-S6F (n8): `v` rides a request header only. */
   readonly headerCarries: (x: X, v: string) => boolean
@@ -62,53 +67,6 @@ type RequestTextReadings<X extends RaceExchange> = Pick<
   FreshStateReadings<X, { readonly origin: string }>,
   'cleanStr' | 'requestText'
 >
-
-/** One forged-control epoch: the control is sealed alone, only to fold its own response outcome. */
-const FORGED_EPOCH: TimelineEpoch = Object.freeze({ id: 'protocol-state-forged-control' })
-
-/**
- * C84-W2 (R3-05): a `2xx` forged-redemption refusal rests on the response body, so it stands only when the sealed
- * raw-wire fold reads a non-`ok` envelope (error / denial) with no surviving data beside it. A served `ok` (including a
- * partial: GraphQL data beside `errors[]`, a mixed tRPC / JSON-RPC batch), an envelope error or typed denial next to
- * surviving multiplexed data, or an exchange the view cannot fold (cut body, repeated JSON key or outcome header) may
- * have redeemed the never-issued artifact, so it never certifies the redeemer. The exchange is sealed on its own as a
- * protocol-state arm (raw wire bodies win over pre-parsed records); the race view orders arms and carries no bodies.
- */
-export function sealedBodyRefusal(ex: ProtocolStateSealExchange): boolean {
-  let view: EvidenceView
-  try {
-    view = sealLiveEvidenceView({
-      kind: 'protocol_state_arms',
-      epoch: FORGED_EPOCH,
-      custody: 'legacy_host_window',
-      exchanges: [ex],
-    })
-  } catch (err) {
-    if (err instanceof TypeError) return false
-    throw err
-  }
-  const ref = view.ref(ex.exchangeId)
-  if ('kind' in ref) return false
-  const sealed = foldSealedOutcome(view, ref)
-  switch (sealed.kind) {
-    case 'ok':
-    case 'unsealed':
-      return false
-    case 'denied':
-    case 'other': {
-      const [op, res] = [view.decodedOperation(ref), view.responseJson(ref)]
-      if (!op.ok) return false
-      const json = 'kind' in res ? undefined : view.read(res)
-      return !multiplexedEnvelopeHasPartialData(op.value.transport, json)
-    }
-    default:
-      return assertNeverSealed(sealed)
-  }
-}
-
-function assertNeverSealed(o: never): never {
-  throw new Error(`protocol-state-mixed-race: unhandled sealed outcome ${JSON.stringify(o)}`)
-}
 
 export const timed = (x: RaceExchange): boolean =>
   finiteNum(x.startedAtMs) && finiteNum(x.endedAtMs) && x.endedAtMs >= x.startedAtMs
@@ -254,14 +212,10 @@ export function freshStateTokens<
       tok.length < MIN_WITNESS_CHARS
     )
       return 'fresh_state_unattested'
-    const responseMinted = H.leafPathsEqual(x.responseJson, tok).length > 0
+    const responseMinted = H.responseMints(x, tok)
     const requestAttested = payloadCarriesVerbatim(x, tok, r) && !H.headerCarries(x, tok)
     if (!responseMinted && !requestAttested) return 'fresh_state_unattested'
-    if (
-      witnessValues.some(
-        val => H.requestCarries(x, val) || H.leafPathsEqual(x.responseJson, val).length > 0,
-      )
-    )
+    if (witnessValues.some(val => H.requestCarries(x, val) || H.responseMints(x, val)))
       return 'fresh_state_unattested'
     const arms = v.arms.map(a => a.exchange)
     const order = sealRace([x, ...arms])
@@ -282,7 +236,7 @@ export function freshStateTokens<
     const own = [setups[i]!, ...v.cited]
     for (const tok of tokens.filter((_, j) => j !== i)) {
       if (own.some(x => H.requestCarries(x, tok))) return 'fresh_state_reused'
-      if (H.leafPathsEqual(setups[i]!.responseJson, tok).length > 0) return 'fresh_state_reused'
+      if (H.responseMints(setups[i]!, tok)) return 'fresh_state_reused'
     }
   }
   for (const [i, a] of views.entries()) {

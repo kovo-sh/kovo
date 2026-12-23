@@ -76,12 +76,16 @@ const controlOp = (cs: readonly ProtocolReadArm[], p: ProtocolReadArm) =>
 
 type ArmsView = ArmsViewOf<H.ProtocolExchange>
 /** The family's acceptance readings; the sealed walk's single JSON reading is decoded here (allowlisted bare parse). */
-const ARMS_POLICY: ArmsPolicy<H.ProtocolExchange> = Object.freeze({
+const ARMS_POLICY = Object.freeze<ArmsPolicy<H.ProtocolExchange>>({
   decodeJson: (text: string): unknown => JSON.parse(text) as unknown,
   isAccepted: H.isAccepted,
   isOk: H.isOk,
   isStructuredFailure: H.isStructuredFailure,
   writeAccepted,
+  sealedResponseJson: (view, r) => {
+    const json = view.responseJson(r)
+    return 'kind' in json ? undefined : view.read(json)
+  },
 })
 const sealArms = (arms: readonly H.Arm[]): ArmsView | null => sealArmsView(arms, ARMS_POLICY)
 
