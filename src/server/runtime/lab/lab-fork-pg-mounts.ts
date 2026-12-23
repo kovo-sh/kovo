@@ -23,8 +23,8 @@ import { shortId } from './lab-db-anchor.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
-/** PostgreSQL's packaged socket directories (Debian / Alpine images). */
-const PACKAGED_PG_SOCKET_DIRS = ['/var/run/postgresql', '/run/postgresql']
+/** PostgreSQL's packaged socket directories (Debian / Alpine images; `PG_ADAPTER.packagedSocketDirs`). */
+export const PACKAGED_PG_SOCKET_DIRS: readonly string[] = ['/var/run/postgresql', '/run/postgresql']
 
 /** Whether absolute path `outer` is `inner` or one of its ancestors. */
 const covers = (outer: string, inner: string): boolean =>
@@ -118,8 +118,9 @@ export async function hasSharedPgMount(
     readonly unixSocketDirs: readonly string[]
     readonly signal: AbortSignal
   },
+  packagedSocketDirs: readonly string[] = PACKAGED_PG_SOCKET_DIRS,
 ): Promise<boolean> {
-  const socketDirs = [...PACKAGED_PG_SOCKET_DIRS, ...input.unixSocketDirs]
+  const socketDirs = [...packagedSocketDirs, ...input.unixSocketDirs]
   const { primaryMounts, livePgMounts, signal } = input
   if (primaryMounts.some(m => socketDirs.some(dir => overlaps(posix.normalize(m.target), dir))))
     return true
@@ -140,6 +141,12 @@ export async function hasSharedPgMount(
   }
   return false
 }
+
+/**
+ * {@link hasSharedPgMount} for any cloned-server engine: the caller passes every registered adapter's packaged socket
+ * dirs (`lab-fork-pg-route.ts`).
+ */
+export const hasSharedServerMount = hasSharedPgMount
 
 /** Every other running container's mounts, or why the engine could not attest them (the caller refuses the fork). */
 export type OtherContainerMounts =

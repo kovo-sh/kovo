@@ -4,9 +4,10 @@
  * live server's `S_0` answers that server's names (`lab-fork-pg-server.ts`). The env is never read to route: whatever
  * host, IP form or config file it names, the live servers are not on the fork's network.
  *
- *   - {@link freezePgForkServers}: once per run, before any DB fork is minted, each live server of the universe is
- *     inspected on the live network (its host-known fronts folded in) and frozen into its `S_0` volume;
- *     {@link dropPgForkServers} removes them when the run is disposed.
+ *   - {@link freezeClonedForkServers}: once per run, before any DB fork is minted, each live server of the universe is
+ *     inspected on the live network (its host-known fronts folded in) and frozen into its `S_0` volume through its
+ *     engine's registered `ClonedServerAdapter` (`lab-fork-cloned-server.ts`); {@link dropClonedForkServers}
+ *     removes them when the run is disposed.
  *   - {@link admitPgFork}: a primary mounting a PostgreSQL socket dir, or a writable mount source (as the host stores
  *     it: canonical paths, inspected volumes; `lab-fork-pg-mounts.ts`) of a live server or of ANY other running
  *     container (whatever its env or network; this run's own forks aside), is refused (`db_env_unrewritable`), as is
@@ -17,18 +18,28 @@
  */
 import { LAB_PROXY_IMAGE_ENV } from './lab-proxy-spec.ts'
 import type { AttachMount } from './lab-attach-fork-launch.ts'
-import { hasSharedPgMount, otherContainerMounts } from './lab-fork-pg-mounts.ts'
+import {
+  clonedServerAdapterFor,
+  dropServerS0,
+  freezeServerS0,
+  inspectClonedServerSpec,
+} from './lab-fork-cloned-server.ts'
+import type {
+  ClonedServerAdapter,
+  ClonedServerLive,
+  ClonedServerS0,
+  ForkIo,
+  ForkIsolation,
+  LabForkRelayImage,
+} from './lab-fork-cloned-server.ts'
+import { hasSharedServerMount, otherContainerMounts } from './lab-fork-pg-mounts.ts'
 import { attestPgForkPeers } from './lab-fork-pg-peers.ts'
 import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
-import { dropPgServerS0, freezePgServerS0, inspectPgServerSpec } from './lab-fork-pg-server.ts'
-import type {
-  ForkPgIsolation,
-  LabForkRelayImage,
-  PgForkIo,
-  PgLiveConnection,
-  PgServerS0,
-} from './lab-fork-pg-server.ts'
+import { PG_ADAPTER } from './lab-fork-pg-server.ts'
 import type { LabUniverseMembers } from './lab-runner-types.ts'
+
+/** Every engine whose live servers a fork can clone (one adapter per engine). */
+const CLONED_SERVER_ADAPTERS: readonly ClonedServerAdapter[] = [PG_ADAPTER]
 
 /**
  * The host-known fronts of a live server on the live network: container names that answer DNS names for it and
@@ -36,18 +47,18 @@ import type { LabUniverseMembers } from './lab-runner-types.ts'
  */
 export type PgServerFronts = (serverNames: readonly string[]) => readonly string[]
 
-/** A run's frozen PostgreSQL servers: none (a SQLite universe), or one `S_0` per live server. */
+/** A run's frozen live servers: none (a SQLite universe, or an engine no adapter clones), or one `S_0` each. */
 export type PgForkRunServers =
   | { readonly kind: 'none' }
-  | { readonly kind: 'frozen'; readonly servers: readonly [PgServerS0, ...PgServerS0[]] }
+  | { readonly kind: 'frozen'; readonly servers: readonly [ClonedServerS0, ...ClonedServerS0[]] }
 
 /**
- * Freeze every live server of a selected universe (each grouped by container, inspected through its first member's
- * identity, every member's identity attested to the freeze): none unless every member is PostgreSQL. A failure drops
- * every `S_0` frozen so far before it rejects.
+ * Freeze every live server of a selected universe through its engine's registered adapter (each grouped by container,
+ * inspected through its first member's identity, every member's identity attested to the freeze): none unless every
+ * member's engine has one. A failure drops every `S_0` frozen so far before it rejects.
  */
-export async function freezePgForkServers(
-  io: PgForkIo,
+export async function freezeClonedForkServers(
+  io: ForkIo,
   input: {
     readonly runId: string
     readonly live: LabUniverseMembers
@@ -56,24 +67,33 @@ export async function freezePgForkServers(
     readonly signal: AbortSignal
   },
 ): Promise<PgForkRunServers> {
-  const servers = new Map<string, [PgLiveConnection, ...PgLiveConnection[]]>()
+  const servers = new Map<
+    string,
+    { readonly adapter: ClonedServerAdapter; readonly identities: ClonedServerLive[] }
+  >()
   for (const conn of input.live) {
-    if (conn.engine !== 'postgres') return { kind: 'none' }
-    const identity: PgLiveConnection = { ...conn, engine: 'postgres' }
+    const found = clonedServerAdapterFor(CLONED_SERVER_ADAPTERS, conn)
+    if (found.kind === 'none') return { kind: 'none' }
+    const { adapter } = found
+    const identity = adapter.liveOf(found.live)
     const group = servers.get(conn.container)
-    if (group === undefined) servers.set(conn.container, [identity])
-    else group.push(identity)
+    if (group === undefined) servers.set(conn.container, { adapter, identities: [identity] })
+    else if (group.adapter !== adapter)
+      throw new Error(`lab fork: ${conn.container} answers as ${group.adapter.engine} and ${adapter.engine}`)
+    else group.identities.push(identity)
   }
-  const frozen: PgServerS0[] = []
+  const frozen: ClonedServerS0[] = []
+  const { runId, signal } = input
   try {
-    for (const identities of servers.values()) {
-      const spec = await inspectPgServerSpec(io.exec, { ...input, live: identities[0] })
-      const { runId, signal } = input
-      frozen.push(await freezePgServerS0(io, { runId, spec, identities, signal }))
+    for (const { adapter, identities } of servers.values()) {
+      const [live] = identities
+      if (live === undefined) continue
+      const spec = await inspectClonedServerSpec(adapter, io.exec, { ...input, live })
+      frozen.push(await freezeServerS0(adapter, io, { runId, spec, identities, signal }))
     }
   } catch (err) {
     await dropAll(io, input.runId, frozen).catch((dropErr: unknown) => {
-      throw new AggregateError([err, dropErr], 'lab fork: pg S_0 freeze and its drop both failed')
+      throw new AggregateError([err, dropErr], 'lab fork: S_0 freeze and its drop both failed')
     })
     throw err
   }
@@ -82,20 +102,20 @@ export async function freezePgForkServers(
 }
 
 /** Remove every frozen `S_0` volume of a run (after its forks are gone), rejecting with every failure. */
-export async function dropPgForkServers(
-  io: PgForkIo,
+export async function dropClonedForkServers(
+  io: ForkIo,
   runId: string,
   servers: PgForkRunServers,
 ): Promise<void> {
   if (servers.kind === 'frozen') await dropAll(io, runId, servers.servers)
 }
 
-async function dropAll(io: PgForkIo, runId: string, frozen: readonly PgServerS0[]): Promise<void> {
-  const settled = await Promise.allSettled(frozen.map(s0 => dropPgServerS0(io, runId, s0)))
+async function dropAll(io: ForkIo, runId: string, frozen: readonly ClonedServerS0[]): Promise<void> {
+  const settled = await Promise.allSettled(frozen.map(s0 => dropServerS0(io, runId, s0)))
   const failures = settled.flatMap(s => (s.status === 'rejected' ? [s.reason as unknown] : []))
   if (failures.length === 1) throw failures[0]
   if (failures.length > 1)
-    throw new AggregateError(failures, `lab fork: removing pg S_0 volumes of run ${runId} failed`)
+    throw new AggregateError(failures, `lab fork: removing S_0 volumes of run ${runId} failed`)
 }
 
 /** A cloned-server fork's admission: the live peers its bridge carries, or the typed reason it is refused. */
@@ -113,13 +133,13 @@ export type PgForkAdmission =
  * else admitted with every bridgeable peer.
  */
 export async function admitPgFork(
-  io: PgForkIo,
+  io: ForkIo,
   input: {
     readonly runId: string
     readonly networkName: string
     readonly primary: { readonly name: string; readonly id: string }
     readonly primaryMounts: readonly AttachMount[]
-    readonly servers: readonly PgServerS0[]
+    readonly servers: readonly ClonedServerS0[]
     readonly signal: AbortSignal
   },
 ): Promise<PgForkAdmission> {
@@ -136,12 +156,12 @@ export async function admitPgFork(
  * socket dirs unioned with every other running container's mounts; an unattestable container shares everything.
  */
 async function pgForkSharesLiveMount(
-  io: PgForkIo,
+  io: ForkIo,
   input: {
     readonly runId: string
     readonly primary: { readonly name: string; readonly id: string }
     readonly primaryMounts: readonly AttachMount[]
-    readonly servers: readonly PgServerS0[]
+    readonly servers: readonly ClonedServerS0[]
     readonly signal: AbortSignal
   },
 ): Promise<boolean> {
@@ -152,12 +172,14 @@ async function pgForkSharesLiveMount(
     return true
   }
   const live = input.servers.map(s0 => s0.spec)
-  return hasSharedPgMount(io.exec, {
+  const packaged = [...new Set(input.servers.flatMap(s0 => s0.adapter.packagedSocketDirs))]
+  const shared = {
     primaryMounts,
     livePgMounts: [...live.flatMap(spec => spec.mounts), ...others.mounts],
     unixSocketDirs: live.flatMap(spec => spec.socketDirs),
     signal,
-  })
+  }
+  return hasSharedServerMount(io.exec, shared, packaged)
 }
 
 /**
@@ -199,7 +221,7 @@ export function primaryMountsOfArgs(mountArgs: readonly string[]): AttachMount[]
 /** The fork's DB connections: each live member's own database (same identity) on its server's clone. */
 export function pgForkConnections(
   live: LabUniverseMembers,
-  isolation: ForkPgIsolation,
+  isolation: ForkIsolation,
 ): LabUniverseMembers {
   const cloneOf = (container: string): string => {
     const clone = isolation.clones.find(c => c.live.container === container)

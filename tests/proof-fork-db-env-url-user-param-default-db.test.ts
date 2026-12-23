@@ -44,7 +44,7 @@ test('a postgres URL whose default DB comes from `?user=` rides verbatim; the fo
   ]) {
     assert.deepEqual(
       rewrite({ READ_URL: value }),
-      { kind: 'pg_cloned_server', env: { READ_URL: value }, extraEnv: {} },
+      { kind: 'cloned_server', env: { READ_URL: value }, extraEnv: {} },
       'the URL is never parsed or rewritten',
     )
   }

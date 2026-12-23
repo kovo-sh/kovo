@@ -5,7 +5,7 @@
  * scripted CLI edge, and each fork's health probe crosses a real loopback socket.
  *
  * - Single flight: `prewarm` and `fork` share ONE universe start (one discovery, one `S_0` freeze), SQLite and
- *   Postgres (`pg_cloned_server`) alike.
+ *   Postgres (`cloned_server`) alike.
  * - Standby: a fork racing the warming standby claims it (no second launch); a ready standby is handed out without
  *   any launch and refilled; a caller's abort hands a claimed launch back to the slot; a template swap discards the
  *   stale standby; the prewarm signal's abort disposes the idle one; `fork` without `prewarm` launches nothing extra.
@@ -414,13 +414,13 @@ test('booted SQLite: disposeRun mid standby launch leaks nothing and the same ru
   assert.deepEqual(leftovers(h.dataDir), [])
 })
 
-test('booted Postgres: prewarm and fork share one server freeze; the standby is a pg_cloned_server fork', async t => {
+test('booted Postgres: prewarm and fork share one server freeze; the standby is a cloned_server fork', async t => {
   const h = await bootedHarness(t, 'postgres')
   await h.port.prewarm(new AbortController().signal)
   assert.equal(h.pg.dumps.length, 1)
   const [standby] = h.launched()
   const fork = forkedOf(await h.port.fork(SIGNAL()))
-  assert.equal(fork.backend, 'pg_cloned_server')
+  assert.equal(fork.backend, 'cloned_server')
   assert.equal(fork.containerName, standby, 'the ready standby is handed out')
   await until(() => h.launched().length === 2, 'the standby refill')
   assert.equal(h.pg.dumps.length, 1, 'the server is frozen once per run')

@@ -308,7 +308,7 @@ test('attach fork (Postgres): hardened loopback-published fork against the forke
   assert.deepEqual([...engine.pg.removedVolumes].sort(), [...engine.pg.volumes].sort())
   assert.equal(readLabRunRecord(h.stateDir, 'run-attach-pg'), null)
   // No template database was ever minted on the live server (post-merge P0 pmr-d8a840a8da5e).
-  assert.equal(fork.backend, 'pg_cloned_server')
+  assert.equal(fork.backend, 'cloned_server')
   assertPoolUntouched(h)
 })
 

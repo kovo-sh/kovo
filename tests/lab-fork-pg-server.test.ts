@@ -34,6 +34,7 @@ import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, readLabRunRecord } from '../src/server/lab-runner.ts'
 import type { AttachMount } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import { hasSharedPgMount } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
+import { attestPgForkPeers } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
 import { admitPgFork } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
 import {
   freezePgServerS0,
@@ -963,4 +964,35 @@ test("admitPgFork fails closed when the engine cannot attest every running conta
     assert.equal(warned.length, 1, String(detail))
     assert.match(warned[0] ?? '', detail)
   }
+})
+
+test('attestPgForkPeers never exempts a host db-tap no clone wholly covers, even an alias-free one of this run', async t => {
+  const s0 = await frozen(harness(t))
+  const tap = (container: string, aliases: readonly string[]): PgForkEngineHost => ({
+    container,
+    aliases,
+    labels: { 'dev.kovo.lab': '1', 'dev.kovo.run': 'run-iso', 'dev.kovo.role': 'db-tap' },
+  })
+  const attest = (peers: readonly PgForkEngineHost[]) => {
+    const engine = pgForkEngine({ network: LIVE_NET, servers: [{ container: LIVE.container, aliases: [] }], peers })
+    const exec = { run: async (argv: readonly string[]) => engine.answer(argv) ?? assert.fail(argv.join(' ')) }
+    const input = { runId: 'run-iso', networkName: LIVE_NET, primary: PRIMARY, servers: [s0] }
+    return attestPgForkPeers(exec, { ...input, signal: signal() })
+  }
+  // Control: the cloned server's own front (every name a clone answers) and an alias-free relay of this run are exempt.
+  const ownRelay: PgForkEngineHost = {
+    container: 'kovo-lab-forkrelay-0011',
+    aliases: [],
+    labels: { 'dev.kovo.lab': '1', 'dev.kovo.run': 'run-iso', 'dev.kovo.role': 'fork-relay' },
+  }
+  assert.deepEqual(await attest([tap('kovo-lab-dbtap-0011', ['db', 'pg-primary']), ownRelay]), {
+    bridgeable: [],
+    unreachable: [],
+  })
+  // A tap fronting a server no adapter froze (mixed stack): unreachable, alias-free or not.
+  for (const aliases of [[], ['mysql']])
+    assert.deepEqual(await attest([tap('kovo-lab-dbtap-0022', aliases)]), {
+      bridgeable: [],
+      unreachable: ['kovo-lab-dbtap-0022'],
+    }, JSON.stringify(aliases))
 })

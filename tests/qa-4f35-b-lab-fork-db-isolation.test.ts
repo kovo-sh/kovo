@@ -85,7 +85,7 @@ test('a second DB reached through the libpq user-named default is forked onto it
       const out = forkOutcome([LIVE, CANONICAL], { ...env }, { ...extraEnv })
       assert.deepEqual(
         out,
-        { kind: 'pg_cloned_server', env, extraEnv },
+        { kind: 'cloned_server', env, extraEnv },
         `${slot}: env rides verbatim`,
       )
     }
@@ -129,7 +129,7 @@ test('the live DB reached only through the user-named default is isolated with t
       primaryData: { kind: 'none' },
       primaryContainer: PRIMARY,
     })
-    assert.deepEqual(out, { kind: 'pg_cloned_server', env, extraEnv }, JSON.stringify(env))
+    assert.deepEqual(out, { kind: 'cloned_server', env, extraEnv }, JSON.stringify(env))
   }
   // The fork's connection keeps the live database name: on the clone, `app` is the fork's own copy.
   assert.deepEqual(pgForkConnections([shared], ISOLATION), [
@@ -167,7 +167,7 @@ test('pairs a server clone cannot isolate fail closed; fork DB names are never r
     { live: LIVE, fork: { ...CANONICAL, database: 'other' } },
     { live: other, fork: { ...other, database: 'other' } },
   ])
-  assert.equal(isolated.kind, 'pg_cloned_server')
+  assert.equal(isolated.kind, 'cloned_server')
 })
 
 test('crash recovery detaches a foreign sibling still on a run fork bridge before removing the bridge', async t => {
