@@ -25,8 +25,13 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { createServer as createTlsServer } from 'node:https'
+import {
+  createServer,
+  type IncomingMessage,
+  type Server as HttpServer,
+  type ServerResponse,
+} from 'node:http'
+import { createServer as createTlsServer, type Server as HttpsServer } from 'node:https'
 import type { AddressInfo, Socket } from 'node:net'
 import { hostname, tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
@@ -97,10 +102,9 @@ async function listen(
   routes: Readonly<Record<string, SocketRoute>>,
 ): Promise<LabServer> {
   const onRequest = (req: IncomingMessage, res: ServerResponse) => http(req, res, pathOf(req))
-  const server =
-    scheme.kind === 'http'
-      ? createServer(onRequest)
-      : createTlsServer({ key: scheme.key, cert: scheme.cert }, onRequest)
+  let server: HttpServer | HttpsServer
+  if (scheme.kind === 'http') server = createServer(onRequest)
+  else server = createTlsServer({ key: scheme.key, cert: scheme.cert }, onRequest)
   const sockets = new Set<Socket>()
   server.on('connection', (socket: Socket) => {
     sockets.add(socket)
@@ -143,7 +147,8 @@ async function listen(
   const close = (): Promise<void> =>
     (closing ??= (async () => {
       const closed = [...sockets].map(socket => once(socket, 'close'))
-      for (const socket of sockets) socket.destroy()
+      server.closeAllConnections()
+      for (const socket of sockets) socket.destroy() // upgraded sockets are no longer the server's to close
       await Promise.all([new Promise<void>(done => server.close(() => done())), ...closed])
     })())
   t.after(close)

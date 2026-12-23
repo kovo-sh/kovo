@@ -216,7 +216,9 @@ test('the docker shim answers a standing topology and a one-off `compose run` co
   const { signal } = t
   const ps = async (...filters: string[]) => {
     const flags = filters.flatMap(filter => ['--filter', filter])
-    return (await shim.run(['ps', '-q', '--no-trunc', ...flags], signal)).split('\n').filter(Boolean)
+    return (await shim.run(['ps', '-q', '--no-trunc', ...flags], signal))
+      .split('\n')
+      .filter(Boolean)
   }
   const peers = () =>
     attestPgForkPeers(shim, {

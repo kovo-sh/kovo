@@ -197,7 +197,7 @@ function inspect(
   missing: (name: string) => string,
 ): void {
   if (names.length === 0) unsupported('inspect without an object')
-  const found = names.flatMap(name => find(name) ?? [])
+  const found = names.map(find).filter(doc => doc !== undefined)
   if (format === undefined) console.log(JSON.stringify(found, null, 4))
   else for (const doc of found) console.log(render(format, doc))
   const absent = names.filter(name => find(name) === undefined)
@@ -288,8 +288,7 @@ function main([dir = '', ...argv]: readonly string[]): void {
   try {
     if (fault.kind !== 'none' && fault.argvHas.every(word => argv.includes(word))) {
       if (fault.kind === 'exit') throw new ShimExit(fault.code, fault.stderr)
-      setInterval(() => {}, 60_000) // holds the process open until the caller kills it
-      return
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0) // blocks until the caller kills the process
     }
     answer(argv, state)
   } catch (err) {
