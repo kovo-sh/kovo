@@ -420,6 +420,7 @@ const REJECTION_DIAGNOSTIC_FIELDS = [
   'roundDiff',
   'expectedRoles',
   'literalIdLint',
+  'autoMatrixSweep',
   'console',
   'errorLine',
 ] as const

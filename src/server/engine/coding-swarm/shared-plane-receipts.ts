@@ -30,7 +30,7 @@ import { redact, type NamedSecret } from '../../redact.ts'
 import type { PersistedProveArtifact } from '../../verify/coding-prove/prove-artifact.ts'
 import type { ConfirmedFindingRef } from '../../verify/finding-sink.ts'
 import type { ProofScriptInput, ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
-import type { ProveDisposition } from './prove-rejection-disposition.ts'
+import type { ProveDisposition, ProveDispositionScope } from './prove-rejection-disposition.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import {
   CONFIRMED_FINDINGS_FILE,
@@ -131,6 +131,11 @@ export interface SwarmRejectedProve {
   readonly operationKey: string | null
   /** The prove's `--target-path` argument verbatim; `null` when none was given. */
   readonly targetPath: string | null
+  /**
+   * Whom the reject settles the operation for (`proveDispositionOf`): `actor` = one persona's refusal (a `403`), so a
+   * peer reading it still owes the operation under every other persona.
+   */
+  readonly scope: ProveDispositionScope
 }
 
 /** The raw reject fact of one settled prove (`null`: it confirmed, or a confirmed outcome missing its receipt). */
@@ -141,7 +146,7 @@ export function rejectedProveOf(
   workerId: string,
 ): SwarmRejectedProve | null {
   if (outcome.confirmed) return null
-  const { kind, reasonCode, operationKey } = disposition
+  const { kind, reasonCode, operationKey, scope } = disposition
   switch (kind) {
     case 'confirmed':
       return null
@@ -155,6 +160,7 @@ export function rejectedProveOf(
         reasonCode,
         operationKey,
         targetPath: input.targetPath ?? null,
+        scope,
       }
     default:
       return assertNever(kind, 'ProveDispositionKind')

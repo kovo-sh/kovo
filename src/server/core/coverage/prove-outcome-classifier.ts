@@ -131,8 +131,8 @@ type SettledClass = Exclude<ObligationOutcome, 'confirmed' | 'open'>
  * negative-edge settle reasons (`NegativeEdgeReason`) plus the confirmation kernel's decisive-probe denials, which
  * the kernel only reaches AFTER its control stage passed (tenancy: owner anchor / setup verified; RBAC: host-verified
  * role premise) — so the host itself observed the target refusing this exact actor / operation. `not_applicable`
- * rows are structural kernel verdicts that the oracle cannot apply to this signature (actor shares the owning principal's
- * tenant, actor already holds the required role, no role restriction exists on the operation). `missing_host_*`
+ * rows are structural kernel verdicts that the oracle cannot apply to this signature (actor already holds the required
+ * role, no role restriction exists on the operation); a tenancy premise gap of the chosen actor pair is `open`. `missing_host_*`
  * choreography omissions, `sandbox_api_misuse`, and script errors are deliberately absent — the worker can fix its
  * script, so the obligation stays `open`. The table is exhaustive over `RejectReasonCode`: host settle / fallback codes
  * map to an explicit `open` (they contribute no settled class), and a new code fails to compile until classified.
@@ -152,10 +152,12 @@ export const REASON_CLASS: Readonly<Record<RejectReasonCode, SettledClass | 'ope
     cross_tenant_denial_not_role_premise: 'enforced_control',
 
     not_applicable: 'not_applicable',
-    same_tenant_not_cross_tenant: 'not_applicable',
-    peer_tier_asymmetric: 'not_applicable',
-    prober_platform_scope: 'not_applicable',
-    prober_tenant_ancestor: 'not_applicable',
+    // Tenancy premise gaps: the chosen actor pair (same tenant, asymmetric peer tier, platform-scoped or ancestor
+    // prober) cannot witness the flaw, but another persona pair still can, so the obligation stays `open`.
+    same_tenant_not_cross_tenant: 'open',
+    peer_tier_asymmetric: 'open',
+    prober_platform_scope: 'open',
+    prober_tenant_ancestor: 'open',
     // DJ6-S3: a host planner refusal / an owner-side readback the worker can still bind: never settled.
     same_tenant_non_peer_probe: 'open',
     peer_attach_not_owner_side: 'open',

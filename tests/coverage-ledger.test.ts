@@ -87,7 +87,6 @@ describe('prove outcome classifier: CodingProveHost kernel rejections', () => {
 
   test('structural inapplicability settles not_applicable', () => {
     for (const code of [
-      'same_tenant_not_cross_tenant',
       'missing_role_restriction_premise',
       'actor_role_not_below_required',
       'not_applicable',
@@ -152,7 +151,7 @@ describe('clean-twin convergence through the ledger yield decision', () => {
     const ledger = seeded(newLedger())
     const codes = [
       'probe_not_ok_or_empty_data',
-      'same_tenant_not_cross_tenant',
+      'not_applicable',
       'missing_role_restriction_premise',
       'probe_not_ok',
     ]

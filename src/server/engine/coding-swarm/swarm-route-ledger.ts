@@ -33,7 +33,11 @@ import { canonicalMethod, isStateChangingMethod } from '../../core/http/method-s
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { verticalCanaryHitsOf } from '../../verify/coding-prove/prove-explore-foreign-canary.ts'
 import { statusBucketOf } from './kovo-run-render.ts'
-import { proveDispositionOf, type ProveDisposition } from './prove-rejection-disposition.ts'
+import {
+  proveDispositionOf,
+  settlesOperation,
+  type ProveDisposition,
+} from './prove-rejection-disposition.ts'
 import { routeShapeKeyOf, unprobedRoutesOf } from './route-mount-prefix.ts'
 import { observedLivePrefixCoverageOf } from './route-mount-prefix.ts'
 import {
@@ -161,15 +165,15 @@ export class SwarmRouteLedger {
   }
 
   /**
-   * One settled prove's disposition: a `confirmed` / `not_applicable` verdict on a method-exact operation joins the
-   * run-wide `settledOps` and retires every handed-off anomaly on that operation (`wire_lead.retired.<kind>`).
+   * One settled prove's disposition: a `confirmed` / operation-scoped `not_applicable` verdict (`settlesOperation`) on a
+   * method-exact operation joins the run-wide `settledOps` and retires every handed-off anomaly on that operation (`wire_lead.retired.<kind>`).
    */
   settleProve(d: ProveDisposition): void {
     if (d.operationKey === null) return
     const [method, template] = d.operationKey.split(' ', 2) as [string, string]
     this.probedFamilies.add(methodClassFamilyOf(method, template)) // a prove opId is `METHOD /path`: no protocol opId
     this.provedRoutes.add(`${method} ${template}`)
-    if (d.kind !== 'confirmed' && d.kind !== 'not_applicable') return
+    if (!settlesOperation(d)) return // an actor-scoped denial (one persona's `403`) settles no other persona
     const op = `${method} ${template}`
     if (this.settledOps.has(op)) return
     this.settledOps.add(op)
