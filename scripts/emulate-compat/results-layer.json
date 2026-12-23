@@ -415,9 +415,7 @@
       "service": "stripe",
       "call": "prices.create recurring",
       "result": {
-        "kind": "differs",
-        "detail": "prices.create breaks the stripe OpenAPI shape: .unit_amount_decimal is object, spec says string",
-        "fixable": "yes"
+        "kind": "works"
       }
     },
     {

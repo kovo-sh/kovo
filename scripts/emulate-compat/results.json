@@ -972,7 +972,7 @@
       "call": "expand[] on retrieve (prices.retrieve expand product)",
       "result": {
         "kind": "differs",
-        "detail": "expand: ['product'] ignored: product is \"prod_AWwG_Q1G2lvdPU5d\" (the SDK sends expand[0]=product)",
+        "detail": "expand: ['product'] ignored: product is \"prod_9Yd2iPdxsKraQadg\" (the SDK sends expand[0]=product)",
         "fixable": "yes"
       }
     },
@@ -981,7 +981,7 @@
       "call": "expand[] on create (POST body expand)",
       "result": {
         "kind": "differs",
-        "detail": "expand in the POST body ignored: customer is \"cus_kJRCcy8xCkxHlM0j\"",
+        "detail": "expand in the POST body ignored: customer is \"cus_m5mErUkv-u4-UqMs\"",
         "fixable": "yes"
       }
     },
@@ -990,7 +990,7 @@
       "call": "expand data.* on list",
       "result": {
         "kind": "differs",
-        "detail": "expand: ['data.product'] ignored on list: product is \"prod_AWwG_Q1G2lvdPU5d\"",
+        "detail": "expand: ['data.product'] ignored on list: product is \"prod_9Yd2iPdxsKraQadg\"",
         "fixable": "yes"
       }
     },
@@ -1048,7 +1048,9 @@
       "service": "stripe",
       "call": "checkout hosted page: bank debit settles after completion",
       "result": {
-        "kind": "works"
+        "kind": "differs",
+        "detail": "session status=complete payment_status=paid intent=undefined",
+        "fixable": "yes"
       }
     },
     {

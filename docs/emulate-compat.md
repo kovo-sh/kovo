@@ -32,10 +32,10 @@ offers (`strict_scopes: true` where it exists).
 | okta       |     8 |       0 |       1 |      0 |
 | resend     |     3 |       2 |       1 |      1 |
 | slack      |    13 |       0 |       1 |      0 |
-| stripe     |    11 |      29 |      14 |      0 |
+| stripe     |    10 |      30 |      14 |      0 |
 | twilio     |     5 |       0 |       0 |      0 |
 | vercel     |     4 |       4 |       0 |      1 |
-| **total**  |    96 |      52 |      22 |     11 |
+| **total**  |    95 |      53 |      22 |     11 |
 
 ## With the Kovo compatibility layer
 
@@ -46,7 +46,7 @@ Counts without → with the layer, for the services it serves (Emulate `0.15.0`)
 | clerk   |  5 → 12 |   7 → 1 |   3 → 3 |  1 → 0 |
 | github  | 11 → 12 |   3 → 2 |   0 → 0 |  0 → 0 |
 | slack   | 13 → 13 |   0 → 0 |   1 → 1 |  0 → 0 |
-| stripe  | 11 → 53 |  29 → 1 |  14 → 0 |  0 → 0 |
+| stripe  | 10 → 54 |  30 → 0 |  14 → 0 |  0 → 0 |
 
 Calls that still do not work through the layer:
 
@@ -59,7 +59,6 @@ Calls that still do not work through the layer:
 | github  | oauth wrong client_secret refused (client_secret_post)       | differs         | client_secret_post: wrong-secret exchange (ClientError: invalid response encountered): token endpoint answered 200 without an OAuth error code  |
 | github  | oauth wrong client_secret refused (client_secret_basic)      | differs         | client_secret_basic: wrong-secret exchange (ClientError: invalid response encountered): token endpoint answered 200 without an OAuth error code |
 | slack   | Events API delivery (signed event_callback to a request URL) | missing         | no Events API request URL (no seed key or route registers a subscription)                                                                       |
-| stripe  | prices.create recurring                                      | differs         | prices.create breaks the stripe OpenAPI shape: .unit_amount_decimal is object, spec says string                                                 |
 
 ## Results
 
@@ -187,17 +186,17 @@ Calls that still do not work through the layer:
 | stripe     | customers.search                                                                           | missing | works           | no GET /v1/customers/search                                                                                                                                                                | no                      |
 | stripe     | customers.del                                                                              | works   | works           |                                                                                                                                                                                            |                         |
 | stripe     | seeded recurring price keeps recurring                                                     | differs | works           | seed asked for recurring.interval=month, got type=one_time recurring=undefined                                                                                                             | no                      |
-| stripe     | prices.create recurring                                                                    | differs | differs         | created price type=recurring recurring=undefined                                                                                                                                           | no                      |
-| stripe     | expand[] on retrieve (prices.retrieve expand product)                                      | differs | works           | expand: ['product'] ignored: product is "prod_AWwG_Q1G2lvdPU5d" (the SDK sends expand[0]=product)                                                                                          | yes                     |
-| stripe     | expand[] on create (POST body expand)                                                      | differs | works           | expand in the POST body ignored: customer is "cus_kJRCcy8xCkxHlM0j"                                                                                                                        | yes                     |
-| stripe     | expand data.* on list                                                                      | differs | works           | expand: ['data.product'] ignored on list: product is "prod_AWwG_Q1G2lvdPU5d"                                                                                                               | yes                     |
+| stripe     | prices.create recurring                                                                    | differs | works           | created price type=recurring recurring=undefined                                                                                                                                           | no                      |
+| stripe     | expand[] on retrieve (prices.retrieve expand product)                                      | differs | works           | expand: ['product'] ignored: product is "prod_9Yd2iPdxsKraQadg" (the SDK sends expand[0]=product)                                                                                          | yes                     |
+| stripe     | expand[] on create (POST body expand)                                                      | differs | works           | expand in the POST body ignored: customer is "cus_m5mErUkv-u4-UqMs"                                                                                                                        | yes                     |
+| stripe     | expand data.* on list                                                                      | differs | works           | expand: ['data.product'] ignored on list: product is "prod_9Yd2iPdxsKraQadg"                                                                                                               | yes                     |
 | stripe     | paymentIntents.create + confirm                                                            | works   | works           |                                                                                                                                                                                            |                         |
 | stripe     | checkout.sessions.create (subscription mode)                                               | differs | works           | allow_promotion_codes=undefined                                                                                                                                                            | no                      |
 | stripe     | checkout hosted page completes with a test card                                            | works   | works           |                                                                                                                                                                                            |                         |
 | stripe     | checkout.sessions.retrieve (completed, expand subscription)                                | differs | works           | subscription=undefined                                                                                                                                                                     | no                      |
 | stripe     | webhook checkout.session.completed                                                         | differs | works           | checkout.session.completed event breaks the stripe OpenAPI shape: .created missing; .id missing; .livemode missing; .object missing; .pending_webhooks missing                             | yes                     |
 | stripe     | checkout.sessions.create (payment mode)                                                    | differs | works           | mode=payment amount_total=undefined                                                                                                                                                        | no                      |
-| stripe     | checkout hosted page: bank debit settles after completion                                  | works   | works           |                                                                                                                                                                                            |                         |
+| stripe     | checkout hosted page: bank debit settles after completion                                  | differs | works           | session status=complete payment_status=paid intent=undefined                                                                                                                               | yes                     |
 | stripe     | webhook checkout.session.async_payment_succeeded                                           | missing | works           | no checkout.session.async_payment_succeeded delivered and verified by stripe.webhooks.constructEvent                                                                                       | no                      |
 | stripe     | paymentMethods.attach (pm_card_visa) + customers.update default                            | missing | works           | no POST /v1/payment_methods/:id/attach                                                                                                                                                     | no                      |
 | stripe     | subscriptions.create                                                                       | missing | works           | no POST /v1/subscriptions                                                                                                                                                                  | no                      |
