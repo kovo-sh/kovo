@@ -2,8 +2,7 @@ import { createHash } from 'node:crypto'
 import { frameForSessionOrigin, resolveRunPersonas } from './boundary/custody/vault.ts'
 import type { MintedPersonaSession, PersonaCookieRecord } from './boundary/custody/vault.ts'
 import { getPrincipalCustodyStore } from './boundary/custody/principal.ts'
-import { isTrustworthyCookieOrigin } from './boundary/custody/vault-bundle.ts'
-import { cookiePathMatches, type StoredCookieHostScope, storedCookieHostAdmits } from './core/http/cookie-scope.ts'
+import { cookieHeaderPairs, type VaultCookieScope } from './boundary/transport/broker-hop-cookies.ts'
 import type { NamedSecret } from './redact.ts'
 import type { BoundaryStore as Store } from './core/ports/boundary-storage.ts'
 import { classifyPrincipalBinding, samePrincipal, sessionScopeKey, sessionScopeOf } from './core/auth/principal-binding.ts'
@@ -14,9 +13,17 @@ import {
   sessionOwnSecrets,
 } from './boundary/transport/broker-session-generations.ts'
 
+export {
+  jarCookieRidesToOrigin,
+  mergeJarAndVaultCookieMaps,
+  selectEligibleJarCookies,
+} from './boundary/transport/broker-hop-cookies.ts'
+
 export interface IsolatedPersonaSession {
   headers: Record<string, string>
   cookies?: Record<string, string>
+  /** Path scope of every cookie in `headers` the login knows it for (absent: a flat credential riding every path). */
+  cookieScopes?: readonly VaultCookieScope[]
   /** Credential values the login's own response produced beyond `headers` (`MintedPersonaSession.scrubTokens`). */
   loginResponseValues?: readonly string[]
 }
@@ -34,7 +41,23 @@ export type MintIsolatedSessionHandler = (
 
 export interface CachedIsolatedSession {
   headers: Record<string, string>
+  /** Epoch ms of the login, strictly increasing per isolated key + origin: a later login always compares newer. */
   mintedAt: number
+  readonly cookieScopes: readonly VaultCookieScope[]
+}
+
+/** The isolated login a rejected exchange rode, judged by {@link IsolatedSessionCache.remint}. */
+export interface ServedIsolatedLogin {
+  readonly mintedAt: number
+  /** When a sibling exchange's response ended the session (`null` = not known dead): no older login is reusable. */
+  readonly deadSince: number | null
+}
+
+interface IsolatedMintKey {
+  readonly runId: string
+  readonly sessionKey: string
+  readonly personaHandle: string
+  readonly origin: string
 }
 
 /**
@@ -76,7 +99,7 @@ function mintErrorClass(error: unknown): string {
 function lookupOutcome(settled: SettledIsolatedMint, fresh: boolean): IsolatedSessionMintOutcome {
   if (settled.kind !== 'session') return settled
   const { entry } = settled
-  return { kind: 'session', lookup: { headers: { ...entry.headers }, mintedAt: entry.mintedAt, fresh, generation: entry.generation } }
+  return { kind: 'session', lookup: { ...entry, headers: { ...entry.headers }, fresh } }
 }
 
 /** A login this resolution minted for an isolated session: drives the one-GET `SessionConcurrencyMode` probe. */
@@ -283,27 +306,13 @@ export function isolatedSessionToPersonaHeaders(session: IsolatedPersonaSession 
     out[k] = v
     if (k.toLowerCase() === 'cookie') cookieKey = k
   }
-  const extraCookies = session.cookies ? Object.entries(session.cookies).filter(([k, v]) => Boolean(k) && typeof v === 'string' && v.length > 0) : []
-  if (extraCookies.length > 0) {
-    const cookieMap = new Map<string, string>()
-    const existingCookie = cookieKey ? out[cookieKey] : undefined
-    if (existingCookie) {
-      for (const pair of existingCookie.split(';')) {
-        const idx = pair.indexOf('=')
-        if (idx <= 0) continue
-        const name = pair.slice(0, idx).trim()
-        const value = pair.slice(idx + 1).trim()
-        if (name) cookieMap.set(name, value)
-      }
-    }
-    for (const [k, v] of extraCookies) {
-      if (!cookieMap.has(k)) cookieMap.set(k, v)
-    }
-    const serialized = [...cookieMap.entries()].map(([k, v]) => `${k}=${v}`).join('; ')
-    if (serialized) {
-      if (cookieKey && cookieKey !== 'Cookie') delete out[cookieKey]
-      out.Cookie = serialized
-    }
+  // The header stays verbatim (a name repeated at several paths included, most specific first); only absent names join.
+  const headerCookie = cookieKey === null ? '' : (out[cookieKey] ?? '')
+  const held = new Set(cookieHeaderPairs(headerCookie).map(([name]) => name))
+  const extra = Object.entries(session.cookies ?? {}).filter(([k, v]) => k && typeof v === 'string' && v.length > 0 && !held.has(k))
+  if (extra.length > 0) {
+    if (cookieKey !== null) delete out[cookieKey]
+    out.Cookie = [...(headerCookie ? [headerCookie] : []), ...extra.map(([k, v]) => `${k}=${v}`)].join('; ')
   }
   return Object.keys(out).length > 0 ? out : null
 }
@@ -318,13 +327,15 @@ export function mintedSessionToIsolatedResult(
   const frame = frameForSessionOrigin(session, allowlist, origin, headerName)
   if (!frame || Object.keys(frame.headers).length === 0) return null
   const cookies: Record<string, string> = {}
+  // Most specific path first: the first record of a name is the one a server reads.
   for (const c of frame.cookies) {
-    if (c.name && c.value) cookies[c.name] = c.value
+    if (c.name && c.value && !Object.hasOwn(cookies, c.name)) cookies[c.name] = c.value
   }
+  const cookieScopes = frame.cookies.map(({ name, value, path }) => ({ name, value, path }))
   const loginResponseValues = session.scrubTokens ?? []
   return {
     headers: { ...frame.headers },
-    ...(Object.keys(cookies).length > 0 ? { cookies } : {}),
+    ...(Object.keys(cookies).length > 0 ? { cookies, cookieScopes } : {}),
     ...(loginResponseValues.length > 0 ? { loginResponseValues: [...loginResponseValues] } : {}),
   }
 }
@@ -352,35 +363,6 @@ export function resolveIsolatedPersonaTarget(
   }
 }
 
-/** Merge session-jar cookies with Persona Vault cookies, tracking provenance names cleanly for H1 & H2. */
-export function mergeJarAndVaultCookieMaps<T extends { value: string }>(params: {
-  jarCookieByName: ReadonlyMap<string, T>
-  vaultCookies: ReadonlyMap<string, string>
-  supersedes: (entry: T, vaultVal: string) => boolean
-}): {
-  mergedCookies: Map<string, string>
-  jarCookieNames: string[]
-  vaultCookieNames: string[]
-} {
-  const mergedCookies = new Map<string, string>()
-  const jarCookieNames: string[] = []
-  const vaultCookieNames: string[] = []
-  for (const [name, entry] of params.jarCookieByName) {
-    const vaultVal = params.vaultCookies.get(name)
-    if (vaultVal === undefined || params.supersedes(entry, vaultVal)) {
-      mergedCookies.set(name, entry.value)
-      jarCookieNames.push(name)
-    }
-  }
-  for (const [k, v] of params.vaultCookies) {
-    const jarEntry = params.jarCookieByName.get(k)
-    if (jarEntry && params.supersedes(jarEntry, v)) continue
-    mergedCookies.set(k, v)
-    vaultCookieNames.push(k)
-  }
-  return { mergedCookies, jarCookieNames, vaultCookieNames }
-}
-
 /** Apply persona headers (excluding cross-origin sensitive headers on redirect hops) and extract vault Cookie header + names. */
 export function injectPersonaHeadersOntoOutbound(params: {
   includePersona: boolean
@@ -404,15 +386,6 @@ export function injectPersonaHeadersOntoOutbound(params: {
     }
   }
   return { personaCookieRaw, vaultHeaderNames }
-}
-
-/**
- * `Secure` rule of a jarred cookie: it rides only to a potentially trustworthy origin (`isTrustworthyCookieOrigin`:
- * `https:` or plain-HTTP loopback). The ONE predicate every broker jar reader (hop selection, CSRF token binding,
- * browser mirror) shares with vault replay and browser seeding, so HTTP and browser modes attach the same cookies.
- */
-export function jarCookieRidesToOrigin(entry: { readonly secure: boolean }, url: URL): boolean {
-  return !entry.secure || isTrustworthyCookieOrigin(url)
 }
 
 type IssuedSameSite = NonNullable<PersonaCookieRecord['issuedSameSite']>
@@ -504,48 +477,14 @@ export class VaultCookieReissueLedger {
 }
 
 /**
- * Filter session-jar cookies eligible for `url` under the shared host/path scope (`cookie-scope.ts`) plus the
- * secure/expiry/SameSite rules.
- */
-export function selectEligibleJarCookies<
-  T extends StoredCookieHostScope & {
-    name: string
-    expiresAt?: number
-    secure: boolean
-    path: string
-    sameSite?: string | null
-  },
->(params: {
-  cookies: Iterable<T> | undefined
-  url: URL
-  isCrossOriginHop: boolean
-  activeMethod: string
-}): Map<string, T> {
-  const jarCookieByName = new Map<string, T>()
-  if (!params.cookies) return jarCookieByName
-  const now = Date.now()
-  for (const entry of params.cookies) {
-    if (!storedCookieHostAdmits(entry, params.url)) continue
-    if (entry.expiresAt !== undefined && entry.expiresAt <= now) continue
-    if (!jarCookieRidesToOrigin(entry, params.url)) continue
-    if (!cookiePathMatches(params.url.pathname, entry.path)) continue
-    const sameSiteLower = entry.sameSite?.toLowerCase()
-    if (params.isCrossOriginHop && sameSiteLower === 'strict') continue
-    if (params.isCrossOriginHop && sameSiteLower === 'lax' && params.activeMethod !== 'GET' && params.activeMethod !== 'HEAD') continue
-    jarCookieByName.set(entry.name, entry)
-  }
-  return jarCookieByName
-}
-
-/**
  * Bounded, run-scoped isolated persona credential cache keyed by `(runId, sessionKey, personaHandle, origin)`.
  * Single-flight deduplicates concurrent mints for the same key and clears cleanly via `disposeRun(runId)`.
  */
 export class IsolatedSessionCache {
   private readonly entriesByRun = new Map<string, Map<string, StoredIsolatedSession>>()
   private readonly inFlightByRun = new Map<string, Map<string, Promise<SettledIsolatedMint>>>()
-  /** Logins minted per key (survives `evictEntry`, so a re-mint is the next frozen generation); run-disposed. */
-  private readonly loginsByRun = new Map<string, Map<string, number>>()
+  /** Logins minted per key + the latest one's `mintedAt` (survives `evictEntry`: a re-mint is the next generation). */
+  private readonly loginsByRun = new Map<string, Map<string, { readonly count: number; readonly mintedAt: number }>>()
   private readonly maxPerRun: number
   private readonly maxRuns: number
 
@@ -563,7 +502,7 @@ export class IsolatedSessionCache {
    * throws settles `mint_failed` with its error class (never cached, never erased into the `unisolatable` outcome).
    */
   async getOrMint(
-    input: { runId: string; sessionKey: string; personaHandle: string; origin: string },
+    input: IsolatedMintKey,
     mint: MintIsolatedSessionHandler,
   ): Promise<IsolatedSessionMintOutcome> {
     const key = this.cacheKey(input.sessionKey, input.personaHandle, input.origin)
@@ -600,13 +539,14 @@ export class IsolatedSessionCache {
           const reason = `isolated session of ${input.personaHandle} reuses the credential of ${sharedWith}`
           return { kind: 'mint_failed', error: `PrincipalBindingError: ${reason}` }
         }
-        const logins = this.loginsByRun.get(input.runId) ?? new Map<string, number>()
+        const logins = this.loginsByRun.get(input.runId) ?? new Map<string, { count: number; mintedAt: number }>()
         this.loginsByRun.set(input.runId, logins)
-        const ordinal = logins.get(key) ?? 0
-        logins.set(key, ordinal + 1)
+        const prior = logins.get(key) ?? { count: 0, mintedAt: 0 }
+        const ordinal = prior.count, mintedAt = Math.max(Date.now(), prior.mintedAt + 1)
+        logins.set(key, { count: ordinal + 1, mintedAt })
         const { personaHandle } = input, loginObserved = raw?.loginResponseValues ?? []
-        const generation = mintSessionGeneration({ ordinal, personaHandle, mintedAt: Date.now(), headers, loginObserved })
-        const entry: StoredIsolatedSession = { headers, mintedAt: generation.mintedAt, principal, generation }
+        const generation = mintSessionGeneration({ ordinal, personaHandle, mintedAt, headers, loginObserved })
+        const entry: StoredIsolatedSession = { headers, mintedAt, cookieScopes: raw?.cookieScopes ?? [], principal, generation }
         // Guard against race with `disposeRun` while mint was in flight.
         if (this.inFlightByRun.get(input.runId)?.get(key) === task) {
           this.storeEntry(input.runId, key, entry)
@@ -632,6 +572,25 @@ export class IsolatedSessionCache {
 
     runInFlight.set(key, task)
     return lookupOutcome(await task, true)
+  }
+
+  /**
+   * Replace the login a rejected exchange rode. A late rejection of a login already replaced reuses the newer cached one
+   * (evicting it would log in again and end a healthy session on a single-session app); otherwise the served login is
+   * evicted and minted anew. A mint in flight is joined: it began after the served login left the cache.
+   */
+  async remint(input: IsolatedMintKey, served: ServedIsolatedLogin, mint: MintIsolatedSessionHandler): Promise<IsolatedSessionMintOutcome> {
+    const cached = this.entriesByRun.get(input.runId)?.get(this.cacheKey(input.sessionKey, input.personaHandle, input.origin))
+    const reusable = cached !== undefined && cached.mintedAt > Math.max(served.mintedAt, served.deadSince ?? 0)
+    if (cached !== undefined && !reusable) this.evictEntry(input.runId, input.sessionKey, input.personaHandle, input.origin)
+    return this.getOrMint(input, mint)
+  }
+
+  /** The cached login whose credential is exactly `headers` (`null`: none, e.g. evicted or another origin's). */
+  loginOf(input: IsolatedMintKey, headers: Record<string, string>): CachedIsolatedSession | null {
+    const cached = this.entriesByRun.get(input.runId)?.get(this.cacheKey(input.sessionKey, input.personaHandle, input.origin))
+    if (cached === undefined || Object.keys(headers).length !== Object.keys(cached.headers).length) return null
+    return Object.entries(cached.headers).every(([k, v]) => headers[k] === v) ? cached : null
   }
 
   /**
@@ -723,6 +682,8 @@ export interface ResolvedBrokerPersonaHeaders {
   readonly personaHeaders: Record<string, string> | undefined
   readonly isolatedKey: string | null
   readonly isolatedMintedAt: number
+  /** Path scopes of the isolated login's cookies (`[]`: the shared session, whose bundle holds them, or none known). */
+  readonly isolatedCookieScopes: readonly VaultCookieScope[]
   readonly isolatedFreshMint: IsolatedFreshMint | null
 }
 
@@ -763,7 +724,11 @@ export async function resolveEffectiveBrokerPersonaHeaders(params: {
     ...(personaHandle !== undefined ? { personaHandle } : {}),
   })
   if (refreshedHeaders) {
-    const mintedAt = isolatedKey ? Date.now() : 0
+    // A retry rides the login its re-mint cached: it keeps that login's own time, so later hops see one credential.
+    const login = isolatedKey && personaHandle
+      ? isolatedSessions.loginOf({ runId, sessionKey: isolatedKey, personaHandle, origin: initialOrigin }, refreshedHeaders)
+      : null
+    const mintedAt = isolatedKey ? (login?.mintedAt ?? Date.now()) : 0
     if (isolatedKey && personaHandle) {
       extraSecrets.push(...sessionOwnSecrets(`isolated:${personaHandle}`, refreshedHeaders))
       getPrincipalCustodyStore(runId)?.registerIsolatedSession({
@@ -774,11 +739,14 @@ export async function resolveEffectiveBrokerPersonaHeaders(params: {
         mintedAt,
       })
     }
-    return { kind: 'resolved', personaHeaders: refreshedHeaders, isolatedKey, isolatedMintedAt: mintedAt, isolatedFreshMint: null }
+    return {
+      ...{ kind: 'resolved', personaHeaders: refreshedHeaders, isolatedKey, isolatedMintedAt: mintedAt },
+      ...{ isolatedCookieScopes: login?.cookieScopes ?? [], isolatedFreshMint: null },
+    }
   }
   const shared: ResolvedBrokerPersonaHeaders = {
     ...{ kind: 'resolved', personaHeaders: fallbackHeaders },
-    ...{ isolatedKey: null, isolatedMintedAt: 0, isolatedFreshMint: null },
+    ...{ isolatedKey: null, isolatedMintedAt: 0, isolatedCookieScopes: [], isolatedFreshMint: null },
   }
   if (!isolatedKey || !personaHandle || !mintIsolatedSession) return shared
   const startedAt = Date.now()
@@ -793,7 +761,10 @@ export async function resolveEffectiveBrokerPersonaHeaders(params: {
       const { lookup } = outcome
       extraSecrets.push(...lookup.generation.ownSecrets)
       const isolatedFreshMint = lookup.fresh ? { origin: initialOrigin, startedAt, headers: lookup.headers } : null
-      return { kind: 'resolved', personaHeaders: lookup.headers, isolatedKey, isolatedMintedAt: lookup.mintedAt, isolatedFreshMint }
+      return {
+        ...{ kind: 'resolved', personaHeaders: lookup.headers, isolatedKey, isolatedMintedAt: lookup.mintedAt },
+        ...{ isolatedCookieScopes: lookup.cookieScopes, isolatedFreshMint },
+      }
     }
     default:
       return assertNeverMintOutcome(outcome)

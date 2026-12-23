@@ -178,6 +178,9 @@ export function mergeDetachedJar(
     into.secretSlots.set(slot, value)
     from.secretSlots.delete(slot)
   }
+  // A refresh the detached jar saw replaced the session of `into` too: its older tokens no longer pair.
+  const refreshedAt = Math.max(into.vaultRefreshedAt ?? 0, from.vaultRefreshedAt ?? 0)
+  if (refreshedAt > 0) into.vaultRefreshedAt = refreshedAt
   for (const [key] of from.cookies) moveSlot(`cookie:${key}`)
   const moved = [...from.cookies].map(([key, entry]) => ({ kind: 'set' as const, key, entry }))
   writeJarCookies(registry, into, moved, 'bump')
