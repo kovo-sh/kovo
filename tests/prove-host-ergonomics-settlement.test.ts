@@ -273,15 +273,14 @@ describe('RBAC: kovo.bind guard anchors never bind (retired static verifier)', (
     assert.match(named.out.hint ?? '', /guard_anchor_fallthrough=guard_anchor_unavailable/)
   })
 
-  it('a ProofScriptInput.guardAnchor differing from kovo.bind({ guardAnchor }) conflicts', async () => {
-    const scriptGuardAnchor = { anchor: 'src/routes/teams.ts:4', scope: 'target' } as const
-    const conflict = await settle(
-      { scriptGuardAnchor },
+  it('a ProofScriptInput.guardAnchor differing from the script anchor falls through too (0 FP)', async () => {
+    const both = await settle(
+      { scriptGuardAnchor: { anchor: 'src/routes/teams.ts:4', scope: 'target' } },
       { anchor: 'src/routes/teams.ts:5', scope: 'target' },
     )
-    assert.equal(conflict.out.reasonCode, 'invalid_whitebox_guard_premise')
-    assert.equal(conflict.out.failedStage, 'guard_anchor_conflict')
-    assert.equal(conflict.premise, null)
+    assert.equal(both.out.confirmed, false)
+    assert.equal(both.kernelCalled, true)
+    assert.equal(both.premise, null)
   })
 
   it('kovo.bind control / guardAnchor / guardScope aliases and dotted adoptRecordedValue pointers', () => {

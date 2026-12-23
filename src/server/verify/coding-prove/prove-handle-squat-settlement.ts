@@ -93,8 +93,8 @@ export async function settleHandleSquat(
         rejectedSettlement(
           pathTemplate,
           tagged.length === 0 ? 'missing_witness_role' : 'ambiguous_witness_role',
-          `${witness} needs exactly one exchange bound as kovo.bind({ ${role}: res }) (got ${tagged.length}); ` +
-            `witness order: ${roles.join(' > ')}`,
+          `${witness} needs exactly one ${role} exchange (got ${tagged.length}); ` +
+            `witness order: ${roles.join(' > ')} (/kovo-sdk/oracles/${HANDLE_SQUAT_ORACLE}.md shows the runnable round)`,
         ),
         roundRoleSlotGap(deps.declaredPersonaIds, state.exchanges, 'role_tag', slots),
       )
@@ -107,7 +107,7 @@ export async function settleHandleSquat(
     return rejectedSettlement(
       pathTemplate,
       'handle_param_missing',
-      `${witness} needs the squatted handle as a settlement param: kovo.bind({ params: { handle } }) or --args ` +
+      `${witness} needs the squatted handle as a settlement param: --args ` +
         `'{"handle":"<P|H>"}' (the exact value the ${witness === 'sequential_prediction' ? 'commit' : 'attackerClaim'} hop carried)`,
     )
   const probe = hop('probe')
@@ -142,8 +142,7 @@ export async function settleHandleSquat(
     return rejectedSettlement(
       pathTemplate,
       'missing_mutation_canary',
-      `pre_registration needs kovo.mint('mutationCanary') carried by principal_a's attackerWrite exchange ` +
-        '(kovo.bind({ attackerWrite: res }))',
+      `pre_registration needs kovo.mint('mutationCanary') carried by principal_a's attackerWrite exchange`,
     )
   await deps.ensureAnonControl(probe, [
     victimCanary,

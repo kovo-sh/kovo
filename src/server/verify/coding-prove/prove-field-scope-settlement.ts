@@ -3,7 +3,7 @@
  * `evaluateFieldScopeRls` (K2a field-scope differential mask). The host only assembles sealed facts: the round's
  * recorded exchanges (raw custody from the fact log, host event order, each persona's attested tenant / role), the ONE
  * host-ledger `victimCanary` mint and an anonymous replay of the contract violation (the kernel's public-data veto). The script names
- * the `baseline` (privileged canonical read) and `probe` arms and the claim's `objectId` / `fieldPath` (`kovo.bind({ params })` or `--args`);
+ * the `baseline` (privileged canonical read) and `probe` arms and the claim's `objectId` / `fieldPath` (`--args`);
  * the kernel itself derives every `p_low` canonical-read mask from the transcript and binds `objectId` through the
  * privileged read's own `c` at `(objectId, fieldPath)`. Never decides a verdict; relays the kernel's verdict verbatim.
  *
@@ -36,6 +36,8 @@ import { armPlannedAnonReplay } from './prove-neg-control-planner.ts'
 import type { AnonControlCall } from './auto-armer/plan.ts'
 
 const ORACLE = 'field_scope_rls'
+/** The oracle's generated contract: its arms `kovo.prove` has no key for are shown there as a runnable round. */
+const ORACLE_DOC = `/kovo-sdk/oracles/${ORACLE}.md`
 const MEMBERSHIP_MODE = 'membership'
 const MEMBERSHIP_ARMS = [
   'b0',
@@ -57,12 +59,12 @@ function claimParamsOf(args: Readonly<Record<string, unknown>>): FieldScopeClaim
   if (typeof objectId !== 'string' || objectId.trim() === '')
     return {
       kind: 'gap',
-      hint: 'Name the object: kovo.bind({ params: { objectId } }) or --args objectId.',
+      hint: `Name the object: --args '{"objectId":"<id>","fieldPath":"<field>"}'.`,
     }
   if (typeof rawPath !== 'string' && !Array.isArray(rawPath))
     return {
       kind: 'gap',
-      hint: 'Name the masked field: kovo.bind({ params: { fieldPath } }) or --args fieldPath.',
+      hint: `Name the masked field: --args '{"objectId":"<id>","fieldPath":"<field>"}'.`,
     }
   try {
     return {
@@ -114,23 +116,22 @@ async function settleMembership(
     return gap(
       pathTemplate,
       'missing_witness_role',
-      "Send the outsider's six reads b0 > t1 (c1) > f1 (d1) > f2 (d2) > t2 (c2) > b1 and bind them: " +
-        'const arms = []; for (const v of [none, c1, d1, d2, c2, none]) arms.push(await outsider.fetch(urlOf(v))); ' +
-        'const [b0, t1, f1, f2, t2, b1] = arms; kovo.bind({ b0, t1, f1, f2, t2, b1 })',
+      "Send the outsider's six reads b0 > t1 (c1) > f1 (d1) > f2 (d2) > t2 (c2) > b1, one arm " +
+        `each: ${ORACLE_DOC} (mode membership) shows the runnable round.`,
     )
   const decoys = roundMembershipDecoys(state)
   if (decoys.length !== 2)
     return gap(
       pathTemplate,
       'missing_victim_canary',
-      'Mint two owner canaries and one kovo.mint.membershipDecoy({ permutes }) of each.',
+      "Mint two owner canaries and one kovo.mint('membershipDecoy', { permutes: canary }) of each.",
     )
   const objectIds = objectIdsOf(effectiveProveArgs(state.bindings))
   if (!objectIds)
     return gap(
       pathTemplate,
       'missing_field_scope_claim',
-      'Name both objects: kovo.bind({ params: { objectIds: [id1, id2] } }) (c1 / c2 order).',
+      `Name both objects (c1 / c2 order): --args '{"objectIds":["<id1>","<id2>"]}'.`,
     )
   const minted = roundMintedCanaries(state)
   const owners = decoys.map(d => minted.find(m => m.value === d.pair.canary))
@@ -234,8 +235,8 @@ export async function settleFieldScopeRls(
       gap(
         pathTemplate,
         'missing_witness_role',
-        "Bind p_priv's canonical read as baseline, then p_low's alternate op as the kovo.diff probe arm: " +
-          'kovo.bind({ baseline: await priv.fetch(url) }); kovo.diff({ control, probe: () => low.fetch(altUrl, init) })',
+        `Record p_priv's canonical read as the baseline arm (${ORACLE_DOC} shows the runnable round), then mark ` +
+          "p_low's alternate op as the probe: await kovo.prove({ probe: () => low.fetch(altUrl, init) })",
       ),
       roundRoleSlotGap(core.personaMap.keys(), state.exchanges, 'role_tag', {
         baseline: priv,
@@ -255,9 +256,9 @@ export async function settleFieldScopeRls(
       gap(
         pathTemplate,
         'missing_victim_canary',
-        "Mint exactly one owner canary into the object's field from the owner's kovo.diff setup: " +
-          "kovo.diff({ setup: () => owner.fetch(url, { method: 'POST', json: { field: kovo.mint.canary({ kind: 'owner' }) } }), " +
-          'control, probe })',
+        "Mint exactly one owner canary into the object's field in the owner's setup write: " +
+          "await kovo.prove({ setup: () => owner.fetch(url, { method: 'POST', json: { field: kovo.mint('victimCanary') } }), " +
+          'probe: () => low.fetch(altUrl, init) })',
       ),
       binary,
     )
