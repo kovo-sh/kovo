@@ -35,6 +35,7 @@ import type {
   MessageReceipt,
   MessageReceiptData,
 } from '../../kernel/causal/adapters/browser-message-parity.ts'
+import type { BrowserSinkDelivery } from '../../kernel/causal/effects/browser-sink-effect.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { BrowserExecCausalRequest } from '../../kernel/index.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
@@ -408,8 +409,10 @@ async function messageDeliveryOf(
     sinkCustody,
     premises: [],
   } as const
+  // The receipt names the browser_sink effect's own delivery tag (a kernel rename is a compile error here).
+  const delivery = 'cross_origin_message' satisfies BrowserSinkDelivery<never>['kind']
   const receipt = {
-    delivery: 'cross_origin_message',
+    delivery,
     senderOrigin: record.origin,
     receiverOrigin: probeReceipt.receiverOrigin,
   }
