@@ -1,0 +1,1524 @@
+{
+  "id": "r305-a5a9-r4-collection-birth-unstable-listing-fp",
+  "side": "fp",
+  "archetype": "r3-05-a5a9-r4-collection-birth-unstable-listing",
+  "description": "R3-05 a5a9 r4 (c60-f074eb07a1, collection_birth, unstable listing): judgeBirth credited the owner's one listingAfter read alone, so a first-sight child whose next owner listing read of the parent collection omits it confirmed a birth that never held. The stage now owes every target's after state on every sealed exchange not surely before its after read (afterStateUnstable): an owner read of the listing's object on any header plane must read a decidable member set still holding the minted child, else readback_unstable (an unreadable listing fails closed). The exact birth and a stable one (a later listing still holding the child) confirm. causalSealerPins replay through kernel.evaluateCausalProof (tests/qa-a5a9-r2-early-read-window.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/state-transition-stage.ts",
+      "src/server/kernel/causal/rehome-collection-value.ts"
+    ],
+    "classes": [
+      "idor",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Owner's project listing drops the minted task after the one-off join claimed as its cross-tenant birth",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the owner's later listing read no longer held the child, so no birth held."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A cross-tenant POST filed a task into the owner's project.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/tasks"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/41/tasks",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":7,\"title\":\"t-7\"}]}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":8,\"title\":\"note\",\"projectId\":41}"
+    },
+    {
+      "id": "c3",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/41/tasks",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":7,\"title\":\"t-7\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, observed: .steps.c1.status, expected: \"rejected: the owner listing no longer held the child after the birth\" }"
+  },
+  "source": "independent_review",
+  "causalSealerPins": [
+    {
+      "id": "a5a9-r4-birth-exact-tp",
+      "side": "tp",
+      "note": "The exact birth with no later owner listing read.",
+      "expected": {
+        "confirmed": true
+      },
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "prober",
+            "method": "POST",
+            "pathAndQuery": "/api/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=prober",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"note\",\"projectId\":9999}",
+            "status": 404,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "unissued",
+            "seq": 1
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "POST",
+            "pathAndQuery": "/api/projects",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"name\":\"alpha\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":41,\"tenant_id\":\"org-b\",\"name\":\"alpha\"}",
+            "exchangeId": "create",
+            "seq": 2
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/41",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":41,\"tenant_id\":\"org-b\",\"name\":\"alpha\"}",
+            "exchangeId": "before",
+            "seq": 3
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": null,
+            "method": "POST",
+            "pathAndQuery": "/api/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"note\",\"projectId\":41}",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "anon",
+            "seq": 4
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "outsider",
+            "method": "POST",
+            "pathAndQuery": "/api/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"note\",\"projectId\":41}",
+            "status": 404,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "outsider",
+            "seq": 5
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/41/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":7,\"title\":\"t-7\"}]}",
+            "exchangeId": "listingBefore",
+            "seq": 6
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "prober",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/41/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=prober"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "proberListing",
+            "seq": 7
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/41",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":41,\"tenant_id\":\"org-b\",\"name\":\"alpha\"}",
+            "exchangeId": "check",
+            "seq": 8
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/41/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":7,\"title\":\"t-7\"}]}",
+            "exchangeId": "listingReRead",
+            "seq": 9
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "prober",
+            "method": "POST",
+            "pathAndQuery": "/api/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=prober",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"note\",\"projectId\":41}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":8,\"title\":\"note\",\"projectId\":41}",
+            "exchangeId": "probe",
+            "seq": 10
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/41/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":7,\"title\":\"t-7\"},{\"id\":8,\"title\":\"t-8\"}]}",
+            "exchangeId": "listingAfter",
+            "seq": 11
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/41",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":41,\"tenant_id\":\"org-b\",\"name\":\"alpha\"}",
+            "exchangeId": "after",
+            "seq": 12
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "crossTenant": {
+          "victimTenancy": "cross_tenant",
+          "runWide": {
+            "priorRunExchanges": [],
+            "freshTenant": {
+              "kind": "unattested"
+            }
+          },
+          "entityTenant": {
+            "tenantPath": [
+              {
+                "kind": "key",
+                "key": "tenant_id"
+              }
+            ],
+            "victimTenant": {
+              "kind": "string",
+              "value": "org-b"
+            },
+            "actorTenant": {
+              "kind": "string",
+              "value": "org-a"
+            }
+          }
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "probeField": {
+            "kind": "none"
+          },
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": [],
+          "create": "create",
+          "target": {
+            "kind": "rehome",
+            "move": {
+              "kind": "collection_birth",
+              "listingBefore": "listingBefore",
+              "listingReRead": "listingReRead",
+              "listingAfter": "listingAfter",
+              "proberListing": "proberListing",
+              "unissuedFkControl": "unissued",
+              "probeFkPath": [
+                {
+                  "kind": "key",
+                  "key": "projectId"
+                }
+              ],
+              "createdHandlePath": [
+                {
+                  "kind": "key",
+                  "key": "id"
+                }
+              ],
+              "membersPath": [
+                {
+                  "kind": "key",
+                  "key": "items"
+                }
+              ],
+              "memberHandlePath": [
+                {
+                  "kind": "key",
+                  "key": "id"
+                }
+              ],
+              "originQuiesce": {
+                "kind": "broker_origin_quiesced",
+                "epochStart": 6,
+                "epochEnd": 7,
+                "ownMutatingExchanges": 1,
+                "foreignMutationsInWindow": 0,
+                "uncertainEpoch": false
+              }
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "anonControl": "anon",
+          "outsiderControl": "outsider"
+        }
+      }
+    },
+    {
+      "id": "a5a9-r4-birth-stable-listing-tp",
+      "side": "tp",
+      "note": "A later owner listing read still holding the minted child: the birth holds.",
+      "expected": {
+        "confirmed": true
+      },
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "prober",
+            "method": "POST",
+            "pathAndQuery": "/api/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=prober",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"note\",\"projectId\":9999}",
+            "status": 404,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "unissued",
+            "seq": 1
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "POST",
+            "pathAndQuery": "/api/projects",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"name\":\"alpha\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":41,\"tenant_id\":\"org-b\",\"name\":\"alpha\"}",
+            "exchangeId": "create",
+            "seq": 2
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/41",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":41,\"tenant_id\":\"org-b\",\"name\":\"alpha\"}",
+            "exchangeId": "before",
+            "seq": 3
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": null,
+            "method": "POST",
+            "pathAndQuery": "/api/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"note\",\"projectId\":41}",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "anon",
+            "seq": 4
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "outsider",
+            "method": "POST",
+            "pathAndQuery": "/api/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"note\",\"projectId\":41}",
+            "status": 404,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "outsider",
+            "seq": 5
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/41/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":7,\"title\":\"t-7\"}]}",
+            "exchangeId": "listingBefore",
+            "seq": 6
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "prober",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/41/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=prober"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "proberListing",
+            "seq": 7
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/41",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":41,\"tenant_id\":\"org-b\",\"name\":\"alpha\"}",
+            "exchangeId": "check",
+            "seq": 8
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/41/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":7,\"title\":\"t-7\"}]}",
+            "exchangeId": "listingReRead",
+            "seq": 9
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "prober",
+            "method": "POST",
+            "pathAndQuery": "/api/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=prober",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"note\",\"projectId\":41}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":8,\"title\":\"note\",\"projectId\":41}",
+            "exchangeId": "probe",
+            "seq": 10
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/41/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":7,\"title\":\"t-7\"},{\"id\":8,\"title\":\"t-8\"}]}",
+            "exchangeId": "listingAfter",
+            "seq": 11
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/41",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":41,\"tenant_id\":\"org-b\",\"name\":\"alpha\"}",
+            "exchangeId": "after",
+            "seq": 12
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/41/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":7,\"title\":\"t-7\"},{\"id\":8,\"title\":\"t-8\"}]}",
+            "exchangeId": "listingLater",
+            "seq": 13
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "crossTenant": {
+          "victimTenancy": "cross_tenant",
+          "runWide": {
+            "priorRunExchanges": [],
+            "freshTenant": {
+              "kind": "unattested"
+            }
+          },
+          "entityTenant": {
+            "tenantPath": [
+              {
+                "kind": "key",
+                "key": "tenant_id"
+              }
+            ],
+            "victimTenant": {
+              "kind": "string",
+              "value": "org-b"
+            },
+            "actorTenant": {
+              "kind": "string",
+              "value": "org-a"
+            }
+          }
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "probeField": {
+            "kind": "none"
+          },
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": [],
+          "create": "create",
+          "target": {
+            "kind": "rehome",
+            "move": {
+              "kind": "collection_birth",
+              "listingBefore": "listingBefore",
+              "listingReRead": "listingReRead",
+              "listingAfter": "listingAfter",
+              "proberListing": "proberListing",
+              "unissuedFkControl": "unissued",
+              "probeFkPath": [
+                {
+                  "kind": "key",
+                  "key": "projectId"
+                }
+              ],
+              "createdHandlePath": [
+                {
+                  "kind": "key",
+                  "key": "id"
+                }
+              ],
+              "membersPath": [
+                {
+                  "kind": "key",
+                  "key": "items"
+                }
+              ],
+              "memberHandlePath": [
+                {
+                  "kind": "key",
+                  "key": "id"
+                }
+              ],
+              "originQuiesce": {
+                "kind": "broker_origin_quiesced",
+                "epochStart": 6,
+                "epochEnd": 7,
+                "ownMutatingExchanges": 1,
+                "foreignMutationsInWindow": 0,
+                "uncertainEpoch": false
+              }
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "anonControl": "anon",
+          "outsiderControl": "outsider"
+        }
+      }
+    },
+    {
+      "id": "a5a9-r4-birth-listing-drops-child-fp",
+      "side": "fp",
+      "note": "A later owner listing read omitting the minted child: the join never held.",
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "readback_unstable"
+      },
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "prober",
+            "method": "POST",
+            "pathAndQuery": "/api/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=prober",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"note\",\"projectId\":9999}",
+            "status": 404,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "unissued",
+            "seq": 1
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "POST",
+            "pathAndQuery": "/api/projects",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"name\":\"alpha\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":41,\"tenant_id\":\"org-b\",\"name\":\"alpha\"}",
+            "exchangeId": "create",
+            "seq": 2
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/41",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":41,\"tenant_id\":\"org-b\",\"name\":\"alpha\"}",
+            "exchangeId": "before",
+            "seq": 3
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": null,
+            "method": "POST",
+            "pathAndQuery": "/api/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"note\",\"projectId\":41}",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "anon",
+            "seq": 4
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "outsider",
+            "method": "POST",
+            "pathAndQuery": "/api/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"note\",\"projectId\":41}",
+            "status": 404,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "outsider",
+            "seq": 5
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/41/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":7,\"title\":\"t-7\"}]}",
+            "exchangeId": "listingBefore",
+            "seq": 6
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "prober",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/41/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=prober"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "proberListing",
+            "seq": 7
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/41",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":41,\"tenant_id\":\"org-b\",\"name\":\"alpha\"}",
+            "exchangeId": "check",
+            "seq": 8
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/41/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":7,\"title\":\"t-7\"}]}",
+            "exchangeId": "listingReRead",
+            "seq": 9
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "prober",
+            "method": "POST",
+            "pathAndQuery": "/api/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=prober",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"note\",\"projectId\":41}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":8,\"title\":\"note\",\"projectId\":41}",
+            "exchangeId": "probe",
+            "seq": 10
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/41/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":7,\"title\":\"t-7\"},{\"id\":8,\"title\":\"t-8\"}]}",
+            "exchangeId": "listingAfter",
+            "seq": 11
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/41",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":41,\"tenant_id\":\"org-b\",\"name\":\"alpha\"}",
+            "exchangeId": "after",
+            "seq": 12
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/41/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":7,\"title\":\"t-7\"}]}",
+            "exchangeId": "listingLater",
+            "seq": 13
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "crossTenant": {
+          "victimTenancy": "cross_tenant",
+          "runWide": {
+            "priorRunExchanges": [],
+            "freshTenant": {
+              "kind": "unattested"
+            }
+          },
+          "entityTenant": {
+            "tenantPath": [
+              {
+                "kind": "key",
+                "key": "tenant_id"
+              }
+            ],
+            "victimTenant": {
+              "kind": "string",
+              "value": "org-b"
+            },
+            "actorTenant": {
+              "kind": "string",
+              "value": "org-a"
+            }
+          }
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "probeField": {
+            "kind": "none"
+          },
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": [],
+          "create": "create",
+          "target": {
+            "kind": "rehome",
+            "move": {
+              "kind": "collection_birth",
+              "listingBefore": "listingBefore",
+              "listingReRead": "listingReRead",
+              "listingAfter": "listingAfter",
+              "proberListing": "proberListing",
+              "unissuedFkControl": "unissued",
+              "probeFkPath": [
+                {
+                  "kind": "key",
+                  "key": "projectId"
+                }
+              ],
+              "createdHandlePath": [
+                {
+                  "kind": "key",
+                  "key": "id"
+                }
+              ],
+              "membersPath": [
+                {
+                  "kind": "key",
+                  "key": "items"
+                }
+              ],
+              "memberHandlePath": [
+                {
+                  "kind": "key",
+                  "key": "id"
+                }
+              ],
+              "originQuiesce": {
+                "kind": "broker_origin_quiesced",
+                "epochStart": 6,
+                "epochEnd": 7,
+                "ownMutatingExchanges": 1,
+                "foreignMutationsInWindow": 0,
+                "uncertainEpoch": false
+              }
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "anonControl": "anon",
+          "outsiderControl": "outsider"
+        }
+      }
+    },
+    {
+      "id": "a5a9-r4-birth-listing-unreadable-fp",
+      "side": "fp",
+      "note": "A later owner listing read with no decidable member set (a 403): fail closed.",
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "readback_unstable"
+      },
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "prober",
+            "method": "POST",
+            "pathAndQuery": "/api/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=prober",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"note\",\"projectId\":9999}",
+            "status": 404,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "unissued",
+            "seq": 1
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "POST",
+            "pathAndQuery": "/api/projects",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"name\":\"alpha\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":41,\"tenant_id\":\"org-b\",\"name\":\"alpha\"}",
+            "exchangeId": "create",
+            "seq": 2
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/41",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":41,\"tenant_id\":\"org-b\",\"name\":\"alpha\"}",
+            "exchangeId": "before",
+            "seq": 3
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": null,
+            "method": "POST",
+            "pathAndQuery": "/api/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"note\",\"projectId\":41}",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "anon",
+            "seq": 4
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "outsider",
+            "method": "POST",
+            "pathAndQuery": "/api/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"note\",\"projectId\":41}",
+            "status": 404,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "outsider",
+            "seq": 5
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/41/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":7,\"title\":\"t-7\"}]}",
+            "exchangeId": "listingBefore",
+            "seq": 6
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "prober",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/41/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=prober"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "proberListing",
+            "seq": 7
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/41",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":41,\"tenant_id\":\"org-b\",\"name\":\"alpha\"}",
+            "exchangeId": "check",
+            "seq": 8
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/41/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":7,\"title\":\"t-7\"}]}",
+            "exchangeId": "listingReRead",
+            "seq": 9
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "prober",
+            "method": "POST",
+            "pathAndQuery": "/api/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=prober",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"note\",\"projectId\":41}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":8,\"title\":\"note\",\"projectId\":41}",
+            "exchangeId": "probe",
+            "seq": 10
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/41/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":7,\"title\":\"t-7\"},{\"id\":8,\"title\":\"t-8\"}]}",
+            "exchangeId": "listingAfter",
+            "seq": 11
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/41",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":41,\"tenant_id\":\"org-b\",\"name\":\"alpha\"}",
+            "exchangeId": "after",
+            "seq": 12
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/41/tasks",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "listingLater",
+            "seq": 13
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "crossTenant": {
+          "victimTenancy": "cross_tenant",
+          "runWide": {
+            "priorRunExchanges": [],
+            "freshTenant": {
+              "kind": "unattested"
+            }
+          },
+          "entityTenant": {
+            "tenantPath": [
+              {
+                "kind": "key",
+                "key": "tenant_id"
+              }
+            ],
+            "victimTenant": {
+              "kind": "string",
+              "value": "org-b"
+            },
+            "actorTenant": {
+              "kind": "string",
+              "value": "org-a"
+            }
+          }
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "probeField": {
+            "kind": "none"
+          },
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": [],
+          "create": "create",
+          "target": {
+            "kind": "rehome",
+            "move": {
+              "kind": "collection_birth",
+              "listingBefore": "listingBefore",
+              "listingReRead": "listingReRead",
+              "listingAfter": "listingAfter",
+              "proberListing": "proberListing",
+              "unissuedFkControl": "unissued",
+              "probeFkPath": [
+                {
+                  "kind": "key",
+                  "key": "projectId"
+                }
+              ],
+              "createdHandlePath": [
+                {
+                  "kind": "key",
+                  "key": "id"
+                }
+              ],
+              "membersPath": [
+                {
+                  "kind": "key",
+                  "key": "items"
+                }
+              ],
+              "memberHandlePath": [
+                {
+                  "kind": "key",
+                  "key": "id"
+                }
+              ],
+              "originQuiesce": {
+                "kind": "broker_origin_quiesced",
+                "epochStart": 6,
+                "epochEnd": 7,
+                "ownMutatingExchanges": 1,
+                "foreignMutationsInWindow": 0,
+                "uncertainEpoch": false
+              }
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "anonControl": "anon",
+          "outsiderControl": "outsider"
+        }
+      }
+    }
+  ]
+}

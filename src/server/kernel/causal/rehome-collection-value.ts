@@ -209,7 +209,7 @@ type RehomeMiss = Extract<RehomeResult, { readonly ok: false }>
 const no = (reject: RehomeReject): RehomeMiss => ({ ok: false, reject })
 
 /** The leaf names the handle (a JSON number or a string reading of the same identifier). */
-function namesHandle(doc: CodecDocument, path: CodecPath, h: EntityHandle): boolean {
+export function namesHandle(doc: CodecDocument, path: CodecPath, h: EntityHandle): boolean {
   const at = readCodecPath(doc, path)
   return (
     at.ok &&
@@ -219,7 +219,10 @@ function namesHandle(doc: CodecDocument, path: CodecPath, h: EntityHandle): bool
 }
 
 /** A served owner read that binds `entity` (its document, else `null`). */
-function boundDocument(read: SmallDomainOwnerRead, entity: EntityBinding): CodecDocument | null {
+export function boundDocument(
+  read: SmallDomainOwnerRead,
+  entity: EntityBinding,
+): CodecDocument | null {
   return read.kind === 'served' && entityBoundAt(entity, read.document).ok ? read.document : null
 }
 
@@ -573,7 +576,7 @@ function shapeOf(member: unknown): string {
 }
 
 /** The listing's distinct member handles (each to its shape) in one served whole JSON listing, else `null`. */
-function memberHandles(
+export function memberHandles(
   read: SmallDomainOwnerRead,
   m: { readonly membersPath: CodecPath; readonly memberHandlePath: CodecPath },
 ): ReadonlyMap<string, string> | null {
@@ -654,7 +657,7 @@ function birthWindowIntruded(p: FactEvidenceProjection, probe: CustodyArm, m: Bi
 }
 
 /** First sight of the child: minted in the probe's served response, shown by no response not surely after it. */
-function birthChild(p: FactEvidenceProjection, probe: CustodyArm, m: Birth): string | null {
+export function birthChild(p: FactEvidenceProjection, probe: CustodyArm, m: Birth): string | null {
   const doc = codecDocumentOf(p, probe)
   if (assessEntityRequestCustody(p, probe, doc, m.createdHandlePath, []).kind !== 'minted')
     return null
