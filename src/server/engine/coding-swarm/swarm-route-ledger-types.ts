@@ -3,7 +3,7 @@
  * persona roster facts, wire anomalies, fold inputs / deltas and the raw route-coverage queries.
  */
 import type { ExploreAutoMatrixRow } from '../../core/ports/explore-auto-matrix.ts'
-import type { ExploreScriptExchange } from '../../core/ports/kovo-scan-runtime.ts'
+import type { ExplorePriorRow, ExploreScriptExchange } from '../../core/ports/kovo-scan-runtime.ts'
 import type { RouteLedgerProbeCoverage } from './root-route-probe-coverage.ts'
 import type { ObservedReadOnlyIdRouteGap } from './route-write-siblings.ts'
 
@@ -113,6 +113,8 @@ export interface RouteLedgerDelta {
   readonly roundId: string
   readonly facts: readonly RouteLedgerFact[]
   readonly seenBefore: readonly RouteLedgerRepeat[]
+  /** What the run had drawn on the round's operations before it, from every tapped hop (floor and proofs included). */
+  readonly prior: readonly ExplorePriorRow[]
 }
 
 /** One explore round to fold: its exchanges, the run's configured persona count, and the run plane host dir. */

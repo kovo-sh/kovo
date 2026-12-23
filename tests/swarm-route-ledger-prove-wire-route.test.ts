@@ -7,9 +7,9 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import type { ProofScriptTimelineExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import { tapHop, tappedHop } from './helpers/route-hops.ts'
 import { wireRouteOf } from '../src/server/verify/coding-prove/prove-wire-diff.ts'
 
 const HANDLE_A = '__KOVO_MINT_0123456789abcdef01__'
@@ -37,13 +37,12 @@ const hopOf = (
   exchangeId: string,
   persona: string,
   ex: RecordedProveExchange,
-): ProofScriptTimelineExchange => ({
-  exchangeId,
-  persona,
-  method: 'GET',
-  path: new URL(ex.rawRequestUrl, ex.origin).pathname,
+  workerId: string,
+  round: 1 | 2,
+) => ({
+  ...{ exchangeId, persona, workerId, round, status: 200 },
+  url: `${ex.origin}${ex.path}`,
   wireRoute: wireRouteOf(ex),
-  status: 200,
 })
 
 describe('wireRouteOf: the host-sent route, substituted segments folded', () => {
@@ -63,19 +62,16 @@ describe('wireRouteOf: the host-sent route, substituted segments folded', () => 
   })
 })
 
-describe('foldProveSightings keys on the wire route', () => {
+describe('recordHop keys on the wire route', () => {
   test('two rounds with fresh handles fold onto ONE route, never phantom handle routes', () => {
     const { ledger } = ledgerOf()
-    ledger.foldProveSightings('root', 'prove-r1', [
-      hopOf('x1', 'alice', recorded(`/api/items/${HANDLE_A}`, '/api/items/owner-slug-1')),
-    ])
-    ledger.foldProveSightings('w1', 'prove-r2', [
-      hopOf('x2', 'bob', recorded(`/api/items/${HANDLE_B}`, '/api/items/owner-slug-2')),
-    ])
+    const a = recorded(`/api/items/${HANDLE_A}`, '/api/items/owner-slug-1')
+    const b = recorded(`/api/items/${HANDLE_B}`, '/api/items/owner-slug-2')
+    ledger.recordHop(tappedHop(hopOf('x1', 'alice', a, 'root', 1)))
+    ledger.recordHop(tappedHop(hopOf('x2', 'bob', b, 'w1', 2)))
     // A literal numeric id of the same operation (the explore spelling) normalizes onto the same route.
-    ledger.foldProveSightings('w1', 'prove-r3', [
-      hopOf('x3', 'alice', recorded('/api/items/7', '/api/items/7')),
-    ])
+    const literal = recorded('/api/items/7', '/api/items/7')
+    ledger.recordHop(tappedHop(hopOf('x3', 'alice', literal, 'w1', 1)))
     const live = ledger.unprovedLive2xxOps()
     const rendered = JSON.stringify(live)
     assert.equal(rendered.includes('__KOVO_MINT_'), false, 'no handle names a route')
@@ -89,11 +85,12 @@ describe('foldProveSightings keys on the wire route', () => {
   })
 
   test('an unaligned wire route is counted and never sighted', () => {
-    const { ledger, counters } = ledgerOf()
-    ledger.foldProveSightings('root', 'prove-r1', [
-      hopOf('x1', 'alice', recorded(`/files/${HANDLE_A}`, '/files/a/b')),
-    ])
-    assert.equal(counters.get('route_ledger.unaligned_prove_wire_route'), 1)
-    assert.equal(ledger.unprovedLive2xxOps().length, 0)
+    const counted: string[] = []
+    const unaligned = recorded(`/files/${HANDLE_A}`, '/files/a/b')
+    assert.equal(
+      tapHop(hopOf('x1', 'alice', unaligned, 'root', 1), n => counted.push(n)),
+      null,
+    )
+    assert.deepEqual(counted, ['route_ledger.unaligned_hop_route'])
   })
 })

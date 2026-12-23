@@ -35,6 +35,7 @@ export function workerAssignmentIdOf(
   if (caller === undefined) return sessionAssignmentId
   switch (caller.kind) {
     case 'run_session':
+    case 'host_probe':
     case 'root_agent':
       return sessionAssignmentId
     case 'swarm_worker':
@@ -54,6 +55,7 @@ export function callerWorkerIdOf(
   if (caller === undefined) return sessionWorkerId
   switch (caller.kind) {
     case 'run_session':
+    case 'host_probe':
       return sessionWorkerId
     case 'swarm_worker':
     case 'root_agent':
@@ -76,6 +78,7 @@ export function roundCancelOf(
   if (caller === undefined) return runSignal
   switch (caller.kind) {
     case 'run_session':
+    case 'host_probe':
     case 'root_agent':
       return runSignal
     case 'swarm_worker':
@@ -219,6 +222,7 @@ export function laneHopOf(
   if (caller === undefined) return 'unlaned'
   switch (caller.kind) {
     case 'run_session':
+    case 'host_probe':
     case 'root_agent':
     case 'post_worker_adjudicator':
       return 'unlaned'

@@ -1,7 +1,7 @@
 /**
  * PULSE11-P0 Stream 3 (Rung 1, hermetic, `$0`, < 5s), over the REAL `SwarmRouteLedger`:
  *
- *   (a) `foldProveSightings` folds a prove round's recorded hops (a `GET / -> 302 -> GET /signin -> 200` redirect chain
+ *   (a) `recordHop` sights a prove round's tapped hops (a `GET / -> 302 -> GET /signin -> 200` redirect chain
  *       included) as plain sightings: the anonymous redirect-followed `200` surfaces in `unprovedLive2xxOps`, while only
  *       the settled target operation is retired (never the incidental hops);
  *   (b) `inferDominantMountPrefix`: one strictly dominant prefix with >= 3 matches, `null` on a tie, on fewer than 3
@@ -15,11 +15,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 
-import type { ProofScriptTimelineExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import { unprobedWriteRoutesOf } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import { inferDominantMountPrefix } from '../src/server/engine/coding-swarm/route-mount-prefix.ts'
+import type { RouteHop } from '../src/server/engine/coding-swarm/swarm-hop-tap.ts'
 import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import { tappedHop } from './helpers/route-hops.ts'
 
 const dirs: string[] = []
 after(() => {
@@ -69,9 +70,9 @@ const hop = (
   method: string,
   path: string,
   status: number,
-): ProofScriptTimelineExchange => ({ exchangeId, persona, method, path, wireRoute: path, status })
+): RouteHop => tappedHop({ exchangeId, persona, method, url: `http://app-a.test${path}`, status })
 
-describe('foldProveSightings: prove hops are sightings, never settlements', () => {
+describe('recordHop: prove hops are sightings, never settlements', () => {
   test('a redirect-followed anonymous 200 surfaces; only the settled target retires', () => {
     const { ledger } = ledgerOf()
     const opId = 'GET /api/items/{id}'
@@ -81,12 +82,13 @@ describe('foldProveSightings: prove hops are sightings, never settlements', () =
         { confirmed: false, reasonCode: 'enforced_control' },
       ),
     )
-    ledger.foldProveSightings('root', 'prove-r1', [
+    for (const h of [
       hop('x1', 'anon', 'GET', '/', 302),
       hop('x2', 'anon', 'GET', '/signin', 200),
       hop('x3', 'alice', 'GET', '/api/items/7', 200),
       hop('x4', 'bob', 'GET', '/api/items/7', 200),
     ])
+      ledger.recordHop(h)
     const live = ledger.unprovedLive2xxOps()
     const signin = live.find(r => r.op === 'GET /signin')
     assert.ok(signin, 'the redirect-followed 200 surfaces as an unproved live 2xx op')
@@ -107,9 +109,8 @@ describe('foldProveSightings: prove hops are sightings, never settlements', () =
 
   test('a repeated hop adds no second sighting', () => {
     const { ledger } = ledgerOf()
-    const hops = [hop('x1', 'anon', 'GET', '/signin', 200)]
-    ledger.foldProveSightings('root', 'prove-r1', hops)
-    ledger.foldProveSightings('w1', 'prove-r2', hops)
+    ledger.recordHop(hop('x1', 'anon', 'GET', '/signin', 200))
+    ledger.recordHop(hop('x2', 'anon', 'GET', '/signin', 200))
     const signin = ledger.unprovedLive2xxOps().find(r => r.op === 'GET /signin')
     assert.equal(signin?.sightings.length, 1)
   })
@@ -200,9 +201,7 @@ describe('declared-spec routes are projected onto the inferred live mount', () =
     const { ledger } = ledgerOf()
     ledger.seedDeclaredRoutes([...MAP].map(op => route(...(op.split(' ') as [string, string]))))
     foldWireIndex(ledger, ['GET /ctx/api/v1/items', 'GET /ctx/api/v1/users'])
-    ledger.foldProveSightings('root', 'prove-r1', [
-      hop('x1', 'alice', 'GET', '/ctx/api/v1/items/9', 200),
-    ])
+    ledger.recordHop(hop('x1', 'alice', 'GET', '/ctx/api/v1/items/9', 200))
     const coverage = ledger.coverage()
     assert.deepEqual([...coverage.unprobedRoutes].sort(), [
       'DELETE /ctx/api/v1/items/{id}',

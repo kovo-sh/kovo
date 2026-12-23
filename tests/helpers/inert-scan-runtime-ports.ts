@@ -1,14 +1,14 @@
 /**
  * Inert required `KovoScanRuntime` ports for hand-built `MinimalSwarmRuntime` test doubles: an empty coverage ledger
- * (no obligations, `coverage_converged`, no source-module progress) and a no-op transcript sink. Production hosts
+ * (no obligations, `coverage_converged`, no source-module progress), a hop tap no send feeds and a no-op transcript sink. Production hosts
  * always supply the real ledger + transcript (`seam-runtime-bridge.ts`); doubles spread this first and override.
  */
 import type {
-  KovoScanRuntime,
   ObligationOutcome,
   OpenFrontierSnapshot,
   RuntimeCoverageSummary,
 } from '../../src/server/core/ports/kovo-scan-runtime.ts'
+import type { MinimalSwarmRuntime } from '../../src/server/engine/coding-swarm/worker-loop.ts'
 
 const EMPTY_FRONTIER: OpenFrontierSnapshot = { pending: [], blocked: [] }
 
@@ -30,8 +30,8 @@ const EMPTY_SUMMARY: RuntimeCoverageSummary = {
 }
 
 export function inertScanRuntimePorts(): Pick<
-  KovoScanRuntime,
-  'coverage' | 'getCoverageSummary' | 'transcript'
+  MinimalSwarmRuntime,
+  'coverage' | 'getCoverageSummary' | 'hopTap' | 'transcript'
 > {
   const unused = (op: string): never => {
     throw new Error(`inert test coverage ledger: ${op} is not supported`)
@@ -44,6 +44,7 @@ export function inertScanRuntimePorts(): Pick<
       yieldDecision: () => 'coverage_converged',
     },
     getCoverageSummary: () => EMPTY_SUMMARY,
+    hopTap: { subscribe: () => () => {} },
     transcript: { recordTurn: () => {}, flush: async () => {} },
   }
 }

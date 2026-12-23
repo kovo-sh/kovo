@@ -1,0 +1,255 @@
+/**
+ * The run's per-hop route tap: every answered hop of the seam broker send (`createSeamSend`) becomes ONE scrubbed
+ * `RouteHop` the moment its response lands, before any ledger or model-facing surface reads it.
+ *
+ *   - Host-internal hops never leave `routeHopOf` (`null`): spec probes and preflights (`host_probe`), the post-worker
+ *     adjudicator, rounds no agent started, and prove-host legs without a route stamp (handshakes, warm-ups, decoys).
+ *   - Scrub (`scrubWireRoute`): the prove host's stamp already folds every egress-substituted segment; on top, every
+ *     segment carrying a round mint (`roundMints`: self-substituting slug / uuid mints included) or a host canary marker
+ *     (`countHostMarkers`) folds to `:id`. A value no single segment holds leaves no route (counted, never guessed).
+ *   - An explore hop waits for its round (`RoutePriorIndex`), so a round's own sends never read as its `prior`.
+ */
+import {
+  type CanonicalRouteTemplate,
+  normalizeRouteTemplate,
+} from '../../core/url/route-template.ts'
+import { canonicalMethod } from '../../core/http/method-semantics.ts'
+import type {
+  ExplorePriorRow,
+  ExplorePriorSighting,
+  RuntimeHttpRequest,
+} from '../../core/ports/kovo-scan-runtime.ts'
+import {
+  type DisposableEgressUniverse,
+  disposableEgressUniverseOf,
+} from '../live-egress-disposable.ts'
+import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
+import { assertNever } from './seam-contracts.ts'
+import { countHostMarkers } from './shared-plane-surface.ts'
+
+/** Who sent a hop: a hop attributed at once (floor, proof round, direct send), or one its explore round claims. */
+type RouteHopLane =
+  | { readonly kind: 'settled'; readonly workerId: string; readonly roundId: string }
+  | { readonly kind: 'explore_round' }
+
+/** One answered, scrubbed wire hop (raw host facts; never a query, header, body, mint or marker). */
+export interface RouteHop {
+  readonly lane: RouteHopLane
+  readonly origin: string
+  /** The universe the socket reached: the live target, or a host-checked-out lab fork of it. */
+  readonly fork: DisposableEgressUniverse
+  readonly method: string
+  /** The scrubbed sent pathname (the route ledger's own normalizer keys it like every explored path). */
+  readonly wireRoute: string
+  readonly routeTemplate: CanonicalRouteTemplate
+  /** `METHOD template[#protocol-op]`: the host-stamped operation, so multiplexed operations never collapse. */
+  readonly opId: string
+  readonly persona: string
+  readonly status: number
+  readonly exchangeId: string
+}
+
+export type RouteHopSink = (hop: RouteHop) => void
+
+/** The runtime's hop feed: a sink sees every hop recorded while it is subscribed; the return value unsubscribes. */
+export interface RouteHopTap {
+  subscribe(sink: RouteHopSink): () => void
+}
+
+/** The bridge's tap. A throwing sink is counted and never fails the send whose response already landed. */
+export function createRouteHopTap(
+  bump: (name: string) => void,
+): RouteHopTap & { readonly record: RouteHopSink } {
+  const sinks = new Set<RouteHopSink>()
+  return {
+    subscribe(sink) {
+      sinks.add(sink)
+      return () => void sinks.delete(sink)
+    },
+    record(hop) {
+      for (const sink of sinks) {
+        try {
+          sink(hop)
+        } catch {
+          bump('route_ledger.hop_sink_failed')
+        }
+      }
+    },
+  }
+}
+
+const FLOOR_LANE: RouteHopLane = { kind: 'settled', workerId: 'floor', roundId: 'floor' }
+
+/** The lane of one hop, `null` for a host-internal one. `proveHop`: it came from the prove host, not `broker.send`. */
+function hopLaneOf(req: RuntimeHttpRequest, proveHop: boolean): RouteHopLane | null {
+  const { caller, routeStamp } = req
+  if (proveHop && routeStamp === undefined) return null
+  switch (caller?.kind) {
+    case undefined:
+    case 'run_session':
+      return proveHop ? null : FLOOR_LANE
+    case 'host_probe':
+    case 'post_worker_adjudicator':
+      return null
+    case 'swarm_worker':
+    case 'root_agent': {
+      const { workerId } = caller
+      if (routeStamp === undefined) return { kind: 'settled', workerId, roundId: 'send' }
+      if (routeStamp.round === 0) return { kind: 'explore_round' }
+      return { kind: 'settled', workerId, roundId: `prove-r${routeStamp.round}` }
+    }
+    default:
+      return assertNever(caller, 'RuntimeRoundCaller')
+  }
+}
+
+/**
+ * The route of an explore hop no scrub can align. Its exchange is folded with its round either way (a canary lead rests
+ * on the exchange id), so it carries this instead of the raw path; any other unalignable hop is dropped.
+ */
+const UNROUTABLE_EXPLORE_ROUTE = '/:id'
+
+/** Whether `text`, raw or percent-decoded, holds a round mint or a host canary marker (undecodable: assume it does). */
+function carriesHostValue(text: string, mints: readonly string[]): boolean {
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(text)
+  } catch {
+    return true
+  }
+  return [text, decoded].some(
+    t => countHostMarkers(t) > 0 || mints.some(m => m !== '' && t.includes(m)),
+  )
+}
+
+/** `route` with every host-value segment folded to `:id`; `null` when a value spans segments. */
+export function scrubWireRoute(route: string, roundMints: readonly string[]): string | null {
+  const folded = route
+    .split('/')
+    .map(seg => (carriesHostValue(seg, roundMints) ? ':id' : seg))
+    .join('/')
+  return carriesHostValue(folded, roundMints) ? null : folded
+}
+
+/** One answered hop as `createSeamSend` sees it. `operationKeyOf`: the fact log's stamp of a recorded exchange. */
+export interface AnsweredHop {
+  readonly persona: string
+  readonly req: RuntimeHttpRequest
+  readonly proveHop: boolean
+  readonly status: number
+  readonly exchangeId: string
+  readonly operationKeyOf: (exchangeId: string) => string | null
+}
+
+/**
+ * The scrubbed `RouteHop` of one answered hop; `null` for a host-internal or an unscrubbable (counted) one. Never
+ * throws: the target already served the hop, so a failed tap must not turn it into a retryable send error.
+ */
+export function routeHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | null {
+  try {
+    return tappedHopOf(h, bump)
+  } catch {
+    bump('route_ledger.hop_tap_failed')
+    return null
+  }
+}
+
+function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | null {
+  const { req, persona, status, exchangeId } = h
+  const lane = hopLaneOf(req, h.proveHop)
+  if (lane === null) return null
+  if (exchangeId.trim() === '') {
+    bump('route_ledger.hop_unbound')
+    return null
+  }
+  const url = new URL(req.url)
+  const sent = req.routeStamp === undefined ? url.pathname : req.routeStamp.wireRoute
+  const mints = req.roundMints ?? []
+  const scrubbed = sent === null ? null : scrubWireRoute(sent, mints)
+  if (scrubbed === null) {
+    bump('route_ledger.unaligned_hop_route')
+    if (lane.kind !== 'explore_round') return null
+  }
+  const wireRoute = scrubbed ?? UNROUTABLE_EXPLORE_ROUTE
+  const method = canonicalMethod(req.method)
+  const routeTemplate = normalizeRouteTemplate(wireRoute)
+  const { opId: protocolOp } = splitOperationSuffix(h.operationKeyOf(exchangeId))
+  const op = carriesHostValue(protocolOp, mints) ? null : protocolOp
+  return {
+    lane,
+    origin: url.origin,
+    fork: disposableEgressUniverseOf(req.forkDial),
+    method,
+    wireRoute,
+    routeTemplate,
+    opId: `${method} ${withOperationSuffix(routeTemplate, op)}`,
+    persona,
+    status,
+    exchangeId,
+  }
+}
+
+/** A ledger line's tapped hop facts (all `null`: the exchange crossed no tapped broker send). */
+export const hopFactsOf = (hop: RouteHop | undefined) => ({
+  origin: hop?.origin ?? null,
+  fork: hop === undefined ? null : hop.fork.kind === 'fork' ? hop.fork.forkId : 'canonical',
+  opId: hop?.opId ?? null,
+})
+
+/** What one explore round's claimed hops say: each exchange's hop, and what the run drew on those operations before. */
+export interface RoundHops {
+  readonly byExchange: ReadonlyMap<string, RouteHop>
+  readonly prior: readonly ExplorePriorRow[]
+}
+
+/**
+ * Run-scoped `operation -> first (persona, status, universe) sightings` over every tapped hop (disposed with the run's
+ * ledger). An explore hop is held by exchange id until its round claims it.
+ */
+export class RoutePriorIndex {
+  private readonly byOp = new Map<string, Map<string, ExplorePriorSighting>>()
+  private readonly held = new Map<string, RouteHop>()
+  private readonly targetOrigin: string
+
+  constructor(targetOrigin: string) {
+    this.targetOrigin = targetOrigin
+  }
+
+  hold(hop: RouteHop): void {
+    this.held.set(hop.exchangeId, hop)
+  }
+
+  add(hop: RouteHop, workerId: string, roundId: string): void {
+    const { persona, status, exchangeId } = hop
+    const op = this.opOf(hop)
+    const seen = this.byOp.get(op) ?? new Map<string, ExplorePriorSighting>()
+    this.byOp.set(op, seen)
+    const universe = hop.fork.kind
+    const key = `${persona} ${status} ${universe}`
+    if (!seen.has(key)) seen.set(key, { persona, status, universe, workerId, roundId, exchangeId })
+  }
+
+  /** Claim a finished round's held hops: read every operation's earlier sightings FIRST, then add the round's own. */
+  claimRound(workerId: string, roundId: string, exchangeIds: readonly string[]): RoundHops {
+    const byExchange = new Map<string, RouteHop>()
+    for (const id of exchangeIds) {
+      const hop = this.held.get(id)
+      if (hop !== undefined) byExchange.set(id, hop)
+      this.held.delete(id)
+    }
+    const ops = new Set([...byExchange.values()].map(h => this.opOf(h)))
+    const prior = [...ops].flatMap((op): ExplorePriorRow[] => {
+      const seen = this.byOp.get(op)
+      return seen === undefined ? [] : [{ op, sightings: [...seen.values()] }]
+    })
+    for (const hop of byExchange.values()) this.add(hop, workerId, roundId)
+    return { byExchange, prior }
+  }
+
+  /** `METHOD /template` on the target origin, `METHOD https://other/template` elsewhere. */
+  private opOf(h: RouteHop): string {
+    if (h.origin === this.targetOrigin) return h.opId
+    const at = h.opId.indexOf(' ') + 1
+    return `${h.opId.slice(0, at)}${h.origin}${h.opId.slice(at)}`
+  }
+}

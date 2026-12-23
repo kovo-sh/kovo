@@ -65,6 +65,11 @@ export interface RuntimeHttpRequest {
    */
   readonly roundMints?: readonly string[]
   /**
+   * Host-only (the prove host's dispatch of a script or arm hop, never a script): the route the round hop is known by
+   * outside the host. Absent => a host-internal leg (handshake, warm-up, decoy) or no round hop: never a route sighting.
+   */
+  readonly routeStamp?: RuntimeRouteStamp
+  /**
    * DJ-AFL S2.5 / S3b host-only (set by the prove host's own anti-abuse readback bracket, never by a script; the seam
    * forwards it on prove hops only): raw outbound `Cookie` custody into the fact log, optionally with one jar cookie
    * sent as a host-minted stand-in on a `frozen_jar` fork of a round session's jar.
@@ -75,6 +80,15 @@ export interface RuntimeHttpRequest {
    * on prove hops only): dial a host-checked-out lab fork universe instead of the live target. `url` stays canonical.
    */
   readonly forkDial?: RuntimeForkDial
+}
+
+/**
+ * A round hop's surfaceable route: `round` (`0` = explore) and the sent pathname with every egress-substituted segment
+ * folded to `:id` (`null`: the substitution changed the segment count, so no sound route exists).
+ */
+export interface RuntimeRouteStamp {
+  readonly round: 0 | 1 | 2
+  readonly wireRoute: string | null
 }
 
 /**
@@ -149,6 +163,8 @@ export interface RefusedWriteSink {
  */
 export type RuntimeRoundCaller =
   | { readonly kind: 'run_session' }
+  /** A host-internal probe under the run session (mount-spec walk, focus-report preflight): never a route sighting. */
+  | { readonly kind: 'host_probe' }
   | {
       readonly kind: 'swarm_worker'
       readonly workerId: string
@@ -194,6 +210,7 @@ export type WorkerTenantLane =
   | { readonly kind: 'shared_fallback'; readonly reason: 'no_tenant_pair' | 'lanes_exhausted' }
 
 export const RUN_SESSION_CALLER: RuntimeRoundCaller = Object.freeze({ kind: 'run_session' })
+export const HOST_PROBE_CALLER: RuntimeRoundCaller = Object.freeze({ kind: 'host_probe' })
 
 export type RuntimeCsrfMode = 'auto' | 'omit'
 
