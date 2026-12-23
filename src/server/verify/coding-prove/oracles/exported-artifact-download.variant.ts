@@ -6,7 +6,9 @@
  * tagged no owner arm but marked `kovo.prove({ setup: plant, probe })` around a `kovo.settle`-polled queued export,
  * derives them from the host ledger (`prove-exported-artifact-ledger-arms.ts`, fail closed), and settles through
  * the live causal producer (`prove-causal-exported-artifact-producer.ts`: host-sent anonymous / other-tenant controls
- * -> `kernel.evaluateCausalProof`, relayed verbatim). The host never judges a status, a body or the artifact URL.
+ * -> `kernel.evaluateCausalProof`, relayed verbatim). The mode only says whether the script bound a listing arm: the
+ * producer derives the kernel's target custody from who sent the probe and that listing. The host never judges a
+ * status, a body or the artifact URL.
  */
 import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
 import type { RouteSettlementContext } from '../oracle-module-contract.ts'
@@ -119,7 +121,7 @@ async function settleExportedArtifactDownload(
   const at = (role: string): RecordedProveExchange => arms.get(role)!
   const index = arms.get('index')
   const claim: ExportedArtifactClaim = {
-    target: index === undefined ? { kind: 'sub_capability' } : { kind: 'anon_index', index },
+    target: index === undefined ? { kind: 'direct' } : { kind: 'listed', index },
     plant: at('plant'),
     sourceReadBefore: at('sourceReadBefore'),
     exportTrigger: at('exportTrigger'),

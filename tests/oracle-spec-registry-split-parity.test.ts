@@ -56,6 +56,8 @@
  * exported_artifact_download.
  * The S2-A note sentence (`kovo.prove({ twins })` runs the mixed / prerequisite runs on fresh target copies)
  * re-pinned protocol_state.
+ * The mixed_op_race example's move to `kovo.prove({ twins: 'race' })` (host-stamped `beforeRead`s arm the PGT-E5 causal
+ * veto) re-pinned protocol_state.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -89,7 +91,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:anti_abuse_parity', '603097619b6d8287'],
   ['route:signed_url_upload_policy', '54c9602928aa9c8b'],
   ['route:egress_exfil', 'fc4a3dca9290be07'],
-  ['route:protocol_state', 'fda5b476e8ff0488'],
+  ['route:protocol_state', 'c29bbe70db5f36d3'],
   ['route:forced_session_invalidation', 'a5fb02e7a8cb8c2e'],
   ['route:credential_redemption', '8e8447e66c4837ba'],
   ['route:timing_dose', '5c2fb7ffa76fa1e4'],
@@ -108,7 +110,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '22126265e19799aa'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '3d0ea67e14fcbbd05d6c06958a50b6a79da2e01fcad2f15c70fbe228a1c46624'
+const PRE_SPLIT_REGISTRY_SHA256 = 'bec8035e46d052ffb933fe17d7c4c906bfeeae2d67939e018d30e0a58cf49783'
 
 describe('oracle-spec-registry AuthZ row split: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

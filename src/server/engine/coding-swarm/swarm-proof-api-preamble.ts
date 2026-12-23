@@ -62,6 +62,9 @@ Proofs: mark the ONE probe once with ONE call, no oracle or slot names needed:
   const planted = await owner.fetch('/api/items', { method: 'POST', json: { note: String(kovo.mint('victimCanary')) } })
   const { id } = (await planted.json()) as { id: string }
   await kovo.prove({ setup: planted, probe: () => outsider.fetch('/api/items/' + id) })
+  Races / skipped steps (thunks only; each twin on a fresh lab copy): kovo.prove({ twins: 'race' | 'race_mutual',
+  setup, before, probe: s => kovo.sync([() => ..., () => ...]), after }); twins: 'prerequisite' adds control, prerequisite.
+  Queued job (202): await kovo.settle(() => owner.fetch(jobUrl), { windowMs: 5000, until: async r => (await r.json()).done })
   The host settles through the one oracle its sealed facts admit; fails closed when several confirm
   (ambiguous_multi_oracle).
   Omit witness unless the round is one of these (shape: { kind } only):
