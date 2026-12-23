@@ -129,7 +129,12 @@ async function setup(t, { vendor = { use: 'fake', decidedBy: 'kovo' }, answer, p
       }
     assert.deepEqual(argv.slice(at, at + 5), ['exec', '-i', CONTAINER, 'node', '-e'])
     const script = { cwd: root, input: options.input, signal: t.signal }
-    const { status, stdout, stderr } = await spawnAsync(t, process.execPath, argv.slice(at + 4), script)
+    const { status, stdout, stderr } = await spawnAsync(
+      t,
+      process.execPath,
+      argv.slice(at + 4),
+      script,
+    )
     return { code: status, stdout, stderr }
   }
   const run = async argv => {
