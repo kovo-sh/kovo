@@ -22,6 +22,10 @@ export const vendor = {
   // API host names the app's SDK calls: with `use: 'fake'` the lab routes them to this fake over HTTPS (transparent
   // mode); with `use: 'test'` the egress gate lets them out to the real vendor.
   hosts: ['api.clerk.com'],
+  // Hosts the app's sign-in widget loads scripts, styles and images from in test mode (the Frontend API itself is the
+  // registered sign-in provider): Kovo's persona sign-in browser may load subresources from them, never navigate,
+  // submit or keep a credential there.
+  assetHosts: ['cdn.protect.clerk.com'],
   testKey: { env: 'CLERK_SECRET_KEY', prefixes: ['sk_test_'] },
   // `use: 'test'` needs no key: Kovo creates an accountless Clerk development app for the lab (`lab-clerk.mjs`).
   accountless: true,
@@ -34,6 +38,11 @@ export const vendor = {
     { id: 'frontend_api', fake: 'lacks', gap: 'no Frontend API for the browser widgets', signIn: true },
     { id: 'webhooks', fake: 'lacks', gap: 'no Svix webhook delivery', signIn: false },
     { id: 'other', fake: 'lacks', gap: 'not checked against the fake', signIn: false },
+  ],
+  // Used features the vendor's test mode cannot exercise in the lab (`kovo lab boot` reports them untested).
+  testGaps: [
+    // Clerk's servers cannot reach the lab's webhook endpoint, so test mode never delivers a webhook into the lab.
+    { id: 'webhooks', gap: 'Clerk cannot deliver webhooks into the lab' },
   ],
 }
 

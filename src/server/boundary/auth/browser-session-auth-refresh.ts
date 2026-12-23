@@ -192,6 +192,7 @@ export async function refreshBrowserSessionWith(
     allowLocalLab,
     allowlist: originAllowlist,
     idpOrigins: options.idpOrigins,
+    assetOrigins: undefined,
     scopePolicy: effectiveScopePolicy,
     custodyManifest: options.custodyManifest,
   })

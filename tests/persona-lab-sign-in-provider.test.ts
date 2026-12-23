@@ -56,6 +56,8 @@ const FAPI_ORIGIN = `https://${FAPI}`
 const PK = `pk_test_${Buffer.from(`${FAPI}$`).toString('base64')}`
 const SK = 'sk_test_KovoLabFakeSecretA1b2C3d4E5f6G7h8'
 const LAB_ORIGIN = 'http://app-a-web:3000'
+/** The asset host Clerk's service file declares (`vendor.assetHosts`). */
+const CLERK_ASSETS = 'cdn.protect.clerk.com'
 const TOKEN = 'b'.repeat(64)
 
 /** The server functions `kovo persona add` calls, each as `src/actions.ts` wires it (`wiring` is its source text). */
@@ -257,7 +259,7 @@ test('kovo persona add --create-in-clerk against the real server: provider regis
     ['registerLabSignInProvider', 'registerPersona'],
   )
   assert.deepEqual(store().boundaryRows.projectLabSignInProviders(projectId), [
-    { vendor: 'clerk', origin: FAPI_ORIGIN, devApp: 'kovo' },
+    { vendor: 'clerk', origin: FAPI_ORIGIN, devApp: 'kovo', assetOrigins: [`https://${CLERK_ASSETS}`] },
   ])
 
   const [stored] = listProjectPersonas(store(), projectId)
@@ -274,6 +276,7 @@ test('kovo persona add --create-in-clerk against the real server: provider regis
     personaSignIn(store(), projectId, stored!.loginConfig!, 'ada+clerk_test@example.com'),
     {
       idpOrigins: [FAPI_ORIGIN],
+      assetOrigins: [`https://${CLERK_ASSETS}`],
       emailCode: { kind: 'vendor_test_code', code: '424242' },
     },
   )
@@ -325,6 +328,7 @@ test('the server refuses a hand-typed identity-provider origin, a non-lab projec
     vendor: 'clerk',
     publishableKey: PK,
     devApp: 'kovo',
+    assetHosts: [CLERK_ASSETS],
   })
 
   await assert.rejects(
@@ -362,6 +366,7 @@ test('the server refuses a hand-typed identity-provider origin, a non-lab projec
       vendor: 'clerk',
       publishableKey,
       devApp: 'user',
+      assetHosts: [],
     })
   await assert.rejects(register(labProject('Public', 'public'), PK), /Only a local-lab project/)
   for (const host of ['idp-b.example', `${FAPI}.idp-b.example`, `a.b.clerk.accounts.dev`]) {
@@ -393,6 +398,7 @@ test('form login: a registered provider is auth-only HTTPS egress; without it th
       allowlist: [LAB_ORIGIN],
       allowLocalLab: true,
       idpOrigins,
+      assetOrigins: undefined,
       scopePolicy: undefined,
       custodyManifest: undefined,
     })
@@ -424,36 +430,92 @@ test('form login: a registered provider is auth-only HTTPS egress; without it th
   assert.deepEqual([...signIn.idpOrigins], [FAPI_ORIGIN])
 })
 
-/** A Clerk-style sign-in page: identifier and password, then an email-code step on a new device. */
-function clerkSignInBrowser() {
+/**
+ * A Clerk-style sign-in page, rendered client-side: each step's inputs appear `renderDelayMs` after the page (or the
+ * step) loads, as Clerk's widget renders its form 1-2 s after load. `one_page`: identifier and password together;
+ * `stepped`: the identifier, then a password page, each its own render. Either way an email-code step on a new device
+ * follows. `renders: false`: the form never renders. Locator waits poll the rendered state like Playwright's.
+ */
+type SignInLayout = 'one_page' | 'stepped'
+type RoutedRequest = { url: string; method: string; resourceType: string }
+function clerkSignInBrowser(
+  opts: { layout: SignInLayout; renderDelayMs: number; renders?: boolean } = {
+    layout: 'one_page',
+    renderDelayMs: 0,
+  },
+) {
   const filled: Array<{ selector: string; value: string }> = []
-  let step: 'credentials' | 'email_code' | 'done' = 'credentials'
+  type Step = 'credentials' | 'identifier' | 'password' | 'email_code' | 'done'
+  // The step on screen (null before the widget mounts) and the one it turns into at `nextAt`: like a client-rendered
+  // widget, a step stays mounted (its submit pending) until the next one renders.
+  let shown: Step | null = null
+  let next: Step = opts.layout === 'one_page' ? 'credentials' : 'identifier'
+  let nextAt = Number.POSITIVE_INFINITY
   let url = `${LAB_ORIGIN}/sign-in`
+  let routeHandler: ((route: unknown) => Promise<void>) | undefined
+  let pinned: ReadonlyMap<string, readonly string[]> | undefined
+  const current = (): Step | null => {
+    if (Date.now() >= nextAt) {
+      shown = next
+      nextAt = Number.POSITIVE_INFINITY
+    }
+    return shown
+  }
+  const show = (step: Step) => {
+    next = step
+    nextAt = opts.renders === false ? Number.POSITIVE_INFINITY : Date.now() + opts.renderDelayMs
+    current()
+  }
+  const rendered = (): ReadonlySet<string> => {
+    const step = current()
+    const byStep: Record<Step, string[]> = {
+      credentials: ['identifier', 'password'],
+      identifier: ['identifier'],
+      password: ['password'],
+      email_code: ['otp'],
+      done: [],
+    }
+    return new Set(step === null ? [] : byStep[step])
+  }
+  const kindOf = (selector: string) => {
+    if (selector.includes('one-time-code')) return 'otp'
+    if (selector.includes('password')) return 'password'
+    if (selector.includes('type="email"') || selector.includes('identifier')) return 'identifier'
+    if (selector.includes('button[type="submit"]')) return 'submit'
+    return 'other'
+  }
+  const present = (selector: string) => {
+    const kind = kindOf(selector)
+    const now = rendered()
+    return kind === 'submit' ? now.size > 0 : now.has(kind)
+  }
   const locator = (selector: string) => ({
-    count: async () => {
-      if (selector.includes('one-time-code')) return step === 'email_code' ? 1 : 0
-      if (
-        selector.includes('password') ||
-        selector.includes('type="email"') ||
-        selector.includes('identifier')
-      )
-        return step === 'credentials' ? 1 : 0
-      if (selector.includes('button[type="submit"]')) return 1
-      return 0
-    },
+    count: async () => (present(selector) ? 1 : 0),
+    isVisible: async () => present(selector),
     first() {
       return this
+    },
+    waitFor: async ({ state, timeout }: { state: string; timeout: number }) => {
+      const deadline = Date.now() + timeout
+      const want = state === 'attached' || state === 'visible'
+      while (present(selector) !== want) {
+        if (Date.now() >= deadline) throw new Error(`Timeout ${timeout}ms exceeded.`)
+        await new Promise(r => setTimeout(r, 5))
+      }
     },
     fill: async (value: string) => {
       filled.push({ selector, value })
     },
     click: async () => {
-      if (step === 'credentials') step = 'email_code'
-      else if (
-        step === 'email_code' &&
-        filled.some(f => f.selector.includes('one-time-code') && f.value === '424242')
-      ) {
-        step = 'done'
+      const step = current()
+      if (rendered().size === 0 || nextAt !== Number.POSITIVE_INFINITY) return
+      const has = (kind: string, value?: string) =>
+        filled.some(f => kindOf(f.selector) === kind && (value === undefined || f.value === value))
+      if (step === 'credentials' && has('password')) show('email_code')
+      else if (step === 'identifier' && has('identifier')) show('password')
+      else if (step === 'password' && has('password')) show('email_code')
+      else if (step === 'email_code' && has('otp', '424242')) {
+        show('done')
         url = `${LAB_ORIGIN}/dashboard`
       }
     },
@@ -462,6 +524,8 @@ function clerkSignInBrowser() {
   const page = {
     goto: async (to: string) => {
       url = to
+      show(next)
+      return { status: () => 200 }
     },
     waitForTimeout: async () => undefined,
     waitForLoadState: async () => undefined,
@@ -473,12 +537,14 @@ function clerkSignInBrowser() {
     close: async () => undefined,
   }
   const context = {
-    route: async () => undefined,
+    route: async (_pattern: string, handler: (route: unknown) => Promise<void>) => {
+      routeHandler = handler
+    },
     addInitScript: async () => undefined,
     routeWebSocket: async () => undefined,
     newPage: async () => page,
     cookies: async () =>
-      step === 'done'
+      current() === 'done'
         ? [
             {
               name: '__session',
@@ -490,36 +556,78 @@ function clerkSignInBrowser() {
         : [],
     close: async () => undefined,
   }
+  /** What the sign-in browser's request guard does with one request: `continue` or `abort`. */
+  const route = async (req: RoutedRequest): Promise<'continue' | 'abort'> => {
+    if (routeHandler === undefined) throw new Error('no route guard installed')
+    let verdict: 'continue' | 'abort' | undefined
+    await routeHandler({
+      request: () => ({
+        url: () => req.url,
+        method: () => req.method,
+        resourceType: () => req.resourceType,
+      }),
+      abort: async () => {
+        verdict = 'abort'
+      },
+      continue: async () => {
+        verdict = 'continue'
+      },
+    })
+    if (verdict === undefined) throw new Error('the route guard settled nothing')
+    return verdict
+  }
   return {
     browser: { newContext: async () => context, close: async () => undefined } as never,
+    launch: async (hosts?: ReadonlyMap<string, readonly string[]>) => {
+      pinned = hosts
+      return { newContext: async () => context, close: async () => undefined } as never
+    },
+    pinnedHosts: () => pinned,
+    route,
     filled,
   }
 }
 
-test('sign-in answers the email-code step with the development code only for a +clerk_test persona on a Kovo-created app', async () => {
-  const projectId = labProject('Lab · email code')
+/** Sign in as a fresh persona of `projectId` through `mock` (`timeoutMs`: the sign-in step budget). */
+async function signInThrough(
+  projectId: string,
+  handle: string,
+  email: string,
+  mock: ReturnType<typeof clerkSignInBrowser>,
+  timeoutMs?: number,
+) {
+  const { id } = (await serverFn('registerPersona', loginPersona(projectId, handle, { email }))) as {
+    id: string
+  }
+  const manager = new PersonaAuthManager({
+    launchBrowser: mock.launch,
+    resolveHost: async host =>
+      host === FAPI || host === CLERK_ASSETS ? ['93.184.216.34'] : ['10.0.0.5'],
+    ...(timeoutMs === undefined ? {} : { timeoutMs }),
+  })
+  const result = await manager
+    .authenticatePersona(store(), projectId, id)
+    .catch((error: unknown) => error)
+  return { result, filled: mock.filled }
+}
+
+async function kovoClerkLab(name: string): Promise<string> {
+  const projectId = labProject(name)
   await serverFn('registerLabSignInProvider', {
     requestId: randomUUID(),
     projectId,
     vendor: 'clerk',
     publishableKey: PK,
     devApp: 'kovo',
+    assetHosts: [CLERK_ASSETS],
   })
-  const signIn = async (handle: string, email: string) => {
-    const { id } = (await serverFn(
-      'registerPersona',
-      loginPersona(projectId, handle, { email }),
-    )) as { id: string }
-    const mock = clerkSignInBrowser()
-    const manager = new PersonaAuthManager({
-      launchBrowser: async () => mock.browser,
-      resolveHost: async host => (host === FAPI ? ['93.184.216.34'] : ['10.0.0.5']),
-    })
-    const result = await manager
-      .authenticatePersona(store(), projectId, id)
-      .catch((error: unknown) => error)
-    return { result, filled: mock.filled }
-  }
+  return projectId
+}
+
+test('sign-in answers the email-code step with the development code only for a +clerk_test persona on a Kovo-created app', async () => {
+  const projectId = await kovoClerkLab('Lab · email code')
+  const signIn = (handle: string, email: string) =>
+    signInThrough(projectId, handle, email, clerkSignInBrowser())
   const tested = await signIn('ada', 'ada+clerk_test@example.com')
   assert.ok(!(tested.result instanceof Error), String(tested.result))
   assert.ok(tested.filled.some(f => f.selector.includes('one-time-code') && f.value === '424242'))
@@ -539,8 +647,112 @@ test('sign-in answers the email-code step with the development code only for a +
     vendor: 'clerk',
     publishableKey: PK,
     devApp: 'user',
+    assetHosts: [CLERK_ASSETS],
   })
   const own = await signIn('carol', 'carol+clerk_test@example.com')
   assert.ok(own.result instanceof PersonaAuthError)
   assert.equal(own.result.code, 'MFA_REQUIRED')
+})
+
+for (const layout of ['one_page', 'stepped'] as const) {
+  test(`sign-in waits for a ${layout} form that renders after load, through the email-code step`, async () => {
+    const projectId = await kovoClerkLab(`Lab · late ${layout}`)
+    const mock = clerkSignInBrowser({ layout, renderDelayMs: 60 })
+    const late = await signInThrough(projectId, 'ada', 'ada+clerk_test@example.com', mock)
+    assert.ok(!(late.result instanceof Error), String(late.result))
+    const kinds = late.filled.map(f =>
+      f.selector.includes('one-time-code')
+        ? 'code'
+        : f.selector.includes('password')
+          ? 'password'
+          : 'identifier',
+    )
+    assert.deepEqual(kinds, ['identifier', 'password', 'code'])
+    assert.ok(late.filled.some(f => f.selector.includes('one-time-code') && f.value === '424242'))
+  })
+}
+
+test('a sign-in form that never renders fails at the sign-in step budget with what the browser saw', async () => {
+  const projectId = await kovoClerkLab('Lab · no form')
+  const mock = clerkSignInBrowser({ layout: 'one_page', renderDelayMs: 0, renders: false })
+  const started = Date.now()
+  const { result, filled } = await signInThrough(projectId, 'ada', 'ada@example.com', mock, 150)
+  assert.ok(result instanceof PersonaAuthError, String(result))
+  assert.equal(result.code, 'AUTH_FAILED')
+  assert.match(result.message, /Could not locate an email\/username or password input/)
+  assert.ok(Date.now() - started >= 150, 'it waited the sign-in step budget for the form')
+  assert.deepEqual(result.observation, {
+    step: 'open_sign_in',
+    url: `${LAB_ORIGIN}/`,
+    httpStatus: 200,
+    inputs: { identifier: false, password: false, oneTimeCode: false, ssoLink: false },
+  })
+  assert.deepEqual(filled, [], 'nothing is typed into a page without a form')
+})
+
+test("the sign-in browser loads the provider's declared asset hosts as subresources only, and refuses any other host", async () => {
+  const projectId = await kovoClerkLab('Lab · assets')
+  assert.deepEqual(store().boundaryRows.projectLabSignInProviders(projectId)[0]?.assetOrigins, [
+    `https://${CLERK_ASSETS}`,
+  ])
+  const mock = clerkSignInBrowser()
+  const { result } = await signInThrough(projectId, 'ada', 'ada+clerk_test@example.com', mock)
+  assert.ok(!(result instanceof Error), String(result))
+  assert.deepEqual(mock.pinnedHosts()?.get(CLERK_ASSETS), ['93.184.216.34'])
+  const asset = `https://${CLERK_ASSETS}/v1/script.js`
+  assert.equal(await mock.route({ url: asset, method: 'GET', resourceType: 'script' }), 'continue')
+  assert.equal(
+    await mock.route({ url: asset, method: 'GET', resourceType: 'document' }),
+    'abort',
+    'never a navigation',
+  )
+  assert.equal(
+    await mock.route({ url: asset, method: 'POST', resourceType: 'fetch' }),
+    'abort',
+    'never a submit',
+  )
+  assert.equal(
+    await mock.route({ url: `http://${CLERK_ASSETS}/v1/script.js`, method: 'GET', resourceType: 'script' }),
+    'abort',
+    'never plaintext',
+  )
+  assert.equal(
+    await mock.route({ url: 'https://cdn.idp-b.example/x.js', method: 'GET', resourceType: 'script' }),
+    'abort',
+    'an undeclared host is refused',
+  )
+
+  // Never a credential origin: no cookie, storage or bearer scope there.
+  const policy = resolveAuthOriginPolicy({
+    profile: 'form_login',
+    targetUrl: new URL(`${LAB_ORIGIN}/sign-in`),
+    allowlist: [LAB_ORIGIN],
+    allowLocalLab: true,
+    idpOrigins: [FAPI_ORIGIN],
+    assetOrigins: [`https://${CLERK_ASSETS}`],
+    scopePolicy: undefined,
+    custodyManifest: undefined,
+  })
+  assert.equal(policy.isExactAllowlisted(`https://${CLERK_ASSETS}`), false)
+  assert.equal(policy.isInScope(`https://${CLERK_ASSETS}`), false)
+  assert.equal(policy.idpOrigins.has(`https://${CLERK_ASSETS}`), false)
+})
+
+test('the server refuses a declared asset host that is no bare DNS name', async () => {
+  const projectId = labProject('Lab · asset refusals')
+  for (const host of ['10.0.0.5', 'cdn.example:8443', 'cdn.example/x', 'localhost', FAPI, 'CDN.example']) {
+    await assert.rejects(
+      serverFn('registerLabSignInProvider', {
+        requestId: randomUUID(),
+        projectId,
+        vendor: 'clerk',
+        publishableKey: PK,
+        devApp: 'kovo',
+        assetHosts: [host],
+      }),
+      /is not a bare DNS host name/,
+      host,
+    )
+  }
+  assert.deepEqual(store().boundaryRows.projectLabSignInProviders(projectId), [])
 })

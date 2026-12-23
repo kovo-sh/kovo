@@ -27,6 +27,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { vendor as clerkVendor } from '../assets/emulate-compat/services/clerk.mjs'
 import { writeFileDurable } from './durable-write.mjs'
 import { clerkFrontendHost, readLabSecrets } from './lab-repo-config.mjs'
 
@@ -353,14 +354,18 @@ export function clerkSignIn(clerk) {
 }
 
 /**
- * Register the lab's Clerk Frontend API as the project's sign-in provider (idempotent: one per vendor, replaced). The
- * server derives the origin from the key and refuses anything but a Clerk development Frontend API.
+ * Register the lab's Clerk Frontend API as the project's sign-in provider (idempotent: one per vendor, replaced), with
+ * the asset hosts Clerk's service file declares. The server derives the origin from the key and refuses anything but
+ * a Clerk development Frontend API.
  * @param {ClerkRpc} rpc @param {string} projectId @param {ClerkSignIn} signIn
  * @returns {Promise<{ kind: 'registered', origin: string } | { kind: 'failed', reason: string }>}
  */
 export async function registerLabSignIn(rpc, projectId, signIn) {
   try {
-    const res = await rpc('registerLabSignInProvider', { requestId: randomUUID(), projectId, vendor: 'clerk', ...signIn })
+    // The hosts Clerk's sign-in widget loads from come from the one declaration lab egress reads (`vendor`).
+    const res = await rpc('registerLabSignInProvider', {
+      requestId: randomUUID(), projectId, vendor: 'clerk', ...signIn, assetHosts: [...clerkVendor.assetHosts],
+    })
     if (typeof res?.origin === 'string') return { kind: 'registered', origin: res.origin }
     return { kind: 'failed', reason: 'The Kovo server registered no sign-in provider for the lab\'s Clerk app.' }
   } catch (error) {

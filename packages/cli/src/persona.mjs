@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import { AGENT_EXIT_CODES } from './agent-envelope.mjs'
 import { labProjectName, readLabRecord } from './lab-boot.mjs'
+import { describeSignInObservation, parseSignInObservation, signInObservationFix } from './persona-sign-in-observed.mjs'
 import { clerkTestAddress, createClerkUser, newClerkPassword, personaClerk, registerLabSignIn } from './lab-clerk.mjs'
 import { normalizeOrigin } from './live-target.mjs'
 import { readHiddenLine, readProcessStdin } from './openrouter-auth.mjs'
@@ -416,8 +417,9 @@ function signInNextStep(outcome) {
       return 'The app blocked the sign-in (for example a CAPTCHA, MFA or a locked account): resolve that on the '
         + 'account, then test again.'
     default:
-      return 'Check what Kovo observed above, the --login-url (absolute URL of the sign-in page) and --verify-path; '
-        + 'if it points at the credentials, remove the persona and add it again with a fresh secret.'
+      return 'Fix the cause named above, check that --login-url is the absolute URL of the sign-in page and '
+        + '--verify-path a page only signed-in users can open, then test again; only if it points at the credentials, '
+        + 'remove the persona and add it again with a fresh secret.'
   }
 }
 
@@ -470,7 +472,7 @@ export function cmdPersonaTest(ctx, flags, positionals) {
       // The sign-in itself threw on the server: report its words (no internal RPC name) as a failed check.
       if (!(error instanceof RpcServerError)) throw error
       // The server's words are said once, in the message.
-      const check = { outcome: 'failed', origin: null, path: null, httpStatus: null }
+      const check = { outcome: 'failed', origin: null, path: null, httpStatus: null, signIn: null }
       const message = `Persona ${persona.handle} did not sign in: ${error.message} ${signInNextStep('failed')}`
       const data = { projectId: project.projectId, persona, check }
       return emit('error', message, data, signInRemediation('failed', persona, project.projectId))
@@ -478,6 +480,7 @@ export function cmdPersonaTest(ctx, flags, positionals) {
     const check = {
       outcome: String(result?.outcome ?? 'failed'), origin: result?.origin ?? null, path: result?.path ?? null,
       httpStatus: typeof result?.status === 'number' ? result.status : null,
+      signIn: parseSignInObservation(result?.signIn),
     }
     // The server's observation (`authHint`) is said once, in the message.
     const hint = typeof result?.authHint === 'string' && result.authHint ? result.authHint : null
@@ -503,7 +506,15 @@ export function cmdPersonaTest(ctx, flags, positionals) {
       ])
     }
     const observed = hint ? ` Kovo observed: ${hint}.`.replace(/\.\.$/, '.') : ''
-    const message = `Persona ${persona.handle} did not sign in (${check.outcome}) at ${where}.${observed} `
+    // A browser sign-in that stopped on a step says where, and its fix names that step's next move.
+    const signIn = check.signIn
+    const fix = signIn === null ? null : signInObservationFix(signIn, persona, project.projectId)
+    if (signIn !== null && fix !== null) {
+      const message = `Persona ${persona.handle} did not sign in (${check.outcome}).${observed} ${describeSignInObservation(signIn)}`
+      return emit('error', message, data, fix)
+    }
+    const saw = signIn === null ? '' : ` ${describeSignInObservation(signIn)}`
+    const message = `Persona ${persona.handle} did not sign in (${check.outcome}) at ${where}.${observed}${saw} `
       + signInNextStep(check.outcome)
     return emit('error', message, data, signInRemediation(check.outcome, persona, project.projectId))
   })

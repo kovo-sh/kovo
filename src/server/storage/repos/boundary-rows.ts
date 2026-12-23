@@ -88,7 +88,8 @@ export class BoundaryRowsRepository implements BoundaryRowsPort {
       .from(projects)
       .where(and(eq(projects.id, projectId), eq(projects.workspaceId, this.workspaceId)))
       .get()
-    return row?.providers ?? []
+    // A provider registered before asset origins were declared has none until the next `kovo lab boot` re-registers it.
+    return (row?.providers ?? []).map(p => ({ ...p, assetOrigins: p.assetOrigins ?? [] }))
   }
 
   setProjectLabSignInProviders(projectId: string, providers: readonly LabSignInProvider[]): void {

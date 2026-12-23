@@ -562,3 +562,29 @@ test('a vendor question recommends test mode when the app signs in through a fea
     /Recommended: the fake, which makes no real Clerk calls\.$/,
   )
 })
+
+test('Clerk test mode: the question offers a development app Kovo creates, and the report names what test mode cannot reach', async t => {
+  const repo = repoWith(t, { vendors: { clerk: { uses: ['users', 'frontend_api', 'webhooks'] } } })
+  const asked = await vendors.settleLabVendors(repo)
+  assert.equal(asked.kind, 'ask')
+  const { question } = asked.questions[0]
+  assert.doesNotMatch(question, /your Clerk test account/)
+  assert.match(question, /Clerk test mode \(Kovo creates a Clerk development app, no Clerk account needed\),/)
+
+  await vendors.chooseVendor(repo, 'clerk', 'test', async () => ({ kind: 'no_tty' }))
+  const settled = await vendors.settleLabVendors(repo)
+  assert.equal(settled.kind, 'settled')
+  const [clerk] = settled.vendors
+  assert.deepEqual(clerk.untested, ['webhooks'])
+  assert.equal(
+    clerk.note,
+    'Clerk: using Clerk test mode (a development app, no Clerk account needed); webhooks not tested (Clerk cannot ' +
+      'deliver webhooks into the lab)',
+  )
+
+  // An app that uses no Clerk webhooks has nothing untested in test mode.
+  const plain = repoWith(t, { vendors: { clerk: { uses: ['users', 'frontend_api'] } } })
+  await vendors.chooseVendor(plain, 'clerk', 'test', async () => ({ kind: 'no_tty' }))
+  const quiet = await vendors.settleLabVendors(plain)
+  assert.deepEqual(quiet.vendors[0].untested, [])
+})

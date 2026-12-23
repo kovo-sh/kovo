@@ -17,6 +17,12 @@ export interface LabSignInProvider {
   /** `https://<frontend-api-host>`, derived by the server from the publishable key. */
   readonly origin: string
   readonly devApp: LabSignInDevApp
+  /**
+   * `https://<host>` of each host the vendor's service file declares its sign-in widget loads subresources from
+   * (`vendor.assetHosts`): the sign-in browser may load scripts, styles and images there, never navigate, submit or
+   * keep a credential.
+   */
+  readonly assetOrigins: readonly string[]
 }
 
 /** `registerLabSignInProvider`: the vendor's public publishable key; the server derives and admits the origin. */
@@ -26,4 +32,6 @@ export const registerLabSignInProviderSchema = z.object({
   vendor: z.literal('clerk'),
   publishableKey: z.string().trim().min(1).max(512),
   devApp: z.enum(labSignInDevApps),
+  /** The vendor service file's `vendor.assetHosts` (bare DNS host names; the server validates each). */
+  assetHosts: z.array(z.string().trim().min(1).max(253)),
 })

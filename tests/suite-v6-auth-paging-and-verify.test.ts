@@ -47,6 +47,7 @@ import { redact } from '../src/server/redact.ts'
 import { Store } from '../src/server/store.ts'
 import { verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
 import { LocalJqBackend } from './helpers/local-jq-backend.ts'
+import { settledWaitFor } from './helpers/settled-locator-wait.ts'
 describe('v6-auth', () => {
   const appOrigin = 'https://app.example.com'
   const apiOrigin = 'https://api.example.com'
@@ -200,6 +201,8 @@ describe('v6-auth', () => {
         return 0
       },
       first() { return this },
+      waitFor: (o: { state: string; timeout: number }) =>
+        settledWaitFor(() => svgSelectors(selector).count())(o),
       fill: async (value: string) => {
         filled.push({ selector, value })
         if (selector.includes('one-time-code')) otpDone = true

@@ -342,6 +342,7 @@ export async function runInteractiveLoginCapture(
       allowlist: options.allowedOrigins ?? [],
       allowLocalLab,
       idpOrigins: options.idpOrigins,
+      assetOrigins: undefined,
       scopePolicy: options.scopePolicy,
       custodyManifest: undefined,
     }),

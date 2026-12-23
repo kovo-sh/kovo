@@ -19,6 +19,7 @@ import {
   stableAuthDocument,
 } from './session-liveness.ts'
 import { personaSignInFailureError } from './session-liveness-refusal.ts'
+import type { SignInObservation } from './sign-in-observation.ts'
 import { personaSecrets, refreshPersonaSession, resolveRunPersonas } from '../custody/vault.ts'
 import { redact } from '../../redact.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
@@ -74,6 +75,8 @@ export async function testPersonaAuth(
   status: number
   durationMs: number
   authHint: string
+  /** What the browser sign-in saw when it failed (step, page, status, rendered inputs); null otherwise. */
+  signIn: SignInObservation | null
 }> {
   const project = storage.project(input.projectId)
   const tenantId = project.tenantId ?? null
@@ -132,6 +135,7 @@ export async function testPersonaAuth(
             status: 0,
             durationMs: 0,
             authHint: scrub(err.message),
+            signIn: null,
           }
         }
         // The sign-in adapter's own structural refusal of the credentials (the form stayed on sign-in, no session was
@@ -145,6 +149,22 @@ export async function testPersonaAuth(
             status: 0,
             durationMs: 0,
             authHint: scrub(err.message),
+            signIn: err.observation,
+          }
+        }
+        // A browser sign-in that failed on a step reports what it saw there: a one-time-code or CAPTCHA step it may
+        // not answer is the app blocking the sign-in, anything else a failed sign-in.
+        if (err instanceof PersonaAuthError && err.observation !== null) {
+          const blocked = err.code === 'MFA_REQUIRED' || err.code === 'CAPTCHA_DETECTED'
+          return {
+            ok: false,
+            outcome: blocked ? 'blocked' : 'failed',
+            origin,
+            path: initialPath,
+            status: err.observation.httpStatus ?? 0,
+            durationMs: 0,
+            authHint: scrub(err.message),
+            signIn: err.observation,
           }
         }
         // Liveness refusals keep their typed code/verdict and carry an actionable, secret-free message.
@@ -402,6 +422,7 @@ export async function testPersonaAuth(
       status: res.status,
       durationMs: totalDurationMs,
       authHint: redact(hints.join(' · '), secrets),
+      signIn: null,
     }
   } finally {
     ksBound.release()

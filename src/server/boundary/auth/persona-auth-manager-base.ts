@@ -270,6 +270,7 @@ export abstract class PersonaAuthManagerBase {
       allowlist: scope.allowlist,
       allowLocalLab: scope.plaintext === 'local_lab',
       idpOrigins: undefined,
+      assetOrigins: undefined,
       scopePolicy: undefined,
       custodyManifest: undefined,
     })

@@ -8,7 +8,8 @@
  *   registered providers; a persona that names none gets every provider the project's lab registered. R4-H-3 scope
  *   admission of `originAllowlist` (`vault-scope-anchors.ts`) is untouched: a provider is never a credential origin.
  * - Sign-in (`personaSignIn`): the persona's providers that are still registered, as auth-only origins the sign-in
- *   browser may navigate and submit to, plus the vendor's documented development email code when it applies.
+ *   browser may navigate and submit to, their declared asset origins (subresource loads only), plus the vendor's
+ *   documented development email code when it applies.
  */
 import type {
   LabSignInProvider,
@@ -38,11 +39,14 @@ export type SignInEmailCode =
 export interface PersonaSignIn {
   /** Registered lab sign-in provider origins (https): navigate and submit only, never a credential origin. */
   readonly idpOrigins: readonly string[]
+  /** Those providers' declared asset origins (https): subresource loads only, never a credential origin. */
+  readonly assetOrigins: readonly string[]
   readonly emailCode: SignInEmailCode
 }
 
 const NO_PERSONA_SIGN_IN: PersonaSignIn = Object.freeze({
   idpOrigins: Object.freeze([]),
+  assetOrigins: Object.freeze([]),
   emailCode: Object.freeze({ kind: 'none' }),
 })
 
@@ -63,6 +67,33 @@ function clerkDevFrontendOrigin(publishableKey: string): string | null {
   // @syntactic-regex: one RFC 1123 DNS label (the development instance name), structural host syntax only
   if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(instance)) return null
   return `https://${host}`
+}
+
+/**
+ * `https://<host>` of each declared sign-in asset host: a bare, lowercase DNS name (never an IP literal, port, path or
+ * the provider origin itself), else the whole registration is refused.
+ */
+function signInAssetOrigins(hosts: readonly string[], providerOrigin: string): string[] {
+  const origins: string[] = []
+  for (const raw of hosts) {
+    const host = normalizeHostname(raw)
+    const labels = host.split('.')
+    const dnsName =
+      host === raw &&
+      labels.length >= 2 &&
+      // @syntactic-regex: one RFC 1123 DNS label per dot-separated part, structural host syntax only
+      labels.every(l => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(l)) &&
+      // @syntactic-regex: an all-digit final label is an IPv4 literal, never a DNS name
+      !/^[0-9]+$/.test(labels.at(-1) ?? '')
+    const origin = `https://${host}`
+    if (!dnsName || origin === providerOrigin) {
+      throw new Error(
+        `Sign-in asset host "${raw}" is not a bare DNS host name (vendor.assetHosts in the vendor's service file).`,
+      )
+    }
+    if (!origins.includes(origin)) origins.push(origin)
+  }
+  return origins
 }
 
 /** `kovo lab boot`: register (or replace) the lab's sign-in provider for one vendor of a local-lab project. */
@@ -87,7 +118,13 @@ export function registerLabSignInProvider(
     const others = storage.boundaryRows
       .projectLabSignInProviders(project.id)
       .filter(p => p.vendor !== input.vendor)
-    const provider: LabSignInProvider = { vendor: input.vendor, origin, devApp: input.devApp }
+    const assetOrigins = signInAssetOrigins(input.assetHosts, origin)
+    const provider: LabSignInProvider = {
+      vendor: input.vendor,
+      origin,
+      devApp: input.devApp,
+      assetOrigins,
+    }
     storage.boundaryRows.setProjectLabSignInProviders(project.id, [...others, provider])
     storage.event(
       null,
@@ -167,6 +204,7 @@ export function personaSignIn(
     isClerkTestAddress(email) && providers.some(p => p.vendor === 'clerk' && p.devApp === 'kovo')
   return {
     idpOrigins: providers.map(p => p.origin),
+    assetOrigins: [...new Set(providers.flatMap(p => p.assetOrigins))],
     emailCode: testCode
       ? { kind: 'vendor_test_code', code: CLERK_TEST_EMAIL_CODE }
       : { kind: 'none' },

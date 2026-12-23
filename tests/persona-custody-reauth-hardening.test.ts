@@ -47,6 +47,7 @@ import { runPersonaSessionSentinel } from '../src/server/boundary/transport/pers
 import { ExecutionPersonaCustody } from '../src/server/orchestration/execution-persona-custody.ts'
 import { Store } from '../src/server/store.ts'
 import { loopbackLoginProject } from './helpers/persona-loopback-login-lab.ts'
+import { settledWaitFor } from './helpers/settled-locator-wait.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -571,6 +572,7 @@ function formLoginBrowser(appOrigin: string): PlaywrightFormBrowserLike {
   ) => {
     const locator = {
       count: async () => (present() ? 1 : 0),
+      waitFor: settledWaitFor(async () => (present() ? 1 : 0)),
       first: () => locator,
       isVisible: async () => present(),
       fill: async (v: string) => fill?.(v),
