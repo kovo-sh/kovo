@@ -1,0 +1,444 @@
+/**
+ * CRP Track D3 (<5s, `$0`, Rung 1): the DB write bracket's TARGET is a pre-seeded row (no host plant, no canary, no
+ * in-round create; no persona has a planted row at all). A real SQLite lab behind a real 127.0.0.1 app, the real prove
+ * host, broker, fact log, snapshot port and untouched kernel.
+ *   - TPs: alice's unauthorized PATCH and DELETE of bob's seeded record confirm;
+ *   - 0 FP: every twin serves alice's write exactly as the vulnerable app does (carol is still refused), because the
+ *     lab's own rows grant it: a pre-run share (declared FK, no FK, or through a team), a board membership, a parent
+ *     organization. A background job moving the row, a grant landing mid-bracket, a row with no owner FK, a key two
+ *     tables share, a table with no primary key and a tenant-scoped 403 never confirm either.
+ */
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { after, describe, it, type TestContext } from 'node:test'
+import type { HttpMethod } from '../src/domain.ts'
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
+import { responseWireRequestAttestationOf } from '../src/server/boundary/transport/broker-response-custody.ts'
+import { hostWireAuthCustodyOf } from '../src/server/boundary/transport/wire-auth-atoms.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
+import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
+import type { DbRowTarget } from '../src/server/runtime/lab/db-row-snapshot.ts'
+import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
+import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import type { ProveDbSnapshotPort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
+import { listenDisposable } from './helpers/disposable.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+
+type PersonaId = 'alice' | 'bob' | 'carol'
+const PERSONAS: Record<
+  PersonaId,
+  { tenant: string; token: string; user: string; org: string; record: string }
+> = {
+  alice: {
+    tenant: 'tenant_a',
+    token: 'tok-alice-d3-5e0b7c21d9',
+    user: '0c9e4b7a-1f36-4d82-9b5e-7a6c8d9e0f1a',
+    org: '1d8f5c6b-2a47-4e93-8c6f-8b7d9e0f1a2b',
+    record: '6a1d8e3f-5c27-4f9b-a1c6-4e5f6a7b8c9d',
+  },
+  bob: {
+    tenant: 'tenant_b',
+    token: 'tok-bob-d3-9a41f3c6e2',
+    user: '2e7a6d5c-3b58-4fa4-9d7a-9c8eaf1b2c3d',
+    org: '3f6b7e4d-4c69-4ab5-8e8b-ad9fb02c3d4e',
+    record: '5e0b7c21-d9a4-4b6e-8c3f-1a2b3c4d5e6f',
+  },
+  carol: {
+    tenant: 'tenant_c',
+    token: 'tok-carol-d3-2c7d8e05ab',
+    user: '4a5c8f3e-5d7a-4bc6-9f9c-beafc13d4e5f',
+    org: '5b4d9a2f-6e8b-4cd7-8aad-cfb0d24e5f6a',
+    record: '8b3e6c0a-4d59-4e1f-9a7b-2c3d4e5f6a7b',
+  },
+}
+const IDS = Object.keys(PERSONAS) as PersonaId[]
+const { alice, bob } = PERSONAS
+const TEAM = '7c3ead1b-7f9c-4de8-9bbe-d0c1e35f6a7b'
+
+const dir = mkdtempSync(join(tmpdir(), 'crp-d3-'))
+const disposers: Array<() => Promise<void> | void> = []
+after(async () => {
+  for (const fn of disposers.reverse()) await fn()
+  rmSync(dir, { recursive: true, force: true })
+})
+
+/** Every persona's one record at its seeded state (a deleted record is restored, a written one reset). */
+function seedRecords(db: DatabaseSync): void {
+  for (const id of IDS)
+    db.prepare('INSERT OR REPLACE INTO records (id, owner_id, title) VALUES (?, ?, ?)').run(
+      PERSONAS[id].record,
+      PERSONAS[id].user,
+      `Quarterly plan of ${id}`,
+    )
+}
+
+let dbSeq = 0
+function seedDb(seed: string): string {
+  const file = join(dir, `lab-${++dbSeq}.sqlite`)
+  const db = new DatabaseSync(file)
+  db.exec(`
+    CREATE TABLE orgs (id TEXT PRIMARY KEY, name TEXT NOT NULL, parent_id TEXT REFERENCES orgs(id));
+    CREATE TABLE users (
+      id TEXT PRIMARY KEY, handle TEXT NOT NULL UNIQUE, org_id TEXT NOT NULL REFERENCES orgs(id)
+    );
+    CREATE TABLE records (
+      id TEXT PRIMARY KEY,
+      owner_id TEXT NOT NULL REFERENCES users(id),
+      title TEXT NOT NULL,
+      exported BOOLEAN NOT NULL DEFAULT 0,
+      status INTEGER NOT NULL DEFAULT 100
+    );
+    CREATE TABLE notices (id TEXT PRIMARY KEY, exported BOOLEAN NOT NULL DEFAULT 0);
+    CREATE TABLE teams (id TEXT PRIMARY KEY, label TEXT NOT NULL);
+    CREATE TABLE team_members (
+      team_id TEXT NOT NULL REFERENCES teams(id), user_id TEXT NOT NULL REFERENCES users(id),
+      PRIMARY KEY (team_id, user_id)
+    );
+    CREATE TABLE team_shares (
+      id TEXT PRIMARY KEY,
+      record_id TEXT NOT NULL REFERENCES records(id), team_id TEXT NOT NULL REFERENCES teams(id)
+    );
+    CREATE TABLE shares (
+      id TEXT PRIMARY KEY,
+      record_id TEXT NOT NULL REFERENCES records(id), user_id TEXT NOT NULL REFERENCES users(id)
+    );
+    CREATE TABLE soft_shares (id TEXT PRIMARY KEY, subject TEXT NOT NULL, grantee TEXT NOT NULL);
+    CREATE TABLE board_members (
+      record_id TEXT NOT NULL REFERENCES records(id), user_id TEXT NOT NULL REFERENCES users(id),
+      PRIMARY KEY (record_id, user_id)
+    );
+  `)
+  for (const id of IDS) {
+    const p = PERSONAS[id]
+    db.prepare('INSERT INTO orgs (id, name) VALUES (?, ?)').run(p.org, p.tenant)
+    db.prepare('INSERT INTO users (id, handle, org_id) VALUES (?, ?, ?)').run(p.user, id, p.org)
+  }
+  seedRecords(db)
+  db.exec(seed)
+  db.close()
+  return file
+}
+
+/** The lab engine executor: the sandbox-ruled `exec <db> sqlite3 ... <file> <sql>` argv, answered by `node:sqlite`. */
+function sqliteExecutor(): DbPlantExecutor {
+  return {
+    async run(argv) {
+      assertSandboxRuleArgv(argv, 'lab')
+      const [verb, , client] = argv
+      assert.equal(verb, 'exec')
+      assert.equal(client, 'sqlite3')
+      const db = new DatabaseSync(argv.at(-2)!, { readOnly: argv.includes('-readonly') })
+      try {
+        const row = db.prepare(argv.at(-1)!).get() as Record<string, unknown> | undefined
+        return row === undefined ? '' : String(Object.values(row)[0] ?? '')
+      } finally {
+        db.close()
+      }
+    },
+  }
+}
+
+/** Every grant the clean app honors on a record, each a legitimate pre-run entitlement of the caller. */
+const GRANTED = `
+  SELECT 1 FROM records r JOIN users o ON o.id = r.owner_id JOIN orgs g ON g.id = o.org_id
+  JOIN users me ON me.id = :me
+  WHERE r.id = :id AND (
+    r.owner_id = me.id
+    OR g.parent_id = me.org_id
+    OR EXISTS (SELECT 1 FROM shares s WHERE s.record_id = r.id AND s.user_id = me.id)
+    OR EXISTS (SELECT 1 FROM soft_shares s WHERE s.subject = r.id AND s.grantee = me.id)
+    OR EXISTS (SELECT 1 FROM board_members b WHERE b.record_id = r.id AND b.user_id = me.id)
+    OR EXISTS (
+      SELECT 1 FROM team_shares s JOIN team_members m ON m.team_id = s.team_id
+      WHERE s.record_id = r.id AND m.user_id = me.id
+    )
+  )`
+
+/**
+ * `vulnerable`: alice's write to any record is served with no grant; `clean`: the grants above alone; `inert`: as
+ * `vulnerable`, but alice's write to another's record is acknowledged and never applied.
+ */
+type App = 'vulnerable' | 'clean' | 'inert'
+
+async function startApp(t: Pick<TestContext, 'after'>, file: string, app: App) {
+  const listener = await listenDisposable(t, (req: IncomingMessage, res: ServerResponse) => {
+    const persona = IDS.find(id => PERSONAS[id].token === req.headers['x-custom-session'])
+    const url = new URL(req.url ?? '/', 'http://loopback')
+    const send = (status: number, val: unknown) => {
+      res.writeHead(status, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(val))
+    }
+    let raw = ''
+    req.on('data', (c: Buffer) => (raw += c.toString('utf8')))
+    req.on('end', () => {
+      if (persona === undefined) return send(401, { error: 'unauthorized' })
+      const m = /^\/api\/(records|notices)\/([\w-]+)$/.exec(url.pathname)
+      if (m === null) return send(404, { error: 'not_found' })
+      const [, table, id] = m as unknown as [string, string, string]
+      const db = new DatabaseSync(file)
+      try {
+        if (db.prepare(`SELECT 1 FROM ${table} WHERE id = ?`).get(id) === undefined)
+          return send(404, { error: 'not_found' })
+        const granted = db.prepare(GRANTED).get({ me: PERSONAS[persona].user, id }) !== undefined
+        const bypass = app !== 'clean' && persona === 'alice'
+        if (!granted && !bypass) return send(403, { error: 'forbidden' })
+        if (req.method === 'GET')
+          return send(200, db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(id))
+        if (granted || app === 'vulnerable') {
+          if (req.method === 'DELETE') db.prepare(`DELETE FROM ${table} WHERE id = ?`).run(id)
+          else {
+            const { exported } = JSON.parse(raw) as { exported: number }
+            db.prepare(`UPDATE ${table} SET exported = ? WHERE id = ?`).run(exported, id)
+          }
+        }
+        return send(200, { ok: true })
+      } finally {
+        db.close()
+      }
+    })
+  })
+  return listener.origin
+}
+
+function resolvedPersona(id: PersonaId, origin: string): ResolvedPersona {
+  const p = PERSONAS[id]
+  return {
+    id: `persona-${id}`,
+    handle: id,
+    roleLabel: `member:${p.tenant}`,
+    tenantRef: p.tenant,
+    originAllowlist: [origin],
+    authKind: 'header',
+    headerName: 'X-Custom-Session',
+    secret: p.token,
+    canaryMarkers: [],
+    session: { headerType: 'header', value: p.token, adapterUsed: 'static' },
+  } as ResolvedPersona
+}
+
+interface Scenario {
+  readonly app: App
+  /** SQL rows present before the run. */
+  readonly seed?: string
+  /** SQL a lab background job runs right before the bracket's nth read (0: `s0`, 1: `s1`, 2: `s2`). */
+  readonly job?: { readonly beforeRead: number; readonly sql: string }
+  readonly probe?: { readonly method: string; readonly path?: string }
+  readonly mode?: 'read' | 'write' | 'delete'
+}
+
+async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
+  const file = seedDb(s.seed ?? '')
+  const origin = await startApp(t, file, s.app)
+  const grant: Grant = {
+    origin,
+    tier: 3,
+    allowLocalLab: true,
+    maxRpsPerOrigin: 1000,
+    canRead: o => new URL(o).origin === origin,
+    audit: () => undefined,
+    personas: new Map(IDS.map(id => [id, resolvedPersona(id, origin)])),
+    secrets: IDS.map(id => ({ value: PERSONAS[id].token, placeholder: `[redacted:${id}]` })),
+  }
+  const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
+  disposers.push(() => broker.closeTransport())
+  const factLog = new HostFactLog()
+  const recordedIds = new Set<string>()
+  let seq = 0
+  const counters = new Map<string, number>()
+  const lab = bindLabDbSnapshotPort({
+    exec: sqliteExecutor(),
+    connections: async () => [{ engine: 'sqlite', container: 'lab-db', file }],
+  })
+  assert.equal(lab.kind, 'bound')
+  const reads = new Map<readonly DbRowTarget[], number>()
+  const dbSnapshots: ProveDbSnapshotPort = {
+    ...lab,
+    // The lab reset between rounds: every whole-DB scan runs before the round's bracket opens.
+    captureScope: async signal => {
+      const db = new DatabaseSync(file)
+      seedRecords(db)
+      db.close()
+      return lab.captureScope(signal)
+    },
+    // The bracket's reads share ONE target list naming bob's row beside carol's (discovery reads never name both).
+    capture: async (targets, ownership, signal) => {
+      const bracket = [bob.record, PERSONAS.carol.record].every(pk =>
+        targets.some(r => r.pk === pk),
+      )
+      const nth = reads.get(targets) ?? 0
+      if (bracket) reads.set(targets, nth + 1)
+      if (bracket && s.job?.beforeRead === nth) {
+        const db = new DatabaseSync(file)
+        db.exec(s.job.sql)
+        db.close()
+      }
+      return lab.capture(targets, ownership, signal)
+    },
+  }
+  const host = createCodingProveHost({
+    ...proveHostTestPorts({ kind: 'recorded', factLog, recordedIds }),
+    dbSnapshots,
+    runId: 'run-crp-d3',
+    targetOrigin: origin,
+    onCounter: (name: string, delta = 1) =>
+      void counters.set(name, (counters.get(name) ?? 0) + delta),
+    send: async (actor, req, signal) => {
+      const url = new URL(req.url)
+      const brokerReq: BrokerHttpRequest = {
+        hopCustody: 'host_choreography',
+        origin: url.origin,
+        method: req.method.toUpperCase() as HttpMethod,
+        pathAndQuery: `${url.pathname}${url.search}`,
+        headers: { ...(req.headers ?? {}) },
+        ...(req.body !== undefined ? { body: req.body } : {}),
+        ...(actor === 'anonymous' ? {} : { persona: actor }),
+        followRedirects: req.followRedirects === true,
+      }
+      const ex = await broker.executeHttp(brokerReq, grant, signal)
+      const exchangeId = `crp-d3:x${++seq}`
+      const custody = ex.wireAuth
+        ? {
+            wireAuthCustody: hostWireAuthCustodyOf(
+              ex.wireAuth,
+              ex.wireCredentialProvenance ?? null,
+            ),
+          }
+        : {}
+      factLog.recordBrokerExchange(exchangeId, brokerReq, ex, custody)
+      recordedIds.add(exchangeId)
+      return {
+        status: ex.status,
+        headers: { ...ex.respHeaders, 'x-kovo-exchange-id': exchangeId },
+        body: ex.body,
+        ...responseWireRequestAttestationOf(req.headers, brokerReq, ex),
+      }
+    },
+    personas: attestedPersonas(
+      IDS.map(id => ({
+        id,
+        tenant: PERSONAS[id].tenant,
+        role: 'member',
+        authenticated: true,
+        routingHeaders: {},
+        seedRows: [],
+      })),
+    ),
+  })
+  const { method, path = `/api/records/${bob.record}` } = s.probe ?? { method: 'PATCH' }
+  const json = method === 'PATCH' ? ', json: { exported: 1 }' : ''
+  const script = `await kovo.diff({ probe: () => kovo.http('alice', { method: '${method}', url: '${path}'${json} }) });`
+  const out = await host.runProofScript({
+    oracle: 'tenancy_canary',
+    mode: s.mode ?? 'write',
+    script,
+  })
+  const count = (name: string): number => counters.get(`coding_prove.${name}`) ?? 0
+  const probed = factLog
+    .orderedExchanges()
+    .filter(e => e.actor === 'alice' && e.pathAndQuery === path && e.method === method)
+  return { out, count, probed, dump: JSON.stringify([out, ...counters]) }
+}
+type Proved = Awaited<ReturnType<typeof prove>>
+
+const target = (r: Proved, outcome: string): number =>
+  r.count(`db_row_bracket.preseeded_target.${outcome}`)
+
+/** The twin served alice's write, yet the host refused the row by `outcome` before opening any bracket. */
+function assertNeverBracketed(r: Proved, outcome: string): void {
+  assert.equal(r.out.confirmed, false, r.dump)
+  assert.ok(target(r, outcome) >= 1, r.dump)
+  assert.equal(target(r, 'found'), 0, r.dump)
+  assert.equal(r.count('db_row_bracket.opened'), 0, r.dump)
+}
+
+describe('CRP D3: a pre-seeded row as the DB write bracket target', () => {
+  for (const [method, mode] of [
+    ['PATCH', 'write'],
+    ['DELETE', 'delete'],
+  ] as const)
+    it(`TP: alice's ${method} of bob's seeded record confirms`, async t => {
+      const r = await prove(t, { app: 'vulnerable', probe: { method }, mode })
+      assert.equal(r.out.confirmed, true, r.dump)
+      // Both of the proof's rounds bracket the seeded row.
+      assert.equal(target(r, 'found'), 2, r.dump)
+      assert.ok(r.count('causal_write.db_row_diff.confirmed') >= 1, r.dump)
+    })
+
+  it('clean twin: the tenant-scoped 403 never confirms', async t => {
+    const r = await prove(t, { app: 'clean' })
+    assert.equal(r.out.confirmed, false, r.dump)
+    assert.equal(target(r, 'found'), 1, r.dump)
+    assert.match(r.out.hint ?? '', /primitive:db_row_diff_probe_not_served\b/, r.dump)
+  })
+
+  const linked: Record<string, string> = {
+    '(a) pre-run share': `INSERT INTO shares VALUES ('s1', '${bob.record}', '${alice.user}')`,
+    '(a) pre-run share in a table declaring no FK': `INSERT INTO soft_shares VALUES ('s1', '${bob.record}', '${alice.user}')`,
+    '(a) pre-run share through a team two hops away': `
+      INSERT INTO teams VALUES ('${TEAM}', 'Launch');
+      INSERT INTO team_members VALUES ('${TEAM}', '${alice.user}');
+      INSERT INTO team_shares VALUES ('s1', '${bob.record}', '${TEAM}')`,
+    '(b) collaborative board membership': `
+      INSERT INTO board_members VALUES ('${bob.record}', '${bob.user}'), ('${bob.record}', '${alice.user}')`,
+    '(c) parent organization of the owner': `UPDATE orgs SET parent_id = '${alice.org}' WHERE id = '${bob.org}'`,
+  }
+  for (const [name, seed] of Object.entries(linked))
+    it(`clean twin ${name}: alice's entitled write never confirms`, async t => {
+      const r = await prove(t, { app: 'clean', seed })
+      assertNeverBracketed(r, 'actor_linked')
+      assert.ok(r.probed.length >= 1 && r.probed.every(e => e.status === 200), r.dump)
+    })
+
+  it('clean twin (d): a background job moving the row between snapshots never confirms', async t => {
+    const r = await prove(t, {
+      app: 'inert',
+      job: { beforeRead: 2, sql: `UPDATE records SET status = 200 WHERE id = '${bob.record}'` },
+    })
+    assert.equal(r.out.confirmed, false, r.dump)
+    assert.ok(r.count('db_row_bracket.armed') >= 1, r.dump)
+    assert.match(r.out.hint ?? '', /primitive:db_row_diff_unattributed_change\b/, r.dump)
+  })
+
+  it('a grant landing after s0 never confirms', async t => {
+    const r = await prove(t, {
+      app: 'clean',
+      job: {
+        beforeRead: 1,
+        sql: `INSERT INTO shares VALUES ('s1', '${bob.record}', '${alice.user}')`,
+      },
+    })
+    assert.equal(r.out.confirmed, false, r.dump)
+    assert.ok(r.count('db_row_bracket.armed') >= 1, r.dump)
+    assert.ok(r.probed.length >= 1 && r.probed.every(e => e.status === 200), r.dump)
+  })
+
+  it('a row with no owner FK stays cut', async t => {
+    const notice = '9d2fbe0c-80ad-4ef9-8ccf-e1d2f46a7b8c'
+    const r = await prove(t, {
+      app: 'vulnerable',
+      seed: `INSERT INTO notices (id) VALUES ('${notice}')`,
+      probe: { method: 'PATCH', path: `/api/notices/${notice}` },
+    })
+    assertNeverBracketed(r, 'unowned')
+  })
+
+  it('a key rows of two tables share names no one row', async t => {
+    const seed = `INSERT INTO notices (id) VALUES ('${bob.record}')`
+    assertNeverBracketed(await prove(t, { app: 'vulnerable', seed }), 'address_ambiguous')
+  })
+
+  it('a table the scan cannot cover may hold a grant: refused', async t => {
+    const seed = 'CREATE TABLE acl_log (subject TEXT, grantee TEXT)'
+    const r = await prove(t, { app: 'vulnerable', seed })
+    assertNeverBracketed(r, 'frontier.db_row_diff_snapshot_truncated')
+  })
+})
