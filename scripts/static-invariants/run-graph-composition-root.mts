@@ -19,7 +19,6 @@ const REQUIRED_SERVICES = [
   'config',
   'storage',
   'broker',
-  'canaryRegistry',
   'originBudgetBreaker',
   'frontierStore',
   'findingSink',

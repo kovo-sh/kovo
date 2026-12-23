@@ -4,15 +4,12 @@
  *  - H-3: Confirmed GraphQL endpoints, override denial, strict Content-Type, strict JSON reuse in judge.
  *  - H-4: Canonical headers digest in fingerprints/grouping, batch target-list hash binding, per-target audit trails.
  *  - R2-H-19: Truncated compressed HTTP/1.1 settlement + slot release, withAbort transport bound, exclusive burst quiesce.
- *  - C-1: RequestBroker.executeHttp2Exchange slot/circuit/audit/UA/proxy controls & hop-by-hop stripping in egressHttp2.
  *  - H-14: Broker wireCredentialProvenance (names & sources only, zero secret leakage).
  *  - H-2: EgressGateway global & per-tenant GlobalKillSwitch enforcement.
  */
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import assert from 'node:assert/strict'
 import { createServer as createHttpServer } from 'node:http'
-import { createServer as createH2Server } from 'node:http2'
-import type { IncomingHttpHeaders as H2IncomingHeaders, ServerHttp2Session, ServerHttp2Stream } from 'node:http2'
 import { createServer as createTcpServer } from 'node:net'
 import type { AddressInfo } from 'node:net'
 import test from 'node:test'
@@ -24,10 +21,7 @@ import {
   StateChangeApprovalLedger,
 } from '../src/server/boundary/transport/approval-judge.ts'
 import { computeApprovalHeadersDigest } from '../src/server/approval-pattern.ts'
-import {
-  BrokerDenied,
-  RequestBroker,
-} from '../src/server/boundary/transport/broker.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import { EgressGateway } from '../src/server/boundary/egress/gateway.ts'
 import { GlobalKillSwitch, KillSwitchTrippedError } from '../src/server/kill-switch.ts'
@@ -606,118 +600,6 @@ test('R2-H-19: hung transport respects withAbort(deadline) and releases the per-
   assert.equal(fresh.body, 'fast')
 })
 
-// ============================================================================
-// 5. C-1 & H-14: RequestBroker.executeHttp2Exchange & wireCredentialProvenance
-// ============================================================================
-
-test('C-1: RequestBroker.executeHttp2Exchange enforces slots, audit, UA profile, hop-by-hop stripping, and 429 origin pacing', async t => {
-  const sessions = new Set<ServerHttp2Session>()
-  const seenHeaders: Array<H2IncomingHeaders> = []
-  let activeStreams = 0
-  let peakStreams = 0
-  let force429 = false
-
-  const h2Server = createH2Server()
-  h2Server.on('session', s => {
-    sessions.add(s)
-    s.once('close', () => sessions.delete(s))
-  })
-  h2Server.on('stream', (stream: ServerHttp2Stream, headers: H2IncomingHeaders) => {
-    seenHeaders.push({ ...headers })
-    activeStreams += 1
-    peakStreams = Math.max(peakStreams, activeStreams)
-    setTimeout(() => {
-      activeStreams -= 1
-      const status = force429 ? 429 : 200
-      stream.respond({ ':status': status, 'content-type': 'application/json' })
-      stream.end(JSON.stringify({ ok: !force429, path: headers[':path'] }))
-    }, 30)
-  })
-  await new Promise<void>(resolve => h2Server.listen(0, '127.0.0.1', resolve))
-  const port = (h2Server.address() as AddressInfo).port
-  t.after(async () => {
-    for (const s of sessions) s.destroy()
-    await new Promise<void>(resolve => h2Server.close(() => resolve()))
-  })
-
-  const origin = `http://127.0.0.1:${port}`
-  const auditEvents: Array<{ outcome: string; status?: number }> = []
-
-  await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
-    const broker = new RequestBroker({
-      resolve: async () => [{ address: '127.0.0.1', family: 4 }],
-      circuit429Threshold: 2,
-      transportConfig: {
-        headerProfile: {
-          userAgent: 'KovoAuthorizedScanner/9.9',
-          headers: { 'x-authorized-scanner': 'kovo-qa' },
-        },
-      },
-    })
-    t.after(() => broker.closeTransport())
-
-    const grant = makeBrokerGrant({
-      origin,
-      tier: 2,
-      allowLocalLab: true,
-      maxRpsPerOrigin: 10,
-      canRead: o => o === origin,
-      audit: (outcome, _origin, status) => auditEvents.push({ outcome, status }),
-    })
-
-    // 1. Strips hop-by-hop headers (connection, keep-alive, upgrade) & pseudo-header overrides; injects UA profile
-    const res = await broker.executeHttp2Exchange(
-      {
-        hopCustody: 'host_choreography',
-        origin,
-        method: 'GET',
-        pathAndQuery: '/v2/ping',
-        headers: {
-          ':method': 'DELETE',
-          ':path': '/evil',
-          Connection: 'keep-alive, x-custom-hop',
-          'Keep-Alive': 'timeout=5',
-          'x-custom-hop': 'strip-me',
-          'x-keep-me': 'yes',
-        },
-      },
-      grant,
-      AbortSignal.timeout(5_000),
-    )
-    assert.equal(res.status, 200)
-    assert.equal(seenHeaders.length, 1)
-    assert.equal(seenHeaders[0]![':method'], 'GET')
-    assert.equal(seenHeaders[0]![':path'], '/v2/ping')
-    assert.equal(seenHeaders[0]!['user-agent'], 'KovoAuthorizedScanner/9.9')
-    assert.equal(seenHeaders[0]!['x-authorized-scanner'], 'kovo-qa')
-    assert.equal(seenHeaders[0]!['x-keep-me'], 'yes')
-    assert.equal(seenHeaders[0]!.connection, undefined)
-    assert.equal(seenHeaders[0]!['keep-alive'], undefined)
-    assert.equal(seenHeaders[0]!['x-custom-hop'], undefined)
-
-    // Audit recorded both allowed and observed
-    assert.ok(auditEvents.some(e => e.outcome === 'allowed'))
-    assert.ok(auditEvents.some(e => e.outcome === 'observed' && e.status === 200))
-    assert.equal(broker.getOriginInFlight(origin), 0)
-
-    // 2. Repeated 429s arm an origin pacing cooldown (never the hard breaker): the response is still delivered.
-    // Two DISTINCT literal route templates escalate to origin scope (`/v2/rate-1` would collapse to `/v2/*`).
-    force429 = true
-    await broker.executeHttp2Exchange({
-      hopCustody: 'host_choreography',
-      origin, method: 'GET', pathAndQuery: '/v2/rate-alpha' }, grant, AbortSignal.timeout(5_000))
-    const paced = await broker.executeHttp2Exchange(
-      { hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery: '/v2/rate-beta' },
-      grant,
-      AbortSignal.timeout(5_000),
-    )
-    assert.equal(paced.status, 429)
-    assert.equal(broker.isCircuitOpen(origin), false)
-    assert.ok((broker.getCircuitState(origin).retryAfterUntil ?? 0) > Date.now())
-    assert.equal(broker.getOriginInFlight(origin), 0)
-  })
-})
-
 test('H-14: broker exchanges return wireCredentialProvenance with names/sources only and zero raw secret leakage', async t => {
   const secretToken = 'sk-super-secret-persona-token-987654321'
   const jarCookieVal = 'jar-secret-cookie-value-abcdef'
@@ -833,28 +715,8 @@ test('H-2: EgressGateway.egress* entrypoints enforce global and per-tenant Globa
     await new Promise<void>(resolve => httpServer.close(() => resolve()))
   })
 
-  const h2Sessions = new Set<ServerHttp2Session>()
-  let h2Hits = 0
-  const h2Server = createH2Server()
-  h2Server.on('session', s => {
-    h2Sessions.add(s)
-    s.once('close', () => h2Sessions.delete(s))
-  })
-  h2Server.on('stream', (stream: ServerHttp2Stream) => {
-    h2Hits += 1
-    stream.respond({ ':status': 200, 'content-type': 'text/plain' })
-    stream.end('h2-ok')
-  })
-  await new Promise<void>(resolve => h2Server.listen(0, '127.0.0.1', resolve))
-  const h2Port = (h2Server.address() as AddressInfo).port
-  t.after(async () => {
-    for (const s of h2Sessions) s.destroy()
-    await new Promise<void>(resolve => h2Server.close(() => resolve()))
-  })
-
   const ks = new GlobalKillSwitch()
   const httpUrl = `http://127.0.0.1:${httpPort}/ping`
-  const h2Url = `http://127.0.0.1:${h2Port}/ping`
 
   // Trip tenant-a ONLY
   ks.trip({ reason: 'tenant-a emergency stop', tenantId: 'tenant-a' })
@@ -874,12 +736,7 @@ test('H-2: EgressGateway.egress* entrypoints enforce global and per-tenant Globa
     }),
     KillSwitchTrippedError,
   )
-  await assert.rejects(
-    EgressGateway.egressHttp2(h2Url, {}, { allowLocalLab: true, killSwitch: ks, tenantId: 'tenant-a' }),
-    KillSwitchTrippedError,
-  )
   assert.equal(httpHits, 0)
-  assert.equal(h2Hits, 0)
 
   // Tenant-b remains unaffected while only tenant-a is tripped
   const okFetch = await EgressGateway.egressFetch(httpUrl, {}, { allowLocalLab: true, killSwitch: ks, tenantId: 'tenant-b' })
@@ -890,10 +747,7 @@ test('H-2: EgressGateway.egress* entrypoints enforce global and per-tenant Globa
     readBody: true, killSwitch: ks, tenantId: 'tenant-b',
   })
   assert.equal(okRaw.status, 200)
-  const okH2 = await EgressGateway.egressHttp2(h2Url, {}, { allowLocalLab: true, killSwitch: ks, tenantId: 'tenant-b' })
-  assert.equal(okH2.status, 200)
   assert.equal(httpHits, 3)
-  assert.equal(h2Hits, 1)
 
   // Loopback proxy enforces tenant kill switch (returns 403 kill_switch_active)
   const proxy = await EgressGateway.createLoopbackProxy({
@@ -933,10 +787,5 @@ test('H-2: EgressGateway.egress* entrypoints enforce global and per-tenant Globa
     EgressGateway.egressFetch(httpUrl, {}, { allowLocalLab: true, killSwitch: ks, tenantId: 'tenant-b' }),
     KillSwitchTrippedError,
   )
-  await assert.rejects(
-    EgressGateway.egressHttp2(h2Url, {}, { allowLocalLab: true, killSwitch: ks, tenantId: 'tenant-b' }),
-    KillSwitchTrippedError,
-  )
   assert.equal(httpHits, 3)
-  assert.equal(h2Hits, 1)
 })

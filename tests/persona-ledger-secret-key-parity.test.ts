@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { CAPTURED_WIRE_SECRET_FIELD_KEY_RE } from '../src/server/core/ports/run-graph.ts'
 import { scrubWireJsonValue } from '../src/server/engine/captured-wire-vault.ts'
-import { extractDeepEntityIds } from '../src/server/engine/persona-object-ledger.ts'
+import { extractDeepEntityIds } from '../src/server/engine/deep-entity-ids.ts'
 
 const ID = '7c9e6679-7425-40de-944b-e07fc1f90ae7'
 

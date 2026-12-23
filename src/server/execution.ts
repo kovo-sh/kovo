@@ -8,7 +8,6 @@ import {
 import {
   StateChangeApprovalLedger,
 } from './boundary/transport/approval-judge.ts'
-import { WarmSpecialistController } from './board-tools.ts'
 import {
   RequestBroker,
   type Grant,
@@ -86,7 +85,7 @@ import {
 } from './orchestration/assignments/exec-dispatch.ts'
 export * from './orchestration/assignments/exec-dispatch.ts'
 import { releaseOwnedTaskSlot } from './orchestration/run-revision-ownership.ts'
-import { ExecBoardManager } from './orchestration/frontier/exec-board.ts'
+import { RunBoardPoster } from './orchestration/run-board-posts.ts'
 import {
   disposeRun,
   disposeRunWorkerSessionClones,
@@ -348,16 +347,13 @@ export class Execution {
   private readonly engine: KovoEngine
   /** Outer abort-timer hard stops armed by the run's driver (the CLI poll loop), consumed by the run's session. */
   private readonly runHardStops = new Map<string, RunHardStop>()
-  /** v5 M5: chain-scoped warm specialist lifecycle (pure in-memory; mirrored to board_members). */
-  readonly warm = new WarmSpecialistController()
   readonly stagingTaggedMutations = this.runState.mapView('stagingTaggedMutations')
   readonly stagingUntaggedSkipped = this.runState.mapView('stagingUntaggedSkipped')
   readonly stagingCleaned = this.runState.mapView('stagingCleaned')
   readonly stagingCreatedEntities = this.runState.mapView('stagingCreatedEntities')
   readonly stagingGrants = this.runState.mapView('stagingGrant')
-  private readonly boardHandleByAssignment = new Map<string, string>()
   readonly claimRegistry = new AssignmentClaimRegistry()
-  readonly board: ExecBoardManager
+  readonly board: RunBoardPoster
   readonly verifier: ExecVerifier
   readonly reconPlanner: ExecReconPlanner
   private readonly workerRunner: ExecWorkerRunner
@@ -437,10 +433,7 @@ export class Execution {
     const completeWorker = (w: Assignment, r: Run, o: string, e: string[], c?: CheckCoverage[], s?: readonly NamedSecret[]) =>
       this.completeWorker(w, r, o, e, c, s)
 
-    this.board = new ExecBoardManager({
-      storage: this.storage, warm: this.warm, boardHandleByAssignment: this.boardHandleByAssignment,
-      approvedOriginsSet, scheduleWake: () => this.scheduleWake(),
-    })
+    this.board = new RunBoardPoster(this.storage)
     this.verifier = new ExecVerifier({
       ...core, approvedOriginsSet, permitted, buildGrant, projectReposMount: reposMount, completeWorker,
       check: job => check(this, job),
@@ -464,8 +457,6 @@ export class Execution {
       buildGrant, projectReposMount: reposMount, completeWorker,
       authorize: job => authorize(this, job),
       currentCoordinator: (runId, task) => currentCoordinator(this, runId, task),
-      shouldCoordinatorAnswer: content => this.board.shouldCoordinatorAnswer(content),
-      resetBoardHops: run => this.board.resetBoardHops(run),
       spawnRunTask: (runId, label, fn, opts) => this.spawnRunTask(runId, label, fn, opts),
     })
     this.workerRunner = new ExecWorkerRunner({ ...core, workerSessionClones: this.workerSessionClones })
@@ -479,8 +470,8 @@ export class Execution {
       authorize: job => authorize(this, job),
       check: job => check(this, job),
       phaseRequestRemaining: run => phaseRequestRemaining(this, run),
-      postApprovalCard: (run, aid, input, secrets) => this.board.postApprovalCard(run, aid, input, secrets),
-      postApprovalResolution: (run, aid, input) => this.board.postApprovalResolution(run, aid, input),
+      postApprovalCard: (run, input, secrets) => this.board.postApprovalCard(run, input, secrets),
+      postApprovalResolution: (run, input) => this.board.postApprovalResolution(run, input),
       registerTimer: (runId, name, timer) => this.ensureRunActor(runId).registerTimer(name, timer),
       scheduleWake: () => this.scheduleWake(),
     })

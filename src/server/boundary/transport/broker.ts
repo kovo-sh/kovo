@@ -67,7 +67,7 @@ import {
 } from './broker-redeemed-tokens.ts'
 import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import type { ExchangeHopState } from './broker-exchange-stages.ts'
-import { isJsonDocumentBody } from './broker-exchange-h2.ts'
+import { isJsonDocumentBody } from './broker-exchange-wire-binding.ts'
 
 // Public surface re-exported from the split broker modules (every symbol `broker.ts` exported before the split).
 export {
@@ -344,7 +344,7 @@ export {
 /**
  * Concrete request broker (the only subclass of the `broker-*.ts` layers). Members that stay here are slot
  * acquisition, the H1 exchange entry points, ephemeral-token retention, and the process-level accessors
- * (`process.env`, HTTP/2 egress, clone-baselined / non-literal-RegExp helpers) that the lower layers reach
+ * (`process.env`, clone-baselined / non-literal-RegExp helpers) that the lower layers reach
  * through the constructor or `protected` methods.
  */
 export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
@@ -353,7 +353,6 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
       env: process.env,
       defaultTransport,
       defaultWsTransport,
-      egressHttp2: (url, init, policy) => EgressGateway.egressHttp2(url, init, policy),
     })
   }
 
@@ -381,9 +380,9 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     return { stamp: admitted.stamp, release: () => (drop(), admitted.release()) }
   }
 
-  /** The single exchange chokepoint (H1 / H2 / WS): a grant-scoped origin remap rewrites only its own wire hops. */
+  /** The single exchange chokepoint (H1 / WS): a grant-scoped origin remap rewrites only its own wire hops. */
   protected override runPipeline(request: ExchangeRequest, hooks: ExchangeHooks, hopLimit: number): Promise<ExchangeCtx> {
-    let remap: GrantLoopbackOriginRemap | undefined // P5C: an h1 / h2 hop's own fork dial, else the grant's remap
+    let remap: GrantLoopbackOriginRemap | undefined // P5C: an h1 hop's own fork dial, else the grant's remap
     try {
       remap = request.protocol === 'ws' ? request.grant.originRemap : exchangeOriginRemapOf(request.grant.originRemap, request.http)
     } catch (err) {
@@ -805,7 +804,7 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
       ))
   }
 
-  /** Local-lab trace correlation header for H1/H2 hops (bounded header value). */
+  /** Local-lab trace correlation header for HTTP hops (bounded header value). */
   protected applyLabTraceIdHeader(outboundHeaders: Record<string, string>, req: BrokerHttpRequest, localLab: boolean): void {
     if (localLab && req.traceId && !hasFieldValueCtl(req.traceId)) {
       outboundHeaders['x-kovo-trace-id'] = req.traceId.slice(0, 128)

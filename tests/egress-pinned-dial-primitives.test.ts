@@ -1,13 +1,12 @@
 /**
  * Shared pinned-dial primitives behind every `EgressGateway` transport (`egressFetch`,
- * `egressFetchStream`, `egressHttp2`, loopback proxy): one floor resolver, one `onAllow`
+ * `egressFetchStream`, loopback proxy): one floor resolver, one `onAllow`
  * announcement, one pinned HTTP/1.1 request builder (pinned lookup + Host/Content-Length fill).
  */
 import assert from 'node:assert/strict'
 import { createServer, request as httpRequest } from 'node:http'
 import type { IncomingHttpHeaders, IncomingMessage, Server } from 'node:http'
 import { request as httpsRequest } from 'node:https'
-import { connect as http2Connect } from 'node:http2'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 import {
@@ -22,7 +21,6 @@ import { egressFetch } from '../src/server/boundary/egress/gateway.ts'
 const HOST: EgressGatewayHost = {
   httpRequest,
   httpsRequest,
-  http2Connect,
   warnIfEnvProxyEnabled: () => {},
   constantTimeStringEqual: (a, b) => a === b,
   resolveEgressKillSwitch: () => {

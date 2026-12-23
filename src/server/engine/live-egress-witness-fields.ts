@@ -1,5 +1,5 @@
 /**
- * Live egress witness-field extraction (split from `live-egress.ts`): seed-redirect id harvest, session-liveness
+ * Live egress witness-field extraction (split from `live-egress.ts`): session-liveness
  * expiry verdict, and the same-tenant live role-denial ledger feed of one recorded broker exchange.
  */
 import type { BrokerExchangeResult, BrokerHttpRequest } from '../boundary/transport/broker.ts'
@@ -10,47 +10,17 @@ import { detectSessionExpiry } from '../boundary/auth/persona-auth.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
 import type { HostExchangeFact, HostExchangeFactInput } from '../host-fact-log.ts'
 import { personaHopWireProvenance } from '../core/ports/kernel-host-ports.ts'
-import type { NamedSecret } from '../redact.ts'
 import {
   credentialCustodySnapshotOf,
   recordFactCredentialCustody,
 } from '../verify/fact-credential-custody.ts'
-import { stripNamedSecrets } from './exchange-custody-helpers.ts'
 import type { ClosedWorldPageExclusivity } from './live-page-exclusivity.ts'
 import type { LiveRoleDenialLedger } from './live-role-denial-ledger.ts'
-import { harvestSeedRedirectIds } from './matrix-sweep-protocol-slots.ts'
-import type { PersonaObjectLedger } from './persona-object-ledger.ts'
 
 /** Same-tenant live role-denial store + its closed-world page exclusivity: fed every fact-logged exchange. */
 export interface LiveRoleDenialSink {
   readonly ledger: LiveRoleDenialLedger
   readonly pageExclusive: ClosedWorldPageExclusivity
-}
-
-export function ingestV9RedirectIds(
-  e: { readonly personaLedger?: PersonaObjectLedger; readonly secrets: readonly NamedSecret[] },
-  res: BrokerExchangeResult,
-  ownerPersona: string,
-  exchangeId: string,
-): void {
-  const followed =
-    res.status < 300 &&
-    (res.redirectPaths?.length ?? 0) > 0 &&
-    (!res.finalOrigin || res.finalOrigin.toLowerCase() === res.origin.toLowerCase())
-  if (!e.personaLedger || (res.status < 300 && !followed)) return
-  const clean = (v: string): string => stripNamedSecrets(v, e.secrets)
-  const headers = Object.fromEntries(Object.entries(res.respHeaders).map(([k, v]) => [k, clean(v)]))
-  harvestSeedRedirectIds(e.personaLedger, res.origin, ownerPersona, {
-    status: res.status,
-    exchangeId,
-    headers,
-    ...(followed
-      ? {
-          redirectPaths: res.redirectPaths!.map(clean),
-          ...(res.finalPathAndQuery ? { finalUrl: clean(res.finalPathAndQuery) } : {}),
-        }
-      : {}),
-  })
 }
 
 /**

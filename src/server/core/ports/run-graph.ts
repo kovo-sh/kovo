@@ -111,7 +111,6 @@ const SEAM_COUNTERS = [
   'seam.frontier.persisted',
   'seam.frontier.resumed',
   'seam.coverage_summary.persisted',
-  'seam.canary.detached',
   'seam.breaker.observed',
   'seam.session.closed',
   'seam.scope.registered',
@@ -338,9 +337,7 @@ interface RunGraphBindings {
   readonly assignment: unknown
   readonly quarantine: unknown
   readonly coverageRecorder: unknown
-  readonly canaryRegistry: unknown
   readonly originBudgetBreaker: unknown
-  readonly personaLedger: unknown
   readonly frontierStore: unknown
   readonly findingSink: unknown
   readonly exchangeRecorder: unknown
@@ -364,9 +361,7 @@ export interface RunGraph<T extends RunGraphBindings> {
   readonly claimLiveAssignment: (assignment: T['assignment']) => (() => void) | null
   readonly priorQuarantine: (run: T['run']) => readonly T['quarantine'][]
   readonly recordCoverage: T['coverageRecorder']
-  readonly canaryRegistry: T['canaryRegistry']
   readonly originBudgetBreaker: T['originBudgetBreaker']
-  readonly personaLedger: T['personaLedger']
   readonly frontierStore: T['frontierStore']
   readonly findingSink: T['findingSink']
   readonly exchangeRecorder: T['exchangeRecorder']

@@ -1,11 +1,10 @@
 /**
- * C2-B run wall-clock + board-reset + bounded planner-stage retry helpers.
+ * C2-B run wall-clock + bounded planner-stage retry helpers.
  *
  * Extracted from `execution.ts` / `exec-recon-planner.ts` so the per-run wall-clock resolver, its
- * persisted `run.wall_clock_budget` event, the terminal-assignment board roster reset, and the
+ * persisted `run.wall_clock_budget` event, and the
  * bounded `seedInvariants` retry ledger each live behind one authoritative primitive.
  */
-import { isTerminalRunStatus } from '../run-status.ts'
 import { resolveRunWallClockBudget } from '../run-safety-budgets.ts'
 import type { Run, Store } from '../store.ts'
 
@@ -100,25 +99,6 @@ export class RunWallClockBudgets {
       this.host.event(runId, 'run.wall_clock_budget_restore_failed', 'Persisted run wall-clock budget could not be restored; re-resolving.', { error: errorSummary(err) })
     }
     return undefined
-  }
-}
-
-interface BoardRoster {
-  finishBoardMember(run: Run, assignmentId: string): void
-  settleTerminalAssignmentMembers(run: Run, liveAssignmentIds: ReadonlySet<string>): number
-}
-
-/**
- * Wake-loop liveness pre-pass: synchronously settle roster members whose assignment is terminal with
- * no live handle, so `working_board_member_idle` is never a false positive for the liveness checker.
- */
-export function settleTerminalBoardMembers(board: BoardRoster, run: Run, live: ReadonlySet<string>, event: EmitEvent): void {
-  if (isTerminalRunStatus(run.status)) return
-  try {
-    const settled = board.settleTerminalAssignmentMembers(run, live)
-    if (settled > 0) event(run.id, 'board.member.settled', `Settled ${settled} board member(s) whose assignment already ended.`, { settled })
-  } catch (err) {
-    event(run.id, 'board.member.settle_failed', 'Board member settle sweep failed.', { error: errorSummary(err) })
   }
 }
 

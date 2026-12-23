@@ -1,6 +1,6 @@
 /**
  * Request-broker exchange-stage layer: the mutable per-exchange hop state and the stage steps the
- * HTTP/1.1 and HTTP/2 exchange hooks share (persona/jar cookie binding, slot lease, response
+ * HTTP exchange hooks use (persona/jar cookie binding, slot lease, response
  * observation, session refresh, jar + CSRF capture, raw-body capture, redaction projection).
  *
  * Split out of `broker.ts` (behavior-preserving). `RequestBroker` in `./broker.ts` is the only concrete subclass.
@@ -104,7 +104,7 @@ const SESSION_END_EXPIRY: SessionExpirySignal = Object.freeze({
 /** Storage event: a persona exchange's session-jar lineage is unattested (its broker-stated `JarLineageGap`). */
 const JAR_LINEAGE_UNATTESTED_EVENT = 'broker.jar_lineage.unattested'
 
-/** Exchange-stage layer of `RequestBroker` (shared H1/H2 hop steps + jar/CSRF capture). */
+/** Exchange-stage layer of `RequestBroker` (shared hop steps + jar/CSRF capture). */
 export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyBase {
   /**
    * Route-scope, target-class and run telemetry for the hop, then the admission-bounded slot lease
@@ -120,7 +120,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
       /** The hop's own caller body (before host CSRF binding; a 301-303 rewrite to GET drops it). */
       body: string | Buffer | undefined
       signal: AbortSignal
-      /** The caller's `executePreparedHttp` concurrency option (H2 never bypasses). */
+      /** The caller's `executePreparedHttp` concurrency option. */
       slot: Pick<Parameters<RequestBroker['executePreparedHttp']>[4], 'bypassConcurrency'>
       /** The hop's broker-injected CSRF header (excluded from the jar-lineage context digest). */
       injectedCsrfHeaderName: string | undefined

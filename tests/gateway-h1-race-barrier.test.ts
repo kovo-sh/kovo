@@ -7,7 +7,6 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { createServer, request as httpRequest, type ClientRequest, type Server } from 'node:http'
 import { request as httpsRequest } from 'node:https'
-import { connect as http2Connect } from 'node:http2'
 import type { AddressInfo } from 'node:net'
 import { test } from 'node:test'
 import {
@@ -91,7 +90,6 @@ function hostWith(holdPrefixOf?: { arm: string; latch: Promise<void> }): EgressG
   return {
     httpRequest: wrappedHttpRequest,
     httpsRequest,
-    http2Connect,
     warnIfEnvProxyEnabled: () => {},
     constantTimeStringEqual: (a, b) => a === b,
     resolveEgressKillSwitch: () => ({ ks: new GlobalKillSwitch(), tenantId: null }),

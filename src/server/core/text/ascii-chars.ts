@@ -45,7 +45,3 @@ export function leadingRun(text: string, test: CharTest, from = 0): number {
   while (end < text.length && test(text[end])) end += 1
   return end - from
 }
-
-/** Non-empty and every character passes `test`. */
-export const isNonEmptyRun = (text: string, test: CharTest): boolean =>
-  text.length > 0 && everyChar(text, test)

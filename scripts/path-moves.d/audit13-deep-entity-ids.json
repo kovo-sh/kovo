@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "moves": [
+    {
+      "from": "src/server/engine/persona-object-ledger.ts",
+      "to": "src/server/engine/deep-entity-ids.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split"
+    }
+  ]
+}

@@ -137,12 +137,6 @@ export class GrantLoopbackOriginRemap {
           address,
           options: { ...wire.options, ...this.#optionalHeaders(wire.options.headers) },
         }
-      case 'h2':
-        return {
-          ...wire,
-          ...{ url, address, addresses: [address] },
-          options: { ...wire.options, ...this.#optionalHeaders(wire.options.headers) },
-        }
       case 'ws':
         return {
           ...wire,

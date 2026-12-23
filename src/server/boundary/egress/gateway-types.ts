@@ -4,7 +4,6 @@
  */
 import type { IncomingHttpHeaders, request as httpRequest } from 'node:http'
 import type { request as httpsRequest } from 'node:https'
-import type { connect as http2Connect } from 'node:http2'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type { SseCaptureSummary } from './gateway-sse.ts'
@@ -103,29 +102,6 @@ export interface EgressRawHttp1Response<TTls = unknown> extends ResponseWireCust
   egressIp?: string | null
 }
 
-export interface EgressHttp2Init {
-  method?: string | undefined
-  headers?: Record<string, string> | undefined
-  body?: string | Buffer | Uint8Array | null | undefined
-  signal?: AbortSignal | undefined
-}
-
-export interface EgressHttp2Response extends ResponseWireCustody {
-  status: number
-  headers: Record<string, string>
-  rawHeaders: Record<string, string>
-  body: string
-  bodyBytes: number
-  bodyTruncated: boolean
-  /** Trailer fields of a wholly read stream (the trailing HEADERS frame); `{}` when none arrived. */
-  trailers: Record<string, string>
-  pinnedAddress: string
-  egressIp?: string
-  durationMs: number
-  /** Bounded `text/event-stream` capture outcome (`gateway-sse.ts`); set only on event-stream bodies. */
-  sseCapture?: SseCaptureSummary
-}
-
 // ---------------------------------------------------------------------------
 // Loopback Proxy Types
 // ---------------------------------------------------------------------------
@@ -172,7 +148,6 @@ export interface EgressLoopbackProxy {
 export interface EgressGatewayHost {
   readonly httpRequest: typeof httpRequest
   readonly httpsRequest: typeof httpsRequest
-  readonly http2Connect: typeof http2Connect
   readonly warnIfEnvProxyEnabled: () => void
   /** Timing-safe `Proxy-Authorization` credential compare (`safety-primitives.ts` single source). */
   readonly constantTimeStringEqual: (a: string, b: string) => boolean

@@ -54,7 +54,7 @@ export const EFFECTIVE_BYTES_PER_LINE = 100
 /** Informational reporting threshold (mirrors `scripts/layer-map.json#fileCaps.default`); never fails CI. */
 export const EFFECTIVE_LINE_CAP = 2000
 export const ROOT_SERVICES: readonly string[] = Object.freeze([
-  'RequestBroker', 'CanaryBroker', 'OobRelay', 'CredentialProvenanceStore', 'PersonaObjectLedger',
+  'RequestBroker', 'CanaryBroker', 'OobRelay', 'CredentialProvenanceStore',
   'WireTemplateCatalog', 'Option7C12Runtime', 'AssetFrontier', 'EvidenceBus', 'ProxyGrid',
 ])
 export const TRACKED_DEP_INTERFACES: readonly string[] = Object.freeze(['V9Option7ExecutionSeam', 'RunGraph'])
