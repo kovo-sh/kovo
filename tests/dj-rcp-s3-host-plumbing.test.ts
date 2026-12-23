@@ -13,6 +13,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { responseCredentialAttestationOf } from '../src/server/boundary/transport/broker-response-custody.ts'
 import {
   createSeamSend,
@@ -302,7 +303,10 @@ describe('FIX2 main scan path: toRuntimeResponse keeps the lineage and the Set-C
     const counters = new Map<string, number>()
     const st: SeamBridgeState = {
       runId: 'run-dj-rcp-fix2-seam',
-      seam: { v9Transport: transport } as unknown as V9Option7ExecutionSeam,
+      seam: {
+        hostRuntime: liveHostRuntime,
+        v9Transport: transport,
+      } as unknown as V9Option7ExecutionSeam,
       counters,
       refusals: new Map(),
       visited: new Set(),

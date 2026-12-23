@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { Option7TurnRequest } from '../src/server/engine/engine-contracts.ts'
 import { absorbRootProviderOutages } from '../src/server/engine/coding-swarm/root-provider-outage.ts'
 import { createSeamLlmPort } from '../src/server/engine/coding-swarm/seam-llm-port.ts'
@@ -29,6 +30,7 @@ import {
 import { ProviderFailureError } from '../src/server/runtime/llm/provider-core-errors.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
+import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -53,6 +55,7 @@ const reply = (text: string, toolCalls: SwarmLlmToolCall[] = []): SwarmLlmRespon
 function workerRuntime(executed: string[], onExec: (command: string) => void): MinimalSwarmRuntime {
   return {
     ...inertScanRuntimePorts(),
+    hostRuntime: liveRuntimeAtWall(() => 0),
     allowedOrigins: [TARGET],
     personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
@@ -99,7 +102,6 @@ async function runWorker(llm: SwarmLlmPort, ac: AbortController, onExec = (_c: s
     admitTurn: () => true,
     contextWindow: 64_000,
     toolOutputMaxBytes: 16_384,
-    nowMs: () => 0,
   })
   return { r, executed }
 }
@@ -193,7 +195,7 @@ describe('signal forwarding through the LLM ports', () => {
       signal: new AbortController().signal, // the run itself is still live
       deadlineMs: () => Date.now() + 3_600_000,
       withinBudget: () => true,
-      now: () => Date.now(),
+      runtime: liveHostRuntime,
       counter: name => void counters.push(name),
     })
     const ac = new AbortController()

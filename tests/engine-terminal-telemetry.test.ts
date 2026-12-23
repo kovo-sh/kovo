@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { personaAuthHealthFeed } from '../src/server/boundary/transport/persona-auth-custody.ts'
 import {
   HOST_SUMMARY_EMITTED_COUNTER,
@@ -61,6 +62,7 @@ describe('counters checkpoint writer', () => {
     const out: CountersCheckpointDetail[] = []
     const before = liveTimeouts()
     const cp = createCountersCheckpoint({
+      runtime: liveHostRuntime,
       intervalMs: 15,
       counters,
       refusals,
@@ -93,6 +95,7 @@ describe('counters checkpoint writer', () => {
   test('a failed event write is counted on the run counters, never silent', () => {
     const counters = new Map<string, number>()
     const cp = createCountersCheckpoint({
+      runtime: liveHostRuntime,
       intervalMs: 1000,
       counters,
       refusals: new Map(),
@@ -121,6 +124,7 @@ describe('seam bridge: checkpoints + structured stop reason', () => {
     dirs.push(dir)
     const events: { kind: string; detail: Record<string, unknown> }[] = []
     const seam = {
+      hostRuntime: liveHostRuntime,
       storage: {
         event: (
           _r: string | null,

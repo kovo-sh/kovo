@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import { after, test } from 'node:test'
 
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/index.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 
@@ -33,6 +34,7 @@ function hangingShutdownSeam(isClosing: () => boolean): V9Option7ExecutionSeam {
     truncated: false,
   })
   const seam = {
+    hostRuntime: liveHostRuntime,
     storage: {
       event: () => undefined,
       listEndpoints: () => [],

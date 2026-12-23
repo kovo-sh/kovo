@@ -22,6 +22,7 @@ import {
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, relative } from 'node:path'
 import { after, describe, it } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { RuntimeTranscriptTurn } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/index.ts'
@@ -123,6 +124,7 @@ function seamFixture(opts: { failMountedStarts?: number } = {}) {
   })
   const nowMs = Date.now()
   const seam = {
+    hostRuntime: liveHostRuntime,
     storage: {
       event: (_runId: string | null, kind: string) => void events.push(kind),
       listEndpoints: () => [],

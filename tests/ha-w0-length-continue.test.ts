@@ -30,6 +30,7 @@ import {
 } from '../src/server/engine/turn-stop-reason.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
+import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 
 const TARGET = 'http://app.test'
 const WIRE: TurnWireOrigin = {
@@ -46,6 +47,7 @@ after(() => {
 function workerRuntime(): MinimalSwarmRuntime {
   return {
     ...inertScanRuntimePorts(),
+    hostRuntime: liveRuntimeAtWall(() => 0),
     allowedOrigins: [TARGET],
     personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
@@ -137,7 +139,6 @@ describe('worker loop: length-truncated text turn', () => {
       admitTurn: () => true,
       contextWindow: 128_000,
       toolOutputMaxBytes: 16_384,
-      nowMs: () => 0,
     })
     assert.equal(r.stopReason, 'finished')
     assert.equal(seen.length, 2, 'the truncated turn never ended the session')

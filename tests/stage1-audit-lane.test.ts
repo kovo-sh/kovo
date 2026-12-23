@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
   buildStage1StructuralIndex,
   STRUCTURAL_INDEX_DOC,
@@ -72,6 +73,7 @@ describe('stage-1 structural index', () => {
   it('the live seam seeds route / spec / schema rows from the one walk; black-box seeds nothing', async () => {
     const counters: Record<string, number> = {}
     const surface = createSeamSurface({
+      runtime: liveHostRuntime,
       repoRoot: writeRepo(),
       externalReport: null,
       runtimeSpecRows: [],
@@ -114,6 +116,7 @@ describe('stage-1 structural index', () => {
 
     const blackShared = tmp('kovo-stage1-bb-')
     createSeamSurface({
+      runtime: liveHostRuntime,
       repoRoot: null,
       externalReport: null,
       runtimeSpecRows: [],

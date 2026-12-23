@@ -9,6 +9,7 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
   assertNoCrossTenantSelfGrant,
   buildSelfGrantGuardIndex,
@@ -286,6 +287,7 @@ test('broker egress: org_a_owner adding org_b_owner is refused before the broker
   const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
   const e = {
     host: {
+      runtime: liveHostRuntime,
       signal: new AbortController().signal,
       storage: {
         checkBudgetExceeded: () => false,

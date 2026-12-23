@@ -315,6 +315,7 @@ describe('3. the read-only attorney kovo-run never runs a kovo.prove script', ()
       const parsed = parseCodingSwarmCommand(command, stdin, 'execute')
       assert.ok(parsed.kind === 'builtin', command)
       return liveReadOnlyKovoRun(adjudicator, {
+        nowMs: Date.now,
         argv: parsed.argv,
         stdin: parsed.stdin,
         scriptId: 'r1',

@@ -16,6 +16,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import type { BrokerExchangeOriginLike } from '../src/server/core/dedup/origin-policy.ts'
 import { runProviderCircuit } from '../src/server/engine/run-provider-circuit.ts'
@@ -258,7 +259,13 @@ test('4. Phase 2 starts on a fresh provider circuit and settles at its wall with
     routes: [],
     personas: new Map(),
     maxDurationMs: 150,
-    graph: { storage, signal: new AbortController().signal, backend: {}, profiles: [flash] },
+    graph: {
+      runtime: liveHostRuntime,
+      storage,
+      signal: new AbortController().signal,
+      backend: {},
+      profiles: [flash],
+    },
   } as unknown as Tier2JudgedSession
 
   // The live binder resets the run circuit before any attorney turn: Phase 1's 729s cooldown is not inherited.

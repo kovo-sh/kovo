@@ -13,6 +13,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
 import {
   startTier2JudgedPass,
@@ -102,6 +103,7 @@ async function fixture(t: TestContext) {
     personas: new Map(),
     maxDurationMs: 60_000,
     graph: {
+      runtime: liveHostRuntime,
       storage: recording,
       signal: new AbortController().signal,
       backend: null,

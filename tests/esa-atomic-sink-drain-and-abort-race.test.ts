@@ -17,6 +17,7 @@ import type { ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve, sep } from 'node:path'
 import test, { type TestContext } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { bindHostReceiptPersistence } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
 import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
@@ -235,6 +236,7 @@ async function fileBoundarySeam(
     {
       runId: 'run-esa',
       seam: {
+        hostRuntime: liveHostRuntime,
         browser: null,
         v9CrossOriginRead: null,
         v9CrossSiteOrigin: null,
@@ -333,6 +335,7 @@ test('the run horizon signal aborts a running seam proof round as run_aborted (n
     {
       runId: 'esa-signal',
       seam: {
+        hostRuntime: liveHostRuntime,
         browser: null,
         deadlineMs: Date.now() + 60_000,
         signal: run.signal,
@@ -429,7 +432,6 @@ async function poolHarness(t: TestContext, openWorkspace: MinimalSwarmRuntime['o
     scratchRoot: dir,
     counter: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
     failRun: err => void failed.push(err),
-    now: Date.now,
   })
   const launch = async () => {
     assert.equal(board.claimArea('w1', 'area'), true)

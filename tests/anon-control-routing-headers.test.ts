@@ -12,6 +12,7 @@
  * Real loopback: a production `RequestBroker` behind `createV9BrokerTransport` with a run `HostFactLog`, against one
  * host-owned HTTP fixture. Defensive QA verification only: benign GETs to a loopback fixture.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
@@ -190,6 +191,7 @@ describe('loopback: persona probe fact feeds the anonymous control', () => {
     let n = 0
     const ctx = {
       host: {
+        runtime: liveHostRuntime,
         signal: new AbortController().signal,
         broker: new RequestBroker({
           rejectUnauthorized: false,

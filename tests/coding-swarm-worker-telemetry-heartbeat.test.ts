@@ -1,3 +1,4 @@
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { renderRootProgressLegend } from '../src/server/engine/coding-swarm/host-facts.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -31,6 +32,7 @@ import type {
 
 test('the Root prompt carries progress facts (no solo probe workflow); a sub-worker brief carries its assignment', () => {
   const rt = {
+    hostRuntime: liveHostRuntime,
     allowedOrigins: ['http://127.0.0.1:9'],
     personas: [],
     repo: null,
@@ -101,6 +103,7 @@ test(
       complete: () => pending,
     }
     const rt = {
+      hostRuntime: liveHostRuntime,
       allowedOrigins: ['http://127.0.0.1:9'],
       personas: [],
       repo: null,
@@ -140,7 +143,6 @@ test(
       failRun: err => {
         throw err
       },
-      now: Date.now,
     })
     try {
       // The Root's orchestrator admits a launch: lease claimed + `spawned` recorded before the pool starts it.
@@ -311,7 +313,6 @@ test(
       scratchRoot: dir,
       counter: () => {},
       failRun: err => assert.fail(String(err)),
-      now: Date.now,
     })
     type Facts = { workerId: string; wireHops: number; proves: number; confirmed: number }
     try {

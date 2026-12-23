@@ -8,6 +8,7 @@
  *
  * Defensive QA verification only: an in-process broker double, host-minted fixture facts, no network.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -78,6 +79,7 @@ const ANON_PLAN: SiblingPlan = { persona: null, headers: { 'x-ref': `r-${SECRET}
 function siblingTransport(factLog: HostFactLog, step: BrokerStep, plan: SiblingPlan = ANON_PLAN) {
   const egress = {
     host: {
+      runtime: liveHostRuntime,
       broker: { probeWebsocket: step },
       signal: new AbortController().signal,
       storage: { checkBudgetExceeded: () => false, event: () => {} },

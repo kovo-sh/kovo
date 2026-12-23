@@ -24,6 +24,7 @@
  * exchange recorder, every round exchange the script can read, and every other fact keep the broker-scrubbed plane.
  * Defensive QA verification only: synthetic app, synthetic credentials.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -181,6 +182,7 @@ function liveProveCore(origin: string) {
   let n = 0
   const egress = {
     host: {
+      runtime: liveHostRuntime,
       signal: new AbortController().signal,
       broker,
       storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },

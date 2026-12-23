@@ -46,13 +46,15 @@ export const COORDINATOR_OWNED_CHECKS_RULE =
   'Do NOT manually re-run coordinator-owned `--base main` checks (`check-contract-change`, `check-kis-flips`, ' +
   '`check-kernel-review`, `check-verdict-flip`, provenance): pre-enqueue runs them on the true base.'
 
-/** Paths whose suites `scripts/sim-gate.sh` runs (sim / stateful-sim / kernel-prop / chaos suites and the kernel they fuzz). */
+/** Paths whose suites `scripts/sim-gate.sh` runs, and the kernel, transport and prove host those suites drive. */
 const SIM_GATE_PATH_PREFIXES: readonly string[] = Object.freeze([
   'tests/sim/',
   'tests/kernel-prop/',
   'tests/chaos/',
   'tests/stateful-sim-',
   'src/server/kernel/',
+  'src/server/boundary/transport/',
+  'src/server/verify/coding-prove/',
   'scripts/sim-gate.sh',
 ])
 

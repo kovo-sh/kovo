@@ -272,7 +272,8 @@ export function checkRunLimit(
 ): V9TerminationReason | null {
   if (metrics.terminationReason !== 'completed') return metrics.terminationReason
   if (host.signal.aborted) return (metrics.terminationReason = 'aborted')
-  if (host.runtime.wallNow() >= resolveRunDeadlineMs(deadline)) return (metrics.terminationReason = 'timed_out')
+  if (host.runtime.wallNow() >= resolveRunDeadlineMs(deadline))
+    return (metrics.terminationReason = 'timed_out')
   return host.storage.checkBudgetExceeded(runId)
     ? (metrics.terminationReason = 'budget_exhausted')
     : null
@@ -776,7 +777,10 @@ export const createV9BrokerTransport =
       ),
     )
     // n14: ledger host order read synchronously at send (before any quiesce park: earlier = conservative).
-    const sent0 = { atMs: e.host.runtime.wallNow(), ledgerOrder: e.liveRoleDenial?.ledger.dispatchOrder() ?? 0 }
+    const sent0 = {
+      atMs: e.host.runtime.wallNow(),
+      ledgerOrder: e.liveRoleDenial?.ledger.dispatchOrder() ?? 0,
+    }
     // Dispatch-order mark: `queued` at send, re-stamped when the quiesce barrier admits the hop (parked = off the wire).
     const slot: { dispatch: OriginDispatch | null } = { dispatch: null }
     try {

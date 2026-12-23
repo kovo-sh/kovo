@@ -4,6 +4,7 @@
  * in-process model shortcut. Callers run inside `KOVO_ALLOW_LOCAL_MODEL=1` (loopback model endpoints).
  */
 import { randomUUID } from 'node:crypto'
+import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import {
   createV9TurnDriver,
   type V9TurnDriverMetrics,
@@ -76,6 +77,7 @@ export function createSynthTurnDriver(opts: SynthTurnDriverOptions): SynthTurnDr
     recordLlmSpend: () => undefined,
   }
   const driver = createV9TurnDriver({
+    runtime: liveHostRuntime,
     storage: storage as never,
     signal: opts.signal ?? new AbortController().signal,
     run: {
@@ -104,5 +106,10 @@ export function testRunHorizon(
   maxDurationMs?: number,
   signal: AbortSignal = new AbortController().signal,
 ): StallCreditedRunTimeHorizon {
-  return createStallCreditedRunTimeHorizon({ baseDeadlineMs, maxDurationMs, signal })
+  return createStallCreditedRunTimeHorizon({
+    baseDeadlineMs,
+    maxDurationMs,
+    signal,
+    runtime: liveHostRuntime,
+  })
 }

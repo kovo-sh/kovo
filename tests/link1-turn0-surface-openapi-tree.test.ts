@@ -11,6 +11,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, test } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { resolveSwarmSessionBriefMaxBytes } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
 import { REPO_TREE_DOC } from '../src/server/discovery/repo-topology.ts'
 import { ROUTE_COVERAGE_FILE } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
@@ -81,6 +82,7 @@ async function seed(
     writeFileSync(abs, body)
   }
   const surface = createSeamSurface({
+    runtime: liveHostRuntime,
     repoRoot,
     externalReport: null,
     runtimeSpecRows,

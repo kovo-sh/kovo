@@ -11,6 +11,7 @@
  * Real loopback: a production `RequestBroker` behind `createV9BrokerTransport` (and `createSeamSend`) against one
  * host-owned HTTP fixture. Defensive QA verification only: one benign GET to a loopback fixture.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -85,6 +86,7 @@ function egressCtx(seen: BrokerExchangeResult[]): V9EgressCtx {
   let n = 0
   return {
     host: {
+      runtime: liveHostRuntime,
       signal: new AbortController().signal,
       broker,
       storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
@@ -136,6 +138,7 @@ test("the seam's prove send keeps the header custody on the runtime response", a
   const st: SeamBridgeState = {
     runId: 'run-engine-wire-custody',
     seam: {
+      hostRuntime: liveHostRuntime,
       v9Transport: createV9BrokerTransport(egressCtx([])),
     } as unknown as V9Option7ExecutionSeam,
     counters,

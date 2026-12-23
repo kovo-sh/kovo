@@ -26,6 +26,7 @@ import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { wireTapDeps } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
 import {
   HOP_LEASE_ONLY,
@@ -657,6 +658,7 @@ describe('round jar key: a round page and kovo.http ride ONE broker jar on every
     rmSync(storeDir, { recursive: true, force: true })
   })
   const seam: V9Option7ExecutionSeam = {
+    hostRuntime: liveHostRuntime,
     ...seamFieldsFor(createTestCodingSwarmSeam()),
     storage,
     v9ProveRoundBroker: { workerId: SESSION_ASSIGNMENT, broker: roundBroker },

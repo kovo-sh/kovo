@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
   createTurnGate,
   createTurnProgress,
@@ -35,6 +36,7 @@ import {
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { WorkerSandboxStartupError } from '../src/server/runtime/sandbox/worker-sandbox-startup-error.ts'
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
+import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -155,6 +157,7 @@ function workerRuntime(
   const c = counterMap()
   const rt: MinimalSwarmRuntime = {
     ...inertScanRuntimePorts(),
+    hostRuntime: liveRuntimeAtWall(() => 940_000),
     allowedOrigins: [TARGET],
     llm,
     personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
@@ -235,7 +238,6 @@ describe('minimal worker progress + sandbox resilience', () => {
       toolOutputMaxBytes: 16_384,
       budgetUsd: 5,
       deadlineMs: 1_000_000,
-      nowMs: () => 940_000,
     })
     assert.equal(r.stopReason, 'finished')
     // Turn 4: the child's prose reply ends its session.
@@ -297,7 +299,6 @@ describe('worker sandbox that never starts', () => {
         toolOutputMaxBytes: 16_384,
         budgetUsd: 5,
         deadlineMs: 1_000_000,
-        nowMs: () => 940_000,
       }),
       refusal,
     )
@@ -311,6 +312,7 @@ describe('worker sandbox that never starts', () => {
 
 function bridgeSeam(pool: unknown, turns: number[]) {
   const seam = {
+    hostRuntime: liveHostRuntime,
     storage: {
       event: () => undefined,
       listEndpoints: () => [],

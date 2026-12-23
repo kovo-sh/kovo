@@ -10,6 +10,7 @@
  *   6. the production seam's brokered WebSocket port (`createV9BrokerWebSocketTransport`) serves `kovo.ws` through
  *      the real `RequestBroker`, records the conversation into `HostFactLog`, and refuses unconfigured personas.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -677,6 +678,7 @@ test('seam kovo.ws: brokered conversation with persona auth, fact-log record, an
   const run = new AbortController()
   const egress = {
     host: {
+      runtime: liveHostRuntime,
       broker: new RequestBroker({ rejectUnauthorized: false }),
       signal: run.signal,
       storage: {

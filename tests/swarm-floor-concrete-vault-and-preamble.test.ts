@@ -14,6 +14,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type {
   ExploreScriptInput,
   ExploreScriptOutcome,
@@ -73,6 +74,7 @@ describe('(a) seam bridge rt.vault.listConcreteGets', () => {
     const dir = mkdtempSync(join(tmpdir(), 'c90-concrete-gets-'))
     dirs.push(dir)
     return {
+      hostRuntime: liveHostRuntime,
       storage: {
         event: () => undefined,
         listEndpoints: () => [],
@@ -170,6 +172,7 @@ describe('(b) floor FloorCandidateOp: concrete_vault_get', () => {
     const { counters, recordCounter } = counterSink()
     let seq = 0
     const rt = {
+      hostRuntime: liveHostRuntime,
       broker: {
         async send(persona: string, req: { url: string }) {
           sent.push(`${persona} ${req.url}`)
@@ -292,6 +295,7 @@ describe('(c) runDepthZeroBrowserBootstrap', () => {
     const proofs: ProofScriptInput[] = []
     const { counters, recordCounter } = counterSink()
     const rt = {
+      hostRuntime: liveHostRuntime,
       kernel: {
         runExploreScript: (i: ExploreScriptInput) => (explores.push(i), explore(i)),
         runProofScript: (i: ProofScriptInput) => (proofs.push(i), settle(i)),

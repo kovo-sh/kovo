@@ -23,6 +23,7 @@ import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { after, before, describe, it, type TestContext } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { createSecretNeedleBuilder } from '../src/server/boundary/custody/vault-secret-needles.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
@@ -205,6 +206,7 @@ function liveHost(origin: string, secretOf: Record<Who, string>) {
   let n = 0
   const egress = {
     host: {
+      runtime: liveHostRuntime,
       signal: new AbortController().signal,
       broker,
       storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
@@ -228,7 +230,7 @@ function liveHost(origin: string, secretOf: Record<Who, string>) {
   // `createSeamSend` reads only the run's signal off the seam (none here: rounds carry their own).
   const st = {
     runId,
-    seam: { signal: null },
+    seam: { hostRuntime: liveHostRuntime, signal: null },
     counters,
     refusals: new Map(),
     visited: new Set<string>(),

@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
+import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
@@ -28,6 +29,7 @@ function idlePool() {
     complete: () => new Promise(() => {}),
   }
   const rt = {
+    hostRuntime: liveRuntimeAtWall(() => 0),
     telemetry: { recordCounter: () => {}, spendUsd: () => 0, elapsedSec: () => 0 },
   } as unknown as MinimalSwarmRuntime
   const pool = new SwarmWorkerPool({
@@ -49,7 +51,6 @@ function idlePool() {
     failRun: err => {
       throw err
     },
-    now: () => 0,
   })
   const close = (): void => {
     controller.abort()

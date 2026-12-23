@@ -14,6 +14,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { newRun } from '../src/domain.ts'
 import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
 import {
@@ -287,7 +288,7 @@ test('2. the pass-scoped reader fetches each digest once; settlement streams thr
       return { read: r.read, dispose: () => void (disposed.push(r), r.dispose()) }
     },
   })
-  const graph = { storage: store, trace: createSeamTrace() }
+  const graph = { runtime: liveHostRuntime, storage: store, trace: createSeamTrace() }
   const res = settleRunSessionLeads(graph, { id: runId }, createConfirmedOperationLedger(), 4)
   assert.deepEqual([res.evaluated, res.admitted, res.unreadableSnapshots], [5, 1, 0])
   assert.ok(
@@ -392,7 +393,13 @@ test('3. the Judged pass hydrates only its leads snapshots (zero reads for an un
     routes: [],
     personas: new Map(),
     maxDurationMs: 60_000,
-    graph: { storage, signal: new AbortController().signal, backend: {}, profiles: [] },
+    graph: {
+      runtime: liveHostRuntime,
+      storage,
+      signal: new AbortController().signal,
+      backend: {},
+      profiles: [],
+    },
   } as unknown as Tier2JudgedSession
   const attorney: AttorneyPort = {
     spanClaims: { kind: 'unwired', reason: 'offline_replay' },

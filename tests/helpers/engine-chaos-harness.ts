@@ -25,6 +25,7 @@ import type {
   SynthRequestView,
   SynthToolCall,
 } from '../../scripts/lib/synth-llm/types.ts'
+import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import type { KovoScanRuntime } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import { createSeamLlmPort } from '../../src/server/engine/coding-swarm/seam-llm-port.ts'
 import type {
@@ -141,6 +142,7 @@ export function seamLlm(
 ): { readonly llm: SwarmLlmPort; readonly events: SynthDriverEvent[] } {
   const events: SynthDriverEvent[] = []
   const driver = createV9TurnDriver({
+    runtime: liveHostRuntime,
     storage: {
       event: (_runId: string, kind: string, _message: string, detail?: Record<string, unknown>) =>
         void events.push({ kind, detail }),

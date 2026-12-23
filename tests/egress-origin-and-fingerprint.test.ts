@@ -5,6 +5,7 @@
  * Real loopback: a production `RequestBroker` behind `createV9BrokerTransport` against one host-owned HTTP fixture, and
  * the real layer-boundary script spawned against a temp fixture repo. Defensive QA verification only.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -107,6 +108,7 @@ function egressCtx(factLog: HostFactLog) {
   let n = 0
   const ctx = {
     host: {
+      runtime: liveHostRuntime,
       signal: new AbortController().signal,
       broker: new RequestBroker({
         rejectUnauthorized: false,

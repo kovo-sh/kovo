@@ -5,6 +5,7 @@
  */
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import {
   createSeamKernelPort,
   type SeamKernelPort,
@@ -37,6 +38,7 @@ export async function loopbackKernel(o: { readonly store: 'ok' | 'dead' }) {
     {
       runId: 'swarm-retention',
       seam: {
+        hostRuntime: liveHostRuntime,
         browser: null,
         deadlineMs: Date.now() + 60_000,
         signal: run.signal,
@@ -98,6 +100,7 @@ export function whiteBoxBridge(o: {
     shellExec: async () => ({ exitCode: 0, stdout: '', stderr: '', truncated: false }),
   }
   const seam = {
+    hostRuntime: liveHostRuntime,
     storage: {
       event: (_runId: string, kind: string) => o.onEvent(kind),
       run: (id: string) => ({ id, approvedPersonaIds: [], budgetUsd: 5, spentUsd: 0 }),

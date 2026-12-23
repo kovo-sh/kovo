@@ -4,6 +4,7 @@
  * Only the outer process edges are faked (the loopback target, the exchange recorder id source).
  */
 import { randomUUID } from 'node:crypto'
+import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import { createSecretNeedleBuilder } from '../../src/server/boundary/custody/vault-secret-needles.ts'
 import type { ResolvedPersona } from '../../src/server/boundary/custody/vault-types.ts'
 import { RequestBroker, type Grant } from '../../src/server/boundary/transport/broker.ts'
@@ -61,6 +62,7 @@ export function exportedArtifactLiveHost<Who extends string>(
   let n = 0
   const egress = {
     host: {
+      runtime: liveHostRuntime,
       signal: new AbortController().signal,
       broker,
       storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
@@ -83,7 +85,7 @@ export function exportedArtifactLiveHost<Who extends string>(
   // `createSeamSend` reads only the run's signal off the seam (none here: rounds carry their own).
   const st = {
     runId,
-    seam: { signal: null },
+    seam: { hostRuntime: liveHostRuntime, signal: null },
     counters,
     refusals: new Map(),
     visited: new Set<string>(),

@@ -153,6 +153,7 @@ function worker(
   let n = 0
   const egress = {
     host: {
+      runtime: liveHostRuntime,
       signal,
       broker,
       storage: {

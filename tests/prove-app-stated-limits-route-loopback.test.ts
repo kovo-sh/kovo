@@ -8,6 +8,7 @@
  * (confirmed); a request-context gate that denies every principal without that header rejects on the entitled control.
  * Every hop is a raw 429 probe (no broker pacing).
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
@@ -126,6 +127,7 @@ async function sandwich(app: RequestListener, steps: readonly Step[]) {
     let n = 0
     const ctx = {
       host: {
+        runtime: liveHostRuntime,
         signal: new AbortController().signal,
         broker: new RequestBroker({
           rejectUnauthorized: false,
