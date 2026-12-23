@@ -11,7 +11,10 @@
  * every script is a control-vs-variant differential settled ONLY by the host confirmation kernel.
  */
 import { ANONYMOUS_PERSONA } from '../../verify/coding-prove/persona-aliases.ts'
-import { KOVO_CHANNEL_MEMBERS, KOVO_CORE_MEMBERS } from '../../verify/coding-prove/sdk-prove-spec.ts'
+import {
+  KOVO_CHANNEL_MEMBERS,
+  KOVO_CORE_MEMBERS,
+} from '../../verify/coding-prove/sdk-prove-spec.ts'
 import { SDK_SURFACE_SPEC } from '../../verify/coding-prove/sdk-surface-spec.ts'
 
 /** The core `kovo.*` members, then the ones reaching another plane (every member's type is in the generated SDK). */

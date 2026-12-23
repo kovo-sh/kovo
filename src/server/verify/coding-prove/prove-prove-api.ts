@@ -308,7 +308,12 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
     )
     if (watched.kind === 'race') {
       const phases = { setup: setupThunk, control, before, after, observe: readback }
-      return proveTwins(deps, raceProbeOptionsOf({ ...phases, probe: probe.fn }), 'in_place', witness)
+      return proveTwins(
+        deps,
+        raceProbeOptionsOf({ ...phases, probe: probe.fn }),
+        'in_place',
+        witness,
+      )
     }
     const ran = watched.value
     const call = calls[0]

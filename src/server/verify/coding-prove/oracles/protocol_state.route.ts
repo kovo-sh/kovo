@@ -107,8 +107,7 @@ export const spec: RouteRow = {
 const protocolTwins = (f: SealedRoundFacts): boolean =>
   f.twinKind === 'prerequisite' ||
   f.twinKind === 'race_mutual' ||
-  (f.twinKind === 'race' &&
-    (minted(f, 'mutationCanary') || f.serialFirstRace))
+  (f.twinKind === 'race' && (minted(f, 'mutationCanary') || f.serialFirstRace))
 
 /**
  * Universal `kovo-run --prove` candidate: physical `kovo.sync` / auth-jar transducer: an explicit `protocol_state`

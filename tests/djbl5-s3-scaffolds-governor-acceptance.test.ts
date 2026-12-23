@@ -211,11 +211,7 @@ describe('framing header unification', () => {
         allowHeaderNames: new Set([name]),
       }).nodes.get(`header.${name}`)?.mutable
     for (const name of PROTOCOL_FRAMING_HEADERS) {
-      assert.equal(
-        mutable(name),
-        false,
-        `${name} is protocol framing, never an entity slot`,
-      )
+      assert.equal(mutable(name), false, `${name} is protocol framing, never an entity slot`)
       assert.equal(isNonCredentialShapingHeader(name), true, `${name} is request shaping`)
       assert.equal(
         isPrincipalCredentialHeader(name, new Set([name])),

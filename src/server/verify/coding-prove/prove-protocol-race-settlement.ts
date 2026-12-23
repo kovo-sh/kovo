@@ -296,15 +296,21 @@ export function liveSerialTwinRace(
   return serialFirstLiveRace(twins) && !twins.runs.some(carriesWitness)
 }
 
-/** Every finite number of a JSON document by its member path. */
-function numbersByPath(json: unknown): ReadonlyMap<string, number> {
-  const out = new Map<string, number>()
+interface NumberLeaf {
+  readonly path: readonly string[]
+  readonly value: number
+}
+
+/** Every finite number of a JSON document, keyed by its member path. */
+function numberLeavesOf(json: unknown): ReadonlyMap<string, NumberLeaf> {
+  const out = new Map<string, NumberLeaf>()
   const open: { readonly path: readonly string[]; readonly value: unknown }[] = [
     { path: [], value: json },
   ]
   for (let node = open.pop(); node !== undefined; node = open.pop()) {
     const { path, value } = node
-    if (typeof value === 'number' && Number.isFinite(value)) out.set(JSON.stringify(path), value)
+    if (typeof value === 'number' && Number.isFinite(value))
+      out.set(JSON.stringify(path), { path, value })
     else if (value !== null && typeof value === 'object')
       for (const [k, v] of Object.entries(value)) open.push({ path: [...path, k], value: v })
   }
@@ -319,11 +325,14 @@ function numbersByPath(json: unknown): ReadonlyMap<string, number> {
 export function movedStatePathOf(state: RoundState): readonly string[] {
   const serial = roundTwinsOf(state.proveCalls)?.runs.find(r => r.role === 'serial')
   if (serial === undefined) return []
-  const read = (id: string): ReadonlyMap<string, number> =>
-    numbersByPath(state.exchanges.find(e => e.exchangeId === id)?.responseJson)
-  const [before, after] = [read(serial.before), read(serial.after)]
-  const moved = [...before].filter(([path, n]) => after.has(path) && after.get(path) !== n)
-  return moved.length === 1 ? (JSON.parse(moved[0]![0]) as string[]) : []
+  const read = (id: string): ReadonlyMap<string, NumberLeaf> =>
+    numberLeavesOf(state.exchanges.find(e => e.exchangeId === id)?.responseJson)
+  const after = read(serial.after)
+  const moved = [...read(serial.before)].flatMap(([key, { path, value }]) => {
+    const settled = after.get(key)
+    return settled === undefined || settled.value === value ? [] : [path]
+  })
+  return moved.length === 1 ? moved[0]! : []
 }
 
 /** Twin custody: each burst's bracketing readbacks and the fresh state its own setup minted (handle or adopt). */

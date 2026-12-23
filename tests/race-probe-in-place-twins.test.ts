@@ -28,8 +28,7 @@ async function prove(t: TestContext, app: App, call: string) {
   const coupons = new Map<string, number>()
   let spent = 0
   const redeem = async (id: string): Promise<readonly [number, unknown]> => {
-    const refused =
-      app === 'account_budget' ? spent >= ACCOUNT_BUDGET : (coupons.get(id) ?? 0) > 0
+    const refused = app === 'account_budget' ? spent >= ACCOUNT_BUDGET : (coupons.get(id) ?? 0) > 0
     if (app === 'toctou') await new Promise(r => setTimeout(r, HANDLER_MS))
     if (refused) return [409, { error: 'limit' }]
     spent += 1

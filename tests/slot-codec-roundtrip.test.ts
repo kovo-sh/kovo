@@ -106,12 +106,16 @@ test('3: multipart/form-data — text, JSON and file parts (CRLF, LF, quoted bou
   // LF-only multipart with preamble & epilogue.
   const lfBoundary = 'simpleBoundary42'
   const lfBody = `preamble-note\n--${lfBoundary}\nContent-Disposition: form-data; name="id"\n\nitem_1\n--${lfBoundary}--\nepilogue-note`
-  decodesSlot({
+  decodesSlot(
+    {
       method: 'POST',
       path: '/upload',
       headers: { 'content-type': `multipart/form-data; boundary=${lfBoundary}` },
       body: lfBody,
-    }, 'body.id', 'item_1')
+    },
+    'body.id',
+    'item_1',
+  )
 })
 
 test('4: GraphQL JSON (single, batched, GET, inline args) & GraphQL Raw — variables and inline literals', () => {

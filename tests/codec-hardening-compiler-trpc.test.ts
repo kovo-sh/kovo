@@ -14,10 +14,7 @@ import {
   decodeProtocolRequest,
   isUnauthenticatedDenialReason,
 } from '../src/server/protocol/operation-ir.ts'
-import {
-  decodeWireEnvelope,
-  type WireEnvelopeInput,
-} from '../src/server/protocol/slot-codec.ts'
+import { decodeWireEnvelope, type WireEnvelopeInput } from '../src/server/protocol/slot-codec.ts'
 
 const JSON_CT = { 'content-type': 'application/json' }
 

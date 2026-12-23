@@ -344,7 +344,8 @@ function buildTreeFromFraming(
   const framing: WireFramingState = { ...baseFraming, targets: ctx.targets }
 
   return {
-    format: baseFraming.format, method: method.toUpperCase(), path: baseFraming.rawPath, ...(pathTemplate !== undefined ? { pathTemplate } : {}),
+    format: baseFraming.format, method: method.toUpperCase(), path: baseFraming.rawPath,
+    ...(pathTemplate !== undefined ? { pathTemplate } : {}),
     headers, root, nodes: ctx.nodes, leaves: ctx.leaves, framing,
   }
 }

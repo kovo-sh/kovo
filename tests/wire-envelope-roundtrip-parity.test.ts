@@ -248,7 +248,6 @@ describe('wire envelope: one decode reading across transports (seeded property)'
       }
     }
   })
-
 })
 
 describe('wire envelope: multipart smuggling never adds kernel args or a multiplexed operation (clean-twin FP pins)', () => {

@@ -281,11 +281,11 @@ async function runOneTwin(
   const arms = await twinArmsOf(deps, opts, step, probePhase, one)
   const before = marked ?? bracket?.before() ?? null
   if (before === null)
-    throw misuse(`the ${step.role} twin has no before readback: fire the race with kovo.sync([...])`)
+    throw misuse(
+      `the ${step.role} twin has no before readback: fire the race with kovo.sync([...])`,
+    )
   const readAfter = (): Promise<RecordedProveExchange> =>
-    readbacks.kind === 'script'
-      ? one('after', readbacks.after)
-      : bracket!.readAfter(arms.arms[0]!)
+    readbacks.kind === 'script' ? one('after', readbacks.after) : bracket!.readAfter(arms.arms[0]!)
   const after = await readAfter()
   // A race twin re-reads its after surface once more: the settled tail a lagging replica or async commit must match.
   const afterConfirm = opts.kind === 'race' ? await readAfter() : null
