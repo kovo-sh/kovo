@@ -69,7 +69,8 @@ Build the `<pino-action tag="TRAJECTORY-AUDIT-<N>">` card **directly from what t
 
 ```xml
 <pino-action tag="TRAJECTORY-AUDIT-<N>" question="<1-line summary of the audit finding and key strategic fork>">
-  <evidence>Lean: <take|hold|against> <option> — <one-line reason citing seat convergence></evidence>
+  <evidence>Lean: <take|hold|against> <option> — <one-line reason citing seat convergence>
+  BL check (Neon High <short-id>): cut …; kept …</evidence>
   <option key="a" title="<convergent bet #1, ≤60 chars>" lean="take|hold|against" before="<today>" after="<after>"><Convergent bet #1 (N/5 seats, families) — scope + cheapest falsifier (0.0% clean-twin FP invariant)></option>
   <option key="b" title="<split bet #2, ≤60 chars>" lean="take|hold|against" before="<today>" after="<after>"><Distinct split bet #2 if seats diverged (M/5 seats) — scope + cheapest falsifier></option>
   <option key="c" title="Stay the course; snooze audit 24h" lean="take|hold|against" before="<today>" after="<after>">Stay the course: resume the next-council slate and snooze trajectory-audit for 24h</option>

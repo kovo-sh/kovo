@@ -80,7 +80,8 @@ node scripts/next-council-gate.mjs --record-proposal '{"id":"C<N>","topic":"<can
 
 ```xml
 <pino-action tag="NEXT-COUNCIL-<N>" context="<trigger + the number that fired it>" question="Execute the falsification-audited C<N> blueprint?">
-  <evidence><trigger evidence from the gate JSON>; leaseStatus=<…>; <antiFpNote></evidence>
+  <evidence><trigger evidence from the gate JSON>; leaseStatus=<…>; <antiFpNote>
+  BL check (Neon High <short-id>): cut …; kept …</evidence>
   <option key="a" title="Execute C<N> blueprint all at once" recommended>Execute C<N> <title> all at once (Wave 0 disjoint DAG → cutover → Exit Gate C<N> + autonomous $0 falsifiers & active-objective Flash verification)</option>
   <option key="b" title="Execute C<N> + seat runner-up council">Execute C<N> + auto-seat runner-up #2 <topic> in parallel (disjoint leases, within slot guards)</option>
   <option key="c" title="Snooze <topic> for 24h">Snooze <topic> for 24h</option>
