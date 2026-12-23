@@ -368,7 +368,8 @@ export const PROBE_BODY_REJECTS = {
 
 /** Probe write plus its host-recorded request headers (query-param / header field carriers). */
 type ProbeWrite = ProtocolExchange & {
-  readonly requestHeaders?: Readonly<Record<string, string>>
+  /** `null` = the host did not record the header plane (never equal to anything); absent = none sent. */
+  readonly requestHeaders?: Readonly<Record<string, string>> | null
 }
 
 /** R3-05: the canary rides the request target (raw or percent/`+`-decoded) or a header; malformed escapes fail closed. */
@@ -471,11 +472,15 @@ const sameBody = (a: ProbeWrite, b: ProbeWrite): boolean => {
   return x !== null && x === bodyText(b)
 }
 
-/** R3-05: the same request twice (raw target incl. query, body text and request headers). */
-export const sameRequest = (a: ProbeWrite, b: ProbeWrite): boolean =>
-  a.pathAndQuery === b.pathAndQuery &&
-  sameBody(a, b) &&
-  canonicalJson(a.requestHeaders ?? {}) === canonicalJson(b.requestHeaders ?? {})
+/** Header-plane identity; `null` when the host recorded no header plane (c60-81a80963da: never folded into `{}`). */
+const headersText = (ex: ProbeWrite): string | null =>
+  ex.requestHeaders === null ? null : canonicalJson(ex.requestHeaders ?? {})
+
+/** R3-05: the same request twice (raw target incl. query, body text and request headers); unrecorded headers never bind. */
+export const sameRequest = (a: ProbeWrite, b: ProbeWrite): boolean => {
+  const h = headersText(a)
+  return a.pathAndQuery === b.pathAndQuery && sameBody(a, b) && h !== null && h === headersText(b)
+}
 
 /**
  * `requestText` with every verbatim JSON-escaped occurrence of `v` folded to one marker (twin identity modulo a
@@ -483,12 +488,12 @@ export const sameRequest = (a: ProbeWrite, b: ProbeWrite): boolean =>
  */
 export function requestTextModulo(ex: ProbeWrite, v: string): string | null {
   const needle = JSON.stringify(v).slice(1, -1)
-  const parts = needle && bodyText(ex) !== null ? requestText(ex).split(needle) : []
+  const parts = needle && bodyText(ex) !== null && headersText(ex) !== null ? requestText(ex).split(needle) : []
   return parts.length > 1 ? parts.join('\u0002') : null
 }
 
-/** An unobserved body's identity: unique per exchange id, so two unobserved bodies never compare equal. */
-const unobservedBody = (ex: ProbeWrite): string => `\u0003${cleanStr(ex.exchangeId)}`
+/** An unobserved plane's identity: unique per exchange id, so two unobserved bodies / header planes never compare equal. */
+const unobserved = (ex: ProbeWrite): string => `\u0003${cleanStr(ex.exchangeId)}`
 
 /** Canonical request identity: origin, method, raw target incl. query, body text, headers, principal, credential. */
 export const requestText = (ex: ProbeWrite): string =>
@@ -496,8 +501,8 @@ export const requestText = (ex: ProbeWrite): string =>
     ex.origin,
     ex.method,
     ex.pathAndQuery,
-    bodyText(ex) ?? unobservedBody(ex),
-    canonicalJson(ex.requestHeaders ?? {}),
+    bodyText(ex) ?? unobserved(ex),
+    headersText(ex) ?? unobserved(ex),
     principal(ex),
     fingerprint(ex),
   ])
@@ -752,7 +757,7 @@ const starts = (xs: readonly ProtocolExchange[]): number[] => xs.map(x => x.star
 const ends = (xs: readonly ProtocolExchange[]): number[] => xs.map(x => x.endedAtMs as number)
 export const twinSignature = (xs: readonly ProtocolExchange[]): string =>
   xs
-    .map(x => `${principal(x)}\u0001${bodyText(x) ?? unobservedBody(x)}`)
+    .map(x => `${principal(x)}\u0001${bodyText(x) ?? unobserved(x)}`)
     .sort()
     .join('\u0000')
 

@@ -267,14 +267,16 @@ export type ControlVariation =
    * operation on it: method and body may differ (a pre-chain denied read of the object the terminal probe writes); a
    * body-addressed (GraphQL / RPC) operation binds its decoded operation and arguments at the caller, which owns the
    * sealed decoded request. `principal`: `same` binds the credential plane too; `other` is a cross-principal readback;
-   * `denied` is a pre-chain denied control of the probe's object (`control_subset`: anonymous, or the probe's own
-   * credential plane plus only attested carriers; never a swapped cookie or credential). `body` (c60-96d53360f6 G4): `same_method` binds a same-method control's body too (a one-shot REST write denied
+   * `denied` is a pre-chain denied control of the probe's object by the probe's own principal (`principal_subset`: the
+   * probe's own credential plane plus only attested carriers; never a swapped cookie or credential, and c60-81a80963da
+   * never anonymous beside a credentialed probe); `same_or_anonymous` is a same-principal or credential-free readback
+   * (`control_subset`). `body` (c60-96d53360f6 G4): `same_method` binds a same-method control's body too (a one-shot REST write denied
    * before the chain: a body field can select another object behind one target); `free` leaves it to the caller (a
    * readback, whose body-addressed read binds its arguments there).
    */
   | {
       readonly kind: 'any_operation'
-      readonly principal: 'same' | 'other' | 'denied'
+      readonly principal: 'same' | 'other' | 'denied' | 'same_or_anonymous'
       readonly body: 'same_method' | 'free'
     }
   /**
@@ -438,8 +440,9 @@ function targetHeadersMatch(
 /**
  * c60-fce987ea7f G1 / c60-96d53360f6: the credential plane of a non-denied pairing is the probe's own, every cookie pair
  * and credential header by exact value (a swapped `current_org` cookie beside the same session never binds); only a
- * cross-principal readback (`principal: 'other'`) binds its reader elsewhere, and a pre-chain denied control
- * (`principal: 'denied'`) is anonymous or the probe's own plane plus attested carriers (`control_subset`).
+ * cross-principal readback (`principal: 'other'`) binds its reader elsewhere, a pre-chain denied control
+ * (`principal: 'denied'`) is the probe's own plane plus attested carriers (`principal_subset`), and a
+ * `same_or_anonymous` readback is credential-free or that plane (`control_subset`).
  */
 function credentialsBind(
   probe: HeaderPlane,
@@ -448,7 +451,9 @@ function credentialsBind(
 ): boolean {
   if (varied.kind !== 'any_operation' || varied.principal === 'same')
     return credentialPlaneMatch(probe, control, 'identical')
-  if (varied.principal === 'denied') return credentialPlaneMatch(probe, control, 'control_subset')
+  if (varied.principal === 'denied') return credentialPlaneMatch(probe, control, 'principal_subset')
+  if (varied.principal === 'same_or_anonymous')
+    return credentialPlaneMatch(probe, control, 'control_subset')
   return true
 }
 
@@ -644,8 +649,8 @@ export function readbackPlanesBind(
 ): boolean {
   const [t, r] = entryPairPlanes(target, rb)
   const retargeted = { ...t, method: r.method, pathAndQuery: r.pathAndQuery, body: r.body }
-  // `denied` = `control_subset` over a readback plane with no attested headers: credential-free, or exactly the target's.
-  const reader = principal === 'same' ? 'denied' : 'other'
+  // `control_subset` over a readback plane with no attested headers: credential-free, or exactly the target's.
+  const reader = principal === 'same' ? 'same_or_anonymous' : 'other'
   return sameTargetExceptValue(retargeted, r, {
     kind: 'any_operation',
     principal: reader,
