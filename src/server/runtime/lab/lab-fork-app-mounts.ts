@@ -1,10 +1,13 @@
 /**
  * The mounts a fork owns in place of the live primary's (`layer: runtime`, shared by `lab-fork-router.ts` and
- * `lab-attach-fork.ts`). A unix socket connects through a read-only mount, and a host process can create one at any time,
- * so no live mount is ever shared, not even `readonly`: the fork launches with its own clone of each, where a copied
- * socket has no listener and a later one never appears.
+ * `lab-attach-fork.ts`). A unix socket connects through a read-only mount, and any writer (a container, or a host process
+ * behind a bind) can create one at any time, so the fork launches with its own clone of each mount, where a copied socket
+ * has no listener and a later one never appears.
  *
- *   - {@link cloneForkAppMounts}: a named or anonymous volume, or a host bind (a directory or one file), is copied under
+ *   - The one live mount shared, `readonly`: a named volume the primary holds read-only and no container on the engine
+ *     can write (`writerFreeVolumes`, `lab-fork-pg-mounts.ts`). Nothing can serve a socket there, and an unprivileged
+ *     copy of it would fail on content only its owner reads (a `0711` / `0400` secrets volume).
+ *   - {@link cloneForkAppMounts}: any other named or anonymous volume, or a host bind (a directory or one file), is copied under
  *     a subpath of a fresh volume, on the fork's relay image and owned by the fork user (`lab-fork-volume-clone.ts`): a
  *     root-owned source or a primary image without `cp` clones alike.
  *     A mount the primary holds read-only is `readonly` in the fork too.
@@ -14,6 +17,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import { posix } from 'node:path'
+import type { DbPlantExecutor } from './db-plant.ts'
 import { createForkCloneVolume, forgetAttachForkArtifact } from './lab-attach-fork-launch.ts'
 import type {
   AttachForkVolumeClone,
@@ -21,6 +25,8 @@ import type {
   AttachMount,
   ForkOwnMount,
 } from './lab-attach-fork-launch.ts'
+import { writerFreeVolumes } from './lab-fork-pg-mounts.ts'
+import { OWN_FORK_ROLES } from './lab-fork-pg-route.ts'
 import {
   copyMountIntoLabVolumeClone,
   mountCloneValue,
@@ -29,11 +35,16 @@ import {
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
 import type { LabPrimaryVolume } from './lab-runner-base.ts'
 
-/** Clones every one of `mounts` for one fork running as `forkUser`, appending each clone volume to `clones`. */
+/**
+ * The fork's own replacement of every one of `mounts`, for one fork running as `forkUser`: a writer-free read-only volume
+ * as itself, any other mount as a clone, whose volume is appended to `clones`.
+ */
 export async function cloneForkAppMounts(
-  io: AttachForkVolumeIo,
+  io: AttachForkVolumeIo & { readonly exec: DbPlantExecutor },
   input: {
     readonly runId: string
+    /** The live primary holding `mounts`: every other container on the engine is a possible writer. */
+    readonly primary: { readonly name: string; readonly id: string }
     readonly mounts: readonly AttachMount[]
     readonly forkUser: string
     /** The image whose `cp` copies every mount (the fork's relay image: always present, whatever the primary ships). */
@@ -42,9 +53,18 @@ export async function cloneForkAppMounts(
   clones: AttachForkVolumeClone[],
   signal: AbortSignal,
 ): Promise<ForkOwnMount[]> {
-  const { runId, forkUser: user, bindImage: imageName } = input
+  const { runId, primary, mounts, forkUser: user, bindImage: imageName } = input
+  const shareable = await writerFreeVolumes(io.exec, {
+    ...{ runId, primary, mounts, signal },
+    ownForkRoles: OWN_FORK_ROLES,
+    protectedIds: new Set([primary.id]),
+  })
   const own: ForkOwnMount[] = []
-  for (const live of input.mounts) {
+  for (const live of mounts) {
+    if (live.kind === 'volume' && live.readOnly && shareable.has(live.name)) {
+      own.push({ live, value: `type=volume,source=${live.name},target=${live.target},readonly` })
+      continue
+    }
     const volumeName = labDataVolumeName(runId, 'fork', randomBytes(4).toString('hex'))
     const into: LabPrimaryVolume = {
       kind: 'volume',

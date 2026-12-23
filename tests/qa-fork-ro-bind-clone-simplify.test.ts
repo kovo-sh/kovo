@@ -1,9 +1,10 @@
 /**
  * Fork mounts, one rule (hermetic, scripted engine CLI edge, real host inodes): a fork launches with its own clone of
- * every live mount, so no admission ever scans a host tree or reads the env for sockets.
+ * every live mount something could write, so no admission ever scans a host tree or reads the env for sockets.
  *
- * - `cloneForkAppMounts` copies a read-only host bind (one holding a socket) and a read-only volume into labelled
- *   per-fork volumes the fork mounts `readonly`; an engine-socket bind is the typed clone refusal, never mounted.
+ * - `cloneForkAppMounts` copies a read-only host bind (one holding a socket) into a labelled per-fork volume the fork
+ *   mounts `readonly`; a read-only volume nothing writes is mounted as is
+ *   (`p31-ro-named-volume-share-and-isolation.test.ts`); an engine-socket bind is the typed clone refusal, never mounted.
  * - `readmitIsolatedFork` re-inspects the primary: a stack recreated with its `:ro` mount turned `rw` (in place or under
  *   a new id), or whose primary is gone or unreadable, refuses the fork; an unchanged one holds.
  */
@@ -76,7 +77,7 @@ function harness(t: TestContext, mountArgs: readonly string[]) {
   return { state, engine, calls, io, input }
 }
 
-test('read-only binds and volumes are cloned into per-fork volumes, mounted readonly', async t => {
+test('a read-only bind is cloned into a per-fork volume; a writer-free read-only volume is shared; both readonly', async t => {
   const dir = scratch(t)
   mkdirSync(join(dir, 'sub'))
   writeFileSync(join(dir, 'sub', 'app.conf'), 'x=1\n')
@@ -93,7 +94,7 @@ test('read-only binds and volumes are cloned into per-fork volumes, mounted read
     peers: [],
   })
   const clones: AttachForkVolumeClone[] = []
-  const app = { runId: RUN, forkUser: '1000:1000', bindImage: 'kovo-relay:local' }
+  const app = { runId: RUN, primary: PRIMARY, forkUser: '1000:1000', bindImage: 'kovo-relay:local' }
   const own = await cloneForkAppMounts(
     h.io,
     { ...app, mounts: h.input.primaryMounts },
@@ -101,18 +102,19 @@ test('read-only binds and volumes are cloned into per-fork volumes, mounted read
     signal(),
   )
   const names = clones.map(c => c.volume.volumeName)
-  assert.equal(new Set(names).size, 2)
+  assert.equal(names.length, 1)
   assert.deepEqual(h.engine.volumes, names)
   assert.deepEqual(
     own.map(o => o.value),
-    names.map(
-      (n, at) => `type=volume,source=${n},target=${targets[at]},volume-subpath=kovo-clone,readonly`,
-    ),
+    [
+      `type=volume,source=${names[0]},target=/srv/run,volume-subpath=kovo-clone,readonly`,
+      'type=volume,source=app-a_assets,target=/srv/assets,readonly',
+    ],
   )
   const helpers = h.calls.filter(a => a[0] === 'run')
   assert.deepEqual(
     helpers.map(a => flagValues(a, '--mount')[0]),
-    sources.map(s => `${s},target=/kovo-baseline,readonly`),
+    [`type=bind,source=${dir},target=/kovo-baseline,readonly`],
   )
 })
 
@@ -120,7 +122,7 @@ test('an engine-socket bind is the typed clone refusal: no helper ever mounts it
   const sock = '/var/run/docker.sock'
   const h = harness(t, [])
   const mounts = [{ kind: 'bind', source: sock, target: sock, readOnly: true }] as const
-  const app = { runId: RUN, forkUser: '1000:1000', bindImage: 'kovo-relay:local' }
+  const app = { runId: RUN, primary: PRIMARY, forkUser: '1000:1000', bindImage: 'kovo-relay:local' }
   await assert.rejects(
     cloneForkAppMounts(h.io, { ...app, mounts }, [], signal()),
     (err: unknown) =>

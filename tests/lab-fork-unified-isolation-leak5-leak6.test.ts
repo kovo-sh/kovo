@@ -7,7 +7,8 @@
  *   attached SQLite fork runs only on its own `--internal`, IPv6-less bridge behind a one-way ingress relay, carries
  *   this run's own relays, and is `fork_peers_unreachable` beside an unattested live peer on ANY network of the primary.
  * - Primary mounts: every mount of the live primary (volume, anonymous `VOLUME`, host bind; read-only included) is the
- *   fork's own clone on both launch paths, never a `readonly` share (a unix socket connects through one).
+ *   fork's own clone on both launch paths, never a `readonly` share (a unix socket connects through one), but a named
+ *   volume the primary holds read-only and no container writes: that one is mounted as is, `readonly`.
  * - Refused `db_env_unrewritable`, whatever the universe's engine: a packaged or host socket dir, a bind on an engine on
  *   another host, a read-only mount the primary writes elsewhere, a mount shared with a stopped container (also when it appears under a pre-warmed standby).
  * - FS sentinel: an armed run's shared `<hostDir>/write` bind (writable in every live service) is swapped for a private
@@ -454,16 +455,22 @@ function cloneOf(calls: readonly string[][], source: string): string {
   return into.split(',')[1]?.slice('source='.length) ?? ''
 }
 
-test('every mount of the primary is a clone on both paths, readonly where the primary holds it so', async t => {
+/** No copy helper ever mounted live volume `source`. */
+const assertNeverCopied = (calls: readonly string[][], source: string): void =>
+  assert.ok(!calls.some(a => a.includes('cp') && a.some(v => v.includes(`source=${source},`))))
+
+test('every mount but a writer-free read-only volume is a clone on both paths, readonly where the primary holds it so', async t => {
   const dir = hostDir(t)
   const file = join(dir, 'sub', 'app.conf')
   // `/app/run` holds the primary's own socket at a non-packaged path; any share of it would still connect.
   const socketVolume = 'type=volume,source=app-a_run'
   const anonymous = `type=volume,source=${'e'.repeat(64)}`
   const readOnly = `type=bind,source=${dir},target=/app/static,readonly`
+  const secrets = 'type=volume,source=app-a_secrets,target=/run/keys,readonly'
   const b = await booted(t, {
     mountArgs: [
       ...['--mount', `${socketVolume},target=/app/run`, '--mount', readOnly],
+      ...['--mount', secrets],
       ...['--tmpfs', '/run/app:rw'],
     ],
   })
@@ -478,7 +485,9 @@ test('every mount of the primary is a clone on both paths, readonly where the pr
     `type=volume,source=${cloneOf(b.calls, `type=volume,source=${VOLUME.volumeName}`)},target=/app/data`,
     `type=volume,source=${cloneOf(b.calls, socketVolume)},target=/app/run,volume-subpath=kovo-clone`,
     staticClone(b.calls),
+    secrets,
   ])
+  assertNeverCopied(b.calls, 'app-a_secrets')
   await forked.fork.dispose()
   assert.deepEqual(
     [...b.engine.removedVolumes].sort(),
@@ -499,6 +508,7 @@ test('every mount of the primary is a clone on both paths, readonly where the pr
         RW: true,
       },
       { Type: 'bind', Source: dir, Destination: '/app/static', RW: false },
+      { Type: 'volume', Name: 'app-a_secrets', Destination: '/run/keys', RW: false },
     ],
   })
   const attachedFork = await a.fork()
@@ -517,7 +527,9 @@ test('every mount of the primary is a clone on both paths, readonly where the pr
     own(`type=bind,source=${other}`, '/app/uploads'),
     own(`type=bind,source=${join(other, 'sub', 'app.conf')}`, '/etc/app.conf'),
     staticClone(a.calls),
+    secrets,
   ])
+  assertNeverCopied(a.calls, 'app-a_secrets')
   assert.ok(existsSync(file))
   await attachedFork.fork.dispose()
   assert.deepEqual([...a.engine.removedVolumes].sort(), [...a.engine.volumes].sort())

@@ -4,7 +4,8 @@
  *
  * - Every named volume of the primary (`/app/var`: cache / sessions) is cloned write-ahead into a per-fork
  *   labelled volume (copied read-only from the live volume, as the fork user) and mounted with the
- *   primary's own access; the live volume is never mounted. A host bind (`/app/config`) is cloned likewise.
+ *   primary's own access; the live volume is never mounted. A host bind (`/app/config`) is cloned likewise. A read-only
+ *   volume no container writes (`/app/public/assets`) is mounted as is, `readonly`, never copied.
  * - Every primary tmpfs (`HostConfig.Tmpfs` and a `Mounts` `Type: tmpfs` entry) is the fork's own `--tmpfs`, its
  *   `suid` / `dev` options stripped and `nosuid,nodev` set.
  * - `waitForForkHealthOrExit`: a fork container reporting `Running: false` fails the launch in well under its 30s
@@ -176,7 +177,7 @@ async function health(t: TestContext, status: number): Promise<number> {
   ).port
 }
 
-test("attach fork clones every app volume and bind with the primary's access, preserves every tmpfs", async t => {
+test("attach fork clones every writable app volume and bind with the primary's access, preserves every tmpfs", async t => {
   const engine = fakeEngine(await health(t, 200))
   const h = harness(t, engine, 3_000)
   const outcome = await h.router.portFor('run-rw', ORIGIN).fork(AbortSignal.timeout(4_000))
@@ -208,9 +209,14 @@ test("attach fork clones every app volume and bind with the primary's access, pr
   const bindClone = bindInto.split(',')[1]?.slice('source='.length) ?? ''
   assert.deepEqual(flagValues(run, '--mount'), [
     `type=volume,source=${clone},target=/app/var,volume-subpath=kovo-clone`,
-    `type=volume,source=${appCloneOf(engine.calls, 'app-a_assets').name},target=/app/public/assets,volume-subpath=kovo-clone,readonly`,
+    'type=volume,source=app-a_assets,target=/app/public/assets,readonly',
     `type=volume,source=${bindClone},target=/app/config,volume-subpath=kovo-clone`,
   ])
+  assert.deepEqual(
+    engine.calls.filter(a => a[0] === 'run' && a.some(v => v.includes('source=app-a_assets,'))),
+    [run],
+    'no helper copies the writer-free read-only volume',
+  )
   assert.ok(engine.pg.volumes.includes(bindClone))
   assert.ok(
     !run.some(a => a.includes('source=app-a_var,')),

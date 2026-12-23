@@ -8,7 +8,7 @@
  *   - Run argv: the volume clone replaces the live volume's `--mount` exactly once ({@link forkVolumeMountArgs}),
  *     so the fork never mounts the live data volume; every other mount of the primary (its private cache / session /
  *     var volumes, anonymous image `VOLUME`s, host binds) is the fork's own clone (`lab-fork-app-mounts.ts`), `readonly`
- *     where the primary holds it read-only; every primary
+ *     where the primary holds it read-only (a read-only volume with no writer is itself, `readonly`); every primary
  *     tmpfs is the fork's own fresh `--tmpfs` ({@link attachTmpfsMounts}, `nosuid,nodev`); a Postgres fork joins
  *     only its own bridge, unpublished.
  *     The fork runs under the same bounded memory / CPU / PIDs limits as a lab primary
@@ -59,7 +59,7 @@ export type AttachMount =
       readonly readOnly: boolean
     }
 
-/** One live mount and the `--mount` value a fork launches with instead. */
+/** One live mount and the `--mount` value a fork launches with for it (its clone, or a writer-free volume itself). */
 export interface ForkOwnMount {
   readonly live: AttachMount
   readonly value: string
@@ -72,7 +72,7 @@ export function isSameMount(a: AttachMount, b: AttachMount): boolean {
   return b.kind === 'bind' && a.source === b.source
 }
 
-/** The fork's own `--mount` value for live mount `live` (throws when nothing replaces it: never shared). */
+/** The fork's own `--mount` value for live mount `live` (throws when none was decided: never shared by default). */
 export function ownMountFor(own: readonly ForkOwnMount[], live: AttachMount): string {
   const found = own.find(o => isSameMount(o.live, live))
   if (found !== undefined) return found.value

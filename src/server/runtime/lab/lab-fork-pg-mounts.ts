@@ -17,7 +17,8 @@
  * (`docker ps --all` + `docker inspect`: a stopped container can start at any time), whatever its env or network: a
  * sidecar on `network_mode: none` serving a live server's socket in a writable volume the primary also mounts reaches
  * that server as surely as the server itself. {@link primaryMountDrift} re-inspects the primary itself, so every other
- * check weighs the mounts it holds now.
+ * check weighs the mounts it holds now. {@link writerFreeVolumes} reads the same facts for the one live mount a fork may
+ * share: a named volume the primary holds read-only and nothing on the engine can write.
  *
  * A container can vanish after its mounts were attested, taking its volumes along: {@link hasSharedPgMount} drops a
  * volume the engine answers `no such volume` for only when it came from an unprotected container a fresh `ps --all` no
@@ -362,6 +363,46 @@ export async function otherContainerMounts(
     signal.throwIfAborted()
     return { kind: 'unattested', detail: errDetail(err) }
   }
+}
+
+/**
+ * The names of the volumes among the primary's `mounts` a fork may mount live, `readonly`: held read-only by every
+ * container on the engine, running or stopped ({@link otherContainerMounts}), and by the primary itself. A live writer
+ * could serve a unix socket in the volume or change it under the fork. A bind-backed local volume (`o=bind`) is a host
+ * bind by another name, and a volume the engine cannot attest is unknown: neither is ever listed. When the engine cannot
+ * attest every container's mounts the answer is empty (the caller clones). An abort still rejects.
+ */
+export async function writerFreeVolumes(
+  exec: DbPlantExecutor,
+  input: OtherContainerMountsInput & { readonly mounts: readonly AttachMount[] },
+): Promise<ReadonlySet<string>> {
+  const { mounts, signal } = input
+  const free = new Set<string>()
+  const names = new Set(
+    mounts.flatMap(m => (m.kind === 'volume' && m.readOnly && m.name !== '' ? [m.name] : [])),
+  )
+  if (names.size === 0) return free
+  const others = await otherContainerMounts(exec, input)
+  if (others.kind === 'unattested') {
+    console.warn(`[lab] fork clones its read-only volumes: ${others.detail}`)
+    return free
+  }
+  const written = new Set(
+    [...mounts, ...others.mounts.map(other => other.mount)].flatMap(m =>
+      m.kind === 'volume' && !m.readOnly ? [m.name] : [],
+    ),
+  )
+  for (const name of names) {
+    if (written.has(name)) continue
+    try {
+      const volume = await inspectVolume(exec, name, signal)
+      if (volume.kind === 'local' && volume.device === 'none') free.add(name)
+    } catch (err) {
+      signal.throwIfAborted()
+      console.warn(`[lab] fork clones volume ${name}: ${errDetail(err)}`)
+    }
+  }
+  return free
 }
 
 /**
