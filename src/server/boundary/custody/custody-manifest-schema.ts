@@ -12,6 +12,8 @@ const CUSTODY_TUPLE = z.strictObject({
   method: z.string().regex(/^[A-Z]+$/),
   path: z.string().startsWith('/'),
 })
+/** `MintedPersonaSession.issuedHeaders`: origin -> header name -> value. */
+export const ISSUED_HEADERS = z.record(CUSTODY_ORIGIN, z.record(z.string(), z.string()))
 export const CUSTODY_MANIFEST = z.strictObject({
   v: z.literal(1),
   capturedAt: z.number().int().nonnegative(),

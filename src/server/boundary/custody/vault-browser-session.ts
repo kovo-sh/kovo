@@ -523,6 +523,7 @@ export function writePersonaSessionFile(
     ...(bundle ? { bundle } : {}),
     // Login-capture custody: `readVerifiedSessionFile` -> `resolveRunPersonas` -> run custody facts read it back.
     ...(session.custodyManifest ? { custodyManifest: session.custodyManifest } : {}),
+    ...(session.issuedHeaders ? { issuedHeaders: session.issuedHeaders } : {}),
     updatedAt: Date.now(),
   }
 

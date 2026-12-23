@@ -12,6 +12,8 @@ import { type HostRuntime, liveHostRuntime } from '../src/server/core/fx/host-ru
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type {
   BrokerWebsocketRequest,
   BrokerWebsocketResult,
@@ -77,8 +79,13 @@ interface SiblingPlan {
 
 const ANON_PLAN: SiblingPlan = { persona: null, headers: { 'x-ref': `r-${SECRET}` } }
 
-type GrantPersonas = ReadonlyMap<string, { readonly tenantRef: string; readonly privilege: string }>
-const PERSONAS: GrantPersonas = new Map([['alice', { tenantRef: 't1', privilege: 'member' }]])
+type GrantPersonas = NonNullable<Grant['personas']>
+const ALICE: ResolvedPersona = {
+  ...{ id: 'p-alice', handle: 'alice', roleLabel: 'Member', tenantRef: 't1', privilege: 'member' },
+  ...{ originAllowlist: [ORIGIN], authKind: 'cookie', headerName: null },
+  ...{ secret: `sid=${SECRET}`, canaryMarkers: [] },
+}
+const PERSONAS: GrantPersonas = new Map([['alice', ALICE]])
 
 function siblingTransport(
   factLog: HostFactLog,
@@ -297,12 +304,12 @@ describe('live-egress kovo.ws hops bound by dispatch order', () => {
     )
     assert.equal(runtime.pendingTimers(), 0)
     /** Admits the persona, then throws where the custody is composed: no conversation promise exists yet. */
-    class ThrowingPersonas extends Map<string, { tenantRef: string; privilege: string }> {
+    class ThrowingPersonas extends Map<string, ResolvedPersona> {
       override get(): never {
         throw new Error('custody lookup failed')
       }
     }
-    const throwing = new ThrowingPersonas(PERSONAS)
+    const throwing = new ThrowingPersonas([['alice', ALICE]])
     await assert.rejects(
       siblingTransport(new HostFactLog(), served, plan, runtime, throwing)('run-ws-sibling:ws:9'),
       /custody lookup failed/,

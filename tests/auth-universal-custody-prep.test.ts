@@ -854,6 +854,7 @@ test('browser login on a single-page identifier+password form sends exactly one 
       emailCode: { kind: 'none' },
       vendorRoutes: { kind: 'none' },
     },
+    { issuedOn: () => [], withdraw: () => {} },
     undefined,
     null,
     false,
