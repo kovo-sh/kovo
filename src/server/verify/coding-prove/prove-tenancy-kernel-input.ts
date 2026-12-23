@@ -73,6 +73,8 @@ export interface TenancyKernelInput {
 /** The settlement's bound owner hops a round's binding claims are taken over (the ledger re-checks each one). */
 export interface TenancyBindingHops {
   readonly victimCanary: string
+  /** The settlement's bound probe (DB-BINDING S2: the owner-create span the ledger claims is the one sealed for it). */
+  readonly probe: { readonly exchangeId: string }
   readonly victimSetup: RecordedRoundExchange | undefined
   readonly beforeRead: RecordedRoundExchange | undefined
   readonly afterRead: RecordedRoundExchange | undefined
@@ -91,7 +93,7 @@ export function tenancyBindingLedgerOf(
   state: RoundState,
   hops: TenancyBindingHops,
 ): SealedHostBindingLedger {
-  const { victimCanary, victimSetup, beforeRead, afterRead } = hops
+  const { victimCanary, probe, victimSetup, beforeRead, afterRead } = hops
   const personas = [...core.personaMap.values()]
   const claims: BindingObservationClaim[] = []
   if (victimSetup) {
@@ -103,8 +105,8 @@ export function tenancyBindingLedgerOf(
     claims.push(...containmentChainClaims(state.exchanges, victimSetup))
     // OB R6: the owner create's list creation bracket (the graph's `list_bracket_created` origin).
     claims.push(...bracketSpanClaims(state.exchanges, victimSetup, victimCanary))
-    // DB-BINDING S2: the host's sealed DB span of the owner create (after its `owner_create`, which it cites).
-    claims.push(...dbCreateSpanClaims(state))
+    // DB-BINDING S2: the host's DB span sealed for the bound probe (after its `owner_create`, which it cites).
+    claims.push(...dbCreateSpanClaims(core, state, probe))
   }
   const plantedReadback = victimSetup ?? beforeRead
   const planted = personas.some(p => (p.seedRows ?? []).some(r => r.plaintext === victimCanary))

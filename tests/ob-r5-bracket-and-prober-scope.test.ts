@@ -129,6 +129,7 @@ function hostLedger(hops: readonly Hop[]) {
   const core = testProveHostCore({ personas: ['alice', 'bob'].map(personaOf) })
   return tenancyBindingLedgerOf(core, state, {
     victimCanary: CANARY,
+    probe: { exchangeId: 'no-db-span-probe' },
     victimSetup: exchanges[1],
     beforeRead: undefined,
     afterRead: undefined,
@@ -464,6 +465,7 @@ function liveLedgerOf(c: CorpusCase): SealedHostBindingLedger {
   const setup = exchanges.find(x => x.exchangeId === 'setup')
   const hops = {
     victimCanary: E2E_CANARY,
+    probe: { exchangeId: 'no-db-span-probe' },
     victimSetup: setup,
     beforeRead: undefined,
     afterRead: undefined,

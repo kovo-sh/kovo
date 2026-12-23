@@ -157,7 +157,7 @@ describe('E1: multi-hop walked LiveOwnershipProof', () => {
 
 describe('E2: typed AmbiguousCause on locateDbCanaries (strictly fail-closed)', () => {
   const locate = (files: readonly string[], plaintext: string) =>
-    locateDbCanaries(files.map(plantOf), [{ owner: 'bob', plaintext }], CTX, signal())
+    locateDbCanaries(files.map(plantOf), [{ owner: 'bob', plaintext }], CTX, signal(), 'one')
   const ambiguous = (cause: string) => [{ kind: 'refused', reason: 'row_ambiguous', cause }]
 
   it('CE-12: a 0-FK audit copy beside the walked-owned row stays refused as owned_plus_no_fk_copy', async () => {

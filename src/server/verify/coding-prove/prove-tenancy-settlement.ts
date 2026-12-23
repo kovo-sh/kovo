@@ -494,6 +494,7 @@ async function settleSecondaryFk(
   const hop = (id: string | undefined) => state.exchanges.find(e => e.exchangeId === id)
   const bindingLedger = tenancyBindingLedgerOf(core, state, {
     victimCanary: planned.victimCanary,
+    probe: plan.probe,
     victimSetup: hop(planned.victimSetupExchange?.exchangeId),
     beforeRead: hop(planned.beforeReadExchange?.exchangeId),
     afterRead: hop(planned.afterReadExchange?.exchangeId),

@@ -540,13 +540,22 @@ async function hitsIn(
   return { hits, unkeyed }
 }
 
-/** A request pick as a canary location: a hit names its row only when it holds the canary in exactly one cell. */
-function locationOf(pick: RequestPick<CanaryHitVerdict>): CanaryLocation {
+/**
+ * How many of one row's cells may hold a canary for the row to be named: `one` (every sibling bracket: exactly one cell),
+ * or `any_in_one_row` (the owner-create span only: ONE fresh row may carry its canary in several cells, e.g. a title and
+ * a body; several rows still refuse). The kernel re-judges the row either way (`attestDbOwnerCreate`).
+ */
+export type CanaryCellPolicy = 'one' | 'any_in_one_row'
+
+/** A request pick as a canary location: a hit names its row only when its cells hold the canary as `cells` admits. */
+function locationOf(pick: RequestPick<CanaryHitVerdict>, cells: CanaryCellPolicy): CanaryLocation {
   switch (pick.kind) {
-    case 'hit':
-      return pick.hit.verdict.cellsHolding === 1
+    case 'hit': {
+      const held = pick.hit.verdict.cellsHolding
+      return held === 1 || (cells === 'any_in_one_row' && held > 1)
         ? { kind: 'row', table: pick.hit.ref.table, pk: pick.hit.ref.pk }
         : { kind: 'refused', reason: 'row_ambiguous', cause: 'multiple_cells' }
+    }
     case 'absent':
       return { kind: 'refused', reason: 'row_absent' }
     case 'unkeyed':
@@ -565,7 +574,8 @@ function locationOf(pick: RequestPick<CanaryHitVerdict>): CanaryLocation {
  * `owned_plus_no_fk_copy`, CE-12). Rows in several databases are ambiguous (`multiple_databases`).
  * Every database is scanned once for ALL tokens
  * (`scanPlant`, in parallel), so every token is still searched across every text / JSON column of every table of every
- * reachable database. `knownGraphs` (aligned with `plants`) are catalogs the caller already introspected on those plants.
+ * reachable database. `cells` (`CanaryCellPolicy`) names how many of the one row's cells may hold it. `knownGraphs`
+ * (aligned with `plants`) are catalogs the caller already introspected on those plants.
  * Throws on a read failure (the port refuses).
  */
 export async function locateDbCanaries(
@@ -573,6 +583,7 @@ export async function locateDbCanaries(
   canaries: readonly DbCanary[],
   ownershipContext: DbSnapshotOwnershipContext,
   signal: AbortSignal,
+  cells: CanaryCellPolicy,
   knownGraphs?: readonly (DbSchemaGraph | undefined)[],
 ): Promise<CanaryLocation[]> {
   const tokenOf = canaries.map(c => canaryTokenOf(c.plaintext))
@@ -611,7 +622,7 @@ export async function locateDbCanaries(
     const pick = await requestVerdict(db.hits, db.unkeyed, v => v.standing, {
       kind: 'fk_dominance_only',
     })
-    out.push(locationOf(pick))
+    out.push(locationOf(pick, cells))
   }
   return out
 }
@@ -625,38 +636,6 @@ export type DbKeyScan =
   | { readonly kind: 'complete'; readonly keys: ReadonlyMap<string, ReadonlySet<string>> }
   | { readonly kind: 'refused'; readonly reason: string }
   | { readonly kind: 'truncated'; readonly cause: 'read_aborted' | 'count_mismatch' }
-
-/** One batched keys-only scan of every single-key table of `graph` (see {@link DbKeyScan}); never throws. */
-async function scanSinglePkKeys(
-  plant: DbPlant,
-  graph: DbSchemaGraph,
-  signal: AbortSignal,
-): Promise<DbKeyScan> {
-  const scans = [...graph.tables.keys()].sort(byText).flatMap(table => {
-    const key = singlePkOf(graph, table)
-    return key === null ? [] : [{ table, columns: [key] as [string] }]
-  })
-  try {
-    const outs = await plant.scanRows(scans, signal)
-    if (outs.length !== scans.length) return { kind: 'truncated', cause: 'count_mismatch' }
-    const keys = new Map<string, ReadonlySet<string>>()
-    for (const [i, scan] of scans.entries()) {
-      const out = outs[i]!
-      if (out.kind === 'refused') return { kind: 'refused', reason: `${out.reason}:${scan.table}` }
-      const held = new Set<string>()
-      for (const [pk] of out.rows) {
-        if (pk === null || pk === undefined || held.has(pk))
-          return { kind: 'refused', reason: `row_unkeyed:${scan.table}` }
-        held.add(pk)
-      }
-      keys.set(scan.table, held)
-    }
-    return { kind: 'complete', keys }
-  } catch (err) {
-    if (signal.aborted) return { kind: 'truncated', cause: 'read_aborted' }
-    return { kind: 'refused', reason: `read_failed: ${errText(err)}` }
-  }
-}
 
 /**
  * DB-BINDING S2: the owner-create span's pre-create read, taken right before the owner's create reaches the wire: the
@@ -675,75 +654,22 @@ export type DbCreatePreRead =
     }
   | Exclude<DbKeyScan, { readonly kind: 'complete' }>
 
-/** The pre-create read of `canary`'s ONE lab database (see {@link DbCreatePreRead}). */
-export async function captureCreatePreSnapshot(
-  plant: DbPlant,
-  canary: DbCanary,
-  ownershipContext: DbSnapshotOwnershipContext,
-  signal: AbortSignal,
-  knownGraph: DbSchemaGraph,
-): Promise<DbCreatePreRead> {
-  try {
-    const [where] = await locateDbCanaries([plant], [canary], ownershipContext, signal, [
-      knownGraph,
-    ])
-    if (where?.kind !== 'refused' || where.reason !== 'row_absent')
-      return {
-        kind: 'refused',
-        reason: `canary_not_absent:${where?.kind === 'row' ? 'row' : (where?.reason ?? 'none')}`,
-      }
-    const resolution = await resolveLiveRowOwnership(
-      plant,
-      ownershipContext.personas,
-      signal,
-      knownGraph,
-    )
-    const scan = await scanSinglePkKeys(plant, resolution.graph, signal)
-    if (scan.kind !== 'complete') return scan
-    return {
-      kind: 'complete',
-      ownershipDigest: resolution.ownershipDigest,
-      partyIdentityRows: resolution.partyIdentityRows,
-      unresolvedParties: resolution.unresolvedParties,
-      keys: scan.keys,
-    }
-  } catch (err) {
-    if (signal.aborted) return { kind: 'truncated', cause: 'read_aborted' }
-    return { kind: 'refused', reason: `ownership_unresolved: ${errText(err)}` }
-  }
-}
-
 /**
  * DB-BINDING S2: the owner-create span's post-create read, taken the moment the owner's create lands, on the SAME one lab
- * database as its pre read: where the create's canary sits (`locateDbCanaries`; the span arms only on one `row`) and
- * every single-key table's keys (`scanSinglePkKeys`, host-side only), so one locate per create, never a second
+ * database as its pre read: where the create's canary sits (`locateDbCanaries` under `any_in_one_row`: one fresh row may
+ * hold it in several cells; the span arms only on one `row`), then that row's table's keys and the row's key in every
+ * other single-key table (`scanCreatedRowKeys`, host-side only), so one locate per create, never a second
  * cross-database one. Never throws.
  */
 export type DbCreatePostRead =
   | {
       readonly kind: 'complete'
-      readonly location: CanaryLocation
+      readonly location: Extract<CanaryLocation, { readonly kind: 'row' }>
       readonly keys: ReadonlyMap<string, ReadonlySet<string>>
     }
+  /** The canary sits in no ONE row: no key is scanned (zero wasted reads on a refused location). */
+  | {
+      readonly kind: 'unlocated'
+      readonly location: Exclude<CanaryLocation, { readonly kind: 'row' }>
+    }
   | Exclude<DbKeyScan, { readonly kind: 'complete' }>
-
-/** The post-create read of `canary`'s ONE lab database (see {@link DbCreatePostRead}). */
-export async function captureCreatePostSnapshot(
-  plant: DbPlant,
-  canary: DbCanary,
-  ownershipContext: DbSnapshotOwnershipContext,
-  signal: AbortSignal,
-  knownGraph: DbSchemaGraph,
-): Promise<DbCreatePostRead> {
-  try {
-    const [location] = await locateDbCanaries([plant], [canary], ownershipContext, signal, [
-      knownGraph,
-    ])
-    if (location === undefined) return { kind: 'truncated', cause: 'count_mismatch' }
-    const scan = await scanSinglePkKeys(plant, knownGraph, signal)
-    return scan.kind === 'complete' ? { kind: 'complete', location, keys: scan.keys } : scan
-  } catch (err) {
-    if (signal.aborted) return { kind: 'truncated', cause: 'read_aborted' }
-    return { kind: 'refused', reason: `locate_failed: ${errText(err)}` }
-  }
-}
