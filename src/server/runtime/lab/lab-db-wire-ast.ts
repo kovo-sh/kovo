@@ -143,8 +143,7 @@ class Skeleton {
     const [open, value, close, comma, ...row] = this.tokens.slice(-7)
     const sameRow = row.length === 3 && row[0] === open && row[1] === value && row[2] === close
     const isValue = value === LITERAL || value === BOUND
-    if (sameRow && open === '(' && close === ')' && comma === ',' && isValue)
-      this.tokens.splice(-4)
+    if (sameRow && open === '(' && close === ')' && comma === ',' && isValue) this.tokens.splice(-4)
   }
 }
 
