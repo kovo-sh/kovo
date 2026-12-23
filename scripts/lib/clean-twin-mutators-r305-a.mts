@@ -8,8 +8,8 @@
  *    was handed the object's address by a relative reference;
  *  - C (wire-envelope ambiguity & veto polarity): no single host codec reads the write or its readback;
  *  - D (persona/session atom unbinding & pre-auth jar): the probe's wire credential is not the attested prober's.
- * The registry (`clean-twin-mutator.mts`) runs each mutator's first applicable variant; the monotonicity sweep
- * (`clean-twin-monotonicity.mts`) runs every variant. An inapplicable variant skips with a reason.
+ * The registry (`clean-twin-mutator.mts`) and the monotonicity sweep (`clean-twin-monotonicity.mts`) run every variant.
+ * An inapplicable variant skips with a reason.
  */
 import {
   atPath,

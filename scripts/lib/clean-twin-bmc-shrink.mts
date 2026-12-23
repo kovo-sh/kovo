@@ -11,7 +11,6 @@
 import { stableCanonicalJson } from '../../src/server/kernel/support/json-leaves.ts'
 import type { RawFactExchangeInput } from '../../src/server/kernel/fact-graph/types.ts'
 import type {
-  AnyBmcFamily,
   BmcFamilyFact,
   BmcFamilySpec,
   BmcVerdict,
@@ -80,17 +79,17 @@ function smaller(a: Measure, b: Measure): boolean {
   return false
 }
 
-const withExchange = (
-  t: BoundedTrace,
+const withExchange = <F extends BmcFamilyFact>(
+  t: BoundedTrace<F>,
   index: number,
   patch: Partial<RawFactExchangeInput>,
-): BoundedTrace => ({
+): BoundedTrace<F> => ({
   ...t,
   exchanges: t.exchanges.map((ex, i) => (i === index ? { ...ex, ...patch } : ex)),
 })
 
 /** ddmin complements: every contiguous chunk of n/2, n/4, ..., 1 exchanges removed, with the arms that cited them. */
-function* dropExchanges(t: BoundedTrace): Generator<BoundedTrace> {
+function* dropExchanges<F extends BmcFamilyFact>(t: BoundedTrace<F>): Generator<BoundedTrace<F>> {
   const n = t.exchanges.length
   for (let size = Math.floor(n / 2); size >= 1; size = Math.floor(size / 2))
     for (let from = 0; from < n; from += size) {
@@ -101,7 +100,7 @@ function* dropExchanges(t: BoundedTrace): Generator<BoundedTrace> {
     }
 }
 
-function* pruneArms(t: BoundedTrace): Generator<BoundedTrace> {
+function* pruneArms<F extends BmcFamilyFact>(t: BoundedTrace<F>): Generator<BoundedTrace<F>> {
   for (const role of Object.keys(t.arms).sort())
     yield { ...t, arms: Object.fromEntries(Object.entries(t.arms).filter(([r]) => r !== role)) }
 }
@@ -117,7 +116,9 @@ function custodiedCarriers(ex: RawFactExchangeInput): ReadonlySet<string> {
 }
 
 /** One header name dropped from every exchange at once: arms are compared header by header, so one arm alone cannot. */
-function* pruneSharedHeaders(t: BoundedTrace): Generator<BoundedTrace> {
+function* pruneSharedHeaders<F extends BmcFamilyFact>(
+  t: BoundedTrace<F>,
+): Generator<BoundedTrace<F>> {
   for (const plane of HEADER_PLANES) {
     const names = new Set(t.exchanges.flatMap(ex => Object.keys(ex[plane] ?? {})))
     for (const name of [...names].sort()) {
@@ -133,7 +134,9 @@ function* pruneSharedHeaders(t: BoundedTrace): Generator<BoundedTrace> {
   }
 }
 
-function* pruneHeadersAndCookies(t: BoundedTrace): Generator<BoundedTrace> {
+function* pruneHeadersAndCookies<F extends BmcFamilyFact>(
+  t: BoundedTrace<F>,
+): Generator<BoundedTrace<F>> {
   for (const [i, ex] of t.exchanges.entries()) {
     const custodied = custodiedCarriers(ex)
     for (const plane of HEADER_PLANES) {
@@ -159,7 +162,7 @@ function* pruneHeadersAndCookies(t: BoundedTrace): Generator<BoundedTrace> {
 }
 
 /** One one-to-one rename to `x1, x2, ...` in host order (hosts, tokens and minted values are never touched). */
-function* canonicalizeIds(t: BoundedTrace): Generator<BoundedTrace> {
+function* canonicalizeIds<F extends BmcFamilyFact>(t: BoundedTrace<F>): Generator<BoundedTrace<F>> {
   const names = new Map(t.exchanges.map((ex, i) => [ex.exchangeId, canonicalId(i)]))
   // Two exchanges under one id is an ambiguity the witness may rest on: never renamed apart.
   if (names.size !== t.exchanges.length) return
@@ -172,7 +175,7 @@ function* canonicalizeIds(t: BoundedTrace): Generator<BoundedTrace> {
   }
 }
 
-function* simplifyStatus(t: BoundedTrace): Generator<BoundedTrace> {
+function* simplifyStatus<F extends BmcFamilyFact>(t: BoundedTrace<F>): Generator<BoundedTrace<F>> {
   for (const [i, ex] of t.exchanges.entries())
     for (const status of statusFamily(ex.status)) {
       if (status === ex.status) break
@@ -200,14 +203,15 @@ function parsedBody(text: string | null | undefined): unknown {
     return undefined // not a JSON body: it has no keys to drop
   }
 }
-function* simplifyBody(t: BoundedTrace): Generator<BoundedTrace> {
+function* simplifyBody<F extends BmcFamilyFact>(t: BoundedTrace<F>): Generator<BoundedTrace<F>> {
   for (const [i, ex] of t.exchanges.entries())
     for (const plane of BODY_PLANES)
       for (const next of withoutOneKey(parsedBody(ex[plane])))
         yield withExchange(t, i, { [plane]: JSON.stringify(next) })
 }
 
-const PASSES: readonly ((t: BoundedTrace) => Iterable<BoundedTrace>)[] = [
+type Pass = <F extends BmcFamilyFact>(t: BoundedTrace<F>) => Iterable<BoundedTrace<F>>
+const PASSES: readonly Pass[] = [
   dropExchanges,
   pruneArms,
   pruneSharedHeaders,
@@ -217,9 +221,13 @@ const PASSES: readonly ((t: BoundedTrace) => Iterable<BoundedTrace>)[] = [
   simplifyBody,
 ]
 
-function shrinkErased(spec: AnyBmcFamily, initial: BoundedTrace): BmcShrunkWitness {
+/** Shrink a confirming clean twin to a 1-minimal witness of the same false positive (module doc). */
+export function shrinkBmcWitness<TFact extends BmcFamilyFact>(
+  spec: BmcFamilySpec<unknown, TFact>,
+  initial: BoundedTrace<TFact>,
+): BmcShrunkWitness<TFact> {
   const memo = new Map<string, boolean>()
-  const holds = (t: BoundedTrace): boolean => {
+  const holds = (t: BoundedTrace<TFact>): boolean => {
     const key = canonicalJsonOf(t)
     const known = memo.get(key)
     if (known !== undefined) return known
@@ -230,7 +238,7 @@ function shrinkErased(spec: AnyBmcFamily, initial: BoundedTrace): BmcShrunkWitne
   if (!holds(initial)) throw new Error(`bmc shrink: ${spec.id}: not a confirming clean twin`)
   let cur = initial
   /** The first smaller candidate of `pass` that still holds, or `null` at the pass's fixed point. */
-  const step = (pass: (typeof PASSES)[number]): BoundedTrace | null => {
+  const step = (pass: Pass): BoundedTrace<TFact> | null => {
     const size = measureOf(cur)
     for (const cand of pass(cur)) if (smaller(measureOf(cand), size) && holds(cand)) return cand
     return null
@@ -250,16 +258,4 @@ function shrinkErased(spec: AnyBmcFamily, initial: BoundedTrace): BmcShrunkWitne
   if (!expectedCleanTwin.mustReject || !verdict.confirmed)
     throw new Error(`bmc shrink: ${spec.id}: the final witness no longer holds`)
   return { family: spec.id, trace: cur, expectedCleanTwin, verdict, replayVerified: true }
-}
-
-/** Shrink a confirming clean twin to a 1-minimal witness of the same false positive (module doc). */
-export function shrinkBmcWitness<TFact extends BmcFamilyFact>(
-  spec: BmcFamilySpec<unknown, TFact>,
-  initial: BoundedTrace<TFact>,
-): BmcShrunkWitness<TFact> {
-  // Every pass rewrites exchanges and arms only: the family and its typed facts are carried through unchanged.
-  return shrinkErased(
-    spec as unknown as AnyBmcFamily,
-    initial as BoundedTrace,
-  ) as BmcShrunkWitness<TFact>
 }

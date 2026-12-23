@@ -27,8 +27,8 @@
  * twin prints its shrunk witness (`CLEAN_TWIN_FP {"bmc": ...}`) and the ready-to-drop corpus pin files (`BMC_PIN`).
  *
  * Exit 0: every applied mutant and every realized must-reject model cell rejected (0 FP), at least one mutator applied.
- * Exit 1: a mutant confirmed; stderr carries each exact `{ fixture, mutator, confirmed: true }` counterexample, and
- * each confirming model cell as its auto-shrunk minimal `{ model: witness }` JSON (both on `CLEAN_TWIN_FP` lines).
+ * Exit 1: a mutant confirmed; stderr carries each exact `{ fixture, mutator, variant, confirmed: true }`
+ * counterexample, and each confirming model cell as its auto-shrunk minimal `{ model: witness }` JSON (both on `CLEAN_TWIN_FP` lines).
  * Exit 2: usage / fixture-load / unscoreable twin-cell error, or a vacuous run: zero applied mutants overall or on
  * the twin-cell scenario seeds, or a model / DB-frame / lifecycle lane that realized nothing (or left an axis value
  * or invariant unrealized where one is required), or a BMC family that checked nothing, left a cell unrealized, lost a
@@ -43,9 +43,9 @@
  *
  * Flags: `--input <path>` (KIS snapshot or `{ oracle, vulnerable: { input } }` case JSON), `--no-scenarios` (only
  * `--input` subjects: no scenario, corpus or model seeds), `--fast` (corpus seeds + model checker, no twin cells),
- * `--deep` (the BMC families' full product instead of their fast tier), `--json` (full report on stdout), `--worlds <N>` (seeded property worlds over the corpus seeds, default 10000, 0 =
- * off; `clean-twin-property-fuzzer.mts`: 1–3 stacked mutators per world on a `worker_threads` pool, each confirming
- * world a `CLEAN_TWIN_FP {"property": ...}` line with its greedy-shrunk chain), `--seed <uint32>` (the worlds' stream).
+ * `--deep` (the BMC families' full product instead of their fast tier), `--json` (full report on stdout),
+ * `--worlds <N>` (seeded property worlds over the corpus seeds, default 10000, 0 = off;
+ * `clean-twin-property-fuzzer.mts`: 1–3 stacked mutators per world on a `worker_threads` pool, each confirming world a `CLEAN_TWIN_FP {"property": ...}` line with its greedy-shrunk chain), `--seed <uint32>` (the worlds' stream).
  */
 import { readFileSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
