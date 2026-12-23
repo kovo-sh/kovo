@@ -134,7 +134,13 @@ const signsIn = (page: PlaywrightFormPage) => {
     const step = args[5]?.afterSignIn
     assert.equal(step?.kind, 'use_page')
     if (step?.kind === 'use_page') await step.run(page)
-    return { personaId: 'p', handle: 'ada', adapterUsed: 'browser_session', headerType: 'cookie', pageGets: [] }
+    return {
+      personaId: 'p',
+      handle: 'ada',
+      adapterUsed: 'browser_session',
+      headerType: 'cookie',
+      pageGets: [],
+    }
   }
   return { authenticatePersona }
 }

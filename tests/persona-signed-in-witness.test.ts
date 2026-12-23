@@ -13,7 +13,10 @@ import { test, type TestContext } from 'node:test'
 import type { CapturedExchange } from '../src/server/boundary/auth/credential-provenance.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { testPersonaAuth } from '../src/server/boundary/auth/persona-auth-probe.ts'
-import { signedInPageGets, witnessPathsOn } from '../src/server/boundary/auth/signed-in-page-gets.ts'
+import {
+  signedInPageGets,
+  witnessPathsOn,
+} from '../src/server/boundary/auth/signed-in-page-gets.ts'
 import { createProjectPersona, listProjectPersonas } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { Store } from '../src/server/store.ts'
@@ -126,8 +129,15 @@ test('a single-page app with a token-header API tests ok without a verify path, 
     page: page(TOKEN_HEADER, ['/api/config', '/api/profile', '/api/later']),
   })
   const first = await app.check()
-  assert.deepEqual([first.outcome, first.path, first.status], ['ok', '/api/profile', 200], first.authHint)
-  assert.match(first.authHint, /GET \/ looks the same signed out, so Kovo checked GET \/api\/profile/)
+  assert.deepEqual(
+    [first.outcome, first.path, first.status],
+    ['ok', '/api/profile', 200],
+    first.authHint,
+  )
+  assert.match(
+    first.authHint,
+    /GET \/ looks the same signed out, so Kovo checked GET \/api\/profile/,
+  )
   assert.ok(!JSON.stringify(first).includes(TOKEN))
   assert.equal(app.saved(), '/api/profile')
   assert.deepEqual([app.recorded()?.outcome, app.recorded()?.path], ['ok', '/api/profile'])
@@ -142,7 +152,8 @@ test('a single-page app with a token-header API tests ok without a verify path, 
 test('a cookie session is proven the same way, by a 401 or a login redirect', async t => {
   for (const refusal of [{ status: 401 }, { status: 302, location: '/login' }]) {
     const app = await spa(t, {
-      api: (_path, headers) => (headers.cookie === COOKIE ? { status: 200, body: { id: 7 } } : refusal),
+      api: (_path, headers) =>
+        headers.cookie === COOKIE ? { status: 200, body: { id: 7 } } : refusal,
       page: page({ cookie: COOKIE }, ['/api/workspaces/7?tab=all'], cookies),
     })
     const { outcome, path, authHint } = await app.check()
@@ -165,7 +176,8 @@ test('a public API, or any refusal that is no sign-in refusal, stays inconclusiv
   ]
   for (const answer of signedOut) {
     const app = await spa(t, {
-      api: (_path, headers) => (headers.cookie === COOKIE ? { status: 200, body: { id: 4 } } : answer),
+      api: (_path, headers) =>
+        headers.cookie === COOKIE ? { status: 200, body: { id: 4 } } : answer,
       page: page({ cookie: COOKIE }, ['/api/profile'], cookies),
     })
     const { outcome, path } = await app.check()

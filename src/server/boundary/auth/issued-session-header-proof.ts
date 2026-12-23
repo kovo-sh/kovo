@@ -74,7 +74,8 @@ export async function proveSessionHeaders(input: {
           url,
           entries.filter(other => other !== entry),
         )
-        if (isAuthRefusal(without.status, Object.fromEntries(without.headers), url)) proven.push(entry)
+        if (isAuthRefusal(without.status, Object.fromEntries(without.headers), url))
+          proven.push(entry)
       }
       if (proven.length > 0) return { kind: 'proven', headers: new Map(proven) }
     }
