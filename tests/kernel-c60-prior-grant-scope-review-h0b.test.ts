@@ -29,29 +29,34 @@ type ScopePin = {
 
 const PINS = [
   [PIN, 'H0b-collapsed repeated query keys stay two readings'],
-  ['r305-proto-key-prior-grant-proto-header-fp', 'a __proto__ redemption header is read, never dropped'],
+  [
+    'r305-proto-key-prior-grant-proto-header-fp',
+    'a __proto__ redemption header is read, never dropped',
+  ],
 ] as const
 
 for (const [pin, title] of PINS)
-describe(`${pin}: ${title}`, () => {
-  const file = join(import.meta.dirname, 'parity/corpus', `${pin}.json`)
-  const doc = JSON.parse(readFileSync(file, 'utf8')) as {
-    id: string
-    side: string
-    expected: { confirmed: boolean }
-    scopePins: ScopePin[]
-  }
-  it('is a rejecting FP case with FP pins and clean TP twins', () => {
-    assert.equal(doc.id, pin)
-    assert.equal(doc.side, 'fp')
-    assert.equal(doc.expected.confirmed, false)
-    assert.ok(doc.scopePins.some(p => p.side === 'fp') && doc.scopePins.some(p => p.side === 'tp'))
-    for (const p of doc.scopePins) assert.equal(p.expected.vetoed, p.side === 'fp', p.id)
-  })
-  for (const p of doc.scopePins) {
-    it(`${p.side.toUpperCase()}: ${p.id}`, () => {
-      const v = priorRunGrantVeto(p.input, { confirmed: true, evidence: {} }, p.owner)
-      assert.equal(!v.confirmed, p.expected.vetoed)
+  describe(`${pin}: ${title}`, () => {
+    const file = join(import.meta.dirname, 'parity/corpus', `${pin}.json`)
+    const doc = JSON.parse(readFileSync(file, 'utf8')) as {
+      id: string
+      side: string
+      expected: { confirmed: boolean }
+      scopePins: ScopePin[]
+    }
+    it('is a rejecting FP case with FP pins and clean TP twins', () => {
+      assert.equal(doc.id, pin)
+      assert.equal(doc.side, 'fp')
+      assert.equal(doc.expected.confirmed, false)
+      assert.ok(
+        doc.scopePins.some(p => p.side === 'fp') && doc.scopePins.some(p => p.side === 'tp'),
+      )
+      for (const p of doc.scopePins) assert.equal(p.expected.vetoed, p.side === 'fp', p.id)
     })
-  }
-})
+    for (const p of doc.scopePins) {
+      it(`${p.side.toUpperCase()}: ${p.id}`, () => {
+        const v = priorRunGrantVeto(p.input, { confirmed: true, evidence: {} }, p.owner)
+        assert.equal(!v.confirmed, p.expected.vetoed)
+      })
+    }
+  })

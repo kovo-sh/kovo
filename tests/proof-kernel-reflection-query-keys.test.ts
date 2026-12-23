@@ -128,7 +128,10 @@ describe('normalizeRequestCarrier: Object.prototype-named query keys round-trip'
   })
   test('a __proto__ traversal differential is seen (clean twin: same value is none)', () => {
     const ctl = carrier('/files?__proto__=a.txt')
-    assert.equal(hasTraversalOrSeparatorDifferential(ctl, carrier('/files?__proto__=..%2F..%2Fx')), true)
+    assert.equal(
+      hasTraversalOrSeparatorDifferential(ctl, carrier('/files?__proto__=..%2F..%2Fx')),
+      true,
+    )
     assert.equal(hasTraversalOrSeparatorDifferential(ctl, carrier('/files?__proto__=a.txt')), false)
   })
   test('a constructor key sent on one arm only never throws and reads the absent arm as empty', () => {
