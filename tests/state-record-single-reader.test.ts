@@ -353,7 +353,13 @@ test('a key dir replaced right after the transfer re-read stays untouched: trans
   let moved: boolean
   try {
     // Handed to a live pid: a stray `to` marker in the foreign dir would make its torn holder hold.
-    moved = transferSubsystemLock({ lockDir: dir, keys: held.keys, owner: 'bot-a', from: process.pid, to: livePid() })
+    moved = transferSubsystemLock({
+      lockDir: dir,
+      keys: held.keys,
+      owner: 'bot-a',
+      from: process.pid,
+      to: livePid(),
+    })
   } finally {
     fs.readFileSync = real
     syncBuiltinESMExports()
