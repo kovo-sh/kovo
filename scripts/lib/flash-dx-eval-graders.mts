@@ -124,13 +124,24 @@ function isJsonObject(text: string): boolean {
   }
 }
 
-/** The fenced JSON object `text` ends with (`null`: cut off, not JSON, or followed by anything but blank space). */
+/** A whole line that is one code fence: its marker and its language tag (`''`: a plain or closing fence). */
+const FENCE_LINE = /^[ \t]*(`{3,}|~{3,})[ \t]*([\w+-]*)[ \t]*$/
+
+/**
+ * The fenced JSON object `text` ends with (`null`: cut off, not JSON, or followed by anything but blank space). Scans
+ * backward from the closing fence, so a stray fence in earlier free-form reasoning cannot shift the pairing. JSON never
+ * holds a raw newline inside a string, so the nearest fence line above is the only possible opener.
+ */
 function trailingFencedJsonOf(text: string): string | null {
-  const { blocks, unclosed } = fencedBlocks(text)
-  const last = blocks.at(-1)
-  // Every fence is closed, so a bare fence on the last line is the one that closes the last block.
-  const closesText = /(?:^|\n)[ \t]*(?:`{3,}|~{3,})$/.test(text.trimEnd())
-  return !unclosed && closesText && last !== undefined && isJsonObject(last.body) ? last.body : null
+  const lines = text.trimEnd().split(/\r?\n/)
+  const close = FENCE_LINE.exec(lines.pop() ?? '')
+  if (close === null || close[2] !== '') return null
+  const openAt = lines.findLastIndex(line => FENCE_LINE.test(line))
+  const open = FENCE_LINE.exec(lines[openAt] ?? '')
+  if (open === null || !close[1]!.startsWith(open[1]!)) return null
+  if (!['', 'json'].includes(open[2]!.toLowerCase())) return null
+  const body = lines.slice(openAt + 1).join('\n')
+  return isJsonObject(body) ? body : null
 }
 
 /** A reply with no visible answer, by the channel that carried something instead. */
