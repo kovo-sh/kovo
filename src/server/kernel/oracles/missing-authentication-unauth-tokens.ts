@@ -8,6 +8,7 @@ import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
+import { evaluateObligationTree, need } from '../primitives/index.ts'
 import {
   decodeUrlencodedPlane,
   requestPlanesWitnessAbsence,
@@ -253,6 +254,7 @@ export function unissuedCapabilityGap(
   // response is unobservable (a cut / truncated wire body, even with pre-parsed JSON beside it, or an unsealable
   // record) and may have served any token.
   const servedPlanes: string[] = []
+  const servedBy: ServedPlanes[] = []
   const servedScalars = new Set<string>()
   let servedUnobservable = false
   for (const f of facts) {
@@ -271,7 +273,9 @@ export function unissuedCapabilityGap(
       break
     }
     const hdrVals = Object.values(f.responseHeaders)
-    servedPlanes.push(raw, safeSerialize(f.responseJson ?? ''), ...hdrVals)
+    const planes = [raw, safeSerialize(f.responseJson ?? ''), ...hdrVals]
+    servedPlanes.push(...planes)
+    servedBy.push({ fact: f, planes })
     const sw = walkJsonBounded(
       f.responseJson,
       leafVisitor(v => {
@@ -319,7 +323,9 @@ export function unissuedCapabilityGap(
   const issuedNeedles = residue.flatMap(t =>
     t.at === 'value' && t.text.trim() ? [t.text.trim()] : [],
   )
-  const shared = sharedTargetPrefix(probeFact, toks, others, facts, victimId, victimTenant)
+  const shared = servedUnobservable
+    ? new Set<ProbeToken>()
+    : sharedTargetPrefix(probeFact, toks, others, servedBy, victimId, victimTenant)
   for (const t of toks) {
     if (t.at === 'key' || isId(t.text) || shared.has(t)) continue
     if (capabilitySized(t.text)) issuedNeedles.push(t.text.trim())
@@ -347,42 +353,82 @@ export function unissuedCapabilityGap(
 /** The decoded path segments of `f` (`null`: a malformed escape, never matched). */
 const decodedSegments = (f: FactExchange): (string | null)[] =>
   objPath(f).split('/').filter(Boolean).map(segDecoded)
+/** K10: the owner write completed before an exchange serving the exempt segment was sent (unordered: fails closed). */
+const OWNER_WRITE_BEFORE_ISSUANCE = need(
+  { kind: 'before', a: 'a', b: 'b' },
+  'shared_prefix_owner_write_not_before_issuance',
+)
+/** One non-probe exchange and its observed served planes (response wire text, JSON and header values). */
+interface ServedPlanes {
+  readonly fact: FactExchange
+  readonly planes: readonly string[]
+}
+/**
+ * The issued-capability needles path segment `t` contributes: itself and its non-id pieces, each only when
+ * capability-sized (a sub-floor segment is never an issued-capability needle in the scan, so it has no issuance to order).
+ */
+const segmentNeedles = (t: string, victimId: string): string[] =>
+  [t, ...segSubtokens(t).filter(s => s !== victimId)].filter(capabilitySized)
 
 /**
  * K10: the probe's path-segment tokens BEFORE the victim id segment that are shared route prefix, not an issued
- * capability: the probe's decoded prefix up to and including the segment (`segs[0..i]`) leads the path of BOTH an
- * owner-side (victim-tenant, credentialed) write and a credentialed outsider (another tenant) `2xx`, each on the
- * probe's origin. The owner typed it into its own setup write and a principal outside the victim tenant was served on
- * it, so it is route vocabulary, never a key only the victim was issued. Query and body tokens and every segment after
- * the id are never exempt (`?share=<tok>`, `/documents/42/<readKey>`), and the outsider `403` control on the target
- * stays required by the caller. Empty when the probe's path never names the id.
+ * capability: the probe's decoded prefix up to and including the segment (`segs[0..i]`) leads the path of BOTH a
+ * served (`2xx`, no typed denial) owner-side (victim-tenant, credentialed) write and a credentialed outsider (another
+ * tenant) `2xx`, each on the probe's origin, AND that owner write completed in sealed host order strictly before every
+ * other exchange that served the segment (or a capability-sized piece of it) was sent. The owner typed it into a landed
+ * setup write before any response could have issued it, so it is client-held route vocabulary, never a key the victim
+ * was issued (a share token served by `POST /documents/42/share` and only then written under never qualifies, whatever
+ * an outsider was served on it: an outsider `2xx` on a capability path is what a capability URL does). A failed owner
+ * write, an unordered or straddling pair, or an unsealable transcript exempts nothing. Query and body tokens and every
+ * segment after the id are never exempt (`?share=<tok>`, `/documents/42/<readKey>`), and the outsider `403` control on
+ * the target stays required by the caller. Empty when the probe's path never names the id.
  */
 function sharedTargetPrefix(
   probeFact: FactExchange,
   toks: readonly ProbeToken[],
   others: readonly Ex[],
-  facts: readonly FactExchange[],
+  servedBy: readonly ServedPlanes[],
   victimId: string,
   victimTenant: string,
 ): ReadonlySet<ProbeToken> {
   const pathToks = toks.slice(0, objPath(probeFact).split('/').filter(Boolean).length)
   const at = pathToks.findIndex(t => t.at === 'segment' && t.text === victimId)
   if (at <= 0 || pathToks.slice(0, at).some(t => t.at !== 'segment')) return new Set()
+  const view = sealFacts(servedBy.map(s => s.fact))
+  if (!view) return new Set()
   const tenantOf = new Map(others.map(ex => [oracleFactId(ex), ex] as const))
-  const owners: (string | null)[][] = []
+  const owners: FactExchange[] = []
   const outsiders: (string | null)[][] = []
-  for (const f of facts) {
+  for (const { fact: f } of servedBy) {
     const ex = tenantOf.get(f.exchangeId)
     if (!ex || isAnonExchange(ex) || f.origin !== probeFact.origin) continue
+    if (!isHttp2xx(f.status) || f.hasTypedDenialError) continue
     const tenant = normStr(ex.actorTenant)
-    if (tenant === victimTenant && !f.isReadOperation) owners.push(decodedSegments(f))
-    else if (tenant && tenant !== victimTenant && isHttp2xx(f.status) && !f.hasTypedDenialError)
-      outsiders.push(decodedSegments(f))
+    if (tenant === victimTenant) {
+      if (!f.isReadOperation) owners.push(f)
+    } else if (tenant) outsiders.push(decodedSegments(f))
   }
-  const leads = (paths: readonly (string | null)[][], n: number): boolean =>
-    paths.some(p => p.length > n && pathToks.slice(0, n + 1).every((t, i) => p[i] === t.text))
+  const leadsPath = (p: readonly (string | null)[], n: number): boolean =>
+    p.length > n && pathToks.slice(0, n + 1).every((t, i) => p[i] === t.text)
+  /** Owner write `w` completed before every other exchange serving segment `n` was sent (sealed host order). */
+  const predatesIssuance = (w: FactExchange, n: number): boolean => {
+    const needles = segmentNeedles(pathToks[n]!.text, victimId)
+    return servedBy.every(
+      ({ fact: s, planes }) =>
+        s.exchangeId === w.exchangeId ||
+        requestPlanesWitnessAbsence(planes, needles) ||
+        evaluateObligationTree(OWNER_WRITE_BEFORE_ISSUANCE, view, {
+          arms: { a: w.exchangeId, b: s.exchangeId },
+          groups: {},
+        }).ok,
+    )
+  }
   const out = new Set<ProbeToken>()
-  for (let i = 0; i < at && leads(owners, i) && leads(outsiders, i); i += 1) out.add(pathToks[i]!)
+  for (let i = 0; i < at; i += 1) {
+    if (!outsiders.some(p => leadsPath(p, i))) break
+    if (!owners.some(w => leadsPath(decodedSegments(w), i) && predatesIssuance(w, i))) break
+    out.add(pathToks[i]!)
+  }
   return out
 }
 
