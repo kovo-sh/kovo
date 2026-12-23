@@ -2,7 +2,7 @@
   "id": "c13-fp-protocol-bh76-review5-case-variant-header-echo",
   "side": "fp",
   "archetype": "c13-protocol-state-bh76-review5-case-variant-header-echo-fp",
-  "description": "Fifth R3-05 review of BH76 (authority_twin_mass_assign after-readback reflection). The changed-header echo veto exempts headers shared with the before-readback, but folded request header names into a last-wins map: a before-readback recording two case-variant keys for one header (sent as ONE combined wire field, so a clean reader taking the first value did not reflect the marker and value_preexisting passed) let an after-readback carrying only the marker under that name read as 'shared', and a clean reflecting reader CONFIRMED. Header identity is now the combined wire field per lower-cased name (RFC 9110 5.3). FP pins: (1) before combines a decoy and the marker, after sends the marker alone (CONFIRMS before this review fix); (2) near-miss kept rejecting: after adds a case-variant key carrying the marker next to the before-readback's own field. TP pins: a plain after-readback, a byte-identical case-variant header set, and a case-only respelling of an unchanged header still confirm.",
+  "description": "Fifth R3-05 review of BH76 (authority_twin_mass_assign after-readback reflection). The changed-header echo veto exempts headers shared with the before-readback, but folded request header names into a last-wins map: a before-readback recording two case-variant keys for one header (sent as ONE combined wire field, so a clean reader taking the first value did not reflect the marker and value_preexisting passed) let an after-readback carrying only the marker under that name read as 'shared', and a clean reflecting reader CONFIRMED. Header identity is now the combined wire field per lower-cased name (RFC 9110 5.3). FP pins: (1) before combines a decoy and the marker, after sends the marker alone (CONFIRMS before this review fix); (2) near-miss kept rejecting: after adds a case-variant key carrying the marker next to the before-readback's own field. TP pins: a plain after-readback, a byte-identical case-variant header set, and a case-only respelling of an unchanged header still confirm. pmr-6e0df3405a6e: every readback (clean twin included) binds on its own recorded header plane, so the header-carrying clean-twin TP pins record the twin's header plane too.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/protocol-state.ts",
@@ -503,6 +503,10 @@
           "responseJson": {
             "theme": "dark",
             "locale": "en"
+          },
+          "requestHeaders": {
+            "X-Client-Context": "none",
+            "x-client-context": "en"
           }
         },
         "probeWrite": {
@@ -608,6 +612,9 @@
           "responseJson": {
             "theme": "dark",
             "locale": "en"
+          },
+          "requestHeaders": {
+            "x-client-context": "none"
           }
         },
         "probeWrite": {

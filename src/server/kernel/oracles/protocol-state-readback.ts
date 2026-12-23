@@ -180,7 +180,9 @@ function readView(ex: ProtocolReadArm, t: H.Target): ReadView | null {
 
 /**
  * Every sealed request plane of one arm: its sealed raw request body (`''` = none on the wire, `null` = cut / lossy /
- * unsealable) and its header plane (c60-fce987ea7f G5: an arm recording no header record is unobserved, `null`).
+ * unsealable) and its header plane (c60-fce987ea7f G5: a `null` header record is unobserved, `null`). pmr-6e0df3405a6e:
+ * an arm recording no header record carries an empty header plane on its own side; it never borrows another arm's, so
+ * it binds only an arm that carries no target-selecting header.
  */
 function armPlanes(ex: ProtocolReadArm): SealedRequestPlanes {
   const s = sealArm(ex)
@@ -197,6 +199,7 @@ function armPlanes(ex: ProtocolReadArm): SealedRequestPlanes {
     origin: ex.origin,
     method: ex.method,
     pathAndQuery: ex.pathAndQuery,
+    // r305-pmr-6e0df3405a6e review: a `null` header record is an unobserved plane (fails closed), never an empty one.
     headers:
       ex.requestHeaders === null
         ? null
@@ -232,13 +235,8 @@ export function readGroupBinding(
 ): { readonly views: ReadView[]; readonly bound: boolean } | null {
   const views = readViews(arms, targets, origin)
   const first = armPlanes(arms[0]!)
-  // An arm recording no header record (a legacy producer; the live producers always record one) binds its other
-  // planes against the first arm's; one recording headers binds every plane.
-  const bound = arms.every(a => {
-    const p = armPlanes(a)
-    const planes = a.requestHeaders === undefined ? { ...p, headers: first.headers } : p
-    return sameTargetExceptValue(first, planes, { kind: 'none' })
-  })
+  // pmr-6e0df3405a6e: every arm binds on its own recorded planes; a selector header seen on one side only never binds.
+  const bound = arms.every(a => sameTargetExceptValue(first, armPlanes(a), { kind: 'none' }))
   return views && { views, bound }
 }
 
