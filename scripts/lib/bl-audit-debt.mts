@@ -61,7 +61,10 @@ export interface BlAuditLedger {
 export interface BlHeuristicCounts {
   /** Distinct lines hosting a `regexDefinitions` node or a `_RE`-named reference (`BL_REGEX_AGGREGATION`). */
   regexHits: number
-  /** Frozen string/regex wordlists: `new Set([...])` / `Object.freeze([...])` over literals only. */
+  /**
+   * Frozen string/regex wordlists: `new Set([...])` / `Object.freeze([...])` over literals only. Literal lookup
+   * Records (`{ a: true, .. }` probed by key or rebuilt via `Object.keys`) ratchet as `debt.lookup_record`.
+   */
   wordlistSets: number
 }
 /** How `regexHits` is aggregated (recorded as scan provenance beside `commit` / `timestamp`). */

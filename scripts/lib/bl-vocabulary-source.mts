@@ -11,8 +11,9 @@
  *   - `V4` probed binding: a `const` plain string array (`[...]` / `[...] as const`) probed by `.includes` /
  *     `.indexOf` / `.lastIndexOf` / `.some` / `.find` / `.findIndex` or iterated by `for..of`.
  *   - `V5` inline probed array: a string array literal that is itself the receiver of one of those probes.
- *   - `lookup_record`: a `const` object literal with literal values only, probed by a computed key (`X[k]`,
- *     `k in X`, `Object.hasOwn(X, k)`, `X.hasOwnProperty(k)`).
+ *   - `lookup_record`: a `const` object literal with literal values only (e.g. a `Record<string, true>` table), probed
+ *     by a computed key (`X[k]`, `k in X`, `Object.hasOwn(X, k)`, `X.hasOwnProperty(k)`) or whose keys are rebuilt
+ *     into a matcher (`Object.keys(X)`, `Object.entries(X)`, e.g. `new Set(Object.keys(X))`).
  *
  * Closed-enum exemption (`kovo-adt`): a `const` vocabulary binding is a closed ADT enum, not a heuristic word list,
  * when BOTH hold, verified on the AST of its own file (fail closed on anything the parser cannot see):
@@ -98,6 +99,8 @@ const PINNING_GENERICS: ReadonlySet<string> = new Set([
   'Array',
   'ReadonlyArray',
 ])
+/** `Object.<static>(X, ..)` calls that read X's keys: a computed-key probe or a key-list rebuild. */
+const KEY_READING_OBJECT_STATICS: ReadonlySet<string> = new Set(['hasOwn', 'keys', 'entries'])
 /** A one-argument helper literal that is a pure word list: words split by whitespace, `,` or `|`. */
 const WORD_LIST_LITERAL_RE = /^[\w$.-]+(?:[\s,|]+[\w$.-]+)+$/
 
@@ -388,8 +391,10 @@ function fileFacts(sf: ts.SourceFile): FileFacts {
       if (recvName !== null && PROBE_METHODS.has(method)) facts.memberProbed.add(recvName)
       if (recvName !== null && method === 'hasOwnProperty') facts.keyProbed.add(recvName)
       const arg0 = node.arguments[0] ? unwrapExpression(node.arguments[0]) : undefined
+      // `Object.hasOwn(X, k)` probes X by key; `Object.keys(X)` / `Object.entries(X)` rebuild X's keys into a
+      // matcher (`new Set(Object.keys(TABLE))`), so a literal Record read only that way is a word list too.
       if (
-        method === 'hasOwn' &&
+        KEY_READING_OBJECT_STATICS.has(method) &&
         ts.isIdentifier(recv) &&
         recv.text === 'Object' &&
         arg0 !== undefined &&

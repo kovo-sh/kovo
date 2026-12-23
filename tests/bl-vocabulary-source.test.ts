@@ -68,6 +68,27 @@ test('counts V1 through V5 and string-keyed lookup Records', () => {
   })
 })
 
+test('a literal Record read only through an Object.keys / Object.entries rebuild is a lookup_record', () => {
+  const text = [
+    'const PRUNED: Readonly<Record<string, true>> = { dist: true, build: true, out: true }',
+    'export const PRUNED_SET: ReadonlySet<string> = new Set(Object.keys(PRUNED))',
+    "const LABELS = { open: 'o', shut: 's' }",
+    'export const pairs = Object.entries(LABELS)',
+    'const SIZES = { small: 1, large: 2 }',
+    'export const sizeCount = Object.values(SIZES).length', // values only: never a key matcher
+    "type Kind = 'open' | 'shut'",
+    'const KIND_FLAG: Record<Kind, true> = { open: true, shut: true }',
+    'const KINDS: ReadonlySet<string> = new Set(Object.keys(KIND_FLAG))',
+    'export const isKind = (s: string): s is Kind => KINDS.has(s)',
+    '',
+  ].join('\n')
+  assert.deepEqual(statuses(text), [
+    ['lookup_record', 'counted', 'PRUNED'],
+    ['lookup_record', 'counted', 'LABELS'],
+    ['lookup_record', 'closed_enum', 'KIND_FLAG'],
+  ])
+})
+
 const CLOSED = [
   "type Mode = 'shared' | 'exclusive' | 'none'",
   "const MODES = new Set<Mode>(['shared', 'exclusive', 'none'])",
