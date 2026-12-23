@@ -8,7 +8,7 @@ export type SubdomainDnsResolver = (
   signal?: AbortSignal,
 ) => Promise<DnsLookupResult>
 
-export type SubdomainDiscoverySource = 'crt.sh' | 'certspotter' | 'hackertarget' | 'dns_sweep'
+export type SubdomainDiscoverySource = 'crt.sh' | 'certspotter' | 'hackertarget'
 
 export interface ThirdPartyCnameClassification {
   thirdParty: boolean
@@ -46,7 +46,7 @@ export interface SubdomainDiscoveryOptions {
   wildcardProbeLabel?: string
   /**
    * When true, allows local/private suffixes (`.local`, `.internal`, `.test`, `.home.arpa`)
-   * via local DNS sweep only — external internet CT APIs are never queried for local domains.
+   * as discovery anchors (wildcard DNS probe only) — external internet CT APIs are never queried for local domains.
    */
   allowLocal?: boolean
   signal?: AbortSignal

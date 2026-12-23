@@ -24,19 +24,19 @@ function tempDir(prefix: string): string {
   return mkdtempSync(join(tmpdir(), prefix))
 }
 
-test('R2-H-5: autoAdmitAnchorForOrigin strips leading www., refuses PaaS/SaaS, and admits strictly *.anchor', () => {
+test('R2-H-5: autoAdmitAnchorForOrigin strips leading www., refuses PSL shared tenants, and admits strictly *.anchor', () => {
   assert.equal(autoAdmitAnchorForOrigin('https://www.corp.example'), 'corp.example')
   assert.equal(autoAdmitAnchorForOrigin('https://corp.example'), 'corp.example')
   assert.equal(autoAdmitAnchorForOrigin('https://app.corp.example'), 'app.corp.example')
   assert.equal(autoAdmitAnchorForOrigin('https://www.app.corp.example'), 'app.corp.example')
   assert.equal(autoAdmitAnchorForOrigin('https://tenant.unlisted-saas.io'), 'tenant.unlisted-saas.io')
+  // Non-PSL vendor tenants anchor strictly at the tenant host (never the vendor apex).
+  assert.equal(autoAdmitAnchorForOrigin('https://tenant.example-saas.example'), 'tenant.example-saas.example')
 
   // Multi-tenant PaaS, SaaS, bare suffixes, local, and IP hosts never produce an anchor
   for (const blocked of [
     'https://my-app.vercel.app',
     'https://www.vercel.app',
-    'https://tenant.zendesk.com',
-    'https://tenant.atlassian.net',
     'https://docs.gitbook.io',
     'https://co.uk',
     'https://127.0.0.1:8080',
@@ -44,7 +44,7 @@ test('R2-H-5: autoAdmitAnchorForOrigin strips leading www., refuses PaaS/SaaS, a
   ]) {
     assert.equal(autoAdmitAnchorForOrigin(blocked), null, `expected ${blocked} to refuse auto-admit anchor`)
   }
-  assert.equal(isMultiTenantSaasHost('acme.zendesk.com'), true)
+  assert.equal(isMultiTenantSaasHost('acme.github.io'), true)
   assert.equal(isMultiTenantSaasHost('acme.example'), false)
 
   // Strict *.anchor matching

@@ -1,9 +1,15 @@
+import { randomBytes } from 'node:crypto'
 import { resolve4, resolve6 } from 'node:dns/promises'
 import { isMultiTenantPublicSuffix, registrableApex } from '../../public-suffix.ts'
 import type { EndpointSource } from '../../../domain.ts'
 import type { Store } from '../../store.ts'
 import { isDiscoveredSubdomainSource } from '../../../shared/subdomain-source.ts'
-import { discoverApexSubdomains, type ApexDiscoveryPass } from './subdomain-discovery-apex.ts'
+import {
+  discoverApexSubdomains,
+  probeWildcardDns,
+  type ApexDiscoveryPass,
+  type WildcardDnsSignature,
+} from './subdomain-discovery-apex.ts'
 import { buildDnsSource } from './subdomain-discovery-apply.ts'
 import {
   extractOriginHostname,
@@ -38,14 +44,12 @@ export {
   autoAdmitAnchorForOrigin,
   CLERK_FRONTEND_API_VENDOR,
   classifyThirdPartyCname,
-  COMMON_SUBDOMAIN_PREFIXES,
   extractDiscoverableApex,
   formatSubdomainOrigin,
   isMultiTenantSaasHost,
   isMultiTenantSaasOrigin,
   isPublicDiscoverableOrigin,
   matchesAutoAdmitAnchor,
-  THIRD_PARTY_SAAS_CNAME_SUFFIXES,
 } from './subdomain-discovery-hosts.ts'
 export type {
   DiscoveredSubdomain,
@@ -369,6 +373,8 @@ function reuseRecentSubdomainDiscovery(
     if (!snap || now - snap.at > ttlMs || snap.configKey !== configKey) return null
     if (snap.fetchRef !== fetchRef || snap.resolverRef !== resolverRef) return null
     if (snap.seedHosts.some(h => !seedHosts.has(h))) return null
+    // A wildcard apex snapshot never serves a deeper seed: that seed must re-anchor at itself, never widen.
+    if (snap.wildcard && [...seedHosts].some(h => h !== apex && isHostUnderApex(h, apex))) return null
     snapshots.push([apex, snap])
   }
   const seenOrigins = new Set<string>(origins.map(canonicalOriginKey))
@@ -436,11 +442,13 @@ function rememberSubdomainDiscovery(
  * - `crt.sh` (15s timeout, 1 fast retry on 429/502/503/504)
  * - Certspotter public issuances API (10s timeout)
  * - HackerTarget hostsearch API (8s timeout)
- * - Wildcard-safe common-prefix DNS sweep (~60 high-value prefixes, skipped if random label resolves)
+ * The RFC 4592 wildcard probe of each registrable apex completes BEFORE any CT query: when the apex
+ * answers a random never-registered label and the seed is a deeper host, discovery stays anchored at
+ * the seed host (CT `%.<seed>`) and never widens to the apex; wildcard-equivalent answers are flagged.
  * Preserves the seed origin's scheme (`http:` / `https:`) and explicit non-default ports
  * (e.g. `:8443`, `:8080`). Skips localhost, IP literals, and PSL private multi-tenant PaaS
- * suffixes with zero network calls; local/internal suffixes run DNS sweep only when
- * `options.allowLocal` is enabled (never leaking internal names to public CT APIs).
+ * suffixes with zero network calls; local/internal suffixes (`options.allowLocal`) run the wildcard
+ * DNS probe only and never leak internal names to public CT APIs.
  */
 export async function discoverSubdomainsForOrigins(
   origins: readonly string[],
@@ -462,6 +470,37 @@ export async function discoverSubdomainsForOrigins(
 
   const skippedOrigins: string[] = []
   const excludedHosts = new Set<string>()
+  const warnings: string[] = []
+  const wildcardApexes: string[] = []
+  const discovered: DiscoveredSubdomain[] = []
+  const seenOrigins = new Set<string>(origins.map(canonicalOriginKey))
+  const rawProbeLabel = options.wildcardProbeLabel ?? `kovo-nx-${randomBytes(6).toString('hex')}`
+  const pass: ApexDiscoveryPass = {
+    options,
+    fetchFn,
+    dnsResolver,
+    ctTimeoutMs,
+    certspotterTimeoutMs,
+    hackerTargetTimeoutMs,
+    retryDelayMs,
+    dnsTimeoutMs,
+    dnsConcurrency,
+    maxCandidates,
+    excludedHosts,
+    seenOrigins,
+    discovered,
+    warnings,
+    wildcardApexes,
+    originKey: canonicalOriginKey,
+    extractors: { certspotter: extractCertspotterCandidates, hackerTarget: extractHackerTargetCandidates },
+    probeLabel: rawProbeLabel.trim().toLowerCase().replace(/[^a-z0-9-]/g, '') || `kovo-nx-${randomBytes(6).toString('hex')}`,
+  }
+  // One RFC 4592 probe per anchor per pass, always completed BEFORE any CT query for that anchor.
+  const wildcardByAnchor = new Map<string, WildcardDnsSignature | null>()
+  const probeOnce = async (anchor: string): Promise<WildcardDnsSignature | null> => {
+    if (!wildcardByAnchor.has(anchor)) wildcardByAnchor.set(anchor, await probeWildcardDns(pass, anchor))
+    return wildcardByAnchor.get(anchor) ?? null
+  }
   const apexToParent = new Map<string, string>()
 
   for (const origin of origins) {
@@ -483,8 +522,9 @@ export async function discoverSubdomainsForOrigins(
       skippedOrigins.push(origin)
       continue
     }
-    // R2-H-5: Check third-party CNAME ownership on subdomain seeds before using them as discovery anchors.
+    let anchor = apex
     if (seedHost !== apex) {
+      // R2-H-5: Check third-party CNAME ownership on subdomain seeds before using them as discovery anchors.
       try {
         const seedDns = await withTimeout(
           dnsResolver(seedHost, options.signal),
@@ -499,43 +539,25 @@ export async function discoverSubdomainsForOrigins(
       } catch {
         // Best-effort DNS check for seed CNAME ownership
       }
+      // A wildcard registrable apex (shared-tenant vendor zones such as `*.vendor.example`) keeps
+      // discovery anchored strictly at the seed host: siblings under the apex are never widened into.
+      if (await probeOnce(apex)) {
+        if (!wildcardApexes.includes(apex)) wildcardApexes.push(apex)
+        anchor = seedHost
+      }
     }
-    if (!apexToParent.has(apex)) {
-      apexToParent.set(apex, origin)
+    if (!apexToParent.has(anchor)) {
+      apexToParent.set(anchor, origin)
     }
   }
 
-  if (apexToParent.size === 0 || options.signal?.aborted) return { discovered: [], queriedApexes: [], skippedOrigins, warnings: [], wildcardApexes: [] }
+  if (apexToParent.size === 0 || options.signal?.aborted) return { discovered: [], queriedApexes: [], skippedOrigins, warnings: [], wildcardApexes }
 
   const queriedApexes = [...apexToParent.keys()]
-  const warnings: string[] = []
-  const wildcardApexes: string[] = []
-  const discovered: DiscoveredSubdomain[] = []
-  const seenOrigins = new Set<string>(origins.map(canonicalOriginKey))
-
-  const pass: ApexDiscoveryPass = {
-    options,
-    fetchFn,
-    dnsResolver,
-    ctTimeoutMs,
-    certspotterTimeoutMs,
-    hackerTargetTimeoutMs,
-    retryDelayMs,
-    dnsTimeoutMs,
-    dnsConcurrency,
-    maxCandidates,
-    excludedHosts,
-    seenOrigins,
-    discovered,
-    warnings,
-    wildcardApexes,
-    originKey: canonicalOriginKey,
-    extractors: { certspotter: extractCertspotterCandidates, hackerTarget: extractHackerTargetCandidates },
-  }
-
-  for (const apex of queriedApexes) {
+  for (const anchor of queriedApexes) {
     if (options.signal?.aborted) break
-    await discoverApexSubdomains(pass, apex, apexToParent.get(apex)!)
+    const wildcard = await probeOnce(anchor)
+    await discoverApexSubdomains(pass, anchor, apexToParent.get(anchor)!, wildcard)
   }
 
   return rememberSubdomainDiscovery(origins, options, { discovered, queriedApexes, skippedOrigins, warnings, wildcardApexes })
@@ -557,7 +579,7 @@ export interface RunDiscoverySubdomainsResult {
 /**
  * Pre-scope-review subdomain discovery for a run:
  * - Skips `local-lab`, `prepared`, localhost, IP literal, and PSL private PaaS seeds with zero network calls.
- * - Discovers live subdomains across multi-source passive CT APIs + wildcard-safe common-prefix DNS sweep,
+ * - Discovers live subdomains across multi-source passive CT APIs anchored by the RFC 4592 wildcard probe,
  *   preserving seed scheme and explicit non-default ports.
  * - Persists discovered hosts into `project_assets` and `run.candidates` (unapproved until scope approval)
  *   so the Scope Review screen displays all live subdomains immediately.

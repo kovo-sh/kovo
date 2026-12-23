@@ -213,7 +213,7 @@ test('universal CNAME apex ownership check flags unknown third-party vendors whi
   assert.equal(app.thirdParty, false)
 })
 
-test('subdomain discovery preserves explicit non-443 staging ports and http scheme (plus explicit local sweep without public CT calls)', async () => {
+test('subdomain discovery preserves explicit non-443 staging ports and http scheme (plus explicit local anchors without public CT calls)', async () => {
   // Unit checks for formatSubdomainOrigin & extractDiscoverableApex
   assert.equal(extractDiscoverableApex('https://staging.corp.example:8443'), 'corp.example')
   assert.equal(extractDiscoverableApex('http://staging.corp.example:8080'), 'corp.example')
@@ -274,7 +274,8 @@ test('subdomain discovery preserves explicit non-443 staging ports and http sche
   )
   assert.equal(stagingRes.discovered[0]!.parentOrigin, 'https://staging.corp.example:8443')
 
-  // Part B: http://portal.internal.local:8080 with allowLocal: true runs DNS sweep only (0 public CT HTTP calls)
+  // Part B: http://portal.internal.local:8080 with allowLocal: true never reaches public CT APIs and never guesses
+  // prefixes (live `api`/`auth` are not CT-observed, so nothing is invented)
   let publicCtFetchCalls = 0
   const localFetch: typeof fetch = async () => {
     publicCtFetchCalls += 1
@@ -294,10 +295,7 @@ test('subdomain discovery preserves explicit non-443 staging ports and http sche
   })
   assert.equal(publicCtFetchCalls, 0, 'local/internal apex must never leak to public internet CT APIs')
   assert.deepEqual(localRes.queriedApexes, ['internal.local'])
-  assert.deepEqual(
-    localRes.discovered.map(d => d.origin).sort(),
-    ['http://api.internal.local:8080', 'http://auth.internal.local:8080'],
-  )
+  assert.deepEqual(localRes.discovered, [])
 })
 
 test('canonical PSL-backed registrableApex and rankScopeAssets handle .co.uk, .com.au, nested subdomains, sprawl, and shared-PaaS isolation', () => {
