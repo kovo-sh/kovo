@@ -7,6 +7,18 @@
   "pathTemplate": "/invoices/<invoice_id>",
   "wireTruthTable": [
     {
+      "slot": "setup",
+      "principal": "admin_b",
+      "tenant": "initech",
+      "role": "admin",
+      "method": "PUT",
+      "path": "/invoices/inv-3",
+      "status": 200,
+      "body": {
+        "id": "inv-3"
+      }
+    },
+    {
       "slot": "control",
       "principal": "admin_b",
       "tenant": "initech",
