@@ -76,9 +76,14 @@ function refusedActorOf(
   if (route === null) return null
   const personas = new Set<string>()
   for (const x of timeline) {
-    if (x.status < 400 || x.wireRoute === null || canonicalMethod(x.method) !== route.method) continue
+    if (x.status < 400 || x.wireRoute === null || canonicalMethod(x.method) !== route.method)
+      continue
     const wire = normalizePathTemplate(x.wireRoute)
-    if (wire !== route.template && !matchesTemplate(wire, route.template) && !matchesTemplate(route.template, wire))
+    if (
+      wire !== route.template &&
+      !matchesTemplate(wire, route.template) &&
+      !matchesTemplate(route.template, wire)
+    )
       continue
     personas.add(x.persona)
   }

@@ -103,15 +103,34 @@ describe('prove diagnostics: structural completeness across repeated misses', ()
         for (const output of ['text', 'json'] as const) {
           seq += 1
           const outcome = rejection(subset)
-          const req = { oracle: 'cross_tenant_read', dryRun: false, script: 'x', output, savedSeq: seq }
+          const req = {
+            oracle: 'cross_tenant_read',
+            dryRun: false,
+            script: 'x',
+            output,
+            savedSeq: seq,
+          }
           const r = renderProveRun(req, outcome, cards)
           const label = `${JSON.stringify(subset)} miss=${miss} ${output}`
-          for (const leaf of expectedLeaves(subset)) assert.ok(r.text.includes(leaf), `${label}: ${leaf}`)
+          for (const leaf of expectedLeaves(subset))
+            assert.ok(r.text.includes(leaf), `${label}: ${leaf}`)
           if (output === 'text') {
             const lines = r.text.split('\n')
-            assert.equal(lines.some(l => l.startsWith('roles: ')), subset.roles, `${label}: roles line`)
-            assert.equal(lines.filter(l => l.startsWith('lint: ')).length, subset.lint ? 2 : 0, label)
-            assert.equal(lines.some(l => l.startsWith('sweep: ')), subset.sweep, `${label}: sweep line`)
+            assert.equal(
+              lines.some(l => l.startsWith('roles: ')),
+              subset.roles,
+              `${label}: roles line`,
+            )
+            assert.equal(
+              lines.filter(l => l.startsWith('lint: ')).length,
+              subset.lint ? 2 : 0,
+              label,
+            )
+            assert.equal(
+              lines.some(l => l.startsWith('sweep: ')),
+              subset.sweep,
+              `${label}: sweep line`,
+            )
           } else {
             const doc = JSON.parse(r.text) as { diagnostics: Record<string, unknown> }
             assert.deepEqual(doc.diagnostics, {
@@ -137,18 +156,27 @@ describe('prove diagnostics: structural completeness across repeated misses', ()
           const saved = JSON.parse(
             readFileSync(join(scratch.exploreDir, `p${seq}.json`), 'utf8'),
           ) as { diagnostics: Record<string, unknown> }
-          assert.deepEqual(saved.diagnostics, {
-            expectedRoles: subset.roles ? ROLES : null,
-            literalIdLint: subset.lint ? LINT : [],
-            autoMatrixSweep: subset.sweep ? SWEEP : null,
-          }, `${label}: p${seq}.json`)
+          assert.deepEqual(
+            saved.diagnostics,
+            {
+              expectedRoles: subset.roles ? ROLES : null,
+              literalIdLint: subset.lint ? LINT : [],
+              autoMatrixSweep: subset.sweep ? SWEEP : null,
+            },
+            `${label}: p${seq}.json`,
+          )
         }
       }
     }
   })
 })
 
-const hop = (persona: string, method: string, path: string, status: number): ProofScriptTimelineExchange => ({
+const hop = (
+  persona: string,
+  method: string,
+  path: string,
+  status: number,
+): ProofScriptTimelineExchange => ({
   exchangeId: `x-${persona}-${status}`,
   persona,
   method,
@@ -157,7 +185,12 @@ const hop = (persona: string, method: string, path: string, status: number): Pro
   status,
 })
 
-const exploreEx = (persona: string, method: string, path: string, status: number): ExploreScriptExchange => ({
+const exploreEx = (
+  persona: string,
+  method: string,
+  path: string,
+  status: number,
+): ExploreScriptExchange => ({
   exchangeId: `e-${persona}-${path}`,
   persona,
   method,
@@ -170,12 +203,19 @@ const exploreEx = (persona: string, method: string, path: string, status: number
 })
 
 describe('actor-scoped dispositions: one persona 403 never retires the route swarm-wide', () => {
-  const input = { oracle: 'cross_tenant_read', opId: 'GET /api/orders/7', targetPath: '/api/orders/7' }
+  const input = {
+    oracle: 'cross_tenant_read',
+    opId: 'GET /api/orders/7',
+    targetPath: '/api/orders/7',
+  }
   const denied = (timeline: readonly ProofScriptTimelineExchange[]) =>
     proveDispositionOf(input, { confirmed: false, reasonCode: 'probe_not_2xx', timeline })
 
   it('keys the denial by the refused persona and leaves the operation open for every other persona', () => {
-    const d = denied([hop('owner', 'POST', '/api/orders', 201), hop('peer', 'GET', '/api/orders/7', 403)])
+    const d = denied([
+      hop('owner', 'POST', '/api/orders', 201),
+      hop('peer', 'GET', '/api/orders/7', 403),
+    ])
     assert.equal(d.kind, 'not_applicable')
     assert.deepEqual(d.scope, { kind: 'actor', persona: 'peer' })
     assert.equal(settlesOperation(d), false)
@@ -193,7 +233,10 @@ describe('actor-scoped dispositions: one persona 403 never retires the route swa
     void ledger.foldExplore({
       workerId: 'w1',
       roundId: 'r1',
-      exchanges: [exploreEx('owner', 'GET', '/api/orders/7', 200), exploreEx('other', 'GET', '/api/orders/7', 200)],
+      exchanges: [
+        exploreEx('owner', 'GET', '/api/orders/7', 200),
+        exploreEx('other', 'GET', '/api/orders/7', 200),
+      ],
       personaCount: 3,
       plane: tmp(),
     })
@@ -201,7 +244,9 @@ describe('actor-scoped dispositions: one persona 403 never retires the route swa
     assert.deepEqual(unproved(), ['GET /api/orders/:id'])
     ledger.settleProve(d)
     assert.deepEqual(unproved(), ['GET /api/orders/:id'], "peer's 403 leaves owner/other open")
-    ledger.settleProve(proveDispositionOf(input, { confirmed: false, reasonCode: 'oracle_not_routable' }))
+    ledger.settleProve(
+      proveDispositionOf(input, { confirmed: false, reasonCode: 'oracle_not_routable' }),
+    )
     assert.deepEqual(unproved(), [], 'an operation-wide not_applicable still settles the route')
 
     const reject = rejectedProveOf(input, { confirmed: false }, d, 'w1')
@@ -209,7 +254,10 @@ describe('actor-scoped dispositions: one persona 403 never retires the route swa
   })
 
   it('fails closed to an unattested actor when zero or several personas were refused', () => {
-    const two = denied([hop('peer', 'GET', '/api/orders/7', 403), hop('other', 'GET', '/api/orders/7', 404)])
+    const two = denied([
+      hop('peer', 'GET', '/api/orders/7', 403),
+      hop('other', 'GET', '/api/orders/7', 404),
+    ])
     assert.deepEqual(two.scope, { kind: 'actor', persona: null })
     assert.equal(settlesOperation(two), false)
     assert.deepEqual(denied([]).scope, { kind: 'actor', persona: null })
@@ -232,11 +280,18 @@ describe('tenancy premise gaps stay open', () => {
       'prober_platform_scope',
       'prober_tenant_ancestor',
     ]) {
-      assert.equal(classifyProveOutcome({ confirmed: false, reasonCode: code, failedStage: code }), 'open', code)
-      const d = proveDispositionOf({ oracle: 'cross_tenant_read', opId: 'GET /api/orders/7' }, {
-        confirmed: false,
-        reasonCode: code,
-      })
+      assert.equal(
+        classifyProveOutcome({ confirmed: false, reasonCode: code, failedStage: code }),
+        'open',
+        code,
+      )
+      const d = proveDispositionOf(
+        { oracle: 'cross_tenant_read', opId: 'GET /api/orders/7' },
+        {
+          confirmed: false,
+          reasonCode: code,
+        },
+      )
       assert.equal(d.kind, 'setup_gap', code)
       assert.equal(settlesOperation(d), false, code)
     }

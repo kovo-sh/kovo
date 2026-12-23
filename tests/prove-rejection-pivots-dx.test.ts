@@ -84,7 +84,12 @@ function rejectedView(fact: RoundRejectFacts, reasonCode: string): ProveTextView
     },
   } as unknown as ProofScriptOutcome
   return {
-    disposition: { kind: 'not_applicable', reasonCode, operationKey: null, scope: { kind: 'operation' } },
+    disposition: {
+      kind: 'not_applicable',
+      reasonCode,
+      operationKey: null,
+      scope: { kind: 'operation' },
+    },
     outcome,
     mode: 'read',
     script: '',
