@@ -17,6 +17,7 @@ import {
   coupon,
   redeem,
   runSerialTwinRace,
+  shapeSerialTwinRaceRun,
   type Hop,
 } from './helpers/serial-twin-race-run.ts'
 
@@ -74,5 +75,18 @@ describe('serial_twin_race readback window sees run-wide writes (P1 candidate pr
       false,
       `clean app confirmed via an out-of-round write inside the readback window: ${out.reason}`,
     )
+  })
+
+  // Race-veto residual (3d455e64dc sign-off): a sibling top-up still in flight at settlement has no sealed fact yet,
+  // so the clean twin's inflated delta would confirm; the race view fails closed instead. An in-flight safe read
+  // writes nothing and keeps the honest vulnerable twin confirmable.
+  it('a write dispatched but unrecorded inside the window fails the race view closed', () => {
+    const shaped = shapeSerialTwinRaceRun(scenario(1, true).filter(h => !h.path.endsWith('/topup')), ['POST'])
+    assert.equal(shaped.kind, 'witness_unbound', JSON.stringify(shaped))
+  })
+
+  it('an in-flight safe read leaves the honest vulnerable twin confirmable', () => {
+    const shaped = shapeSerialTwinRaceRun(scenario(2, false), ['GET'])
+    assert.equal(shaped.kind, 'shaped', JSON.stringify(shaped))
   })
 })

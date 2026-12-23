@@ -18,6 +18,10 @@
  *  - `step-json-plane-dropped` (c60-1f2295d7b9): in an `ImpactStep`-shaped veto module ({@link STEP_PLANE_VETOES}), a
  *    function reading a step's raw `.step.body` that never reads `.json` (a pre-parsed JSON-only step has no `body`, so
  *    the publicness veto went blind while the credit paths read `step.json`).
+ *  - `unrecorded-window-dropped` (race-veto residual, 3d455e64dc sign-off): in a host veto-view module
+ *    ({@link WINDOW_VETOES}), a function reading the run fact log (`.orderedExchanges()`) that never reads the dispatch
+ *    ledger's `unrecordedInWindow` (a sibling write in flight at settlement has no sealed fact yet, so the veto went
+ *    blind while the quiesce credit read the same window with in-flight dispatches).
  * Anywhere under `src/server/kernel/**` but the primitive, a declared `multipartFramingValues` is the deleted ad-hoc
  * reader coming back (`ad-hoc-request-plane`), and a declared sealed-request or literal-token request reader
  * (`sealedRequestOf`, `requestContainsLiteral`, `requestCarriesLiteral`, `requestPlaneTexts`) is a second implementation
@@ -64,6 +68,11 @@ const MIGRATED: readonly (readonly [string, FoldedRecord])[] = [
 
 /** c60-1f2295d7b9: `ImpactStep`-shaped veto modules whose step reads hold `.json` beside `.step.body`. */
 const STEP_PLANE_VETOES: readonly string[] = [`${KERNEL}/causal/anon-read-entitlement.ts`]
+
+/** Host veto views over the run fact log: each fact-log read reads the same window's unrecorded dispatches. */
+const WINDOW_VETOES: readonly string[] = [
+  'src/server/verify/coding-prove/prove-protocol-race-settlement.ts',
+]
 
 interface Hit {
   readonly line: number
@@ -122,10 +131,20 @@ function stepJsonDropped(n: ts.Node): boolean {
   return onStep && !reads(enclosingFunction(n), 'json')
 }
 
+/** A `.orderedExchanges()` call in a function that never reads `unrecordedInWindow`. */
+function unrecordedWindowDropped(n: ts.Node): boolean {
+  return (
+    ts.isCallExpression(n) &&
+    calledName(n) === 'orderedExchanges' &&
+    !reads(enclosingFunction(n), 'unrecordedInWindow')
+  )
+}
+
 function scan(
   sf: ts.SourceFile,
   folded: FoldedRecord | null,
   stepVeto: boolean,
+  windowVeto = false,
 ): { hits: Hit[]; routed: boolean } {
   const hits: Hit[] = []
   let routed = false
@@ -147,6 +166,7 @@ function scan(
     const subset = folded === null ? null : planeSubset(n)
     if (subset !== null) at(n, subset)
     if (stepVeto && stepJsonDropped(n)) at(n, 'step-json-plane-dropped')
+    if (windowVeto && unrecordedWindowDropped(n)) at(n, 'unrecorded-window-dropped')
     if (
       folded?.kind === 'banned' &&
       ts.isPropertyAccessExpression(n) &&
@@ -164,8 +184,15 @@ function check(ctx: RepoInvariantContext): string[] {
   if (!ctx.exists(PRIMITIVE) || !ctx.read(PRIMITIVE).includes(`export function ${ENTRY}(`))
     out.push(`${PRIMITIVE}: the shared \`${ENTRY}\` primitive is missing`)
   const migrated = new Map(MIGRATED)
-  for (const rel of [...MIGRATED.map(([r]) => r), ...STEP_PLANE_VETOES])
+  for (const rel of [...MIGRATED.map(([r]) => r), ...STEP_PLANE_VETOES, ...WINDOW_VETOES])
     if (!ctx.exists(rel)) out.push(`${rel}: migrated veto module vanished (fail closed)`)
+  for (const rel of WINDOW_VETOES)
+    if (ctx.exists(rel))
+      for (const h of scan(ctx.sourceFile(rel), null, false, true).hits)
+        out.push(
+          `${rel}:${h.line} ${h.shape}: \`${h.text}\` reads the run fact log without the dispatch ledger's ` +
+            '`unrecordedInWindow`; a veto reads every write of the window the credit reads, in-flight dispatches included',
+        )
   for (const rel of ctx.files(KERNEL)) {
     if (!rel.endsWith('.ts') || rel === PRIMITIVE) continue
     const folded = migrated.get(rel) ?? null
@@ -203,8 +230,16 @@ const routedModule = (body: string): string =>
   `import { principalPlanesOf } from './principal-planes.ts'\n${body}\n`
 const HELPERS = `${KERNEL}/support/tenancy-visibility-helpers.ts`
 const ANON_READ = `${KERNEL}/causal/anon-read-entitlement.ts`
+const RACE = WINDOW_VETOES[0]!
 const CLEAN: Readonly<Record<string, string>> = {
   [PRIMITIVE]: PRIMITIVE_STUB,
+  [RACE]: [
+    'export function view(log, ledger, anchorSeq) {',
+    '  if (ledger.unrecordedInWindow({ anchorSeq, endSeq: Infinity }).spans.length > 0) return null',
+    '  return log.orderedExchanges()',
+    '}',
+    '',
+  ].join('\n'),
   [ANON_READ]: [
     'const plane = s => [s.body ?? "", s.json !== undefined ? JSON.stringify(s.json) : ""].join("\\n")',
     'export const entitled = (es, h) => es.find(e => containsToken(plane(e.step), h))',
@@ -237,6 +272,7 @@ const CLEAN: Readonly<Record<string, string>> = {
 }
 const VIOLATING: Readonly<Record<string, string>> = {
   ...CLEAN,
+  [RACE]: 'export const view = log => log.orderedExchanges().filter(f => f.seq > 0)\n',
   [ANON_READ]:
     "export const entitled = (es, h) => es.find(e => containsToken(e.step.body ?? '', h))\n",
   [HELPERS]: [
