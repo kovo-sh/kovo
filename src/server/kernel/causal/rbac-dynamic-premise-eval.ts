@@ -1388,7 +1388,10 @@ function validateDynamicSiblingDenial(
   if (p.scope === 'collection_read_gate') {
     // R3-05 D1: a denied ID-free listing proves no item-read or open-field-write ACL; only a durable delete is gated.
     if (p.probeEffectRank !== 2 || (ctx.pf.transport === 'rest' && ctx.pf.method !== 'DELETE')) {
-      return no('sibling_not_collection_read_gate', 'collection_read_gate licenses only a durable delete')
+      return no(
+        'sibling_not_collection_read_gate',
+        'collection_read_gate licenses only a durable delete',
+      )
     }
     if (!self) {
       return no('sibling_not_collection_read_gate', 'no attested self')
@@ -1520,7 +1523,8 @@ export function verifyDynamicReadback(
     bF.canonicalActor === aF.canonicalActor &&
     sameCred({ ex: before, fact: bF }, after, aF)
   // R3-05 D1: collection_read_gate licenses only a durable delete (validateDynamicSiblingDenial), never a rank-1 write.
-  if (!delEffect) return no('sibling_not_collection_read_gate', 'collection readback requires durable delete')
+  if (!delEffect)
+    return no('sibling_not_collection_read_gate', 'collection readback requires durable delete')
   const delBound =
     existing !== null &&
     bindsEntity(bF, existing) &&

@@ -169,10 +169,16 @@ test('clean twin: the refreshed listing still omits the target -> one refresh, n
   // Only each re-prove's own two readbacks: no further refresh and no member re-read for the same target.
   for (const again of [second, third])
     assert.deepEqual(again.listReads, [`manager GET ${LIST} 200`, `manager GET ${LIST} 200`])
-  for (const p of [first, second, third]) assert.equal(p.result.confirmed, false)
+  for (const p of [first, second, third]) {
+    assert.equal(p.result.confirmed, false)
+    assert.equal(p.result.reasonCode, 'missing_role_restriction_premise')
+  }
 })
 
 test('clean twin: a guarded member write rejects behind the fresh pair', async () => {
   const { first, second, third } = await scenario({ memberWrites: false })
-  for (const p of [first, second, third]) assert.equal(p.result.confirmed, false)
+  for (const p of [first, second, third]) {
+    assert.equal(p.result.confirmed, false)
+    assert.equal(p.result.reasonCode, 'missing_role_restriction_premise')
+  }
 })

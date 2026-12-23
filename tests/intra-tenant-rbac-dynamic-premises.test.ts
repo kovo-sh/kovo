@@ -373,7 +373,9 @@ test('@kernel c32 corpus pins: all 7 FP files + R3-05 review pins exist and ever
   )
   // `r305-crp-*`: collection-read premise review pins (Track D1: a denied listing licenses only a durable delete).
   const reviewFiles = readdirSync(CORPUS_DIR)
-    .filter(f => (f.startsWith('r305-c32-review-') || f.startsWith('r305-crp-')) && f.endsWith('.json'))
+    .filter(
+      f => (f.startsWith('r305-c32-review-') || f.startsWith('r305-crp-')) && f.endsWith('.json'),
+    )
     .sort()
   assert.ok(
     reviewFiles.includes('r305-crp-d1-collection-gate-open-field-fp.json'),
@@ -1651,7 +1653,9 @@ test('@kernel re-review #2 P0/P1: fail-closed memberAlive identity, multi-key pr
           method: 'GET',
           path: del ? '/api/projects/prj_1' : '/api/projects',
           status: del ? 404 : 200,
-          responseJson: del ? { error: 'not_found' } : { items: [{ id: 'prj_1', title: MARK }, PEER_PRJ] },
+          responseJson: del
+            ? { error: 'not_found' }
+            : { items: [{ id: 'prj_1', title: MARK }, PEER_PRJ] },
         }),
       anonExchanges: [
         anonEx({
@@ -1795,7 +1799,11 @@ test('@kernel re-review #2 P0/P1: fail-closed memberAlive identity, multi-key pr
     })
   }
   const sameDel = delSplit(null)
-  assert.equal(sameDel.confirmed, true, `same-session durable delete must confirm: ${sameDel.rejectedBy}`)
+  assert.equal(
+    sameDel.confirmed,
+    true,
+    `same-session durable delete must confirm: ${sameDel.rejectedBy}`,
+  )
   const splitDel = delSplit('sid=c32-other-owner-session')
   assert.equal(splitDel.confirmed, false)
   assert.equal(splitDel.rejectedBy, 'non_monotonic_sibling_effect_rank')
