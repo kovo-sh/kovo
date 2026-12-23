@@ -109,6 +109,12 @@ export interface CausalTenancyRbacWireFacts {
         readonly domain: SmallFieldDomain
       }
     | { readonly kind: 'existence' }
+    | {
+        /** The owner's planted host secret, served to the actor's read (`{C, P}`: the probe is its own readback). */
+        readonly kind: 'read_disclosure'
+        readonly fieldPath: CodecPath
+        readonly hostMint: Extract<HostDeltaMint, { readonly kind: 'string' }>
+      }
 }
 /** One run of a race: its fresh state and its slots, each a role of `BoundedTrace.arms` (ticks ride the exchanges). */
 export interface StateRaceRunFacts {
