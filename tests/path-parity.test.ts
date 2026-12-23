@@ -534,14 +534,20 @@ function populateFactLog(
       actor: capIdentity?.personaHandle ?? persona?.handle ?? null,
       actorRoleLabel: capIdentity ? capIdentity.actorRoleLabel : ex.actorRoleLabel !== undefined ? (ex.actorRoleLabel || null) : (persona?.roleLabel ?? null),
       ...(capIdentity ? { actorTenant: capIdentity.actorTenant } : opts.typedPersonaTenant && persona ? { actorTenant: persona.tenant } : {}),
-      ...(ex.wireCredentialProvenance ? { wireCredentialProvenance: ex.wireCredentialProvenance, sessionId: ex.wireCredentialProvenance.session } : {}),
+      ...(ex.wireCredentialProvenance
+        ? { wireCredentialProvenance: ex.wireCredentialProvenance, sessionId: ex.wireCredentialProvenance.session }
+        : {}),
       ...(ex.raceBatchId ? { raceBatchId: ex.raceBatchId } : {}),
       durationMs,
       startedAt: ts,
       endedAt: ts + Math.max(0, durationMs),
       timestampMs: ts,
       sessionRole: ex.arm,
-      ...(ex.op === 'oob' ? { artifact: { kind: 'oob-mint', token: ex.oobToken, hit: Boolean(ex.oobHit) } } : ex.executedSentinels?.length ? { artifact: { kind: 'browser' } } : {}),
+      ...(ex.op === 'oob'
+        ? { artifact: { kind: 'oob-mint', token: ex.oobToken, hit: Boolean(ex.oobHit) } }
+        : ex.executedSentinels?.length
+          ? { artifact: { kind: 'browser' } }
+          : {}),
     })
     idMap.set(ex.id, exchangeId)
   }
