@@ -14,10 +14,11 @@
  * so the pair arms the NEXT round's premise (the re-prove), never this one. No path, key or value is guessed: the
  * request is the recorded one.
  *
- * An owner answer that is no listing (an entity read) pairs the denial as before. An owner listing pairs the denial only when it CARRIES the probed item (the gate binds on that id). One sealed before
- * the item was minted is stale: the host refreshes it once per item, and once the fresh listing carries the item it
- * re-reads the member's denial after it, because the ledger appends a re-witness only when BOTH reads are newer. A
- * refreshed listing that still omits the item arms nothing and is never re-sent for that item.
+ * An owner answer that is no listing (an entity read) pairs the denial as is. An owner listing pairs it only when it
+ * CARRIES the probed item (the gate binds on that id). One sealed before the item was minted is stale: the host refreshes
+ * it once per item and, once the fresh listing carries the item, re-reads the member's denial after it, because the
+ * ledger appends a re-witness only when the EARLIER of its two reads is newer. A refreshed listing that still omits the
+ * item arms nothing and is never re-sent for that item.
  */
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import {
@@ -160,7 +161,8 @@ export async function replayCollectionGateOwner(input: {
     if (out.kind === 'budget_exhausted') return out
     last = out
     if (readOutcomeOf(out.exchange) !== 'served') continue
-    const carries = purpose.kind === 'lists_item' && listedIdsOf(out.exchange)?.has(purpose.itemId) === true
+    const carries =
+      purpose.kind === 'lists_item' && listedIdsOf(out.exchange)?.has(purpose.itemId) === true
     if (!denial.stale || !carries) return out
     const reDenial = await sendWithinBudget(
       port.send,
