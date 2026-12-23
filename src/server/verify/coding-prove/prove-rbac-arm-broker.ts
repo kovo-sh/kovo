@@ -26,13 +26,6 @@
  * CSRF token can never stand in for the user's custody identity.
  */
 import { assertNever } from '../../../shared/run-status.ts'
-import { CSRF_RESPONSE_HEADER_NAMES, extractCsrfFromBody } from '../../core/http/csrf-extract.ts'
-import {
-  decodeHtmlWireCharRefs,
-  htmlAttributeOf,
-  htmlFormScopes,
-  setCookieEntries,
-} from '../../core/http/html-wire-codec.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import { canonicalLeadOperationKey } from '../../core/url/lead-operation-key.ts'
@@ -86,7 +79,7 @@ import {
 import { dominanceReplayPeersOf } from './prove-rbac-replay-peers.ts'
 import { toRbacExchange } from './prove-exchange-views.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { proveOperationKeyOf } from './prove-tenant-choreography.ts'
+import { proveOperationKeyOf, sessionSecretValuesOf } from './support/prove-exchange-custody-leaves.ts'
 
 /** Configured persona metadata the RBAC settlement reads (ids, tenants, declared roles; never credentials). */
 export interface ProveRbacPersona extends TypedPersonaPrivilege {
@@ -273,49 +266,6 @@ const PRE_PROBE_WITNESS = 'coding_prove.rbac.pre_probe_witness'
 const MARKUP_TRIAD = 'coding_prove.rbac.markup_alive_triad'
 
 const norm = (s: string | null | undefined): string => (s ?? '').trim().toLowerCase()
-
-type SecretCarrier = {
-  readonly responseHeaders?: Readonly<Record<string, string>> | undefined
-  readonly responseBody?: string | undefined
-  readonly setCookies?: readonly string[] | undefined
-}
-
-/** Every value a response hands the client as a broker-jar session secret (normalized like custody anchors). */
-export function sessionSecretValuesOf(responses: Iterable<SecretCarrier>): ReadonlySet<string> {
-  const out = new Set<string>()
-  const add = (v: string | undefined): void => {
-    const n = norm(v)
-    if (n) out.add(n)
-  }
-  for (const r of responses) {
-    const headers = Object.entries(r.responseHeaders ?? {})
-    const cookieLines = [
-      ...(r.setCookies ?? []),
-      ...headers.filter(([k]) => k.toLowerCase() === 'set-cookie').map(([, v]) => v),
-    ]
-    for (const line of cookieLines)
-      for (const entry of setCookieEntries(line))
-        for (const reading of [entry.join(','), ...entry]) {
-          const pair = reading.split(';', 1)[0] ?? ''
-          const eq = pair.indexOf('=')
-          const value = eq >= 0 ? pair.slice(eq + 1).trim() : ''
-          const quoted = value.length >= 2 && value.startsWith('"') && value.endsWith('"')
-          add(quoted ? value.slice(1, -1) : value)
-        }
-    for (const [k, v] of headers) if (CSRF_RESPONSE_HEADER_NAMES.includes(k.toLowerCase())) add(v)
-    const body = r.responseBody ?? ''
-    if (!body) continue
-    const type = headers.find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? ''
-    const csrf = extractCsrfFromBody(type, body)
-    add(csrf?.value)
-    add(csrf?.formField?.value)
-    for (const scope of htmlFormScopes(body))
-      for (const t of scope.contents)
-        if (t.kind === 'tag' && t.name === 'input' && norm(htmlAttributeOf(t, 'type')) === 'hidden')
-          add(decodeHtmlWireCharRefs(htmlAttributeOf(t, 'value') ?? ''))
-  }
-  return out
-}
 
 /** Witnesses with every session-secret value dropped from their member custody (unchanged witnesses keep identity). */
 function custodyWithoutSessionSecrets(

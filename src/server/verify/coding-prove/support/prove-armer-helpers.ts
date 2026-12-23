@@ -22,7 +22,7 @@ import {
 } from '../../../core/http/method-semantics.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../persona-aliases.ts'
 import { probeAnonReplayHeaders } from '../prove-anon-replay-headers.ts'
-import type { ForeignPeerReplayPort } from '../prove-causal-arm-broker.ts'
+import type { ForeignPeerReplayPort } from '../tactics/third-tenant-control.tactic.ts'
 import {
   credentialFingerprintOf,
   type CodingProvePersonaInfo,
@@ -32,7 +32,7 @@ import { dispatchExchange } from '../prove-host-dispatch.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import { decodedRequestOf } from '../prove-request-targets.ts'
 import { hostReasonCodeOf, type RoundState } from '../prove-round-state.ts'
-import { proveOperationKeyOf } from '../prove-tenant-choreography.ts'
+import { proveOperationKeyOf } from './prove-exchange-custody-leaves.ts'
 import { assertNever } from '../../../run-status.ts'
 import { replayProveWireBody } from '../prove-wire-body.ts'
 import { declaredPersonaRank } from '../prove-persona-privilege.ts'

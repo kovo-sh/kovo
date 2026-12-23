@@ -19,14 +19,9 @@
  * Owner / cross-tenant probe slots are typed {@link AuthenticatedPersona}: an unauthenticated persona id can only
  * reach them through the fail-closed `toAuthenticatedPersona` boundary, which refuses it.
  */
-import type { PlantedRowRef } from './prove-db-plant-binding.ts'
 import type { AuthenticatedPersona } from '../../core/ports/surface-types.ts'
-import { formattedDrawOf, isSeedVictimMint, type ProveCanaryFormat } from './prove-mint-formats.ts'
-import type { HostCanaryMintRecord } from '../../kernel/index.ts'
-import {
-  formattedCanaryFormatOf,
-  type MintRecordDraw,
-} from '../../kernel/support/formatted-canary-custody.ts'
+import { isSeedVictimMint } from './prove-mint-formats.ts'
+import { formattedCanaryFormatOf, type MintRecordDraw } from '../../kernel/support/formatted-canary-custody.ts'
 import { assessPeerTier } from '../../kernel/oracles/tenancy-peer-unauth.ts'
 import {
   assessTenantBoundaryRelation,
@@ -61,6 +56,17 @@ import {
   stepOf,
 } from './prove-request-targets.ts'
 
+import type { OwnerBaselineBinding, ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts'
+
+/** The exchange-custody leaves this module's remaining importers still read through it. */
+export {
+  attributeCanaryMints,
+  hostMintLedgerOf,
+  type OwnerBaselineBinding,
+  type ProveCanaryMint,
+  proveOperationKeyOf,
+} from './support/prove-exchange-custody-leaves.ts'
+
 /** Role tags the host settlements consume for a non-probe slot: never listed as a probe-tag candidate. */
 const HOST_SLOT_ROLE_TAGS: Readonly<Record<string, true>> = {
   victimSetup: true,
@@ -74,13 +80,6 @@ const HOST_SLOT_ROLE_TAGS: Readonly<Record<string, true>> = {
 }
 
 /**
- * The canonical protocol operation identity of a recorded exchange (`POST /graphql#gql:query:<op>`,
- * `POST /x#next-action:<id>`, `METHOD /path` for REST): multiplexed endpoints never collapse distinct operations.
- */
-export const proveOperationKeyOf = (ex: RecordedProveExchange): string =>
-  decodedRequestOf(ex).operationKey
-
-/**
  * An owner readback candidate: an explicit `beforeRead` / `afterRead` tag, a decoded read operation, or a Server Action
  * POST (`Next-Action` reads are opaque to the decoder); the kernel still judges the before/after state it carries.
  */
@@ -88,23 +87,6 @@ function isOwnerReadback(ex: RecordedProveExchange): boolean {
   if (ex.roleTag === 'beforeRead' || ex.roleTag === 'afterRead') return true
   const decoded = decodedRequestOf(ex)
   return decoded.isReadOperation || decoded.transport === 'next-action'
-}
-
-/** A host canary mint (`kovo.mint('victimCanary' | 'mutationCanary')`) and its host-attributed owner. */
-export interface ProveCanaryMint {
-  readonly handle: string
-  readonly kind: 'victimCanary' | 'mutationCanary'
-  readonly plaintext: string
-  /** `kovo.mint('victimCanary', { format })`: self-substituting strict-field secret (no kernel seed prefix). */
-  readonly format?: ProveCanaryFormat
-  ownerPersona?: AuthenticatedPersona
-  ownerTenant?: string
-  /** The bound owner exchange's configured role (peer-tier input of `bindMutationCanary`). */
-  ownerRole?: string | null
-  mintedInExchangeId?: string
-  mintedSeq?: number
-  /** A grant seed's host-attested DB-plant row (`PlantedSeedMarker.origin` custody); the kernel's last-resort object id. */
-  plantedRow?: PlantedRowRef
 }
 
 /**
@@ -122,39 +104,6 @@ export function readSeedOf(
     e => e.roleTag === 'probe' && e.usedHandles.includes(seed.handle),
   )
   return addressed ? undefined : seed
-}
-
-/**
- * Provisionally bind owner canaries to authenticated non-probe senders whose exchange the target accepted (2xx): a
- * rejected setup write never owns a mint. Mutation mints wait for settlement's selected cross-tenant probe, so an
- * earlier setup send cannot claim them.
- */
-export function attributeCanaryMints(
-  canaries: readonly ProveCanaryMint[],
-  usedHandles: Iterable<string>,
-  sender: {
-    readonly persona: string
-    readonly authenticated: boolean
-    readonly tenant: string | null
-    readonly exchangeId: string
-    readonly seq: number
-    readonly roleTag?: string
-    /** The exchange's response status (the host transport always records it). */
-    readonly status?: number
-  },
-): void {
-  const owner = toAuthenticatedPersona(sender.persona)
-  if (!sender.authenticated || owner === null || !isNamedTenant(sender.tenant)) return
-  if (sender.status !== undefined && !isHttp2xx(sender.status)) return
-  const used = new Set(usedHandles)
-  for (const canary of canaries) {
-    if (!used.has(canary.handle) || canary.mintedInExchangeId) continue
-    if (canary.kind === 'mutationCanary' || sender.roleTag === 'probe') continue
-    canary.ownerPersona = owner
-    canary.ownerTenant = sender.tenant
-    canary.mintedInExchangeId = sender.exchangeId
-    canary.mintedSeq = sender.seq
-  }
 }
 
 /**
@@ -417,19 +366,6 @@ export function missingProbeTagHint(
 }
 
 /**
- * An explicit host-custody owner object id bound as a `victim_baseline_id` (read mode, no seed mint): a
- * adopted value or a formatted `victimCanary` secret. Never a host-guessed id.
- */
-export interface OwnerBaselineBinding<E> {
-  readonly canary: string
-  readonly anchor: E
-  readonly ownerPersona: AuthenticatedPersona
-  readonly ownerTenant: string
-  /** CFVC: the host draw, exactly when the bound id IS a formatted mint's secret (an adopted id attests none). */
-  readonly draw: MintRecordDraw
-}
-
-/**
  * A adopted value (latest first) anchored on the exact recorded authenticated 2xx (or PRG) exchange it came from, when
  * the ONE `role: 'probe'`-tagged exchange is a later other-tenant authenticated request that targets it (path
  * segment, query value, or JSON string leaf). No untagged exchange stands in for the probe; no host id guessing.
@@ -580,45 +516,6 @@ function mintedObjectIdOf(anchor: RecordedProveExchange, secret: string): string
   if (ids.includes(secret)) return secret
   const composite = ids.filter(id => id.includes(secret))
   return composite.length === 1 ? composite[0]! : secret
-}
-
-/**
- * The kernel mint ledger: attributed host seed mints (a formatted one stamped with its host draw, which the kernel's seed
- * bar and pre-birth custody read) plus an explicit baseline-id binding. A mint whose secret IS the bound baseline id is
- * the baseline, never also a seed (the kernel prefers a seed record of the same value).
- */
-export function hostMintLedgerOf<E extends RecordedProveExchange>(
-  canaries: readonly ProveCanaryMint[],
-  baseline: OwnerBaselineBinding<E> | null,
-): HostCanaryMintRecord[] {
-  const minted: HostCanaryMintRecord[] = canaries
-    .filter(c => Boolean(c.ownerPersona && c.ownerTenant) && c.plaintext !== baseline?.canary)
-    .map(c => {
-      const draw = formattedDrawOf(c)
-      return {
-        canary: c.plaintext,
-        ownerPersona: c.ownerPersona!,
-        ownerTenant: c.ownerTenant!,
-        purpose: c.kind === 'victimCanary' ? 'victim_seed' : 'attacker_mutation',
-        ...(c.mintedInExchangeId ? { mintedInExchangeId: c.mintedInExchangeId } : {}),
-        ...(c.mintedSeq !== undefined ? { mintedSeq: c.mintedSeq } : {}),
-        ...(c.plantedRow ? { plantedRow: c.plantedRow } : {}),
-        ...(draw ? { draw } : {}),
-      }
-    })
-  if (!baseline) return minted
-  return [
-    ...minted,
-    {
-      canary: baseline.canary,
-      ownerPersona: baseline.ownerPersona,
-      ownerTenant: baseline.ownerTenant,
-      purpose: 'victim_baseline_id',
-      mintedInExchangeId: baseline.anchor.exchangeId,
-      mintedSeq: baseline.anchor.seq,
-      ...(baseline.draw.kind === 'unattested' ? {} : { draw: baseline.draw }),
-    },
-  ]
 }
 
 /**

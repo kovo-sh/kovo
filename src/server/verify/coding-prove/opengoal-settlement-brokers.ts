@@ -7,9 +7,9 @@
  * the third-tenant peer control, the post-control re-read) is sent exactly as for a script probe hop, in strict host
  * order before probe2. The settlement's own readback broker then reads after it.
  *
- *   - `freshRebracket` (`NeedFreshRebracket`, a canary-less write's `control_first_anon_missing`): a tenancy `write`
- *     round whose tagged probe is a served (2xx) state-changing write carrying ONE host delta mint, with an owner read
- *     anchor and no in-round owner canary setup. The fresh bracket is `anchor2` (the owner's latest `beforeRead`
+ *   - `freshRebracket` (`NeedFreshRebracket`, a canary-less write's `control_first_anon_missing` or a kernel order /
+ *     intruder UNSAT, whichever oracle the round declared): a round whose tagged probe is a served (2xx) write
+ *     operation carrying ONE host delta mint, with an owner read anchor and no in-round owner canary setup. The fresh bracket is `anchor2` (the owner's latest `beforeRead`
  *     re-sent as the round's ONE `beforeRead`, so the claim's baseline reads the state probe1 left) -> the
  *     CONTROL_FIRST controls -> `post_control_reread` -> probe2 -> the settlement's `afterRead`. probe2 carries a FRESH
  *     delta mint in place of probe1's (a re-sent write of an already-written value witnesses no transition, so a
@@ -36,10 +36,6 @@
 import { isReplaySafeReadMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import type { OpenGoal, SettlementBrokers, TacticDischarge } from './opengoal-tactic-engine.ts'
-import {
-  armForeignTenantPeerControl,
-  type ForeignPeerReplayPort,
-} from './prove-causal-arm-broker.ts'
 import { probeDeltaMint } from './prove-causal-authz-settlement.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
@@ -55,7 +51,7 @@ import {
   brokerUnauthPrivateWitness,
   type MissingAuthWitnessPorts,
 } from './prove-missing-auth-witness.ts'
-import { recordedProbeIntentOf } from './prove-universal-intent.ts'
+import { recordedProbeModeOf } from './prove-universal-intent.ts'
 import { ProveHttpBodyError } from './prove-http-body.ts'
 import { replayProveWireBody, retagRecordedExchange } from './prove-wire-body.ts'
 import {
@@ -69,6 +65,10 @@ import {
   liveTenantOf,
   ownerReadAnchorOf,
 } from './support/prove-armer-helpers.ts'
+import {
+  armForeignTenantPeerControl,
+  type ForeignPeerReplayPort,
+} from './tactics/third-tenant-control.tactic.ts'
 
 /** The host seams the brokers send through (production: {@link liveSettlementBrokerPorts}). */
 export interface SettlementBrokerPorts {
@@ -270,12 +270,13 @@ function freshRebracketOf(state: RoundState, ports: SettlementBrokerPorts) {
   return async (_goal: OpenGoal): Promise<TacticDischarge> => {
     if (RESENT.has(state)) return unavailable('probe_already_resent')
     const probe = taggedProbeOf(state)
-    const intent = probe === null ? state.settlementIntent : recordedProbeIntentOf(state, probe)
-    const declaredOther =
-      intent.kind !== 'universal' && (intent.kind !== 'tenancy' || intent.mode !== 'write')
-    if (state.explore || declaredOther) return unavailable('not_tenancy_write_round')
     if (probe === null) return unavailable('probe_unbound')
-    if (!isStateChangingMethod(probe.method) || !isHttp2xx(probe.status))
+    const { settlementIntent: intent } = state
+    const operation = recordedProbeModeOf(probe)
+    // The operation, not the oracle, decides: a destructive write took the object, so no second bracket can hold it.
+    if (operation === 'delete' || (intent.kind === 'tenancy' && intent.mode === 'delete'))
+      return unavailable('delete_never_resent')
+    if (operation === 'read' || !isStateChangingMethod(probe.method) || !isHttp2xx(probe.status))
       return unavailable('probe_not_served_write')
     const anchor = ownerReadAnchorOf(state.exchanges, probe.actorPersona)
     if (anchor.kind === 'none') return unavailable(`owner_anchor_${anchor.reason}`)

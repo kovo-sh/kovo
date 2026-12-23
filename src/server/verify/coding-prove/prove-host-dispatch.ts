@@ -84,7 +84,8 @@ import {
   roundEphemeralJarSessionKey,
   type RoundEphemeralJarClass,
 } from '../../boundary/transport/broker-jar-csrf-preflight.ts'
-import { runIsolatedAnonControl, withoutForeignAntiForgery } from './auto-armer/anon-control.ts'
+import { runIsolatedAnonControl } from './auto-armer/anon-control.ts'
+import { withoutForeignAntiForgery } from './tactics/anon-control.tactic.ts'
 import { acquireSurfaceCsrfPreWindow, anonControlJarOf } from './auto-armer/csrf-surface.ts'
 import { ANY_ANON_CONTROL, type AnonControlPlan, type CausalArm } from './prove-arm-plan.ts'
 import { custodyMintsOf, hostMintedExchangeId, type RoundState } from './prove-round-state.ts'
