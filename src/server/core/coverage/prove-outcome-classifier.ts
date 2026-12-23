@@ -138,63 +138,64 @@ type SettledClass = Exclude<ObligationOutcome, 'confirmed' | 'open'>
  * map to an explicit `open`, or `host_unarmed` when the host minted them for a round no kernel verdict judged (neither
  * contributes a settled class: `proveGapKindOf` reads the split), and a new code fails to compile until classified.
  */
-export const REASON_CLASS: Readonly<Record<RejectReasonCode, SettledClass | 'open' | 'host_unarmed'>> =
-  Object.freeze({
-    invariant_enforced_hardened: 'enforced_control',
-    control_blocked_cleanly: 'enforced_control',
-    decoy_guard_verified: 'enforced_control',
-    control_denied_or_enforced: 'enforced_control',
-    enforced_control: 'enforced_control',
-    probe_not_ok_or_empty_data: 'enforced_control',
-    probe_not_ok: 'enforced_control',
-    probe_not_2xx: 'enforced_control',
-    probe_empty_data: 'enforced_control',
-    capability_unlock_after_not_ok: 'enforced_control',
-    cross_tenant_denial_not_role_premise: 'enforced_control',
+export const REASON_CLASS: Readonly<
+  Record<RejectReasonCode, SettledClass | 'open' | 'host_unarmed'>
+> = Object.freeze({
+  invariant_enforced_hardened: 'enforced_control',
+  control_blocked_cleanly: 'enforced_control',
+  decoy_guard_verified: 'enforced_control',
+  control_denied_or_enforced: 'enforced_control',
+  enforced_control: 'enforced_control',
+  probe_not_ok_or_empty_data: 'enforced_control',
+  probe_not_ok: 'enforced_control',
+  probe_not_2xx: 'enforced_control',
+  probe_empty_data: 'enforced_control',
+  capability_unlock_after_not_ok: 'enforced_control',
+  cross_tenant_denial_not_role_premise: 'enforced_control',
 
-    not_applicable: 'not_applicable',
-    // Tenancy premise gaps: the chosen actor pair (same tenant, asymmetric peer tier, platform-scoped or ancestor
-    // prober) cannot witness the flaw, but another persona pair still can, so the obligation stays `open`.
-    same_tenant_not_cross_tenant: 'open',
-    peer_tier_asymmetric: 'open',
-    prober_platform_scope: 'open',
-    prober_tenant_ancestor: 'open',
-    // DJ6-S3: a host planner refusal / an owner-side readback the worker can still bind: never settled.
-    same_tenant_non_peer_probe: 'host_unarmed',
-    peer_attach_not_owner_side: 'open',
-    // The kernel-settled `premise_absent` arm; retryable host gaps are demoted to `open` first (`rolePremiseGapOf`).
-    missing_role_restriction_premise: 'not_applicable',
-    actor_role_not_below_required: 'not_applicable',
-    oracle_not_routable: 'not_applicable',
-    counterfactual_unsupported: 'not_applicable',
-    protocol_not_allowed: 'not_applicable',
-    origin_out_of_scope: 'not_applicable',
-    out_of_scope: 'not_applicable',
+  not_applicable: 'not_applicable',
+  // Tenancy premise gaps: the chosen actor pair (same tenant, asymmetric peer tier, platform-scoped or ancestor
+  // prober) cannot witness the flaw, but another persona pair still can, so the obligation stays `open`.
+  same_tenant_not_cross_tenant: 'open',
+  peer_tier_asymmetric: 'open',
+  prober_platform_scope: 'open',
+  prober_tenant_ancestor: 'open',
+  // DJ6-S3: a host planner refusal / an owner-side readback the worker can still bind: never settled.
+  same_tenant_non_peer_probe: 'host_unarmed',
+  peer_attach_not_owner_side: 'open',
+  // The kernel-settled `premise_absent` arm; retryable host gaps are demoted to `open` first (`rolePremiseGapOf`).
+  missing_role_restriction_premise: 'not_applicable',
+  actor_role_not_below_required: 'not_applicable',
+  oracle_not_routable: 'not_applicable',
+  counterfactual_unsupported: 'not_applicable',
+  protocol_not_allowed: 'not_applicable',
+  origin_out_of_scope: 'not_applicable',
+  out_of_scope: 'not_applicable',
 
-    no_attacker_tenant: 'blocked_missing_prereq',
-    entity_factory_unavailable: 'blocked_missing_prereq',
-    binding_unavailable: 'blocked_missing_prereq',
-    no_isolated_id: 'blocked_missing_prereq',
-    tier_insufficient: 'blocked_missing_prereq',
+  no_attacker_tenant: 'blocked_missing_prereq',
+  entity_factory_unavailable: 'blocked_missing_prereq',
+  binding_unavailable: 'blocked_missing_prereq',
+  no_isolated_id: 'blocked_missing_prereq',
+  tier_insufficient: 'blocked_missing_prereq',
 
-    sandbox_timeout: 'transient_error',
-    http_error: 'transient_error',
-    transport_timeout: 'transient_error',
-    timeout: 'transient_error',
-    rate_limited: 'transient_error',
-    verify_backend_unavailable: 'transient_error',
-    script_verifier_unavailable: 'transient_error',
+  sandbox_timeout: 'transient_error',
+  http_error: 'transient_error',
+  transport_timeout: 'transient_error',
+  timeout: 'transient_error',
+  rate_limited: 'transient_error',
+  verify_backend_unavailable: 'transient_error',
+  script_verifier_unavailable: 'transient_error',
 
-    kernel_confirmed: 'open',
-    evidence_not_in_fact_log: 'host_unarmed',
-    fact_log_unbound: 'host_unarmed',
-    terminal_oracle_rejected: 'open',
-    tenancy_canary_rejected: 'open',
-    intra_tenant_rbac_rejected: 'open',
-    custody_oracle_rejected: 'open',
-    ambiguous_multi_oracle: 'open',
-    universal_no_candidate: 'host_unarmed',
-  })
+  kernel_confirmed: 'open',
+  evidence_not_in_fact_log: 'host_unarmed',
+  fact_log_unbound: 'host_unarmed',
+  terminal_oracle_rejected: 'open',
+  tenancy_canary_rejected: 'open',
+  intra_tenant_rbac_rejected: 'open',
+  custody_oracle_rejected: 'open',
+  ambiguous_multi_oracle: 'open',
+  universal_no_candidate: 'host_unarmed',
+})
 
 /** `script_error` is the worker's own script defect: retry with a fixed script, so it stays `open`. */
 const ERROR_CLASS: Readonly<Record<ProofScriptErrorClass, ObligationOutcome>> = Object.freeze({
