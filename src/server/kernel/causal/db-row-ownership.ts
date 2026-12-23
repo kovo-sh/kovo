@@ -369,11 +369,14 @@ export function actorLinked(
   }
   // The actor's own frontier rows (its identity row, a membership it holds): `partyIdentitiesOf` harvests ids from the
   // bracket rows only, so a frontier row keyed by one of these keys (a membership by actor user key) is a link too.
-  const actorKeys = [...s0.links.values()]
-    .filter(r => holds(r.row, who.actor, scope))
-    .map(r => r.row.pk)
+  const actorRows = [...s0.links.values()].filter(r => holds(r.row, who.actor, scope))
+  const actorKeys = actorRows.map(r => r.row.pk)
+  // Audit 11 #6: a frontier row the actor holds joins a reached row through ANY whole cell they share (a group token an
+  // owner ACL grants and the actor's membership carries, with no row keyed by it), not only through the actor row key.
+  const actorJoins = new Set(actorRows.flatMap(joinValuesOf))
   const links = (r: IndexedRow): boolean =>
     holds(r.row, who.actor, scope) ||
+    joinValuesOf(r).some(v => actorJoins.has(v)) ||
     textOf(r).some(
       v => identifies(who.actorIds, v) || domainHit(v) || actorKeys.some(k => carriesToken(v, k)),
     )
@@ -382,6 +385,17 @@ export function actorLinked(
   return [...s0.rows.values()].some(
     r =>
       !pre.includes(r) && textOf(r).some(v => ancestry.some(k => carriesToken(v, k))) && links(r),
+  )
+}
+
+/** Value classes that never name an entity a grant joins through (a flag or an instant is no handle). */
+const JOIN_INERT_CLASSES: ReadonlySet<string> = new Set(['boolean', 'temporal'])
+/** A row's whole-cell join values, folded (`foldedId`); empty foldings never join. */
+function joinValuesOf(r: IndexedRow): string[] {
+  return r.row.cells.flatMap(({ valueClass, value: v }) =>
+    v.kind === 'text' && !JOIN_INERT_CLASSES.has(valueClass) && foldedId(v.spelling) !== ''
+      ? [foldedId(v.spelling)]
+      : [],
   )
 }
 

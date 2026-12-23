@@ -4,6 +4,8 @@
  *  - egress_exfil: a control callback whose broker echo scan a capture bound cut (real loopback `CanaryBroker`).
  *  - auth_state_machine: a `202 Accepted` job queued before the baseline that may land inside the custody window.
  *  - protocol_state mixed_op_race: `207 Multi-Status` redemptions whose every item is an inner refusal.
+ *  - DB-row ownership: an owner ancestor ACL joined to an actor-held membership through a shared group token.
+ *  - tenancy grant window: an owner-issued invite the prober redeems respelled (case, separators, NFKC fullwidth).
  * The Audit 12 OOB Tier A address-class gate is pinned in `tests/oob-tier-a-address-gate.test.ts`.
  */
 import assert from 'node:assert/strict'
@@ -11,6 +13,11 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
+import { sealLedger } from '../src/server/kernel/causal/adapters/authz-causal-bridge.ts'
+import {
+  crossTenantGrantWindow,
+  NO_ISSUED_EXEMPTIONS,
+} from '../src/server/kernel/causal/adapters/grant-window-hops.ts'
 import { CANARY_CALLBACK_CAPTURE_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-transport.ts'
 import { buildEvidenceFactGraph, type RawFactExchangeInput } from '../src/server/kernel/index.ts'
 import {
@@ -25,6 +32,18 @@ import {
 import { evaluateProtocolStateOracle } from '../src/server/kernel/oracles/protocol-state.ts'
 import { oobEchoFields } from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
 import '../src/server/storage/oob-relay.ts'
+import {
+  ACTOR,
+  ACTOR_PK,
+  assertConfirmed,
+  FRONTIER,
+  owned,
+  OWNER,
+  PROJECT_PK,
+  reasonOf,
+  row,
+  settle,
+} from './helpers/dj-dbop-bracket.ts'
 
 const CORPUS = join(import.meta.dirname, 'parity', 'corpus')
 const readCase = <T>(id: string): T =>
@@ -203,4 +222,108 @@ describe('Audit 11 #3 mixed_op_race: a 207 Multi-Status redemption never credits
     assert.equal(v.confirmed, false)
     assert.equal(v.rejectedBy, 'mixed_op_race_parallel_effect_unattested', v.reason)
   })
+})
+
+// ---- Audit 11 #6: DB-row ancestor ACL joined through a group token -------------------------------------------------
+describe('Audit 11 #6 DB-row: an ancestor ACL joined to the actor through a group token is entitled (@kernel)', () => {
+  const GROUP = 'grp-7Kq2Lm9Wd'
+  const acl = row('project_acl', 'acl-3', owned(OWNER), {
+    project_id: ['uuid', PROJECT_PK],
+    grantee: ['text', GROUP],
+  })
+  const membership = (group: string) =>
+    row('group_members', 'gm-9', owned(ACTOR), {
+      user_id: ['uuid', ACTOR_PK],
+      group_id: ['text', group],
+      joined_at: ['temporal', '2026-01-01T00:00:00Z'],
+    })
+
+  it('TPs: the owner ACL alone, or beside an actor membership of another group, still confirms', () => {
+    assertConfirmed({ frontier: [...FRONTIER, acl] })
+    assertConfirmed({ frontier: [...FRONTIER, acl, membership('grp-3Zx8Pq1Rt')] })
+  })
+
+  it('FP: the actor-held membership carries the token the owner ACL grants (read and write)', () => {
+    const frontier = [...FRONTIER, acl, membership(GROUP)]
+    assert.equal(reasonOf(settle({ frontier })), 'db_row_diff_row_owner_unattested')
+    assert.equal(reasonOf(settle({ mode: 'write', frontier })), 'db_row_diff_row_owner_unattested')
+  })
+})
+
+// ---- Audit 11 #7: grant-window relay of a respelled invite ---------------------------------------------------------
+describe('Audit 11 #7 grant window: a respelled relayed invite still vetoes (@kernel)', () => {
+  const ORIGIN = 'https://app.example.test'
+  const ex = (
+    id: string,
+    seq: number,
+    persona: 'owner' | 'attacker',
+    method: string,
+    path: string,
+    over: Partial<RawFactExchangeInput> = {},
+  ): RawFactExchangeInput => ({
+    exchangeId: id,
+    seq,
+    sentOrder: seq * 10,
+    doneOrder: seq * 10 + 5,
+    origin: ORIGIN,
+    method,
+    pathAndQuery: path,
+    actorPersona: persona,
+    status: 200,
+    requestHeaders: { accept: 'application/json', cookie: `sid=audit11-${persona}` },
+    responseHeaders: { 'content-type': 'application/json' },
+    responseBody: '{"ok":true}',
+    ...over,
+  })
+  const ANCHOR = ex('anchor', 1, 'owner', 'POST', '/api/notes', {
+    requestHeaders: {
+      accept: 'application/json',
+      'content-type': 'application/json',
+      cookie: 'sid=audit11-owner',
+    },
+    requestBody: '{"title":"q3 plan"}',
+    responseBody: '{"id":"rec-7Hn2Qx","title":"q3 plan"}',
+  })
+  const PROBE = ex('probe', 9, 'attacker', 'GET', '/api/notes/rec-7Hn2Qx', {
+    responseBody: '{"id":"rec-7Hn2Qx","title":"q3 plan"}',
+  })
+  const verdict = (hops: readonly RawFactExchangeInput[]): string => {
+    const s = sealLedger([ANCHOR, ...hops, PROBE])
+    assert.ok(s !== null)
+    const at = (id: string) => s.arms.get(id)!
+    const v = crossTenantGrantWindow(
+      {
+        probe: at('probe'),
+        anchor: at('anchor'),
+        ledger: [...s.arms.values()],
+        entityPath: null,
+        hostMints: [],
+        issuedExemptions: NO_ISSUED_EXEMPTIONS,
+      },
+      s.p,
+    )
+    return v.kind === 'admitted' ? 'admitted' : v.code
+  }
+  const INVITE = 'KQ7M-XA2P'
+  const issue = ex('issue', 4, 'owner', 'GET', '/api/notes/rec-7Hn2Qx/invite', {
+    responseBody: JSON.stringify({ code: INVITE }),
+  })
+  const redeem = (code: string) =>
+    ex('redeem', 6, 'attacker', 'GET', `/api/redeem?code=${encodeURIComponent(code)}`)
+
+  it('TPs: no relay admits; a redeem of an unrelated code beside the issue admits', () => {
+    assert.equal(verdict([]), 'admitted')
+    assert.equal(verdict([issue, redeem('ZP4W-9RLM')]), 'admitted')
+  })
+
+  for (const [name, code] of [
+    ['exact', INVITE],
+    ['case_only', INVITE.toLowerCase()],
+    ['separator_stripped', 'KQ7MXA2P'],
+    ['nfkc_fullwidth', 'ＫＱ７Ｍ－ＸＡ２Ｐ'],
+  ] as const) {
+    it(`FP: the prober redeems the owner invite spelled ${name}`, () => {
+      assert.equal(verdict([issue, redeem(code)]), 'grant_window_token_relay')
+    })
+  }
 })
