@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { HostFactLog } from '../src/server/host-fact-log.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import { gate6ProveRetestDeps } from '../src/server/remediation/patch-workflow-gate6-prove.ts'
 import type { TerminalOraclePointerRef } from '../src/server/terminal-oracle-registry.ts'
@@ -50,12 +50,23 @@ function spyKernel() {
   return { kernel, calls }
 }
 
-/** A fact log that holds exactly `ids` (the only surface the evidence binding reads). */
-const factLogHolding = (ids: ReadonlySet<string>): HostFactLog =>
-  ({
-    getExchange: (id: string) => (ids.has(id) ? { exchangeId: id } : undefined),
-    statePlane: () => ({ kind: 'unattested_shared_plane', reason: 'no_state_plane_attested' }),
-  }) as never
+/** A real fact log that holds exactly `ids`. */
+function factLogHolding(ids: ReadonlySet<string>): HostFactLog {
+  const factLog = new HostFactLog()
+  for (const exchangeId of ids)
+    factLog.recordExchange({
+      exchangeId,
+      method: 'GET',
+      origin: ORIGIN,
+      pathAndQuery: '/api/me',
+      status: 200,
+      requestHeaders: {},
+      rawRequestBody: null,
+      responseHeaders: {},
+      rawResponseBody: '{}',
+    })
+  return factLog
+}
 
 const exchange = (
   exchangeId: string,
