@@ -18,6 +18,7 @@ import {
   classifyLeadExportTier,
   exportedTierSpec,
   JUDGED_EXPORTED_TIER,
+  SOURCE_EVIDENCED_EXPORTED_TIER,
   type ExportedTier,
   type VerificationLead,
 } from '../src/lead.ts'
@@ -168,6 +169,7 @@ test('exportedTierSpec: every tier label comes from the one ADT; only Tier 1 is 
   const tiers: ExportedTier[] = [
     'tier_1_proved',
     JUDGED_EXPORTED_TIER,
+    SOURCE_EVIDENCED_EXPORTED_TIER,
     'tier_2_runtime_evidenced',
     'tier_3_unverified',
   ]
@@ -178,7 +180,8 @@ test('exportedTierSpec: every tier label comes from the one ADT; only Tier 1 is 
     }),
     [
       ['tier_1_proved', 'Tier 1', 'Proved', true, true],
-      ['tier_1_5_judged', 'Tier 1.5', 'Judged', false, false],
+      ['tier_1_5_judged', 'Tier 2', 'Judged', false, false],
+      ['tier_3_source_evidenced', 'Tier 3', 'Source-Evidenced', false, false],
       ['tier_2_runtime_evidenced', 'Tier 2', 'Runtime-Evidenced Lead', false, false],
       ['tier_3_unverified', 'Tier 3', 'Unverified Lead', false, false],
     ],
@@ -289,7 +292,9 @@ test('leads.json + Markdown: Tier 1.5 once, Tier 2 before Tier 3, negative contr
   assert.deepEqual(doc.tierCounts, {
     tier15Judged: 1,
     tier2RuntimeEvidenced: 1,
+    tier3SourceEvidenced: 0,
     tier3Unverified: 5,
+    internalInvestigationLeads: 0,
   })
   assert.equal(doc.unverifiedLeadsCount, doc.leads.length)
   assert.equal(doc.leads.length, 6)
@@ -331,7 +336,7 @@ test('leads.json + Markdown: Tier 1.5 once, Tier 2 before Tier 3, negative contr
   ).join('\n')
   assert.equal(md.includes(SECRET), false, 'the Markdown appendix never ships the stored secret')
   assert.ok(md.startsWith(UNVERIFIED_LEADS_HEADING))
-  const h15 = md.indexOf('### Tier 1.5: Judged (1)')
+  const h15 = md.indexOf('### Tier 2: Judged (1)')
   const h2 = md.indexOf('### Tier 2: Runtime-Evidenced Lead (1)')
   const h3 = md.indexOf('### Tier 3: Unverified Lead (5)')
   assert.ok(

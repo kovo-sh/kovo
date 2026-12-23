@@ -7,7 +7,9 @@ import {
 } from '../../domain.ts'
 import { initCapabilityLedgerSchema } from '../capability-ledger.ts'
 import { FindingCodec } from '../core/dedup/finding-codec.ts'
+import { SOURCE_EVIDENCED_FINDINGS_DDL } from './schema-source-evidence.ts'
 import {
+  BOARD_MESSAGE_SOURCE_LEAD_COLUMNS,
   CORE_SCHEMA_MIGRATION,
   POLICY_CORROBORATED_ASSESSMENTS_DDL,
   VERIFICATION_LEADS_DDL,
@@ -350,7 +352,11 @@ export function applyAdditiveStoreTables(
   if (ctx.tableExists('runs')) {
     ctx.client.exec(VERIFICATION_LEADS_DDL)
     ctx.client.exec(POLICY_CORROBORATED_ASSESSMENTS_DDL)
+    ctx.client.exec(SOURCE_EVIDENCED_FINDINGS_DDL)
   }
+  if (ctx.tableExists('board_messages'))
+    for (const [column, definition] of BOARD_MESSAGE_SOURCE_LEAD_COLUMNS)
+      ctx.ensureColumn('board_messages', column, definition)
   installRunSessionEpoch(ctx)
   installRunPersonaKeyring(ctx)
 }

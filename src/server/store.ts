@@ -25,6 +25,7 @@ import { sweepRetiredModelCredentials } from './storage/store-facade-migrations-
 import { RunTelemetryRowsRepository } from './storage/repos/run-telemetry-rows.ts'
 import { VerificationLeadsRepository } from './storage/repos/verification-leads.ts'
 import { PolicyCorroboratedAssessmentsRepository } from './storage/repos/policy-corroborated-assessments.ts'
+import { SourceEvidencedFindingsRepository } from './storage/repos/source-evidenced-findings.ts'
 import { registerDefaultStoreAccessor } from './core/ports/storage-boundary-ports.ts'
 // Loads the durable OOB relay, which registers the canary broker's relay factory port.
 import './storage/oob-relay.ts'
@@ -68,7 +69,7 @@ function openStoreReadOnly(path: string, ftsMode: FtsMode): {
   const client = openReadOnlySqlite(path)
   try {
     assertSqliteJsonSupport(client)
-    verifyStoreSchema(client)
+    verifyStoreSchema(client, 'read_only_snapshot')
     const version = Number((client.prepare('PRAGMA user_version').get() as { user_version?: unknown }).user_version ?? 0)
     const ftsTableExists = client
       .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'broker_exchanges_fts'").get() !== undefined
@@ -275,7 +276,7 @@ export class Store {
 
   /** Verify live SQLite `PRAGMA table_info(...)` matches `src/server/schema.ts` and fail closed on drift. */
   static verifySchema(client: DatabaseSync): void {
-    verifyStoreSchema(client)
+    verifyStoreSchema(client, 'migrated')
   }
 
   readonly db
@@ -304,6 +305,8 @@ export class Store {
   readonly verificationLeads: VerificationLeadsRepository
   /** c111 Tier 2 Judged assessments (advisory; never findings, never a CI exit code). */
   readonly policyCorroborated: PolicyCorroboratedAssessmentsRepository
+  /** Tier 3 Source-Evidenced findings (advisory; never wire-proven, never findings, never a CI exit code). */
+  readonly sourceEvidenced: SourceEvidencedFindingsRepository
   private readonly processLock: StoreProcessLock
   /** `true` when opened with `readOnly: true` (`kovo inspect`): every write path fails with SQLITE_READONLY. */
   readonly readOnly: boolean
@@ -409,6 +412,7 @@ export class Store {
       this.runTelemetryRows = new RunTelemetryRowsRepository(this)
       this.verificationLeads = new VerificationLeadsRepository(this)
       this.policyCorroborated = new PolicyCorroboratedAssessmentsRepository(this)
+      this.sourceEvidenced = new SourceEvidencedFindingsRepository(this)
       if (!this.readOnly && options.autoRecover !== false) recordStoreStartupReclaimedContainers(this, this.recover().reclaimedContainers)
     } catch (error) {
       if (rawClient) {
@@ -573,6 +577,23 @@ export class Store {
     ...args: Parameters<PolicyCorroboratedAssessmentsRepository['listPolicyCorroboratedAssessmentsForRun']>
   ) {
     return this.policyCorroborated.listPolicyCorroboratedAssessmentsForRun(...args)
+  }
+
+  // --- Tier 3 Source-Evidenced Facade (reviewed source spans, never wire-proven, CI exit 0, never `findings`) ---
+  recordSourceEvidencedFinding(
+    ...args: Parameters<SourceEvidencedFindingsRepository['recordSourceEvidencedFinding']>
+  ) {
+    return this.sourceEvidenced.recordSourceEvidencedFinding(...args)
+  }
+  listSourceEvidencedFindingsForRun(
+    ...args: Parameters<SourceEvidencedFindingsRepository['listSourceEvidencedFindingsForRun']>
+  ) {
+    return this.sourceEvidenced.listSourceEvidencedFindingsForRun(...args)
+  }
+  dismissSourceEvidencedFinding(
+    ...args: Parameters<SourceEvidencedFindingsRepository['dismissSourceEvidencedFinding']>
+  ) {
+    return this.sourceEvidenced.dismissSourceEvidencedFinding(...args)
   }
 
   // --- Verification Leads Facade (C19: unverified leads never touch `findings`) ---

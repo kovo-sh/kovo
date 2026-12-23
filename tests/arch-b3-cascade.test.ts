@@ -11,6 +11,7 @@ import { purgeExpiredArtifacts } from '../src/server/storage/artifact-ttl.ts'
 import { CITING_COLUMNS, validateCitingColumnsAgainstTables } from '../src/server/evidence-citations.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import * as schema from '../src/server/storage/schema.ts'
+import { ALLOWED_LAZY_RUNTIME_COLUMNS } from '../src/server/storage/store-facade-schema.ts'
 import { Store } from '../src/server/store.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
@@ -537,7 +538,13 @@ test('schema authority: zero DDL drift across all schema.ts tables, columns, def
       dflt_value: string | null
       pk: number
     }>
-    const sqliteCols = sqliteInfo.map(r => r.name).sort()
+    // Lazy runtime columns live outside the Drizzle tables (`ALLOWED_LAZY_RUNTIME_COLUMNS`, the same allowance
+    // `verifyStoreSchema` grants); every other column must match exactly.
+    const lazy = ALLOWED_LAZY_RUNTIME_COLUMNS[config.name] ?? {}
+    const sqliteCols = sqliteInfo
+      .map(r => r.name)
+      .filter(name => !Object.hasOwn(lazy, name))
+      .sort()
     const drizzleCols = config.columns.map(c => c.name).sort()
     assert.deepEqual(
       sqliteCols,

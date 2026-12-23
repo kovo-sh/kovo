@@ -58,6 +58,22 @@ export const VERDICT_TRIPWIRE_ALLOWLIST: readonly VerdictTripwireAllowEntry[] = 
       'React hook memoizing the UI run-summary `buildVerdict` view model; browser-only.',
   },
   {
+    file: 'src/server/verify/policy-corroboration/verdict.ts',
+    rule: 'verdict-return-type',
+    context: 'settleTier2Assessment',
+    maxHits: 1,
+    justification:
+      'Tier 2 Judged advisory host gate: mints the branded PolicyCorroboratedVerdict (tier judged, CI exit 0) or an abstain; never confirmed, not assignable to KernelConfirmedVerdict, never enters FindingSink.',
+  },
+  {
+    file: 'src/server/verify/source-evidence/verdict.ts',
+    rule: 'verdict-return-type',
+    context: 'settleSourceEvidencedVerdict',
+    maxHits: 1,
+    justification:
+      'Tier 3 Source-Evidenced advisory host gate: mints the branded SourceEvidencedVerdict (wireProven false, CI exit 0) or an abstain; no confirmed field, not assignable to KernelConfirmedVerdict or the Tier 2 brand.',
+  },
+  {
     file: 'src/server/retest-health.ts',
     rule: 'kernel-export-name',
     context: 'assessRetestHealth',

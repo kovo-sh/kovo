@@ -160,7 +160,10 @@ export function buildCliTierSummary(input: CliTierSummaryInput): CliTierSummary 
       tier1Proved: confirmedCount,
       tier15Judged: judgedLeadIds.size,
       tier2RuntimeEvidenced,
+      // No reviewed Tier 3 row reaches `summary.json` yet, and every stored lead is still user-facing.
+      tier3SourceEvidenced: 0,
       tier3Unverified,
+      internalInvestigationLeads: 0,
     },
   }
 }

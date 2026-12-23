@@ -21,6 +21,11 @@ import {
 } from './lib/path-aliases.ts'
 import type { LiveShimPooling } from './lib/path-aliases.ts'
 import { enforceBaseRatchet, raisedCountTables } from './lib/ratchet-base-compare.ts'
+import {
+  TIER_FIREWALL_GUIDANCE,
+  TIER_FIREWALL_HINTS,
+  tierBrandRule,
+} from './lib/adt-tier-firewall.mts'
 import type { StaticCheckContext } from './lib/static-program-cache.mts'
 
 const TAG = 'check-adt-boundary-bans'
@@ -31,28 +36,6 @@ const SERVER = 'src/server'
  */
 const CLIPPED_PREVIEW_SCOPES = [`${SERVER}/kernel/`, `${SERVER}/verify/coding-prove/`] as const
 const CLIPPED_PREVIEW_NAMES: ReadonlySet<string> = new Set(['ClippedBodyPreview', 'clippedText'])
-/**
- * C111 W1-E tier firewall. `HostVerifiedPremise` is referenced only by its allowlisted minters (a counterfactual replay or
- * any other module never handles one), and the lower verdict tiers (Tier 2 `PolicyCorroboratedVerdict`, Tier 3
- * `WireHitUnboundCandidate`) never enter the Tier 1 confirmation persistence seam, whose only input is a
- * `KernelConfirmedVerdict` (brand casts between tiers are already refused by `scripts/check-brand-casts.ts`).
- */
-const HOST_VERIFIED_PREMISE = 'HostVerifiedPremise'
-/** C111 W2-Brands: a premise's `hostVerified` flag is written only through `attestHostVerifiedPremise` (never `true`). */
-const HOST_VERIFIED_FLAG = 'hostVerified'
-const HOST_VERIFIED_PREMISE_MINTERS: ReadonlySet<string> = new Set([
-  `${SERVER}/core/host-verified-premise.ts`,
-])
-const LOWER_TIER_BRANDS: ReadonlySet<string> = new Set([
-  'PolicyCorroboratedVerdict',
-  'WireHitUnboundCandidate',
-])
-const CONFIRM_SEAM_FILES: ReadonlySet<string> = new Set([
-  `${SERVER}/verify/finding-sink.ts`,
-  `${SERVER}/engine/coding-swarm/seam-host-receipt.ts`,
-  `${SERVER}/engine/coding-swarm/shared-plane-receipts.ts`,
-  `${SERVER}/verify/inline/exec-verify-finding-store.ts`,
-])
 const CHECKER = `scripts/${TAG}.mts`
 const BASELINE_START = '\n/* ADT boundary bans baseline\n'
 const BASELINE_END = '\n*/\n'
@@ -65,12 +48,8 @@ const GUIDANCE = {
   'raw-body-truncated-bypass': 'Use readCompleteBrokerBody and narrow the captured-body ADT.',
   'clipped-body-preview-crossing':
     'Kernel and coding-prove code read verified bodies only (sealedBodyCompleteText); never a ClippedBodyPreview.',
-  'host-verified-premise-mint':
-    'Only HOST_VERIFIED_PREMISE_MINTERS handle HostVerifiedPremise; replay a premise via kernel.replayCounterfactualPremise.',
-  'structural-host-verified-write':
-    'Write a premise flag as hostVerified: attestHostVerifiedPremise(kind) (core/host-verified-premise.ts), never a bare true.',
-  'lower-tier-verdict-crossing':
-    'The confirmation seam persists KernelConfirmedVerdict (Tier 1) only; Tier 2/3 brands stay CI-exit-0 telemetry.',
+  // C111 W1-E verdict-tier brand firewall (`scripts/lib/adt-tier-firewall.mts`).
+  ...TIER_FIREWALL_GUIDANCE,
 } as const
 type Rule = keyof typeof GUIDANCE
 type Baseline = { version: 1; files: Record<string, number> }
@@ -203,26 +182,6 @@ function isClippedPreviewReference(node: ts.Node): boolean {
   if (!ts.isElementAccessExpression(node)) return false
   const key = unwrap(node.argumentExpression)
   return ts.isStringLiteralLike(key) && CLIPPED_PREVIEW_NAMES.has(key.text)
-}
-
-/** The tier-firewall rule an identifier breaks in `file` (`null` = none). */
-function tierBrandRule(file: string, node: ts.Node): Rule | null {
-  if (
-    ts.isPropertyAssignment(node) &&
-    (ts.isIdentifier(node.name) || ts.isStringLiteral(node.name)) &&
-    node.name.text === HOST_VERIFIED_FLAG &&
-    unwrap(node.initializer).kind === ts.SyntaxKind.TrueKeyword &&
-    !HOST_VERIFIED_PREMISE_MINTERS.has(file)
-  ) {
-    return 'structural-host-verified-write'
-  }
-  if (!ts.isIdentifier(node)) return null
-  if (node.text === HOST_VERIFIED_PREMISE && !HOST_VERIFIED_PREMISE_MINTERS.has(file)) {
-    return 'host-verified-premise-mint'
-  }
-  return CONFIRM_SEAM_FILES.has(file) && LOWER_TIER_BRANDS.has(node.text)
-    ? 'lower-tier-verdict-crossing'
-    : null
 }
 
 function isWriteOnly(node: ts.Node, parent: ts.Node): boolean {
@@ -377,11 +336,7 @@ function serverSources(root: string, pooling: LiveShimPooling): ServerTree {
       production &&
       CLIPPED_PREVIEW_SCOPES.some(prefix => scope.startsWith(prefix)) &&
       [...CLIPPED_PREVIEW_NAMES].some(name => text.includes(name))
-    const tier =
-      production &&
-      [HOST_VERIFIED_PREMISE, HOST_VERIFIED_FLAG, ...LOWER_TIER_BRANDS].some(name =>
-        text.includes(name),
-      )
+    const tier = production && TIER_FIREWALL_HINTS.some(name => text.includes(name))
     specifiers.set(
       absolute,
       Array.from(text.matchAll(RELATIVE_MODULE_HINT), match => match[1]),

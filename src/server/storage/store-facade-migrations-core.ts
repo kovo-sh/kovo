@@ -1,3 +1,4 @@
+import { SOURCE_EVIDENCED_FINDINGS_DDL } from './schema-source-evidence.ts'
 import type { MigrationStep } from './store-session.ts'
 
 /** v1 `core_schema` DDL, moved verbatim from the original `src/server/store.ts` migration. */
@@ -513,6 +514,21 @@ export const POLICY_CORROBORATED_ASSESSMENTS_DDL = `
           ON policy_corroborated_assessments (run_id, lead_id);
       `
 
+/**
+ * Structured source-lead columns on `board_messages`: the lead's `source` (`board_lead` / `final_reply` /
+ * `wire_fact`), the emitting `area`, its declared `route` and `oracle`, and the redacted lead text before board display
+ * encoding (`raw_body`). Additive + idempotent like the tables above (every writable open ensures them), all nullable
+ * (pre-upgrade rows and non-lead posts carry none), and lazy runtime columns outside the Drizzle table
+ * (`store-facade-schema.ts#ALLOWED_LAZY_RUNTIME_COLUMNS`), so a read-only pre-upgrade store still reads cleanly.
+ */
+export const BOARD_MESSAGE_SOURCE_LEAD_COLUMNS = Object.freeze([
+  ['source', 'TEXT'],
+  ['area', 'TEXT'],
+  ['route', 'TEXT'],
+  ['oracle', 'TEXT'],
+  ['raw_body', 'TEXT'],
+] as const)
+
 /** Migration v1: the baseline Kovo store schema. */
 export const CORE_SCHEMA_MIGRATION: MigrationStep = {
   version: 1,
@@ -521,5 +537,6 @@ export const CORE_SCHEMA_MIGRATION: MigrationStep = {
     ctx.client.exec(CORE_SCHEMA_DDL)
     ctx.client.exec(VERIFICATION_LEADS_DDL)
     ctx.client.exec(POLICY_CORROBORATED_ASSESSMENTS_DDL)
+    ctx.client.exec(SOURCE_EVIDENCED_FINDINGS_DDL)
   },
 }

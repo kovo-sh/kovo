@@ -12,6 +12,7 @@
  * Anything else settles `abstain` with the exact reason (fail closed; no partial credit for some verified spans).
  */
 import { JUDGED_EXPORTED_TIER } from '../../../lead.ts'
+import type { PolicyCorroboratedVerdict } from '../../../shared/brands.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { CitedSpan, SpanCitation, SpanVerification } from './span-attestor.ts'
 import type { VerdictFacts } from './submit-verdict.ts'
@@ -59,12 +60,10 @@ export type ParsedDefenseAttorneyReply =
   | { readonly kind: 'parsed'; readonly reply: DefenseAttorneyReply }
   | { readonly kind: 'malformed'; readonly reason: MalformedReplyReason; readonly detail: string }
 
-/** Tier 2 Judged: advisory, CI exit locked to `0`, never a Tier 1 Proven finding. */
-export interface JudgedAssessment extends VerdictFacts {
-  readonly tier: 'judged'
+/** The facts a Tier 2 Judged assessment carries beside its brand (`tier: 'judged'`, `ciExitPolicy: 0`). */
+export interface JudgedAssessmentFacts extends VerdictFacts {
   /** The exported tier token every operator-facing projection shows (`src/lead.ts#ExportedTier`). */
   readonly exportedTier: typeof JUDGED_EXPORTED_TIER
-  readonly ciExitPolicy: 0
   readonly operation: string
   readonly label: 'EXPLICIT_RESTRICTION_VIOLATED'
   /** The reply's argued violation and the branch facts it convicted on (every conviction is auditable post-run). */
@@ -74,6 +73,12 @@ export interface JudgedAssessment extends VerdictFacts {
   /** SHA-256 of the exact brief the attorney saw (system prompt + case file + label order). */
   readonly packetSha256: string
 }
+
+/**
+ * Tier 2 Judged: advisory, CI exit locked to `0`, never a Tier 1 Proven finding. Branded `PolicyCorroboratedVerdict`,
+ * minted only by `settleTier2Assessment` below, so the judged store never accepts a structurally forged row.
+ */
+export type JudgedAssessment = PolicyCorroboratedVerdict<JudgedAssessmentFacts>
 
 export type AbstainReason =
   | 'attorney_failed'
@@ -165,7 +170,9 @@ export function settleTier2Assessment(input: SettleInput): Tier2Assessment {
     }
     verified.push(check.span)
   }
-  return {
+  // The single mint of the Tier 2 brand, reached only after the full conjunction above held (the literal is typed
+  // first, so a missing or misspelled fact is a `tsc` error rather than hidden by the brand assertion).
+  const judged: JudgedAssessmentFacts & Pick<JudgedAssessment, 'tier' | 'ciExitPolicy'> = {
     tier: 'judged',
     exportedTier: JUDGED_EXPORTED_TIER,
     ciExitPolicy: 0,
@@ -180,4 +187,5 @@ export function settleTier2Assessment(input: SettleInput): Tier2Assessment {
     citedSpans: verified,
     packetSha256,
   }
+  return judged as JudgedAssessment
 }

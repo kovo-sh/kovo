@@ -102,13 +102,17 @@ export function mintVerificationLead(fields: VerificationLeadFields): Verificati
  * The ONE exported tier taxonomy every operator-facing projection (`leads.json`, Markdown, SARIF, CLI, RPC, UI) reads.
  * Only Tier 1 Proved counts toward confirmed findings or blocks CI by default; every other tier is advisory with CI
  * exit policy `0`. Internal identifiers (`tier2`, `JudgedAssessment.tier: 'judged'`) are unchanged storage/runtime
- * names; this is their exported projection.
+ * names; this is their exported projection. The machine token `tier_1_5_judged` is stable (scorecards and SARIF
+ * consumers key on it) while its display tier is `Tier 2`.
  */
 export const JUDGED_EXPORTED_TIER = 'tier_1_5_judged' as const
+/** Tier 3 Source-Evidenced (`source_evidenced_findings`): blind-reviewed pinned source spans, never wire-proven. */
+export const SOURCE_EVIDENCED_EXPORTED_TIER = 'tier_3_source_evidenced' as const
 
 export type ExportedTier =
   | 'tier_1_proved'
   | typeof JUDGED_EXPORTED_TIER
+  | typeof SOURCE_EVIDENCED_EXPORTED_TIER
   | 'tier_2_runtime_evidenced'
   | 'tier_3_unverified'
 /** The tiers a stored or finding-backed lead (never a Judged assessment, never a proof) exports as. */
@@ -131,8 +135,13 @@ export type ExportedTierSpec =
     }
   | ({
       readonly tier: typeof JUDGED_EXPORTED_TIER
-      readonly displayTier: 'Tier 1.5'
+      readonly displayTier: 'Tier 2'
       readonly label: 'Judged'
+    } & AdvisoryTierPolicy)
+  | ({
+      readonly tier: typeof SOURCE_EVIDENCED_EXPORTED_TIER
+      readonly displayTier: 'Tier 3'
+      readonly label: 'Source-Evidenced'
     } & AdvisoryTierPolicy)
   | ({
       readonly tier: 'tier_2_runtime_evidenced'
@@ -145,11 +154,18 @@ export type ExportedTierSpec =
       readonly label: 'Unverified Lead'
     } & AdvisoryTierPolicy)
 
+/**
+ * Per-tier counts (`summary.json`, SARIF run properties, `leads.json`). Additive: the legacy keys keep their meaning
+ * for existing scorecard readers, `tier3SourceEvidenced` counts reviewed `source_evidenced_findings` rows, and
+ * `internalInvestigationLeads` counts the stored leads kept out of every user-facing tier.
+ */
 export interface ExportedTierCounts {
   readonly tier1Proved: number
   readonly tier15Judged: number
   readonly tier2RuntimeEvidenced: number
+  readonly tier3SourceEvidenced: number
   readonly tier3Unverified: number
+  readonly internalInvestigationLeads: number
 }
 
 const ADVISORY: AdvisoryTierPolicy = {
@@ -172,7 +188,9 @@ export function exportedTierSpec(tier: ExportedTier): ExportedTierSpec {
         defaultCiBlocking: true,
       }
     case JUDGED_EXPORTED_TIER:
-      return { tier, displayTier: 'Tier 1.5', label: 'Judged', ...ADVISORY }
+      return { tier, displayTier: 'Tier 2', label: 'Judged', ...ADVISORY }
+    case SOURCE_EVIDENCED_EXPORTED_TIER:
+      return { tier, displayTier: 'Tier 3', label: 'Source-Evidenced', ...ADVISORY }
     case 'tier_2_runtime_evidenced':
       return { tier, displayTier: 'Tier 2', label: 'Runtime-Evidenced Lead', ...ADVISORY }
     case 'tier_3_unverified':
