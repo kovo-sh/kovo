@@ -19,8 +19,8 @@ import type { RoundState } from './prove-round-state.ts'
 
 type Counter = ((name: string, delta?: number) => void) | undefined
 
-/** What an explore round did on its auto-fork, recorded as its hops are prepared and answered. */
-export interface ExploreForkUse {
+/** What one explore round did on the fork it leases, recorded as its hops are prepared and answered. */
+interface ExploreForkUse {
   /** Hops prepared on the fork's dial, answered or not. */
   prepared: number
   /** A hop of another method than `GET` / `HEAD` was prepared (it may have reached the fork even if it failed). */
@@ -29,28 +29,18 @@ export interface ExploreForkUse {
   settledClean: boolean
 }
 
-export const newExploreForkUse = (): ExploreForkUse => ({
-  prepared: 0,
-  mutating: false,
-  settledClean: false,
-})
-
-/** Record one hop prepared on the explore fork, before it can reach the wire. */
-export function noteExploreForkHop(use: ExploreForkUse, method: string): void {
-  use.prepared += 1
-  const verb = method.toUpperCase()
-  if (verb !== 'GET' && verb !== 'HEAD') use.mutating = true
-}
-
 type SpentReason = 'round_failed' | 'mutating_hop' | 'host_mint' | 'unanswered_hop'
 
 /** Why a drained round's fork may no longer equal `S_0` (`null`: the round was proven read-only). */
-function spentReasonOf({ fork, mints }: Pick<RoundState, 'fork' | 'mints'>): SpentReason | null {
-  if (!fork.exploreUse.settledClean) return 'round_failed'
-  if (fork.exploreUse.mutating) return 'mutating_hop'
+function spentReasonOf(
+  use: ExploreForkUse,
+  { fork, mints }: Pick<RoundState, 'fork' | 'mints'>,
+): SpentReason | null {
+  if (!use.settledClean) return 'round_failed'
+  if (use.mutating) return 'mutating_hop'
   if (mints.size > 0) return 'host_mint'
   const answered = fork.scopes.filter(s => s.role === 'explore').length
-  return answered === fork.exploreUse.prepared ? null : 'unanswered_hop'
+  return answered === use.prepared ? null : 'unanswered_hop'
 }
 
 /** The worker session a caller's idle fork belongs to, and the signals that end it (`null`: keeps no fork). */
@@ -82,6 +72,8 @@ interface IdleFork {
 /** The run's idle explore forks, one slot per worker session. */
 export class WarmExploreForks {
   readonly #idle = new Map<string, IdleFork>()
+  /** The use record of every fork a live round leases, by fork id (dropped when its lease settles). */
+  readonly #leased = new Map<string, ExploreForkUse>()
   /** Teardowns a worker's end started, awaited by {@link close}. */
   readonly #ending = new Set<Promise<void>>()
   readonly #onCounter: Counter
@@ -108,10 +100,13 @@ export class WarmExploreForks {
     state: Pick<RoundState, 'fork' | 'mints' | 'caller'>,
     fork: ProveForkUniverse,
   ): ProveForkUniverse {
+    const use: ExploreForkUse = { prepared: 0, mutating: false, settledClean: false }
+    this.#leased.set(fork.forkId, use)
     const settle = async (): Promise<void> => {
+      this.#leased.delete(fork.forkId)
       const owner = warmForkOwnerOf(state.caller)
       if (owner !== null) {
-        const spent = spentReasonOf(state)
+        const spent = spentReasonOf(use, state)
         if (spent === null && this.#keep(owner, fork)) return
         if (spent !== null) this.#onCounter?.(`coding_prove.fork.explore_spent.${spent}`)
       }
@@ -119,6 +114,21 @@ export class WarmExploreForks {
     }
     let settled: Promise<void> | null = null
     return { ...fork, dispose: () => (settled ??= settle()) }
+  }
+
+  /** Record one hop prepared on a leased explore fork, before it can reach the wire. */
+  noteHop(forkId: string, method: string): void {
+    const use = this.#leased.get(forkId)
+    if (use === undefined) return // no live lease: this fork is never kept
+    use.prepared += 1
+    const verb = method.toUpperCase()
+    if (verb !== 'GET' && verb !== 'HEAD') use.mutating = true
+  }
+
+  /** The round dialing `active` ended ok with every cleanup done (a round on no explore fork has no lease to mark). */
+  noteSettledClean({ active }: Pick<RoundState['fork'], 'active'>): void {
+    const use = active.kind === 'fork' ? this.#leased.get(active.fork.forkId) : undefined
+    if (use !== undefined) use.settledClean = true
   }
 
   /** Run close: dispose every idle fork and await the teardowns already started; a later round keeps none. */

@@ -569,7 +569,8 @@ export class CodingProveHost {
     try {
       const listed = withExploreAutoMatrixRows(this.core, opened, await out, this.exploreReplay)
       if (opened === undefined) return listed
-      opened.fork.exploreUse.settledClean = listed.ok && !listed.cleanupWarnings?.length
+      if (listed.ok && !listed.cleanupWarnings?.length)
+        this.core.warmExploreForks.noteSettledClean(opened.fork)
       const rows = autoRefusedThenDoneOfRound(this.core, opened, this.autoRefusedThenDoneFiled)
       // The round's `kovo.diff` reading: the worker promotes a `promote` into its own `--prove` (never settled here).
       const round = { ok: listed.ok, cleanupWarnings: listed.cleanupWarnings?.length ?? 0 }

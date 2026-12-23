@@ -35,13 +35,7 @@ import {
   newForkSentinelLedger,
 } from './prove-fork-sentinel.ts'
 import type { ForkSentinelLedger } from './prove-fork-sentinel.ts'
-import {
-  disposeExploreFork,
-  forkErrorText,
-  newExploreForkUse,
-  noteExploreForkHop,
-  type ExploreForkUse,
-} from './prove-explore-fork-warm.ts'
+import { disposeExploreFork, forkErrorText } from './prove-explore-fork-warm.ts'
 import { countPrimitiveCall } from './prove-exchange-scope.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { PreparedExchange, SentExchange } from './prove-host-dispatch.ts'
@@ -219,8 +213,6 @@ export interface RoundForkLedger {
   readonly probeSends: ForkProbeSend[]
   /** An explore round's auto-fork lifecycle ({@link ExploreForkState}); `shared_recon_readonly` in a proof round. */
   explore: ExploreForkState
-  /** What the round did on its auto-fork: whether its worker's next explore round may reuse it. */
-  readonly exploreUse: ExploreForkUse
   /** The round's planted FS sentinels and the universe their drop listings read (`prove-fork-sentinel.ts`). */
   readonly sentinels: ForkSentinelLedger
 }
@@ -233,7 +225,6 @@ export const newRoundForkLedger = (explore: ExploreForkState): RoundForkLedger =
   scopes: [],
   probeSends: [],
   explore,
-  exploreUse: newExploreForkUse(),
   sentinels: newForkSentinelLedger(),
 })
 
@@ -274,7 +265,7 @@ function servedDialOf(dial: HopDial, origin: string): HopDial {
   throw forkMisuse('kovo.fork', FORK_OFF_TARGET_HOP, KOVO_FORK_USAGE, 'fork_scope_unsupported')
 }
 
-/** The dial of a `method` hop to `origin` under its {@link HopDialSource} (an explore-fork hop is noted on the ledger). */
+/** The dial of a `method` hop to `origin` under its {@link HopDialSource} (an explore-fork hop is noted on its lease). */
 export async function hopDialOf(
   core: ExploreForkCore,
   state: ExploreForkRound,
@@ -284,7 +275,7 @@ export async function hopDialOf(
 ): Promise<HopDial> {
   const dial = await sourcedDialOf(core, state, origin, source)
   if (dial.kind === 'fork' && dial.role === 'explore')
-    noteExploreForkHop(state.fork.exploreUse, method)
+    core.warmExploreForks.noteHop(dial.fork.forkId, method)
   return dial
 }
 
