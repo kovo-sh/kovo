@@ -88,6 +88,7 @@ import {
   roleOf,
 } from './composite-receipt-1.ts'
 import type { ReceiptCtx, ProvenanceOk } from './composite-receipt-3.ts'
+import { offOriginExecutingTrace } from './composite-receipt-2.ts'
 import {
   verifyEmbeddedProofs,
   selectTerminalControl,
@@ -227,8 +228,16 @@ export function verifyTerminalImpactGate(
     contract === 'oob' &&
     (termEdgeOf('oob_relay') ||
       termHop.oobEventIds.some(id => oobBoundToProbes(c.idx.oobById.get(id), termProbes)))
+  // Every executing trace the terminal cites renders on its hop origin; a foreign executing trace binds nothing.
+  const termOrigin = normOrigin(termHop.target.origin)
+  const offOriginExec = offOriginExecutingTrace(
+    termHop.browserTraceIds,
+    c.idx.tracesById,
+    termOrigin,
+  )
   const hasBoundBrowser =
     (contract === 'browser' &&
+      offOriginExec === null &&
       termHop.browserTraceIds.some(id => (c.idx.tracesById.get(id)?.sinks?.length ?? 0) > 0)) ||
     (contract === 'oob' && termEdgeOf('browser_trace'))
   const hasBody = Boolean(termEx && hasEntryBody(termEx))
@@ -460,6 +469,10 @@ export function verifyTerminalImpactGate(
           'hop-bound OOB callback, converged poll with bound terminal evidence, or verified proofReceipt',
         )
   }
+  if (contract === 'browser' && offOriginExec !== null)
+    return failUnproven(
+      `Terminal hop "${termHop.hopId}" cites an executing browser trace off its origin "${termHop.target.origin}".`,
+    )
   if (contract === 'browser')
     return hasBoundBrowser || customEvOk || prOk
       ? okTerm()

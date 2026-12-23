@@ -99,6 +99,7 @@ function scriptedBroker(hitAtMs: Readonly<Record<string, number>>, t0: number): 
     issueRedirectCarrier: () => null,
     redirectSentinelOf: () => null,
     addressClass: () => ({ externalIsPrivate: null, internalIsPrivate: null }),
+    listenerDropsBetween: () => [],
   }
 }
 

@@ -207,6 +207,7 @@ function noImdsBroker(): ProveOobBroker {
     issueRedirectCarrier: () => null,
     redirectSentinelOf: () => null,
     addressClass: () => broker.addressClass(),
+    listenerDropsBetween: (open, close) => broker.listenerDropsBetween(open, close),
   }
 }
 
@@ -233,6 +234,7 @@ function attestedDisjointBroker(): ProveOobBroker {
       broker.issueRedirectCarrier(runId, label, origin),
     redirectSentinelOf: (token, runId) => broker.redirectSentinelOf(token, runId),
     addressClass: () => ({ externalIsPrivate: false, internalIsPrivate: true }),
+    listenerDropsBetween: (open, close) => broker.listenerDropsBetween(open, close),
   }
 }
 

@@ -73,6 +73,15 @@ export interface HostOobCollectorCustody {
   readonly addressClass: () => OobAddressClass
   /** The run's host-attested OOB target scope: a `lab` callback admits only from a live target container. */
   readonly targetScope: OobTargetScope
+  /** Listener receipts the broker dropped over `[openMs, closeMs]` (a silence check over that watch fails closed). */
+  readonly listenerDropsBetween: (openMs: number, closeMs: number) => readonly HostOobListenerDrop[]
+}
+
+/** One coalesced run of listener receipts the broker dropped (`CanaryBroker.listenerDropsBetween`), never silence. */
+export interface HostOobListenerDrop {
+  readonly cause: string
+  readonly atMs: number
+  readonly count: number
 }
 
 /** A registered run secret a broker callback echoed pre-redaction: its kind and sha256 only (never the raw value). */
@@ -110,6 +119,8 @@ export interface HostOobBrokerView {
   redirectSentinelOf(token: string, runId: string): string | null
   /** Raw address class of the external callback base and the internal-route base (`CanaryBroker.addressClass`). */
   addressClass(): OobAddressClass
+  /** Listener receipts the broker dropped over a window (`CanaryBroker.listenerDropsBetween`). */
+  listenerDropsBetween(openMs: number, closeMs: number): readonly HostOobListenerDrop[]
 }
 
 interface Carrier {
@@ -605,7 +616,7 @@ export function assembleOobCustodyFromTrace(
           requestText,
           pathTemplate: f => pathOnly(f.pathAndQuery),
         },
-        ...{ startMs: factStartMs, endMs: factEndMs },
+        ...{ startMs: factStartMs, endMs: factEndMs, dropsBetween: collector.listenerDropsBetween },
       })
     : null
   const boundary = tiers && direct ? { ...tiers, directInternalControl: direct } : tiers
@@ -671,6 +682,7 @@ export function hostOobCollectorFromBroker(
     hmacKey: collectorKey(broker),
     carriersIn: brokerCarriers,
     addressClass: () => broker.addressClass(),
+    listenerDropsBetween: (openMs, closeMs) => broker.listenerDropsBetween(openMs, closeMs),
     custodyOf: token => {
       const role = broker.carrierRoleOf(token, runId)
       const check = broker.checkCanary(token, { runId })

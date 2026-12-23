@@ -136,6 +136,7 @@ function storedFlow(flow: StoredFlow) {
     carriersIn: value => TOKENS.filter(t => value.includes(t)),
     custodyOf: token => custody[token] ?? null,
     addressClass: () => ({ externalIsPrivate: false, internalIsPrivate: true }),
+    listenerDropsBetween: () => [],
   }
   const facts = log.orderedExchanges()
   const assembled = assembleOobCustodyFromTrace('ssrf', facts, collector, RUN)

@@ -266,7 +266,7 @@ export abstract class CanaryBrokerLedgerBase extends CanaryBrokerListenerBase {
   protected appendHit(hit: CanaryHit, options?: { ipRateLimitChecked?: boolean }) {
     if (!options?.ipRateLimitChecked) {
       const rate = this.oobRelayInstance.consumeIpRateLimit(hit.remoteIp, hit.timestamp)
-      if (!rate.allowed) return
+      if (!this.listenerDrops.admit(rate, hit.timestamp).allowed) return
     }
     let list = this.hitsByToken.get(hit.token)
     if (!list) {
@@ -279,6 +279,9 @@ export abstract class CanaryBrokerLedgerBase extends CanaryBrokerListenerBase {
     }
     if (list.length < maxHitsPerToken) {
       list.push(hit)
+    } else {
+      // The token's hit list is full: this receipt never reaches `checkCanary`, so its watch is no longer silent.
+      this.listenerDrops.record('token_hit_ceiling', hit.timestamp)
     }
 
     const meta = this.minted.get(hit.token)

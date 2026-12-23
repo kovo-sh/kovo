@@ -79,6 +79,7 @@ function noImdsBroker(): ProveOobBroker {
     issueRedirectCarrier: () => null,
     redirectSentinelOf: () => null,
     addressClass: () => broker.addressClass(),
+    listenerDropsBetween: (open, close) => broker.listenerDropsBetween(open, close),
   }
 }
 

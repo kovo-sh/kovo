@@ -374,6 +374,23 @@ export function deriveSignedTerminalOrigin(
 ): StrOpt {
   return resolveCompositeTerminalExchange(receipt, entries)?.origin?.trim() || null
 }
+/**
+ * The first cited browser trace that executed (a host-verified sink) off `hopOrigin` (or with no parseable origin),
+ * else `null`: every executing trace a browser hop cites must render on that hop's origin, never one same-origin trace
+ * cited beside a foreign executing one. Unresolved ids carry no execution.
+ */
+export function offOriginExecutingTrace(
+  ids: StrArr,
+  tracesById: ReadonlyMap<string, HostBrowserTrace> | undefined,
+  hopOrigin: string,
+): HostBrowserTrace | null {
+  for (const id of ids) {
+    const t = tracesById?.get(id)
+    if (t && (t.sinks?.length ?? 0) > 0 && (!hopOrigin || normOrigin(t.origin) !== hopOrigin))
+      return t
+  }
+  return null
+}
 export function verifyHopTargetsAgainstExchanges(
   receipt: CompositeProofReceipt,
   entriesById: ReadonlyMap<string, Ex>,
@@ -458,6 +475,8 @@ export function verifyHopTargetsAgainstExchanges(
         if (err) return no(`Terminal hop "${h.hopId}" target ${err}.`)
       }
     } else {
+      const offTrace = offOriginExecutingTrace(h.browserTraceIds, tracesById, hopOrigin)
+      if (offTrace) return origDiff(h, 'executing browser trace', offTrace.origin)
       const auxErr =
         (h.browserTraceIds.length > 0
           ? checkAux(h, h.browserTraceIds, tracesById, t => t.origin, 'browser trace', hopOrigin)
