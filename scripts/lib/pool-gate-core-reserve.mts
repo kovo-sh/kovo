@@ -11,9 +11,10 @@
  *    (the shard slot allocation the gate leased: no node cap is invented here, and a node never reserves more cores
  *    than it physically has after its OS reserve).
  *  - Lower classes (pool-admission-order `static-check` and `worker`) see N's free cores reduced by the part of that
- *    reservation the decayed launch fold no longer counts (`reserved - launch`), so nothing is deducted twice at launch,
- *    less the cores pool-lease-cpu-floor already deducts over measured load (`leaseFloorCores`: that floor holds every
- *    live lease's recorded cores, the gate's included).
+ *    reservation the decayed launch fold no longer counts (`reserved - launch`), so nothing is deducted twice at launch.
+ *  - This module is the only owner of a live merge-gate lease's cores: `foldGateCoreLease` keeps them out of
+ *    pool-lease-cpu-floor's `leasedCores`, so every path that drops the gate fold (pool-scheduler-priority
+ *    `withoutGateCoreFold`: the idle-train borrow and the P0 path) releases all of them.
  *  - A `merge-gate` placement never sees the reservation: gate shards are never blocked by gate-core reservations.
  *  - The fold is recomputed from the pruned live lease set on every placement, so a released or expired gate lease
  *    restores full admission on the next pick (no stale lock-out).
@@ -37,14 +38,20 @@ const MERGE_GATE_KIND = 'merge-gate'
 /** Per-node merge-gate lease fold: undecayed leased cores, plus the decayed launch share already in `cores`. */
 export type GateCoreFold = { gateCoresLeased: number; gateCoresLaunch: number }
 
-/** Fold one lease's billed cores (`launchWeight`: its decayed CPU weight) into the node accumulator. */
+/**
+ * Fold one lease's billed cores (`launchWeight`: its decayed CPU weight) into the node accumulator: a merge-gate
+ * lease's into the gate fold, every other lease's into pool-lease-cpu-floor `leasedCores` (one owner per lease).
+ */
 export function foldGateCoreLease(
-  acc: GateCoreFold,
+  acc: GateCoreFold & { leasedCores: number },
   jobKind: unknown,
   cores: number,
   launchWeight: number,
 ): void {
-  if (jobKind !== MERGE_GATE_KIND) return
+  if (jobKind !== MERGE_GATE_KIND) {
+    acc.leasedCores += cores
+    return
+  }
   acc.gateCoresLeased += cores
   acc.gateCoresLaunch += cores * launchWeight
 }
@@ -83,8 +90,6 @@ export function gateBusyRefusal(
 export type ReservableHeadroom = {
   readonly usableCores: number
   readonly freeCores: number
-  /** Cores pool-lease-cpu-floor deducts beyond measured load + launch fold (already inside `freeCores`). */
-  readonly leaseFloorCores: number
   readonly freeCpuRatio: number
   readonly freeRamRatio: number
   readonly ioCeiling: number
@@ -109,8 +114,7 @@ export function withGateCoreReserve<H extends ReservableHeadroom>(
 ): H & { readonly gateCoresReserved: number } {
   const usable = Math.max(0, h.usableCores)
   const reserved = Math.min(usable, finiteNonNegative(inflight?.gateCoresLeased))
-  const launch = finiteNonNegative(inflight?.gateCoresLaunch)
-  const topUp = Math.max(0, reserved - launch - finiteNonNegative(h.leaseFloorCores))
+  const topUp = Math.max(0, reserved - finiteNonNegative(inflight?.gateCoresLaunch))
   if (topUp === 0) return { ...h, gateCoresReserved: round(reserved, 2) }
   const freeCores = h.freeCores - topUp
   const freeCpuRatio = Math.min(h.freeCpuRatio, usable > 0 ? clamp01(freeCores / usable) : 0)
