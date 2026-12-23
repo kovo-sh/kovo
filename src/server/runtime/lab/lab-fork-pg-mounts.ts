@@ -152,9 +152,6 @@ const asRecord = (value: unknown): Record<string, unknown> =>
     : {}
 const asString = (value: unknown): string => (typeof value === 'string' ? value : '')
 
-/** A full engine container id as `docker ps --no-trunc` prints it. */
-const FULL_CONTAINER_ID = /^[0-9a-f]{64}$/
-
 /** One inspected container's mounts that own a shared source (a tmpfs owns none), or the first unattestable one. */
 function inspectedMounts(
   doc: Record<string, unknown>,
@@ -183,8 +180,8 @@ function inspectedMounts(
  * The mounts of every running container but the fork's live `primary` (which every fork already shares) and this run's
  * own host-stamped forks (`dev.kovo.lab=1`, `dev.kovo.run=<runId>`, `dev.kovo.role=fork`: each sits on its own
  * `--internal` bridge with clones, never a live server, and mounts the primary's mounts verbatim). Env and network
- * never matter. A failed `ps` / `inspect`, an id the engine did not answer for, or a mount without an attested source
- * is `unattested` (an abort still rejects).
+ * never matter. A failed `ps` / `inspect`, an id the engine did not answer for (a truncated `ps` id answers its full
+ * `Id`), or a mount without an attested source is `unattested` (an abort still rejects).
  */
 export async function otherContainerMounts(
   exec: DbPlantExecutor,
@@ -200,9 +197,6 @@ export async function otherContainerMounts(
     assertSandboxRuleArgv(ps, 'lab')
     const ids = (await exec.run(ps, signal)).split('\n').map(line => line.trim())
     const running = ids.filter(id => id !== '')
-    const malformed = running.find(id => !FULL_CONTAINER_ID.test(id))
-    if (malformed !== undefined)
-      return { kind: 'unattested', detail: `ps listed ${JSON.stringify(malformed)}` }
     const others = running.filter(id => id !== primary.id && shortId(id) !== primary.id)
     if (others.length === 0) return { kind: 'attested', mounts: [] }
     const inspect = ['inspect', '--type', 'container', ...others]
@@ -222,7 +216,8 @@ export async function otherContainerMounts(
           kind: 'unattested',
           detail: `inspect of ${id} answered id ${JSON.stringify(doc.Id)}`,
         }
-      const name = asString(doc.Name).replace(/^\//, '')
+      const rawName = asString(doc.Name)
+      const name = rawName.startsWith('/') ? rawName.slice(1) : rawName
       if (name === primary.name) continue
       const labels = asRecord(asRecord(doc.Config).Labels)
       const ownFork =

@@ -931,7 +931,16 @@ test("admitPgFork fails closed when the engine cannot attest every running conta
       : undefined
   const answers: readonly (readonly [RegExp, (argv: readonly string[]) => string | undefined])[] = [
     [/answered id/, inspected(() => ({ Id: idOf('elsewhere'), Mounts: [] }))],
-    [/ps listed/, argv => (argv[0] === 'ps' ? `${sidecar.slice(0, 12)}\n` : undefined)],
+    // A truncated `ps` id: the engine's inspect answers the full id, which is not the id listed.
+    [
+      /answered id/,
+      argv =>
+        argv[0] === 'ps'
+          ? `${sidecar.slice(0, 12)}\n`
+          : argv[1] === '--type'
+            ? JSON.stringify([{ Id: sidecar, Mounts: [] }])
+            : undefined,
+    ],
     [
       /no attested source/,
       inspected(Id => ({ Id, Mounts: [{ Type: 'npipe', Destination: '/x' }] })),
