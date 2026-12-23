@@ -443,13 +443,14 @@ function classifyFlightJsonRow(
       : isObj
         ? classifyFlightObjectRow(parsed as Record<string, unknown>, requestOrigin)
         : 'data'
+  const obj = parsed as Record<string, unknown>
+  // An explicit-success row vetoes a sibling denial even when it classifies `error` (e.g. a mixed auth-link row).
+  if (isObj && (obj.ok === true || obj.success === true)) res.sawExplicitSuccessRow = true
   if (rowCls === 'auth_redirect') res.sawAuthRedirect = true
   else if (rowCls === 'auth_denial') res.sawRscAuthDenial = true
   else if (rowCls === 'error') res.sawRscError = true
   else {
     res.sawDataRow = true
-    const obj = parsed as Record<string, unknown>
-    if (isObj && (obj.ok === true || obj.success === true)) res.sawExplicitSuccessRow = true
     if (res.firstDataValue === undefined) res.firstDataValue = parsed
   }
 }

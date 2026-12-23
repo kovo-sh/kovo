@@ -77,5 +77,11 @@ describe('bare navigation-directive Flight row (structural, no redirect-key voca
     assert.equal(flightCls('{"href":"https://other.test/login","plan":"enterprise"}'), 'success')
     // An explicit in-band auth denial beside the link stays a denial (the control-side reading is unchanged).
     assert.equal(flightCls('{"redirect":"/login","unauthorized":true}'), 'rsc_auth_denial')
+    // Control side: an explicit-success mixed auth-link row still vetoes a sibling denial row (contradictory stream).
+    assert.equal(
+      flightCls('{"ok":true,"next":"/login","plan":"pro"}\n2:{"error":"Unauthorized"}'),
+      'rsc_error',
+    )
+    assert.equal(flightCls('{"success":true,"to":"/sign-in","n":1}\n2:"UNAUTHORIZED"'), 'rsc_error')
   })
 })
