@@ -208,7 +208,13 @@ describe('broker wire Accept parity (c60-54db0bb06b)', () => {
     }
     const send = (headers: Record<string, string>) =>
       broker.executeHttp(
-        { origin: server.origin, method: 'GET', pathAndQuery: '/api/notes/1', headers },
+        {
+          hopCustody: 'host_choreography',
+          origin: server.origin,
+          method: 'GET',
+          pathAndQuery: '/api/notes/1',
+          headers,
+        },
         grant,
         new AbortController().signal,
       )
@@ -217,7 +223,9 @@ describe('broker wire Accept parity (c60-54db0bb06b)', () => {
     const omittedAgain = await send({ 'x-org-id': 'org-a' })
     assert.deepEqual(seen, [undefined, ANY_MEDIA, undefined])
     const recordedAccept = (h: Record<string, string>) =>
-      Object.entries(h).filter(([n]) => n.toLowerCase() === 'accept').map(([, v]) => v)
+      Object.entries(h)
+        .filter(([n]) => n.toLowerCase() === 'accept')
+        .map(([, v]) => v)
     assert.deepEqual(recordedAccept(omitted.reqHeaders), [])
     assert.deepEqual(recordedAccept(wildcard.reqHeaders), [ANY_MEDIA])
     // The recorded planes bind exactly as the wire did: omitted vs `*/*` never, omitted vs omitted always.
