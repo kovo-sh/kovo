@@ -312,7 +312,8 @@ async function prepareHop(
       'secret_placeholder_unsubstituted',
     )
   }
-  const raw = { url: rawReq.url, headers: rawHeaders, wireBody, body: rawBody }
+  const headers = asRawCallerHeaders(rawHeaders)
+  const raw = { url: rawReq.url, headers, wireBody, body: rawBody }
   const { urlHandles, usedHandles } = hopMintHandlesOf(state.mints, raw, core.onCounter)
   // A binary body's handle substitution refuses with its own reason (`binary_substitution_length_mismatch`).
   const resolved = asMisuse(() => resolveProveWire(core.targetOrigin, state.mints, raw))

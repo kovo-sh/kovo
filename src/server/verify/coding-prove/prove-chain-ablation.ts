@@ -16,6 +16,7 @@
  * records it under the ledger actor {@link chainAblationActorOf} (`chain_ablation:<persona>`), so no settlement that
  * selects anonymous controls by persona ever reads a decoy the target denied as one; only chain settlement pairs it.
  */
+import { asRawCallerHeaders, type RawCallerHeaders } from '../../core/http/header-planes.ts'
 import { randomInt } from 'node:crypto'
 import type { AblationNotSentReason, ChainValueHandle } from './prove-chain-types.ts'
 import {
@@ -53,7 +54,7 @@ export function chainAblationActorOf(persona: string, authenticated: boolean): s
 /** One hop's handle-bearing request pieces (the script's raw request, before mint substitution). */
 export interface ProveRawWire {
   readonly url: string
-  readonly headers: Readonly<Record<string, string>>
+  readonly headers: RawCallerHeaders
   readonly wireBody: ProveWireBody | undefined
   readonly body: string | undefined
 }
@@ -201,7 +202,8 @@ export async function sendChainDecoyFirst(
   }
   const rawBody = hop.rawBody === undefined ? undefined : swapHandles(hop.rawBody, swaps)
   const wireBody = hop.wireBody && mapProveWireBodyText(hop.wireBody, t => swapHandles(t, swaps))
-  const raw = { url: rawReq.url, headers: rawHeaders, wireBody, body: rawBody }
+  const headers = asRawCallerHeaders(rawHeaders)
+  const raw = { url: rawReq.url, headers, wireBody, body: rawBody }
   const resolved = resolveProveWire(targetOrigin, state.mints, raw)
   try {
     await send({
