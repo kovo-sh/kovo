@@ -25,14 +25,14 @@ import {
   type DbSchemaGraph,
 } from './db-plant.ts'
 import {
+  captureCreatePostSnapshot,
   captureCreatePreSnapshot,
   captureDbRowSnapshot,
   captureDbScopeSnapshot,
   locateDbCanaries,
-  scanSinglePkKeys,
   type CanaryLocation,
   type DbCreatePreRead,
-  type DbKeyScan,
+  type DbCreatePostRead,
   type DbSnapshotPort,
   type DbSnapshotReadOutcome,
 } from './db-row-snapshot.ts'
@@ -201,11 +201,12 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
       const { plant, graph } = one.plant
       return captureCreatePreSnapshot(plant, canary, ownership, signal, graph)
     },
-    scanKeys: async (signal): Promise<DbKeyScan> => {
+    captureCreatePost: async (canary, ownership, signal): Promise<DbCreatePostRead> => {
       const one = await onePlantOf(signal)
       if (one.kind === 'aborted') return { kind: 'truncated', cause: 'read_aborted' }
       if (one.kind === 'refused') return { kind: 'refused', reason: one.reason }
-      return scanSinglePkKeys(one.plant.plant, one.plant.graph, signal)
+      const { plant, graph } = one.plant
+      return captureCreatePostSnapshot(plant, canary, ownership, signal, graph)
     },
     locate: async (canaries, ownership, signal): Promise<readonly CanaryLocation[]> => {
       // Every refusal here fails closed with its cause named (`detail`), never an erased exception.

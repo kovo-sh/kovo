@@ -7,7 +7,8 @@
  *  - pre-create (`bracketDbCreatePreWindow`, on an authenticated non-replay-safe untagged hop carrying a still-unplanted
  *    `victimCanary` mint, a bound DB port and a tenancy round): the broker's quiesce cursor, then ONE keyed pre read
  *    (`captureCreatePre`: the canary in no row, the live owner plane, every single-key table's keys, host-side only);
- *  - post-create (`sealDbCreateBracketOnArrival`, the moment that create lands): the canary locates ONE row `(T, K)`;
+ *  - post-create (`sealDbCreateBracketOnArrival`, the moment that create lands): ONE post read on the same database
+ *    (`captureCreatePost`) locates the canary's ONE row `(T, K)` and re-scans the keys;
  *    the keys every single-key table gained name the span's targets (`(T, K)`, every other fresh row of `T`, and every
  *    fresh row of another table sharing `K`, so the kernel sees a concurrent insert or a same-key side row); then the
  *    live keyed `sCreatePost` and the pre read sealed over those targets (`sCreatePre`: `absent` unless the key stood);
@@ -208,14 +209,16 @@ async function landCreate(
 ): Promise<void> {
   const port = boundSnapshotPort(core)
   if (port === null) return voidSpan(core, state, 'port_unbound')
-  const [where] = await port.locate(
-    [{ owner: b.owner, plaintext: b.plaintext }],
+  // ONE post-create read on the pre read's database: the canary's location and every single-key table's keys.
+  const read = await port.captureCreatePost(
+    { owner: b.owner, plaintext: b.plaintext },
     b.ownership,
     signal,
   )
-  if (where?.kind !== 'row') return voidSpan(core, state, `canary_${where?.reason ?? 'unlocated'}`)
-  const keys = await port.scanKeys(signal)
-  if (keys.kind !== 'complete') return voidSpan(core, state, `post_keys_${keys.kind}`)
+  if (read.kind !== 'complete') return voidSpan(core, state, `post_keys_${read.kind}`)
+  const where = read.location
+  if (where.kind !== 'row') return voidSpan(core, state, `canary_${where.reason}`)
+  const keys = read
   const tenant = personaInfoOf(core, b.owner).tenant
   const owner = tenant === null ? null : { principal: norm(b.owner), tenant: norm(tenant) }
   const row = { table: where.table, pk: where.pk, owner }

@@ -125,8 +125,12 @@ export type DbSnapshotPort =
         ownership: DbSnapshotOwnershipContext,
         signal: AbortSignal,
       ) => Promise<DbCreatePreRead>
-      /** DB-BINDING S2: every single-key table's keys of the ONE lab database (`scanSinglePkKeys`). */
-      readonly scanKeys: (signal: AbortSignal) => Promise<DbKeyScan>
+      /** DB-BINDING S2: the owner-create span's post-create read of the ONE lab database (`captureCreatePostSnapshot`). */
+      readonly captureCreatePost: (
+        canary: DbCanary,
+        ownership: DbSnapshotOwnershipContext,
+        signal: AbortSignal,
+      ) => Promise<DbCreatePostRead>
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
@@ -623,7 +627,7 @@ export type DbKeyScan =
   | { readonly kind: 'truncated'; readonly cause: 'read_aborted' | 'count_mismatch' }
 
 /** One batched keys-only scan of every single-key table of `graph` (see {@link DbKeyScan}); never throws. */
-export async function scanSinglePkKeys(
+async function scanSinglePkKeys(
   plant: DbPlant,
   graph: DbSchemaGraph,
   signal: AbortSignal,
@@ -706,5 +710,40 @@ export async function captureCreatePreSnapshot(
   } catch (err) {
     if (signal.aborted) return { kind: 'truncated', cause: 'read_aborted' }
     return { kind: 'refused', reason: `ownership_unresolved: ${errText(err)}` }
+  }
+}
+
+/**
+ * DB-BINDING S2: the owner-create span's post-create read, taken the moment the owner's create lands, on the SAME one lab
+ * database as its pre read: where the create's canary sits (`locateDbCanaries`; the span arms only on one `row`) and
+ * every single-key table's keys (`scanSinglePkKeys`, host-side only), so one locate per create, never a second
+ * cross-database one. Never throws.
+ */
+export type DbCreatePostRead =
+  | {
+      readonly kind: 'complete'
+      readonly location: CanaryLocation
+      readonly keys: ReadonlyMap<string, ReadonlySet<string>>
+    }
+  | Exclude<DbKeyScan, { readonly kind: 'complete' }>
+
+/** The post-create read of `canary`'s ONE lab database (see {@link DbCreatePostRead}). */
+export async function captureCreatePostSnapshot(
+  plant: DbPlant,
+  canary: DbCanary,
+  ownershipContext: DbSnapshotOwnershipContext,
+  signal: AbortSignal,
+  knownGraph: DbSchemaGraph,
+): Promise<DbCreatePostRead> {
+  try {
+    const [location] = await locateDbCanaries([plant], [canary], ownershipContext, signal, [
+      knownGraph,
+    ])
+    if (location === undefined) return { kind: 'truncated', cause: 'count_mismatch' }
+    const scan = await scanSinglePkKeys(plant, knownGraph, signal)
+    return scan.kind === 'complete' ? { kind: 'complete', location, keys: scan.keys } : scan
+  } catch (err) {
+    if (signal.aborted) return { kind: 'truncated', cause: 'read_aborted' }
+    return { kind: 'refused', reason: `locate_failed: ${errText(err)}` }
   }
 }

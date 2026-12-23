@@ -273,7 +273,8 @@ async function prove(
         captureScope: signal => lab.captureScope(signal),
         captureCreatePre: (canary, ownership, signal) =>
           lab.captureCreatePre(canary, ownership, signal),
-        scanKeys: signal => lab.scanKeys(signal),
+        captureCreatePost: (canary, ownership, signal) =>
+          lab.captureCreatePost(canary, ownership, signal),
       }
     : { kind: 'unavailable', reason: 'no_lab_db' }
   const host = createCodingProveHost({
