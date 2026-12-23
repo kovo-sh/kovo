@@ -434,7 +434,7 @@ describe('Root route-coverage spill and footer', () => {
       unprovedLive2xxOps: [],
       routeStrataGaps: FACTS.routeStrataGaps.filter(g => g.kind === 'no_write_sibling'),
     })
-    assert.match(root.hostFacts(), / dirs_touched=1\/3 no_write_sibling=2$/)
+    assert.match(root.hostFacts(), / dirs_touched=1\/3 route_ledger=unbound no_write_sibling=2$/)
     assert.doesNotMatch(root.hostFacts(), /untested_strata_ops/)
     const hostDir = tmp()
     root.bindSharedPlane({ hostDir, mountedAt: '/kovo-shared' })

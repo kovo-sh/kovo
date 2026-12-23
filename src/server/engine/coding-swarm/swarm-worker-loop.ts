@@ -570,7 +570,6 @@ export class SwarmWorkerPool {
       workspace = o.rt.openWorkspace ? await o.rt.openWorkspace(workerId, w.signal) : undefined
       if (abortedAtLaunch()) return
       const scratchDir = workspace?.scratchDir ?? join(o.scratchRoot, workerId)
-      const deadlineMs = o.deadlineMs() // its progress line at launch (the engine's stop gate enforces the live one)
       const result = await runMinimalCodingWorker({
         // C93 M1: the worker's sends / rounds carry its own broker assignment (jar budget + quiesce bucket).
         rt: this.meteredRuntime(
@@ -598,7 +597,7 @@ export class SwarmWorkerPool {
         signal: w.signal,
         admitTurn: o.admitTurn,
         budgetUsd: o.budgetUsd,
-        ...(deadlineMs !== null ? { deadlineMs } : {}),
+        deadlineMs: o.deadlineMs,
         contextWindow: o.contextWindow,
         toolOutputMaxBytes: o.toolOutputMaxBytes,
       })

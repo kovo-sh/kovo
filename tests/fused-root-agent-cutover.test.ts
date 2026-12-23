@@ -237,7 +237,7 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     assert.ok(
       appended(rootTurns, 1).includes(
         'active_children=0 idle_worker_slots=0 max_children=0 proves_run=0 (authz=0 non_authz=0) ' +
-          'confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:2,bob:1 tier0_open=0 source_modules=0/0 ' +
+          'confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:2,bob:1 tier0_open=0 source_modules=0/0 route_ledger=0d/1s ' +
           'unprobed_route_families=1 untested_strata_ops=1 no_write_sibling=1 route_coverage=',
       ),
     )
@@ -368,8 +368,8 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     )
     const rootTurns = seen.filter(s => s.id === ROOT)
     const footer = (n: number) =>
-      ` confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:2,bob:1 tier0_open=2 source_modules=${n}/4 unprobed_route_families=1` +
-      ' untested_strata_ops=1 no_write_sibling=1 route_coverage=' // alice-only GET /api/items/:id: bob's stratum and write siblings unsent
+      ` confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:2,bob:1 tier0_open=2 source_modules=${n}/4` +
+      ' route_ledger=0d/1s unprobed_route_families=1 untested_strata_ops=1 no_write_sibling=1 route_coverage=' // alice-only GET /api/items/:id: bob's stratum and write siblings unsent
     assert.ok(appended(rootTurns, 1).includes(footer(1)))
     assert.ok(appended(rootTurns, 1).endsWith('/route-coverage.json'))
     // After a session's first footer only the runway, idle slots and changed facts ride the line (DJ-BL5 delta footer).
@@ -471,7 +471,7 @@ describe('C87 M2: no reflection, the first finish_scan is accepted', () => {
     assert.equal(
       root.hostFacts(),
       'left=$1.50 (75%) / 500s active_children=0 idle_worker_slots=0 max_children=0 proves_run=2 (authz=2 non_authz=0) ' +
-        'confirmed=0 (authz=0 non_authz=0) tier0_open=3 source_modules=1/4',
+        'confirmed=0 (authz=0 non_authz=0) tier0_open=3 source_modules=1/4 route_ledger=unbound',
     )
     assert.deepEqual(await finish(), ACCEPTED)
     assert.equal(root.disposition, 'inconclusive')

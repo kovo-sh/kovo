@@ -106,7 +106,7 @@ describe('shared turn gate', () => {
       spendUsd: () => 0.5,
       elapsedSec: () => 30,
       budgetUsd: 2,
-      deadlineMs: 100_000,
+      deadlineMs: () => 100_000,
       now: () => 10_000,
       counter: c.bump,
     })
@@ -237,7 +237,7 @@ describe('minimal worker progress + sandbox resilience', () => {
       contextWindow: 64_000,
       toolOutputMaxBytes: 16_384,
       budgetUsd: 5,
-      deadlineMs: 1_000_000,
+      deadlineMs: () => 1_000_000,
     })
     assert.equal(r.stopReason, 'finished')
     // Turn 4: the child's prose reply ends its session.
@@ -298,7 +298,7 @@ describe('worker sandbox that never starts', () => {
         contextWindow: 64_000,
         toolOutputMaxBytes: 16_384,
         budgetUsd: 5,
-        deadlineMs: 1_000_000,
+        deadlineMs: () => 1_000_000,
       }),
       refusal,
     )

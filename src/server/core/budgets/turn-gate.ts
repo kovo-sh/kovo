@@ -64,8 +64,8 @@ export interface TurnProgressInput {
   readonly elapsedSec: () => number
   /** Operator USD budget (`Infinity` / absent = unbounded). */
   readonly budgetUsd?: number
-  /** Absolute run deadline (epoch ms); absent = no wall-clock deadline. */
-  readonly deadlineMs?: number
+  /** Live run deadline (epoch ms), re-read per line: credited provider stalls move it. Absent / `null` = none. */
+  readonly deadlineMs?: () => number | null
   readonly now: () => number
   readonly counter: (name: string, delta?: number) => void
 }
@@ -109,10 +109,11 @@ export function createTurnProgress(input: TurnProgressInput): TurnProgress {
       const budget = input.budgetUsd
       const cap = budget !== undefined && Number.isFinite(budget) ? usd(budget) : 'unbounded'
       const elapsed = Math.round(input.elapsedSec())
+      const deadlineMs = input.deadlineMs?.() ?? null
       const deadline =
-        input.deadlineMs === undefined
+        deadlineMs === null
           ? 'none'
-          : `${elapsed + Math.max(0, Math.round((input.deadlineMs - input.now()) / 1000))}s`
+          : `${elapsed + Math.max(0, Math.round((deadlineMs - input.now()) / 1000))}s`
       return [
         `[host progress] spend ${usd(input.spendUsd())}/${cap}`,
         `elapsed ${elapsed}s/${deadline}`,

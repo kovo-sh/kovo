@@ -70,6 +70,7 @@ import type {
   UnprovedLive2xxOp,
   RouteStrataGap,
   RouteLedgerCoverage,
+  RouteLedgerTally,
   WireAnomalyKind,
   WireAnomalyOrigin,
   WireAnomaly,
@@ -86,6 +87,7 @@ export type {
   UnprovedLive2xxOp,
   RouteStrataGap,
   RouteLedgerCoverage,
+  RouteLedgerTally,
   WireAnomalyKind,
   WireAnomalyOrigin,
   WireAnomaly,
@@ -525,6 +527,11 @@ export class SwarmRouteLedger {
     }
     const live = observedLivePrefixCoverageOf(this.routes, notFoundOnlyRoutes)
     return { unprobedRoutes, notFoundOnlyRoutes, ...live }
+  }
+
+  /** Raw discovered / wire-sent operation counts: `0` / `0` is an empty ledger, never a covered one. */
+  tally(): RouteLedgerTally {
+    return { discovered: this.discovered.size, wireSent: this.routes.size }
   }
 
   /** Every raw route-coverage query in one read (the `route-coverage.json` spill and the footer counts). */

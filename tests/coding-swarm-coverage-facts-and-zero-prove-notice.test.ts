@@ -108,7 +108,10 @@ describe('Root untouched-surface raw facts', () => {
   it('the footer carries dirs_touched and unprobed_route_families', () => {
     const { root } = harness({ active: 0, families: ['/api/orders', '/api/users'] })
     const footer = root.hostFacts()
-    assert.match(footer, / source_modules=3\/9 dirs_touched=2\/5 unprobed_route_families=2/)
+    assert.match(
+      footer,
+      / source_modules=3\/9 dirs_touched=2\/5 route_ledger=unbound unprobed_route_families=2/,
+    )
   })
 
   it('wait_for_workers names the untouched surface only while a worker slot is idle', async () => {

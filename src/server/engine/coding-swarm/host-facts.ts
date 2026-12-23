@@ -23,6 +23,7 @@ export type RootFooterKey =
   | 'tier0_open'
   | 'source_modules'
   | 'dirs_touched'
+  | 'route_ledger'
   | 'unprobed_route_families'
   | 'unproved_2xx_ops'
   | 'untested_strata_ops'
@@ -36,22 +37,23 @@ export type RootFooterKey =
 /** One-line meaning of every Root footer segment (the static legend; 1:1 with {@link RootFooterKey}, render order). */
 const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   left: '$<usd> (<pct>%) / <sec>s budget and seconds left (host notices only)',
-  active_children: 'sub-workers running now',
+  active_children: 'running sub-workers',
   idle_worker_slots: 'max_children minus active_children',
-  max_children: 'the live concurrent sub-worker ceiling',
-  uncollected_reports: 'settled sub-worker reports wait_for_workers has not delivered',
-  proves_run: 'kernel prove calls so far as N (authz=A non_authz=B)',
+  max_children: 'live sub-worker ceiling',
+  uncollected_reports: 'settled reports wait_for_workers has not delivered',
+  proves_run: 'kernel proves as N (authz=A non_authz=B)',
   confirmed: 'kernel confirmations, same split',
   transport_error_unresolved: 'prove keys whose latest verdict is a transport failure',
   reject_split: 'all rejected proves by kind; only kernel_open gaps reached the kernel',
-  status_403: 'brokered sends answered 403 / all brokered sends (share)',
+  status_403: 'brokered sends answered 403 / all sends (share)',
   persona_exchanges: 'brokered sends per configured persona as <id>:<n>,...',
   persona_401: 'per authenticated persona <id>:<401 answers>/<sends>',
   target_surface_collapsed: 'paths silent after one mutation (its METHOD path, persona, board seq)',
-  board_leads: 'kovo-board lead notes posted so far',
-  tier0_open: 'tier-0 coverage obligations still owed an attempt',
-  source_modules: '<inspected>/<total> white-box source modules read',
+  board_leads: 'kovo-board lead notes posted',
+  tier0_open: 'tier-0 coverage obligations owed an attempt',
+  source_modules: '<inspected>/<total> source modules read',
   dirs_touched: '<touched>/<total> source directories with a module read',
+  route_ledger: 'operations discovered / wire-sent, always shown (0d/0s: none known yet)',
   unprobed_route_families: 'wire-observed route prefixes no prove named',
   unproved_2xx_ops:
     'operations an anonymous persona or 2+ distinct (tenant, role) strata got a 2xx on, no prove settled',
@@ -59,10 +61,10 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   unprobed_routes:
     'declared-spec/wire/served-spec METHOD /template no explore round sent, no prove named',
   unprobed_write_routes: 'unprobed_routes not GET / HEAD / OPTIONS (only-4xx writes stay)',
-  notfound_only_routes: 'explored routes that only ever answered 404',
+  notfound_only_routes: 'explored routes that only answered 404',
   no_write_sibling:
     'live GETs whose POST/PUT/PATCH/DELETE (own path or /:id) are unsent or only 4xx',
-  prove_thrash_max: '<n>(<op>) the never-confirmed operation with the most proves',
+  prove_thrash_max: '<n>(<op>) never-confirmed operation with most proves',
   route_coverage:
     'path of route-coverage.json: full unprovedLive2xxOps, routeStrataGaps, untouchedDirs, unprobedRoutes, ' +
     'notFoundOnlyRoutes, thrashRoutes lists (jq it)',

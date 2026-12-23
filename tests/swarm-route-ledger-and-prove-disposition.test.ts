@@ -551,6 +551,7 @@ describe('(d) Root reject_split footer and per-worker last_reject', () => {
     boardLeads: 0,
     tier0Open: 0,
     sourceModules: { inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 },
+    routeLedger: null,
     unprobedRouteFamilies: 0,
     unproved2xxOps: 0,
     untestedStrataOps: 0,
