@@ -26,7 +26,7 @@ import type { ProveBrowserCustody } from './prove-browser.ts'
 import type { CrossSitePageRecord } from './prove-cross-site-settlement.ts'
 import { enrolDiffArmCrossSitePage } from './prove-diff.ts'
 import { countPrimitiveCall, type ChoreographyDeps } from './prove-exchange-scope.ts'
-import type { ProveCrossSitePort } from './prove-host-core.ts'
+import type { GuardedCrossSitePort } from './prove-host-port-seams.ts'
 import { pageIoOf } from './prove-playwright-page-io.ts'
 import { PLAYWRIGHT_DEFAULT_TIMEOUT_MS } from './prove-playwright-page-wait-url.ts'
 import {
@@ -75,7 +75,7 @@ export interface KovoCrossSiteDeps extends Pick<
   ChoreographyDeps,
   'gate' | 'callScript' | 'onCounter'
 > {
-  readonly port: ProveCrossSitePort
+  readonly port: GuardedCrossSitePort
   readonly targetOrigin: string
   readonly allowedOrigins: readonly string[]
   /** Whether `id` is a known persona id of this round (excluding `'anonymous'`). */
@@ -351,8 +351,11 @@ export function kovoCrossSiteApi(
         )
         for (const cancel of [...pendingWaiters]) cancel(err)
         pendingWaiters.clear()
-        await opened.close()
-        io.dispose()
+        try {
+          await opened.close()
+        } finally {
+          io.dispose()
+        }
       }
       // Register-close-before-await: the round owns the origin's closer BEFORE the script's routes function runs, so a
       // routes call that never settles (or throws) still has its origin closed by the round teardown.

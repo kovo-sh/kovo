@@ -286,7 +286,7 @@ describe('cross-site loopback proxy tap (real sockets)', () => {
     const proxy = await createCrossSiteLoopbackProxy(new URL(`http://${authority}`), new Map(), {
       kind: 'sealed',
       hmac,
-    })
+    }, { kind: 'read_only' })
     try {
       const key = mintKey()
       const answer = await new Promise<string>((resolve, reject) => {

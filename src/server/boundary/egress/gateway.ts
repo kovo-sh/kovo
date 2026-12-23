@@ -71,6 +71,7 @@ import type {
   EgressGatewayHost,
   EgressLoopbackProxy,
   EgressRawHttp1Response,
+  LoopbackForwardHop,
 } from './gateway-types.ts'
 
 export {
@@ -220,6 +221,11 @@ export interface LoopbackProxyPolicy
    * or refuses the tunnel. Never asked for a virtual upstream.
    */
   tapConnectTunnel?: (authority: string) => ConnectTunnelTap | null
+  /**
+   * Host admission of one already validated flow, awaited right before its dial (never asked for a virtual upstream).
+   * A rejection severs the client connection unanswered: no status a page or a wire recorder could read as the target's.
+   */
+  admitForward?: (hop: LoopbackForwardHop) => Promise<void>
 }
 
 // ---------------------------------------------------------------------------

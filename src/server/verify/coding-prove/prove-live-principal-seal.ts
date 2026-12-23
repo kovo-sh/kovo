@@ -5,7 +5,7 @@
  *
  * On a forkable target a state-changing hop that would dial the live target AND addresses a shared run persona's own
  * principal is therefore refused before the wire, in explore and proof rounds, on `kovo.http` hops (every host arm
- * included) and live page hops alike. The same script inside `kovo.fork` runs its setup, probe and revert in one
+ * included), live page hops and cross-site page hops (judged at their proxy, `prove-fork-cross-site.ts`) alike. The same script inside `kovo.fork` runs its setup, probe and revert in one
  * universe, which is discarded whole.
  *
  * Which principal a path addresses is the run broker's wire-attested self-principal ledger, never a name, route or field
@@ -15,7 +15,8 @@
  * fork does not serve.
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
-import { KOVO_FORK_USAGE, targetIsForkable, type HopDial } from './prove-fork-universe.ts'
+import { targetIsForkable } from './prove-fork-checkout.ts'
+import { KOVO_FORK_USAGE, type HopDial } from './prove-fork-universe.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
@@ -25,6 +26,22 @@ const LIVE_PRINCIPAL_WRITE =
   'fork_scope_unsupported — this write addresses the account of a persona every other round shares, and this round ' +
   'runs on the live target: the change would outlive the round, and a revert in an explore round reaches only a ' +
   'disposable fork. Wrap the whole script (setup, probe, revert) in kovo.fork and send it with user.fetch'
+
+const CROSS_SITE_USAGE =
+  "const page = await xs.newPage(owner) // the page's form / fetch acts on a record this round created"
+
+const CROSS_SITE_PRINCIPAL_WRITE =
+  'fork_scope_unsupported — this cross-site request changes the account of a persona every other round shares, on the ' +
+  'live target (kovo.crossSite never runs on a fork). It was not sent. Aim the page at a record this round created, or ' +
+  'at a kovo.users.disposableUser account'
+
+const CROSS_SITE_TLS_TUNNEL =
+  'fork_scope_unsupported — this lab target is https and can fork: the host cannot read a cross-site request inside ' +
+  'its TLS tunnel, so it cannot keep the page off the accounts other rounds share. It was not sent. Send the ' +
+  'request with user.fetch inside kovo.fork instead'
+
+/** The plane a guarded hop rides: one a script can move into `kovo.fork`, or a cross-site page, which never forks. */
+type LiveWritePlane = 'forkable' | 'cross_site'
 
 /** Whether the round already recorded a state-changing hop to `url`'s path on the live target. */
 const wroteLive = ({ exchanges, fork }: Pick<RoundState, 'exchanges' | 'fork'>, url: URL) =>
@@ -36,21 +53,39 @@ const wroteLive = ({ exchanges, fork }: Pick<RoundState, 'exchanges' | 'fork'>, 
       !fork.scopes.some(s => s.exchangeId === e.exchangeId),
   )
 
+const refuseLiveWrite = (
+  core: Pick<ProveHostCore, 'onCounter'>,
+  problem: string,
+  usage: string,
+): never => {
+  core.onCounter?.('coding_prove.fork.live_principal_write_refused')
+  throw new ProveSandboxApiMisuseError(problem, usage, 'fork_scope_unsupported')
+}
+
+/**
+ * Refuse a TLS tunnel to a forkable live target: its requests are unreadable, so no principal write inside it could be
+ * refused one by one.
+ */
+export async function assertNoOpaqueLiveTunnel(
+  core: ProveHostCore,
+  state: Pick<RoundState, 'signal' | 'clock'>,
+): Promise<void> {
+  if (await targetIsForkable(core, state))
+    refuseLiveWrite(core, CROSS_SITE_TLS_TUNNEL, KOVO_FORK_USAGE)
+}
+
 /** Refuse `hop` when it would change a shared persona's own principal on the live side of a forkable target. */
 export async function assertNoLivePrincipalWrite(
   core: ProveHostCore,
   state: Pick<RoundState, 'signal' | 'clock' | 'exchanges' | 'fork'>,
   hop: { readonly dial: HopDial; readonly method: string; readonly url: URL },
+  plane: LiveWritePlane = 'forkable',
 ): Promise<void> {
   if (hop.dial.kind === 'fork' || isReplaySafeReadMethod(hop.method)) return
   if (hop.url.origin !== new URL(core.targetOrigin).origin) return
   if (!addressesSharedRunPrincipal(core, hop.url.pathname)) return
   if (wroteLive(state, hop.url)) return
   if (!(await targetIsForkable(core, state))) return
-  core.onCounter?.('coding_prove.fork.live_principal_write_refused')
-  throw new ProveSandboxApiMisuseError(
-    LIVE_PRINCIPAL_WRITE,
-    KOVO_FORK_USAGE,
-    'fork_scope_unsupported',
-  )
+  if (plane === 'cross_site') refuseLiveWrite(core, CROSS_SITE_PRINCIPAL_WRITE, CROSS_SITE_USAGE)
+  refuseLiveWrite(core, LIVE_PRINCIPAL_WRITE, KOVO_FORK_USAGE)
 }

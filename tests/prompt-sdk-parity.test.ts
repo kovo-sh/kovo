@@ -67,7 +67,7 @@ describe('fork-vs-live text matches the host fork custody', () => {
   const bound = {
     forkUniverse: {
       kind: 'bound' as const,
-      port: { fork: async () => ({ kind: 'unavailable' as const, reason: 'not_dialed' }) },
+      port: { fork: async () => ({ kind: 'unavailable' as const, reason: 'no_lab_db' as const }) },
     },
   }
   const unbound = { forkUniverse: { kind: 'unavailable' as const, reason: 'off_lab' } }

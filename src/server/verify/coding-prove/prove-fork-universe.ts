@@ -25,11 +25,9 @@
  * catchable script error; a chain whose hops straddle universes refuses before the kernel.
  */
 import { assertNever } from '../../../shared/run-status.ts'
-import { assertInvariant, InvariantViolationError } from '../../core/fx/assert-invariant.ts'
 import type { HopCustody, RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
-import { redact } from '../../redact.ts'
-import { maskDsnUserinfo, maskSqlLiterals } from '../../runtime/lab/log-sanitizer.ts'
 import { ChainAblationNotSent } from './prove-chain-ablation.ts'
+import { checkoutFork, FORK_COUNTER, hasServedFork, type ForkCheckout } from './prove-fork-checkout.ts'
 import {
   enterForkSentinels,
   leaveForkSentinels,
@@ -37,18 +35,14 @@ import {
   newForkSentinelLedger,
 } from './prove-fork-sentinel.ts'
 import type { ForkSentinelLedger } from './prove-fork-sentinel.ts'
-import { disposeExploreFork, forkErrorText } from './prove-explore-fork-warm.ts'
+import { disposeExploreFork } from './prove-explore-fork-warm.ts'
 import { countPrimitiveCall } from './prove-exchange-scope.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { PreparedExchange, SentExchange } from './prove-host-dispatch.ts'
 import type { ProveForkUniverse } from './prove-host-ports.ts'
-import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RoundState } from './prove-round-state.ts'
 import type { ProveTwinUniverse } from './prove-sealed-round-facts.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
-
-/** Live counter prefix (`.checked_out` / `.unavailable` / `.sibling_checked_out` / `.replay_diverged`). */
-const FORK_COUNTER = 'coding_prove.fork'
 
 export const KOVO_FORK_USAGE =
   'await kovo.fork(async () => { ... }) -> the callback result (its hops run on a fresh fork of the booted target)'
@@ -378,7 +372,7 @@ async function exploreHopDialOf(
       EXPLORE_FORK_USAGE,
       'fork_unavailable',
     )
-  if (out.kind === 'unavailable') {
+  if (out.kind !== 'forked') {
     // A bound port whose lab cannot fork (no lab DB, a remote scope): the round is unforkable, so it rides
     // `shared_recon_readonly` from here on (recon personas only, destructive writes refused by the judge).
     core.onCounter?.(`${FORK_COUNTER}.explore_unavailable`)
@@ -408,7 +402,7 @@ async function checkoutExploreFork(
   const idle = core.warmExploreForks.take(state.caller)
   const out =
     idle === null ? await checkoutFork(core, state) : ({ kind: 'forked', fork: idle } as const)
-  if (out.kind === 'unavailable') return out
+  if (out.kind !== 'forked') return out
   return { kind: 'forked', fork: core.warmExploreForks.leaseTo(state, out.fork) }
 }
 
@@ -444,16 +438,6 @@ export async function releaseExploreFork(
   if (explore.checkout === null) return
   const out = await explore.checkout
   if (out.kind === 'forked') await disposeExploreFork(out.fork, core.onCounter)
-}
-
-/**
- * The redacted reason a thrown checkout persists as: `<head>: <every aggregated and chained cause>`. The head is
- * `aborted` when the checkout's own `signal` fired (its reason need not be an `AbortError`) or the error is an
- * `AbortError`: the round or run ended, the lab did not fail. Anything else is `checkout failed`.
- */
-export const checkoutFailureReasonOf = (error: unknown, signal: AbortSignal): string => {
-  const aborted = signal.aborted || (error instanceof Error && error.name === 'AbortError')
-  return redactedForkReason(`${aborted ? 'aborted' : 'checkout failed'}: ${forkErrorText(error)}`)
 }
 
 /** The universe a dial reaches (`canonical` / `fork:<forkId>`): host per-universe memo keys (CSRF warm-up). */
@@ -503,79 +487,6 @@ export function assertCanonicalUniverse(state: Pick<RoundState, 'fork'>, entry: 
   throw forkMisuse(entry, problem, KOVO_FORK_USAGE, 'fork_scope_unsupported')
 }
 
-/**
- * A checkout refusal's reason, safe for logs and script errors: lab errors quote container stderr and SQL answers, so
- * quoted SQL literals and DSN userinfo are masked before the heuristic credential redaction (ambiguity over-masks).
- */
-const redactedForkReason = (reason: string): string =>
-  redact(maskDsnUserinfo(maskSqlLiterals(reason)))
-
-/** `unavailable.reason` of a checkout is already redacted ({@link redactedForkReason}). */
-type ForkCheckout =
-  | { readonly kind: 'forked'; readonly fork: ProveForkUniverse }
-  | {
-      readonly kind: 'unavailable'
-      readonly reason: string
-      /** `unforkable`: the lab answered that it cannot fork; `failed`: a checkout broke, which proves nothing about it. */
-      readonly why: 'unforkable' | 'failed'
-    }
-
-/** The fork universes that served an isolated fork (run-scoped: an entry dies with its run's universe object). */
-const forkedUniverses = new WeakSet<ProveHostCore['forkUniverse']>()
-
-/**
- * Whether the run's target can fork: it already did, or a trial checkout (disposed at once) serves one. Only the lab's
- * own refusal says no; a failed or aborted checkout counts as forkable, so a live write it guards fails closed.
- */
-export async function targetIsForkable(
-  core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin'>,
-  state: Pick<RoundState, 'signal' | 'clock'>,
-): Promise<boolean> {
-  if (forkedUniverses.has(core.forkUniverse)) return true
-  const trial = await checkoutFork(core, state)
-  if (trial.kind === 'unavailable') return trial.why === 'failed'
-  await disposeExploreFork(trial.fork, core.onCounter)
-  return true
-}
-
-/**
- * Check out one fresh fork of `S_0` (a failed launch is `unavailable` with its message, never a bare throw). The round
- * clock is paused while the fork boots (`holdForForkWait`): a cold freeze + container start is host wait, not script
- * time, so it never aborts the round as `sandbox_timeout`; the round's own deadline bounds everything after. A fork whose
- * dial is the live target itself isolates nothing: it is disposed and refused (`fork_dials_live_target`).
- */
-async function checkoutFork(
-  core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin'>,
-  state: Pick<RoundState, 'signal' | 'clock'>,
-): Promise<ForkCheckout> {
-  const universe = core.forkUniverse
-  if (universe.kind === 'unavailable') return { ...universe, why: 'unforkable' }
-  const signal = effectiveRoundSignal(state.signal)
-  const release = state.clock.holdForForkWait()
-  try {
-    const outcome = await universe.port.fork(signal)
-    if (outcome.kind !== 'forked')
-      return { kind: 'unavailable', reason: redactedForkReason(outcome.reason), why: 'unforkable' }
-    const { fork } = outcome
-    const isolated = new URL(fork.origin).origin !== new URL(core.targetOrigin).origin
-    if (!isolated) await fork.dispose()
-    assertInvariant(isolated, 'prove_fork.dial_isolated_from_live_target', { forkId: fork.forkId })
-    if (!isolated)
-      return { kind: 'unavailable', reason: 'fork_dials_live_target', why: 'unforkable' }
-    forkedUniverses.add(universe)
-    return outcome
-  } catch (err) {
-    if (err instanceof InvariantViolationError) throw err
-    return { kind: 'unavailable', reason: checkoutFailureReasonOf(err, signal), why: 'failed' }
-  } finally {
-    const credit = release()
-    if (credit.creditedMs > 0)
-      core.onCounter?.(`${FORK_COUNTER}.checkout_wait_credited_ms`, credit.creditedMs)
-    if (credit.uncreditedMs > 0)
-      core.onCounter?.(`${FORK_COUNTER}.checkout_wait_credit_exhausted_ms`, credit.uncreditedMs)
-  }
-}
-
 const dialOf = (role: ForkScopeRole, fork: ProveForkUniverse, targetOrigin: string): HopDial => ({
   kind: 'fork',
   role,
@@ -604,7 +515,7 @@ async function onFork<T>(
   lifetime: ForkLifetime,
 ): Promise<T> {
   const checkout = checkedOut ?? (await checkoutFork(core, state))
-  if (checkout.kind === 'unavailable') {
+  if (checkout.kind !== 'forked') {
     core.onCounter?.(`${FORK_COUNTER}.unavailable`)
     throw forkMisuse(entry, `fork_unavailable — ${checkout.reason}`, usage, 'fork_unavailable')
   }
@@ -718,9 +629,9 @@ export function runInFork(
 /**
  * `kovo.prove({ twins })` custody: the round's one fork scope runs `twin(i, universe)` for each role in order, each on
  * its own fresh fork of `S_0` checked out after the previous twin's fork was disposed (never interleaved). When the
- * run cannot fork (the lab refuses the FIRST checkout and never served one), every twin runs in order on the live target
+ * run cannot fork (the FIRST checkout is `unforkable` and the lab never served one), every twin runs in order on the live target
  * instead (`live_fresh_state`): the caller then owes the proof that each twin's setup minted state no other twin shares.
- * A broken or aborted checkout proves nothing about the lab ({@link targetIsForkable}), so it, and any later checkout
+ * A `failed` checkout proves nothing about the lab ({@link ForkCheckout}), so it, and any later checkout
  * failure (twins straddling universes), fails closed as `fork_unavailable`: a forkable run never writes live here.
  */
 export function runTwinForks<T>(
@@ -733,8 +644,7 @@ export function runTwinForks<T>(
   return withForkEntry(state, 'kovo.prove', usage, async () => {
     const out: T[] = []
     const first = await checkoutFork(core, state)
-    const neverForked = !forkedUniverses.has(core.forkUniverse)
-    if (first.kind === 'unavailable' && first.why === 'unforkable' && neverForked) {
+    if (first.kind === 'unforkable' && !hasServedFork(core)) {
       core.onCounter?.(`${FORK_COUNTER}.twins_live_fresh_state`)
       state.fork.used = 'live'
       const live: ProveTwinUniverse = { kind: 'live_fresh_state', forkUnavailable: first.reason }
@@ -767,7 +677,7 @@ export async function sendForkIsolatedDecoy(
   if (dial.kind === 'canonical') return { decoy, sent: await send(decoy) }
   if (dial.role !== 'probe') throw new ChainAblationNotSent('fork_scope_unsupported')
   const checkout = await checkoutFork(core, state)
-  if (checkout.kind === 'unavailable') throw new ChainAblationNotSent('fork_sibling_unavailable')
+  if (checkout.kind !== 'forked') throw new ChainAblationNotSent('fork_sibling_unavailable')
   const sibling = checkout.fork
   core.onCounter?.(`${FORK_COUNTER}.sibling_checked_out`)
   const onSibling = dialOf('ablation', sibling, core.targetOrigin)

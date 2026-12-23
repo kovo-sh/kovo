@@ -23,6 +23,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type {
   ProveEvidenceBinding,
+  ProveForkRefusal,
   ProveForkUniversePort,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 
@@ -48,7 +49,7 @@ function leadTextFor(fork: RefusedWriteForkFact): string {
 
 /** A bound fork universe whose every checkout answers `outcome` (the outer process edge: the lab's fork port). */
 function boundUniverse(
-  outcome: { kind: 'unavailable'; reason: string } | { kind: 'forked' },
+  outcome: { kind: 'unavailable'; reason: ProveForkRefusal } | { kind: 'forked' },
 ): ProveForkUniversePort {
   return {
     kind: 'bound',

@@ -41,6 +41,7 @@ import {
   judgeCrossSiteSso3B,
   type SsoJudgedOutcome,
 } from './prove-cross-site-sso.ts'
+import { refusedCrossSiteHopOf } from './prove-fork-cross-site.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { crossSiteWindowBreach, type CrossSiteArmWindow } from './prove-cross-site-window.ts'
 import { roundHostClockSpan } from './prove-host-order.ts'
@@ -553,6 +554,16 @@ export async function settleCrossSiteRound(
   state: RoundState,
   input: ProofScriptInput,
 ): Promise<RoundExecutionResult> {
+  const refused = refusedCrossSiteHopOf(state)
+  if (refused !== null) {
+    const path = inferPathTemplate(input, state.exchanges)
+    return rejectedSettlement(
+      path,
+      'fork_scope_unsupported',
+      refused.message,
+      resolveOracleRoute(input.oracle)?.canonical ?? BROWSER_CSRF_ORACLE,
+    )
+  }
   return (settlerOf(input) ?? settleCsrfRound)(core, state, input)
 }
 

@@ -393,13 +393,35 @@ export interface ProveForkUniverse {
   dispose(): Promise<void>
 }
 
+/**
+ * Every reason a lab refuses a fork (`LabForkUnavailableReason`, structurally): closed, so a new lab reason does not
+ * compile until `prove-fork-checkout.ts` says whether it is a standing answer or a failed checkout.
+ */
+export type ProveForkRefusal =
+  | 'engine_unforkable'
+  | 'pool_exhausted'
+  | 'disposed'
+  | 'not_started'
+  | 'db_env_unrewritable'
+  | 'sqlite_tmpfs_unshareable'
+  | 'no_lab_target'
+  | 'no_lab_db'
+  | 'db_connections_ambiguous'
+  | 'db_discovery_incomplete'
+  | 'db_sibling_discovery_gap'
+  | 'run_disposed'
+  | 'attach_network_ambiguous'
+  | 'sqlite_root_owned'
+  | 'fork_peers_unreachable'
+  | 'fork_volume_clone_failed'
+
 /** A run's fork source (`LabRunner.forkPortFor`, structurally): every call checks out one fresh fork of `S_0`. */
 interface ProveForkPort {
   fork(
     signal: AbortSignal,
   ): Promise<
     | { readonly kind: 'forked'; readonly fork: ProveForkUniverse }
-    | { readonly kind: 'unavailable'; readonly reason: string }
+    | { readonly kind: 'unavailable'; readonly reason: ProveForkRefusal }
   >
 }
 

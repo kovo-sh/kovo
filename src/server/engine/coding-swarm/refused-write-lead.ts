@@ -13,7 +13,7 @@ import type {
   RefusedWriteForkFact,
   RefusedWriteSink,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import { checkoutFailureReasonOf } from '../../verify/coding-prove/prove-fork-universe.ts'
+import { checkoutFailureReasonOf } from '../../verify/coding-prove/prove-fork-checkout.ts'
 import type { ProveForkUniversePort } from '../../verify/coding-prove/prove-host-ports.ts'
 import type { RootFrontierLead } from './root-orchestration.ts'
 import { assertNever } from './seam-contracts.ts'

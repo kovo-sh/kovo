@@ -19,7 +19,7 @@ import { createServer as createHttpsServer } from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { isTrustworthyCookieOrigin } from '../custody/vault-bundle.ts'
 import { createCrossSiteLoopbackProxy } from '../egress/exact-origin-proxy.ts'
-import type { WsHandshakeCookieCustody } from '../egress/exact-origin-proxy.ts'
+import type { CrossSiteTargetCustody, WsHandshakeCookieCustody } from '../egress/exact-origin-proxy.ts'
 import type { CrossSiteLoopbackProxy } from '../egress/gateway-types.ts'
 import { virtualUpstreamKey } from '../egress/gateway-virtual-upstream.ts'
 import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
@@ -275,6 +275,8 @@ export interface CrossSiteOriginOptions {
   readonly extraUpstreams: VirtualUpstreamMap
   /** Whether the proxy attests the cookies on the target's plaintext WebSocket upgrades, and under which key. */
   readonly wsCookies: WsHandshakeCookieCustody
+  /** Who judges the session's hops to the target before they leave the proxy. */
+  readonly custody: CrossSiteTargetCustody
 }
 
 /**
@@ -329,7 +331,7 @@ export async function openCrossSiteOrigin(
   try {
     // Handed to the returned origin's `close()`; an abort mid-open disposes the late proxy (the server closes below).
     proxy = await acquireUnderSignal(signal, {
-      acquire: () => createCrossSiteLoopbackProxy(target, upstreams, opts.wsCookies),
+      acquire: () => createCrossSiteLoopbackProxy(target, upstreams, opts.wsCookies, opts.custody),
       adopt: () => undefined,
       dispose: opened => opened.close(),
     })

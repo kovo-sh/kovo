@@ -7,9 +7,10 @@
  * virtual upstreams it is given (a cross-site canary document server), each dialed only at its registered loopback port,
  * and passively observes the target's own plaintext WebSocket upgrades (`ws-handshake-wire-observer.ts`).
  */
-import type { CrossSiteLoopbackProxy, EgressLoopbackProxy } from './gateway-types.ts'
+import type { CrossSiteLoopbackProxy, EgressLoopbackProxy, LoopbackForwardHop } from './gateway-types.ts'
 import type { LoopbackProxyPolicy } from './gateway.ts'
 import type { VirtualUpstreamMap } from './gateway-virtual-upstream.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { defaultEgressBoundary } from './spi.ts'
 import { createWsHandshakeWireObserver } from './ws-handshake-wire-observer.ts'
 
@@ -40,13 +41,48 @@ export type WsHandshakeCookieCustody =
   | { readonly kind: 'sealed'; readonly hmac: (value: string) => string }
   | { readonly kind: 'unobserved' }
 
+/**
+ * Who judges a cross-site session's hops to the target before they leave. `guarded`: `admit` rejects a hop the host
+ * refuses. `read_only`: the host's own fixed read script is the only traffic, so there is no write to judge.
+ */
+export type CrossSiteTargetCustody =
+  | { readonly kind: 'guarded'; readonly admit: (hop: LoopbackForwardHop) => Promise<void> }
+  | { readonly kind: 'read_only' }
+
+/**
+ * The proxy hook of `custody`. A plaintext target's only tunnels are `ws://` upgrades (a `GET`), so just an `https:`
+ * target's tunnel, whose requests the proxy cannot read, is judged.
+ */
+function targetAdmissionOf(
+  target: URL,
+  custody: CrossSiteTargetCustody,
+): Pick<LoopbackProxyPolicy, 'admitForward'> {
+  switch (custody.kind) {
+    case 'read_only':
+      return {}
+    case 'guarded':
+      return {
+        admitForward: async hop => {
+          if (hop.kind === 'request' || target.protocol === 'https:') await custody.admit(hop)
+        },
+      }
+    default:
+      return assertNever(custody, 'CrossSiteTargetCustody')
+  }
+}
+
 /** The exact-origin proxy plus host-owned virtual upstreams (decided before the target's own scope checks). */
 export async function createCrossSiteLoopbackProxy(
   target: URL,
   virtualUpstreams: VirtualUpstreamMap,
   wsCookies: WsHandshakeCookieCustody,
+  custody: CrossSiteTargetCustody,
 ): Promise<CrossSiteLoopbackProxy> {
-  const policy = { ...exactOriginPolicy(target), virtualUpstreams }
+  const policy = {
+    ...exactOriginPolicy(target),
+    ...targetAdmissionOf(target, custody),
+    virtualUpstreams,
+  }
   if (wsCookies.kind === 'unobserved') {
     const proxy = await defaultEgressBoundary.createLoopbackProxy(policy)
     return { ...proxy, lookupWsHandshake: () => null }
