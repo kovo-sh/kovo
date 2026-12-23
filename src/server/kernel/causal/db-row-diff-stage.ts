@@ -46,9 +46,9 @@
  * peer's byte re-send proves no counter tick (idempotent, a 2-cycle toggle, or a clean `400` / `409` / `422` conflict
  * with the row unmoved); the broker's quiescence covers `[s0, s6]` and no other exchange touches `[s3, s6]`.
  */
+import { compositePkComponents } from '../../core/ids/db-row-key.ts'
 import {
   captureOmitsTables,
-  compositePkComponents,
   type DbCellObservation,
   type DbRowValueClass,
 } from '../../host-db-snapshot-log.ts'
@@ -182,8 +182,13 @@ function targetAmbiguous(
 
 /** AUDIT20 PR3: some bracket read names a table it could not cover (`captureOmitsTables`, host-signed). */
 const omitsTables = (br: Bracketed): boolean =>
-  [br.s0, br.s1, br.s2, br.s3, ...(br.window === null ? [] : [br.window.s4, br.window.s5, br.window.s6])]
-    .some(s => captureOmitsTables(s.fact.capture))
+  [
+    br.s0,
+    br.s1,
+    br.s2,
+    br.s3,
+    ...(br.window === null ? [] : [br.window.s4, br.window.s5, br.window.s6]),
+  ].some(s => captureOmitsTables(s.fact.capture))
 
 // ---- the stage ----
 

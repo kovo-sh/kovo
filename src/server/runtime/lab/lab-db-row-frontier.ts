@@ -13,12 +13,11 @@
  * tables, never silently skipped: the kernel fails closed on an absence claim over a table the read did not cover.
  */
 import { DB_ROW_SNAPSHOT_MAX_ROWS } from '../../core/budgets/run-safety-budgets-lab.ts'
-import {
-  compositePkComponents,
-  compositeRowPk,
-  type DbOmittedTable,
-  type DbRowObservation,
-  type RowOwnerCustody,
+import { compositePkComponents, compositeRowPk } from '../../core/ids/db-row-key.ts'
+import type {
+  DbOmittedTable,
+  DbRowObservation,
+  RowOwnerCustody,
 } from '../../host-db-snapshot-log.ts'
 import type { DbPlant, DbRowRef, DbRowSelect, DbSchemaGraph } from './db-plant.ts'
 import { singlePkOf } from './db-plant-reads.ts'
@@ -81,7 +80,10 @@ export type KeyedRowSelect =
       readonly key: string
       readonly matches: (columns: readonly string[], values: readonly (string | null)[]) => boolean
     }
-  | { readonly kind: 'refused'; readonly reason: 'table_unknown' | 'no_primary_key' | 'pk_shape_mismatch' }
+  | {
+      readonly kind: 'refused'
+      readonly reason: 'table_unknown' | 'no_primary_key' | 'pk_shape_mismatch'
+    }
 
 export function keyedRowSelect(graph: DbSchemaGraph, table: string, pk: string): KeyedRowSelect {
   const t = graph.tables.get(table)

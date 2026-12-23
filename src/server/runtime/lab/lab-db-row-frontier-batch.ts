@@ -213,5 +213,11 @@ export async function classifyLocated(
   for (const l of located) links.delete(rowKey(l.target))
   if (links.size > DB_ROW_SNAPSHOT_MAX_ROWS) return { kind: 'truncated', cause: 'row_ceiling' }
   const sorted = [...links.values()].sort((a, b) => byText(a.table, b.table) || byText(a.pk, b.pk))
-  return { kind: 'classified', custody, links: sorted, ownerProofs, omitted: canonicalOmitted(omitted) }
+  return {
+    kind: 'classified',
+    custody,
+    links: sorted,
+    ownerProofs,
+    omitted: canonicalOmitted(omitted),
+  }
 }

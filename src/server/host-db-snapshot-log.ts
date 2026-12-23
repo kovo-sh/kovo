@@ -52,7 +52,8 @@ export interface DbCellObservation {
 
 /**
  * One keyed row as the host read it (`absent`: the key was read and no row exists). `pk`: the single primary-key
- * column's spelling, or for a composite primary key its canonical `compositeRowPk` encoding.
+ * column's spelling, or for a composite primary key its canonical `compositeRowPk` encoding
+ * (`core/ids/db-row-key.ts`).
  */
 export interface DbRowObservation {
   readonly table: string
@@ -167,38 +168,6 @@ export function computeDbSnapshotDigest(
 ): string {
   const covered = links === undefined ? canonicalJson(rows) : canonicalJson({ rows, links })
   return createHash('sha256').update(covered, 'utf8').digest('hex')
-}
-
-/**
- * AUDIT20 PR3: the canonical row key of a composite primary key, `[[column, spelling], ...]` in the catalog's declared
- * key order (JSON), so two reads of one row always spell one key and no component can be confused with another.
- */
-export function compositeRowPk(components: readonly (readonly [string, string])[]): string {
-  return JSON.stringify(components.map(([column, spelling]) => [column, spelling]))
-}
-
-/**
- * The components of a `compositeRowPk` key (two or more `[column, spelling]` pairs), or `null` for any other spelling
- * (a single-column key). Pure: no table or column vocabulary.
- */
-export function compositePkComponents(pk: string): readonly (readonly [string, string])[] | null {
-  if (!pk.startsWith('[[')) return null
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(pk)
-  } catch {
-    // A single-column key that merely starts with `[[` is no composite encoding.
-    return null
-  }
-  if (!Array.isArray(parsed) || parsed.length < 2) return null
-  const pairs: (readonly [string, string])[] = []
-  for (const pair of parsed as unknown[]) {
-    if (!Array.isArray(pair) || pair.length !== 2) return null
-    const [column, spelling] = pair as unknown[]
-    if (typeof column !== 'string' || typeof spelling !== 'string') return null
-    pairs.push([column, spelling])
-  }
-  return compositeRowPk(pairs) === pk ? pairs : null
 }
 
 /**
