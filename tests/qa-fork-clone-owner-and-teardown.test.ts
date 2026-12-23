@@ -121,7 +121,7 @@ test('a cold attach fork whose stack changed while it booted is refused once hea
   })
   assert.deepEqual(await h.port.fork(signal()), {
     kind: 'unavailable',
-    reason: 'db_env_unrewritable',
+    reason: 'fork_mounts_unattested',
   })
   const launched = nameOfRun(h.calls.find(isForkRun) ?? [])
   assert.ok(

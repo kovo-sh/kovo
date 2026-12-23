@@ -81,6 +81,10 @@ const TRANSIENT = [
   'db_discovery_incomplete',
   'db_sibling_discovery_gap',
   'fork_peers_unattested',
+  'fork_engine_locality_unattested',
+  'fork_mounts_unattested',
+  'fork_primary_drifted',
+  'template_retargeting',
 ] as const
 
 /** The live target: it logs every write; `/login` is a 2xx HTML page, `/moved/<3xx>` redirects to bob. */
@@ -337,7 +341,13 @@ describe('a fork checkout that broke never routes a write to the live target', (
   }
 
   // `fork_peers_unreachable`: an ordinary multi-service stack, whose compose siblings no fork bridge ever carries.
-  for (const reason of ['engine_unforkable', 'fork_peers_unreachable'] as const)
+  for (const reason of [
+    'engine_unforkable',
+    'fork_peers_unreachable',
+    'live_mount_shared',
+    'attach_target_unresolvable',
+    'run_has_no_lab',
+  ] as const)
     it(`${reason}: twins run in order on fresh live state, and the write stays live`, async t => {
       const lab = await labOf(t, reason)
       assert.deepEqual(await runTwins(lab), ['live_fresh_state', 'live_fresh_state'])

@@ -15,24 +15,24 @@
  *     string-keyed record parameter whose same-file callers pass one (no same-file caller: the callee cannot prove
  *     the prototype, so it is flagged). `Record<SomeUnion, V>` has compiler-closed keys and passes.
  *
- * Accumulators declared `= {}` are also counted by the older shrink-only ratchet (`check-plain-object-wire-keys.mts`),
- * whose per-file pins hold the pre-existing debt; this rule reads those pins instead of keeping a second ledger. A
- * shape the ratchet cannot see is never covered by a pin.
+ * Accumulators declared `= {}` are also seen by the shrink-only ratchet (`check-plain-object-wire-keys.mts`), whose
+ * exact per-fold pins are the only ledger of pre-existing debt; this rule reads it instead of keeping a second one.
+ * A pin holds only writes made through the pinned binding itself: a fold through an alias or a callee parameter, or of
+ * a shape the ratchet cannot see, is never covered. No pin may name a confirmation-kernel file.
  */
 import ts from 'typescript-v6'
-import { scanSource } from '../check-plain-object-wire-keys.mts'
+import {
+  BASELINE_REL,
+  kernelMembership,
+  matchPins,
+  parseBaseline,
+  scanSource,
+  type FoldPin,
+} from '../check-plain-object-wire-keys.mts'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
 import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
 
 const ROOT = 'src/server'
-const RATCHET_BASELINE = 'scripts/plain-object-wire-keys-baseline.json'
-
-/**
- * Shrink-only fold counts of the confirmation-kernel files (`scripts/kernel-manifest.json`) whose fix needs a kernel
- * lease. None remain: every manifest fold is retired, so any new one fails.
- * The count is exact: a new fold fails, and so does a fix that leaves its entry behind.
- */
-const PROTECTED_DEBT: ReadonlyMap<string, number> = new Map<string, number>()
 
 type Binding = ts.VariableDeclaration | ts.ParameterDeclaration
 type Seen = ReadonlySet<Binding>
@@ -279,8 +279,8 @@ function plainBinding(b: Binding, visited: Seen = NONE): Binding | null {
 
 interface Fold {
   readonly line: number
-  /** Line of the declaration that creates the plain object. */
-  readonly rootLine: number
+  /** Start offset of the declaration that creates the plain object, when the write names that binding itself. */
+  readonly directRoot: number | null
 }
 
 function foldsOf(sf: ts.SourceFile): Fold[] {
@@ -297,7 +297,8 @@ function foldsOf(sf: ts.SourceFile): Fold[] {
       const b = ts.isIdentifier(target) ? bindingOf(target) : null
       if (b !== null && isRuntimeKey(n.left.argumentExpression, b)) {
         const root = plainBinding(b)
-        if (root !== null) out.push({ line: lineOf(n), rootLine: lineOf(root) })
+        if (root !== null)
+          out.push({ line: lineOf(n), directRoot: root === b ? root.getStart(sf) : null })
       }
     }
     ts.forEachChild(n, visit)
@@ -306,31 +307,31 @@ function foldsOf(sf: ts.SourceFile): Fold[] {
   return out
 }
 
-function ratchetPins(ctx: RepoInvariantContext): Readonly<Record<string, number>> {
-  if (!ctx.exists(RATCHET_BASELINE)) return {}
-  return (JSON.parse(ctx.read(RATCHET_BASELINE)) as { sites: Record<string, number> }).sites
-}
-
-/** The folds of `rel` no ratchet pin holds: every fold when the file is over its pin, else the shapes it cannot see. */
-function unpinnedFolds(ctx: RepoInvariantContext, rel: string, pin: number): readonly Fold[] {
+/** The folds of `rel` that no exact ledger pin holds. */
+function unpinnedFolds(
+  ctx: RepoInvariantContext,
+  rel: string,
+  pins: readonly FoldPin[],
+): readonly Fold[] {
   const folds = foldsOf(ctx.sourceFile(rel))
-  if (folds.length === 0 || pin === 0) return folds
-  const counted = scanSource(rel, ctx.read(rel))
-  if (counted.length > pin) return folds
-  const lines = new Set(counted.map(s => s.line))
-  return folds.filter(f => !lines.has(f.rootLine))
+  if (folds.length === 0 || pins.length === 0) return folds
+  const held = new Set(matchPins(scanSource(rel, ctx.read(rel)), pins).held.map(s => s.pos))
+  return folds.filter(f => f.directRoot === null || !held.has(f.directRoot))
 }
 
 function check(ctx: RepoInvariantContext): string[] {
-  const out: string[] = []
-  const pins = ratchetPins(ctx)
+  const { pins, kernelPins } = ctx.exists(BASELINE_REL)
+    ? parseBaseline(ctx.read(BASELINE_REL), kernelMembership(ctx.root))
+    : { pins: [], kernelPins: [] }
+  const out = kernelPins.map(
+    p =>
+      `${BASELINE_REL} pins kernel file ${p.file} (${p.symbol}): kernel folds are fixed, never baselined`,
+  )
+  const pinsByFile = Map.groupBy(pins, p => p.file)
   for (const rel of ctx.files(ROOT)) {
     if (!rel.endsWith('.ts')) continue
-    const folds = unpinnedFolds(ctx, rel, pins[rel] ?? 0)
-    const debt = PROTECTED_DEBT.get(rel) ?? 0
-    if (folds.length < debt)
-      out.push(`${rel} has ${folds.length} fold(s): lower its PROTECTED_DEBT entry of ${debt}`)
-    if (folds.length > debt)
+    const folds = unpinnedFolds(ctx, rel, pinsByFile.get(rel) ?? [])
+    if (folds.length > 0)
       out.push(
         `${rel}:${folds.map(f => f.line).join(',')} folds runtime keys into a plain object (a \`__proto__\` key is ` +
           'lost, an unsent `constructor` reads inherited); fold into an `Object.create(null)` record ' +

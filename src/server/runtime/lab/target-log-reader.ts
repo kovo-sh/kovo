@@ -296,27 +296,23 @@ const run = (exec: DbPlantExecutor, argv: string[], signal: AbortSignal): Promis
   return exec.run(argv, signal)
 }
 
-/**
- * The ONE running container publishing a loopback `origin`'s port, and its compose project (`com.docker.compose.project`
- * or podman's `io.podman.compose.project`). Podman-safe: lists every running container and matches the published
- * port bindings host-side (`inspect`), never through an engine `ps --filter publish=` that a compat API may ignore.
- * No holder, several holders, or a holder in several projects is `unresolved` (fail closed, never guessed).
- */
-export async function resolveAttachContainersByOrigin(
+/** The host port an attached `origin` (a valid URL) is published on. */
+export function attachOriginPort(origin: string): string {
+  const url = new URL(origin)
+  return url.port || (url.protocol === 'https:' ? '443' : '80')
+}
+
+/** Every running container publishing host `port` where the host's loopback reaches it; an engine fault rejects. */
+export async function originPublishers(
   exec: DbPlantExecutor,
-  origin: string,
+  port: string,
   signal: AbortSignal,
-): Promise<AttachResolution> {
-  const url = URL.parse(origin)
-  if (url === null) return { kind: 'unresolved', detail: 'origin is not a URL' }
-  if (!isLoopbackLiteral(url.hostname))
-    return { kind: 'unresolved', detail: 'origin host is not loopback' }
-  const port = url.port || (url.protocol === 'https:' ? '443' : '80')
+): Promise<readonly { readonly id: string; readonly labels: Record<string, unknown> }[]> {
   const ids = (await run(exec, ['ps', '-q', '--no-trunc'], signal))
     .split('\n')
     .map(id => id.trim())
     .filter(id => id.length > 0)
-  if (ids.length === 0) return { kind: 'unresolved', detail: 'no running container' }
+  if (ids.length === 0) return []
   const format = '[{{json .Id}},{{json .NetworkSettings.Ports}},{{json .Config.Labels}}]'
   const holders: { readonly id: string; readonly labels: Record<string, unknown> }[] = []
   for (const line of (
@@ -332,20 +328,40 @@ export async function resolveAttachContainersByOrigin(
     if (bindings.some(b => b.HostPort === port && bindReachesLoopback(String(b.HostIp ?? ''))))
       holders.push({ id, labels: (labels ?? {}) as Record<string, unknown> })
   }
-  if (holders.length !== 1)
-    return {
-      kind: 'unresolved',
-      detail: `${holders.length} running containers publish port ${port}`,
-    }
-  const holder = holders[0]!
-  const projects = new Set(
-    composeProjectLabels('podman')
-      .map(label => holder.labels[label])
-      .filter((v): v is string => typeof v === 'string' && v.length > 0),
-  )
-  if (projects.size > 1)
+  return holders
+}
+
+/** The compose projects a container's labels name (Compose's own, or podman's), once each. */
+export function composeProjectsOf(labels: Readonly<Record<string, unknown>>): string[] {
+  const named = composeProjectLabels('podman').map(label => labels[label])
+  return [...new Set(named.filter((v): v is string => typeof v === 'string' && v.length > 0))]
+}
+
+/**
+ * The ONE running container publishing a loopback `origin`'s port, and its compose project (`com.docker.compose.project`
+ * or podman's `io.podman.compose.project`). Podman-safe: lists every running container and matches the published
+ * port bindings host-side (`inspect`), never through an engine `ps --filter publish=` that a compat API may ignore.
+ * No holder, several holders, or a holder in several projects is `unresolved` (fail closed, never guessed).
+ */
+export async function resolveAttachContainersByOrigin(
+  exec: DbPlantExecutor,
+  origin: string,
+  signal: AbortSignal,
+): Promise<AttachResolution> {
+  const url = URL.parse(origin)
+  if (url === null) return { kind: 'unresolved', detail: 'origin is not a URL' }
+  if (!isLoopbackLiteral(url.hostname))
+    return { kind: 'unresolved', detail: 'origin host is not loopback' }
+  const port = attachOriginPort(origin)
+  const [holder, ...others] = await originPublishers(exec, port, signal)
+  if (holder === undefined || others.length > 0) {
+    const count = holder === undefined ? 0 : others.length + 1
+    return { kind: 'unresolved', detail: `${count} running containers publish port ${port}` }
+  }
+  const [project, ...rest] = composeProjectsOf(holder.labels)
+  if (rest.length > 0)
     return { kind: 'unresolved', detail: 'the port holder names several compose projects' }
-  return { kind: 'resolved', server: holder.id, project: [...projects][0] ?? null }
+  return { kind: 'resolved', server: holder.id, project: project ?? null }
 }
 
 /** Whether `origin` can name an attached target at all: a URL whose host is a loopback literal (else never resolvable). */

@@ -11,6 +11,7 @@
 import assert from 'node:assert/strict'
 import { hostname, tmpdir } from 'node:os'
 import test from 'node:test'
+import type { TestContext } from 'node:test'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { otherContainerMounts } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
 import { admitIsolatedFork } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
@@ -37,6 +38,7 @@ const siblingDoc = {
 const siblingMounts = [
   {
     containerId: SIBLING,
+    standing: true,
     owner: 'unprotected',
     mount: { kind: 'volume', name: 'app-b_data', target: '/data', readOnly: false },
   },
@@ -339,7 +341,8 @@ async function admit(input: {
   return { admission, calls }
 }
 const ADMITTED = { kind: 'admitted', peers: [] }
-const REFUSED = { kind: 'unavailable', reason: 'db_env_unrewritable' }
+const REFUSED = { kind: 'unavailable', reason: 'live_mount_shared' }
+const UNATTESTED = { kind: 'unavailable', reason: 'fork_mounts_unattested' }
 
 test('every own-run fork helper role is skipped; another run, role or an unstamped container still refuses', async () => {
   // Each shares the primary's writable volume, so only the skip can admit the fork.
@@ -351,13 +354,14 @@ test('every own-run fork helper role is skipped; another run, role or an unstamp
   for (const role of ['fork', 'fork-pg', 'fork-mysql', 'pg-s0', 'mysql-s0', 'fork-relay']) {
     const labels = { ...own, 'dev.kovo.role': role }
     assert.deepEqual((await admit({ others: [helper(labels)] })).admission, ADMITTED, role)
-    for (const foreign of [
-      { ...labels, 'dev.kovo.run': 'run-b' },
-      { 'dev.kovo.run': 'run-a', 'dev.kovo.role': role },
-    ])
+    // Another run's helper leaves with that run; an unstamped one is a container of the stack.
+    for (const [foreign, refused] of [
+      [{ ...labels, 'dev.kovo.run': 'run-b' }, UNATTESTED],
+      [{ 'dev.kovo.run': 'run-a', 'dev.kovo.role': role }, REFUSED],
+    ] as const)
       assert.deepEqual(
         (await admit({ others: [helper(foreign)] })).admission,
-        REFUSED,
+        refused,
         JSON.stringify(foreign),
       )
   }
@@ -377,20 +381,35 @@ test('a vanished unprotected container takes its removed volume along: the fork 
   }
 })
 
-test('a missing volume of a still-listed container, or any other volume error, fails closed', async () => {
+/** The admission is refused as a fault of the moment, its engine error reported. */
+async function assertUnattested(
+  t: TestContext,
+  admitted: () => ReturnType<typeof admit>,
+  detail: RegExp,
+): Promise<void> {
+  const warned: string[] = []
+  const warn = t.mock.method(console, 'warn', (line: string) => void warned.push(line))
+  assert.deepEqual((await admitted()).admission, UNATTESTED)
+  warn.mock.restore()
+  assert.match(warned.join('\n'), detail)
+}
+
+test('a missing volume of a still-listed container, or any other volume error, fails closed', async t => {
   const missing = { 'app-b_data': NO_VOLUME('app-b_data') }
-  await assert.rejects(admit({ others: [siblingDoc], missing }), /no such volume/)
+  await assertUnattested(t, () => admit({ others: [siblingDoc], missing }), /no such volume/)
   for (const stderr of ['Error: request timed out', 'Error: not found'])
-    await assert.rejects(
-      admit({ others: [siblingDoc], missing: { 'app-b_data': stderr }, leaves: [SIBLING] }),
-      { message: stderr },
+    await assertUnattested(
+      t,
+      () => admit({ others: [siblingDoc], missing: { 'app-b_data': stderr }, leaves: [SIBLING] }),
+      new RegExp(stderr),
     )
 })
 
-test('a missing volume of the primary or of a protected live server fails closed, even once ps drops it', async () => {
+test('a missing volume of the primary or of a protected live server fails closed, even once ps drops it', async t => {
   const primaryGone = { [UPLOADS.name]: NO_VOLUME(UPLOADS.name) }
-  await assert.rejects(
-    admit({ others: [siblingDoc], missing: primaryGone, leaves: [SIBLING] }),
+  await assertUnattested(
+    t,
+    () => admit({ others: [siblingDoc], missing: primaryGone, leaves: [SIBLING] }),
     /get app-a_uploads: no such volume/,
   )
   const pgdata = { Type: 'volume', Name: 'app-a_pgdata', Destination: '/data', RW: true }
@@ -398,8 +417,9 @@ test('a missing volume of the primary or of a protected live server fails closed
   const missing = { 'app-a_pgdata': NO_VOLUME('app-a_pgdata') }
   const gone = { others: [liveDoc], missing, leaves: [LIVE_DB] }
   // Attested through the engine's `inspect` of every other container.
-  await assert.rejects(
-    admit({ ...gone, servers: [LIVE_SERVER] }),
+  await assertUnattested(
+    t,
+    () => admit({ ...gone, servers: [LIVE_SERVER] }),
     /get app-a_pgdata: no such volume/,
   )
   // Attested through the frozen server's own spec.
@@ -407,8 +427,9 @@ test('a missing volume of the primary or of a protected live server fails closed
     { kind: 'volume', name: 'app-a_pgdata', target: '/data', readOnly: false },
   ] as const
   const frozen = { ...LIVE_SERVER, spec: { ...LIVE_SERVER.spec, mounts } }
-  await assert.rejects(
-    admit({ others: [], missing, servers: [frozen] }),
+  await assertUnattested(
+    t,
+    () => admit({ others: [], missing, servers: [frozen] }),
     /get app-a_pgdata: no such volume/,
   )
   // The same container unprotected (no frozen server names it) is the tolerated case.

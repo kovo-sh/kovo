@@ -31,16 +31,24 @@ type ForkCheckoutCore = Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targ
 function refusalKindOf(reason: ProveForkRefusal): 'unforkable' | 'failed' {
   switch (reason) {
     case 'engine_unforkable':
-    case 'no_lab_target':
+    // The run's own binding (a remote target), or a host-native / several-project origin the engine attested at `S_0`.
+    case 'run_has_no_lab':
+    case 'attach_target_unresolvable':
     case 'no_lab_db':
     case 'db_connections_ambiguous':
     case 'db_env_unrewritable':
+    case 'live_mount_shared':
     case 'sqlite_tmpfs_unshareable':
     case 'sqlite_root_owned':
     case 'attach_network_ambiguous':
     // An ordinary multi-service stack: its compose siblings are the target's own topology.
     case 'fork_peers_unreachable':
       return 'unforkable'
+    // The engine did not answer, or the stack is moving (a patch swap, a recreated primary, a one-off container).
+    case 'fork_engine_locality_unattested':
+    case 'fork_mounts_unattested':
+    case 'fork_primary_drifted':
+    case 'template_retargeting':
     // A peer the engine did not attest, or a peer set that changed under the fork: the next checkout may differ.
     case 'fork_peers_unattested':
     case 'fork_volume_clone_failed':

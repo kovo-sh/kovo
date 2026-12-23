@@ -501,7 +501,8 @@ export async function browserLoginStrategy(
         throw new PersonaAuthError(
           'AUTH_FAILED',
           `Browser login on ${validatedLoginUrl} issued request headers, but no replayed GET proved that they alone ` +
-            'sign the persona in; set a verify path that answers 2xx only when signed in.',
+            "sign the persona in. A header is kept only when another signed-in account's value in its place signs that " +
+            'account in, on a page or verify path that names the account; otherwise use a token-based persona.',
         )
       throw new PersonaAuthError(
         'INVALID_CREDENTIALS',

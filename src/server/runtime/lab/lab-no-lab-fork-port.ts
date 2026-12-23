@@ -1,0 +1,28 @@
+/**
+ * The fork port of a run bound to no lab (`layer: runtime`): a remote target, decided once when the run opens. Nothing
+ * is asked of any engine, and every call answers the same standing `run_has_no_lab`.
+ */
+import type { LabForkPort } from './lab-fork-router.ts'
+import { attestS0Forkability } from './lab-s0-forkability.ts'
+import type { S0Finding, S0Reading } from './lab-s0-forkability.ts'
+
+const NO_LAB = {
+  kind: 'standing',
+  reason: 'run_has_no_lab',
+  topology: { kind: 'no_lab_bound' },
+} as const satisfies S0Finding
+
+const REFUSED = { kind: 'unavailable', reason: NO_LAB.reason } as const
+
+export function noLabForkPort(): LabForkPort {
+  const exec = {
+    run: (argv: readonly string[]): Promise<string> =>
+      Promise.reject(new Error(`lab fork: a run without a lab has no engine to run ${argv[0]}`)),
+  }
+  return {
+    forkability: (signal): Promise<S0Reading> =>
+      attestS0Forkability({ exec, survey: () => Promise.resolve(NO_LAB), signal }),
+    fork: () => Promise.resolve(REFUSED),
+    prewarm: () => Promise.resolve(REFUSED),
+  }
+}
