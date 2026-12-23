@@ -396,13 +396,18 @@ export const outcomeIsOk = (o: TypedOutcome): boolean => o.kind === 'ok'
 /** Authentication / authorization denial (401 / 403, or a typed `2xx` envelope denial). */
 export const outcomeIsAuthDenial = (o: TypedOutcome): boolean =>
   o.kind === 'unauthenticated' || o.kind === 'forbidden'
-const HTTP_MULTI_STATUS = 207
+/** `207 Multi-Status` (RFC 4918) and `208 Already Reported` (RFC 5842): 2xx whose outcomes live per item in the body. */
+const HTTP_MULTI_STATUS: ReadonlySet<number | null> = new Set([207, 208])
 /**
- * Audit 11 #3: a succeeding exchange whose 2xx attests the whole request: never a `207 Multi-Status` (RFC 4918), whose
- * success lives per item (any item may be the refusal a claim reads).
+ * Audit 11 #3: a succeeding exchange whose 2xx attests the whole request: never a `207` / `208` multi-status, whose
+ * success lives per item (any item may be the refusal a claim reads). c60-5f5dd12640: the credit-polarity reading; a
+ * veto ("may have succeeded") reader keeps {@link outcomeIsOk}, which a multi-status still satisfies.
  */
 export const outcomeIsWholeOk = (o: TypedOutcome): boolean =>
-  o.kind === 'ok' && o.status !== HTTP_MULTI_STATUS
+  o.kind === 'ok' && !HTTP_MULTI_STATUS.has(o.status)
+/** Wire-only {@link outcomeIsWholeOk} of a bare status: whole-request 2xx credit, never a per-item `207` / `208`. */
+export const isWholeOkStatus = (status: number | null | undefined): boolean =>
+  outcomeIsWholeOk(foldStatus(status))
 /** Not found, including `410 Gone`. */
 export const outcomeIsNotFound = (o: TypedOutcome): boolean => o.kind === 'not_found'
 /** Denied-control outcome: auth denial or a non-`gone` not-found (401 / 403 / 404). */

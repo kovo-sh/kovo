@@ -256,8 +256,9 @@ export class LabRunner extends LabRunnerBase {
       if (!profile) throw new Error(`Lab run ${runId} has no launch profile to re-point its primary data.`)
       profile.primaryData = data
     },
-    clone: (runId, data, fromVolume, imageName, signal) =>
-      cloneLabPrimaryVolume({ docker: this.docker, supervisor: this.supervisor }, { runId, data, fromVolume, imageName, signal }),
+    clone: (runId, data, fromVolume, imageName, signal, tolerableVanishedPaths) =>
+      cloneLabPrimaryVolume({ docker: this.docker, supervisor: this.supervisor },
+        { runId, data, fromVolume, imageName, signal, tolerableVanishedPaths }),
   }
 
   /** Per-run lab external services + resolver maps; closed on stop and stopAll. */

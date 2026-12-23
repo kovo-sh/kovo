@@ -94,6 +94,7 @@ import { acquirePidLock, releasePidLock } from './lib/pid-claim.mts'
 import { commitHealState, loadState, ownedFixOwnerAlive, saveState, updateHealState, writeFileAtomic } from './lib/ci-heal-state.mts'
 import { VERDICT_FLIP_RE, logMentionsVerdictFlip, mergeBaseIntoHealBranch } from './lib/ci-heal-land.mts'
 import { enqueueArgv, enqueueHealBranch, healLandingFor } from './lib/ci-heal-enqueue.mts'
+import { healHandoffFate } from './lib/ci-heal-train-fate.mts'
 import { REMOTE_UNREACHABLE_EXIT_CODE, WAIT_EXIT_CODE } from './pool-scheduler.mjs'
 import { POOL_UNAVAILABLE_EXIT_CODE } from './run-batch.mjs'
 import { resolveKovoStatePath } from './lib/kovo-state-dir.mts'
@@ -271,9 +272,8 @@ export function classifyRuns(runs) {
   return { state: 'UNKNOWN', run, lastGreen }
 }
 
-/** A fix for this red run landed or is on the merge train: a merged / enqueued heal attempt or owned fix job. */
+/** Outcomes that hand a heal off (landed / on the train); `healHandoffFate` reads back whether it actually landed. */
 const HANDED_OFF = new Set(['merged', 'enqueued'])
-const healLanded = (rs) => Boolean(rs?.attempts?.some((a) => HANDED_OFF.has(a.outcome)) || HANDED_OFF.has(rs?.ownedFix?.status))
 
 const clip = (s, n = MAX_LINE_CHARS) => (s.length > n ? `${s.slice(0, n - 1)}…` : s)
 
@@ -392,6 +392,17 @@ export function extractTimedOutTestFiles(failureSummary) {
 
 export function verifyTimedOutFilesLocally(input) {
   return verifyLocalFiles({ ...input, maxFiles: MAX_LOCAL_VERIFY_FILES })
+}
+
+/** Name the train's rejection on each rejected `enqueued` record (the next heal prompt lists prior outcomes). */
+function noteTrainRejections(rs, tickets) {
+  const why = (t) => `train ${t.state ?? 'no_ticket'}${t.status ? `:${t.status}` : ''}`
+  for (const t of tickets) {
+    const owns = (r) => `agents/${r.stream}` === t.branch && (t.sha === null || r.sha === t.sha)
+    for (const a of rs.attempts) if (a.outcome === 'enqueued' && owns(a)) a.reason = why(t)
+    const fix = rs.ownedFix
+    if (fix?.status === 'enqueued' && owns(fix) && !fix.detail.includes(why(t))) fix.detail = clip(`${fix.detail}; ${why(t)}`, 200)
+  }
 }
 
 function appendEvent(paths, now, event) {
@@ -567,7 +578,16 @@ export function runCiAutoHeal(opts, deps = {}) {
   // stale verdict, so never heal it; a merged heal attempt or owned fix awaits CI on that tip.
   // An unresolvable or diverged tip fails closed and heals below.
   const originHead = gitLines(exec, root, ['rev-parse', `origin/${opts.branch}`])[0] ?? ''
-  if (healLanded(state.runs[base.runId]) && originHead && originHead !== run.headSha) {
+  // A handed-off heal landed only once its fix sha is on origin; a live train ticket waits; a rejected one heals on.
+  const handoffOf = (rec) => healHandoffFate({ exec, root, branch: opts.branch, failedHead: run.headSha, rs: rec })
+  const handoffStop = (f) => f.kind === 'fault'
+    ? { code: EXIT.FAULT, result: { status: 'FAULT', ...base, reason: 'merge_train_status_failed', detail: clip(redact(f.detail), 200) } }
+    : f.kind === 'in_train' ? { code: EXIT.OK, result: { status: 'NOOP_HEAL_ENQUEUED', ...base, ticket: f.ticket } } : null
+  const handoff = handoffOf(state.runs[base.runId])
+  if (handoff.kind === 'rejected') event({ type: 'heal_train_rejected', ...base, tickets: handoff.tickets })
+  const handoffWait = handoffStop(handoff)
+  if (handoffWait) return handoffWait
+  if (handoff.kind === 'landed' && originHead && originHead !== run.headSha) {
     return { code: EXIT.OK, result: { status: 'NOOP_AWAITING_CI', ...base, originHead } }
   }
   // A newer run on a descendant sha is in progress (it may hold the fix; verify.yml never cancels a running push run):
@@ -779,7 +799,11 @@ export function runCiAutoHeal(opts, deps = {}) {
     const disk = loadState(paths)
     Object.assign(rs, disk.runs[runId] ?? {})
     state.consecutive = baseConsecutive = disk.consecutive
-    if (healLanded(rs)) {
+    const fate = handoffOf(rs)
+    const wait = handoffStop(fate)
+    if (wait) return wait
+    if (fate.kind === 'rejected') noteTrainRejections(rs, fate.tickets)
+    if (fate.kind === 'landed') {
       const out = { status: 'NOOP_HEAL_LANDED', ...base }
       event({ type: 'heal_landed_concurrently', ...out })
       return { code: EXIT.OK, result: out }
@@ -977,7 +1001,8 @@ export function runCiAutoHeal(opts, deps = {}) {
       event({ type: 'owned_fix_start', ...base, owner, promptFile })
       const settle = (status, outcome, extra) => {
         const detail = [outcome, extra.reason].filter(Boolean).join(': ')
-        rs.ownedFix = { ...owner, status, endedAt: now(), detail: clip(String(detail), 200) }
+        const sha = status === 'enqueued' ? { sha: extra.sha } : {} // healHandoffFate reads the train ticket back
+        rs.ownedFix = { ...owner, status, endedAt: now(), detail: clip(String(detail), 200), ...sha }
         persist()
         event({ type: 'owned_fix', ...base, status, outcome, ...extra })
         return null

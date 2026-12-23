@@ -24,6 +24,7 @@ import { declaredGridRoleOf } from '../../core/auth/declared-grid-role.ts'
 import { classifyPersonaMetadata } from '../../persona-privilege.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../coding-prove/persona-aliases.ts'
 import type { PersistedProveArtifact } from '../coding-prove/prove-artifact.ts'
+import { DISPATCH_RECORDED_UNADMITTED_EVENT } from '../coding-prove/prove-origin-dispatch-ledger.ts'
 import type { CodingProvePersonaInfo } from '../coding-prove/prove-host.ts'
 import {
   bindRecordedEvidence,
@@ -42,7 +43,7 @@ import {
   grantProvePersonaAttestationsOf,
 } from '../coding-prove/support/host-tenancy-helpers.ts'
 import { bindProberIdentityPort } from '../fact-log-prober-identity.ts'
-import { armRawCapture, recordBrokerProveHop } from './broker-prove-hop.ts'
+import { sendBrokerProveHop } from './broker-prove-hop.ts'
 import type {
   ReplayVerificationResult,
   RetestReplayResult,
@@ -116,7 +117,7 @@ function wireMethod(raw: string): HttpMethod {
 /**
  * Single-hop brokered send under the retest grant: every exchange is recorded through `params.onExchange` AND into the
  * retest's own `factLog` (under the recorded id, else a retest-unique one) stamped on `x-kovo-exchange-id`; a broker-cut
- * body carries the reserved truncation mark on both planes (`recordBrokerProveHop`).
+ * body carries the reserved truncation mark on both planes; each send opens a run-ledger dispatch (`sendBrokerProveHop`).
  */
 function brokerProveSend(
   params: VerifyReplaySpecParams,
@@ -157,24 +158,29 @@ function brokerProveSend(
         ...(params.runId ? { runId: params.runId } : {}),
         ...(params.assignmentId ? { assignmentId: params.assignmentId } : {}),
       }
-      const startedAt = Date.now()
-      const armed = armRawCapture(brokerReq)
-      const res = await params.broker.executeHttp(armed.request, params.grant, both)
-      exchanges.push(res)
-      const recordedId = params.onExchange?.(res)
-      if (typeof recordedId === 'string') exchangeIds.push(recordedId)
-      const exchangeId =
-        typeof recordedId === 'string' ? recordedId : `${params.runId ?? 'retest'}:rt:x${++seq}`
-      return recordBrokerProveHop({
+      return sendBrokerProveHop({
         factLog,
-        exchangeId,
-        scriptRequest: req,
         brokerRequest: brokerReq,
-        response: res,
-        raw: armed.capture(),
+        scriptRequest: req,
         grant: params.grant,
         actorTenant: credentialed ? tenantOf(persona) : null,
-        startedAt,
+        execute: armed => params.broker.executeHttp(armed, params.grant, both),
+        exchangeIdOf: res => {
+          exchanges.push(res)
+          const recordedId = params.onExchange?.(res)
+          if (typeof recordedId !== 'string') return `${params.runId ?? 'retest'}:rt:x${++seq}`
+          exchangeIds.push(recordedId)
+          return recordedId
+        },
+        onRecordedUnadmitted: fact => {
+          if (params.storage && params.runId)
+            params.storage.event(
+              params.runId,
+              DISPATCH_RECORDED_UNADMITTED_EVENT,
+              'retest dispatch recorded without origin quiesce admission; send-time mark kept (fail closed)',
+              { exchangeId: fact.exchangeId, origin: fact.origin, method: fact.method },
+            )
+        },
       })
     },
     { byteBodies: true as const },

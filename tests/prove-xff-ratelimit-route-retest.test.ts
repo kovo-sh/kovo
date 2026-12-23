@@ -2,7 +2,7 @@
  * `xff_ratelimit_bypass` mode parity on the retest send (pmr-b140da8ed76e, <2s, $0). The route binds every arm to
  * the broker-observed egress socket address and rejects an arm without one as `xff_arm_unattested`. The live seam
  * projects it (`live-egress.ts`). The retest tail shared by the Verify-Fix replay retest and the Gate-6 patch trial
- * (`recordBrokerProveHop`) must project the same broker fact through the same primitive
+ * (`sendBrokerProveHop`) must project the same broker fact through the same primitive
  * (`responseEgressAttestationOf`), or no retest arm of an XFF finding can ever be attested.
  *
  * Real `RequestBroker` -> real 127.0.0.1 target, recorded into a real `HostFactLog`. Clean twin: an exchange the
@@ -13,7 +13,7 @@ import { describe, test, type TestContext } from 'node:test'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { recordBrokerProveHop } from '../src/server/verify/replay/broker-prove-hop.ts'
+import { sendBrokerProveHop } from '../src/server/verify/replay/broker-prove-hop.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { withEnv } from './helpers/with-env.ts'
 
@@ -46,16 +46,15 @@ async function brokeredHop(t: TestContext) {
   const broker = new RequestBroker({ rejectUnauthorized: false })
   const response = await broker.executeHttp(brokerRequest, grant, AbortSignal.timeout(4_000))
   const hop = (res: typeof response, exchangeId: string) =>
-    recordBrokerProveHop({
+    sendBrokerProveHop({
       factLog: new HostFactLog(),
-      exchangeId,
+      exchangeIdOf: () => exchangeId,
       scriptRequest: { method: 'GET', url: `${origin}${PATH}`, headers },
       brokerRequest,
-      response: res,
-      raw: null,
+      execute: async () => res,
       grant,
       actorTenant: null,
-      startedAt: Date.now(),
+      onRecordedUnadmitted: () => undefined,
     })
   return { response, hop }
 }
@@ -65,7 +64,7 @@ describe('xff_ratelimit_bypass retest hop: broker egress attestation reaches the
     const { response, hop } = await brokeredHop(t)
     // Precondition: the broker itself observed the local socket address of the exchange.
     assert.ok(response.egressIp, 'broker observed the egress address')
-    const view = hop(response, 'retest:rt:x1')
+    const view = await hop(response, 'retest:rt:x1')
     assert.equal(
       view.egressIp,
       response.egressIp,
@@ -75,7 +74,7 @@ describe('xff_ratelimit_bypass retest hop: broker egress attestation reaches the
 
   test('clean twin: an exchange the broker did not attest stays unattested (fail closed)', async t => {
     const { response, hop } = await brokeredHop(t)
-    const view = hop({ ...response, egressIp: null }, 'retest:rt:x2')
+    const view = await hop({ ...response, egressIp: null }, 'retest:rt:x2')
     assert.equal(Object.hasOwn(view, 'egressIp'), false, JSON.stringify(view.egressIp))
   })
 })

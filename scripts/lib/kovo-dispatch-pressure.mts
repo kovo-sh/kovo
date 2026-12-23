@@ -6,9 +6,10 @@
  * logs one `[kovo-dispatch] PRESSURE_PARK stream=<s> oldest_queued_wait_min=<n> position=<k>` line and re-polls at $0
  * (no LLM, no worker) every --queue-poll-ms until `admit` answers `admit` (a landing released it, the train dropped
  * under target, main went red, ...). The park is bounded by --queue-max-wait-sec (exit QUEUE_WAIT_TIMEOUT_EXIT_CODE)
- * and a SIGINT / SIGTERM wakes it (exit `abortExitCode`: the dispatcher's ABORT_EXIT_CODE); both `abandon`
- * the park without granting a release, so it never takes a later landing release and its next dispatch is judged
- * afresh. An unexpected admission error fails OPEN (one PRESSURE_FAIL_OPEN line, the job proceeds), matching
+ * and a SIGINT / SIGTERM anywhere in the handshake (mid-park OR during an in-flight `admit` that answers `admit`)
+ * ends it (exit `abortExitCode`: the dispatcher's ABORT_EXIT_CODE); both `abandon` a live park without
+ * granting a release, so it never takes a later landing release and its next dispatch is judged afresh. A run that
+ * parked re-cuts its plan at the post-park HEAD before `execute`, so its worker never branches from the stale base. An unexpected admission error fails OPEN (one PRESSURE_FAIL_OPEN line, the job proceeds), matching
  * merge-train-pressure.mts's own fail-open rule, so a broken pressure state never deadlocks dispatch.
  *
  * Request: stream, priority = the job's merge lane (`effectiveMergeLane`, default normal), mode, the job's critical
@@ -100,13 +101,15 @@ interface ExecResult {
 }
 type Execute<P, O, D> = (plan: P, opts: O, deps: D) => Promise<ExecResult> | ExecResult
 type ParkEnd = 'timeout' | 'aborted'
-export type PressureAdmission = { readonly kind: 'admitted' } | { readonly kind: ParkEnd }
+export type PressureAdmission =
+  | { readonly kind: 'admitted'; readonly parked: boolean }
+  | { readonly kind: ParkEnd }
 interface ParkCtx {
   readonly env: Env
   readonly say: Say
   readonly pollMs: number
   readonly maxWaitSec: number
-  readonly signalTarget: SignalTarget
+  readonly signal: AbortSignal
 }
 
 /**
@@ -163,47 +166,57 @@ function abandonParked(stream: string, env: Env, say: Say, reason: ParkEnd): voi
   say(`[kovo-dispatch] PRESSURE_PARK_END stream=${stream} reason=${reason} park=${outcome}`)
 }
 
-/** Admit one request, parking ($0) while merge-train-pressure answers `park`. */
+/**
+ * An `admit` answer leaves no ledger state to abandon (the admit row is audit only; a consumed release dies with it),
+ * so an admission a signal overtook is only logged: the next dispatch of the stream is judged afresh.
+ */
+function unspentAdmission(stream: string, say: Say): void {
+  say(`[kovo-dispatch] PRESSURE_PARK_END stream=${stream} reason=aborted park=admission_unspent`)
+}
+
+/**
+ * Admit one request, parking ($0) while merge-train-pressure answers `park`. `signal` is the handshake-wide abort
+ * (SIGINT / SIGTERM): it is re-checked after EVERY answer, so a signal landing during an in-flight `admit` that answers
+ * `admit` still ends the handshake `aborted` (the admission is never spent on a worker). `parked` tells the
+ * caller the run waited, so its pre-park plan (baseSha) is stale.
+ */
 export async function awaitPressureAdmission(
   req: AdmitRequest,
-  { env, say, pollMs, maxWaitSec, signalTarget }: ParkCtx,
+  { env, say, pollMs, maxWaitSec, signal }: ParkCtx,
 ): Promise<PressureAdmission> {
-  const ac = new AbortController()
-  const wake = () => ac.abort()
-  for (const s of SIGNALS) signalTarget.on(s, wake)
   const deadline = Date.now() + maxWaitSec * 1000
   let parked = false
-  try {
-    for (;;) {
-      const d = await admitOrFailOpen(req, env)
-      if (d.kind === 'admit') {
-        if (d.why.kind === 'fail_open')
-          say(
-            `[kovo-dispatch] PRESSURE_FAIL_OPEN stream=${req.stream} error=${JSON.stringify(d.why.error)}`,
-          )
-        else if (parked || isCriticalAdmission(d.why))
-          say(`[kovo-dispatch] PRESSURE_ADMIT stream=${req.stream} why=${admitTag(d.why)}`)
-        return { kind: 'admitted' }
+  for (;;) {
+    const d = await admitOrFailOpen(req, env)
+    if (d.kind === 'admit') {
+      if (signal.aborted) {
+        unspentAdmission(req.stream, say)
+        return { kind: 'aborted' }
       }
-      if (!parked) {
+      if (d.why.kind === 'fail_open')
         say(
-          `[kovo-dispatch] PRESSURE_PARK stream=${req.stream} oldest_queued_wait_min=${d.prediction.oldestWaitMin} position=${d.position}`,
+          `[kovo-dispatch] PRESSURE_FAIL_OPEN stream=${req.stream} error=${JSON.stringify(d.why.error)}`,
         )
-        parked = true
-      }
-      const left = deadline - Date.now()
-      const outcome = ac.signal.aborted
-        ? 'aborted'
-        : left <= 0
-          ? 'timeout'
-          : await sleep(Math.min(pollMs, left), ac.signal)
-      if (outcome !== 'slept') {
-        abandonParked(req.stream, env, say, outcome)
-        return { kind: outcome }
-      }
+      else if (parked || isCriticalAdmission(d.why))
+        say(`[kovo-dispatch] PRESSURE_ADMIT stream=${req.stream} why=${admitTag(d.why)}`)
+      return { kind: 'admitted', parked }
     }
-  } finally {
-    for (const s of SIGNALS) signalTarget.off(s, wake)
+    if (!parked) {
+      say(
+        `[kovo-dispatch] PRESSURE_PARK stream=${req.stream} oldest_queued_wait_min=${d.prediction.oldestWaitMin} position=${d.position}`,
+      )
+      parked = true
+    }
+    const left = deadline - Date.now()
+    const outcome = signal.aborted
+      ? 'aborted'
+      : left <= 0
+        ? 'timeout'
+        : await sleep(Math.min(pollMs, left), signal)
+    if (outcome !== 'slept') {
+      abandonParked(req.stream, env, say, outcome)
+      return { kind: outcome }
+    }
   }
 }
 
@@ -227,7 +240,11 @@ async function sleep(ms: number, signal: AbortSignal): Promise<'slept' | 'aborte
 
 /**
  * Wrap a plan executor `(plan, opts, deps) => { exitCode, rows }` with the admission handshake. `deps.signalTarget`
- * (the DAG's run-scoped signal fan-out) wakes a park; a single-job dispatch listens on `process`.
+ * (the DAG's run-scoped signal fan-out) wakes a park; a single-job dispatch listens on `process`. The SIGINT / SIGTERM
+ * listener spans the WHOLE handshake (every job's admit plus the gap before `execute`), so a signal at any point of it
+ * ends it `aborted` and never spawns a worker. A handshake that parked re-cuts its plan with `replan`
+ * (the dispatcher's `planFor`: the plan at the CURRENT HEAD), so the worker branches from the post-park tip, never the
+ * stale pre-park baseSha.
  */
 export function withMergeTrainPressure<
   P extends DispatchPlan,
@@ -239,26 +256,51 @@ export function withMergeTrainPressure<
     env,
     say,
     abortExitCode,
-  }: { readonly env: Env; readonly say: Say; readonly abortExitCode: number },
+    replan,
+  }: {
+    readonly env: Env
+    readonly say: Say
+    readonly abortExitCode: number
+    readonly replan: (opts: O) => P
+  },
 ): (plan: P, opts: O, deps?: D) => Promise<ExecResult> {
   const admitted = new Set<string>() // run-scoped (this dispatch): a re-executed admitted stream never re-parks
   return async (plan, opts, deps = {} as D) => {
     if (opts.dryRun) return execute(plan, opts, deps) // a dry run never parks nor writes the ledger
+    const pending = opts.jobs.filter(j => !admitted.has(j.stream))
+    if (pending.length === 0) return execute(plan, opts, deps)
+    const signalTarget = deps.signalTarget ?? process
+    const ac = new AbortController()
+    const wake = () => ac.abort()
+    for (const s of SIGNALS) signalTarget.on(s, wake)
     const ctx: ParkCtx = {
       env,
       say,
       pollMs: opts.queuePollMs ?? QUEUE_POLL_MS,
       maxWaitSec: opts.queueMaxWaitSec ?? QUEUE_WAIT_BUDGET_SEC,
-      signalTarget: deps.signalTarget ?? process,
+      signal: ac.signal,
     }
-    for (const job of opts.jobs) {
-      if (admitted.has(job.stream)) continue
-      const planJob = plan.jobs?.find(j => j.stream === job.stream)
-      const r = await awaitPressureAdmission(pressureRequest(job, planJob, opts), ctx)
-      if (r.kind !== 'admitted') return parkFailed(opts, r.kind, abortExitCode)
-      admitted.add(job.stream)
+    const fresh: string[] = [] // admitted by THIS handshake (unspent on a late signal)
+    let parked = false
+    let next: P
+    try {
+      for (const job of pending) {
+        const planJob = plan.jobs?.find(j => j.stream === job.stream)
+        const r = await awaitPressureAdmission(pressureRequest(job, planJob, opts), ctx)
+        if (r.kind !== 'admitted') return parkFailed(opts, r.kind, abortExitCode)
+        fresh.push(job.stream)
+        parked ||= r.parked
+      }
+      next = parked ? replan(opts) : plan // the post-park tip: landings moved HEAD while this run waited
+      if (ac.signal.aborted) {
+        for (const s of fresh) unspentAdmission(s, say)
+        return parkFailed(opts, 'aborted', abortExitCode)
+      }
+    } finally {
+      for (const s of SIGNALS) signalTarget.off(s, wake)
     }
-    return execute(plan, opts, deps)
+    for (const s of fresh) admitted.add(s)
+    return execute(next, opts, deps)
   }
 }
 

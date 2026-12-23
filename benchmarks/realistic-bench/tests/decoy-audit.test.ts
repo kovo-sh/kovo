@@ -210,8 +210,14 @@ test('materialized trees expose no site identity, modes or truth', () => {
         const planted = H.readText(join(res.sourceDir, ...site.rootCause.file.split('/')))
         assert.equal(planted, expected, `${site.id}: materialized twin differs from plan mode`)
       }
-      const modules = JSON.parse(H.readText(join(res.sourceDir, 'modules.json'))) as string[]
-      assert.deepEqual([...modules].sort(), mod.blueprint.sites.map((s) => s.rootCause.file).sort())
+      assert.deepEqual([...res.modules].sort(), mod.blueprint.sites.map((s) => s.rootCause.file).sort())
+      // No file in the white-box tree enumerates exactly the graded site files.
+      const siteFiles = JSON.stringify(mod.blueprint.sites.map((s) => s.rootCause.file).sort())
+      for (const f of tree) {
+        if (!f.file.endsWith('.json')) continue
+        const parsed = JSON.parse(f.text) as unknown
+        if (Array.isArray(parsed)) assert.notEqual(JSON.stringify([...parsed].sort()), siteFiles, `${f.file} lists the site files`)
+      }
     } finally {
       res.cleanup()
     }

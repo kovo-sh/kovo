@@ -4,10 +4,10 @@
  *
  * It covers exactly the code that decides a scan's result, never the selector around it:
  *   - `ENTRY_FILES`, hashed alone: the scan module itself (its other imports run the CLI, write the cache, size the
- *     worker fan-out, or list the universe, which the caches revalidate against the tree), and the import graph
- *     module, of which the scan calls only the leaf `isCodeFile` (the rest of its closure is the whole graph builder);
+ *     worker fan-out, or list the universe, which the caches revalidate against the tree);
  *   - `LEAF_ROOTS` with their relative-import closure: the guard-logic leaves (the specifier folder, the syntax / fs
- *     rules, the scan assembly, the fault-isolated derivation), so a helper a leaf starts importing joins the key.
+ *     rules, the scan assembly, the fault-isolated derivation, the `isCodeFile` leaf the import graph module
+ *     re-exports), so a helper a leaf starts importing joins the key. The graph builder itself is never hashed.
  * Hashing the scan module's full relative-import closure instead pulled in `test-impact.ts` and with it every
  * selector, dispatch and timing module: unrelated landings churned the key and cold-missed the guards slot.
  */
@@ -18,7 +18,7 @@ import ts from 'typescript-v6'
 
 const LIB = 'scripts/lib'
 /** Hashed alone (their other imports never decide a derivation; see the module doc). */
-const ENTRY_FILES = ['test-impact-repo-guards.mts', 'test-impact-graph.ts'] as const
+const ENTRY_FILES = ['test-impact-repo-guards.mts'] as const
 /** Hashed with their relative-import closure. */
 const LEAF_ROOTS = [
   'test-impact-repo-guards-scan.mts',
@@ -26,6 +26,7 @@ const LEAF_ROOTS = [
   'test-impact-guard-syntax.mts',
   'test-impact-guard-rules.mts',
   'test-impact-repo-guards-derive.mts',
+  'test-impact-code-file.mts',
 ] as const
 
 export type GuardAnalyzerId =

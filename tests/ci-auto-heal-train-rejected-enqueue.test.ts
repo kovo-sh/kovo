@@ -1,0 +1,230 @@
+/**
+ * An `enqueued` heal is only handed to the merge train; the train can still reject it. ci-auto-heal used to count
+ * `enqueued` as landed, so a heal the train failed short-circuited every later tick to NOOP_HEAL_LANDED and red main
+ * was never re-healed or escalated. Now the tick reads the ticket back: landed means the fix sha is on origin/<branch>;
+ * a live ticket waits (NOOP_HEAL_ENQUEUED); a failed / missing ticket heals on (next attempt, owned fix, escalation);
+ * an unreadable queue is a FAULT (no second dispatch over a heal that may still land).
+ * Real process: scripts/ci-auto-heal.mjs --heal against a sandbox git repo, a `gh` shim, a stub kovo-dispatch.mjs and a
+ * stub merge-train-queue.mjs backed by a JSON queue file the test edits; no network.
+ */
+import assert from 'node:assert/strict'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { it, type TestContext } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const CI_HEAL = join(REPO_ROOT, 'scripts', 'ci-auto-heal.mjs')
+const RUN_ID = 50377229001
+const HEAL_BRANCH = `agents/ci-heal-${RUN_ID}`
+const OWNED_BRANCH = `${HEAL_BRANCH}-owned`
+
+interface Entry {
+  branch: string
+  sha: string
+  state: string
+  status?: string
+}
+
+const baseEnv = () =>
+  Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('KOVO_')))
+
+function sandbox(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'ci-heal-train-rejected-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const root = join(dir, 'repo')
+  const state = join(dir, 'state')
+  const queueFile = join(dir, 'queue.json')
+  const dispatchLog = join(dir, 'dispatch.log')
+  mkdirSync(join(root, 'scripts', 'lib'), { recursive: true })
+  mkdirSync(state)
+  writeFileSync(queueFile, JSON.stringify({ schema: 1, entries: [] }))
+  writeFileSync(
+    join(root, 'scripts', 'kovo-dispatch.mjs'),
+    `import { appendFileSync } from 'node:fs'\nappendFileSync(${JSON.stringify(dispatchLog)}, process.argv.slice(2).join(' ') + '\\n')\n`,
+  )
+  // The stub train: `enqueue` appends a queued ticket and prints it; `status` prints the queue document;
+  // `KOVO_TEST_STATUS_FAIL=1` makes `status` crash.
+  writeFileSync(
+    join(root, 'scripts', 'lib', 'merge-train-queue.mjs'),
+    [
+      "import { readFileSync, writeFileSync } from 'node:fs'",
+      `const file = ${JSON.stringify(queueFile)}`,
+      'const q = JSON.parse(readFileSync(file, "utf8"))',
+      'const arg = (k) => process.argv[process.argv.indexOf(k) + 1]',
+      "if (process.argv[2] === 'status') {",
+      "  if (process.env.KOVO_TEST_STATUS_FAIL === '1') { process.stderr.write('ssh: forward refused\\n'); process.exit(1) }",
+      "  process.stdout.write(JSON.stringify(q) + '\\n')",
+      '} else {',
+      "  const ticket = { branch: arg('--branch'), sha: arg('--sha'), state: 'queued' }",
+      '  q.entries.push(ticket)',
+      '  writeFileSync(file, JSON.stringify(q))',
+      "  process.stdout.write(JSON.stringify(ticket) + '\\n')",
+      '}',
+    ].join('\n'),
+  )
+  writeFileSync(join(root, 'scripts', 'kernel-manifest.json'), JSON.stringify({ files: [] }))
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', '-C', root, ...args], {
+      encoding: 'utf8',
+    }).trim()
+  git('init', '-q', '-b', 'main')
+  git('add', '-A')
+  git('commit', '-q', '-m', 'base')
+  const head = git('rev-parse', 'HEAD')
+  // Each heal branch carries a real fix commit on top of the failed head.
+  const fixSha = (branch: string) => {
+    git('checkout', '-q', '-b', branch, head)
+    git('commit', '-q', '--allow-empty', '-m', `fix ${branch}`)
+    const sha = git('rev-parse', 'HEAD')
+    git('checkout', '-q', 'main')
+    return sha
+  }
+  const healSha = fixSha(HEAL_BRANCH)
+  const ownedSha = fixSha(OWNED_BRANCH)
+  const run = {
+    databaseId: RUN_ID,
+    headSha: head,
+    status: 'completed',
+    conclusion: 'failure',
+    createdAt: '2026-12-23T08:00:00Z',
+    url: `https://example.invalid/runs/${RUN_ID}`,
+    attempt: 1,
+  }
+  const jobs = {
+    jobs: [
+      {
+        name: 'typecheck',
+        conclusion: 'failure',
+        steps: [{ name: 'Run tsc', conclusion: 'failure' }],
+      },
+    ],
+  }
+  const replies = {
+    list: JSON.stringify([run]),
+    jobs: JSON.stringify(jobs),
+    '--log-failed': 'typecheck\tRun tsc\t2026-12-23T08:01:00.000Z error TS2322: bad type\n',
+  }
+  const gh = join(dir, 'fake-gh')
+  writeFileSync(
+    gh,
+    [
+      `#!${process.execPath}`,
+      `const replies = ${JSON.stringify(replies)}`,
+      "const key = process.argv[3] === 'list' ? 'list' : process.argv.at(-1)",
+      'if (!(key in replies)) process.exit(1)',
+      'process.stdout.write(replies[key])',
+    ].join('\n'),
+    { mode: 0o755 },
+  )
+  const env = {
+    ...baseEnv(),
+    KOVO_GH_BIN: gh,
+    KOVO_CI_HEAL_STATE_DIR: state,
+    KOVO_GATE_STATE_DIR: state,
+    KOVO_CI_HEAL_PROMPT_DIR: join(dir, 'prompts'),
+  }
+  const heal = (maxAttempts: number, extraEnv: Record<string, string> = {}) => {
+    const r = spawnSync(
+      process.execPath,
+      [CI_HEAL, '--root', root, '--heal', '--max-attempts', String(maxAttempts), '--json'],
+      { env: { ...env, ...extraEnv }, encoding: 'utf8', timeout: 15_000 },
+    )
+    assert.equal(r.error, undefined)
+    return {
+      code: r.status,
+      stderr: r.stderr,
+      json: JSON.parse(r.stdout.trim().split('\n').at(-1) ?? '{}'),
+    }
+  }
+  const queue = () => (JSON.parse(readFileSync(queueFile, 'utf8')) as { entries: Entry[] }).entries
+  /** The train settles every ticket of `branch`: e.g. a merged-tree gate FAIL. */
+  const settle = (branch: string, patch: Partial<Entry>) =>
+    writeFileSync(
+      queueFile,
+      JSON.stringify({
+        schema: 1,
+        entries: queue().map(e => (e.branch === branch ? { ...e, ...patch } : e)),
+      }),
+    )
+  const dispatches = () =>
+    existsSync(dispatchLog) ? readFileSync(dispatchLog, 'utf8').trim().split('\n') : []
+  const record = () =>
+    (
+      JSON.parse(readFileSync(join(state, 'ci-heal-state.json'), 'utf8')) as {
+        runs: Record<
+          string,
+          { attempts: Record<string, unknown>[]; ownedFix?: Record<string, unknown> }
+        >
+      }
+    ).runs[String(RUN_ID)]!
+  return { git, head, healSha, ownedSha, heal, queue, settle, dispatches, record }
+}
+
+it('a heal the train rejects is never NOOP_HEAL_LANDED: the next tick re-heals with the next attempt', t => {
+  const sb = sandbox(t)
+  const first = sb.heal(2)
+  assert.equal(first.json.status, 'HEAL_ENQUEUED', JSON.stringify(first.json))
+  assert.equal(first.json.sha, sb.healSha)
+  // While the ticket is live the tick waits on the train: no duplicate dispatch.
+  const waiting = sb.heal(2)
+  assert.equal(waiting.json.status, 'NOOP_HEAL_ENQUEUED', JSON.stringify(waiting.json))
+  assert.equal(sb.dispatches().length, 1)
+
+  sb.settle(HEAL_BRANCH, { state: 'failed', status: 'GATE_FAILED' })
+  const again = sb.heal(2)
+  assert.equal(again.json.status, 'HEAL_ENQUEUED', JSON.stringify(again.json))
+  assert.equal(again.json.attempt, 2)
+  assert.equal(sb.dispatches().length, 2, 'the rejected heal is re-healed, not short-circuited')
+  assert.deepEqual(
+    sb.record().attempts.map(a => [a.n, a.outcome, a.reason ?? null]),
+    [
+      [1, 'enqueued', 'train failed:GATE_FAILED'],
+      [2, 'enqueued', null],
+    ],
+  )
+})
+
+it('attempts and the owned fix all rejected by the train escalate to the coordinator', t => {
+  const sb = sandbox(t)
+  assert.equal(sb.heal(1).json.status, 'HEAL_ENQUEUED')
+  sb.settle(HEAL_BRANCH, { state: 'failed', status: 'GATE_FAILED' })
+  const owned = sb.heal(1)
+  assert.equal(owned.json.status, 'HEAL_ENQUEUED', JSON.stringify(owned.json))
+  assert.equal(owned.json.attempt, 'owned')
+  assert.deepEqual(
+    [sb.record().ownedFix?.status, sb.record().ownedFix?.sha],
+    ['enqueued', sb.ownedSha],
+  )
+  // An operator drop retires the owned fix's ticket: still not landed.
+  sb.settle(OWNED_BRANCH, { state: 'superseded' })
+  const out = sb.heal(1)
+  assert.equal(out.code, 2, out.stderr)
+  assert.equal(out.json.status, 'COORDINATOR_ESCALATE', JSON.stringify(out.json))
+  assert.match(JSON.stringify(out.json), /owned_fix=ci-heal-\d+-owned:enqueued:.*train superseded/)
+  assert.equal(sb.dispatches().length, 2)
+})
+
+it('landed means the fix sha is on origin: the tick awaits CI on it, whatever the stale ticket says', t => {
+  const sb = sandbox(t)
+  assert.equal(sb.heal(2).json.status, 'HEAL_ENQUEUED')
+  sb.settle(HEAL_BRANCH, { state: 'failed' }) // a stale ticket never outranks the fix sha on origin
+  sb.git('update-ref', 'refs/remotes/origin/main', sb.healSha)
+  const r = sb.heal(2)
+  assert.equal(r.json.status, 'NOOP_AWAITING_CI', JSON.stringify(r.json))
+  assert.equal(r.json.originHead, sb.healSha)
+  assert.equal(sb.dispatches().length, 1)
+})
+
+it('an unreadable train queue is a FAULT, never a second dispatch over a heal that may still land', t => {
+  const sb = sandbox(t)
+  assert.equal(sb.heal(2).json.status, 'HEAL_ENQUEUED')
+  const r = sb.heal(2, { KOVO_TEST_STATUS_FAIL: '1' })
+  assert.equal(r.code, 75, r.stderr)
+  assert.equal(r.json.status, 'FAULT', JSON.stringify(r.json))
+  assert.equal(r.json.reason, 'merge_train_status_failed')
+  assert.match(String(r.json.detail), /exit 1: ssh: forward refused/)
+  assert.equal(sb.dispatches().length, 1)
+})

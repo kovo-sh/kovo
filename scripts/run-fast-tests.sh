@@ -1003,7 +1003,8 @@ if (
             for (const d of agg.ledgerDrift) console.error(`  - ${d}`)
           }
         }
-        process.exit(agg.ok ? 0 : 1)
+        if (agg.exitCode === 75) console.error('[run-fast-tests --pool] a shard hit a transport fault with no failing test: no verdict (exit 75)')
+        process.exit(agg.exitCode)
       } finally {
         rmSync(shardDir, { recursive: true, force: true })
       }
@@ -1052,8 +1053,8 @@ const openWarmPool = () => (warmPool ??= warmMod.createWarmRunnerPool({
   heapRecycleBytes: warmMod.FAST_TEST_WORKER_HEAP_RECYCLE_BYTES, sandboxRoot: process.env.TMPDIR || tmpdir(),
   bootTimeoutMs: FILE_TIMEOUT_MS, repoGuardImports: [batchMod.repoGuardPreloadHref(repoRoot)],
 }))
-// One test child under a host-wide slot: resolves { err (execFile-shaped), stdout, stderr, ms (excludes slot wait),
-// idleHang }. `idle` (spawnTestChild's TAP-idle watch, or null) group-SIGKILLs a child whose TAP stops growing.
+// One test child under a host-wide slot: resolves { err (execFile-shaped), stdout, stderr, idleHang,
+// ms (spawn -> child exit: excludes slot wait and group teardown) }. `idle` (spawnTestChild's TAP-idle watch, or null) group-SIGKILLs a child whose TAP stops growing.
 // `weight` = host slots (cores) the child holds, claimed all-or-none: testWeight over its CPU/wall history.
 // Host history is keyed by default-suite paths; --tests-dir children stay at weight 1.
 const testWeight = file =>

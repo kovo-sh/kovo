@@ -18,10 +18,14 @@
  *     volume it fills, so one whose engine CLI was cut off (timeout or abort) is force-removed, never left holding it.
  *   - The live volume also holds the run's other `S_0` / fork files, which the warm pool mints and drops while `cp` walks
  *     it. `cp` copies everything else and exits 1 naming each one that vanished; that exact outcome is a whole clone
- *     ({@link onlyPoolScratchVanished}). A vanished app file, any other complaint or any other exit status still fails.
+ *     ({@link onlyTolerableVanished}). A vanished app file, any other complaint or any other exit status still fails.
+ *   - A SQLite fork's clone also outlives its own live file's journals ({@link rebasedSqliteSidecarPaths}): the app
+ *     unlinks them as it commits, and {@link installForkSqliteSnapshot} deletes them from the clone anyway. Only that
+ *     caller names them, by exact path: a server engine's or a patch-swap's clone tolerates no journal.
  *   - A refused `volume create` or copy (by the engine, or an engine-socket source by the sandbox rule) is a
  *     {@link LabVolumeCloneError}; the caller's own abort stays that abort.
  */
+import { posix } from 'node:path'
 import { LAB_CONTAINER_RM_TIMEOUT_MS } from '../../run-safety-budgets.ts'
 import {
   isMissingContainerError,
@@ -41,6 +45,18 @@ const volumeMount = (volumeName: string, dataDir: string): string =>
 const LAB_VOLUME_CLONE_TIMEOUT_MS = 120_000
 /** Read-only mount point of the source volume inside the clone helper. */
 const LAB_VOLUME_CLONE_SOURCE = '/kovo-baseline'
+
+/**
+ * The live SQLite file's `-journal` / `-wal` / `-shm` as the clone helper sees them: `liveFile` rebased from the
+ * volume's `dataDir` onto {@link LAB_VOLUME_CLONE_SOURCE}. None when `liveFile` is not strictly under `dataDir`.
+ */
+export function rebasedSqliteSidecarPaths(dataDir: string, liveFile: string): readonly string[] {
+  if (!posix.isAbsolute(dataDir) || !posix.isAbsolute(liveFile)) return []
+  const rel = posix.relative(dataDir, liveFile)
+  if (rel === '' || rel === '..' || rel.startsWith('../')) return []
+  const file = posix.join(LAB_VOLUME_CLONE_SOURCE, rel)
+  return [`${file}-journal`, `${file}-wal`, `${file}-shm`]
+}
 
 /** The engine could not create or fill a clone volume (its own error is the `cause`), so no fork can own that data. */
 export class LabVolumeCloneError extends Error {
@@ -79,7 +95,8 @@ export async function createLabVolumeClone(
 /**
  * Copies `fromVolume` into the clone `into` (`cp -a` in an unprivileged `--network none` `--read-only` helper on
  * `imageName`, run as `into.user`, the source mounted read-only). Mounting the fresh clone at the primary's data dir
- * seeds the image's ownership first. Never removes the clone: the caller owns its cleanup.
+ * seeds the image's ownership first. Never removes the clone: the caller owns its cleanup. A source file that vanishes
+ * mid-copy fails it, unless it is a warm-pool file or exactly one of `tolerableVanishedPaths` (none by default).
  */
 export async function copyIntoLabVolumeClone(
   docker: DockerRunner,
@@ -89,13 +106,15 @@ export async function copyIntoLabVolumeClone(
     readonly imageName: string
     readonly labels: readonly string[]
     readonly context: string
+    /** Exact paths under the helper's source mount ({@link rebasedSqliteSidecarPaths}). */
+    readonly tolerableVanishedPaths?: readonly string[]
   },
   signal: AbortSignal | undefined,
 ): Promise<void> {
-  const { into, fromVolume, ...helper } = input
+  const { into, fromVolume, tolerableVanishedPaths = [], ...helper } = input
   const source = `type=volume,source=${fromVolume}`
   const copy = { from: `${LAB_VOLUME_CLONE_SOURCE}/.`, to: `${into.dataDir}/` }
-  await runCloneHelper(docker, { ...helper, into, source, copy }, signal)
+  await runCloneHelper(docker, { ...helper, into, source, copy, tolerableVanishedPaths }, signal)
 }
 
 /** Where a mount clone's helper mounts the fresh volume: every image's `/tmp` seeds it world-writable (`1777`). */
@@ -128,7 +147,7 @@ export async function copyMountIntoLabVolumeClone(
   const into = { volumeName, user, dataDir: LAB_MOUNT_CLONE_ROOT }
   const to = `${LAB_MOUNT_CLONE_ROOT}/${LAB_MOUNT_CLONE_SUBPATH}`
   const copy = { from: LAB_VOLUME_CLONE_SOURCE, to }
-  await runCloneHelper(docker, { ...helper, into, copy }, signal)
+  await runCloneHelper(docker, { ...helper, into, copy, tolerableVanishedPaths: [] }, signal)
 }
 
 /** `cp`'s status once it walked the whole source but could not copy some entry (a killed `cp` exits 128 + n). */
@@ -139,17 +158,18 @@ const CP_SOURCE_GONE =
   /^cp: (?:cannot|can't) (?:stat|open) '([^']+)'(?: for reading)?: No such file or directory\r?$/
 
 /**
- * Whether a failed copy is whole but for the warm pool's own files, unlinked between `cp`'s directory read and its
- * stat / open of them: `cp` ran to its end, and every line it printed is an ENOENT on such a file under the source.
+ * Whether a failed copy is whole but for the warm pool's own files and the caller's exact `tolerable` paths, unlinked
+ * between `cp`'s directory read and its stat / open of them: `cp` ran to its end, and every line it printed is an
+ * ENOENT on such a file under the source. `cp -a <source>/.` names an entry `<source>/./<entry>`, hence the normalize.
  */
-function onlyPoolScratchVanished(err: unknown): boolean {
+function onlyTolerableVanished(err: unknown, tolerable: readonly string[]): boolean {
   if (!(err instanceof EngineArgvExitError) || err.exitCode !== CP_PARTIAL_EXIT_CODE) return false
   return err.stderr.split('\n').every(line => {
     const path = CP_SOURCE_GONE.exec(line)?.[1]
     return (
       path !== undefined &&
       path.startsWith(`${LAB_VOLUME_CLONE_SOURCE}/`) &&
-      isLabUniverseScratchFile(path)
+      (isLabUniverseScratchFile(path) || tolerable.includes(posix.normalize(path)))
     )
   })
 }
@@ -164,6 +184,7 @@ async function runCloneHelper(
     readonly imageName: string
     readonly labels: readonly string[]
     readonly context: string
+    readonly tolerableVanishedPaths: readonly string[]
   },
   signal: AbortSignal | undefined,
 ): Promise<void> {
@@ -188,7 +209,7 @@ async function runCloneHelper(
     // A cut-off CLI leaves its container running: only its removal releases the volume.
     if (cloneSignal.aborted) await removeCloneHelper(docker, name, err)
     if (signal?.aborted) throw err
-    if (!cloneSignal.aborted && onlyPoolScratchVanished(err)) return
+    if (!cloneSignal.aborted && onlyTolerableVanished(err, input.tolerableVanishedPaths)) return
     throw new LabVolumeCloneError(input.context, err)
   }
 }

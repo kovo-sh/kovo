@@ -36,7 +36,8 @@ import { octetFaithfulResponseBody } from '../../boundary/transport/broker-octet
 import type { BrokerHttpRequest } from '../../boundary/transport/broker-types.ts'
 import { hostWireAuthCustodyOf } from '../../boundary/transport/wire-auth-atoms.ts'
 import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
-import type { HostFactLog } from '../../host-fact-log.ts'
+import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
+import { originDispatchLedgerOf } from '../coding-prove/prove-origin-dispatch-ledger.ts'
 import { bodyTruncatedMark } from '../coding-prove/prove-web-response.ts'
 import {
   credentialCustodySnapshotOf,
@@ -46,7 +47,7 @@ import {
 const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
 
 /** `req` armed with the raw-capture hook, plus the capture the broker delivered (`null` when it delivered none). */
-export function armRawCapture(req: BrokerHttpRequest): {
+function armRawCapture(req: BrokerHttpRequest): {
   readonly request: BrokerHttpRequest
   readonly capture: () => BrokerRawCapture | null
 } {
@@ -62,8 +63,8 @@ export function armRawCapture(req: BrokerHttpRequest): {
   }
 }
 
-/** Record one brokered retest hop (truncation-marked) under `exchangeId` and return the script's response view. */
-export function recordBrokerProveHop(hop: {
+/** One brokered retest hop to record. */
+interface BrokerProveHop {
   readonly factLog: HostFactLog
   readonly exchangeId: string
   /** The script's own request (its headers feed the wire-request attestation). */
@@ -76,7 +77,59 @@ export function recordBrokerProveHop(hop: {
   readonly grant: Pick<Grant, 'personas' | 'secrets'>
   readonly actorTenant: string | null
   readonly startedAt: number
-}): RuntimeHttpResponse {
+}
+
+/**
+ * The ONE retest prove send (Verify-Fix replay retest and the Gate-6 patch trial): open the run ledger's dispatch
+ * BEFORE the broker send (admitted by the broker's origin quiesce barrier hook), record the hop, close the dispatch on
+ * its fact, and settle it in a `finally`. Without it a retest fact carries no send mark: concurrent retest sends
+ * (`Promise.all`, `kovo.burst`) would be placed by completion order, a fake host order every order consumer trusts.
+ * A fact recorded on a dispatch the barrier never admitted keeps its fail-closed send-time mark and is surfaced through
+ * `onRecordedUnadmitted` (never silent).
+ */
+export async function sendBrokerProveHop(hop: {
+  readonly factLog: HostFactLog
+  readonly brokerRequest: BrokerHttpRequest
+  readonly scriptRequest: RuntimeHttpRequest
+  readonly grant: Pick<Grant, 'personas' | 'secrets'>
+  readonly actorTenant: string | null
+  readonly execute: (req: BrokerHttpRequest) => Promise<BrokerExchangeResult>
+  /** The recorded exchange id of the broker's result (read after the send). */
+  readonly exchangeIdOf: (res: BrokerExchangeResult) => string
+  readonly onRecordedUnadmitted: (fact: Readonly<HostExchangeFact>) => void
+}): Promise<RuntimeHttpResponse> {
+  const { brokerRequest } = hop
+  const dispatch = originDispatchLedgerOf(hop.factLog).dispatch(
+    brokerRequest.origin,
+    brokerRequest.method,
+  )
+  try {
+    const startedAt = Date.now()
+    const armed = armRawCapture({ ...brokerRequest, onQuiesceAdmitted: dispatch.admitted })
+    const response = await hop.execute(armed.request)
+    const { fact, view } = recordBrokerProveHop({
+      factLog: hop.factLog,
+      exchangeId: hop.exchangeIdOf(response),
+      scriptRequest: hop.scriptRequest,
+      brokerRequest,
+      response,
+      raw: armed.capture(),
+      grant: hop.grant,
+      actorTenant: hop.actorTenant,
+      startedAt,
+    })
+    if (dispatch.recorded(fact) === 'recorded_unadmitted') hop.onRecordedUnadmitted(fact)
+    return view
+  } finally {
+    dispatch.settle()
+  }
+}
+
+/** Record one brokered retest hop (truncation-marked) under `exchangeId`: its fact and the script's response view. */
+function recordBrokerProveHop(hop: BrokerProveHop): {
+  readonly fact: Readonly<HostExchangeFact>
+  readonly view: RuntimeHttpResponse
+} {
   const res = hop.response
   const raw = hop.raw
   const mark = bodyTruncatedMark(res)
@@ -125,7 +178,7 @@ export function recordBrokerProveHop(hop: {
   )
   // EP-PROBE-ISO P0-2: the hop's immutable exchange-time credential custody (the identity `priorRunGrants` read).
   recordFactCredentialCustody(fact, credentialCustodySnapshotOf(res))
-  return {
+  const scriptView: RuntimeHttpResponse = {
     status: res.status,
     headers: { ...view.headers, ...mark, [EXCHANGE_ID_HEADER]: hop.exchangeId },
     body: view.body,
@@ -137,4 +190,5 @@ export function recordBrokerProveHop(hop: {
     ...responseEgressAttestationOf(res),
     ...responseEvidenceInvalidOf(res),
   }
+  return { fact, view: scriptView }
 }

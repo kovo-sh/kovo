@@ -144,6 +144,7 @@ import {
   repairEnqueueRefusal,
 } from './merge-train-repair-binding.mts'
 import { movedHeadEnqueueRefusal } from './merge-train-moved-head-binding.mts'
+import * as superseded from './merge-train-superseded-claim.mts'
 import { assertTrainHostLocal, routeTrainCli } from './merge-train-host.mts'
 
 // main-red.lock CI diagnosis lives in merge-train-red-lock.mts; re-exported so the queue stays its one import.
@@ -343,6 +344,7 @@ const pidAliveIn =
  * Pre-enqueue standing (pre-enqueue-deferral.mts, the verdict ledger beside the queue file): a head whose last
  * conclusive pre-enqueue check FAILED is refused unchanged (`ENQUEUE_REFUSED_PRE_ENQUEUE_FAIL`); every admitted
  * ticket carries its head's typed `preEnqueue` fact (`unverified` gates solo; `--status` shows it).
+ * A new head over a live in-flight claim records that claim (`supersededClaim`, merge-train-superseded-claim.mts).
  */
 export function enqueueBranch(
   ticket,
@@ -530,6 +532,8 @@ export function enqueueBranch(
       failure: size.earlierGateFailure(cur, sha), // a repair's earlier gate failure (pass-rate sample)
       landedSha: null,
       flakeRearmSha: null, // a new head has not spent its one flake re-arm
+      // A live claim on the old head keeps gating: recorded, never nulled (merge-train-superseded-claim.mts).
+      supersededClaim: superseded.supersededClaimOf(cur, sha),
     }
     if (cur) Object.assign(cur, entry, { claimedBy: null, claimedAt: null })
     else q.entries.push(entry)
@@ -578,7 +582,10 @@ export function dequeueReadyBatch({
     // Dead / expired operator holds (merge-train-hold-sweep.mts): HOLD_AUTO_RELEASED / HOLD_EXPIRED
     for (const line of sweepHolds(q, holdFacts ?? hostHoldFacts(process.cwd(), env, now())))
       log(line)
-    const hold = unverifiedHold(size.unverifiedInFlight(q.entries, pidAlive), criticalOnly)
+    const prior = superseded.supersededClaimHold(q.entries, pidAlive) // old-head gates still running
+    for (const line of prior.lines) log(line)
+    const gating = size.unverifiedInFlight(q.entries, pidAlive) ?? prior.unverified
+    const hold = unverifiedHold(gating, criticalOnly)
     if (hold.kind === 'unverified_in_flight') {
       log(
         `CLAIM_HELD reason=${hold.kind} branch=${hold.branch} sha=${String(hold.sha).slice(0, 12)}`,
@@ -587,7 +594,7 @@ export function dequeueReadyBatch({
     }
     const rechecks = size.recheckPendingHold(q.entries, pidAlive) // re-checking unverified tickets stay queued
     for (const line of rechecks.lines) log(line)
-    const waiting = new Set(rechecks.pending)
+    const waiting = new Set([...rechecks.pending, ...prior.held])
     for (const e of q.entries) {
       const hold = e.state === 'queued' ? op.activeHold(q, e.branch) : null
       if (!hold) continue
@@ -665,12 +672,14 @@ export function criticalClaimable(file, scope) {
 const claimable = (file, scope) => {
   const q = readQueue(file) // dequeueReadyBatch holds the same claims meanwhile (an emergency one proceeds)
   const pidAlive = pidAliveIn(q.entries)
-  if (unverifiedHold(size.unverifiedInFlight(q.entries, pidAlive), scope).kind !== 'none') return []
+  const prior = superseded.supersededClaimHold(q.entries, pidAlive) // a read: never written back
+  const gating = size.unverifiedInFlight(q.entries, pidAlive) ?? prior.unverified
+  if (unverifiedHold(gating, scope).kind !== 'none') return []
   const rechecking = size.recheckPendingHold(q.entries, pidAlive).pending // a read: never written back
+  const waits = e =>
+    op.activeHold(q, e.branch) || rechecking.has(e.branch) || prior.held.has(e.branch)
   return q.entries.filter(
-    e =>
-      (e.state === 'queued' && !op.activeHold(q, e.branch) && !rechecking.has(e.branch)) ||
-      (e.state === 'in_flight' && !pidAlive(e.claimedBy)),
+    e => (e.state === 'queued' && !waits(e)) || (e.state === 'in_flight' && !pidAlive(e.claimedBy)),
   )
 }
 
@@ -693,7 +702,11 @@ function settle(q, landed, branch, sha, patch, from, requeue = null) {
       `settle ${branch}: a re-queue needs a requeue kind (state=${patch.state} requeue=${requeue})`,
     )
   const e = q.entries.find(x => x.branch === branch)
-  if (!e || e.sha !== sha) return false // re-enqueued at a newer head while in flight: leave it queued
+  if (!e) return false
+  // A settle of a superseded old-head claim (merge-train-superseded-claim.mts) ends it, whatever the ticket's head.
+  if (superseded.settleSupersededClaim(e, sha))
+    log(`SUPERSEDED_CLAIM_ENDED branch=${branch} sha=${String(sha).slice(0, 12)} cause=settled`)
+  if (e.sha !== sha) return false // re-enqueued at a newer head while in flight: leave it queued
   if (e.state === 'landed' && patch.state === 'landed') return true // settled at its push: cycle end is a no-op
   if (!from.includes(e.state)) {
     log(`SETTLE_SKIPPED branch=${branch} state=${e.state} want=${patch.state}`)

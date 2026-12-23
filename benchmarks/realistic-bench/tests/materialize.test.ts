@@ -30,12 +30,13 @@ test('materialize lays down the chosen site file and blocks leakage', async () =
     assert.ok(existsSync(join(res.root, 'lib', 'prng.ts')), 'lib copied')
     assert.ok(existsSync(join(res.root, 'apps', 'mini-app', 'ui', 'index.html')), 'ui copied')
 
-    // variant.json has no site modes or truth; modules.json lists both sites.
+    // variant.json has no site modes or truth; the in-memory module list names both sites and no
+    // site-only manifest is written into the white-box tree.
     const variant = JSON.parse(readFileSync(res.variantPath, 'utf8'))
     assert.deepEqual(Object.keys(variant).sort(), ['apiPrefix', 'app', 'idFormat', 'params', 'routes'])
     assert.ok(!('sites' in variant) && !('personas' in variant))
-    const modules = JSON.parse(readFileSync(join(res.sourceDir, 'modules.json'), 'utf8'))
-    assert.deepEqual([...modules].sort(), ['area/thing.ts', 'area/widget.ts'])
+    assert.deepEqual([...res.modules].sort(), ['area/thing.ts', 'area/widget.ts'])
+    assert.ok(!existsSync(join(res.sourceDir, 'modules.json')), 'no module manifest in the white-box tree')
 
     // Imports in the copied site file resolve at runtime.
     const mod = await import(pathToFileURL(thingPath).href)

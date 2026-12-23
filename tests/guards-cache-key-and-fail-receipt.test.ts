@@ -6,12 +6,24 @@
  *     an edit to the scan module, a guard-logic leaf, or a module a leaf imports changes it.
  *  2. Adding an unrelated fast test rebuilds the stored guards scan from its per-test entries (`extended`, no
  *     full rescan, equal to a cold scan); removing one drops it; a changed real guard input still misses fail closed.
- *  3. A failed sharded pre-enqueue check reports the fanout's measured plan / tsc / static (`fanoutPhases`), so
+ *  3. The derivation cache keeps one file per analyser: writing a new analyser's file leaves the others readable, and
+ *     only the least recently used beyond the newest three are pruned (a read refreshes recency).
+ *  4. A failed sharded pre-enqueue check reports the fanout's measured plan / tsc / static (`fanoutPhases`), so
  *     `setup_other` is only the coordinator's own unmeasured setup.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { appendFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
@@ -25,7 +37,12 @@ import {
   type RepoGuardScan,
 } from '../scripts/lib/test-impact-repo-guards.mts'
 import { guardAnalyzerId } from '../scripts/lib/test-impact-repo-guards-analyzer.mts'
-import { extendsOnly } from '../scripts/lib/test-impact-repo-guards-scan.mts'
+import {
+  readRepoGuardCache,
+  repoGuardCachePath,
+  writeRepoGuardCache,
+} from '../scripts/lib/test-impact-repo-guards-cache.mts'
+import { extendsOnly, type CacheEntry } from '../scripts/lib/test-impact-repo-guards-scan.mts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const GIT_ENV = Object.fromEntries(
@@ -80,7 +97,13 @@ describe('guard analyser identity', () => {
     const base = id()
     const touch = (rel: string) => appendFileSync(join(root, 'scripts/lib', rel), '\n// edit\n')
     // The selector, the fast-test job sizing, the gate runner: imported by the scan module, but never deciding it.
-    for (const unrelated of ['test-impact.ts', 'preflight-test-select.ts', 'atomic-json.mts'])
+    // The import graph builder too: the scan calls only its re-exported `isCodeFile` leaf.
+    for (const unrelated of [
+      'test-impact.ts',
+      'preflight-test-select.ts',
+      'atomic-json.mts',
+      'test-impact-graph.ts',
+    ])
       touch(unrelated)
     write(root, 'scripts/lib/new-unrelated-helper.mts', 'export const x = 1\n')
     assert.equal(id(), base, 'unrelated scripts/lib edits never churn the guards key')
@@ -89,6 +112,7 @@ describe('guard analyser identity', () => {
       'test-impact-guard-rules.mts',
       'test-impact-repo-guards-scan.mts',
       'ts-unwrap-expression.mts',
+      'test-impact-code-file.mts',
     ]) {
       const before = id()
       touch(decides)
@@ -102,6 +126,43 @@ describe('guard analyser identity', () => {
     rmSync(join(root, 'scripts/lib/test-impact-guard-syntax.mts'))
     const r = guardAnalyzerId(root)
     assert.equal(r.kind, 'bypass')
+  })
+})
+
+describe('per-analyser derivation cache files', () => {
+  const entry = (reason: string): CacheEntry => ({ reasons: [reason], edges: [], deps: {} })
+  const id = (n: number): string => n.toString(16).padStart(64, '0')
+
+  test('a new analyser never evicts another; only the least recently used beyond three are pruned', t => {
+    const env = { KOVO_CACHE_DIR: tempDir(t, 'kovo-guard-cache-') }
+    const at = (n: number): string => repoGuardCachePath(id(n), env)
+    writeRepoGuardCache(at(1), id(1), { 'tests/main.test.ts': entry('main') })
+    writeRepoGuardCache(at(2), id(2), { 'tests/branch.test.ts': entry('branch') })
+    assert.deepEqual(readRepoGuardCache(at(1), id(1)), { 'tests/main.test.ts': entry('main') })
+    assert.deepEqual(readRepoGuardCache(at(2), id(2)), { 'tests/branch.test.ts': entry('branch') })
+    writeRepoGuardCache(at(2), id(2), { 'tests/more.test.ts': entry('more') })
+    assert.deepEqual(Object.keys(readRepoGuardCache(at(2), id(2))).sort(), [
+      'tests/branch.test.ts',
+      'tests/more.test.ts',
+    ])
+    // Recency: 1 oldest, then 2, then 3; reading 1 refreshes it, so writing 4 prunes 2.
+    writeRepoGuardCache(at(3), id(3), {})
+    const old = new Date(Date.now() - 60_000)
+    utimesSync(at(1), old, old)
+    utimesSync(at(2), new Date(Date.now() - 30_000), new Date(Date.now() - 30_000))
+    readRepoGuardCache(at(1), id(1))
+    writeRepoGuardCache(at(4), id(4), {})
+    assert.equal(existsSync(at(2)), false, 'the least recently used analyser file is pruned')
+    for (const n of [1, 3, 4]) assert.equal(existsSync(at(n)), true, `analyser ${n} kept`)
+    assert.equal(readdirSync(join(env.KOVO_CACHE_DIR, 'test-impact-repo-guards')).length, 3)
+    assert.deepEqual(readRepoGuardCache(at(2), id(2)), {}, 'a pruned analyser re-derives')
+  })
+
+  test('a file holding another analyser fails closed', t => {
+    const env = { KOVO_CACHE_DIR: tempDir(t, 'kovo-guard-cache-mismatch-') }
+    writeRepoGuardCache(repoGuardCachePath(id(1), env), id(1), {})
+    assert.throws(() => readRepoGuardCache(repoGuardCachePath(id(1), env), id(2)), /not 0+2/)
+    assert.throws(() => repoGuardCachePath('../x', env), /not a sha256/)
   })
 })
 

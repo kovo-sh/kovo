@@ -34,7 +34,7 @@ import {
   brokerRetestWebsocketPort,
   type RetestProveScriptDeps,
 } from '../verify/coding-prove/retest-prove-script.ts'
-import { armRawCapture, recordBrokerProveHop } from '../verify/replay/broker-prove-hop.ts'
+import { sendBrokerProveHop } from '../verify/replay/broker-prove-hop.ts'
 import { provePersonasOfGrant, retestFactLogOf } from '../verify/replay/replay-prove-retest.ts'
 
 /** The finding's stored prove artifact (`null` for findings confirmed without one); a malformed row throws. */
@@ -50,7 +50,7 @@ export function loadGate6ProveArtifact(
 /**
  * Single-hop brokered send (never follows redirects) through the Gate-6 trial's scoped broker + grant; each hop is
  * recorded into `factLog` under a trial-unique exchange id stamped on `x-kovo-exchange-id`, a broker-cut body
- * truncation-marked on both planes (`recordBrokerProveHop`).
+ * truncation-marked on both planes; each send opens a run-ledger dispatch (`sendBrokerProveHop`).
  */
 function brokerProveSend(
   broker: RequestBroker,
@@ -58,6 +58,7 @@ function brokerProveSend(
   scope: { runId: string; assignmentId?: string },
   factLog: HostFactLog,
   tenantOf: (persona: string) => string | null,
+  onCounter: ((name: string) => void) | undefined,
 ): RetestProveScriptDeps['send'] {
   let seq = 0
   return async (
@@ -83,22 +84,21 @@ function brokerProveSend(
       followRedirects: false,
       hopCustody: 'host_choreography',
     }
-    const startedAt = Date.now()
-    const armed = armRawCapture(brokerReq)
-    const res = await broker.executeHttp(armed.request, grant, signal)
-    return recordBrokerProveHop({
+    return sendBrokerProveHop({
       factLog,
-      exchangeId: `${scope.runId}:g6:x${++seq}`,
-      scriptRequest: req,
       brokerRequest: brokerReq,
-      response: res,
-      raw: armed.capture(),
+      scriptRequest: req,
       grant,
       actorTenant: anonymous ? null : tenantOf(persona),
-      startedAt,
+      execute: armed => broker.executeHttp(armed, grant, signal),
+      exchangeIdOf: () => `${scope.runId}:g6:x${++seq}`,
+      onRecordedUnadmitted: () => onCounter?.(GATE6_DISPATCH_UNADMITTED_COUNTER),
     })
   }
 }
+
+/** A Gate-6 retest fact closed a dispatch the origin quiesce barrier never admitted (send-time mark kept). */
+const GATE6_DISPATCH_UNADMITTED_COUNTER = 'gate6.prove.dispatch_recorded_unadmitted'
 
 /** Prove-host wiring for a Gate-6 `retestProveScript` round against the trial lab. */
 export function gate6ProveRetestDeps(input: {
@@ -121,7 +121,7 @@ export function gate6ProveRetestDeps(input: {
   const tenantOf = (p: string) => tenants.get(p) ?? null
   const recording = bindRecordedEvidence(
     factLog,
-    brokerProveSend(input.broker, input.grant, scope, factLog, tenantOf),
+    brokerProveSend(input.broker, input.grant, scope, factLog, tenantOf, input.onCounter),
   )
   return {
     runId: input.runId,

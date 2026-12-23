@@ -257,8 +257,16 @@ export interface BrokerExchangeResult extends Partial<BrokerWireCustody> {
   /** SHA-256 over the redacted bytes: the exact bytes of clean non-UTF-8 bodies, else the redacted UTF-8 text. */
   bodySha256: string
   bodyBytes: number
-  /** `body` is a ceiling-cut prefix: whole-body consumers narrow via `readCompleteBrokerBody` (`broker-captured-body.ts`). */
+  /**
+   * The capture of `body` is incomplete (a ceiling-cut prefix or a `secretScrubbedBody` lossy decode): whole-body
+   * consumers narrow via `readCompleteBrokerBody` (`broker-captured-body.ts`).
+   */
   bodyTruncated: boolean
+  /**
+   * Present only for a secret-scrubbed non-UTF-8 body (`responseBodyCaptureProjection`): its `bodyTruncated` marks a
+   * lossy capture, and `ceilingCut` whether the response-body ceiling ALSO cut it (`responseBodyCeilingCut`).
+   */
+  readonly secretScrubbedBody?: { readonly ceilingCut: boolean }
   /** M1: canonical base64 of clean non-UTF-8 response bytes only (`projectResponseBodyCustody`); else absent. */
   rawResponseBodyBase64?: string
   /** M3: raw `Location` lines on the final hop's wire (before parser dedupe); absent when no reader attested them. */

@@ -4,6 +4,7 @@
  * `--strict` tsc pass against the run's `kovo.d.ts` (`renderKovoSdkDts()`).
  */
 import ts from 'typescript-v6'
+import { renderKovoSdkDts } from '../../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { compileProveScript } from '../../src/server/verify/coding-prove/prove-explore.ts'
 import { isRoutableOracle } from '../../src/server/verify/coding-prove/prove-host-core.ts'
 import { createProveHostKernel } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
@@ -158,16 +159,64 @@ export const PREFLIGHT_ORACLES: ProvePreflightOracles = {
 
 const LINT_FILENAME = 'flash-dx-eval-script.js'
 
+const SDK_DTS_FILE = '/kovo.d.ts'
+
+/** The host preflight's compiler options, lib-checked: `skipLibCheck` would hide every error inside `kovo.d.ts`. */
+const SDK_LIB_CHECK_OPTIONS: ts.CompilerOptions = {
+  strict: true,
+  noEmit: true,
+  target: ts.ScriptTarget.ES2022,
+  module: ts.ModuleKind.ESNext,
+  lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'],
+  skipLibCheck: false,
+  types: [],
+}
+
+let sdkLibCheck: { readonly text: string; readonly diagnostics: readonly string[] } | null = null
+
+/**
+ * Every option, global, syntactic and semantic diagnostic of the SDK declaration `text` itself (lib-checked beside the
+ * standard libs), as `kovo.d.ts:<line> <message>` / `global <message>`; memoized on `text` (one entry).
+ */
+export function sdkDeclarationDiagnostics(text: string): readonly string[] {
+  if (sdkLibCheck?.text === text) return sdkLibCheck.diagnostics
+  const sdk = ts.createSourceFile(SDK_DTS_FILE, text, ts.ScriptTarget.ES2022, true)
+  const host = ts.createCompilerHost(SDK_LIB_CHECK_OPTIONS)
+  const baseGet = host.getSourceFile.bind(host)
+  const baseExists = host.fileExists.bind(host)
+  host.getSourceFile = (name, lang, ...rest) =>
+    name === SDK_DTS_FILE ? sdk : baseGet(name, lang, ...rest)
+  host.fileExists = name => name === SDK_DTS_FILE || baseExists(name)
+  const program = ts.createProgram([SDK_DTS_FILE], SDK_LIB_CHECK_OPTIONS, host)
+  const diagnostics = [
+    ...program.getOptionsDiagnostics(),
+    ...program.getGlobalDiagnostics(),
+    ...program.getSyntacticDiagnostics(sdk),
+    ...program.getSemanticDiagnostics(sdk),
+  ].map(d => {
+    const message = ts.flattenDiagnosticMessageText(d.messageText, ' ')
+    if (d.file === undefined || d.start === undefined) return `global ${message}`
+    const { line } = d.file.getLineAndCharacterOfPosition(d.start)
+    return `${d.file.fileName.replace(/^\//, '')}:${line + 1} ${message}`
+  })
+  sdkLibCheck = { text, diagnostics }
+  return diagnostics
+}
+
 /**
  * Every `tsc --strict` diagnostic of `script` (wrapped like the round's async IIFE, against the run's `kovo.d.ts`): the
  * host's own SDK-surface preflight (`preflightProofTypeScript`), hard errors and advisory warnings alike, as
- * `script:<line> <message>` (script-relative 1-based lines).
+ * `script:<line> <message>` (script-relative 1-based lines), after every lib-checked diagnostic of `kovo.d.ts` itself
+ * and every global diagnostic (`sdkDeclarationDiagnostics`; the preflight's `skipLibCheck` never sees those).
  */
 export function strictTypeDiagnostics(script: string): string[] {
   const { hardErrors, warnings } = preflightProofTypeScript(script)
-  return [...hardErrors, ...warnings]
-    .toSorted((a, b) => a.at.line - b.at.line || a.at.column - b.at.column)
-    .map(f => `script:${f.at.line} ${f.message}`)
+  return [
+    ...sdkDeclarationDiagnostics(renderKovoSdkDts()),
+    ...[...hardErrors, ...warnings]
+      .toSorted((a, b) => a.at.line - b.at.line || a.at.column - b.at.column)
+      .map(f => `script:${f.at.line} ${f.message}`),
+  ]
 }
 
 function tsTypecheckFailures(

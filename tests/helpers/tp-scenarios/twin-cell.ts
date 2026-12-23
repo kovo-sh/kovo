@@ -43,10 +43,7 @@ import { liveKernelKisTaps } from '../../../src/server/verify/adjudicator/v11-cl
 import { bindRecordedEvidence } from '../../../src/server/verify/coding-prove/prove-host-ports.ts'
 import { createCodingProveHost } from '../../../src/server/verify/coding-prove/prove-host.ts'
 import { evaluateSnapshot } from '../../../src/server/verify/diagnostics/counterfactual-diff.ts'
-import {
-  armRawCapture,
-  recordBrokerProveHop,
-} from '../../../src/server/verify/replay/broker-prove-hop.ts'
+import { sendBrokerProveHop } from '../../../src/server/verify/replay/broker-prove-hop.ts'
 import {
   type KisStoreLike,
   readKernelInputSnapshot,
@@ -323,7 +320,7 @@ export async function executeTwinCell(
   const kisStore = memoryKisStore(runId)
   const taps = liveKernelKisTaps(() => liveKisSink(kisStore, runId), personas)
   let seq = 0
-  // The retest seams' ONE brokered hop tail (`recordBrokerProveHop`): fact-log record + attested response view.
+  // The retest seams' ONE brokered hop tail (`sendBrokerProveHop`): fact-log record + attested response view.
   const send = async (actor: string, req: RuntimeHttpRequest, signal: AbortSignal) => {
     const url = new URL(req.url)
     const credentialed = personas.has(actor)
@@ -340,19 +337,15 @@ export async function executeTwinCell(
       followRedirects: false,
       runId,
     }
-    const startedAt = Date.now()
-    const armed = armRawCapture(brokerReq)
-    const response = await broker.executeHttp(armed.request, grant, signal)
-    return recordBrokerProveHop({
+    return await sendBrokerProveHop({
       factLog,
-      exchangeId: `${runId}:x${++seq}`,
+      exchangeIdOf: () => `${runId}:x${++seq}`,
       scriptRequest: req,
       brokerRequest: brokerReq,
-      response,
-      raw: armed.capture(),
+      execute: req => broker.executeHttp(req, grant, signal),
       grant,
       actorTenant: credentialed ? (personas.get(actor)?.tenantRef ?? null) : null,
-      startedAt,
+      onRecordedUnadmitted: () => undefined,
     })
   }
   const recording = bindRecordedEvidence(

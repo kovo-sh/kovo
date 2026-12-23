@@ -583,7 +583,8 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     console.error(`[kovo] Scan failed: ${err instanceof Error ? err.message : String(err)}`)
     return 1
   } finally {
-    uninstallSignalReport()
+    // `SIGUSR2` stays a diagnostic dump through every close await below (a hung close step is what it attributes);
+    // uninstalling first would revert it to Node's default terminate mid-teardown.
     if (auditorRunId) disarmRunCodeAuditorBackend(auditorRunId)
     if (provisionedRunId) forgetLabProvisioning(provisionedRunId)
     await closeLabSeed().catch(warnRecoveryFailure('Seed fixture restore'))
@@ -593,7 +594,11 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     scanSentinel?.release()
     // Closes the OOB relay + canary broker (listen socket, oob-relay.sqlite FD) and the owned store.
     await cliRuntime.dispose().catch(() => undefined)
-    storage.close()
+    try {
+      storage.close()
+    } finally {
+      uninstallSignalReport()
+    }
   }
 }
 

@@ -196,6 +196,42 @@ test('c60-1f2295d7b9: a step-shaped veto reading a raw step body without its jso
   assert.ok(check(t, files).some(x => x.startsWith(`${ANON_READ}: migrated veto module vanished`)))
 })
 
+test('race-veto residual: a host veto view reading the fact log without the unrecorded window', t => {
+  const RACE = 'src/server/verify/coding-prove/prove-protocol-race-settlement.ts'
+  const v = check(t, invariant.fixtures.violating)
+  assert.ok(
+    v.some(x => x.startsWith(`${RACE}:`) && x.includes('unrecorded-window-dropped')),
+    v.join('\n'),
+  )
+  const cases: readonly (readonly [string, string, readonly string[]])[] = [
+    [RACE, 'export const v = log => log.orderedExchanges()', ['unrecorded-window-dropped']],
+    [
+      RACE,
+      'export const v = (log, l) => (l.unrecordedInWindow(w).spans.length ? null : log.orderedExchanges())',
+      [],
+    ],
+    // The ledger read must sit in the same function: a sibling reading it does not cover the fact-log read.
+    [
+      RACE,
+      'export const u = l => l.unrecordedInWindow(w)\nexport const v = log => log.orderedExchanges()',
+      ['unrecorded-window-dropped'],
+    ],
+    // Only the listed veto views are held to it.
+    [
+      'src/server/verify/coding-prove/other.ts',
+      'export const v = log => log.orderedExchanges()',
+      [],
+    ],
+  ]
+  for (const [file, body, want] of cases) {
+    const v2 = check(t, { ...invariant.fixtures.clean, [file]: body })
+    assert.deepEqual(shapes(v2), want, `${file}: ${body}`)
+  }
+  const files = { ...invariant.fixtures.clean }
+  delete (files as Record<string, string>)[RACE]
+  assert.ok(check(t, files).some(x => x.startsWith(`${RACE}: migrated veto module vanished`)))
+})
+
 test('the real runner passes this rule over the checkout', () => {
   const r = spawnSync(
     process.execPath,

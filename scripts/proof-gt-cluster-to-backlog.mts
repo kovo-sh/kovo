@@ -48,11 +48,11 @@ import {
   mutateBacklog,
   readBacklog,
   validateInput,
-  writeFileAtomic,
 } from './lib/coord-backlog.mts'
 import type { BacklogInput, BacklogItem } from './lib/coord-backlog.mts'
 import { signalDrainerWake } from './lib/drainer-wake.mts'
 import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
+import { writeGeneratedBrief } from './lib/log-redact.mts'
 import { cohortOfInput, proofGtFeedInput } from './lib/value-stream-dbr-cohort.mts'
 import type { ProofGtInputCohort } from './lib/value-stream-dbr-cohort.mts'
 import { WORKER_SELF_CHECK_VERIFICATION_LINE } from './lib/worker-self-check-contract.mts'
@@ -550,7 +550,7 @@ function run(o: Options, now: Date): RunResult {
     const { outcomes, planned } = planClusters(clustering.clusters, items, plan)
     let next = items
     for (const p of planned) {
-      if (p.brief !== null) writeFileAtomic(p.brief.path, p.brief.text)
+      if (p.brief !== null) writeGeneratedBrief(p.brief.path, p.brief.text)
       const res = addItem(next, p.input, plan.at)
       if (res.action !== 'added' || res.item.id !== p.cluster.id)
         throw new Error(

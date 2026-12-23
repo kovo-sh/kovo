@@ -286,9 +286,10 @@ export async function cloneLabPrimaryVolume(
     readonly fromVolume: string
     readonly imageName: string
     readonly signal: AbortSignal | undefined
+    readonly tolerableVanishedPaths: readonly string[]
   },
 ): Promise<LabPrimaryVolume> {
-  const { runId, data, fromVolume, imageName, signal } = input
+  const { runId, data, fromVolume, imageName, signal, tolerableVanishedPaths } = input
   const service = deps.supervisor.getActiveRun(runId)?.primaryService.name
   if (!service) throw new Error(`No active local-lab target found for run ${runId}.`)
   const volumeNonce = randomBytes(4).toString('hex')
@@ -300,7 +301,7 @@ export async function cloneLabPrimaryVolume(
     const context = `lab volume clone "${service}"`
     await copyIntoLabVolumeClone(
       deps.docker,
-      { into, fromVolume, imageName, labels, context },
+      { into, fromVolume, imageName, labels, context, tolerableVanishedPaths },
       signal,
     )
   } catch (err) {

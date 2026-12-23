@@ -3,9 +3,9 @@
  *
  *   - Probe drew a 4xx: the hint carries `probeRejectedHttpStatus=<status>, mintedCarrierScheme=http` (the target
  *     refused the request carrying the live URL itself, before any outbound fetch the broker could observe).
- *   - Loopback callback base handed to a non-loopback target origin: the round fails fast at the round-close drain as
- *     `oob_callback_base_unroutable` (no drain-window wait, names KOVO_CANARY_PUBLIC_URL); a target on host loopback
- *     alongside the broker (the legitimate local case) gets no such fact.
+ *   - Loopback callback base handed to a non-loopback target origin: once the whole drain window recorded zero
+ *     callbacks, the round settles `oob_callback_base_unroutable` (names KOVO_CANARY_PUBLIC_URL); a target on host
+ *     loopback alongside the broker (the legitimate local case) gets no such fact.
  *   The verdict stays a rejection in every case and no OOB event is recorded (0 FP).
  */
 import assert from 'node:assert/strict'
@@ -161,7 +161,7 @@ describe('0-callback oob_no_connection_hit host diagnostics', () => {
     assert.match(hint, /is host-loopback/)
   })
 
-  it('fails fast oob_callback_base_unroutable when the loopback base was handed to a non-loopback target', async () => {
+  it('settles oob_callback_base_unroutable when a loopback base handed to a non-loopback target drew no callback', async () => {
     const hint = await proveSilent(
       'oob-loopback-fallback',
       REMOTE_HOST,

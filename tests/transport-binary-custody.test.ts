@@ -22,6 +22,8 @@ import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/
 import {
   headersExceedCeiling,
   projectResponseBodyCustody,
+  responseBodyCaptureProjection,
+  responseBodyCeilingCut,
 } from '../src/server/boundary/transport/broker-response-custody.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { zipOf } from './helpers/archive-fixtures.ts'
@@ -203,6 +205,12 @@ describe('broker binary response custody', () => {
       true,
       'a lossy scrubbed binary capture is flagged, never silent',
     )
+    assert.deepEqual(res.secretScrubbedBody, { ceilingCut: false })
+    assert.equal(
+      responseBodyCeilingCut(res),
+      false,
+      'a scrubbed body is not a response-body ceiling cut',
+    )
     assert.deepEqual(
       events.map(e => [e.kind, e.detail?.outcome]),
       [['broker.response.binary_secret_scrub_checked', 'secret_scrubbed']],
@@ -285,5 +293,24 @@ describe('projectResponseBodyCustody', () => {
   test('headersExceedCeiling reads joined multi-value headers', () => {
     assert.equal(headersExceedCeiling({ 'set-cookie': ['a'.repeat(1500), 'b'.repeat(1500)] }), true)
     assert.equal(headersExceedCeiling({ 'x-short': 'ok' }), false)
+  })
+})
+
+describe('responseBodyCaptureProjection keeps scrubbed and ceiling-cut distinct', () => {
+  const scrubbed = { outcome: 'secret_scrubbed', bodySha256: 'x', captureTruncated: true } as const
+  test('secret_scrubbed: capture incomplete, ceiling bit carried separately', () => {
+    for (const ceilingCut of [false, true]) {
+      const p = responseBodyCaptureProjection(scrubbed, ceilingCut)
+      assert.equal(p.bodyTruncated, true)
+      assert.deepEqual(p.secretScrubbedBody, { ceilingCut })
+      assert.equal(responseBodyCeilingCut(p), ceilingCut)
+    }
+  })
+  test('utf8 / preserved: bodyTruncated IS the ceiling cut, no scrub split', () => {
+    for (const ceilingCut of [false, true]) {
+      const p = responseBodyCaptureProjection({ outcome: 'utf8', bodySha256: 'x' }, ceilingCut)
+      assert.deepEqual(p, { bodyTruncated: ceilingCut })
+      assert.equal(responseBodyCeilingCut(p), ceilingCut)
+    }
   })
 })

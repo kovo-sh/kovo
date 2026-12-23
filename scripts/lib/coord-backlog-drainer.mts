@@ -29,6 +29,7 @@ import { collectTrainStall } from './merge-train-stall.mts'
 import type { StallEntry, TrainStall } from './merge-train-stall.mts'
 import {
   admitByHeadroom,
+  canHost,
   isPriorityZeroRecall,
   LOCAL_DEMAND,
   recallReserveOrder,
@@ -56,6 +57,7 @@ import { markLaunched, releaseLaunched, updateLedger, WaveLedgerError } from '..
 import type { WaveReadyJob } from '../wave-ledger.mts'
 import { waveJobDagFields } from './wave-launch-job.mts'
 import { kernelLeaseOf, leaseEntryOverlaps as overlaps } from './coord-backlog-drainer-kernel.mts'
+import { writeGeneratedBrief } from './log-redact.mts'
 
 const { leaseGlobsOverlap } = (await import(
   new URL('./kovo-dispatch-greening.mjs', import.meta.url).href
@@ -352,11 +354,12 @@ export async function planWave(
   const kernelLease = kernelLeaseOf(repoDir)
   const isKernel = (item: BacklogItem) => item.allowKernel === true || kernelLease(item.files)
   const waves = new Map((waveFeed?.ready ?? []).map(ready => [ready.stream, ready]))
-  // Routing reads the probe: with no online `local` node, local-bound rows go to remote Opus, never parked.
+  // Routing reads the probe through selectNode's own permanent refusals (lifecycle, probe, codex capability): with no
+  // `local` node able to host a Codex job, local-bound rows go to remote Opus, never parked.
   const nodes = await probe()
-  const localOnline = nodes.some(node => node.local === true && node.online)
+  const localHosts = nodes.some(node => canHost(node, LOCAL_DEMAND))
   const demandOf = (item: BacklogItem) =>
-    route(item, isKernel(item), waves.get(item.id), localOnline)
+    route(item, isKernel(item), waves.get(item.id), localHosts)
   const skippedBriefLint: BriefLintSkip[] = []
   const lintClean = (item: BacklogItem) => {
     const skip = briefLintSkip(item, demandOf(item).pool === 'remote')
@@ -617,7 +620,7 @@ function publishAndClaimLocked(
           at,
         ).items
       : null
-    for (const brief of wave.briefs) writeFileAtomic(brief.path, brief.text)
+    for (const brief of wave.briefs) writeGeneratedBrief(brief.path, brief.text)
     writeFileAtomic(wave.manifestPath, `${JSON.stringify(wave.manifest, null, 2)}\n`)
     return { items: claimed, result: true }
   })

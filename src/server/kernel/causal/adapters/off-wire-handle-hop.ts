@@ -97,6 +97,13 @@ export function offWireHandleHop(
       y.responseText === null ? [] : withDecoded([y.responseText]).map(t => t.toLowerCase()),
     ]),
   )
+  /**
+   * The app's own authority tokens: those of the sealed origins the round's create and its cited arms (the probe among
+   * them) were served on. R3-05 P0 c8f1f8f62c30: a hop's own origin alone is the hop's request target, never the app's
+   * (a per-grant authority `<handle>.app` a header echoes is a handle like any other).
+   */
+  const roundOrigins = [round.create, ...[...round.cited].flatMap(id => arms.get(id) ?? [])]
+  const appAuthority = presentedValues(roundOrigins.map(a => a.fact.origin))
   /** The values a request presents (`null`: an unreadable body may present any value). */
   const requestValues = (y: ProvenanceExchange): ReadonlySet<string> | null => {
     const arm = arms.get(y.id)!
@@ -106,10 +113,12 @@ export function offWireHandleHop(
     const headers = Object.entries(arm.fact.requestHeaders).flatMap(([h, v]) =>
       credentials.has(h) || isVolatileTransportHeader(h.toLowerCase()) ? [] : [v],
     )
-    // The exchange's own sealed origin (an `Origin` / `Referer` header's authority) is the host's, never a handle.
+    // The hop's own sealed origin authority (its request target, or an `Origin` / `Referer` header's) is the host's only
+    // when the round itself was served on that authority; otherwise it presents like any other value (a per-grant
+    // `<handle>.app` hop presents the handle with no header echoing it).
     const own = presentedValues([arm.fact.origin])
-    const values = presentedValues([arm.fact.pathAndQuery, body, ...headers])
-    return new Set([...values].filter(v => !own.has(v)))
+    const values = presentedValues([arm.fact.origin, arm.fact.pathAndQuery, body, ...headers])
+    return new Set([...values].filter(v => !(own.has(v) && appAuthority.has(v))))
   }
   const presented = new Map(ports.map(y => [y, requestValues(y)]))
   const presents = (x: ProvenanceExchange, v: string): boolean => {

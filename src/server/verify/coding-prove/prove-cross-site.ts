@@ -456,11 +456,17 @@ export function kovoCrossSiteApi(
                   'live_page_round_ended',
                 ),
               )
-            const timer = setTimeout(
-              () =>
-                fail(misuse(`waitForRequest timed out after ${timeout}ms`, 'live_page_timeout')),
-              timeout,
-            )
+            // Playwright semantics: `timeout: 0` disables the timeout; abort/close still settle it.
+            const timer =
+              timeout === 0
+                ? undefined
+                : setTimeout(
+                    () =>
+                      fail(
+                        misuse(`waitForRequest timed out after ${timeout}ms`, 'live_page_timeout'),
+                      ),
+                    timeout,
+                  )
             const unsub = opened.onRequest(raw => {
               if (settled || consumed.has(raw)) return
               const masked = maskCapturedRequest(raw, io.mask)

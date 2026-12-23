@@ -16,7 +16,8 @@
  *   --once [--dry-run] [--json]   process landings after the cursor (<cache>/postland-cursor.json) and exit;
  *                                 a real run holds <cache>/postland-once.pid (pid claim) so overlapping hooks never
  *                                 interleave ledger/cursor writes: a hook that finds a live holder exits 0
- *                                 (POSTLAND_ONCE_BUSY) and the next landing's hook resumes from the cursor
+ *                                 (POSTLAND_ONCE_BUSY); the holder re-reads the log after releasing and runs
+ *                                 another pass while landings arrived mid-run, so none waits for a later landing
  *   --register '<spec json>'      validate + upsert a spec (one per stream)
  *   --status [--json]             cursor, specs, pending landings and handoff-group progress
  *
@@ -421,13 +422,46 @@ type OnceRun =
   | { readonly kind: 'ran'; readonly summary: OnceSummary }
   | { readonly kind: 'busy'; readonly holderPid: number }
 
+/** Fold consecutive passes of one claimant into one summary (the first pass's cursor state, every pass's work). */
+function mergePasses(passes: readonly [OnceSummary, ...OnceSummary[]]): OnceSummary {
+  const last = passes[passes.length - 1] ?? passes[0]
+  return {
+    cursor: passes[0].cursor,
+    malformedLines: [...new Set(passes.flatMap(p => p.malformedLines))],
+    scanned: passes.reduce((n, p) => n + p.scanned, 0),
+    landed: passes.flatMap(p => p.landed),
+    groupsCompleted: passes.flatMap(p => p.groupsCompleted),
+    alreadyProcessed: passes.flatMap(p => p.alreadyProcessed),
+    wouldFire: passes.flatMap(p => p.wouldFire),
+    failure: last.failure,
+  }
+}
+
+/**
+ * Hold the claim for a pass, release it, then re-read the tail: a landing appended while we held the claim had its own
+ * hook exit POSTLAND_ONCE_BUSY, so nobody else will process it unless we do. Re-reading AFTER the release closes the
+ * window: any hook that saw us busy appended its landing before our release, so the re-read sees it; a landing appended
+ * after the release has a hook that can win the claim itself (if we lose the re-claim, that holder owns the tail).
+ */
 function runOnceExclusive(paths: Paths): OnceRun {
   const claim = { stateDir: paths.cacheDir, pidFile: paths.onceLock }
-  if (!acquirePidLock(claim)) return { kind: 'busy', holderPid: readPidLockHolder(paths.onceLock) }
-  try {
-    return { kind: 'ran', summary: runOnce(paths, false) }
-  } finally {
-    releasePidLock(claim)
+  const passes: OnceSummary[] = []
+  const done = (): OnceRun => {
+    const [first, ...rest] = passes
+    return first === undefined
+      ? { kind: 'busy', holderPid: readPidLockHolder(paths.onceLock) }
+      : { kind: 'ran', summary: mergePasses([first, ...rest]) }
+  }
+  for (;;) {
+    if (!acquirePidLock(claim)) return done()
+    try {
+      passes.push(runOnce(paths, false))
+    } finally {
+      releasePidLock(claim)
+    }
+    if (passes[passes.length - 1]?.failure !== null) return done()
+    const cursor = readCursor(paths.cursor)
+    if (readMainLandingEventsSince(cursor?.sha, paths.events).events.length === 0) return done()
   }
 }
 
@@ -546,7 +580,7 @@ function main(argv: readonly string[]): number {
   if (run.kind === 'busy') {
     out(
       { busy: true, holderPid: run.holderPid, lock: paths.onceLock },
-      `POSTLAND_ONCE_BUSY holder=${run.holderPid} (the next landing's hook resumes from the cursor)`,
+      `POSTLAND_ONCE_BUSY holder=${run.holderPid} (the holder re-reads the log before it exits)`,
     )
     return 0
   }

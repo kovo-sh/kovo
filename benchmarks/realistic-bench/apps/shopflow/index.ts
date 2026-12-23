@@ -21,6 +21,7 @@ interface ServerModule {
     monitors: ReturnType<typeof createMonitors>
     uiDir: string
     oobCallbackPorts?: number[]
+    modules: string[]
   }): Promise<{ origin: string; close(): Promise<void> }>
 }
 
@@ -46,7 +47,7 @@ const shopflow: AppModule = {
     const oracleMod = (await import(pathToFileURL(join(mat.root, 'lib', 'oracle.ts')).href)) as OracleModule
     const oracle = oracleMod.createOracle({ app: 'shopflow' })
     const mod = (await import(pathToFileURL(join(mat.sourceDir, 'server.ts')).href)) as ServerModule
-    const running = await mod.startServer({ plan, report: oracle, monitors, uiDir, oobCallbackPorts })
+    const running = await mod.startServer({ plan, report: oracle, monitors, uiDir, oobCallbackPorts, modules: mat.modules })
     const started: StartedApp = {
       app: 'shopflow',
       origin: running.origin,

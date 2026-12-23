@@ -4,12 +4,14 @@
  *
  * Drain at round close, in one fixed order: (1) routability: a lab target (the probe hit a host-loopback forwarder of
  * a lab this host booted) with no lab egress relay can never reach the broker, so the round fails fast
- * (`lab_unrelayed`); when every arm's live callback base is a host-loopback literal and the probe's target origin is
- * not, the target cannot reach the broker either (`unroutable`). Both settle as `oob_callback_base_unroutable` instead
- * of waiting out the drain window. One zero-wait broker read runs before an `unroutable` verdict: a callback already
- * recorded proves the base routable, and that evidence is never discarded; (2) drain the arm tokens until each calls
- * back, inside the registered drain window; (3) close the collector watch; (4) re-read EVERY round token AFTER the
- * watch closed, so every callback up to it is drained; (5) settle the round and, while the settlement still needs
+ * (`lab_unrelayed`, settled as `oob_callback_base_unroutable` without waiting out the drain window); (2) drain the
+ * arm tokens until each calls back, inside the registered drain window; (3) close the collector watch; (4) re-read
+ * EVERY round token AFTER the watch closed, so every callback up to it is drained. Only then, when every arm's live
+ * callback base is a host-loopback literal, the probe's target origin is not, AND the broker recorded zero round
+ * callbacks over the whole window, the round settles `unroutable` (`oob_callback_base_unroutable`). A hostname literal
+ * never decides routability on its own: a host-local target addressed by LAN IP or `*.localhost` shares the broker's
+ * loopback, so its async callback is always waited for (the broker's recorded callbacks are the reachability fact);
+ * (5) settle the round and, while the settlement still needs
  * control-watch time the registered drain window covers (`controlWatch`, never narrowed with the callback await), wait
  * exactly that long and re-settle (the ONE in-window wait path).
  * Callbacks are returned in host receipt order (receivedAtMs, then token), independent of broker poll order.
@@ -40,7 +42,8 @@ export const OOB_DIRECT_TARGET: OobTargetScope = { kind: 'direct' }
 
 /**
  * A round-close drain outcome, as host facts: `lab_unrelayed` (a lab target with no egress relay), `unroutable` (every
- * arm's callback base is host-loopback and the probe's target origin is not, with no callback recorded),
+ * arm's callback base is host-loopback, the probe's target origin is not, and the broker recorded no round callback
+ * over the whole registered drain window),
  * `custody_missing` (no broker custody over the probe token), or `drained` (the closed watch, every round callback in
  * host receipt order, and the round's final settlement).
  */
@@ -74,8 +77,8 @@ const baseOf = (value: string): string | null => {
 const hostnameOf = (origin: string): string | null =>
   URL.canParse(origin) ? new URL(origin).hostname : null
 
-/** The arms' host-loopback callback bases when NONE of them can route from a non-loopback probe target, else null. */
-function unroutableBases(
+/** The arms' callback bases when EVERY one is host-loopback and the probe target origin is not, else null. */
+function loopbackOnlyBases(
   armMints: readonly ProveOobMint[],
   probeOrigin: string,
 ): readonly string[] | null {
@@ -131,16 +134,14 @@ export async function drainOobRound<W, S>(args: {
     const bases = args.armMints.map(m => baseOf(m.value)).filter((b): b is string => b !== null)
     return { kind: 'lab_unrelayed', bases: [...new Set(bases)], probeOrigin: args.probeOrigin }
   }
-  const loopback = unroutableBases(args.armMints, args.probeOrigin)
-  if (loopback !== null) {
-    const recorded = await port.drainOobEvents(armTokens, drain.reread)
-    if (recorded.length === 0)
-      return { kind: 'unroutable', loopbackBases: loopback, probeOrigin: args.probeOrigin }
-  }
   await port.drainOobEvents(armTokens, drain.bound)
   const watch = args.closeWatch()
   if (watch === null) return { kind: 'custody_missing' }
   const callbacks = await port.drainOobEvents(args.roundTokens, drain.reread)
+  // Routability is the broker's recorded-callback fact over the whole window, never the hostname literal alone.
+  const loopback = loopbackOnlyBases(args.armMints, args.probeOrigin)
+  if (loopback !== null && callbacks.length === 0)
+    return { kind: 'unroutable', loopbackBases: loopback, probeOrigin: args.probeOrigin }
   let settled = args.settle.run()
   let waitMs = args.settle.pendingMs(settled)
   const { controlWatch } = drain
@@ -207,7 +208,8 @@ export function oobRoundDrainReject(
       return [
         'oob_callback_base_unroutable',
         `The round's live callback base(s) ${d.loopbackBases.join(', ')} are host-loopback, but the probe's target ` +
-          `origin ${d.probeOrigin} is not: the target cannot reach the broker, so no callback can arrive. ` +
+          `origin ${d.probeOrigin} is not, and the broker recorded no round callback over the whole drain window: ` +
+          'the target likely cannot reach the broker. ' +
           'Configure KOVO_CANARY_PUBLIC_URL to a base the target can reach, then re-run.',
       ]
     case 'custody_missing':

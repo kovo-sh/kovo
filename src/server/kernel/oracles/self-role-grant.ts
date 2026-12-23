@@ -55,8 +55,9 @@ import {
 import {
   foldOutcome,
   foldStatus,
-  outcomeIsOk,
+  isWholeOkStatus,
   outcomeIsRedirect,
+  outcomeIsWholeOk,
 } from '../support/typed-outcome.ts'
 import { writeAck } from '../support/write-ack.ts'
 
@@ -228,8 +229,9 @@ const unreadableResponse = (v: V, f: Fx): boolean => {
  */
 const committed = (v: V, f: Fx): boolean =>
   granted(f) && writeAck(f, v.responseText(f)).kind === 'content' && !unreadableResponse(v, f)
+/** c60-5f5dd12640: a credited bridge hop is a whole-request 2xx or a redirect, never a per-item `207` / `208`. */
 const hopOk = (b: Fx): boolean =>
-  outcomeIsOk(foldStatus(b.status)) || outcomeIsRedirect(foldStatus(b.status))
+  outcomeIsWholeOk(foldStatus(b.status)) || outcomeIsRedirect(foldStatus(b.status))
 const ordered = (v: V, xs: Chain): boolean => xs.every((x, i) => i === 0 || v.before(xs[i - 1]!, x))
 const responseJsonOf = (v: V, f: Fx): unknown =>
   unreadableResponse(v, f) ? undefined : f.responseJson
@@ -749,7 +751,7 @@ export function evaluateSelfRoleGrant(i: SelfRoleGrantInput): SelfRoleGrantVerdi
   const anchored = (x: Fx): boolean =>
     (typeof self(x) === 'string' || typeof self(x) === 'number') && String(self(x)) === value
   const readBy = (x: Fx): boolean =>
-    x.canonicalActor === a && x.isReadOperation && isHttp2xx(x.status)
+    x.canonicalActor === a && x.isReadOperation && isWholeOkStatus(x.status)
   const alive = (x: Fx): boolean => readBy(x) && anchored(x)
   if (!alive(alive0) || !alive(alive1) || operationGap(v, alive0, alive1) !== null)
     return reject('self_identity_unanchored')

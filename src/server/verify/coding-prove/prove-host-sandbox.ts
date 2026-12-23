@@ -98,7 +98,7 @@ const SHARED_SUBJECT_USAGE =
 import { roundRetryAfterPolicyOf } from './prove-rate-limit-probe.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
 import { runProveWebsocket } from './prove-ws-dispatch.ts'
-import { dispatchBurst } from './prove-burst.ts'
+import { dispatchBurst, type ProveBurstArm } from './prove-burst.ts'
 import {
   captureScriptCall,
   proveScriptFilenameOf,
@@ -360,6 +360,17 @@ export function openRoundSandbox(
   // An `afterEach` cleanup's requests ride ONE post-verdict sub-round (opened at its first cleanup request, after
   // settlement): host order and seq stay shared, but the settled transcript (`state.exchanges`) is never appended to.
   let afterEachRound: RoundState | null = null
+  // Every cleanup-phase request answered outside 2xx is a `non_2xx` cleanup warning (whichever `kovo.*` sent it).
+  const warnCleanupNon2xx = (recorded: RecordedRoundExchange): void => {
+    if (recorded.status >= 200 && recorded.status <= 299) return
+    cleanupWarnings.push({
+      kind: 'non_2xx',
+      round,
+      method: recorded.method,
+      path: scrubMintedSecretsFromBody(recorded.path, state),
+      status: recorded.status,
+    })
+  }
   const http = (...args: unknown[]) => {
     const framed = frameAt(captureScriptCall(http, scriptFile, 'kovo.http'))
     // Inside a `kovo.sync` thunk the request is captured (sent at the barrier release), never sent here.
@@ -381,16 +392,7 @@ export function openRoundSandbox(
         call.followRedirects,
       )
       recordExchangeHostSpan(recorded, { sent: sentAt, done: crossSiteHostNow() })
-      if (cleanup && (recorded.status < 200 || recorded.status > 299)) {
-        const path = scrubMintedSecretsFromBody(recorded.path, state)
-        cleanupWarnings.push({
-          kind: 'non_2xx',
-          round,
-          method: recorded.method,
-          path,
-          status: recorded.status,
-        })
-      }
+      if (cleanup) warnCleanupNon2xx(recorded)
       return framed(recorded)
     })
   }
@@ -419,17 +421,31 @@ export function openRoundSandbox(
     gate: op => callGate(op),
     cleanupWarnings,
   })
+  // A cleanup barrier's answered arms each warn on non-2xx, also when a jittered (5xx / 429) arm voids the barrier.
+  const releaseCleanupBurst = async (on: RoundState, arms: readonly ProveBurstArm[]) => {
+    const before = on.exchanges.length
+    try {
+      return await dispatchBurst(sendCore, on, arms)
+    } finally {
+      for (const recorded of on.exchanges.slice(before)) warnCleanupNon2xx(recorded)
+    }
+  }
   const sync = function sync(thunks: unknown) {
     const framed = frameAt(captureScriptCall(sync, scriptFile, 'kovo.sync'))
-    return callGate(() =>
-      runKovoSync(thunks, {
-        state,
+    const cleanup = inAfterEachCleanup()
+    return callGate(() => {
+      // An `afterEach` barrier rides the post-verdict sub-round (never the settled transcript), like `kovo.http`.
+      const on = cleanup ? (afterEachRound ??= postVerdictSubRound(state)) : state
+      return runKovoSync(thunks, {
+        state: on,
         callScript,
-        release: arms => dispatchBurst(sendCore, state, arms),
+        release: cleanup
+          ? arms => releaseCleanupBurst(on, arms)
+          : arms => dispatchBurst(sendCore, on, arms),
         frame: framed,
         onCounter: core.onCounter,
-      }),
-    )
+      })
+    })
   }
   const scopeMetadata = sandboxScopeMetadataOf(
     core.targetOrigin,

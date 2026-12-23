@@ -666,15 +666,14 @@ export class LabAttachForkRouter {
       }
       if (rewrite.kind === 'exact_volume_clone') {
         // The fork mounts its own clone of the live data volume with `S_0` moved over the live file path.
-        const live = rewrite.volume
+        const { volume: live, liveFile, forkFile } = rewrite
         const into: LabPrimaryVolume = {
           ...live,
           volumeName: labDataVolumeName(runId, 'fork', randomBytes(4).toString('hex')),
         }
         const imageName = started.template.image
-        const copy = { runId, imageName, fromVolume: live.volumeName, into }
+        const copy = { runId, imageName, fromVolume: live.volumeName, into, liveFile }
         await cloneAttachForkVolume(this.#io, copy, clones, signal)
-        const { liveFile, forkFile } = rewrite
         const install = { runId, forkVolume: into, imageName, liveFile, forkFile }
         await installForkSqliteSnapshot(this.#docker, install, signal)
         volume = { kind: 'clone', live, cloneName: into.volumeName }

@@ -569,6 +569,10 @@ test('M1.2 roleAffinity tiered routing: priority vs role precedence, single-prof
   assert.equal(defaultThinkingForRole('reasoning', 'off'), 'off')
   assert.equal(defaultThinkingForRole('tactical', DEFAULT_PROVIDER.thinkingLevel), 'medium')
   assert.equal(defaultThinkingForRole('fast', DEFAULT_PROVIDER.thinkingLevel), 'low')
+  // Profiles stored under the previous default (`medium`, still the DB column default) are not an operator override.
+  assert.equal(defaultThinkingForRole('reasoning', 'medium'), 'high')
+  assert.equal(defaultThinkingForRole('fast', 'medium'), 'low')
+  assert.equal(defaultThinkingForRole('fast', 'xhigh'), 'xhigh')
 
   const hitCountBeforeCodeAudit = hitLog.length
   const sessionAnswer = await agentTurn({

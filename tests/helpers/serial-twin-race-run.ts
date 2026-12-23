@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict'
 import { HostFactLog } from '../../src/server/host-fact-log.ts'
 import { PROOF_ROUND_IO } from '../../src/server/verify/coding-prove/prove-explore.ts'
+import { originDispatchLedgerOf } from '../../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
 import { buildProveHostCore } from '../../src/server/verify/coding-prove/prove-host-core.ts'
 import { bindRecordedEvidence } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import { openRoundSandbox } from '../../src/server/verify/coding-prove/prove-host-sandbox.ts'
@@ -31,6 +32,17 @@ export interface Hop {
 
 /** Records `hops` in host completion order, shapes the round's `serial_twin_race` and returns the dispatched outcome. */
 export function runSerialTwinRace(hops: readonly Hop[]) {
+  const shaped = shapeSerialTwinRaceRun(hops)
+  assert.equal(shaped.kind, 'shaped', JSON.stringify(shaped))
+  if (shaped.kind !== 'shaped') throw new Error('unshaped')
+  return dispatchNonAuthzCustody(shaped.request)
+}
+
+/**
+ * Records `hops` and shapes the round's `serial_twin_race`. `inFlight`: request methods another worker of the run has
+ * dispatched (admitted at the barrier) and not recorded when the race settles.
+ */
+export function shapeSerialTwinRaceRun(hops: readonly Hop[], inFlight: readonly string[] = []) {
   const factLog = new HostFactLog({ runId: 'race-foreign' })
   const exchanges: RecordedProveExchange[] = []
   hops.forEach((h, i) => {
@@ -105,10 +117,8 @@ export function runSerialTwinRace(hops: readonly Hop[]) {
     { kind: 'mutationCanary', handle: 'h-par', plaintext: 'coupon-par' },
     { kind: 'mutationCanary', handle: 'h-ser', plaintext: 'coupon-ser' },
   )
-  const shaped = shapeSerialTwinRace(core, state, () => ['balance'])
-  assert.equal(shaped.kind, 'shaped', JSON.stringify(shaped))
-  if (shaped.kind !== 'shaped') throw new Error('unshaped')
-  return dispatchNonAuthzCustody(shaped.request)
+  for (const method of inFlight) originDispatchLedgerOf(factLog).dispatch(ORIGIN, method).admitted()
+  return shapeSerialTwinRace(core, state, () => ['balance'])
 }
 
 export const redeem = (at: number, ok: boolean, roleTag: string): Hop =>

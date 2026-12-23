@@ -1,7 +1,7 @@
 /**
  * C104a W1 (<2s, $0): a vault-scrubbed `temporal_revocation` round settles through broker wire-auth custody instead of
  * a blanket refusal (`prove-temporal-revocation-custody.ts`), and every brokered retest hop tail records that custody
- * (`recordBrokerProveHop`, like the live seam's `live-egress.ts`): a server-minted session cookie reaches the fact as an
+ * (`sendBrokerProveHop`, like the live seam's `live-egress.ts`): a server-minted session cookie reaches the fact as an
  * HMAC transition, which the kernel's `credential_custody` judge reads (a server-minted atom is never a forgery). Clean twin: a persona that re-minted its session
  * between the revocation arms rides a different credential behind the same scrubbed placeholder, so the round stops
  * as a host gap and never reaches the kernel as one binding.
@@ -17,7 +17,7 @@ import type {
 } from '../src/server/core/ports/kernel-host-ports.ts'
 import { HostFactLog, type HostExchangeFact } from '../src/server/host-fact-log.ts'
 import { scrubbedPlaneCustodyGap } from '../src/server/verify/coding-prove/prove-temporal-revocation-custody.ts'
-import { recordBrokerProveHop } from '../src/server/verify/replay/broker-prove-hop.ts'
+import { sendBrokerProveHop } from '../src/server/verify/replay/broker-prove-hop.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { withEnv } from './helpers/with-env.ts'
 
@@ -145,16 +145,15 @@ describe('the brokered retest hop tail records broker wire-auth custody', () => 
     const response = await broker.executeHttp(brokerRequest, grant, AbortSignal.timeout(4_000))
     assert.ok(response.wireAuth, 'precondition: the broker projected wire-auth custody')
     const factLog = new HostFactLog()
-    recordBrokerProveHop({
+    await sendBrokerProveHop({
       factLog,
-      exchangeId: 'retest:rt:c1',
+      exchangeIdOf: () => 'retest:rt:c1',
       scriptRequest: { method: 'GET', url: `${origin}/api/me`, headers: brokerRequest.headers! },
       brokerRequest,
-      response,
-      raw: null,
+      execute: async () => response,
       grant,
       actorTenant: null,
-      startedAt: Date.now(),
+      onRecordedUnadmitted: () => undefined,
     })
     const recorded = factLog.getExchange('retest:rt:c1')?.wireAuthCustody
     assert.ok(recorded, 'the retest hop dropped the broker wire-auth custody')
@@ -176,16 +175,15 @@ describe('the brokered retest hop tail records broker wire-auth custody', () => 
     )
 
     // Clean twin: a hop the broker did not project records no custody (never synthesized).
-    recordBrokerProveHop({
+    await sendBrokerProveHop({
       factLog,
-      exchangeId: 'retest:rt:c2',
+      exchangeIdOf: () => 'retest:rt:c2',
       scriptRequest: { method: 'GET', url: `${origin}/api/me`, headers: {} },
       brokerRequest,
-      response: { ...response, wireAuth: undefined },
-      raw: null,
+      execute: async () => ({ ...response, wireAuth: undefined }),
       grant,
       actorTenant: null,
-      startedAt: Date.now(),
+      onRecordedUnadmitted: () => undefined,
     })
     assert.equal(factLog.getExchange('retest:rt:c2')?.wireAuthCustody, undefined)
   })

@@ -27,7 +27,8 @@ import { nowMs } from './benchmark-realistic-data-dir.ts'
 // Zero-LLM/agentic verification. A hit only flips the engine's own `run.phase0CompletedAt` gate
 // and rehydrates the surface rows exactly as Phase-0 had persisted them.
 
-export const RECON_CACHE_FORMAT = 1
+/** 2: endpoint `testedClasses` / `coveragePct` and dependency `testedBola` (probing state) dropped. */
+export const RECON_CACHE_FORMAT = 2
 
 export interface ReconCacheKeyInputs {
   app: AppName
@@ -49,8 +50,6 @@ export interface CachedEndpoint {
   authRequirement: string | null
   ownershipGuard: string | null
   sinkKinds: string[]
-  testedClasses: string[]
-  coveragePct: number | null
   riskScore: number
   codeLocation: EndpointRow['codeLocation']
   createdAt: number
@@ -74,7 +73,6 @@ export interface CachedApiDependency {
   sampleResourceIdHash: string | null
   personaHandle: string | null
   observedTransitions: string[]
-  testedBola: boolean
   createdAt: number
 }
 
@@ -197,6 +195,8 @@ export function reconVariantHash(input: {
   apiReference: Briefing['apiReference']
   personaHandles: readonly string[]
   opaqueLabels?: boolean
+  /** sha256 of the held-out salt (null on dev seeds): binds a held-out snapshot to its salt. */
+  heldOutSaltDigest: string | null
 }): string {
   const routes = (input.apiReference ?? [])
     .map(
@@ -213,6 +213,7 @@ export function reconVariantHash(input: {
         routes,
         personaHandles: [...input.personaHandles].sort(),
         ...(input.opaqueLabels ? { opaqueLabels: true } : {}),
+        ...(input.heldOutSaltDigest ? { heldOutSaltDigest: input.heldOutSaltDigest } : {}),
       }),
     )
     .digest('hex')
@@ -316,8 +317,7 @@ export function validateReconCacheFile(raw: unknown, expected: ReconCacheKeyInpu
       !isBoundedString(ep.method, 16) ||
       !isBoundedString(ep.pathTemplate, 4096) ||
       !isBoundedString(ep.source, 64) ||
-      !isBoundedStringArray(ep.sinkKinds, 64, 128) ||
-      !isBoundedStringArray(ep.testedClasses, 64, 128)
+      !isBoundedStringArray(ep.sinkKinds, 64, 128)
     )
       return 'invalid endpoint row'
   }

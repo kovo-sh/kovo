@@ -5,7 +5,8 @@
  *   - release (`HOLD_AUTO_RELEASED branch=… reason=…`): its `untilLanded` target has a landed ticket or, with no live
  *     ticket and no live `kovo-dispatch` declaring it, its branch tip has landed on main (`gitTipOnMain`, the
  *     revert-aware landed-on-main primitive; `until_landed`); the held branch's own ticket landed (`held_landed`),
- *     was dropped / superseded (`held_dropped`), settled strictly after the hold's `at`. A hold set before its held branch has a ticket (`hold --until-landed`
+ *     was dropped / superseded (`held_dropped`); every ticket-based release needs a settle stamped strictly after the
+ *     hold's `at`. A hold set before its held branch has a ticket (`hold --until-landed`
  *     ahead of enqueue) is kept until its target lands or it expires, so the branch cannot land first once it queues.
  *   - stale (`HOLD_STALE branch=… age_h=…`, merge-queue-daemon `--status`): older than HOLD_STALE_MS while its target
  *     has no live (queued / in-flight) ticket and no live `kovo-dispatch` declares it.
@@ -13,7 +14,12 @@
  *     target is still queued, in flight, or declared by a live dispatcher is never expired.
  */
 import { LandedOnMainGitError, landedOnMain, spawnGitRun } from './landed-on-main.mts'
-import type { OperatorHold } from './merge-train-operator.mts'
+import {
+  type HoldViewTicket,
+  type OperatorHold,
+  settledAfter,
+  targetLandedSince,
+} from './merge-train-operator.mts'
 import {
   liveDispatchDeclares,
   liveDispatchOwners,
@@ -33,12 +39,7 @@ export type HoldVerdict =
   | { readonly kind: 'stale'; readonly ageH: number }
   | { readonly kind: 'expire'; readonly ageH: number }
 
-interface HoldTicket {
-  readonly branch: string
-  readonly state: string
-  /** Settle stamp while `landed` / `superseded` (merge-train-queue `settle`, merge-train-operator `applyDrop`). */
-  readonly updatedAt?: string | null
-}
+type HoldTicket = HoldViewTicket
 /** The host facts a hold verdict reads; the queue supplies git / process-table backed ones. */
 export interface HoldFacts {
   readonly nowMs: number
@@ -50,13 +51,6 @@ export interface HoldFacts {
 
 const LIVE_STATES = new Set(['queued', 'in_flight'])
 
-/** Was `t` settled strictly after the hold was set at `holdAt`? False when either stamp is missing / unparseable. */
-function settledAfter(t: HoldTicket, holdAt: string): boolean {
-  const settled = Date.parse(t.updatedAt ?? '')
-  const at = Date.parse(holdAt)
-  return Number.isFinite(settled) && Number.isFinite(at) && settled > at
-}
-
 /** The verdict for one hold over the queue's tickets (one ticket per branch). */
 export function holdVerdict(
   h: OperatorHold,
@@ -64,11 +58,21 @@ export function holdVerdict(
   facts: HoldFacts,
 ): HoldVerdict {
   const target = entries.find(e => e.branch === h.untilLanded)
-  if (target?.state === 'landed') return { kind: 'release', reason: 'until_landed' }
+  // Only a target landing stamped strictly after `h.at` releases: a ticket landed before the hold (an older round)
+  // says nothing about it, and neither does its tip on main (that round's own landing); an unknown stamp falls
+  // through to the git tip check below.
+  if (targetLandedSince(entries, h)) return { kind: 'release', reason: 'until_landed' }
   const targetLive = target !== undefined && LIVE_STATES.has(target.state)
+  const landedBeforeHold =
+    target?.state === 'landed' && Date.parse(target.updatedAt ?? '') <= Date.parse(h.at)
   // A tip on main is a landing only while no live dispatcher still works the target: a branch cut from main with no
   // commits yet is a strict ancestor of main as soon as anything else lands (pmr-1f50bf9159ad), never a landing.
-  if (!targetLive && facts.tipOnMain(h.untilLanded) && !facts.liveDispatcher(h.untilLanded))
+  if (
+    !targetLive &&
+    !landedBeforeHold &&
+    facts.tipOnMain(h.untilLanded) &&
+    !facts.liveDispatcher(h.untilLanded)
+  )
     return { kind: 'release', reason: 'until_landed' }
   const held = entries.find(e => e.branch === h.branch)
   // No ticket yet (a pre-ticket hold): keep it until the target lands or the hold expires below. A ticket settled

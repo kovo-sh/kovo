@@ -58,7 +58,7 @@ Write `<artifactDir>/trajectory-audit-<slug>.md` with:
 
 - **Convergence, splits & `HEAD`/history check:** summarize where seats converged across model families vs. where they split, flag any proposal already present on `HEAD` or previously rejected in `git log`, and state each viable bet's cheapest falsifier and `0.0%` clean-twin FP guardrail.
 
-Record the audit as open before emitting the card (unfenced in real message; `supersedes` any open `TRAJECTORY-AUDIT-*`; **NO `recommended` option**):
+Record the audit as open before emitting the card (unfenced in real message; `supersedes` any open `TRAJECTORY-AUDIT-*`; **no pivot option is `recommended`**):
 
 ```bash
 node scripts/next-council-gate.mjs --record-proposal \
@@ -69,14 +69,15 @@ Build the `<pino-action tag="TRAJECTORY-AUDIT-<N>">` card **directly from what t
 
 ```xml
 <pino-action tag="TRAJECTORY-AUDIT-<N>" question="<1-line summary of the audit finding and key strategic fork>">
-  <evidence>Lean: <take|hold|against> <option> — <one-line reason citing seat convergence></evidence>
+  <evidence>Lean: <take|hold|against> <option> — <one-line reason citing seat convergence>
+  BL check (Neon High <short-id>): cut …; kept …</evidence>
   <option key="a" title="<convergent bet #1, ≤60 chars>" lean="take|hold|against" before="<today>" after="<after>"><Convergent bet #1 (N/5 seats, families) — scope + cheapest falsifier (0.0% clean-twin FP invariant)></option>
   <option key="b" title="<split bet #2, ≤60 chars>" lean="take|hold|against" before="<today>" after="<after>"><Distinct split bet #2 if seats diverged (M/5 seats) — scope + cheapest falsifier></option>
   <option key="c" title="Stay the course; snooze audit 24h" lean="take|hold|against" before="<today>" after="<after>">Stay the course: resume the next-council slate and snooze trajectory-audit for 24h</option>
 </pino-action>
 ```
 
-_(Adjust option count `a`..`d` to the actual convergence/splits; never mark any option `recommended`.)_
+_(Adjust option count `a`..`d` to the actual convergence/splits; never mark a pivot option `recommended`; mark `Stay the course` `recommended` only when it is the `lean=take` option.)_
 
 **On answer:**
 

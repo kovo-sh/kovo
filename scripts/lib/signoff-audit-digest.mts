@@ -83,9 +83,19 @@ const isGauntletCase = (p: string): boolean =>
   !p.slice(GAUNTLET_CASES_DIR.length).includes('/') &&
   p.endsWith('.mts')
 
-let tsApi: typeof ts | undefined
-const loadTs = (): typeof ts =>
-  (tsApi ??= createRequire(import.meta.url)('typescript-v6') as typeof ts)
+type Unwrap = (e: ts.Expression) => ts.Expression
+let tsContext: { readonly api: typeof ts; readonly unwrap: Unwrap } | undefined
+/** `typescript-v6` + the shared wrapper peel, loaded once on first use and synchronously (light module imports). */
+const loadTsContext = (): { readonly api: typeof ts; readonly unwrap: Unwrap } => {
+  if (tsContext === undefined) {
+    const require = createRequire(import.meta.url)
+    const peel =
+      require('./ts-unwrap-expression.mts') as typeof import('./ts-unwrap-expression.mts')
+    tsContext = { api: require('typescript-v6') as typeof ts, unwrap: peel.unwrapExpression }
+  }
+  return tsContext
+}
+const loadTs = (): typeof ts => loadTsContext().api
 
 const scriptKindOf = (api: typeof ts, path: string): ts.ScriptKind =>
   path.endsWith('.tsx')
@@ -94,7 +104,10 @@ const scriptKindOf = (api: typeof ts, path: string): ts.ScriptKind =>
       ? api.ScriptKind.JS
       : api.ScriptKind.TS
 
-/** Every parked-test AST node in one file (1-based lines, source order); comments and string text never count. */
+/**
+ * Every parked-test AST node in one file (1-based lines, source order); comments and string text never count. A call
+ * argument is followed through `as const` / `satisfies` / parens, same-file variable bindings, spreads and `?:` branches.
+ */
 function parkedTestsIn(path: string, text: string): ParkedTest[] {
   if (!PARKED_PREFILTER.some(m => text.includes(m))) return []
   const api = loadTs()
@@ -105,34 +118,60 @@ function parkedTestsIn(path: string, text: string): ParkedTest[] {
     true,
     scriptKindOf(api, path),
   )
-  const hits: { pos: number; match: string }[] = []
+  const hits = new Map<number, string>()
   const propName = (n: ts.PropertyName): string | null =>
     api.isIdentifier(n) || api.isStringLiteral(n) ? n.text : null
+  // Same-file `const|let|var <name> = <expr>` bindings, so an options object bound to a variable is still seen.
+  const bindings = new Map<string, ts.Expression[]>()
+  const collect = (n: ts.Node): void => {
+    if (api.isVariableDeclaration(n) && api.isIdentifier(n.name) && n.initializer !== undefined)
+      bindings.set(n.name.text, [...(bindings.get(n.name.text) ?? []), n.initializer])
+    n.forEachChild(collect)
+  }
+  collect(sf)
+  /** Flags every `todo|skip` property an option expression can evaluate to (through wrappers, bindings, spreads). */
+  const { unwrap } = loadTsContext()
+  const inspectOptions = (wrapped: ts.Expression, seen: Set<ts.Node>): void => {
+    const e = unwrap(wrapped)
+    if (seen.has(e)) return
+    seen.add(e)
+    if (api.isConditionalExpression(e)) {
+      inspectOptions(e.whenTrue, seen)
+      return inspectOptions(e.whenFalse, seen)
+    }
+    if (api.isIdentifier(e)) {
+      for (const init of bindings.get(e.text) ?? []) inspectOptions(init, seen)
+      return
+    }
+    if (!api.isObjectLiteralExpression(e)) return
+    for (const p of e.properties) {
+      if (api.isSpreadAssignment(p)) {
+        inspectOptions(p.expression, seen)
+        continue
+      }
+      const name =
+        api.isPropertyAssignment(p) || api.isShorthandPropertyAssignment(p)
+          ? propName(p.name)
+          : null
+      if (name === null || !PARKED_NAMES.has(name)) continue
+      if (api.isPropertyAssignment(p) && p.initializer.kind === api.SyntaxKind.FalseKeyword)
+        continue
+      hits.set(p.getStart(sf), `{ ${name}:`)
+    }
+  }
   const visit = (n: ts.Node): void => {
     if (api.isCallExpression(n)) {
       const callee = n.expression
       if (api.isPropertyAccessExpression(callee) && PARKED_NAMES.has(callee.name.text))
-        hits.push({ pos: callee.name.getStart(sf), match: `.${callee.name.text}(` })
-      for (const arg of n.arguments) {
-        if (!api.isObjectLiteralExpression(arg)) continue
-        for (const p of arg.properties) {
-          const name =
-            api.isPropertyAssignment(p) || api.isShorthandPropertyAssignment(p)
-              ? propName(p.name)
-              : null
-          if (name === null || !PARKED_NAMES.has(name)) continue
-          if (api.isPropertyAssignment(p) && p.initializer.kind === api.SyntaxKind.FalseKeyword)
-            continue
-          hits.push({ pos: p.getStart(sf), match: `{ ${name}:` })
-        }
-      }
+        hits.set(callee.name.getStart(sf), `.${callee.name.text}(`)
+      for (const arg of n.arguments) inspectOptions(arg, new Set())
     }
     n.forEachChild(visit)
   }
   visit(sf)
-  return hits
-    .sort((a, b) => a.pos - b.pos)
-    .map(h => ({ path, line: sf.getLineAndCharacterOfPosition(h.pos).line + 1, match: h.match }))
+  return [...hits]
+    .sort(([a], [b]) => a - b)
+    .map(([pos, match]) => ({ path, line: sf.getLineAndCharacterOfPosition(pos).line + 1, match }))
 }
 
 /** The static module specifiers of one TS module (top-level import/export declarations and `import x = require()`). */

@@ -45,7 +45,10 @@ import { tierBCheck } from '../scripts/lib/clean-twin-tierb-axioms.mts'
 import {
   credentialOf,
   exchangeIndex,
+  identityOf,
   isExchange,
+  reissueAs,
+  sameActor,
   subjectRoot,
   type FuzzSubject,
 } from '../scripts/lib/clean-twin-subject.mts'
@@ -369,5 +372,78 @@ describe('Tier-B small-scope axiom check over the untouched kernel', () => {
       renamed.some(c => c.edit.startsWith('superstring-chain')),
       JSON.stringify(renamed),
     )
+  })
+})
+
+describe('clean-twin subject credential plane reuses the shared credential-header vocabulary', () => {
+  const owner = {
+    exchangeId: 'owner',
+    status: 200,
+    actorPersona: 'owner',
+    requestHeaders: { 'X-Api-Key': 'owner-key', Accept: 'application/json' },
+  }
+  const outsider = {
+    exchangeId: 'outsider',
+    status: 200,
+    requestHeaders: { 'Proxy-Authorization': 'Basic b3V0c2lkZXI=' },
+  }
+
+  test('an X-Api-Key-only exchange carries a non-empty identity', () => {
+    assert.deepEqual(credentialOf(owner), { 'X-Api-Key': 'owner-key' })
+    assert.notEqual(identityOf({ ...owner, actorPersona: undefined }), JSON.stringify([null, {}]))
+    assert.ok(
+      sameActor(
+        { ...owner, exchangeId: 'o2', actorPersona: undefined },
+        { ...owner, actorPersona: undefined },
+      ),
+    )
+  })
+
+  test('reissueAs drops the owner X-Api-Key and keeps non-credential headers', () => {
+    const next = reissueAs(owner, outsider)
+    assert.deepEqual(next.requestHeaders, {
+      Accept: 'application/json',
+      'Proxy-Authorization': 'Basic b3V0c2lkZXI=',
+    })
+    assert.equal('actorPersona' in next, false)
+    assert.equal(sameActor(next, owner), false)
+  })
+
+  test('only the shared vocabulary is the credential plane: broker-attested vault names and shaping headers stay out', () => {
+    const vault = {
+      exchangeId: 'a',
+      status: 200,
+      attestedAuthHeaders: ['persona-vault', 'x-csrf-token'],
+      requestHeaders: { 'persona-vault': 'kis-fp:a', 'x-csrf-token': 'c', 'X-Auth-Token': 't' },
+    }
+    assert.deepEqual(credentialOf(vault), { 'X-Auth-Token': 't' })
+    const next = reissueAs(vault, owner)
+    assert.deepEqual(next.requestHeaders, {
+      'persona-vault': 'kis-fp:a',
+      'x-csrf-token': 'c',
+      'X-Api-Key': 'owner-key',
+    })
+    assert.equal('attestedAuthHeaders' in next, false)
+  })
+
+  test('reissueAs re-keys the host-sealed custody with the header values, never keeps the old atoms', () => {
+    const custody = (who: string) => ({ kind: 'projected', custody: { personaHandle: who } })
+    const ex = { ...owner, attestedAuthHeaders: ['x-api-key'], wireAuthCustody: custody('owner') }
+    const as = {
+      exchangeId: 'b',
+      status: 200,
+      actorPersona: 'bob',
+      attestedAuthHeaders: ['authorization'],
+      wireAuthCustody: custody('bob'),
+      requestHeaders: { authorization: 'Bearer bob' },
+    }
+    const next = reissueAs(ex, as)
+    assert.deepEqual(next.requestHeaders, {
+      Accept: 'application/json',
+      authorization: 'Bearer bob',
+    })
+    assert.deepEqual(next.wireAuthCustody, custody('bob'))
+    assert.deepEqual(next.attestedAuthHeaders, ['authorization'])
+    assert.equal('wireAuthCustody' in reissueAs(ex, outsider), false)
   })
 })

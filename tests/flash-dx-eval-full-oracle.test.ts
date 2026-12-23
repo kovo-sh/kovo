@@ -15,7 +15,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { runChecks, strictTypeDiagnostics } from '../scripts/lib/flash-dx-eval-graders.mts'
+import {
+  runChecks,
+  sdkDeclarationDiagnostics,
+  strictTypeDiagnostics,
+} from '../scripts/lib/flash-dx-eval-graders.mts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
@@ -240,5 +244,13 @@ describe('flash-dx-eval graders: host routability + strict kovo.d.ts', () => {
   test('the rendered kovo.d.ts itself type-checks strict (declaration files are no longer skipped)', () => {
     assert.deepEqual(strictTypeDiagnostics('const n: number = 1\nvoid n'), [])
     assert.ok(strictTypeDiagnostics('const n: number = "x"').some(d => d.startsWith('script:')))
+  })
+
+  test('a semantic error inside kovo.d.ts is reported (the preflight skipLibCheck never hides it)', () => {
+    const broken = 'declare const kovo: { readonly n: number }\ndeclare const bad: MissingSdkType\n'
+    assert.deepEqual(sdkDeclarationDiagnostics(broken), [
+      "kovo.d.ts:2 Cannot find name 'MissingSdkType'.",
+    ])
+    assert.deepEqual(sdkDeclarationDiagnostics('declare const kovo: { readonly n: number }\n'), [])
   })
 })

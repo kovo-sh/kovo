@@ -537,10 +537,20 @@ function validatedCapsule(raw: unknown): KernelInputSnapshotV1 | null {
 }
 
 /** The store allocates the per-run `attemptIndex` atomically at insert time (never a process-memory counter). */
-export interface KisStoreLike { insertKernelInputSnapshot(row: KernelInputSnapshotInsert): KernelInputSnapshotRow }
+/**
+ * A run store's structured refusal of one capsule insert: its persisted bytes (post-CAS `snapshot_json` plus every
+ * externalized body new to the run) would cross the run's storage ceiling, so nothing of it is written.
+ */
+export interface KisRunStorageRefusal {
+  readonly refused: 'run_storage_ceiling_clipped'
+  readonly incomingBytes: number
+}
+export interface KisStoreLike {
+  insertKernelInputSnapshot(row: KernelInputSnapshotInsert): KernelInputSnapshotRow | KisRunStorageRefusal
+}
 export type SaveKernelInputSnapshotResult =
   | { readonly saved: true; readonly row: KernelInputSnapshotRow }
-  | { readonly saved: false; readonly reason: 'snapshot_over_cap'; readonly bytes: number }
+  | { readonly saved: false; readonly reason: 'snapshot_over_cap' | 'run_storage_ceiling_clipped'; readonly bytes: number }
 
 /** A credential the kernel ALREADY treats as masked (`credKey` -> no principal key): its own predicate, never drift. */
 const kernelMaskedCredential = (v: string): boolean =>
@@ -559,8 +569,9 @@ export function saveKernelInputSnapshot(
   store: KisStoreLike, snapshot: KernelInputSnapshotV1, at: { readonly runId: string },
 ): SaveKernelInputSnapshotResult {
   const clean = sanitizeKernelInputSnapshot(snapshot)
-  // c111 W0-B: every capsule persists as `kis-cas/v3` (large bodies once per run in `kis_exchanges`, each counted against
-  // the run's storage ceiling), so the per-capsule ceiling bounds the persisted post-CAS `snapshot_json` bytes.
+  // c111 W0-B: every capsule persists as `kis-cas/v3` (large bodies once per run in `kis_exchanges`), so the per-capsule
+  // ceiling bounds the persisted post-CAS `snapshot_json` bytes; the run store admits the capsule's full persisted bytes
+  // (JSON + bodies new to the run) against the run's storage ceiling BEFORE writing (`KisRunStorageRefusal`).
   const { tree, exchanges } = externalizeKisExchanges(recordKernelCall(clean))
   const snapshotJson = JSON.stringify({ ...(tree as Record<string, unknown>), codec: KIS_CAS_CODEC })
   const bytes = Buffer.byteLength(snapshotJson, 'utf8')
@@ -569,5 +580,6 @@ export function saveKernelInputSnapshot(
     runId: at.runId, oracle: clean.oracle, opId: clean.opId, outcome: clean.outcome,
     reasonCode: clean.reasonCode, snapshotJson, exchanges,
   })
+  if ('refused' in row) return { saved: false, reason: row.refused, bytes: row.incomingBytes }
   return { saved: true, row }
 }

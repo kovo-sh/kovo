@@ -164,7 +164,11 @@ const PERSONAS = new Map([
   ['member_2', persona('member')],
 ]) as unknown as Tier2JudgedSession['personas']
 
-async function fixture(t: TestContext, rows: readonly Row[]) {
+async function fixture(
+  t: TestContext,
+  rows: readonly Row[],
+  operatorDisposition: StoredVerificationLead['operatorDisposition'] = 'open',
+) {
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   const dir = mkdtempSync(join(tmpdir(), 'kovo-explore-handoff-'))
   const repo = join(dir, 'repo')
@@ -209,7 +213,7 @@ async function fixture(t: TestContext, rows: readonly Row[]) {
     evidence: {},
     attemptCount: 1,
     supersededByFindingId: null,
-    operatorDisposition: 'open',
+    operatorDisposition,
     operatorNote: null,
     createdAt: 0,
     updatedAt: 0,
@@ -251,7 +255,9 @@ async function fixture(t: TestContext, rows: readonly Row[]) {
   const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
   const recording = new Proxy(storage, {
     get(target, prop) {
-      if (prop === 'listVerificationLeadsForRun') return () => [lead]
+      if (prop === 'listVerificationLeadsForRun')
+        return (_runId: string, o: { disposition?: string } = {}) =>
+          o.disposition === undefined || o.disposition === lead.operatorDisposition ? [lead] : []
       if (prop === 'getExchange') return exchangeOf
       if (prop === 'findingsRepo') return findingsRepo
       if (prop === 'event')
@@ -335,6 +341,28 @@ describe('Judged pass: explore_unproved handoff', () => {
       !cases[0]!.includes('explore_unproved: no prove round'),
       'the host verdict text stays blind',
     )
+  })
+
+  test('an operator Re-verify keeps the lead a Judged slot; a dismissed lead is never argued', async t => {
+    const reverify = await fixture(t, [SERVED, REFUSED], 'reverify_requested')
+    const cases: string[] = []
+    const pass = startTier2JudgedPass(reverify.session, abstainingAttorney(cases))
+    assert.ok(pass !== null, 'a reverify_requested lead is never starved as no_open_leads')
+    await pass
+    assert.equal(
+      reverify.events.find(e => e.kind === 'policy.tier2_judged.started')?.detail.leads,
+      1,
+    )
+    assert.equal(cases.length, 1)
+
+    const dismissed = await fixture(t, [SERVED, REFUSED], 'dismissed')
+    const none: string[] = []
+    assert.equal(startTier2JudgedPass(dismissed.session, abstainingAttorney(none)), null)
+    assert.equal(
+      dismissed.events.find(e => e.kind === 'policy.tier2_judged.skipped')?.detail.reason,
+      'no_open_leads',
+    )
+    assert.equal(none.length, 0)
   })
 
   test('fails closed before any attorney call when no distinct-peer 401/403 is recorded', async t => {

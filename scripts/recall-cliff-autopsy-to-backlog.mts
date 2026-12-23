@@ -47,6 +47,7 @@ import {
 } from './lib/coord-backlog.mts'
 import type { AddAction, BacklogItem } from './lib/coord-backlog.mts'
 import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
+import { writeGeneratedBrief } from './lib/log-redact.mts'
 import { RECALL_FUNNEL_SNAPSHOT, readRecallFunnelSnapshot } from './recall-cliff-detector.mts'
 import type { RecallFunnelSnapshot } from './recall-cliff-detector.mts'
 import { WORKER_SELF_CHECK_VERIFICATION_LINE } from './lib/worker-self-check-contract.mts'
@@ -418,7 +419,7 @@ function runCycle(
     const { outcomes, briefs } = planCycle(read.snapshot, items, state, plan)
     let next = items
     for (const b of briefs) {
-      writeFileAtomic(b.path, b.text)
+      writeGeneratedBrief(b.path, b.text)
       const input = validateInput(
         {
           source: SOURCE,

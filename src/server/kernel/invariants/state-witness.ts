@@ -20,7 +20,12 @@
  */
 import type { CausalEdgeBinding, HostTranscriptEntry } from '../../composite-receipt.ts'
 import { isHttp2xx as is2xx } from '../fact-graph/predicates.ts'
-import { foldStatus, foldTranscriptEntryOutcome, outcomeIsOk } from '../support/typed-outcome.ts'
+import {
+  foldStatus,
+  foldTranscriptEntryOutcome,
+  isWholeOkStatus,
+  outcomeIsWholeOk,
+} from '../support/typed-outcome.ts'
 import { isReadMethod, routeFamily, stepReadsState } from '../../oracle-invariants.ts'
 import {
   evaluateOriginParity,
@@ -170,9 +175,13 @@ function wireRequest(e: {
   }
 }
 const isOk = is2xx
-/** C70-W1B: 2xx on the wire AND the typed outcome fold agrees (a 2xx protocol error / denial envelope never succeeded). */
+/**
+ * C70-W1B: 2xx on the wire AND the typed outcome fold agrees (a 2xx protocol error / denial envelope never succeeded).
+ * c60-5f5dd12640: whole-request only: a per-item `207` / `208` multi-status never succeeded (every reader is a credit,
+ * or reads `!succeeded` as a refusal that only adds a veto); "may have succeeded" vetoes keep the any-2xx `isOk`.
+ */
 const succeeded = (e: HydratableEntry): boolean =>
-  isOk(e.step.status) && outcomeIsOk(foldTranscriptEntryOutcome(e))
+  isWholeOkStatus(e.step.status) && outcomeIsWholeOk(foldTranscriptEntryOutcome(e))
 /** Exact authorization refusal (never an unauthenticated bounce: a refresh after one lifts nothing). */
 const isForbidden = (status: number | null | undefined): boolean =>
   foldStatus(status).kind === 'forbidden'
@@ -1475,7 +1484,8 @@ export function isDistinctCrossRouteExportReadback(
   // C60: an unread request body may be a read-only query: the undeclared-hop veto stands (fail closed).
   const w = wireRequest(rb),
     reads = w === UNREAD || stepReadsState({ method: rb.step.method.trim(), requestJson: w.json })
-  if (typeof st !== 'number' || st < 200 || st >= 300 || !reads) return false
+  // Veto polarity: any 2xx (a per-item `207` / `208` included); `Math.floor` keeps the raw-range reading of a fraction.
+  if (typeof st !== 'number' || !isOk(Math.floor(st)) || !reads) return false
   const rbSegs = pathSegmentsOf(rb)
   if (requireExportShape && !isExportShaped(rbSegs)) return false
   // QA c60-d04255e722: no authoritative terminal exchange anchors no same-resource readback; fail closed.

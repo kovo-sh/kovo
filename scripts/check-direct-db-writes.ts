@@ -66,7 +66,7 @@ export const BASELINE_DIRECT_DB_WRITES: Readonly<Record<string, number>> = Objec
 })
 
 /**
- * Per-file monotone baseline of raw SQL write calls (`client|db.prepare/exec` with a literal write
+ * Per-file monotone baseline of raw SQL write calls (`<any>.prepare/exec` with a literal write
  * statement) outside store-owned files, measured on `main` at W0-A landing. Counts may only go DOWN.
  */
 export const BASELINE_RAW_SQL_WRITES: Readonly<Record<string, number>> = Object.freeze({
@@ -96,7 +96,11 @@ export const BASELINE_DYNAMIC_SQL_CALLS: Readonly<Record<string, number>> = Obje
   'src/server/storage/storage-maintenance.ts': 2,
 })
 
-/** Receivers treated as raw SQLite handles for `prepare` / `exec` (`client`, `db`, `this.client`, `x.db!`). */
+/**
+ * Receivers treated as raw SQLite handles for DYNAMIC `prepare` / `exec` arguments only (`client`, `db`, `this.client`,
+ * `x.db!`): a non-literal `.exec(x)` on any other receiver is overwhelmingly `RegExp#exec`. A LITERAL write statement
+ * is classified by its SQL text on every receiver (`sqlite.prepare('INSERT ...')` counts), never by the handle's name.
+ */
 const RAW_SQL_RECEIVER_NAMES = new Set(['client', 'db'])
 const SQL_WRITE_STATEMENT_RE = /^(?:INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER)\b/i
 const SQL_CTE_WRITE_RE = /^WITH\b[\s\S]*\b(?:INSERT|UPDATE|DELETE|REPLACE)\b/i
@@ -331,15 +335,15 @@ function scanFileDbWriteHits(rel: string, sourceText: string): FileSyntaxScan {
           }
         }
 
-        // 3. Raw SQL write / dynamic-SQL calls on a raw SQLite handle (`client` / `db`).
+        // 3. Literal SQL writes on ANY receiver; dynamic-SQL calls on a raw SQLite handle (`client` / `db`).
         const receiverName = rawSqlReceiverName(receiver)
-        if (!isFindingsWrite && firstArg && receiverName && RAW_SQL_RECEIVER_NAMES.has(receiverName)) {
-          const sql = literalSqlText(firstArg)
-          const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
-          const method = `${receiverName}.${methodName}`
-          if (sql === null) {
-            hits.push({ file: rel, line, kind: 'raw_sql_dynamic', method, target: '<dynamic>' })
-          } else if (isSqlWriteStatement(sql)) {
+        const sql = firstArg ? literalSqlText(firstArg) : null
+        const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+        const method = `${receiverName ?? unwrapExpression(receiver).getText(sf)}.${methodName}`
+        if (!isFindingsWrite && firstArg && sql === null && receiverName && RAW_SQL_RECEIVER_NAMES.has(receiverName)) {
+          hits.push({ file: rel, line, kind: 'raw_sql_dynamic', method, target: '<dynamic>' })
+        } else if (!isFindingsWrite && sql !== null) {
+          if (isSqlWriteStatement(sql)) {
             const target = sql.trim().split(/\s+/).slice(0, 2).join(' ').toUpperCase().slice(0, 40)
             hits.push({ file: rel, line, kind: 'raw_sql_write', method, target })
           }
@@ -420,7 +424,7 @@ export function scanDirectDbWrites(rootDir: string, options: DirectDbWriteScanOp
     regressions.push(formatCountRegression('Direct Drizzle write', v))
   }
   for (const v of evaluateAliasedCountBaseline(rawSqlWriteCountsByFile, rawSqlWriteBaseline, ledger)) {
-    regressions.push(`${formatCountRegression('Raw SQL write (client/db.prepare|exec)', v)} — route writes through store-*.ts`)
+    regressions.push(`${formatCountRegression('Raw SQL write (.prepare|.exec)', v)} — route writes through store-*.ts`)
   }
   for (const v of evaluateAliasedCountBaseline(dynamicSqlCountsByFile, dynamicSqlBaseline, ledger)) {
     regressions.push(`${formatCountRegression('Dynamic (non-literal) raw SQL', v)} — use literal SQL or a store-*.ts method`)

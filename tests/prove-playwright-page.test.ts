@@ -36,6 +36,8 @@ interface Fake {
   readonly pages: ScopedLivePage[]
   /** Each root lease's host action transcript (`navCustody.recordAction`), in open order. */
   readonly transcripts?: string[][]
+  /** Wall-clock delay before `openLivePage` resolves, so a waiter must survive real macrotasks. */
+  readonly openDelayMs?: number
 }
 
 function fakeResponse(url: string, body: string, method = 'GET'): ScopedLiveResponse {
@@ -193,6 +195,7 @@ function fakeRuntime(fake: Fake): ScopedBrowserRuntime {
     runSession: unused,
     openLivePage: async (persona, opts) => {
       opts.signal.throwIfAborted()
+      if (fake.openDelayMs !== undefined) await new Promise(r => setTimeout(r, fake.openDelayMs))
       fake.log.push(`open ${persona}`)
       const actions: string[] = []
       fake.transcripts?.push(actions)
@@ -269,6 +272,20 @@ describe('user.newPage(): live Playwright pages bound to a kovo.users persona', 
       'close alice',
       'close bob',
     ])
+  })
+
+  it('treats waitForEvent("page", { timeout: 0 }) as no timeout, as Playwright does', async () => {
+    const fake: Fake = { log: [], pages: [], openDelayMs: 30 }
+    const out = await host(fake).runExploreScript({
+      timeoutMs: 4_000,
+      script: `
+        const { owner } = kovo.users
+        const waited = owner.waitForEvent('page', { timeout: 0 })
+        const page = await owner.newPage()
+        return (await waited) === page`,
+    })
+    assert.equal(out.ok, true, JSON.stringify(out.error))
+    assert.equal(out.returnValue, true)
   })
 
   it('delegates chainable locators and page calls straight to the live port', async () => {

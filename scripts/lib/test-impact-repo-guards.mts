@@ -5,11 +5,12 @@
  * directories and concrete subprocess entrypoints supply edges to the selector. Repository walks and unresolved
  * effects rooted in the repository keep a test always-on. Imported test helpers are analyzed at module load and
  * at their reachable calls with folded arguments. Runtime fixture paths that have no repo anchor do not
- * count. Results are cached per test in ONE per-host file, `${KOVO_CACHE_DIR:-~/.cache/kovo}/test-impact-repo-guards.json`
- * (the host cache dir the test-slot / bundle / burst-gate caches share), shared by every worktree and gate scratch tree:
- * an entry is keyed by the root-relative content hash of every file the analysis read, so it is valid in any tree
- * where those bytes match. The whole file is versioned by the guard analyser's code (`guardAnalyzerId`: this module,
- * the guard-logic leaves, the TypeScript parser version); writes merge into the latest file and publish by same-directory rename, so concurrent
+ * count. Results are cached per test in one per-host file PER guard analyser version (`guardAnalyzerId`: this module,
+ * the guard-logic leaves, the TypeScript parser version), `${KOVO_CACHE_DIR:-~/.cache/kovo}/test-impact-repo-guards/
+ * <analyzer>.json` (`test-impact-repo-guards-cache.mts`: the most recently used few are kept, so a branch editing
+ * guard logic never evicts main's), shared by every worktree and gate scratch tree: an entry is keyed by the
+ * root-relative content hash of every file the analysis read, so it is valid in any tree where those bytes match.
+ * Writes merge into the latest file and publish by same-directory rename, so concurrent
  * gates never see a torn file (a lost race only costs the loser's entries a later re-derive). Stale tests derive in a
  * fault-isolated child (`test-impact-repo-guards-derive.mts`) fanned out over at most the gate's fast-test job count
  * (`resolveFastTestJobs`: `KOVO_FAST_TEST_JOBS`, else the runner's adaptive default), never one thread per core. A
@@ -19,14 +20,12 @@
  * their total recorded time from `scripts/fast-test-timings.json`.
  */
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { isBuiltin } from 'node:module'
-import { homedir } from 'node:os'
-import { join, posix, resolve as resolvePath } from 'node:path'
+import { posix, resolve as resolvePath } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isMainThread, parentPort, workerData } from 'node:worker_threads'
 import ts from 'typescript-v6'
-import { atomicWriteJsonSync } from './atomic-json.mts'
 import { resolveFastTestJobs } from './preflight-test-select.ts'
 import {
   deriveOutOfProcess,
@@ -52,8 +51,13 @@ import {
   type LocOrigin,
   type RepoLoc,
 } from './test-impact-guard-rules.mts'
-import { isCodeFile } from './test-impact-graph.ts'
+import { isCodeFile } from './test-impact-code-file.mts'
 import { guardAnalyzerId } from './test-impact-repo-guards-analyzer.mts'
+import {
+  readRepoGuardCache,
+  repoGuardCachePath,
+  writeRepoGuardCache,
+} from './test-impact-repo-guards-cache.mts'
 import {
   assembleRepoGuardScan,
   changedScanInputs,
@@ -103,7 +107,6 @@ function addEdge(out: Effects, path: string, kind: EdgeKind): void {
 type Env = ReadonlyMap<ts.ParameterDeclaration, Value>
 type NodeApi = { readonly module: 'fs' | 'child_process'; readonly name: string }
 
-const CACHE_FILE = 'test-impact-repo-guards.json'
 /** This module's checkout: its guard-analyser code is the cache version key (`guardAnalyzerId`). */
 const SELF_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const TIMINGS_REL = 'scripts/fast-test-timings.json'
@@ -585,11 +588,6 @@ class GuardScan {
   }
 }
 
-interface CacheFile {
-  readonly analyzer: string
-  readonly tests: Readonly<Record<string, CacheEntry>>
-}
-
 type Derived = Record<string, CacheEntry>
 
 /** Derives each test in turn, reporting its start and result; an analysis that throws fails that test alone. */
@@ -613,18 +611,6 @@ function deriveInThread(
 
 type ProcEnv = Readonly<Record<string, string | undefined>>
 
-/** The per-host cache file: `${KOVO_CACHE_DIR:-$HOME/.cache/kovo}/test-impact-repo-guards.json`. */
-function repoGuardCachePath(env: ProcEnv = process.env): string {
-  const dir = env.KOVO_CACHE_DIR?.trim() || join(env.HOME?.trim() || homedir(), '.cache', 'kovo')
-  return resolvePath(dir, CACHE_FILE)
-}
-
-function readCache(path: string, analyzer: string): Readonly<Record<string, CacheEntry>> {
-  if (!existsSync(path)) return {}
-  const file = JSON.parse(readFileSync(path, 'utf8')) as CacheFile
-  return file.analyzer === analyzer ? file.tests : {}
-}
-
 /**
  * Which recorded `inputs` no longer hold in the tree at `root` (empty: a scan there returns the same result, given
  * the same analyser code). Names `universe`, `unversioned`, or each changed `src:` / `kind:` dependency key.
@@ -644,8 +630,8 @@ function guardEntries(
 ): { readonly entries: Derived; readonly cache: RepoGuardScan['cache'] } {
   const analyzer = guardAnalyzerId(SELF_ROOT)
   if (analyzer.kind === 'bypass') throw new Error(`test-impact-repo-guards: ${analyzer.reason}`)
-  const cachePath = repoGuardCachePath(env)
-  const prior = readCache(cachePath, analyzer.id)
+  const cachePath = repoGuardCachePath(analyzer.id, env)
+  const prior = readRepoGuardCache(cachePath, analyzer.id)
   // Validation hashes raw text (one read per file per call); only a stale or new test is re-derived.
   const sigOf = depSigReader(root)
   const valid = (entry: CacheEntry): boolean =>
@@ -684,13 +670,9 @@ function guardEntries(
           )
       }
     }
-    // Merge into the LATEST file (another gate may have published since `prior` was read): other trees' entries
-    // stay, so a fixture repo or a sibling worktree never evicts this host's warm set.
-    mkdirSync(resolvePath(cachePath, '..'), { recursive: true })
-    atomicWriteJsonSync(cachePath, {
-      analyzer: analyzer.id,
-      tests: { ...readCache(cachePath, analyzer.id), ...derived },
-    } satisfies CacheFile)
+    // Merged into the LATEST file: other trees' entries stay, so a fixture repo or a sibling worktree never evicts
+    // this host's warm set.
+    writeRepoGuardCache(cachePath, analyzer.id, derived)
   }
   const cache = { path: cachePath, hits: tests.length - stale.length, misses: stale.length, failed }
   return { entries, cache }

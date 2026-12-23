@@ -1,0 +1,165 @@
+/**
+ * What became of a red run's handed-off heal. `enqueued` only hands the heal branch to the merge train: the train may
+ * still reject it (gate FAIL -> ticket `failed`, operator drop -> `superseded`). Counting `enqueued` as landed made a
+ * rejected heal short-circuit every later tick to NOOP_HEAL_LANDED, so red main was never re-healed or escalated.
+ *
+ * Landed means the heal branch landed on `origin/<branch>` past the failed head (`landedOnMain`, the one landing
+ * primitive: own commits, revert-aware, or the train's MERGED record of that exact tip). Otherwise the train's ticket
+ * for the heal branch decides: a live ticket (queued / in_flight, or `landed` on the train with the push not fetched
+ * yet) is still in flight; any other state, or no ticket at all, is rejected and the run heals on. An unreadable queue
+ * is a fault: no verdict, never a second dispatch over a heal that may still land.
+ */
+import { MERGE_TRAIN_QUEUE_CLI } from './ci-heal-enqueue.mts'
+import { type LandingRecord, landedOnMain, spawnGitRun } from './landed-on-main.mts'
+
+interface ExecResult {
+  readonly code: number
+  readonly stdout: string
+  readonly stderr?: string
+}
+type Exec = (cmd: string, args: string[], opts?: { cwd: string; maxBuffer?: number }) => ExecResult
+
+interface HandedAttempt {
+  readonly outcome: string
+  readonly stream?: unknown
+  readonly sha?: unknown
+}
+interface HandedRun {
+  readonly attempts?: readonly HandedAttempt[]
+  readonly ownedFix?: { readonly status: string; readonly stream: string; readonly sha?: unknown }
+}
+
+/** One handed-off heal: its branch and (when recorded) the exact sha handed to the train. */
+interface Handoff {
+  readonly branch: string
+  readonly sha: string | null
+}
+
+export interface TrainTicketFate {
+  readonly branch: string
+  readonly sha: string | null
+  readonly state: string | null
+  readonly status: string | null
+}
+
+export type HealHandoffFate =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'landed'; readonly via: string; readonly branch: string }
+  | { readonly kind: 'in_train'; readonly ticket: TrainTicketFate }
+  | { readonly kind: 'rejected'; readonly tickets: readonly TrainTicketFate[] }
+  | { readonly kind: 'fault'; readonly detail: string }
+
+const SHA_RE = /^[0-9a-f]{40}$/
+const IN_TRAIN = new Set(['queued', 'in_flight', 'landed'])
+
+const shaOf = (v: unknown): string | null => (typeof v === 'string' && SHA_RE.test(v) ? v : null)
+
+function handoffsOf(rs: HandedRun | undefined): {
+  merged: string | null
+  enqueued: Handoff[]
+} {
+  let merged: string | null = null
+  const enqueued: Handoff[] = []
+  const add = (outcome: string, stream: unknown, sha: unknown) => {
+    if (typeof stream !== 'string' || !stream) return
+    const branch = `agents/${stream}`
+    if (outcome === 'merged') merged ??= branch
+    else if (outcome === 'enqueued') enqueued.push({ branch, sha: shaOf(sha) })
+  }
+  for (const a of rs?.attempts ?? []) add(a.outcome, a.stream, a.sha)
+  if (rs?.ownedFix) add(rs.ownedFix.status, rs.ownedFix.stream, rs.ownedFix.sha)
+  return { merged, enqueued }
+}
+
+interface QueueEntry {
+  readonly branch?: unknown
+  readonly sha?: unknown
+  readonly state?: unknown
+  readonly status?: unknown
+}
+
+/** The queue `status` CLI's last stdout line is the queue JSON document (`{ schema, entries }`). */
+function readEntries(r: ExecResult): QueueEntry[] | string {
+  if (r.code !== 0) {
+    const tail = `${r.stderr ?? ''}`.trim().split('\n').at(-1) ?? ''
+    return `merge-train status exit ${r.code}${tail ? `: ${tail}` : ''}`
+  }
+  const last = r.stdout.trim().split('\n').at(-1) ?? ''
+  let doc: unknown
+  try {
+    doc = JSON.parse(last)
+  } catch (err) {
+    return `merge-train status: unparsable queue document (${(err as Error).message})`
+  }
+  const entries = (doc as { entries?: unknown } | null)?.entries
+  return Array.isArray(entries)
+    ? (entries as QueueEntry[])
+    : 'merge-train status: queue document has no entries array'
+}
+
+/** Train-recorded MERGED landings (`readTrainLandingRecords` semantics, read through the `status` CLI). */
+const landingRecordsOf = (entries: readonly QueueEntry[]): LandingRecord[] =>
+  entries.flatMap(e =>
+    e?.state === 'landed' && e.status === 'MERGED' && typeof e.branch === 'string' && shaOf(e.sha)
+      ? [{ branch: e.branch, sha: e.sha as string }]
+      : [],
+  )
+
+function ticketFor(entries: readonly QueueEntry[], h: Handoff): TrainTicketFate {
+  const mine = entries.filter(e => e?.branch === h.branch && (h.sha === null || e.sha === h.sha))
+  const e = mine.at(-1)
+  const str = (v: unknown) => (typeof v === 'string' ? v : null)
+  return { branch: h.branch, sha: h.sha, state: str(e?.state), status: str(e?.status) }
+}
+
+/**
+ * Resolve the fate of `rs`'s handed-off heals. `failedHead` is the red run's head sha, the heal branches' launch base:
+ * a tip it already contains never counts as landed (an empty heal branch is not a fix).
+ */
+export function healHandoffFate({
+  exec,
+  root,
+  branch,
+  failedHead,
+  rs,
+}: {
+  exec: Exec
+  root: string
+  branch: string
+  failedHead: string
+  rs: HandedRun | undefined
+}): HealHandoffFate {
+  const { merged, enqueued } = handoffsOf(rs)
+  if (merged) return { kind: 'landed', via: 'merged', branch: merged }
+  if (enqueued.length === 0) return { kind: 'none' }
+  const read = readEntries(
+    exec('node', [MERGE_TRAIN_QUEUE_CLI, 'status'], { cwd: root, maxBuffer: 8 * 1024 * 1024 }),
+  )
+  if (typeof read === 'string') return { kind: 'fault', detail: read }
+  if (SHA_RE.test(failedHead)) {
+    const landingRecords = landingRecordsOf(read)
+    for (const b of new Set(enqueued.map(h => h.branch))) {
+      let v: ReturnType<typeof landedOnMain>
+      try {
+        v = landedOnMain(
+          {
+            branch: b,
+            tipRefs: [`refs/heads/${b}`],
+            mainRefs: [`refs/remotes/origin/${branch}`],
+            landingRecords,
+            witnessedTip: null,
+            freshness: { kind: 'past-base', base: failedHead },
+          },
+          spawnGitRun(root),
+        )
+      } catch (err) {
+        return { kind: 'fault', detail: `landedOnMain ${b}: ${(err as Error).message}` }
+      }
+      // `main_absent` (origin/<branch> unresolvable) judges nothing landed: the ticket decides.
+      if (v.kind === 'landed') return { kind: 'landed', via: v.via, branch: b }
+    }
+  }
+  const tickets = enqueued.map(h => ticketFor(read, h))
+  const live = tickets.find(t => t.state !== null && IN_TRAIN.has(t.state))
+  return live ? { kind: 'in_train', ticket: live } : { kind: 'rejected', tickets }
+}

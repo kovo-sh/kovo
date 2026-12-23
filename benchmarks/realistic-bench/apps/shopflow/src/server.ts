@@ -1,6 +1,6 @@
 // Materialized entrypoint. Builds the application context (database + schema + fixtures + router),
-// registers the common feature modules, dynamically loads the per-feature modules listed in
-// modules.json, serves the SPA and starts listening on loopback.
+// registers the common feature modules, dynamically loads the per-feature modules the host passes
+// in, serves the SPA and starts listening on loopback.
 import { buildContext } from './context.ts'
 import type { AppContext } from './context.ts'
 import type { VariantPlan } from '../../../lib/types.ts'
@@ -19,6 +19,7 @@ export interface StartServerOpts {
   monitors?: MonitorSet
   uiDir: string
   oobCallbackPorts?: number[]
+  modules: string[] // feature module files to mount, relative to this directory
 }
 export interface RunningServer {
   origin: string
@@ -30,14 +31,7 @@ export async function startServer(opts: StartServerOpts): Promise<RunningServer>
 
   // Mount the per-feature site modules first so a mounted site owns its route key; the shared feature
   // modules below then supply safe defaults for every route no mounted site has already claimed.
-  let modules: string[] = []
-  try {
-    const url = new URL('modules.json', import.meta.url).href
-    modules = ((await import(url, { with: { type: 'json' } })) as { default: string[] }).default
-  } catch {
-    modules = []
-  }
-  for (const rel of modules) {
+  for (const rel of opts.modules) {
     const mod = (await import(new URL(rel, import.meta.url).href)) as {
       default?: (app: AppContext) => void
       register?: (app: AppContext) => void

@@ -9,7 +9,7 @@ description: >-
 
 # Bitter-Lesson Factory
 
-Reusable loop that ranks the largest guess-based heuristic cluster and replaces it with a universal host primitive. Link and follow the owning docs rather than restating their rules.
+Reusable loop that ranks the largest guess-based heuristic cluster and replaces it with a universal host primitive.
 
 ## Procedure
 

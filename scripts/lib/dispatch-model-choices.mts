@@ -12,7 +12,8 @@ import { OPENCODE_TIER, OPUS56_MODEL } from './kovo-dispatch-escalation.mts'
 
 /**
  * Claude-backed aliases: the only models that may touch kernel files (R3-05) or take a Claude `--effort`. `opus-56`
- * takes an effort but never a kernel / review lane (validateDispatchJobs refuses it: OPUS56_LANE_REFUSED).
+ * takes an effort but never a kernel / review lane (opus56LaneProblem refuses it in validateDispatchJobs and in
+ * wave-launch-job plans alike: OPUS56_LANE_REFUSED).
  */
 export const CLAUDE_DISPATCH_MODELS: readonly string[] = Object.freeze([
   'opus',

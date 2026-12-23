@@ -18,17 +18,9 @@
 
 H1 and H3 run inline (`$0`, ~1s).
 
-1. **H1 — Byte budget & single-read telemetry:** `node scripts/check-agents-md-size.ts` fails closed above **22528 bytes** (the snippet below flags `warn >= 21000`); `node scripts/check-skill-read-limits.ts --json` flags any skill doc approaching `46,080 B / 800 L`.
+1. **H1 — Byte budget & single-read telemetry:** `node scripts/check-agents-md-size.ts --json` (fails closed above **22528 bytes**; treat `bytes >= 21000` as warn) and `node scripts/check-skill-read-limits.ts --json` (per-file `bytes`/`lines` for `.agents/{skills,room-skills,rules}/**`; limit `46,080 B / 800 L`).
 
-   ```bash
-   node -e 'const fs=require("fs"),b=fs.statSync("AGENTS.md").size;
-   console.log(JSON.stringify({agentsMd:b,cap:22528,headroom:22528-b,warn:b>=21000,over:b>22528,
-     rules:Object.fromEntries(fs.globSync(".agents/rules/*.md").map(f=>[f.slice(14),fs.statSync(f).size])),
-     skills:Object.fromEntries(fs.globSync(".agents/skills/**/*.md").map(f=>[f.slice(15),fs.statSync(f).size])),
-     roomSkills:Object.fromEntries(fs.globSync(".agents/room-skills/**/*.md").map(f=>[f.slice(20),fs.statSync(f).size]))}))'
-   ```
-
-   `over` = diet branch first; `warn` = propose a net-negative `AGENTS.md` diet; >15% week-over-week skill growth without a new playbook/stage → H2 lens pass.
+   Over the cap (`ok: false`) = diet branch first; warn = propose a net-negative `AGENTS.md` diet; >15% week-over-week skill growth without a new playbook/stage → H2 lens pass.
 
 2. **H2 — Single source of truth:**
    - `AGENTS.md`: universal worker one-liners + links (plus test-pinned R3-05 summary).

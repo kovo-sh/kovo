@@ -16,7 +16,7 @@ console.log(JSON.stringify({runningWorkers:r.length,mergeReady:q,mainRed:red,p0O
 ```
 
 - **Busy** = any of: `runningWorkers > 0` on a P0 or release stream, `mergeReady > 0`, `mainRed`, or an open P0 / release item in the curated (non-AUTO) part of `priorities.md`. When busy, **defer Playbook B, deep lenses, and fix dispatch to the next 06:00**. Always run the nightly `$0` A–G checks and write their log lines. Never queue hygiene branches ahead of P0 merges or consume P0 merge bandwidth.
-- **Never touch** `src/server/kernel/*`, any confirmation-kernel file (`scripts/kernel-manifest.json`), or the telemetry privacy surface (`src/server/orchestration/telemetry/*`, `tests/telemetry-privacy.test.ts`). Record flagged items in the ledger as `kernel-review-needed` or `telemetry-owner-needed` and leave the code alone (Playbook I kernel splits ARE the R3-05 lane: `--kernel-review`).
+- **Never touch** `src/server/kernel/*`, any confirmation-kernel file (`scripts/kernel-manifest.json`), or the telemetry privacy surface (every glob in [`telemetry-privacy.md`](../../rules/telemetry-privacy.md), including `Dockerfile*`). Record flagged items in the ledger as `kernel-review-needed` or `telemetry-owner-needed` and leave the code alone (Playbook I kernel splits ARE the R3-05 lane: `--kernel-review`).
 - Every change lands through the merge train (`kovo-dispatch.mjs` auto-merge, lane P3); never push, never touch `main` directly.
 
 ## Playbook A — Telemetry-grounded velocity retro (daily)
@@ -36,7 +36,7 @@ const Wall=Object.values(JSON.parse(fs.readFileSync(path.join(S,'worker-registry
 const W=Wall.filter(w=>w.mode!=='ops'),opsN=Wall.length-W.length;
 const dur=W.map(w=>(Date.parse(w.finishedAt)-Date.parse(w.startedAt))/6e4),p50=q(dur,.5),p90=q(dur,.9);
 const e42=W.filter(w=>w.exitCode===42).length;
-const D=path.join(S,'merge-logs'),runs=[];
+const D=path.join(process.env.KOVO_GATE_STATE_DIR||path.join(require('os').homedir(),'.config/kovo'),'merge-logs'),runs=[];
 for(const f of fs.existsSync(D)?fs.readdirSync(D):[]){const st=fs.statSync(path.join(D,f));if(!st.isFile()||st.mtimeMs<T0)continue;
   const L=fs.readFileSync(path.join(D,f),'utf8').split('\n').filter(l=>/^(worker-gate|run-fast-tests|run-static-checks): (PASS|FAIL)/.test(l));
   const g=L.find(l=>l.startsWith('worker-gate:'));
@@ -88,8 +88,8 @@ Static `FAIL-FAST` guards are deterministic worker errors, not flakes: count the
 
 Run `node scripts/velocity-gate.mjs --json` (default `--window-hours 6`; `--window-hours 24` in daily retro) in Playbook A and in the 6h Velocity Kaizen cron (`0 */6 * * *`). Reads only structured telemetry (missing telemetry = `sampleCount: 0`, green):
 
-- `merge_median_sec`: `>= 3` merges and median `elapsed` `> 75s`.
-- `merge_bounce_rate`: `>= 4` merges and `GATE_FAILED`/`BASE_MOVED`/`CONFLICT` share `> 0.20`.
+- `merge_median_sec`: `>= 3` landings and median claim→land (settled merge-train tickets; legacy `merge-stream` `elapsed=` lines) `> 75s`.
+- `merge_bounce_rate`: `>= 4` decided attempts and `BOUNCE_STATUSES` share (`scripts/lib/merge-status.mts`) `> 0.20`.
 - `red_lock_stall_min`: `main-red.lock` held (+ GHA `timed_out` minutes unless `--skip-gh`) `> 10m`.
 - `pool_saturation_rate`: `>= 4` worker logs and `POOL_WAIT`/`POOL_FLOOR` share `> 0.30`.
 - `slow_fast_test_sec`: slowest fast-test file `> 15s` (excludes `// @isolated`, `tests/ui/`, `allowSlow`).
@@ -170,7 +170,7 @@ Run only when Step 0 is not busy and `main` is green (`main-red.lock` clear, las
 3. **C3 — New flakes within 24h (daily):**
 
    ```bash
-   node -e 'const fs=require("fs"),p=require("path"),os=require("os");const D=p.join(process.env.KOVO_STATE_DIR||p.join(os.homedir(),".config/kovo"),"merge-logs"),T0=Date.now()-864e5,c={};
+   node -e 'const fs=require("fs"),p=require("path"),os=require("os");const D=p.join(process.env.KOVO_GATE_STATE_DIR||p.join(os.homedir(),".config/kovo"),"merge-logs"),T0=Date.now()-864e5,c={};
    for(const f of fs.readdirSync(D)){const st=fs.statSync(p.join(D,f));if(st.mtimeMs<T0)continue;
    for(const m of fs.readFileSync(p.join(D,f),"utf8").matchAll(/^\s+FAIL (tests\/[\w./-]+\.test\.ts)/gm))c[m[1]]=(c[m[1]]||0)+1}
    console.log(JSON.stringify(c))'
@@ -188,7 +188,7 @@ Tighten baselines removal-only on one `agents/ratchet-<date>` branch after delet
 - `scripts/unwired-baseline.json`: `node scripts/check-unwired.ts --write-baseline` (entry count drops; `check-unwired.ts` green).
 - `scripts/check-empty-catch.ts` `BASELINE_EMPTY_CATCH_BY_FILE`: lower per-file counts to retired counts printed by `node scripts/check-empty-catch.ts`; drop zeroed keys (`BASELINE_EMPTY_CATCH_TOTAL` drops; check green).
 
-Never raise a count or add an entry here (`--allow-add-with-ticket` belongs to feature streams). Record moved files in `scripts/path-moves.json`. Log before/after totals; validate with `bash scripts/worker-gate.sh --preflight`.
+Never raise a count or add an entry here (`--allow-add-with-ticket` belongs to feature streams). Record moved files as a `scripts/path-moves.d/<slug>.json` drop-in. Log before/after totals; validate with `bash scripts/worker-gate.sh --preflight`.
 
 ## Playbook E — Prompt ↔ runtime ↔ skill drift audit
 
@@ -218,7 +218,7 @@ Dry-run first, print counts only, then delete (never touch live work):
 ## Playbook G — Warm-farm & `$0`-cassette freshness (daily)
 
 1. **Warm farm healthy:** `foundry/scripts/warm-oss-farm.sh status --json` on each headless node per `~/.config/kovo/warm-farm-topology.json` (`appToNode`, `<= maxStandingContainers`). Down/unhealthy target → one `warm-oss-farm.sh up --targets <app>` retry, then `reset --target <app>`; second failure → card.
-2. **`kovo:local-dev` matches `origin/main`:** after `git fetch origin main`, compare `docker image inspect kovo:local-dev --format '{{.Created}}'` on `kovo-worker-1` vs `git log -1 --format=%cI origin/main -- src worker Dockerfile package.json package-lock.json`. If older, sync with `~/foundry/scripts/remote-lab-exec.sh --host kovo-worker-1 --sync-repo` and rebuild via `--local-images` (never pull GHCR for dev).
+2. **`kovo:local-dev` matches `origin/main`:** after `git fetch origin main`, compare `docker image inspect kovo:local-dev --format '{{.Created}}'` on each warm-farm node (`~/.config/kovo/warm-farm-topology.json`, as in G1) vs `git log -1 --format=%cI origin/main -- src worker Dockerfile package.json package-lock.json`. If older, sync with `~/foundry/scripts/remote-lab-exec.sh --host <node> --sync-repo` and rebuild via `--local-images` (never pull GHCR for dev).
 3. **Committed cassettes green in `$0` playback:** `node --test tests/sim/v9-cassette-replay.test.ts tests/sim/recall-default-on-replay.test.ts` (~3s) or `bash scripts/sim-gate.sh`. Red replay → `merge/flakes` lens as a deterministic regression; never re-record until root cause is known.
 4. Log `{farm: up/total, imageFresh, cassettes: pass/total}`. Silent when all three green.
 
@@ -239,7 +239,7 @@ Runs daily at **06:37 local** in `@qa-bug-hunt-hygiene-ops`.
 - **Step 1 — `$0` gate:** run `node scripts/test-speed-gate.mts --json` (first run: `--init <sha>`; ledger: `~/.config/kovo/test-speed-audit-ledger.json`). On `GREEN`, run `node scripts/test-speed-gate.mts --mark-audited <headSha>` and stay silent.
 - **Step 2 — Audit:** on `RUN_AUDIT`, run up to **4 read-only Opus lenses** (`--mode research --pool remote`), each scoped strictly to the gate's signals: `newSlowTests`, `grownTests`, `addedSleepFiles`, `addedSpawnFiles`, `gatePhaseRegressions`.
 - **Step 3 — Track A (zero-tradeoff speedups):** no deleted assertions, no fidelity loss, no confirmation-kernel (`kernel-manifest.json`) or Harness Design Law edits. Auto-dispatch disjoint Opus streams of `<= 5` files on `--pool remote` after a lease check. Edits inside the `@merge-ops` lease ([`merge-train-ci` §5](../merge-train-ci/SKILL.md#5-ownership--leases)) route to `@merge-ops`; lease overlaps route to `@coordinator`.
-- **Step 4 — Track B (tradeoffs, human-only):** deleting tests, lowering seed/fuzz counts, moving tests out of the merge gate, shortening drain/timeout windows, or narrowing gate scope are **never** auto-fixed — emit ONE human-only `<pino-action>` card per [`human-only-decisions.md#3`](../room-manager/rules/human-only-decisions.md) (timeouts and seed counts are numeric caps) with **no `recommended` option**, a `Lean:` evidence line, and per-option `lean=`, stating measured seconds saved and the exact fidelity tradeoff.
+- **Step 4 — Track B (tradeoffs, human-only):** lowering seed/fuzz counts, moving tests out of the merge gate, shortening drain/timeout windows, or narrowing gate scope are **never** auto-fixed — emit ONE human-only `<pino-action>` card per [`human-only-decisions.md#3`](../room-manager/rules/human-only-decisions.md) (timeouts and seed counts are numeric caps) with **no `recommended` option**, a `Lean:` evidence line, and per-option `lean=`, stating measured seconds saved and the exact fidelity tradeoff. Retiring superseded tests and slow-test diets are not human-only: they follow the `tests/**`-only exemption in [`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md) (diets go to `@perf-velocity-ops`).
 - **Step 5 — Close:** run `node scripts/test-speed-gate.mts --mark-audited <headSha>`, then post one concise report only if something was dispatched or carded.
 
 ## Exit checklist

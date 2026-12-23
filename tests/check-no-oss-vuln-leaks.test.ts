@@ -25,8 +25,8 @@ function repo(t: TestContext) {
   writeFileSync(join(dir, 'README.md'), '# app-a\n')
   git('add', '-A')
   git('commit', '-q', '-m', 'base')
-  const run = () =>
-    spawnSync(process.execPath, [SCRIPT, '--base', 'main'], {
+  const run = (...extra: string[]) =>
+    spawnSync(process.execPath, [SCRIPT, '--base', 'main', ...extra], {
       cwd: dir,
       env: ENV,
       encoding: 'utf8',
@@ -69,4 +69,18 @@ test('an untracked plans/ file fails closed; an ignored one does not', t => {
   assert.match(r.stderr, /FAIL plans plans\/ledger\.md/)
   writeFileSync(join(dir, '.git', 'info', 'exclude'), '/plans/\n')
   assert.equal(run().status, 0)
+})
+
+test('--private-targets checks a multi-part name in both its dash-joined and compact spellings', t => {
+  const { dir, git, run } = repo(t)
+  const targets = join(dir, '.git', 'private-targets.txt')
+  writeFileSync(targets, '# synthetic\nZork Quux\n')
+  assert.equal(run('--private-targets', targets).status, 0)
+  for (const spelling of ['zork-quux', 'zorkquux', 'ZorkQuux']) {
+    writeFileSync(join(dir, 'notes.md'), `see ${spelling} here\n`)
+    git('add', 'notes.md')
+    const r = run('--private-targets', targets)
+    assert.equal(r.status, 1, `${spelling}: ${r.stdout}`)
+    assert.match(r.stderr, /notes\.md:1 target-token zork/)
+  }
 })

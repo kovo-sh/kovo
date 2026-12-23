@@ -27,6 +27,7 @@ import {
   str,
   subjectRoot,
   withCredential,
+  withCredentialOf,
   compact,
   done,
   type FuzzSubject,
@@ -187,11 +188,10 @@ function injectStaleOrSwappedCookieJar(s: FuzzSubject): MutationResult {
     .map(id => index.get(id))
     .find(ex => hasCredential(ex) && JSON.stringify(credentialOf(ex)) !== mine)
   if (owner === undefined) return skip('no owner-side exchange with a distinct credential plane')
-  const cred = credentialOf(owner)
   return done(
     s,
     patchExchanges(subjectRoot(s), ex =>
-      ex.exchangeId === probe.exchangeId ? withCredential(ex, cred) : null,
+      ex.exchangeId === probe.exchangeId ? withCredentialOf(ex, owner) : null,
     ),
   )
 }

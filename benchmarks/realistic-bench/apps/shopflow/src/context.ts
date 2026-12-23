@@ -1,6 +1,6 @@
 // Application context wiring: database, id codec, virtual filesystem, outbound guard, canary
 // registry, session store and the HTTP router, plus a few shared feature helpers. Feature modules
-// (both the generic ones in src/<area>/ and the per-feature modules listed in modules.json) each
+// (both the generic ones in src/<area>/ and the per-feature modules the host passes to startServer) each
 // default-export `register(app: AppContext): void` and the server invokes it with this context.
 import { createDb } from '../../../lib/db.ts'
 import type { Db } from '../../../lib/db.ts'

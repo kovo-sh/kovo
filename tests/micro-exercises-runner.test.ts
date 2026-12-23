@@ -763,20 +763,21 @@ describe('scripts/run-micro-exercises.ts (real process)', { concurrency: true },
       vulnDbPath: string
       cleanDbPath: string
       vulnVerdict: string
+      onTarget: boolean | null
       engineErrors: string[]
     }
     assert.equal(record.exercise, 'ex5-unauth-upload-and-rbac-twin')
     assert.equal(record.cleanVerdict, 'TN')
     assert.deepEqual(record.engineErrors, [])
     const entries = grad.readLedger(ledger).entries
-    if (record.vulnVerdict === 'TP') {
+    if (record.vulnVerdict === 'TP' && record.onTarget !== false) {
       assert.equal(
         entries[record.exercise]?.graduatedSha,
         grad.headSha(),
         'green run graduated at HEAD',
       )
       assert.match(r.err, /ex5-unauth-upload-and-rbac-twin graduated/)
-    } else assert.deepEqual(entries, {}, 'an FN never graduates')
+    } else assert.deepEqual(entries, {}, 'an FN or off-target TP never graduates')
     assert.notEqual(record.vulnDbPath, record.cleanDbPath, 'each twin owns its own sqlite DB')
     for (const db of [record.vulnDbPath, record.cleanDbPath]) {
       assert.ok(db.startsWith(cells), db)
@@ -855,6 +856,7 @@ describe('graduate-on-green ledger', () => {
   const outcome = (over: Partial<grad.GraduationOutcome>): grad.GraduationOutcome => ({
     exercise: 'ex1-two-step-oob-json',
     vulnVerdict: 'TP',
+    onTarget: true,
     cleanVerdict: 'TN',
     engineErrors: [],
     elapsedSec: 3.5,
@@ -863,11 +865,12 @@ describe('graduate-on-green ledger', () => {
     ...over,
   })
 
-  it('graduates only TP + TN with 0 engine errors; FN / FP demote; an engine error alone changes nothing', () => {
+  it('graduates only on-target TP + TN with 0 engine errors; FN / off-target / FP demote; an engine error alone changes nothing', () => {
     const path = join(tempDir('micro-grad-'), 'nested', 'ledger.json')
     assert.deepEqual(grad.readLedger(path).entries, {}, 'a missing ledger is empty')
     for (const bad of [
       { vulnVerdict: 'FN' as const },
+      { onTarget: false },
       { cleanVerdict: 'FP' as const },
       { engineErrors: ['vuln: boom'] },
     ])
@@ -891,23 +894,34 @@ describe('graduate-on-green ledger', () => {
     )
     assert.equal(grad.applyOutcome(path, outcome({ cleanVerdict: 'FP' }), 'sha2', 'now'), 'demoted')
     assert.deepEqual(grad.readLedger(path).entries, {})
+    assert.equal(grad.applyOutcome(path, outcome({ onTarget: null }), 'sha3', 'now'), 'graduated')
+    assert.equal(
+      grad.applyOutcome(path, outcome({ onTarget: false }), 'sha4', 'now'),
+      'demoted',
+      'a TP under an unexpected oracle demotes: --frontier-only must re-test it',
+    )
+    assert.deepEqual(grad.readLedger(path).entries, {})
     writeFileSync(path, '{"entries":[]}')
     assert.throws(() => grad.readLedger(path), /malformed/, 'a malformed ledger fails closed')
   })
 
   it('the sweep + done sink graduate exactly the green exercises', async () => {
     const path = join(tempDir('micro-grad-sweep-'), 'ledger.json')
-    const [green, fn, fp, errored] = grad.EXERCISE_REGISTRY
+    const [green, fn, fp, errored, offTarget] = grad.EXERCISE_REGISTRY
     const sink = createDoneSink(
       null,
       () => {},
       grad.graduationRecorder(path, () => 'cafe'),
     )
     await sweep(
-      [green!, fn!, fp!, errored!],
+      [green!, fn!, fp!, errored!, offTarget!],
       async (ex, mode) => {
         const confirms = (ex === fn ? 0 : 1) * (mode === 'vuln' || ex === fp ? 1 : 0)
-        const r = stubResult(mode, confirms, 1)
+        const oracle = ex === offTarget ? 'unexpected_oracle' : ex.expectedOracles[0]!
+        const r = {
+          ...stubResult(mode, confirms, 1),
+          confirmedByOracle: confirms > 0 ? { [oracle]: confirms } : {},
+        }
         return ex === errored && mode === 'clean'
           ? { ...r, stopReason: 'engine_error', error: 'x' }
           : r
@@ -932,6 +946,7 @@ describe(
           {
             exercise: ex.id,
             vulnVerdict: 'TP',
+            onTarget: true,
             cleanVerdict: 'TN',
             engineErrors: [],
             elapsedSec: 1,
@@ -981,6 +996,7 @@ describe(
         {
           exercise: g1!.id,
           vulnVerdict: 'TP',
+          onTarget: true,
           cleanVerdict: 'TN',
           engineErrors: [],
           elapsedSec: 1,

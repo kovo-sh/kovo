@@ -1538,7 +1538,9 @@ elif (( FAST_KILLED == 1 || FAST_LATE_SKIPPED == 1 )); then
   else GATE_SECONDARY=1; phase_record KILLED "fast behavioral suites (fail-fast after '${FAILFAST_REASON}')"; fi
 else
   [[ -f "$GATE_LOG_DIR/fast.log" ]] && cat "$GATE_LOG_DIR/fast.log"
-  if fixture_ships "$GATE_LOG_DIR/fast-late.log"; then
+  # fast-late.log exists only when the build-consumer run started (never fixture_ships: it is always true outside
+  # fixture repos, and a missing-file cat splits the next GATE_FILE_MS / GATE_FILE_CPU_MS record mid-line).
+  if [[ -f "$GATE_LOG_DIR/fast-late.log" ]]; then
     printf '\n-- build-consumer suites (after background prebuild)\n'
     cat "$GATE_LOG_DIR/fast-late.log"
   fi

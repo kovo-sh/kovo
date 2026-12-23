@@ -132,7 +132,9 @@ export interface ReconCaptureResult {
 /**
  * Snapshot the persisted Phase-0 surface. Rows created after Phase-0 completion (investigation,
  * verification) are excluded via `createdAt <= phase0CompletedAt`, so a warm run starts from the
- * exact surface a cold run had at the same boundary.
+ * exact surface a cold run had at the same boundary. Row fields that probing mutates in place after
+ * the boundary (endpoint `testedClasses` / `coveragePct`, dependency `testedBola`) are never read: a
+ * `createdAt` filter cannot rewind them, so the warm run starts them at their fresh-row defaults.
  */
 export function captureReconSnapshot(input: ReconCaptureInput): ReconCaptureResult {
   const boundary = input.phase0CompletedAt
@@ -171,8 +173,6 @@ export function captureReconSnapshot(input: ReconCaptureInput): ReconCaptureResu
         authRequirement: row.authRequirement ?? null,
         ownershipGuard: row.ownershipGuard ?? null,
         sinkKinds: [...row.sinkKinds],
-        testedClasses: [...row.testedClasses],
-        coveragePct: row.coveragePct ?? null,
         riskScore: row.riskScore,
         codeLocation: row.codeLocation ?? null,
         createdAt: row.createdAt,
@@ -212,7 +212,6 @@ export function captureReconSnapshot(input: ReconCaptureInput): ReconCaptureResu
       sampleResourceIdHash: dep.sampleResourceIdHash ?? null,
       personaHandle: dep.personaHandle ?? null,
       observedTransitions: [...dep.observedTransitions],
-      testedBola: Boolean(dep.testedBola),
       createdAt: dep.createdAt,
     })
   }
@@ -326,8 +325,6 @@ export function applyReconSnapshot(input: ApplyReconInput): ApplyReconResult {
       authRequirement: endpoint.authRequirement,
       ownershipGuard: endpoint.ownershipGuard,
       sinkKinds: endpoint.sinkKinds,
-      testedClasses: endpoint.testedClasses,
-      coveragePct: endpoint.coveragePct,
       riskScore: endpoint.riskScore,
       codeLocation: endpoint.codeLocation,
     })
@@ -362,7 +359,6 @@ export function applyReconSnapshot(input: ApplyReconInput): ApplyReconResult {
       sampleResourceIdHash: dep.sampleResourceIdHash,
       personaHandle: dep.personaHandle,
       observedTransitions: dep.observedTransitions,
-      testedBola: dep.testedBola,
     })
     apiDependencies += 1
   }

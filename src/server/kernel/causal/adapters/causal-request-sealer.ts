@@ -73,6 +73,7 @@ import {
   type OobControlTwin,
 } from './non-authz-causal-adapter.ts'
 import { adaptBrowserNavigationExec } from './browser-navigation-exec-adapter.ts'
+import { disclosureGrantMiss } from './disclosure-grant-provenance.ts'
 import type { BrowserSinkCustody } from './browser-exec-parity.ts'
 import {
   adaptStreamWireEvent,
@@ -506,10 +507,11 @@ function settleSealed(
       return tag(
         withBoundary(req.boundary, c, boundary => {
           const disclosure = floorDisclosure(cited, ledgerWriteFloor(p, ledger, named))
-          return adaptSensitiveDisclosure(
+          const r = adaptSensitiveDisclosure(
             { family: req.family, boundary, disclosure, premises: handoffs },
             p,
           )
+          return r.ok ? (disclosureGrantMiss(req.boundary, cited, p, ledger, c) ?? r) : r
         }),
       )
     }

@@ -385,7 +385,10 @@ export function recallMissReplay(cases: readonly RecallMissCase[]): RecallMissRe
 function cassetteCorpus(path: string): ReplayCorpusReport {
   const failures: string[] = []
   const rows: ReplayRow[] = []
-  for (const c of readProofGtCassettes(path)) {
+  const cassettes = readProofGtCassettes(path)
+  // An empty bundle proves nothing: a vacuous corpus must never print PASS.
+  if (cassettes.length === 0) failures.push('empty corpus: no Proof-GT cassettes read')
+  for (const c of cassettes) {
     const read = readKernelInputSnapshot(JSON.stringify(c.snapshot), KIS_INLINE_ONLY)
     if (!read.ok) {
       failures.push(`${c.caseId}: unreadable capsule (${read.reason})`)

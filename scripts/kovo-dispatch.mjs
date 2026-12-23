@@ -2260,7 +2260,7 @@ export async function runKovoDispatch(argv, deps = {}) {
   const cyberReady = () => cyberEnvPresent(env) // stat only: the coordinator never reads the cyber credentials
   // BACKPRESSURE-2 a: every job is admitted (or parked at $0) by merge-train-pressure right before it is placed.
   const escalating = createAutoEscalation({ execute, planFor, registry, handoffPath, cyberReady, say })
-  const executeRecorded = withMergeTrainPressure(escalating, { env, say, abortExitCode: ABORT_EXIT_CODE })
+  const executeRecorded = withMergeTrainPressure(escalating, { env, say, abortExitCode: ABORT_EXIT_CODE, replan: (o) => planFor(o) })
   const queueCtx = { repoDir, stateDir: dagRunsDir(env), say }
   // AFTER_BRANCH_PRODUCER_FAILED: one watch re-judges the producers for the whole park (dispatch-wide and per node)
   const producers = { env, repoDir, stateDir: queueCtx.stateDir, say, pollMs: opts.queuePollMs ?? QUEUE_POLL_MS }

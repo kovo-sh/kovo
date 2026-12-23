@@ -21,7 +21,11 @@
  * replacing any snapshot already taken that day. It compares against the newest snapshot at least 7 days old, or the oldest earlier
  * snapshot before 7 days of history exist. Each tenet that rose gets one `coord-backlog add` row, deduped by
  * `--id/--ref golden-arch-<tenet>-<isoWeek>`. A sub-gate error marks its tenet `unknown` (stored as null). Unknown
- * is never 0 and never files. Exit 0 unless the snapshot file itself is corrupt (exit 2).
+ * is never 0 and never files. A source whose input does not exist (no `~/runs/org-bench/*-canary*` dir for
+ * check-kis-flips) is `no-data`: the tenet scores its other sources and lists the no-data note; a tenet whose every
+ * source is no-data is unknown. Open Opus P0 is the ledger's `openP0Count`; unparsable, errored or pending review
+ * ranges are reported beside it as notes (the count is then a lower bound), never folded into it.
+ * Exit 0 unless the snapshot file itself is corrupt (exit 2).
  *
  * Usage: node scripts/golden-arch-scorecard.mts [--json] [--dry-run] [--state <file>] [--root <repo>] [--now <iso>]
  */
@@ -29,6 +33,7 @@ import { spawn } from 'node:child_process'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { latestCanaryRunsDir } from './lib/kis-canary-runs-dir.mts'
 import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
 
 const USAGE =
@@ -65,10 +70,23 @@ interface GateRun {
   /** Exit codes that still carry a valid report (a failing ratchet reports and exits 1). */
   readonly okExits: readonly number[]
 }
+/** A source's reading: a debt count (with caveat notes), or no input to read at all. */
+type Reading =
+  | { readonly kind: 'count'; readonly n: number; readonly notes: readonly string[] }
+  | { readonly kind: 'no-data'; readonly reason: string }
+const count = (n: number, notes: readonly string[] = []): Reading => ({ kind: 'count', n, notes })
 type Source =
   | {
       readonly kind: 'gate-json'
       readonly gate: GateRun
+      readonly read: (report: unknown) => number | Reading
+    }
+  | {
+      /** A gate reading one input dir; a missing input is `no-data`, not a gate error. */
+      readonly kind: 'gate-json-input'
+      readonly input: () => string | null
+      readonly missing: string
+      readonly gate: (input: string) => GateRun
       readonly read: (report: unknown) => number
     }
   | { readonly kind: 'gate-tap'; readonly gate: GateRun }
@@ -78,7 +96,6 @@ type Source =
 const gate = (okExits: readonly number[], ...args: string[]): GateRun => ({ args, okExits })
 const G = {
   parityPin: gate([0, 1], '--test', '--test-reporter=tap', 'tests/kernel-parity-pin.test.ts'),
-  kisFlips: gate([0, 1], 'scripts/check-kis-flips.mts', '--json'),
   bl: gate([0, 1], 'scripts/check-bl-heuristic-ratchet.mts', '--json'),
   adtPrimitive: gate([0, 1], 'scripts/check-adt-primitive-debt.mts', '--json'),
   firewall: gate([0, 1], 'scripts/check-kernel-evidence-firewall.ts', '--json'),
@@ -133,7 +150,13 @@ function noReportError(value: unknown, path: string): void {
 const SOURCES: Record<MetricKey, readonly Source[]> = {
   mission: [
     { kind: 'gate-tap', gate: G.parityPin },
-    { kind: 'gate-json', gate: G.kisFlips, read: r => num(r, 'totals.regressions') },
+    {
+      kind: 'gate-json-input',
+      input: () => latestCanaryRunsDir(),
+      missing: 'no ~/runs/org-bench/*-canary* directory',
+      gate: dir => gate([0, 1], 'scripts/check-kis-flips.mts', '--json', '--runs-dir', dir),
+      read: r => num(r, 'totals.regressions'),
+    },
   ],
   'bitter-lesson': [
     {
@@ -198,15 +221,18 @@ const SOURCES: Record<MetricKey, readonly Source[]> = {
       kind: 'gate-json',
       gate: G.postMerge,
       // --list-open exits 0 even when the ledger is not fully reviewed (scanLedger `ok`): unparsable lines, errored
-      // (unreplayed) or pending ranges hide P0s, so the count is unknown, not low.
+      // (unreplayed) or pending ranges may hide P0s, so they are reported beside the open count as notes (the
+      // count is then a lower bound), never folded into it and never blanking it.
       read: r => {
-        const malformed = num(r, 'malformed')
-        if (malformed > 0) throw new Error(`${malformed} unparsable post-merge ledger line(s)`)
-        const errored = len(r, 'reviewErrors')
-        if (errored > 0) throw new Error(`${errored} errored post-merge review range(s)`)
-        const pending = len(r, 'pending')
-        if (pending > 0) throw new Error(`${pending} pending post-merge review range(s)`)
-        return num(r, 'openP0Count')
+        const unreviewed = [
+          [num(r, 'malformed'), 'unparsable post-merge ledger line(s)'],
+          [len(r, 'reviewErrors'), 'errored post-merge review range(s)'],
+          [len(r, 'pending'), 'pending post-merge review range(s)'],
+        ] as const
+        const notes = unreviewed.flatMap(([n, what]) =>
+          n > 0 ? [`${n} ${what} (open count is a lower bound)`] : [],
+        )
+        return count(num(r, 'openP0Count'), notes)
       },
     },
   ],
@@ -264,7 +290,7 @@ function runNode(root: string, args: readonly string[], timeoutMs: number): Prom
 
 const lastLine = (text: string): string => text.trim().split('\n').at(-1) ?? ''
 
-function readGate(run: GateRun, res: ProcResult, parse: (stdout: string) => number): number {
+function readGate<T>(run: GateRun, res: ProcResult, parse: (stdout: string) => T): T {
   if (res.status === null || !run.okExits.includes(res.status))
     throw new Error(
       `exit ${res.status ?? 'signal'}: ${lastLine(res.stderr) || lastLine(res.stdout)}`,
@@ -294,6 +320,7 @@ function embeddedBaselinePins(root: string, file: string): number {
 interface MetricResult {
   readonly value: number | null
   readonly errors: readonly string[]
+  readonly notes: readonly string[]
 }
 
 async function collect(root: string, timeoutMs: number): Promise<Record<MetricKey, MetricResult>> {
@@ -303,38 +330,73 @@ async function collect(root: string, timeoutMs: number): Promise<Record<MetricKe
     if (!p) runs.set(run, (p = runNode(root, run.args, timeoutMs)))
     return p
   }
-  const evaluate = async (s: Source): Promise<number> => {
+  const asReading = (v: number | Reading): Reading => (typeof v === 'number' ? count(v) : v)
+  const evaluate = async (s: Source): Promise<Reading> => {
     switch (s.kind) {
       case 'gate-json':
-        return readGate(s.gate, await runOnce(s.gate), out => s.read(JSON.parse(out)))
+        return readGate(s.gate, await runOnce(s.gate), out => asReading(s.read(JSON.parse(out))))
+      case 'gate-json-input': {
+        const input = s.input()
+        if (input === null) return { kind: 'no-data', reason: s.missing }
+        const run = s.gate(input)
+        return count(readGate(run, await runOnce(run), out => s.read(JSON.parse(out))))
+      }
       case 'gate-tap':
-        return readGate(s.gate, await runOnce(s.gate), tapFailures)
+        return count(readGate(s.gate, await runOnce(s.gate), tapFailures))
       case 'baseline': {
         const json = readJsonFile(root, s.file)
-        return s.keys.reduce((acc, key) => acc + sumPins(json, key), 0)
+        return count(s.keys.reduce((acc, key) => acc + sumPins(json, key), 0))
       }
       case 'embedded-baseline':
-        return embeddedBaselinePins(root, s.file)
+        return count(embeddedBaselinePins(root, s.file))
       default:
         return assertNever(s)
     }
   }
-  const label = (s: Source): string =>
-    s.kind === 'gate-json' || s.kind === 'gate-tap' ? s.gate.args.join(' ') : s.file
+  const label = (s: Source): string => {
+    switch (s.kind) {
+      case 'gate-json':
+      case 'gate-tap':
+        return s.gate.args.join(' ')
+      case 'gate-json-input':
+        return s.gate('<dir>').args[0]!
+      case 'baseline':
+      case 'embedded-baseline':
+        return s.file
+      default:
+        return assertNever(s)
+    }
+  }
   const entries = await Promise.all(
     METRIC_KEYS.map(async (key): Promise<[MetricKey, MetricResult]> => {
       const settled = await Promise.allSettled(SOURCES[key].map(evaluate))
-      const errors = settled.flatMap((r, i) =>
-        r.status === 'rejected'
-          ? [
-              `${label(SOURCES[key][i]!)}: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`,
-            ]
-          : [],
-      )
-      const value = errors.length
-        ? null
-        : settled.reduce((acc, r) => acc + (r.status === 'fulfilled' ? r.value : 0), 0)
-      return [key, { value, errors }]
+      const errors: string[] = []
+      const notes: string[] = []
+      const counts: number[] = []
+      settled.forEach((r, i) => {
+        const where = label(SOURCES[key][i]!)
+        if (r.status === 'rejected') {
+          errors.push(
+            `${where}: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`,
+          )
+          return
+        }
+        const reading = r.value
+        switch (reading.kind) {
+          case 'count':
+            counts.push(reading.n)
+            notes.push(...reading.notes.map(n => `${where}: ${n}`))
+            return
+          case 'no-data':
+            notes.push(`${where}: no-data (${reading.reason})`)
+            return
+          default:
+            return assertNever(reading)
+        }
+      })
+      // Unknown on any gate error, or when no source had data at all; never 0.
+      const value = errors.length || counts.length === 0 ? null : counts.reduce((a, b) => a + b, 0)
+      return [key, { value, errors, notes }]
     }),
   )
   const out = {} as Record<MetricKey, MetricResult>
@@ -343,7 +405,7 @@ async function collect(root: string, timeoutMs: number): Promise<Record<MetricKe
 }
 
 function assertNever(x: never): never {
-  throw new Error(`unhandled source ${JSON.stringify(x)}`)
+  throw new Error(`unhandled variant ${JSON.stringify(x)}`)
 }
 
 interface Snapshot {
@@ -434,13 +496,14 @@ interface Row {
   readonly delta: number | null
   readonly trend: Trend
   readonly errors: readonly string[]
+  readonly notes: readonly string[]
 }
 function row(metric: MetricKey, result: MetricResult, ref: Snapshot | null): Row {
   const now = result.value
   const weekAgo = ref?.metrics[metric] ?? null
   const delta = now !== null && weekAgo !== null ? now - weekAgo : null
   const trend: Trend = delta === null ? '?' : delta > 0 ? '▲' : delta < 0 ? '▼' : '='
-  return { metric, now, weekAgo, delta, trend, errors: result.errors }
+  return { metric, now, weekAgo, delta, trend, errors: result.errors, notes: result.notes }
 }
 
 interface Filing {
@@ -509,6 +572,7 @@ function render(
     ...body.map(fmt),
     `open Opus P0: ${cell(p0.now)} (week-ago ${ref ? cell(p0.weekAgo) : '-'}, delta ${signed(p0.delta)}) ${p0.trend}`,
     ...rows.flatMap(r => r.errors.map(e => `unknown ${r.metric}: ${e}`)),
+    ...rows.flatMap(r => r.notes.map(n => `note ${r.metric}: ${n}`)),
     ...filings.map(f => `${f.status} ${f.id}: ${f.detail}`),
   ]
   return `${lines.join('\n')}\n`

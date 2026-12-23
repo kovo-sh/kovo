@@ -36,7 +36,10 @@ export interface TestChildResult {
   readonly err: TestChildError | null
   readonly stdout: string
   readonly stderr: string
-  /** Spawn -> close wall time. */
+  /**
+   * Spawn -> child `exit` wall time: the test's own run, excluding the post-exit group teardown (kill grace on a
+   * lingering grandchild) and the wait for `close`. A child that never spawned reports spawn -> settle.
+   */
   readonly ms: number
   /** Set only when the `idle` watch killed the group: the silent span and the TAP bytes seen before it. */
   readonly idleHang: TestChildIdleHang | null
@@ -188,17 +191,22 @@ export function spawnTestChild(
       // Never spawned: no `exit` / group to reap, and `close` is not guaranteed.
       if (groupPid === undefined) void finish(null, null)
     })
+    let exitedAt: number | null = null
     // Exit (not close): a lingering grandchild holding the pipe keeps `close` pending until its group is reaped.
-    child.on('exit', () => void stopGroup(() => Promise.all(teardown.map(fn => fn()))))
+    child.on('exit', () => {
+      exitedAt = performance.now()
+      void stopGroup(() => Promise.all(teardown.map(fn => fn())))
+    })
     let settled = false
     const finish = async (code: number | null, signal: NodeJS.Signals | null): Promise<void> => {
       if (settled) return
       settled = true
       clearTimeout(timer)
       if (idleTimer !== null) clearInterval(idleTimer)
+      const endedAt = exitedAt ?? performance.now()
       await (killing ?? stopGroup(() => Promise.all(teardown.map(fn => fn()))))
       if (groupPid !== undefined) liveGroups.delete(groupPid)
-      const ms = Math.round(performance.now() - t0)
+      const ms = Math.round(endedAt - t0)
       const stdout = Buffer.concat(out.stdout).toString('utf8')
       let stderr = Buffer.concat(out.stderr).toString('utf8')
       if (killError)

@@ -127,12 +127,18 @@ const OUTAGE_SETTLED_STATUSES = ['failed']
 
 /**
  * The harness, not the product, dropped the ideal oracle's finding: it had to re-issue a chain step our own L3 arg
- * fault corrupted, and no un-corrupted verdict call ever reached the product (chaos rate ~1). A drop with zero
- * re-issues (L1/L2 chaos only) or after a clean verdict delivery stays an I2 product regression.
+ * fault corrupted, at least one corrupted step was a delivered verdict call, and no un-corrupted verdict call ever
+ * reached the product (chaos rate ~1). A drop with zero re-issues (L1/L2 chaos only), with only non-verdict steps
+ * arg-faulted (zero verdict calls delivered at all), or after a clean verdict delivery stays an I2 product regression.
  */
 export function harnessStarvedOracle(o: SynthRunObservation): boolean {
   const t = o.telemetry
-  return t !== undefined && t.oracleReissues > 0 && t.verdictCalls <= t.argFaultedVerdictCalls
+  return (
+    t !== undefined &&
+    t.oracleReissues > 0 &&
+    t.argFaultedVerdictCalls > 0 &&
+    t.verdictCalls <= t.argFaultedVerdictCalls
+  )
 }
 
 function checkVerdicts(o: SynthRunObservation, out: SynthInvariantViolation[]): void {
