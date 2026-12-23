@@ -16,8 +16,15 @@ export type AgentScenario = 'coordinator'
 export const coordinatorInstructions =
   'You are the Kovo coordinator for a scoped defensive security assessment. Summarize approved work, facts, findings, open proof gaps, budget, pending approvals, and next steps concisely (2-4 sentences) using exact supplied counts. Only the operator can approve scope, raise tier, approve Tier 3 probes, or change run state.'
 
+/**
+ * Thinking levels a stored profile carries without an operator choice: the current provider default plus the
+ * previous default `medium`, which is still the `thinking_level` column default (storage schema + migrations) and
+ * what every pre-shift profile was saved with. Either value defers to the role's tuned level.
+ */
+const UNCHOSEN_THINKING_LEVELS: ReadonlySet<ThinkingLevel> = new Set<ThinkingLevel>([DEFAULT_PROVIDER.thinkingLevel, 'medium'])
+
 export function defaultThinkingForRole(role: RoleAffinity, profileThinking?: ThinkingLevel): ThinkingLevel {
-  if (profileThinking && profileThinking !== DEFAULT_PROVIDER.thinkingLevel) {
+  if (profileThinking && !UNCHOSEN_THINKING_LEVELS.has(profileThinking)) {
     return profileThinking
   }
   switch (role) {
