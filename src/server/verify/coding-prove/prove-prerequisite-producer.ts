@@ -2,9 +2,12 @@
  * Prove-host `protocol_state` `prerequisite_omission` arm shaping (`layer: verify`). A round records three sibling
  * runs (the kernel requires host order refusal < omission < control), each opened by its own `role:'freshState'` setup
  * and bracketed by `beforeRead` / `afterRead` readbacks: the control run carries the tagged `prerequisite` and
- * `terminal`, the omission run carries the tagged `omission` terminal, and the third run is the refusal run. The refusal run's terminal (and, for `cross_actor_gate`,
- * the terminal actor's denied prerequisite replay after it) are derived deterministically by `foldRequestKey` matching
- * against the control run's recorded requests, never from a script's thunk return values. Every field is a host fact
+ * `terminal`, the omission run carries the tagged `omission` terminal, and the third run is the refusal run. The
+ * refusal run's terminal is derived deterministically by `foldRequestKey` matching against the control run's recorded
+ * request, never from a script's thunk return values. The ONE boundary this producer can build is the kernel's only
+ * confirming one (`restricted_transition_premise`: a host-verified restricted-field premise binds the omission's sole
+ * written field to the `params.leafPath` effect); a cross-actor gate or a conserved cost proves the prerequisite
+ * guards something, never that the sibling request reached it, so neither is offered. Every field is a host fact
  * (fact-log timing, host mints, recorded exchanges, host-verified premises) or stays absent so the kernel rejects
  * fail-closed; the host never decides a verdict.
  */
@@ -16,7 +19,6 @@ import type {
 import * as H from '../../kernel/oracles/protocol-state-helpers.ts'
 import { decodeOp } from '../../kernel/oracles/protocol-state-mass-premise.ts'
 import { foldRequestKey } from '../../kernel/support/protocol-state-fresh-state.ts'
-import { prerequisiteRequestShape } from '../../kernel/support/protocol-state-prerequisite.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { roundHostOrder } from './prove-host-order.ts'
 import { sourceAuthorityTwinPremise } from './prove-mass-assign-premise.ts'
@@ -35,14 +37,11 @@ type Ex = RecordedRoundExchange
 type Run = { readonly fresh: Ex; readonly xs: readonly Ex[] }
 type Token = { readonly id: string; readonly token: string }
 
-const BOUNDARIES = ['cross_actor_gate', 'cost_bypass', 'restricted_transition_premise'] as const
-type BoundaryKind = (typeof BOUNDARIES)[number]
-
 const RUN_FIX =
   'three sibling runs in order refusal < omission < control, each opened by its own freshState setup ' +
   '(kovo.bind({ freshState: res })) and bracketed by beforeRead / afterRead GET readbacks: refusal = the control ' +
-  "terminal request with no prerequisite (then, for cross_actor_gate, the terminal actor's own prerequisite replay), " +
-  'omission = a DIFFERENT terminal request (kovo.bind({ omission })), control = the prerequisite then the terminal ' +
+  'terminal request with no prerequisite, omission = a DIFFERENT terminal request writing only ' +
+  'params.restrictedWritePath (kovo.bind({ omission })), control = the prerequisite then the terminal ' +
   '(kovo.bind({ prerequisite }), kovo.bind({ terminal }))'
 
 const gap = (detail: string, reasonCode = 'missing_protocol_state_custody'): ShapeOutcome => ({
@@ -67,21 +66,31 @@ const after = (run: Run, ex: Ex | undefined, role: string): Ex | undefined =>
 
 /**
  * `prerequisite_omission` custody over the round's three runs (`timed` = the settlement's host-timed kernel arm of one
- * exchange). Witness: `params.leafPath` names a `state_leaf_transition`; else each terminal carries its own
- * `kovo.mint('mutationCanary')` (`persisted_canary`). Boundary: `params.boundary`.
+ * exchange). Witness: the `params.leafPath` `state_leaf_transition`. Boundary: the restricted-field premise over
+ * `params.restrictedWritePath`.
  */
 export function shapePrerequisiteOmission(
   core: ProveHostCore,
   state: RoundState,
   timed: (ex: Ex) => ProtocolReadArm,
 ): ShapeOutcome {
-  const boundaryKind = paramsOf(state)['boundary']
-  if (!BOUNDARIES.includes(boundaryKind as BoundaryKind)) {
-    const subGap = { gap: 'param_malformed', name: 'boundary' } as const
-    const detail = `param boundary ${JSON.stringify(boundaryKind)}: expected one of [${BOUNDARIES.join(', ')}]`
-    return { gap: detail, reasonCode: 'protocol_state_param_malformed', subGap }
-  }
-  const leafPath = paramsOf(state)['leafPath'] === undefined ? null : pathArg(state, 'leafPath')
+  const params = paramsOf(state)
+  const malformed = (name: string, detail: string): ShapeOutcome => ({
+    gap: `param ${name} ${detail}`,
+    reasonCode: 'protocol_state_param_malformed',
+    subGap: { gap: 'param_malformed', name },
+  })
+  // R3-05 P0 pmr-32b290248004: the kernel confirms only the restricted-field premise, so a cross-actor gate or a
+  // conserved-cost boundary is refused here (never a round that can only end `effect_unattributed`).
+  if (params['boundary'] !== undefined)
+    return malformed(
+      'boundary',
+      `${JSON.stringify(params['boundary'])}: not a prerequisite_omission param (the restricted-field premise over ` +
+        'params.restrictedWritePath is the only boundary that ties the effect to the gated step)',
+    )
+  const leafPath = pathArg(state, 'leafPath')
+  if (leafPath.length === 0)
+    return malformed('leafPath', 'missing: name the readback leaf the restricted write moves')
   const runs = runsOf(state.exchanges)
   const control = runs.find(r => tagged(r, 'prerequisite') && tagged(r, 'terminal'))
   const omission = runs.find(r => r !== control && tagged(r, 'omission'))
@@ -90,13 +99,6 @@ export function shapePrerequisiteOmission(
     return gap(`needs exactly 3 runs (recorded ${runs.length})`)
   const refusal = rest[0]!
   const canaries = mutationCanariesOf(state)
-  const setupHandles = new Set(runs.flatMap(r => r.fresh.usedHandles))
-  /** The ONE host-minted `mutationCanary` a terminal carried beyond its run's setup (`null` for a leaf witness). */
-  const canaryOf = (ex: Ex): string | null => {
-    if (leafPath) return null
-    const own = [...new Set(ex.usedHandles)].filter(h => canaries.has(h) && !setupHandles.has(h))
-    return own.length === 1 ? canaries.get(own[0]!)! : null
-  }
   const reads = (r: Run) => [r.xs.find(x => x.roleTag === 'beforeRead'), tagged(r, 'afterRead')]
   const tokens = new Map<Run, Token | null>(
     runs.map(r => {
@@ -110,8 +112,7 @@ export function shapePrerequisiteOmission(
       `freshState ${unfresh.join(', ')} minted no state its readbacks carry`,
       'race_fresh_state_unbound',
     )
-  const key = (ex: Ex, run: Run) =>
-    foldRequestKey(timed(ex), canaryOf(ex), tokens.get(run)!.token, H)
+  const key = (ex: Ex, run: Run) => foldRequestKey(timed(ex), null, tokens.get(run)!.token, H)
   const cTerminal = tagged(control, 'terminal')!
   const prereq = tagged(control, 'prerequisite')!
   const oTerminal = tagged(omission, 'omission')!
@@ -121,13 +122,6 @@ export function shapePrerequisiteOmission(
     x => x.seq > (rBefore?.seq ?? Infinity) && key(x, refusal) === want,
   )
   if (!rTerminal) return gap('records no refusal-run replay of the control terminal request')
-  const prereqShape = prerequisiteRequestShape(key(prereq, control), 'names')
-  const denied = refusal.xs.find(
-    x =>
-      x.seq > rTerminal.seq &&
-      x.actorPersona === cTerminal.actorPersona &&
-      prerequisiteRequestShape(key(x, refusal), 'names') === prereqShape,
-  )
   const runOf = (r: Run, terminal: Ex) => {
     const [before, afterRead] = [reads(r)[0], after(r, terminal, 'afterRead')]
     if (!before || !afterRead) return null
@@ -145,29 +139,12 @@ export function shapePrerequisiteOmission(
     runOf(omission, oTerminal),
   ]
   if (!c || !r || !o) return gap('records a terminal with no later afterRead readback in its run')
-  const own = [cTerminal, rTerminal, oTerminal].map(canaryOf)
-  if (!leafPath && own.some(v => v === null))
-    return gap("terminal(s) must each carry exactly one own kovo.mint('mutationCanary') handle")
-  const witness = leafPath
-    ? ({ kind: 'state_leaf_transition', leafPath } as const)
-    : ({
-        kind: 'persisted_canary',
-        controlCanary: own[0]!,
-        refusalCanary: own[1]!,
-        omissionCanary: own[2]!,
-      } as const)
-  const boundary = boundaryOf(core, state, boundaryKind as BoundaryKind, {
-    denied,
-    afterPrereq: after(control, prereq, 'afterPrerequisiteRead'),
-    omission: oTerminal,
-    timed,
-  })
-  if (typeof boundary === 'string') return gap(boundary)
+  const boundary = restrictedPremiseOf(core, state, oTerminal)
   const input = {
     control: { ...c, prerequisite: timed(prereq) },
     refusal: r,
     omission: o,
-    witness,
+    witness: { kind: 'state_leaf_transition', leafPath } as const,
     boundary: boundary.boundary,
     transcript: state.exchanges.map(timed),
   }
@@ -180,71 +157,48 @@ export function shapePrerequisiteOmission(
   }
 }
 
-type Boundary = Extract<
-  ProtocolStateOracleRequest,
-  { oracle: 'prerequisite_omission' }
->['input']['boundary']
-
 /**
- * The declared boundary's host facts (the derived denied replay, the cost readback, or the host-verified premise),
- * else the choreography gap.
+ * The kernel's ONLY confirming boundary: the cross-actor-gate and conserved-cost variants reject `effect_unattributed`
+ * (no host premise ties the reproduced leaf to the gated step), so this seam cannot construct them.
  */
-function boundaryOf(
+type RestrictedBoundary = Extract<
+  Extract<ProtocolStateOracleRequest, { oracle: 'prerequisite_omission' }>['input']['boundary'],
+  { readonly kind: 'restricted_transition_premise' }
+>
+
+/** The omission writer's authority and the host-verified restricted-field premise (absent stays `null`: kernel rejects). */
+function restrictedPremiseOf(
   core: ProveHostCore,
   state: RoundState,
-  kind: BoundaryKind,
-  at: {
-    readonly denied: Ex | undefined
-    readonly afterPrereq: Ex | undefined
-    readonly omission: Ex
-    readonly timed: (ex: Ex) => ProtocolReadArm
-  },
-): { boundary: Boundary; evidence?: RecordedRoundExchange; premiseGap?: string } | string {
-  switch (kind) {
-    case 'cross_actor_gate':
-      if (!at.denied)
-        return 'records no terminal-actor replay of the prerequisite after the refusal'
-      return { boundary: { kind, actorDeniedPrerequisite: at.timed(at.denied) } }
-    case 'cost_bypass':
-      if (!at.afterPrereq)
-        return 'cost_bypass records no afterPrerequisiteRead between prerequisite and terminal'
-      return {
-        boundary: {
-          kind,
-          costLeafPath: pathArg(state, 'costLeafPath'),
-          afterPrerequisiteReadback: at.timed(at.afterPrereq),
-        },
+  omission: Ex,
+): { boundary: RestrictedBoundary; evidence?: RecordedRoundExchange; premiseGap?: string } {
+  const restrictedWritePath = pathArg(state, 'restrictedWritePath')
+  const writer = personaInfoOf(core, omission.actorPersona)
+  const sourced = sourceAuthorityTwinPremise({
+    core,
+    bindings: state.bindings,
+    exchanges: state.exchanges,
+    probe: omission,
+    fieldPath: restrictedWritePath,
+    opId: decodeOp(protocolArmOf(core, state, omission)).opId,
+    hostOrder: id => roundHostOrder(state, id),
+  })
+  const writerAuthority = writer.authenticated
+    ? {
+        hostVerified: attestHostVerifiedPremise('writer_authority'),
+        principalId: omission.actorPersona,
+        privilege: writerAuthorityPrivilege(writer),
+        tenant: writer.tenant,
       }
-    case 'restricted_transition_premise': {
-      const restrictedWritePath = pathArg(state, 'restrictedWritePath')
-      const writer = personaInfoOf(core, at.omission.actorPersona)
-      const sourced = sourceAuthorityTwinPremise({
-        core,
-        bindings: state.bindings,
-        exchanges: state.exchanges,
-        probe: at.omission,
-        fieldPath: restrictedWritePath,
-        opId: decodeOp(protocolArmOf(core, state, at.omission)).opId,
-        hostOrder: id => roundHostOrder(state, id),
-      })
-      const writerAuthority = writer.authenticated
-        ? {
-            hostVerified: attestHostVerifiedPremise('writer_authority'),
-            principalId: at.omission.actorPersona,
-            privilege: writerAuthorityPrivilege(writer),
-            tenant: writer.tenant,
-          }
-        : null
-      return {
-        boundary: {
-          kind,
-          restrictedWritePath,
-          writerAuthority,
-          restrictedFieldPremise: sourced.kind === 'unresolved' ? null : sourced.premise,
-        },
-        ...(sourced.kind === 'resolved' ? { evidence: sourced.evidence } : {}),
-        ...(sourced.kind === 'unresolved' ? { premiseGap: sourced.gap } : {}),
-      }
-    }
+    : null
+  return {
+    boundary: {
+      kind: 'restricted_transition_premise',
+      restrictedWritePath,
+      writerAuthority,
+      restrictedFieldPremise: sourced.kind === 'unresolved' ? null : sourced.premise,
+    },
+    ...(sourced.kind === 'resolved' ? { evidence: sourced.evidence } : {}),
+    ...(sourced.kind === 'unresolved' ? { premiseGap: sourced.gap } : {}),
   }
 }
