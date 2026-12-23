@@ -51,14 +51,22 @@ const git = (cwd: string, ...args: string[]): string => {
   return r.stdout.trim()
 }
 const tipOf = (ref: string): string | null => {
-  const r = spawnSync('git', ['rev-parse', '--verify', '--quiet', ref], { cwd: repo, env, encoding: 'utf8' })
+  const r = spawnSync('git', ['rev-parse', '--verify', '--quiet', ref], {
+    cwd: repo,
+    env,
+    encoding: 'utf8',
+  })
   return r.status === 0 ? r.stdout.trim() : null
 }
 const runGreen = (mode: string) =>
   spawnSync(
     process.execPath,
     [SCRIPT, '--repo-dir', repo, '--state-dir', join(dir, 'state'), '--branch', BRANCH, '--json'],
-    { cwd: repo, encoding: 'utf8', env: { ...env, FAKE_RATCHET_MODE: mode, FAKE_RATCHET_BRANCH: BRANCH } },
+    {
+      cwd: repo,
+      encoding: 'utf8',
+      env: { ...env, FAKE_RATCHET_MODE: mode, FAKE_RATCHET_BRANCH: BRANCH },
+    },
   )
 
 beforeEach(() => {
@@ -108,5 +116,8 @@ test('a branch another writer moved after our commit is kept (CAS miss)', () => 
   const tip = tipOf(`refs/heads/${BRANCH}`)
   assert.ok(tip, 'the moved branch survives')
   assert.equal(git(repo, 'log', '-1', '--format=%s', tip), 'sibling writer')
-  assert.match(r.stderr, /kept agents\/bl-baseline-daily-green-20261223: moved from [0-9a-f]+ to [0-9a-f]+/)
+  assert.match(
+    r.stderr,
+    /kept agents\/bl-baseline-daily-green-20261223: moved from [0-9a-f]+ to [0-9a-f]+/,
+  )
 })
