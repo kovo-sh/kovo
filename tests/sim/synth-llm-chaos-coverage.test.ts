@@ -201,6 +201,12 @@ test('I2 under chaos: a chaos-wrapped ideal oracle dropping the finding fails un
     'I2:vulnerable_twin_unconfirmed',
   )
   assert.equal(sig(telemetry({ verdictCalls: 0 })), 'I2:vulnerable_twin_unconfirmed')
+  // A non-verdict chain step was arg-faulted and re-issued, yet zero verdict calls reached the product: the product
+  // dropped the chain, not the harness.
+  assert.equal(
+    sig(telemetry({ oracleReissues: 1, verdictCalls: 0, argFaultedVerdictCalls: 0 })),
+    'I2:vulnerable_twin_unconfirmed',
+  )
 })
 
 test('slow-clock faults: --stall-ms enables ttfb_stall / idle_stall draws; absent it never draws them', () => {
