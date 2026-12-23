@@ -24,10 +24,10 @@ import {
   type FlashBisectOutcome,
   formatBisectReport,
   formatSpend,
-  inspectSpend,
   planFlashBisect,
   runFlashBisect,
 } from './lib/flash-gauntlet/bisect.mts'
+import { inspectSpend } from './lib/flash-gauntlet/bisect-spend.mts'
 import { assertNever } from './lib/flash-gauntlet/gate.mts'
 import { INFRA_FAULT_EXIT } from './lib/merge-infra-verdict.mts'
 
@@ -109,14 +109,19 @@ function parseCommand(argv: readonly string[]): { readonly cmd: Command; readonl
   }
   if (v.mode !== 'smoke' && v.mode !== 'live')
     throw new Error(`--mode must be smoke or live (got ${v.mode})`)
-  if (v['out-dir'] !== undefined || v['case-id'] !== undefined || v['private-targets'] !== undefined)
+  if (
+    v['out-dir'] !== undefined ||
+    v['case-id'] !== undefined ||
+    v['private-targets'] !== undefined
+  )
     throw new Error('--out-dir, --case-id and --private-targets need --auto-freeze-from')
   const picked = (['preset', 'cases', 'pick'] as const).flatMap(k =>
     v[k] === undefined ? [] : [[`--${k}`, v[k]]],
   )
   if (picked.length > 1) throw new Error('--preset, --cases and --pick are exclusive')
   const seed = Number(v.seed)
-  if (!Number.isSafeInteger(seed) || seed < 0) throw new Error('--seed needs a non-negative integer')
+  if (!Number.isSafeInteger(seed) || seed < 0)
+    throw new Error('--seed needs a non-negative integer')
   const opts: Omit<FlashBisectOptions, 'signal'> = {
     repoRoot: resolve(v['repo-root']),
     home: homedir(),
@@ -192,7 +197,9 @@ async function main(argv: readonly string[]): Promise<number> {
         o,
         o.kind === 'staged'
           ? `STAGED ${o.file}\nto promote: rerun flash-gauntlet.mts --freeze-from ${cmd.req.summaryPath} on a branch`
-          : [`REJECTED at ${o.stage} (nothing written)`, ...o.reasons.map(r => `  ${r}`)].join('\n'),
+          : [`REJECTED at ${o.stage} (nothing written)`, ...o.reasons.map(r => `  ${r}`)].join(
+              '\n',
+            ),
       )
       return o.kind === 'staged' ? 0 : 1
     }
@@ -226,7 +233,9 @@ main(process.argv.slice(2)).then(
     process.exitCode = code
   },
   (err: unknown) => {
-    process.stderr.write(`[flash-bisect] fatal: ${err instanceof Error ? err.stack : String(err)}\n`)
+    process.stderr.write(
+      `[flash-bisect] fatal: ${err instanceof Error ? err.stack : String(err)}\n`,
+    )
     process.exitCode = 2
   },
 )

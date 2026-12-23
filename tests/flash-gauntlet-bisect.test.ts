@@ -6,8 +6,7 @@
  * report the REAL producer (`buildGauntletReport`) builds. Git, worktrees, locks, ledger and state are real.
  */
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
-import { once } from 'node:events'
+import { execFileSync } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -18,21 +17,23 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { after, describe, test } from 'node:test'
-import { setTimeout as delay } from 'node:timers/promises'
+import { after, describe, test, type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { deriveFixtureRules } from '../scripts/check-fixture-contamination.ts'
 import { autoFreeze } from '../scripts/lib/flash-gauntlet/auto-freeze.mts'
 import {
-  DAILY_CAP_USD,
   type FlashBisectOptions,
-  inspectSpend,
   MAX_STEPS,
-  reserveSpend,
   runFlashBisect,
-  settleSpend,
 } from '../scripts/lib/flash-gauntlet/bisect.mts'
+import {
+  DAILY_CAP_USD,
+  inspectSpend,
+  reserveSpend,
+  settleSpend,
+} from '../scripts/lib/flash-gauntlet/bisect-spend.mts'
 import { resolveKovoTmpDir } from '../scripts/lib/kovo-tmpdir.mjs'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const SCRIPT = join(ROOT, 'scripts', 'flash-gauntlet-bisect.mts')
@@ -61,6 +62,8 @@ const mode = flag('--mode')
 const product = mode === 'live' ? dirname(dirname(flag('--kovo-cli'))) : process.cwd()
 const q = JSON.parse(readFileSync(join(product, 'quality.json'), 'utf8'))
 appendFileSync('__LOG__', JSON.stringify({ mode, product, cwd: process.cwd(), argv }) + '\\n')
+// The operator's SIGTERM reaches the bisector exactly while this probe runs and never answers.
+if (q.behavior === 'hang') process.kill(process.ppid, 'SIGTERM')
 if (q.behavior === 'hang') await new Promise(() => setInterval(() => {}, 1000))
 // A live preflight must certify the fixtures even when the product under test is bad or crashes.
 if (q.behavior === 'crash') throw new Error('stub crash')
@@ -138,20 +141,23 @@ function rig(suite: 'smoke' | 'live' = 'smoke'): Rig {
       }),
     assertNoWorktrees: () => {
       const runs = join(home, 'runs', 'flash-bisect')
-      assert.deepEqual(existsSync(runs) ? readdirSync(runs).filter(f => f.startsWith('wt-')) : [], [])
+      assert.deepEqual(
+        existsSync(runs) ? readdirSync(runs).filter(f => f.startsWith('wt-')) : [],
+        [],
+      )
       assert.equal(git('worktree', 'list', '--porcelain').match(/^worktree /gm)?.length, 1)
     },
   }
 }
 
-async function cli(home: string, args: readonly string[]) {
-  const child = spawn(process.execPath, [SCRIPT, ...args], { env: { ...process.env, HOME: home } })
-  let [stdout, stderr] = ['', '']
-  child.stdout.on('data', d => (stdout += String(d)))
-  child.stderr.on('data', d => (stderr += String(d)))
-  const [status] = (await once(child, 'close')) as [number | null]
-  return { status, stdout, stderr }
-}
+const node = (t: TestContext, args: readonly string[], home: string) =>
+  spawnAsync(t, process.execPath, args, {
+    cwd: ROOT,
+    env: { ...process.env, HOME: home },
+    signal: t.signal,
+  })
+const cli = (t: TestContext, home: string, args: readonly string[]) =>
+  node(t, [SCRIPT, ...args], home)
 
 let homes = 0
 const freshHome = (): string => join(SCRATCH, `home-${(homes += 1)}`)
@@ -163,117 +169,110 @@ const reserved = (home: string, usd: number, now = NOON): string => {
 
 // Every rig, home and staging dir is its own, so the cases (mostly waiting on children) run concurrently.
 describe('flash-gauntlet-bisect', { concurrency: true }, () => {
-test('ledger: worst case is reserved, the actual is reconciled, and the day cap fails closed', () => {
-  const home = freshHome()
-  const a = reserved(home, 15)
-  assert.equal(reserveSpend(home, 5.01, 'probe', NOON).kind, 'exhausted')
-  assert.equal(inspectSpend(home, NOON).reservedUsd, 15, 'a refused reservation writes nothing')
-  settleSpend(home, a, 1.25, NOON)
-  assert.deepEqual(inspectSpend(home, NOON), {
-    ...{ day: '2030-01-02', capUsd: DAILY_CAP_USD, spentUsd: 1.25 },
-    ...{ reservedUsd: 0, remainingUsd: 18.75 },
+  test('ledger: worst case is reserved, the actual is reconciled, and the day cap fails closed', () => {
+    const home = freshHome()
+    const a = reserved(home, 15)
+    assert.equal(reserveSpend(home, 5.01, 'probe', NOON).kind, 'exhausted')
+    assert.equal(inspectSpend(home, NOON).reservedUsd, 15, 'a refused reservation writes nothing')
+    settleSpend(home, a, 1.25, NOON)
+    assert.deepEqual(inspectSpend(home, NOON), {
+      ...{ day: '2030-01-02', capUsd: DAILY_CAP_USD, spentUsd: 1.25 },
+      ...{ reservedUsd: 0, remainingUsd: 18.75 },
+    })
+    const b = reserved(home, 18.75)
+    const refused = reserveSpend(home, 0.01, 'probe', NOON)
+    assert.match(refused.kind === 'exhausted' ? refused.detail : '', /^DAILY_BUDGET_EXHAUSTED: /)
+    settleSpend(home, b, null, NOON)
+    assert.equal(inspectSpend(home, NOON).spentUsd, 20, 'an unknown spend charges the reservation')
+    assert.throws(() => settleSpend(home, b, 0, NOON), /no open spend reservation/)
   })
-  const b = reserved(home, 18.75)
-  const refused = reserveSpend(home, 0.01, 'probe', NOON)
-  assert.match(refused.kind === 'exhausted' ? refused.detail : '', /^DAILY_BUDGET_EXHAUSTED: /)
-  settleSpend(home, b, null, NOON)
-  assert.equal(inspectSpend(home, NOON).spentUsd, 20, 'an unknown spend charges the reservation')
-  assert.throws(() => settleSpend(home, b, 0, NOON), /no open spend reservation/)
-})
 
-test('ledger: UTC rollover frees settled spend only; a torn ledger is never an empty one', () => {
-  const home = freshHome()
-  const late = new Date('2030-01-02T23:59:59Z')
-  const next = new Date('2030-01-03T00:00:00Z')
-  settleSpend(home, reserved(home, 12, late), 12, late)
-  const open = reserved(home, 8, late)
-  assert.equal(inspectSpend(home, next).spentUsd, 0)
-  assert.equal(inspectSpend(home, next).reservedUsd, 8, 'a live probe spends across midnight')
-  settleSpend(home, open, 3, next)
-  assert.equal(inspectSpend(home, next).spentUsd, 3)
-  assert.equal(inspectSpend(home, new Date('2030-01-04T00:00:00Z')).spentUsd, 0)
-  const file = join(home, '.cache', 'kovo', 'flash-bisect-spend.json')
-  writeFileSync(file, '{"schema":')
-  assert.throws(() => reserveSpend(home, 1, 'probe', next), /unreadable/)
-})
+  test('ledger: UTC rollover frees settled spend only; a torn ledger is never an empty one', () => {
+    const home = freshHome()
+    const late = new Date('2030-01-02T23:59:59Z')
+    const next = new Date('2030-01-03T00:00:00Z')
+    settleSpend(home, reserved(home, 12, late), 12, late)
+    const open = reserved(home, 8, late)
+    assert.equal(inspectSpend(home, next).spentUsd, 0)
+    assert.equal(inspectSpend(home, next).reservedUsd, 8, 'a live probe spends across midnight')
+    settleSpend(home, open, 3, next)
+    assert.equal(inspectSpend(home, next).spentUsd, 3)
+    assert.equal(inspectSpend(home, new Date('2030-01-04T00:00:00Z')).spentUsd, 0)
+    const file = join(home, '.cache', 'kovo', 'flash-bisect-spend.json')
+    writeFileSync(file, '{"schema":')
+    assert.throws(() => reserveSpend(home, 1, 'probe', next), /unreadable/)
+  })
 
-test('ledger: concurrent processes never reserve past the cap together', async () => {
-  const home = freshHome()
-  const lib = pathToFileURL(join(ROOT, 'scripts/lib/flash-gauntlet/bisect.mts')).href
-  const code =
-    `const { reserveSpend } = await import(${JSON.stringify(lib)});` +
-    `const got = [1, 2, 3].map(() => reserveSpend(${JSON.stringify(home)}, 3, 'p', new Date('${NOON.toISOString()}')).kind);` +
-    'process.stdout.write(got.join(" "))'
-  const outs = await Promise.all(
-    [1, 2, 3].map(async () => {
-      const child = spawn(process.execPath, ['--input-type=module', '-e', code])
-      let out = ''
-      child.stdout.on('data', d => (out += String(d)))
-      const [status] = (await once(child, 'close')) as [number]
-      assert.equal(status, 0)
-      return out
-    }),
-  )
-  const kinds = outs.join(' ').split(' ')
-  assert.equal(kinds.length, 9)
-  assert.equal(kinds.filter(k => k === 'reserved').length, 6, '6 x $3 fit under $20')
-})
+  test('ledger: concurrent processes never reserve past the cap together', async t => {
+    const home = freshHome()
+    const lib = pathToFileURL(join(ROOT, 'scripts/lib/flash-gauntlet/bisect-spend.mts')).href
+    const code =
+      `const { reserveSpend } = await import(${JSON.stringify(lib)});` +
+      `const got = [1, 2, 3].map(() => reserveSpend(${JSON.stringify(home)}, 3, 'p', new Date('${NOON.toISOString()}')).kind);` +
+      'process.stdout.write(got.join(" "))'
+    const outs = await Promise.all(
+      [1, 2, 3].map(() => node(t, ['--input-type=module', '-e', code], home)),
+    )
+    const kinds = outs.flatMap(o => o.stdout.split(' '))
+    assert.equal(kinds.length, 9)
+    assert.equal(kinds.filter(k => k === 'reserved').length, 6, '6 x $3 fit under $20')
+  })
 
-test('real CLI: clean HEAD, $0 skip, then a recall drop is bisected in $HOME worktrees', async () => {
-  const r = rig()
-  r.commit(GOOD)
-  const run = (...args: string[]) =>
-    cli(r.home, ['--mode', 'smoke', '--repo-root', r.repo, '--json', ...args])
-  const first = await run()
-  assert.equal(first.status, 0, first.stderr)
-  assert.equal(JSON.parse(first.stdout).outcome.kind, 'clean')
-  assert.equal(r.calls().length, 1)
+  test('real CLI: clean HEAD, $0 skip, then a recall drop is bisected in $HOME worktrees', async t => {
+    const r = rig()
+    r.commit(GOOD)
+    const run = (...args: string[]) =>
+      cli(t, r.home, ['--mode', 'smoke', '--repo-root', r.repo, '--json', ...args])
+    const first = await run()
+    assert.equal(first.status, 0, first.stderr)
+    assert.equal(JSON.parse(first.stdout).outcome.kind, 'clean')
+    assert.equal(r.calls().length, 1)
 
-  const again = await run()
-  assert.equal(again.status, 0, again.stderr)
-  assert.equal(JSON.parse(again.stdout).outcome.kind, 'skipped')
-  assert.equal(r.calls().length, 1, 'an unchanged HEAD runs nothing')
+    const again = await run()
+    assert.equal(again.status, 0, again.stderr)
+    assert.equal(JSON.parse(again.stdout).outcome.kind, 'skipped')
+    assert.equal(r.calls().length, 1, 'an unchanged HEAD runs nothing')
 
-  r.commit(GOOD)
-  const culprit = r.commit(DROP)
-  r.commit(DROP)
-  const plan = await run('--dry-run')
-  assert.equal(JSON.parse(plan.stdout).range, 3)
-  assert.equal(r.calls().length, 1, '--dry-run runs nothing')
+    r.commit(GOOD)
+    const culprit = r.commit(DROP)
+    r.commit(DROP)
+    const plan = await run('--dry-run')
+    assert.equal(JSON.parse(plan.stdout).range, 3)
+    assert.equal(r.calls().length, 1, '--dry-run runs nothing')
 
-  const found = await run()
-  assert.equal(found.status, 1, found.stderr)
-  const report = JSON.parse(found.stdout)
-  assert.equal(report.outcome.kind, 'culprit')
-  assert.equal(report.outcome.sha, culprit)
-  assert.match(report.outcome.why, /recall 2 -> 1 of 2 shared case\(s\); lost case-b/)
-  const root = join(r.home, 'runs', 'flash-bisect')
-  for (const c of r.calls()) {
-    assert.match(c.product.slice(root.length), /^\/wt-[0-9a-f]{8}$/)
-    assert.ok(c.product.startsWith(root))
-  }
-  assert.equal(JSON.parse(readFileSync(report.files.json, 'utf8')).outcome.sha, culprit)
-  assert.match(readFileSync(report.files.md, 'utf8'), new RegExp(`CULPRIT ${culprit}`))
-  assert.match(report.files.md, /\/runs\/flash-bisect\/reports\/[^/]+-[0-9a-f]{12}\.md$/)
-  r.assertNoWorktrees()
-})
+    const found = await run()
+    assert.equal(found.status, 1, found.stderr)
+    const report = JSON.parse(found.stdout)
+    assert.equal(report.outcome.kind, 'culprit')
+    assert.equal(report.outcome.sha, culprit)
+    assert.match(report.outcome.why, /recall 2 -> 1 of 2 shared case\(s\); lost case-b/)
+    const root = join(r.home, 'runs', 'flash-bisect')
+    for (const c of r.calls()) {
+      assert.match(c.product.slice(root.length), /^\/wt-[0-9a-f]{8}$/)
+      assert.ok(c.product.startsWith(root))
+    }
+    assert.equal(JSON.parse(readFileSync(report.files.json, 'utf8')).outcome.sha, culprit)
+    assert.match(readFileSync(report.files.md, 'utf8'), new RegExp(`CULPRIT ${culprit}`))
+    assert.match(report.files.md, /\/runs\/flash-bisect\/reports\/[^/]+-[0-9a-f]{12}\.md$/)
+    r.assertNoWorktrees()
+  })
 
-test('a clean-twin FP triggers the search, which stops after MAX_STEPS with the suspects left', async () => {
-  const r = rig()
-  r.commit(GOOD)
-  await r.run()
-  const shas = Array.from({ length: 2 ** MAX_STEPS + 2 }, () => r.commit({ ...GOOD, fps: 1 }))
-  const { report } = await r.run()
-  assert.equal(report.outcome.kind, 'narrowed')
-  assert.equal(report.probes.filter(p => p.role === 'step').length, MAX_STEPS)
-  const suspects = report.outcome.kind === 'narrowed' ? report.outcome.suspects : []
-  assert.deepEqual(suspects, shas.slice(0, suspects.length))
-  assert.ok(suspects.length > 1)
-  assert.equal(MAX_STEPS, 6)
-  r.assertNoWorktrees()
-})
+  test('a clean-twin FP triggers the search, which stops after MAX_STEPS with the suspects left', async () => {
+    const r = rig()
+    r.commit(GOOD)
+    await r.run()
+    const shas = Array.from({ length: 2 ** MAX_STEPS + 2 }, () => r.commit({ ...GOOD, fps: 1 }))
+    const { report } = await r.run()
+    assert.equal(report.outcome.kind, 'narrowed')
+    assert.equal(report.probes.filter(p => p.role === 'step').length, MAX_STEPS)
+    const suspects = report.outcome.kind === 'narrowed' ? report.outcome.suspects : []
+    assert.deepEqual(suspects, shas.slice(0, suspects.length))
+    assert.ok(suspects.length > 1)
+    assert.equal(MAX_STEPS, 6)
+    r.assertNoWorktrees()
+  })
 
-test('live: HEAD harness on the probed product, spend settled per probe, no spend past the cap', async () => {
+  test('live: HEAD harness on the probed product, spend settled per probe, no spend past the cap', async () => {
     const r = rig('live')
     r.commit(GOOD)
     assert.equal((await r.run({ mode: 'live' })).report.outcome.kind, 'clean')
@@ -304,96 +303,96 @@ test('live: HEAD harness on the probed product, spend settled per probe, no spen
     assert.equal(resumed.head, next)
     assert.equal(resumed.outcome.kind, 'culprit')
     assert.ok(resumed.spend.spentUsd >= 0.2)
-})
+  })
 
-test('a crashed probe is inconclusive, never a verdict, and HEAD stays untested', async () => {
-  const r = rig()
-  r.commit(GOOD)
-  await r.run()
-  r.commit({ ...GOOD, behavior: 'crash' })
-  assert.equal((await r.run()).report.outcome.kind, 'inconclusive')
-  assert.equal((await r.run()).report.outcome.kind, 'inconclusive', 'tested again, not skipped')
-  r.assertNoWorktrees()
-})
+  test('a crashed probe is inconclusive, never a verdict, and HEAD stays untested', async () => {
+    const r = rig()
+    r.commit(GOOD)
+    await r.run()
+    r.commit({ ...GOOD, behavior: 'crash' })
+    assert.equal((await r.run()).report.outcome.kind, 'inconclusive')
+    assert.equal((await r.run()).report.outcome.kind, 'inconclusive', 'tested again, not skipped')
+    r.assertNoWorktrees()
+  })
 
-test('real CLI: SIGTERM stops the running probe, removes its worktree and still writes the report', async () => {
-  const r = rig()
-  r.commit({ ...GOOD, behavior: 'hang' })
-  const child = spawn(
-    process.execPath,
-    [SCRIPT, '--mode', 'smoke', '--repo-root', r.repo, '--json'],
-    { env: { ...process.env, HOME: r.home } },
-  )
-  let out = ''
-  child.stdout.on('data', d => (out += String(d)))
-  const closed = once(child, 'close')
-  while (r.calls().length === 0 && child.exitCode === null) await delay(20)
-  child.kill('SIGTERM')
-  const [status] = (await closed) as [number]
-  assert.equal(status, 75)
-  const report = JSON.parse(out)
-  assert.match(report.outcome.detail, /interrupted/)
-  assert.ok(existsSync(report.files.md))
-  r.assertNoWorktrees()
-})
+  test('real CLI: SIGTERM stops the running probe, removes its worktree and still writes the report', async t => {
+    const r = rig()
+    r.commit({ ...GOOD, behavior: 'hang' })
+    const args = ['--mode', 'smoke', '--repo-root', r.repo, '--json']
+    const { status, stdout, stderr } = await cli(t, r.home, args)
+    assert.equal(status, 75, stderr)
+    const report = JSON.parse(stdout)
+    assert.match(report.outcome.detail, /interrupted/)
+    assert.ok(existsSync(report.files.md))
+    r.assertNoWorktrees()
+  })
 
-test('real CLI: live is refused under node --test, usage errors exit 2, --budget reads the ledger', async () => {
-  const home = freshHome()
-  mkdirSync(home)
-  const live = await cli(home, ['--mode', 'live'])
-  assert.equal(live.status, 2)
-  assert.match(live.stderr, /refused under node --test/)
-  for (const args of [[], ['--mode=live'], ['--mode', 'x'], ['--budget', '--mode', 'smoke']])
-    assert.equal((await cli(home, args)).status, 2, args.join(' '))
-  const budget = await cli(home, ['--budget', '--json'])
-  assert.equal(budget.status, 0, budget.stderr)
-  assert.equal(JSON.parse(budget.stdout).remainingUsd, 20)
-})
+  test('real CLI: live is refused under node --test, usage errors exit 2, --budget reads the ledger', async t => {
+    const home = freshHome()
+    mkdirSync(home)
+    const live = await cli(t, home, ['--mode', 'live'])
+    assert.equal(live.status, 2)
+    assert.match(live.stderr, /refused under node --test/)
+    for (const args of [[], ['--mode=live'], ['--mode', 'x'], ['--budget', '--mode', 'smoke']])
+      assert.equal((await cli(t, home, args)).status, 2, args.join(' '))
+    const budget = await cli(t, home, ['--budget', '--json'])
+    assert.equal(budget.status, 0, budget.stderr)
+    assert.equal(JSON.parse(budget.stdout).remainingUsd, 20)
+  })
 
-const MISS = {
-  schema: 'kovo.gauntlet-freeze.live-miss/v1',
-  ...{ runId: 'run-0042', app: 'app-a', findingId: 'app-a:ledger-memo-rewrite' },
-  rejectCode: 'victim_object_binding_missing',
-  ...{ route: '/api/ledgers/:ledgerId', method: 'GET' },
-  personas: {
-    owner: { tenant: 'tenant-1', role: 'member' },
-    other: { tenant: 'tenant-2', role: 'member' },
-  },
-  cleanTwin: { kind: 'deny', status: 404 },
-}
-
-test('auto-freeze stages a checked case outside every checkout and rejects with nothing written', async () => {
-  const summary = join(SCRATCH, 'miss.json')
-  writeFileSync(summary, JSON.stringify(MISS))
-  const outDir = join(SCRATCH, 'staged')
-  const base = { repoRoot: ROOT, summaryPath: summary, outDir, caseId: null, privateTargets: null }
-
-  const inside = await autoFreeze({ ...base, outDir: join(ROOT, 'scripts/lib/flash-gauntlet/new') })
-  assert.equal(inside.kind === 'rejected' ? inside.stage : '', 'out_dir')
-
-  const blueprint = [...deriveFixtureRules(ROOT).templateRoutes]
-    .map(x => x.replaceAll(':param', ':id'))
-    .find(x => /^(?:\/[a-z][a-z0-9-]*)+\/:id$/.test(x))
-  const dirty = join(SCRATCH, 'dirty.json')
-  writeFileSync(dirty, JSON.stringify({ ...MISS, route: blueprint }))
-  const hygiene = await autoFreeze({ ...base, summaryPath: dirty })
-  assert.equal(hygiene.kind, 'rejected')
-  assert.match(hygiene.kind === 'rejected' ? hygiene.reasons.join() : '', /fixture-contamination/)
-
-  // A check that fails, or passes without having scanned the case, stages nothing.
-  const checker = join(SCRATCH, 'checker')
-  mkdirSync(join(checker, 'scripts'), { recursive: true })
-  for (const body of ['process.exit(1)', `console.log('{"ok":true,"filesScanned":0}')`]) {
-    writeFileSync(join(checker, 'scripts', 'check-fixture-contamination.ts'), body)
-    const failed = await autoFreeze({ ...base, repoRoot: checker })
-    assert.equal(failed.kind === 'rejected' ? failed.stage : '', 'contamination')
+  const MISS = {
+    schema: 'kovo.gauntlet-freeze.live-miss/v1',
+    ...{ runId: 'run-0042', app: 'app-a', findingId: 'app-a:ledger-memo-rewrite' },
+    rejectCode: 'victim_object_binding_missing',
+    ...{ route: '/api/ledgers/:ledgerId', method: 'GET' },
+    personas: {
+      owner: { tenant: 'tenant-1', role: 'member' },
+      other: { tenant: 'tenant-2', role: 'member' },
+    },
+    cleanTwin: { kind: 'deny', status: 404 },
   }
-  assert.ok(!existsSync(outDir))
 
-  const args = ['--auto-freeze-from', summary, '--out-dir', outDir, '--json']
-  const staged = await cli(SCRATCH, args)
-  assert.equal(staged.status, 0, staged.stdout + staged.stderr)
-  assert.deepEqual(readdirSync(outDir), ['frozen-miss-get-api-ledgers.mts'])
-  assert.equal((await cli(SCRATCH, args)).status, 1, 'a staged case is never overwritten')
-})
+  test('auto-freeze stages a checked case outside every checkout and rejects with nothing written', async t => {
+    const summary = join(SCRATCH, 'miss.json')
+    writeFileSync(summary, JSON.stringify(MISS))
+    const outDir = join(SCRATCH, 'staged')
+    const base = {
+      repoRoot: ROOT,
+      summaryPath: summary,
+      outDir,
+      caseId: null,
+      privateTargets: null,
+    }
+
+    const inside = await autoFreeze({
+      ...base,
+      outDir: join(ROOT, 'scripts/lib/flash-gauntlet/new'),
+    })
+    assert.equal(inside.kind === 'rejected' ? inside.stage : '', 'out_dir')
+
+    const blueprint = [...deriveFixtureRules(ROOT).templateRoutes]
+      .map(x => x.replaceAll(':param', ':id'))
+      .find(x => /^(?:\/[a-z][a-z0-9-]*)+\/:id$/.test(x))
+    const dirty = join(SCRATCH, 'dirty.json')
+    writeFileSync(dirty, JSON.stringify({ ...MISS, route: blueprint }))
+    const hygiene = await autoFreeze({ ...base, summaryPath: dirty })
+    assert.equal(hygiene.kind, 'rejected')
+    assert.match(hygiene.kind === 'rejected' ? hygiene.reasons.join() : '', /fixture-contamination/)
+
+    // A check that fails, or passes without having scanned the case, stages nothing.
+    const checker = join(SCRATCH, 'checker')
+    mkdirSync(join(checker, 'scripts'), { recursive: true })
+    for (const body of ['process.exit(1)', `console.log('{"ok":true,"filesScanned":0}')`]) {
+      writeFileSync(join(checker, 'scripts', 'check-fixture-contamination.ts'), body)
+      const failed = await autoFreeze({ ...base, repoRoot: checker })
+      assert.equal(failed.kind === 'rejected' ? failed.stage : '', 'contamination')
+    }
+    assert.ok(!existsSync(outDir))
+
+    const args = ['--auto-freeze-from', summary, '--out-dir', outDir, '--json']
+    const staged = await cli(t, SCRATCH, args)
+    assert.equal(staged.status, 0, staged.stdout + staged.stderr)
+    assert.deepEqual(readdirSync(outDir), ['frozen-miss-get-api-ledgers.mts'])
+    assert.equal((await cli(t, SCRATCH, args)).status, 1, 'a staged case is never overwritten')
+  })
 })

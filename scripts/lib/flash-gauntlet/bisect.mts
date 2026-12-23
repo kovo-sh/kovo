@@ -5,7 +5,7 @@
  * - Every probe is a real `scripts/flash-gauntlet.mts` child. `smoke` runs the probed commit's own gauntlet. `live` runs
  *   the HEAD worktree's gauntlet with `--kovo-cli <probed worktree>/scripts/cli.ts`, so the suite stays fixed and only
  *   the product varies; its case list and scan count come from a `$0` smoke preflight.
- * - Spend (`~/.cache/kovo/flash-bisect-spend.json`): each live probe reserves `scans x --budget-usd` BEFORE it spawns and
+ * - Spend (`bisect-spend.mts`): each live probe reserves `scans x --budget-usd` BEFORE it spawns and
  *   settles to its reported spend afterwards. An unknown spend keeps the whole reservation charged, an unreadable
  *   ledger throws, and a reservation above the remaining day budget ends the run as `DAILY_BUDGET_EXHAUSTED`.
  * - State (`~/.cache/kovo/flash-bisect-state.json`), per suite: the last settled HEAD (same HEAD again: `$0` skip) and
@@ -21,8 +21,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { bisectFirstBad, buildBisectPlan } from '../../bisect-flake.mts'
 import { writeFileAtomic } from '../atomic-write.mts'
-import { currentOwner, ownerAlive, parseBootIdentity } from '../boot-safe-lock.mts'
-import { type FileLockOptions, withFileLockSync } from '../file-lock.mts'
+import { withFileLockSync } from '../file-lock.mts'
 import { linkWorktreeDeps } from '../link-worktree-deps.mts'
 import {
   type ChildExit,
@@ -32,177 +31,25 @@ import {
   inconclusive,
   type InfraVerdict,
 } from '../merge-infra-verdict.mts'
-import { readStateRecord } from '../state-record-read.mts'
+import {
+  BISECT_LOCK,
+  inspectSpend,
+  readStrict,
+  reserveSpend,
+  settleSpend,
+  type SpendSnapshot,
+} from './bisect-spend.mts'
 import { assertNever, GAUNTLET_SCHEMA } from './gate.mts'
 import type { GauntletMode } from './types.mts'
 
-/** Operator hard cap per UTC day over all live probes; no flag raises it. */
-export const DAILY_CAP_USD = 20
 /** Operator bound on binary-search probes per run (6 steps settle 64 commits; a wider range ends `narrowed`). */
 // kovo-cap: physical:FLASH_BISECT_STEP_SPEND
 export const MAX_STEPS = 6
 
-const LOCK: FileLockOptions = {
-  staleMs: 30_000,
-  timeoutMs: 10_000,
-  retryMs: 20,
-  label: 'flash-bisect',
-  busyCode: 'FLASH_BISECT_LOCK_BUSY',
-}
-
 const pathsOf = (home: string) => ({
-  ledger: join(home, '.cache', 'kovo', 'flash-bisect-spend.json'),
   state: join(home, '.cache', 'kovo', 'flash-bisect-state.json'),
   runs: join(home, 'runs', 'flash-bisect'),
 })
-
-/** One strictly validated JSON file; `null` when absent, throws when torn or off-shape (never read as empty). */
-function readStrict<T>(file: string, schema: z.ZodType<T>): T | null {
-  const read = readStateRecord(file, v => schema.safeParse(v).data ?? null)
-  switch (read.kind) {
-    case 'parsed':
-      return read.value
-    case 'absent':
-      return null
-    case 'unreadable':
-      throw new Error(`flash-bisect: ${file} is unreadable (${read.why}); refusing to run`)
-    default:
-      return assertNever(read)
-  }
-}
-
-// ---------------------------------------------------------------------------------------------------------------
-// spend ledger (integer micro-USD)
-// ---------------------------------------------------------------------------------------------------------------
-
-const micro = z.int().nonnegative()
-const day = z.iso.date()
-const LEDGER = z.strictObject({
-  schema: z.literal('kovo.flash-bisect-spend/v1'),
-  entries: z.array(
-    z.strictObject({
-      id: z.string(),
-      /** UTC day of the reservation. */
-      day,
-      pid: z.int().positive(),
-      owner: z.unknown(),
-      label: z.string(),
-      reservedMicroUsd: micro,
-      settled: z.strictObject({ day, microUsd: micro }).nullable(),
-    }),
-  ),
-})
-type LedgerEntry = z.infer<typeof LEDGER>['entries'][number]
-
-const utcDay = (now: Date): string => now.toISOString().slice(0, 10)
-const toMicro = (usd: number): number => {
-  if (!Number.isFinite(usd) || usd < 0) throw new Error(`flash-bisect: invalid spend ${usd}`)
-  return Math.ceil(Number((usd * 1e6).toFixed(3)))
-}
-const usdOf = (microUsd: number): number => microUsd / 1e6
-const chargeOf = (e: LedgerEntry): number => e.settled?.microUsd ?? e.reservedMicroUsd
-
-/**
- * Does `e` count against `today`? Yes when reserved or settled today (or later: a clock that stepped back frees
- * nothing), and while an older reservation's process is still running (it may be spending across midnight).
- */
-const countsToday = (e: LedgerEntry, today: string): boolean =>
-  e.day >= today ||
-  (e.settled === null
-    ? ownerAlive(e.pid, parseBootIdentity(e.owner))
-    : e.settled.day >= today)
-
-/** Read, transform and atomically publish the ledger under its lock; entries of past days are pruned on write. */
-function updateLedger<T>(
-  home: string,
-  now: Date,
-  fn: (entries: LedgerEntry[]) => { readonly entries: LedgerEntry[] | null; readonly result: T },
-): T {
-  const file = pathsOf(home).ledger
-  const update = (): T => {
-    const live = (readStrict(file, LEDGER)?.entries ?? []).filter(e => countsToday(e, utcDay(now)))
-    const { entries, result } = fn(live)
-    if (entries !== null)
-      writeFileAtomic(
-        file,
-        `${JSON.stringify({ schema: 'kovo.flash-bisect-spend/v1', entries }, null, 2)}\n`,
-      )
-    return result
-  }
-  return withFileLockSync(file, update, LOCK)
-}
-
-export interface SpendSnapshot {
-  readonly day: string
-  readonly capUsd: number
-  /** Settled spend. */
-  readonly spentUsd: number
-  /** Open (or crashed, never settled) reservations. */
-  readonly reservedUsd: number
-  readonly remainingUsd: number
-}
-
-function snapshotOf(entries: readonly LedgerEntry[], now: Date): SpendSnapshot {
-  const sum = (es: readonly LedgerEntry[]): number => es.reduce((n, e) => n + chargeOf(e), 0)
-  const total = sum(entries)
-  return {
-    day: utcDay(now),
-    capUsd: DAILY_CAP_USD,
-    spentUsd: usdOf(sum(entries.filter(e => e.settled !== null))),
-    reservedUsd: usdOf(sum(entries.filter(e => e.settled === null))),
-    remainingUsd: usdOf(Math.max(0, toMicro(DAILY_CAP_USD) - total)),
-  }
-}
-
-export const inspectSpend = (home: string, now: Date): SpendSnapshot =>
-  updateLedger(home, now, entries => ({ entries: null, result: snapshotOf(entries, now) }))
-
-export type Reservation =
-  | { readonly kind: 'reserved'; readonly id: string }
-  | { readonly kind: 'exhausted'; readonly detail: string }
-
-/** Reserve worst-case spend; `exhausted` (nothing written) when `spent + reservation` would pass the day cap. */
-export function reserveSpend(home: string, usd: number, label: string, now: Date): Reservation {
-  return updateLedger<Reservation>(home, now, entries => {
-    const want = toMicro(usd)
-    const committed = entries.reduce((n, e) => n + chargeOf(e), 0)
-    if (committed + want > toMicro(DAILY_CAP_USD))
-      return {
-        entries: null,
-        result: {
-          kind: 'exhausted',
-          detail:
-            `DAILY_BUDGET_EXHAUSTED: $${usdOf(committed).toFixed(2)} committed on ${utcDay(now)} UTC` +
-            ` + $${usd.toFixed(2)} for ${label} > $${DAILY_CAP_USD.toFixed(2)}`,
-        },
-      }
-    const id = randomUUID()
-    const entry: LedgerEntry = {
-      id,
-      day: utcDay(now),
-      pid: process.pid,
-      owner: currentOwner(),
-      label,
-      reservedMicroUsd: want,
-      settled: null,
-    }
-    return { entries: [...entries, entry], result: { kind: 'reserved', id } }
-  })
-}
-
-/** Reconcile a reservation to its actual spend; `null` (unknown) keeps the full reservation charged. */
-export function settleSpend(home: string, id: string, actualUsd: number | null, now: Date): void {
-  updateLedger(home, now, entries => {
-    const open = entries.find(e => e.id === id && e.settled === null)
-    if (open === undefined) throw new Error(`flash-bisect: no open spend reservation ${id}`)
-    const microUsd = actualUsd === null ? open.reservedMicroUsd : toMicro(actualUsd)
-    const settled = { day: utcDay(now), microUsd }
-    return {
-      entries: entries.map(e => (e === open ? { ...e, settled } : e)),
-      result: undefined,
-    }
-  })
-}
 
 // ---------------------------------------------------------------------------------------------------------------
 // state
@@ -231,7 +78,7 @@ function saveSuite(home: string, key: string, suite: SuiteState): void {
     const doc = { schema: 'kovo.flash-bisect-state/v1', suites }
     writeFileAtomic(file, `${JSON.stringify(doc, null, 2)}\n`)
   }
-  withFileLockSync(file, save, LOCK)
+  withFileLockSync(file, save, BISECT_LOCK)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -662,7 +509,9 @@ async function investigate(
   if (headRun.value.why === null && o.good === null) return clean(headScore)
   if (good === null || commits.length === 0) {
     const missing =
-      good === null ? 'no good commit recorded (pass --good <ref>)' : `${good} is no strict ancestor`
+      good === null
+        ? 'no good commit recorded (pass --good <ref>)'
+        : `${good} is no strict ancestor`
     return bad({ kind: 'no_baseline', why: `${headRun.value.why ?? 'not compared'}; ${missing}` })
   }
 
