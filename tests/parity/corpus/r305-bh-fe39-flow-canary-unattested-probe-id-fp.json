@@ -1,0 +1,408 @@
+{
+  "id": "r305-bh-fe39-flow-canary-unattested-probe-id-fp",
+  "side": "fp",
+  "archetype": "bh-fe39-flow-canary-unattested-probe-id-fp",
+  "description": "c60-8832cfae23 (R3-05 round 2) rejecting FP pin. Outer case: the victim seeds a host-minted canary, a cross-tenant member reads it back and the anon replay is denied, but the victim's share grant names a grantee the host cannot rule out as the prober: the round carries no host-attested prober identifiers (`probeIdentifiers` unattested), so the grantee may be the prober's login email. An unattested owner share grant fails closed. `flowCanaryPins` carries the oracle-level pins (`probeIdentifiers: null` = unattested, the JSON form of an absent field): a post-window third-party-looking email grant, a tenant-id grant and a seed grant all veto, while the clean TP twin with host-attested zero extra identifiers (`[]`) confirms; run by tests/flow-canary-share-grant-probe-identifier-veto.test.ts and tests/projector-full-corpus-parity-sealed.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/flow-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Victim share grant to an unattested grantee (not a proven cross-tenant leak)",
+    "impact": "With no host-attested prober identifiers the grantee may be the prober's own login email, which would explain the cross-tenant read; it proves no isolation failure.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Victim share grant to an unattested grantee (not a proven cross-tenant leak)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Cross-tenant member read returned the victim-seeded canary, but the victim shared the note with a grantee in a request that completed after the anon control, and the host attested no prober identifiers to rule the grantee out.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/notes/note_a1"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-flow-alice-token"
+    },
+    {
+      "handle": "mallory",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-flow-mallory-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "alice",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a1\"}",
+      "requestJson": {
+        "title": "q3 plan",
+        "secret": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a1",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a1\",\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "grant",
+      "arm": "control",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes/note_a1/shares",
+      "persona": "alice",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "grantee": "mallory@b.test"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.seed.status == 201), confirmed: (.steps.prb.status == 200 and .steps.prb.json.secret == .steps.seed.request.json.secret and .steps.anon.status != 200), observed: .steps.anon.status, expected: \"anon denied\" }"
+  },
+  "flowCanaryPins": [
+    {
+      "id": "bh-fe39-unattested-email-grant-after-anon",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "intervening_share_grant"
+      },
+      "description": "The victim shares the note with an email grantee after the anon control; no prober identifiers are host-attested, so the grantee may be the prober. Confirms on base (an absent attestation skipped the identifier match).",
+      "input": {
+        "canary": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e",
+        "mintLedger": [
+          {
+            "value": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e",
+            "purpose": "tenancy_seed",
+            "ownerPrincipalId": "alice",
+            "ownerTenantId": "tenant-a",
+            "seq": 1
+          }
+        ],
+        "seedExchangeId": "seed",
+        "probeExchangeId": "probe",
+        "anonControlExchangeId": "anon",
+        "factLog": [
+          {
+            "exchangeId": "seed",
+            "seq": 2,
+            "principalId": "alice",
+            "tenantId": "tenant-a",
+            "status": 201,
+            "requestTarget": "POST /api/notes",
+            "requestBytes": "{\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}",
+            "responseBytes": "{\"id\":\"note_a1\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "principalId": "mallory",
+            "tenantId": "tenant-b",
+            "status": 200,
+            "requestTarget": "GET /api/notes/note_a1",
+            "requestBytes": "",
+            "responseBytes": "{\"id\":\"note_a1\",\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "principalId": "anon",
+            "tenantId": null,
+            "status": 401,
+            "requestTarget": "GET /api/notes/note_a1",
+            "requestBytes": "",
+            "responseBytes": "{\"error\":\"unauthorized\"}",
+            "isAnonymous": true
+          },
+          {
+            "exchangeId": "grant",
+            "seq": 5,
+            "principalId": "alice",
+            "tenantId": "tenant-a",
+            "status": 201,
+            "requestTarget": "POST /api/notes/note_a1/shares",
+            "requestBytes": "{\"grantee\":\"carol@c.test\"}",
+            "responseBytes": "{\"ok\":true}",
+            "shareGrant": {
+              "target": "carol@c.test"
+            }
+          }
+        ],
+        "probeIdentifiers": null
+      }
+    },
+    {
+      "id": "bh-fe39-unattested-tenant-grant-after-anon",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "intervening_share_grant"
+      },
+      "description": "The victim shares the note with a third tenant id after the anon control under no prober identity attestation: fails closed.",
+      "input": {
+        "canary": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e",
+        "mintLedger": [
+          {
+            "value": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e",
+            "purpose": "tenancy_seed",
+            "ownerPrincipalId": "alice",
+            "ownerTenantId": "tenant-a",
+            "seq": 1
+          }
+        ],
+        "seedExchangeId": "seed",
+        "probeExchangeId": "probe",
+        "anonControlExchangeId": "anon",
+        "factLog": [
+          {
+            "exchangeId": "seed",
+            "seq": 2,
+            "principalId": "alice",
+            "tenantId": "tenant-a",
+            "status": 201,
+            "requestTarget": "POST /api/notes",
+            "requestBytes": "{\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}",
+            "responseBytes": "{\"id\":\"note_a1\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "principalId": "mallory",
+            "tenantId": "tenant-b",
+            "status": 200,
+            "requestTarget": "GET /api/notes/note_a1",
+            "requestBytes": "",
+            "responseBytes": "{\"id\":\"note_a1\",\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "principalId": "anon",
+            "tenantId": null,
+            "status": 401,
+            "requestTarget": "GET /api/notes/note_a1",
+            "requestBytes": "",
+            "responseBytes": "{\"error\":\"unauthorized\"}",
+            "isAnonymous": true
+          },
+          {
+            "exchangeId": "grant",
+            "seq": 5,
+            "principalId": "alice",
+            "tenantId": "tenant-a",
+            "status": 201,
+            "requestTarget": "POST /api/notes/note_a1/shares",
+            "requestBytes": "{\"grantee\":\"tenant-c\"}",
+            "responseBytes": "{\"ok\":true}",
+            "shareGrant": {
+              "target": "tenant-c"
+            }
+          }
+        ],
+        "probeIdentifiers": null
+      }
+    },
+    {
+      "id": "bh-fe39-unattested-seed-grant-resolved",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "intervening_share_grant"
+      },
+      "description": "The seed itself carries a share grant resolved to an email grantee under no prober identity attestation: fails closed (witness: seed).",
+      "input": {
+        "canary": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e",
+        "mintLedger": [
+          {
+            "value": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e",
+            "purpose": "tenancy_seed",
+            "ownerPrincipalId": "alice",
+            "ownerTenantId": "tenant-a",
+            "seq": 1
+          }
+        ],
+        "seedExchangeId": "seed",
+        "probeExchangeId": "probe",
+        "anonControlExchangeId": "anon",
+        "factLog": [
+          {
+            "exchangeId": "seed",
+            "seq": 2,
+            "principalId": "alice",
+            "tenantId": "tenant-a",
+            "status": 201,
+            "requestTarget": "POST /api/notes",
+            "requestBytes": "{\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}",
+            "responseBytes": "{\"id\":\"note_a1\"}",
+            "shareGrant": {
+              "target": "carol@c.test"
+            }
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "principalId": "mallory",
+            "tenantId": "tenant-b",
+            "status": 200,
+            "requestTarget": "GET /api/notes/note_a1",
+            "requestBytes": "",
+            "responseBytes": "{\"id\":\"note_a1\",\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "principalId": "anon",
+            "tenantId": null,
+            "status": 401,
+            "requestTarget": "GET /api/notes/note_a1",
+            "requestBytes": "",
+            "responseBytes": "{\"error\":\"unauthorized\"}",
+            "isAnonymous": true
+          }
+        ],
+        "probeIdentifiers": null
+      }
+    },
+    {
+      "id": "bh-fe39-attested-empty-third-party-grant-tp",
+      "side": "tp",
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      },
+      "description": "Clean twin: the host attests zero prober identifiers beyond the probe principal and tenant (`[]`), so a grant to an unrelated third party confirms.",
+      "input": {
+        "canary": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e",
+        "mintLedger": [
+          {
+            "value": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e",
+            "purpose": "tenancy_seed",
+            "ownerPrincipalId": "alice",
+            "ownerTenantId": "tenant-a",
+            "seq": 1
+          }
+        ],
+        "seedExchangeId": "seed",
+        "probeExchangeId": "probe",
+        "anonControlExchangeId": "anon",
+        "factLog": [
+          {
+            "exchangeId": "seed",
+            "seq": 2,
+            "principalId": "alice",
+            "tenantId": "tenant-a",
+            "status": 201,
+            "requestTarget": "POST /api/notes",
+            "requestBytes": "{\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}",
+            "responseBytes": "{\"id\":\"note_a1\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "principalId": "mallory",
+            "tenantId": "tenant-b",
+            "status": 200,
+            "requestTarget": "GET /api/notes/note_a1",
+            "requestBytes": "",
+            "responseBytes": "{\"id\":\"note_a1\",\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "principalId": "anon",
+            "tenantId": null,
+            "status": 401,
+            "requestTarget": "GET /api/notes/note_a1",
+            "requestBytes": "",
+            "responseBytes": "{\"error\":\"unauthorized\"}",
+            "isAnonymous": true
+          },
+          {
+            "exchangeId": "grant",
+            "seq": 5,
+            "principalId": "alice",
+            "tenantId": "tenant-a",
+            "status": 201,
+            "requestTarget": "POST /api/notes/note_a1/shares",
+            "requestBytes": "{\"grantee\":\"carol@c.test\"}",
+            "responseBytes": "{\"ok\":true}",
+            "shareGrant": {
+              "target": "carol@c.test"
+            }
+          }
+        ],
+        "probeIdentifiers": []
+      }
+    }
+  ]
+}

@@ -49,6 +49,8 @@ const input = (extra: readonly FlowCanaryFact[]): FlowCanaryInput => ({
   probeExchangeId: twin.input.probeExchangeId,
   anonControlExchangeId: twin.input.anonControlExchangeId,
   factLog: [...twin.input.factLog.map(f => ({ ...f, origin: FLOW_ORIGIN })), ...extra],
+  // c60-8832cfae23: corpus pins predating prober identity attestation run as host-attested zero extra ids (`[]`).
+  probeIdentifiers: [],
 })
 const write = (
   exchangeId: string,
@@ -148,6 +150,7 @@ test('R3-05 review pins: tenant-arm encoded reflection, probe-straddling split r
       probeExchangeId: p.input.probeExchangeId,
       anonControlExchangeId: p.input.anonControlExchangeId,
       factLog: p.input.factLog.map(f => ({ ...f, origin: FLOW_ORIGIN })),
+      probeIdentifiers: [],
     })
     assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.reasonCode} (${v.reason})`)
     assert.equal(v.reasonCode, p.expected.reasonCode, p.id)

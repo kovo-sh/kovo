@@ -1599,6 +1599,8 @@ describe('C78-W3A R3-05 straddle & custody-swap obligation-IR pins across all fo
         seedExchangeId: 'seed',
         probeExchangeId: 'probe',
         anonControlExchangeId: 'anon',
+        // c60-8832cfae23: host-attested zero extra prober ids (an unattested grant would fail closed).
+        probeIdentifiers: [],
       })
 
     // Clean twin: anon before probe with a non-reaching victim share grant after probe confirms.

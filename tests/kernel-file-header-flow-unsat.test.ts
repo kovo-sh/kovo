@@ -190,7 +190,13 @@ describe('C85-W1-K3A Before ObligationUnsat on oracle rejects (@kernel)', () => 
       origin: 'http://127.0.0.1:4400',
     }))
     const run = (log: readonly FlowCanaryFact[], mint: FlowCanaryMint = twin.mintLedger[0]!) =>
-      evaluateFlowCanary({ ...twin, mintLedger: new Map([[mint.value, mint]]), factLog: log })
+      evaluateFlowCanary({
+        ...twin,
+        // c60-8832cfae23: the pin predates prober identity attestation: host-attested zero extra ids.
+        probeIdentifiers: twin.probeIdentifiers ?? [],
+        mintLedger: new Map([[mint.value, mint]]),
+        factLog: log,
+      })
     const at = (id: string, seq: number) =>
       facts.map(f => (f.exchangeId === id ? { ...f, seq } : f))
     const code = 'flow_fact_not_before'

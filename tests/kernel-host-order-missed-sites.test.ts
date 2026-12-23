@@ -283,6 +283,8 @@ function flow(extra: readonly { readonly at: number; readonly fact: Partial<Flow
   const factLog = log.map((f, i) => ({ ...f, origin: FLOW_ORIGIN, seq: i + 2 }) as FlowCanaryFact)
   return evaluateFlowCanary({
     ...twin.input,
+    // c60-8832cfae23: corpus pins predating prober identity attestation run as host-attested zero extra ids (`[]`).
+    probeIdentifiers: twin.input.probeIdentifiers ?? [],
     factLog,
     mintLedger: new Map(twin.input.mintLedger.map(m => [m.value, m])),
   })
@@ -337,6 +339,7 @@ describe('flow-canary victim writes after the seed taint the probe/anon window',
     for (const p of doc.flowCanaryPins) {
       const v = evaluateFlowCanary({
         ...p.input,
+        probeIdentifiers: p.input.probeIdentifiers ?? [],
         factLog: p.input.factLog.map(f => ({ ...f, origin: FLOW_ORIGIN })),
         mintLedger: new Map(p.input.mintLedger.map(m => [m.value, m])),
       })
