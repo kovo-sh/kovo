@@ -642,7 +642,9 @@ export function openRoundSandbox(
       }),
     // P5C: `kovo.fork` runs the callback's hops on a fresh lab fork of the booted target.
     fork: (fn: unknown) =>
-      callGate(async () => unboxRealmValue(await runInFork(core, state, fn, f => callScript(f, [])))),
+      callGate(async () =>
+        unboxRealmValue(await runInFork(core, state, fn, f => callScript(f, []))),
+      ),
     browser: roundBrowserApi(
       core.browser,
       op => callGate(() => (assertCanonicalUniverse(state, 'kovo.browser'), op())),

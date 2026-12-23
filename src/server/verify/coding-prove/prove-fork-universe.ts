@@ -1,8 +1,8 @@
 /**
  * Live lab fork universes in a prove round (KOVO-NEXT-P5C, `layer: verify`): `kovo.fork(fn)` and the twin forks of
- * `kovo.prove({ twins })` ({@link runTwinForks}) over the run's `ProveHostCore.forkUniverse` (`LabRunner.forkPortFor`). Each checkout is a fresh copy of the booted
- * target on a DB fork of the frozen `S_0`, behind its own host loopback forwarder. Selection and custody only: the
- * untouched kernels still judge every round.
+ * `kovo.prove({ twins })` ({@link runTwinForks}) over the run's `ProveHostCore.forkUniverse` (`LabRunner.forkPortFor`).
+ * Each checkout is a fresh copy of the booted target on a DB fork of the frozen `S_0`, behind its own host loopback
+ * forwarder. Selection and custody only: the untouched kernels still judge every round.
  *
  * Canonical-origin routing: inside a fork every script URL, recorded exchange, cookie jar, `Host` / `Origin` header
  * and allowed-origin check stays on the canonical `core.targetOrigin`; only the physical socket dial of each prepared

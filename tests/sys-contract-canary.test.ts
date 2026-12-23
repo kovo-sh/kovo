@@ -2174,7 +2174,7 @@ const KOVO_SANDBOX_MEMBERS = [
   ...['round', 'origin', 'origins', 'users', 'user', 'mint', 'sync', 'diff', 'crossSite', 'jar'],
   ...['args', 'bind', 'bindFromHop', 'browser', 'chain', 'fetchPageBundles', 'hop', 'http'],
   ...['personas', 'prove', 'proveSlot', 'settle', 'solveBaseline', 'state', 'targetLogs', 'ws'],
-  ...['fork', 'raceFork'], // P5C: live lab fork universes (`ProveHostCore.forkUniverse`)
+  ...['fork'], // P5C: live lab fork universes (`ProveHostCore.forkUniverse`); race twins are `kovo.prove({ twins })`
 ].sort()
 
 test('Check 32: a real round realm exposes exactly the SDK_SURFACE_SPEC / kovo.d.ts `kovo.*` keys', () => {

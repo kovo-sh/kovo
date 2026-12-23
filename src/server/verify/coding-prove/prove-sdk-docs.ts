@@ -194,7 +194,7 @@ const syncAndConcurrency = (): string =>
     'typed reason. Use `kovo.settle(read)` instead of sleeps to wait for an eventually consistent read.',
     '',
     "`kovo.prove({ twins: 'race', setup, before, probe, after })` races on fresh copies of the booted target: the",
-    "host runs every thunk once per twin, the `kovo.sync` burst twin first, then a serial twin where the same",
+    'host runs every thunk once per twin, the `kovo.sync` burst twin first, then a serial twin where the same',
     '`kovo.sync` awaits its arms one by one; it stamps every role (each twin starts from its own `setup` state).',
     "`twins: 'race_mutual'` adds the reversed serial order; `twins: 'prerequisite'` runs refusal (`control`),",
     'omission (`probe`) and control (`prerequisite`, then `control`) twins. Every thunk receives what `setup` returned.',

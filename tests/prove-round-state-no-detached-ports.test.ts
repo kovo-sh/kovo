@@ -5,7 +5,7 @@
  * in `kovo.fork` and bind values `{ from: 'smtp' | 'db' | 'dom' }`: a guaranteed `fork_unavailable` /
  * `plane_capture_unavailable` rejection in every production run. Until a real lab adapter exists, no round ledger may
  * be a hard-wired `detached` port and the LLM-facing surface may not advertise a member that can only reject.
- * KOVO-NEXT-P5C: `kovo.fork` / `kovo.raceFork` now ride the live `LabRunner.forkPortFor` -> `ProveHostCore.forkUniverse`
+ * KOVO-NEXT-P5C: `kovo.fork` / `kovo.prove({ twins })` now ride the live `LabRunner.forkPortFor` -> `ProveHostCore.forkUniverse`
  * port; the round only carries its fork ledger (where hops dial), never a port.
  */
 import assert from 'node:assert/strict'
@@ -40,11 +40,13 @@ test('newRoundExecLedgers builds no hard-wired detached port', () => {
     assert.equal(detached(value), false, `${key} is a detached port`)
 })
 
-test('the kovo SDK surface advertises kovo.fork / kovo.raceFork only over the live LabRunner fork port', async () => {
+test('the kovo SDK surface advertises kovo.fork / kovo.prove({ twins }) only over the live LabRunner fork port', async () => {
   const dts = renderKovoSdkDts()
-  // P5C: `kovo.fork` / `kovo.raceFork` ride `ProveHostCore.forkUniverse` (`LabRunner.forkPortFor`), never a round port.
+  // P5C: `kovo.fork` / `kovo.prove({ twins })` ride `ProveHostCore.forkUniverse` (`LabRunner.forkPortFor`), never a
+  // round port; the retired `kovo.raceFork` member is gone.
   assert.match(dts, /readonly fork: <T>\(fn: \(\) => Promise<T> \| T\) => Promise<T>/)
-  assert.match(dts, /readonly raceFork: \(fn: \(twin: 'parallel' \| 'serial'\) => /)
+  assert.match(dts, /readonly twins\?: "race" \| "race_mutual" \| "prerequisite"/)
+  assert.doesNotMatch(dts, /raceFork/)
   const fork = newRoundExecLedgers().fork
   assert.deepEqual(Object.keys(fork).sort(), [
     'active',

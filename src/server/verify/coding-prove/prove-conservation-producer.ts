@@ -9,9 +9,9 @@
  *     an unsettled write never reads as a lost update);
  *   - `serialTwin`: the serial twin's readbacks around the same arms awaited one by one;
  *   - `transcript`: every exchange of the round, sealed (Trap A2: an uncited write inside a twin window refuses);
- *   - `leafPath`: the ONE numeric body leaf of the serial twin's readbacks the serial arms moved, read through the
- *     kernel's own wire-leaf extraction; none or several fail closed as `ambiguous_conservation_leaf` (the host never
- *     picks among candidates);
+ *   - `leafPath`: the ONE numeric body leaf the serial arms moved between the serial twin's `before` readback and its
+ *     settled tail re-read, read through the kernel's own wire-leaf extraction; none or several fail closed as
+ *     `ambiguous_conservation_leaf` (the host never picks among candidates, and a stale `after` never hides the leaf);
  *   - `zeroInterveningMutations`: each twin dialed its own host-checked-out fork of `S_0`, so no other client's write
  *     reached either window.
  * Every field is host custody; only the kernel decides the verdict.
@@ -86,13 +86,14 @@ export function liveConservationInputOf(core: ProveHostCore, state: RoundState):
           afterConfirm: seal(run.afterConfirm),
         }
   const [b, s] = [twinOf(burst), twinOf(serial)]
-  if (b === null || s === null) return missing('a twin has no settled tail re-read of its after readback')
-  const leaves = movedNumericLeavesOf(s.before, s.after)
+  if (b === null || s === null)
+    return missing('a twin has no settled tail re-read of its after readback')
+  const leaves = movedNumericLeavesOf(s.before, s.afterConfirm)
   if (leaves.length !== 1)
     return {
       kind: 'ambiguous_conservation_leaf',
       detail:
-        `the serial twin's before / after readbacks moved ${leaves.length} numeric body leaves ` +
+        `the serial twin's before / settled after readbacks moved ${leaves.length} numeric body leaves ` +
         `(${leaves.join(', ') || 'none'}); read ONE surface whose only moving number is the conserved balance`,
     }
   const input: LiveEconomicConservationInput = {

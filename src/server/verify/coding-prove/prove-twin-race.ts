@@ -85,9 +85,12 @@ export function twinProveOptionsOf(opts: Readonly<Record<string, unknown>>): Twi
     throw misuse('observe and before / after both mark the owner readbacks: pass one of them')
   const before = observe ?? thunkOf(opts, 'before')
   const after = observe ?? thunkOf(opts, 'after')
-  if (setup === null) throw misuse('setup is required: it creates the fresh state each twin starts from')
+  if (setup === null)
+    throw misuse('setup is required: it creates the fresh state each twin starts from')
   if (before === null || after === null)
-    throw misuse('before and after (or observe) are required: each twin reads the state it races on both sides')
+    throw misuse(
+      'before and after (or observe) are required: each twin reads the state it races on both sides',
+    )
   if (probe === null) throw misuse('probe is required')
   const terminal: TwinProveOptions['terminal'] =
     kind === 'prerequisite'
@@ -96,7 +99,10 @@ export function twinProveOptionsOf(opts: Readonly<Record<string, unknown>>): Twi
   return { kind, setup, before, after, probe, terminal }
 }
 
-function terminalOf(control: ScriptCallback | null, prerequisite: ScriptCallback | null): TerminalPhases {
+function terminalOf(
+  control: ScriptCallback | null,
+  prerequisite: ScriptCallback | null,
+): TerminalPhases {
   if (control === null || prerequisite === null)
     throw misuse(
       "twins 'prerequisite' needs control (the terminal request) and prerequisite (the step it requires) thunks",
@@ -161,7 +167,10 @@ export interface TwinProveOutcome {
 }
 
 /** `kovo.prove({ twins })`: see the module doc. */
-export function runTwinProve(deps: TwinProveDeps, opts: TwinProveOptions): Promise<TwinProveOutcome> {
+export function runTwinProve(
+  deps: TwinProveDeps,
+  opts: TwinProveOptions,
+): Promise<TwinProveOutcome> {
   const plan = twinPlanOf(opts.kind)
   deps.core.onCounter?.(`coding_prove.prove.twins.${opts.kind}`)
   return deps.gate(async () => {
@@ -202,12 +211,15 @@ async function runOneTwin(
   const one = async (label: string, fn: ScriptCallback): Promise<RecordedProveExchange> => {
     const { recorded } = await phase(fn)
     if (recorded.length !== 1)
-      throw misuse(`${label} must send exactly one request in each twin (the ${step.role} twin sent ${recorded.length})`)
+      throw misuse(
+        `${label} must send exactly one request in each twin (the ${step.role} twin sent ${recorded.length})`,
+      )
     return recorded[0]!
   }
   const setup = await phase(opts.setup)
   const fresh = setup.recorded.at(-1)
-  if (fresh === undefined) throw misuse(`setup sent no request in the ${step.role} twin: it creates the fresh state`)
+  if (fresh === undefined)
+    throw misuse(`setup sent no request in the ${step.role} twin: it creates the fresh state`)
   setupValue = setup.value
   const before = await one('before', opts.before)
   const arms = await twinArmsOf(deps, opts, step, phase, one)
@@ -269,7 +281,9 @@ async function twinArmsOf(
         return { arms: recorded, prerequisite: null, releaseTick: barrier!.releaseTick }
       }
       if (recorded.length < 2)
-        throw misuse(`the serial twin's probe sent ${recorded.length} request(s): fire the race with kovo.sync([...])`)
+        throw misuse(
+          `the serial twin's probe sent ${recorded.length} request(s): fire the race with kovo.sync([...])`,
+        )
       return { arms: recorded, prerequisite: null, releaseTick: null }
     }
     case 'refusal':
@@ -278,7 +292,8 @@ async function twinArmsOf(
       if (terminal.kind === 'none') throw misuse(`a ${step.role} twin needs prerequisite twins`)
       if (step.role === 'omission')
         return { arms: [await one('probe', opts.probe)], prerequisite: null, releaseTick: null }
-      const prerequisite = step.role === 'control' ? await one('prerequisite', terminal.prerequisite) : null
+      const prerequisite =
+        step.role === 'control' ? await one('prerequisite', terminal.prerequisite) : null
       return { arms: [await one('control', terminal.control)], prerequisite, releaseTick: null }
     }
     default:

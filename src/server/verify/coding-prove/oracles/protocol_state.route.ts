@@ -21,7 +21,8 @@ const MIXED_OP_RACE_MODE: ModeRow = {
   ],
   ex: `// The host runs every thunk once per twin on a fresh target copy: the kovo.sync burst twin, then its serial twin.
 kovo.bind({ params: { allowedLimit: 1 } })
-const op = w => () => kovo.http(a.id, 'POST /fixture-a/wallets/' + w.id + '/payout', { json: { memo: kovo.mint('mutationCanary') } })
+const memo = () => kovo.mint('mutationCanary', { format: 'slug' })
+const op = w => () => kovo.http(a.id, 'POST /fixture-a/wallets/' + w.id + '/payout', { json: { memo: memo() } })
 await kovo.prove({
   twins: 'race', // 'race_mutual': A->B and B->A serial twins (mutually_exclusive_ops)
   setup: () => kovo.http(a.id, 'POST /fixture-a/wallets', { json: {} }).then(r => r.json()),

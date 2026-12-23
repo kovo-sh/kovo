@@ -106,8 +106,9 @@ const armGapHint = (oracle: ProtocolSubOracle, state: RoundState): string =>
   fixFirst(oracle, armGaps(oracle, state))
 
 const named = (v: unknown): ProtocolSubOracle | null =>
-  protocolStateSubOracleNamed(typeof v === 'string' ? v.trim().toLowerCase() : '') as
-    ProtocolSubOracle | null
+  protocolStateSubOracleNamed(
+    typeof v === 'string' ? v.trim().toLowerCase() : '',
+  ) as ProtocolSubOracle | null
 
 /** The sub-oracle a host twin custody settles through (its run shapes are exactly that sub-oracle's arms). */
 function twinSubOracleOf(kind: ProveTwinKind): ProtocolSubOracle {
