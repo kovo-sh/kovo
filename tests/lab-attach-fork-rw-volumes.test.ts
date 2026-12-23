@@ -236,7 +236,12 @@ test('a fork container that exits while booting fails fast (30s window) with its
     },
   )
   // Structural: the caller's 10s signal is far inside the 30s health window, so only the liveness poll ends it.
-  checkPerfBudget({ file: import.meta.filename, name: 'fork-exit-fast-fail', ms: Date.now() - startedAt, budgetMs: 2_000 })
+  checkPerfBudget({
+    file: import.meta.filename,
+    name: 'fork-exit-fast-fail',
+    ms: Date.now() - startedAt,
+    budgetMs: 2_000,
+  })
   const run = forkRunOf(engine.calls)
   assert.ok(run)
   const container = nameOf(run) ?? ''
