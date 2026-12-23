@@ -12,7 +12,10 @@ import { bearerToken68 } from '../../core/http/auth-credentials.ts'
 import { stripBracketsAndZone } from '../../core/ports/floor-and-load.ts'
 import { cacheBusterValueRegex } from '../../../replay-spec.ts'
 import { buildPersonaHeader } from '../custody/vault.ts'
-import { resolveEffectiveBrokerPersonaHeaders } from '../../broker-session-isolation.ts'
+import {
+  resolveEffectiveBrokerPersonaHeaders,
+  type ServedIsolatedLogin,
+} from '../../broker-session-isolation.ts'
 import { reauthSurface, refreshBrokerPersonaHeadersForRetry } from './broker-reauth-recovery.ts'
 import type { NamedSecret } from '../../redact.ts'
 import {
@@ -459,6 +462,7 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
     urlOrigin: string
     personaHandle: string
     isolatedKey: string | null
+    servedIsolated: ServedIsolatedLogin | null
     jar: SessionJar | undefined
     callerSignal: AbortSignal | undefined
   }) {
@@ -472,6 +476,7 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
       urlOrigin,
       personaHandle,
       isolatedKey,
+      servedIsolated: params.servedIsolated,
       isolatedSessions: this.isolatedSessions,
       ...(this.mintIsolatedSessionHandler !== undefined
         ? { mintIsolatedSession: this.mintIsolatedSessionHandler }
@@ -482,7 +487,11 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
         const p = grant.personas?.get(personaHandle)
         return p ? buildPersonaHeader(p, prepared.initialOrigin) : null
       },
-      clearJarCookies: rebuilt => this.clearRefreshedJarCookies(jar, rebuilt),
+      clearJarCookies: (rebuilt, reusedMintedAt) => {
+        // A jar already refreshed for the reused login holds that login's own rotations and tokens: they stay.
+        if (reusedMintedAt !== null && (jar?.vaultRefreshedAt ?? 0) >= reusedMintedAt) return
+        this.clearRefreshedJarCookies(jar, rebuilt)
+      },
     })
   }
 

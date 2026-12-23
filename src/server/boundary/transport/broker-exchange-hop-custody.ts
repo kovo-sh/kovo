@@ -2,11 +2,13 @@
  * Request-broker exchange hop-custody layer: the mutable per-exchange hop state plus the hop steps
  * that bind persona/jar cookies. Split out of `broker-exchange-stages.ts` (behavior-preserving).
  */
+import type { injectPersonaHeadersOntoOutbound } from '../../broker-session-isolation.ts'
 import {
-  type injectPersonaHeadersOntoOutbound,
   mergeJarAndVaultCookieMaps,
+  moreSpecificCookiePath,
   selectEligibleJarCookies,
-} from '../../broker-session-isolation.ts'
+  selectVaultHopCookies,
+} from './broker-hop-cookies.ts'
 import { type NamedSecret, redact } from '../../redact.ts'
 import { type TargetClass } from '../../target-load-policy.ts'
 import type { BrokerLocalDenialCode } from './broker-http.ts'
@@ -17,7 +19,6 @@ import { headerCI } from '../../core/http/header-read.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import {
   jarCookieSupersedesVault,
-  parseCookieHeaderPairs,
   personaVaultUpdatedAtMs,
   resolveJarKey,
   type SessionJar,
@@ -243,7 +244,8 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
    * Merge session jar cookies with Persona Vault cookies onto the hop's outbound `Cookie` header.
    * Invariant: the Vault credential wins over a colliding jar cookie UNLESS the jar observed a
    * genuine rotation (2+ Set-Cookie writes for that name), in which case the fresh rotated value
-   * supersedes the stale vault cookie.
+   * supersedes the stale vault cookie. Both planes send only cookies whose path reaches `s.url`, and a
+   * vault cookie at a longer path is never superseded by a shorter-path jar entry (RFC 6265 §5.4).
    */
   protected bindHopCookies(
     s: ExchangeHopState,
@@ -263,9 +265,13 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
       isCrossOriginHop: hop.isCrossOriginHop,
       activeMethod: hop.activeMethod,
     })
-    s.vaultCookies = hop.personaCookieRaw
-      ? parseCookieHeaderPairs(hop.personaCookieRaw)
-      : new Map<string, string>()
+    const persona = personaHandle ? grant.personas?.get(personaHandle) : undefined
+    const vaultScopes =
+      s.effectivePersona.isolatedKey === null
+        ? (persona?.session?.bundle?.cookies ?? [])
+        : s.effectivePersona.isolatedCookieScopes
+    const vault = selectVaultHopCookies(hop.personaCookieRaw, vaultScopes, url)
+    s.vaultCookies = vault.cookies
     // A session cookie is the server's handle on one identity. Two different personas presenting
     // the *same* login-minted session cookie are the same server session, so at most one of them
     // can be served its declared scope. Record it, withhold nothing (the credential is the
@@ -290,7 +296,7 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
       )
     }
     const personaUpdatedAtMs = Math.max(
-      personaVaultUpdatedAtMs(personaHandle ? grant.personas?.get(personaHandle) : undefined),
+      personaVaultUpdatedAtMs(persona),
       s.effectivePersona.isolatedMintedAt,
     )
     // DJ-RCP S2 (CE-6): a refreshed persona credential moves the jar incarnation before this hop's `atSend` read.
@@ -300,6 +306,7 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
       jarCookieByName,
       vaultCookies: s.vaultCookies,
       supersedes: (entry, vaultVal) =>
+        !moreSpecificCookiePath(vault.pathByName.get(entry.name) ?? '/', entry.path) &&
         jarCookieSupersedesVault(entry, vaultVal, personaUpdatedAtMs, jarVaultRefreshedAtMs),
     })
     const eligibleJarEntries = new Map<string, JarCookieEntry[]>()

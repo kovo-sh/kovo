@@ -9,6 +9,7 @@ import {
   BROKER_REAUTH_DEADLINE_MS,
   type IsolatedSessionCache,
   type MintIsolatedSessionHandler,
+  type ServedIsolatedLogin,
 } from '../../broker-session-isolation.ts'
 import { type ReauthOutcome, reauthErrorClass } from '../auth/session-liveness.ts'
 import type { BrokerReauthHandler } from './broker-types.ts'
@@ -102,13 +103,16 @@ export async function refreshBrokerPersonaHeadersForRetry(params: {
   personaHandle: string
   isolatedKey: string | null
   isolatedSessions: IsolatedSessionCache
+  /** The isolated login the rejected exchange rode (`null` = the shared session): a newer cached one is reused. */
+  servedIsolated: ServedIsolatedLogin | null
   mintIsolatedSession?: MintIsolatedSessionHandler
   reauthHandler?: BrokerReauthHandler
   /** Caller-bound exchange signal: the re-auth settles `aborted` once it (or the re-auth deadline) aborts. */
   callerSignal?: AbortSignal | undefined
   surface: PersonaReauthSurface
   rebuildSharedHeaders: () => Record<string, string> | null
-  clearJarCookies: (rebuilt: Record<string, string> | null) => void
+  /** `reusedMintedAt`: the login time of a reused isolated login (`null` = the credential is new to every jar). */
+  clearJarCookies: (rebuilt: Record<string, string> | null, reusedMintedAt: number | null) => void
 }): Promise<PersonaRecoveryOutcome> {
   const {
     runId,
@@ -120,16 +124,18 @@ export async function refreshBrokerPersonaHeadersForRetry(params: {
   } = params
   const { reauthHandler, callerSignal } = params
   if (isolatedKey && mintIsolatedSession) {
-    isolatedSessions.evictEntry(runId, isolatedKey, personaHandle, initialOrigin)
-    const reminted = await isolatedSessions.getOrMint(
+    const reminted = await isolatedSessions.remint(
       { runId, sessionKey: isolatedKey, personaHandle, origin: initialOrigin },
+      // An exchange with no known login of its own never vouches for a cached one.
+      params.servedIsolated ?? { mintedAt: Number.POSITIVE_INFINITY, deadSince: null },
       mintIsolatedSession,
     )
     // A thrown re-login keeps its error class (audited by the sentinel); `unisolatable` has no clean credential either.
     if (reminted.kind === 'mint_failed') return { kind: 'failed', errorClass: reminted.error }
     if (reminted.kind !== 'session') return NOT_RECOVERED
-    params.clearJarCookies(reminted.lookup.headers)
-    return { kind: 'recovered', rebuilt: reminted.lookup.headers }
+    const { headers, fresh, mintedAt } = reminted.lookup
+    params.clearJarCookies(headers, fresh ? null : mintedAt)
+    return { kind: 'recovered', rebuilt: headers }
   }
   if (!reauthHandler) return NOT_RECOVERED
   if (callerSignal?.aborted) return { kind: 'aborted' }
@@ -147,7 +153,7 @@ export async function refreshBrokerPersonaHeadersForRetry(params: {
   if (signal.aborted || settled.kind !== 'recovered')
     return signal.aborted ? { kind: 'aborted' } : settled
   const rebuilt = params.rebuildSharedHeaders()
-  params.clearJarCookies(rebuilt)
+  params.clearJarCookies(rebuilt, null)
   return { kind: 'recovered', rebuilt }
 }
 

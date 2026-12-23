@@ -17,25 +17,26 @@ import { csrfCookieNameRegex, csrfRequestHeaderOf } from '../../core/http/csrf-e
 import { safeJsonParse } from '../../core/ports/store-primitives.ts'
 import { reencodeMultipartBody } from './broker-helpers.ts'
 import { type CsrfCarrierSlots, NO_CARRIER_SLOTS, gateCsrfEchoes } from './broker-csrf-echo-gate.ts'
-import { jarCookieRidesToOrigin } from '../../broker-session-isolation.ts'
+import { jarCookieRidesToOrigin } from './broker-hop-cookies.ts'
+import { decodeCookieValue } from '../identity/cookie-ablation.ts'
 import { cookiePathMatches, storedCookieHostAdmits } from '../../core/http/cookie-scope.ts'
 import {
   type CsrfCarrierPresentation,
   csrfCarrierSecretEntries,
 } from './broker-csrf-attestation.ts'
 
+/** The session state of a jar a CSRF token pairs with. */
+type CsrfPairJar = Pick<SessionJar, 'cookies' | 'vaultRefreshedAt'>
+
 /**
  * Session half of a CSRF pair: digest of every live jar cookie that domain-matches `url` (path-independent, so a token
- * keyed at `/app` and a submit to `/app/items` compare the same session). Equal stamps = the token was harvested under
- * exactly the cookies the jar would replay now; a rotated session cookie changes the stamp.
+ * keyed at `/app` and a submit to `/app/items` compare the same session), plus the jar's last vault refresh: a session
+ * cookie held in the vault rides beside the jar's, so its replacement moves the pair too. Equal stamps = the token was
+ * harvested under exactly the session the jar would replay now.
  */
-export function jarSessionPairStamp(
-  cookies: ReadonlyMap<string, JarCookieEntry>,
-  url: URL,
-  now = Date.now(),
-): string {
-  const lines: string[] = []
-  for (const c of cookies.values()) {
+export function jarSessionPairStamp(jar: CsrfPairJar, url: URL, now = Date.now()): string {
+  const lines: string[] = [`vault\0${jar.vaultRefreshedAt ?? 0}`]
+  for (const c of jar.cookies.values()) {
     if (!storedCookieHostAdmits(c, url)) continue
     if (c.expiresAt !== undefined && c.expiresAt <= now) continue
     lines.push(`${c.key}\0${c.value}`)
@@ -49,14 +50,10 @@ export function csrfKeyOriginUrl(mapKey: string): URL | null {
   return URL.canParse(origin) ? new URL(origin) : null
 }
 
-/** Stamp `token` with the session pair of `cookies` for its map key's origin (unstamped when the key has no origin). */
-export function stampCsrfPair(
-  cookies: ReadonlyMap<string, JarCookieEntry>,
-  mapKey: string,
-  token: StoredCsrfToken,
-): void {
+/** Stamp `token` with the session pair of `jar` for its map key's origin (unstamped when the key has no origin). */
+export function stampCsrfPair(jar: CsrfPairJar, mapKey: string, token: StoredCsrfToken): void {
   const url = csrfKeyOriginUrl(mapKey)
-  if (url) token.pairStamp = jarSessionPairStamp(cookies, url)
+  if (url) token.pairStamp = jarSessionPairStamp(jar, url)
   else delete token.pairStamp
 }
 
@@ -67,7 +64,7 @@ export function stampCsrfPair(
  */
 export function restampCsrfPairsSince(jar: SessionJar, sinceGeneration: number): void {
   for (const [key, token] of jar.csrfTokens)
-    if ((token.generation ?? 0) > sinceGeneration) stampCsrfPair(jar.cookies, key, token)
+    if ((token.generation ?? 0) > sinceGeneration) stampCsrfPair(jar, key, token)
 }
 
 /**
@@ -103,6 +100,24 @@ export function csrfSlotKey(worker: string | null, mapKey: string): string {
 /** Every CSRF map of a (shared) jar with its worker: the jar's own map, then each worker sub-map. */
 export function csrfMapsOf(jar: SessionJar): Array<[string | null, Map<string, StoredCsrfToken>]> {
   return [[jar.csrfWorker, jar.csrfTokens], ...(jar.csrfWorkers?.entries() ?? [])]
+}
+
+/**
+ * Every CSRF token of `jar` (each worker sub-map included) a replaced session leaves stale. A double-submit token, whose
+ * value a live jar cookie still carries, pairs with that cookie instead of the session and is not listed.
+ */
+export function sessionBoundCsrfTokens(jar: SessionJar): Array<[string | null, string]> {
+  const now = Date.now()
+  const mirrored = new Set(
+    [...jar.cookies.values()]
+      .filter(c => c.expiresAt === undefined || c.expiresAt > now)
+      .flatMap(c => [c.value, decodeCookieValue(c.value)]),
+  )
+  return csrfMapsOf(jar).flatMap(([worker, tokens]) =>
+    [...tokens].flatMap(([key, t]): Array<[string | null, string]> =>
+      mirrored.has(t.value) ? [] : [[worker, key]],
+    ),
+  )
 }
 
 /** True when any CSRF map of `jar` (every worker sub-map included) holds a token for `origin`. */
@@ -186,7 +201,7 @@ export function lookupCsrfCustody(
   const siblings = jar.csrfWorkers
     ? [...jar.csrfWorkers].filter(([w]) => w !== jar.csrfWorker).map(([, m]) => m)
     : []
-  const stamp = jarSessionPairStamp(jar.cookies, url)
+  const stamp = jarSessionPairStamp(jar, url)
   const paired = (t: StoredCsrfToken): boolean => t.pairStamp === stamp
   const any = (): boolean => true
   return (
@@ -208,7 +223,7 @@ export function cloneSeedCsrfTokens(
   const stampOf = (key: string): string | null => {
     if (!stamps.has(key)) {
       const url = csrfKeyOriginUrl(key)
-      stamps.set(key, url ? jarSessionPairStamp(source.cookies, url) : null)
+      stamps.set(key, url ? jarSessionPairStamp(source, url) : null)
     }
     return stamps.get(key) ?? null
   }

@@ -376,6 +376,9 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
     const loginKey = personaLoginKey(exchange.personaKey, shared ? null : s.initialOrigin)
     const jar = this.observeSessionEnd(s, req, grant, exchange, loginKey, classified.expired)
     if (jar.kind !== 'live') s.evidenceInvalid = 'stale_generation'
+    // The session was dead before this response (a session end this response itself attests is its own old login's).
+    const killedBefore =
+      jar.kind === 'dead_jar' ? this.sessionEnds.deadSince(runKey, loginKey) : null
     if (classified.blocked) return null
     const forced =
       jar.kind === 'dead_jar' && !classified.expired && !exchange.mutating && handler !== undefined
@@ -414,6 +417,10 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
         : async flightSignal => {
             const settled = await this.refreshPersonaHeadersForRetry({
               ...{ req, grant, personaHandle, isolatedKey, jar: s.jar, callerSignal: flightSignal },
+              servedIsolated:
+                isolatedKey === null
+                  ? null
+                  : { mintedAt: s.effectivePersona.isolatedMintedAt, deadSince: killedBefore },
               prepared: s.prepared, // request-time `personaServedGeneration` = the 401's re-auth dedup baseline
               urlOrigin: s.url.origin,
             })

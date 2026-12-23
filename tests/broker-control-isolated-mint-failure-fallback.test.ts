@@ -186,6 +186,7 @@ test(
         ...{ runId: 'run-retry', initialOrigin: APP_ORIGIN, urlOrigin: APP_ORIGIN },
         ...{ personaHandle: HANDLE, isolatedKey: 'session:a1:ctrl-arm' },
         isolatedSessions: new IsolatedSessionCache(),
+        servedIsolated: { mintedAt: 1, deadSince: null },
         mintIsolatedSession: mint,
         surface: { store: undefined, runKey: 'run-retry' },
         rebuildSharedHeaders: () => ({ Authorization: `Bearer ${SHARED_TOKEN}` }),
