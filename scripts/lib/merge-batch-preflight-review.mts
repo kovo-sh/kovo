@@ -9,7 +9,12 @@
 import { preflightReviewStatus } from './merge-batch-gate-exit.mts'
 import { git } from './merge-batch-default-gate.mts'
 import { preflightMergeStep } from './merge-batch-git-verdict.mts'
-import { assertNever, type InfraFault, type KernelReviewResult, reviewOutcome } from './merge-infra-verdict.mts'
+import {
+  assertNever,
+  type InfraFault,
+  type KernelReviewResult,
+  reviewOutcome,
+} from './merge-infra-verdict.mts'
 import { resolveManifestConflict } from './merge-train-manifest-conflict.mts'
 
 type Member = { readonly name: string; readonly sha: string }
@@ -47,31 +52,48 @@ export async function settlePreflightViolation(o: {
   const { worktree, startBase, member } = o
   try {
     git(worktree, ['reset', '--hard', '-q', startBase])
-    const pm = preflightMergeStep({ worktree, base: startBase, branch: member, depsSource: o.repo, env: o.env,
-      resolve: resolveManifestConflict })
+    const pm = preflightMergeStep({
+      worktree,
+      base: startBase,
+      branch: member,
+      depsSource: o.repo,
+      env: o.env,
+      resolve: resolveManifestConflict,
+    })
     switch (pm.kind) {
       case 'fault':
         return requeue(pm.fault, `solo re-merge faulted: ${pm.detail}`)
       case 'conflict': // merges only on top of siblings: its refusal is theirs too
-        return requeue('no_verdict', `refused on top of earlier batch siblings (${o.note}); solo merge conflicts`)
+        return requeue(
+          'no_verdict',
+          `refused on top of earlier batch siblings (${o.note}); solo merge conflicts`,
+        )
       case 'merged':
         break
       default:
         return assertNever(pm)
     }
-    const solo = reviewOutcome(await o.kernelReview({ repo: o.repo, worktree, base: startBase, branch: member.name }))
+    const solo = reviewOutcome(
+      await o.kernelReview({ repo: o.repo, worktree, base: startBase, branch: member.name }),
+    )
     switch (solo.kind) {
       case 'violation':
         return { kind: 'blocked', ...preflightReviewStatus({ note: solo.note }) }
       case 'pass':
-        return requeue('no_verdict', `refused only on top of earlier batch siblings (${o.note}); solo review passes`)
+        return requeue(
+          'no_verdict',
+          `refused only on top of earlier batch siblings (${o.note}); solo review passes`,
+        )
       case 'infra_fault':
         return requeue(solo.fault, `solo re-review faulted: ${solo.detail}`)
       default:
         return assertNever(solo)
     }
   } catch (err) {
-    return requeue('setup', `solo re-review setup failed: ${err instanceof Error ? err.message : String(err)}`)
+    return requeue(
+      'setup',
+      `solo re-review setup failed: ${err instanceof Error ? err.message : String(err)}`,
+    )
   } finally {
     git(worktree, ['merge', '--abort'], { allowFail: true })
     git(worktree, ['reset', '--hard', '-q', o.pre]) // throws: a worktree off `pre` must never take the next member

@@ -67,15 +67,27 @@ function scratchRepo(t: { after: (fn: () => void) => void }) {
 
 /** True when commit `base` carries the sibling's closure file. */
 const hasClosure = (repo: string, base: string) =>
-  spawnSync('git', ['cat-file', '-e', `${base}:${CLOSURE}`], { cwd: repo, env: GIT_ENV }).status === 0
+  spawnSync('git', ['cat-file', '-e', `${base}:${CLOSURE}`], { cwd: repo, env: GIT_ENV }).status ===
+  0
 
-async function runBatch(repo: string, stateDir: string, kernelReview: (r: ReviewReq) => Record<string, unknown>) {
+async function runBatch(
+  repo: string,
+  stateDir: string,
+  kernelReview: (r: ReviewReq) => Record<string, unknown>,
+) {
   const reviews: { branch: string; base: string }[] = []
   const realWrite = process.stderr.write
   process.stderr.write = (() => true) as typeof process.stderr.write
   try {
     const s = await mb.runMergeBatch(
-      { repo, branches: ['closure-b1', 'tests-b2'], base: 'main', remoteGate: 'off', stateDir, opusReview: false },
+      {
+        repo,
+        branches: ['closure-b1', 'tests-b2'],
+        base: 'main',
+        remoteGate: 'off',
+        stateDir,
+        opusReview: false,
+      },
       {
         gate: async () => ({ ok: true }),
         kernelReview: (r: ReviewReq) => {
@@ -95,7 +107,10 @@ async function runBatch(repo: string, stateDir: string, kernelReview: (r: Review
 
 test('a refusal caused only by an earlier sibling re-queues the member (GATE_UNAVAILABLE), never parks it', async t => {
   const { repo, stateDir } = scratchRepo(t)
-  const main = spawnSync('git', ['rev-parse', 'main'], { cwd: repo, encoding: 'utf8' }).stdout.trim()
+  const main = spawnSync('git', ['rev-parse', 'main'], {
+    cwd: repo,
+    encoding: 'utf8',
+  }).stdout.trim()
   const { reviews, b2 } = await runBatch(repo, stateDir, r =>
     r.branch === 'tests-b2' && hasClosure(repo, r.base)
       ? { kind: 'violation', note: 'case-a is cited by the accepted closure of rev-a' }
