@@ -8,7 +8,8 @@
  * under its live name, so the user-named default lands on the clone's own copy too.
  * - Several discovered DBs (any servers): all are selected; each server's members map onto that server's clone.
  * - A SQLite DB among several stays ambiguous (a code-configured file is reachable without any env value).
- * - A pair that is not Postgres on both sides cannot be isolated by a server clone: the rewrite refuses.
+ * - Server engines (Postgres, MySQL, MariaDB, mixed) select and fork as cloned servers; a pair whose two sides are
+ *   not one server engine (a SQLite fork, a MySQL live forked as MariaDB) cannot be isolated: the rewrite refuses.
  * - Booted-lab discovery never drops a gap: a second live Postgres whose `_FILE` secret is refused (or a run container
  *   no inspect can read) is `db_discovery_incomplete`, before any sibling listing (the fork never starts).
  * - Crash recovery detaches every endpoint still on a run-owned fork bridge (an attached stack's compose sibling the
@@ -93,7 +94,7 @@ test('a second DB reached through the libpq user-named default is forked onto it
   ])
 })
 
-test('every discovered Postgres DB is selected, whatever the env names; a lone DB is itself', () => {
+test('every discovered server DB is selected, whatever the env names; a lone DB is itself', () => {
   assert.deepEqual(selectForkDbConnections([CANONICAL, LIVE]), {
     kind: 'selected',
     live: [CANONICAL, LIVE],
@@ -106,6 +107,19 @@ test('every discovered Postgres DB is selected, whatever the env names; a lone D
     reason: 'db_connections_ambiguous',
   })
   assert.deepEqual(selectForkDbConnections([LIVE, { ...LIVE }]), {
+    kind: 'unavailable',
+    reason: 'db_connections_ambiguous',
+  })
+  // MySQL / MariaDB servers select like Postgres ones (mixed engines too); SQLite among them stays ambiguous.
+  const mysql: DbConnection = { ...LIVE, container: 'c'.repeat(64), engine: 'mysql' }
+  const mysqlSibling: DbConnection = { ...mysql, database: 'app2' }
+  const mariadb: DbConnection = { ...LIVE, container: 'd'.repeat(64), engine: 'mariadb' }
+  for (const conns of [
+    [mysql, mysqlSibling],
+    [LIVE, mysql, mariadb],
+  ])
+    assert.deepEqual(selectForkDbConnections(conns), { kind: 'selected', live: conns })
+  assert.deepEqual(selectForkDbConnections([mysql, sqlite]), {
     kind: 'unavailable',
     reason: 'db_connections_ambiguous',
   })
@@ -148,15 +162,29 @@ test('pairs a server clone cannot isolate fail closed; fork DB names are never r
       primaryContainer: PRIMARY,
     })
   const sqlite: DbConnection = { engine: 'sqlite', container: PRIMARY.id, file: '/data/app.db' }
-  // A Postgres member whose fork is SQLite, or a MySQL member: no server clone isolates it.
+  // A Postgres member whose fork is SQLite, or a member whose fork answers as another engine: no server clone
+  // isolates it.
+  const mysql: DbConnection = { ...LIVE, engine: 'mysql' }
+  const mariadb: DbConnection = { ...LIVE, container: 'c'.repeat(64), engine: 'mariadb' }
   assert.deepEqual(rewrite([{ live: LIVE, fork: sqlite }]), REFUSED)
+  assert.deepEqual(rewrite([{ live: mysql, fork: { ...mysql, engine: 'mariadb' } }]), REFUSED)
   assert.deepEqual(
     rewrite([
       { live: LIVE, fork: { ...LIVE, database: 'kovo_fork_0' } },
-      { live: { ...LIVE, engine: 'mysql' }, fork: { ...LIVE, engine: 'mysql' } },
+      { live: mysql, fork: { ...mysql, engine: 'postgres' } },
     ]),
     REFUSED,
   )
+  // MySQL, MariaDB and a mixed Postgres + MySQL universe: each server is cloned whole, the env rides verbatim.
+  for (const pairs of [
+    [{ live: mysql, fork: mysql }],
+    [{ live: mariadb, fork: mariadb }],
+    [
+      { live: LIVE, fork: LIVE },
+      { live: mysql, fork: mysql },
+    ],
+  ] as const)
+    assert.deepEqual(rewrite(pairs), { kind: 'cloned_server', env: URL_ENV, extraEnv: {} })
   // The pool's fork database names (shared, live-named, off-server) are never what an isolated fork reaches.
   const other: DbConnection = { ...LIVE, database: 'other' }
   const isolated = rewrite([

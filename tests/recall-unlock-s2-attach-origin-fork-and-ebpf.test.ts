@@ -10,7 +10,8 @@
  *   its own bridge (never `host`), `--publish 127.0.0.1:0:<port>`, no `docker.sock`, admitted by
  *   `assertSandboxRuleArgv`. A live compose sibling (pooler, worker, cache) is NEVER dual-homed onto a Postgres fork's
  *   bridge: it refuses `fork_peers_unreachable`, as another Kovo run's container does; a discovery gap refuses too.
- * - An unforkable engine is `engine_unforkable` (the engine never runs a container); teardown reaps the container
+ * - MySQL / MariaDB attached servers fork like Postgres (`cloned_server`, never the pool's `engine_unforkable`, which
+ *   stays the pool's own typed refusal of a server engine); teardown reaps the container
  *   through `ContainerSupervisor`, drops the DB fork and universe, and clears the write-ahead record.
  * - The DB universe is the REAL pool (`createLabUniversePort`) over the same scripted engine edge: its `S_0`, standby
  *   forks and drops are the engine's own `psql` / `sqlite3` / `rm` execs, read back by `labUniverseLedger`.
@@ -40,6 +41,8 @@ import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-po
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { labUniverseLedger } from './helpers/lab-universe-ledger.ts'
+import { mysqlForkEngine } from './helpers/mysql-fork-server-engine.ts'
+import type { MysqlForkFlavor } from './helpers/mysql-fork-server-engine.ts'
 import { flagValues, idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import type { PgForkEngineHost } from './helpers/pg-fork-server-engine.ts'
 
@@ -83,6 +86,8 @@ interface EngineOptions {
   readonly failRun?: boolean
   /** Other members of the stack network (a compose sibling the primary dials). */
   readonly peers?: readonly PgForkEngineHost[]
+  /** The attached servers answer as this MySQL-family flavor (default: PostgreSQL). */
+  readonly mysql?: MysqlForkFlavor
 }
 
 /** Every attached Postgres server container on the stack's network: its `db` / `db2` / `db3` services. */
@@ -95,14 +100,16 @@ const PG_SERVER_ALIASES: Readonly<Record<string, string>> = {
 /** A fake engine serving the attach resolver, the primary inspect, `run`, the fork's port inspect and `rm`. */
 function fakeEngine(primary: PrimaryShape, forkHostPort: number, opts: EngineOptions = {}) {
   const calls: string[][] = []
-  const pg = pgForkEngine({
+  const servers = {
     network: primary.networks.length === 1 ? primary.networks[0]! : 'app-a_backend',
     servers: Object.entries(PG_SERVER_ALIASES).map(([container, alias]) => ({
       container,
       aliases: [alias],
     })),
     peers: opts.peers ?? [],
-  })
+  }
+  const mysql = opts.mysql === undefined ? null : mysqlForkEngine({ ...servers, flavor: opts.mysql })
+  const pg = mysql ?? pgForkEngine(servers)
   const docker: DockerRunner = async args => {
     calls.push([...args])
     const answered = pg.answer(args)
@@ -152,7 +159,7 @@ function fakeEngine(primary: PrimaryShape, forkHostPort: number, opts: EngineOpt
     if (verb === 'run') return `${'d'.repeat(64)}\n`
     return ''
   }
-  return { calls, docker, pg }
+  return { calls, docker, pg, mysql }
 }
 
 /**
@@ -614,22 +621,62 @@ test('attach fork (SQLite named volume) fails closed: a more specific bind shado
   assert.ok(!engine.calls.some(a => a[0] === 'run'), 'never launched beside the live file')
 })
 
-test('attach fork fails closed: engine_unforkable, root-owned SQLite, and a primary docker.sock bind', async t => {
+test('attach fork (MySQL / MariaDB): each attached server forks onto its own clone, never engine_unforkable', async t => {
+  const port = await healthServer(t)
+  for (const flavor of ['mysql', 'mariadb'] as const) {
+    const engine = fakeEngine(
+      {
+        env: ['DATABASE_URL=mysql://app:pw@db:3306/appdb'],
+        user: '1000:1000',
+        mounts: [],
+        networks: ['app-a_default'],
+      },
+      port,
+      { mysql: flavor },
+    )
+    const live: DbConnection = {
+      ...LIVE_PG,
+      engine: flavor,
+      auth: { kind: 'password_env', password: 'app_pw' },
+    }
+    const h = harness(t, engine, live)
+    const runId = `run-${flavor}`
+    const outcome = await h.router.portFor(runId, ORIGIN).fork(AbortSignal.timeout(4_000))
+    assert.equal(outcome.kind, 'forked', `${flavor}: ${JSON.stringify(outcome)}`)
+    if (outcome.kind !== 'forked') return
+    assert.equal(outcome.fork.backend, 'cloned_server')
+    const run = forkRunOf(engine.calls)
+    assert.ok(run)
+    assertHardened(run, 'isolated')
+    assert.ok(run.includes('DATABASE_URL=mysql://app:pw@db:3306/appdb'), 'the env rides verbatim')
+    const clones = engine.mysql?.mysqlClones ?? []
+    const [clone] = clones
+    assert.ok(clone && clones.length === 1, `${flavor}: one server clone`)
+    assertSandboxRuleArgv(clone, 'lab')
+    assert.deepEqual(flagValues(clone, '--network'), flagValues(run, '--network'))
+    assert.ok(flagValues(clone, '--network-alias').includes('db'), 'the clone answers the live alias')
+    const cloneName = clone[clone.indexOf('--name') + 1]!
+    assert.deepEqual(outcome.fork.connections, [{ ...live, container: cloneName }])
+    assert.equal(engine.mysql?.mysqlDumps.length, 1, 'the live server is dumped once into S_0')
+    await h.router.disposeRun(runId)
+    assert.ok(
+      engine.calls.some(a => a[0] === 'container' && a[1] === 'rm' && a.includes(cloneName)),
+      'the clone is reaped through ContainerSupervisor',
+    )
+    assert.deepEqual([...engine.pg.removedVolumes].sort(), [...engine.pg.volumes].sort())
+    assert.equal(readLabRunRecord(h.stateDir, runId), null)
+    assertPoolUntouched(h)
+  }
+})
+
+test('attach fork fails closed: root-owned SQLite and a primary docker.sock bind', async t => {
   const port = await healthServer(t)
   const pgShape = {
-    env: ['DATABASE_URL=mysql://app:pw@db:3306/appdb'],
+    env: ['DATABASE_URL=postgres://app:pw@db:5432/appdb'],
     user: '1000:1000',
     mounts: [],
     networks: ['app-a_default'],
   }
-  const mysql: DbConnection = { ...LIVE_PG, engine: 'mysql' }
-  const unforkable = fakeEngine(pgShape, port)
-  const h1 = harness(t, unforkable, mysql)
-  assert.deepEqual(await h1.router.portFor('run-u', ORIGIN).fork(AbortSignal.timeout(2_000)), {
-    kind: 'unavailable',
-    reason: 'engine_unforkable',
-  })
-  assert.ok(!unforkable.calls.some(a => a[0] === 'run'), 'no container for an unforkable engine')
 
   const rootSqlite = fakeEngine(
     { ...pgShape, user: '', env: ['DATABASE_URL=file:/data/app.db'] },
