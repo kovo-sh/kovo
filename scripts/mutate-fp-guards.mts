@@ -2,12 +2,8 @@
 /**
  * On-demand FP-guard mutation runner: does a false-positive guard test actually fail when the guard is inverted?
  *
- * Parses each target guard module with the TypeScript compiler API and generates deterministic single-site mutants:
- *
- *   - `equality-invert`     `a === b` <-> `a !== b` (and `==` <-> `!=`)
- *   - `if-negate`           `if (cond)` -> `if (!(cond))`
- *   - `drop-guard-return`   a guard-clause `return …` directly under an `if` (`return false`, an abstain / refusal
- *                           return, a bare `return`) is dropped, so control falls through past the guard
+ * Parses each target guard module with the TypeScript compiler API and generates deterministic single-site mutants
+ * (operators: `scripts/lib/fp-guard-mutants.mts`).
  *
  * Every mutant runs in one isolated copy of the repo's working-tree files (tracked + untracked-not-ignored, with
  * `node_modules` symlinked) under the Kovo scratch dir: the working tree is never mutated in place. The mapped
@@ -18,12 +14,15 @@
  * `uncovered`.
  *
  * Usage:
- *   node scripts/mutate-fp-guards.mts [--target <file>]... [--test <file>]... [--root <dir>] [--hops <n>]
+ *   node scripts/mutate-fp-guards.mts [--target <file|dir>]... [--test <file>]... [--root <dir>] [--hops <n>]
  *                                     [--limit <n>] [--timeout-ms <n>] [--dry-run] [--json]
  *
- * Defaults: targets = `src/server/verify/policy-corroboration/*.ts`; `--hops 1` (direct importers). Kernel files may
- * be passed with `--target` (read-only: only the scratch copy is mutated). Never wired into `worker-gate.sh`.
+ * Targets are read-only: only the scratch copy is mutated. A directory stands for every `.ts` module under it. Default
+ * targets (`DEFAULT_TARGETS`): policy corroboration, the kernel, the proof kernel, broker admission and fact HMAC
+ * custody; that is a long sweep, so narrow it with `--target` / `--limit`. `--hops 1` = direct importers. Never wired
+ * into `worker-gate.sh`.
  * `KOVO_FAST_TEST_JOBS` sets `node --test --test-concurrency`.
+ * Survivors and uncovered mutants are listed last, each as `file:line:column [operator]` plus its diff.
  * Exit: 0 = every selected mutant killed; 1 = a survivor or uncovered mutant; 2 = usage error or red baseline.
  */
 import { execFileSync, spawn } from 'node:child_process'
@@ -33,7 +32,6 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   readlinkSync,
   realpathSync,
@@ -44,29 +42,21 @@ import {
 import { dirname, join, posix, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import ts from 'typescript-v6'
+import { applyMutant, generateMutants, mutantDiff, type Mutant } from './lib/fp-guard-mutants.mts'
 import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { buildImportGraph, buildReverseEdges, listFastTests } from './lib/test-impact.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const DEFAULT_TARGET_DIR = 'src/server/verify/policy-corroboration'
+/** Git pathspecs (`:(glob)`) of the guard modules swept without `--target`. */
+const DEFAULT_TARGETS: readonly string[] = [
+  'src/server/verify/policy-corroboration/**/*.ts',
+  'src/server/kernel/**/*.ts',
+  'src/server/proof-kernel/**/*.ts',
+  'src/server/boundary/transport/broker-admission*.ts',
+  'src/server/host-fact-hmac.ts',
+]
 /** A mutant's suite may run this many times its unmutated wall time before it counts as hung (`--timeout-ms`). */
 const BASELINE_TIMEOUT_MULTIPLE = 10
-
-type Operator = 'equality-invert' | 'if-negate' | 'drop-guard-return'
-const OPERATOR_ORDER: readonly Operator[] = ['equality-invert', 'if-negate', 'drop-guard-return']
-
-interface Mutant {
-  readonly id: string
-  readonly file: string
-  readonly line: number
-  readonly column: number
-  readonly operator: Operator
-  readonly start: number
-  readonly end: number
-  readonly original: string
-  readonly replacement: string
-}
 
 type Outcome =
   | { readonly kind: 'killed'; readonly exitCode: number; readonly ms: number }
@@ -80,62 +70,15 @@ interface TargetPlan {
   readonly mutants: readonly Mutant[]
 }
 
+interface Result {
+  readonly mutant: Mutant
+  readonly tests: readonly string[]
+  readonly outcome: Outcome
+  readonly diff: string
+}
+
 /** A usage error or a fail-closed precondition (red baseline): exit 2 with the message. */
 class FatalError extends Error {}
-
-const INVERTED_EQUALITY: ReadonlyMap<ts.SyntaxKind, string> = new Map([
-  [ts.SyntaxKind.EqualsEqualsEqualsToken, '!=='],
-  [ts.SyntaxKind.ExclamationEqualsEqualsToken, '==='],
-  [ts.SyntaxKind.EqualsEqualsToken, '!='],
-  [ts.SyntaxKind.ExclamationEqualsToken, '=='],
-])
-
-/** A `return` that is an `if` branch itself or a statement of an `if` branch block (a guard clause). */
-function isGuardReturn(node: ts.ReturnStatement): boolean {
-  const parent = node.parent
-  if (ts.isIfStatement(parent)) return true
-  return ts.isBlock(parent) && ts.isIfStatement(parent.parent)
-}
-
-function generateMutants(rel: string, text: string): Mutant[] {
-  const kind = rel.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
-  const sf = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true, kind)
-  const out: Mutant[] = []
-  const add = (operator: Operator, node: ts.Node, replacement: string): void => {
-    const start = node.getStart(sf)
-    const end = node.getEnd()
-    const pos = sf.getLineAndCharacterOfPosition(start)
-    const [line, column] = [pos.line + 1, pos.character + 1]
-    const original = text.slice(start, end)
-    out.push({
-      id: `${rel}:${line}:${column}:${operator}`,
-      file: rel,
-      line,
-      column,
-      operator,
-      start,
-      end,
-      original,
-      replacement,
-    })
-  }
-  const visit = (node: ts.Node): void => {
-    if (ts.isBinaryExpression(node)) {
-      const inverted = INVERTED_EQUALITY.get(node.operatorToken.kind)
-      if (inverted !== undefined) add('equality-invert', node.operatorToken, inverted)
-    } else if (ts.isIfStatement(node)) {
-      add('if-negate', node.expression, `!(${node.expression.getText(sf)})`)
-    } else if (ts.isReturnStatement(node) && isGuardReturn(node)) {
-      add('drop-guard-return', node, '{}')
-    }
-    ts.forEachChild(node, visit)
-  }
-  visit(sf)
-  return out.sort(
-    (a, b) =>
-      a.start - b.start || OPERATOR_ORDER.indexOf(a.operator) - OPERATOR_ORDER.indexOf(b.operator),
-  )
-}
 
 /** A mutant without its splice offsets (report shape). */
 const publicMutant = ({
@@ -144,17 +87,44 @@ const publicMutant = ({
   ...rest
 }: Mutant): Omit<Mutant, 'start' | 'end'> => rest
 
-const applyMutant = (text: string, m: Mutant): string =>
-  text.slice(0, m.start) + m.replacement + text.slice(m.end)
-
-function defaultTargets(root: string): string[] {
-  const dir = resolve(root, DEFAULT_TARGET_DIR)
-  if (!existsSync(dir))
-    throw new FatalError(`default target dir ${DEFAULT_TARGET_DIR} missing under ${root}`)
-  return readdirSync(dir)
-    .filter(n => n.endsWith('.ts') && !n.endsWith('.d.ts'))
+/** Existing `.ts` modules (no `.d.ts`) git sees under `pathspecs`: the same file set `materializeCopy` copies. */
+function listModules(root: string, pathspecs: readonly string[]): string[] {
+  const listing = execFileSync(
+    'git',
+    [
+      '-C',
+      root,
+      'ls-files',
+      '-z',
+      '--cached',
+      '--others',
+      '--exclude-standard',
+      '--',
+      ...pathspecs.map(p => `:(glob)${p}`),
+    ],
+    { encoding: 'utf8', maxBuffer: Infinity },
+  )
+  return [...new Set(listing.split('\0'))]
+    .filter(f => f.endsWith('.ts') && !f.endsWith('.d.ts') && existsSync(join(root, f)))
     .sort()
-    .map(n => `${DEFAULT_TARGET_DIR}/${n}`)
+}
+
+/** The default sweep; a pathspec matching nothing fails closed, so a moved guard module cannot drop out silently. */
+const defaultTargets = (root: string): string[] =>
+  DEFAULT_TARGETS.flatMap(spec => {
+    const found = listModules(root, [spec])
+    if (found.length === 0)
+      throw new FatalError(`default target ${spec} matches nothing in ${root}`)
+    return found
+  })
+
+/** One `--target`: a file as is, a directory as every module under it. */
+function expandTarget(root: string, target: string): string[] {
+  const rel = relTo(root, target)
+  if (!lstatSync(join(root, rel)).isDirectory()) return [rel]
+  const found = listModules(root, [rel === '' ? '**/*.ts' : `${rel}/**/*.ts`])
+  if (found.length === 0) throw new FatalError(`${target}: no .ts module under this directory`)
+  return found
 }
 
 /** Fast tests reaching each target within `hops` reverse `import` edges (BFS over the shared test-impact graph). */
@@ -320,7 +290,9 @@ async function main(): Promise<number> {
   const hops = positiveInt('--hops', values.hops) ?? 1
   const limit = positiveInt('--limit', values.limit)
   const timeoutFlag = positiveInt('--timeout-ms', values['timeout-ms'])
-  const targets = (values.target ?? defaultTargets(root)).map(t => relTo(root, t))
+  const targets = [
+    ...new Set(values.target?.flatMap(t => expandTarget(root, t)) ?? defaultTargets(root)),
+  ]
   const explicitTests = values.test?.map(t => relTo(root, t))
   const testsOf = explicitTests ? null : mappedTests(root, targets, hops)
 
@@ -363,12 +335,17 @@ async function main(): Promise<number> {
   process.once('SIGINT', onSignal)
   process.once('SIGTERM', onSignal)
   try {
-    const results: { mutant: Mutant; tests: readonly string[]; outcome: Outcome }[] = []
+    const results: Result[] = []
     for (const p of plans) {
       if (p.mutants.length === 0) continue
       if (p.tests.length === 0) {
         for (const m of p.mutants)
-          results.push({ mutant: m, tests: [], outcome: { kind: 'uncovered' } })
+          results.push({
+            mutant: m,
+            tests: [],
+            outcome: { kind: 'uncovered' },
+            diff: mutantDiff(readFileSync(join(copy, p.file), 'utf8'), m),
+          })
         for (const m of p.mutants) log(`UNCOVERED ${m.id}  (no mapped test)`)
         continue
       }
@@ -388,7 +365,7 @@ async function main(): Promise<number> {
         for (const m of p.mutants) {
           writeFileSync(join(copy, p.file), applyMutant(pristine, m))
           const outcome = outcomeOf(await runSuite(copy, p.tests, timeoutMs))
-          results.push({ mutant: m, tests: p.tests, outcome })
+          results.push({ mutant: m, tests: p.tests, outcome, diff: mutantDiff(pristine, m) })
           log(`${outcome.kind.toUpperCase().padEnd(9)} ${m.id}  ${m.original} -> ${m.replacement}`)
         }
       } finally {
@@ -404,13 +381,16 @@ async function main(): Promise<number> {
       survived: count('survived'),
       uncovered: count('uncovered'),
     }
+    for (const { mutant: m, outcome, diff } of results)
+      if (outcome.kind === 'survived' || outcome.kind === 'uncovered')
+        log(`\n${outcome.kind} ${m.file}:${m.line}:${m.column} [${m.operator}]\n${diff}`)
     log(
       `mutants: ${summary.selected} run, ${summary.killed} killed, ${summary.timedOut} timed out, ` +
         `${summary.survived} survived, ${summary.uncovered} uncovered`,
     )
     if (values.json)
       process.stdout.write(
-        `${JSON.stringify({ root, summary, mutants: results.map(r => ({ ...publicMutant(r.mutant), tests: r.tests, outcome: r.outcome })) }, null, 2)}\n`,
+        `${JSON.stringify({ root, summary, mutants: results.map(r => ({ ...publicMutant(r.mutant), tests: r.tests, outcome: r.outcome, diff: r.diff })) }, null, 2)}\n`,
       )
     return summary.survived + summary.uncovered > 0 ? 1 : 0
   } finally {
