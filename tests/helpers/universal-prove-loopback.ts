@@ -19,6 +19,7 @@ import {
   type CodingProveHostOptions,
 } from '../../src/server/verify/coding-prove/prove-host.ts'
 import { bindRecordedEvidence } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
+import type { ProveWebsocketPort } from '../../src/server/verify/coding-prove/prove-host-port-seams.ts'
 import type { ExploreExchangeRow } from '../../src/server/verify/leads/lead-admission.ts'
 import { recordBrokerProveHop } from '../../src/server/verify/replay/broker-prove-hop.ts'
 import {
@@ -27,9 +28,13 @@ import {
   type KisStoreLike,
 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import { listenDisposable } from './disposable.ts'
+import { recordingWsSend } from './recording-ws-send.ts'
 import { attestedPersonas, proveHostTestPorts } from './prove-host-test-ports.ts'
 
 type T = Pick<TestContext, 'after'>
+
+/** The run id of every loopback prove host and its KIS sink (a target's lab egress preamble binds callbacks to it). */
+export const LOOPBACK_RUN_ID = 'run-universal-prove-loopback'
 
 /** One configured persona of a loopback run (its session token rides `X-Fixture-Session`). */
 export interface LoopbackPersona {
@@ -103,6 +108,52 @@ export const loopbackPersonaInfos = (personas: readonly LoopbackPersona[]) =>
     })),
   )
 
+/** A real `RequestBroker` resolving every host to 127.0.0.1, closed after the test. */
+function loopbackBroker(t: T): RequestBroker {
+  const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
+  t.after(() => broker.closeTransport())
+  return broker
+}
+
+/** The loopback run's local-lab grant: the persona vault (header injection) and its redacted session secrets. */
+function loopbackGrant(origin: string, personas: readonly LoopbackPersona[]): Grant {
+  return {
+    origin,
+    tier: 3,
+    allowLocalLab: true,
+    maxRpsPerOrigin: 200,
+    canRead: o => new URL(o).origin === origin,
+    audit: () => undefined,
+    personas: new Map(personas.map(p => [p.handle, resolvedPersona(p, origin)])),
+    secrets: sessionSecrets(personas),
+  }
+}
+
+const sessionSecrets = (personas: readonly LoopbackPersona[]) =>
+  personas.map(p => ({ value: p.token, placeholder: `[redacted:${p.handle}]` }))
+
+/**
+ * The brokered loopback `kovo.ws` transport: the same real broker grant (persona vault headers on the upgrade) over the
+ * real RFC 6455 client, each conversation recorded into `factLog` by the production `sendRecordedWsConversation`.
+ */
+function loopbackWsSend(
+  t: T,
+  origin: string,
+  personas: readonly LoopbackPersona[],
+  factLog: HostFactLog,
+): ProveWebsocketPort {
+  const broker = loopbackBroker(t)
+  const grant = loopbackGrant(origin, personas)
+  const actors = Object.fromEntries(personas.map(p => [p.handle, { tenant: p.tenant }]))
+  const send = recordingWsSend(
+    factLog,
+    (_persona, req) => broker.probeWebsocket(req, grant, AbortSignal.timeout(5_000)),
+    actors,
+    sessionSecrets(personas),
+  )
+  return { kind: 'bound', send }
+}
+
 /**
  * The brokered loopback transport: a real `RequestBroker` (persona header injection) whose every hop the production
  * hop recorder (`recordBrokerProveHop`) seals into `factLog`. A real seam kernel port binds it as its `proveSend`.
@@ -113,18 +164,8 @@ export function loopbackBrokerSend(
   personas: readonly LoopbackPersona[],
   factLog: HostFactLog,
 ): CodingProveHostOptions['send'] {
-  const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
-  t.after(() => broker.closeTransport())
-  const grant: Grant = {
-    origin,
-    tier: 3,
-    allowLocalLab: true,
-    maxRpsPerOrigin: 200,
-    canRead: o => new URL(o).origin === origin,
-    audit: () => undefined,
-    personas: new Map(personas.map(p => [p.handle, resolvedPersona(p, origin)])),
-    secrets: personas.map(p => ({ value: p.token, placeholder: `[redacted:${p.handle}]` })),
-  }
+  const broker = loopbackBroker(t)
+  const grant = loopbackGrant(origin, personas)
   let seq = 0
   return async (actor, req, signal) => {
     const url = new URL(req.url)
@@ -158,6 +199,15 @@ export function loopbackBrokerSend(
 export interface LoopbackProveHostPorts {
   /** `unavailable` unless bound (e.g. `loopbackKisCapture(...).port`, the live KIS taps). */
   readonly kernelSnapshots?: CodingProveHostOptions['kernelSnapshots']
+  /** `unavailable` unless bound (e.g. a real `CanaryBroker` through `bindBrokerOobCustody`). */
+  readonly oobCustody?: CodingProveHostOptions['oobCustody']
+  /**
+   * `unavailable` unless bound; built over the run's brokered send, so a visit driver seals each page load it makes as a
+   * real brokered hop of the run fact log.
+   */
+  readonly browserPort?: (send: CodingProveHostOptions['send']) => CodingProveHostOptions['browserPort']
+  /** `loopback_broker`: `kovo.ws` rides {@link loopbackWsSend}; `unavailable` otherwise. */
+  readonly sendWebsocket?: 'loopback_broker'
 }
 
 /** A real `CodingProveHost` over the brokered loopback origin, counting every host counter. */
@@ -168,12 +218,18 @@ export function loopbackProveHost(
   ports: LoopbackProveHostPorts = {},
 ) {
   const factLog = new HostFactLog()
-  const recording = bindRecordedEvidence(factLog, loopbackBrokerSend(t, origin, personas, factLog))
+  const brokerSend = loopbackBrokerSend(t, origin, personas, factLog)
+  const recording = bindRecordedEvidence(factLog, brokerSend)
   const counters = new Map<string, number>()
+  const { browserPort, sendWebsocket, ...bound } = ports
   const host = createCodingProveHost({
     ...proveHostTestPorts(recording.evidence),
-    ...ports,
-    runId: 'run-universal-prove-loopback',
+    ...bound,
+    ...(browserPort ? { browserPort: browserPort(brokerSend) } : {}),
+    ...(sendWebsocket
+      ? { sendWebsocket: recording.websocket(loopbackWsSend(t, origin, personas, factLog)) }
+      : {}),
+    runId: LOOPBACK_RUN_ID,
     targetOrigin: origin,
     send: recording.send,
     personas: loopbackPersonaInfos(personas),
@@ -214,7 +270,7 @@ export function loopbackKisCapture(origin: string, personas: readonly LoopbackPe
   }
   const sink: V11KisSink = {
     store,
-    runId: 'run-universal-prove-loopback',
+    runId: LOOPBACK_RUN_ID,
     onResult: r => void (r.saved ? undefined : failures.push(`${r.oracle}: ${r.reason}`)),
   }
   const vault = new Map(
