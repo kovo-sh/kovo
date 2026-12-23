@@ -319,7 +319,9 @@ test('accounts: only network-independent hosts restore; any network-spelled host
     ]
     const { staged } = await freeze(t, 'mariadb', { accounts })
     assert.ok(
-      lines(staged.get('/kovo-my-pre-users.sql')).includes(`CREATE USER IF NOT EXISTS \`x\`@\`${host}\`;`),
+      lines(staged.get('/kovo-my-pre-users.sql')).includes(
+        `CREATE USER IF NOT EXISTS \`x\`@\`${host}\`;`,
+      ),
       host,
     )
   }

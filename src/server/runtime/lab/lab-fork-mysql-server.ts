@@ -286,7 +286,9 @@ function assertNetworkIndependentMysqlAccounts(
   for (const row of rows) {
     const [user = '', host = '', isRole = ''] = row.map(v => plainValue(v, 'account'))
     if (isRole === 'Y') {
-      roles.push(user === 'PUBLIC' && host === '' ? { kind: 'public' } : { kind: 'role', name: user })
+      roles.push(
+        user === 'PUBLIC' && host === '' ? { kind: 'public' } : { kind: 'role', name: user },
+      )
       continue
     }
     if (user === 'root' && host === hostname) continue
@@ -486,7 +488,9 @@ async function dumpedAccountsSql(
     const sql = `${hex}SHOW CREATE USER ${who}; SHOW GRANTS FOR ${who}`
     const [create, ...grants] = await query(run, login, clientBin, sql)
     // An engine-reserved account the fresh data dir already holds (`mysql.sys`, `mariadb.sys`, ...) keeps its own.
-    preUsers.push(`CREATE USER IF NOT EXISTS ${createUserOf(create, who).slice('CREATE USER '.length)};`)
+    preUsers.push(
+      `CREATE USER IF NOT EXISTS ${createUserOf(create, who).slice('CREATE USER '.length)};`,
+    )
     postGrants.push(
       ...grantLines(
         grants.map(r => r.join('\t')),

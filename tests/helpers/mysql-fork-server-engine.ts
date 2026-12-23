@@ -48,7 +48,8 @@ export function stockAccounts(flavor: MysqlForkFlavor): MysqlForkAccount[] {
     grants,
   })
   // Engine-reserved locked accounts (a fresh data dir already holds them).
-  const reserved = flavor === 'mariadb' ? ['mariadb.sys'] : ['mysql.infoschema', 'mysql.session', 'mysql.sys']
+  const reserved =
+    flavor === 'mariadb' ? ['mariadb.sys'] : ['mysql.infoschema', 'mysql.session', 'mysql.sys']
   const builtins = reserved.map(u => ({
     user: u,
     host: 'localhost',

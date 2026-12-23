@@ -273,7 +273,8 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
     ).trim()
   const app = { user: 'app', password: 'app_pw' }
   const root = { user: 'root', password: 'root_pw' }
-  const fork = (sql: string, login: Login = app): Promise<string> => clientOn(iso.network, login, sql)
+  const fork = (sql: string, login: Login = app): Promise<string> =>
+    clientOn(iso.network, login, sql)
 
   // 1. The clone admits the live accounts with their live passwords and plugins; root never without its password.
   assert.equal(await fork('SELECT v FROM app.t'), 'live-only')
