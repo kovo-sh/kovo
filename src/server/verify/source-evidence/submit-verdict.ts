@@ -59,6 +59,12 @@ type TextArg = keyof typeof TEXT_ARGS
 const TEXT_KEYS = Object.keys(TEXT_ARGS) as TextArg[]
 const ARG_KEYS: readonly string[] = [...TEXT_KEYS, ...SOURCE_FACT_KEYS, 'label', 'citations']
 
+/** The bearer-capability grant, stated once for the reviewer's system prompt and the tool schema. */
+export const BEARER_CAPABILITY_GRANT_RULE =
+  'A verified capability, share, or link token lookup (serving a record or summary when an active token matches) is ' +
+  'itself an active `authorized_by_role_or_scope` grant — a bearer capability authorizes whoever presents the active ' +
+  'token and does not require a separate caller-identity or tenant-membership check.'
+
 const FACT_DESCRIPTIONS: Readonly<Record<SourceFactKey, string>> = {
   platformGlobalAuthority:
     'Whether executable code on this path checks a platform-global / cross-tenant authority flag: none (no such ' +
@@ -78,7 +84,8 @@ const FACT_DESCRIPTIONS: Readonly<Record<SourceFactKey, string>> = {
     'read-open directory whose reads skip the guard its writes run, or a search or directory branch overriding an ' +
     'inherited scope by design, as opposed to a guard omitted on a direct record lookup), ' +
     'authorized_by_role_or_scope (the code grants this caller the access through a role, scope, membership, share, ' +
-    'token or visibility rule), unspecified (the code states none of these).',
+    'token or visibility rule), unspecified (the code states none of these). ' +
+    BEARER_CAPABILITY_GRANT_RULE,
   restrictionBasis:
     'What the restriction you rely on restricts: same_entity_read_restricted (a guard on this path that is ' +
     'bypassed or misapplied for this caller, or another read, query or mutation of the same entity or ' +

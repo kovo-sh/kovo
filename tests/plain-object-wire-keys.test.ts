@@ -4,7 +4,8 @@
  * against temp fixture roots) fails a new plain-`{}` runtime-keyed accumulator and passes `Map` /
  * `Object.create(null)`.
  * Kernel key folds (`canonicalJson`, `canonicalPayload`, `lowerHeaders`, `canonicalRequestHeaderMap`) keep an own
- * `__proto__` / `constructor` / `toString` key as data instead of re-parenting (dropping) it.
+ * `__proto__` / `constructor` / `toString` key as data instead of re-parenting (dropping) it, and so do the non-kernel
+ * query / form decoders (`rbacPremiseQuery`, `parsePathAndQuery`, `formRecordOf`).
  */
 import { after, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -21,6 +22,17 @@ import type { ImpactStep } from '../src/server/kernel/ir/oracle-invariants-types
 import { authBypassRequestDifferential } from '../src/server/kernel/receipts/proof-receipt-2.ts'
 import { canonicalJson } from '../src/server/kernel/support/json-leaves.ts'
 import { serializedState } from '../src/server/kernel/support/rbac-wire-premise-kit.ts'
+import { mergeEditedLoginConfig } from '../src/server/boundary/custody/vault-login-config-merge.ts'
+import { loginRequestHeaders } from '../src/server/boundary/custody/vault-login-headers.ts'
+import { factRequestHeadersWithDeclaredRouting } from '../src/server/boundary/transport/broker-request-send.ts'
+import { h2Headers } from '../src/server/boundary/transport/transport-h2.ts'
+import type { PersonaLoginConfig, PersonaLoginConfigPatch } from '../src/domain.ts'
+import { formRecordOf } from '../src/server/protocol/request-body-encoder.ts'
+import {
+  queryRbacPremise,
+  type RbacPremiseQueryDeps,
+} from '../src/server/verify/coding-prove/prove-rbac-premise-query.ts'
+import { parsePathAndQuery } from '../src/server/verify/inline/live-tenancy-baseline-helpers.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SCRIPT = join(REPO_ROOT, 'scripts', 'check-plain-object-wire-keys.mts')
@@ -241,6 +253,77 @@ describe('kernel key folds keep own Object.prototype-named keys', () => {
         k,
       )
     }
+  })
+})
+
+describe('non-kernel query / form decoders keep Object.prototype-named keys', () => {
+  test('formRecordOf: every value of every key is own data, an unsent name reads absent', () => {
+    for (const k of PROTO_NAMES) {
+      assert.deepEqual(Object.entries(formRecordOf(`${k}=1&n=x`)), [
+        [k, '1'],
+        ['n', 'x'],
+      ])
+      assert.deepEqual(Object.entries(formRecordOf(`${k}=1&${k}=2&${k}=3`)), [[k, ['1', '2', '3']]])
+      assert.equal(formRecordOf('n=x')[k], undefined, k)
+    }
+    assert.equal(Object.getPrototypeOf(formRecordOf('')), null)
+  })
+
+  test('parsePathAndQuery: a single key is kept, a repeated one is a duplicate, an unsent one is absent', () => {
+    for (const k of PROTO_NAMES) {
+      const { path, query, hasDuplicateQueryKey } = parsePathAndQuery(`/p?${k}=1&n=x`)
+      assert.equal(path, '/p')
+      assert.equal(hasDuplicateQueryKey, undefined, k)
+      assert.deepEqual(Object.entries(query ?? {}), [
+        [k, '1'],
+        ['n', 'x'],
+      ])
+      assert.equal(parsePathAndQuery(`/p?${k}=1&${k}=2`).hasDuplicateQueryKey, true, k)
+      assert.equal(parsePathAndQuery('/p?n=x').query?.[k], undefined, k)
+    }
+  })
+
+  test('queryRbacPremise: a single key is accepted, a repeated one fails closed by name', () => {
+    const origin = 'http://127.0.0.1:9'
+    const member = { id: 'member', tenant: 'tenant-a', role: 'member' }
+    const deps: RbacPremiseQueryDeps = {
+      personas: [member],
+      personaInfoOf: () => member,
+      credentialFingerprintOf: () => 'fp-member',
+      roleWitnesses: { kind: 'unavailable', reason: 'no ledger in this test' },
+      onCounter: () => undefined,
+      factLogSeqOf: () => null,
+    }
+    const ask = (target: string) =>
+      queryRbacPremise(
+        deps,
+        { targetOrigin: origin, allowedOrigins: new Set([origin]) },
+        { kind: 'operation', method: 'GET', target, persona: 'member' },
+      )
+    for (const k of PROTO_NAMES) {
+      const once = ask(`/p?${k}=1`)
+      assert.ok(once.ok, k)
+      const twice = ask(`/p?${k}=1&${k}=2`)
+      assert.ok(!twice.ok, k)
+      assert.equal(twice.error, 'invalid_target')
+      assert.ok(twice.hint.includes(`'${k}' repeats`), twice.hint)
+    }
+  })
+
+  test('header and login-config merges carry an own __proto__ key', () => {
+    const own = withOwn('__proto__', 'p', { accept: 'a' })
+    const expected = [
+      ['accept', 'a'],
+      ['__proto__', 'p'],
+    ]
+    const login = { headers: own } as unknown as PersonaLoginConfig
+    assert.deepEqual(Object.entries(loginRequestHeaders(login, {})), expected)
+    const patch = own as unknown as PersonaLoginConfigPatch
+    assert.deepEqual(Object.entries(mergeEditedLoginConfig(null, patch)), expected)
+    const h2 = h2Headers(new URL('http://127.0.0.1/p'), 'GET', own)
+    assert.deepEqual(Object.entries(h2).slice(-2), expected)
+    const sent = factRequestHeadersWithDeclaredRouting(own, {}, {})
+    assert.deepEqual(Object.entries(sent), expected)
   })
 })
 

@@ -82,7 +82,7 @@ export function loginRequestHeaders(
   loginConfig: PersonaLoginConfig,
   defaults: Readonly<Record<string, string>>,
 ): CustodyHeaderMap {
-  const headers: Record<string, string> = { ...defaults }
+  const headers = new Map(Object.entries(defaults))
   for (const [name, value] of Object.entries(loginConfig.headers ?? {})) {
     if (captureRefNames(name, value).length > 0) {
       throw new LoginHeaderRefError(
@@ -92,12 +92,12 @@ export function loginRequestHeaders(
         `Login header "${name}" cannot reference a login-response capture.`,
       )
     }
-    for (const existing of Object.keys(headers)) {
-      if (existing.toLowerCase() === name.toLowerCase()) delete headers[existing]
+    for (const existing of [...headers.keys()]) {
+      if (existing.toLowerCase() === name.toLowerCase()) headers.delete(existing)
     }
-    headers[name] = value
+    headers.set(name, value)
   }
-  return custodyHeaderMap(headers)
+  return custodyHeaderMap(Object.fromEntries(headers))
 }
 
 /** A capture fills a slot only when present and non-blank. */

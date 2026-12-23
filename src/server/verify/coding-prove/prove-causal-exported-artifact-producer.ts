@@ -199,13 +199,13 @@ function credentialAttestedHeaders(
   custody: WireAuthCustodyPlane,
 ): Readonly<Record<string, string>> {
   if (custody.kind !== 'projected') return headers
-  const out: Record<string, string> = { ...headers }
-  const has = (name: string) => Object.keys(out).find(k => k.toLowerCase() === name)
+  const out = new Map(Object.entries(headers))
+  const has = (name: string) => [...out.keys()].find(k => k.toLowerCase() === name)
   const cookies: string[] = []
   for (const atom of custody.custody.wireCredentialAtoms)
     switch (atom.carrier) {
       case 'header':
-        if (has(atom.name) === undefined) out[atom.name] = atom.valueHmac
+        if (has(atom.name) === undefined) out.set(atom.name, atom.valueHmac)
         break
       case 'cookie':
         cookies.push(`${atom.name}=${atom.valueHmac}`)
@@ -215,11 +215,13 @@ function credentialAttestedHeaders(
       default:
         assertNever(atom.carrier, 'WireCredentialCarrier')
     }
-  if (cookies.length === 0) return out
+  if (cookies.length === 0) return Object.fromEntries(out)
   const line = has('cookie')
-  const key = line ?? 'cookie'
-  out[key] = [...(line === undefined ? [] : [out[line]!]), ...cookies].join('; ')
-  return out
+  out.set(
+    line ?? 'cookie',
+    [...(line === undefined ? [] : [out.get(line)!]), ...cookies].join('; '),
+  )
+  return Object.fromEntries(out)
 }
 
 /** The owner's recorded request re-sent verbatim and credential-free (module doc), joined to the round as a control. */

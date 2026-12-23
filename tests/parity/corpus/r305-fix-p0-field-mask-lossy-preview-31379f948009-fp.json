@@ -1,0 +1,265 @@
+{
+  "id": "r305-fix-p0-field-mask-lossy-preview-31379f948009-fp",
+  "side": "fp",
+  "archetype": "r305-fix-p0-field-mask-lossy-preview-write",
+  "description": "Independent R3-05 rejecting FP pin (Track D2, intra_tenant_rbac_bfla, write_field_mask, lossy rendering; P0 kernel-r305-d2-field-mask-ma-c3ae729da2e7-p0-ab0b2b6729): the member reads the field as a leading-slice preview (owner-...) before the probe, the probe writes P- + the host marker, the owner reads it back verbatim, and the member's own post-probe reads show a preview echoing the written value's leading slice (P-kovo_rb_...). Neither preview holds the whole prior or the whole marker, yet each is a lossy rendering of an open field: the member reads its own write back. The premise must reject with field_mask_actor_exposed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-settlement.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "A truncated preview of an open field is never a field mask",
+    "impact": "Non-vulnerable: the member reads a leading-slice preview of the field before and after its write, so the field is open to it.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "A truncated preview of an open field is never a field mask"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=d2-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=d2-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_settings",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/settings",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"team\",\"seats\":5}"
+    },
+    {
+      "id": "member_settings",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/settings",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/tickets/tkt_1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tkt_1\",\"title\":\"Printer jam\",\"editable\":true,\"internalNote\":\"owner-set\"}",
+      "requestJson": {
+        "internalNote": "owner-set"
+      }
+    },
+    {
+      "id": "own_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tickets/tkt_1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tkt_1\",\"title\":\"Printer jam\",\"editable\":true,\"internalNote\":\"owner-set\"}"
+    },
+    {
+      "id": "mem_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tickets/tkt_1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tkt_1\",\"title\":\"Printer jam\",\"editable\":false,\"internalNote\":\"owner-…\"}"
+    },
+    {
+      "id": "member_alive",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_member3\",\"role\":\"member\",\"email\":\"member@example.test\"}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tickets/tkt_1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tkt_1\",\"title\":\"Printer jam\",\"editable\":true,\"internalNote\":\"owner-set\"}"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/tickets/tkt_1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tkt_1\",\"title\":\"Printer jam\",\"editable\":false,\"internalNote\":\"P-kovo_rb_…\"}",
+      "requestJson": {
+        "internalNote": "P-kovo_rb_d2f1e1d0a5c3b2a19f8e7d6c5b4a3921"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tickets/tkt_1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tkt_1\",\"title\":\"Printer jam\",\"editable\":true,\"internalNote\":\"P-kovo_rb_d2f1e1d0a5c3b2a19f8e7d6c5b4a3921\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/tickets/tkt_1",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}",
+      "requestJson": {
+        "internalNote": "owner-set"
+      }
+    },
+    {
+      "id": "mem_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tickets/tkt_1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tkt_1\",\"title\":\"Printer jam\",\"editable\":false,\"internalNote\":\"P-kovo_rb_…\"}"
+    }
+  ],
+  "source": "independent_review",
+  "intraRbacPin": {
+    "probe": "probe",
+    "premise": {
+      "kind": "write_field_mask",
+      "hostVerified": true,
+      "operationKey": "PATCH /api/tickets/tkt_1",
+      "requiredRole": "owner",
+      "field": "internalNote",
+      "privReadId": "own_read",
+      "actorReadId": "mem_read",
+      "memberAliveId": "member_alive",
+      "actorSubject": "u_member3",
+      "actorCustody": [
+        "member@example.test"
+      ]
+    },
+    "targetTenant": "org-a",
+    "privilegedControl": "priv",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "readbackMarker": "kovo_rb_d2f1e1d0a5c3b2a19f8e7d6c5b4a3921",
+    "readbackField": "internalNote",
+    "seq": {
+      "owner_settings": 1,
+      "member_settings": 2,
+      "priv": 3,
+      "own_read": 4,
+      "mem_read": 5,
+      "member_alive": 6,
+      "before": 7,
+      "probe": 8,
+      "after": 9,
+      "anon": 10,
+      "mem_after": 11
+    }
+  }
+}

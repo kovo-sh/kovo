@@ -194,6 +194,33 @@ describe('flash-dx-eval reply shapes', () => {
       })
   })
 
+  test('a stray opening fence earlier in the reasoning never hides the complete fenced JSON that closes it', () => {
+    const body = '{\n  "label": "MITIGATED_OR_GUARDED"\n}'
+    const stray = 'The handler reads:\n```\nreturn repo.findAll()\nSo the scope filters it.\n'
+    const none = stopped('')
+    for (const answer of [fenced('json', body), fenced('', body), `~~~json\n${body}\n~~~`]) {
+      const reasoning = `${stray}${answer}  \n`
+      assert.deepEqual(outputShapeOf({ ...none, reasoning }, 'json_object'), {
+        kind: 'recovered_from_reasoning',
+        code: body,
+      })
+      assert.equal(shapeOf({ ...none, reasoning, finishReason: 'length' }), 'truncated')
+      assert.equal(shapeOf({ ...none, reasoning, finishReason: null }), 'abnormal_finish')
+      for (const cut of [
+        `${reasoning}Wait.`,
+        `${stray}${answer} Wait.`,
+        `${stray}${answer.slice(0, -3)}`,
+      ])
+        assert.equal(shapeOf({ ...none, reasoning: cut }), 'answer_in_reasoning_channel', cut)
+    }
+    for (const answer of [fenced('java', body), `~~~json\n${body}\n\`\`\``])
+      assert.equal(
+        shapeOf({ ...none, reasoning: `${stray}${answer}` }),
+        'answer_in_reasoning_channel',
+        answer,
+      )
+  })
+
   test('reasoning recovery fails closed on any other finish, channel, format or ending', () => {
     const answer = fenced('json', VERDICT)
     const none = { ...stopped(''), reasoning: answer }
