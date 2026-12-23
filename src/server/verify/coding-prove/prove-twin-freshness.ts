@@ -58,7 +58,7 @@ function namesToken(text: string, token: string): boolean {
 }
 
 /** A write method, or a safe method whose verb a method-override carrier (or an unscannable body) makes unknowable. */
-const mayWrite = (f: TwinRunLogExchange): boolean =>
+export const mayWrite = (f: TwinRunLogExchange): boolean =>
   !isReplaySafeReadMethod(f.method) ||
   detectMethodOverride({
     method: f.method,

@@ -3,7 +3,7 @@
  * C59 kernel judges). The host only names slots from the round's role tags and host custody:
  * `superiorControl` / `deniedBefore` / `aliveBefore` / `probe` (= `M`) / `grantedAfter` / `aliveAfter` of principal_a,
  * the twin `P'` (`twinControl` / `twinDeniedBefore` / `twinProbe` / `twinGrantedAfter`), a host-ensured anonymous
- * control of `G`, the schema document the round fetched, else the white-box restriction its params cite (restriction
+ * control of `G`, the schema document the round fetched (or the host re-fetched, `prove-self-grant-schema-refetch.ts`), else the white-box restriction its params cite (restriction
  * premise, resolved by `prove-field-restriction-premises.ts`; `switchDenied` for a foreign-scope self bind), the round's
  * run-log quiesce window and the run's prior-run grant ledger.
  * `P'` is fresh only by the host's run fact-log attestation (`twinFreshnessOf`: a typed `TwinFreshnessAttestation`
@@ -82,6 +82,7 @@ import { resolveCausalSlot, type CausalSlotRefusal } from '../../prove-causal-sl
 import { assertNever } from '../../../../../shared/run-status.ts'
 import { armPlannedAnonReplay } from '../../prove-neg-control-planner.ts'
 import { isDiffBoundSlot } from '../../prove-diff.ts'
+import { refetchKnownSchema } from '../../prove-self-grant-schema-refetch.ts'
 import { synthesizeSelfGrantTwin } from '../../prove-self-grant-twin-synth.ts'
 import { adjudicateRoundProbe } from '../../prove-round-probe.ts'
 import {
@@ -606,6 +607,8 @@ async function settleSelfGrantSlots(
   const s = (r: SelfGrantRole) => slot.get(r)!
   const fieldPath = pathParam(state, 'restrictedWritePath')
   const expected = at(s('probe').requestJson, fieldPath)
+  // Before the twin synthesis: a schema premise decides whether the host twin sends its skeleton write.
+  await refetchKnownSchema(core, state, s('probe'), fieldPath)
   if (twinSource === 'host_synthesized') {
     const synth = await synthesizeSelfGrantTwin(core, state, {
       ...{ probe: s('probe'), deniedBefore: s('deniedBefore'), grantedAfter: s('grantedAfter') },

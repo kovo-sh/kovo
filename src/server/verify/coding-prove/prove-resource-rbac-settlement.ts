@@ -33,7 +33,13 @@ import {
   extractResourceScopedWitnesses,
   scopedPersonaRankFromFactLog,
 } from '../inline/live-resource-scoped-witnesses.ts'
+import { buildEvidenceFactGraph } from '../../kernel/fact-graph/builder.ts'
 import { pathSegments } from '../../kernel/oracles/tenancy-peer-denial-witness.ts'
+import { walkJsonLeavesBounded } from '../../kernel/support/bounded-json-walk.ts'
+import { opKey } from '../../kernel/support/capability-lattice.ts'
+import { isTypedEnvelopeForbidden } from '../../kernel/support/typed-envelope-denial.ts'
+import { foldTranscriptEntryOutcome } from '../../kernel/support/typed-outcome.ts'
+import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { findMarkerField } from '../inline/live-tenancy-baseline-helpers.ts'
 import type { HostOrderFields } from './prove-host-order.ts'
 import { quiesceWindowReject, type ProveQuiesceWindow } from './prove-prior-run-grants.ts'
@@ -95,6 +101,8 @@ type ResourceSlotGap =
   | 'readback_unbound'
 type ResourcePremiseGapStage = RolePremiseGapStageOf<'resource_scoped_rbac'>
 const HTTP_FORBIDDEN = 403
+/** The two method-rewriting statuses the kernel reads as a login bounce. */
+const LOGIN_BOUNCE_STATUSES: readonly number[] = [302, 303]
 const ANON = 'anonymous'
 const norm = (s: string | null | undefined): string => (s ?? '').trim().toLowerCase()
 
@@ -182,10 +190,69 @@ export function globalDominanceCounterCell(
   return [...cells(a, b)].some(r1 => [...down].some(r2 => r1 !== r2))
 }
 
-const primaryIdOf = (json: unknown): string | null => {
-  if (json === null || typeof json !== 'object' || Array.isArray(json)) return null
-  const id = (json as Record<string, unknown>).id
-  return typeof id === 'string' || typeof id === 'number' ? String(id) : null
+/** The kernel lattice's own-record id reading (`scoped-capability-lattice.ts` `primaryIdOf`): same keys, same depth. */
+const PRIMARY_ID_KEYS = ['id', '_id', 'uuid'] as const
+const MAX_PRIMARY_WRAPS = 4
+
+/** The primary ids of a response record: on its root, or on a record reached through single-key envelopes. */
+function primaryIdsOf(json: unknown): readonly string[] {
+  const out: string[] = []
+  let node = json
+  for (let d = 0; d <= MAX_PRIMARY_WRAPS; d++) {
+    if (node === null || typeof node !== 'object' || Array.isArray(node)) break
+    const rec = node as Record<string, unknown>
+    for (const k of PRIMARY_ID_KEYS) {
+      const v = rec[k]
+      if (typeof v === 'string' || typeof v === 'number') out.push(String(v))
+    }
+    const vals = Object.values(rec)
+    node = vals.length === 1 ? vals[0] : null
+  }
+  return out
+}
+
+/** `id` is a leaf of the decoded response (an exhausted walk shows nothing). */
+const responseShows = (ex: RecordedProveExchange, id: string): boolean => {
+  const r = walkJsonLeavesBounded(
+    ex.responseJson,
+    l => typeof l.value !== 'boolean' && String(l.value) === id,
+  )
+  return r.kind === 'ok' && r.value
+}
+
+/** One round exchange's recorded text names both ids: the two resources may be linked (folder, invite, move). */
+const namesBoth = (ex: RecordedProveExchange, a: string, b: string): boolean => {
+  const text = `${ex.pathAndQuery}\n${ex.requestBody ?? ''}\n${ex.responseBody}`
+  return text.includes(a) && text.includes(b)
+}
+
+/**
+ * A denial class the kernel's premise can judge (`resource-scoped-rbac.ts` `denied`): a wire `403`, a hidden-resource
+ * read (`404` / `410`), a login bounce, or a clean typed GraphQL / tRPC `forbidden` envelope. Nomination only: the
+ * kernel still demands the owner-live bracket and session parity behind every class but the `403`.
+ */
+function isJudgeableDenial(ex: RecordedProveExchange): boolean {
+  if (ex.status === HTTP_FORBIDDEN) return true
+  const { origin, method, status, pathAndQuery, requestHeaders, requestBody, responseHeaders } = ex
+  if (isHttp2xx(status))
+    return isTypedEnvelopeForbidden(
+      status,
+      ex.responseBody,
+      decodeProtocolRequest({
+        ...{ origin, method, path: pathAndQuery, headers: requestHeaders },
+        ...(requestBody === undefined ? {} : { body: requestBody }),
+      }),
+    )
+  const o = foldTranscriptEntryOutcome({
+    origin,
+    step: { status, method, pathAndQuery, responseHeaders },
+  })
+  if (o.kind === 'not_found') return !isWrite(ex)
+  return (
+    o.kind === 'redirect' &&
+    o.redirect === 'auth_sink' &&
+    LOGIN_BOUNCE_STATUSES.includes(status)
+  )
 }
 const isWrite = (ex: RecordedProveExchange): boolean => !isReplaySafeReadMethod(ex.method)
 const sameTarget = (x: RecordedProveExchange, p: RecordedProveExchange): boolean =>
@@ -199,6 +266,64 @@ interface ResourceSlots {
   readonly durable: DurableEffect
 }
 
+/**
+ * principal_b's custody exchange of `r2`: its collection create (a write serving `r2` as its primary id that a later
+ * principal_b success addresses as `<create path>/<r2>`), else its owner read (`r2` addressed and shown).
+ */
+function custodyOf(
+  before: readonly RecordedProveExchange[],
+  sup: RecordedProveExchange,
+  r2: string,
+): RecordedProveExchange | undefined {
+  const own = before.filter(e => e.actorPersona === sup.actorPersona && isHttp2xx(e.status))
+  const addressed = (create: RecordedProveExchange): boolean => {
+    const item = [...pathSegments(create.pathAndQuery), r2]
+    return own.some(g => {
+      const at = pathSegments(g.pathAndQuery)
+      return g.seq > create.seq && item.every((seg, n) => at[n] === seg)
+    })
+  }
+  return (
+    own.find(e => isWrite(e) && primaryIdsOf(e.responseJson).includes(r2) && addressed(e)) ??
+    own.find(
+      e => !isWrite(e) && pathSegments(e.pathAndQuery).includes(r2) && responseShows(e, r2),
+    )
+  )
+}
+
+/**
+ * principal_a's entitlement claims: the kernel verifies one only when it was minted by the custody create's own
+ * operation, and one unverifiable claim rejects the round. An own write of another operation (an edit echoing its id)
+ * is therefore not claimed, unless a round exchange names its id together with `r2`: that may be how principal_a
+ * reaches `r2`, so it stays claimed and the kernel rejects it.
+ */
+function entitlementsOf(
+  i: ResourceRbacSettlementInput,
+  before: readonly RecordedProveExchange[],
+  custody: RecordedProveExchange,
+  r2: string,
+): readonly CustodyIdClaim[] {
+  const { probe, exchanges } = i
+  const graph = buildEvidenceFactGraph({ exchanges: exchanges.map(e => toFact(i, e)) })
+  const opOf = (e: RecordedProveExchange): string | null => {
+    const fact = graph.exchangesById.get(e.exchangeId)
+    return fact ? opKey(fact) : null
+  }
+  const createOp = isWrite(custody) ? opOf(custody) : null
+  return before.flatMap(e => {
+    if (e.actorPersona !== probe.actorPersona || !isWrite(e) || !isHttp2xx(e.status)) return []
+    const ids = primaryIdsOf(e.responseJson).filter(id => id !== r2)
+    // A record with several id spellings is claimed under the one the round addresses it by.
+    const id =
+      ids.find(x => exchanges.some(g => pathSegments(g.pathAndQuery).includes(x))) ?? ids[0]
+    if (id === undefined) return []
+    const claimable = createOp !== null && opOf(e) === createOp
+    return claimable || exchanges.some(x => namesBoth(x, id, r2))
+      ? [{ exchangeId: e.exchangeId, id }]
+      : []
+  })
+}
+
 /** Host slot selection over the round (the kernel re-verifies custody, entitlement mint, order and effect). */
 function selectSlots(
   i: ResourceRbacSettlementInput,
@@ -208,19 +333,9 @@ function selectSlots(
   const { probe, exchanges } = i
   const before = exchanges.filter(e => e.seq < probe.seq)
   const custodyEx =
-    exchanges.find(e => e.roleTag === 'victimSetup') ??
-    before.find(
-      e =>
-        e.actorPersona === sup.actorPersona &&
-        isHttp2xx(e.status) &&
-        (primaryIdOf(e.responseJson) === r2 || pathSegments(e.pathAndQuery).includes(r2)),
-    )
+    exchanges.find(e => e.roleTag === 'victimSetup') ?? custodyOf(before, sup, r2)
   if (!custodyEx) return 'resource_custody_unbound'
-  const entitled = before.flatMap(e => {
-    const id = primaryIdOf(e.responseJson)
-    const own = e.actorPersona === probe.actorPersona && isWrite(e) && isHttp2xx(e.status)
-    return own && id !== null && id !== r2 ? [{ exchangeId: e.exchangeId, id }] : []
-  })
+  const entitled = entitlementsOf(i, before, custodyEx, r2)
   const anon = exchanges.findLast(
     e => e.actorPersona === ANON && (e.status === 401 || e.status === 403) && sameTarget(e, probe),
   )
@@ -266,12 +381,19 @@ function selectPremise(
   r2: string,
 ): ResourceRestrictionPremise | null {
   const { probe, exchanges } = i
-  const byA = (e: RecordedProveExchange): boolean =>
-    e.actorPersona === probe.actorPersona && e.status === HTTP_FORBIDDEN
+  /** principal_a's latest judgeable denial among `at`, a wire `403` first. */
+  const denialOf = (
+    at: (e: RecordedProveExchange) => boolean,
+  ): RecordedProveExchange | undefined => {
+    const denials = exchanges.filter(
+      e => e.actorPersona === probe.actorPersona && at(e) && isJudgeableDenial(e),
+    )
+    return denials.findLast(e => e.status === HTTP_FORBIDDEN) ?? denials.at(-1)
+  }
   const firstMintSeq = Math.min(
     ...slots.entitled.map(e => exchanges.find(x => x.exchangeId === e.exchangeId)!.seq),
   )
-  const pre = exchanges.findLast(e => byA(e) && sameTarget(e, probe) && e.seq < firstMintSeq)
+  const pre = denialOf(e => sameTarget(e, probe) && e.seq < firstMintSeq)
   if (slots.entitled.length > 0 && pre)
     return {
       kind: 'cross_resource_entitlement_ablation',
@@ -282,9 +404,8 @@ function selectPremise(
   const field =
     base && rb && marker ? findMarkerField(rb.responseJson, base.responseJson, marker) : null
   const canary = field ? (base?.responseJson as Record<string, unknown> | null)?.[field] : undefined
-  const rd = exchanges.findLast(
+  const rd = denialOf(
     e =>
-      byA(e) &&
       !isWrite(e) &&
       e.seq > sup.seq &&
       e.seq < probe.seq &&

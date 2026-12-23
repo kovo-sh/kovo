@@ -26,7 +26,7 @@ import {
   whiteboxRestrictionCitationOf,
 } from '../src/server/verify/coding-prove/prove-mass-assign-premise.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { proveHostTestPorts, sealedRoundEvidence } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
@@ -89,8 +89,9 @@ function exchange(o: {
   } as RecordedProveExchange
 }
 
-const core = buildProveHostCore({
-  ...proveHostTestPorts(),
+/** The prove core of one round, its run fact log holding exactly `exchanges`. */
+const coreOf = (exchanges: readonly RecordedProveExchange[]) => buildProveHostCore({
+  ...proveHostTestPorts(sealedRoundEvidence(exchanges)),
   sourceRepo: { kind: 'mounted', repoRoot },
   runId: 'mass-assign-whitebox-premise',
   targetOrigin: ORIGIN,
@@ -105,7 +106,7 @@ function source(b: ProveRoundBindings, before: RecordedProveExchange[] = []) {
   const exchanges = [...before, probe]
   const stamps = new Map(exchanges.map(e => [e.exchangeId, e.seq]))
   return sourceAuthorityTwinPremise({
-    core,
+    core: coreOf(exchanges),
     bindings: b,
     exchanges,
     probe,

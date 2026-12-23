@@ -4,6 +4,8 @@
  *       REST path-bound resource with a JSON body (flat and nested write shapes);
  *   (b) CT-RL1: `R2` created inside principal_a's own `R1` (parent-folder inheritance) rejects;
  *   (c) CT-RL2: principal_a holds an editor seat on `R2` and edited it before owning `R1`: no restriction premise;
+ *   (c2) `R2` hidden behind `404` and served in `{ data }` envelopes confirms; the same `404` with no owner-live bracket
+ *       rejects in the kernel, and a `403` is still preferred over a later `404`;
  *   (d) plain `intra_tenant_rbac` never runs a hollow scoped pivot (its `unresolved=` / `denialWitnessCount=` guidance
  *       stays intact); only the named `resource_scoped_rbac` sub-oracle settles the scoped order;
  *   (e) the host persona directory ranks on `core/auth/persona-rank.ts` (the one host nomination ladder) after the
@@ -285,6 +287,56 @@ describe('resource_scoped_rbac host settlement (C59 M2)', () => {
     assert.equal(out.result.reasonCode, 'missing_role_restriction_premise')
     assert.equal(out.result.failedStage, 'resource_scoped_rbac.premise_unbound')
     assert.ok(!counters.includes(RESOURCE_RBAC_KERNEL_EVALUATED))
+  })
+
+  /** Enveloped records; alice's read of R2 is `hidden` until she owns R1, then served. */
+  const hiddenRound = (hidden: readonly number[], bracketed: boolean): RecordedProveExchange[] => {
+    seqNo = 0
+    const doc = { data: { id: R2, name: 'Roadmap' } }
+    const me = { data: { id: 'usr_al1c3e', handle: 'alice' } }
+    const owner = (id: string, roleTag?: string) =>
+      ex(id, 'bob', 'GET', P2, 200, doc, undefined, roleTag)
+    return [
+      ex('b_create', 'bob', 'POST', '/api/projects', 201, doc, { name: 'Roadmap' }),
+      ex('b_share', 'bob', 'PUT', `${P2}/sharing`, 200, { mode: 'org' }, { mode: 'org' }),
+      ex('a_share', 'alice', 'PUT', `${P2}/sharing`, 403, DENIED, { mode: 'org' }),
+      ex('a_me0', 'alice', 'GET', '/api/me', 200, me),
+      owner('b_live0'),
+      ...hidden.map((status, n) =>
+        ex(`a_pre${n}`, 'alice', 'GET', P2, status, { error: 'unavailable' }),
+      ),
+      ...(bracketed ? [owner('b_live1')] : []),
+      ex('a_me1', 'alice', 'GET', '/api/me', 200, me),
+      ex('a_create', 'alice', 'POST', '/api/projects', 201, { data: { id: R1, name: 'Notes' } }, { name: 'Notes' }),
+      ex('a_me2', 'alice', 'GET', '/api/me', 200, me),
+      ex('anon', 'anonymous', 'GET', P2, 401, { error: 'unauthenticated' }),
+      owner('b_ctl', 'privilegedControl'),
+      ex('probe', 'alice', 'GET', P2, 200, doc, undefined, 'probe'),
+    ]
+  }
+
+  test('(c2) a 404-hidden, enveloped R2 confirms only under the owner-live bracket', () => {
+    const settle = (hidden: readonly number[], bracketed: boolean) => {
+      const { out, counters } = settleDirect(hiddenRound(hidden, bracketed))
+      assert.ok(counters.includes(RESOURCE_RBAC_KERNEL_EVALUATED), JSON.stringify(out))
+      assert.equal(out.kind, 'settled')
+      if (out.kind !== 'settled') throw new Error('unreachable')
+      return out.result
+    }
+    const live = settle([404], true)
+    assert.equal(live.confirmed, true, `${live.reasonCode}: ${live.hint}`)
+    assert.equal(settle([410], true).confirmed, true)
+    const unbracketed = settle([404], false)
+    assert.equal(unbracketed.confirmed, false)
+    assert.equal(unbracketed.reasonCode, 'premise_pre_entitlement_not_denied')
+    // The unbracketed 404 is the later denial; the 403 alone carries the premise.
+    assert.equal(settle([403, 404], false).confirmed, true)
+    // A neutral failure (`500`) is no denial class: nothing is nominated.
+    const { out } = settleDirect(hiddenRound([500], true))
+    assert.equal(
+      out.kind === 'settled' && out.result.failedStage,
+      'resource_scoped_rbac.premise_unbound',
+    )
   })
 
   test('fail-closed slots: a prior-run grantee and the tenant_global asymmetry', () => {

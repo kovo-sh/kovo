@@ -101,6 +101,14 @@ before(async () => {
       member: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer member-token-1' } },
     },
   })
+  // One run hosts every proof of this file: it reads the schema documents before any proof writes a body.
+  await rt.kernel.runExploreScript({
+    autoMatrix: { kind: 'ungated', reason: 'no_engine_stop_gate' },
+    script: [
+      `await kovo.http('member', '/vuln/openapi.json')`,
+      `await kovo.http('member', '/clean/openapi.json')`,
+    ].join('\n'),
+  })
 })
 
 after(async () => {
