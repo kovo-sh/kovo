@@ -41,7 +41,6 @@ export const proofReceiptSchema = z.object({
   claimedDelta: z.string().trim().min(1).max(1200),
   /** Declared impact-oracle events, checked against the known set (never evidence by itself). */
   oracleEvents: z.array(z.string().trim().min(1).max(48)).max(8).optional(),
-  requiredRole: z.enum(['viewer', 'member', 'admin', 'owner']).optional(),
   resourceTenant: z.string().trim().min(1).max(64).optional(),
   expectControlDenied: z.boolean().optional(),
   /** Non-secret credential value shapes asserted by the proof (re-tested against the bodies). */

@@ -13,10 +13,7 @@ import { bindEvidence, entryOperationRequirement } from '../support/evidence-bin
 import type { NonceBinding } from '../../nonce-ledger.ts'
 import { hasVaultScrubbedRequestPlane, parseBodyFromCarrierText } from '../../host-fact-log.ts'
 import type { ImpactStep } from '../../oracle-invariants.ts'
-import {
-  classifyAntiForgeryFormField,
-  USER_AGENT_BASELINE_REQUEST_HEADERS,
-} from '../../core/http/credential-headers.ts'
+import { classifyAntiForgeryFormField } from '../../core/http/credential-headers.ts'
 import {
   carrierReflectsExpressionOutput,
   normalizeRequestCarrier,
@@ -279,21 +276,6 @@ export function verifyAuthBypassReceipt(
     },
   }
 }
-
-export const SIMPLE_CSRF_CONTENT_TYPES: ReadonlySet<string> = new Set([
-  'application/x-www-form-urlencoded',
-  'multipart/form-data',
-  'text/plain',
-])
-
-export const ALLOWED_SIMPLE_CSRF_HEADERS: ReadonlySet<string> = new Set([
-  ...USER_AGENT_BASELINE_REQUEST_HEADERS,
-  'pragma',
-  'cookie',
-  'content-type',
-  'content-length',
-  'upgrade-insecure-requests',
-])
 
 /**
  * BL-Final-A P0-2: scan the request body form-aware (JSON, urlencoded form) for a synchronizer

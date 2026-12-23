@@ -822,7 +822,7 @@ export function canonicalNonAuthQuery(p: OptStr): string {
   return ordered.map(([, kv]) => kv).join('&')
 }
 export function sanitizeEmbeddedProofReceipt(pr: ProofReceipt): ProofReceipt {
-  const { requiredRole: _r, resourceTenant: _t, oracleEvents: _e, conservedBalance, ...rest } = pr
+  const { resourceTenant: _t, oracleEvents: _e, conservedBalance, ...rest } = pr
   const cb = conservedBalance
     ? {
         ...(conservedBalance.balanceField ? { balanceField: conservedBalance.balanceField } : {}),

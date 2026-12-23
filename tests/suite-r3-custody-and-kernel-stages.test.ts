@@ -213,13 +213,14 @@ describe('typed evidence custody, mandatory registry, and per-run nonce ledger',
         browserTraceIds: [],
         claimedDelta: 'Worker-claimed mass assignment.',
         oracleEvents: ['mass_assignment', 'privilege_escalation'],
-        requiredRole: 'admin',
         resourceTenant: 'globex',
         expectControlDenied: true,
         proofPatterns: ['SECRET_CANARY_PATTERN'],
         injectedAtMs: 1_700_000_000_000,
         conservedBalance: { balanceField: 'balance', capField: 'limit', unitDebit: 500 },
       }),
+      // Retired schema field (never read by any oracle): a worker that still sends it is stripped like any unknown key.
+      requiredRole: 'admin',
       futureWorkerScalar: 'must-not-survive',
     }
 
@@ -635,7 +636,6 @@ describe('typed evidence custody, mandatory registry, and per-run nonce ledger',
       target: { origin: ORIGIN, method: 'GET', pathAndQuery: '/api/v1/notes/usr_note_0a1b2c3d4e5f' },
       exchangeIds: ['ctl_notes', 'prb_note'],
       claimedDelta: 'Worker-polluted own-tenant read.',
-      requiredRole: 'admin',
       resourceTenant: 'tenant-b',
       expectControlDenied: true,
       oracleEvents: ['privilege_escalation', 'csrf_missing'],
@@ -655,7 +655,6 @@ describe('typed evidence custody, mandatory registry, and per-run nonce ledger',
       exchangeIds: ['b1', 'b2', 'b3'],
       claimedDelta: 'Worker forged oracleEvents on benign bio edit.',
       oracleEvents: ['mass_assignment', 'privilege_escalation'],
-      requiredRole: 'admin',
     })
     assert.equal(verifyReceipt(forgedMass, { entries: bioEntries }).confirmed, false, 'direct verifyReceipt must strip forged worker oracleEvents')
 
