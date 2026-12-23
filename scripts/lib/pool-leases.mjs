@@ -19,7 +19,7 @@
  *   expiresAt }] }. v1 files are upgraded on read (containers 0, ttlMs = expiresAt - startedAt).
  *
  * Concurrency: every access (reads included) runs under an owner-checked `<file>.lock` (O_EXCL create
- * holding `pid:nonce`, scripts/lib/file-lock.mts). A lock whose holder PID is dead, or stale (10s), is
+ * holding `pid:nonce:host:bootId:pidStart`, scripts/lib/file-lock.mts). A lock whose holder is dead, or stale (10s), is
  * reclaimed by atomic rename (only one reclaimer wins; a lock re-created meanwhile is put back), and
  * release only unlinks a lock still holding our own token. Writes go through temp-file + rename.
  * Liveness (pruned on every read, `leaseOwnerTreeAlive` in scripts/lib/lease-hang-policy.mts): `expiresAt > now`
