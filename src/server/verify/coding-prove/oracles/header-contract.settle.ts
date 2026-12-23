@@ -193,9 +193,10 @@ export async function settleHeaderContract(
       roundRoleSlotGap(core.personaMap.keys(), state.exchanges, 'role_tag', { variant }),
     )
   }
+  // A scripted control under any registry synonym of `control` is the arm; the kernel still proves it anonymous.
   let control =
-    state.exchanges.find(e => e.roleTag === 'control') ??
-    state.exchanges.find(e => e.roleTag === 'anon')
+    firstRoleArm(state.exchanges, contracts, 'control') ??
+    firstRoleArm(state.exchanges, contracts, 'anon')
   if (!control) {
     await armPlannedNegControls(core, state, { family: 'header_contract', variant })
     control = state.exchanges.find(e => e.roleTag === 'anon' && e.actorPersona === 'anonymous')
