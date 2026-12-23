@@ -718,11 +718,11 @@ export function normalizeRequestCarrier(
         alnumCore: frag.alnumCore,
         comparables: frag.comparable ? [frag.comparable] : [],
         alnumCores: frag.alnumCores,
-        params: {},
+        params: Object.create(null) as Record<string, string>,
         wireComponents: input
           ? [input, ...(frag.wireDecoded !== input ? [frag.wireDecoded] : [])]
           : [],
-        wireParams: {},
+        wireParams: Object.create(null) as Record<string, string>,
       },
       options,
     )
@@ -734,8 +734,9 @@ export function normalizeRequestCarrier(
   const comparables: string[] = [],
     alnumCores: string[] = [],
     headerLines: string[] = []
-  const params: Record<string, string> = {},
-    wireParams: Record<string, string> = {}
+  // Null prototype: a decoded `__proto__` name stays an own key and an unsent `constructor` reads undefined.
+  const params = Object.create(null) as Record<string, string>,
+    wireParams = Object.create(null) as Record<string, string>
   let malformedReason: string | null = null
   const setMalformed = (r: string) => {
     malformedReason ??= r

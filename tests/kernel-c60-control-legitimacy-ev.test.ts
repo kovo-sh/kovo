@@ -170,3 +170,18 @@ test('review: identical ;-joined carriers on both arms are shared, never a probe
   )
   assert.ok(!PRIOR_ISSUED.test(res.reason), res.reason)
 })
+
+// R3-05 `c60-bb7de2f812`: the canonical header map has a null prototype. A control header named `constructor` absent
+// from the probe used to read the inherited `Object` as the probe's value (`.trim` threw), so the veto never fired.
+test('proto key: a control header named constructor absent from the probe is a self-sabotaged control', () => {
+  const probe = ex('prb', 200)
+  const sabotaged = run(probe, ex('ctl', 401, { requestHeaders: { constructor: 'scope-7' } }))
+  assert.equal(sabotaged.ok, false)
+  assert.equal(sabotaged.rejectedBy, 'self_sabotaged_control')
+  assert.match(sabotaged.reason, /extra non-transport header absent from the probe/)
+  const twin = run(
+    ex('prb', 200, { requestHeaders: { constructor: 'scope-7' } }),
+    ex('ctl', 401, { requestHeaders: { constructor: 'scope-7' } }),
+  )
+  assert.equal(twin.ok, true, twin.reason)
+})

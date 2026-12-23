@@ -132,7 +132,7 @@ const routeGrant = (f: FactExchange, pathPart: string): boolean =>
 
 function normHeaders(h?: Readonly<Record<string, string>>): Record<string, string> | null {
   if (!h) return null
-  const out: Record<string, string> = {}
+  const out = Object.create(null) as Record<string, string>
   for (const [k, v] of Object.entries(h)) out[k.trim().toLowerCase()] = v
   return out
 }
