@@ -9,6 +9,7 @@ import type { IncomingHttpHeaders } from 'node:http'
 import { archiveMemberBytes } from '../../core/http/archive-member-bytes.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type {
+  RuntimeHostAddedOriginLine,
   RuntimeResponseBinaryCustody,
   RuntimeResponseHeaderCustody,
   RuntimeWireRequestAttestation,
@@ -16,6 +17,7 @@ import type {
 import { assertNever } from '../../../shared/run-status.ts'
 import { type NamedSecret, redactHeaders } from '../../redact.ts'
 import { KIS_ARCHIVE_MEMBER_INFLATE_MAX_BYTES } from '../../run-safety-budgets.ts'
+import { REDACTION_SENTINEL_RE } from '../custody/derived.ts'
 import type { SecondOrderTelemetryPort } from './canary-broker-types.ts'
 import { HEADER_VALUE_CEILING_CHARS } from '../egress/gateway-types.ts'
 import { type CsrfWireCarriers, wireRequestCsrfOf } from './broker-csrf-wire-binding.ts'
@@ -173,15 +175,30 @@ export function responseEvidenceInvalidOf(res: {
 const PERSONA_VAULT_HEADER_LABEL = 'persona-vault'
 
 /**
+ * The transmitted `Origin` / `Referer` lines among the broker-added header names, and no other header's value. A value
+ * the outbound scrub redacted is no longer the wire value, so its line is omitted (unattested), never forwarded.
+ */
+function hostAddedOriginLinesOf(
+  reqHeaders: HeaderBag,
+  added: readonly string[],
+): readonly RuntimeHostAddedOriginLine[] {
+  return Object.entries(reqHeaders ?? {}).flatMap(([key, value]) => {
+    const name = key.toLowerCase()
+    if ((name !== 'origin' && name !== 'referer') || !added.includes(name)) return []
+    return REDACTION_SENTINEL_RE.test(value) ? [] : [{ name, value }]
+  })
+}
+
+/**
  * The ONE projection of an exchange's broker-attested wire request onto engine / prove responses: the lowercase names
- * of the headers the broker sent beyond the caller's own (from the broker-observed `reqHeaders`, never values) and
- * the broker-observed anti-forgery binding (`csrfWireCarriers`: the carriers the binder actually put the persona jar's
- * token on). `host_bound` only when a token rode the wire (header / form field / JSON key; double-submit included),
+ * of the headers the broker sent beyond the caller's own (from the broker-observed `reqHeaders`; the only values
+ * forwarded are the broker-added `Origin` / `Referer` lines, `hostAddedOriginLinesOf`) and the broker-observed
+ * anti-forgery binding (`csrfWireCarriers`: the carriers the binder actually put the persona jar's token on). `host_bound` only when a token rode the wire (header / form field / JSON key; double-submit included),
  * `bind_no_token` when `csrfBind` was requested but the binder put none, `not_bound` when no bind was requested, and
  * `bind_unattested` when `csrfBind` was requested but no binding record exists.
  * Persona-vault header names (operator-configured credential headers, attested by `wireCredentialProvenance`) are
  * credential configuration, not wire vocabulary: they collapse to the one `PERSONA_VAULT_HEADER_LABEL` token.
- * Both bags are read-only `HeaderBag` planes read for names only; an absent bag contributes no names.
+ * Both bags are read-only `HeaderBag` planes; an absent bag contributes no names.
  */
 export function responseWireRequestAttestationOf(
   callerHeaders: HeaderBag,
@@ -201,12 +218,14 @@ export function responseWireRequestAttestationOf(
   const added = [...wire].filter(k => !caller.has(k))
   const named = added.filter(k => !vault.has(k))
   const masked = named.length < added.length ? [PERSONA_VAULT_HEADER_LABEL] : []
+  const originLines = hostAddedOriginLinesOf(res.reqHeaders, named)
   const literal = res.csrfWireBinding?.literalPlaceholderCarriers ?? []
   return {
     wireRequest: {
       hostAddedHeaders: [...named, ...masked].sort(),
       csrf: wireRequestCsrfOf(Boolean(brokerReq.csrfBind), res.csrfWireCarriers),
       ...(literal.length > 0 ? { literalPlaceholderCarriers: [...literal] } : {}),
+      ...(originLines.length > 0 ? { hostAddedOriginLines: originLines } : {}),
     },
   }
 }

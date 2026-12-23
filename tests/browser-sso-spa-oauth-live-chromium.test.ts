@@ -2,8 +2,13 @@
  * Real-Chromium SPA OAuth `browser_sso` 3A (`sso_credential_leak`) end-to-end loopback, zero internal mocks:
  * `node:http` SPA + authorization server -> real Chromium (Mode 2 `kovo.crossSite`) -> `CodingProveHost` -> live CDP
  * witness -> sealed facts -> `judgeCrossSiteSso3A` -> the untouched kernel `evaluateBrowserSso`. Every round request
- * rides the REAL `RequestBroker`; its wire-request attestation comes from the production
- * `responseWireRequestAttestationOf` (the same projection `live-egress.ts` forwards to the prove host).
+ * is built by the production `toBrokerRequest` and sent by the REAL `RequestBroker` over its own HTTP/1.1 socket; its
+ * wire-request attestation comes from the production `responseWireRequestAttestationOf` (as `live-egress.ts` does).
+ *
+ * The broker binds CSRF on every mutation that rides a round jar, an anonymous one included: under the default
+ * `csrf: 'auto'` it adds a same-origin `Origin` + `Referer` the script never wrote. Both transmitted values are attested,
+ * so the header plane stays lossless and 3A confirms. Any other header the broker adds (a replayed round-jar cookie)
+ * seals the plane `truncated` and 3A fails closed (`sso_malformed_input`).
  *
  * (a) `redirect_uri` leakage: a hash-router SPA's authorization endpoint delivers the code in a `#/callback?code=`
  *     fragment (or `?code=` query) to any `redirect_uri`, so it lands on the virtual cross-site origin and redeems
@@ -32,12 +37,10 @@ import {
 } from '../src/server/boundary/custody/principal.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { responseWireRequestAttestationOf } from '../src/server/boundary/transport/broker-response-custody.ts'
-import {
-  RequestBroker,
-  type BrokerHttpRequest,
-  type Grant,
-} from '../src/server/boundary/transport/broker.ts'
-import { roundSessionBrokerHandle } from '../src/server/broker-session-isolation.ts'
+import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { RuntimeWireRequestAttestation } from '../src/server/core/ports/kovo-scan-runtime-http.ts'
+import { toBrokerRequest } from '../src/server/engine/live-egress.ts'
+import type { Run } from '../src/server/store.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { ProveBrowserBinding } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { consoleNotesOf } from './helpers/console-notes.ts'
@@ -54,14 +57,18 @@ interface Defenses {
   /** Authorization endpoint: exact registered `redirect_uri` + required S256 PKCE challenge + required `state`. */
   readonly strictAuthorize: boolean
   readonly widget: WidgetDelivery
+  /** The token endpoint hands an anonymous caller a guest cookie, which the round jar replays on its next request. */
+  readonly guestCookie: boolean
 }
 
-const VULNERABLE: Defenses = { strictAuthorize: false, widget: 'wildcard_target_origin' }
+const VULNERABLE: Defenses = { strictAuthorize: false, widget: 'wildcard_target_origin', guestCookie: false }
 
 interface App {
   readonly origin: string
   readonly redeemed: { count: number }
   readonly refusedAuthorize: { count: number }
+  /** The headers of each `POST /oauth/token` as the app read them off the socket. */
+  readonly tokenRequestHeaders: http.IncomingHttpHeaders[]
   close(): Promise<void>
 }
 
@@ -112,6 +119,7 @@ async function startApp(defenses: Defenses): Promise<App> {
   const codes = new Map<string, { user: string; challenge: string | null }>()
   const redeemed = { count: 0 }
   const refusedAuthorize = { count: 0 }
+  const tokenRequestHeaders: http.IncomingHttpHeaders[] = []
   let origin = ''
   const server = http.createServer((req, res) => {
     let body = ''
@@ -170,6 +178,8 @@ async function startApp(defenses: Defenses): Promise<App> {
         return json(200, { code })
       }
       if (req.method === 'POST' && url.pathname === '/oauth/token') {
+        tokenRequestHeaders.push(req.headers)
+        if (defenses.guestCookie) res.setHeader('set-cookie', `guest=${mint()}; Path=/`)
         const form = new URLSearchParams(body)
         const grant = codes.get(form.get('code') ?? '')
         if (grant === undefined) return json(400, { error: 'invalid_grant' })
@@ -191,6 +201,7 @@ async function startApp(defenses: Defenses): Promise<App> {
     origin,
     redeemed,
     refusedAuthorize,
+    tokenRequestHeaders,
     close: () =>
       new Promise<void>(r => {
         server.closeAllConnections()
@@ -230,14 +241,8 @@ type TraceIdMode =
   | { readonly kind: 'none' }
   | { readonly kind: 'lab_trace_id'; readonly traceId: string }
 
-/** What the real broker put on the wire per hop: outbound header names and the projected wire attestation. */
-interface WireLog {
-  readonly outboundHeaderNames: string[][]
-  readonly hostAddedHeaders: (readonly string[])[]
-}
-
 /** The prove host over the REAL run broker (wire-request attestation projected by production code). */
-function hostFor(app: App, trace: TraceIdMode, wireLog: WireLog) {
+function hostFor(app: App, trace: TraceIdMode, anonWire: RuntimeWireRequestAttestation[]) {
   const storage: NonNullable<Grant['storage']> = {
     insertSecondOrderCanary: () => {
       throw new Error('unused')
@@ -246,22 +251,7 @@ function hostFor(app: App, trace: TraceIdMode, wireLog: WireLog) {
   }
   const broker = new RequestBroker({
     storage,
-    resolve: async () => [{ address: '93.184.216.34', family: 4 }],
-    transport: async (url, _addr, signal, req) => {
-      wireLog.outboundHeaderNames.push(Object.keys(req?.headers ?? {}).map(k => k.toLowerCase()))
-      const res = await fetch(url.href, {
-        method: req?.method ?? 'GET',
-        headers: req?.headers ?? {},
-        ...(req?.body !== undefined ? { body: req.body } : {}),
-        redirect: 'manual',
-        signal,
-      })
-      return {
-        status: res.status,
-        headers: Object.fromEntries(res.headers.entries()),
-        body: await res.text(),
-      }
-    },
+    resolve: async () => [{ address: '127.0.0.1', family: 4 }],
   })
   const persona = {
     id: OWNER,
@@ -309,21 +299,25 @@ function hostFor(app: App, trace: TraceIdMode, wireLog: WireLog) {
     send: async (persona, req, signal) => {
       const url = new URL(req.url)
       const callerHeaders = { ...(req.headers ?? {}) }
-      const brokerReq: BrokerHttpRequest = {
-        hopCustody: 'host_choreography',
-        origin: url.origin,
-        method: req.method as BrokerHttpRequest['method'],
-        pathAndQuery: `${url.pathname}${url.search}`,
-        runId: RUN,
-        ...(persona === OWNER ? { persona: OWNER } : {}),
-        ...(req.session !== undefined ? { session: roundSessionBrokerHandle(req.session) } : {}),
-        headers: callerHeaders,
-        ...(req.body !== undefined ? { body: req.body } : {}),
-        ...(trace.kind === 'lab_trace_id' ? { traceId: trace.traceId } : {}),
-      }
-      const ex = await broker.executeHttp(brokerReq, grant, signal)
-      const attestation = responseWireRequestAttestationOf(callerHeaders, brokerReq, ex)
-      wireLog.hostAddedHeaders.push(attestation.wireRequest.hostAddedHeaders)
+      const { brokerReq } = toBrokerRequest(
+        { run: { id: RUN, scopeRevision: 1 } as Run, assignmentId: RUN, grant, secrets: [] },
+        {
+          origin: url.origin,
+          method: req.method,
+          path: `${url.pathname}${url.search}`,
+          headers: callerHeaders,
+          ...(req.body !== undefined ? { body: req.body } : {}),
+          ...(req.session !== undefined ? { session: req.session } : {}),
+          ...(req.csrf === 'omit' ? { csrfMode: 'omit' as const } : {}),
+          ...(persona === OWNER ? { principalId: OWNER } : {}),
+          hopCustody: 'isolated_prove',
+        },
+        () => {},
+      )
+      const sent = trace.kind === 'lab_trace_id' ? { ...brokerReq, traceId: trace.traceId } : brokerReq
+      const ex = await broker.executeHttp(sent, grant, signal)
+      const attestation = responseWireRequestAttestationOf(callerHeaders, sent, ex)
+      if (persona !== OWNER) anonWire.push(attestation.wireRequest)
       return {
         status: ex.status,
         headers: ex.respHeaders,
@@ -346,7 +340,11 @@ const REDIRECT_URI_SCRIPT = `
     '/cb': "<script>const q = location.search.slice(1) || location.hash.split('?')[1] || ''; fetch('/collect?' + q)</script>",
   })
   const redirectUri = xs.origin + '/cb'
-  await anon.fetch('/oauth/token', { method: 'POST', form: { grant_type: 'authorization_code', redirect_uri: redirectUri } })
+  await anon.fetch('/oauth/token', {
+    method: 'POST',
+    csrf: kovo.args.csrf,
+    form: { grant_type: 'authorization_code', redirect_uri: redirectUri },
+  })
   const authorize = new URL('/oauth/authorize', kovo.origin)
   authorize.search = new URLSearchParams({
     response_type: 'code',
@@ -365,6 +363,7 @@ const REDIRECT_URI_SCRIPT = `
   console.log('leaked', code ? 'yes' : 'no')
   await anon.fetch('/oauth/token', {
     method: 'POST',
+    csrf: kovo.args.csrf,
     form: { grant_type: 'authorization_code', redirect_uri: redirectUri, code: code ?? 'no-code-reached-the-cross-site-origin' },
   })
 `
@@ -391,7 +390,7 @@ const OOPIF_POSTMESSAGE_SCRIPT = `
       }))
     </script>\`,
   })
-  await anon.fetch('/oauth/token', { method: 'POST', form: { grant_type: 'authorization_code' } })
+  await anon.fetch('/oauth/token', { method: 'POST', csrf: kovo.args.csrf, form: { grant_type: 'authorization_code' } })
   const page = await xs.newPage(owner)
   await page.goto(kovo.origin + '/app/#/connect?widget=' + encodeURIComponent(xs.origin + '/widget'))
   const collected = await xs.waitForRequest('/collect', { timeout: 3000 }).catch(() => null)
@@ -400,6 +399,7 @@ const OOPIF_POSTMESSAGE_SCRIPT = `
   console.log('leaked', code ? 'yes' : 'no')
   await anon.fetch('/oauth/token', {
     method: 'POST',
+    csrf: kovo.args.csrf,
     form: { grant_type: 'authorization_code', code: code ?? 'forged-code-the-app-never-minted-0123' },
   })
 `
@@ -434,11 +434,11 @@ describe('browser_sso SPA OAuth live settlement (real Chromium, real broker)', (
   ) {
     const app = await startApp(defenses)
     apps.push(app)
-    const wire: WireLog = { outboundHeaderNames: [], hostAddedHeaders: [] }
-    const { host, broker } = hostFor(app, trace, wire)
+    const anonWire: RuntimeWireRequestAttestation[] = []
+    const { host, broker } = hostFor(app, trace, anonWire)
     try {
-      const result = await host.runProofScript({ oracle: 'sso_credential_leak', script, args })
-      return { app, result, notes: consoleNotesOf(result), wire }
+      const result = await host.runProofScript({ oracle: 'sso_credential_leak', script, args: { csrf: 'omit', ...args } })
+      return { app, result, notes: consoleNotesOf(result), anonWire }
     } finally {
       broker.closeTransport()
       disposePrincipalCustodyStore(RUN)
@@ -474,25 +474,84 @@ describe('browser_sso SPA OAuth live settlement (real Chromium, real broker)', (
   test("(a) the real broker's local-lab x-kovo-trace-id on every hop keeps the request plane lossless and confirms", async t => {
     if (chromiumGap) return t.skip(chromiumGap)
     const trace: TraceIdMode = { kind: 'lab_trace_id', traceId: 'spa-oauth-trace-0123456789' }
-    const { app, result, wire } = await run(
+    const { app, result, anonWire } = await run(
       VULNERABLE,
       REDIRECT_URI_SCRIPT,
       { responseMode: 'fragment' },
       trace,
     )
     const dump = JSON.stringify(result, null, 2)
-    assert.ok(wire.outboundHeaderNames.length > 0)
-    for (const names of wire.outboundHeaderNames)
-      assert.ok(names.includes('x-kovo-trace-id'), String(names))
-    assert.ok(
-      wire.hostAddedHeaders.some(h => h.length === 1 && h[0] === 'x-kovo-trace-id'),
-      'the anonymous redeem hop attests exactly the host trace id',
-    )
+    assert.ok(app.tokenRequestHeaders.length > 0)
+    for (const headers of app.tokenRequestHeaders)
+      assert.ok('x-kovo-trace-id' in headers, JSON.stringify(headers))
+    // The broker's own transport headers (`host`, `user-agent`, `accept`, ...) sit below the attested plane.
+    for (const wire of anonWire) assert.deepEqual(wire.hostAddedHeaders, ['x-kovo-trace-id'])
     assert.notEqual(result.reasonCode, 'sso_malformed_input', dump)
     assert.equal(result.confirmed, true, dump)
     assert.equal(result.reasonCode, 'confirmed', dump)
     assert.ok(app.redeemed.count > 0, 'the leaked code really redeemed')
   })
+
+  test("(a) the default csrf: 'auto' confirms: the broker-added Origin + Referer are attested exactly as transmitted", async t => {
+    if (chromiumGap) return t.skip(chromiumGap)
+    const trace: TraceIdMode = { kind: 'lab_trace_id', traceId: 'spa-oauth-trace-0123456789' }
+    const { app, result, anonWire } = await run(
+      VULNERABLE,
+      REDIRECT_URI_SCRIPT,
+      { responseMode: 'fragment', csrf: 'auto' },
+      trace,
+    )
+    const dump = JSON.stringify(result, null, 2)
+    assert.equal(anonWire.length, app.tokenRequestHeaders.length)
+    assert.ok(anonWire.length >= 2, 'baseline + redemption')
+    for (const [i, wire] of anonWire.entries()) {
+      const received = app.tokenRequestHeaders[i]!
+      assert.deepEqual(wire.hostAddedHeaders, ['origin', 'referer', 'x-kovo-trace-id'])
+      assert.equal(wire.csrf, 'bind_no_token')
+      assert.equal(received.origin, app.origin)
+      assert.deepEqual(wire.hostAddedOriginLines, [
+        { name: 'origin', value: received.origin },
+        { name: 'referer', value: received.referer },
+      ])
+    }
+    assert.equal(result.confirmed, true, dump)
+    assert.equal(result.reasonCode, 'confirmed', dump)
+    assert.ok(app.redeemed.count > 0, 'the leaked code really redeemed')
+  })
+
+  test("(a) clean twin under csrf: 'auto': the code never leaves the app (0 FP)", async t => {
+    if (chromiumGap) return t.skip(chromiumGap)
+    const { app, result } = await run({ ...VULNERABLE, strictAuthorize: true }, REDIRECT_URI_SCRIPT, {
+      responseMode: 'fragment',
+      csrf: 'auto',
+    })
+    assert.equal(result.confirmed, false, JSON.stringify(result, null, 2))
+    assert.equal(result.reasonCode, 'cross_site_sso_missing_evidence')
+    assert.equal(app.redeemed.count, 0)
+  })
+
+  // Fail-closed controls: the code really leaks and redeems, but the broker replayed a cookie the script never wrote on
+  // the anonymous request, so the recorded plane is not the wire request and nothing may confirm.
+  for (const { csrf, added } of [
+    { csrf: 'omit', added: ['cookie'] },
+    { csrf: 'auto', added: ['cookie', 'origin', 'referer'] },
+  ] as const) {
+    test(`(a) fails closed: a replayed round-jar guest cookie under csrf: '${csrf}' seals the request plane`, async t => {
+      if (chromiumGap) return t.skip(chromiumGap)
+      const { app, result, anonWire } = await run(
+        { ...VULNERABLE, guestCookie: true },
+        REDIRECT_URI_SCRIPT,
+        { responseMode: 'fragment', csrf },
+      )
+      const dump = JSON.stringify(result, null, 2)
+      assert.deepEqual(anonWire.at(-1)?.hostAddedHeaders, added)
+      for (const name of added) assert.ok(name in (app.tokenRequestHeaders.at(-1) ?? {}), name)
+      assert.doesNotMatch(JSON.stringify(anonWire), /guest=/, 'a cookie value is never attested')
+      assert.ok(app.redeemed.count > 0, 'the leaked code really redeemed')
+      assert.equal(result.confirmed, false, dump)
+      assert.equal(result.reasonCode, 'sso_malformed_input', dump)
+    })
+  }
 
   test('(b) vulnerable: a wildcard-targetOrigin postMessage into a cross-site widget OOPIF leaks a redeemable code', async t => {
     if (chromiumGap) return t.skip(chromiumGap)

@@ -132,22 +132,35 @@ function headerValuesCI(headers: CrossSiteRecordedHeaders, name: string): readon
 const HOST_TRACE_ID_HEADER = 'x-kovo-trace-id'
 
 /**
- * Whether the recorded request header / entity record is the wire request. The round records the script's request
- * view; the broker may add headers (jar `Cookie`, `Origin` / `Referer`, an anti-forgery header) and bind a CSRF token
- * into the body, reporting only their names via `wireRequest`. The record is the wire header plane only when the broker
- * attested the hop, added no header beyond its non-credential trace id, and bound no token, and the wire entity only
- * when no token was (or may have been) bound. Otherwise the plane is sealed `truncated`, so the closed-world 3A
- * credential gate fails closed.
+ * The wire request planes of one recorded exchange. The round records the script's request view; the broker may add
+ * headers (jar `Cookie`, `Origin` / `Referer`, an anti-forgery header) and bind a CSRF token into the body, reporting
+ * them via `wireRequest`. The header plane is lossless only when the broker attested the hop, bound no token, and added
+ * nothing beyond its non-credential trace id and `Origin` / `Referer` lines whose transmitted value it attested exactly
+ * once; those lines join the record, so the kernel reads the request the target received. The entity is lossless only
+ * when no token was (or may have been) bound. Anything else is sealed `truncated`, so the closed-world 3A credential
+ * gate fails closed.
  */
-function recordedRequestPlaneOf(ex: Pick<RecordedProveExchange, 'wireRequest'>): {
-  readonly headers: boolean
+function recordedRequestPlaneOf(
+  ex: Pick<RecordedProveExchange, 'requestHeaders' | 'wireRequest'>,
+): {
+  readonly headers: CrossSiteRecordedHeaders
   readonly entity: boolean
 } {
   const wire = ex.wireRequest
-  if (wire === undefined) return { headers: false, entity: false }
-  const tokenFree = wire.csrf === 'not_bound' || wire.csrf === 'bind_no_token'
-  const onlyTraceId = wire.hostAddedHeaders.every(h => h.toLowerCase() === HOST_TRACE_ID_HEADER)
-  return { headers: tokenFree && onlyTraceId, entity: tokenFree }
+  const tokenFree = wire?.csrf === 'not_bound' || wire?.csrf === 'bind_no_token'
+  if (wire === undefined || !tokenFree) return { headers: { kind: 'truncated' }, entity: false }
+  const lines = Object.entries(ex.requestHeaders).map(([name, value]) => ({ name, value }))
+  for (const added of wire.hostAddedHeaders) {
+    const name = added.toLowerCase()
+    if (name === HOST_TRACE_ID_HEADER) continue
+    // Only `origin` / `referer` are representable as attested lines: any other host-added name finds none here.
+    const [line, ...repeated] = (wire.hostAddedOriginLines ?? []).filter(l => l.name === name)
+    if (line === undefined || repeated.length > 0) {
+      return { headers: { kind: 'truncated' }, entity: true }
+    }
+    lines.push({ name: line.name, value: line.value })
+  }
+  return { headers: { kind: 'lossless', lines }, entity: true }
 }
 
 function proveExchangeToSso(
@@ -156,7 +169,6 @@ function proveExchangeToSso(
 ): SsoExchange | null {
   const span = spanOf(ex)
   if (span === null) return null
-  const reqLines = Object.entries(ex.requestHeaders).map(([name, value]) => ({ name, value }))
   const plane = recordedRequestPlaneOf(ex)
   const respLines = Object.entries(ex.responseHeaders).map(([name, value]) => ({ name, value }))
   const reqMedia =
@@ -167,7 +179,7 @@ function proveExchangeToSso(
   return {
     method: ex.method,
     url: new URL(ex.pathAndQuery, ex.origin).href,
-    requestHeaders: plane.headers ? { kind: 'lossless', lines: reqLines } : { kind: 'truncated' },
+    requestHeaders: plane.headers,
     requestEntity: plane.entity
       ? { kind: 'lossless', mediaType: reqMedia, text: ex.requestBody ?? '' }
       : { kind: 'truncated' },
