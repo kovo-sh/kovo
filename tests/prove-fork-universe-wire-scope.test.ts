@@ -2,7 +2,8 @@
  * P5C fork wire scope (post-merge P0s): inside a `kovo.fork` round, every round send rides the fork universe or fails
  * closed. The CSRF control-jar warm-up dials the hop's fork (never the live target), a `user.loginAs` handshake refuses
  * with zero hops, and a hop to a second allowed origin is refused instead of being answered by the primary target's
- * fork (host `roundHopDialOf` and the broker's `exchangeOriginRemapOf` both).
+ * fork (host `roundHopDialOf` and the broker's `exchangeOriginRemapOf` both). An explore round that installed its
+ * auto-fork is committed to it: neither a later fork entry nor a hop after the release reaches another universe.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -14,7 +15,12 @@ import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runt
 import { acquireSurfaceCsrfPreWindow } from '../src/server/verify/coding-prove/auto-armer/csrf-surface.ts'
 import { openRoundAuthHandshake } from '../src/server/verify/coding-prove/prove-auth-handshake-round.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
-import { runInFork } from '../src/server/verify/coding-prove/prove-fork-universe.ts'
+import {
+  assertCanonicalUniverse,
+  livePageDialOf,
+  releaseExploreFork,
+  runInFork,
+} from '../src/server/verify/coding-prove/prove-fork-universe.ts'
 import {
   buildProveHostCore,
   type CodingProveHostOptions,
@@ -32,7 +38,7 @@ const PERSONAS = attestedPersonas([
   { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
 ])
 
-function harness() {
+function harness(round: 0 | 1 = 1) {
   const sends: RuntimeHttpRequest[] = []
   const forks: string[] = []
   const port: LabForkPort = {
@@ -73,7 +79,8 @@ function harness() {
     send: recording.send,
   })
   const io = { args: {} }
-  const { state } = openRoundSandbox(core, 1, 1, io, new Set(), new Map(), [], PROOF_ROUND_IO, null)
+  const used = new Set<string>()
+  const { state } = openRoundSandbox(core, 1, round, io, used, new Map(), [], PROOF_ROUND_IO, null)
   return { core, state, sends, forks }
 }
 
@@ -130,6 +137,32 @@ describe('P5C fork wire scope: every round send rides the fork or fails closed',
       )
     })
     assert.equal(h.sends.length, 0)
+  })
+
+  it('an explore auto-fork commits the round to `fork`, and its release keeps the commitment', async () => {
+    const h = harness(0)
+    assert.equal(h.state.fork.used, 'none')
+    await dispatchExchange(h.core, h.state, 'alice', { url: '/x' })
+    assert.equal(h.state.fork.used, 'fork')
+    assert.equal(h.sends[0]?.forkDial?.forkId, h.forks[0])
+    // A page refusal keeps naming the explore split, and a fork entry checks nothing out.
+    assert.throws(() => assertCanonicalUniverse(h.state, 'kovo.ws'), /disposable fork/)
+    await assert.rejects(
+      inFork(h, async () => assert.fail('the fork callback never runs')),
+      /fork_scope_unsupported — enter the fork before/,
+    )
+
+    await releaseExploreFork(h.state, h.core)
+    assert.deepEqual(h.state.fork.active, { kind: 'canonical' })
+    assert.equal(h.state.fork.used, 'fork')
+    assert.throws(() => livePageDialOf(h.state), /fork_scope_unsupported/)
+    for (const [url, refusal] of [
+      ['/late', /fork_unavailable — the explore round already released/],
+      [`${SECOND}/late`, /fork_scope_unsupported/],
+    ] as const)
+      await assert.rejects(dispatchExchange(h.core, h.state, 'alice', { url }), refusal)
+    assert.equal(h.sends.length, 1, 'no hop after the release reached the wire')
+    assert.equal(h.forks.length, 1)
   })
 
   it('the broker refuses a fork dial whose hop is off the dial canonical origin', () => {

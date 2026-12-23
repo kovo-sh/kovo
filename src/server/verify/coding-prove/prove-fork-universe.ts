@@ -190,7 +190,8 @@ interface ForkProbeSend {
 /**
  * The one universe a round's wire is committed to, never reset. `none`: no hop dialed yet; `live`: a hop captured the
  * live dial (its response may still be in flight), so a later fork entry refuses; `fork`: the round entered its one fork
- * scope, so a second entry and every live hop refuse.
+ * scope or installed its explore auto-fork (kept after {@link releaseExploreFork}), so a second entry and every live hop
+ * to the canonical origin refuse.
  */
 type RoundUniverseUse = 'none' | 'live' | 'fork'
 
@@ -305,9 +306,10 @@ async function exploreHopDialOf(
 ): Promise<HopDial> {
   const ledger = state.fork
   const canonical = new URL(core.targetOrigin).origin
-  const pending = ledger.active.kind === 'canonical' && ledger.used !== 'fork' && !ledger.entered
-  if (!state.explore || !pending || origin !== canonical) return roundHopDialOf(state, origin)
   const explore = ledger.explore
+  const unforked = ledger.used !== 'fork' || explore.kind === 'fork_released'
+  const pending = ledger.active.kind === 'canonical' && unforked && !ledger.entered
+  if (!state.explore || !pending || origin !== canonical) return roundHopDialOf(state, origin)
   switch (explore.kind) {
     case 'shared_recon_readonly':
       return roundHopDialOf(state, origin)
@@ -350,6 +352,7 @@ async function exploreHopDialOf(
     core.onCounter?.(`${FORK_COUNTER}.explore_checked_out`)
     enterForkSentinels(ledger.sentinels, out.fork)
     ledger.active = dialOf('explore', out.fork, core.targetOrigin)
+    ledger.used = 'fork'
   }
   return roundHopDialOf(state, origin)
 }
@@ -464,10 +467,9 @@ const exploreForkHeld = ({ active, explore }: RoundForkLedger): boolean =>
  * checked out: the round's `kovo.http` hops and that plane would otherwise observe two different universes.
  */
 export function assertCanonicalUniverse(state: Pick<RoundState, 'fork'>, entry: string): void {
-  if (!state.fork.entered && state.fork.used !== 'fork') {
-    if (!exploreForkHeld(state.fork)) return
+  if (!state.fork.entered && exploreForkHeld(state.fork))
     throw forkMisuse(entry, EXPLORE_FORK_SPLIT, EXPLORE_FORK_USAGE, 'fork_scope_unsupported')
-  }
+  if (!state.fork.entered && state.fork.used !== 'fork') return
   const problem = 'fork_scope_unsupported — only kovo.http / kovo.sync hops dial the fork universe'
   throw forkMisuse(entry, problem, KOVO_FORK_USAGE, 'fork_scope_unsupported')
 }
@@ -558,8 +560,8 @@ async function onFork<T>(
 
 /**
  * Enter the round's one fork scope: a nested, concurrent or second entry fails closed as `fork_nested`, an entry after
- * the round already dialed the live target (its response may still be in flight) as `fork_scope_unsupported` (wrap the
- * round's whole script instead).
+ * the round already dialed the live target or its explore auto-fork (the response may still be in flight) as
+ * `fork_scope_unsupported` (wrap the round's whole script instead).
  */
 async function withForkEntry<T>(
   state: Pick<RoundState, 'fork' | 'exchanges'>,
@@ -567,9 +569,10 @@ async function withForkEntry<T>(
   usage: string,
   body: () => Promise<T>,
 ): Promise<T> {
-  if (state.fork.entered || state.fork.used === 'fork')
+  const { entered, used } = state.fork
+  if (entered || (used === 'fork' && !exploreForkHeld(state.fork)))
     throw forkMisuse(entry, 'fork_nested — the round already entered its one fork scope', usage)
-  if (state.fork.used === 'live' || state.exchanges.length > 0) {
+  if (used !== 'none' || state.exchanges.length > 0) {
     const problem =
       'fork_scope_unsupported — enter the fork before the round sends its first request'
     throw forkMisuse(entry, problem, usage, 'fork_scope_unsupported')

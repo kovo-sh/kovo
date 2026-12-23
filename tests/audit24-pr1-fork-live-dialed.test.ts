@@ -67,7 +67,13 @@ async function harness(t: TestContext, gate: Gate) {
         const fork = await universe(t, gate)
         forks.push(fork)
         const forkId = `kovo_fork_${String(forks.length).padStart(16, '0')}`
-        return { kind: 'forked', fork: { forkId, origin: fork.origin, dispose: async () => {} } }
+        return {
+          kind: 'forked',
+          fork: {
+            ...{ forkId, origin: fork.origin, dispose: async () => {} },
+            fsSentinel: { kind: 'not_mounted' },
+          },
+        }
       },
     },
   }
