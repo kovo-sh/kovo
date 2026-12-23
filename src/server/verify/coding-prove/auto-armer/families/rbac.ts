@@ -307,16 +307,17 @@ async function armParent(
 /**
  * Broker a write probe's parent-collection witness pair before the probe reaches the wire. No resolver gap gates it: an
  * earlier round's pair may predate this round's object or sit behind its privileged control, so only a pair adjacent to
- * the probe is free of an intervening write.
+ * the probe is free of an intervening write. The owner (a role-denial ledger read) is resolved only for a probe that has
+ * a parent collection: a probe with nothing to witness reads no ledger.
  */
 export async function brokerPreProbeParentWitness(
-  input: ParentPairInput,
+  input: Omit<ParentPairInput, 'ownerCredKey'> & { readonly ownerCredKeyOf: () => string | null },
 ): Promise<ParentWitnessOutcome> {
   const target = parentCollectionOf(input.probe.pathAndQuery)
   const out: ParentWitnessOutcome =
     target === null
       ? { kind: 'not_armed', reason: 'no_concrete_id_leaf' }
-      : await sendParentPair(input, target)
+      : await sendParentPair({ ...input, ownerCredKey: input.ownerCredKeyOf() }, target)
   input.onCounter(parentOutcomeCounter(out))
   return out
 }

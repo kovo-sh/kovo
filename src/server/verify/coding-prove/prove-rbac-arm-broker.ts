@@ -477,12 +477,12 @@ export async function brokerPreProbeRoleRestriction(
 ): Promise<void> {
   const { tenant } = deps.personaInfoOf(probe.actorPersona)
   if (tenant === null || deps.roleWitnesses.kind !== 'bound') return
-  const { outranks } = settlementPersonaOrder(deps)
   const { memberAlive, roleWitnesses } = deps
   try {
     const pair = await brokerPreProbeParentWitness({
       probe,
-      ownerCredKey: replayOwnerOf(deps, probe.actorPersona, tenant, outranks),
+      ownerCredKeyOf: () =>
+        replayOwnerOf(deps, probe.actorPersona, tenant, settlementPersonaOrder(deps).outranks),
       port: memberAlive,
       onCounter: name => deps.onCounter(name),
     })
