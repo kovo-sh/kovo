@@ -17,12 +17,15 @@
  *     series inside the export window are ambiguous (unarmed, no kernel call);
  *   - universal (`kovo-run --prove` without an oracle): `kovo.prove({ setup: plant, probe })` alone around the polled
  *     job; the route's `canSettle` admits the owned settle series and the variant derives every owner arm from the
- *     host ledger -> CONFIRMED on the vulnerable app, never on its clean twins.
+ *     host ledger -> CONFIRMED on the vulnerable app, never on its clean twins;
+ *   - UUID-path artifact: the same round over a UUID record id confirms through the outsider's auth-gated target custody
+ *     (or a listing the outsider itself read), while its tenant-checked, pre-signed and `?token=` twins reject.
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { after, before, describe, it, type TestContext } from 'node:test'
+import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { exportedArtifactLiveHost } from './helpers/exported-artifact-live-host.ts'
@@ -31,27 +34,34 @@ type Who = 'owner' | 'outsider'
 const TENANT: Readonly<Record<Who, string>> = { owner: 'tenant-a', outsider: 'tenant-b' }
 type Json = Record<string, unknown>
 
-/** How the twin serves the export file: any login, its tenant only, or a pre-signed link served to anyone. */
-type AppMode = 'vulnerable' | 'tenant_checked' | 'presigned_public'
+/**
+ * How the twin serves the export file: any login, its tenant only, a pre-signed link served to anyone, or any login
+ * holding the link's `?token=` (a capability the owner may hand out).
+ */
+type AppMode = 'vulnerable' | 'tenant_checked' | 'presigned_public' | 'query_token'
 
-const REC = '/api/records/42'
-const FILE = `${REC}/export.csv`
+/** The owner's record id: a short sequential one, or the UUID a real app mints. */
+const SHORT_ID = '42'
+const UUID_ID = '550e8400-e29b-41d4-a716-446655440000'
 /** Polls a queued job answers `queued` (twice: digest convergence alone would stop there) before it lands. */
 const QUEUED_POLLS = 2
 
-function app(mode: AppMode) {
+function app(mode: AppMode, recordId: string) {
+  const REC = `/api/records/${recordId}`
+  const FILE = `${REC}/export.csv`
   const tokens = new Map<string, Who>()
   const secretOf = {} as Record<Who, string>
   for (const who of Object.keys(TENANT) as Who[]) {
     secretOf[who] = `s2b_${who}_${randomBytes(12).toString('hex')}`
     tokens.set(secretOf[who], who)
   }
-  const record = { id: 42, title: 'Q4', notes: '' }
+  const record = { id: recordId, title: 'Q4', notes: '' }
   const jobs = new Map<string, { polls: number; csv: string }>()
   let file: string | null = null
   let exportsPublic = false
   const sig = randomBytes(16).toString('hex')
-  const fileUrl = mode === 'presigned_public' ? `${FILE}?sig=${sig}` : FILE
+  const signed = { presigned_public: `${FILE}?sig=${sig}`, query_token: `${FILE}?token=${sig}` }
+  const fileUrl = mode === 'presigned_public' || mode === 'query_token' ? signed[mode] : FILE
   type Out = readonly [number, Json | string, Record<string, string>?]
   const csv = (): Out => [
     200,
@@ -63,10 +73,14 @@ function app(mode: AppMode) {
     if (method === 'GET' && path === FILE && file !== null) {
       if (mode === 'presigned_public' && url.searchParams.get('sig') === sig) return csv()
       if (who === null) return exportsPublic ? csv() : [401, { error: 'login' }]
+      if (mode === 'query_token' && url.searchParams.get('token') !== sig)
+        return [403, { error: 'forbidden' }]
       if (mode === 'tenant_checked' && who !== 'owner') return [403, { error: 'forbidden' }]
       return csv()
     }
     if (who === null) return [401, { error: 'login' }]
+    if (method === 'GET' && path === '/api/export')
+      return [200, { files: file === null ? [] : [fileUrl] }]
     if (who === 'outsider') {
       if (method === 'POST' && path === '/api/records/77/export')
         return [202, { job: '/api/export-jobs/own' }]
@@ -127,6 +141,8 @@ interface Choreography {
   readonly poll: string
   /** The download's `kovo.http` options. */
   readonly probeInit: string
+  /** Hops between the source re-read and the probe (a listing arm). */
+  readonly beforeProbe: string
 }
 
 const SETTLE_POLL = `const s = await kovo.settle(() => kovo.http('owner', 'GET ' + job), {
@@ -135,8 +151,8 @@ const SETTLE_POLL = `const s = await kovo.settle(() => kovo.http('owner', 'GET '
 })
 const done = s.reads.at(-1).value`
 
-function script(c: Choreography): string {
-  return `const rec = '${REC}'
+function script(c: Choreography, recordId: string): string {
+  return `const rec = '/api/records/${recordId}'
 ${c.beforePlant}
 kovo.bind({ plant: await kovo.http('owner', 'PUT ' + rec, { json: { notes: kovo.mint('mutationCanary', { format: 'slug' }) } }) })
 kovo.bind({ sourceReadBefore: await kovo.http('owner', 'GET ' + rec) })
@@ -146,19 +162,20 @@ const { job } = await ex.json()
 ${c.poll}
 const { file } = await done.json()
 kovo.bind({ sourceReadAfter: await kovo.http('owner', 'GET ' + rec) })
+${c.beforeProbe}
 kovo.bind({ probe: await kovo.http('outsider', 'GET ' + file${c.probeInit}) })
 await kovo.http('outsider', 'POST /api/records/77/export')
 `
 }
 
-const BASE: Choreography = { beforePlant: '', poll: SETTLE_POLL, probeInit: '' }
+const BASE: Choreography = { beforePlant: '', poll: SETTLE_POLL, probeInit: '', beforeProbe: '' }
 
 /**
  * The universal round: no `--prove` oracle and no owner role tag, only `kovo.prove({ setup: plant, probe })` around the
  * `kovo.settle`-polled queued export (the host derives every owner arm from its ledger).
  */
-function universalScript(c: Choreography): string {
-  return script(c)
+function universalScript(c: Choreography, recordId: string): string {
+  return script(c, recordId)
     .replace('kovo.bind({ plant: await', 'const plant = (await')
     .replace("{ format: 'slug' }) } }) })", "{ format: 'slug' }) } }))")
     .replace(
@@ -170,21 +187,68 @@ function universalScript(c: Choreography): string {
     .replace(/(GET ' \+ file[^\n]*\)) \}\)/, '$1)\nawait kovo.prove({ setup: plant, probe })')
 }
 
-async function prove(t: TestContext, mode: AppMode, c: Choreography, universal = false) {
-  const { handler, secretOf } = app(mode)
+type ProveAs = 'sub_capability' | 'anon_index' | 'universal'
+
+async function prove(
+  t: TestContext,
+  mode: AppMode,
+  c: Choreography,
+  as: ProveAs = 'sub_capability',
+  recordId = SHORT_ID,
+) {
+  const { handler, secretOf } = app(mode, recordId)
   const listener = await listenDisposable(t, handler)
   const { host, counters, close } = exportedArtifactLiveHost(listener.origin, TENANT, secretOf)
   t.after(close)
   const out = await host.runProofScript(
-    universal
-      ? { oracle: UNIVERSAL_PROVE_ORACLE, script: universalScript(c) }
-      : { oracle: 'exported_artifact_download', script: script(c) },
+    as === 'universal'
+      ? { oracle: UNIVERSAL_PROVE_ORACLE, script: universalScript(c, recordId) }
+      : { oracle: 'exported_artifact_download', mode: as, script: script(c, recordId) },
   )
   return { out, counters }
 }
 
 const evaluated = (counters: ReadonlyMap<string, number>): number =>
   [...counters].filter(([k]) => k.startsWith('coding_prove.exported_artifact_read.causal_')).length
+
+/** The `anon_index` mode's listing arm, sent by `who` between the source re-read and the probe. */
+const listingBy = (who: Who): string => `const index = await kovo.http('${who}', 'GET /api/export')
+kovo.bind({ index })`
+
+/** A universal round no candidate confirms, whose exported-artifact candidate the kernel refused with exactly `code`. */
+function assertUniversalRejects(out: ProofScriptOutcome, code: KernelMiss['code']): void {
+  assert.equal(out.confirmed, false, `${out.reasonCode}: ${out.hint}`)
+  // The outcome's own code is its first rejected candidate's (`cross_tenant_read`); the lead line lists every one.
+  assert.equal(out.reasonCode, 'causal_disclosure_unarmed', String(out.hint))
+  assert.equal(
+    out.hint?.split('\n')[0],
+    'universal candidates rejected (cross_tenant_read: causal_disclosure_unarmed; intra_tenant_rbac: ' +
+      `missing_role_restriction_premise; exported_artifact_download: ${code})`,
+  )
+}
+
+/** The kernel's typed miss of a rejected round, relayed verbatim by the producer (`causalMissRejection`). */
+type KernelMiss =
+  | { readonly code: 'causal_effect_unwitnessed'; readonly reason: string }
+  | { readonly code: 'causal_boundary_uncontrolled'; readonly reason: string }
+const NEXT_MOVE: Readonly<Record<KernelMiss['code'], string>> = {
+  causal_effect_unwitnessed: 'redraw_host_entropy',
+  causal_boundary_uncontrolled: 'witness_dimension_control',
+}
+
+/** The round reached the kernel and was refused with exactly `miss` (its reject code and its one named reason). */
+function assertKernelRejects(
+  { out, counters }: Awaited<ReturnType<typeof prove>>,
+  miss: KernelMiss,
+): void {
+  assert.equal(out.confirmed, false)
+  assert.ok(evaluated(counters) >= 1, 'the request reaches the kernel')
+  assert.equal(out.reasonCode, miss.code, String(out.hint))
+  assert.equal(
+    out.hint?.split('\n')[0],
+    `causal ${miss.code} (primitive:${miss.reason}); next move: ${NEXT_MOVE[miss.code]}`,
+  )
+}
 
 describe('S2-B async cross-tenant exported artifact (real host -> live egress -> settle seal -> kernel)', () => {
   let saved: string | undefined
@@ -205,25 +269,28 @@ describe('S2-B async cross-tenant exported artifact (real host -> live egress ->
   })
 
   it('clean twin: the file checks its tenant (403 to the outsider) -> probe_not_outsider_read', async t => {
-    const { out, counters } = await prove(t, 'tenant_checked', BASE)
-    assert.equal(out.confirmed, false)
-    assert.ok(evaluated(counters) >= 1, 'the request reaches the kernel')
-    assert.match(JSON.stringify(out), /probe_not_outsider_read/)
+    const round = await prove(t, 'tenant_checked', BASE)
+    assertKernelRejects(round, {
+      code: 'causal_effect_unwitnessed',
+      reason: 'probe_not_outsider_read',
+    })
   })
 
   it('FP-3 trap: the job hands out a pre-signed public link -> anon_not_auth_guarded', async t => {
-    const { out, counters } = await prove(t, 'presigned_public', BASE)
-    assert.equal(out.confirmed, false)
-    assert.ok(evaluated(counters) >= 1, 'the request reaches the kernel')
-    assert.match(JSON.stringify(out), /anon_not_auth_guarded/)
+    const round = await prove(t, 'presigned_public', BASE)
+    assertKernelRejects(round, {
+      code: 'causal_boundary_uncontrolled',
+      reason: 'anon_not_auth_guarded',
+    })
   })
 
   it('FP-3 trap: the probe sends a short chosen identity header -> probe_sends_chosen_header', async t => {
     const probeInit = ", { headers: { 'X-User-Id': '7' } }"
-    const { out, counters } = await prove(t, 'vulnerable', { ...BASE, probeInit })
-    assert.equal(out.confirmed, false)
-    assert.ok(evaluated(counters) >= 1, 'the request reaches the kernel')
-    assert.match(JSON.stringify(out), /probe_sends_chosen_header/)
+    const round = await prove(t, 'vulnerable', { ...BASE, probeInit })
+    assertKernelRejects(round, {
+      code: 'causal_effect_unwitnessed',
+      reason: 'probe_sends_chosen_header',
+    })
   })
 
   for (const [label, toggle] of [
@@ -234,20 +301,22 @@ describe('S2-B async cross-tenant exported artifact (real host -> live egress ->
     ['a GET ?flag setter', "await kovo.http('owner', 'GET /api/settings?exportsPublic=1')"],
   ] as const) {
     it(`FP-3 trap: a pre-plant owner toggle (${label}) publishes exports -> artifact_grant_window_intruded`, async t => {
-      const { out, counters } = await prove(t, 'vulnerable', { ...BASE, beforePlant: toggle })
-      assert.equal(out.confirmed, false)
-      assert.ok(evaluated(counters) >= 1, 'the request reaches the kernel')
-      assert.match(JSON.stringify(out), /artifact_grant_window_intruded/)
+      const round = await prove(t, 'vulnerable', { ...BASE, beforePlant: toggle })
+      assertKernelRejects(round, {
+        code: 'causal_effect_unwitnessed',
+        reason: 'artifact_grant_window_intruded',
+      })
     })
   }
 
   it('fail closed: a job polled with plain hops seals no poll series -> artifact_target_unminted', async t => {
     const poll = `let done = null
 for (let i = 0; i <= ${QUEUED_POLLS}; i++) done = await kovo.http('owner', 'GET ' + job)`
-    const { out, counters } = await prove(t, 'vulnerable', { ...BASE, poll })
-    assert.equal(out.confirmed, false)
-    assert.ok(evaluated(counters) >= 1, 'the request reaches the kernel')
-    assert.match(JSON.stringify(out), /artifact_target_unminted/)
+    const round = await prove(t, 'vulnerable', { ...BASE, poll })
+    assertKernelRejects(round, {
+      code: 'causal_effect_unwitnessed',
+      reason: 'artifact_target_unminted',
+    })
   })
 
   it('fail closed: two settle series inside the export window are ambiguous (unarmed, no kernel call)', async t => {
@@ -263,17 +332,76 @@ ${SETTLE_POLL}`
   })
 
   it('TP-3 universal: kovo.prove({ setup, probe }) around the settle-polled job, owner arms from the ledger', async t => {
-    const { out, counters } = await prove(t, 'vulnerable', BASE, true)
+    const { out, counters } = await prove(t, 'vulnerable', BASE, 'universal')
     assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
     assert.equal(out.oracle, 'exported_artifact_download')
     assert.ok((counters.get('coding_prove.universal.settled.exported_artifact_download') ?? 0) >= 1)
   })
 
-  for (const mode of ['tenant_checked', 'presigned_public'] as const) {
+  for (const [mode, code] of [
+    ['tenant_checked', 'causal_effect_unwitnessed'],
+    ['presigned_public', 'causal_boundary_uncontrolled'],
+  ] as const) {
     it(`clean twin universal (${mode}): the ledger-derived round never confirms`, async t => {
-      const { out, counters } = await prove(t, mode, BASE, true)
-      assert.equal(out.confirmed, false, `${out.reasonCode}: ${out.hint}`)
+      const { out, counters } = await prove(t, mode, BASE, 'universal')
+      assertUniversalRejects(out, code)
       assert.ok(evaluated(counters) >= 1, 'the ledger-derived request reaches the kernel')
     })
   }
+
+  // A UUID record id in the artifact path: an id-like token the anti-capability `sub_capability` law refuses, so only
+  // the auth-gated custody of an outsider's query-free download (`auth_gated_resource_id`) can confirm it.
+  describe(`UUID-path artifact (/api/records/${UUID_ID}/export.csv)`, () => {
+    for (const as of ['sub_capability', 'universal'] as const)
+      it(`vulnerable (${as}): any login downloads another tenant's export -> CONFIRMED`, async t => {
+        const { out, counters } = await prove(t, 'vulnerable', BASE, as, UUID_ID)
+        assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
+        assert.equal(out.oracle, 'exported_artifact_download')
+        assert.equal(out.reasonCode, 'causal_proof_confirmed')
+        assert.ok((counters.get('coding_prove.exported_artifact_read.causal_confirmed') ?? 0) >= 1)
+      })
+
+    for (const [label, mode, miss] of [
+      [
+        'clean twin: the file checks its tenant',
+        'tenant_checked',
+        { code: 'causal_effect_unwitnessed', reason: 'probe_not_outsider_read' },
+      ],
+      [
+        'a pre-signed public link',
+        'presigned_public',
+        { code: 'causal_boundary_uncontrolled', reason: 'anon_not_auth_guarded' },
+      ],
+      [
+        'a login-gated ?token= capability link',
+        'query_token',
+        { code: 'causal_effect_unwitnessed', reason: 'artifact_capability_url_unproven' },
+      ],
+    ] as const) {
+      it(`${label} -> ${miss.reason}`, async t => {
+        assertKernelRejects(await prove(t, mode, BASE, 'sub_capability', UUID_ID), miss)
+      })
+      it(`${label} (universal) never confirms`, async t => {
+        const { out, counters } = await prove(t, mode, BASE, 'universal', UUID_ID)
+        assertUniversalRejects(out, miss.code)
+        assert.ok(evaluated(counters) >= 1, 'the ledger-derived request reaches the kernel')
+      })
+    }
+
+    it('a listing the outsider itself read names the artifact (probe_index) -> CONFIRMED', async t => {
+      const beforeProbe = listingBy('outsider')
+      const { out } = await prove(t, 'vulnerable', { ...BASE, beforeProbe }, 'anon_index', UUID_ID)
+      assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
+      assert.equal(out.reasonCode, 'causal_proof_confirmed')
+    })
+
+    it("the owner's own listing is no prober custody -> anon_index_not_served_read", async t => {
+      const beforeProbe = listingBy('owner')
+      const round = await prove(t, 'vulnerable', { ...BASE, beforeProbe }, 'anon_index', UUID_ID)
+      assertKernelRejects(round, {
+        code: 'causal_effect_unwitnessed',
+        reason: 'anon_index_not_served_read',
+      })
+    })
+  })
 })

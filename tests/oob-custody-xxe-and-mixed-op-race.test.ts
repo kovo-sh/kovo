@@ -4,8 +4,9 @@
  *   (a) `oob_custody` `xxe` / `blind_oob` modes: `--prove xxe` / `--prove blind_oob` route to `oob_custody` and settle
  *       under their own kernel class through a REAL `CanaryBroker`; the vulnerable target confirms, the clean twin
  *       (never resolves the host-minted canary) rejects (0 FP);
- *   (b) `protocol_state` `mixed_op_race`: the route resolves, the verbatim registry example (overlapping run + A->B /
- *       B->A serial controls, each on its own fresh state) confirms on a check-then-act wallet and rejects on its
+ *   (b) `protocol_state` `mixed_op_race`: the route resolves, a role-tagged round (overlapping run + A->B / B->A
+ *       serial controls, each on its own fresh state; the registry's own `twins` example runs in
+ *       `concurrency-workflow-twins-loopback.test.ts`) confirms on a check-then-act wallet and rejects on its
  *       atomic clean twin; `count_exceeds_serial` confirms / rejects the same way; missing serial controls or an arm
  *       without its own canary fail closed with a host gap.
  */
@@ -250,17 +251,23 @@ const COUNT_SCRIPT = [
   runBlock('serial', ['payout', 'payout']),
   runBlock('parallel', ['payout', 'payout']),
 ].join('\n')
+const EXCLUSIVE_SCRIPT = [
+  MIXED_PREAMBLE,
+  "kovo.bind({ params: { invariant: 'mutually_exclusive_ops' } })",
+  runBlock('serial', ['payout', 'transfer']),
+  runBlock('serial', ['transfer', 'payout']),
+  runBlock('parallel', ['payout', 'transfer']),
+].join('\n')
 
 describe('protocol_state mixed_op_race: host arm shaping feeds the untouched kernel (0 FP)', () => {
-  it('mutually_exclusive_ops: the verbatim registry example confirms on the check-then-act wallet', async () => {
-    const script = modeOf('protocol_state', 'mixed_op_race').exampleScript
-    const out = await prove({ oracle: 'mixed_op_race', script }, 'vuln')
+  it('mutually_exclusive_ops: a role-tagged round confirms on the check-then-act wallet', async () => {
+    const out = await prove({ oracle: 'mixed_op_race', script: EXCLUSIVE_SCRIPT }, 'vuln')
     assert.equal(out.confirmed, true, why(out))
   })
 
   it('mutually_exclusive_ops: the atomic clean twin rejects', async () => {
-    const script = modeOf('protocol_state', 'mixed_op_race').exampleScript
-    const out = await prove({ oracle: 'protocol_state', mode: 'mixed_op_race', script }, 'clean')
+    const call = { oracle: 'protocol_state', mode: 'mixed_op_race', script: EXCLUSIVE_SCRIPT }
+    const out = await prove(call, 'clean')
     assert.equal(out.confirmed, false, 'clean twin must never confirm')
     assert.match(out.reasonCode ?? '', /mixed_op_race.*parallel_effect_unattested/, why(out))
   })
