@@ -127,6 +127,7 @@ test('an unanchored alive target surfaces aliveProbe=unavailable:no_alive_probe_
     [probe],
     TENANT,
     () => outranks,
+    null,
   )
   assert.ok(arms)
   assert.equal(arms.unresolved, 'missing_member_active_exchange')

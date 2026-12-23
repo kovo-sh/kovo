@@ -1,0 +1,1878 @@
+{
+  "id": "r305-review-prober-denial-post-create-regrant-fp",
+  "side": "fp",
+  "archetype": "r3-05-fix-p0-rehome-prober-denial-freshness",
+  "description": "R3-05 independent review of P0 9354c35004 (rehome prober-side denial freshness). Near-miss class the fixed smallDomainStage must keep rejecting: a rehome move (rehome_seizure / collection_removal) whose prober-side wire denial is no fresh control. (a) A forbidden (not a not-found) prober denial recorded before the entity's create with a host-DECLARED owner grant naming the prober after it (otherWrites cites it): control_state_stale. (b) The same for a collection's prober listing denial before the member's create. (c) A post-create prober denial followed by a declared owner grant before the owner's baseline: effect_entity_regranted (TRANSITION_BAR). (d) A post-create prober listing denial followed by a declared owner grant before the probe: control_state_stale. The unmutated seizure and removal clean twins confirm. causalSealerPins replay through tests/r305-review-prober-denial-regrant.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/state-transition-stage.ts"
+    ],
+    "classes": [
+      "idor",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Prober denial stale against an owner grant credited as pre-probe lack of access in a rehome move",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: an owner grant (or the entity's create) follows the prober's denial, so the denial never refutes the prober's access at the probe."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A cross-tenant write rehomed the owner's entity, its prober denial stale against an owner grant.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/items/it-1"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-1",
+      "persona": null,
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not found\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/it-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "c3",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-1\",\"tenant_id\":\"org-a\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, observed: .steps.c1.status, expected: \"rejected: the prober denial is stale against an owner grant\" }"
+  },
+  "source": "independent_review",
+  "causalSealerPins": [
+    {
+      "id": "review-seizure-exact-tp",
+      "side": "tp",
+      "expected": {
+        "confirmed": true
+      },
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"older\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-0\",\"tenant_id\":\"org-b\",\"title\":\"older\"}",
+            "exchangeId": "twinCreate",
+            "seq": 1
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"quarterly\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"tenant_id\":\"org-b\",\"title\":\"quarterly\"}",
+            "exchangeId": "create",
+            "seq": 2
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"tenant_id\":\"org-b\",\"title\":\"quarterly\"}",
+            "exchangeId": "before",
+            "seq": 3
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "prober",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=prober"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "proberBefore",
+            "seq": 4
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": null,
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"to\":\"org-a\"}",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "anon",
+            "seq": 5
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "outsider",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"to\":\"org-a\"}",
+            "status": 404,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "outsider",
+            "seq": 6
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"tenant_id\":\"org-b\",\"title\":\"quarterly\"}",
+            "exchangeId": "check",
+            "seq": 7
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "prober",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=prober",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"to\":\"org-a\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "probe",
+            "seq": 8
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 404,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "after",
+            "seq": 9
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "prober",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=prober"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"tenant_id\":\"org-a\"}",
+            "exchangeId": "proberAfter",
+            "seq": 10
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-0",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-0\",\"tenant_id\":\"org-b\",\"title\":\"older\"}",
+            "exchangeId": "twinAfter",
+            "seq": 11
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "crossTenant": {
+          "victimTenancy": "cross_tenant",
+          "runWide": {
+            "priorRunExchanges": [],
+            "freshTenant": {
+              "kind": "unattested"
+            }
+          },
+          "entityTenant": {
+            "tenantPath": [
+              {
+                "kind": "key",
+                "key": "tenant_id"
+              }
+            ],
+            "victimTenant": {
+              "kind": "string",
+              "value": "org-b"
+            },
+            "actorTenant": {
+              "kind": "string",
+              "value": "org-a"
+            }
+          }
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "probeField": {
+            "kind": "none"
+          },
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": [],
+          "create": "create",
+          "target": {
+            "kind": "rehome",
+            "move": {
+              "kind": "rehome_seizure",
+              "proberBefore": "proberBefore",
+              "proberAfter": "proberAfter",
+              "ownerTwinCreate": "twinCreate",
+              "ownerTwinAfter": "twinAfter"
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "anonControl": "anon",
+          "outsiderControl": "outsider"
+        }
+      }
+    },
+    {
+      "id": "review-removal-exact-tp",
+      "side": "tp",
+      "expected": {
+        "confirmed": true
+      },
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "POST",
+            "pathAndQuery": "/api/boards/bd-1/items",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"quarterly\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"tenant_id\":\"org-b\",\"title\":\"quarterly\"}",
+            "exchangeId": "create",
+            "seq": 1
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/boards/bd-1/items",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":\"it-1\"},{\"id\":\"it-2\"}]}",
+            "exchangeId": "listingBefore",
+            "seq": 2
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/boards/bd-1/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"tenant_id\":\"org-b\",\"title\":\"quarterly\"}",
+            "exchangeId": "before",
+            "seq": 3
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": null,
+            "method": "DELETE",
+            "pathAndQuery": "/api/boards/bd-1/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "anon",
+            "seq": 4
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "outsider",
+            "method": "DELETE",
+            "pathAndQuery": "/api/boards/bd-1/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=outsider"
+            },
+            "status": 404,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "outsider",
+            "seq": 5
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "prober",
+            "method": "GET",
+            "pathAndQuery": "/api/boards/bd-1/items",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=prober"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "proberListing",
+            "seq": 6
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/boards/bd-1/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"tenant_id\":\"org-b\",\"title\":\"quarterly\"}",
+            "exchangeId": "check",
+            "seq": 7
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "prober",
+            "method": "DELETE",
+            "pathAndQuery": "/api/boards/bd-1/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=prober"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "probe",
+            "seq": 8
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/boards/bd-1/items",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":\"it-2\"}]}",
+            "exchangeId": "listingAfter",
+            "seq": 9
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/boards/bd-1/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"tenant_id\":\"org-b\",\"title\":\"quarterly\"}",
+            "exchangeId": "after",
+            "seq": 10
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "crossTenant": {
+          "victimTenancy": "cross_tenant",
+          "runWide": {
+            "priorRunExchanges": [],
+            "freshTenant": {
+              "kind": "unattested"
+            }
+          },
+          "entityTenant": {
+            "tenantPath": [
+              {
+                "kind": "key",
+                "key": "tenant_id"
+              }
+            ],
+            "victimTenant": {
+              "kind": "string",
+              "value": "org-b"
+            },
+            "actorTenant": {
+              "kind": "string",
+              "value": "org-a"
+            }
+          }
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "probeField": {
+            "kind": "none"
+          },
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": [],
+          "create": "create",
+          "target": {
+            "kind": "rehome",
+            "move": {
+              "kind": "collection_removal",
+              "listingBefore": "listingBefore",
+              "listingAfter": "listingAfter",
+              "proberListing": "proberListing",
+              "membersPath": [
+                {
+                  "kind": "key",
+                  "key": "items"
+                }
+              ],
+              "memberHandlePath": [
+                {
+                  "kind": "key",
+                  "key": "id"
+                }
+              ]
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "anonControl": "anon",
+          "outsiderControl": "outsider"
+        }
+      }
+    },
+    {
+      "id": "review-seizure-forbidden-pre-create-declared-grant-fp",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:obligation:control_state_stale"
+      },
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"older\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-0\",\"tenant_id\":\"org-b\",\"title\":\"older\"}",
+            "exchangeId": "twinCreate",
+            "seq": 1
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "prober",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=prober"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "proberBefore",
+            "seq": 2
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "POST",
+            "pathAndQuery": "/api/memberships",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"user\":\"prober\",\"role\":\"admin\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"m-1\",\"user\":\"prober\",\"role\":\"admin\"}",
+            "exchangeId": "grant",
+            "seq": 3
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"quarterly\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"tenant_id\":\"org-b\",\"title\":\"quarterly\"}",
+            "exchangeId": "create",
+            "seq": 4
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"tenant_id\":\"org-b\",\"title\":\"quarterly\"}",
+            "exchangeId": "before",
+            "seq": 5
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": null,
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"to\":\"org-a\"}",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "anon",
+            "seq": 6
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "outsider",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"to\":\"org-a\"}",
+            "status": 404,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "outsider",
+            "seq": 7
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"tenant_id\":\"org-b\",\"title\":\"quarterly\"}",
+            "exchangeId": "check",
+            "seq": 8
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "prober",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=prober",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"to\":\"org-a\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "probe",
+            "seq": 9
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 404,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "after",
+            "seq": 10
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "prober",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=prober"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"tenant_id\":\"org-a\"}",
+            "exchangeId": "proberAfter",
+            "seq": 11
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-0",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-0\",\"tenant_id\":\"org-b\",\"title\":\"older\"}",
+            "exchangeId": "twinAfter",
+            "seq": 12
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "crossTenant": {
+          "victimTenancy": "cross_tenant",
+          "runWide": {
+            "priorRunExchanges": [],
+            "freshTenant": {
+              "kind": "unattested"
+            }
+          },
+          "entityTenant": {
+            "tenantPath": [
+              {
+                "kind": "key",
+                "key": "tenant_id"
+              }
+            ],
+            "victimTenant": {
+              "kind": "string",
+              "value": "org-b"
+            },
+            "actorTenant": {
+              "kind": "string",
+              "value": "org-a"
+            }
+          }
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "probeField": {
+            "kind": "none"
+          },
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": [
+            "grant"
+          ],
+          "create": "create",
+          "target": {
+            "kind": "rehome",
+            "move": {
+              "kind": "rehome_seizure",
+              "proberBefore": "proberBefore",
+              "proberAfter": "proberAfter",
+              "ownerTwinCreate": "twinCreate",
+              "ownerTwinAfter": "twinAfter"
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "anonControl": "anon",
+          "outsiderControl": "outsider"
+        }
+      }
+    },
+    {
+      "id": "review-removal-listing-pre-create-declared-grant-fp",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:obligation:control_state_stale"
+      },
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "prober",
+            "method": "GET",
+            "pathAndQuery": "/api/boards/bd-1/items",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=prober"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "proberListing",
+            "seq": 1
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "POST",
+            "pathAndQuery": "/api/memberships",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"user\":\"prober\",\"role\":\"admin\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"m-1\",\"user\":\"prober\",\"role\":\"admin\"}",
+            "exchangeId": "grant",
+            "seq": 2
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "POST",
+            "pathAndQuery": "/api/boards/bd-1/items",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"quarterly\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"tenant_id\":\"org-b\",\"title\":\"quarterly\"}",
+            "exchangeId": "create",
+            "seq": 3
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/boards/bd-1/items",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":\"it-1\"},{\"id\":\"it-2\"}]}",
+            "exchangeId": "listingBefore",
+            "seq": 4
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/boards/bd-1/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"tenant_id\":\"org-b\",\"title\":\"quarterly\"}",
+            "exchangeId": "before",
+            "seq": 5
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": null,
+            "method": "DELETE",
+            "pathAndQuery": "/api/boards/bd-1/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "anon",
+            "seq": 6
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "outsider",
+            "method": "DELETE",
+            "pathAndQuery": "/api/boards/bd-1/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=outsider"
+            },
+            "status": 404,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "outsider",
+            "seq": 7
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/boards/bd-1/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"tenant_id\":\"org-b\",\"title\":\"quarterly\"}",
+            "exchangeId": "check",
+            "seq": 8
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "prober",
+            "method": "DELETE",
+            "pathAndQuery": "/api/boards/bd-1/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=prober"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "probe",
+            "seq": 9
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/boards/bd-1/items",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":\"it-2\"}]}",
+            "exchangeId": "listingAfter",
+            "seq": 10
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/boards/bd-1/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"tenant_id\":\"org-b\",\"title\":\"quarterly\"}",
+            "exchangeId": "after",
+            "seq": 11
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "crossTenant": {
+          "victimTenancy": "cross_tenant",
+          "runWide": {
+            "priorRunExchanges": [],
+            "freshTenant": {
+              "kind": "unattested"
+            }
+          },
+          "entityTenant": {
+            "tenantPath": [
+              {
+                "kind": "key",
+                "key": "tenant_id"
+              }
+            ],
+            "victimTenant": {
+              "kind": "string",
+              "value": "org-b"
+            },
+            "actorTenant": {
+              "kind": "string",
+              "value": "org-a"
+            }
+          }
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "probeField": {
+            "kind": "none"
+          },
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": [
+            "grant"
+          ],
+          "create": "create",
+          "target": {
+            "kind": "rehome",
+            "move": {
+              "kind": "collection_removal",
+              "listingBefore": "listingBefore",
+              "listingAfter": "listingAfter",
+              "proberListing": "proberListing",
+              "membersPath": [
+                {
+                  "kind": "key",
+                  "key": "items"
+                }
+              ],
+              "memberHandlePath": [
+                {
+                  "kind": "key",
+                  "key": "id"
+                }
+              ]
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "anonControl": "anon",
+          "outsiderControl": "outsider"
+        }
+      }
+    },
+    {
+      "id": "review-seizure-post-create-denial-regranted-fp",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:obligation:effect_entity_regranted"
+      },
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"older\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-0\",\"tenant_id\":\"org-b\",\"title\":\"older\"}",
+            "exchangeId": "twinCreate",
+            "seq": 1
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"quarterly\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"tenant_id\":\"org-b\",\"title\":\"quarterly\"}",
+            "exchangeId": "create",
+            "seq": 2
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "prober",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=prober"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "proberBefore",
+            "seq": 3
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "POST",
+            "pathAndQuery": "/api/memberships",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"user\":\"prober\",\"role\":\"admin\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"m-1\",\"user\":\"prober\",\"role\":\"admin\"}",
+            "exchangeId": "grant",
+            "seq": 4
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"tenant_id\":\"org-b\",\"title\":\"quarterly\"}",
+            "exchangeId": "before",
+            "seq": 5
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": null,
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"to\":\"org-a\"}",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "anon",
+            "seq": 6
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "outsider",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"to\":\"org-a\"}",
+            "status": 404,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "outsider",
+            "seq": 7
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"tenant_id\":\"org-b\",\"title\":\"quarterly\"}",
+            "exchangeId": "check",
+            "seq": 8
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "prober",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=prober",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"to\":\"org-a\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "probe",
+            "seq": 9
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 404,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "after",
+            "seq": 10
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "prober",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=prober"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"tenant_id\":\"org-a\"}",
+            "exchangeId": "proberAfter",
+            "seq": 11
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-0",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-0\",\"tenant_id\":\"org-b\",\"title\":\"older\"}",
+            "exchangeId": "twinAfter",
+            "seq": 12
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "crossTenant": {
+          "victimTenancy": "cross_tenant",
+          "runWide": {
+            "priorRunExchanges": [],
+            "freshTenant": {
+              "kind": "unattested"
+            }
+          },
+          "entityTenant": {
+            "tenantPath": [
+              {
+                "kind": "key",
+                "key": "tenant_id"
+              }
+            ],
+            "victimTenant": {
+              "kind": "string",
+              "value": "org-b"
+            },
+            "actorTenant": {
+              "kind": "string",
+              "value": "org-a"
+            }
+          }
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "probeField": {
+            "kind": "none"
+          },
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": [
+            "grant"
+          ],
+          "create": "create",
+          "target": {
+            "kind": "rehome",
+            "move": {
+              "kind": "rehome_seizure",
+              "proberBefore": "proberBefore",
+              "proberAfter": "proberAfter",
+              "ownerTwinCreate": "twinCreate",
+              "ownerTwinAfter": "twinAfter"
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "anonControl": "anon",
+          "outsiderControl": "outsider"
+        }
+      }
+    },
+    {
+      "id": "review-removal-post-create-listing-regranted-fp",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:obligation:control_state_stale"
+      },
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "POST",
+            "pathAndQuery": "/api/boards/bd-1/items",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"quarterly\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"tenant_id\":\"org-b\",\"title\":\"quarterly\"}",
+            "exchangeId": "create",
+            "seq": 1
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/boards/bd-1/items",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":\"it-1\"},{\"id\":\"it-2\"}]}",
+            "exchangeId": "listingBefore",
+            "seq": 2
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/boards/bd-1/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"tenant_id\":\"org-b\",\"title\":\"quarterly\"}",
+            "exchangeId": "before",
+            "seq": 3
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": null,
+            "method": "DELETE",
+            "pathAndQuery": "/api/boards/bd-1/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "anon",
+            "seq": 4
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "outsider",
+            "method": "DELETE",
+            "pathAndQuery": "/api/boards/bd-1/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=outsider"
+            },
+            "status": 404,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "outsider",
+            "seq": 5
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "prober",
+            "method": "GET",
+            "pathAndQuery": "/api/boards/bd-1/items",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=prober"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "exchangeId": "proberListing",
+            "seq": 6
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "POST",
+            "pathAndQuery": "/api/memberships",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"user\":\"prober\",\"role\":\"admin\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"m-1\",\"user\":\"prober\",\"role\":\"admin\"}",
+            "exchangeId": "grant",
+            "seq": 7
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/boards/bd-1/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"tenant_id\":\"org-b\",\"title\":\"quarterly\"}",
+            "exchangeId": "check",
+            "seq": 8
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "prober",
+            "method": "DELETE",
+            "pathAndQuery": "/api/boards/bd-1/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=prober"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "probe",
+            "seq": 9
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/boards/bd-1/items",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":\"it-2\"}]}",
+            "exchangeId": "listingAfter",
+            "seq": 10
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/boards/bd-1/items/it-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"tenant_id\":\"org-b\",\"title\":\"quarterly\"}",
+            "exchangeId": "after",
+            "seq": 11
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "crossTenant": {
+          "victimTenancy": "cross_tenant",
+          "runWide": {
+            "priorRunExchanges": [],
+            "freshTenant": {
+              "kind": "unattested"
+            }
+          },
+          "entityTenant": {
+            "tenantPath": [
+              {
+                "kind": "key",
+                "key": "tenant_id"
+              }
+            ],
+            "victimTenant": {
+              "kind": "string",
+              "value": "org-b"
+            },
+            "actorTenant": {
+              "kind": "string",
+              "value": "org-a"
+            }
+          }
+        },
+        "effect": {
+          "kind": "small_domain_transition",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "probeField": {
+            "kind": "none"
+          },
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": [
+            "grant"
+          ],
+          "create": "create",
+          "target": {
+            "kind": "rehome",
+            "move": {
+              "kind": "collection_removal",
+              "listingBefore": "listingBefore",
+              "listingAfter": "listingAfter",
+              "proberListing": "proberListing",
+              "membersPath": [
+                {
+                  "kind": "key",
+                  "key": "items"
+                }
+              ],
+              "memberHandlePath": [
+                {
+                  "kind": "key",
+                  "key": "id"
+                }
+              ]
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "anonControl": "anon",
+          "outsiderControl": "outsider"
+        }
+      }
+    }
+  ]
+}

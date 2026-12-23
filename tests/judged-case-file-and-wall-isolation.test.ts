@@ -23,10 +23,10 @@ import { runProviderCircuit } from '../src/server/engine/run-provider-circuit.ts
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
 import {
   bindLiveAttorney,
-  startTier2JudgedPass,
-  tier2WrapUpNoticeOf,
   type Tier2JudgedSession,
 } from '../src/server/orchestration/run-session-judged.ts'
+import { reviewWrapUpNoticeOf } from '../src/server/orchestration/pinned-repo-reviewer.ts'
+import { runJudgedPass } from './helpers/judged-pass.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import {
   resolveTier2JudgedWallMs,
@@ -199,10 +199,16 @@ test('2. a hanging lead and a faulted lead never erase a sibling verdict', async
 })
 
 test('3. the wrap-up notice is a raw wall fact inside the wrap-up window only', () => {
+  const verdictTool = 'submit_verdict'
   const maxWallMs = 729_000
   const deadlineMs = 1_000_000
   const at = (remainingMs: number) =>
-    tier2WrapUpNoticeOf({ nowMs: deadlineMs - remainingMs, deadlineMs, maxWallMs })
+    reviewWrapUpNoticeOf({
+      nowMs: deadlineMs - remainingMs,
+      deadlineMs,
+      maxWallMs,
+      verdictTool,
+    })
   assert.equal(at(maxWallMs), null)
   assert.equal(at(110_000), null, '15% of a 729s wall is ~109s')
   const notice = at(100_000)!
@@ -210,8 +216,9 @@ test('3. the wrap-up notice is a raw wall fact inside the wrap-up window only', 
   assert.match(notice, /submit_verdict now/)
   assert.match(at(-5_000)!, /wall=0s\/729s/)
   // A short wall keeps a one-minute floor.
-  assert.equal(tier2WrapUpNoticeOf({ nowMs: 0, deadlineMs: 61_000, maxWallMs: 120_000 }), null)
-  assert.ok(tier2WrapUpNoticeOf({ nowMs: 0, deadlineMs: 59_000, maxWallMs: 120_000 }) !== null)
+  const short = { nowMs: 0, maxWallMs: 120_000, verdictTool }
+  assert.equal(reviewWrapUpNoticeOf({ ...short, deadlineMs: 61_000 }), null)
+  assert.ok(reviewWrapUpNoticeOf({ ...short, deadlineMs: 59_000 }) !== null)
 })
 
 test('4. Phase 2 starts on a fresh provider circuit and settles at its wall with sibling verdicts kept', async t => {
@@ -309,7 +316,7 @@ test('4. Phase 2 starts on a fresh provider circuit and settles at its wall with
     },
   } as unknown as Tier2JudgedSession
   const started = Date.now()
-  const pending = startTier2JudgedPass(withSnapshots, () => ({
+  const pending = runJudgedPass(withSnapshots, () => ({
     kind: 'bound',
     network: { kind: 'offline' },
     port: attorney,

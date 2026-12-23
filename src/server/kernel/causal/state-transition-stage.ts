@@ -144,8 +144,10 @@ export function smallDomainStage(
     if (!r.ok) return fail('causal_effect_unwitnessed', r)
   }
   // Gap 2A H2: both write controls precede the probe and the owner's re-read (a post-delete `404` never discharges).
+  // R3-05 (`9354c35004`): a rehome's prober-side denial is fresh the same way (after the create, write-quiet to the probe).
   const order = smallDomainArmOrder(e, 'host_controls')
-  const stale = freshControls(p, probe, [e.anonControl, e.outsider.ctrl], e, order)
+  const denials = [e.anonControl, e.outsider.ctrl, ...proberDenials(e.target)]
+  const stale = freshControls(p, probe, denials, e, order)
   if (stale !== null) return stale
   const miss = (reason: string): Fail =>
     primitiveMiss('causal_effect_unwitnessed', 'small_domain_transition', reason)
@@ -224,6 +226,27 @@ export function smallDomainStage(
   const twin = witnessOrderMiss(p, probe, controlWitnessArms(e.outsider), order)
   if (twin !== null) return twin
   return entity.slotted ? { entropyBits: 0, acceptance } : miss('entity_slot_unbound')
+}
+
+/**
+ * R3-05 (`9354c35004`): the wire denials a rehome move credits as the prober's pre-probe lack of access (the seizure's
+ * `proberBefore`, a collection's `proberListing`). Each one is a control: one recorded before the entity exists is a
+ * pre-create miss, one before a write that may grant the prober access is stale (`controlQuietWrites`).
+ */
+function proberDenials(t: SmallDomainTransitionEffect['target']): readonly CustodyArm[] {
+  if (t.kind !== 'rehome') return []
+  const m = t.move
+  switch (m.kind) {
+    case 'rehome_attach':
+      return []
+    case 'rehome_seizure':
+      return [m.proberBefore]
+    case 'collection_removal':
+    case 'collection_birth':
+      return [m.proberListing]
+    default:
+      return assertNeverTarget(m)
+  }
 }
 
 /**

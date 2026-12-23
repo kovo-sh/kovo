@@ -530,8 +530,8 @@ export async function settleProveIntraTenantRbac(
 
   const tenant = probe.actorTenant
   const privControl = selectPrivilegedControl(exchanges, probe, order.outranks)
-  const beforeRead = exchanges.find(e => e.roleTag === 'beforeRead')
-  const afterRead = exchanges.find(e => e.roleTag === 'afterRead')
+  let beforeRead = exchanges.find(e => e.roleTag === 'beforeRead')
+  let afterRead = exchanges.find(e => e.roleTag === 'afterRead')
   const k6 = await smallDomainK6Verdict(deps, exchanges, probe, beforeRead, afterRead)
   if (k6 !== null) return k6
   const misordered = privControl ? null : misorderedControlOf(exchanges, probe, order.outranks)
@@ -556,11 +556,17 @@ export async function settleProveIntraTenantRbac(
           exchanges,
           tenant,
           () => settlementPersonaOrder(deps).outranks,
+          mutationMarker ?? null,
         )
       : null
   // Kernel `seq` by host fact-log position once ledger witnesses join the round (else the round's own seqs).
   const live = arms?.live ?? null
   if (live?.kind === 'bound') premise = live.premise
+  // A field mask is read back on the probe's exact target, wherever the script's own tagged pair reads.
+  if (live?.kind === 'bound' && arms?.readback.kind === 'field_mask') {
+    beforeRead = arms.readback.before
+    afterRead = arms.readback.after
+  }
   const merged = live?.kind === 'bound' ? live.merged : null
   const transcriptMiss = live?.kind === 'unbound' ? live.transcriptMiss : ''
   // Host-recorded same-tenant denial witnesses consulted for the premise (surfaced on a missing-premise rejection).

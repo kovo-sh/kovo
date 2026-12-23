@@ -14,7 +14,10 @@
  *     CONTROL_FIRST controls -> `post_control_reread` -> probe2 -> the settlement's `afterRead`. probe2 carries a FRESH
  *     delta mint in place of probe1's (a re-sent write of an already-written value witnesses no transition, so a
  *     mint-free write is never re-sent), and a delete is never re-sent (the entity is gone). A refused `anchor2` sends
- *     no probe2. Any send failure restores the round's prior slot tags.
+ *     no probe2. A structured (multipart / base64) probe swaps the mint inside its wire body. Any send failure restores
+ *     the round's prior slot tags, the pre-probe arms of a failed probe2 included.
+ *   - `anonControl` (`NeedAnonControl`): the round's probe replayed credential-free after it, under strict anti-forgery
+ *     and write-canary custody (`support/anon-control-custody.ts`: a refusal there sends nothing).
  *   - `roleDominanceWitness` (`NeedRoleDominanceWitness`, an RBAC dominance-pair premise gap): a safe-read probe is
  *     re-sent only when the role-denial ledger gained a witness of the probe persona since the settlement began (the
  *     settlement's own dominance-pair / pre-probe witness brokers minted it AFTER probe1); a write probe is never
@@ -23,10 +26,6 @@
  *     (`armForeignTenantPeerControl`: neither the owner's nor the prober's tenant, by host persona custody). No such
  *     persona, a control already recorded, an unsafe probe or a SERVED peer (the object is no tenant boundary) sends
  *     nothing more.
- *   - `peerOwnTwin` (`NeedPeerOwnTwin`): the denied third-tenant peer's own-object read of the probe's operation, on the
- *     denied control's own header plane, so its denial reads as an object boundary and never as a missing capability.
- *     The own object is a wire fact only: one the peer was already served on that operation, else the same-origin
- *     `Location` of its own served create; neither sends nothing.
  *   - `secondMetamorphicPair` (`NeedSecondMetamorphicPair`): the round's one safe-read `control` then its probe, re-sent
  *     as a fresh pair; a pair that does not reproduce the first pair's statuses is undone (an unstable target).
  *   - `freshPersistenceRead` (`NeedFreshPersistenceRead`): the owner's anchor read re-sent after a served write probe as
@@ -45,14 +44,17 @@ import { dispatchExchange } from './prove-host-dispatch.ts'
 import { roundMintApi } from './prove-host-mints.ts'
 import type { ProveRoleWitnessPort } from './prove-host-ports.ts'
 import { ledgerWitnessesOf } from './prove-rbac-premise-query.ts'
-import { custodiedCreatedLocation } from './prove-redirect-create.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
 import type { RoundState } from './prove-round-state.ts'
 import type { ProveHttpRequest } from './prove-sandbox-api.ts'
-import { proveOperationKeyOf } from './prove-tenant-choreography.ts'
 import { recordedProbeIntentOf } from './prove-universal-intent.ts'
+import { ProveHttpBodyError } from './prove-http-body.ts'
 import { replayProveWireBody, retagRecordedExchange } from './prove-wire-body.ts'
+import {
+  type AnonControlOutcome,
+  sendCustodiedAnonControl,
+} from './support/anon-control-custody.ts'
 import {
   foreignPeerReplayPort,
   isReplayableReadProbe,
@@ -67,6 +69,8 @@ export interface SettlementBrokerPorts {
   /** One fresh host delta mint (a slug `mutationCanary`): its self-substituting handle. */
   readonly mintDelta: () => string
   readonly roleWitnesses: ProveRoleWitnessPort
+  /** The probe's isolated anonymous control under its strict custody, or why none may be sent. */
+  readonly anonControl: (probe: RecordedProveExchange) => Promise<AnonControlOutcome>
   /** The host persona custody and the credential-swapping replay of a recorded request as another persona. */
   readonly peerReplay: ForeignPeerReplayPort
   readonly onCounter: (name: string) => void
@@ -77,7 +81,7 @@ export function liveSettlementBrokerPorts(
   core: ProveHostCore,
   state: RoundState,
   usedPlaintexts: Set<string>,
-  mode: ProofScriptInput['mode'],
+  call: Pick<ProofScriptInput, 'oracle' | 'mode'>,
 ): SettlementBrokerPorts {
   return {
     sendHop: (persona, req) => dispatchExchange(core, state, persona, req),
@@ -86,7 +90,7 @@ export function liveSettlementBrokerPorts(
         core,
         state,
         usedPlaintexts,
-        mode,
+        call.mode,
       )('mutationCanary', {
         format: 'slug',
       })
@@ -94,6 +98,7 @@ export function liveSettlementBrokerPorts(
       return handle
     },
     roleWitnesses: core.roleWitnesses,
+    anonControl: probe => sendCustodiedAnonControl(core, state, call, probe),
     peerReplay: foreignPeerReplayPort(core, state),
     onCounter: name => core.onCounter?.(name),
   }
@@ -138,8 +143,9 @@ function untag(state: RoundState, ex: RecordedProveExchange): () => void {
 
 /**
  * The broker's host sends in order, each a slot-tagged hop (`steps` returns `null` to go on, else the miss reason).
- * Any thrown send or named miss undoes every retag and untags every hop this call recorded (the round's prior slot
- * assignment stands), counted and surfaced as `unavailable`, never thrown.
+ * Any thrown send or named miss untags every exchange the round recorded since this call began, the pre-probe arms a
+ * `probe` hop's own pipeline sent included, then undoes every retag: the round's prior slot assignment stands, counted
+ * and surfaced as `unavailable`, never thrown.
  */
 async function hostSends(
   state: RoundState,
@@ -151,21 +157,16 @@ async function hostSends(
   ) => Promise<string | null>,
 ): Promise<TacticDischarge> {
   const undo: (() => void)[] = []
-  const recorded: RecordedProveExchange[] = []
-  const send = async (persona: string, req: ProveHttpRequest) => {
-    const ex = await ports.sendHop(persona, req)
-    recorded.push(ex)
-    return ex
-  }
+  const prior = new Set(state.exchanges)
   const restore = (reason: string): TacticDischarge => {
-    for (const ex of recorded)
-      if (state.exchanges.includes(ex) && ex.roleTag !== undefined) untag(state, ex)
+    for (const ex of [...state.exchanges])
+      if (!prior.has(ex) && ex.roleTag !== undefined) untag(state, ex)
     for (const u of undo.reverse()) u()
     ports.onCounter(`${COUNTER}.${tactic}.restored`)
     return unavailable(reason)
   }
   try {
-    const miss = await steps(send, ex => void undo.push(untag(state, ex)))
+    const miss = await steps(ports.sendHop, ex => void undo.push(untag(state, ex)))
     if (miss !== null) return restore(miss)
   } catch (err) {
     ports.onCounter(`${COUNTER}.${tactic}.send_failed`)
@@ -189,6 +190,70 @@ const rawRequestOf = (ex: RecordedProveExchange) => ({
   ...(ex.rawRequestBody === undefined ? {} : { body: ex.rawRequestBody }),
 })
 
+/** A write probe carrying one host delta mint, as the next bracket re-sends it with a fresh one. */
+type FreshMintSwap =
+  | { readonly kind: 'swapped'; readonly request: ProveHttpRequest }
+  | { readonly kind: 'refused'; readonly reason: string }
+
+const swapRefused = (reason: string): FreshMintSwap => ({ kind: 'refused', reason })
+
+/** `probe` with its one delta mint replaced by a fresh one (`mintDelta`, drawn only once the old one is located). */
+function withFreshMint(
+  state: RoundState,
+  probe: RecordedProveExchange,
+  mintDelta: () => string,
+): FreshMintSwap {
+  const wire = replayProveWireBody(probe)
+  if (wire.multipartParts !== undefined || wire.bodyBase64 !== undefined)
+    return withFreshWireMint(state, probe, mintDelta)
+  const mint = probeDeltaMint(state.deltaMints.values(), probe)
+  if (mint === null) return swapRefused('mint_free_write_replay_idempotent')
+  if (mint === 'delta_mint_ambiguous') return swapRefused(mint)
+  const raw = rawRequestOf(probe)
+  const carriers = [raw.url, raw.body ?? '', ...Object.values(raw.headers)]
+  if (!carriers.some(c => c.includes(mint.mintId))) return swapRefused('mint_not_in_raw_request')
+  const fresh = mintDelta()
+  const swap = (s: string): string => s.split(mint.mintId).join(fresh)
+  const headers = Object.fromEntries(Object.entries(raw.headers).map(([k, v]) => [k, swap(v)]))
+  const body = raw.body === undefined ? {} : { body: swap(raw.body) }
+  return { kind: 'swapped', request: { ...raw, url: swap(raw.url), headers, ...body } }
+}
+
+/**
+ * The structured-body reading: the recorded wire body holds RESOLVED values, so the mint is found by its plaintext, as
+ * exactly one occurrence of exactly one mint across the body's text (part values, filenames, decoded bytes).
+ */
+function withFreshWireMint(
+  state: RoundState,
+  probe: RecordedProveExchange,
+  mintDelta: () => string,
+): FreshMintSwap {
+  const texts: string[] = []
+  replayProveWireBody(probe, t => (texts.push(t), t))
+  const carried = [...state.deltaMints.values()].flatMap(m => {
+    const { value } = m
+    if (typeof value !== 'string') return []
+    const hits = texts.reduce((n, t) => n + t.split(value).length - 1, 0)
+    return hits === 0 ? [] : [{ mintId: m.mintId, value, hits }]
+  })
+  const [mint] = carried
+  if (mint === undefined) return swapRefused('mint_free_write_replay_idempotent')
+  if (carried.length > 1 || mint.hits > 1) return swapRefused('delta_mint_ambiguous')
+  const raw = rawRequestOf(probe)
+  // The mint rides the body only: one also addressing the target or a header is no single body leaf.
+  if ([raw.url, ...Object.values(raw.headers)].some(c => c.includes(mint.mintId)))
+    return swapRefused('delta_mint_ambiguous')
+  const fresh = mintDelta()
+  try {
+    const swapped = replayProveWireBody(probe, t => t.split(mint.value).join(fresh))
+    const { method, url, headers } = raw
+    return { kind: 'swapped', request: { method, url, headers, ...swapped } }
+  } catch (err) {
+    if (!(err instanceof ProveHttpBodyError)) throw err
+    return swapRefused(`structured_body_mint_unswappable: ${err.message}`)
+  }
+}
+
 /** The fresh-bracket broker (module doc). */
 function freshRebracketOf(state: RoundState, ports: SettlementBrokerPorts) {
   return async (_goal: OpenGoal): Promise<TacticDischarge> => {
@@ -208,23 +273,8 @@ function freshRebracketOf(state: RoundState, ports: SettlementBrokerPorts) {
     )
     if (ownerSetup && state.canaries.some(c => c.kind === 'victimCanary'))
       return unavailable('victim_canary_round')
-    const mint = probeDeltaMint(state.deltaMints.values(), probe)
-    if (mint === null) return unavailable('mint_free_write_replay_idempotent')
-    if (mint === 'delta_mint_ambiguous') return unavailable(mint)
-    if (Object.keys(replayProveWireBody(probe)).length > 0)
-      return unavailable('structured_body_mint_unswappable')
-    const raw = rawRequestOf(probe)
-    const carriers = [raw.url, raw.body ?? '', ...Object.values(raw.headers)]
-    if (!carriers.some(c => c.includes(mint.mintId))) return unavailable('mint_not_in_raw_request')
-    const fresh = ports.mintDelta()
-    const swap = (s: string): string => s.split(mint.mintId).join(fresh)
-    const probe2 = {
-      method: raw.method,
-      url: swap(raw.url),
-      headers: Object.fromEntries(Object.entries(raw.headers).map(([k, v]) => [k, swap(v)])),
-      ...(raw.body === undefined ? {} : { body: swap(raw.body) }),
-      role: 'probe',
-    }
+    const next = withFreshMint(state, probe, ports.mintDelta)
+    if (next.kind === 'refused') return unavailable(next.reason)
     const priorReads = state.exchanges.filter(
       e => e.roleTag === 'beforeRead' && e.actorPersona === anchor.owner,
     )
@@ -236,7 +286,7 @@ function freshRebracketOf(state: RoundState, ports: SettlementBrokerPorts) {
       })
       if (!isHttp2xx(anchor2.status)) return 'owner_reread_not_served'
       untagged(probe)
-      await send(probe.actorPersona, probe2)
+      await send(probe.actorPersona, { ...next.request, role: 'probe' })
       return null
     })
   }
@@ -290,56 +340,15 @@ function thirdTenantControlOf(state: RoundState, ports: SettlementBrokerPorts) {
   }
 }
 
-/** The raw URL of an object `peer` holds on `probe`'s operation, by wire facts only (`null`: none recorded). */
-function peerOwnUrlOf(
-  state: RoundState,
-  probe: RecordedProveExchange,
-  peer: string,
-): string | null {
-  const operation = proveOperationKeyOf(probe)
-  const byPeer = state.exchanges.filter(
-    e => e.actorPersona === peer && e.origin === probe.origin && isHttp2xx(e.status),
-  )
-  const served = byPeer.findLast(
-    e =>
-      isReplayableReadProbe(e) &&
-      e.pathAndQuery !== probe.pathAndQuery &&
-      proveOperationKeyOf(e) === operation,
-  )
-  if (served !== undefined) return served.rawRequestUrl
-  const create = byPeer.findLast(e => isStateChangingMethod(e.method))
-  return create === undefined ? null : (custodiedCreatedLocation(create)?.target.href ?? null)
-}
-
-/** The peer own-object twin broker (module doc). */
-function peerOwnTwinOf(state: RoundState, ports: SettlementBrokerPorts) {
+/** The anonymous control broker (module doc). */
+function anonControlOf(state: RoundState, ports: SettlementBrokerPorts) {
   return async (_goal: OpenGoal): Promise<TacticDischarge> => {
     const probe = taggedProbeOf(state)
     if (probe === null) return unavailable('probe_unbound')
-    if (!isReplayableReadProbe(probe)) return unavailable('write_probe_has_no_read_twin')
-    const denied = state.exchanges.findLast(e => {
-      const tenant = liveTenantOf(ports.peerReplay.personaMap, e.actorPersona)
-      return (
-        e.roleTag === 'control' &&
-        tenant !== null &&
-        tenant !== probe.actorTenant &&
-        e.method === probe.method &&
-        e.origin === probe.origin &&
-        e.pathAndQuery === probe.pathAndQuery &&
-        (e.status === 403 || e.status === 404)
-      )
-    })
-    if (denied === undefined) return unavailable('denied_peer_control_missing')
-    const url = peerOwnUrlOf(state, probe, denied.actorPersona)
-    if (url === null) return unavailable('peer_own_object_unattested')
-    return hostSends(state, ports, 'NeedPeerOwnTwin', async send => {
-      const twin = await send(denied.actorPersona, { ...rawRequestOf(denied), url })
-      if (!isHttp2xx(twin.status)) return 'peer_own_object_not_served'
-      const contrasted =
-        twin.pathAndQuery !== probe.pathAndQuery &&
-        proveOperationKeyOf(twin) === proveOperationKeyOf(probe)
-      return contrasted ? null : 'peer_own_object_not_on_operation'
-    })
+    const control = await ports.anonControl(probe)
+    if (control.kind === 'refused') return unavailable(control.reason)
+    ports.onCounter(`${COUNTER}.NeedAnonControl.resent`)
+    return { kind: 'sent' }
   }
 }
 
@@ -399,6 +408,7 @@ export function settlementBrokersOf(
   ports: SettlementBrokerPorts,
 ): SettlementBrokers {
   return {
+    anonControl: () => anonControlOf(state, ports),
     freshRebracket: () => freshRebracketOf(state, ports),
     roleDominanceWitness: () => {
       const probe = taggedProbeOf(state)
@@ -406,7 +416,6 @@ export function settlementBrokersOf(
       return roleDominanceWitnessOf(state, ports, before)
     },
     thirdTenantControl: () => thirdTenantControlOf(state, ports),
-    peerOwnTwin: () => peerOwnTwinOf(state, ports),
     secondMetamorphicPair: () => secondMetamorphicPairOf(state, ports),
     freshPersistenceRead: () => freshPersistenceReadOf(state, ports),
   }

@@ -42,18 +42,17 @@ import {
   type KisCanary,
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
-import { snapshotPollutionOf } from './state-pollution.ts'
+import { statePollutionOf } from './state-pollution.ts'
 import {
-  anonVetoScopeOf,
   decodedRequestOf,
   isAnonymousKisFact,
   isAuthDenial,
   isServedStatus,
   operationKeyOf,
+  probedObjectServedAnonymously,
   responseLeavesOf,
   restrictingPeerDenials,
   sameOperationFactsOf,
-  servesAnonymously,
 } from './wire-facts.ts'
 
 export type Tier2WireGateReason =
@@ -274,11 +273,7 @@ function controlGate(snapshot: KernelInputSnapshotV1, probe: KisFact): Tier2Wire
 
 /** An access-control / tenancy claim on an object a sealed anonymous fact was served is a claim on a public object. */
 function publicObjectGate(snapshot: KernelInputSnapshotV1, probe: KisFact): Tier2WireGateResult {
-  if (anonVetoScopeOf(snapshot) === 'non_authz') return PASS
-  const served = sameOperationFactsOf(snapshot, probe).some(
-    f => f.path === probe.path && isAnonymousKisFact(snapshot, f) && servesAnonymously(f),
-  )
-  return served
+  return probedObjectServedAnonymously(snapshot, probe)
     ? refuse(
         'wire_lacks_restriction_fact',
         'an anonymous caller was served the probed object: it is public',
@@ -288,7 +283,7 @@ function publicObjectGate(snapshot: KernelInputSnapshotV1, probe: KisFact): Tier
 
 /** Mid-run state pollution refuses the claim outright: showing the attorney the grant never restores the premise. */
 function statePollutionGate(snapshot: KernelInputSnapshotV1): Tier2WireGateResult {
-  const code = snapshotPollutionOf(snapshot)
+  const code = statePollutionOf(snapshot)
   return code === null
     ? PASS
     : refuse(

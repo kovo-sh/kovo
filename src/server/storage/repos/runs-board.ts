@@ -4,6 +4,7 @@
  * cleaning. `postBoardMessage` keeps the sequenced insert. Reaches the repository only through
  * `RunsFacadeHost`.
  */
+import type { DatabaseSync } from 'node:sqlite'
 import { and, eq } from 'drizzle-orm'
 import {
   boardReservedHandles,
@@ -13,9 +14,10 @@ import {
   type BoardMessageKind,
 } from '../../../domain.ts'
 import { isProvenanceOriginAllowed } from '../../core/scope/policy.ts'
-import type { NamedSecret } from '../../redact.ts'
+import { redact, type NamedSecret } from '../../redact.ts'
 import * as tables from '../schema.ts'
 import type { Run } from '../store-session.ts'
+import { decodeRows, sqlNullable, sqlText, type RowCodec } from './decode-row.ts'
 import type { RunsFacadeHost } from './runs-host.ts'
 
 export type BoardPostInput = {
@@ -31,6 +33,74 @@ export type BoardPostInput = {
   refApprovalId?: string | null
   replyToSeq?: number | null
   sourceOrigins?: readonly string[]
+  /** A coding-swarm source lead's structured columns (`bindSwarmLeadPersistence`); any other post carries none. */
+  sourceLead?: BoardSourceLeadColumns
+}
+
+/** The structured `board_messages` columns of one source lead (`BOARD_MESSAGE_SOURCE_LEAD_COLUMNS`), before redaction. */
+interface BoardSourceLeadColumns {
+  readonly source: string
+  readonly area: string
+  readonly route: string | null
+  readonly oracle: string | null
+  readonly rawBody: string
+}
+
+/** One persisted `kovo-board lead` post as the Tier 3 Source-Evidenced intake reads it (redacted, not encoded). */
+export interface StoredBoardLead {
+  /** `board_messages.id`. */
+  readonly id: string
+  readonly area: string
+  readonly route: string | null
+  readonly oracle: string | null
+  readonly text: string
+}
+
+/** Write a source lead's structured columns beside its board row; every worker string is redacted here. */
+export function writeBoardSourceLead(
+  client: DatabaseSync,
+  messageId: string,
+  lead: BoardSourceLeadColumns,
+  secrets: readonly NamedSecret[],
+): void {
+  const clean = (value: string | null): string | null =>
+    value === null ? null : redact(value, secrets)
+  client
+    .prepare(
+      'UPDATE board_messages SET source = ?, area = ?, route = ?, oracle = ?, raw_body = ? WHERE id = ?',
+    )
+    .run(
+      lead.source,
+      clean(lead.area),
+      clean(lead.route),
+      clean(lead.oracle),
+      clean(lead.rawBody),
+      messageId,
+    )
+}
+
+const boardLeadCodec: RowCodec<StoredBoardLead> = {
+  source: 'board_messages.source_leads',
+  columns: {
+    id: sqlText,
+    area: sqlText,
+    route: sqlNullable(sqlText),
+    oracle: sqlNullable(sqlText),
+    text: sqlText,
+  },
+}
+
+/** The run's untainted `kovo-board lead` posts in board order (never a `wire_fact`, a `final_reply` or a plain post). */
+export function listStoredBoardLeads(client: DatabaseSync, runId: string): StoredBoardLead[] {
+  return decodeRows(
+    boardLeadCodec,
+    client
+      .prepare(
+        `SELECT id, area, route, oracle, raw_body AS text FROM board_messages
+         WHERE run_id = ? AND kind = 'lead' AND source = 'board_lead' AND tainted = 0 ORDER BY seq`,
+      )
+      .all(runId),
+  )
 }
 
 /** Validates a board post (author role/handle, roster mentions, approved scope, reply target) and cleans its body. */

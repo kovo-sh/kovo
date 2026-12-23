@@ -247,7 +247,7 @@ export interface EligibleWitness {
  * in round order: `memberAlive` candidates when a ledger witness carries none (custody anchoring decided per witness).
  */
 export function roundAliveCandidates(
-  input: ResolveDynamicPremiseInput,
+  input: Pick<ResolveDynamicPremiseInput, 'probe' | 'allExchanges'>,
   probeOrigin: string,
   probeActor: string,
   tenant: string,

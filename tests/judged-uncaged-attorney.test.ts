@@ -23,10 +23,10 @@ import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration
 import { openRunSession } from '../src/server/orchestration/run-session.ts'
 import { closeRunSession } from '../src/server/orchestration/run-session-close.ts'
 import {
-  startTier2JudgedPass,
   type Tier2AttorneyBinder,
   type Tier2JudgedSession,
 } from '../src/server/orchestration/run-session-judged.ts'
+import { runJudgedPass } from './helpers/judged-pass.ts'
 import { settleRunSessionLeads } from '../src/server/orchestration/run-session-leads.ts'
 import { createLlmTurnSource } from '../src/server/orchestration/run-session-turn-sources.ts'
 import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
@@ -299,7 +299,7 @@ describe('1. pre-teardown ordering', () => {
         }),
       },
     }
-    const pass = startTier2JudgedPass(
+    const pass = runJudgedPass(
       faulty,
       boundBinder(stubPort([{ path: 'src/keys.js', startLine: 3, endLine: 3 }])),
     )
@@ -500,7 +500,7 @@ describe('4. Judged persists only advisory corroboration', () => {
     const findingsBefore = countFindings(storage, runId)
     const session = judgedSession(storage, runId, repo, events)
     const startedAtMs = Date.now()
-    const pass = startTier2JudgedPass(
+    const pass = runJudgedPass(
       session,
       boundBinder(stubPort([{ path: 'src/keys.js', startLine: 3, endLine: 3 }], cases)),
     )
@@ -529,7 +529,7 @@ describe('4. Judged persists only advisory corroboration', () => {
     assert.equal(countFindings(storage, runId), findingsBefore)
     const skipped: string[] = []
     assert.equal(
-      startTier2JudgedPass(judgedSession(storage, runId, null, skipped), boundBinder(stubPort([]))),
+      runJudgedPass(judgedSession(storage, runId, null, skipped), boundBinder(stubPort([]))),
       null,
     )
     assert.deepEqual(skipped, ['policy.tier2_judged.skipped'])

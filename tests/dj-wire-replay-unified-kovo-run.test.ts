@@ -41,7 +41,7 @@ import {
   runMinimalCodingWorker,
   type MinimalSwarmRuntime,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { liveReadOnlyKovoRun } from '../src/server/orchestration/run-session-judged.ts'
+import { liveReadOnlyKovoRun } from '../src/server/orchestration/pinned-repo-reviewer.ts'
 import {
   classifyUnifiedKovoRun,
   scriptCallsKovoProve,

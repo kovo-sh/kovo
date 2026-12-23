@@ -55,8 +55,7 @@ import {
 import { loadRuntimeServerActionsFromStorage } from '../engine/probing-helpers.ts'
 import { resumeRunFrontierOnOpen } from './run-coverage-summary.ts'
 import { openRunDisposableObjects } from './run-disposable-objects-seed.ts'
-import { closeRunSession } from './run-session-close.ts'
-import { startLiveTier2JudgedPass } from './run-session-judged.ts'
+import { closeRunSession, startLivePostLoopReview } from './run-session-close.ts'
 import { bindRunLabSensors, type RunLabSensors } from './run-lab-sensors.ts'
 import { seedAttachBootFacts } from './run-attach-boot-facts.ts'
 import { createConfirmedOperationLedger } from '../verify/leads/lead-admission.ts'
@@ -461,7 +460,7 @@ export function openRunSession(
       input,
       disposeClones,
       releaseLiveClaim,
-      startLiveTier2JudgedPass,
+      startLivePostLoopReview,
     )
   }
   const session: RunSession = {

@@ -76,7 +76,7 @@ import {
 export type AttorneyNetwork = { readonly kind: 'offline' } | { readonly kind: 'live_read_only' }
 
 /** The prompt's network sentence(s) per binding: `There is no network.` only when no live broker is bound. */
-function attorneyNetworkTextOf(network: AttorneyNetwork): string {
+export function attorneyNetworkTextOf(network: AttorneyNetwork): string {
   switch (network.kind) {
     case 'offline':
       return 'There is no network.'

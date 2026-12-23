@@ -206,96 +206,97 @@ function fromRow(row: FindingRow): StoredSourceEvidencedFinding {
 
 const blank = (value: string): boolean => value.trim().length === 0
 
+/**
+ * Idempotent per `(runId, origin, operationKey, vulnClass)`: a replayed close (or a second intake row on the same
+ * operation and class) keeps the first reviewed row and returns it unchanged.
+ */
+export function recordSourceEvidencedFinding(
+  source: SourceEvidencedFindingsSource,
+  runId: string,
+  subject: SourceEvidenceSubject,
+  verdict: SourceEvidencedFindingRecord,
+  reviewerModel: string,
+): StoredSourceEvidencedFinding {
+  if (verdict.citedSpans.length === 0)
+    throw invariant('spans', `Source-evidenced verdict on ${subject.operationKey} cites no span.`)
+  for (const [field, value] of [
+    ['sourceLeadRef', subject.sourceLeadRef],
+    ['operationKey', subject.operationKey],
+    ['vulnClass', verdict.vulnClass],
+    ['reviewerModel', reviewerModel],
+  ] as const)
+    if (blank(value)) throw invariant('identity', `Source-evidenced ${field} is required.`)
+  const witness = verdict.wireWitness
+  if (witness !== null && witness.leadId !== subject.sourceLeadRef)
+    throw invariant(
+      'intake',
+      `Wire witness lead ${witness.leadId} is not the reviewed intake row ${subject.sourceLeadRef}.`,
+    )
+  const t = sourceEvidencedFindings
+  const origin = normalizeOrigin(subject.origin)
+  return source.transaction(
+    () => {
+      const now = Date.now()
+      source.db
+        .insert(t)
+        .values({
+          id: randomUUID(),
+          runId,
+          intakeSource: verdict.intakeSource,
+          sourceLeadRef: subject.sourceLeadRef,
+          kisSnapshotId: witness?.kisSnapshotId ?? null,
+          admitClass: witness?.admitClass ?? null,
+          rejectCode: witness?.rejectCode ?? null,
+          origin,
+          method: subject.method.toUpperCase(),
+          pathTemplate: subject.pathTemplate,
+          operationKey: subject.operationKey,
+          vulnClass: verdict.vulnClass,
+          tier: verdict.tier,
+          ciExitPolicy: verdict.ciExitPolicy,
+          label: verdict.label,
+          vulnerabilityCase: verdict.vulnerabilityCase,
+          steelmanDefense: verdict.steelmanDefense,
+          guardCheckTrace: verdict.guardCheckTrace,
+          missingRuntimeProofReason: verdict.missingRuntimeProofReason,
+          citedSpansJson: JSON.stringify(verdict.citedSpans.map(spanOf)),
+          intakeCommitSha: verdict.intakeCommitSha,
+          packetSha256: verdict.packetSha256,
+          reviewerModel,
+          operatorDisposition: 'open',
+          createdAt: now,
+          updatedAt: now,
+        })
+        .onConflictDoNothing({ target: [t.runId, t.origin, t.operationKey, t.vulnClass] })
+        .run()
+      const row = source.db
+        .select()
+        .from(t)
+        .where(
+          and(
+            eq(t.runId, runId),
+            eq(t.origin, origin),
+            eq(t.operationKey, subject.operationKey),
+            eq(t.vulnClass, verdict.vulnClass),
+          ),
+        )
+        .get()
+      if (!row)
+        throw invariant(
+          'write',
+          `Source-evidenced verdict on ${subject.operationKey} was not persisted.`,
+        )
+      return fromRow(row)
+    },
+    { behavior: 'immediate' },
+  )
+}
+
 export class SourceEvidencedFindingsRepository {
   private readonly source: SourceEvidencedFindingsSource
 
   constructor(source: SourceEvidencedFindingsSource) {
     this.source = source
-  }
-
-  /**
-   * Idempotent per `(runId, origin, operationKey, vulnClass)`: a replayed close (or a second intake row on the same
-   * operation and class) keeps the first reviewed row and returns it unchanged.
-   */
-  recordSourceEvidencedFinding(
-    runId: string,
-    subject: SourceEvidenceSubject,
-    verdict: SourceEvidencedFindingRecord,
-    reviewerModel: string,
-  ): StoredSourceEvidencedFinding {
-    if (verdict.citedSpans.length === 0)
-      throw invariant('spans', `Source-evidenced verdict on ${subject.operationKey} cites no span.`)
-    for (const [field, value] of [
-      ['sourceLeadRef', subject.sourceLeadRef],
-      ['operationKey', subject.operationKey],
-      ['vulnClass', verdict.vulnClass],
-      ['reviewerModel', reviewerModel],
-    ] as const)
-      if (blank(value)) throw invariant('identity', `Source-evidenced ${field} is required.`)
-    const witness = verdict.wireWitness
-    if (witness !== null && witness.leadId !== subject.sourceLeadRef)
-      throw invariant(
-        'intake',
-        `Wire witness lead ${witness.leadId} is not the reviewed intake row ${subject.sourceLeadRef}.`,
-      )
-    const t = sourceEvidencedFindings
-    const origin = normalizeOrigin(subject.origin)
-    return this.source.transaction(
-      () => {
-        const now = Date.now()
-        this.source.db
-          .insert(t)
-          .values({
-            id: randomUUID(),
-            runId,
-            intakeSource: verdict.intakeSource,
-            sourceLeadRef: subject.sourceLeadRef,
-            kisSnapshotId: witness?.kisSnapshotId ?? null,
-            admitClass: witness?.admitClass ?? null,
-            rejectCode: witness?.rejectCode ?? null,
-            origin,
-            method: subject.method.toUpperCase(),
-            pathTemplate: subject.pathTemplate,
-            operationKey: subject.operationKey,
-            vulnClass: verdict.vulnClass,
-            tier: verdict.tier,
-            ciExitPolicy: verdict.ciExitPolicy,
-            label: verdict.label,
-            vulnerabilityCase: verdict.vulnerabilityCase,
-            steelmanDefense: verdict.steelmanDefense,
-            guardCheckTrace: verdict.guardCheckTrace,
-            missingRuntimeProofReason: verdict.missingRuntimeProofReason,
-            citedSpansJson: JSON.stringify(verdict.citedSpans.map(spanOf)),
-            intakeCommitSha: verdict.intakeCommitSha,
-            packetSha256: verdict.packetSha256,
-            reviewerModel,
-            operatorDisposition: 'open',
-            createdAt: now,
-            updatedAt: now,
-          })
-          .onConflictDoNothing({ target: [t.runId, t.origin, t.operationKey, t.vulnClass] })
-          .run()
-        const row = this.source.db
-          .select()
-          .from(t)
-          .where(
-            and(
-              eq(t.runId, runId),
-              eq(t.origin, origin),
-              eq(t.operationKey, subject.operationKey),
-              eq(t.vulnClass, verdict.vulnClass),
-            ),
-          )
-          .get()
-        if (!row)
-          throw invariant(
-            'write',
-            `Source-evidenced verdict on ${subject.operationKey} was not persisted.`,
-          )
-        return fromRow(row)
-      },
-      { behavior: 'immediate' },
-    )
   }
 
   /**

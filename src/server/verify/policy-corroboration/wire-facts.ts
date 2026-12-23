@@ -154,6 +154,22 @@ export function anonVetoScopeOf(s: KernelInputSnapshotV1): AnonVetoScope {
   return 'access_control_or_tenancy'
 }
 
+/**
+ * An access-control / tenancy claim whose probed object a sealed anonymous fact was served data on (the probe's exact
+ * operation and path): the object is public, so no reviewer of any tier may argue the claim.
+ */
+export function probedObjectServedAnonymously(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+): boolean {
+  return (
+    anonVetoScopeOf(snapshot) !== 'non_authz' &&
+    sameOperationFactsOf(snapshot, probe).some(
+      f => f.path === probe.path && isAnonymousKisFact(snapshot, f) && servesAnonymously(f),
+    )
+  )
+}
+
 /** 1-based position in the typed privilege ladder; `null`: no provisioned role, or one outside the ladder. */
 export function privilegeRankOf(role: string | null): number | null {
   const at = personaPrivileges.findIndex(p => p === role)

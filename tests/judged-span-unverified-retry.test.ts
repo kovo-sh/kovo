@@ -1,6 +1,6 @@
 /**
  * Rung-1 (<5s, no network): the live attorney conversation's ONE structured `span_unverified` resubmission, end to end
- * through `startTier2JudgedPass` against the REAL `Store`, the pinned intake commit and the unchanged host gate.
+ * through `startPostLoopReview` against the REAL `Store`, the pinned intake commit and the unchanged host gate.
  *
  * - TP recovery: a violation verdict citing one valid span plus one span past EOF gets the exact `path:start-end`
  *   and the committed file's line count back, drops the bad span on its single resubmission, and settles `judged`.
@@ -16,10 +16,10 @@ import { test, type TestContext } from 'node:test'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
 import {
-  startTier2JudgedPass,
   type Tier2AttorneyBinder,
   type Tier2JudgedSession,
 } from '../src/server/orchestration/run-session-judged.ts'
+import { runJudgedPass } from './helpers/judged-pass.ts'
 import { settleRunSessionLeads } from '../src/server/orchestration/run-session-leads.ts'
 import { Store } from '../src/server/store.ts'
 import { createConfirmedOperationLedger } from '../src/server/verify/leads/lead-admission.ts'
@@ -169,7 +169,7 @@ const outcomesOf = (events: Array<{ kind: string; detail: Record<string, unknown
 test('TP recovery: one out-of-EOF span gets the file line count and the corrected resubmission judges', async t => {
   const { storage, runId, session, events } = await fixture(t)
   const log = { toolResults: [] as string[], consumed: 0 }
-  await startTier2JudgedPass(session, scripted([verdict([GUARD, PAST_EOF]), verdict([GUARD])], log))
+  await runJudgedPass(session, scripted([verdict([GUARD, PAST_EOF]), verdict([GUARD])], log))
   assert.equal(log.consumed, 2)
   assert.equal(log.toolResults.length, 1)
   const [feedback] = log.toolResults
@@ -195,7 +195,7 @@ test('clean-twin: a fabricated span that still fails on the one resubmission abs
     verdict([{ path: 'src/keys.js', startLine: 9, endLine: 9 }]),
     verdict([GUARD]), // never reached: the resubmission ended the conversation
   ]
-  await startTier2JudgedPass(session, scripted(script, log))
+  await runJudgedPass(session, scripted(script, log))
   assert.equal(log.consumed, 2)
   assert.equal(log.toolResults.length, 1)
   assert.ok(
@@ -213,7 +213,7 @@ test('no span retry when the host gate abstains for another reason, nor when the
     const { session, events } = await fixture(t)
     const log = { toolResults: [] as string[], consumed: 0 }
     const script = [verdict([PAST_EOF], 'INSUFFICIENT_EVIDENCE'), verdict([GUARD])]
-    await startTier2JudgedPass(session, scripted(script, log))
+    await runJudgedPass(session, scripted(script, log))
     assert.deepEqual([log.consumed, log.toolResults.length], [1, 0])
     assert.deepEqual(outcomesOf(events), { 'abstain.label_insufficient_evidence': 1 })
   }
@@ -221,7 +221,7 @@ test('no span retry when the host gate abstains for another reason, nor when the
     // The model stops after the span feedback: the conversation settles with the rejected verdict (fail closed).
     const { storage, runId, session, events } = await fixture(t)
     const log = { toolResults: [] as string[], consumed: 0 }
-    await startTier2JudgedPass(session, scripted([verdict([GUARD, PAST_EOF])], log))
+    await runJudgedPass(session, scripted([verdict([GUARD, PAST_EOF])], log))
     assert.equal(log.toolResults.length, 1)
     assert.deepEqual(outcomesOf(events), { 'abstain.span_unverified': 1 })
     assert.equal(storage.listPolicyCorroboratedAssessmentsForRun(runId).length, 0)

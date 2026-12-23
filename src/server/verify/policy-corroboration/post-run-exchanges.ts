@@ -42,9 +42,18 @@ export const POST_RUN_NOTICE =
 export interface PostRunRecorder {
   /** The conversation's adjudicator: `live` rounds are sealed as they end. */
   readonly adjudicator: PostWorkerAdjudicator
-  /** The conversation's end, carrying the live exchanges it made (unchanged when it made none). */
-  readonly settle: (invocation: AttorneyInvocation) => AttorneyInvocation
+  /** The live exchanges the conversation has made so far, in send order. */
+  readonly exchanges: () => readonly PostRunExchange[]
 }
+
+/** A Tier 2 conversation's end carrying the live exchanges it made (unchanged when it made none). */
+export const settlePostRun = (
+  invocation: AttorneyInvocation,
+  postRun: readonly PostRunExchange[],
+): AttorneyInvocation =>
+  invocation.kind === 'submitted' && postRun.length > 0
+    ? { kind: 'submitted_after_live', args: invocation.args, postRun }
+    : invocation
 
 /** Record one attorney conversation's live rounds; `onSealed` persists each round's seal. */
 export function createPostRunRecorder(
@@ -81,9 +90,6 @@ export function createPostRunRecorder(
   return {
     adjudicator:
       adjudicator.kind === 'live' && explore !== null ? { ...adjudicator, explore } : adjudicator,
-    settle: invocation =>
-      invocation.kind === 'submitted' && exchanges.length > 0
-        ? { kind: 'submitted_after_live', args: invocation.args, postRun: [...exchanges] }
-        : invocation,
+    exchanges: () => [...exchanges],
   }
 }

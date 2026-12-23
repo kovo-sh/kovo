@@ -1,6 +1,6 @@
 /**
  * CRP Track C Rung-1 (<5s, $0, no LLM) pins:
- *   (1) the four `OpenGoal` host brokers (`NeedThirdTenantControl`, `NeedPeerOwnTwin`, `NeedSecondMetamorphicPair`,
+ *   (1) the four `OpenGoal` host brokers (`NeedThirdTenantControl`, `NeedAnonControl`, `NeedSecondMetamorphicPair`,
  *       `NeedFreshPersistenceRead`) each discharge a vulnerable app's open goal and never confirm its clean twin;
  *   (2) a universal round discharges several distinct tactics, each at most once;
  *   (3) a prove that settled nothing is `no_round`, `host_unarmed` or `kernel_open`, never one conflated gap.
@@ -35,7 +35,8 @@ import {
 import {
   runOpenGoalTactics,
   settlementTacticTableOf,
-  type HostTactic,
+  type SettledCandidate,
+  universalPassOf,
 } from '../src/server/verify/coding-prove/opengoal-tactic-engine.ts'
 import { toTenancyExchange } from '../src/server/verify/coding-prove/prove-exchange-views.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
@@ -47,11 +48,7 @@ import { roundCredentialCustodyOf } from '../src/server/verify/coding-prove/prov
 import type { RoundExecutionResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import type { SealedRoundFacts } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
 import { settleUniversalSet } from '../src/server/verify/coding-prove/route-settlement-dispatch.ts'
-import {
-  deferredOpenGoalOf,
-  settleUniversalWithLiveBrokers,
-  type DeferredOpenGoal,
-} from '../src/server/verify/coding-prove/universal-opengoal-brokers.ts'
+import { runDeclaredLoop } from './helpers/opengoal-loop.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import {
   loopbackBrokerSend,
@@ -99,10 +96,11 @@ async function openRound(
   t: TestContext,
   route: (req: FixtureRequest) => FixtureReply,
   personas: readonly LoopbackPersona[] = THREE,
+  anonymous: FixtureReply = [401, { error: 'unauthorized' }],
 ) {
   const wire: string[] = []
   const origin = await startJsonFixture(t, personas, req => {
-    const reply = req.actor === null ? ([401, { error: 'unauthorized' }] as const) : route(req)
+    const reply = req.actor === null ? anonymous : route(req)
     wire.push(`${req.actor ?? 'anonymous'} ${req.method} ${req.url.pathname} ${reply[0]}`)
     return reply
   })
@@ -140,9 +138,11 @@ async function openRound(
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       ...(role === undefined ? {} : { role }),
     })
-  const ports = liveSettlementBrokerPorts(core, state, used, 'read')
-  const table = () =>
-    settlementTacticTableOf({ kind: 'live', brokers: settlementBrokersOf(state, ports) }, PLAN)
+  const ports = liveSettlementBrokerPorts(core, state, used, {
+    oracle: 'cross_tenant_read',
+    mode: 'read',
+  })
+  const table = () => settlementTacticTableOf(settlementBrokersOf(state, ports), PLAN)
   const tagged = (tag: string) => state.exchanges.findLast(e => e.roleTag === tag)
   return { log, state, send, wire, counters, table, tagged }
 }
@@ -171,7 +171,7 @@ const verdictOf = (
 async function settle(round: Round, judge: () => Promise<RoundExecutionResult>) {
   const tactics = round.table()
   let rejudged = 0
-  const loop = await runOpenGoalTactics({
+  const loop = await runDeclaredLoop({
     initial: await judge(),
     plan: PLAN,
     tactics,
@@ -185,10 +185,7 @@ const PEER_CONTRAST = need(
   { kind: 'neg_control', a: 'probe', ctrl: 'ctrl', dimension: 'principal' },
   'third_tenant_not_contrasted',
 )
-const PEER_TWIN = need(
-  { kind: 'same', a: 'ctrl', b: 'twin', axis: ['operation'] },
-  'peer_twin_unbound',
-)
+const ANON_AFTER_PROBE = need({ kind: 'before', a: 'probe', b: 'anon' }, 'anon_control_missing')
 
 // ---------------------------------------------------------------------------------------------------------------
 // (1) The four brokers
@@ -253,67 +250,36 @@ describe('(1a) NeedThirdTenantControl', () => {
   })
 })
 
-/** The peer creates its own record; it may read it back only when `peerReads` (else its role lacks the operation). */
-const peerRecordApp =
-  (peerReads: boolean) =>
-  ({ actor, method, url }: FixtureRequest): FixtureReply => {
-    if (method === 'POST') return [201, {}, { location: '/api/records/9100' }]
-    if (url.pathname === '/api/records/9100')
-      return actor === 'peer' && peerReads ? [200, { id: 9100 }] : DENIED
-    return actor === 'peer' ? DENIED : [200, { id: 7301 }]
-  }
-
-/** SYNTHETIC claim: the denied peer is served the same operation on its own object. */
-const latestPeerServed = (round: Round) =>
-  round.state.exchanges.findLast(e => e.actorPersona === 'peer' && e.status < 300)!
-const twinJudge = (round: Round) => async (): Promise<RoundExecutionResult> => {
-  const [ctrl, twin] = [round.tagged('control')!, latestPeerServed(round)]
-  const arms = { ctrl: oracleFactId(ctrl), twin: oracleFactId(twin) }
-  const r = evaluateObligationTree(PEER_TWIN, sealed(round), { arms, groups: {} })
-  return verdictOf(r, ctrl.status === 403)
-}
-
-describe('(1b) NeedPeerOwnTwin', () => {
-  async function twinRound(t: TestContext, peerReads: boolean, creates = true) {
-    const round = await openRound(t, peerRecordApp(peerReads))
-    if (creates) await round.send('peer', 'POST', '/api/records', undefined, { title: 'mine' })
+describe('(1b) NeedAnonControl', () => {
+  async function anonRound(t: TestContext, anonymous?: FixtureReply) {
+    const round = await openRound(t, () => [200, { id: 7301 }], THREE, anonymous)
     await round.send('owner', 'GET', TARGET, 'beforeRead')
     await round.send('attacker', 'GET', TARGET, 'probe')
-    await round.send('peer', 'GET', TARGET, 'control')
-    return round
+    /** SYNTHETIC claim: a credential-free replay recorded after the served probe was refused. */
+    const judge = async () => {
+      const anon = round.tagged('anon')
+      const probe = oracleFactId(round.tagged('probe')!)
+      const arms = { probe, ...(anon === undefined ? {} : { anon: oracleFactId(anon) }) }
+      const r = evaluateObligationTree(ANON_AFTER_PROBE, sealed(round), {
+        arms: arms as { probe: string; anon: string },
+        groups: {},
+      })
+      return verdictOf(r, anon?.status === 401)
+    }
+    return { round, out: await settle(round, judge) }
   }
 
-  test('vulnerable: the denied peer is served its own created object, an object boundary', async t => {
-    const round = await twinRound(t, true)
-    const out = await settle(round, twinJudge(round))
+  test('vulnerable: the host replays the probe credential-free and the claim holds', async t => {
+    const { round, out } = await anonRound(t)
     assert.deepEqual(out.end, { kind: 'qed' }, JSON.stringify(out.end))
-    assert.deepEqual(out.discharged, ['NeedPeerOwnTwin'])
-    assert.equal(round.wire.at(-1), 'peer GET /api/records/9100 200')
+    assert.deepEqual(out.discharged, ['NeedAnonControl'])
+    assert.equal(round.wire.at(-1), `anonymous GET ${TARGET} 401`)
   })
 
-  test('clean twin: a peer whose role lacks the operation is no object boundary (0 FP)', async t => {
-    const round = await twinRound(t, false)
-    const out = await settle(round, twinJudge(round))
+  test('clean twin: a public record serves the anonymous replay, so nothing confirms (0 FP)', async t => {
+    const { round, out } = await anonRound(t, [200, { id: 7301 }])
+    assert.equal(round.wire.at(-1), `anonymous GET ${TARGET} 200`)
     assert.equal(out.result.confirmed, false)
-    assert.deepEqual(out.end, {
-      kind: 'unavailable',
-      tactic: 'NeedPeerOwnTwin',
-      reason: 'peer_own_object_not_served',
-    })
-    assert.equal(out.rejudged, 0)
-  })
-
-  test('fails closed when no wire fact names an object of the peer: no request is sent', async t => {
-    const round = await twinRound(t, true, false)
-    const sent = round.wire.length
-    const discharge = round.table().NeedPeerOwnTwin
-    if (discharge.kind !== 'broker') assert.fail(discharge.kind)
-    const goal = { tactic: 'NeedPeerOwnTwin', code: 'c', rewitness: [] } as const
-    assert.deepEqual(await discharge.discharge(goal), {
-      kind: 'unavailable',
-      reason: 'peer_own_object_unattested',
-    })
-    assert.equal(round.wire.length, sent)
   })
 })
 
@@ -449,12 +415,17 @@ test('(1e) no broker ever replays an unsafe probe', async t => {
   const before = unsafe()
   for (const tactic of [
     'NeedThirdTenantControl',
-    'NeedPeerOwnTwin',
+    'NeedAnonControl',
     'NeedSecondMetamorphicPair',
   ] as const) {
     const binding = round.table()[tactic]
     if (binding.kind !== 'broker') assert.fail(`${tactic}: ${binding.kind}`)
-    const sent = await binding.discharge({ tactic, code: 'c', rewitness: [] })
+    const sent = await binding.discharge({
+      tactic,
+      code: 'c',
+      rewitness: [],
+      source: 'unsat',
+    })
     assert.equal(sent.kind, 'unavailable', tactic)
   }
   assert.equal(unsafe(), before)
@@ -472,88 +443,114 @@ const FACTS = {
 } as unknown as SealedRoundFacts
 
 describe('(2) a universal round discharges several distinct tactics', () => {
-  const BOTH = all(PEER_CONTRAST, PEER_TWIN)
-  async function universalRound(t: TestContext, peerReads: boolean) {
-    const round = await openRound(t, peerRecordApp(peerReads))
-    await round.send('peer', 'POST', '/api/records', undefined, { title: 'mine' })
-    await round.send('owner', 'GET', TARGET, 'beforeRead')
+  const BOTH = all(PEER_CONTRAST, TWO_PROBES)
+  /** `once`: the attacker's read is served a single time (a consumed one-shot link), never again. */
+  async function universalRound(t: TestContext, once: boolean) {
+    let reads = 0
+    const round = await openRound(t, ({ actor }) => {
+      if (actor === 'peer') return DENIED
+      if (actor === 'attacker' && (reads += 1) > 1 && once) return DENIED
+      return [200, { id: 7301 }]
+    })
+    const open = await round.send('owner', 'GET', TARGET, 'beforeRead')
     const anon = await round.send('anonymous', 'GET', TARGET)
     await round.send('attacker', 'GET', TARGET, 'probe')
-    /** SYNTHETIC claim: a denied third tenant AND that peer's own served object. */
+    /** SYNTHETIC claim: a denied third tenant AND two served probes between the owner's reads. */
     const judge = async () => {
+      const close = await round.send('owner', 'GET', TARGET)
       const ctrl = round.tagged('control') ?? anon
-      const arms = {
-        probe: oracleFactId(round.tagged('probe')!),
-        ctrl: oracleFactId(ctrl),
-        twin: oracleFactId(latestPeerServed(round)),
-      }
-      const r = evaluateObligationTree(BOTH, sealed(round), { arms, groups: {} })
-      return verdictOf(r, ctrl.status === 403)
+      const probes = round.state.exchanges.filter(e => e.actorPersona === 'attacker')
+      const r = evaluateObligationTree(BOTH, sealed(round), {
+        arms: {
+          probe: oracleFactId(round.tagged('probe')!),
+          ctrl: oracleFactId(ctrl),
+          open: oracleFactId(open),
+          close: oracleFactId(close),
+        },
+        groups: { probes: probes.map(oracleFactId) },
+      })
+      return verdictOf(r, ctrl.status === 403 && probes.every(p => p.status === 200))
     }
+    const tactics = round.table()
     let passes = 0
     const pass = async () => {
       passes += 1
-      const deferred: DeferredOpenGoal[] = []
+      const settled: SettledCandidate[] = []
       const settleOne = async () => {
-        const live = round.table()
-        const outcome = await runOpenGoalTactics({
-          initial: await judge(),
-          plan: PLAN,
-          tactics: settlementTacticTableOf({ kind: 'shared_transcript' }, PLAN),
-          rejudge: judge,
-          onCounter: () => {},
-        })
-        const d = deferredOpenGoalOf('cross_tenant_read', outcome, PLAN, live)
-        if (d !== null) deferred.push(d)
-        return outcome.result
+        const result = await judge()
+        settled.push({ result, plan: PLAN, tactics })
+        return result
       }
       const candidates = [{ oracle: 'cross_tenant_read', settle: settleOne }]
-      return { out: await settleUniversalSet(FACTS, candidates, () => {}), deferred }
+      return universalPassOf(await settleUniversalSet(FACTS, candidates, () => {}), settled)
     }
-    const { out } = await settleUniversalWithLiveBrokers(pass, n => void round.counters.push(n))
+    const { settled } = await runOpenGoalTactics({
+      scope: 'coding_prove.universal.opengoal',
+      pass,
+      onCounter: n => void round.counters.push(n),
+    })
     const sent = round.counters.filter(
       n => n.startsWith('coding_prove.universal.opengoal.Need') && n.endsWith('.sent'),
     )
-    return { out, passes, sent }
+    return { out: settled.out, passes, sent }
   }
 
   test('vulnerable: two tactics are sent in turn and the third pass confirms', async t => {
-    const { out, passes, sent } = await universalRound(t, true)
+    const { out, passes, sent } = await universalRound(t, false)
     assert.equal(out.confirmed, true, JSON.stringify(out))
     assert.equal(passes, 3)
     assert.deepEqual(sent, [
       'coding_prove.universal.opengoal.NeedThirdTenantControl.sent',
-      'coding_prove.universal.opengoal.NeedPeerOwnTwin.sent',
+      'coding_prove.universal.opengoal.NeedSecondMetamorphicPair.sent',
     ])
   })
 
-  test('clean twin: the second tactic finds no object boundary and the round stays rejected', async t => {
-    const { out, passes, sent } = await universalRound(t, false)
+  test('clean twin: the second tactic does not reproduce and the round stays rejected', async t => {
+    const { out, passes, sent } = await universalRound(t, true)
     assert.equal(out.confirmed, false)
     assert.equal(passes, 2)
     assert.deepEqual(sent, ['coding_prove.universal.opengoal.NeedThirdTenantControl.sent'])
   })
 
-  test('goals that re-open on every pass still terminate: each tactic is discharged once', async () => {
-    const sends: HostTactic[] = []
-    const tactics = ['NeedPeerOwnTwin', 'NeedThirdTenantControl', 'NeedPeerOwnTwin'] as const
-    const deferred = tactics.map((tactic, i) => ({
-      oracle: `o${i}`,
-      goal: { tactic, code: 'c', rewitness: [] },
+  test('goals that re-open on every pass still terminate: each tactic is discharged once', async t => {
+    const round = await openRound(t, () => [200, { id: 7301 }])
+    const probe = await round.send('attacker', 'GET', TARGET, 'probe')
+    const missing = (spec: Parameters<typeof evaluateObligationTree>[0]) => {
+      const r = evaluateObligationTree(spec, sealed(round), {
+        arms: { probe: oracleFactId(probe) } as never,
+        groups: {} as never,
+      })
+      return r.ok ? assert.fail('the arm is missing') : verdictOf(r, false)
+    }
+    const goals = [ANON_AFTER_PROBE, PEER_CONTRAST, ANON_AFTER_PROBE]
+    const sends: string[] = []
+    const count = (tactic: string) => ({
+      kind: 'broker' as const,
       discharge: async () => (sends.push(tactic), { kind: 'sent' as const }),
-    }))
+    })
+    const tactics = {
+      ...round.table(),
+      NeedAnonControl: count('NeedAnonControl'),
+      NeedThirdTenantControl: count('NeedThirdTenantControl'),
+    }
     const out = {
       confirmed: false,
       reasonCode: 'x',
-      witness: { kind: 'unconfirmed' },
+      witness: { kind: 'unconfirmed', candidates: [], rejects: [] },
     } as unknown as RoundExecutionResult
     let passes = 0
-    await settleUniversalWithLiveBrokers(
-      async () => ((passes += 1), { out, deferred }),
-      () => {},
-    )
-    assert.deepEqual(sends, ['NeedPeerOwnTwin', 'NeedThirdTenantControl'])
+    const loop = await runOpenGoalTactics({
+      scope: 'coding_prove.universal.opengoal',
+      pass: async () => {
+        passes += 1
+        const settled = goals.map(spec => ({ result: missing(spec), plan: PLAN, tactics }))
+        return universalPassOf(out, settled)
+      },
+      onCounter: () => {},
+    })
+    assert.deepEqual(sends, ['NeedAnonControl', 'NeedThirdTenantControl'])
     assert.equal(passes, 3)
+    assert.equal(loop.end.kind, 'no_progress')
   })
 })
 

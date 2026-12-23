@@ -52,6 +52,7 @@ test('the kovo SDK surface advertises kovo.fork / kovo.prove({ twins }) only ove
     'active',
     'entered',
     'explore',
+    'phase',
     'probeSends',
     'scopes',
     'sentinels',

@@ -7,7 +7,7 @@
  * every registered `intervening` code is in it. A causal capsule carries its grant veto only inside the kernel's own
  * `verdict.reason` (`causal <code> (premise:causal_intervening_grant:<kind>)`), so that text is read token by token.
  *
- * A kernel evaluation that exits before its own grant scan names no code, so `snapshotPollutionOf` also scans the sealed
+ * A kernel evaluation that exits before its own grant scan names no code, so `statePollutionOf` also scans the sealed
  * exchanges themselves (`grantWindowPollutionOf`), whatever stage rejected the capsule.
  *
  * An `explore_unproved` capsule has no kernel verdict of its own, so it inherits the run's: `authorityPollutionOf`.
@@ -116,7 +116,7 @@ function grantWindowPollutionOf(snapshot: KernelInputSnapshotV1): string | null 
 }
 
 /** The pollution code of a sealed capsule: the one its verdict carries, else its own grant-window scan's; or `null`. */
-export const snapshotPollutionOf = (snapshot: KernelInputSnapshotV1): string | null =>
+export const statePollutionOf = (snapshot: KernelInputSnapshotV1): string | null =>
   pollutionCodesOf(snapshot)[0] ?? grantWindowPollutionOf(snapshot)
 
 /** One recorded broker row, in broker record order. */
