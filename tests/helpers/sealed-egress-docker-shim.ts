@@ -1,0 +1,302 @@
+/**
+ * The process behind the lab's `docker` CLI shim (`sealed-egress-lab.ts:dockerShim` puts a `docker` on `PATH` that execs
+ * this file): answers the read-only engine commands from a topology state file, in the engine's own output shapes, after
+ * logging the argv and applying the armed fault. Any command, flag, filter or template it does not model exits non-zero
+ * with a message, so a test can never read an invented answer (a trial `run` / `create` is refused and stays in the log).
+ *
+ *   node sealed-egress-docker-shim.ts <state dir> <docker argv...>
+ */
+import { appendFileSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { parseArgs } from 'node:util'
+
+export const SHIM_STATE_FILE = 'state.json'
+export const SHIM_CALLS_FILE = 'calls.jsonl'
+
+export type ShimMount =
+  | { readonly kind: 'volume'; readonly name: string; readonly target: string }
+  | { readonly kind: 'bind'; readonly source: string; readonly target: string }
+
+/**
+ * `standing`: a service container of `compose up`. `one_off`: a transient `compose run` container; Compose labels it
+ * `oneoff=True` and gives it no service alias, so nothing in the standing topology dials it by name.
+ */
+export type ShimLifecycle =
+  | { readonly kind: 'standing' }
+  | { readonly kind: 'one_off'; readonly slug: string }
+
+export interface ShimContainer {
+  /** The full 64-hex engine id. */
+  readonly id: string
+  readonly name: string
+  readonly image: string
+  readonly service: string
+  readonly lifecycle: ShimLifecycle
+  readonly env: readonly string[]
+  readonly mounts: readonly ShimMount[]
+  readonly ports: readonly { readonly container: number; readonly host: number }[]
+}
+
+/** One compose project: every container is running and joined to `network`. */
+export interface ShimTopology {
+  readonly project: string
+  readonly network: string
+  readonly containers: readonly ShimContainer[]
+}
+
+/** The armed fault hits every call whose argv holds all of `argvHas`. `hang` never answers (the caller must kill it). */
+export type ShimFault =
+  | { readonly kind: 'none' }
+  | {
+      readonly kind: 'exit'
+      readonly argvHas: readonly string[]
+      readonly code: number
+      readonly stderr: string
+    }
+  | { readonly kind: 'hang'; readonly argvHas: readonly string[] }
+
+export interface ShimState {
+  readonly engine: { readonly host: string; readonly rootDir: string }
+  readonly topology: ShimTopology
+  readonly fault: ShimFault
+}
+
+type Doc = Readonly<Record<string, unknown>>
+
+class ShimExit extends Error {
+  readonly code: number
+  constructor(code: number, message: string) {
+    super(message)
+    this.code = code
+  }
+}
+
+const unsupported = (what: string): never => {
+  throw new ShimExit(125, `docker shim: unsupported ${what}`)
+}
+
+const labelsOf = (c: ShimContainer, project: string): Record<string, string> => ({
+  'com.docker.compose.project': project,
+  'com.docker.compose.service': c.service,
+  'com.docker.compose.container-number': '1',
+  'com.docker.compose.oneoff': c.lifecycle.kind === 'one_off' ? 'True' : 'False',
+  ...(c.lifecycle.kind === 'one_off' ? { 'com.docker.compose.slug': c.lifecycle.slug } : {}),
+})
+
+const networkIdOf = (network: string): string =>
+  Buffer.from(network).toString('hex').padEnd(64, '0').slice(0, 64)
+const addressOf = (at: number): string => `172.28.0.${at + 2}`
+
+function containerDoc(c: ShimContainer, at: number, { project, network }: ShimTopology): Doc {
+  const aliases = c.lifecycle.kind === 'one_off' ? [c.name] : [c.name, c.service]
+  return {
+    Id: c.id,
+    Name: `/${c.name}`,
+    Image: `sha256:${c.id}`,
+    State: { Status: 'running', Running: true, ExitCode: 0, Pid: 0 },
+    Config: { Image: c.image, Env: c.env, Labels: labelsOf(c, project) },
+    HostConfig: { NetworkMode: network, AutoRemove: c.lifecycle.kind === 'one_off' },
+    Mounts: c.mounts.map(m =>
+      m.kind === 'volume'
+        ? { Type: 'volume', Name: m.name, Source: '', Destination: m.target, RW: true }
+        : { Type: 'bind', Source: m.source, Destination: m.target, RW: true },
+    ),
+    NetworkSettings: {
+      Ports: Object.fromEntries(
+        c.ports.map(p => [
+          `${p.container}/tcp`,
+          [{ HostIp: '127.0.0.1', HostPort: String(p.host) }],
+        ]),
+      ),
+      Networks: {
+        [network]: {
+          NetworkID: networkIdOf(network),
+          IPAddress: addressOf(at),
+          Aliases: aliases,
+          DNSNames: [...aliases, c.id.slice(0, 12)],
+        },
+      },
+    },
+  }
+}
+
+const networkDoc = ({ network, containers }: ShimTopology): Doc => ({
+  Name: network,
+  Id: networkIdOf(network),
+  Driver: 'bridge',
+  Containers: Object.fromEntries(
+    containers.map((c, at) => [
+      c.id,
+      { Name: c.name, IPv4Address: `${addressOf(at)}/16`, IPv6Address: '' },
+    ]),
+  ),
+})
+
+/** Render `--format`: only `{{json .A.B}}` and `{{.A.B}}` field paths, anywhere in the template. */
+function render(template: string, doc: Doc): string {
+  const out = template.replace(
+    /\{\{(json )?\.([\w.]*)\}\}/g,
+    (_all, json: string | undefined, path: string) => {
+      let at: unknown = doc
+      for (const key of path.split('.').filter(k => k !== '')) {
+        if (typeof at !== 'object' || at === null || !Object.hasOwn(at, key))
+          unsupported(`template field .${path}`)
+        at = (at as Doc)[key]
+      }
+      return json === undefined && typeof at !== 'object' ? String(at) : JSON.stringify(at)
+    },
+  )
+  return template.replace(/\{\{(json )?\.[\w.]*\}\}/g, '').includes('{{')
+    ? unsupported(`template ${template}`)
+    : out
+}
+
+function parsed(args: readonly string[]) {
+  try {
+    return parseArgs({
+      args: [...args],
+      allowPositionals: true,
+      options: {
+        all: { type: 'boolean', short: 'a', default: false },
+        quiet: { type: 'boolean', short: 'q', default: false },
+        'no-trunc': { type: 'boolean', default: false },
+        filter: { type: 'string', multiple: true, default: [] },
+        format: { type: 'string', short: 'f' },
+        type: { type: 'string' },
+      },
+    })
+  } catch (err) {
+    return unsupported(`flags: ${err instanceof Error ? err.message : String(err)}`)
+  }
+}
+
+function matchesFilter(c: ShimContainer, filter: string, { project, network }: ShimTopology) {
+  const eq = filter.indexOf('=')
+  const [key, value] = [filter.slice(0, eq), filter.slice(eq + 1)]
+  switch (key) {
+    case 'label':
+      return Object.entries(labelsOf(c, project)).some(
+        ([k, v]) => value === k || value === `${k}=${v}`,
+      )
+    case 'network':
+      return value === network || value === networkIdOf(network)
+    case 'publish':
+      return c.ports.some(p => value === String(p.host) || value === `${p.host}/tcp`)
+    case 'volume':
+      return c.mounts.some(m => value === m.target || (m.kind === 'volume' && value === m.name))
+    default:
+      return unsupported(`filter ${filter}`)
+  }
+}
+
+/** Print each found object's document; any missing one still fails the call after the found ones (as the engine does). */
+function inspect(
+  names: readonly string[],
+  format: string | undefined,
+  find: (name: string) => Doc | undefined,
+  missing: (name: string) => string,
+): void {
+  if (names.length === 0) unsupported('inspect without an object')
+  const found = names.flatMap(name => find(name) ?? [])
+  if (format === undefined) console.log(JSON.stringify(found, null, 4))
+  else for (const doc of found) console.log(render(format, doc))
+  const absent = names.filter(name => find(name) === undefined)
+  if (absent.length > 0) throw new ShimExit(1, absent.map(missing).join('\n'))
+}
+
+function answer(argv: readonly string[], state: ShimState): void {
+  const { engine, topology } = state
+  const [verb = '', ...rest] = argv[0] === 'container' ? argv.slice(1) : argv
+  const { containers } = topology
+  switch (verb) {
+    case 'info':
+    case 'version': {
+      const doc =
+        verb === 'info'
+          ? {
+              Name: engine.host,
+              DockerRootDir: engine.rootDir,
+              OperatingSystem: 'Linux',
+              OSType: 'linux',
+              ServerVersion: '29.0.0',
+              Containers: containers.length,
+              ContainersRunning: containers.length,
+            }
+          : {
+              Client: { Version: '29.0.0' },
+              Server: { Version: '29.0.0', Platform: { Name: 'Docker Engine - Community' } },
+            }
+      console.log(render(parsed(rest).values.format ?? '{{json .}}', doc))
+      return
+    }
+    case 'ps':
+    case 'ls': {
+      const { values } = parsed(rest)
+      if (!values.quiet || values.format !== undefined) unsupported('ps without --quiet')
+      for (const c of containers)
+        if (values.filter.every(filter => matchesFilter(c, filter, topology)))
+          console.log(values['no-trunc'] ? c.id : c.id.slice(0, 12))
+      return
+    }
+    case 'inspect': {
+      const { values, positionals } = parsed(rest)
+      if (values.type !== undefined && values.type !== 'container')
+        unsupported(`inspect --type ${values.type}`)
+      const find = (ref: string): Doc | undefined => {
+        const at = containers.findIndex(
+          c => c.name === ref || (ref.length >= 12 && c.id.startsWith(ref)),
+        )
+        const c = containers[at]
+        return c === undefined ? undefined : containerDoc(c, at, topology)
+      }
+      const missing = (ref: string) => `Error response from daemon: No such container: ${ref}`
+      inspect(positionals, values.format, find, missing)
+      return
+    }
+    case 'network':
+    case 'volume': {
+      const [sub, ...args] = rest
+      if (sub !== 'inspect') unsupported(`command ${argv.join(' ')}`)
+      const { values, positionals } = parsed(args)
+      const volumes = new Set(
+        containers.flatMap(c => c.mounts.flatMap(m => (m.kind === 'volume' ? [m.name] : []))),
+      )
+      const find = (name: string): Doc | undefined => {
+        if (verb === 'network')
+          return name === topology.network || name === networkIdOf(topology.network)
+            ? networkDoc(topology)
+            : undefined
+        const doc = { Name: name, Driver: 'local', Options: null, Scope: 'local' }
+        return volumes.has(name) ? doc : undefined
+      }
+      const missing = (name: string) =>
+        verb === 'network'
+          ? `Error response from daemon: network ${name} not found`
+          : `Error response from daemon: get ${name}: no such volume`
+      inspect(positionals, values.format, find, missing)
+      return
+    }
+    default:
+      unsupported(`command ${argv.join(' ')}`)
+  }
+}
+
+function main([dir = '', ...argv]: readonly string[]): void {
+  appendFileSync(join(dir, SHIM_CALLS_FILE), `${JSON.stringify(argv)}\n`)
+  const state = JSON.parse(readFileSync(join(dir, SHIM_STATE_FILE), 'utf8')) as ShimState
+  const { fault } = state
+  try {
+    if (fault.kind !== 'none' && fault.argvHas.every(word => argv.includes(word))) {
+      if (fault.kind === 'exit') throw new ShimExit(fault.code, fault.stderr)
+      setInterval(() => {}, 60_000) // holds the process open until the caller kills it
+      return
+    }
+    answer(argv, state)
+  } catch (err) {
+    if (!(err instanceof ShimExit)) throw err
+    console.error(err.message)
+    process.exitCode = err.code
+  }
+}
+
+if (import.meta.main) main(process.argv.slice(2))
