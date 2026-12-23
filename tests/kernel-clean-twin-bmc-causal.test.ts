@@ -327,3 +327,42 @@ describe('scope-twin supersession and in-round off-wire handle stay narrow and f
     )
   })
 })
+
+/**
+ * R3-05 `causal-prior-grant-names-actor`, its on-wire half: the `sensitive_disclosure` sealer runs the shared M5 + H2
+ * provenance (`causalGrantProvenanceVeto` via `disclosure-grant-provenance.ts`), as the cross-tenant delta path does.
+ * The sealed witness: the actor's `GET /api/me` issues its mailbox, the owner's served group grant names it before the
+ * round, then the actor's served baseline read, the plant and the actor's read of the secret. It rejects as
+ * `prober_identity_in_window_write`; its paired `low: denied` cell still confirms. The pin stays live for the
+ * cookie-only cell: there the actor's account name never rides a response, so no wire value names it.
+ */
+describe('a disclosure owes the owner grant that names the actor', () => {
+  const WITNESS = '7e2bf8539079'
+  const VETO = 'causal_intervening_grant:prober_identity_in_window_write'
+  test('the sealed witness rejects through the sealer, its paired low: denied positive confirms', () => {
+    const c = sealedCase(WITNESS)
+    assert.equal(c.expected.rejectedBy, VETO)
+    assert.deepEqual(c.bmcPins.map(p => p.side).toSorted(), ['fp', 'tp'])
+    for (const pin of c.bmcPins) {
+      const t = pin.trace as Trace
+      assert.equal(codeOf(t), pin.side === 'tp' ? 'confirmed' : VETO, pin.id)
+      const owed = family.isCleanTwin(t)
+      if (pin.side === 'fp') assert.equal(owed.mustReject && owed.guard, 'prior_grant_names_actor')
+      else assert.deepEqual(owed, { mustReject: false, indeterminate: false })
+    }
+  })
+  test('the veto is value-bound: a grant naming another account is not judged', () => {
+    const other = witnessWith(WITNESS, 'g', ex => ({
+      ...ex,
+      requestBody: JSON.stringify({ member: 'principal_d@app-a.example.test' }),
+    }))
+    assert.equal(codeOf(other), 'confirmed')
+  })
+  test('an owner write naming the actor after the probe still links the tenants (H2, fail closed)', () => {
+    const late = recordedLast(
+      witnessWith(WITNESS, 'g', ex => ex),
+      'g',
+    )
+    assert.equal(codeOf(late), 'causal_prior_grant_unproven:unattested_cross_tenant_link')
+  })
+})
