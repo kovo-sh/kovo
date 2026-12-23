@@ -37,7 +37,11 @@ import type { EvidenceFactGraph, FactExchange, MintedCanaryFact } from '../fact-
 import type { EvidenceView } from '../evidence-view/types.ts'
 import type { BindingStep } from '../invariants/impact-step-binding.ts'
 import { evaluateObligationTree, need } from '../primitives/index.ts'
-import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
+import {
+  actorIdRequirement,
+  bindEvidence,
+  operationRequirement,
+} from '../support/evidence-binding.ts'
 import { repeatsJsonKey } from '../support/json-leaves.ts'
 import { exchangeIsPostRedirectGet, foldSealedOutcome } from '../support/typed-outcome.ts'
 import {
@@ -45,6 +49,7 @@ import {
   credentialHeaderEntries,
   credentialValueAtoms,
   credPair,
+  principalCredParity,
 } from '../support/request-credentials.ts'
 import { sealFactTranscript, sealedRequestBody } from './tenancy-location-id.ts'
 import { ambiguousTarget, sameConcreteTarget } from '../support/tenancy-visibility-helpers.ts'
@@ -394,10 +399,35 @@ function unattributedProjection(low: FactExchange, media: string | null, c: stri
  */
 const sharesCredential = (a: FactExchange, b: FactExchange): boolean => {
   if (credPair(a).masked || credPair(b).masked) return true
+  // P28-K2: sealed custody compares by run-scoped atom HMAC; a shared value or a sealed-vs-header pair never proves two.
+  const custody = a.wireAuthCustody !== null || b.wireAuthCustody !== null
+  if (custody && !['distinct', 'none'].includes(principalCredParity(a, b))) return true
   const ea = credentialHeaderEntries(a),
     eb = credentialHeaderEntries(b)
   if (ea.length === 0 || eb.length === 0) return false
   return credentialAtomContrast(credentialValueAtoms(ea), credentialValueAtoms(eb)) !== 'disjoint'
+}
+/**
+ * P28-K2 (builder `hasAuthHeaders` parity): a vault-injected `Cookie` never rides the recorded header plane, so only
+ * host-sealed custody attests it: a `persona` binding, no withheld liveness-ablated atom, and >= 1 persona-bound atom
+ * on the wire that is not guest-stamped. Absent, unbound, guest-only, ablated or atom-free custody attests nothing.
+ */
+function sealedPersonaCred(ex: FactExchange): boolean {
+  const c = ex.wireAuthCustody
+  if (c === null || c.hostPersonaBinding.kind !== 'persona' || c.livenessAblatedAtomHmac !== null)
+    return false
+  const persona = new Set<string>(c.hostPersonaBinding.atomHmacs),
+    guest = new Set<string>(c.guestAtomHmacs ?? [])
+  return c.wireCredentialAtoms.some(a => persona.has(a.valueHmac) && !guest.has(a.valueHmac))
+}
+/**
+ * A mask replays under `low`'s principal: its header-plane credential fingerprint, or (both sides headerless under
+ * sealed persona custody) the sealed actor over one identical custody atom set; any other atom set is unobserved.
+ */
+function maskPrincipal(low: FactExchange, m: FactExchange) {
+  const sealed = [low, m].every(x => credentialHeaderEntries(x).length === 0 && sealedPersonaCred(x))
+  if (!sealed) return { dimension: 'principal' as const, claim: low, citation: m }
+  return actorIdRequirement(low.canonicalActor, principalCredParity(low, m) === 'same' ? m.canonicalActor : null)
 }
 const isRedactedValue = (v: unknown): boolean =>
   v === undefined ||
@@ -724,7 +754,7 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
                 claim: step(view, priv),
                 citation: step(view, m),
               },
-              { dimension: 'principal', claim: low, citation: m },
+              maskPrincipal(low, m),
               { dimension: 'requestPlane', claim: plane(priv), citation: plane(m) },
             ])
             // A reshaped replay is missing mask evidence, never proof the bypass closed (no false retest `fixed`).
@@ -734,10 +764,9 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
           }),
     )
     .filter(side => !side.some(b => b.bound))
-  const unobserved =
-    credPair(low).hasCred &&
-    unbracketed.every(side => side.some(b => !b.bound && b.kind === 'missing'))
-  if (!unobserved && (unbracketed.length > 0 || !credPair(low).hasCred)) {
+  const lowCred = credPair(low).hasCred || sealedPersonaCred(low),
+    unobserved = lowCred && unbracketed.every(side => side.some(b => !b.bound && b.kind === 'missing'))
+  if (!unobserved && (unbracketed.length > 0 || !lowCred)) {
     return reject('witness_session_unbound', BRACKET_REASON, { ...ctx, masks: after })
   }
   if ([low, ...after].some(m => sharesCredential(m, priv))) {
