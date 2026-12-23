@@ -6,12 +6,14 @@
  * `clean-twin-corpus-seeds.mts` exactly as `tests/kernel-parity-pin.test.ts` judges it). Every variant point applies,
  * leaves its input untouched, re-captures each DB read it edits (digest and 64-hex signature consistent), and trips the
  * exact `attestDbOwnerCreate` guard its clean-twin class (a)–(d) targets, so no mutant rejects vacuously; the class (e)
- * arm keeps the span attested and rejects on the wire grant veto alone.
+ * arm keeps the span attested and rejects on the wire grant veto alone. Every `r305-dbob-*-fp.json` corpus pin (one
+ * defect each) is judged the same two ways: end to end (`confirmed: false`, its pin signature) AND by the exact guard.
  */
 import assert from 'node:assert/strict'
+import { readdirSync, readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 
-import { loadAllCorpusSeeds } from '../scripts/lib/clean-twin-corpus-seeds.mts'
+import { CORPUS_REL, loadAllCorpusSeeds } from '../scripts/lib/clean-twin-corpus-seeds.mts'
 import { evaluateFuzzSubject } from '../scripts/lib/clean-twin-fuzz-shards.mts'
 import {
   CLEAN_TWIN_MUTATORS,
@@ -34,6 +36,7 @@ import type {
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { projectFactEvidence } from '../src/server/kernel/support/typed-outcome.ts'
+import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
 
 const SEED_ID = 'tests/parity/corpus/r305-dbob-create-binding-tp.json#tenancyPin'
 const POINTS = PARAMETERIZED_MUTATOR_VARIANTS.filter(
@@ -88,6 +91,24 @@ const EXPECTED: Readonly<Record<string, readonly [string, string]>> = {
     'intervening_share_or_grant',
   ],
 }
+
+/**
+ * Per DB-BINDING clean-twin FP corpus pin (one defect each): the exact `attestDbOwnerCreate` guard it trips. Class (e)
+ * keeps the span attested and rejects on the wire grant veto alone (its pin signature names that code).
+ */
+const PIN_GUARD: Readonly<Record<string, string>> = {
+  'r305-dbob-a-shared-container-fp': 'db_row_diff_row_owner_unattested',
+  'r305-dbob-b-preexisting-concurrent-fp': 'db_row_diff_target_not_fresh',
+  'r305-dbob-b2-concurrent-delta-fp': 'db_row_diff_concurrent_row',
+  'r305-dbob-b3-window-intruded-fp': 'db_row_diff_window_intruded',
+  'r305-dbob-c-nonvictim-split-canary-fp': 'db_row_diff_probe_echoes_canary',
+  'r305-dbob-d-side-table-same-key-fp': 'db_row_diff_target_ambiguous',
+  'r305-dbob-e-masks-grant-window-fp': 'attested',
+}
+const PIN_FILES = readdirSync(CORPUS_REL)
+  .filter(f => f.startsWith('r305-dbob-') && f.endsWith('-fp.json'))
+  .sort()
+const readJson = (path: string): unknown => JSON.parse(readFileSync(path, 'utf8'))
 
 const seeds = loadAllCorpusSeeds().dbCreate
 const seed = seeds.find(f => f.fixture === SEED_ID)
@@ -217,5 +238,22 @@ describe('Family M DB-create clean-twin mutators (real kernel)', () => {
     assert.ok(report.realized > POINTS.length, 'no depth-2 cell realized')
     const blind = modelCheckDbCreate(seeds, () => ({ confirmed: true, rejectedBy: null }))
     assert.equal(blind.counterexamples.length, blind.realized)
+  })
+
+  test('every r305-dbob FP corpus pin rejects end to end AND trips its exact attestDbOwnerCreate guard', () => {
+    assert.deepEqual(
+      PIN_FILES.map(f => f.slice(0, -'.json'.length)),
+      Object.keys(PIN_GUARD).sort(),
+    )
+    for (const file of PIN_FILES) {
+      const c = readJson(`${CORPUS_REL}/${file}`) as PinnedCorpusCase & { readonly id: string }
+      assert.equal(c.side, 'fp', file)
+      const { runGrantCustody: _custody, ...input } = corpusTenancyInput(c)
+      assert.equal(attest(input), PIN_GUARD[c.id], file)
+      const v = evaluateFuzzSubject({ kind: 'oracle_input', oracle: 'tenancy_canary', input })
+      assert.equal(v.confirmed, false, file)
+      const sig = readJson(`tests/parity/pin-signatures/${file}`) as { readonly signature: string }
+      assert.equal(sig.signature, `tenancy_canary/${v.rejectedBy}`, file)
+    }
   })
 })
