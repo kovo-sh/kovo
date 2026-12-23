@@ -99,12 +99,16 @@ function row(id: string, path: string): SealedKisRow {
 
 test('selectWireLeads dedups 8 literal-ID hits of one parameterized route into 1 Tier 2 lead', () => {
   const rows = RANDOM_IDS.map((ids, i) => row(`kis-${i}`, envelopePath(ids)))
-  const { leads, drops } = selectWireLeads({ rows, confirmed: [], maxLeads: 16 })
+  const { leads, drops } = selectWireLeads({ rows, confirmed: [] })
   assert.equal(leads.length, 1)
   assert.equal(leads[0]!.operationKey, 'GET /api/files/envelope/:id/envelopeItem/:id')
-  // Distinct probed objects of the one operation ride the lead as bounded alternate witnesses (never new leads).
-  assert.deepEqual(leads[0]!.alternateKisSnapshotIds, ['kis-1', 'kis-2', 'kis-3'])
-  assert.deepEqual(Object.fromEntries(drops), { alternate_witness_budget_exhausted: 4 })
+  // Every distinct probed object of the one operation rides the lead as an alternate witness (never a new lead, never
+  // dropped by a pre-persistence cap).
+  assert.deepEqual(
+    leads[0]!.alternateKisSnapshotIds,
+    RANDOM_IDS.slice(1).map((_, i) => `kis-${i + 1}`),
+  )
+  assert.deepEqual(Object.fromEntries(drops), {})
 })
 
 test('digit-bearing static words stay literal in lead keys, so a confirmed one never covers an unrelated route', () => {
@@ -125,7 +129,6 @@ test('digit-bearing static words stay literal in lead keys, so a confirmed one n
   const { leads } = selectWireLeads({
     rows: [row('kis-del', '/api/delete-account')],
     confirmed: ledger.operations(),
-    maxLeads: 16,
   })
   assert.deepEqual(
     leads.map(l => l.operationKey),

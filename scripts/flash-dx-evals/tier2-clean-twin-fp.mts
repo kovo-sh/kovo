@@ -18,7 +18,6 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
-import { resolveTier2JudgedBudget } from '../../src/server/run-safety-budgets.ts'
 import { selectWireLeads } from '../../src/server/verify/leads/lead-admission.ts'
 import {
   defenseAttorneySystemPromptOf,
@@ -113,7 +112,6 @@ async function scenariosOf(cases: readonly G4Case[]): Promise<Scenario[]> {
     const { leads } = selectWireLeads({
       rows: items.map(c => ({ id: c.id, snapshot: snapshotOf.get(c.id)! })),
       confirmed: [],
-      maxLeads: resolveTier2JudgedBudget({}).maxCalls,
     })
     const source = inlineSource(app)
     for (const item of items) {

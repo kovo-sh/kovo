@@ -39,9 +39,13 @@ export interface ExploreAutoMatrixRow {
     | { readonly kind: 'pending' }
     /**
      * `allowance_exhausted`: past the round's sweep allowance; `transient_unsettled`: its one proof ended on a transient
-     * execution timeout the kernel never judged (re-offered at most once, `ExploreReplayLedger.reofferTransient`).
+     * execution timeout the kernel never judged; `sweep_inconclusive`: its proof's sweep was truncated before it judged
+     * every cell (each re-offered at most once, `ExploreReplayLedger.reofferTransient`).
      */
-    | { readonly kind: 'deferred'; readonly reason: 'allowance_exhausted' | 'transient_unsettled' }
+    | {
+        readonly kind: 'deferred'
+        readonly reason: 'allowance_exhausted' | 'transient_unsettled' | 'sweep_inconclusive'
+      }
     | { readonly kind: 'confirmed'; readonly oracle: string; readonly receiptId: string }
     | {
         readonly kind: 'rejected'
@@ -84,12 +88,14 @@ export interface ExploreWriteReplay {
 
 /**
  * The proof sweep's grouped `auto_matrix` note (cells by root cause + each group's kernel verdict): a sweep cell leaked
- * on the wire (`leaked` / `leaked_same_tenant_peer`) yet the kernel did not confirm, no cell leaked, or the proof
+ * on the wire (`leaked` / `leaked_same_tenant_peer`) yet the kernel did not confirm, a complete sweep leaked no cell, a
+ * truncated / cell-less sweep judged nothing (`sweep_inconclusive`: never a clean `no_wire_leak`), or the proof
  * recorded no sweep at all.
  */
 export type ExploreAutoMatrixWitness =
   | { readonly kind: 'wire_leak_unconfirmed'; readonly note: string }
   | { readonly kind: 'no_wire_leak'; readonly note: string }
+  | { readonly kind: 'sweep_inconclusive'; readonly note: string }
   | { readonly kind: 'sweep_absent' }
 
 /**

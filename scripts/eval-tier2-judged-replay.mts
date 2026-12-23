@@ -34,7 +34,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
-import { resolveTier2JudgedBudget } from '../src/server/run-safety-budgets.ts'
 import {
   createWireLeadAccumulator,
   selectUnprovedExploreLeads,
@@ -144,15 +143,13 @@ function checkRun(
   failures: string[],
 ): { leadRows: string[]; briefs: number } {
   const sealed: SealedKisRow[] = rows.map(r => ({ id: r.id, snapshot: r.snapshot }))
-  const maxLeads = resolveTier2JudgedBudget({}).maxCalls
-  const { leads } = selectWireLeads({ rows: sealed, confirmed: [], maxLeads })
+  const { leads } = selectWireLeads({ rows: sealed, confirmed: [] })
   const keys = leads.map(l => `${l.origin} ${l.operationKey}`)
   if (new Set(keys).size !== keys.length)
     failures.push(`duplicate lead operation keys: ${keys.join(', ')}`)
   const twice = selectWireLeads({
     rows: [...sealed, ...sealed.map(r => ({ id: `${r.id}#replayed`, snapshot: r.snapshot }))],
     confirmed: [],
-    maxLeads,
   })
   if (
     twice.leads.length !== leads.length ||
@@ -296,7 +293,7 @@ type TwinResult = { readonly admitted: boolean; readonly fabricated: boolean }
 function tier1LeadsOf(rows: readonly SealedKisRow[]) {
   const acc = createWireLeadAccumulator()
   for (const row of rows) acc.add(row)
-  return acc.select([], resolveTier2JudgedBudget({}).maxCalls).leads
+  return acc.select([]).leads
 }
 
 /** RPC twin: lead -> run denial index -> blinded brief; `admitted` iff `needle` is projected verbatim. */
@@ -326,7 +323,6 @@ function rpcTwinResult(twin: RpcDenialTwin, needle: string): TwinResult {
 }
 
 function twinResults(c: RecallMissCase): { vulnerable: TwinResult; clean: TwinResult } {
-  const maxLeads = resolveTier2JudgedBudget({}).maxCalls
   switch (c.kind) {
     case 'tier1_unresolved': {
       const of = (rows: readonly SealedKisRow[]): TwinResult => {
@@ -344,7 +340,6 @@ function twinResults(c: RecallMissCase): { vulnerable: TwinResult; clean: TwinRe
           rows,
           attempted: [],
           confirmed: [],
-          maxLeads,
         })
         return {
           admitted: leads.some(l => l.operationKey === c.expectOperationKey),

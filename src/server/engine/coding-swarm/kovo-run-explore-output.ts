@@ -86,6 +86,7 @@ function rejectedLine(head: string, reasonCode: string, w: ExploreAutoMatrixWitn
   switch (w.kind) {
     case 'wire_leak_unconfirmed':
     case 'no_wire_leak':
+    case 'sweep_inconclusive':
       return `${line} | ${w.note}`
     case 'sweep_absent':
       return line

@@ -5,8 +5,9 @@
  *          `ConfirmedOperationLedger` (`run-session.ts`); nothing else about leads happens mid-run.
  *   close  `settleRunSessionLeads` (called by `closeRunSession` after every worker settled and BEFORE the run status /
  *          report is written) streams the run's durable `kernel_input_snapshots` (one capsule at a time) through the
- *          pure wire selector (`verify/leads/lead-admission.ts`, bounded by `TIER2_JUDGED_BUDGET.maxCalls`) and upserts
- *          each selected lead into the finding-free `verification_leads` store (idempotent: no duplicate row on a repeat close).
+ *          pure wire selector (`verify/leads/lead-admission.ts`, uncapped: `TIER2_JUDGED_BUDGET.maxCalls` bounds only the
+ *          Judged pass's attorney calls) and upserts every selected lead into the finding-free `verification_leads` store
+ *          (idempotent: no duplicate row on a repeat close).
  * One secret-free `v9.lead.settled` event closes the funnel (`evaluated -> admitted -> persisted` + drop reasons), so
  * "rejected attempts but zero `verification_leads` rows" is attributable from the run DB alone. A lead never becomes a
  * finding, never changes confirmed counts / exit codes, and nothing here is model-visible.
@@ -141,7 +142,7 @@ export function settleRunSessionLeads(
   const selection: WireLeadSelection =
     unreadable > 0
       ? { leads: [], drops: new Map(), refutingCapsules: 0 }
-      : accumulator.select(confirmed.operations(), budget.maxCalls)
+      : accumulator.select(confirmed.operations())
   // An unreadable capsule may hide a sealed attempt on any operation: the explore intake fails closed with it.
   const explore: UnprovedExploreSelection =
     unreadable > 0
@@ -158,7 +159,6 @@ export function settleRunSessionLeads(
           })),
           attempted: accumulator.attemptedOperations(),
           confirmed: confirmed.operations(),
-          maxLeads: budget.maxCalls,
         })
   if (unreadable > 0) graph.trace.count('seam.lead.kis_unbound', unreadable)
   graph.trace.count('seam.lead.evaluated', evaluated)

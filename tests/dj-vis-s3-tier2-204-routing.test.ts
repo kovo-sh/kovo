@@ -110,7 +110,7 @@ function capsule(
 }
 
 const select = (rows: readonly SealedKisRow[]) =>
-  selectWireLeads({ rows, confirmed: [], maxLeads: 8 })
+  selectWireLeads({ rows, confirmed: [] })
 
 /** `DELETE <path> -> 204` by a member, anonymous `-> anonStatus` on the same object. */
 const bodyless204 = (id: string, path: string, reasonCode: string, anonStatus = 401) => [

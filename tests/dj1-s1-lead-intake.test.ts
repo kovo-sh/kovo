@@ -99,7 +99,7 @@ const liveRow = (id: string, code: string, path: string = ROUTES[0]) =>
   ])
 
 const select = (rows: readonly SealedKisRow[]) =>
-  selectWireLeads({ rows, confirmed: [], maxLeads: 16 })
+  selectWireLeads({ rows, confirmed: [] })
 
 test('TP: every structural block on a live authenticated 2xx probe admits as a structural_block lead', () => {
   for (const code of STRUCTURAL) {
@@ -187,7 +187,6 @@ test('TP: explore-only low-priv 2xx where another persona is refused admits as e
     rows,
     attempted: [],
     confirmed: [],
-    maxLeads: 16,
   })
   assert.deepEqual(
     leads.map(l => l.operationKey),
@@ -218,7 +217,6 @@ test('TRAP (clean twin): an auth-gated self route and an owner-only tenant read 
     rows,
     attempted: [],
     confirmed: [],
-    maxLeads: 16,
   })
   assert.deepEqual(leads, [])
   assert.deepEqual(Object.fromEntries(drops), { no_denial_witness: 2 })
@@ -248,7 +246,6 @@ test('TRAP: explore hits that are public, cross-origin, attempted, or confirmed 
     confirmed: [
       { origin: ORIGIN, operationKey: 'GET /api/orgs/:id/keys', scope: { kind: 'any_oracle' } },
     ],
-    maxLeads: 16,
   })
   assert.deepEqual(leads, [])
   assert.deepEqual(Object.fromEntries(drops), {
@@ -259,7 +256,7 @@ test('TRAP: explore hits that are public, cross-origin, attempted, or confirmed 
   })
 })
 
-test('explore intake is bounded by maxLeads; the overflow is counted, never silent', () => {
+test('explore intake persists every qualifying operation (no pre-persistence lead cap)', () => {
   const rows = [
     ...restricted('member_a'),
     ...[1, 2, 3].flatMap(n => [
@@ -271,8 +268,11 @@ test('explore intake is bounded by maxLeads; the overflow is counted, never sile
     rows,
     attempted: [],
     confirmed: [],
-    maxLeads: 2,
   })
-  assert.equal(leads.length, 2)
-  assert.equal(drops.get('tier2_budget_exhausted'), 1)
+  assert.deepEqual(
+    leads.map(l => l.operationKey),
+    ['GET /api/r1', 'GET /api/r2', 'GET /api/r3'],
+  )
+  // Only the admin route (served to the admin alone, no sibling refusal of the admin) lacks a witness.
+  assert.deepEqual(Object.fromEntries(drops), { no_denial_witness: 1 })
 })

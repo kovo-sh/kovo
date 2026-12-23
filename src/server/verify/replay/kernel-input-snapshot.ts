@@ -36,7 +36,7 @@ import {
 } from './kis-tenant-hierarchy-codec.ts'
 import type { CausalProofFacadeResult } from '../../kernel/index.ts'
 import {
-  headerContractRemintable, kisWireExchange, kisWireWitness, scenarioCapsuleParses,
+  causalCapsuleFactsOf, headerContractFactsOf, headerContractRemintable, kisWireExchange, kisWireWitness, scenarioCapsuleParses,
   type KisScenarioSnapshotV1,
 } from './kis-extended-capsules.ts'
 import {
@@ -401,7 +401,8 @@ export function captureCausalProofSnapshot(
   }))
   return {
     schemaVersion: KIS_CAUSAL_SCHEMA_VERSION, oracle: KIS_CAUSAL_ORACLE, opId: meta.opId ?? null, outcome: outcomeOf(v.confirmed),
-    reasonCode: v.reasonCode, failedStage: meta.failedStage ?? null, facts: [], personas: [...personas.values()],
+    reasonCode: v.reasonCode, failedStage: meta.failedStage ?? null, facts: causalCapsuleFactsOf(request),
+    personas: [...personas.values()],
     claims: { ...causalCapsuleClaimsOf(request), transcript: request.ledger.map(e => e.exchangeId) },
     canaries, policyPremise: null,
     verdict: { confirmed: v.confirmed, reasonCode: v.reasonCode, rejectedBy: v.reasonCode, reason: v.reason },
@@ -436,7 +437,8 @@ export function captureHeaderContractSnapshot(
   const id = (e: KisWireExchange) => e.hostWitness.signedExchangeId
   return {
     schemaVersion: KIS_SCHEMA_VERSION, oracle: 'header_contract', opId: meta.opId ?? null, outcome: outcomeOf(verdict.confirmed),
-    reasonCode: verdict.rejectedBy, failedStage: meta.failedStage ?? null, facts: [], personas: [...personas.values()],
+    reasonCode: verdict.rejectedBy, failedStage: meta.failedStage ?? null, facts: headerContractFactsOf(headerContract),
+    personas: [...personas.values()],
     claims: headerContract.mode === 'cors_credentialed_read'
       ? {
           mode: headerContract.mode, probe: id(headerContract.victimRead), controls: [], anonControls: [id(headerContract.anonControl)],

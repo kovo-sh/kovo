@@ -14,8 +14,9 @@
  * The baseline `evaluateSnapshot` result (verdict, reason code, rejecting stage, reason, citations) plus the read-back
  * oracle must stay bit-identical under:
  *   1. a seeded recursive JSON object key-order shuffle of the persisted `kis-cas/v3` row JSON (re-read whole);
- *   2. a seeded permutation of the non-causal `facts` exchange pool (each fact keeps its own `seq` / `sentOrder` /
- *      `doneOrder` host-order fields; a causal capsule's `causal.ledger` IS host order and is never permuted);
+ *   2. a seeded permutation of the `facts` exchange pool (each fact keeps its own `seq` / `sentOrder` / `doneOrder`
+ *      host-order fields; a causal capsule's `causal.ledger` IS host order and is never permuted, its `facts` only the
+ *      Tier 2 view of that ledger);
  *   3. a `+1 year` wall clock (`Date.now` shifted during the evaluation only, restored in `finally`).
  * Corpus capsules are drawn by a seeded sample per (family, outcome) stratum; no `Math.random`, so every run replays
  * the identical case list.
@@ -313,14 +314,14 @@ describe('KIS v3 replay determinism invariance (`evaluateSnapshot`)', () => {
     let permuted = 0
     for (const s of SAMPLE) {
       const snapshot = readRow(s, s.row.snapshotJson)
-      // A causal capsule carries no exchange pool: its `causal.ledger` order is the recorded host order (causal).
+      // A causal capsule's `facts` are only its Tier 2 view of the ordered `causal.ledger` (the recorded host order the
+      // kernel replays): every fact is a ledger arm, and permuting the view never reaches the replay.
       if (s.family === 'causal_authz') {
-        assert.equal(
-          snapshot.facts.length,
-          0,
-          `${s.id}: causal capsules keep exchanges in the ordered ledger`,
+        const ledger = new Set(snapshot.causal?.ledger.map(e => e.exchangeId))
+        assert.ok(
+          snapshot.facts.every(f => ledger.has(f.exchangeId)),
+          `${s.id}: a causal capsule's facts are its ledger arms`,
         )
-        continue
       }
       for (const seed of SHUFFLE_SEEDS) {
         const facts = shuffled(snapshot.facts, mulberry32(seed))

@@ -108,14 +108,12 @@ const admissible = (id: string, path = ROTATE, persona = 'member_a', reasonCode 
 test('1. the streaming accumulator selects bit-exactly like selectWireLeads while retaining no capsule facts', () => {
   const scenarios: Array<{
     rows: () => SealedKisRow[]
-    max: number
     drops: Record<string, number>
   }> = [
-    { rows: () => [admissible('a'), admissible('b')], max: 16, drops: { duplicate_operation: 1 } },
+    { rows: () => [admissible('a'), admissible('b')], drops: { duplicate_operation: 1 } },
     // Refutation scope: the same persona on the same concrete path suppresses; another object never does.
     {
       rows: () => [admissible('r', ROTATE, 'member_a', 'same_principal'), admissible('a')],
-      max: 16,
       drops: { reject_class_not_admissible: 1, operation_kernel_refuted: 1 },
     },
     {
@@ -123,12 +121,10 @@ test('1. the streaming accumulator selects bit-exactly like selectWireLeads whil
         admissible('s', ROTATE.replace('42', '43'), 'member_a', 'same_principal'),
         admissible('a'),
       ],
-      max: 16,
       drops: { reject_class_not_admissible: 1 },
     },
     {
       rows: () => [admissible('v', ROTATE, 'viewer_a', 'same_principal'), admissible('a')],
-      max: 16,
       drops: { reject_class_not_admissible: 1 },
     },
     // Anonymous control arm serving 2xx anywhere on the operation: a public route never admits.
@@ -147,7 +143,6 @@ test('1. the streaming accumulator selects bit-exactly like selectWireLeads whil
         ),
         admissible('a'),
       ],
-      max: 16,
       drops: { reject_class_not_admissible: 1, operation_anon_2xx: 1 },
     },
     {
@@ -163,12 +158,11 @@ test('1. the streaming accumulator selects bit-exactly like selectWireLeads whil
         admissible('u', '/api/orgs/42/users'),
         admissible('w', '/api/orgs/42/webhooks'),
       ],
-      max: 1,
-      drops: { operation_already_confirmed: 1, tier2_budget_exhausted: 1 },
+      drops: { operation_already_confirmed: 1 },
     },
   ]
   for (const [i, sc] of scenarios.entries()) {
-    const want = selectWireLeads({ rows: sc.rows(), confirmed: [], maxLeads: sc.max })
+    const want = selectWireLeads({ rows: sc.rows(), confirmed: [] })
     assert.deepEqual(Object.fromEntries(want.drops), sc.drops, `scenario ${i}`)
     const acc = createWireLeadAccumulator()
     for (const r of sc.rows()) {
@@ -182,7 +176,7 @@ test('1. the streaming accumulator selects bit-exactly like selectWireLeads whil
       s.claims.probe = 'released'
       s.claims.anonControls.length = 0
     }
-    const got = acc.select([], sc.max)
+    const got = acc.select([])
     assert.deepEqual(got.leads, want.leads, `scenario ${i}`)
     assert.deepEqual([...got.drops], [...want.drops], `scenario ${i}`)
     assert.equal(got.refutingCapsules, want.refutingCapsules, `scenario ${i}`)

@@ -14,7 +14,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
-import { resolveTier2JudgedBudget } from '../src/server/run-safety-budgets.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import {
   runTier2JudgedPass,
@@ -324,7 +323,6 @@ async function passOf(
   const { leads } = selectWireLeads({
     rows: [{ id: item.id, snapshot }],
     confirmed: [],
-    maxLeads: resolveTier2JudgedBudget({}).maxCalls,
   })
   assert.equal(leads.length, 1, `${item.id}: admitted`)
   let calls = 0
