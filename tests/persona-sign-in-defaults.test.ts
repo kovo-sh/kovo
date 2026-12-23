@@ -43,7 +43,16 @@ test('without a configured login URL the browser login opens the app root', asyn
     ],
   ] as const) {
     await assert.rejects(
-      browserLoginStrategy(deps, persona, config, 'ada@app-a.test', PASSWORD, ORIGIN, 'local_lab', NO_SIGN_IN),
+      browserLoginStrategy(
+        deps,
+        persona,
+        config,
+        'ada@app-a.test',
+        PASSWORD,
+        ORIGIN,
+        'local_lab',
+        NO_SIGN_IN,
+      ),
       /stop after the login URL is chosen/,
     )
     assert.equal(opened.at(-1), want)

@@ -30,11 +30,21 @@ function buildLog(noise) {
 test('a long failed build keeps the failing step head with its first error, a gap line, then the tail', () => {
   const log = buildFailureLog(buildLog(200))
   assert.equal(log[0], '#9 [app builder 5/6] RUN npm run build')
-  assert.ok(log.slice(0, LAB_BOOT_LOG_TAIL_LINES).includes('#9 9.10 Error: Missing env var STRIPE_PRICE_ID'))
+  assert.ok(
+    log
+      .slice(0, LAB_BOOT_LOG_TAIL_LINES)
+      .includes('#9 9.10 Error: Missing env var STRIPE_PRICE_ID'),
+  )
   assert.equal(log.length, 2 * LAB_BOOT_LOG_TAIL_LINES + 1)
-  assert.match(log[LAB_BOOT_LOG_TAIL_LINES], /^\[\.\.\. \d+ more build log line\(s\) before the last 40 \.\.\.\]$/)
+  assert.match(
+    log[LAB_BOOT_LOG_TAIL_LINES],
+    /^\[\.\.\. \d+ more build log line\(s\) before the last 40 \.\.\.\]$/,
+  )
   assert.deepEqual(log.slice(-LAB_BOOT_LOG_TAIL_LINES), boundedLogTail(buildLog(200)))
-  assert.ok(!boundedLogTail(buildLog(200)).some(l => l.includes('Missing env var')), 'the plain tail hid it')
+  assert.ok(
+    !boundedLogTail(buildLog(200)).some(l => l.includes('Missing env var')),
+    'the plain tail hid it',
+  )
 })
 
 test('a short failed build, or one with no failing BuildKit step, is the plain tail', () => {

@@ -276,7 +276,9 @@ export async function browserLoginStrategy(
     if (await otpVisible(page)) {
       const code = totpSeed
         ? generateTotp(totpSeed)
-        : labSignIn.emailCode.kind === 'vendor_test_code' ? labSignIn.emailCode.code : null
+        : labSignIn.emailCode.kind === 'vendor_test_code'
+          ? labSignIn.emailCode.code
+          : null
       if (code === null) {
         throw new PersonaAuthError('MFA_REQUIRED', deps.mfaAbortMessage(email))
       }

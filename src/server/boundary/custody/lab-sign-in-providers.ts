@@ -10,7 +10,11 @@
  * - Sign-in (`personaSignIn`): the persona's providers that are still registered, as auth-only origins the sign-in
  *   browser may navigate and submit to, plus the vendor's documented development email code when it applies.
  */
-import type { LabSignInProvider, PersonaLoginConfig, registerLabSignInProviderSchema } from '../../../domain.ts'
+import type {
+  LabSignInProvider,
+  PersonaLoginConfig,
+  registerLabSignInProviderSchema,
+} from '../../../domain.ts'
 import type { z } from 'zod'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
@@ -49,12 +53,14 @@ const NO_PERSONA_SIGN_IN: PersonaSignIn = Object.freeze({
 function clerkDevFrontendOrigin(publishableKey: string): string | null {
   if (!publishableKey.startsWith(CLERK_DEV_KEY_PREFIX)) return null
   const body = publishableKey.slice(CLERK_DEV_KEY_PREFIX.length)
+  // @syntactic-regex: RFC 4648 base64 alphabet of the publishable key body (wire codec, never a classifier)
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(body)) return null
   const decoded = Buffer.from(body, 'base64').toString('utf8')
   if (!decoded.endsWith('$')) return null
   const host = normalizeHostname(decoded.slice(0, -1))
   if (!host.endsWith(CLERK_DEV_FRONTEND_SUFFIX)) return null
   const instance = host.slice(0, -CLERK_DEV_FRONTEND_SUFFIX.length)
+  // @syntactic-regex: one RFC 1123 DNS label (the development instance name), structural host syntax only
   if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(instance)) return null
   return `https://${host}`
 }
@@ -67,7 +73,9 @@ export function registerLabSignInProvider(
   return storage.operate(input, () => {
     const project = storage.project(input.projectId)
     if (project.environment !== 'local-lab') {
-      throw new Error('Only a local-lab project (the project kovo lab boot registers) has lab sign-in providers.')
+      throw new Error(
+        'Only a local-lab project (the project kovo lab boot registers) has lab sign-in providers.',
+      )
     }
     const origin = clerkDevFrontendOrigin(input.publishableKey)
     if (origin === null) {
@@ -76,14 +84,21 @@ export function registerLabSignInProvider(
           `(*${CLERK_DEV_FRONTEND_SUFFIX}).`,
       )
     }
-    const others = storage.boundaryRows.projectLabSignInProviders(project.id).filter(p => p.vendor !== input.vendor)
+    const others = storage.boundaryRows
+      .projectLabSignInProviders(project.id)
+      .filter(p => p.vendor !== input.vendor)
     const provider: LabSignInProvider = { vendor: input.vendor, origin, devApp: input.devApp }
     storage.boundaryRows.setProjectLabSignInProviders(project.id, [...others, provider])
-    storage.event(null, 'project.lab_sign_in_provider_registered', 'Lab sign-in provider registered.', {
-      projectId: project.id,
-      vendor: input.vendor,
-      devApp: input.devApp,
-    })
+    storage.event(
+      null,
+      'project.lab_sign_in_provider_registered',
+      'Lab sign-in provider registered.',
+      {
+        projectId: project.id,
+        vendor: input.vendor,
+        devApp: input.devApp,
+      },
+    )
     return { id: project.id, origin }
   })
 }
@@ -104,7 +119,8 @@ function admitPersonaSignInOrigins(
   for (const raw of requested) {
     const origin = normalizeScopeOrigin(raw)
     if (origin === null || !registered.includes(origin)) {
-      const known = registered.length > 0 ? `its lab's provider is ${registered.join(', ')}` : 'it has none'
+      const known =
+        registered.length > 0 ? `its lab's provider is ${registered.join(', ')}` : 'it has none'
       throw new Error(
         `Sign-in provider "${raw}" is not one Kovo registered for this project (${known}). A sign-in provider comes ` +
           "only from the lab's vendor state: kovo lab boot registers it for a lab running Clerk in test mode.",
@@ -144,10 +160,15 @@ export function personaSignIn(
 ): PersonaSignIn {
   if (storage.project(projectId).environment !== 'local-lab') return NO_PERSONA_SIGN_IN
   const wanted = new Set(config.idpOrigins ?? [])
-  const providers = storage.boundaryRows.projectLabSignInProviders(projectId).filter(p => wanted.has(p.origin))
-  const testCode = isClerkTestAddress(email) && providers.some(p => p.vendor === 'clerk' && p.devApp === 'kovo')
+  const providers = storage.boundaryRows
+    .projectLabSignInProviders(projectId)
+    .filter(p => wanted.has(p.origin))
+  const testCode =
+    isClerkTestAddress(email) && providers.some(p => p.vendor === 'clerk' && p.devApp === 'kovo')
   return {
     idpOrigins: providers.map(p => p.origin),
-    emailCode: testCode ? { kind: 'vendor_test_code', code: CLERK_TEST_EMAIL_CODE } : { kind: 'none' },
+    emailCode: testCode
+      ? { kind: 'vendor_test_code', code: CLERK_TEST_EMAIL_CODE }
+      : { kind: 'none' },
   }
 }

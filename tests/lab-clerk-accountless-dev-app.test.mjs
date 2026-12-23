@@ -188,7 +188,12 @@ test("the user's own keys in .kovo/.env win: no Clerk call, no compose env, egre
   }
   const reports = await settled(repo)
   const result = await clerk.prepareLabClerk(port, { home, project, repo, vendors: reports })
-  assert.deepEqual(result, { kind: 'user_keys', frontendHost: USER_FAPI, publishableKey: USER_PK, notes: [] })
+  assert.deepEqual(result, {
+    kind: 'user_keys',
+    frontendHost: USER_FAPI,
+    publishableKey: USER_PK,
+    notes: [],
+  })
   assert.deepEqual(clerk.clerkSignIn(result), { publishableKey: USER_PK, devApp: 'user' })
   const wired = clerk.labClerkWiring(result, reports, [])
   assert.deepEqual(wired.env, {}, 'compose reads them from .kovo/.env itself')
@@ -533,14 +538,29 @@ test('kovo persona add --create-in-clerk registers the lab sign-in provider and 
     ['registerLabSignInProvider', 'registerPersona'],
   )
   const provider = fake.calls.find(c => c.name === 'registerLabSignInProvider').data
-  assert.deepEqual({ ...provider, requestId: undefined }, {
-    requestId: undefined, projectId: PROJECT_ID, vendor: 'clerk', publishableKey: PK, devApp: 'kovo',
-  })
+  assert.deepEqual(
+    { ...provider, requestId: undefined },
+    {
+      requestId: undefined,
+      projectId: PROJECT_ID,
+      vendor: 'clerk',
+      publishableKey: PK,
+      devApp: 'kovo',
+    },
+  )
   const registered = fake.calls.find(c => c.name === 'registerPersona')?.data
   assert.equal(registered.secret, password)
-  assert.deepEqual(registered.originAllowlist, [ORIGIN], 'the Clerk Frontend API is never a persona origin')
+  assert.deepEqual(
+    registered.originAllowlist,
+    [ORIGIN],
+    'the Clerk Frontend API is never a persona origin',
+  )
   assert.equal(registered.loginConfig.email, 'ada+clerk_test@example.com')
-  assert.equal(registered.loginConfig.idpOrigins, undefined, 'the server attaches the registered provider itself')
+  assert.equal(
+    registered.loginConfig.idpOrigins,
+    undefined,
+    'the server attaches the registered provider itself',
+  )
   assert.match(JSON.parse(r.stdout).data.message ?? r.stdout, /ada\+clerk_test@example\.com/)
   for (const value of [password, SK, PK])
     assert.ok(!r.stdout.includes(value) && !r.stderr.includes(value))
@@ -563,16 +583,37 @@ test('kovo persona add --create-in-clerk removes the persona again when Clerk re
     registerPersona: data => ({ id: PERSONA_ID, handle: data.handle }),
     removePersona: data => ({ id: data.personaId }),
   })
-  const argv = email => ['persona', 'add', '--handle', 'ada', '--kind', 'login', '--email', email, '--create-in-clerk',
-    '--url', fake.url, '--token', TOKEN, '--json']
+  const argv = email => [
+    'persona',
+    'add',
+    '--handle',
+    'ada',
+    '--kind',
+    'login',
+    '--email',
+    email,
+    '--create-in-clerk',
+    '--url',
+    fake.url,
+    '--token',
+    TOKEN,
+    '--json',
+  ]
   const refusing = {
     readStdin: async () => assert.fail('no secret is read'),
     prompt: async () => assert.fail('no secret is prompted'),
-    fetch: async () => new Response(JSON.stringify({ errors: [{ code: 'form_param_format_invalid', message: 'bad' }] }), { status: 422 }),
+    fetch: async () =>
+      new Response(
+        JSON.stringify({ errors: [{ code: 'form_param_format_invalid', message: 'bad' }] }),
+        { status: 422 },
+      ),
   }
   const r = await cli(repo, home, argv('ada@example.com'), { personaIo: refusing })
   assert.equal(r.code, 1, r.stdout + r.stderr)
-  assert.match(JSON.parse(r.stdout).data.message, /Clerk refused to create ada\+clerk_test@example\.com.*Kovo removed the persona/)
+  assert.match(
+    JSON.parse(r.stdout).data.message,
+    /Clerk refused to create ada\+clerk_test@example\.com.*Kovo removed the persona/,
+  )
   assert.deepEqual(fake.calls.find(c => c.name === 'removePersona')?.data.personaId, PERSONA_ID)
 
   const usage = await cli(repo, home, argv('ada@app-a.test'), { personaIo: refusing })

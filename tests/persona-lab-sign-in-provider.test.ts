@@ -32,7 +32,8 @@ const { projectsRpc } = await import('../src/server/app/rpc/projects.ts')
 const { store } = await import('../src/server/store.ts')
 const { listProjectPersonas } = await import('../src/server/boundary/custody/vault.ts')
 const { personaSignIn } = await import('../src/server/boundary/custody/lab-sign-in-providers.ts')
-const { resolveAuthOriginPolicy } = await import('../src/server/boundary/auth/auth-origin-policy.ts')
+const { resolveAuthOriginPolicy } =
+  await import('../src/server/boundary/auth/auth-origin-policy.ts')
 const { PersonaAuthManager } = await import('../src/server/boundary/auth/persona-auth.ts')
 const { PersonaAuthError } = await import('../src/server/boundary/auth/persona-auth-types.ts')
 
@@ -43,7 +44,11 @@ const lab = await load('lab-boot.mjs')
 const wire = await load('wire.mjs')
 const { runCli } = await load('cli.mjs')
 
-type ServerFn = { readonly wiring: string; readonly schema: z.ZodType; readonly handler: (ctx: never, data: never) => unknown }
+type ServerFn = {
+  readonly wiring: string
+  readonly schema: z.ZodType
+  readonly handler: (ctx: never, data: never) => unknown
+}
 
 /** A made-up development key pair: the publishable key encodes a made-up Frontend API host, as Clerk's do. */
 const FAPI = 'happy-lab-12.clerk.accounts.dev'
@@ -95,7 +100,9 @@ test('the test server functions are the validators and handlers src/actions.ts w
 
 /** The real server functions behind `/_serverFn/<id>`, speaking the CLI's wire format. */
 async function kovoServer(): Promise<{ url: string; calls: string[]; close: () => Promise<void> }> {
-  const byId = new Map(Object.keys(wire.SERVER_FNS).map((name: string) => [wire.serverFnId(name), name]))
+  const byId = new Map(
+    Object.keys(wire.SERVER_FNS).map((name: string) => [wire.serverFnId(name), name]),
+  )
   const calls: string[] = []
   const server = createServer((req, res) => {
     const chunks: Buffer[] = []
@@ -105,7 +112,10 @@ async function kovoServer(): Promise<{ url: string; calls: string[]; close: () =
       const name = byId.get(/^\/_serverFn\/([0-9a-f]{64})$/.exec(url.pathname)?.[1] ?? '')
       if (name === undefined) return res.writeHead(404).end('{}')
       calls.push(name)
-      const raw = req.method === 'GET' ? url.searchParams.get('payload') : Buffer.concat(chunks).toString('utf8')
+      const raw =
+        req.method === 'GET'
+          ? url.searchParams.get('payload')
+          : Buffer.concat(chunks).toString('utf8')
       const { data } = wire.decodePayload(JSON.parse(raw ?? 'null'))
       let body: unknown
       try {
@@ -113,14 +123,17 @@ async function kovoServer(): Promise<{ url: string; calls: string[]; close: () =
       } catch (error) {
         body = { error: { message: error instanceof Error ? error.message : String(error) } }
       }
-      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(wire.encodePayload(body).t))
+      res
+        .writeHead(200, { 'content-type': 'application/json' })
+        .end(JSON.stringify(wire.encodePayload(body).t))
     })
   })
   await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()))
-  const close = () => new Promise<void>(r => {
-    server.closeAllConnections()
-    server.close(() => r())
-  })
+  const close = () =>
+    new Promise<void>(r => {
+      server.closeAllConnections()
+      server.close(() => r())
+    })
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, calls, close }
 }
 
@@ -140,13 +153,25 @@ async function clerkLabRepo(t: { after(fn: () => void): void }, projectId: strin
   const vendors = { clerk: { uses: ['users', 'frontend_api'], use: 'test', decidedBy: 'user' } }
   writeFileSync(join(repo, '.kovo', 'lab.json'), `${JSON.stringify({ vendors })}\n`)
   const project = lab.labProjectName(repo)
-  writeFileSync(join(home, 'labs', `${project}.json`), JSON.stringify({ projectId, origin: LAB_ORIGIN, restore: null, hostPorts: [] }))
+  writeFileSync(
+    join(home, 'labs', `${project}.json`),
+    JSON.stringify({ projectId, origin: LAB_ORIGIN, restore: null, hostPorts: [] }),
+  )
   const accountless = async (url: string) =>
     url.endsWith('/v1/accountless_applications')
-      ? Response.json({ publishable_key: PK, secret_key: SK, claim_url: 'https://dashboard.clerk.com/apps/claim?token=x' })
+      ? Response.json({
+          publishable_key: PK,
+          secret_key: SK,
+          claim_url: 'https://dashboard.clerk.com/apps/claim?token=x',
+        })
       : Response.json({ errors: [{ code: 'resource_not_found' }] }, { status: 404 })
-  const reports = [{ vendor: 'clerk', use: 'test', decidedBy: 'user', untested: [], note: '', routes: [] }]
-  const prepared = await clerk.prepareLabClerk({ fetch: accountless, now: () => 0 }, { home, project, repo, vendors: reports })
+  const reports = [
+    { vendor: 'clerk', use: 'test', decidedBy: 'user', untested: [], note: '', routes: [] },
+  ]
+  const prepared = await clerk.prepareLabClerk(
+    { fetch: accountless, now: () => 0 },
+    { home, project, repo, vendors: reports },
+  )
   assert.equal(prepared.kind, 'kovo_app')
   return { root, repo, home }
 }
@@ -169,7 +194,12 @@ async function cli(cwd: string, home: string, argv: string[], personaIo: unknown
   return { code, stdout, stderr, envelope: JSON.parse(stdout || 'null') }
 }
 
-const loginPersona = (projectId: string, handle: string, loginConfig: Record<string, unknown>, origins = [LAB_ORIGIN]) => ({
+const loginPersona = (
+  projectId: string,
+  handle: string,
+  loginConfig: Record<string, unknown>,
+  origins = [LAB_ORIGIN],
+) => ({
   requestId: randomUUID(),
   projectId,
   handle,
@@ -195,65 +225,162 @@ test('kovo persona add --create-in-clerk against the real server: provider regis
       return Response.json({ id: 'user_1' })
     },
   }
-  const r = await cli(repo, home, ['persona', 'add', '--handle', 'ada', '--tenant', 'org-a', '--kind', 'login', '--email',
-    'ada@example.com', '--create-in-clerk', '--origin', LAB_ORIGIN, '--url', server.url, '--token', TOKEN, '--json'], io)
+  const r = await cli(
+    repo,
+    home,
+    [
+      'persona',
+      'add',
+      '--handle',
+      'ada',
+      '--tenant',
+      'org-a',
+      '--kind',
+      'login',
+      '--email',
+      'ada@example.com',
+      '--create-in-clerk',
+      '--origin',
+      LAB_ORIGIN,
+      '--url',
+      server.url,
+      '--token',
+      TOKEN,
+      '--json',
+    ],
+    io,
+  )
   assert.equal(r.code, 0, r.stdout + r.stderr)
   assert.equal(r.envelope.status, 'ok')
-  assert.deepEqual(server.calls.filter(n => n !== 'projectData'), ['registerLabSignInProvider', 'registerPersona'])
-  assert.deepEqual(store().boundaryRows.projectLabSignInProviders(projectId), [{ vendor: 'clerk', origin: FAPI_ORIGIN, devApp: 'kovo' }])
+  assert.deepEqual(
+    server.calls.filter(n => n !== 'projectData'),
+    ['registerLabSignInProvider', 'registerPersona'],
+  )
+  assert.deepEqual(store().boundaryRows.projectLabSignInProviders(projectId), [
+    { vendor: 'clerk', origin: FAPI_ORIGIN, devApp: 'kovo' },
+  ])
 
   const [stored] = listProjectPersonas(store(), projectId)
-  assert.deepEqual(stored!.originAllowlist, [LAB_ORIGIN], 'the Clerk Frontend API is never a credential origin')
+  assert.deepEqual(
+    stored!.originAllowlist,
+    [LAB_ORIGIN],
+    'the Clerk Frontend API is never a credential origin',
+  )
   assert.deepEqual(stored!.loginConfig?.idpOrigins, [FAPI_ORIGIN])
   assert.equal(stored!.loginConfig?.email, 'ada+clerk_test@example.com')
   assert.equal(clerkCalls.length, 1)
   assert.deepEqual(JSON.parse(clerkCalls[0]!.body).email_address, ['ada+clerk_test@example.com'])
-  assert.deepEqual(personaSignIn(store(), projectId, stored!.loginConfig!, 'ada+clerk_test@example.com'), {
-    idpOrigins: [FAPI_ORIGIN],
-    emailCode: { kind: 'vendor_test_code', code: '424242' },
-  })
+  assert.deepEqual(
+    personaSignIn(store(), projectId, stored!.loginConfig!, 'ada+clerk_test@example.com'),
+    {
+      idpOrigins: [FAPI_ORIGIN],
+      emailCode: { kind: 'vendor_test_code', code: '424242' },
+    },
+  )
   for (const secret of [SK, PK]) assert.ok(!r.stdout.includes(secret) && !r.stderr.includes(secret))
 
   // A persona registered from outside the lab's repo (no lab vendor state at hand) still gets the lab's provider.
   const outside = mkdtempSync(join(tmpdir(), 'kovo-outside-repo-'))
   t.after(() => rmSync(outside, { recursive: true, force: true }))
-  const byHand = await cli(outside, home, ['persona', 'add', '--project', projectId, '--handle', 'bob', '--kind', 'login',
-    '--email', 'bob@example.com', '--secret-stdin', '--origin', LAB_ORIGIN, '--url', server.url, '--token', TOKEN, '--json'],
-  { ...io, readStdin: async () => ({ kind: 'text', text: 'LabOnlyPassword!42\n' }) })
+  const byHand = await cli(
+    outside,
+    home,
+    [
+      'persona',
+      'add',
+      '--project',
+      projectId,
+      '--handle',
+      'bob',
+      '--kind',
+      'login',
+      '--email',
+      'bob@example.com',
+      '--secret-stdin',
+      '--origin',
+      LAB_ORIGIN,
+      '--url',
+      server.url,
+      '--token',
+      TOKEN,
+      '--json',
+    ],
+    { ...io, readStdin: async () => ({ kind: 'text', text: 'LabOnlyPassword!42\n' }) },
+  )
   assert.equal(byHand.code, 0, byHand.stdout + byHand.stderr)
   const bob = listProjectPersonas(store(), projectId).find(p => p.handle === 'bob')
   assert.deepEqual(bob?.loginConfig?.idpOrigins, [FAPI_ORIGIN])
-  assert.equal(personaSignIn(store(), projectId, bob!.loginConfig!, 'bob@example.com').emailCode.kind, 'none',
-    'the fixed development code is only for a +clerk_test address')
+  assert.equal(
+    personaSignIn(store(), projectId, bob!.loginConfig!, 'bob@example.com').emailCode.kind,
+    'none',
+    'the fixed development code is only for a +clerk_test address',
+  )
 })
 
 test('the server refuses a hand-typed identity-provider origin, a non-lab project and a key that is no Clerk development key', async () => {
   const projectId = labProject('Lab · refusals')
-  await serverFn('registerLabSignInProvider', { requestId: randomUUID(), projectId, vendor: 'clerk', publishableKey: PK, devApp: 'kovo' })
+  await serverFn('registerLabSignInProvider', {
+    requestId: randomUUID(),
+    projectId,
+    vendor: 'clerk',
+    publishableKey: PK,
+    devApp: 'kovo',
+  })
 
   await assert.rejects(
-    serverFn('registerPersona', loginPersona(projectId, 'mallory', { email: 'm@example.com', idpOrigins: ['https://idp-b.example'] })),
+    serverFn(
+      'registerPersona',
+      loginPersona(projectId, 'mallory', {
+        email: 'm@example.com',
+        idpOrigins: ['https://idp-b.example'],
+      }),
+    ),
     /Sign-in provider "https:\/\/idp-b\.example" is not one Kovo registered for this project/,
   )
   // R4-H-3 is untouched: the provider is still never a persona (credential) origin.
   await assert.rejects(
-    serverFn('registerPersona', loginPersona(projectId, 'eve', { email: 'e@example.com' }, [LAB_ORIGIN, FAPI_ORIGIN])),
+    serverFn(
+      'registerPersona',
+      loginPersona(projectId, 'eve', { email: 'e@example.com' }, [LAB_ORIGIN, FAPI_ORIGIN]),
+    ),
     /outside the project scope/,
   )
-  await serverFn('registerPersona', loginPersona(projectId, 'carol', { email: 'c@example.com', idpOrigins: [FAPI_ORIGIN] }))
-  assert.equal(listProjectPersonas(store(), projectId).find(p => p.handle === 'carol')?.loginConfig?.idpOrigins?.[0], FAPI_ORIGIN)
+  await serverFn(
+    'registerPersona',
+    loginPersona(projectId, 'carol', { email: 'c@example.com', idpOrigins: [FAPI_ORIGIN] }),
+  )
+  assert.equal(
+    listProjectPersonas(store(), projectId).find(p => p.handle === 'carol')?.loginConfig
+      ?.idpOrigins?.[0],
+    FAPI_ORIGIN,
+  )
 
   const register = (pid: string, publishableKey: string) =>
-    serverFn('registerLabSignInProvider', { requestId: randomUUID(), projectId: pid, vendor: 'clerk', publishableKey, devApp: 'user' })
+    serverFn('registerLabSignInProvider', {
+      requestId: randomUUID(),
+      projectId: pid,
+      vendor: 'clerk',
+      publishableKey,
+      devApp: 'user',
+    })
   await assert.rejects(register(labProject('Public', 'public'), PK), /Only a local-lab project/)
   for (const host of ['idp-b.example', `${FAPI}.idp-b.example`, `a.b.clerk.accounts.dev`]) {
-    await assert.rejects(register(projectId, `pk_test_${Buffer.from(`${host}$`).toString('base64')}`), /not a Clerk development key/)
+    await assert.rejects(
+      register(projectId, `pk_test_${Buffer.from(`${host}$`).toString('base64')}`),
+      /not a Clerk development key/,
+    )
   }
-  await assert.rejects(register(projectId, `pk_live_${Buffer.from(`${FAPI}$`).toString('base64')}`), /not a Clerk development key/)
+  await assert.rejects(
+    register(projectId, `pk_live_${Buffer.from(`${FAPI}$`).toString('base64')}`),
+    /not a Clerk development key/,
+  )
   // No provider registered: a hand-typed one is refused too, and a persona gets none.
   const bare = labProject('Lab · no provider')
   await assert.rejects(
-    serverFn('registerPersona', loginPersona(bare, 'dave', { email: 'd@example.com', idpOrigins: [FAPI_ORIGIN] })),
+    serverFn(
+      'registerPersona',
+      loginPersona(bare, 'dave', { email: 'd@example.com', idpOrigins: [FAPI_ORIGIN] }),
+    ),
     /it has none/,
   )
 })
@@ -283,7 +410,11 @@ test('form login: a registered provider is auth-only HTTPS egress; without it th
   assert.equal(signIn.connectAllowed(FAPI, 443), true)
   assert.equal(egress(signIn, 'GET', `${FAPI_ORIGIN}/v1/client/handshake`), true)
   assert.equal(egress(signIn, 'POST', `${FAPI_ORIGIN}/v1/client/sign_ins`), true)
-  assert.equal(egress(signIn, 'POST', `http://${FAPI}/v1/client/sign_ins`), false, 'never plaintext')
+  assert.equal(
+    egress(signIn, 'POST', `http://${FAPI}/v1/client/sign_ins`),
+    false,
+    'never plaintext',
+  )
   assert.equal(egress(signIn, 'POST', 'https://idp-b.example/login'), false)
   assert.equal(egress(signIn, 'POST', `${LAB_ORIGIN}/sign-in`), true)
   // Auth-only: never a credential origin (no cookie/storage/bearer capture, no lab plaintext grant).
@@ -301,7 +432,11 @@ function clerkSignInBrowser() {
   const locator = (selector: string) => ({
     count: async () => {
       if (selector.includes('one-time-code')) return step === 'email_code' ? 1 : 0
-      if (selector.includes('password') || selector.includes('type="email"') || selector.includes('identifier'))
+      if (
+        selector.includes('password') ||
+        selector.includes('type="email"') ||
+        selector.includes('identifier')
+      )
         return step === 'credentials' ? 1 : 0
       if (selector.includes('button[type="submit"]')) return 1
       return 0
@@ -314,7 +449,10 @@ function clerkSignInBrowser() {
     },
     click: async () => {
       if (step === 'credentials') step = 'email_code'
-      else if (step === 'email_code' && filled.some(f => f.selector.includes('one-time-code') && f.value === '424242')) {
+      else if (
+        step === 'email_code' &&
+        filled.some(f => f.selector.includes('one-time-code') && f.value === '424242')
+      ) {
         step = 'done'
         url = `${LAB_ORIGIN}/dashboard`
       }
@@ -329,7 +467,8 @@ function clerkSignInBrowser() {
     waitForLoadState: async () => undefined,
     url: () => url,
     frames: () => [{ url: () => url }],
-    evaluate: async (fn: () => unknown) => (/localStorage|sessionStorage/.test(fn.toString()) ? {} : []),
+    evaluate: async (fn: () => unknown) =>
+      /localStorage|sessionStorage/.test(fn.toString()) ? {} : [],
     locator,
     close: async () => undefined,
   }
@@ -339,23 +478,46 @@ function clerkSignInBrowser() {
     routeWebSocket: async () => undefined,
     newPage: async () => page,
     cookies: async () =>
-      step === 'done' ? [{ name: '__session', value: 'lab-session-cookie-value-123456', domain: 'app-a-web', path: '/' }] : [],
+      step === 'done'
+        ? [
+            {
+              name: '__session',
+              value: 'lab-session-cookie-value-123456',
+              domain: 'app-a-web',
+              path: '/',
+            },
+          ]
+        : [],
     close: async () => undefined,
   }
-  return { browser: { newContext: async () => context, close: async () => undefined } as never, filled }
+  return {
+    browser: { newContext: async () => context, close: async () => undefined } as never,
+    filled,
+  }
 }
 
 test('sign-in answers the email-code step with the development code only for a +clerk_test persona on a Kovo-created app', async () => {
   const projectId = labProject('Lab · email code')
-  await serverFn('registerLabSignInProvider', { requestId: randomUUID(), projectId, vendor: 'clerk', publishableKey: PK, devApp: 'kovo' })
+  await serverFn('registerLabSignInProvider', {
+    requestId: randomUUID(),
+    projectId,
+    vendor: 'clerk',
+    publishableKey: PK,
+    devApp: 'kovo',
+  })
   const signIn = async (handle: string, email: string) => {
-    const { id } = (await serverFn('registerPersona', loginPersona(projectId, handle, { email }))) as { id: string }
+    const { id } = (await serverFn(
+      'registerPersona',
+      loginPersona(projectId, handle, { email }),
+    )) as { id: string }
     const mock = clerkSignInBrowser()
     const manager = new PersonaAuthManager({
       launchBrowser: async () => mock.browser,
       resolveHost: async host => (host === FAPI ? ['93.184.216.34'] : ['10.0.0.5']),
     })
-    const result = await manager.authenticatePersona(store(), projectId, id).catch((error: unknown) => error)
+    const result = await manager
+      .authenticatePersona(store(), projectId, id)
+      .catch((error: unknown) => error)
     return { result, filled: mock.filled }
   }
   const tested = await signIn('ada', 'ada+clerk_test@example.com')
@@ -365,10 +527,19 @@ test('sign-in answers the email-code step with the development code only for a +
   const other = await signIn('bob', 'bob@example.com')
   assert.ok(other.result instanceof PersonaAuthError)
   assert.equal(other.result.code, 'MFA_REQUIRED')
-  assert.ok(!other.filled.some(f => f.selector.includes('one-time-code')), 'no code is guessed for a real address')
+  assert.ok(
+    !other.filled.some(f => f.selector.includes('one-time-code')),
+    'no code is guessed for a real address',
+  )
 
   // The user's own development app: Kovo never answers the code step for it.
-  await serverFn('registerLabSignInProvider', { requestId: randomUUID(), projectId, vendor: 'clerk', publishableKey: PK, devApp: 'user' })
+  await serverFn('registerLabSignInProvider', {
+    requestId: randomUUID(),
+    projectId,
+    vendor: 'clerk',
+    publishableKey: PK,
+    devApp: 'user',
+  })
   const own = await signIn('carol', 'carol+clerk_test@example.com')
   assert.ok(own.result instanceof PersonaAuthError)
   assert.equal(own.result.code, 'MFA_REQUIRED')

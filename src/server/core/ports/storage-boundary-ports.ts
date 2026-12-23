@@ -14,7 +14,12 @@
  *   their concrete types, so ports hand back the exact class (`OobRelay`, `Store`) with no casts and
  *   no type-level import from the consuming layer.
  */
-import type { LabSignInProvider, PersonaAuthKind, PersonaLoginConfig, PersonaPrivilege } from '../../../domain.ts'
+import type {
+  LabSignInProvider,
+  PersonaAuthKind,
+  PersonaLoginConfig,
+  PersonaPrivilege,
+} from '../../../domain.ts'
 import { defineLatePort } from './late-port.ts'
 
 /**
