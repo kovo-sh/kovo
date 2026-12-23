@@ -10,11 +10,7 @@ import { CREDENTIAL_HEADERS } from '../src/server/core/http/credential-headers.t
 import { normalizeRouteTemplate, placeholderName } from '../src/server/core/url/route-template.ts'
 import * as slotCodec from '../src/server/protocol/slot-codec.ts'
 import { isGraphqlDocument } from '../src/server/protocol/slot-codec-graphql.ts'
-import {
-  decodeWireEnvelope,
-  encodeWireEnvelope,
-  patchWireSlot,
-} from '../src/server/protocol/slot-codec.ts'
+import { decodeWireEnvelope } from '../src/server/protocol/slot-codec.ts'
 
 const TOKEN = 'tk1a9f3c27e5b8d0'
 const ULID = '01HZX3K9QW8Y7V6T5S4R3P2N1M'
@@ -28,7 +24,7 @@ test('every CREDENTIAL_HEADERS name is an immutable protocol control', () => {
     })
     const node = tree.nodes.get(`header.${name}`)
     assert.equal(node?.meta?.protocolControl, true, `${name} must be a protocol control`)
-    assert.throws(() => patchWireSlot(tree, `header.${name}`, 'x'), /immutable_control_slot/, name)
+    assert.equal(node?.mutable, false, name)
   }
 })
 
@@ -71,25 +67,10 @@ test('route normalizer folds ids by entropy only: pure-alpha snake words stay li
   }
 })
 
-test('dirty body re-encode rewrites Content-Length to the new byte length', () => {
-  const body = JSON.stringify({ id: 'x' })
-  const tree = decodeWireEnvelope({
-    method: 'POST',
-    path: '/api/items',
-    headers: { 'content-type': 'application/json', 'Content-Length': String(body.length) },
-    body,
-  })
-  const out = encodeWireEnvelope(patchWireSlot(tree, 'body.id', 'é-longer'))
-  assert.equal(
-    out.headers['Content-Length'],
-    String(new TextEncoder().encode(out.body ?? '').byteLength),
-  )
-})
-
-test('the dead request compiler, entity-slot extractor, and batch patch/projection paths stay deleted', () => {
+test('the dead request compiler, entity-slot extractor, slot patch / encode and projection paths stay deleted', () => {
   for (const mod of ['request-compiler.ts', 'entity-slot.ts'])
     assert.equal(existsSync(new URL(`../src/server/protocol/${mod}`, import.meta.url)), false, mod)
-  for (const name of ['patchWireSlots', 'projectBatchIndex'])
+  for (const name of ['patchWireSlot', 'encodeWireEnvelope', 'patchWireSlots', 'projectBatchIndex'])
     assert.equal(name in slotCodec, false, name)
 })
 

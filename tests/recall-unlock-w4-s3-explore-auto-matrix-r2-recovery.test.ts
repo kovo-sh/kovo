@@ -26,6 +26,7 @@ import { settlementTransportRejection } from '../src/server/verify/coding-prove/
 import { ExploreReplayLedger } from '../src/server/verify/coding-prove/wire-replay-matrix.ts'
 
 const TARGET = 'http://app-a.test'
+const TYPED_REQUEST = 'coding_prove.explore_auto_matrix.typed_request'
 const COUNTER = 'coding_prove.explore_auto_matrix.transient_unsettled'
 
 const pendingRow = (path: string): ExploreAutoMatrixRow => ({
@@ -101,7 +102,7 @@ function run() {
   }
   const ledger = new ExploreReplayLedger(() => new Map([['alice', alice]]))
   const counters: string[] = []
-  let proofs = 0
+  let [proofs, typedRequests] = [0, 0]
   const round = async (row: ExploreAutoMatrixRow, outcome: Outcome) => {
     const out = await settleExploreAutoMatrix(
       exploreOf(row),
@@ -109,8 +110,9 @@ function run() {
       async i => (proofs++, outcome(i)),
       () => assert.fail('an ungated row is never refused'),
       ledger,
-      name => void counters.push(name),
+      name => void (name === TYPED_REQUEST ? typedRequests++ : counters.push(name)),
     )
+    assert.equal(typedRequests, proofs, 'every row proof is one typed request')
     const [settled] = out.autoMatrix ?? []
     assert.ok(settled)
     return settled.verdict

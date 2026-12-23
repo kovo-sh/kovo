@@ -2,10 +2,10 @@
  * PULSE16 S3: SDK recipe visibility, persona custody-lane tags, self-correcting option refusals and the live write
  * foothold on the raw Root idle surface.
  *
- *   - The session preamble and `kovo-run --help` both name `kovo.solveBaseline`, `kovo.proveSlot` and `kovo.chain`.
+ *   - The session preamble and `kovo-run --help` both name `kovo.chain`; the retired slot primitives are in neither.
  *   - Roster labels tag `[explore-only]` (a dedicated recon seat) and `[prove-only]` (outside the explore lane
  *     `sharedReconExplorePersonasOf`: an elevated `shared_any` account is untagged, a reserved seat stays prove-only).
- *   - `primitiveOptions` (every `kovo.diff` / `kovo.prove` / `kovo.proveSlot` options object) lists the sorted allowed
+ *   - `primitiveOptions` (every `kovo.diff` / `kovo.prove` options object) lists the sorted allowed
  *     keys beside the unknown one.
  *   - A single-stratum `2xx` `POST` / `PUT` / `PATCH` / `DELETE` on an id-bearing op is an `unprovedLive2xxOps` row on
  *     the Root idle surface; a non-`2xx` write, an id-free write and a single-stratum read are not.
@@ -43,18 +43,15 @@ describe('SDK recipes: preamble and kovo-run --help', () => {
     const recipe = CODING_SWARM_PROOF_API_PREAMBLE.split('\n')
       .slice(line, line + 2)
       .join('\n')
-    for (const call of ['kovo.solveBaseline(', 'kovo.proveSlot(', 'kovo.chain()', 'kovo.hop('])
+    for (const call of ['kovo.chain()', 'kovo.hop(', 'kovo.bindFromHop('])
       assert.ok(recipe.includes(call), call)
   })
 
   it('kovo-run --help prints one usage line per recipe primitive', () => {
     const help = renderKovoRunHelp().split('\n')
-    for (const call of ['kovo.solveBaseline(', 'kovo.proveSlot(', 'kovo.chain()']) {
-      const lines = help.filter(l => l.includes(call))
-      assert.ok(lines.length >= 1, call)
-    }
+    assert.ok(help.some(l => l.includes('kovo.chain()')))
+    assert.doesNotMatch(help.join('\n'), /solveBaseline|proveSlot/)
     for (const recipe of KOVO_SDK_RECIPE_LINES) assert.ok(help.includes(recipe))
-    assert.match(help.join('\n'), /oracle: 'compute_expr' \| 'query_differential'/)
   })
 })
 

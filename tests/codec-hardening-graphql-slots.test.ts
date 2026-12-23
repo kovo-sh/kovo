@@ -7,8 +7,6 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   decodeWireEnvelope,
-  encodeWireEnvelope,
-  patchWireSlot,
   type SlotTree,
   type WireEnvelopeInput,
 } from '../src/server/protocol/slot-codec.ts'
@@ -65,18 +63,13 @@ test('WD-05: REST search bodies with a "query" field stay plain JSON without a G
   )
 })
 
-test('GQL-03: +-encoded GET documents decode spaces and patch without %2B syntax breakage', () => {
+test('GQL-03: +-encoded GET documents decode spaces', () => {
   const path = '/graphql?query=query+Q+{+user(id:+1)+{+id+}+}&variables=%7B%22a%22%3A+1%7D'
   const tree = decodeWireEnvelope({ method: 'GET', path })
   assert.equal(tree.format, 'graphql-json')
   assert.equal(leafValues(tree)['query.query.arg.id'], 1)
   assert.equal(leafValues(tree)['query.variables.a'], 1)
-  assert.equal(encodeWireEnvelope(tree).path, path, 'unpatched GET stays byte-identical')
-  const out = encodeWireEnvelope(patchWireSlot(tree, 'query.query.arg.id', 2)).path
-  assert.ok(!out.includes('%2B'), out)
-  const params = new URL(`http://127.0.0.1${out}`).searchParams
-  assert.equal(params.get('query'), 'query Q { user(id: 2) { id } }')
-  assert.deepEqual(JSON.parse(params.get('variables')!), { a: 1 })
+  assert.equal(tree.path, path, 'the decoded GET stays byte-identical')
 })
 
 test('GQL-04: every top-level ( opens variable definitions across multi-definition documents', () => {
@@ -166,25 +159,9 @@ test('GQL-09: string escapes, block strings, and unsafe integers decode lossless
     flt: 1.5,
   })
   const tree = decodeWireEnvelope(post('/graphql', doc, 'application/graphql'))
-  const same = encodeWireEnvelope(patchWireSlot(tree, 'body.args.big', '9007199254740993')).body!
-  assert.equal(same, doc, 'unsafe integer lexeme round-trips byte-identically')
-  const patched = encodeWireEnvelope(patchWireSlot(tree, 'body.args.safe', 7)).body!
-  assert.ok(patched.includes('big: 9007199254740993, neg: -9007199254740993, huge: 1e400, safe: 7'))
+  assert.equal(leafValues(tree)['body.args.big'], '9007199254740993', 'unsafe integer lexeme')
   // A spec-invalid escape makes the whole document invalid: no slot is guessed out of it.
   assert.deepEqual(scanGraphqlInlineLiteralSpans('query { f(bad: "\\q", ok: 1) }', null), [])
-})
-
-test('GQL-10: non-finite numbers are refused instead of emitting bare NaN / Infinity', () => {
-  const tree = decodeWireEnvelope(
-    post('/graphql', 'query { f(n: 1, s: "x") { id } }', 'application/graphql'),
-  )
-  for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
-    assert.throws(() => patchWireSlot(tree, 'body.args.n', bad), /non-finite/)
-    assert.throws(() => patchWireSlot(tree, 'body.args.s', bad), /non-finite/)
-  }
-  assert.ok(
-    encodeWireEnvelope(patchWireSlot(tree, 'body.args.n', 3)).body!.includes('f(n: 3, s: "x")'),
-  )
 })
 
 test('GQL-13: deep argument values within the parser nesting budget stay slots; over-budget documents fail closed', () => {
@@ -202,6 +179,5 @@ test('GQL-13: deep argument values within the parser nesting budget stay slots; 
   const overBudget = `query { a(deep: ${'{k: '.repeat(30)}1${' }'.repeat(30)}, after: 7) { id } }`
   assert.deepEqual(scanGraphqlInlineLiteralSpans(overBudget, null), [])
   const tree = decodeWireEnvelope(post('/graphql', { query: doc }))
-  const patched = JSON.parse(encodeWireEnvelope(patchWireSlot(tree, 'body.query.arg.x', 10)).body!)
-  assert.equal(patched.query, doc.replace('b(x: 9)', 'b(x: 10)'))
+  assert.equal(leafValues(tree)['body.query.arg.x'], 9)
 })

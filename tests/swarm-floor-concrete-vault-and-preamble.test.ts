@@ -447,7 +447,7 @@ describe('(d) matrix-first Script API preamble + bash tool surface', () => {
     assert.match(CODING_SWARM_PROOF_API_PREAMBLE, /Live HTTP goes through user\.fetch\./)
     assert.match(
       CODING_SWARM_PROOF_API_PREAMBLE,
-      /await kovo\.prove\(\{ setup: planted, probe: \(\) =>/,
+      /await kovo\.prove\(\{\s+setup: async \(\) => \{[\s\S]*?\n\s+probe: id =>/,
     )
     assert.doesNotMatch(CODING_SWARM_PROOF_API_PREAMBLE, /kovo\.diff\(/)
     assert.doesNotMatch(CODING_SWARM_PROOF_API_PREAMBLE, /kovo\.matrix/)

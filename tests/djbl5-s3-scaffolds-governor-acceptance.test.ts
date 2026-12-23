@@ -31,7 +31,7 @@ import {
 } from '../src/server/engine/run-provider-circuit.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { PROTOCOL_FRAMING_HEADERS } from '../src/server/protocol/operation-ir.ts'
-import { isMutableHeaderSlot } from '../src/server/protocol/slot-codec-framings.ts'
+import { decodeWireEnvelope } from '../src/server/protocol/slot-codec.ts'
 
 function sharedRouter() {
   const clock = { t: 1_000_000 }
@@ -203,10 +203,16 @@ describe('live circuit telemetry', () => {
 
 describe('framing header unification', () => {
   test('every protocol framing header is an immutable slot and never a principal credential', () => {
-    const allow = new Set(PROTOCOL_FRAMING_HEADERS)
+    const mutable = (name: string) =>
+      decodeWireEnvelope({
+        method: 'GET',
+        path: '/',
+        headers: { [name]: 'v' },
+        allowHeaderNames: new Set([name]),
+      }).nodes.get(`header.${name}`)?.mutable
     for (const name of PROTOCOL_FRAMING_HEADERS) {
       assert.equal(
-        isMutableHeaderSlot(name, allow),
+        mutable(name),
         false,
         `${name} is protocol framing, never an entity slot`,
       )
@@ -219,11 +225,7 @@ describe('framing header unification', () => {
     }
     assert.ok(PROTOCOL_FRAMING_HEADERS.includes('x-trpc-source'))
     assert.ok(PROTOCOL_FRAMING_HEADERS.includes('apollo-require-preflight'))
-    assert.equal(
-      isMutableHeaderSlot('x-team-id', new Set(['x-team-id'])),
-      true,
-      'tenant context stays a slot',
-    )
+    assert.equal(mutable('x-team-id'), true, 'tenant context stays a slot')
   })
 
   test('x-csrftoken is a sensitive header name (redacted like x-csrf-token)', () => {

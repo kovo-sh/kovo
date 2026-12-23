@@ -309,8 +309,14 @@ describe('P5A settlement: a write_replay row settles through ONE host-authored t
     assert.equal(input!.mode, 'write')
     assert.equal(input!.settlementSource, 'explore_auto_matrix')
     assert.match(input!.script, /kovo\.mint\.canary\(\{ kind: 'mutation' \}\)/)
-    assert.ok(input!.script.includes(`kovo.http("alice", { method: "PATCH", url: "${row!.url}"`))
-    assert.ok(!input!.script.includes(CANARY), 'the explore canary is never re-sent')
+    const request = input!.args?.['request'] as Readonly<Record<string, unknown>>
+    assert.equal(request['kind'], 'canary_write')
+    assert.deepEqual(
+      [request['persona'], request['method'], request['url']],
+      ['alice', 'PATCH', row!.url],
+    )
+    assert.ok(!input!.script.includes(row!.url), 'every value rides kovo.args, never the source')
+    assert.ok(!JSON.stringify(input).includes(CANARY), 'the explore canary is never re-sent')
     assert.equal(out.autoMatrix?.[0]?.verdict.kind, 'rejected')
     assert.equal(ledger.settledKeys.size, 1)
   })

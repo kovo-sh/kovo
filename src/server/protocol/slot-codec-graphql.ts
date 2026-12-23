@@ -1,7 +1,7 @@
 /**
  * `SlotTree` codec — GraphQL envelopes: JSON (`{ query, variables }`, batched arrays, GET query
  * params) and raw `application/graphql` documents. Inline literal spans come from the ONE spec parser
- * (`core/graphql/lexer.ts`); this module owns the GraphQL slot-tree builders and byte-preserving literal patchers.
+ * (`core/graphql/lexer.ts`); this module owns the GraphQL slot-tree builders.
  *
  * Strictly non-kernel: imports only types from `./slot-codec.ts` and shared primitives from
  * `./slot-codec-framings.ts` (no runtime import cycle). Pure, synchronous, zero I/O.
@@ -12,11 +12,8 @@ import type {
   GraphqlLiteralSpan,
   RawKeyValueEntry,
   SlotNode,
-  SlotTarget,
-  SlotValue,
   WireEnvelopeFormat,
   WireEnvelopeInput,
-  WireFramingState,
 } from './slot-codec.ts'
 import { parseGraphqlExecutableDocument } from '../core/graphql/lexer.ts'
 import { isGraphqlEnvelopeKey } from '../core/scope/policy-graphql.ts'
@@ -24,14 +21,11 @@ import {
   buildJsonSubtree,
   decodeComponentSafe,
   escapePathSegment,
-  getJsonAtPath,
   isPlainObj,
   joinSlotPath,
   parseJsonSafe,
-  patchQueryEntry,
   registerGroup,
   registerLeaf,
-  setJsonAtPath,
 } from './slot-codec-framings.ts'
 
 const GQL_RAW_MEDIA_TYPE = 'application/graphql'
@@ -61,29 +55,6 @@ export function scanGraphqlInlineLiteralSpans(doc: string, operationName: string
 /** True when `text` is a valid executable GraphQL document per the single spec parser; plain search strings never are. */
 export function isGraphqlDocument(text: string): boolean {
   return parseGraphqlExecutableDocument(text, null).ok
-}
-
-const GQL_NUMERIC_TEXT_RE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/
-
-/** Numeric literal slots (`Int`/`Float`) keep a bare literal when the replacement text is a valid GraphQL number lexeme. */
-function formatGraphqlLiteral(nextValue: SlotValue, originalKind: GraphqlLiteralSpan['valueKind']): string {
-  if (typeof nextValue === 'string') {
-    const text = nextValue.trim()
-    if (originalKind === 'number' && GQL_NUMERIC_TEXT_RE.test(text)) return text
-    return JSON.stringify(nextValue)
-  }
-  if (typeof nextValue === 'number') {
-    // A bare `NaN` / `Infinity` would re-parse as an enum name; there is no GraphQL literal for them.
-    if (!Number.isFinite(nextValue)) throw new Error(`slot-codec: non-finite number ${String(nextValue)} has no GraphQL literal form`)
-    return originalKind === 'string' ? JSON.stringify(String(nextValue)) : String(nextValue)
-  }
-  if (typeof nextValue === 'boolean') return originalKind === 'string' ? JSON.stringify(String(nextValue)) : (nextValue ? 'true' : 'false')
-  return 'null'
-}
-
-/** Splice a GraphQL literal over `span` inside `doc`, preserving every other byte of the document. */
-function spliceGraphqlLiteral(doc: string, span: GraphqlLiteralSpan, nextValue: SlotValue): string {
-  return doc.slice(0, span.start) + formatGraphqlLiteral(nextValue, span.valueKind) + doc.slice(span.end)
 }
 
 /** Envelope `operationName` as the protocol codec reads it: a trimmed non-empty string, else `null`. */
@@ -329,55 +300,4 @@ export function buildGraphqlQueryArgsNode(
   const meta = { graphql: true }
   const name = entry.key
   return registerGroup(ctx, { path: slotPath, name, location: 'query', kind: 'object', mutable: false, children: argChildren, meta })
-}
-
-// ---------------------------------------------------------------------------
-// Patchers
-// ---------------------------------------------------------------------------
-
-function patchGraphqlJsonInlineArg(
-  f: WireFramingState,
-  target: Extract<SlotTarget, { kind: 'body_graphql_json_inline_arg' }>,
-  slotPath: string,
-  nextValue: SlotValue,
-): FramingInput {
-  const span = f.graphqlJsonInlineSpans?.get(target.batchIndex ?? 0)?.[target.spanIndex]
-  if (!span) throw new Error(`slot-codec: missing GraphQL JSON inline arg span for "${slotPath}"`)
-  const queryPath: readonly (string | number)[] = target.batchIndex !== null ? [target.batchIndex, 'query'] : ['query']
-  const curQuery = getJsonAtPath(f.jsonRoot, queryPath)
-  if (typeof curQuery !== 'string') throw new Error(`slot-codec: GraphQL envelope query is not a string at "${slotPath}"`)
-  const nextJson = setJsonAtPath(f.jsonRoot, queryPath, spliceGraphqlLiteral(curQuery, span, nextValue))
-  return { ...f, jsonRoot: nextJson, graphqlJsonInlineSpans: computeGraphqlJsonInlineSpans(nextJson), bodyDirty: true }
-}
-
-/**
- * Patch a GraphQL inline-literal slot (GET `?query=` arg, raw document arg, or JSON-envelope
- * `query` arg) byte-preservingly; `null` for non-GraphQL-literal targets.
- */
-export function patchGraphqlFraming(f: WireFramingState, target: SlotTarget, slotPath: string, nextValue: SlotValue): FramingInput | null {
-  if (target.kind === 'query_graphql_inline_arg') {
-    const orig = f.queryEntries[target.entryIndex]
-    const span = orig?.graphqlSpans?.[target.spanIndex]
-    if (!orig || !span || orig.graphqlQueryText === undefined) {
-      throw new Error(`slot-codec: missing GraphQL query inline arg at "${slotPath}"`)
-    }
-    const nextDoc = spliceGraphqlLiteral(orig.graphqlQueryText, span, nextValue)
-    const nextSpans = scanGraphqlInlineLiteralSpans(nextDoc, graphqlOperationNameOfEntries(f.queryEntries))
-    // Keep the request's form style: a `+`-encoded document re-encodes spaces as `+` (never a literal `%2B`).
-    const encoded = encodeURIComponent(nextDoc)
-    const rawValue = orig.rawValue.includes('+') ? encoded.replace(/%20/g, '+') : encoded
-    return patchQueryEntry(f, target.entryIndex, e => ({
-      ...e, graphqlQueryText: nextDoc, graphqlSpans: nextSpans, value: nextDoc, rawValue,
-    }))
-  }
-  if (target.kind === 'body_graphql_raw_arg') {
-    const raw = f.graphqlRaw
-    const span = raw?.spans[target.spanIndex]
-    if (!raw || !span) throw new Error(`slot-codec: missing GraphQL raw arg span for "${slotPath}"`)
-    const nextDoc = spliceGraphqlLiteral(raw.document, span, nextValue)
-    const spans = scanGraphqlInlineLiteralSpans(nextDoc, graphqlOperationNameOfEntries(f.queryEntries))
-    return { ...f, graphqlRaw: { document: nextDoc, spans }, bodyDirty: true }
-  }
-  if (target.kind === 'body_graphql_json_inline_arg') return patchGraphqlJsonInlineArg(f, target, slotPath, nextValue)
-  return null
 }

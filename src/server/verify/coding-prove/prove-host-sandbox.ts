@@ -118,11 +118,6 @@ import {
 } from './prove-diff.ts'
 import { resolveBindSetup } from './prove-bind-setup.ts'
 import { kovoProveApi } from './prove-prove-api.ts'
-import {
-  kovoProveSlotApi,
-  kovoSolveBaselineApi,
-  type SlotSolverDeps,
-} from './prove-slot-and-baseline-solver.ts'
 import { protocolStateDiffAfterControl } from './oracles/protocol-state.settle.ts'
 import { crossSiteDiffResponseView, kovoCrossSiteApi } from './prove-cross-site.ts'
 import { canonicalCrossSitePortOf } from './prove-fork-cross-site.ts'
@@ -615,15 +610,6 @@ export function openRoundSandbox(
   })
   const bind = (raw: unknown) =>
     bindRound(resolveBindSetup(raw, state.exchanges, diffDeps.isOwnerCanary))
-  const slotDeps: SlotSolverDeps = {
-    http,
-    exchanges: () => state.exchanges,
-    scrub,
-    mint,
-    bind,
-    prove,
-    onCounter: core.onCounter,
-  }
   const kovoApi = Object.freeze({
     round,
     args: Object.freeze({ ...(input.args ?? {}) }),
@@ -641,8 +627,6 @@ export function openRoundSandbox(
     user: kovoUserApi(users, reservedIds, name => core.onCounter?.(name)),
     diff: kovoDiffApi(diffDeps),
     prove,
-    solveBaseline: kovoSolveBaselineApi(slotDeps),
-    proveSlot: kovoProveSlotApi(slotDeps),
     crossSite: kovoCrossSiteApi({
       ...choreography,
       port: canonicalCrossSitePortOf(core, state),

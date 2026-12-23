@@ -34,7 +34,6 @@ import { CROSS_SITE_MEMBER } from './sdk-cross-site-spec.ts'
 import { TARGET_LOGS_MEMBER } from './sdk-logs-spec.ts'
 import { FORK_MEMBER } from './sdk-fork-spec.ts'
 import { PROVE_MEMBER } from './sdk-prove-spec.ts'
-import { PROVE_SLOT_MEMBER, SOLVE_BASELINE_MEMBER } from './sdk-prove-slot-spec.ts'
 import {
   KOVO_EVENT_SOURCE_DECLARATIONS,
   KOVO_WEB_PLATFORM_DECLARATIONS,
@@ -431,8 +430,6 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'Explore reads one diff: a cross-principal 2xx prints its copy-paste proof command; 401/403/404 bails.',
   ),
   prove: PROVE_MEMBER,
-  solveBaseline: SOLVE_BASELINE_MEMBER,
-  proveSlot: PROVE_SLOT_MEMBER,
   settle: member(
     '<R>(read: () => R | Promise<R>, opts?: KovoSettleOptions<Awaited<R>>) => Promise<KovoSettleResult<Awaited<R>>>',
     'Sleep-free convergence poll: the host re-runs `read` (each run awaits >= 1 `kovo.http`) every registered',
@@ -728,7 +725,8 @@ interface KovoProveInput {
   /** Owner readback right after the probe (a recorded one needs a recorded probe). */
   readonly after?: KovoExchangeOrThunk
   readonly witness?: KovoProveWitness | KovoProveWitness['kind']
-  /** Host twins on fresh target copies (thunks only; \`setup\`'s last request is each twin's fresh state). */
+  /** Host twins on fresh target copies (thunks only; \`setup\`'s last request is each twin's fresh state); a plain
+   * \`kovo.sync\` probe needs none. */
   readonly twins?: ${unionOf(PROVE_TWIN_KINDS)}
   /** \`twins: 'prerequisite'\`: the step the \`control\` (terminal) thunk requires, run before it in the control twin. */
   readonly prerequisite?: (setup: any) => unknown

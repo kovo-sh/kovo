@@ -1,12 +1,12 @@
 /**
  * `SlotTree` codec — shared JSON-tree primitives plus multipart/form-data, Next.js Flight, and
- * tRPC (SuperJSON / batch) envelope framing (decode, slot-tree build, patch, serialize).
+ * tRPC (SuperJSON / batch) envelope framing (decode, slot-tree build).
  *
  * Strictly non-kernel and a leaf of the slot-codec module group: imports only types from
  * `./slot-codec.ts` (no runtime import cycle). Pure, synchronous, zero I/O, static regex literals only.
  */
 import type { BuildIndexCtx, FramingInput, MultipartPartFrame, RawKeyValueEntry, SlotLocation, SlotNode } from './slot-codec.ts'
-import type { SlotTarget, SlotTree, SlotValue, WireEnvelopeFormat, WireEnvelopeInput, WireFramingState } from './slot-codec.ts'
+import type { SlotTarget, SlotValue, WireEnvelopeFormat, WireEnvelopeInput, WireFramingState } from './slot-codec.ts'
 import { decodeMultipartEnvelope, type MultipartPart } from './codecs/rest.ts'
 import { trpcProceduresOf } from './codecs/trpc.ts'
 import { CREDENTIAL_HEADERS } from '../core/http/credential-headers.ts'
@@ -39,16 +39,6 @@ function hasLongDigitRun(v: string): boolean {
   }
   return false
 }
-/** Undo slot-path backslash escapes (`\.` -> `.`, `\\` -> `\`); a backslash before a line terminator stays literal. */
-function unescapeBackslashes(v: string): string {
-  let out = ''
-  for (let i = 0; i < v.length; i += 1) {
-    if (v[i] === '\\' && i + 1 < v.length && !isLineTerminator(v[i + 1]!)) i += 1
-    out += v[i]
-  }
-  return out
-}
-
 /** React Flight signed-number sentinels that the identifier / hex reference forms below do not cover. */
 const FLIGHT_SIGNED_SENTINELS: Readonly<Record<string, true>> = { '-Infinity': true, '-0': true }
 const isFlightRefChar = (ch: string): boolean => isLetter(ch) || isDigit(ch) || ch === '_' || ch === ':' || ch === '-'
@@ -75,18 +65,6 @@ function flightFormPrefix(name: string): { readonly prefix: string; readonly fie
   if (digits === 0 || name[digits] !== '_' || field === '' || [...field].some(isLineTerminator)) return null
   return { prefix: name.slice(0, digits + 1), field }
 }
-/** SuperJSON meta path keys split on unescaped dots (`a.b\.c` -> `a`, `b\.c`). */
-function splitUnescapedDots(key: string): string[] {
-  const out: string[] = []
-  let start = 0
-  for (let i = 0; i < key.length; i += 1) {
-    if (key[i] !== '.' || (i > 0 && key[i - 1] === '\\')) continue
-    out.push(key.slice(start, i))
-    start = i + 1
-  }
-  out.push(key.slice(start))
-  return out
-}
 const isJsonRpcMethodChar = (ch: string): boolean =>
   isLetter(ch) || isDigit(ch) || ch === '_' || ch === '.' || ch === ':' || ch === '/' || ch === '-'
 /** JSON-RPC method name: identifier start, then `[\w.:/-]`, at most 128 characters. */
@@ -95,10 +73,6 @@ const isJsonRpcMethodName = (v: string): boolean =>
   v.length <= 128 &&
   (isLetter(v[0]!) || v[0] === '_') &&
   [...v.slice(1)].every(isJsonRpcMethodChar)
-/** JSON-RPC 2.0 envelope members (never entity slots). */
-const JSONRPC_CONTROL_KEYS: Readonly<Record<string, true>> = { jsonrpc: true, method: true, id: true }
-/** GraphQL-over-HTTP envelope members (never entity slots). */
-const GQL_CONTROL_KEYS: Readonly<Record<string, true>> = { query: true, operationName: true, extensions: true }
 /** Exact RFC / HTTP framing and negotiation headers that are never entity slots. */
 const RFC_FRAMING_HEADERS: Readonly<Record<string, true>> = {
   'set-cookie': true,
@@ -121,7 +95,7 @@ const RFC_IMMUTABLE_HEADERS: ReadonlySet<string> = new Set([
   ...CREDENTIAL_HEADERS, ...HOP_BY_HOP_HEADERS, ...Object.keys(RFC_FRAMING_HEADERS), ...PROTOCOL_FRAMING_HEADERS,
 ])
 export const MAX_JSON_DEPTH = 16
-/** Physical byte bound on any body / JSON text decoded into a `SlotTree` (larger bodies stay opaque, unpatchable). */
+/** Physical byte bound on any body / JSON text decoded into a `SlotTree` (larger bodies stay opaque). */
 export const MAX_SLOT_BODY_BYTES = 1_048_576
 // kovo-cap: physical:SLOT_TREE_OOM_GUARD — JSON leaves indexed per SlotTree; the tail is marked `truncated`, never dropped.
 const MAX_SLOT_LEAVES = 20_000
@@ -141,11 +115,6 @@ export function isPlainObj(v: unknown): v is Record<string, unknown> {
 /** A lossless unsafe-integer lexeme (`JSON.rawJSON`) standing in for a rounded `> 2^53` number. */
 export function isRawJsonLexeme(v: unknown): boolean {
   return Boolean(v && typeof v === 'object' && RAW_JSON.isRawJSON?.(v))
-}
-
-/** Own-property write that never turns a wire `__proto__` key into a prototype mutation. */
-function defineOwn(target: Record<string, unknown>, key: string, value: unknown): void {
-  Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true })
 }
 
 function isSuperJsonEnvelope(v: unknown): v is { json: unknown; meta?: unknown } {
@@ -184,120 +153,6 @@ export function joinSlotPath(parent: string, segment: string | number): string {
 }
 
 const isScalar = (v: unknown): v is SlotValue => v === null || typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean'
-
-/** Leaf write value: an integer patched over an unsafe-integer lexeme stays a lossless JSON number. */
-function leafWriteValue(prev: unknown, next: unknown): unknown {
-  if (!isRawJsonLexeme(prev) || !RAW_JSON.rawJSON) return next
-  const text = typeof next === 'number' && Number.isInteger(next) ? String(next) : typeof next === 'string' ? next.trim() : ''
-  return isIntLexeme(text) ? RAW_JSON.rawJSON(text) : next
-}
-
-function setJsonValue(root: unknown, jsonPath: JsonPath, nextValue: unknown): unknown {
-  if (jsonPath.length === 0) return leafWriteValue(root, nextValue)
-  const [head, ...rest] = jsonPath
-  if (Array.isArray(root)) {
-    const idx = typeof head === 'number' ? head : Number(head)
-    if (!Number.isInteger(idx) || idx < 0 || idx >= root.length) {
-      throw new Error(`slot-codec: array index out of bounds at "${String(head)}"`)
-    }
-    const copy = [...root]
-    copy[idx] = setJsonValue(copy[idx], rest, nextValue)
-    return copy
-  }
-  if (isPlainObj(root)) {
-    const key = String(head)
-    if (rest.length > 0 && !hasOwn(root, key)) {
-      throw new Error(`slot-codec: missing intermediate object key "${key}"`)
-    }
-    // Own-property copies: a sibling `__proto__` key is kept verbatim and no prototype is ever mutated.
-    const copy: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(root)) defineOwn(copy, k, k === key ? setJsonValue(v, rest, nextValue) : v)
-    if (!hasOwn(root, key)) defineOwn(copy, key, setJsonValue(undefined, rest, nextValue))
-    return copy
-  }
-  throw new Error(`slot-codec: cannot traverse non-container at "${String(head)}"`)
-}
-
-export function setJsonAtPath(root: unknown, jsonPath: JsonPath, nextValue: SlotValue): unknown {
-  return setJsonValue(root, jsonPath, nextValue)
-}
-
-/** Deep, own-property clone of a parsed JSON tree (lexemes are frozen and shared). */
-function cloneJsonTree(v: unknown): unknown {
-  if (Array.isArray(v)) return v.map(cloneJsonTree)
-  if (!isPlainObj(v)) return v
-  const out: Record<string, unknown> = {}
-  for (const [k, c] of Object.entries(v)) defineOwn(out, k, cloneJsonTree(c))
-  return out
-}
-
-// SuperJSON `meta` hygiene: escaped dotted path keys (`a.b\.c` -> ['a', 'b.c']), prefix tests, pruned trees.
-const sjPath = (key: string): string[] => splitUnescapedDots(key).map(unescapeBackslashes)
-const isPathPrefix = (p: readonly string[], q: readonly string[]): boolean => p.length <= q.length && p.every((s, i) => s === q[i])
-
-/** Drop `values` annotations on (or below) the patched leaf at `rest`; ancestor annotations (`map` / `set`) stay. */
-function pruneSjValues(node: unknown, rest: readonly string[]): unknown {
-  if (rest.length === 0) return undefined
-  if (Array.isArray(node)) {
-    const kids = isPlainObj(node[1]) ? pruneSjValues(node[1], rest) : undefined
-    return kids === undefined ? [node[0]] : [node[0], kids]
-  }
-  if (!isPlainObj(node)) return node
-  const out: Record<string, unknown> = {}
-  for (const [k, child] of Object.entries(node)) {
-    const segs = sjPath(k)
-    const kept = isPathPrefix(segs, rest) ? pruneSjValues(child, rest.slice(segs.length)) : isPathPrefix(rest, segs) ? undefined : child
-    if (kept !== undefined) defineOwn(out, k, kept)
-  }
-  return Object.keys(out).length > 0 ? out : undefined
-}
-
-/**
- * SuperJSON `meta` minus every `values` annotation (`Date` / `bigint` / `undefined` ...) and every
- * `referentialEqualities` group touching the patched `json` leaf, so the server neither rejects the patched
- * value (`Invalid Date` / `BigInt` 500) nor overwrites it with a referenced sibling.
- */
-function pruneSuperJsonMeta(meta: Record<string, unknown>, rel: JsonPath): Record<string, unknown> {
-  const path = rel.map(String), out = cloneJsonTree(meta) as Record<string, unknown>
-  const refs = Array.isArray(out.referentialEqualities) ? out.referentialEqualities[1] : out.referentialEqualities
-  const keptRefs: Record<string, unknown> = {}
-  for (const [k, m] of isPlainObj(refs) ? Object.entries(refs) : []) {
-    const live = Array.isArray(m) && !isPathPrefix(sjPath(k), path)
-    const members = live ? m.filter(x => typeof x !== 'string' || !isPathPrefix(sjPath(x), path)) : []
-    if (members.length > 0) defineOwn(keptRefs, k, members)
-  }
-  const next = { values: pruneSjValues(out.values, path), referentialEqualities: Object.keys(keptRefs).length > 0 ? keptRefs : undefined }
-  for (const [k, v] of Object.entries(next)) {
-    if (hasOwn(out, k) && v === undefined) delete out[k]
-    else if (hasOwn(out, k)) defineOwn(out, k, v)
-  }
-  return out
-}
-
-/** How a JSON slot write is framed: Flight `$` escaping, SuperJSON `meta` hygiene. */
-export interface JsonSlotWriteMode {
-  readonly flight?: boolean
-  readonly superjson?: boolean
-}
-
-/**
- * Write one JSON leaf honoring its envelope: Flight model strings starting with `$` are escaped `$$` (never
- * read back as a reference), and a patched SuperJSON `json` leaf drops its conflicting `meta` annotations.
- */
-export function writeJsonSlot(root: unknown, jsonPath: JsonPath, value: SlotValue, mode: JsonSlotWriteMode = {}): unknown {
-  const v = mode.flight && typeof value === 'string' && value.startsWith('$') ? `$${value}` : value
-  let next = setJsonValue(root, jsonPath, v)
-  for (let i = 0; mode.superjson && i < jsonPath.length; i += 1) {
-    const env = jsonPath[i] === 'json' ? getJsonAtPath(next, jsonPath.slice(0, i)) : undefined
-    if (!isSuperJsonEnvelope(env)) continue
-    if (isPlainObj(env.meta)) {
-      const meta = pruneSuperJsonMeta(env.meta, jsonPath.slice(i + 1))
-      next = setJsonValue(next, [...jsonPath.slice(0, i), 'meta'], meta)
-    }
-    break
-  }
-  return next
-}
 
 export function getJsonAtPath(root: unknown, jsonPath: JsonPath): unknown {
   let cur: unknown = root
@@ -345,12 +200,6 @@ export function occurrenceSlotPath(seen: Map<string, number>, parent: string, ke
   }
   seen.set(`\u0000${path}`, 1)
   return path
-}
-
-/** Immutably rewrite one query entry (marking it dirty and `key=value` framed). */
-export function patchQueryEntry(f: WireFramingState, entryIndex: number, fn: (e: RawKeyValueEntry) => RawKeyValueEntry): FramingInput {
-  const queryEntries = f.queryEntries.map((e, i) => (i === entryIndex ? { ...fn(e), hasEquals: true, dirty: true } : e))
-  return { ...f, queryEntries, queryDirty: true }
 }
 
 export function buildJsonSubtree(
@@ -418,7 +267,7 @@ function framePart(part: MultipartPart, partIndex: number, isNextFlight: boolean
     rawHeaders: part.rawHeaders, headerSeparator: part.headerSeparator, name: partName,
     ...(part.filename !== undefined ? { filename: part.filename } : {}),
     ...(part.partContentType !== undefined ? { partContentType: part.partContentType } : {}),
-    rawBody: part.rawBody, isFile, isFlightControl, ...(jsonRoot !== undefined ? { jsonRoot } : {}), dirty: false,
+    rawBody: part.rawBody, isFile, isFlightControl, ...(jsonRoot !== undefined ? { jsonRoot } : {}),
   }
 }
 
@@ -429,17 +278,6 @@ export function decodeMultipartFraming(ct: string | undefined, body: string | un
   if (!env) return undefined
   const { boundary, eol, preamble, epilogue } = env
   return { boundary, eol, preamble, epilogue, parts: env.parts.map((part, i) => framePart(part, i, isFlight)) }
-}
-
-export function serializeMultipartEnvelope(mp: NonNullable<WireFramingState['multipart']>): string {
-  const { boundary, eol, preamble, epilogue, parts } = mp
-  let out = preamble
-  for (const part of parts) {
-    const body = part.dirty && part.jsonRoot !== undefined ? JSON.stringify(part.jsonRoot) : part.rawBody
-    out += `--${boundary}${eol}${part.rawHeaders}${part.headerSeparator}${body}${eol}`
-  }
-  out += `--${boundary}--${epilogue}`
-  return out
 }
 
 function buildMultipartPartNode(part: MultipartPartFrame, idx: number, slotPath: string, isFlight: boolean, ctx: BuildIndexCtx): SlotNode {
@@ -475,26 +313,6 @@ export function buildMultipartBody(multipart: NonNullable<FramingInput['multipar
   )
   const meta = { multipart: true, boundary: multipart.boundary, ...(isFlight ? { nextFlight: true } : {}) }
   return registerGroup(ctx, { path: 'body', name: 'body', location: 'body', kind: 'object', mutable: false, children: partChildren, meta })
-}
-
-export function patchMultipartFraming(f: WireFramingState, target: SlotTarget, slotPath: string, nextValue: SlotValue): FramingInput | null {
-  if (target.kind !== 'body_multipart_text' && target.kind !== 'body_multipart_json') return null
-  const mp = f.multipart
-  if (!mp) throw new Error(`slot-codec: missing multipart framing for "${slotPath}"`)
-  let patchPart: (p: MultipartPartFrame) => MultipartPartFrame
-  if (target.kind === 'body_multipart_text') {
-    const strVal = String(nextValue ?? '')
-    patchPart = p => ({ ...p, rawBody: strVal, dirty: true })
-  } else {
-    const origPart = mp.parts[target.partIndex]
-    if (!origPart || origPart.jsonRoot === undefined) {
-      throw new Error(`slot-codec: missing multipart JSON part for "${slotPath}"`)
-    }
-    const nextPartJson = writeJsonSlot(origPart.jsonRoot, target.jsonPath, nextValue, { flight: f.format === 'next-flight-multipart' })
-    patchPart = p => ({ ...p, jsonRoot: nextPartJson, rawBody: JSON.stringify(nextPartJson), dirty: true })
-  }
-  const nextParts = mp.parts.map((p, i) => (i === target.partIndex ? patchPart(p) : p))
-  return { ...f, multipart: { ...mp, parts: nextParts }, bodyDirty: true }
 }
 
 // ---------------------------------------------------------------------------
@@ -638,10 +456,6 @@ function isRfcImmutableHeader(name: string): boolean {
   const lower = name.trim().toLowerCase()
   return RFC_IMMUTABLE_HEADERS.has(lower) || lower.startsWith('sec-')
 }
-export function isMutableHeaderSlot(name: string, allow?: ReadonlySet<string>, cred?: ReadonlySet<string>): boolean {
-  const lower = name.trim().toLowerCase()
-  return !isRfcImmutableHeader(lower) && !cred?.has(lower) && Boolean(allow?.has(lower))
-}
 export function buildHeaderSlots(
   headers: Readonly<Record<string, string>>, allow: ReadonlySet<string> | undefined,
   cred: ReadonlySet<string> | undefined, ctx: BuildIndexCtx,
@@ -663,75 +477,4 @@ export function buildHeaderSlots(
   }
   const grp = { path: 'header', name: 'header', location: 'header' as const, kind: 'object' as const, mutable: false, children }
   return children.length === 0 ? null : registerGroup(ctx, grp)
-}
-const HEADER_SLOT_PREFIX = 'header.'
-/** Canonical slot path: header slots are case-insensitive (`header.X-Team-Id` -> `header.x-team-id`). */
-export function normalizeSlotPath(slotPath: string): string {
-  if (slotPath.slice(0, HEADER_SLOT_PREFIX.length).toLowerCase() !== HEADER_SLOT_PREFIX) return slotPath
-  return joinSlotPath('header', unescapeBackslashes(slotPath.slice(HEADER_SLOT_PREFIX.length)).trim().toLowerCase())
-}
-
-/** `$<digits>` positional segment index (`$0` -> `0`), else `undefined`. */
-const dollarIndexOf = (seg: string): string | undefined => (seg.startsWith('$') && isDigitString(seg.slice(1)) ? seg.slice(1) : undefined)
-/** Bracketed array indexes as dotted segments (`a[0].b` -> `a.0.b`); a non-numeric `[...]` stays verbatim. */
-function dotBracketIndexes(slotPath: string): string {
-  let out = ''
-  for (let i = 0; i < slotPath.length; i += 1) {
-    const digits = slotPath[i] === '[' ? leadingDigits(slotPath.slice(i + 1)) : 0
-    if (digits > 0 && slotPath[i + 1 + digits] === ']') {
-      out += `.${slotPath.slice(i + 1, i + 1 + digits)}`
-      i += digits + 1
-    } else out += slotPath[i]
-  }
-  return out
-}
-
-/**
- * Positional array-slot aliases: `body[0].surveyId` / `body.$0.surveyId` name the same JSON node as the canonical
- * `body.0.surveyId` the slot tree indexes. Aliases are only consulted when the literal path does not exist, so a JSON
- * key that really is `"$0"` / `"a[0]"` always wins (PutGet never retargets a real key).
- */
-function slotPathAliases(slotPath: string): string[] {
-  if (!slotPath.includes('[') && !slotPath.includes('$')) return []
-  const dotted = dotBracketIndexes(slotPath)
-  const numeric = dotted.split('.').map(seg => dollarIndexOf(seg) ?? seg).join('.')
-  return [...new Set([dotted, numeric])].filter(p => p !== slotPath)
-}
-
-/** Resolve a caller-supplied slot path to the tree's canonical node path (exact first, then positional aliases). */
-export function resolveSlotPath(tree: SlotTree, slotPath: string): string {
-  if (tree.nodes.has(slotPath) || tree.framing.targets.has(slotPath)) return slotPath
-  for (const alias of slotPathAliases(slotPath)) {
-    if (tree.nodes.has(alias) || tree.framing.targets.has(alias)) return alias
-  }
-  return slotPath
-}
-export function isImmutableProtocolControlSlot(tree: SlotTree, rawSlotPath: string): boolean {
-  const slotPath = normalizeSlotPath(rawSlotPath)
-  const existing = tree.nodes.get(slotPath)
-  if (existing && (!existing.mutable || existing.meta?.protocolControl === true || existing.meta?.flightControlPart === true)) return true
-  if (slotPath.startsWith('header.')) {
-    const name = unescapeBackslashes(slotPath.slice(7))
-    return !isMutableHeaderSlot(name, tree.framing.allowHeaderNames, tree.framing.credentialHeaders)
-  }
-  const parts = slotPath.split('.')
-  const key = parts.length === 2 ? parts[1] : parts.length === 3 && isDigitString(parts[1] ?? '') ? parts[2] : ''
-  const isRpcCtrl = tree.format === 'jsonrpc' && Object.hasOwn(JSONRPC_CONTROL_KEYS, key ?? '')
-  const isGqlCtrl = tree.format === 'graphql-json' && Object.hasOwn(GQL_CONTROL_KEYS, key ?? '')
-  if (isRpcCtrl || isGqlCtrl) return true
-  return (tree.format === 'trpc-superjson' || tree.format === 'trpc-batch') && parts[parts.length - 1] === 'meta' && !existing?.mutable
-}
-
-/** Re-join raw query / form entries verbatim (`k=v` keeps its original bytes, a bare `k` stays bare). */
-export function serializeRawKvList(entries: readonly RawKeyValueEntry[]): string {
-  return entries.map(e => (e.hasEquals ? `${e.rawKey}=${e.rawValue}` : e.rawKey)).join('&')
-}
-
-/** Rewrite an existing `Content-Length` to the re-encoded body's byte length (dropped when the body is gone). */
-export function updateContentLengthHeader(headers: Readonly<Record<string, string>>, body: string | undefined): Record<string, string> {
-  const out: Record<string, string> = { ...headers }
-  const clKey = Object.keys(out).find(k => k.toLowerCase() === 'content-length')
-  if (clKey && body === undefined) delete out[clKey]
-  else if (clKey) out[clKey] = String(new TextEncoder().encode(body ?? '').byteLength)
-  return out
 }

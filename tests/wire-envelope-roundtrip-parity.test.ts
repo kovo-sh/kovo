@@ -1,14 +1,13 @@
 // @kernel
 /**
- * Wire-envelope round-trip parity: the Operation IR (`decodeProtocolRequest`, confirmation-kernel) and the bidirectional
- * slot codec (`decodeWireEnvelope` / `encodeWireEnvelope`) decode `multipart/*` through ONE RFC 2046 envelope decoder
- * (`decodeMultipartEnvelope`, `protocol/codecs/rest.ts`).
+ * Wire-envelope decode parity: the Operation IR (`decodeProtocolRequest`, confirmation-kernel) and the slot codec
+ * (`decodeWireEnvelope`) decode `multipart/*` through ONE RFC 2046 envelope decoder (`decodeMultipartEnvelope`,
+ * `protocol/codecs/rest.ts`).
  *
- *  - Seeded property: `encode(decode(x)) === x` byte-exact across REST JSON, form-urlencoded, multipart (CRLF / LF,
- *    quoted / unquoted boundary, file + JSON parts, preamble / epilogue), GraphQL, tRPC, Next.js Server Action and
- *    Engine.IO polling; the IR decode of the re-encoded request equals the IR decode of the original.
- *  - Parity: every named multipart field the kernel decodes is exactly the part set the slot codec frames, and a slot-codec
- *    patch is read back by the kernel (one parser, never two).
+ *  - Seeded property across REST JSON, form-urlencoded, multipart (CRLF / LF, quoted / unquoted boundary, file + JSON
+ *    parts, preamble / epilogue), GraphQL, tRPC, Next.js Server Action and Engine.IO polling: the slot decode keeps the
+ *    request line verbatim and the IR names the transport.
+ *  - Parity: every named multipart field the kernel decodes is exactly the part set the slot codec frames.
  *  - Clean-twin FP pins: epilogue / boundary-lookalike / unterminated / body-inferred-boundary smuggling never adds kernel
  *    args or a multiplexed operation id; a 2xx error envelope (non-English text included) is never `ok`.
  */
@@ -21,12 +20,7 @@ import {
   decodeRequestArgsMeta,
   type ProtocolRequestInput,
 } from '../src/server/protocol/operation-ir.ts'
-import {
-  decodeWireEnvelope,
-  encodeWireEnvelope,
-  patchWireSlot,
-  type WireEnvelopeInput,
-} from '../src/server/protocol/slot-codec.ts'
+import { decodeWireEnvelope, type WireEnvelopeInput } from '../src/server/protocol/slot-codec.ts'
 import { mulberry32, pick } from './kernel-prop/generators.ts'
 
 const ORIGIN = 'http://127.0.0.1:1'
@@ -216,29 +210,15 @@ const irInput = (req: WireEnvelopeInput): ProtocolRequestInput => ({
   ...(req.body !== undefined ? { body: req.body } : {}),
 })
 
-describe('wire envelope: encode(decode(x)) === x across transports (seeded property)', () => {
+describe('wire envelope: one decode reading across transports (seeded property)', () => {
   const rng = mulberry32(SEED)
   for (const family of FAMILIES) {
-    test(`${family}: GetPut is byte-exact and the IR decode is stable across the round trip`, () => {
+    test(`${family}: the slot decode keeps the request line and the IR names its transport`, () => {
       for (let i = 0; i < 40; i += 1) {
         const req = randomRequest(rng, family)
-        const tree = decodeWireEnvelope(req)
-        const out = encodeWireEnvelope(tree)
-        assert.equal(out.path, req.path, `${family}#${i} path`)
-        assert.equal(out.body, req.body, `${family}#${i} body`)
-        for (const [k, v] of Object.entries(req.headers ?? {}))
-          assert.equal(out.headers[k], v, `${family}#${i} header ${k}`)
-        const before = decodeProtocolRequest(irInput(req))
-        const after = decodeProtocolRequest(
-          irInput({
-            ...req,
-            path: out.path,
-            headers: out.headers,
-            ...(out.body !== undefined ? { body: out.body } : {}),
-          }),
-        )
-        assert.deepEqual(after, before, `${family}#${i} IR drift`)
-        assert.equal(before.transport, EXPECTED_TRANSPORT[family], `${family}#${i} transport`)
+        assert.equal(decodeWireEnvelope(req).path, req.path, `${family}#${i} path`)
+        const ir = decodeProtocolRequest(irInput(req))
+        assert.equal(ir.transport, EXPECTED_TRANSPORT[family], `${family}#${i} transport`)
       }
     })
   }
@@ -269,31 +249,6 @@ describe('wire envelope: encode(decode(x)) === x across transports (seeded prope
     }
   })
 
-  test('multipart: a slot-codec text-part patch is read back by the kernel decode', () => {
-    const s: MultipartSpec = {
-      boundary: 'kovoPatchB',
-      quoted: false,
-      eol: '\r\n',
-      preamble: '',
-      epilogue: '\r\n',
-      parts: [
-        { name: 'note', value: 'before' },
-        { name: 'doc', value: 'bytes', filename: 'd.txt' },
-      ],
-    }
-    const req: WireEnvelopeInput = {
-      method: 'POST',
-      path: '/upload',
-      headers: { 'content-type': multipartCt(s) },
-      body: multipartBody(s),
-    }
-    const out = encodeWireEnvelope(patchWireSlot(decodeWireEnvelope(req), 'body.note', 'after'))
-    const ir = decodeProtocolRequest(
-      irInput({ ...req, ...(out.body !== undefined ? { body: out.body } : {}) }),
-    )
-    assert.equal(ir.args.note, 'after')
-    assert.equal(ir.args.doc, 'bytes')
-  })
 })
 
 describe('wire envelope: multipart smuggling never adds kernel args or a multiplexed operation (clean-twin FP pins)', () => {
