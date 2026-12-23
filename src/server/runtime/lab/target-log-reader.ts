@@ -11,10 +11,11 @@
  *     answer withholds every line (`read_error`), never a weaker redaction;
  *   - SQL: those lab DB logins upgraded to admin (`resolveAdminDbConnection`) arm the engine's
  *     own statement log on the first SQL read and restore it on `dispose()`:
- *       Postgres `ALTER SYSTEM SET log_statement = 'all'` + `pg_reload_conf()` (two execs), read from the DB
+ *       Postgres `ALTER SYSTEM SET log_statement = 'all'` + `pg_reload_conf()` (prior system value saved), read from the DB
  *       container's stderr; Kovo's own sessions run `PGAPPNAME=kovo` with `log_statement = 'none'`;
  *       MySQL / MariaDB `SET GLOBAL log_output = 'TABLE'` + `general_log = ON` (prior values saved), read from
- *       `mysql.general_log` under `sql_log_off = 1` (Kovo's reads are never logged), restored and truncated on dispose;
+ *       `mysql.general_log` under `sql_log_off = 1` (Kovo's reads are never logged), restored on dispose (and truncated,
+ *       unless the server already logged to tables);
  *       SQLite has no server query log (`sqlite_no_server_query_log`).
  *     The restore owed is recorded BEFORE the arm statement runs (write-ahead), so a half-armed engine is restored too.
  * Fail closed: no sanitizer is `sanitizer_unavailable`, no resolvable target `no_lab_target`, a timed-out engine call
@@ -54,6 +55,16 @@ import {
   type TargetLogSecretSources,
 } from './log-sanitizer.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
+import {
+  PRIOR_MYSQL_GENERAL_LOG_SQL,
+  PRIOR_PG_LOG_STATEMENT_SQL,
+  parsePriorMysqlGeneralLog,
+  parsePriorPgLogStatement,
+  restoreMysqlGeneralLogSql,
+  restorePgLogStatementSql,
+  type PriorMysqlGeneralLog,
+  type PriorPgLogStatement,
+} from './target-log-prior-state.ts'
 
 export type { TargetLogReaderPort }
 
@@ -415,13 +426,17 @@ type MysqlConn = ServerConn & { readonly engine: 'mysql' | 'mariadb' }
 
 /** What `dispose()` owes one DB container (recorded before its arm statement runs). */
 type ArmedSqlLog =
-  | { readonly kind: 'postgres'; readonly conn: ServerConn; readonly armedAtNs: bigint }
+  | {
+      readonly kind: 'postgres'
+      readonly conn: ServerConn
+      readonly armedAtNs: bigint
+      readonly prior: PriorPgLogStatement
+    }
   | {
       readonly kind: 'mysql'
       readonly conn: MysqlConn
       readonly armedAtNs: bigint
-      readonly priorGeneralLog: '0' | '1'
-      readonly priorLogOutput: string
+      readonly prior: PriorMysqlGeneralLog
     }
 
 function authEnv(conn: ServerConn, envName: string): string[] {
@@ -471,11 +486,6 @@ async function mysqlArgv(
     `--database=${conn.database}`,
     `--execute=SET SESSION sql_log_off = 1; ${sql}`,
   ]
-}
-
-/** `log_output` is a comma list of `FILE` / `TABLE` / `NONE` (its grammar; anything else refuses the arm). */
-function isLogOutputValue(value: string): boolean {
-  return value.split(',').every(t => t === 'FILE' || t === 'TABLE' || t === 'NONE')
 }
 
 // ------------------------------------------------------------------------------------------------ reader
@@ -564,35 +574,26 @@ export function createTargetLogReader(input: TargetLogReaderInput): TargetLogRea
       .split('\n')
     if (shown.at(-1)?.trim() !== 'off')
       return { status: 'unavailable', reason: 'postgres_logging_collector_on' }
-    armed.set(conn.container, { kind: 'postgres', conn, armedAtNs: BigInt(Date.now()) * NS_PER_MS })
+    const prior = parsePriorPgLogStatement(
+      await run(exec, psqlArgv(conn, PRIOR_PG_LOG_STATEMENT_SQL), signal),
+    )
+    if (prior === null) return { status: 'unavailable', reason: 'postgres_log_settings_unreadable' }
+    const armedAtNs = BigInt(Date.now()) * NS_PER_MS
+    armed.set(conn.container, { kind: 'postgres', conn, armedAtNs, prior })
     await run(exec, psqlArgv(conn, "ALTER SYSTEM SET log_statement = 'all'"), signal)
     await run(exec, psqlArgv(conn, 'SELECT pg_reload_conf()'), signal)
     return null
   }
 
   const armMysql = async (conn: MysqlConn, signal: AbortSignal): Promise<SqlStatus | null> => {
-    const prior = (
-      await run(
-        exec,
-        await mysqlArgv(exec, conn, 'SELECT @@GLOBAL.general_log, @@GLOBAL.log_output', signal),
-        signal,
-      )
-    )
-      .trim()
-      .split('\t')
-    const [generalLog, logOutput] = prior
-    if (
-      (generalLog !== '0' && generalLog !== '1') ||
-      logOutput === undefined ||
-      !isLogOutputValue(logOutput)
-    )
-      return { status: 'unavailable', reason: 'mysql_log_settings_unreadable' }
+    const priorArgv = await mysqlArgv(exec, conn, PRIOR_MYSQL_GENERAL_LOG_SQL, signal)
+    const prior = parsePriorMysqlGeneralLog(await run(exec, priorArgv, signal))
+    if (prior === null) return { status: 'unavailable', reason: 'mysql_log_settings_unreadable' }
     armed.set(conn.container, {
       kind: 'mysql',
       conn,
       armedAtNs: BigInt(Date.now()) * NS_PER_MS,
-      priorGeneralLog: generalLog,
-      priorLogOutput: logOutput,
+      prior,
     })
     await run(
       exec,
@@ -741,12 +742,10 @@ export function createTargetLogReader(input: TargetLogReaderInput): TargetLogRea
       const signal = AbortSignal.timeout(TARGET_LOG_READ_TIMEOUT_MS)
       try {
         if (log.kind === 'postgres') {
-          await run(exec, psqlArgv(log.conn, 'ALTER SYSTEM RESET log_statement'), signal)
+          await run(exec, psqlArgv(log.conn, restorePgLogStatementSql(log.prior)), signal)
           await run(exec, psqlArgv(log.conn, 'SELECT pg_reload_conf()'), signal)
         } else {
-          const restore =
-            `SET GLOBAL general_log = ${log.priorGeneralLog}; ` +
-            `SET GLOBAL log_output = '${log.priorLogOutput}'; TRUNCATE TABLE mysql.general_log`
+          const restore = restoreMysqlGeneralLogSql(log.prior)
           await run(exec, await mysqlArgv(exec, log.conn, restore, signal), signal)
         }
         armed.delete(container)

@@ -105,6 +105,8 @@ export interface AttachForkTemplate {
   readonly tmpfs: readonly AttachTmpfsMount[]
   readonly networks: readonly string[]
   readonly internalPort: number
+  /** The attached origin's scheme: the ingress relay forwards bytes unchanged, so a fork serves the same one. */
+  readonly originScheme: 'http' | 'https'
 }
 
 /**

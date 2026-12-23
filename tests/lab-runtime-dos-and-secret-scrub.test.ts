@@ -380,6 +380,7 @@ describe('attach fork argv: cgroup limits and no shared live mount', () => {
     tmpfs: [{ target: '/tmp', options: ['rw', 'size=64m', 'nosuid', 'nodev'] }],
     networks: ['app-a_default'],
     internalPort: 3000,
+    originScheme: 'http',
   }
   const build = (
     env: NodeJS.ProcessEnv,

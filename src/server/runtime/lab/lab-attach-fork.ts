@@ -446,6 +446,7 @@ export class LabAttachForkRouter {
       tmpfs,
       networks: Object.keys(asRecord(settings.Networks)),
       internalPort,
+      originScheme: url.protocol === 'https:' ? 'https' : 'http',
     }
   }
 
@@ -712,7 +713,7 @@ export class LabAttachForkRouter {
       writeAheadAttachFork(supervisor, runId, { kind: 'container', name: containerName })
       named = true
       await this.#deps.exec.run(argv, signal)
-      const { internalPort } = started.template
+      const { internalPort, originScheme } = started.template
       const relay = {
         runId,
         liveNetwork: started.network,
@@ -730,7 +731,7 @@ export class LabAttachForkRouter {
         connections = stagedConnection === null ? db.handle.connections : [stagedConnection]
       }
       const port = await this.#publishedPort(published, internalPort, signal)
-      const origin = `http://127.0.0.1:${port}`
+      const origin = `${originScheme}://127.0.0.1:${port}`
       const { healthPath } = started
       const health = { origin, healthPath, timeoutMs: this.#deps.healthTimeoutMs, containerName }
       await waitForForkHealthOrExit(this.#docker, health, signal)

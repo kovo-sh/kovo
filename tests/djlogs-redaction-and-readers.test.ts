@@ -37,6 +37,7 @@ import {
   type TargetLogEngine,
   type TargetLogFacts,
 } from '../src/server/runtime/lab/target-log-reader.ts'
+import { PRIOR_PG_LOG_STATEMENT_SQL } from '../src/server/runtime/lab/target-log-prior-state.ts'
 import { createLoopbackLogRing } from './helpers/loopback-log-ring.ts'
 
 const PASSWORD = "Pa'ss-w0rd-Alpha-9137"
@@ -548,6 +549,7 @@ describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
       psql.map(c => c.at(-1)),
       [
         '--command=SHOW logging_collector',
+        `--command=${PRIOR_PG_LOG_STATEMENT_SQL}`,
         "--command=ALTER SYSTEM SET log_statement = 'all'",
         '--command=SELECT pg_reload_conf()',
       ],

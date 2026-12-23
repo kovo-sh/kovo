@@ -217,6 +217,7 @@ export function pgForkEngine(input: {
       return `${input.authid ?? 't'}\n`
     if (verb === 'exec' && argv.includes('cat') && target === PG_FORK_ENGINE_HBA_FILE)
       return input.hba ?? PG_FORK_ENGINE_HBA
+    if (verb === 'exec' && target === '/proc/1/cmdline') return 'postgres\u0000'
     if (verb === 'volume' && sub === 'inspect') {
       const doc = input.volumes?.[target] ?? {
         Name: target,
