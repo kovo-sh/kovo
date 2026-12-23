@@ -123,6 +123,8 @@ interface Fixture {
   readonly order?: 'twin_first' | 'twin_late'
   readonly outsiderStatus?: number
   readonly anonStatus?: number
+  /** Uncited exchanges recorded between the owner's re-read and the probe (R3-05 a5a9 early reads). */
+  readonly early?: readonly Raw[]
   /** Exchanges recorded between the probe and the owner's `C1` readback (declared as other writes). */
   readonly between?: readonly Raw[]
   readonly probeField?: SmallDomainTransitionEffect['probeField']
@@ -158,7 +160,8 @@ function cascade(f: Fixture = {}): CausalProofEvaluation {
     f.after ?? readTask('t-1', 404),
     f.twinAfter ?? readTask('t-2', 200, 'p-2'),
   ]
-  const raws = [...creates, ...Object.values(named), ...tail]
+  const { probe: probeRaw, ...controls } = named
+  const raws = [...creates, ...Object.values(controls), ...(f.early ?? []), probeRaw, ...tail]
   const exchanges = withPeerSelfSuccess(
     raws.map((r, i) => ({
       origin: ORIGIN,
@@ -180,7 +183,7 @@ function cascade(f: Fixture = {}): CausalProofEvaluation {
   })
   const at = (i: number): CustodyArm => arms[i]!
   const [p2, c2, p1, c1] = f.order === 'twin_late' ? [2, 3, 0, 1] : [0, 1, 2, 3]
-  const [before, anon, outsider, reRead, probeAt] = [4, 5, 6, 7, 8]
+  const [before, anon, outsider, reRead, probeAt] = [4, 5, 6, 7, 8 + (f.early ?? []).length]
   const n = arms.length
   const betweenIds = facts.slice(probeAt + 2, n - 2).map(x => x.exchangeId)
   const effect: SmallDomainTransitionEffect = {
@@ -470,5 +473,18 @@ describe('Track 3 linked cascade delete through the id-addressed sealer', () => 
   })
   test('clean twin: the sealed twin read is also 404', () => {
     assert.equal(why(sealed({ twinAfter: readTask('t-2', 404) })), 'linked_twin_not_intact')
+  })
+})
+
+describe('R3-05 a5a9: the dependent child already gone before the probe (afterServedBeforeProbe)', () => {
+  test("FP: the owner's exact C1 readback request reads a credited 404 after the re-read, before the probe", () => {
+    assert.equal(rejectedWhy(cascade({ early: [readTask('t-1', 404)] })), 'effect_precedes_probe')
+  })
+  test('TP: the same uncited owner read of C1 before the probe still serves it linked to P1', () => {
+    assert.equal(cascade({ early: [readTask('t-1', 200, 'p-1')] }).ok, true)
+  })
+  test("TP: another principal's 404 of C1 before the probe is a denial, never an absence", () => {
+    const peer = { ...readTask('t-1', 404), requestHeaders: plane('outsider') }
+    assert.equal(cascade({ early: [peer] }).ok, true)
   })
 })

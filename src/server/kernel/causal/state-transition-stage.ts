@@ -24,7 +24,7 @@ import {
 } from './transition-value.ts'
 import { dischargeNegControl, mintPrgAcceptance } from './neg-control.ts'
 import { judgeLinkedExistence } from './linked-existence.ts'
-import { judgeRehomeMove } from './rehome-collection-value.ts'
+import { judgeRehomeMove, rehomeAfterShown } from './rehome-collection-value.ts'
 import { calibrationCustodyMiss } from './calibrated-submitter-custody.ts'
 import { codecDocumentOf, domTextRead, ownerRead } from './sealed-owner-read.ts'
 import {
@@ -38,7 +38,8 @@ import { sameLeaf } from './delta-witness.ts'
 import { restActionReadbackUnbound } from './rest-action-binding.ts'
 import { readFormBodyField } from './form-request-body.ts'
 import { jsonDocument, uniqueProbeValueLeaf } from './small-domain-diff.ts'
-import { exactResourceKey } from '../support/resource-identity.ts'
+import { basePath, exactResourceKey, queryValues } from '../support/resource-identity.ts'
+import { decodeComponentOrNull } from '../wire-leaves.ts'
 import {
   controlWitnessArms,
   addressedProbe,
@@ -300,10 +301,11 @@ const SAME_READ = need({ kind: 'same', a: 'read', b: 'readback', axis: ROUND_REQ
  * wholly before the probe was sent and not provably before the owner's last pre-probe read (the re-read, else the
  * baseline). Any method counts (a "safe" `GET` may flip state), so the observed transition was on the wire before the
  * probe and nothing the probe did explains it. Per target: a `field` reads the after leaf in a whole document binding
- * the entity; (`c60-0702bc9c75`) an `html_dom_text` reads the after text at its one element `id` on a page of the
- * readback's byte-exact resource key (`domTextRead`, `exactResourceKey`); a self `existence` reads a credited `404` on
- * the readback's exact request (`ROUND_REQUEST`: another principal's `404` is a denial, never an absence). A dependent
- * `existence` and a `rehome` are judged on their own sealed arms (`judgeLinkedExistence`, `judgeRehomeMove`).
+ * the entity; (`c60-0702bc9c75`) an `html_dom_text` reads the after text at its one element `id` on a page that may
+ * alias the readback's (`mayAliasPage`), or (fail closed) may be served there without a decidable reading; a self or
+ * (a5a9) dependent `existence` reads a credited `404` on the readback's exact request (`ROUND_REQUEST`: another
+ * principal's `404` is a denial, never an absence); (a5a9) a `rehome` reads its move's after state
+ * (`rehomeAfterShown`: the prober's container at `containerPath`, the owner denied, a listing without the entity).
  */
 function afterServedBeforeProbe(
   p: FactEvidenceProjection,
@@ -356,27 +358,71 @@ function earlyAfterRead(
     }
     case 'html_dom_text': {
       const flipped = domTextRead(p, e.ownerAfter, t.id)
-      if (flipped.kind !== 'served' || flipped.reading.kind !== 'text') return null
+      // Fail closed: an unreadable after text vetoes every early read (the value layer never confirms one).
+      if (flipped.kind !== 'served' || flipped.reading.kind !== 'text') return () => true
       const text = flipped.reading.value
-      const page = exactResourceKey({ pathAndQuery: e.ownerAfter.fact.pathAndQuery })
+      const page = e.ownerAfter.fact.pathAndQuery
       return arm => {
-        if (exactResourceKey({ pathAndQuery: arm.fact.pathAndQuery }) !== page) return false
+        if (!mayAliasPage(page, arm.fact.pathAndQuery)) return false
         const read = domTextRead(p, arm, t.id)
-        return read.kind === 'served' && read.reading.kind === 'text' && read.reading.value === text
+        if (read.kind === 'served' && read.reading.kind === 'text')
+          return read.reading.value === text
+        // a5a9: a page that may be served there with no decidable reading (truncated, duplicate id) may show it.
+        return !(read.kind === 'served' && read.reading.kind === 'absent') && mayServe(p, arm)
       }
     }
     case 'existence':
-      if (t.link !== undefined || after.kind !== 'absent') return null
+      // a5a9: a dependent child's absence is the same credited `404` on the readback's exact request.
+      if (after.kind !== 'absent') return null
       return arm => {
         const arms = { read: arm.fact.exchangeId, readback: e.ownerAfter.fact.exchangeId }
         if (!evaluateObligationTree(SAME_READ, p.view, { arms, groups: {} }).ok) return false
         return ownerRead(p, arm).kind === 'absent'
       }
     case 'rehome':
-      return null
+      return rehomeAfterShown(p, e, t.move)
     default:
       return assertNeverTarget(t)
   }
+}
+
+/** Veto polarity: the arm's outcome may be a served page (any `ok`, an unsealed or ambiguous one included). */
+function mayServe(p: FactEvidenceProjection, arm: CustodyArm): boolean {
+  const o = foldSealedOutcome(p.view, arm.ref)
+  return outcomeAdmits(o, 'ok', 'veto') && !(o.kind === 'ok' && o.payload === 'empty')
+}
+
+/** A base path percent-decoded once with a trailing slash folded (`null`: a malformed escape). */
+function pagePath(pq: string): string | null {
+  const path = decodeComponentOrNull(basePath(pq))
+  return path !== null && path.length > 1 && path.endsWith('/') ? path.slice(0, -1) : path
+}
+
+/**
+ * a5a9 (veto polarity): request target `b` may address the page `a` names: the byte-exact resource key, else the same
+ * decoded base path whose query carries every key of `a`'s (alias-folded: case, `_`, `-`) with an intersecting decoded
+ * value; an undecodable path or query matches (fail closed). Extra keys (a cache buster) never split the page.
+ */
+function mayAliasPage(a: string, b: string): boolean {
+  if (exactResourceKey({ pathAndQuery: a }) === exactResourceKey({ pathAndQuery: b })) return true
+  const [pa, pb] = [pagePath(a), pagePath(b)]
+  if (pa !== null && pb !== null && pa !== pb) return false
+  const [x, y] = [foldedQuery(a), foldedQuery(b)]
+  if (x === null || y === null || pa === null || pb === null) return true
+  for (const [k, vs] of x) if (!vs.some(v => (y.get(k) ?? []).includes(v))) return false
+  return true
+}
+
+/** The decoded query values under alias-folded keys (`null`: an undecodable query). */
+function foldedQuery(pq: string): ReadonlyMap<string, readonly string[]> | null {
+  const q = queryValues(pq)
+  if (q === null) return null
+  const out = new Map<string, string[]>()
+  for (const [k, vs] of q) {
+    const key = k.toLowerCase().replaceAll('_', '').replaceAll('-', '')
+    out.set(key, [...(out.get(key) ?? []), ...vs])
+  }
+  return out
 }
 
 function assertNeverTarget(t: never): never {

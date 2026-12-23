@@ -39,6 +39,10 @@ import {
 } from '../../support/typed-outcome.ts'
 import { browserSinkGate, type BrowserSinkCustody } from '../adapters/browser-exec-parity.ts'
 import { decodeComponentOrNull } from '../../wire-leaves.ts'
+import {
+  canonicalizeReflectionText,
+  threeAlignmentBase64Cores,
+} from '../../fact-graph/text-codecs.ts'
 import { foldStatus, outcomeIsOk } from '../../support/typed-outcome.ts'
 import { requestCarries, served } from './read-disclosure-effect.ts'
 import {
@@ -165,16 +169,72 @@ function spellsCharRef(t: string): boolean {
   return false
 }
 
-/** A request plane (raw or percent-decoded) spells an escape the kernel never decodes: it may carry any needle. */
-function requestEscapeOpaque(p: FactEvidenceProjection, arm: CustodyArm): boolean {
+const isHex = (c: number): boolean =>
+  (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102)
+
+/**
+ * CSS Syntax 4.3.7 escapes decoded (a backslash + 1-6 hex digits + one optional whitespace, else a backslash + the char
+ * itself), the way a stored style sheet / attribute renders them; an escaped newline or a trailing backslash stays verbatim.
+ */
+function cssUnescaped(t: string): string {
+  let out = ''
+  for (let i = 0; i < t.length; i += 1) {
+    const next = t[i + 1]
+    if (t[i] !== '\\' || next === undefined || next === '\n') {
+      out += t[i]
+      continue
+    }
+    let j = i + 1
+    while (j < t.length && j < i + 7 && isHex(t.charCodeAt(j))) j += 1
+    if (j === i + 1) {
+      out += next
+      i += 1
+      continue
+    }
+    const cp = Number.parseInt(t.slice(i + 1, j), 16)
+    out +=
+      cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)
+        ? '\uFFFD'
+        : String.fromCodePoint(cp)
+    i = t[j] === ' ' || t[j] === '\t' || t[j] === '\n' ? j : j - 1
+  }
+  return out
+}
+
+/**
+ * A request plane (raw or percent-decoded) spells an escape the kernel never decodes (a JS `\u` / `\x`, an HTML
+ * character reference: it may carry any needle), or carries `nonce` under a codec the browser or the app may decode on
+ * render (a5a9): a CSS escape, a Base64 / Base64URL spelling at any byte alignment, or a percent encoding nested past
+ * one decode (`%2541`; a malformed escape or a still-encoded fixpoint fails closed).
+ */
+function requestEscapeOpaque(p: FactEvidenceProjection, arm: CustodyArm, nonce: string): boolean {
   const planes = [arm.fact.pathAndQuery, ...Object.values(arm.fact.requestHeaders)]
   const body = p.view.rawBodyText(arm.ref, 'request')
   if (!('kind' in body)) planes.push(p.view.read(body))
-  return planes.some(raw =>
-    [raw, raw.includes('%') ? decodeComponentOrNull(raw) : raw].some(
-      t => t === null || t.includes('\\u') || spellsCharRef(t),
-    ),
-  )
+  const cores = threeAlignmentBase64Cores(nonce)
+  return planes.some(raw => {
+    const once = raw.includes('%') ? decodeComponentOrNull(raw) : raw
+    if (once === null) return true
+    const nested = canonicalizeReflectionText(raw)
+    if (nested.malformed || nested.text.includes(nonce) || spellsPercentEscape(nested.text))
+      return true
+    // The nested decode also unescapes a JSON string body (a JSON `\\` reads `\`), where a CSS escape is spelled.
+    return [raw, once, nested.text].some(
+      t =>
+        t.includes('\\u') ||
+        t.includes('\\x') ||
+        spellsCharRef(t) ||
+        cssUnescaped(t).includes(nonce) ||
+        cores.some(c => t.includes(c)),
+    )
+  })
+}
+
+/** A well-formed `%XX` escape still spelled after the nested decode (an encoding deeper than it unwinds). */
+function spellsPercentEscape(t: string): boolean {
+  for (let i = t.indexOf('%'); i !== -1; i = t.indexOf('%', i + 1))
+    if (isHex(t.charCodeAt(i + 1)) && isHex(t.charCodeAt(i + 2))) return true
+  return false
 }
 
 /**
@@ -197,7 +257,7 @@ function nonceDeliveredOffProbe(
     if (write !== null && fact.exchangeId === write.fact.exchangeId) return false
     const arm = p.arm(fact)
     if (arm === null) return true
-    if (requestCarries(p, arm, nonce) === false && !requestEscapeOpaque(p, arm)) return false
+    if (requestCarries(p, arm, nonce) === false && !requestEscapeOpaque(p, arm, nonce)) return false
     const op = p.view.decodedOperation(arm.ref)
     const laterRead = op.ok && op.value.isReadOperation
     return !(laterRead && p.view.order(probe.ref, arm.ref) === 'before')
@@ -249,7 +309,11 @@ function storedViewGate(
   if (c.mint.mintedByHost !== true)
     return miss('causal_effect_unwitnessed', 'stored_nonce_not_host_minted')
   if (!writeCommitted(p, write)) return miss('causal_effect_unwitnessed', 'stored_write_unserved')
-  if (requestCarries(p, probe, c.mint.nonce) !== false)
+  // a5a9: a render request spelling an escape may carry the nonce (a reflection, never the stored copy).
+  if (
+    requestCarries(p, probe, c.mint.nonce) !== false ||
+    requestEscapeOpaque(p, probe, c.mint.nonce)
+  )
     return miss('causal_effect_unwitnessed', 'stored_render_carries_payload')
   const ids = { probe: probe.fact.exchangeId, twin: twin.fact.exchangeId }
   const arms = { ...ids, write: write.fact.exchangeId }
@@ -378,7 +442,7 @@ function deliveryGate(
       return soleDelivery(p, probe, nonce, null)
     case 'cross_origin_message':
       // The receiving frame's own load (target, `Referer`, body) never carried it: only the message did.
-      if (requestCarries(p, probe, nonce) !== false || requestEscapeOpaque(p, probe))
+      if (requestCarries(p, probe, nonce) !== false || requestEscapeOpaque(p, probe, nonce))
         return miss('causal_effect_unwitnessed', 'message_probe_load_carries_nonce')
       return soleDelivery(p, probe, nonce, null)
     default:
