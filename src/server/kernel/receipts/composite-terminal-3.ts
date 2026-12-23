@@ -50,7 +50,6 @@ import {
   canonicalTenantOf,
   extractScopedForeignPathInfo,
   nonAuthQueryPairs,
-  isScopeQueryKey,
   EPHEMERAL_HANDLE_KEY_RE,
   type MixedDualReadbackAuditContext,
   type HostOrdered,
@@ -185,7 +184,6 @@ export function bindsAcrossEphemeralQuery(
         nv = v.toLowerCase()
       return (
         Boolean(nv) &&
-        !isScopeQueryKey(nk) &&
         !known.has(nv) &&
         !known.has(canon(nv)) &&
         EPHEMERAL_HANDLE_KEY_RE.test(nk) &&
