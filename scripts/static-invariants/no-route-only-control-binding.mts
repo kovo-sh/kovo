@@ -104,7 +104,10 @@ function containsRouteRead(n: ts.Node): boolean {
 }
 
 /** Local names bound to a route-shape key, and local names bound to a collection of route-shape keys. */
-function routeLocals(sf: ts.SourceFile): { readonly keys: Set<string>; readonly sets: Set<string> } {
+function routeLocals(sf: ts.SourceFile): {
+  readonly keys: Set<string>
+  readonly sets: Set<string>
+} {
   const keys = new Set<string>(),
     sets = new Set<string>()
   const visit = (n: ts.Node): void => {

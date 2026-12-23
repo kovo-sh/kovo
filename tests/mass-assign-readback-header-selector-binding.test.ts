@@ -381,7 +381,11 @@ const get = (id: string, arm: 'probe' | 'control', status: number, path: string,
   }) as S
 
 /** The Mode B shape of `composite-mode-b-prechain-host-order.test.ts`, with the pre-chain control overridable. */
-function modeB(pre: Partial<ImpactStep>, terminal: Partial<ImpactStep> = {}, rb: Partial<ImpactStep> = {}) {
+function modeB(
+  pre: Partial<ImpactStep>,
+  terminal: Partial<ImpactStep> = {},
+  rb: Partial<ImpactStep> = {},
+) {
   const entries = [
     ex(get('vault_ctl', 'control', 403, VAULT, { error: 'forbidden' }), 850),
     ex({ ...get('pre_ctl', 'control', 403, ROLES), ...pre } as S, 900),
@@ -510,7 +514,10 @@ describe('G1: a selector cookie or credential-class header on the credential pla
   it('sameTargetExceptValue rejects an added, dropped or swapped selector cookie on every kind', () => {
     const p = withCookie('sid=s-1')
     const added = withCookie('sid=s-1; current_org=org-b')
-    const swapped = [withCookie('sid=s-1; current_org=org-a'), withCookie('sid=s-2; current_org=org-b')]
+    const swapped = [
+      withCookie('sid=s-1; current_org=org-a'),
+      withCookie('sid=s-2; current_org=org-b'),
+    ]
     for (const varied of [NONE, ONE, ANY_OP, OTHER_BODY]) {
       assert.equal(sameTargetExceptValue(p, added, varied), false, JSON.stringify(varied))
       assert.equal(sameTargetExceptValue(added, p, varied), false, JSON.stringify(varied))
@@ -529,7 +536,12 @@ describe('G1: a selector cookie or credential-class header on the credential pla
   it('authority_twin_mass_assign: an after-readback adding current_org=org-b does not confirm', () => {
     const cookie = (c: string) => ({ requestHeaders: { 'x-org-id': 'org-a', cookie: c } })
     const input = massInput(cookie('sid=s-1; current_org=org-b'))
-    for (const k of ['beforeReadback', 'benignControlWrite', 'cleanTwinReadback', 'probeWrite'] as const)
+    for (const k of [
+      'beforeReadback',
+      'benignControlWrite',
+      'cleanTwinReadback',
+      'probeWrite',
+    ] as const)
       Object.assign(input[k] as object, cookie('sid=s-1'))
     const v = evaluateAuthorityTwinMassAssign(input)
     assert.equal(v.confirmed, false, v.reason)
@@ -564,7 +576,11 @@ describe('G1: a selector cookie or credential-class header on the credential pla
       ctrl({ cookie: 'sid=s-1; current_org=org-a', 'x-org-id': 'org-a', 'X-Org-Id': 'org-b' }),
     ]
     for (const c of unbound)
-      assert.equal(controlArmBound(probe as never, c as never, 'same'), false, JSON.stringify(c.requestHeaders))
+      assert.equal(
+        controlArmBound(probe as never, c as never, 'same'),
+        false,
+        JSON.stringify(c.requestHeaders),
+      )
     const query = probeArm({ exchangeId: 'ctrl', seq: 2, pathAndQuery: '/api/me/email?org=b' })
     assert.equal(controlArmBound(probe as never, query as never, 'same'), false)
     // A cross-principal (redemption) control binds its credentials elsewhere, never its selector headers or query.
@@ -596,9 +612,18 @@ describe('G10: a case-variant repeated header is two readings, never folded last
   it('binds only a raw-identical repeat', () => {
     const dup = hdr({ 'X-Org-Id': 'org-a', 'x-org-id': 'org-b', ...SESSION })
     const folded = hdr({ 'x-org-id': 'org-b', ...SESSION })
-    assert.equal(sameTargetExceptValue(planes({ headers: dup }), planes({ headers: folded }), NONE), false)
-    assert.equal(sameTargetExceptValue(planes({ headers: folded }), planes({ headers: dup }), NONE), false)
-    assert.equal(sameTargetExceptValue(planes({ headers: dup }), planes({ headers: dup }), NONE), true)
+    assert.equal(
+      sameTargetExceptValue(planes({ headers: dup }), planes({ headers: folded }), NONE),
+      false,
+    )
+    assert.equal(
+      sameTargetExceptValue(planes({ headers: folded }), planes({ headers: dup }), NONE),
+      false,
+    )
+    assert.equal(
+      sameTargetExceptValue(planes({ headers: dup }), planes({ headers: dup }), NONE),
+      true,
+    )
     const dupCookie = hdr({ 'x-org-id': 'org-a', Cookie: 'sid=s-1', cookie: 'org=b' })
     const oneCookie = hdr({ 'x-org-id': 'org-a', cookie: 'sid=s-1' })
     assert.equal(
@@ -612,7 +637,10 @@ describe('G2: the mass-assign clean twin and benign write bind every sealed plan
   it('a twin readback or benign write on another selector header, cookie or query never confirms', () => {
     const variants: readonly [string, Record<string, unknown>][] = [
       ['cleanTwinReadback', { requestHeaders: { 'x-org-id': 'org-b' } }],
-      ['cleanTwinReadback', { requestHeaders: { 'x-org-id': 'org-a', cookie: 'sid=s-1; current_org=org-b' } }],
+      [
+        'cleanTwinReadback',
+        { requestHeaders: { 'x-org-id': 'org-a', cookie: 'sid=s-1; current_org=org-b' } },
+      ],
       ['cleanTwinReadback', { pathAndQuery: '/api/me?org=b' }],
       ['benignControlWrite', { requestHeaders: { 'x-org-id': 'org-b' } }],
       ['benignControlWrite', { pathAndQuery: '/api/me?org=b' }],
@@ -620,7 +648,12 @@ describe('G2: the mass-assign clean twin and benign write bind every sealed plan
     const session = { requestHeaders: { 'x-org-id': 'org-a', cookie: 'sid=s-1' } }
     for (const [arm, over] of variants) {
       const input = massInput(session)
-      for (const k of ['beforeReadback', 'benignControlWrite', 'cleanTwinReadback', 'probeWrite'] as const)
+      for (const k of [
+        'beforeReadback',
+        'benignControlWrite',
+        'cleanTwinReadback',
+        'probeWrite',
+      ] as const)
         Object.assign(input[k] as object, session)
       Object.assign(input[arm as 'cleanTwinReadback'] as object, over)
       const v = evaluateAuthorityTwinMassAssign(input)
@@ -652,18 +685,27 @@ describe('G6: one_value counts semantic field diffs only (@kernel)', () => {
   it('a GraphQL inline-literal or selection edit inside one document string never binds', () => {
     const a = gql('query { item(id: "i-1") { name } }')
     assert.equal(sameTargetExceptValue(a, gql('query { item(id: "i-2") { name } }'), ONE), false)
-    assert.equal(sameTargetExceptValue(a, gql('query { item(id: "i-1") { name owner } }'), ONE), false)
+    assert.equal(
+      sameTargetExceptValue(a, gql('query { item(id: "i-1") { name owner } }'), ONE),
+      false,
+    )
   })
   it('true positive control: one GraphQL variable value varied still binds', () => {
     const doc = 'query Item($id: ID!) { item(id: $id) { name } }'
     assert.equal(sameTargetExceptValue(gql(doc, { id: 'i-1' }), gql(doc, { id: 'i-2' }), ONE), true)
-    assert.equal(sameTargetExceptValue(gql(doc, { id: 'i-1' }), gql(doc, { id: 'i-1' }), NONE), true)
+    assert.equal(
+      sameTargetExceptValue(gql(doc, { id: 'i-1' }), gql(doc, { id: 'i-1' }), NONE),
+      true,
+    )
   })
   it('multipart and XML bodies have no field reading: a one-value edit never binds', () => {
     const typed = (ct: string, body: string) =>
       planes({ headers: hdr({ 'x-org-id': 'org-a', 'content-type': ct }), body })
     const mp = (v: string) =>
-      typed('multipart/form-data; boundary=b', `--b\r\nContent-Disposition: form-data; name="org"\r\n\r\n${v}\r\n--b--`)
+      typed(
+        'multipart/form-data; boundary=b',
+        `--b\r\nContent-Disposition: form-data; name="org"\r\n\r\n${v}\r\n--b--`,
+      )
     assert.equal(sameTargetExceptValue(mp('a'), mp('b'), ONE), false)
     const xml = (v: string) => typed('application/xml', `<req><org>${v}</org><mode>x</mode></req>`)
     assert.equal(sameTargetExceptValue(xml('a'), xml('b'), ONE), false)
@@ -671,7 +713,10 @@ describe('G6: one_value counts semantic field diffs only (@kernel)', () => {
   })
   it('true positive control: one JSON or urlencoded leaf value varied still binds', () => {
     const p = planes()
-    assert.equal(sameTargetExceptValue(p, planes({ body: '{"url":"http://10.0.0.9/s","mode":"fetch"}' }), ONE), true)
+    assert.equal(
+      sameTargetExceptValue(p, planes({ body: '{"url":"http://10.0.0.9/s","mode":"fetch"}' }), ONE),
+      true,
+    )
     const form = (v: string) =>
       planes({
         headers: hdr({ 'x-org-id': 'org-a', 'content-type': 'application/x-www-form-urlencoded' }),
@@ -697,7 +742,10 @@ describe('r305-route-keyed-binding-cookie-selector-fp corpus pin (@kernel)', () 
     assert.equal(pin.side, 'fp')
     assert.equal(pin.expected.confirmed, false)
     for (const p of pin.c13Pins) {
-      const v = evaluateProtocolStateOracle({ oracle: 'authority_twin_mass_assign', input: p.input })
+      const v = evaluateProtocolStateOracle({
+        oracle: 'authority_twin_mass_assign',
+        input: p.input,
+      })
       if (p.side === 'tp') assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy} ${v.reason}`)
       else assert.equal(v.rejectedBy, p.expectedRejectedBy, `${p.id}: ${v.reason}`)
     }
