@@ -148,7 +148,12 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
   const cfgDir = scratchDir(t, 'kfmi-cfg-')
   chmodSync(cfgDir, 0o755)
   const cfgFile = join(cfgDir, 'kovo.cnf')
-  writeFileSync(cfgFile, '[mysqld]\nmax_connections=77\ninit_connect="SET NAMES utf8mb4"\n')
+  // MySQL's `clone` plugin comes from the file: `--initialize` does not know the setting saved for it below.
+  const plugin = flavor.engine === 'mysql' ? 'plugin-load-add=mysql_clone.so\n' : ''
+  writeFileSync(
+    cfgFile,
+    `[mysqld]\nmax_connections=77\ninit_connect="SET NAMES utf8mb4"\n${plugin}`,
+  )
   chmodSync(cfgFile, 0o644)
   const liveDb = `kovo-lab-livemy-${runId}`
   const p = flavor.envPrefix
@@ -198,11 +203,14 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
         ? [
             "SET PERSIST sql_mode = 'ANSI_QUOTES'",
             `SET PERSIST init_replica = '${PERSISTED_LINES}'`,
+            'SET PERSIST clone_max_concurrency = 4',
             // Last: a replica's own settings, which would refuse the `S_0` restore if it kept them.
             'SET PERSIST server_id = 4021',
             'SET PERSIST super_read_only = ON',
           ]
         : []),
+      // Running only: no file, flag or saved setting names them.
+      ...['SET GLOBAL transaction_read_only = ON', 'SET GLOBAL read_only = ON'],
     ].join('; '),
   )
   const liveIp = JSON.parse(
@@ -335,7 +343,12 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
   const configSql = 'SELECT @@GLOBAL.max_connections, @@GLOBAL.init_connect, @@GLOBAL.sql_mode'
   assert.ok((await rootSql(configSql)).startsWith('77\tSET NAMES utf8mb4\t'))
   assert.equal(await fork(configSql, root), await rootSql(configSql))
+  const refusalSql = 'SELECT @@GLOBAL.read_only, @@GLOBAL.transaction_read_only'
+  assert.equal(await rootSql(refusalSql), '1\t1')
+  assert.equal(await fork(refusalSql, root), '1\t1', 'SET GLOBAL write refusals ride')
+  await assert.rejects(fork("INSERT INTO app.t VALUES (2, 'refused')"), /read.only/i)
   if (flavor.engine === 'mysql') {
+    assert.equal(await fork('SELECT @@GLOBAL.clone_max_concurrency', root), '4', 'plugin setting')
     assert.equal(await fork('SELECT @@GLOBAL.sql_mode', root), 'ANSI_QUOTES', 'SET PERSIST rides')
     const linesSql = 'SELECT HEX(@@GLOBAL.init_replica)'
     const linesHex = Buffer.from(PERSISTED_LINES).toString('hex').toUpperCase()
@@ -343,10 +356,10 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
     const replicaSql = 'SELECT @@GLOBAL.super_read_only, @@GLOBAL.server_id'
     assert.equal(await rootSql(replicaSql), '1\t4021')
     assert.equal(await fork(replicaSql, root), '1\t4021', 'the clone is as read-only as live')
-    await assert.rejects(fork("INSERT INTO app.t VALUES (2, 'refused')"), /read-only/)
-    // The rest of the round trip writes to the fork only.
-    await fork('SET GLOBAL super_read_only = OFF; SET GLOBAL read_only = OFF', root)
+    await fork('SET GLOBAL super_read_only = OFF', root)
   }
+  // The rest of the round trip writes to the fork only.
+  await fork('SET GLOBAL read_only = OFF; SET GLOBAL transaction_read_only = OFF', root)
 
   // 2. Destructive fork statements stay in the fork (the trigger fires there only).
   await fork("INSERT INTO app.t VALUES (2, 'fork-only')")
@@ -371,7 +384,25 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
   // 3. The live address is unreachable from the fork bridge.
   await assert.rejects(clientOn(iso.network, { ...app, host: liveIp }, 'SELECT 1'), liveIp)
 
-  // 4. Teardown leaves nothing the code under test created (the test's own probes leave the bridge first).
+  // 4. A component lives in the live data dir only: its saved setting ends the restore by name, never drops out.
+  if (flavor.engine === 'mysql') {
+    await rootSql(
+      [
+        ...['SET GLOBAL super_read_only = OFF', 'SET GLOBAL read_only = OFF'],
+        ...['SET SESSION transaction_read_only = OFF', 'SET GLOBAL transaction_read_only = OFF'],
+        "INSTALL COMPONENT 'file://component_validate_password'",
+        'SET PERSIST validate_password.policy = LOW',
+      ].join('; '),
+    )
+    const input = { live, networkName: liveNet, fronts: () => [], signal }
+    const withComponent = await inspectClonedServerSpec(adapter, exec, input)
+    await assert.rejects(
+      freezeServerS0(adapter, io, { runId, spec: withComponent, identities: [live], signal }),
+      /unknown variable 'validate_password\.policy=LOW'/,
+    )
+  }
+
+  // 5. Teardown leaves nothing the code under test created (the test's own probes leave the bridge first).
   await docker(['rm', '--force', ...probes.values()], signal)
   await stopForkIsolation(io, ledger)
   assert.deepEqual(ledger.created, [])

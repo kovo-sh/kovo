@@ -39,7 +39,7 @@ import type {
 } from './scoped-browser.ts'
 import type { BrowserHarvestMode } from './scoped-browser-types.ts'
 import { isFrameworkRpcPost } from './scoped-browser-request-policy.ts'
-import { wireGuardRefuses, type BrowserRequestGuard } from './wire-tap-request-guard.ts'
+import { redirectAdmissionOf, redirectedWriteRefused, wireGuardRefuses, type BrowserRequestGuard } from './wire-tap-request-guard.ts'
 import { answerLabVendorRequest } from './wire-tap-lab-vendor.ts'
 import {
   brokerBodyFieldsOf, browserForwardedHeaders, isImmutableCacheControl, isStaticResourceType, tappedBodyOf, tappedBodyText,
@@ -233,7 +233,7 @@ export interface WireTapSite {
   readonly brokerScope: WireTapBrokerScope
   /** Every subrequest's origin quiesce admission: a proof round's held lease ({@link HOP_LEASE_ONLY} outside a round). */
   readonly quiesceOf: BrowserQuiesceOf
-  /** Pre-send per-request guard (a render sweep fences every request + jar-rotating response); else `unguarded`. */
+  /** Pre-send per-request guard: a render sweep's fence, a proof round's live-write admission, or `unguarded`. */
   readonly requestGuard: BrowserRequestGuard
   /**
    * The visit's redaction collector for records, ledger rows, the broker request, and DOM egress: grows with mirrored
@@ -558,6 +558,7 @@ function brokerScopeOf(site: WireTapSite): DefinedBrokerScope {
   const guard = site.requestGuard
   switch (guard.kind) {
     case 'unguarded':
+    case 'admitted':
       return defined
     case 'guarded': {
       const { runId, assignmentId, traceId, sessionGroupRole } = defined
@@ -608,7 +609,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
       ...scope,
       ...lease, hopCustody: admission.hopCustody, onQuiesceAdmitted: hop.onQuiesceAdmitted,
       // Documents keep their 3xx so Chromium follows natively and SPA routers hydrate at the real URL.
-      followRedirects: resourceType !== 'document',
+      followRedirects: resourceType !== 'document', ...redirectAdmissionOf(site.requestGuard),
       // Pages need whole bodies: capture up to the registered ceiling, and read a larger body to its end for the page.
       maxBodyBytes: BROKER_RESPONSE_BODY_HARD_MAX_BYTES,
       wholeBodyMaxBytes: BROWSER_FULFILL_BODY_MAX_BYTES,
@@ -618,7 +619,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
       onRawResponse: raw => { capture.raw = Array.isArray(raw.redactionSecrets) ? raw : null },
     }, assetHydration ? assetScopedGrant(site.grant, url.origin) : site.grant, site.signal)
     // A guarded visit refuses a jar-rotating response before the page sees it (its hops bound no jar: `brokerScopeOf`).
-    if (rotatesJar(exchange) && wireGuardRefuses(site.requestGuard, { method, url: url.href, setCookie: true })) {
+    if (rotatesJar(exchange) && await wireGuardRefuses(site.requestGuard, { method, url: url.href, setCookie: true })) {
       tap?.('denied_policy', persona, 'request_guard_set_cookie')
       site.onDenied(deniedRequestOf(url.href, req.navigation, { kind: 'request_guard', code: 'request_guard_set_cookie' }))
       await route.abort('blockedbyclient').catch(() => undefined)
@@ -650,6 +651,11 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
       status: exchange.status,
       ...(isXhrRecord(req) ? captureXhrJsonBody(exchange, previewEligible, site.secrets, site.xhrBodyBudget) : {}),
     }, { url, exchange, assetHydration, hop: { ...facts, admission }, ...(frame ? { frame } : {}) })
+    if (await redirectedWriteRefused(site.requestGuard, method, exchange.status, redirectTarget)) {
+      site.onDenied(deniedRequestOf(redirectTarget!.href, req.navigation, { kind: 'request_guard', code: 'request_guard_refused' }))
+      await route.abort('blockedbyclient').catch(() => undefined)
+      return
+    }
     await route.fulfill({
       status: exchange.status,
       headers: safeFulfillHeaders(page.headers, redirectTarget),
@@ -737,7 +743,7 @@ export async function interceptBrowserRequest(route: WireTapRoute, context: Wire
     return
   }
   // Pre-send: a guarded visit's refused request never reaches the broker (nor the target).
-  if (wireGuardRefuses(site.requestGuard, { method: req.method, url: url.href, setCookie: false })) {
+  if (await wireGuardRefuses(site.requestGuard, { method: req.method, url: url.href, setCookie: false })) {
     tap?.('denied_policy', persona ?? site.persona, 'request_guard_refused')
     deny({ kind: 'request_guard', code: 'request_guard_refused' })
     await route.abort('blockedbyclient').catch(() => undefined)

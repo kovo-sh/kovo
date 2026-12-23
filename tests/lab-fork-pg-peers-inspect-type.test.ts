@@ -131,7 +131,7 @@ test('container inspects are typed, so an engine resolving a bare id as an image
       throw new Error(`normalizing image: normalizing name "${argv.at(-1)}": invalid repository`)
     return undefined
   }
-  assert.deepEqual(await s.attest(podman), { bridgeable: [], unreachable: [] })
+  assert.deepEqual(await s.attest(podman), { bridgeable: [], unreachable: [], unattested: [] })
   const inspected = s.calls.filter(a => a[0] === 'inspect')
   assert.deepEqual(inspected, [
     ['inspect', '--type', 'container', '--format', '{{json .}}', RELAY_ID],
@@ -159,11 +159,11 @@ test('a vanished peer is skipped after one fresh listing without it', async t =>
   const attested = await s.attest(argv =>
     inspects(RELAY_ID)(argv) ? noSuch(RELAY_ID) : relist(argv),
   )
-  assert.deepEqual(attested, { bridgeable: [], unreachable: [] })
+  assert.deepEqual(attested, { bridgeable: [], unreachable: [], unattested: [] })
   assert.equal(s.calls.filter(listsLiveNet).length, 2)
 })
 
-test('a peer still listed, replaced under its name, or failing otherwise stays unreachable', async t => {
+test('a peer still listed, replaced under its name, or failing otherwise stays unattested', async t => {
   const s = await stack(t)
   const uninspectable = new RegExp(`^${RELAY} \\(uninspectable: `)
   const gone: readonly Record<string, unknown>[] = [
@@ -173,20 +173,20 @@ test('a peer still listed, replaced under its name, or failing otherwise stays u
   ]
   for (const listing of gone) {
     const relist = relisting(listing)
-    const { unreachable } = await s.attest(argv =>
+    const { unattested } = await s.attest(argv =>
       inspects(RELAY_ID)(argv) ? noSuch(RELAY_ID) : relist(argv),
     )
-    assert.equal(unreachable.length, 1, JSON.stringify(listing))
-    assert.match(unreachable[0] ?? '', uninspectable)
+    assert.equal(unattested.length, 1, JSON.stringify(listing))
+    assert.match(unattested[0] ?? '', uninspectable)
     assert.equal(s.calls.filter(listsLiveNet).length, 2, 'exactly one re-list')
   }
   // Any other failure never counts as gone, even when a fresh listing would no longer hold the peer.
   const relist = relisting({})
-  const { unreachable } = await s.attest(argv => {
+  const { unattested } = await s.attest(argv => {
     if (inspects(RELAY_ID)(argv)) throw new Error('Cannot connect to the Docker daemon')
     return relist(argv)
   })
-  assert.match(unreachable[0] ?? '', uninspectable)
+  assert.match(unattested[0] ?? '', uninspectable)
   assert.equal(s.calls.filter(listsLiveNet).length, 1, 'no re-list')
   // A re-list the codec cannot read rejects the attestation.
   let listings = 0
@@ -199,17 +199,31 @@ test('a peer still listed, replaced under its name, or failing otherwise stays u
   )
 })
 
+test('a listed peer whose inspect names no endpoint on the network stays unattested', async t => {
+  const s = await stack(t)
+  const attested = await s.attest(argv =>
+    inspects(RELAY_ID)(argv)
+      ? JSON.stringify({ Id: RELAY_ID, Name: `/${RELAY}`, NetworkSettings: { Networks: {} } })
+      : undefined,
+  )
+  assert.deepEqual(attested, {
+    bridgeable: [],
+    unreachable: [],
+    unattested: [`${RELAY} (no endpoint on ${LIVE_NET})`],
+  })
+})
+
 test('a vanished live server the engine lists without a name is never skipped', async t => {
   const s = await stack(t)
   const dbId = idOf(LIVE.container)
   let listings = 0
-  const { unreachable } = await s.attest(argv => {
+  const { unattested } = await s.attest(argv => {
     if (inspects(dbId)(argv)) return noSuch(dbId)
     if (listsLiveNet(argv)) return JSON.stringify(++listings > 1 ? {} : { [dbId]: {} })
     return undefined
   })
-  assert.equal(unreachable.length, 1)
-  assert.match(unreachable[0] ?? '', /uninspectable: .*no such container/)
+  assert.equal(unattested.length, 1)
+  assert.match(unattested[0] ?? '', /uninspectable: .*no such container/)
 })
 
 for (const connected of [true, false])

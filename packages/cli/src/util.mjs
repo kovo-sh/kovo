@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { createInterface } from 'node:readline'
 import { windowsExe } from './windows-exe.mjs'
 
 /** An expected, user-facing failure with an explicit exit code and an optional 1-line fix hint. */
@@ -69,7 +70,8 @@ export function isNonTerminalRunStatus(status) {
 
 /**
  * Default command runner (injectable for tests). `stdio: 'inherit'` streams to the terminal;
- * otherwise stdout/stderr are captured (bounded) and returned. A Windows system program runs by full path.
+ * otherwise stdout/stderr are captured (bounded) and returned, and `onLine` gets each output line as it is printed.
+ * A Windows system program runs by full path.
  */
 export function defaultRunner(command, args, options = {}) {
   return new Promise(resolve => {
@@ -91,6 +93,10 @@ export function defaultRunner(command, args, options = {}) {
     }
     if (child.stdout) child.stdout.on('data', d => { if (stdout.length < cap) stdout += d })
     if (child.stderr) child.stderr.on('data', d => { if (stderr.length < cap) stderr += d })
+    if (options.onLine) {
+      for (const stream of [child.stdout, child.stderr])
+        if (stream) createInterface({ input: stream }).on('line', options.onLine)
+    }
     if (child.stdin) {
       if (options.input !== undefined) child.stdin.end(options.input)
       else child.stdin.end()

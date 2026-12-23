@@ -217,7 +217,6 @@ async function forwardAdmitted(
   dial: ValidatedDial,
   client: Duplex,
 ): Promise<boolean> {
-  if (state.admitForward === undefined) return true
   try {
     await state.admitForward(hop)
   } catch (err) {
@@ -669,7 +668,8 @@ export async function handleLoopbackConnect(
     return
   }
 
-  if (!(await forwardAdmitted(state, { kind: 'tunnel' }, validated, clientSocket))) return
+  const hop = { kind: 'tunnel', url: validated.url } as const
+  if (!(await forwardAdmitted(state, hop, validated, clientSocket))) return
   const tap = state.tapConnectTunnel?.(parsed.hostHeader) ?? null
   openLoopbackConnectTunnel(tunnel, validated, parsed.port, tap)
 }

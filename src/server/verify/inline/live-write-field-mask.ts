@@ -102,13 +102,19 @@ function countField(json: unknown, field: string): number | null {
   return walk.kind === 'complete' ? total : null
 }
 
-/** `F`: the one top-level request member holding exactly the host marker (no second spelling in the body). */
+/**
+ * `F`: the one top-level request member whose string value holds the host marker (`P-` + marker included); no other
+ * member carries the marker and no second spelling of `F` is in the body (the kernel's `probeWrittenField`).
+ */
 export function markedFieldOf(requestJson: unknown, marker: string): string | null {
-  if (!isRecord(requestJson)) return null
-  const keys = Object.keys(requestJson).filter(k => requestJson[k] === marker)
+  if (!isRecord(requestJson) || marker === '') return null
+  const keys = Object.keys(requestJson).filter(k => stableJson(requestJson[k]).includes(marker))
   const [field] = keys
   if (field === undefined || keys.length > 1 || field === '' || field.trim() !== field) return null
-  return countField(requestJson, field) === 1 ? field : null
+  const v = requestJson[field]
+  return typeof v === 'string' && v.includes(marker) && countField(requestJson, field) === 1
+    ? field
+    : null
 }
 
 /** The read's own record: the JSON root, or the object behind single-key object envelopes (`{data: record}`). */

@@ -332,13 +332,13 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
    * Follow a `Location` redirect (3xx without `Location`, e.g. a Next.js Server Action 303 +
    * `x-action-redirect`, is not followable: it is the final recorded exchange, never a tool error).
    */
-  private followH1Redirect(
+  private async followH1Redirect(
     s: H1HopState,
     ctx: ExchangeCtx,
     req: BrokerHttpRequest,
     grant: Grant,
     options: H1Options,
-  ): void {
+  ): Promise<void> {
     const { response } = s
     if (
       s.followRedirects &&
@@ -387,6 +387,12 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         // 307/308 re-send the same method and body. Re-authorize the exact redirect target before
         // a single byte is sent there; fail closed with the target in BrokerApprovalRequired.
         this.authorizeH1RedirectTarget(s, req, grant, options, s.url, s.hopBody ?? s.activeBody)
+        try {
+          await req.admitRepeatedWrite?.({ method: s.activeMethod, url: s.url.href })
+        } catch (err) {
+          const reason = err instanceof Error ? err.message : String(err)
+          return this.denyH1Hop(s, req, grant, `The redirected write was refused: ${reason}`)
+        }
       }
       s.activeHeaders = stripRedirectHeaders(s.activeHeaders, nextIsCrossOrigin, nextIsPostToGet)
       s.stripSensitiveHeaders ||= nextIsCrossOrigin
@@ -474,9 +480,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
       'cookie-jar-capture': () => {
         this.captureExchangeJar(s, grant, s.activeMethod, s.hopBody ?? s.activeBody)
       },
-      'redirect-follow': ctx => {
-        this.followH1Redirect(s, ctx, req, grant, options)
-      },
+      'redirect-follow': ctx => this.followH1Redirect(s, ctx, req, grant, options),
       'second-order-canary-scan': () => {
         this.scanExchangeSecondOrder(s, req, grant)
       },

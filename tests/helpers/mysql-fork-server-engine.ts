@@ -9,7 +9,7 @@
  *     scripted PID 1 argv (NUL-separated), `<server> [--defaults-*] --print-defaults` the `optionFiles` settings;
  *   - client `--execute=` reads answer `VERSION()` and the server variables, `mysqlx_socket` and the `persisted`
  *     settings (MySQL only: the read runs as SQL over in-memory `performance_schema` tables, which fail elsewhere, as
- *     on a real server), the
+ *     on a real server), the write refusals the server runs (`writeRefusals`), the
  *     login's `CURRENT_USER()` and `SELECT` privilege, `mysql.user` / `mysql.role_edges` / `mysql.plugin` rows, the
  *     sibling `SCHEMATA` listing, and `SHOW CREATE USER` / `SHOW GRANTS` per account from `accounts`;
  *   - the dump exec, the `S_0` init container and the cloned servers (`kovo-lab-mys0init-` / `kovo-lab-forkmy-`) and
@@ -103,6 +103,24 @@ function cutText(text: string, bytes: number): string {
   return kept
 }
 
+/** The write refusals a live server runs: every variable its flavor has, `OFF` unless told (`null`: not listed). */
+export type MysqlForkWriteRefusals = Readonly<Record<string, string | null>>
+
+function writeRefusalRows(flavor: MysqlForkFlavor, running: MysqlForkWriteRefusals): string[][] {
+  const stock =
+    flavor === 'mariadb'
+      ? { read_only: 'OFF', transaction_read_only: 'OFF', tx_read_only: 'OFF' }
+      : {
+          offline_mode: 'OFF',
+          read_only: 'OFF',
+          super_read_only: 'OFF',
+          transaction_read_only: 'OFF',
+        }
+  return Object.entries({ ...stock, ...running }).flatMap(([name, value]) =>
+    value === null ? [] : [[name, value]],
+  )
+}
+
 /** Run a `performance_schema` read over `settings`: `undefined` (a failed client) when it is no valid SQL there. */
 function performanceSchemaRows(
   settings: readonly MysqlForkSetting[],
@@ -179,6 +197,8 @@ export function mysqlForkEngine(input: {
   readonly persisted?: readonly MysqlForkSetting[] | null
   /** `@@persisted_globals_load` (default `ON`). */
   readonly persistedGlobalsLoad?: 'ON' | 'OFF'
+  /** The write refusals the server runs, however they were set (default: none). */
+  readonly writeRefusals?: MysqlForkWriteRefusals
   /** Sibling databases the `SCHEMATA` listing answers (default `app2`). */
   readonly siblings?: readonly string[]
   readonly roleEdges?: readonly (readonly [string, string])[]
@@ -267,6 +287,8 @@ export function mysqlForkEngine(input: {
       ])
     if (sql === "SHOW VARIABLES WHERE Variable_name = 'mysqlx_socket'")
       return flavor === 'mysql' ? rows([['mysqlx_socket', '/var/run/mysqld/mysqlx.sock']]) : ''
+    if (sql.startsWith("SHOW GLOBAL VARIABLES WHERE Variable_name IN ('read_only', "))
+      return rows(writeRefusalRows(flavor, input.writeRefusals ?? {}))
     const saved = input.persisted === undefined ? [] : input.persisted
     const persisted = flavor === 'mysql' ? saved : null
     if (sql === "SHOW VARIABLES WHERE Variable_name = 'persisted_globals_load'")

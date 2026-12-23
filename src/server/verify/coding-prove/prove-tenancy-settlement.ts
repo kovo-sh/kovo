@@ -61,7 +61,7 @@ import { smallIntPathControlPremiseOf } from './prove-tenancy-path-int-control.t
 import { isSeedVictimMint } from './prove-mint-formats.ts'
 import { ambiguousProbeTagRejection } from './prove-probe-tag.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
-import { rejectedSettlement } from './prove-terminal-evidence.ts'
+import { rejectedSettlement, withObligationUnsat } from './prove-terminal-evidence.ts'
 import { canaryReflectedNote, secondaryFkModeNote } from './prove-request-targets.ts'
 import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
 import {
@@ -355,10 +355,14 @@ async function settleTenancyCanary(
           `${mode} mode needs kovo.mint('mutationCanary') carried by the cross-tenant probe write (kovo.diff probe arm)`,
         )
       : verdict.rejectedBy === 'missing_or_invalid_after_readback' && !afterRead
-        ? rejectedSettlement(
-            pathTemplate,
-            'missing_after_readback',
-            `${mode} mode needs the victim owner's readback of the object after the probe: kovo.bind({ afterRead: res })`,
+        ? // W0C: relays the kernel's missing `readback` control, so the host's fresh persistence read discharges it.
+          withObligationUnsat(
+            rejectedSettlement(
+              pathTemplate,
+              'missing_after_readback',
+              `${mode} mode needs the victim owner's readback of the object after the probe: kovo.bind({ afterRead: res })`,
+            ),
+            verdict.obligationUnsat,
           )
         : null
   const result = hostGap ?? tenancySettledResult(verdict, probe, state.exchanges)

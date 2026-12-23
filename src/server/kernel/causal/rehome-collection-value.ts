@@ -35,7 +35,12 @@
  * `./transition-value.ts` name it without closing a file cycle through this module's sealed-read imports.
  */
 import { all, evaluateObligationTree, need, quiet } from '../primitives/obligation-core.ts'
-import type { ObligationResult } from '../primitives/obligation-types.ts'
+import type {
+  ObligationArmUnsealed,
+  ObligationCauseByLeaf,
+  ObligationResult,
+  SameAxis,
+} from '../primitives/obligation-types.ts'
 import { boundedContains } from '../support/tenancy-grant-provenance.ts'
 import { originQuiesceReject } from '../support/tenancy-window-soundness.ts'
 import {
@@ -209,7 +214,7 @@ type RehomeMiss = Extract<RehomeResult, { readonly ok: false }>
 const no = (reject: RehomeReject): RehomeMiss => ({ ok: false, reject })
 
 /** The leaf names the handle (a JSON number or a string reading of the same identifier). */
-function namesHandle(doc: CodecDocument, path: CodecPath, h: EntityHandle): boolean {
+export function namesHandle(doc: CodecDocument, path: CodecPath, h: EntityHandle): boolean {
   const at = readCodecPath(doc, path)
   return (
     at.ok &&
@@ -219,7 +224,10 @@ function namesHandle(doc: CodecDocument, path: CodecPath, h: EntityHandle): bool
 }
 
 /** A served owner read that binds `entity` (its document, else `null`). */
-function boundDocument(read: SmallDomainOwnerRead, entity: EntityBinding): CodecDocument | null {
+export function boundDocument(
+  read: SmallDomainOwnerRead,
+  entity: EntityBinding,
+): CodecDocument | null {
   return read.kind === 'served' && entityBoundAt(entity, read.document).ok ? read.document : null
 }
 
@@ -333,8 +341,119 @@ function isRefusal(p: FactEvidenceProjection, arm: CustodyArm): boolean {
   )
 }
 
+/**
+ * R3-05 a5a9 r5 (`c60-cc20b2bce6`): a sealed two-arm relation (`same` / `before` leaves) read three ways, never collapsed
+ * to `.ok`. `bound`: discharged. `unrelated`: a positive wire contradiction (another origin, object, operation, principal
+ * or header plane, or an arm surely after / concurrent with the other). `undecidable`: neither (a shared-value or
+ * anonymous principal, an unrecorded or repeated header plane, an unordered or unsealed arm); every veto fails closed.
+ */
+export type SealedRelation =
+  | { readonly kind: 'bound' }
+  | { readonly kind: 'unrelated' }
+  | { readonly kind: 'undecidable'; readonly reason: PairCause }
+type PairCause = ObligationCauseByLeaf['same' | 'before'] | ObligationArmUnsealed
+
+function assertNeverRelation(r: never): never {
+  throw new TypeError(`unknown sealed relation ${JSON.stringify(r)}`)
+}
+
+/**
+ * Reads `r` (a relation of `a` to `b` over `axis`, `[]` for order only). `bind()` reports its first unobserved axis
+ * ahead of any contradiction, so an unobserved miss is `unrelated` only when one `axis` dimension alone decides it:
+ * a contradiction, or an unbound `object` on a decided origin and operation (both planes read, neither body lossy), i.e.
+ * another exact target (`bind()` spells that `object_unobserved` too: a path may alias, so only alias-aware vetoes read
+ * other routes).
+ */
+export function sealedRelation(
+  p: FactEvidenceProjection,
+  r: { readonly ok: true } | { readonly ok: false; readonly cause: PairCause },
+  pair: { readonly a: CustodyArm; readonly b: CustodyArm; readonly axis: readonly SameAxis[] },
+): SealedRelation {
+  if (r.ok) return { kind: 'bound' }
+  const c = r.cause
+  switch (c.kind) {
+    case 'not_before':
+      return c.relation === 'unordered' ? { kind: 'undecidable', reason: c } : { kind: 'unrelated' }
+    case 'unbound': {
+      if (c.miss.fact.kind === 'contradicted') return { kind: 'unrelated' }
+      const on = (d: SameAxis) => p.view.bind(pair.a.ref, pair.b.ref, [d], { baseline: null })
+      const contradicts = (d: SameAxis): boolean => {
+        const one = on(d)
+        return 'kind' in one && one.fact.kind === 'contradicted'
+      }
+      const decided = (d: SameAxis): boolean => !('kind' in on(d)) || contradicts(d)
+      const otherTarget =
+        pair.axis.includes('object') &&
+        'kind' in on('object') &&
+        decided('origin') &&
+        decided('operation')
+      return otherTarget || pair.axis.some(contradicts)
+        ? { kind: 'unrelated' }
+        : { kind: 'undecidable', reason: c }
+    }
+    case 'arm_unsealed':
+      return { kind: 'undecidable', reason: c }
+    default:
+      return assertNeverRelation(c)
+  }
+}
+
+/** Credit polarity: only a discharged binding (or order) counts; an undecidable one never credits. */
+export function isBound(rel: SealedRelation): boolean {
+  switch (rel.kind) {
+    case 'bound':
+      return true
+    case 'unrelated':
+    case 'undecidable':
+      return false
+    default:
+      return assertNeverRelation(rel)
+  }
+}
+/** Veto polarity over a scope or order: `bound` or `undecidable` may relate; only a contradiction rules it out. */
+export function mayRelate(rel: SealedRelation): boolean {
+  switch (rel.kind) {
+    case 'bound':
+    case 'undecidable':
+      return true
+    case 'unrelated':
+      return false
+    default:
+      return assertNeverRelation(rel)
+  }
+}
+/**
+ * Veto polarity over the after read's own request or object: `bound` runs `check`, `unrelated` skips, and
+ * `undecidable` (a principal or plane the wire cannot tell apart from it) vetoes outright, never skips.
+ */
+export function vetoOnRequest(rel: SealedRelation, check: () => boolean): boolean {
+  switch (rel.kind) {
+    case 'bound':
+      return check()
+    case 'unrelated':
+      return false
+    case 'undecidable':
+      return true
+    default:
+      return assertNeverRelation(rel)
+  }
+}
+
+const PRINCIPAL = need({ kind: 'same', a: 'x', b: 'y', axis: ['principal'] }, 'unbound')
+/** How `b`'s principal relates to `a`'s (credit polarity reads `bound` only; veto polarity `mayRelate`). */
+function principalRelation(
+  p: FactEvidenceProjection,
+  a: CustodyArm,
+  b: CustodyArm,
+): SealedRelation {
+  const arms = { x: a.fact.exchangeId, y: b.fact.exchangeId }
+  const r = evaluateObligationTree(PRINCIPAL, p.view, { arms, groups: {} })
+  return sealedRelation(p, r, { a, b, axis: ['principal'] })
+}
 const onPrincipal = (p: FactEvidenceProjection, a: CustodyArm, b: CustodyArm): boolean =>
-  !('kind' in p.view.bind(a.ref, b.ref, ['principal'], { baseline: null }))
+  isBound(principalRelation(p, a, b))
+const mayShareP = (p: FactEvidenceProjection, a: CustodyArm, b: CustodyArm): boolean =>
+  mayRelate(principalRelation(p, a, b))
 
 /** A whole decoded JSON request body (`undefined`: bodyless; `null`: unread, undecodable or not JSON). */
 function requestJsonOf(p: FactEvidenceProjection, arm: CustodyArm): unknown {
@@ -573,7 +692,7 @@ function shapeOf(member: unknown): string {
 }
 
 /** The listing's distinct member handles (each to its shape) in one served whole JSON listing, else `null`. */
-function memberHandles(
+export function memberHandles(
   read: SmallDomainOwnerRead,
   m: { readonly membersPath: CodecPath; readonly memberHandlePath: CodecPath },
 ): ReadonlyMap<string, string> | null {
@@ -654,7 +773,7 @@ function birthWindowIntruded(p: FactEvidenceProjection, probe: CustodyArm, m: Bi
 }
 
 /** First sight of the child: minted in the probe's served response, shown by no response not surely after it. */
-function birthChild(p: FactEvidenceProjection, probe: CustodyArm, m: Birth): string | null {
+export function birthChild(p: FactEvidenceProjection, probe: CustodyArm, m: Birth): string | null {
   const doc = codecDocumentOf(p, probe)
   if (assessEntityRequestCustody(p, probe, doc, m.createdHandlePath, []).kind !== 'minted')
     return null
@@ -686,7 +805,7 @@ function proberSeesParent(
   return p.facts.some(fact => {
     const arm = p.arm(fact)
     if (arm === null) return true
-    if (arm === probe || !onPrincipal(p, probe, arm) || wireDenied(p, arm)) return false
+    if (arm === probe || !mayShareP(p, probe, arm) || wireDenied(p, arm)) return false
     if (p.view.order(probe.ref, arm.ref) === 'before') return false
     if (!bindsServerMintedHandleAtSlot(p, create, arm, parent).ok) return false
     return before.size === 0 || [...before.keys()].some(h => mayShow(p, arm, h))
@@ -707,7 +826,7 @@ function judgeBirth(
     return no('birth_listing_parent_unbound')
   if (!wireDenied(p, m.proberListing)) return no('collection_shared_with_prober')
   const ctrl = e.outsider.ctrl
-  if (onPrincipal(p, probe, ctrl) || onPrincipal(p, e.create, ctrl))
+  if (mayShareP(p, probe, ctrl) || mayShareP(p, e.create, ctrl))
     return no('2t_shared_workspace_ambiguous')
   if (birthWindowIntruded(p, probe, m)) return no('birth_window_intruded')
   const child = birthChild(p, probe, m)
@@ -803,11 +922,21 @@ function moveCustody(
 
 const SAME_REQUEST = need({ kind: 'same', a: 'x', b: 'y', axis: SAME_READ }, 'unbound')
 
-/** The arm sends `target`'s exact request (origin, object, operation, principal, header plane). */
-function sameRequest(p: FactEvidenceProjection, target: CustodyArm, arm: CustodyArm): boolean {
+/** How the arm relates to `target`'s exact request (origin, object, operation, principal, header plane). */
+function sameRequest(
+  p: FactEvidenceProjection,
+  target: CustodyArm,
+  arm: CustodyArm,
+): SealedRelation {
   const arms = { x: target.fact.exchangeId, y: arm.fact.exchangeId }
-  return evaluateObligationTree(SAME_REQUEST, p.view, { arms, groups: {} }).ok
+  const r = evaluateObligationTree(SAME_REQUEST, p.view, { arms, groups: {} })
+  return sealedRelation(p, r, { a: target, b: arm, axis: SAME_READ })
 }
+/** An early sight gated on `target`'s exact request (`vetoOnRequest`: an undecidable arm may already show it). */
+const onRequest =
+  (p: FactEvidenceProjection, target: CustodyArm, shows: (arm: CustodyArm) => boolean) =>
+  (arm: CustodyArm): boolean =>
+    vetoOnRequest(sameRequest(p, target, arm), () => shows(arm))
 
 /** Veto polarity: the arm may be served (any `ok` but an empty one, an unsealed or ambiguous outcome included). */
 export function mayServe(p: FactEvidenceProjection, arm: CustodyArm): boolean {
@@ -855,21 +984,23 @@ export function rehomeAfterShown(
       const shows = (arm: CustodyArm): boolean => {
         const doc = boundDocument(ownerRead(p, arm), entity)
         if (doc !== null) return namesHandle(doc, m.containerPath, container.binding.handle)
-        return (
-          sameRequest(p, e.ownerAfter, arm) &&
-          ownerRead(p, arm).kind === 'unsettled' &&
-          mayServe(p, arm)
-        )
+        return onRequest(
+          p,
+          e.ownerAfter,
+          x => ownerRead(p, x).kind === 'unsettled' && mayServe(p, x),
+        )(arm)
       }
       return [{ since: anchor, shows }]
     }
     case 'rehome_seizure': {
-      const prober = (arm: CustodyArm): boolean =>
-        sameRequest(p, m.proberAfter, arm) &&
-        (boundDocument(ownerRead(p, arm), entity) !== null ||
-          (ownerRead(p, arm).kind === 'unsettled' && mayServe(p, arm)))
-      const owner = (arm: CustodyArm): boolean =>
-        sameRequest(p, e.ownerAfter, arm) && wireDenied(p, arm)
+      const prober = onRequest(
+        p,
+        m.proberAfter,
+        arm =>
+          boundDocument(ownerRead(p, arm), entity) !== null ||
+          (ownerRead(p, arm).kind === 'unsettled' && mayServe(p, arm)),
+      )
+      const owner = onRequest(p, e.ownerAfter, arm => wireDenied(p, arm))
       return [
         { since: anchor, shows: arm => owner(arm) || prober(arm) },
         { since: m.proberBefore, shows: prober },
@@ -877,11 +1008,10 @@ export function rehomeAfterShown(
     }
     case 'collection_removal': {
       const h = String(entity.handle.value)
-      const shows = (arm: CustodyArm): boolean => {
-        if (!sameRequest(p, m.listingAfter, arm)) return false
+      const shows = onRequest(p, m.listingAfter, arm => {
         const members = memberHandles(ownerRead(p, arm), m)
         return members === null ? mayServe(p, arm) : !members.has(h)
-      }
+      })
       return [{ since: m.listingBefore, shows }]
     }
     case 'collection_birth':

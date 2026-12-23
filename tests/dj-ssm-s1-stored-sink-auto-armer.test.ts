@@ -62,6 +62,7 @@ import {
 import type { ProveHttpRequest } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
+import { openTestWriteSeal } from './helpers/prove-browser-custody.ts'
 
 const RUN_ID = 'run-dj-ssm-s1'
 const BINDING = '__kovoAttestExecution'
@@ -244,6 +245,7 @@ const sweep: Extract<BrowserExecRenderSweep, { kind: 'bound' }> = {
   personas: PERSONAS,
   credentialOf,
   budget: { remainingMs: () => 30_000 },
+  openWriteSeal: openTestWriteSeal,
   emitCounter: () => undefined,
 }
 const payload = (nonce: string): string => `<script>${BINDING}("${nonce}")</script>`
@@ -290,7 +292,7 @@ async function storedRound(writer: string, callerHeaders: Readonly<Record<string
 /** The writer's own manual `probe` render of `/feed` (the script's self-probe the armer bypasses). */
 async function manualSelfProbe(state: RoundState, persona: string, nonce: string): Promise<void> {
   const url = `${origin}/feed`
-  const guard = () => 'proceed' as const
+  const guard = { kind: 'write_seal', requestGuard: openTestWriteSeal().requestGuard } as const
   const visit = await sweep.port.visit({
     persona,
     url,

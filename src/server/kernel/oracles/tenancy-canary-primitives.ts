@@ -52,6 +52,22 @@ import type {
 } from '../support/tenancy-types.ts'
 import { sameParentCollection } from '../support/same-parent-collection.ts'
 import { isAnonExchange, isNamedTenant, normStr } from '../support/tenant-identity.ts'
+import type { MissingControlUnsat } from '../primitives/missing-control-unsat.ts'
+import type {
+  ObligationArmUnsealed,
+  ObligationCauseByLeaf,
+  ObligationUnsat,
+} from '../primitives/obligation-types.ts'
+
+/**
+ * W0C: a reject's non-order UNSAT diff: the E1 anon-window `Before` obligation (`boundary-witness.ts`, structurally:
+ * importing it would close a file cycle), or a host-dischargable missing control.
+ */
+type TenancySlotUnsat =
+  | ObligationUnsat<string, ObligationCauseByLeaf['before'] | ObligationArmUnsealed>
+  | MissingControlUnsat
+/** The typed UNSAT diffs a tenancy reject carries: an order obligation, or a {@link TenancySlotUnsat}. */
+type TenancyRejectUnsat = TenancyOrderUnsat | TenancySlotUnsat
 
 export interface TenancyCanaryVerdict {
   readonly confirmed: boolean
@@ -66,14 +82,19 @@ export interface TenancyCanaryVerdict {
   readonly citations?: KernelCitations | undefined
   /** C74 M2: a `secondary_fk_write` small-integer FK proof reject (`_unproven`: 401 live-session / 5xx no-persist). */
   readonly subReason?: 'small_int_fk' | 'small_int_fk_unproven' | undefined
-  /** C85-W1-K1: the frozen typed UNSAT diff of the order obligation a reject rests on (additive; never confirms). */
-  readonly obligationUnsat?: TenancyOrderUnsat | undefined
+  /**
+   * C85-W1-K1: the frozen typed UNSAT diff of the order obligation a reject rests on; W0C: or of the E1 anon window, or
+   * the host-dischargable missing control (`missingControlUnsat`). Additive; never confirms.
+   */
+  readonly obligationUnsat?: TenancyRejectUnsat | undefined
 }
 /** C74 M2: the exchange a reject cites, riding its evidence argument (`emptyEvidence` never copies `cite`). C85-W1-K1:
  * `order` is the order obligation the reject rests on (`withSlots` lifts its UNSAT diff onto the verdict). */
 export type CiteSlot = {
   readonly cite?: KernelCitations | undefined
   readonly order?: TenancyOrderObligation | undefined
+  /** W0C: a non-order UNSAT the reject rests on (the E1 window diff, or a missing control). */
+  readonly unsat?: TenancySlotUnsat | undefined
 }
 /** One stage's reject: `code` + `msg`, carrying the evidence (and its citation / order slots) gathered so far. */
 export type CanaryFail = (
@@ -119,6 +140,7 @@ export const withSlots = (
   v: TenancyCanaryVerdict,
 ): TenancyCanaryVerdict => {
   const c = withCite(ev?.cite, v)
+  if (ev?.unsat) return { ...c, obligationUnsat: ev.unsat }
   return ev?.order ? withOrderUnsat(ev.order, c) : c
 }
 /** C85-W1-K1: `null` when `a` surely precedes `b` (`seqOrder`); else `ev` carrying that order obligation. */

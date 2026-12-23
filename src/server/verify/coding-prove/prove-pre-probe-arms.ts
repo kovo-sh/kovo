@@ -39,7 +39,11 @@ import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { rbacRunScopedDeps } from './prove-authz-peer-retarget.ts'
 import { memberAliveProbeOf } from './prove-rbac-alive-send.ts'
 import { brokerPreProbeRoleRestriction } from './prove-rbac-arm-broker.ts'
-import { brokerPreProbeFieldMaskReads, lacksRoleDenial } from './prove-rbac-field-mask-arms.ts'
+import {
+  brokerPreProbeFieldMaskReads,
+  lacksRoleDenial,
+  probeMutationMarkerOf,
+} from './prove-rbac-field-mask-arms.ts'
 import { rbacTwinProbeArms } from './prove-rbac-twin-arms.ts'
 import { blankSecretsExcept, type RoundState } from './prove-round-state.ts'
 import { hopSettlementIntentOf } from './prove-universal-intent.ts'
@@ -103,7 +107,7 @@ export async function brokerPreProbeArms(
     // needs it once, as the role denial that ranks a field mask's two roles, and only while none is recorded.
     if (canonicalMethod(hop.method) === 'DELETE') await brokerPreProbeRoleRestriction(deps, probe)
     else {
-      const marker = state.canaries.find(c => c.kind === 'mutationCanary')?.plaintext ?? null
+      const marker = probeMutationMarkerOf(state.canaries, hop.resolvedBody)
       const write = { ...probe, requestBody: hop.resolvedBody, marker }
       if (lacksRoleDenial(deps, write)) await brokerPreProbeRoleRestriction(deps, probe)
       await brokerPreProbeFieldMaskReads(deps, write, state.exchanges)

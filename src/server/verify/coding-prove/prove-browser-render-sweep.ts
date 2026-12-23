@@ -62,6 +62,7 @@ export type RenderSweepVisit =
       readonly documentLoad: { readonly finalUrl: string; readonly status: number }
       readonly startedAtMs: number
       readonly endedAtMs: number
+      /** Every request a `consult` guard was asked about (a `write_seal` visit reports none here). */
       readonly wire: readonly RenderSweepWireEvent[]
       /** Host-observed final page URL (a redirect or client-side router may have moved it). */
       readonly finalUrl: string
@@ -81,7 +82,22 @@ export type RenderSweepVisit =
     }
   | { readonly kind: 'failed'; readonly reason: string }
 
-/** Fresh isolated browser lease per visit; `guard` is consulted before every request the visit issues. */
+/**
+ * Who judges a visit's requests before they leave. `consult`: the caller's own verdict on each request, on a lease that
+ * binds no session jar. `write_seal`: the round's live-write seal, with which the script's own visits open; its owner
+ * reads the refusals.
+ */
+export type RenderSweepGuard =
+  | {
+      readonly kind: 'consult'
+      readonly consult: (event: RenderSweepWireEvent) => RenderSweepWireVerdict
+    }
+  | {
+      readonly kind: 'write_seal'
+      readonly requestGuard: Extract<BrowserRequestGuard, { readonly kind: 'admitted' }>
+    }
+
+/** Fresh isolated browser lease per visit; `guard` judges every request the visit issues before it leaves. */
 export interface RenderSweepBrowserPort {
   visit(req: {
     readonly persona: string
@@ -89,7 +105,7 @@ export interface RenderSweepBrowserPort {
     readonly timeoutMs: number
     /** The round's host-minted `browserExecNonce` plaintext the visit arms (C-8). */
     readonly attestationNonce: string
-    readonly guard: (event: RenderSweepWireEvent) => RenderSweepWireVerdict
+    readonly guard: RenderSweepGuard
   }): Promise<RenderSweepVisit>
 }
 
@@ -278,7 +294,7 @@ async function visitSafely(
     url,
     timeoutMs: remaining,
     attestationNonce,
-    guard: sweepGuard,
+    guard: { kind: 'consult', consult: sweepGuard },
   })
   switch (visit.kind) {
     case 'failed':
@@ -468,8 +484,8 @@ function settleCandidate(
 
 /**
  * The production sweep port over the round's `ScopedBrowserRuntime`: each visit is a fresh isolated lease armed with
- * the sweep nonce, under a pre-send WireTap request guard that consults `guard` before every request (and on every
- * jar-rotating response). The first refusal aborts the request in the WireTap (it never reaches the target) and
+ * the sweep nonce, under the pre-send WireTap request guard `guard` names. A `consult` guard is asked before every
+ * request (and on every jar-rotating response). The first refusal aborts the request in the WireTap (it never reaches the target) and
  * cancels the visit; the refused event comes back as `aborted`.
  */
 export function scopedRenderSweepPort(
@@ -482,11 +498,13 @@ export function scopedRenderSweepPort(
       const wire: RenderSweepWireEvent[] = []
       const refused: { event: RenderSweepWireEvent | null } = { event: null }
       const stop = new AbortController()
-      const requestGuard: BrowserRequestGuard = {
+      const consulted = (
+        consult: Extract<RenderSweepGuard, { kind: 'consult' }>['consult'],
+      ): BrowserRequestGuard => ({
         kind: 'guarded',
         consult: event => {
           wire.push(event)
-          if (refused.event === null && req.guard(event) === 'proceed') return 'proceed'
+          if (refused.event === null && consult(event) === 'proceed') return 'proceed'
           if (refused.event === null) {
             refused.event = event
             emitCounter('coding_prove.browser_render_sweep.wire_refused')
@@ -494,7 +512,9 @@ export function scopedRenderSweepPort(
           }
           return 'abort'
         },
-      }
+      })
+      const requestGuard =
+        req.guard.kind === 'consult' ? consulted(req.guard.consult) : req.guard.requestGuard
       const startedAtMs = Date.now()
       const aborted = (event: RenderSweepWireEvent): RenderSweepVisit => ({
         kind: 'aborted',

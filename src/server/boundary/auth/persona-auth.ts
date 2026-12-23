@@ -36,6 +36,7 @@ import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
 import { isJwtTokenCharCode } from './auth-credential-codec.ts'
 import { browserLoginStrategy } from './persona-auth-login.ts'
+import { projectSignInPeers } from './issued-header-peers.ts'
 import { collectRunModifiedPaths } from './run-modified-paths.ts'
 import { browserSessionLoginStrategy } from './persona-auth-browser.ts'
 import { PersonaAuthManagerBase } from './persona-auth-manager-base.ts'
@@ -322,7 +323,12 @@ export class PersonaAuthManager extends PersonaAuthManagerBase {
     const host: AuthStrategyHost = {
       authenticateBrowserLogin: r =>
         this.authenticateBrowserLogin(
-          r.persona, r.config, r.email, r.password, r.targetOrigin, r.plaintext, r.signIn, r.signal, r.tenantId, r.persist, r.afterSignIn,
+          r.persona, r.config, r.email, r.password, r.targetOrigin, r.plaintext, r.signIn,
+          projectSignInPeers({
+            storage, projectId, persona: r.persona, identifier: r.email, custody: this.custody,
+            onWithdrawn: (handle, session) => void this.sessions.rotate(handle, session, runId),
+          }),
+          r.signal, r.tenantId, r.persist, r.afterSignIn,
         ),
       authenticateJson: r =>
         this.authenticateJson(

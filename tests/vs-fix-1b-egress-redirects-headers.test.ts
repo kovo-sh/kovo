@@ -9,6 +9,7 @@
  *   4. 301/302/303 method-to-GET rewrites drop stale entity headers, raw non-JSON bodies get no invented
  *      `Content-Type`, and the CanaryBroker `/r/<token>(.json)` readback URL is an accepted JKU canary target.
  */
+import { admitAnyForward } from './helpers/admit-any-forward.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer, type IncomingHttpHeaders } from 'node:http'
@@ -123,7 +124,10 @@ describe('granted loopback egress (exact origin, fail-closed siblings)', () => {
   })
 
   test('CONNECT tunnel (ws:// over proxy) honours the exact http: loopback grant only', async () => {
-    const proxy = await createLoopbackProxy({ allowLoopbackOrigin: o => o === origin })
+    const proxy = await createLoopbackProxy({
+      admitForward: admitAnyForward,
+      allowLoopbackOrigin: o => o === origin,
+    })
     try {
       const connectStatus = (targetPort: number): Promise<string> =>
         new Promise((resolve, reject) => {

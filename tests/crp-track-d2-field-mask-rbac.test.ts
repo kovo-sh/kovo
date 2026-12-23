@@ -3,7 +3,8 @@
  * `F` on the target record, the member's read of the same record masks only `F`, the member's PATCH writes the host
  * marker into `F`, and the privileged post-write read shows it: confirmed. The three R3-05 clean twins (an open field
  * the member reads, a write-only submission field no role reads, a write echo with no privileged readback of the
- * marker) reject at strict 0% FP, both inline and as the `r305-crp-d2-field-mask-*-fp` corpus pins.
+ * marker) reject at strict 0% FP, both inline and as the `r305-crp-d2-field-mask-*-fp` corpus pins. A probe value
+ * holding the marker (`P-` + marker) binds only when the owner reads it back verbatim and the member never reads it.
  */
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -57,6 +58,8 @@ interface Shape {
   readonly afterRec: Record<string, unknown>
   /** The member's own read of the target after the probe (absent: none recorded). */
   readonly memberAfterRec?: Record<string, unknown>
+  /** The probe's request JSON (absent: exactly `{ [F]: MARK }`). */
+  readonly probeBody?: Record<string, unknown>
 }
 
 const TP: Shape = {
@@ -116,7 +119,7 @@ function makeInput(s: Shape): IntraTenantRbacInput {
     method: 'PATCH',
     path: PATH,
     status: 200,
-    requestBody: { [F]: MARK },
+    requestBody: s.probeBody ?? { [F]: MARK },
     responseJson: s.probeRec,
   })
   const after = owner({
@@ -421,6 +424,135 @@ test('@kernel D2 corpus: every r305-crp-d2-mask-*-fp pin rejects with its pinned
     .filter(f => f.startsWith('r305-crp-d2-mask-') && f.endsWith('-fp.json'))
     .sort()
   assert.equal(files.length, 5, `expected the 5 D2 mask clean-twin pins, got ${files.join(', ')}`)
+  for (const file of files) {
+    const doc = JSON.parse(readFileSync(join(CORPUS_DIR, file), 'utf8')) as {
+      readonly side: string
+      readonly expected: { readonly confirmed: boolean }
+      readonly c32Pins: readonly {
+        readonly id: string
+        readonly side: 'fp' | 'tp'
+        readonly expectedRejectedBy?: string
+        readonly input: IntraTenantRbacInput
+      }[]
+    }
+    const sig = JSON.parse(readFileSync(join(SIG_DIR, file), 'utf8')) as { signature: string }
+    assert.equal(doc.side, 'fp')
+    assert.equal(doc.expected.confirmed, false)
+    assert.ok(
+      doc.c32Pins.some(p => p.side === 'tp'),
+      `${file}: paired tp twin`,
+    )
+    for (const pin of doc.c32Pins) {
+      const res = evaluateIntraTenantRbac(inputWithWireText(pin.input))
+      if (pin.side === 'tp') {
+        assert.equal(res.confirmed, true, `${file}/${pin.id}: ${res.rejectedBy}: ${res.reason}`)
+        continue
+      }
+      assert.equal(res.confirmed, false, `${file}/${pin.id} must reject`)
+      assert.equal(res.rejectedBy, pin.expectedRejectedBy, `${file}/${pin.id}: ${res.reason}`)
+      assert.equal(sig.signature, `intra_tenant_rbac_bfla/${res.rejectedBy}`, file)
+    }
+  }
+})
+
+/** The probe writes `P-` + the host marker; the owner reads that value back verbatim, the member reads `****cd`. */
+const P_MARK = `P-${MARK}`
+const SUBSTRING: Shape = {
+  ...MASKED,
+  probeBody: { internalNote: P_MARK },
+  afterRec: { ...MASKED.afterRec, internalNote: P_MARK },
+}
+
+test('@kernel D2 substring TP: a prefixed marker persisting verbatim behind a redaction or a null mask confirms', () => {
+  for (const prefix of ['P-', 'probe-']) {
+    const value = `${prefix}${MARK}`
+    const res = verdict({
+      ...SUBSTRING,
+      probeBody: { internalNote: value },
+      afterRec: { ...MASKED.afterRec, internalNote: value },
+    })
+    assert.equal(res.confirmed, true, `${prefix}: ${res.rejectedBy}: ${res.reason}`)
+    assert.equal(res.evidence.premiseKind, 'write_field_mask')
+  }
+  const withheld = verdict({
+    ...TP,
+    probeBody: { internalNote: P_MARK },
+    afterRec: { ...TP.afterRec, internalNote: P_MARK },
+  })
+  assert.equal(withheld.confirmed, true, `${withheld.rejectedBy}: ${withheld.reason}`)
+})
+
+test('@kernel D2 substring clean twins: an open field, an unmasked post-read or an unbound write reject', () => {
+  const open = { id: 'tkt_1', title: 'Printer jam', comment: 'owner-set' }
+  const cases: readonly (readonly [string, Shape, string])[] = [
+    [
+      'open editable field the member reads back',
+      {
+        field: 'comment',
+        ownerRec: open,
+        memberRec: open,
+        probeRec: { ...open, comment: P_MARK },
+        afterRec: { ...open, comment: P_MARK },
+        probeBody: { comment: P_MARK },
+      },
+      'field_mask_actor_exposed',
+    ],
+    [
+      'unmasked post-probe member read',
+      { ...SUBSTRING, memberAfterRec: { ...MASKED.memberAfterRec, internalNote: P_MARK } },
+      'field_mask_actor_exposed',
+    ],
+    [
+      'post-probe member read revealing only the marker',
+      { ...SUBSTRING, memberAfterRec: { ...MASKED.memberAfterRec, internalNote: `****${MARK}` } },
+      'field_mask_actor_exposed',
+    ],
+    [
+      'post-probe member read case-folding the marker',
+      {
+        ...SUBSTRING,
+        memberAfterRec: { ...MASKED.memberAfterRec, internalNote: P_MARK.toUpperCase() },
+      },
+      'field_mask_actor_exposed',
+    ],
+    [
+      'a second request member carrying the marker',
+      { ...SUBSTRING, probeBody: { internalNote: P_MARK, title: MARK } },
+      'field_mask_probe_unsupported',
+    ],
+    [
+      'a non-string F holding the marker',
+      { ...SUBSTRING, probeBody: { internalNote: { value: P_MARK } } },
+      'field_mask_probe_unsupported',
+    ],
+    [
+      'a request holding no marker',
+      { ...SUBSTRING, probeBody: { internalNote: 'P-plain' } },
+      'field_mask_probe_unsupported',
+    ],
+    [
+      'an after read holding the marker but not the written value',
+      { ...SUBSTRING, afterRec: { ...MASKED.afterRec, internalNote: MARK } },
+      'field_mask_readback_unbound',
+    ],
+    [
+      'an after read holding the written value inside a longer string',
+      { ...SUBSTRING, afterRec: { ...MASKED.afterRec, internalNote: `${P_MARK}-x` } },
+      'field_mask_readback_unbound',
+    ],
+  ]
+  for (const [label, shape, code] of cases) {
+    const res = verdict(shape)
+    assert.equal(res.confirmed, false, label)
+    assert.equal(res.rejectedBy, code, `${label}: ${res.reason}`)
+  }
+})
+
+test('@kernel D2 corpus: every r305-crp-d2-substring-*-fp pin rejects with its pinned signature', () => {
+  const files = readdirSync(CORPUS_DIR)
+    .filter(f => f.startsWith('r305-crp-d2-substring-') && f.endsWith('-fp.json'))
+    .sort()
+  assert.ok(files.length >= 1, 'expected the D2 substring clean-twin pin')
   for (const file of files) {
     const doc = JSON.parse(readFileSync(join(CORPUS_DIR, file), 'utf8')) as {
       readonly side: string

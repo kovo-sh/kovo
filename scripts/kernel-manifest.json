@@ -266,6 +266,7 @@
     "src/server/kernel/oracles/universal-impact.ts",
     "src/server/kernel/oracles/xff-ratelimit-bypass.ts",
     "src/server/kernel/primitives/index.ts",
+    "src/server/kernel/primitives/missing-control-unsat.ts",
     "src/server/kernel/primitives/obligation-core.ts",
     "src/server/kernel/primitives/obligation-types.ts",
     "src/server/kernel/receipts/composite-clean-replay.ts",
@@ -4120,6 +4121,18 @@
       "reachableFrom": [
         "src/server/kernel/primitives/obligation-core.ts::re-export",
         "src/server/kernel/primitives/obligation-types.ts::re-export"
+      ]
+    },
+    {
+      "file": "src/server/kernel/primitives/missing-control-unsat.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {

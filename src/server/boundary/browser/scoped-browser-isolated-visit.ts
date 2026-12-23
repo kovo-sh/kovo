@@ -28,6 +28,7 @@ import { SubresourceInitiatorTally } from './subresource-initiator-tally.ts'
 import type { WireTapContext, WireTapRoute } from './wire-tap.ts'
 import { bindLabVendorSession } from './wire-tap-lab-vendor.ts'
 import type { LabVendorCustody } from './lab-vendor-relay.ts'
+import type { BrowserRequestGuard } from './wire-tap-request-guard.ts'
 import { LabVendorSession } from '../egress/lab-vendor-route.ts'
 import {
   buildDomSinkHookScript,
@@ -112,6 +113,8 @@ export interface VisitLoopbackProxyParams {
   getBlockedOrigins: () => Set<string>
   /** The context's vendor custody, served by the proxy's lab vendor relay (`lab-vendor-relay.ts`). */
   labVendor: LabVendorCustody
+  /** The visit's own request guard: the proxy asks it about every request it forwards (redirect hops). */
+  requestGuard: BrowserRequestGuard
 }
 
 /** {@link HostExecutionAttestor} plus the collision-checked short alias binding. */
@@ -176,15 +179,16 @@ export async function installIsolatedContextGuards(
     grant: Grant
     allowLocalLab: boolean
     assetScope: () => AssetOriginScope | undefined
+    requestGuard: BrowserRequestGuard
     /** Host tap every admitted page socket is relayed through (`browser_observed` frames). */
     wsTap: BrowserWsVisitLedger
   },
 ): Promise<void> {
-  const { grant, allowLocalLab } = opts
+  const { grant, allowLocalLab, requestGuard } = opts
   await context.addInitScript(postMessageInstrumentationScript)
   await installScopedBrowserEgressGuards(
     context,
-    () => ({ grant, allowLocalLab, assetScope: opts.assetScope() }),
+    () => ({ grant, allowLocalLab, assetScope: opts.assetScope(), requestGuard }),
     { kind: 'relay_tap', tap: opts.wsTap },
   )
 }
@@ -564,6 +568,7 @@ export async function runIsolatedVisit(
           wireVault,
           getBlockedOrigins: () => blockedOrigins,
           labVendor,
+          requestGuard: req.requestGuard,
         }),
       adopt: proxy => {
         ownedProxy = proxy
@@ -585,6 +590,7 @@ export async function runIsolatedVisit(
       grant,
       allowLocalLab,
       assetScope: () => host.assetScopeFor(req),
+      requestGuard: req.requestGuard,
       wsTap,
     })
     const storageSeed = seedStorageInitScript(bundle, initialOrigin)

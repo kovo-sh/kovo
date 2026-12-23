@@ -33,10 +33,13 @@ export type EgressDenyCode =
   | 'kill_switch_active'
   | 'tunnel_lifetime_exceeded'
 
-/** One flow the loopback proxy is about to dial: a plain-HTTP request, or a CONNECT tunnel whose requests it never sees. */
+/**
+ * One flow the loopback proxy is about to dial: a plain-HTTP request, or a CONNECT tunnel whose requests it never sees.
+ * A tunnel's `url` names only its dialed host and port: its scheme says nothing about what the tunnel carries.
+ */
 export type LoopbackForwardHop =
   | { readonly kind: 'request'; readonly method: string; readonly url: URL }
-  | { readonly kind: 'tunnel' }
+  | { readonly kind: 'tunnel'; readonly url: URL }
 
 export class EgressDeniedError extends Error {
   static {

@@ -34,6 +34,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { browserExecTestHost, sealedLoad } from './helpers/browser-exec-causal-host.ts'
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
+import { openTestWriteSeal } from './helpers/prove-browser-custody.ts'
 
 const RUN_ID = 'run-browser-exec-twin-controls'
 const ORIGIN = 'http://127.0.0.1:9'
@@ -200,6 +201,7 @@ function browserOf(model: PageModel, hydration: RuntimeBrowserHydration = QUIESC
     personas: ['alice', 'bob'],
     credentialOf: p => `fp-${p}`,
     budget: { remainingMs: () => 30_000 },
+    openWriteSeal: openTestWriteSeal,
     emitCounter: name => void counters.push(name),
   }
   return { sweep, visits, counters }
@@ -347,6 +349,22 @@ describe('B4 reflected inert-mint auto-control', () => {
       'the control never occupies a recorded role slot',
     )
     assert.ok(counters.includes('coding_prove.browser_exec.inert_control.silent'))
+  })
+
+  it('a control page the live-write seal refused a request of is unrun, never silent', async () => {
+    const { state, model } = reflectedRound('reflects')
+    const { sweep, visits, counters } = browserOf(model)
+    assert.ok(sweep.kind === 'bound')
+    const refusing = {
+      ...sweep,
+      openWriteSeal: () => ({ ...openTestWriteSeal(), refused: () => new Error('withheld') }),
+    }
+    const out = await settleAsync(state, 'xss_reflected', refusing)
+    assert.equal(visits.length, 1)
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'browser_exec_inert_control_unrun')
+    assert.match(out.hint ?? '', /live_write_refused/)
+    assert.ok(counters.includes('coding_prove.browser_exec.inert_control.unrun'))
   })
 
   it('fails closed when the inert-mint control ALSO fires the armed nonce (input-independent page, 0 FP)', async () => {

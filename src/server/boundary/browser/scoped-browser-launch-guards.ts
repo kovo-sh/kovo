@@ -14,6 +14,7 @@ import type {
   PlaywrightBrowserLike,
 } from './scoped-browser-types.ts'
 import { isAssetOriginAllowed } from './scoped-browser-request-policy.ts'
+import { tunnelGuardRefuses, type BrowserRequestGuard } from './wire-tap-request-guard.ts'
 import { BROWSER_MESSAGE_HANDLER_PREVIEW_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 
 /**
@@ -76,6 +77,8 @@ export interface ScopedSocketScope {
   readonly grant: Pick<Grant, 'canRead' | 'allowedPorts' | 'scopePolicy' | 'audit'>
   readonly allowLocalLab: boolean
   readonly assetScope: AssetOriginScope | undefined
+  /** The context's own request guard: it also decides every socket, whose frames no request check reads. */
+  readonly requestGuard: BrowserRequestGuard
 }
 
 /**
@@ -125,6 +128,17 @@ function isScopedWebSocketAllowed(httpEquivalent: URL, scope: ScopedSocketScope 
   return grant.canRead(origin) ? true : deny()
 }
 
+/** Whether a socket of either scheme may connect: its scope admits it, then the context's request guard does. */
+async function admitsWebSocket(
+  httpEquivalent: URL,
+  scope: ScopedSocketScope | null,
+): Promise<boolean> {
+  if (scope === null || !isScopedWebSocketAllowed(httpEquivalent, scope)) return false
+  if (!(await tunnelGuardRefuses(scope.requestGuard, httpEquivalent))) return true
+  scope.grant.audit('denied', httpEquivalent.origin)
+  return false
+}
+
 /**
  * Install the canonical {@link installBrowserContextEgressGuards} (WebRTC/WebTransport denial plus scope-checked
  * WebSocket routing, constructor denial when `routeWebSocket` is unavailable) for a scoped-browser context.
@@ -142,13 +156,14 @@ export async function installScopedBrowserEgressGuards(
   const guardSurface = { addInitScript, ...(routeWebSocket ? { routeWebSocket } : {}) }
   await installBrowserContextEgressGuards(guardSurface, {
     blockedReason: 'Blocked by Kovo scope.',
+    // The scheme check alone: `allowWebSocket` then asks the scope and the request guard about `ws:` and `wss:` alike.
     allowPlaintextWebSocket: url => {
       const current = scope()
       if (current?.allowLocalLab === true) return true
       current?.grant.audit('denied', url.origin)
       return false
     },
-    allowWebSocket: httpEquivalent => isScopedWebSocketAllowed(httpEquivalent, scope()),
+    allowWebSocket: httpEquivalent => admitsWebSocket(httpEquivalent, scope()),
     wsFrames,
   })
 }

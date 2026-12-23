@@ -16,6 +16,7 @@
  * eager `RefuterArm` (`tactics/causal-refuters.ts`), sent before the first verdict and never a tactic here.
  */
 import { assertNever } from '../../run-status.ts'
+import type { MissingControlArm } from '../../kernel/primitives/missing-control-unsat.ts'
 import type { AutoArmerPlan } from './auto-armer/types.ts'
 import type { PersonaPairing } from './oracle-spec-persona-preamble.ts'
 import { dominancePairScopeOf } from './prove-rbac-dominance-pair.ts'
@@ -116,6 +117,9 @@ function principalTacticOf(plan: AutoArmerPlan): DischargerTactic {
 const ANON_ARM = 'anon'
 const CONTROL_ARM = 'ctrl'
 const READBACK_ARM = 'readback'
+/** W0C: the kernel missing-control arms (`missingControlUnsat`) a host broker records; any other stays the script's. */
+const THIRD_TENANT_ARM = 'third_tenant' satisfies MissingControlArm
+const ROLE_WITNESS_ARM = 'role_denial_witness' satisfies MissingControlArm
 
 /**
  * The goal state one obligation UNSAT names, read off the route family's pairing, the cause's own fields and the arms
@@ -170,6 +174,10 @@ function goalOfUnsat(unsat: Unsat, plan: AutoArmerPlan): GoalState {
           return open(principalTacticOf(plan))
         case READBACK_ARM:
           return open('NeedFreshPersistenceRead')
+        case THIRD_TENANT_ARM:
+          return open('NeedThirdTenantControl')
+        case ROLE_WITNESS_ARM:
+          return open('NeedRoleDominanceWitness')
         default:
           return llm()
       }

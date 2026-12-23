@@ -25,12 +25,22 @@ import {
 import { dischargeNegControl, mintPrgAcceptance } from './neg-control.ts'
 import { judgeLinkedExistence } from './linked-existence.ts'
 import {
+  birthChild,
+  boundDocument,
+  isBound,
   judgeRehomeMove,
+  mayRelate,
   mayServe,
+  memberHandles,
+  namesHandle,
   rehomeAfterShown,
+  sealedRelation,
+  vetoOnRequest,
   wireDenied,
   type AfterSight,
+  type SealedRelation,
 } from './rehome-collection-value.ts'
+import type { RehomeMove } from './rehome-move.ts'
 import { calibrationCustodyMiss } from './calibrated-submitter-custody.ts'
 import { codecDocumentOf, domTextRead, ownerRead } from './sealed-owner-read.ts'
 import {
@@ -38,6 +48,7 @@ import {
   entityBoundAt,
   readCodecPath,
   sameCodecPath,
+  type CodecPath,
   type EntityBindResult,
 } from './entity-binding.ts'
 import { sameLeaf } from './delta-witness.ts'
@@ -207,8 +218,7 @@ export function smallDomainStage(
         : {}),
     })
   if (!r.ok) return miss(r.reject)
-  if (move === 'rehome_seizure' && seizureReadbackUnstable(p, e.ownerAfter))
-    return miss('readback_unstable')
+  if (afterStateUnstable(p, probe, e, after, judged)) return miss('readback_unstable')
   if (afterServedBeforeProbe(p, probe, e, after, judged)) return miss('effect_precedes_probe')
   const acceptance = mintPrgAcceptance(p, probe, r)
   const anon = dischargeNegControl(
@@ -325,26 +335,212 @@ function postReadArms(p: FactEvidenceProjection, readback: CustodyArm): readonly
   })
 }
 
-const SAME_READBACK = need(
-  { kind: 'same', a: 'readback', b: 'later', axis: ROUND_REQUEST },
+const SETTLED_BEFORE = need({ kind: 'before', a: 'later', b: 'readback' }, 'unbound')
+/** The readback's exact request (origin, object, operation, principal, header plane). */
+const SAME_ROUND = need({ kind: 'same', a: 'readback', b: 'later', axis: ROUND_REQUEST }, 'unbound')
+const OBJECT_OWNER = ['origin', 'object', 'operation', 'principal'] as const
+/** The readback's object and operation on its principal, on any header plane. */
+const SAME_OBJECT_OWNER = need(
+  { kind: 'same', a: 'readback', b: 'later', axis: OBJECT_OWNER },
   'unbound',
 )
-const SETTLED_BEFORE = need({ kind: 'before', a: 'later', b: 'readback' }, 'unbound')
+const PRINCIPAL_AXIS = ['origin', 'principal'] as const
+/** Any exchange on the readback's principal (any route, operation or header plane). */
+const ON_PRINCIPAL = need(
+  { kind: 'same', a: 'readback', b: 'later', axis: PRINCIPAL_AXIS },
+  'unbound',
+)
+/** Each relation and the axis it binds on (`[]`: host order only), so `sealedRelation` can read a lone contradiction. */
+const RELATIONS = {
+  settled_before: { spec: SETTLED_BEFORE, axis: [] },
+  same_round: { spec: SAME_ROUND, axis: ROUND_REQUEST },
+  same_object_owner: { spec: SAME_OBJECT_OWNER, axis: OBJECT_OWNER },
+  on_principal: { spec: ON_PRINCIPAL, axis: PRINCIPAL_AXIS },
+} as const
 
 /**
- * R3-05 a5a9 r4 (`c60-f192bb0dc0`): a seizure's owner denial is the after state only while it holds. Some sealed read of
- * the readback's exact request (`ROUND_REQUEST`) not surely before it (later, or unordered: fail closed) that is not
- * itself wire-denied (`wireDenied`: a served read, a `401`, a redirect, an unsealed outcome) contradicts a one-off
- * `403` / `404`, so the seizure never confirms.
+ * a5a9 r5 (`c60-cc20b2bce6`): how `later` relates to the after-state read `read` as `rel`, three-state
+ * (`sealedRelation`), never collapsed to `.ok`: an undecidable binding fails closed at every veto.
  */
-function seizureReadbackUnstable(p: FactEvidenceProjection, readback: CustodyArm): boolean {
+function relates(
+  p: FactEvidenceProjection,
+  rel: keyof typeof RELATIONS,
+  read: CustodyArm,
+  later: CustodyArm,
+): SealedRelation {
+  const { spec, axis } = RELATIONS[rel]
+  const arms = { readback: read.fact.exchangeId, later: later.fact.exchangeId }
+  const r = evaluateObligationTree(spec, p.view, { arms, groups: {} })
+  return sealedRelation(p, r, { a: read, b: later, axis })
+}
+
+/** One after-state read that must keep holding: `breaks` (an arm not surely before `read`) contradicts it. */
+type AfterHold = {
+  readonly read: CustodyArm
+  readonly breaks: (arm: CustodyArm) => boolean
+}
+
+/**
+ * R3-05 a5a9 r4 (`c60-f074eb07a1`): the confirmed transition's after state is the after state only while it holds. Every
+ * target's after-state reads (`afterHolds`) owe it on every sealed exchange not surely before that read (later, or
+ * unordered: fail closed); an exchange the seal did not admit (`p.arm(fact) === null`) can never be placed before any
+ * read, so it may be a contradicting later read and vetoes (fail closed on undecidable binding).
+ */
+function afterStateUnstable(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  e: SmallDomainTransitionEffect,
+  after: SmallDomainOwnerRead,
+  judged: EntityBindResult,
+): boolean {
+  const holds = afterHolds(p, probe, e, after, judged)
   return p.facts.some(fact => {
     const arm = p.arm(fact)
-    if (arm === null || arm === readback) return false
-    const at = { arms: { readback: readback.fact.exchangeId, later: fact.exchangeId }, groups: {} }
-    if (!evaluateObligationTree(SAME_READBACK, p.view, at).ok) return false
-    return !evaluateObligationTree(SETTLED_BEFORE, p.view, at).ok && !wireDenied(p, arm)
+    if (arm === null) return true
+    // Only an arm surely before the read is settled; an unordered one (`undecidable`) may be later.
+    return holds.some(
+      h => arm !== h.read && !isBound(relates(p, 'settled_before', h.read, arm)) && h.breaks(arm),
+    )
   })
+}
+
+/**
+ * Per target, the after-state reads that must hold and what contradicts each (an unbindable after state: every exchange
+ * not surely before the readback contradicts it, fail closed; the value layer never confirms one):
+ *  - `field` / `html_dom_text`: a read of the readback's exact request no longer reads the flipped leaf / text;
+ *  - `existence`: a read of the readback's exact request no longer reads a credited `404` (`ownerRead` `absent`);
+ *  - `rehome_attach`: a read of the readback's exact request no longer binds the entity holding the prober's container;
+ *  - `rehome_seizure`: an owner read of the readback's object on any header plane that is not `wireDenied`, any owner
+ *    exchange on any route serving the bound entity, or a read of the prober's exact after request no longer binding it;
+ *  - `collection_removal` / `collection_birth`: an owner read of the listing's object on any header plane whose member
+ *    set is unreadable or again holds the removed entity / no longer holds the minted child, or a read of the readback's
+ *    exact request no longer binding the entity / parent.
+ * (a5a9 r5, `c60-cc20b2bce6`) "a read of" is three-state (`relates`): only a wire contradiction rules an exchange out;
+ * one whose binding is undecidable (a shared-value principal, an unrecorded header plane) contradicts outright.
+ */
+function afterHolds(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  e: SmallDomainTransitionEffect,
+  after: SmallDomainOwnerRead,
+  judged: EntityBindResult,
+): readonly AfterHold[] {
+  const readback = e.ownerAfter
+  const vetoAll: readonly AfterHold[] = [{ read: readback, breaks: () => true }]
+  const exact = (read: CustodyArm, holds: (arm: CustodyArm) => boolean): AfterHold => ({
+    read,
+    breaks: arm => vetoOnRequest(relates(p, 'same_round', read, arm), () => !holds(arm)),
+  })
+  const t = e.target
+  switch (t.kind) {
+    case 'field': {
+      if (!judged.ok || after.kind !== 'served') return vetoAll
+      const flipped = readCodecPath(after.document, t.fieldPath)
+      if (!flipped.ok) return vetoAll
+      const { binding } = judged
+      return [
+        exact(readback, arm => {
+          const read = ownerRead(p, arm)
+          if (read.kind !== 'served' || !entityBoundAt(binding, read.document).ok) return false
+          const leaf = readCodecPath(read.document, t.fieldPath)
+          return leaf.ok && sameLeaf(leaf.leaf, flipped.leaf)
+        }),
+      ]
+    }
+    case 'html_dom_text': {
+      const flipped = domTextRead(p, readback, t.id)
+      if (flipped.kind !== 'served' || flipped.reading.kind !== 'text') return vetoAll
+      const text = flipped.reading.value
+      return [
+        exact(readback, arm => {
+          const read = domTextRead(p, arm, t.id)
+          return (
+            read.kind === 'served' && read.reading.kind === 'text' && read.reading.value === text
+          )
+        }),
+      ]
+    }
+    case 'existence':
+      return after.kind === 'absent'
+        ? [exact(readback, arm => ownerRead(p, arm).kind === 'absent')]
+        : vetoAll
+    case 'rehome':
+      return rehomeHolds(p, probe, e, t.move, exact) ?? vetoAll
+    default:
+      return assertNeverTarget(t)
+  }
+}
+
+/** A rehome move's after-state holds (`afterHolds`); `null`: an unbindable entity, container or child. */
+function rehomeHolds(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  e: SmallDomainTransitionEffect,
+  m: RehomeMove<CustodyArm>,
+  exact: (read: CustodyArm, holds: (arm: CustodyArm) => boolean) => AfterHold,
+): readonly AfterHold[] | null {
+  const bound = bindCreatedEntity(codecDocumentOf(p, e.create), e.entityPath)
+  if (!bound.ok) return null
+  const entity = bound.binding
+  const serves = (arm: CustodyArm): boolean => boundDocument(ownerRead(p, arm), entity) !== null
+  const readback = e.ownerAfter
+  // A read of the after listing's object on its principal (any header plane) reads a decidable member set that holds.
+  const listingHolds = (
+    listing: CustodyArm,
+    paths: { readonly membersPath: CodecPath; readonly memberHandlePath: CodecPath },
+    holds: (members: ReadonlyMap<string, string>) => boolean,
+  ): AfterHold => ({
+    read: listing,
+    breaks: arm =>
+      vetoOnRequest(relates(p, 'same_object_owner', listing, arm), () => {
+        const members = memberHandles(ownerRead(p, arm), paths)
+        return members === null || !holds(members)
+      }),
+  })
+  switch (m.kind) {
+    case 'rehome_attach': {
+      const container = bindCreatedEntity(
+        codecDocumentOf(p, m.proberContainer),
+        m.containerHandlePath,
+      )
+      if (!container.ok) return null
+      const { handle } = container.binding
+      return [
+        exact(readback, arm => {
+          const doc = boundDocument(ownerRead(p, arm), entity)
+          return doc !== null && namesHandle(doc, m.containerPath, handle)
+        }),
+      ]
+    }
+    case 'rehome_seizure':
+      return [
+        {
+          read: readback,
+          // Any route on the principal: an undecidable principal still owes `serves` (it may be the owner's).
+          breaks: arm =>
+            vetoOnRequest(
+              relates(p, 'same_object_owner', readback, arm),
+              () => !wireDenied(p, arm),
+            ) ||
+            (mayRelate(relates(p, 'on_principal', readback, arm)) && serves(arm)),
+        },
+        exact(m.proberAfter, serves),
+      ]
+    case 'collection_removal': {
+      const h = String(entity.handle.value)
+      return [listingHolds(m.listingAfter, m, members => !members.has(h)), exact(readback, serves)]
+    }
+    case 'collection_birth': {
+      const child = birthChild(p, probe, m)
+      if (child === null) return null
+      return [
+        listingHolds(m.listingAfter, m, members => members.has(child)),
+        exact(readback, serves),
+      ]
+    }
+    default:
+      return assertNeverTarget(m)
+  }
 }
 
 const SERVED_EARLY = need({ kind: 'before', a: 'read', b: 'probe' }, 'unbound')
@@ -384,8 +580,10 @@ function afterServedBeforeProbe(
         anchor: since.fact.exchangeId,
       }
       const at = { arms, groups: {} }
-      // Served wholly before the probe, and not before the sight's last old-value read (that read proves it reverted).
-      if (!evaluateObligationTree(SERVED_EARLY, p.view, at).ok) return false
+      // Served wholly before the probe (an unordered arm may be: fail closed), and not surely before the sight's last
+      // old-value read (only that order proves it reverted).
+      const early = evaluateObligationTree(SERVED_EARLY, p.view, at)
+      if (!mayRelate(sealedRelation(p, early, { a: arm, b: probe, axis: [] }))) return false
       if (evaluateObligationTree(SERVED_PRIOR, p.view, at).ok) return false
       return shows(arm)
     }),
@@ -438,8 +636,9 @@ function earlyAfterRead(
       if (after.kind !== 'absent') return null
       return at(arm => {
         const arms = { read: arm.fact.exchangeId, readback: e.ownerAfter.fact.exchangeId }
-        if (!evaluateObligationTree(SAME_READ, p.view, { arms, groups: {} }).ok) return false
-        return ownerRead(p, arm).kind === 'absent'
+        const r = evaluateObligationTree(SAME_READ, p.view, { arms, groups: {} })
+        const rel = sealedRelation(p, r, { a: arm, b: e.ownerAfter, axis: ROUND_REQUEST })
+        return vetoOnRequest(rel, () => ownerRead(p, arm).kind === 'absent')
       })
     case 'rehome':
       return rehomeAfterShown(p, e, t.move, anchor)
@@ -507,16 +706,15 @@ type DomTextReject = readonly [
 const DOM_BEFORE = ['before_unserved', 'before_field_unread', 'before_outside_domain'] as const
 const DOM_AFTER = ['after_unserved', 'after_field_unread', 'after_outside_domain'] as const
 const DOM_DRIFT = ['stability_drift', 'stability_drift', 'stability_drift'] as const
-const DOM_LATER = ['readback_unstable', 'readback_unstable', 'readback_unstable'] as const
 
 /**
  * CC-R3 opt-in `html_dom_text`, the value layer on sealed arms: every owner read is a served whole HTML page whose ONE
  * element `id` (`htmlDomTextById`; page text elsewhere never has a position) reads a declared member; the cited re-read
- * and the baseline agree, the readback reads another member, and every later read of its request the same. The probe's
- * body writes exactly the after value at its declared request path (a JSON body: the ONE leaf carrying it,
- * `uniqueProbeValueLeaf`; a form body: its one entry of a top-level name). The page names the entity only by its
- * address (`entity.slotted`, owed by every addressed arm; the probe's own resource key, `pageObjectUnbound`), so its
- * text binds no handle (bodyless: H4, never).
+ * and the baseline agree, the readback reads another member (every later read of its request the same: the stage's
+ * `afterStateUnstable`). The probe's body writes exactly the after value at its declared request path (a JSON body: the
+ * ONE leaf carrying it, `uniqueProbeValueLeaf`; a form body: its one entry of a top-level name). The page names the
+ * entity only by its address (`entity.slotted`, owed by every addressed arm; the probe's own resource key,
+ * `pageObjectUnbound`), so its text binds no handle (bodyless: H4, never).
  */
 function judgeDomText(
   p: FactEvidenceProjection,
@@ -559,8 +757,6 @@ function judgeDomText(
       return no(read.reason === 'field_repeated' ? 'probe_key_repeated' : 'probe_value_unread')
     if (read.value !== after) return no('probe_value_mismatch')
   }
-  for (const later of postReadArms(p, e.ownerAfter))
-    if (valueOf(later, DOM_LATER) !== after) return no('readback_unstable')
   return { ok: true, target: 'html_dom_text' }
 }
 

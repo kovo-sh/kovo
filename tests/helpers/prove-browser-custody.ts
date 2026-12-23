@@ -7,7 +7,20 @@
 import { HostFactLog } from '../../src/server/host-fact-log.ts'
 import type { ProveBrowserCustody } from '../../src/server/verify/coding-prove/prove-browser.ts'
 import type { BrowserTraceCustody } from '../../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
+import type { LivePageWriteSeal } from '../../src/server/verify/coding-prove/prove-live-page-write-seal.ts'
 import type { BrowserAttestationRecord } from '../../src/server/verify/coding-prove/prove-round-state.ts'
+
+const ADMIT_ALL: LivePageWriteSeal['requestGuard'] = {
+  kind: 'admitted',
+  admit: async () => undefined,
+  admitTunnel: async () => undefined,
+}
+
+/** A seal that admits every request (no fork, no attested principal). */
+export const openTestWriteSeal: ProveBrowserCustody['openWriteSeal'] = () => ({
+  requestGuard: ADMIT_ALL,
+  refused: () => null,
+})
 
 export function testBrowserCustody(remainingRoundMs: number | null = null): ProveBrowserCustody & {
   readonly navigations: Omit<BrowserAttestationRecord, 'navigationId'>[]
@@ -19,6 +32,7 @@ export function testBrowserCustody(remainingRoundMs: number | null = null): Prov
     resolveText: text => text,
     exchangeCount: () => 0,
     remainingRoundMs: () => remainingRoundMs,
+    openWriteSeal: openTestWriteSeal,
     recordNavigation: nav => void navigations.push(nav),
   }
 }

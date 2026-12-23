@@ -58,7 +58,7 @@ import { planTransparentMode, removeLabCa } from './lab-ca.mjs'
 import { clerkSignIn, KOVO_CLERK_KEYS, labClerkWiring, prepareLabClerk, registerLabSignIn } from './lab-clerk.mjs'
 import { labVolumes, mountedVolumes } from './lab-down-volumes.mjs'
 import { planLabSubnets, readHostRoutes } from './lab-dns.mjs'
-import { withBuildHeartbeat } from './lab-build-progress.mjs'
+import { buildLabel, buildSubject, labModelValues, valueMask, withBuildHeartbeat } from './lab-build-progress.mjs'
 import { probeEmulateCredentials, withSeedHash } from './lab-emulate.mjs'
 import { aliasesOverride, entryTargets, settleEntry } from './lab-entry.mjs'
 import {
@@ -569,13 +569,16 @@ async function bootLab(ctx, input, secrets, egress) {
   // The base images' layouts as named build contexts (`lab-base-images.mjs`), on stdin like the `up` override.
   const contexts = pulled.override === null ? null : Buffer.from(pulled.override)
   let buildReport = /** @type {EgressReport | null} */ (null)
+  const given = [...secrets.lab, ...secrets.clerk].map(s => s.value)
+  const mask = valueMask([...labModelValues(model), ...given, ...(gate === null ? [] : [gate.gate.proxy])])
   try {
     for (const name of builds) {
-      const base = stage(`building ${name}`)
+      const subject = buildSubject(model, name, input.labRoot)
+      const base = stage(buildLabel(subject))
       const flags = [...(gate?.buildArgs ?? []), name]
-      const heartbeat = { report: input.onProgress, base, emulate: sidecars.includes(name), now: ctx.now }
-      const built = await withBuildHeartbeat(heartbeat, () =>
-        contexts === null ? lab(['build', ...flags]) : lab(['-f', '-', 'build', ...flags], { input: contexts }),
+      const heartbeat = { report: input.onProgress, base, emulate: sidecars.includes(name), now: ctx.now, subject, mask }
+      const built = await withBuildHeartbeat(heartbeat, onLine =>
+        contexts === null ? lab(['build', ...flags], { onLine }) : lab(['-f', '-', 'build', ...flags], { input: contexts, onLine }),
       )
       if (built.code !== 0) {
         const services = [{ name, healthy: false, logTail: buildFailureLog(output(built)) }]

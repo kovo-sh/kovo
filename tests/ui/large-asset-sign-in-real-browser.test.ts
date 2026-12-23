@@ -137,6 +137,7 @@ async function signIn(path: string, timeoutMs: number) {
     origin,
     'local_lab',
     NO_VENDOR,
+    { issuedOn: () => [], withdraw: () => {} },
     undefined,
     null,
     false,

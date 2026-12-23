@@ -8,12 +8,17 @@
 // `acquireLockFile`), so `kovo setup` and
 // `kovo lab boot` share one per-lab lock. A finished result is handed to exactly one caller, which consumes it,
 // unless that caller only shows it (`keep`) so the caller that must act on it still reads it.
+//
+// A job is alive while its very process is (`process-identity.mjs`: the start time the OS reports for its pid), however
+// long it runs: a first image build can take an hour. A record is only ever removed under the job's claim, after
+// checking that it is still the ended job's own, so a live job's record is never removed.
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { uptime } from 'node:os'
 import { join } from 'node:path'
 import { startDetachedNode } from './detached-process.mjs'
 import { isPidAlive, runDir } from './openrouter-signin.mjs'
 import { readPrivateFile, writePrivateFile } from './private-file.mjs'
+import { identityOf, isSameProcess } from './process-identity.mjs'
 import { acquireLockFile, lockRecord } from './setup-lock.mjs'
 
 export const JOB_SCHEMA = 'kovo.job/v1'
@@ -24,17 +29,20 @@ export const JOB_STARTING = Object.freeze({ label: 'starting', step: 0, total: n
 /** Shortest wait even when the call's budget is spent, so quick jobs still finish in the same call. */
 const JOB_MIN_WAIT_MS = 1_000
 const JOB_POLL_MS = 500
-/** A `running` record older than this is a dead job whose pid may have been recycled (e.g. after a reboot). */
-const JOB_MAX_AGE_MS = 30 * 60_000
 /** `os.uptime()` has whole-second precision. */
 const BOOT_SLACK_MS = 5_000
 
 /**
- * @typedef {{ label: string, step: number, total: number | null }} JobProgress
- * @typedef {{ schema: typeof JOB_SCHEMA, kind: 'running', pid: number, task: object, startedAt: number,
- *   progress: JobProgress }
- *   | { schema: typeof JOB_SCHEMA, kind: 'finished', pid: number, task: object, startedAt: number, result: object }
- * } JobRecord
+ * @typedef {{ label: string, step: number, total: number | null }} StageProgress
+ * @typedef {StageProgress | (StageProgress & { build: import('./lab-build-progress.mjs').BuildStatus })} JobProgress
+ * @typedef {{ schema: typeof JOB_SCHEMA, pid: number, identity: string | null, task: object, startedAt: number }} JobOwner
+ *   `identity`: which process instance `pid` is (`process-identity.mjs`); null when the OS did not tell, or in a
+ *   record an older CLI wrote
+ * @typedef {JobOwner & { kind: 'running', progress: JobProgress }} RunningRecord
+ * @typedef {JobOwner & { kind: 'finished', result: object }} FinishedRecord
+ * @typedef {RunningRecord | FinishedRecord} JobRecord
+ * @typedef {{ kind: 'absent' } | { kind: 'running' | 'crashed', record: RunningRecord }
+ *   | { kind: 'finished', record: FinishedRecord }} JobView
  * @typedef {{ kind: 'finished', result: any }
  *   | { kind: 'running', progress: JobProgress, startedAt: number }
  *   | { kind: 'crashed', reason: string }} JobPoll
@@ -58,7 +66,8 @@ export function readJob(home, name) {
     throw error
   }
   const known = parsed?.schema === JOB_SCHEMA && ['running', 'finished'].includes(parsed?.kind)
-  return known && Number.isSafeInteger(parsed.pid) ? parsed : null
+  if (!known || !Number.isSafeInteger(parsed.pid)) return null
+  return { ...parsed, identity: typeof parsed.identity === 'string' ? parsed.identity : null }
 }
 
 /**
@@ -78,13 +87,37 @@ export function publishJob(home, name, record) {
 }
 
 /**
- * A `running` record whose job can still be alive: its pid answers, it is younger than {@link JOB_MAX_AGE_MS}, and it
- * started during this boot (after a reboot its pid may belong to an unrelated process).
+ * Whether a `running` record's job is alive: its pid answers and is still the process that was recorded. Without a
+ * recorded identity, a pid that answers counts unless the record is from before this boot.
+ * @param {RunningRecord} record @param {number} now @param {(pid: number) => boolean} isAlive
  */
-const alive = (record, now, isAlive = isPidAlive) =>
-  isAlive(record.pid) && now - record.startedAt < JOB_MAX_AGE_MS && record.startedAt >= now - uptime() * 1000 - BOOT_SLACK_MS
+function alive(record, now, isAlive) {
+  if (!isAlive(record.pid)) return false
+  if (record.identity !== null) return isSameProcess(record.pid, record.identity)
+  return record.startedAt >= now - uptime() * 1000 - BOOT_SLACK_MS
+}
 
-/** Why a `running` record is dead. @param {Extract<JobRecord, { kind: 'running' }>} record */
+/** Whether `current` is still the record `seen` of the same job in the same state (its progress may differ). */
+const isSameRecord = (current, seen) =>
+  current !== null && current.kind === seen.kind && current.pid === seen.pid && current.startedAt === seen.startedAt
+
+/**
+ * Job `name` as it is right now.
+ * @param {string} home @param {string} name @param {number} now @param {(pid: number) => boolean} [isAlive]
+ * @returns {JobView}
+ */
+function viewJob(home, name, now, isAlive = isPidAlive) {
+  for (;;) {
+    const record = readJob(home, name)
+    if (record === null) return { kind: 'absent' }
+    if (record.kind === 'finished') return { kind: 'finished', record }
+    if (alive(record, now, isAlive)) return { kind: 'running', record }
+    // A job's last act is to publish its result: gone, with the record still `running`, is a crash.
+    if (isSameRecord(readJob(home, name), record)) return { kind: 'crashed', record }
+  }
+}
+
+/** Why a `running` record is dead. @param {RunningRecord} record */
 const crashReason = record => `The background job stopped before it finished (it was ${record.progress.label}).`
 
 /**
@@ -93,12 +126,22 @@ const crashReason = record => `The background job stopped before it finished (it
  * @param {string} home @param {string} name @param {number} now @returns {JobPoll | null}
  */
 export function peekJob(home, name, now) {
-  const record = readJob(home, name)
-  if (record === null) return null
-  if (record.kind === 'finished') return { kind: 'finished', result: record.result }
-  if (!alive(record, now)) return { kind: 'crashed', reason: crashReason(record) }
-  return { kind: 'running', progress: record.progress, startedAt: record.startedAt }
+  const view = viewJob(home, name, now)
+  switch (view.kind) {
+    case 'absent':
+      return null
+    case 'running':
+      return { kind: 'running', progress: view.record.progress, startedAt: view.record.startedAt }
+    default:
+      return jobEnd(view)
+  }
 }
+
+/** @param {Extract<JobView, { kind: 'finished' | 'crashed' }>} view @returns {Exclude<JobPoll, { kind: 'running' }>} */
+const jobEnd = view =>
+  view.kind === 'finished'
+    ? { kind: 'finished', result: view.record.result }
+    : { kind: 'crashed', reason: crashReason(view.record) }
 
 /**
  * Exclusive claim to start job `name`: its release handle, or null while another live process (or this one: claims
@@ -109,6 +152,25 @@ function claim(home, name, now) {
   mkdirSync(runDir(home), { recursive: true, mode: 0o700 })
   const held = acquireLockFile(claimPath(home, name), lockRecord(process.pid, now), 'held')
   return held.kind === 'acquired' ? held.release : null
+}
+
+/**
+ * Remove the record of an ended job. The claim keeps every other caller from starting a job meanwhile, so the record
+ * checked is the record removed.
+ * @param {string} home @param {string} name @param {JobRecord} ended @param {number} now
+ * @returns {'removed' | 'replaced' | 'busy'} `replaced`: another caller took this end first (its record is gone, or
+ *   already a new job's); `busy`: another caller holds the claim
+ */
+function removeEnded(home, name, ended, now) {
+  const release = claim(home, name, now)
+  if (release === null) return 'busy'
+  try {
+    if (!isSameRecord(readJob(home, name), ended)) return 'replaced'
+    rmSync(jobPath(home, name), { force: true })
+    return 'removed'
+  } finally {
+    release()
+  }
 }
 
 /**
@@ -125,31 +187,32 @@ export async function awaitJob(ctx, home, name, task, { spawnJob, deadline, yiel
   const minUntil = ctx.now() + JOB_MIN_WAIT_MS
   const until = Math.max(deadline, minUntil)
   for (;;) {
-    const record = readJob(home, name)
-    if (record?.kind === 'finished') {
-      // Hand the result to one caller; a concurrent caller sees no record and starts a fresh job.
-      const end = /** @type {Extract<JobPoll, { kind: 'finished' }>} */ ({ kind: 'finished', result: record.result })
-      if (!keep(end)) rmSync(jobPath(home, name), { force: true })
-      return end
-    }
-    if (record?.kind === 'running' && !alive(record, ctx.now())) {
-      const end = /** @type {Extract<JobPoll, { kind: 'crashed' }>} */ ({ kind: 'crashed', reason: crashReason(record) })
-      if (!keep(end)) rmSync(jobPath(home, name), { force: true })
-      return end
+    const view = viewJob(home, name, ctx.now())
+    if (view.kind === 'finished' || view.kind === 'crashed') {
+      const end = jobEnd(view)
+      if (keep(end)) return end
+      // Hand the end to one caller; a concurrent caller sees no record and starts a fresh job.
+      const removal = removeEnded(home, name, view.record, ctx.now())
+      if (removal === 'removed') return end
+      if (removal === 'replaced') continue
+      // Out of time while another caller holds the claim: report the end and leave its record for the next call.
+      if (ctx.now() >= until) return end
+      await ctx.sleep(JOB_POLL_MS)
+      continue
     }
     // After the minimum wait, so a caller that re-polls in a loop (the resume window) never spins.
-    if (record?.kind === 'running' && ctx.now() >= minUntil && yieldOn(record.progress))
-      return { kind: 'running', progress: record.progress, startedAt: record.startedAt }
-    const release = record === null ? claim(home, name, ctx.now()) : null
+    if (view.kind === 'running' && ctx.now() >= minUntil && yieldOn(view.record.progress))
+      return { kind: 'running', progress: view.record.progress, startedAt: view.record.startedAt }
+    const release = view.kind === 'absent' ? claim(home, name, ctx.now()) : null
     if (release !== null) {
       try {
         if (readJob(home, name) === null) {
           const startedAt = ctx.now()
           const pid = await spawnJob(home, name, task, startedAt)
-          const progress = JOB_STARTING
+          const owner = { schema: JOB_SCHEMA, pid, identity: identityOf(pid), task, startedAt }
+          const record = /** @type {RunningRecord} */ ({ ...owner, kind: 'running', progress: JOB_STARTING })
           try {
-            const text = `${JSON.stringify({ schema: JOB_SCHEMA, kind: 'running', pid, task, startedAt, progress })}\n`
-            writeFileSync(jobPath(home, name), text, { mode: 0o600, flag: 'wx' })
+            writeFileSync(jobPath(home, name), `${JSON.stringify(record)}\n`, { mode: 0o600, flag: 'wx' })
           } catch (error) {
             // The job already published its own first record.
             if (error?.code !== 'EEXIST') throw error
@@ -190,10 +253,10 @@ export function stopAllJobs(home, port) {
   const stopped = []
   for (const file of entries.filter(f => f.endsWith('.json'))) {
     const name = file.slice(0, -'.json'.length)
-    const record = isJobName(name) ? readJob(home, name) : null
-    if (record === null) continue
-    if (record.kind === 'running' && alive(record, Date.now(), port.isAlive)) {
-      signalJob(record.pid, port.kill)
+    const view = isJobName(name) ? viewJob(home, name, Date.now(), port.isAlive) : { kind: 'absent' }
+    if (view.kind === 'absent') continue
+    if (view.kind === 'running') {
+      signalJob(view.record.pid, port.kill)
       stopped.push(name)
     }
     rmSync(jobPath(home, name), { force: true })

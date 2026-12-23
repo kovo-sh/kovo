@@ -94,7 +94,7 @@ function fakePort(clock: { now: number }) {
       visits.push(url)
       const startedAtMs = (clock.now += 10)
       const event = { method: 'GET', url, setCookie: false }
-      if (guard(event) === 'abort')
+      if (guard.kind === 'consult' && guard.consult(event) === 'abort')
         return { kind: 'aborted', event, startedAtMs, endedAtMs: clock.now }
       return {
         kind: 'loaded',

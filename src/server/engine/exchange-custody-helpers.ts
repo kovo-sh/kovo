@@ -11,6 +11,8 @@
  *   (tenancy verifier, baseline-id registry, transcript adjudicator) reads the same structured `responseJson`.
  */
 import { extractNextActionFlightData } from '../core/http/next-flight.ts'
+import { RFC_REQUEST_CREDENTIAL_HEADERS } from '../core/http/credential-headers.ts'
+import { buildPersonaHeader, type ResolvedPersona } from '../boundary/custody/vault.ts'
 import type { WireCredentialProvenance } from '../boundary/transport/broker.ts'
 import { REDACTION_SENTINEL_RE } from '../boundary/custody/derived.ts'
 import type { SignedUrlPersonaPrivilege } from '../kernel/index.ts'
@@ -28,15 +30,30 @@ export interface HostExchangeCustodyMeta {
   readonly brokerReqHeaders: Readonly<Record<string, string>>
 }
 
-/** Persona-owned credential headers: the broker injects them, so they are never overlaid from caller headers on a persona hop. */
-const PERSONA_OWNED_HEADERS: Readonly<Record<string, true>> = {
-  authorization: true,
-  'proxy-authorization': true,
-  cookie: true,
+/**
+ * True for a lower-cased header name the broker owns on a persona hop, never overlaid from caller headers: the RFC
+ * credential carriers, and every header the persona's own vault sends (`vaultHeaderNames`, e.g. a proven session token).
+ */
+export const isPersonaOwnedHeader = (
+  lowerName: string,
+  vaultHeaderNames: readonly string[],
+): boolean =>
+  RFC_REQUEST_CREDENTIAL_HEADERS.includes(lowerName) || vaultHeaderNames.includes(lowerName)
+
+/**
+ * The lower-cased credential header names `persona`'s vault sends to `origin`, known before the broker attests them
+ * (`WireCredentialProvenance.vaultHeaderNames`). Operator-declared routing headers are public request state, not custody.
+ */
+export function personaVaultHeaderNames(
+  persona: ResolvedPersona | undefined,
+  origin: string,
+): readonly string[] {
+  if (!persona) return []
+  const routing = new Set(Object.keys(persona.routingHeaders ?? {}).map(k => k.toLowerCase()))
+  return Object.keys(buildPersonaHeader(persona, origin) ?? {})
+    .map(k => k.toLowerCase())
+    .filter(k => !routing.has(k))
 }
-/** True for a lower-cased persona-owned credential header name (the broker injects it on a persona hop). */
-export const isPersonaOwnedHeader = (lowerName: string): boolean =>
-  Object.hasOwn(PERSONA_OWNED_HEADERS, lowerName)
 
 /** Replace EXACT named-secret values (>= 6 chars) with their placeholders; no heuristic key/shape erasure. */
 export function stripNamedSecrets(text: string, secrets: readonly NamedSecret[]): string {
@@ -59,26 +76,6 @@ export function decodeRecordedResponseJson(
   return parsed !== undefined ? parsed : extractNextActionFlightData(headers, body, origin)
 }
 
-/** Recorded v9 exchange plus the consumed `cap:` handles read by the transcript adjudicator. */
-type V9RecordedExchange = RecordedRequestExchange & {
-  readonly consumedCapabilities?: readonly string[]
-}
-
-/** Canonical `cap:`-prefixed capability handle key ('' for a blank handle). */
-function normalizeCapabilityHandleKey(handle: string): string {
-  const t = handle.trim()
-  if (!t) return ''
-  return t.startsWith('cap:') ? t : `cap:${t}`
-}
-
-/** Capability-authenticated send (`capabilityId`, never persona-injected): the consumed `cap:` handle. */
-function capabilityCustody(
-  capabilityId: string | null | undefined,
-): Pick<V9RecordedExchange, 'consumedCapabilities'> {
-  const handle = typeof capabilityId === 'string' ? normalizeCapabilityHandleKey(capabilityId) : ''
-  return handle ? { consumedCapabilities: [handle] } : {}
-}
-
 const lowerKeys = (headers: Readonly<Record<string, string>>): Record<string, string> =>
   Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]))
 
@@ -88,8 +85,6 @@ export function captureV9ExchangeCustody(input: {
   readonly usePersona: boolean
   readonly principalId?: string | null
   readonly principalTier?: string | null
-  /** Engine `capabilityId` (vault id or `cap:` handle) whose value the send carried; stamped as `consumedCapabilities`. */
-  readonly capabilityId?: string | null
   /** Filtered headers actually passed to broker (`brokerReq.headers`, already stripped of persona-owned headers when `usePersona`). */
   readonly sentRequestHeaders?: Readonly<Record<string, string>>
   /** Pre-redaction `brokerReq.pathAndQuery` (D2a). When set, it is recorded on the trace plane with exact named secrets scrubbed. */
@@ -115,7 +110,7 @@ export function captureV9ExchangeCustody(input: {
     readonly wireCredentialProvenance?: WireCredentialProvenance
     readonly egressIp?: string | null
   }
-}): { readonly recorded: V9RecordedExchange; readonly meta: HostExchangeCustodyMeta } {
+}): { readonly recorded: RecordedRequestExchange; readonly meta: HostExchangeCustodyMeta } {
   const { brokerResult: res, usePersona, principalId, principalTier } = input
   const secrets = input.secrets ?? []
   // C1: Modern-SaaS custody keeps STRICTLY broker-observed res.reqHeaders (never overlays model req.headers).
@@ -124,16 +119,18 @@ export function captureV9ExchangeCustody(input: {
   // taken from the caller under a persona) so non-secret custom headers are not replayed as heuristic `[redacted]`
   // placeholders. A broker-observed placeholder the caller did NOT send (e.g. a broker-injected CSRF header) is dropped,
   // so a replay lets the broker inject it again instead of sending the literal placeholder (and suppressing injection).
+  const vaultHeaderNames = res.wireCredentialProvenance?.vaultHeaderNames ?? []
   let traceReqHeaders: Record<string, string> = brokerReqHeaders
   if (input.sentRequestHeaders) {
     const sent = Object.fromEntries(
       Object.entries(lowerKeys(input.sentRequestHeaders))
-        .filter(([k]) => !usePersona || !isPersonaOwnedHeader(k))
+        .filter(([k]) => !usePersona || !isPersonaOwnedHeader(k, vaultHeaderNames))
         .map(([k, v]) => [k, stripNamedSecrets(v, secrets)]),
     )
     const observed = Object.fromEntries(
       Object.entries(brokerReqHeaders).filter(
-        ([k, v]) => k in sent || isPersonaOwnedHeader(k) || !REDACTION_SENTINEL_RE.test(v),
+        ([k, v]) =>
+          k in sent || isPersonaOwnedHeader(k, vaultHeaderNames) || !REDACTION_SENTINEL_RE.test(v),
       ),
     )
     traceReqHeaders = { ...observed, ...sent }
@@ -157,7 +154,7 @@ export function captureV9ExchangeCustody(input: {
     egressIp: res.egressIp ?? null,
     brokerReqHeaders,
   }
-  const recorded: V9RecordedExchange = {
+  const recorded: RecordedRequestExchange = {
     exchangeId: input.exchangeId,
     origin: res.origin,
     method: res.method,
@@ -172,7 +169,6 @@ export function captureV9ExchangeCustody(input: {
     responseBody: input.responseBody,
     ...(input.responseJson !== undefined ? { responseJson: input.responseJson } : {}),
     timestampMs: input.timestampMs,
-    ...capabilityCustody(input.capabilityId),
   }
   return { recorded, meta }
 }

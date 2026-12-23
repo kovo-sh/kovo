@@ -368,6 +368,7 @@ export async function openIsolatedLivePage(
           wireVault,
           getBlockedOrigins: () => blockedOrigins,
           labVendor,
+          requestGuard: req.requestGuard,
         }),
       adopt: opened => {
         proxy = opened
@@ -388,6 +389,7 @@ export async function openIsolatedLivePage(
       grant,
       allowLocalLab,
       assetScope: () => assetScope,
+      requestGuard: req.requestGuard,
       wsTap,
     })
     signal.throwIfAborted()

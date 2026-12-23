@@ -18,11 +18,12 @@ import type {
   ScopedLivePage,
 } from '../../boundary/browser/scoped-browser-live-page-types.ts'
 import { HOP_LEASE_ONLY } from '../../boundary/browser/wire-tap.ts'
-import { UNGUARDED_REQUESTS } from '../../boundary/browser/wire-tap-request-guard.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import type { ProveBrowserCustody } from './prove-browser.ts'
 import type { ProveBrowserBinding } from './prove-host-core.ts'
 import type { ProveRoundQuiesceOf } from './prove-round-quiesce.ts'
-import { PAGE_USAGE, pageIoOf, type PageIoDeps } from './prove-playwright-page-io.ts'
+import type { LivePageWriteSeal } from './prove-live-page-write-seal.ts'
+import { PAGE_USAGE, pageIoOf, type PageIo, type PageIoDeps } from './prove-playwright-page-io.ts'
 import {
   misuse,
   optionsOf,
@@ -56,6 +57,7 @@ interface RoundUserPages extends UserPagesPort {
 
 interface RoundUserPagesDeps extends PageIoDeps {
   readonly binding: ProveBrowserBinding
+  readonly custody: Pick<ProveBrowserCustody, 'resolveUrl' | 'resolveText' | 'openWriteSeal'>
   /** The round's ONE quiesce admission of every page subrequest (`roundBrowserQuiesceOf`). */
   readonly quiesceOf: ProveRoundQuiesceOf
   /** Host-minted nonces the passive dialog observer watches when a page opens (`browserExecNonce` plaintexts). */
@@ -84,6 +86,25 @@ interface PageWaiter {
   ) => void
 }
 
+/**
+ * `io` for one root page and its popups: each page call that settles after the page's seal refused a request throws that
+ * refusal, whatever the call itself answered (a page only sees its own request fail, or a timeout).
+ */
+const sealedPageIo = (io: PageIo, seal: LivePageWriteSeal): PageIo => ({
+  ...io,
+  gate: op =>
+    io.gate(async () => {
+      const settled = await op().then(
+        value => ({ ok: true, value }) as const,
+        (error: unknown) => ({ ok: false, error }) as const,
+      )
+      const refused = seal.refused()
+      if (refused !== null) throw refused
+      if (!settled.ok) throw settled.error
+      return settled.value
+    }),
+})
+
 function boundUserPages(
   port: ReturnType<Extract<ProveBrowserBinding, { kind: 'bound' }>['forRound']>,
   deps: RoundUserPagesDeps,
@@ -91,16 +112,20 @@ function boundUserPages(
   const io = pageIoOf(deps)
   const open = new Set<TrackedPage>()
   const waiters = new Set<PageWaiter>()
-  const registry: PageRegistry = {
-    track: (persona, live, root, custody) => {
-      const page = pageOf(live, persona, io, registry, { root, custody })
-      const entry: TrackedPage = { persona, live, root, page }
-      open.add(entry)
-      deps.emitCounter(root ? 'coding_prove.live_page.opened' : 'coding_prove.live_page.popup')
-      for (const w of [...waiters])
-        if (w.persona === persona) w.settle({ ok: true, page: entry.page })
-      return entry.page
-    },
+  /** The page registry of one root lease: its popups answer to the same write seal. */
+  const registryOf = (pageIo: PageIo): PageRegistry => {
+    const registry: PageRegistry = {
+      track: (persona, live, root, custody) => {
+        const page = pageOf(live, persona, pageIo, registry, { root, custody })
+        const entry: TrackedPage = { persona, live, root, page }
+        open.add(entry)
+        deps.emitCounter(root ? 'coding_prove.live_page.opened' : 'coding_prove.live_page.popup')
+        for (const w of [...waiters])
+          if (w.persona === persona) w.settle({ ok: true, page: entry.page })
+        return entry.page
+      },
+    }
+    return registry
   }
   const openOf = (persona: string): TrackedPage[] => {
     for (const e of open) if (e.live.isClosed()) open.delete(e)
@@ -110,15 +135,21 @@ function boundUserPages(
     newPage: (persona: string, options: unknown) =>
       deps.gate(async () => {
         optionsOf(options, [], 'user.newPage')
+        const seal = deps.custody.openWriteSeal()
         const live: HostScopedLivePage = await port.openLivePage(persona, {
           signal: deps.signal,
           quiesceOf: HOP_LEASE_ONLY,
-          requestGuard: UNGUARDED_REQUESTS,
+          requestGuard: seal.requestGuard,
           dialogNonces: deps.dialogNonces(),
           entry: { kind: 'navigate' },
           jar: { jar: 'round', tap: deps.roundTap },
         })
-        return registry.track(persona, live, true, live.navCustody)
+        const refused = seal.refused()
+        if (refused !== null) {
+          await live.close()
+          throw refused
+        }
+        return registryOf(sealedPageIo(io, seal)).track(persona, live, true, live.navCustody)
       }),
     pages: (persona: string) => Object.freeze(openOf(persona).map(e => e.page)),
     replayRequest: (input: unknown, init: unknown) =>

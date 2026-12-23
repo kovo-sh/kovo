@@ -24,7 +24,6 @@ import type {
   SealedEntryDocument,
 } from '../../boundary/browser/scoped-browser-live-page-types.ts'
 import { HOP_LEASE_ONLY } from '../../boundary/browser/wire-tap.ts'
-import { UNGUARDED_REQUESTS } from '../../boundary/browser/wire-tap-request-guard.ts'
 import {
   createHostVerifiedExchangeWitness,
   evaluateHeaderContract,
@@ -39,6 +38,7 @@ import {
 import { wireHeaderValues, type WitnessedWireExchange } from '../../kernel/wire-leaves.ts'
 import type { ProveBrowserPort } from './prove-browser.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
+import { openLivePageWriteSeal, type LivePageWriteSeal } from './prove-live-page-write-seal.ts'
 import { rendersAsBrowserDocument } from './prove-explore-redirect-canary.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { pairScriptPageArms, type ScriptArmGap } from './prove-live-nav-arms.ts'
@@ -60,6 +60,7 @@ export type LiveNavWitnessGap =
   | 'redirect_browser_document_unsealed'
   | 'redirect_browser_lease_unavailable'
   | 'redirect_browser_entry_not_rendered'
+  | 'redirect_browser_live_write_refused'
 
 /** Settled verdict plus the exact kernel input it judged (witness included) for the KIS tap. */
 export interface OpenRedirectNavSettlement {
@@ -123,6 +124,7 @@ async function renderArm(
   persona: string,
   doc: SealedEntryDocument,
   signal: AbortSignal,
+  seal: LivePageWriteSeal,
 ): Promise<ArmRender> {
   let page: HostScopedLivePage
   try {
@@ -130,7 +132,7 @@ async function renderArm(
       signal,
       // Replaced by the round's own admission (`forRound` -> `withBrowserQuiesce`).
       quiesceOf: HOP_LEASE_ONLY,
-      requestGuard: UNGUARDED_REQUESTS,
+      requestGuard: seal.requestGuard,
       dialogNonces: [],
       entry: { kind: 'sealed', document: doc },
       // A sealed arm rides its own forked jar: one arm's rotations never reach its twin.
@@ -150,6 +152,9 @@ async function renderArm(
   } finally {
     await page.close()
   }
+  const refused = seal.refused()
+  if (refused !== null)
+    return { kind: 'gap', code: 'redirect_browser_live_write_refused', detail: refused.message }
   const ref = page.navCustody.entryExchangeRef()
   if (ref !== doc.exchangeRef)
     return {
@@ -191,10 +196,11 @@ export async function settleOpenRedirectLiveNav(
     return gap('redirect_browser_document_unsealed', 'a sealed arm response is not held whole')
   const runtime = core.browser.forRound(roundBrowserQuiesceOf(core, state))
   const signal = effectiveRoundSignal(state.signal)
+  const seal = () => openLivePageWriteSeal(core, state)
   // Both arms render at once (own Chromium, own jar each): no arm waits on the other.
   const [variant, control] = await Promise.all([
-    renderArm(runtime, recorded.variant.actorPersona, variantDoc, signal),
-    renderArm(runtime, recorded.control.actorPersona, controlDoc, signal),
+    renderArm(runtime, recorded.variant.actorPersona, variantDoc, signal, seal()),
+    renderArm(runtime, recorded.control.actorPersona, controlDoc, signal, seal()),
   ])
   if (variant.kind === 'gap') return gap(variant.code, `variant: ${variant.detail}`)
   if (control.kind === 'gap') return gap(control.code, `control: ${control.detail}`)

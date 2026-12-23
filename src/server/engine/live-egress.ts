@@ -58,6 +58,7 @@ import {
   captureV9ExchangeCustody,
   decodeRecordedResponseJson,
   isPersonaOwnedHeader,
+  personaVaultHeaderNames,
   stripNamedSecrets,
   type HostExchangeCustodyMeta,
 } from './exchange-custody-helpers.ts'
@@ -308,7 +309,7 @@ export function toBrokerRequest(
   timeoutMs?: number,
 ): { brokerReq: BrokerHttpRequest & { readonly assignmentId: string }; usePersona: boolean } {
   const persona = req.principalId ? e.grant.personas?.get(req.principalId) : undefined
-  const usePersona = Boolean(req.principalId && !req.capabilityId && persona)
+  const usePersona = Boolean(req.principalId && persona)
   const method = normalizeHttpMethod(req.method)
   // Synthetic opKey suffixes (`#gql:` / `#next-action:` / ...) never reach the wire, with or without a query record.
   const rawPath = typeof req.path === 'string' ? req.path : ''
@@ -323,9 +324,10 @@ export function toBrokerRequest(
     ...(mounts ? { graphqlMountIndex: mounts } : {}),
   })
   if (!wire.ok) throw new SyntheticWireTargetError(wire)
+  const vaultNames = personaVaultHeaderNames(persona, req.origin)
   const headers: Record<string, string> = Object.fromEntries(
     Object.entries(wire.headers).filter(
-      ([k]) => !usePersona || !isPersonaOwnedHeader(k.toLowerCase()),
+      ([k]) => !usePersona || !isPersonaOwnedHeader(k.toLowerCase(), vaultNames),
     ),
   )
   assertV9BrokerAdmissible(
@@ -395,10 +397,12 @@ export async function executeV9BrokerWebSocket(
   secrets: readonly NamedSecret[],
   req: V9WebSocketRequest,
 ): Promise<BrokerWebsocketResult> {
-  const usePersona = Boolean(req.principalId && grant.personas?.has(req.principalId))
+  const persona = req.principalId ? grant.personas?.get(req.principalId) : undefined
+  const usePersona = persona !== undefined
+  const vaultNames = personaVaultHeaderNames(persona, req.origin)
   const headers = Object.fromEntries(
     Object.entries(req.headers ?? {}).filter(
-      ([k]) => !usePersona || !isPersonaOwnedHeader(k.toLowerCase()),
+      ([k]) => !usePersona || !isPersonaOwnedHeader(k.toLowerCase(), vaultNames),
     ),
   )
   assertV9BrokerAdmissible(
@@ -606,7 +610,6 @@ function recordV9Exchange(
     principalId: req.principalId ?? null,
     principalTier,
     sentRequestHeaders: callerHeaders,
-    capabilityId: req.capabilityId ?? null,
     sentPathAndQuery: sent.pathAndQuery,
     secrets,
     requestBody: sentBody,

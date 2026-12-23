@@ -27,11 +27,12 @@ const RESOLVE_SCRIPT =
   'import("node:dns").then(d=>d.promises.lookup(process.argv[1],{all:true}))' +
   '.then(a=>console.log(JSON.stringify(a.map(x=>x.address))),()=>console.log("[]"))'
 /** ANSI CSI / OSC escape sequences (BuildKit and compose progress output) stripped from log tails. */
-const ANSI_ESCAPES = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[@-Z\\-_]/g
+export const ANSI_ESCAPES = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[@-Z\\-_]/g
 
 /**
  * @typedef {{ code: number, stdout: string, stderr: string }} RunResult
- * @typedef {{ input?: Buffer, timeoutMs?: number }} RunOptions
+ * @typedef {{ input?: Buffer, timeoutMs?: number, onLine?: (line: string) => void }} RunOptions `onLine`: each output
+ *   line as the command prints it (the result still carries the whole output)
  * @typedef {{
  *   kovoProject: string,
  *   docker: (args: string[], options?: RunOptions) => Promise<RunResult>,

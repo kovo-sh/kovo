@@ -16,6 +16,7 @@
  *         `installWebSocketGuard` `allowConnectPort` + `scopePolicy` enforcement.
  *   - H10-egress: `resolveAndValidateHost` intersects `allowedOrigins` AND `allowOrigin` (never OR).
  */
+import { admitAnyForward } from './helpers/admit-any-forward.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import {
@@ -462,6 +463,7 @@ describe('C5, H9, H10-egress: EgressGateway proxy auth, limits, HTTP/2 decompres
     }
 
     const proxy = await createLoopbackProxy({
+      admitForward: admitAnyForward,
       allowLocalLab: true,
       scopePolicy,
       allowConnectPort: port => port === tcpPort,
@@ -786,7 +788,7 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
     }
     await installScopedBrowserEgressGuards(
       ctx,
-      () => ({ grant, allowLocalLab: false, assetScope: undefined }),
+      () => ({ grant, allowLocalLab: false, assetScope: undefined, requestGuard: UNGUARDED_REQUESTS }),
       { kind: 'auto_forward', reason: 'test: socket admission only' },
     )
     assert.ok(initScripts.some(script => script.includes('RTCPeerConnection')), 'canonical WebRTC guard is installed')

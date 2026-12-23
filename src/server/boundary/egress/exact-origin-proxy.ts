@@ -15,13 +15,16 @@ import type {
 import type { LoopbackProxyPolicy } from './gateway.ts'
 import type { VirtualUpstreamMap } from './gateway-virtual-upstream.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { defaultEgressBoundary } from './spi.ts'
 import { createWsHandshakeWireObserver } from './ws-handshake-wire-observer.ts'
 
 const dialPort = (target: URL): number =>
   Number(target.port || (target.protocol === 'https:' ? 443 : 80))
 
-function exactOriginPolicy(target: URL): LoopbackProxyPolicy {
+type ForwardAdmission = LoopbackProxyPolicy['admitForward']
+
+function exactOriginPolicy(target: URL, admitForward: ForwardAdmission): LoopbackProxyPolicy {
   const origin = target.origin
   const port = dialPort(target)
   return {
@@ -30,11 +33,16 @@ function exactOriginPolicy(target: URL): LoopbackProxyPolicy {
     allowLocalLabOrigin: o => o === origin,
     allowOrigin: o => o === origin || { allowed: false, reason: `proxy admits only ${origin}` },
     allowConnectPort: (p, host) => p === port && host === target.hostname,
+    admitForward,
   }
 }
 
-export function createExactOriginLoopbackProxy(target: URL): Promise<EgressLoopbackProxy> {
-  return defaultEgressBoundary.createLoopbackProxy(exactOriginPolicy(target))
+/** The exact-origin proxy; `admitForward` is its caller's own judgement of every hop to `target`. */
+export function createExactOriginLoopbackProxy(
+  target: URL,
+  admitForward: ForwardAdmission,
+): Promise<EgressLoopbackProxy> {
+  return defaultEgressBoundary.createLoopbackProxy(exactOriginPolicy(target, admitForward))
 }
 
 /**
@@ -47,7 +55,7 @@ export type WsHandshakeCookieCustody =
 
 /**
  * Who judges a cross-site session's hops to the target before they leave. `guarded`: `admit` rejects a hop the host
- * refuses. `read_only`: the host's own fixed read script is the only traffic, so there is no write to judge.
+ * refuses. `read_only`: the host's own fixed read script is the only traffic, so any other method is refused.
  */
 export type CrossSiteTargetCustody =
   | { readonly kind: 'guarded'; readonly admit: (hop: LoopbackForwardHop) => Promise<void> }
@@ -57,18 +65,17 @@ export type CrossSiteTargetCustody =
  * The proxy hook of `custody`. A plaintext target's only tunnels are `ws://` upgrades (a `GET`), so just an `https:`
  * target's tunnel, whose requests the proxy cannot read, is judged.
  */
-function targetAdmissionOf(
-  target: URL,
-  custody: CrossSiteTargetCustody,
-): Pick<LoopbackProxyPolicy, 'admitForward'> {
+function targetAdmissionOf(target: URL, custody: CrossSiteTargetCustody): ForwardAdmission {
   switch (custody.kind) {
     case 'read_only':
-      return {}
+      return async hop => {
+        // A tunnel carries the same fixed script's reads (https), or a `ws://` upgrade.
+        if (hop.kind === 'request' && !isReplaySafeReadMethod(hop.method))
+          throw new Error(`read-only session refused a ${hop.method} request`)
+      }
     case 'guarded':
-      return {
-        admitForward: async hop => {
-          if (hop.kind === 'request' || target.protocol === 'https:') await custody.admit(hop)
-        },
+      return async hop => {
+        if (hop.kind === 'request' || target.protocol === 'https:') await custody.admit(hop)
       }
     default:
       return assertNever(custody, 'CrossSiteTargetCustody')
@@ -83,8 +90,7 @@ export async function createCrossSiteLoopbackProxy(
   custody: CrossSiteTargetCustody,
 ): Promise<CrossSiteLoopbackProxy> {
   const policy = {
-    ...exactOriginPolicy(target),
-    ...targetAdmissionOf(target, custody),
+    ...exactOriginPolicy(target, targetAdmissionOf(target, custody)),
     virtualUpstreams,
   }
   if (wsCookies.kind === 'unobserved') {

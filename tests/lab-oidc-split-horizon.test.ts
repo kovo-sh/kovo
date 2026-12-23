@@ -270,6 +270,7 @@ test('PersonaAuthManager completes an OIDC code exchange through mock-idp withou
         handle: request.persona.handle,
         adapterUsed: 'json',
         headerType: 'bearer',
+        pageGets: [],
       }
     },
   }

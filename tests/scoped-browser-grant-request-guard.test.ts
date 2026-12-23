@@ -20,17 +20,28 @@ import type {
   BrowserVisitRequest,
   BrowserVisitResult,
 } from '../src/server/boundary/browser/scoped-browser-types.ts'
-import { HOP_LEASE_ONLY } from '../src/server/boundary/browser/wire-tap.ts'
+import {
+  classifyBrowserHttpRequest,
+  resolvePersonaForBrowserRequest,
+} from '../src/server/boundary/browser/scoped-browser.ts'
+import {
+  HOP_LEASE_ONLY,
+  interceptBrowserRequest,
+  type WireTapRoute,
+  type WireTapSite,
+} from '../src/server/boundary/browser/wire-tap.ts'
 import {
   UNGUARDED_REQUESTS,
   type BrowserRequestGuard,
 } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import { STATE_CHANGE_APPROVED } from '../src/server/boundary/transport/request-admission.ts'
 import type { RuntimeBrowserVisitResult } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
   createProveBrowserApi,
   type ProveBrowserPort,
 } from '../src/server/verify/coding-prove/prove-browser.ts'
+import type { LivePageWriteSeal } from '../src/server/verify/coding-prove/prove-live-page-write-seal.ts'
 import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
 import {
   unexpectedHandleLivePage,
@@ -129,12 +140,22 @@ describe('scoped browser request guard is a required seam member', () => {
     assert.ok(seen.every(r => r.quiesceOf === HOP_LEASE_ONLY))
   })
 
-  test('a script kovo.browser visit names UNGUARDED_REQUESTS explicitly', async () => {
+  test('every script kovo.browser page opens with the guard of its own write seal', async () => {
     const seen: ScopedBrowserVisitOptions[] = []
     const port: ProveBrowserPort = {
       openLivePage: unexpectedRuntimeLivePage,
       visitPage: async (_p, url, opts) => (seen.push(opts), emptyVisit(url)),
       runSession: async (_p, url, _steps, opts) => (seen.push(opts), emptyVisit(url)),
+    }
+    const seals: BrowserRequestGuard[] = []
+    const openWriteSeal = () => {
+      const requestGuard: LivePageWriteSeal['requestGuard'] = {
+        kind: 'admitted',
+        admit: async () => undefined,
+        admitTunnel: async () => undefined,
+      }
+      seals.push(requestGuard)
+      return { requestGuard, refused: () => null }
     }
     const api = createProveBrowserApi({
       browserPort: port,
@@ -142,11 +163,114 @@ describe('scoped browser request guard is a required seam member', () => {
       onCapturedExchange: () => {},
       allowedOrigins: [APP],
       personas: ['alice'],
-      custody: testBrowserCustody(),
+      custody: { ...testBrowserCustody(), openWriteSeal },
     })
     await api.visit('alice', '/')
     await api.session('alice', '/', [{ kind: 'click', selector: '#go' }])
     assert.equal(seen.length, 2)
-    assert.ok(seen.every(o => o.requestGuard === UNGUARDED_REQUESTS))
+    assert.equal(seals.length, 2)
+    assert.ok(seen.every((o, i) => o.requestGuard === seals[i]))
   })
+})
+
+describe('an admitted guard at the WireTap', () => {
+  const LAB = 'https://app.lab'
+  const PRINCIPAL = `${LAB}/api/users/u-1`
+  const publicAddr = { address: '93.184.216.34', family: 4 as const }
+
+  /** One page request through the real WireTap and broker; the transport is the scripted outer edge. */
+  async function tapped(
+    method: string,
+    url: string,
+    redirect: { readonly to: string; readonly status: 307 | 308 } | null,
+    resourceType: 'document' | 'fetch' = 'document',
+  ) {
+    const wire: string[] = []
+    const broker = new RequestBroker({
+      resolve: async () => [publicAddr],
+      transport: async (at, _addr, _signal, options) => {
+        wire.push(`${options?.method ?? 'GET'} ${at.pathname}`)
+        const moved = redirect !== null && at.href === url ? redirect : null
+        return {
+          status: moved?.status ?? 200,
+          headers: moved === null ? {} : { location: moved.to },
+          body: '',
+          bodyBytes: 0,
+        }
+      },
+    })
+    const out = { fulfilled: false, aborted: false, denied: [] as string[] }
+    const route: WireTapRoute = {
+      request: () => ({
+        url: () => url,
+        method: () => method,
+        headers: () => ({ 'content-type': 'text/plain' }),
+        postData: () => 'x',
+        resourceType: () => resourceType,
+        isNavigationRequest: () => resourceType === 'document',
+        frame: () => ({ parentFrame: () => null }),
+      }),
+      abort: async () => void (out.aborted = true),
+      fulfill: async () => void (out.fulfilled = true),
+    }
+    const site: WireTapSite = {
+      ...{ broker, tier: 2, allowLocalLab: false, assetScope: undefined, pageOrigin: LAB },
+      grant: {
+        ...{ canRead: (o: string) => o === LAB, audit: () => undefined },
+        isStateChangeApproved: () => STATE_CHANGE_APPROVED,
+        ...{ tier: 3, personas: new Map() },
+      } as unknown as Grant,
+      persona: undefined,
+      brokerScope: { runId: 'run-admitted-guard' },
+      quiesceOf: HOP_LEASE_ONLY,
+      requestGuard: {
+        kind: 'admitted',
+        admit: async hop => {
+          if (hop.method !== 'GET' && hop.url === PRINCIPAL) throw new Error('refused')
+        },
+        admitTunnel: async () => undefined,
+      },
+      ...{ secrets: [], timeoutMs: 2_000, signal: AbortSignal.timeout(2_000) },
+      xhrBodyBudget: { chars: 0 },
+      onDenied: d => void out.denied.push(d.reason.kind),
+      onRecord: () => undefined,
+    }
+    const context = { addInitScript: async () => undefined, route: async () => undefined }
+    const deps = {
+      classify: classifyBrowserHttpRequest,
+      resolvePersona: resolvePersonaForBrowserRequest,
+    }
+    await interceptBrowserRequest(route, context, deps, site)
+    return { ...out, wire }
+  }
+
+  test('a refused request never reaches the broker; an admitted one is fulfilled', async () => {
+    const refused = await tapped('POST', PRINCIPAL, null)
+    assert.deepEqual(refused.wire, [])
+    assert.deepEqual([refused.aborted, refused.denied], [true, ['request_guard']])
+    const admitted = await tapped('POST', `${LAB}/notes`, null)
+    assert.deepEqual([admitted.wire, admitted.fulfilled], [['POST /notes'], true])
+  })
+
+  test('a 307 that would repeat the write at a refused target is never handed to Chromium', async () => {
+    const refused = await tapped('POST', `${LAB}/notes`, { to: PRINCIPAL, status: 307 })
+    assert.deepEqual([refused.wire, refused.fulfilled], [['POST /notes'], false])
+    assert.deepEqual(refused.denied, ['request_guard'])
+    const admitted = await tapped('POST', `${LAB}/notes`, {
+      to: `${LAB}/other`,
+      status: 307,
+    })
+    assert.equal(admitted.fulfilled, true)
+  })
+
+  for (const status of [307, 308] as const)
+    test(`a fetch the broker follows never repeats its write through a ${status} at a refused target`, async () => {
+      const refused = await tapped('POST', `${LAB}/notes`, { to: PRINCIPAL, status }, 'fetch')
+      assert.deepEqual(refused.wire, ['POST /notes'], 'nothing is sent to the redirect target')
+      assert.deepEqual([refused.aborted, refused.fulfilled], [true, false])
+      const other = { to: `${LAB}/other`, status }
+      const admitted = await tapped('POST', `${LAB}/notes`, other, 'fetch')
+      assert.deepEqual(admitted.wire, ['POST /notes', 'POST /other'])
+      assert.equal(admitted.fulfilled, true)
+    })
 })

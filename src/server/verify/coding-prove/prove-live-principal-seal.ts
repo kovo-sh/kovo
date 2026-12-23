@@ -5,8 +5,9 @@
  *
  * On a forkable target a state-changing hop that would dial the live target AND addresses a shared run persona's own
  * principal is therefore refused before the wire, in explore and proof rounds, on `kovo.http` hops (every host arm
- * included), live page hops and cross-site page hops (judged at their proxy, `prove-fork-cross-site.ts`) alike. The same script inside `kovo.fork` runs its setup, probe and revert in one
- * universe, which is discarded whole.
+ * included), every scoped browser page's requests (`prove-live-page-write-seal.ts`; a `user.newPage` hop once more at its
+ * send tick) and cross-site page hops (judged at their proxy, `prove-fork-cross-site.ts`) alike. The same script inside
+ * `kovo.fork` runs its setup, probe and revert in one universe, which is discarded whole.
  *
  * Which principal a path addresses is the run broker's wire-attested self-principal ledger, never a name, route or field
  * list. The ledger learns ids as the run reads them, so a round whose live write to that path was already admitted keeps
@@ -35,6 +36,11 @@ const CROSS_SITE_PRINCIPAL_WRITE =
   'live target (kovo.crossSite never runs on a fork). It was not sent. Aim the page at a record this round created, or ' +
   'at a kovo.users.disposableUser account'
 
+const PAGE_TUNNEL =
+  'fork_scope_unsupported — this page opened a WebSocket or TLS tunnel to the live target, and this target can fork: ' +
+  'the host cannot judge what such a connection writes, so it cannot keep the page off the accounts other rounds ' +
+  'share. It was not opened. Send the request with user.fetch inside kovo.fork instead'
+
 const CROSS_SITE_TLS_TUNNEL =
   'fork_scope_unsupported — this lab target is https and can fork: the host cannot read a cross-site request inside ' +
   'its TLS tunnel, so it cannot keep the page off the accounts other rounds share. It was not sent. Send the ' +
@@ -62,16 +68,27 @@ const refuseLiveWrite = (
   throw new ProveSandboxApiMisuseError(problem, usage, 'fork_scope_unsupported')
 }
 
+/** The host and port `url` dials: a tunnel's scheme says nothing about what it carries (`ws:` rides a CONNECT too). */
+const authorityOf = (url: URL): string =>
+  `${url.hostname}:${url.port || (url.protocol === 'https:' ? '443' : '80')}`
+
 /**
- * Refuse a TLS tunnel to a forkable live target: its requests are unreadable, so no principal write inside it could be
- * refused one by one.
+ * Refuse a tunnel (a page's WebSocket, or a CONNECT) to a forkable live target: what it carries is unreadable, so no
+ * principal write inside it could be refused one by one. A tunnel to any other host and port is not the target's.
  */
 export async function assertNoOpaqueLiveTunnel(
   core: ProveHostCore,
   state: Pick<RoundState, 'signal' | 'clock'>,
+  url: URL,
+  plane: LiveWritePlane,
 ): Promise<void> {
-  if (await targetIsForkable(core, state))
-    refuseLiveWrite(core, CROSS_SITE_TLS_TUNNEL, KOVO_FORK_USAGE)
+  if (authorityOf(url) !== authorityOf(new URL(core.targetOrigin))) return
+  if (!(await targetIsForkable(core, state))) return
+  refuseLiveWrite(
+    core,
+    plane === 'cross_site' ? CROSS_SITE_TLS_TUNNEL : PAGE_TUNNEL,
+    KOVO_FORK_USAGE,
+  )
 }
 
 /** Refuse `hop` when it would change a shared persona's own principal on the live side of a forkable target. */

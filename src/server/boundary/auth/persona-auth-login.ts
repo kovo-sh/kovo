@@ -59,8 +59,10 @@ import { detectInteractiveProxyResponseError } from './browser-session-auth-inte
 import { isLabCredentialOrigin, resolveAuthOriginPolicy } from './auth-origin-policy.ts'
 import { droppedSecureCookieReason } from './lab-secure-cookie.ts'
 import { createAuthWireObserver } from './auth-wire-observer.ts'
-import { proveSessionHeaders } from './issued-session-header-proof.ts'
+import { proveIssuedSessionHeaders } from './issued-session-custody.ts'
+import type { SignInPeers } from './issued-header-peers.ts'
 import { issuedSessionHeaders } from './issued-session-headers.ts'
+import { signedInPageGets } from './signed-in-page-gets.ts'
 import { captureCustodyManifest } from './observed-custody-manifest.ts'
 import { deriveSignInOperation } from './observed-sign-in-operation.ts'
 import { blockedSignInReason, createSignInBlockRecorder } from './sign-in-blocked-requests.ts'
@@ -141,6 +143,7 @@ export async function browserLoginStrategy(
   targetOrigin: string,
   plaintext: CredentialPlaintextGrant,
   labSignIn: PersonaSignIn,
+  peers: SignInPeers,
   signal?: AbortSignal,
   tenantId?: string | null,
   persist = true,
@@ -442,34 +445,25 @@ export async function browserLoginStrategy(
     const verifyUrl = config.verifyPath
       ? URL.parse(config.verifyPath, config.verifyOrigin ?? targetOrigin)
       : null
-    const issuedHeaders = new Map<string, ReadonlyMap<string, string>>()
-    for (const [origin, candidates] of candidateHeaders) {
-      const proof = await proveSessionHeaders({
-        deps,
-        candidates,
-        verifyUrl: verifyUrl?.origin === origin ? verifyUrl.href : null,
-        scope: { allowlist: persona.originAllowlist, plaintext },
-        signal,
-        tenantId: tenantId ?? null,
-      })
-      if (proof.kind === 'proven') issuedHeaders.set(origin, proof.headers)
-      const refused = [...candidates.headers.keys()].filter(
-        name => proof.kind === 'unproven' || !proof.headers.has(name),
-      )
-      if (refused.length === 0) continue
-      console.info(
-        JSON.stringify({
-          type: 'auth.session_headers.unproven',
-          persona: persona.handle,
-          origin,
-          names: refused,
-          reason: proof.kind === 'proven' ? 'not_necessary' : proof.reason,
-        }),
-      )
-    }
-    const issuedValues = [...issuedHeaders.values()].flatMap(headers => [...headers.values()])
+    const settleHeaders = await proveIssuedSessionHeaders({
+      deps,
+      persona: persona.handle,
+      identifier: email,
+      candidates: candidateHeaders,
+      peers,
+      verifyUrl,
+      scope: { allowlist: persona.originAllowlist, plaintext },
+      signal,
+      tenantId: tenantId ?? null,
+    })
     const storage = await harvestStorageTokenCandidates(page)
     const storageTokens = storage.map(candidate => candidate.value)
+    const storageByOrigin = await captureStorageSnapshot(page, persona.originAllowlist)
+    // Value-flow sign-in custody: the capture exchange that carried the vault password into a consumed credential.
+    const capture = await observer.settleCustody()
+    // No `await` from here to `finishSession` on the way to a session (`proveIssuedSessionHeaders`).
+    const { proven: issuedHeaders, context: contextHeaders } = settleHeaders()
+    const issuedValues = [...issuedHeaders.values()].flatMap(headers => [...headers.values()])
     // Token headers seen on the wire are that origin's credential: its storage never adds a guessed bearer beside them.
     const loginBearers = selectLoginWireTruthBearers(
       targetOrigin,
@@ -500,7 +494,6 @@ export async function browserLoginStrategy(
         }),
       )
     }
-    const storageByOrigin = await captureStorageSnapshot(page, persona.originAllowlist)
 
     if (!cookieRecords.length && !bearerToken && issuedHeaders.size === 0) {
       await assertNoDroppedSecureCookie()
@@ -548,8 +541,6 @@ export async function browserLoginStrategy(
         ]),
       ]
     }
-    // Value-flow sign-in custody: the capture exchange that carried the vault password into a consumed credential.
-    const capture = await observer.settleCustody()
     const signIn = deriveSignInOperation(capture.exchanges, password)
     console.info(
       JSON.stringify({
@@ -559,7 +550,12 @@ export async function browserLoginStrategy(
       }),
     )
     session.custodyManifest = captureCustodyManifest(capture)
+    if (candidateHeaders.size > 0)
+      session.issuedHeaders = Object.fromEntries(
+        [...candidateHeaders].map(([origin, { headers }]) => [origin, Object.fromEntries(headers)]),
+      )
     deps.finishSession(persona.sessionPath, session, persist)
+    if (persist && contextHeaders.size > 0) peers.withdraw(contextHeaders)
     if (afterSignIn.kind === 'use_page') {
       deps.killSwitch.assertAllowed(tenantId ?? null)
       await afterSignIn.run(page)
@@ -577,6 +573,7 @@ export async function browserLoginStrategy(
         ...issuedValues,
         ...cookieRecords.map(c => c.value),
       ]),
+      pageGets: signedInPageGets(capture.exchanges, typed),
       session,
     }
   } catch (error) {

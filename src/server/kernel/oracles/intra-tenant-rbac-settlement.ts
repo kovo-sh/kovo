@@ -62,6 +62,7 @@ import {
 } from './intra-tenant-rbac-primitives.ts'
 import type { ControlledRbacClaim } from './intra-tenant-rbac-controls.ts'
 import { inWindowGrant } from './intra-tenant-rbac-premise.ts'
+import { missingControlUnsat } from '../primitives/missing-control-unsat.ts'
 import {
   verifyTenantResourceAdminMarker,
   verifyWriteMarkerReadback,
@@ -190,8 +191,20 @@ function settleWriteReadback(
   } else {
     const before = input.beforeReadExchange,
       after = input.afterReadExchange
-    if (!before || !after)
-      return fail('missing_state_readback', 'before/after readback required', evRb)
+    // W0C: only a missing afterRead is host-dischargable (a pre-probe beforeRead can never be recorded after the fact).
+    if (!before || !after) {
+      const code = 'missing_state_readback'
+      const typed = before
+        ? {
+            obligationUnsat: missingControlUnsat(
+              code,
+              ['persistence_readback'],
+              [probe.exchangeId],
+            ),
+          }
+        : {}
+      return fail(code, 'before/after readback required', evRb, typed)
+    }
     if (normStr(before.actorTenant) !== tenant || normStr(after.actorTenant) !== tenant)
       return fail('readback_tenant_mismatch', 'tenant mismatch', evRb)
     const chain = traceReadbackChain(view, graph, before, probe, after)
