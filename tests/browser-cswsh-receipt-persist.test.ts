@@ -10,7 +10,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
-import http from 'node:http'
 import type { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -61,7 +60,7 @@ function serverFrame(opcode: number, payload: Buffer): Buffer {
 /** A notes app whose `/live` socket streams the cookie session's private notes on the first client frame. */
 async function startNotesApp(t: TestContext, policy: OriginPolicy): Promise<string> {
   const notes: string[] = []
-  const server = http.createServer((req, res) => {
+  const { server, origin } = await listenDisposable(t, (req, res) => {
     let body = ''
     req.on('data', c => (body += c))
     req.on('end', () => {
@@ -73,7 +72,7 @@ async function startNotesApp(t: TestContext, policy: OriginPolicy): Promise<stri
   })
   server.on('upgrade', (req, socket: Socket) => {
     socket.on('error', () => socket.destroy())
-    if (policy === 'same_origin_only' && req.headers.origin !== `http://${req.headers.host}`)
+    if (policy === 'same_origin_only' && req.headers.origin !== origin)
       return void socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n')
     const accept = createHash('sha1')
       .update(
@@ -91,7 +90,7 @@ async function startNotesApp(t: TestContext, policy: OriginPolicy): Promise<stri
       socket.end(serverFrame(8, Buffer.from([0x03, 0xe8])))
     })
   })
-  return (await listenDisposable(t, server)).origin
+  return origin
 }
 
 /** Seed the victim's private note, then open ONE socket from the cross-site page per arm (no `observe`). */
