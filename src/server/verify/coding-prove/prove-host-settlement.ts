@@ -2,8 +2,8 @@
  * Prove-host round settlement (`layer: verify`): routes a finished round's recorded exchanges to the untouched
  * confirmation kernel. The script's own return value is never consulted. There is no arm table here: the resolved
  * auto-armer plan dispatches its settlement-kind arm to its generated settlement, a pure projector builder
- * `projector/builders/<kind>.ts` or a flat `oracles/<kind>.settle.ts` (`GENERATED_ARM_SETTLEMENTS`, one per kind, a missing one is a tsc error); an unrouted oracle (a kernel v8 family)
- * settles through the terminal settlement.
+ * `projector/builders/<kind>.ts` or a flat `oracles/<kind>.settle.ts` (`GENERATED_ARM_SETTLEMENTS`, one per kind, a
+ * missing one is a tsc error); an unrouted oracle (a kernel v8 family) settles through the terminal settlement.
  *
  * A universal round (`kovo-run --prove` without `<oracle>`, `UNIVERSAL_PROVE_ORACLE`) has no declared oracle: every
  * route row whose `canSettle(sealedFacts)` holds (`GENERATED_ROUTE_CAN_SETTLE`, menu order) settles through that same
