@@ -101,7 +101,6 @@ function formFields(text: string): unknown {
 const ARMS_POLICY = Object.freeze<ArmsPolicy<H.ProtocolExchange>>({
   decodeJson: (text: string): unknown => JSON.parse(text) as unknown,
   isAccepted: H.isAccepted,
-  isOk: H.isOk,
   isStructuredFailure: H.isStructuredFailure,
   writeAccepted,
   responseJsonReading: (view, r) => {
@@ -213,7 +212,8 @@ export function evaluateCsrfBypass(input: CsrfBypassInput): H.ProtocolStateVerdi
   // Preflight candidates: transcript arms with a canonical target, custody read by this oracle's own helpers.
   const preflights = input.transcript.flatMap(p => {
     const [tp, credentialed] = [H.targetOf(p), !!p && !!(H.principal(p) || H.fingerprint(p))]
-    return p && tp ? [{ arm: p, ...tp, credentialed, ok: H.isOk(p.status) }] : []
+    // Fetch's CORS-preflight "ok status" is any 2xx (a `207` included): the browser's own reading, not a body claim.
+    return p && tp ? [{ arm: p, ...tp, credentialed, ok: H.okReading(p.status) !== 'not_ok' }] : []
   })
   const sameSite = input.sessionCookieSameSite
   const browser = csrfBrowserGate({ sameSite, probe, probeTarget: t, probeOrigin, preflights })

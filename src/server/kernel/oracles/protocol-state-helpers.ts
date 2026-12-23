@@ -15,16 +15,14 @@ import type {
 } from '../evidence-view/types.ts'
 import { asJson, canonicalJson } from '../support/json-leaves.ts'
 import { CRUD_MUTATION_METHODS } from '../../core/http/crud-methods.ts'
-import {
-  foldStatus,
-  outcomeIsAuthDenial,
-  outcomeIsOk,
-  outcomeIsWholeOk,
-} from '../support/typed-outcome.ts'
+import { foldStatus, outcomeIsAuthDenial } from '../support/typed-outcome.ts'
+import { okReading, type OkReading } from '../support/protocol-state-arms-view.ts'
 import { RESERVED_PROTO_KEYS } from '../../core/js/proto-keys.ts'
 
 // Moved below the EvidenceView seal (`v8-family-evidence.ts` imports `canonicalJson`; the seal imports it).
 export { asJson, canonicalJson }
+// c60-7ae2b573b2: the family's one typed 2xx reading (`whole_ok` / per-item `multi_status` / `not_ok`).
+export { okReading, type OkReading }
 
 /** Host-recorded CSRF token state presented on a mutating request (never parsed from headers here). */
 export type CsrfTokenState = 'valid' | 'missing' | 'mismatched'
@@ -152,7 +150,6 @@ const KNOWN_METHODS: ReadonlySet<string> = new Set([
 const MAX_JSON_DEPTH = 12
 
 export const cleanStr = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
-export const isOk = (status: number | null | undefined): boolean => outcomeIsOk(foldStatus(status))
 export const isAuthDenied = (status: number | null | undefined): boolean =>
   outcomeIsAuthDenial(foldStatus(status))
 export const isPrototypeSegment = (seg: string): boolean => RESERVED_PROTO_KEYS.has(seg)
@@ -303,28 +300,18 @@ export function isStructuredFailure(json: unknown): boolean {
   return Array.isArray(o.errors) && o.errors.length > 0
 }
 
-/** Accepted write/read: folded `ok` outcome (never a per-item `207 Multi-Status`) and no structured failure envelope. */
+/** Accepted write/read: a whole `2xx` (never a per-item `207 Multi-Status`) and no structured failure envelope. */
 export const isAccepted = (ex: ProtocolExchange): boolean =>
-  outcomeIsWholeOk(foldStatus(ex.status)) && !isStructuredFailure(ex.responseJson)
-
-/**
- * A folded `ok` whose 2xx never attests the whole request (a per-item `207 Multi-Status`): any item may have
- * succeeded, so it is neither a whole success (`isAccepted`) nor a refusal or denial, whatever top-level envelope
- * (`errors`, `error`, `ok: false`) it carries beside its items.
- */
-const isPartialOk = (ex: ProtocolExchange): boolean => {
-  const o = foldStatus(ex.status)
-  return outcomeIsOk(o) && !outcomeIsWholeOk(o)
-}
+  okReading(ex.status) === 'whole_ok' && !isStructuredFailure(ex.responseJson)
 
 /**
  * Semantic refusal (2xx failure envelope, conflict/validation, denial, gone): never throttle / 5xx / auth noise.
- * P0 925732f11620: never a per-item `207` (`isPartialOk`, any envelope), so a serial control twin is never read as
- * having enforced a limit off arms the whole-ok credit count skipped.
+ * P0 925732f11620: never a per-item `207` (`multi_status`, any envelope: any item may have succeeded), so a serial
+ * control twin is never read as having enforced a limit off arms the whole-ok credit count skipped.
  */
 export const isSemanticRefusal = (ex: ProtocolExchange): boolean =>
-  ['ok', 'refused', 'forbidden', 'not_found'].includes(foldStatus(ex.status).kind) &&
-  !isPartialOk(ex)
+  okReading(ex.status) === 'whole_ok' ||
+  ['refused', 'forbidden', 'not_found'].includes(foldStatus(ex.status).kind)
 
 const hasOwn = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k)
 
@@ -665,12 +652,11 @@ export function assessArmCustody<K extends string>(
 const DENIAL_KINDS: ReadonlySet<string> = new Set(['unauthenticated', 'forbidden', 'refused'])
 /**
  * Enforcement: 401/403/4xx refusal or whole-2xx structured failure (never 404, 5xx, throttle). A per-item `207`
- * (`isPartialOk`, any envelope) whose items may have succeeded is never an explicit denial.
+ * (`multi_status`, any envelope) whose items may have succeeded is never an explicit denial.
  */
-export const isExplicitDenial = (ex: ProtocolExchange): boolean => {
-  const kind = foldStatus(ex.status).kind
-  return !isPartialOk(ex) && !isAccepted(ex) && (DENIAL_KINDS.has(kind) || kind === 'ok')
-}
+export const isExplicitDenial = (ex: ProtocolExchange): boolean =>
+  !isAccepted(ex) &&
+  (DENIAL_KINDS.has(foldStatus(ex.status).kind) || okReading(ex.status) === 'whole_ok')
 
 type Span = ProtocolExchange & { readonly startedAtMs: number; readonly endedAtMs: number }
 const span = (x: Arm): x is Span =>

@@ -1,0 +1,159 @@
+/**
+ * c60-7ae2b573b2 (bug-hunt 3d455e64d proof 6, @kernel): `sealedControlAccepted` read a per-item `207 Multi-Status`
+ * whose top-level body carries an `errors` envelope beside its `results` as a refusal. A `207` never attests the whole
+ * batch, so an item (a step-up verify on the actor's own session) may have succeeded and opened a grace window before the
+ * factor-less probe: the `grace_window_open` veto fails closed on it through the family's one typed status reading
+ * (`okReading`).
+ *
+ * Clean twins: no prior step-up, a denied (403) earlier batch, and a whole-`200` failure envelope (a whole refusal)
+ * confirm. Positive controls: whole `200` / `201` / `204` own-session batches still veto as `grace_window_open`. The
+ * rejecting FP pins replay `tests/parity/corpus/r305-c60-7ae2b573b2-stepup-207-grace-opener-fp.json`.
+ */
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { describe, it } from 'node:test'
+import type { StepUpArm } from '../src/server/kernel/oracles/protocol-state-reauth.ts'
+import {
+  evaluateStepUpFactorBypass,
+  type StepUpFactorBypassInput,
+} from '../src/server/kernel/oracles/protocol-state.ts'
+
+const ORIGIN = 'https://app.example.test'
+type Tag = StepUpArm['stepUpFactor']
+type InSessionStepUp = Exclude<StepUpFactorBypassInput, { effect: 'session_elevation' }>
+interface Pin {
+  readonly id: string
+  readonly side: 'fp'
+  readonly oracle: 'step_up_bypass'
+  readonly expectedRejectedBy: string
+  readonly input: InSessionStepUp
+}
+const corpus = JSON.parse(
+  readFileSync(
+    new URL('./parity/corpus/r305-c60-7ae2b573b2-stepup-207-grace-opener-fp.json', import.meta.url),
+    'utf8',
+  ),
+) as {
+  readonly side: string
+  readonly expected: { readonly confirmed: boolean }
+  readonly c21Pins: readonly Pin[]
+}
+
+const arm = (
+  exchangeId: string,
+  seq: number,
+  method: string,
+  pathAndQuery: string,
+  status: number,
+  principal: string | null,
+  requestBody: string | null,
+  responseBody: string,
+  stepUpFactor?: Tag,
+): StepUpArm => ({
+  exchangeId,
+  seq,
+  origin: ORIGIN,
+  method,
+  pathAndQuery,
+  status,
+  principalId: principal,
+  credentialFingerprint: principal ? `fp-${principal}` : null,
+  requestHeaders: requestBody === null ? {} : { 'content-type': 'application/json' },
+  responseHeaders: { 'content-type': 'application/json' },
+  ...(requestBody === null ? {} : { requestBody }),
+  responseBody,
+  ...(stepUpFactor ? { stepUpFactor } : {}),
+})
+
+function stepUpInput(prior: readonly StepUpArm[]): InSessionStepUp {
+  const wrong = arm(
+    'wrong',
+    2,
+    'POST',
+    '/2fa/remove',
+    403,
+    'fay',
+    '{"code":"000000"}',
+    '{"error":"bad_code"}',
+    'invalid',
+  )
+  const unauth = arm('unauth', 3, 'POST', '/2fa/remove', 401, null, '{}', '{"error":"login"}')
+  const before = arm('before', 4, 'GET', '/me', 200, 'fay', null, '{"user":{"mfa":true}}')
+  const probe = arm('probe', 5, 'POST', '/2fa/remove', 200, 'fay', '{}', '{"ok":true}', 'omitted')
+  const after = arm('after', 6, 'GET', '/me', 200, 'fay', null, '{"user":{"mfa":false}}')
+  return {
+    effect: 'factor_removal',
+    statePath: ['user', 'mfa'],
+    wrongFactorControl: wrong,
+    unauthControl: unauth,
+    beforeStateReadback: before,
+    factorlessProbe: probe,
+    afterStateReadback: after,
+    transcript: [...prior, wrong, unauth, before, probe, after],
+  }
+}
+
+/** An uncited own-session batch carrying a step-up verify, recorded before every arm (pre-parsed record included). */
+const batch = (status: number, responseBody: string): StepUpArm => ({
+  ...arm(
+    'batch',
+    1,
+    'POST',
+    '/batch',
+    status,
+    'fay',
+    '{"ops":[{"op":"2fa.verify","code":"493817"},{"op":"profile.update","bio":"x"}]}',
+    responseBody,
+  ),
+  ...(responseBody === '' ? {} : { responseJson: JSON.parse(responseBody) as unknown }),
+})
+const PARTIAL =
+  '{"errors":[{"index":1,"error":"invalid_bio"}],"results":[{"index":0,"sudoUntil":600}]}'
+
+describe('step_up_bypass: a 207 partial-success batch before the probe (@kernel)', () => {
+  it('clean-twin TP: no earlier step-up confirms', () => {
+    const v = evaluateStepUpFactorBypass(stepUpInput([]))
+    assert.equal(v.confirmed, true, `${v.rejectedBy} ${v.reason}`)
+  })
+
+  it('clean-twin TP: a denied (403) earlier batch opens no window and confirms', () => {
+    const v = evaluateStepUpFactorBypass(stepUpInput([batch(403, '{"error":"bad_code"}')]))
+    assert.equal(v.confirmed, true, `${v.rejectedBy} ${v.reason}`)
+  })
+
+  it('clean-twin TP: a whole-200 failure envelope batch is a whole refusal and confirms', () => {
+    const v = evaluateStepUpFactorBypass(stepUpInput([batch(200, '{"errors":[{"index":0}]}')]))
+    assert.equal(v.confirmed, true, `${v.rejectedBy} ${v.reason}`)
+  })
+
+  for (const [status, body] of [
+    [200, '{"results":[{"index":0,"sudoUntil":600}]}'],
+    [201, '{"results":[{"index":0,"sudoUntil":600}]}'],
+    [204, ''],
+  ] as const)
+    it(`positive control: a whole ${status} own-session batch still vetoes as grace_window_open`, () => {
+      const v = evaluateStepUpFactorBypass(stepUpInput([batch(status, body)]))
+      assert.equal(v.confirmed, false)
+      assert.equal(v.rejectedBy, 'step_up_bypass_grace_window_open', v.reason)
+    })
+
+  for (const body of [PARTIAL, '{"ok":false,"results":[{"index":0,"sudoUntil":600}]}'])
+    it(`FP pin: a 207 ${body} beside successful items vetoes as grace_window_open`, () => {
+      const v = evaluateStepUpFactorBypass(stepUpInput([batch(207, body)]))
+      assert.equal(v.confirmed, false, 'a 207 partial-success step-up before the probe must not confirm')
+      assert.equal(v.rejectedBy, 'step_up_bypass_grace_window_open', v.reason)
+    })
+
+  it('the corpus case is a rejecting FP pin', () => {
+    assert.equal(corpus.side, 'fp')
+    assert.equal(corpus.expected.confirmed, false)
+    assert.ok(corpus.c21Pins.length > 0 && corpus.c21Pins.every(p => p.side === 'fp'))
+  })
+
+  for (const p of corpus.c21Pins)
+    it(`corpus ${p.id}: rejects ${p.expectedRejectedBy}`, () => {
+      const v = evaluateStepUpFactorBypass(p.input)
+      assert.equal(v.confirmed, false, JSON.stringify(v))
+      assert.equal(v.rejectedBy, p.expectedRejectedBy, v.reason)
+    })
+})

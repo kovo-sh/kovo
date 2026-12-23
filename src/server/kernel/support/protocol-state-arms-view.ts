@@ -16,6 +16,7 @@ import type {
   TimelineEpoch,
 } from '../evidence-view/types.ts'
 import type { ObservedOrAbsentBaseline } from './typed-baseline.ts'
+import { foldStatus, outcomeIsOk, outcomeIsWholeOk } from './typed-outcome.ts'
 
 /** The oracle-owned readings a sealed arms view needs (each single-sourced in the oracle family). */
 export interface ArmsPolicy<X extends ProtocolStateSealExchange> {
@@ -23,7 +24,6 @@ export interface ArmsPolicy<X extends ProtocolStateSealExchange> {
   readonly decodeJson: (text: string) => unknown
   /** Folded `ok` outcome and no structured failure envelope on the pre-parsed record. */
   readonly isAccepted: (ex: X) => boolean
-  readonly isOk: (status: X['status']) => boolean
   readonly isStructuredFailure: (json: unknown) => boolean
   /** A write accepted as 2xx or PRG. */
   readonly writeAccepted: (ex: X) => boolean
@@ -42,6 +42,22 @@ export interface ArmsPolicy<X extends ProtocolStateSealExchange> {
 const ARMS_EPOCH: TimelineEpoch = Object.freeze({ id: 'protocol-state-round' })
 /** A request body the sealed view cannot show whole or as one reading (cut, lossy, repeated key, unsealable arm). */
 export const UNOBSERVED: unknown = Object.freeze({ unobserved: 'protocol-state-request-body' })
+
+/**
+ * c60-7ae2b573b2: THE protocol-state family's one 2xx status reading. `whole_ok` is a single-outcome 2xx attesting the
+ * whole request; `multi_status` is a per-item `207 Multi-Status` (RFC 4918) whose items may each have succeeded or been
+ * refused, so credit readers refuse it and veto / refusal / grace-opener readers fail closed on it; `not_ok` is every
+ * non-2xx. Bare boolean `ok` reads are banned family-wide (`scripts/static-invariants/no-bare-ok-in-protocol-state.mts`).
+ */
+export type OkReading = 'whole_ok' | 'multi_status' | 'not_ok'
+export function okReading(status: number | null | undefined): OkReading {
+  const o = foldStatus(status)
+  if (outcomeIsWholeOk(o)) return 'whole_ok'
+  return outcomeIsOk(o) ? 'multi_status' : 'not_ok'
+}
+function assertNeverOk(x: never): never {
+  throw new TypeError(`unhandled ok reading: ${String(x)}`)
+}
 /** A sealed response: complete raw text (`''` = a recorded empty body), its JSON (`undefined` = not JSON), and `text/html`. */
 export interface SealedResponse {
   readonly text: string
@@ -157,21 +173,37 @@ export function sealedAccepted<X extends ProtocolStateSealExchange>(
 }
 
 /**
- * R3-05 veto-side sealed acceptance: true when `isAccepted(ex)` holds OR a 2xx arm's sealed raw-wire response is
- * absent / cut / contradicted or lacks a structured failure envelope (a stale pre-parsed failure never masks wire 2xx).
+ * R3-05 veto-side sealed acceptance: true when `isAccepted(ex)` holds, on any per-item `207` (an item may have taken
+ * effect whatever top-level envelope sits beside it: c60-7ae2b573b2), OR when a whole-`2xx` arm's sealed raw-wire
+ * response is absent / cut / contradicted or lacks a structured failure envelope (a stale pre-parsed failure never
+ * masks wire 2xx).
  */
 export function sealedControlAccepted<X extends ProtocolStateSealExchange>(
   ex: X,
   av: ArmsView<X>,
 ): boolean {
   if (av.policy.isAccepted(ex)) return true
-  if (!av.policy.isOk(ex.status)) return false
-  const r = av.response(ex)
-  return r.kind === 'absent' || !av.policy.isStructuredFailure(r.value.json)
+  const ok = okReading(ex.status)
+  switch (ok) {
+    case 'not_ok':
+      return false
+    case 'multi_status':
+      return true
+    case 'whole_ok': {
+      const r = av.response(ex)
+      return r.kind === 'absent' || !av.policy.isStructuredFailure(r.value.json)
+    }
+    default:
+      return assertNeverOk(ok)
+  }
 }
 
-/** R3-05: a write accepted by `writeAccepted` (2xx or PRG) still fails closed on a raw-wire 2xx structured failure. */
+/**
+ * R3-05: a write accepted by `writeAccepted` (2xx or PRG) still fails closed on a raw-wire 2xx structured failure, and
+ * a per-item `207` never credits (`sealedAccepted` refuses it).
+ */
 export const sealedWriteAccepted = <X extends ProtocolStateSealExchange>(
   ex: X,
   av: ArmsView<X>,
-): boolean => av.policy.writeAccepted(ex) && (!av.policy.isOk(ex.status) || sealedAccepted(ex, av))
+): boolean =>
+  av.policy.writeAccepted(ex) && (okReading(ex.status) === 'not_ok' || sealedAccepted(ex, av))
