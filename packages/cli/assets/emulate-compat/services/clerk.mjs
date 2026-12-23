@@ -23,6 +23,7 @@ export const vendor = {
   // mode); with `use: 'test'` the egress gate lets them out to the real vendor.
   hosts: ['api.clerk.com'],
   testKey: { env: 'CLERK_SECRET_KEY', prefixes: ['sk_test_'] },
+  webhookSecret: null,
   features: [
     { id: 'users', fake: 'works' },
     { id: 'organizations', fake: 'works' },
@@ -36,6 +37,9 @@ export const vendor = {
 
 /** Statuses whose answer carries no body (a Response refuses one). */
 const NULL_BODY = new Set([101, 204, 205, 304])
+
+/** The seed entry Emulate reads: all of it. @param {Record<string, any>} seed */
+export const emulateSeed = seed => seed
 
 /**
  * @param {{ seed: Record<string, any>, tokens: unknown }} ctx the `clerk` seed entry and the seed's top-level tokens

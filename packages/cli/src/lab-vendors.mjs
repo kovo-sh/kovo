@@ -4,6 +4,10 @@
 //
 //   { "vendors": { "stripe": { "uses": ["checkout_sessions"], "use": "fake", "decidedBy": "kovo" } } }
 //
+// A faked vendor whose app verifies webhooks also names the variable the app reads the signing secret from
+// (`"webhookSecretEnv": "STRIPE_WEBHOOK_SECRET"`): Kovo mints that secret into `.kovo/.env` once, never printing it,
+// and the fake signs its webhooks with the same value (seed `webhooks[].secret_env`).
+//
 // The agent fills `uses` from the app code. Feature ids and whether each works through the fake are data in the layer's
 // service files (`assets/emulate-compat/services/<vendor>.mjs` `vendor`), never a list here. At every boot
 // `settleLabVendors` re-evaluates every decision Kovo made against the current `uses`: it records `use: 'fake',
@@ -14,13 +18,14 @@
 // prompt (refusing live keys), saves it to `.kovo/.env` and lists the vendor hosts in `externalServices`. Once compose
 // has normalized the lab file, `checkVendorFakes` holds every faked vendor against the Emulate services the lab runs,
 // and `fakeVendorRoutes` names the vendor hosts the lab routes to those fakes (transparent mode, `lab-ca.mjs`).
+import { randomBytes } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { gitTopLevel } from './app-pick.mjs'
 import { writeFileDurable } from './durable-write.mjs'
-import { ensureLabGitignore, liveVendor } from './lab-repo-config.mjs'
+import { ensureLabGitignore, liveVendor, readLabSecrets } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { labCommand, labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
 import { readHiddenLine } from './openrouter-auth.mjs'
@@ -35,13 +40,17 @@ import { CliError } from './util.mjs'
  * @typedef {{ id: string, fake: 'works' } | { id: string, fake: 'lacks', gap: string }} VendorFeature
  * @typedef {{ env: string, prefixes: string[] }} VendorTestKey the `.kovo/.env` variable and the documented test-key
  *   prefixes
- * @typedef {{ label: string, hosts: string[], testKey: VendorTestKey | null, features: VendorFeature[] }} VendorSpec a
- *   layer service file's `vendor` export; `hosts`: the vendor's API host names (faked: routed to the fake; test: allowed
- *   out); `testKey` is null for a vendor without test-mode keys
+ * @typedef {{ label: string, hosts: string[], testKey: VendorTestKey | null, webhookSecret: { prefix: string } | null,
+ *   features: VendorFeature[] }} VendorSpec a layer service file's `vendor` export; `hosts`: the vendor's API host
+ *   names (faked: routed to the fake; test: allowed out); `testKey` is null for a vendor without test-mode keys;
+ *   `webhookSecret`: the prefix of the webhook signing secret Kovo mints for the fake (null: the fake signs no
+ *   webhooks)
  * @typedef {{ kind: 'undecided' } | { kind: 'decided', use: VendorUse, decidedBy: 'kovo' }
  *   | { kind: 'decided', use: VendorUse, decidedBy: 'user', accepted: string[] }} VendorDecision `accepted`: the used
  *   features the fake lacked when the user picked it (empty for test and off)
- * @typedef {{ name: string, spec: VendorSpec, uses: string[], decision: VendorDecision }} LabVendor
+ * @typedef {{ name: string, spec: VendorSpec, uses: string[], decision: VendorDecision, webhookSecretEnv: string | null }}
+ *   LabVendor `webhookSecretEnv`: the `.kovo/.env` variable holding the webhook signing secret the app and the fake
+ *   share (`vendors.<name>.webhookSecretEnv`), null when the lab names none
  * @typedef {{ vendor: string, use: VendorUse, decidedBy: 'kovo' | 'user', untested: string[], note: string,
  *   routes: string[] }} VendorReport one decided vendor as the ready envelope reports it (`note`: the one line for the
  *   user; `routes`: each vendor host the lab routes to Kovo's fake, as `api.stripe.com -> Kovo fake Stripe`)
@@ -63,6 +72,8 @@ const LAB_MANIFEST = join('.kovo', 'lab.json')
 const USES = /** @type {const} */ (['fake', 'test', 'off'])
 /** A test key after its prefix, as the live-key check in `lab-repo-config.mjs` reads key bodies. */
 const KEY_BODY = /^[A-Za-z0-9]{16,}$/
+/** An environment variable name, as `vendors.<name>.webhookSecretEnv` must give one. */
+const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/
 
 /**
  * Every vendor the layer fakes, by service name, from the service files' `vendor` exports.
@@ -76,8 +87,11 @@ export async function vendorCatalog() {
     const spec = mod.vendor
     const hosts = spec?.hosts
     const hostsOk = Array.isArray(hosts) && hosts.length > 0 && hosts.every(h => typeof h === 'string' && h === h.toLowerCase())
-    if (typeof mod.service !== 'string' || typeof spec?.label !== 'string' || !Array.isArray(spec.features) || !hostsOk)
-      throw new Error(`the Kovo compatibility layer's services/${file} does not export service and vendor (label, hosts, features)`)
+    const webhookOk = spec?.webhookSecret === null || typeof spec?.webhookSecret?.prefix === 'string'
+    if (typeof mod.service !== 'string' || typeof spec?.label !== 'string' || !Array.isArray(spec.features) || !hostsOk || !webhookOk)
+      throw new Error(
+        `the Kovo compatibility layer's services/${file} does not export service and vendor (label, hosts, webhookSecret, features)`,
+      )
     out.set(mod.service, spec)
   }
   return out
@@ -126,21 +140,30 @@ function parseLabVendors(manifest, catalog) {
     const unknown = uses.find(id => !known.includes(id))
     if (unknown !== undefined)
       return invalid(`${at}.uses has "${unknown}"; ${spec.label} feature ids are ${known.join(', ')} (other: anything else)`)
+    const webhookSecretEnv = entry.webhookSecretEnv ?? null
+    if (webhookSecretEnv !== null) {
+      if (spec.webhookSecret === null) return invalid(`${at}.webhookSecretEnv: Kovo's ${spec.label} fake sends no webhooks`)
+      if (typeof webhookSecretEnv !== 'string' || !ENV_NAME.test(webhookSecretEnv))
+        return invalid(
+          `${at}.webhookSecretEnv must be the name of the variable the app reads its webhook secret from, ` +
+            'such as STRIPE_WEBHOOK_SECRET',
+        )
+    }
     const { use, decidedBy } = entry
     if (use === undefined && decidedBy === undefined) {
-      vendors.push({ name, spec, uses, decision: { kind: 'undecided' } })
+      vendors.push({ name, spec, uses, decision: { kind: 'undecided' }, webhookSecretEnv })
       continue
     }
     if (!USES.includes(use) || (decidedBy !== 'kovo' && decidedBy !== 'user'))
       return invalid(`${at} needs both \`use\` (fake, test or off) and \`decidedBy\` (kovo or user), or neither`)
     if (decidedBy === 'kovo') {
-      vendors.push({ name, spec, uses, decision: { kind: 'decided', use, decidedBy } })
+      vendors.push({ name, spec, uses, decision: { kind: 'decided', use, decidedBy }, webhookSecretEnv })
       continue
     }
     const accepted = entry.accepted ?? []
     if (!Array.isArray(accepted) || !accepted.every(id => typeof id === 'string'))
       return invalid(`${at}.accepted must list the ${spec.label} feature ids the user accepted untested`)
-    vendors.push({ name, spec, uses, decision: { kind: 'decided', use, decidedBy, accepted } })
+    vendors.push({ name, spec, uses, decision: { kind: 'decided', use, decidedBy, accepted }, webhookSecretEnv })
   }
   return { kind: 'vendors', vendors }
 }
@@ -290,6 +313,7 @@ export async function settleLabVendors(repo) {
   const listed = fakedButListed(read.manifest, faked)
   if (listed.kind === 'contradiction') return { kind: 'invalid', reason: listed.reason }
   if (record.length) writeDecisions(repo, read.manifest, record.map(v => ({ vendor: v, use: 'fake', by: 'kovo' })))
+  for (const v of faked) mintWebhookSecret(repo, v)
   return questions.length === 0 ? { kind: 'settled', vendors } : askVendors(questions)
 }
 
@@ -422,6 +446,19 @@ function classifyVendorKey(spec, key) {
   if (live !== null) return { kind: 'live', vendor: live }
   const prefix = spec.testKey?.prefixes.find(p => key.startsWith(p))
   return prefix !== undefined && KEY_BODY.test(key.slice(prefix.length)) ? { kind: 'test' } : { kind: 'not_test' }
+}
+
+/**
+ * A faked vendor whose app verifies webhooks (`vendors.<name>.webhookSecretEnv`): make sure `.kovo/.env` holds a
+ * signing secret under that name, minting a random one the first time. The app and the fake (seed `webhooks[]`
+ * `secret_env`) both read it from there, so it never sits in a committed file and Kovo never prints it; a value
+ * already there (also one the user set) is kept.
+ * @param {string} repo @param {LabVendor} v
+ */
+function mintWebhookSecret(repo, v) {
+  if (v.webhookSecretEnv === null || v.spec.webhookSecret === null) return
+  if (readLabSecrets(repo).some(s => s.name === v.webhookSecretEnv)) return
+  saveLabSecret(repo, v.webhookSecretEnv, `${v.spec.webhookSecret.prefix}${randomBytes(24).toString('hex')}`)
 }
 
 /** Set `NAME=value` in `.kovo/.env` (replacing an earlier line), mode 0600, with `.kovo/.env` git-ignored. */

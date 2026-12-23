@@ -139,7 +139,7 @@ test('every agent-facing command says each fact once (the harness checks every -
   mkdirSync(join(h.repo, '.kovo'), { recursive: true })
   writeFileSync(
     join(h.repo, '.kovo', 'lab.json'),
-    JSON.stringify({ vendors: { stripe: { uses: ['subscriptions'] } } }),
+    JSON.stringify({ vendors: { stripe: { uses: ['other'] } } }),
   )
   const envelopes = {
     status: await h.cli(['status', '--json']),

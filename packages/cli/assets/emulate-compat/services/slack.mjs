@@ -22,6 +22,7 @@ export const vendor = {
   // mode); with `use: 'test'` the egress gate lets them out to the real vendor.
   hosts: ['slack.com'],
   testKey: null,
+  webhookSecret: null,
   features: [
     { id: 'chat', fake: 'works' },
     { id: 'conversations', fake: 'works' },
@@ -34,6 +35,9 @@ export const vendor = {
 
 /** Web API methods whose `Authorization` is OAuth client authentication and whose answer issues tokens. */
 const TOKEN_METHODS = new Set(['/api/oauth.v2.access', '/api/oauth.access', '/api/openid.connect.token'])
+
+/** The seed entry Emulate reads: all of it. @param {Record<string, any>} seed */
+export const emulateSeed = seed => seed
 
 /**
  * @param {{ seed: Record<string, any>, tokens: unknown }} ctx the `slack` seed entry and the seed's top-level tokens
