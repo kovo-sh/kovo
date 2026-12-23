@@ -34,6 +34,9 @@ const PLANTED: readonly Fault[] = [
 ]
 const PLANTED_ID = 'inv:planted_reset_meets_rate_limit'
 
+/** The choice site an override key ends in (`fault.model`, `fault.target`, `latency`). */
+const siteOf = (key: string): string => key.slice(key.lastIndexOf('\0') + 1)
+
 const chaosModel: StatefulModel<ChaosWorld> = {
   name: 'dst-chaos',
   worldConfig: { twin: 'hardened', seed: CHAOS.seed, faults: PLANTED.map(labelOf) },
@@ -44,6 +47,9 @@ const chaosModel: StatefulModel<ChaosWorld> = {
         const { tapes } = world
         world.run = await simulateChaos({ ...CHAOS, twin: 'hardened', tapes }, PLANTED)
         assertSound(world.run.scan)
+        // Each recorded choice is one the shrinker tests with whole scans, so none may be a no-op.
+        const chosen = overridesOf(tapes).filter(o => siteOf(o.key).startsWith('fault.'))
+        assert.equal(chosen.length, world.run.landed.length, 'every recorded fault choice landed')
       },
     },
   ],
@@ -74,10 +80,7 @@ describe('TP-3: a chaos failure is one replayable token', () => {
     assert.equal(report.origin.id, PLANTED_ID)
     assert.match(report.token, /^ksim2_/)
     const kept = report.trace.overrides ?? []
-    assert.deepEqual(kept.map(o => o.key.slice(o.key.lastIndexOf('\0') + 1)).sort(), [
-      'fault.model',
-      'fault.target',
-    ])
+    assert.deepEqual(kept.map(o => siteOf(o.key)).sort(), ['fault.model', 'fault.target'])
 
     const again = await replay(report.token)
     assert.ok(again.kind === 'failed')
