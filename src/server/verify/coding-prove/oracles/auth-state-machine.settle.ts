@@ -8,7 +8,6 @@
 import type { ProofScriptInput } from '../../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
 import { buildEvidenceFactGraph } from '../../../kernel/fact-graph/builder.ts'
-import { evaluateAuthStateMachineOracle } from '../../../kernel/oracles/auth-state-machine.ts'
 import type { RouteSettle } from '../oracle-module-contract.ts'
 import { effectiveProveArgs } from '../prove-explicit-bindings.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
@@ -28,6 +27,7 @@ import {
 } from '../prove-round-state.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from '../prove-terminal-evidence.ts'
 import { settleTerminalFallback } from '../prove-terminal-settlement.ts'
+import { evaluateAuthStateMachineOracle } from '../../../kernel/index.ts'
 
 /** The arm: a multi-step round settles through the kernel, a legacy single-hop round through the terminal fallback. */
 export const settle: RouteSettle = async ({ core, state, input }) =>

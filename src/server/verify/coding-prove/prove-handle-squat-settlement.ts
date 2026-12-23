@@ -9,7 +9,6 @@ import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import type { TenancyCanaryExchange } from '../../kernel/support/tenancy-types.ts'
 import {
-  evaluateTenancyHandleSquat,
   type HandleSquatWitness,
   type TenancyHandleSquatInput,
 } from '../../kernel/oracles/tenancy-handle-squat.ts'
@@ -26,6 +25,7 @@ import {
 import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { roundRoleSlotGap } from './prove-role-arity.ts'
+import { evaluateTenancyHandleSquat } from '../../kernel/index.ts'
 
 /** The route's canonical oracle name (equal to the kernel verdict's `oracleId`). */
 export const HANDLE_SQUAT_ORACLE = 'tenancy_handle_squat'

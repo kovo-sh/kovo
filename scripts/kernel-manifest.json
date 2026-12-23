@@ -2802,21 +2802,18 @@
     {
       "file": "src/server/kernel/index.ts",
       "reasons": [
-        "call_graph_reachable"
+        "export_signature"
       ],
-      "matchedExports": [],
-      "reachableFrom": [
-        "src/server/kernel/fact-graph/index.ts::re-export",
-        "src/server/kernel/oracles/effect-typing.ts::re-export",
-        "src/server/kernel/oracles/field-scope-rls.ts::re-export",
-        "src/server/kernel/oracles/flow-canary.ts::re-export",
-        "src/server/kernel/oracles/identity-binding.ts::re-export",
-        "src/server/kernel/oracles/sca-corroborated-cve.ts::re-export",
-        "src/server/kernel/oracles/signed-url-upload-policy.ts::re-export",
-        "src/server/kernel/oracles/universal-impact.ts::re-export",
-        "src/server/kernel/oracles/xff-ratelimit-bypass.ts::re-export",
-        "src/server/kernel/spi.ts::re-export"
-      ]
+      "matchedExports": [
+        "assessEgressExfil",
+        "assessMissingAuthenticationDifferential",
+        "assessSentinelEgress",
+        "evaluateAuthStateMachineOracle",
+        "evaluateFileBoundaryOracle",
+        "evaluateIdentityBindingOracle",
+        "evaluateProtocolStateOracle"
+      ],
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/invariants/baseline-disclosure.ts",

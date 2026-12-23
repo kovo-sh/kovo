@@ -19,22 +19,17 @@ import {
   settleAlgebraicEvalRound,
   type AlgebraicEvalRound,
 } from '../../kernel/causal/adapters/algebraic-eval-adapter.ts'
-import {
-  evaluateProtocolStateOracle,
-  type ProtocolStateOracleRequest,
-} from '../../kernel/oracles/protocol-state.ts'
-import {
-  settleQueryDifferentialRound,
-  type QueryDiffRound,
-} from '../../kernel/causal/adapters/observational-quotient-adapter.ts'
-import {
-  evaluateTimingDose,
-  type TimingDoseInput,
-  type TimingDoseUnsat,
-} from '../../kernel/oracles/timing-dose.ts'
+import { type ProtocolStateOracleRequest } from '../../kernel/oracles/protocol-state.ts'
+import { type QueryDiffRound } from '../../kernel/causal/adapters/observational-quotient-adapter.ts'
+import { type TimingDoseInput, type TimingDoseUnsat } from '../../kernel/oracles/timing-dose.ts'
 import { raceBatchStateOf, type RaceStateCustody } from './non-authz-custody-observations.ts'
 import { raceArmRequestIdentity, type RaceTranscript } from './race-twin-request-identity.ts'
 import { stepUpFactorTwinAttested } from './step-up-factor-twin.ts'
+import {
+  evaluateProtocolStateOracle,
+  settleQueryDifferentialRound,
+  evaluateTimingDose,
+} from '../../kernel/index.ts'
 
 export type NonAuthzOracleFamily =
   | 'compute_expr'

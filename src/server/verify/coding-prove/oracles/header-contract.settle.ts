@@ -7,7 +7,6 @@
 import type { ProofScriptInput } from '../../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
 import {
-  evaluateHeaderContract,
   type BrowserCrossOriginReadWitness,
   type HeaderContractInput,
 } from '../../../kernel/oracles/header-contract.ts'
@@ -44,6 +43,7 @@ import {
   withObligationUnsat,
 } from '../prove-terminal-evidence.ts'
 import { sealRoundExchange } from '../support/seal-round-exchange.ts'
+import { evaluateHeaderContract } from '../../../kernel/index.ts'
 
 export const settle: RouteSettle = ({ core, state, input }) =>
   settleHeaderContract(core, state, input)

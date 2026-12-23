@@ -15,7 +15,6 @@
  * (`browser_csrf_custody_unsealed`). Records live per round and are dropped with the round's deferred cleanups.
  */
 import { createHash } from 'node:crypto'
-import { evaluateBrowserCsrf } from '../../kernel/oracles/browser-csrf.ts'
 import type {
   CrossSiteNonceArming,
   CrossSiteOriginPageSession,
@@ -54,6 +53,7 @@ import {
   type RoundState,
 } from './prove-round-state.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
+import { evaluateBrowserCsrf } from '../../kernel/index.ts'
 
 /** The canonical route `kovo-run --prove browser_csrf` settles through this handler. */
 const BROWSER_CSRF_ORACLE = BROWSER_CSRF_ROUTE.route[0]

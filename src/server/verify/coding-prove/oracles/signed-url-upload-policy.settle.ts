@@ -6,11 +6,11 @@
  */
 import type { ProofScriptInput } from '../../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
-import { createHostVerifiedExchangeWitness } from '../../../kernel/index.ts'
 import {
+  createHostVerifiedExchangeWitness,
   evaluateSignedUrlUploadPolicy,
-  type SignedUrlHandlerWitness,
-} from '../../../kernel/oracles/signed-url-upload-policy.ts'
+} from '../../../kernel/index.ts'
+import { type SignedUrlHandlerWitness } from '../../../kernel/oracles/signed-url-upload-policy.ts'
 import {
   attestSignedUrlHandler,
   mintedStorageBucketOf,

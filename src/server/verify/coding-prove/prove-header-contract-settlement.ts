@@ -25,9 +25,13 @@ import type {
 } from '../../boundary/browser/scoped-browser-live-page-types.ts'
 import { HOP_LEASE_ONLY } from '../../boundary/browser/wire-tap.ts'
 import { UNGUARDED_REQUESTS } from '../../boundary/browser/wire-tap-request-guard.ts'
-import { createHostVerifiedExchangeWitness, type BrowserNavCarrier } from '../../kernel/index.ts'
 import {
+  createHostVerifiedExchangeWitness,
   evaluateHeaderContract,
+  type BrowserNavCarrier,
+  type KernelWitnessedVerdict,
+} from '../../kernel/index.ts'
+import {
   type HeaderContractInput,
   type HeaderContractVerdict,
   type OpenRedirectInput,
@@ -59,7 +63,7 @@ export type LiveNavWitnessGap =
 
 /** Settled verdict plus the exact kernel input it judged (witness included) for the KIS tap. */
 export interface OpenRedirectNavSettlement {
-  readonly verdict: HeaderContractVerdict
+  readonly verdict: KernelWitnessedVerdict<HeaderContractVerdict>
   readonly input: OpenRedirectInput
   /** Host diagnostic of a witness that could not be minted (`''` when none). */
   readonly witnessGap: string
