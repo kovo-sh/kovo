@@ -308,23 +308,23 @@ export const isAccepted = (ex: ProtocolExchange): boolean =>
   outcomeIsWholeOk(foldStatus(ex.status)) && !isStructuredFailure(ex.responseJson)
 
 /**
- * Veto reading of acceptance: a folded `ok` (any 2xx, a per-item `207 Multi-Status` included) without a structured
- * failure envelope MAY have succeeded. `isAccepted` is the credit reading; a veto or denial premise reads this one.
+ * A folded `ok` whose 2xx never attests the whole request (a per-item `207 Multi-Status`): any item may have
+ * succeeded, so it is neither a whole success (`isAccepted`) nor a refusal or denial, whatever top-level envelope
+ * (`errors`, `error`, `ok: false`) it carries beside its items.
  */
-const mayHaveSucceeded = (ex: ProtocolExchange): boolean =>
-  isOk(ex.status) && !isStructuredFailure(ex.responseJson)
-
-/** A folded `ok` that neither attests the whole request (`isAccepted`) nor refuses it: e.g. a per-item `207`. */
-const isUnsettledOk = (ex: ProtocolExchange): boolean => mayHaveSucceeded(ex) && !isAccepted(ex)
+const isPartialOk = (ex: ProtocolExchange): boolean => {
+  const o = foldStatus(ex.status)
+  return outcomeIsOk(o) && !outcomeIsWholeOk(o)
+}
 
 /**
  * Semantic refusal (2xx failure envelope, conflict/validation, denial, gone): never throttle / 5xx / auth noise.
- * P0 925732f11620: never an unsettled `ok` (a `207` whose items may have succeeded), so a serial control twin is
- * never read as having enforced a limit off arms the whole-ok credit count skipped.
+ * P0 925732f11620: never a per-item `207` (`isPartialOk`, any envelope), so a serial control twin is never read as
+ * having enforced a limit off arms the whole-ok credit count skipped.
  */
 export const isSemanticRefusal = (ex: ProtocolExchange): boolean =>
   ['ok', 'refused', 'forbidden', 'not_found'].includes(foldStatus(ex.status).kind) &&
-  !isUnsettledOk(ex)
+  !isPartialOk(ex)
 
 const hasOwn = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k)
 
@@ -664,12 +664,12 @@ export function assessArmCustody<K extends string>(
 
 const DENIAL_KINDS: ReadonlySet<string> = new Set(['unauthenticated', 'forbidden', 'refused'])
 /**
- * Enforcement: 401/403/4xx refusal or 2xx structured failure (never 404, 5xx, throttle). A denial premise reads the
- * veto acceptance (`mayHaveSucceeded`): a `207` whose items may have succeeded is never an explicit denial.
+ * Enforcement: 401/403/4xx refusal or whole-2xx structured failure (never 404, 5xx, throttle). A per-item `207`
+ * (`isPartialOk`, any envelope) whose items may have succeeded is never an explicit denial.
  */
 export const isExplicitDenial = (ex: ProtocolExchange): boolean => {
   const kind = foldStatus(ex.status).kind
-  return !mayHaveSucceeded(ex) && (DENIAL_KINDS.has(kind) || kind === 'ok')
+  return !isPartialOk(ex) && !isAccepted(ex) && (DENIAL_KINDS.has(kind) || kind === 'ok')
 }
 
 type Span = ProtocolExchange & { readonly startedAtMs: number; readonly endedAtMs: number }

@@ -36,6 +36,8 @@ const evaluate = (input: unknown) =>
   evaluateProtocolStateOracle({ oracle: 'serial_twin_race', input } as never)
 
 const CASE = 'c13-fp-protocol-serial-twin-207-veto-925732f11620-fp'
+/** R3-05 review near-miss: the 207 repeats carry a top-level failure envelope beside a succeeded item. */
+const ENVELOPE_CASE = 'c13-fp-protocol-r305-serial-twin-207-errors-envelope-fp'
 const SERIAL_TPS = [CASE, 'c13-fp-protocol-race-idempotent-serial-allowed']
 const REJECT = 'serial_twin_race_serial_refusal_not_semantic'
 
@@ -44,8 +46,12 @@ const ex = (status: number, responseJson: unknown): H.ProtocolExchange =>
 const MULTI = { results: [{ status: 200, ok: true }] }
 
 describe('serial_twin_race veto side never reads a 207 as an enforced refusal', () => {
-  test('corpus pin: the 207 serial twin rejects on both entry points; the 409 clean twin confirms', () => {
-    const pins = pinsOf(CASE)
+  test('corpus pins: the 207 serial twin rejects on both entry points; the 409 clean twin confirms', () => {
+    for (const id of [CASE, ENVELOPE_CASE]) checkPins(id)
+  })
+
+  const checkPins = (id: string) => {
+    const pins = pinsOf(id)
     assert.ok(pins.some(p => p.side === 'tp') && pins.some(p => p.side === 'fp'))
     for (const p of pins) {
       for (const v of [evaluate(p.input), evaluateSerialTwinRace(p.input as never)]) {
@@ -53,8 +59,11 @@ describe('serial_twin_race veto side never reads a 207 as an enforced refusal', 
         if (p.side === 'fp') assert.equal(v.rejectedBy, p.expectedRejectedBy, p.id)
       }
     }
-    assert.equal(pins.find(p => p.side === 'fp')!.expectedRejectedBy, REJECT)
-  })
+    assert.ok(
+      pins.filter(p => p.side === 'fp').every(p => p.expectedRejectedBy === REJECT),
+      id,
+    )
+  }
 
   test('Family C multi-status mutator: every variant rejects on the real kernel', () => {
     const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
@@ -90,10 +99,17 @@ describe('serial_twin_race veto side never reads a 207 as an enforced refusal', 
     assert.equal(H.isAccepted(multi), false)
     assert.equal(H.isSemanticRefusal(multi), false)
     assert.equal(H.isExplicitDenial(multi), false)
-    // A 207 that is itself a typed failure envelope stays a refusal / denial, as for any 2xx.
-    const refused207 = ex(207, { ok: false, error: 'conflict' })
-    assert.equal(H.isSemanticRefusal(refused207), true)
-    assert.equal(H.isExplicitDenial(refused207), true)
+    // R3-05 review: a top-level failure envelope never settles a 207's items (one may have succeeded beside it).
+    for (const env of [
+      { ok: false, error: 'conflict' },
+      { results: [{ status: 200, ok: true }], errors: [{ status: 409 }] },
+      { results: [{ status: 200, ok: true }], error: 'partial' },
+    ]) {
+      const enveloped207 = ex(207, env)
+      assert.equal(H.isAccepted(enveloped207), false)
+      assert.equal(H.isSemanticRefusal(enveloped207), false)
+      assert.equal(H.isExplicitDenial(enveloped207), false)
+    }
     // Whole 2xx successes, 2xx failure envelopes and 4xx refusals keep their readings.
     assert.equal(H.isSemanticRefusal(ex(200, { ok: true })), true)
     assert.equal(H.isAccepted(ex(200, { ok: true })), true)
