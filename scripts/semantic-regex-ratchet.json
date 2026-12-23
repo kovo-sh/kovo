@@ -429,6 +429,14 @@
     {
       "identifier": "SESSION_RESOURCE_ONE_RE",
       "reason": "SESSION_RESOURCE_ONE_RE name-matching heuristic retired (Council c83 Bitter-Lesson Wave 3, Lock L2): classification reads AST/IR structure and host-attested wire facts; do not resurrect"
+    },
+    {
+      "identifier": "IGNORED_DIFF_HEADERS",
+      "reason": "next-flight private volatile-header copy retired (DJ-ZSW W1-3): volatile transport / trace headers come from the one core/http/header-read.ts isVolatileTransportHeader vocabulary; do not resurrect"
+    },
+    {
+      "identifier": "NON_AUTH_PLACEMENT_HEADERS",
+      "reason": "host-fact-log private placement deny-list retired (DJ-ZSW W1-3): placement excludes cookie plus the shared isNonCredentialShapingHeader deny-set from core/http/credential-headers.ts; do not resurrect"
     }
   ],
   "files": {
