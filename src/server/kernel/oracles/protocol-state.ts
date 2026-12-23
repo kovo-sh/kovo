@@ -75,6 +75,21 @@ const controlOp = (cs: readonly ProtocolReadArm[], p: ProtocolReadArm) =>
 // ===== C60: one sealed EvidenceView over an evaluation's arms (`../support/protocol-state-arms-view.ts`) =====
 
 type ArmsView = ArmsViewOf<H.ProtocolExchange>
+/** Urlencoded form fields as own properties (a `__proto__` key stays data); a repeated key is two readings. */
+function formFields(text: string): unknown {
+  const fields: Record<string, string> = {}
+  for (const [k, value] of new URLSearchParams(text)) {
+    if (Object.hasOwn(fields, k)) return UNOBSERVED
+    Object.defineProperty(fields, k, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
+  }
+  return fields
+}
+
 /** The family's acceptance readings; the sealed walk's single JSON reading is decoded here (allowlisted bare parse). */
 const ARMS_POLICY = Object.freeze<ArmsPolicy<H.ProtocolExchange>>({
   decodeJson: (text: string): unknown => JSON.parse(text) as unknown,
@@ -82,10 +97,14 @@ const ARMS_POLICY = Object.freeze<ArmsPolicy<H.ProtocolExchange>>({
   isOk: H.isOk,
   isStructuredFailure: H.isStructuredFailure,
   writeAccepted,
-  sealedResponseJson: (view, r) => {
+  responseJsonReading: (view, r) => {
+    const walk = view.walkPayload(r, 'response', null)
+    if (walk.kind === 'unwalked' && walk.fact.kind === 'contradicted')
+      return { kind: 'absent', reason: walk.fact.suffix }
     const json = view.responseJson(r)
-    return 'kind' in json ? undefined : view.read(json)
+    return { kind: 'observed', value: 'kind' in json ? undefined : view.read(json) }
   },
+  formFields,
 })
 const sealArms = (arms: readonly H.Arm[]): ArmsView | null => sealArmsView(arms, ARMS_POLICY)
 

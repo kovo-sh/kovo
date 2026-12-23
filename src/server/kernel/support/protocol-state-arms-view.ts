@@ -27,8 +27,16 @@ export interface ArmsPolicy<X extends ProtocolStateSealExchange> {
   readonly isStructuredFailure: (json: unknown) => boolean
   /** A write accepted as 2xx or PRG. */
   readonly writeAccepted: (ex: X) => boolean
-  /** The sealed view's single response JSON reading of `r` (`undefined` = not JSON, cut or repeated key). */
-  readonly sealedResponseJson: (view: EvidenceView, r: AttestedExchangeRef) => unknown
+  /**
+   * The sealed view's response JSON reading of `r`: `absent` when the walk contradicts itself (a repeated key), else
+   * the single JSON reading (`undefined` = not JSON).
+   */
+  readonly responseJsonReading: (
+    view: EvidenceView,
+    r: AttestedExchangeRef,
+  ) => ObservedOrAbsentBaseline<unknown>
+  /** Urlencoded form fields of a request body (`UNOBSERVED` when a key repeats). */
+  readonly formFields: (text: string) => unknown
 }
 
 const ARMS_EPOCH: TimelineEpoch = Object.freeze({ id: 'protocol-state-round' })
@@ -68,21 +76,6 @@ function isHtmlResponse(view: EvidenceView, r: AttestedExchangeRef): boolean {
   if ('kind' in ct || ct.length !== 1) return false
   const raw = view.read(ct[0]!)
   return !raw.includes(',') && raw.split(';')[0]!.trim().toLowerCase() === 'text/html'
-}
-
-/** Urlencoded form fields as own properties (a `__proto__` key stays data); a repeated key is two readings. */
-function formFields(text: string): unknown {
-  const fields: Record<string, string> = {}
-  for (const [k, value] of new URLSearchParams(text)) {
-    if (Object.hasOwn(fields, k)) return UNOBSERVED
-    Object.defineProperty(fields, k, {
-      value,
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    })
-  }
-  return fields
 }
 
 /** Seals the arms (first occurrence per exchange id wins); `null` when the seal refuses (fail closed). */
@@ -133,17 +126,16 @@ export function sealArms<X extends ProtocolStateSealExchange>(
     if (walk.kind !== 'unwalked') return policy.decodeJson(text)
     // R3-05: a repeated form key is two readings, like a repeated JSON key.
     if (walk.fact.suffix !== 'json_malformed' || !isFormBody(view, r)) return UNOBSERVED
-    return formFields(text)
+    return policy.formFields(text)
   }
   const response = (x: X | null | undefined): ObservedOrAbsentBaseline<SealedResponse> => {
     const r = ref(x)
     const raw = r ? view.rawBodyText(r, 'response') : null
     if (!r || !raw) return { kind: 'absent', reason: 'exchange_unsealable' }
     if ('kind' in raw) return { kind: 'absent', reason: raw.suffix }
-    const walk = view.walkPayload(r, 'response', null)
-    if (walk.kind === 'unwalked' && walk.fact.kind === 'contradicted')
-      return { kind: 'absent', reason: walk.fact.suffix }
-    const value = { text: view.read(raw), json: policy.sealedResponseJson(view, r) }
+    const json = policy.responseJsonReading(view, r)
+    if (json.kind === 'absent') return json
+    const value = { text: view.read(raw), json: json.value }
     return { kind: 'observed', value: { ...value, isHtml: isHtmlResponse(view, r) } }
   }
   return Object.freeze({ precedes, outside, requestPayload, response, policy })
