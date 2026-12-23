@@ -140,7 +140,7 @@ export function admitScopeHop(
     (allowRawWirePath &&
       (!normalizedPath.startsWith('/') ||
         normalizedPath.startsWith('//') ||
-        // @syntactic-regex: rfc9110 — CTL octets are not legal request-target characters
+        // @syntactic-regex: rfc RFC 9112 §3.2 request-target — CTL octets are not legal request-target characters
         /[\x00-\x1f\x7f]/.test(normalizedPath)))
   ) {
     return fail(

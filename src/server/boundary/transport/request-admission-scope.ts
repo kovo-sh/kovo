@@ -211,12 +211,12 @@ export function matchesSandboxWriteAllowlist(
   const rawPathOnly = rawPathAndQuery.split('?')[0] ?? rawPathAndQuery
   if (
     rawPathOnly.includes('..') ||
-    // @syntactic-regex: rfc3986-traversal — percent-encoded dot segment (RFC 3986 §2.1, §5.2.4)
+    // @syntactic-regex: rfc RFC 3986 §2.1 / §5.2.4 percent-encoded dot segment — traversal
     /%2e/i.test(rawPathOnly) ||
-    // @syntactic-regex: rfc3986-traversal — percent-encoded percent (double-encoding, RFC 3986 §2.4)
+    // @syntactic-regex: rfc RFC 3986 §2.4 percent-encoded percent — double-encoding
     /%25/i.test(rawPathOnly) ||
     pathname.includes('..') ||
-    // @syntactic-regex: rfc3986-traversal — CR/LF/NUL/backslash outside RFC 3986 path grammar
+    // @syntactic-regex: rfc RFC 3986 §3.3 path grammar — CR / LF / NUL / backslash fall outside it
     /[\r\n\0\\]/.test(rawPathOnly)
   ) {
     return false
@@ -230,7 +230,7 @@ export function matchesSandboxWriteAllowlist(
     } catch {
       return false
     }
-    // @syntactic-regex: rfc3986-traversal — CR/LF/NUL/backslash outside RFC 3986 path grammar
+    // @syntactic-regex: rfc RFC 3986 §3.3 path grammar — CR / LF / NUL / backslash fall outside it
     if (next.includes('..') || /[\r\n\0\\]/.test(next)) return false
     if (next === decoded) break
     decoded = next

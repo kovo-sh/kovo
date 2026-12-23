@@ -56,7 +56,7 @@ const JSON_LITERAL_TOKENS: Readonly<Record<JsonLiteralToken, true>> = {
 }
 /** One RFC 6265 `cookie-pair`: a `token` name (bounded) `=` a value free of `;` / CR / LF. */
 const isSingleCookiePair = (text: string): boolean =>
-  // @syntactic-regex: RFC 6265 cookie-pair grammar (RFC 7230 tchar token name)
+  // @syntactic-regex: rfc RFC 6265 §4.1.1 cookie-pair — RFC 9110 §5.6.2 tchar token name
   /^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,64}=[^;\r\n]*$/.test(text)
 const isQuoteChar = (ch: string | undefined): boolean => ch === '"' || ch === "'"
 /** Drop one leading and one trailing quote character (`"` or `'`, independently) from a cookie value. */
@@ -623,7 +623,7 @@ function namesAllowlistedOrigin(value: string, allowlist: readonly string[]): bo
  */
 export function cookieHeaderPairs(raw: string, isSetCookie: boolean): string[] {
   if (!isSetCookie) return raw.split(';')
-  // @syntactic-regex: RFC 6265 Set-Cookie list split (line break, or a comma opening the next `token=` pair)
+  // @syntactic-regex: rfc RFC 6265 §4.1 Set-Cookie list split — line break, or a comma opening the next `token=` pair
   return raw.split(/\r?\n|,(?=\s*[^\s;,=]+=)/).map(cookie => cookie.split(';')[0] ?? '')
 }
 

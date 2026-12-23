@@ -110,7 +110,7 @@ export type Http2PoolEntry = {
 }
 
 /** Closed Node `error.code` set for an origin that cannot speak h2 (never a `startsWith('ERR_HTTP2_')` prefix match). */
-// @syntactic-regex: node-error-codes
+// @syntactic-regex: wire-grammar RFC 9113 / TLS ALPN failure codes as Node `error.code` values — exact match
 export const h2UnavailableCodes: ReadonlySet<string> = new Set([
   'ERR_HTTP2_ERROR',
   'ERR_HTTP2_PROTOCOL_ERROR',

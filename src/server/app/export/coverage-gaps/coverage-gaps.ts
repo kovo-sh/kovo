@@ -72,16 +72,23 @@ export interface BuildCoverageGapOptions {
  * failure, cross-persona session state, and custody-confirmed unrecoverable session death. WAF: broker circuit-open
  * audits and target-throttle load events. OOB: canary relay stage faults.
  */
-// @syntactic-regex: host-emitted structured event-kind discriminants (closed internal enum), never message text
-const authGapEventKinds: ReadonlySet<string> = new Set([
-  'persona.auth_failed',
-  'broker.persona_scope_mismatch',
-  'broker.persona_auth.degraded',
-])
-// @syntactic-regex: host-emitted structured event-kind discriminants (closed internal enum), never message text
-const wafGapEventKinds: ReadonlySet<string> = new Set(['broker.circuit_open', 'broker.target_throttled'])
-// @syntactic-regex: host-emitted structured event-kind discriminants (closed internal enum), never message text
-const oobGapEventKinds: ReadonlySet<string> = new Set(['canary.stage_degraded'])
+type GapEventBucket = 'auth' | 'waf' | 'oob'
+/** Bucket of a host-emitted structured event-kind discriminant (exact match, never message text). */
+function gapEventBucketOf(kind: string): GapEventBucket | null {
+  switch (kind) {
+    case 'persona.auth_failed':
+    case 'broker.persona_scope_mismatch':
+    case 'broker.persona_auth.degraded':
+      return 'auth'
+    case 'broker.circuit_open':
+    case 'broker.target_throttled':
+      return 'waf'
+    case 'canary.stage_degraded':
+      return 'oob'
+    default:
+      return null
+  }
+}
 
 type RunEvent = RunCoverageTelemetry['events'][number]
 
@@ -203,9 +210,10 @@ export function buildCoverageGapReport(
     else if (ex.personaHandle && (ex.status === 401 || ex.status === 403)) auth.note(ex.origin, { origin: ex.origin }, cite)
   }
   for (const ev of runEvents) {
-    const target = authGapEventKinds.has(ev.kind) ? auth
-      : wafGapEventKinds.has(ev.kind) ? waf
-        : oobGapEventKinds.has(ev.kind) ? oob
+    const bucket = gapEventBucketOf(ev.kind)
+    const target = bucket === 'auth' ? auth
+      : bucket === 'waf' ? waf
+        : bucket === 'oob' ? oob
           : isReadonlyRefusal(ev, run.environmentMode) ? readonly
             : null
     const origin = target && eventOrigin(ev)
@@ -490,30 +498,18 @@ export function formatCoverageGapMarkdown(report: CoverageGapReport): string {
   )
   for (const gap of report.gaps) {
     const safeSummary = gap.summary
+      .replaceAll('|', '\\|')
       .replace(
-        // @syntactic-regex: Escape literal Markdown table cell separators.
-        /\|/g,
-        '\\|',
-      )
-      .replace(
-        // @syntactic-regex: Fold whitespace to keep the Markdown cell on one line.
+        // Fold whitespace to keep the Markdown cell on one line.
         /\s+/g,
         ' ',
       )
     const classSuffix =
       gap.vulnClass && gap.vulnClass !== 'all'
-        ? ` [${gap.vulnClass.replace(
-            // @syntactic-regex: Escape literal pipes in the Markdown class suffix.
-            /\|/g,
-            '\\|',
-          )}]`
+        ? ` [${gap.vulnClass.replaceAll('|', '\\|')}]`
         : ''
     const routeCol = gap.route
-      ? `\`${gap.route.replace(
-          // @syntactic-regex: Escape literal pipes in the Markdown route cell.
-          /\|/g,
-          '\\|',
-        )}\`${classSuffix}`
+      ? `\`${gap.route.replaceAll('|', '\\|')}\`${classSuffix}`
       : (classSuffix ? classSuffix.trim() : '—')
     lines.push(`| \`${gap.kind}\` | ${gap.origin} | ${routeCol} | ${gap.count} | ${safeSummary} |`)
   }

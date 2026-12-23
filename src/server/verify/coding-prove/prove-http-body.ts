@@ -75,7 +75,7 @@ function isPlainObject(val: unknown): val is Record<string, unknown> {
   return val !== null && typeof val === 'object' && !Array.isArray(val)
 }
 
-// @syntactic-regex: rfc4648-base64 (standard alphabet, padded quads)
+// @syntactic-regex: rfc RFC 4648 §4 base64 — standard alphabet, padded quads
 const BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/
 
 /** THE strict RFC 4648 standard-alphabet, padded base64 validator shared by every prove wire body / frame. */

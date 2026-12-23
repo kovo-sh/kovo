@@ -29,7 +29,7 @@ export function isLoopbackLiteral(host: string): boolean {
  * Cloud metadata endpoints (AWS/GCP/Azure/DigitalOcean IMDS, AWS ECS task metadata, Alibaba Cloud, AWS IPv6 IMDS).
  * Mirrors `CLOUD_METADATA_IPS` in `boundary/egress/gateway-address.ts` for core-layer callers.
  */
-// @syntactic-regex: fixed cloud-metadata IP literals (wire addresses), not a semantic wordlist
+// @syntactic-regex: wire-grammar IPv4 / IPv6 cloud-metadata address literals — wire addresses, not a semantic wordlist
 const CLOUD_METADATA_LITERALS: ReadonlySet<string> = new Set([
   '169.254.169.254',
   '169.254.170.2',
@@ -105,7 +105,7 @@ declare const canonicalOriginBrand: unique symbol
 /** A lowercased WHATWG serialized origin (`scheme://host[:non-default-port]`) of an `http(s)` / `ws(s)` URL. */
 export type CanonicalOrigin = string & { readonly [canonicalOriginBrand]: true }
 
-// @syntactic-regex: WHATWG special schemes with a tuple origin (wire syntax), not a semantic wordlist
+// @syntactic-regex: wire-grammar WHATWG URL special schemes with a tuple origin — not a semantic wordlist
 const ORIGIN_SCHEMES: ReadonlySet<string> = new Set(['http:', 'https:', 'ws:', 'wss:'])
 
 /**

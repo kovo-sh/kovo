@@ -124,7 +124,7 @@ export function isTenantAttributedActor(ex: ActorView): boolean {
 export function parseMethodAndUrl(
   text: string,
 ): { readonly method: string; readonly url: string } | null {
-  // @syntactic-regex: HTTP request-line grammar (`METHOD target`)
+  // @syntactic-regex: rfc RFC 9112 §3 request-line `method SP request-target`
   const verb = /^([A-Za-z]+)\s+(\S.*)$/.exec(text.trim())
   return verb ? { method: verb[1]!.toUpperCase(), url: verb[2]! } : null
 }

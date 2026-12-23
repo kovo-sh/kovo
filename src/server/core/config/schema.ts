@@ -416,8 +416,8 @@ export type Tier2AttorneyConfig =
 /** Stable error code for the permanent Flash-only Tier 2 Judged policy (never an Anthropic attorney). */
 export const TIER2_ATTORNEY_ANTHROPIC_FORBIDDEN = 'TIER2_ATTORNEY_ANTHROPIC_FORBIDDEN'
 
-// @syntactic-regex: provider model-id policy deny-match (Flash-only Tier 2), not semantic classification
-const ANTHROPIC_MODEL_FAMILY = /claude|sonnet|opus|haiku|anthropic/i
+/** Anthropic provider / model-family names a Tier 2 attorney identifier may never contain (case-insensitive). */
+const ANTHROPIC_MODEL_FAMILY = ['claude', 'sonnet', 'opus', 'haiku', 'anthropic'] as const
 
 /**
  * Fail closed when a Tier 2 attorney identifier (profile id, model id, or endpoint) names an Anthropic model or
@@ -427,7 +427,10 @@ export function assertTier2AttorneyNotAnthropic(
   subject: string,
   ...identifiers: readonly string[]
 ): void {
-  const hit = identifiers.find(id => ANTHROPIC_MODEL_FAMILY.test(id))
+  const hit = identifiers.find(id => {
+    const folded = id.toLowerCase()
+    return ANTHROPIC_MODEL_FAMILY.some(name => folded.includes(name))
+  })
   if (hit === undefined) return
   throw new Error(
     `${TIER2_ATTORNEY_ANTHROPIC_FORBIDDEN}: ${KOVO_CONFIG_KEYS.tier2AttorneyProfile.env} resolves ${subject} ` +

@@ -40,7 +40,7 @@ const NEGOTIATED_ACCEPT_MEDIA: readonly string[] = [
   'application/graphql-response+json',
 ]
 const FLIGHT_ACCEPT = 'text/x-component'
-// @syntactic-regex: wire-grammar — React Flight row prefix (`<hex id>:`) on every non-empty line of an RSC wire body.
+// @syntactic-regex: wire-grammar MIME `text/x-component` row prefix `<hex id>:` — every non-empty line of a React Flight wire body.
 const FLIGHT_ROW_RE = /^[0-9a-f]{1,8}:/i
 const FLIGHT_MEDIA = Object.freeze({ 'content-type': FLIGHT_ACCEPT })
 const MAX_PARSE_BYTES = ENTITY_FACTORY_PARSE_BUDGETS.maxParseBodyBytes

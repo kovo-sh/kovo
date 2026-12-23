@@ -5,7 +5,7 @@
  * zero imports (keeps admission ↔ transport-config acyclic).
  */
 
-// @syntactic-regex: rfc9110 §5.6.2 token = 1*tchar
+// @syntactic-regex: rfc RFC 9110 §5.6.2 token = 1*tchar
 const HTTP_TOKEN_RE = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
 
 /**
@@ -13,10 +13,10 @@ const HTTP_TOKEN_RE = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
  * Exported as a RegExp only for the legacy `crlf` re-export in `transport-config.ts`; new callers use
  * {@link hasFieldValueCtl}.
  */
-// @syntactic-regex: rfc9110 §5.5 field-value CR/LF/NUL rejection
+// @syntactic-regex: rfc RFC 9110 §5.5 field-value CR / LF / NUL rejection
 export const FIELD_VALUE_CTL_RE = /[\r\n\0]/
 
-// @syntactic-regex: rfc9112 §4 status-line = HTTP-version SP 3DIGIT SP [ reason-phrase ]
+// @syntactic-regex: rfc RFC 9112 §4 status-line = HTTP-version SP 3DIGIT SP [ reason-phrase ]
 const STATUS_LINE_RE = /^HTTP\/1\.[01] (\d{3})(?: |$)/
 
 /** RFC 9110 §5.6.2 `token` (header field names, WebSocket subprotocols, methods). */

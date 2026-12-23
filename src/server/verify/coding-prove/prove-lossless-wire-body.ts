@@ -18,13 +18,13 @@ export interface JsonObjectNode {
 export const isObjectNode = (v: JsonNode): v is JsonObjectNode =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
 
-// @syntactic-regex: wire-grammar — RFC 8259 §2 insignificant whitespace.
+// @syntactic-regex: wire-grammar RFC 8259 §2 insignificant whitespace.
 const JSON_WS_RE = /[ \t\n\r]*/y
-// @syntactic-regex: wire-grammar — RFC 8259 §7 string token.
+// @syntactic-regex: wire-grammar RFC 8259 §7 string token.
 const JSON_STRING_RE = /"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"/y
-// @syntactic-regex: wire-grammar — RFC 8259 §6 number token.
+// @syntactic-regex: wire-grammar RFC 8259 §6 number token.
 const JSON_NUMBER_RE = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y
-// @syntactic-regex: wire-grammar — RFC 8259 §3 literal names.
+// @syntactic-regex: wire-grammar RFC 8259 §3 literal names.
 const JSON_LITERALS: readonly (readonly [string, JsonNode])[] = [
   ['true', true],
   ['false', false],
@@ -43,12 +43,12 @@ const JSON_ESCAPES: Readonly<Record<string, string>> = {
   r: '\r',
   t: '\t',
 }
-// @syntactic-regex: wire-grammar — RFC 8259 §7 escape sequence.
+// @syntactic-regex: wire-grammar RFC 8259 §7 escape sequence.
 const JSON_ESCAPE_RE = /\\(?:u([0-9a-fA-F]{4})|(.))/g
 
 /** The value of a grammar-checked JSON string token (quotes stripped, escapes resolved; `\u` code units kept as-is). */
 const jsonStringValue = (token: string): string =>
-  // @syntactic-regex: wire-grammar
+  // @syntactic-regex: wire-grammar RFC 8259 §7 escape sequence
   token
     .slice(1, -1)
     .replace(JSON_ESCAPE_RE, (_, hex?: string, ch?: string) =>
@@ -70,10 +70,10 @@ export function losslessJsonOf(text: string): JsonNode | undefined {
     if (m) i = re.lastIndex
     return m ? m[0] : null
   }
-  // @syntactic-regex: wire-grammar
+  // @syntactic-regex: wire-grammar RFC 8259 §2 insignificant whitespace
   const ws = (): string | null => take(JSON_WS_RE)
   const str = (): string => {
-    // @syntactic-regex: wire-grammar
+    // @syntactic-regex: wire-grammar RFC 8259 §7 string token
     const raw = take(JSON_STRING_RE)
     if (raw === null) throw new MalformedJson()
     return jsonStringValue(raw)
@@ -114,7 +114,7 @@ export function losslessJsonOf(text: string): JsonNode | undefined {
       i += lit[0].length
       return lit[1]
     }
-    // @syntactic-regex: wire-grammar
+    // @syntactic-regex: wire-grammar RFC 8259 §6 number token
     const num = take(JSON_NUMBER_RE)
     if (num === null) throw new MalformedJson()
     return Number(num)

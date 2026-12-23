@@ -45,7 +45,7 @@ export interface TwinFreshnessFacts {
 type UnfreshReason = Extract<TwinFreshnessAttestation, { kind: 'unfresh' }>['reason']
 
 const norm = (s: string | null | undefined): string => (s ?? '').trim().toLowerCase()
-// @syntactic-regex: identifier-token boundary charset (whole-token match), not a semantic classifier
+// @syntactic-regex: lexer `[a-z0-9]` ASCII alnum whole-token boundary charset — not a semantic classifier
 const isTokenChar = (ch: string | undefined): boolean => ch !== undefined && /[a-z0-9]/.test(ch)
 
 /** Whether `text` names `token` (lowercase) as a whole identifier token (never inside a longer token). */

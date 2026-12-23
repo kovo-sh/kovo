@@ -373,7 +373,7 @@ const finishContainerSpec: Grammar['finish'] = (parsed, role, fail) => {
 
 /** A plain container name / id, optionally `:ro` / `:rw` (never a path, a `container:` mode or another option). */
 const VOLUMES_FROM = valueFlag(value =>
-  // @syntactic-regex: Docker container-reference grammar + `:ro`/`:rw` suffix (argv syntax).
+  // @syntactic-regex: wire-grammar OCI container-reference grammar + `:ro` / `:rw` suffix — argv syntax.
   /^[A-Za-z0-9][A-Za-z0-9_.-]*(?::(?:ro|rw))?$/.test(value)
     ? null
     : `--volumes-from "${value}" must name one container (optionally :ro / :rw)`,

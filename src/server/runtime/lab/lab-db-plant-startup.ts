@@ -328,7 +328,7 @@ const envWithPrefix = (env: ReadonlyMap<string, string>, prefix: string): boolea
 
 /** An env value naming a SQLite file by URL scheme (`sqlite:` / `sqlite3:` / `file:`), resolved against the workdir. */
 function sqliteUrlFile(value: string, workdir: string): string | null {
-  // @syntactic-regex: RFC 3986 scheme + hier-part of a SQLite file URL (wire syntax, not a semantic classifier).
+  // @syntactic-regex: rfc RFC 8089 / RFC 3986 scheme + hier-part of a SQLite file URL — not a semantic classifier.
   const match = /^(?:sqlite3?|file):(?:\/\/)?([^?#]+)/.exec(value.trim())
   const path = match?.[1]
   return path === undefined || path.length === 0 ? null : posix.resolve(workdir, path)

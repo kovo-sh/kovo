@@ -21,7 +21,7 @@ import type { MigrationContext, MigrationStep } from './store-session.ts'
 const RETIRED_MODEL_CREDENTIALS_SETTING = 'model_credentials_retired'
 
 function isSafeCredentialId(id: string): boolean {
-  // @syntactic-regex: credential ids are plain file names in credentials/ (the runtime's safe-id grammar).
+  // @syntactic-regex: wire-grammar POSIX portable filename character set — credential ids are plain file names in credentials/.
   return /^[A-Za-z0-9._-]{1,128}$/.test(id) && id !== '.' && id !== '..'
 }
 

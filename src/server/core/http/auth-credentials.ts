@@ -19,13 +19,13 @@ export interface AuthParam {
   readonly value: string
 }
 
-// @syntactic-regex: rfc — RFC 9110 §5.6.2 tchar
+// @syntactic-regex: rfc RFC 9110 §5.6.2 tchar
 const TCHAR_RE = /[!#$%&'*+.^_`|~0-9A-Za-z-]/
-// @syntactic-regex: rfc — RFC 9110 §11.2 token68
+// @syntactic-regex: rfc RFC 9110 §11.2 token68
 const TOKEN68_RE = /^[A-Za-z0-9\-._~+/]+=*$/
-// @syntactic-regex: rfc — RFC 9110 §5.6.4 qdtext (HTAB / SP / %x21 / %x23-5B / %x5D-7E / obs-text)
+// @syntactic-regex: rfc RFC 9110 §5.6.4 qdtext (HTAB / SP / %x21 / %x23-5B / %x5D-7E / obs-text)
 const QDTEXT_RE = /[\t \x21\x23-\x5b\x5d-\x7e\x80-\xff]/
-// @syntactic-regex: rfc — RFC 9110 §5.6.4 quoted-pair octet (HTAB / SP / VCHAR / obs-text)
+// @syntactic-regex: rfc RFC 9110 §5.6.4 quoted-pair octet (HTAB / SP / VCHAR / obs-text)
 const QUOTED_PAIR_RE = /[\t \x21-\x7e\x80-\xff]/
 
 const isOws = (c: string | undefined): boolean => c === ' ' || c === '\t'
@@ -114,7 +114,7 @@ export function bearerToken68(value: string): string | null {
   return credentials?.scheme === 'bearer' && 'token68' in credentials ? credentials.token68 : null
 }
 
-// @syntactic-regex: rfc — RFC 9110 §11.4 `auth-scheme` + separator, whitespace-tolerant (custody over-approximation)
+// @syntactic-regex: rfc RFC 9110 §11.4 `auth-scheme` + separator, whitespace-tolerant (custody over-approximation)
 const SCHEME_REMAINDER_RE = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+\s+(\S[\s\S]*)$/
 
 /**

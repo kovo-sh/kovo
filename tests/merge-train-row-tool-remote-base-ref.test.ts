@@ -30,6 +30,7 @@ import {
   parseBlHeuristicBaseline,
 } from '../scripts/lib/bl-audit-debt.mts'
 import { formatBlHeuristicBaseline } from '../scripts/lib/bl-baseline-format.mts'
+import { UNTRACKED_BL_DEBT } from '../scripts/lib/bl-debt-totals.mts'
 import { formatGeneratedResetFailedLine } from '../scripts/lib/merge-train-generated-reset.mts'
 import {
   fenceRatchetRegen,
@@ -228,6 +229,7 @@ function baseline(files: Files): BlHeuristicBaseline {
     total,
     subdirs,
     files: { regexHits, wordlistSets },
+    debt: UNTRACKED_BL_DEBT,
   }
 }
 
@@ -282,7 +284,11 @@ test('fenced subset of a pooled regen re-derives subdirs and passes integrity, n
 test('a carried copy that fails integrity is a defect; a consistent copy and a non-bl copy are not', () => {
   const ok = baseline({ 'boundary/a.ts': { regexHits: 2, wordlistSets: 1 } })
   assert.equal(ratchetCopyDefect(formatBlHeuristicBaseline(ok)), null)
-  const drifted = { ...ok, subdirs: { boundary: { regexHits: 7, wordlistSets: 1 } } }
+  // Drift the committed (codec) JSON form, never the in-memory ADT.
+  const drifted = {
+    ...JSON.parse(formatBlHeuristicBaseline(ok)),
+    subdirs: { boundary: { regexHits: 7, wordlistSets: 1 } },
+  }
   assert.match(ratchetCopyDefect(JSON.stringify(drifted)) ?? '', /integrity mismatch/)
   assert.match(ratchetCopyDefect('{') ?? '', /not JSON/)
   assert.equal(ratchetCopyDefect('{"allowed":["x"]}\n'), null)

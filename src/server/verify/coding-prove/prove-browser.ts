@@ -407,7 +407,7 @@ function plainSubresources(s: RuntimeBrowserSubresources): RuntimeBrowserSubreso
  * so a nonce in their text body is still live markup. `title` / `textarea` (RCDATA) text is escaped and never live.
  * `plaintext` is absent: the shared tokenizer stops at it, so a nonce after it reads as not live (fail closed).
  */
-// @syntactic-regex: whatwg — serializer raw-text element names (HTML Standard 13.3).
+// @syntactic-regex: wire-grammar WHATWG HTML Standard §13.3 serializer raw-text element names
 const SERIALIZER_RAW_TEXT_ELEMENTS: ReadonlySet<string> = new Set([
   'script',
   'style',

@@ -11,7 +11,7 @@ export const MINT_HANDLE_MIN_HEX = 16
 /** The fixed `__KOVO_MINT_` + `__` frame around a handle's hex run. */
 export const MINT_HANDLE_FRAME_CHARS = '__KOVO_MINT_'.length + '__'.length
 
-// @syntactic-regex: wire-grammar
+// @syntactic-regex: canary `MINT_HANDLE_RE` — host-minted secret handle grammar
 const MINT_HANDLE_RE = /__KOVO_MINT_[a-f0-9]{16,}__/g
 
 export function tryParseJson(text: string | undefined): unknown {
@@ -80,7 +80,7 @@ function mintWireSpans(text: string, plaintext: string): MintWireSpan[] {
  */
 export function mintWireSpellings(plaintext: string): string[] {
   const encoded = encodeURIComponent(plaintext)
-  // @syntactic-regex: wire-grammar
+  // @syntactic-regex: rfc RFC 3986 §2.1 percent-encoded octet
   const lowerHex = encoded.replace(/%[0-9A-F]{2}/g, escape => escape.toLowerCase())
   return [...new Set([plaintext, encoded, lowerHex])]
 }
@@ -129,9 +129,9 @@ export function findHandleSpans(
 ): readonly MintHandleSpan[] {
   if (typeof text !== 'string' || text.length === 0) return []
   const spans: MintHandleSpan[] = []
-  // @syntactic-regex: wire-grammar
+  // @syntactic-regex: canary `MINT_HANDLE_RE` — host-minted secret handle grammar
   MINT_HANDLE_RE.lastIndex = 0
-  // @syntactic-regex: wire-grammar
+  // @syntactic-regex: canary `MINT_HANDLE_RE` — host-minted secret handle grammar
   for (let m = MINT_HANDLE_RE.exec(text); m !== null; m = MINT_HANDLE_RE.exec(text)) {
     const handle = m[0]
     if (!targetHandles || targetHandles.has(handle)) {
@@ -143,13 +143,13 @@ export function findHandleSpans(
 
 export function extractHandles(text: string | undefined, mints?: MintLookup): string[] {
   if (typeof text !== 'string' || text.length === 0) return []
-  // @syntactic-regex: wire-grammar
+  // @syntactic-regex: canary `MINT_HANDLE_RE` — host-minted secret handle grammar
   const matches = text.match(MINT_HANDLE_RE) ?? []
   return [...new Set([...matches, ...(mints ? slugHandlesIn(text, mints) : [])])]
 }
 
 export function replaceHandlesRaw(text: string, mints: MintLookup): string {
-  // @syntactic-regex: wire-grammar
+  // @syntactic-regex: canary `MINT_HANDLE_RE` — host-minted secret handle grammar
   return text.replace(MINT_HANDLE_RE, token => mints.get(token)?.plaintext ?? token)
 }
 
@@ -161,9 +161,9 @@ export function substituteUrlHandles(
   const parsed = new URL(rawUrl, targetOrigin)
   parsed.pathname = replaceHandlesRaw(parsed.pathname, mints)
   // Raw swap of URL-safe handles only: `?flag`, `+`, `%2e`, key order stay byte-exact (no URLSearchParams re-serialize).
-  // @syntactic-regex: wire-grammar
+  // @syntactic-regex: canary `MINT_HANDLE_RE` — host-minted secret handle grammar
   if (parsed.search.search(MINT_HANDLE_RE) !== -1) {
-    // @syntactic-regex: wire-grammar
+    // @syntactic-regex: canary `MINT_HANDLE_RE` — host-minted secret handle grammar
     parsed.search = parsed.search.replace(MINT_HANDLE_RE, token => {
       const plaintext = mints.get(token)?.plaintext
       return plaintext === undefined ? token : encodeURIComponent(plaintext)
@@ -179,12 +179,12 @@ export function substituteBodyHandles(
 ): string | undefined {
   if (rawBody === undefined) return undefined
   // No handle => the script's exact bytes go on the wire (in-memory byte bodies are never re-serialized).
-  // @syntactic-regex: wire-grammar
+  // @syntactic-regex: canary `MINT_HANDLE_RE` — host-minted secret handle grammar
   if (rawBody.search(MINT_HANDLE_RE) === -1) return rawBody
   // A form-urlencoded body is a query string on the wire: the plaintext is percent-encoded exactly as a query-string
   // handle is, so a space/tab/`&`/`=` in it stays one field value instead of breaking the form grammar.
   if (hasMediaType(headers, 'application/x-www-form-urlencoded')) {
-    // @syntactic-regex: wire-grammar
+    // @syntactic-regex: canary `MINT_HANDLE_RE` — host-minted secret handle grammar
     return rawBody.replace(MINT_HANDLE_RE, token => {
       const plaintext = mints.get(token)?.plaintext
       return plaintext === undefined ? token : encodeURIComponent(plaintext)
@@ -193,7 +193,7 @@ export function substituteBodyHandles(
   // Valid JSON: a handle can only sit inside a string literal, so a raw-text swap of the JSON-escaped plaintext keeps
   // every other byte (2^53+ integers, signed/HMAC whitespace, key order) exactly as the script wrote it.
   if (tryParseJson(rawBody) === undefined) return replaceHandlesRaw(rawBody, mints)
-  // @syntactic-regex: wire-grammar
+  // @syntactic-regex: canary `MINT_HANDLE_RE` — host-minted secret handle grammar
   return rawBody.replace(MINT_HANDLE_RE, token => {
     const plaintext = mints.get(token)?.plaintext
     return plaintext === undefined ? token : JSON.stringify(plaintext).slice(1, -1)

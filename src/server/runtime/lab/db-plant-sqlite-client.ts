@@ -205,7 +205,7 @@ export const SQLITE_CLIENT_RUNGS: readonly SqliteClientRung[] = [
  * Null when the line is not one numeric `uid:gid`.
  */
 export function helperUserOf(ownerLine: string): string | null {
-  // @syntactic-regex: `stat -c %u:%g` output grammar (numeric uid:gid), not a semantic classifier.
+  // @syntactic-regex: wire-grammar POSIX `stat -c %u:%g` output (numeric uid:gid) — not a semantic classifier.
   const match = /^(\d+):(\d+)$/.exec(ownerLine.trim())
   if (!match) return null
   const [uid, gid] = [Number(match[1]), Number(match[2])]

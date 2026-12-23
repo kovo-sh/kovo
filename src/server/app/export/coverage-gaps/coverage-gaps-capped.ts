@@ -20,7 +20,7 @@ export function normalizeMethodAndRoute(
   let method =
     typeof rawMethod === 'string' && rawMethod.trim() ? rawMethod.trim().toUpperCase() : 'ANY'
   let route = typeof rawRoute === 'string' && rawRoute.trim() ? rawRoute.trim() : '*'
-  // @syntactic-regex: Method-prefixed route label, including the ANY wildcard.
+  // @syntactic-regex: rfc RFC 9110 §9 method token + SP route label — plus the host-emitted ANY wildcard.
   const embedded = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|ANY)\s+(.+)$/i.exec(route)
   if (embedded) {
     if (method === 'ANY') method = embedded[1]!.toUpperCase()

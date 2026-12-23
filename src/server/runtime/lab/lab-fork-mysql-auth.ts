@@ -45,7 +45,7 @@ export type MysqlAccountSource =
   | { readonly kind: 'attested_identities' }
 
 /** Hosts every client matches the same way on any network (`%`) or only through the server's own loopback. */
-// @syntactic-regex: the account `Host` grammar's match-all wildcard and its loopback spellings (MySQL ACL syntax)
+// @syntactic-regex: wire-grammar MySQL account `Host` ACL syntax — the match-all wildcard and its loopback spellings
 const NETWORK_INDEPENDENT_HOSTS = new Set(['%', 'localhost', '127.0.0.1', '::1'])
 
 const ident = (name: string): string => `\`${name.replaceAll('`', '``')}\``

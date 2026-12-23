@@ -15,7 +15,7 @@ import { extname } from 'node:path'
 import type { SourceLiveness } from './span-attestor.ts'
 
 /** Prose document formats: every line is text for humans, never code the app executes. */
-// @syntactic-regex: file-format syntax (document container formats), never authz / role / tenancy vocabulary
+// @syntactic-regex: wire-grammar IANA media-type file extensions of prose document formats — never authz / role / tenancy vocabulary
 const PROSE_DOCUMENT_EXTENSIONS: ReadonlySet<string> = new Set([
   '.md',
   '.markdown',

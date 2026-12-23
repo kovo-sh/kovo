@@ -46,11 +46,10 @@ import type { GraphqlWsSubscriptionPlan } from './ws-broker.ts'
 // Protocols & per-exchange context
 // ---------------------------------------------------------------------------------------------
 
-// @syntactic-regex: protocol-enum — closed transport protocol set (h1 | h2 | ws)
 export type Protocol = 'h1' | 'h2' | 'ws'
 
 /** Every protocol the pipeline serves; a transport registry must cover each one exactly once. */
-// @syntactic-regex: protocol-enum — closed transport protocol registry
+// @syntactic-regex: wire-grammar RFC 9112 / RFC 9113 / RFC 6455 transport protocols (h1 | h2 | ws) — closed registry
 export const PROTOCOLS: readonly Protocol[] = Object.freeze(['h1', 'h2', 'ws'] as const)
 
 /** Options the broker's HTTP wire transport (`Transport` in `./broker.ts`) accepts per hop. */
@@ -156,7 +155,6 @@ export interface PipelineTrace {
   readonly bag: Map<string, unknown>
 }
 
-// @syntactic-regex: protocol-enum — closed exchange pipeline stage names
 export type ExchangeStageName =
   | 'kill-switch-guard'
   | 'request-admission'
@@ -178,7 +176,14 @@ export type ProjectorName = 'second-order-canary-scan' | 'redaction-projection' 
 export type StageName = ExchangeStageName | HopStageName | ProjectorName
 
 /** Stages whose logic lives in this SPI; every other stage is bound per exchange by the broker. */
-export type IntrinsicStageName = 'kill-switch-guard' | 'kill-switch-scope' | 'wire' | 'websocket-exchange-normalization'
+/** Stages the pipeline runs itself (never broker-bound); the single source of `IntrinsicStageName`. */
+export const INTRINSIC_STAGE_NAMES = [
+  'kill-switch-guard',
+  'kill-switch-scope',
+  'wire',
+  'websocket-exchange-normalization',
+] as const
+export type IntrinsicStageName = (typeof INTRINSIC_STAGE_NAMES)[number]
 export type BoundStageName = Exclude<StageName, IntrinsicStageName>
 
 export type StageHook = (ctx: ExchangeCtx) => void | Promise<void>

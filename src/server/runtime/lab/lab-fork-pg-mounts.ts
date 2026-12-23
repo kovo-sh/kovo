@@ -233,7 +233,7 @@ const errDetail = (err: unknown): string => (err instanceof Error ? err.message 
  * Whether an engine CLI rejection is the engine's own answer that a container no longer exists (Docker `No such
  * container`, Podman `no such container` / `no such object`); a daemon error, timeout or abort never is.
  */
-// @syntactic-regex: wire-grammar (Docker / Podman CLI stderr for an unknown container id)
+// @syntactic-regex: wire-grammar OCI engine CLI stderr for an unknown container id — Docker / Podman
 const vanished = (err: unknown): boolean => /no such (container|object)/i.test(errDetail(err))
 
 /**

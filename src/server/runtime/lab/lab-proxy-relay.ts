@@ -110,7 +110,7 @@ export function createLoopbackSocketForwarder(
  */
 export const LAB_FORK_SOCKET_FILE = 'fork.sock'
 /** Fork ids are host-minted universe ids (`kovo_fork_<hex>` / `kovo-fork-<hex>`); the proxy re-validates the shape. */
-// @syntactic-regex: host-minted fork id alphabet (`[a-z0-9_-]`), not a semantic classifier.
+// @syntactic-regex: canary `SAFE_LAB_FORK_ID` — host-minted fork id alphabet `[a-z0-9_-]`, not a semantic classifier.
 const SAFE_LAB_FORK_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/
 
 const labForkTargetFile = (forkId: string): string => {

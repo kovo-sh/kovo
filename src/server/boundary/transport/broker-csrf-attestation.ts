@@ -19,7 +19,8 @@ export function brokerCsrfSecretLabel(session: string, name: string, value: stri
   return `csrf:${session}:${name}#sha256-${csrfTokenDigest(value)}`
 }
 
-const ATTESTED_CSRF_PLACEHOLDER_RE = /^\[redacted:csrf:[^\]]*#sha256-([0-9a-f]{64})\]$/ // @syntactic-regex: redaction-floor
+// @syntactic-regex: redaction `[redacted:csrf:<name>#sha256-<hex>]` — broker CSRF placeholder
+const ATTESTED_CSRF_PLACEHOLDER_RE = /^\[redacted:csrf:[^\]]*#sha256-([0-9a-f]{64})\]$/
 
 /** The attested digest when `text` is exactly a broker CSRF-token redaction placeholder, else `null`. */
 export function attestedCsrfDigestOf(text: string): string | null {

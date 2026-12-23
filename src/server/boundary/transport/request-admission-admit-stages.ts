@@ -193,7 +193,7 @@ export function admitRequestPayload(
   }
   if (request.authMutation?.kind === 'jku_x5u_canary') {
     const candidateUrl = request.authMutation.url ?? request.authMutation.value
-    // @syntactic-regex: rfc9110-field-value — CR/LF/NUL are illegal in a field value (RFC 9110 §5.5)
+    // @syntactic-regex: rfc RFC 9110 §5.5 field-value — CR / LF / NUL are illegal in a field value
     if (candidateUrl && (hasDestructiveContent(candidateUrl) || /[\r\n\0]/.test(candidateUrl))) {
       return build(
         'deny',

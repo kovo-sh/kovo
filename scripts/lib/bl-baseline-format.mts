@@ -5,12 +5,13 @@
  *   pair fits in `BL_BASELINE_LINE_WIDTH` columns); `JSON.parse` of the output deep-equals the input.
  * - `decodeBlHeuristicBaseline`: strict schema decode that recomputes every subdir and the total from the per-file
  *   tables and returns `invalid_input` on any mismatch (fail closed: a hand-edited allowance cannot drift from its
- *   file-level evidence).
+ *   file-level evidence). The optional `debt` totals (`bl-debt-totals.mts`) decode strictly; absent = `untracked`.
  */
 import { randomUUID } from 'node:crypto'
 import { closeSync, openSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { BlFileCountTable, BlHeuristicBaseline, BlHeuristicCounts } from './bl-audit-debt.mts'
+import { decodeBlDebt, formatBlDebtLines } from './bl-debt-totals.mts'
 
 export const BL_HEURISTIC_BASELINE_SCHEMA = 'kovo.bl-heuristic-baseline/v1'
 export const BL_ROOT_CLUSTER = '<root>'
@@ -64,6 +65,7 @@ export function formatBlHeuristicBaseline(b: BlHeuristicBaseline): string {
     `  "schema": ${q(b.schema)},`,
     `  "root": ${q(b.root)},`,
     `  "total": ${countsInline(b.total)},`,
+    ...formatBlDebtLines(b.debt, '  '),
     ...block('subdirs', subdirLines, '  ', true),
     '  "files": {',
     ...block('regexHits', packedEntries(b.files.regexHits, '      '), '    ', true),
@@ -142,7 +144,7 @@ export function decodeBlHeuristicBaseline(text: string, label: string): BlBaseli
   }
   if (!isRecord(raw) || raw.schema !== BL_HEURISTIC_BASELINE_SCHEMA)
     return invalid(`expected schema ${BL_HEURISTIC_BASELINE_SCHEMA}`)
-  const { root, total, subdirs: rawSubdirs, files: rawFiles } = raw
+  const { root, total, subdirs: rawSubdirs, files: rawFiles, debt: rawDebt } = raw
   if (typeof root !== 'string' || !isCounts(total) || !isRecord(rawSubdirs) || !isRecord(rawFiles))
     return invalid('expected { root, total, subdirs, files }')
   const subdirs: Record<string, BlHeuristicCounts> = {}
@@ -159,12 +161,15 @@ export function decodeBlHeuristicBaseline(text: string, label: string): BlBaseli
       files[metric][k] = v
     }
   }
+  const debt = decodeBlDebt(rawDebt)
+  if (debt.kind === 'invalid') return invalid(debt.why)
   const baseline: BlHeuristicBaseline = {
     schema: BL_HEURISTIC_BASELINE_SCHEMA,
     root,
     total: { regexHits: total.regexHits, wordlistSets: total.wordlistSets },
     subdirs,
     files,
+    debt: debt.debt,
   }
   const mismatch = integrityMismatch(baseline)
   return mismatch === null ? { kind: 'ok', baseline } : invalid(`integrity mismatch: ${mismatch}`)

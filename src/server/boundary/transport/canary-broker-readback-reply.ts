@@ -111,7 +111,7 @@ export function declaredReplyRejection(reply: DeclaredReadbackReply): string | n
     return `content-type must be 1..${maxContentTypeBytes} bytes`
   }
   // RFC 9110 field-value: visible ASCII + SP / HTAB, no leading / trailing whitespace.
-  // @syntactic-regex: wire-grammar
+  // @syntactic-regex: rfc RFC 9110 §5.5 field-value — visible ASCII with inner SP / HTAB
   if (!/^[\x21-\x7e](?:[\x20-\x7e\t]*[\x21-\x7e])?$/.test(ct)) {
     return 'content-type must be one visible-ASCII header value'
   }

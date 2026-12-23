@@ -184,7 +184,7 @@ function cellHolds(cell: string | null | undefined, marker: string, match: Marke
     case 'whole_cell':
       return cell === marker
     case 'embedded_token':
-      // @syntactic-regex: split at every char outside the host marker alphabet (HOST_MARKER_RE body `[A-Za-z0-9_-]`)
+      // @syntactic-regex: canary `HOST_MARKER_RE` — split at every char outside the host marker alphabet `[A-Za-z0-9_-]`
       return cell !== marker && cell.split(/[^A-Za-z0-9_-]+/).includes(marker)
     default:
       return assertNever(match, 'MarkerMatch')

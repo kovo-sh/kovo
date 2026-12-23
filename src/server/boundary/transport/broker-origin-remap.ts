@@ -32,7 +32,7 @@ const LOOPBACK_DIAL_ADDRESSES: Readonly<Record<string, PublicAddress>> = Object.
 })
 
 /** Schemes a remapped hop may carry: the HTTP origin itself and its WebSocket upgrade on the same authority. */
-// @syntactic-regex: protocol-enum — closed URL scheme set (http: | ws:)
+// @syntactic-regex: wire-grammar WHATWG URL schemes (http: | ws:) — closed remappable hop set
 const REMAPPABLE_HOP_SCHEMES: ReadonlySet<string> = new Set(['http:', 'ws:'])
 
 interface LoopbackEndpoint {
@@ -66,7 +66,7 @@ function parseLoopbackEndpoint(role: 'logical' | 'physical', raw: string): Loopb
 /** Absolute (or scheme-relative) URL `value` re-addressed from `from` to `to`; `null` when it does not target `from`. */
 function swapAuthority(value: string, from: LoopbackEndpoint, to: LoopbackEndpoint): URL | null {
   if (
-    // @syntactic-regex: protocol-enum — RFC 3986 §3.1 scheme / scheme-relative prefix
+    // @syntactic-regex: rfc RFC 3986 §3.1 scheme / §4.2 scheme-relative prefix
     !/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(value.trim()) ||
     !URL.canParse(value.trim(), from.origin)
   )

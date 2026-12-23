@@ -96,7 +96,7 @@ interface Counter {
 
 const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
-// @syntactic-regex: a base-10 integer literal as the engine renders it (wire syntax, not a semantic classifier).
+// @syntactic-regex: wire-grammar SQL base-10 integer literal as the engine renders it — not a semantic classifier.
 const INTEGER_TEXT = /^-?\d+$/
 
 function intText(row: JsonRow, key: string, what: string): bigint {

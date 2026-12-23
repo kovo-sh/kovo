@@ -332,14 +332,14 @@ export interface OriginQuiesceStamp {
   readonly lockWaitMs: number
 }
 
-const SAFE_SECRET_KEY_RE = /^[a-zA-Z0-9_.\-$]{1,64}$/ // @syntactic-regex: redaction-floor — secret key grammar
-const SIGNING_KV_KEY_RE = // @syntactic-regex: redaction-floor
+const SAFE_SECRET_KEY_RE = /^[a-zA-Z0-9_.\-$]{1,64}$/ // @syntactic-regex: redaction `SAFE_SECRET_KEY_RE` — secret key grammar
+const SIGNING_KV_KEY_RE = // @syntactic-regex: redaction `SIGNING_KV_KEY_RE` — signing-secret key names
   /(?:(?:webhook|hmac|sign(?:ing)?|mac)[_-]?(?:salt|secret|key)|private[_-]?key|delegation[_-]?key)/i
-const NON_SECRET_KEY_SUFFIX_RE = // @syntactic-regex: redaction-floor
+const NON_SECRET_KEY_SUFFIX_RE = // @syntactic-regex: redaction `NON_SECRET_KEY_SUFFIX_RE` — non-secret key suffixes
   /(?:public|url|uri|id|alg(?:orithm)?|len(?:gth)?|count|mode|type|header|name|format|status|enabled)$/i
-const SECRET_HEADER_NAME_RE = // @syntactic-regex: redaction-floor
+const SECRET_HEADER_NAME_RE = // @syntactic-regex: redaction `SECRET_HEADER_NAME_RE` — secret header names
   /^(?:x-[a-z0-9-]*(?:delegation|signing|hmac|webhook|secret|api|service|internal)[a-z0-9-]*(?:key|secret|salt|token)|x-(?:api|delegation|signing)-key)$/i
-const TEXT_KV_SECRET_RE = // @syntactic-regex: redaction-floor
+const TEXT_KV_SECRET_RE = // @syntactic-regex: redaction `TEXT_KV_SECRET_RE` — text key / value secret pairs
   /(?:"([a-zA-Z0-9_.\-$]{1,64})"|'([a-zA-Z0-9_.\-$]{1,64})'|(?<![a-zA-Z0-9_.\-$])([a-zA-Z0-9_.\-$]{1,64}))\s*[:=]\s*(?:"([^"\\]{6,4096})"|'([^']{6,4096})'|([^\s&,;}"']{6,4096}))/g
 
 /** Signing / secret-header key names (beyond the host credential-key grammar) whose values are secrets. */
@@ -351,7 +351,8 @@ function isSigningSecretKey(key: string): boolean {
 }
 
 const isLiteralVal = (v: string): boolean =>
-  v === '[redacted]' || /^(?:true|false|null|undefined)$/i.test(v) // @syntactic-regex: redaction-floor
+  // @syntactic-regex: rfc RFC 8259 §3 literal names (plus `undefined`) — never a secret value
+  v === '[redacted]' || /^(?:true|false|null|undefined)$/i.test(v)
 
 function sanitizeSecretKey(rawKey: string, secrets: readonly NamedSecret[]): string | null {
   const key = rawKey.trim()

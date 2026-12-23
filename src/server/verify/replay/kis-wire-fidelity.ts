@@ -12,12 +12,12 @@ import { digestStandInRuns } from './kis-digest-stand-ins.ts'
 
 const PLACEHOLDER = '[redacted]'
 const shieldToken = (i: number): string => `KISCANARYSHIELD${i}X`
-// @syntactic-regex: host-minted shield-token grammar (exact inverse of shieldToken), not semantic
+// @syntactic-regex: canary `shieldToken()` — host-minted shield-token grammar (its exact inverse), not semantic
 const SHIELD_RE = /KISCANARYSHIELD(\d+)X/g
 
 /** `[start, end)` spans of live shield tokens in `text`. */
 function shieldSpans(text: string, live: number): (readonly [number, number])[] {
-  // @syntactic-regex: host-minted shield-token grammar (SHIELD_RE)
+  // @syntactic-regex: canary `SHIELD_RE` — host-minted shield-token grammar
   return [...text.matchAll(SHIELD_RE)]
     .filter(m => Number(m[1]) < live)
     .map(m => [m.index, m.index + m[0].length] as const)
@@ -159,7 +159,7 @@ function declaredLengthPatch(
     .flatMap(([, v]) => valuesOf(v))
   const first = lengths[0]?.trim()
   if (before === after || coded || first === undefined) return { contentLength: null, markCut }
-  // @syntactic-regex: RFC 9110 Content-Length = 1*DIGIT wire grammar
+  // @syntactic-regex: rfc RFC 9110 §8.6 Content-Length = 1*DIGIT
   if (lengths.some(v => v.trim() !== first) || !/^\d+$/.test(first))
     return { contentLength: null, markCut }
   const declared = Number(first)

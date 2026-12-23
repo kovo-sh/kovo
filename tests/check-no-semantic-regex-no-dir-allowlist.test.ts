@@ -85,6 +85,20 @@ test('a tagged semantic regex under core/ or protocol/codecs/ is still a hit (ta
   )
 })
 
+test('inside an exact allowlisted file a tag still needs its standards citation before the separator', () => {
+  const rel = 'core/http/credential-headers.ts'
+  for (const [tag, rejection] of [
+    ['wire-grammar — RFC 9110 §5.6.2', 'citation_after_separator'],
+    ['wire-grammar isTenantHeaderName', 'citation_not_a_standard'],
+    ['rfc HOST_HEADER_NAMES', 'citation_not_a_standard'],
+  ] as const) {
+    const source = TAGGED_SEMANTIC_REGEX.replace('wire-grammar RFC 9110 §5.6.2', tag)
+    const { hits } = scanSemanticSource(source, { rel })
+    assert.equal(hits.length, 1, tag)
+    assert.ok(hits[0]!.reason.includes(`rejected: ${rejection}`), hits[0]!.reason)
+  }
+})
+
 test('real process: new tagged semantic regex / word list under core/** and protocol/codecs/** fails the gate', () => {
   withFixtureRepo(
     {

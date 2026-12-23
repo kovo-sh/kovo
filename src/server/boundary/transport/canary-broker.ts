@@ -81,9 +81,11 @@ type Store = BoundaryStore & SecondOrderStore
 const defaultDnsDomain = 'canary.kovo.invalid'
 
 function inferDnsDomain(explicit: string | undefined, publicBaseUrl: string | null): string {
-  const fromExplicit = explicit?.trim().toLowerCase().replace(/^\.+|\.+$/g, '') // @syntactic-regex: kovo-oob-grammar
+  // @syntactic-regex: rfc RFC 1034 §3.1 leading / trailing root-label dots of a DNS domain
+  const fromExplicit = explicit?.trim().toLowerCase().replace(/^\.+|\.+$/g, '')
   if (fromExplicit) return fromExplicit
-  const fromEnv = process.env.KOVO_CANARY_DNS_DOMAIN?.trim().toLowerCase().replace(/^\.+|\.+$/g, '') // @syntactic-regex: kovo-oob-grammar
+  // @syntactic-regex: rfc RFC 1034 §3.1 leading / trailing root-label dots of a DNS domain
+  const fromEnv = process.env.KOVO_CANARY_DNS_DOMAIN?.trim().toLowerCase().replace(/^\.+|\.+$/g, '')
   if (fromEnv) return fromEnv
   if (publicBaseUrl) {
     try {

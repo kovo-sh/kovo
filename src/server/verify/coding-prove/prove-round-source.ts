@@ -10,8 +10,8 @@
 import { stripTypeScriptTypes } from 'node:module'
 
 /** Node's codes for text the type stripper cannot erase (invalid or non-erasable TypeScript syntax). */
-// @syntactic-regex: Node stripTypeScriptTypes error codes (API contract, not a semantic wordlist)
-const NOT_ERASABLE_CODES: ReadonlySet<string> = new Set([
+type NotErasableCode = 'ERR_INVALID_TYPESCRIPT_SYNTAX' | 'ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX'
+const NOT_ERASABLE_CODES: ReadonlySet<string> = new Set<NotErasableCode>([
   'ERR_INVALID_TYPESCRIPT_SYNTAX',
   'ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX',
 ])

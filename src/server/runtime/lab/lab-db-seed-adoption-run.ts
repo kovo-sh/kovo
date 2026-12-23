@@ -138,7 +138,7 @@ export async function runLabSeedAdoption(
       return assertNever(found, 'LabDbConnections')
   }
   const isHostMarker = (s: string): boolean =>
-    // @syntactic-regex: host-minted canary marker grammar (shared HOST_MARKER_RE)
+    // @syntactic-regex: canary `HOST_MARKER_RE` — host-minted canary marker grammar
     HOST_MARKER_RE.test(s)
   const byHandle = new Map(personas.map(p => [p.handle, p] as const))
   const admitted = requests.flatMap(r => {
