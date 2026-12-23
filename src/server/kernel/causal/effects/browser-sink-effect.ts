@@ -22,6 +22,10 @@
  * twin the viewer's own visit (same principal), the view's sealed request never carrying the nonce, and writer !=
  * viewer (a credentialed write contradicts the viewer's principal AND both hops are broker-attested personas that
  * contradict; a credential-free write's viewer is a broker-attested persona).
+ * DJ-CBR-1a: a cross-origin message delivery (`delivery: cross_origin_message`, execution `cross_origin_message`): the
+ * gate's `messageGate` holds the sealed receipts, and the leaf adds the wire half of sole delivery: the probe load's
+ * sealed request (target, `Referer`, body) never carries the nonce, and no other sealed exchange planted it (the
+ * embedder route body is a response plane, never a planting request).
  * The leaf carries the sink nonce's base64url entropy (`6` bits per char; the gate admits only `>= 72`-bit nonces).
  */
 import { all, evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
@@ -42,10 +46,14 @@ import {
   type EffectRejectCode,
 } from './effect-module-contract.ts'
 
-/** How the nonce reached the executing page: the probe navigation itself, or (3k3) a writer's authorized stored write. */
+/**
+ * How the nonce reached the executing page: the probe navigation itself, (3k3) a writer's authorized stored write, or
+ * (DJ-CBR-1a) a cross-site `postMessage` the probe navigation's frame received.
+ */
 export type BrowserSinkDelivery<A> =
   | { readonly kind: 'navigation' }
   | { readonly kind: 'stored_write'; readonly write: A }
+  | { readonly kind: 'cross_origin_message' }
 
 /** A browser execution's custody and its clean twin's sealed document load (the probe is the claim's). */
 export interface BrowserSinkEffectInput {
@@ -264,6 +272,13 @@ function storedViewGate(
     : miss('causal_boundary_uncontrolled', 'writer_viewer_persona_unattested')
 }
 
+/** A replayed custody's execution tag (`null`: no readable tag; `browserSinkGate` rejects the shape). */
+export const executionKindOf = (c: unknown): unknown => {
+  if (typeof c !== 'object' || c === null) return null
+  const x: unknown = Reflect.get(c, 'execution')
+  return typeof x === 'object' && x !== null ? Reflect.get(x, 'kind') : null
+}
+
 function evaluateBrowserSinkEffect(
   p: FactEvidenceProjection,
   probe: CustodyArm,
@@ -275,13 +290,14 @@ function evaluateBrowserSinkEffect(
   if (!served(p, twin)) return miss('causal_boundary_uncontrolled', 'clean_twin_unserved')
   if (!samePageRoute(probe, twin))
     return miss('causal_boundary_uncontrolled', 'clean_twin_not_same_page')
-  // A replayed input that predates the delivery tag, or names an unknown one, fails closed.
-  const d: BrowserSinkDelivery<string> | undefined = input.delivery
-  const write = d?.kind === 'stored_write' ? sealedArm(p, d.write) : null
-  const reused = (w: CustodyArm) => [probe, twin].some(a => a.fact.exchangeId === w.fact.exchangeId)
-  if (d?.kind !== 'navigation' && (write === null || reused(write)))
-    return miss('causal_spec_malformed', 'stored_write_unsealed')
+  const delivered = deliveredWrite(p, probe, twin, input.delivery)
+  if (delivered.kind === 'unsealed') return miss('causal_spec_malformed', 'stored_write_unsealed')
+  const write = delivered.kind === 'write' ? delivered.arm : null
   const c = input.custody
+  // A message delivery is exactly a message execution (either alone is a mislabelled custody).
+  const messageDelivery = input.delivery.kind === 'cross_origin_message'
+  if (messageDelivery !== (executionKindOf(c) === 'cross_origin_message'))
+    return miss('causal_spec_malformed', 'execution_delivery_mismatch')
   const sealedWrite =
     write === null
       ? null
@@ -293,14 +309,79 @@ function evaluateBrowserSinkEffect(
   const nonce = c.mint.nonce
   if (requestCarries(p, twin, nonce) !== false)
     return miss('causal_boundary_uncontrolled', 'clean_twin_load_carries_payload')
-  if (write !== null) {
-    const stored = storedViewGate(p, probe, twin, write, c)
-    if (stored !== null) return stored
-  } else if (c.execution.kind === 'reflected' && !forceableCarries(p, probe, nonce))
-    return miss('causal_effect_unwitnessed', 'reflected_load_lacks_payload')
-  else if (nonceDeliveredOffProbe(p, probe, nonce))
-    return miss('causal_effect_unwitnessed', 'sink_nonce_delivered_off_probe')
-  return Object.freeze({ ok: true, entropyBits: nonce.length * 6 })
+  const delivery = deliveryGate(p, probe, twin, write, c)
+  return delivery ?? Object.freeze({ ok: true, entropyBits: nonce.length * 6 })
+}
+
+/** The sealed write a delivery cites (`unsealed`: a stored delivery naming no fresh sealed arm, or an unknown tag). */
+type DeliveredWrite =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'write'; readonly arm: CustodyArm }
+  | { readonly kind: 'unsealed' }
+
+/** A replayed input that predates the delivery tag (or names an unknown one) is typed `never` here: fails closed. */
+const undeliveredTag = (_: never): DeliveredWrite => ({ kind: 'unsealed' })
+
+function deliveredWrite(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  twin: CustodyArm,
+  d: BrowserSinkDelivery<string>,
+): DeliveredWrite {
+  if (typeof d !== 'object' || d === null) return { kind: 'unsealed' }
+  switch (d.kind) {
+    case 'navigation':
+    case 'cross_origin_message':
+      return { kind: 'none' }
+    case 'stored_write': {
+      const w = sealedArm(p, d.write)
+      const reused = w !== null && [probe, twin].some(a => a.fact.exchangeId === w.fact.exchangeId)
+      return w === null || reused ? { kind: 'unsealed' } : { kind: 'write', arm: w }
+    }
+    default:
+      return undeliveredTag(d)
+  }
+}
+
+/** The execution arm's wire delivery seals on a gate-admitted custody (each only vetoes; `null`: every seal holds). */
+function deliveryGate(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  twin: CustodyArm,
+  write: CustodyArm | null,
+  c: BrowserSinkCustody,
+): Discharge | null {
+  const nonce = c.mint.nonce
+  const x = c.execution
+  switch (x.kind) {
+    case 'stored':
+      // `browserSinkGate` admits a stored custody only with its sealed write (`execution_write_mismatch`).
+      return write === null
+        ? miss('causal_spec_malformed', 'stored_write_unsealed')
+        : storedViewGate(p, probe, twin, write, c)
+    case 'reflected':
+      if (!forceableCarries(p, probe, nonce))
+        return miss('causal_effect_unwitnessed', 'reflected_load_lacks_payload')
+      return soleDelivery(p, probe, nonce)
+    case 'dom':
+      return soleDelivery(p, probe, nonce)
+    case 'cross_origin_message':
+      // The receiving frame's own load (target, `Referer`, body) never carried it: only the message did.
+      if (requestCarries(p, probe, nonce) !== false || requestEscapeOpaque(p, probe))
+        return miss('causal_effect_unwitnessed', 'message_probe_load_carries_nonce')
+      return soleDelivery(p, probe, nonce)
+    default:
+      return assertNever(x)
+  }
+}
+
+const soleDelivery = (p: FactEvidenceProjection, probe: CustodyArm, nonce: string) =>
+  nonceDeliveredOffProbe(p, probe, nonce)
+    ? miss('causal_effect_unwitnessed', 'sink_nonce_delivered_off_probe')
+    : null
+
+function assertNever(x: never): never {
+  throw new TypeError(`unknown browser_sink execution arm ${JSON.stringify(x)}`)
 }
 
 /** The discovered `browser_sink` module (`generated-effects-index.ts`): its silent clean twin is its own control. */

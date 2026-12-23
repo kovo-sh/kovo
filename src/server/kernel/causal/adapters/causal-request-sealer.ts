@@ -66,13 +66,13 @@ import {
 import {
   adaptBlindExec,
   adaptBrowserExec,
-  adaptBrowserNavigationExec,
   adaptOobCustody,
   adaptSensitiveDisclosure,
   type CausalAdapterEvaluation,
   type NonceDisposition,
   type OobControlTwin,
 } from './non-authz-causal-adapter.ts'
+import { adaptBrowserNavigationExec } from './browser-navigation-exec-adapter.ts'
 import type { BrowserSinkCustody } from './browser-exec-parity.ts'
 import {
   adaptStreamWireEvent,
