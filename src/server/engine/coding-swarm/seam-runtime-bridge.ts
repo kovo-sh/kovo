@@ -68,6 +68,7 @@ import {
   COUNTERS_CHECKPOINT_INTERVAL_MS,
   createCountersCheckpoint,
 } from './seam-counters-checkpoint.ts'
+import { createRouteHopTap, type RouteHopTap } from './swarm-hop-tap.ts'
 import { createSeamRepoPort } from './seam-repo-port.ts'
 import { createSeamSurface, publishPlanePersonas } from './seam-surface.ts'
 import { createSeamLlmPort } from './seam-llm-port.ts'
@@ -110,6 +111,8 @@ export interface SeamCodingSwarmRuntime extends KovoScanRuntime {
   readonly personas: readonly SeamSwarmPersona[]
   /** Non-secret pathnames of the personas' attested auth URLs (`resolvePersonaAuthPaths`). */
   readonly authPaths: readonly string[]
+  /** Every agent / floor hop of the seam send, scrubbed, as it lands (`swarm-hop-tap.ts`). */
+  readonly hopTap: RouteHopTap
   readonly transcript: RuntimeTranscriptPort
   /** The run's live turn driver as the swarm LLM port (`null`: the engine runs its deterministic floor only). */
   readonly llm: SwarmLlmPort | null
@@ -425,10 +428,14 @@ export function buildCodingSwarmRuntimeFromSeam(
   const coverage = bindSeamCoverage(st, contract, personas.summaries)
   // Host-isolation M3: each hop's persona tenant is counted against its caller's tenant lane.
   const personaTenants = new Map(personas.prove.map(p => [p.id, p.tenant] as const))
+  const hopTap = createRouteHopTap(st.bump)
   const { send, proveSend } = createSeamSend(
     st,
     personaTenants,
-    coverage.observeExchange,
+    (exchange, hop) => {
+      coverage.observeExchange(exchange)
+      if (hop !== null) hopTap.record(hop)
+    },
     seam.v9Transport!,
   )
   const runScratchDir = seam.swarmRuntime?.runScratchDir ?? null
@@ -480,6 +487,7 @@ export function buildCodingSwarmRuntimeFromSeam(
     personas: personas.summaries,
     authPaths: resolvePersonaAuthPaths(seam, allowedOrigins),
     broker: { send, factLogCount: () => factLog.size },
+    hopTap,
     kernel: escalation.observeKernel(
       duplicates.observeKernel(
         coverage.observeKernel(

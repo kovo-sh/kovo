@@ -121,6 +121,8 @@ describe('(a) SwarmRouteLedger', () => {
       status: 200,
       bytes: 2,
       bodyDigest: `sha256:${seq - 1}`,
+      // No seam send tapped these hand-built exchanges.
+      ...{ origin: null, fork: null, opId: null },
     })
   })
 

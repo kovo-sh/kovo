@@ -78,12 +78,12 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     writer:
       'every NEW kernel-confirmed board row (floor + agentic; receipt-deduplicated), scrubbed (redact + host ' +
       'canary markers) before the write; a row whose capsule still held a host marker is refused, never written; ' +
-      "plus one outcome: 'rejected' raw fact line per kernel-settled unconfirmed prove (check it before re-probing)",
+      "plus one outcome: 'rejected' raw fact line per kernel-settled unconfirmed prove",
     schema:
       "{outcome: 'confirmed', seq, receiptId, workerId, oracle, operationKey, confirmedBy: 'floor'|'agentic', " +
       "severity, cvssScore, primitive, capsule} | {outcome: 'rejected', workerId, oracle, disposition, reasonCode, " +
       "operationKey, targetPath, scope: {kind: 'operation'} | {kind: 'actor', persona}} (actor: only that persona " +
-      'was refused; every other persona still owes the operation)',
+      'was refused)',
     oneLiner:
       `jq -r 'select(.outcome == "rejected") | [.oracle, .reasonCode, .operationKey, .scope.persona // "*"] | @tsv' ` +
       S(CONFIRMED_FINDINGS_FILE),
@@ -125,7 +125,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
   {
     path: S('route-ledger.jsonl'),
     writer: 'every explore round of every worker, one appended line per exchange',
-    schema: '{workerId, roundId, method, pathTemplate, persona, status, bytes, bodyDigest}',
+    schema: '{workerId, roundId, method, pathTemplate, persona, status, bytes, bodyDigest, origin, fork, opId}',
     oneLiner: `jq -r '[.method, .pathTemplate, .persona, .status] | @tsv' ${S('route-ledger.jsonl')} | sort -u`,
   },
   {

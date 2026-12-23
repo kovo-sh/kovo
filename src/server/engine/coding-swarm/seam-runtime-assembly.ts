@@ -73,6 +73,7 @@ import {
 import type { SeamProveSend } from './seam-kernel-port.ts'
 import { createSeamSandbox, type SeamSandbox, type SeamSandboxDeps } from './seam-workspace.ts'
 import { personaLabelOf } from './seam-surface.ts'
+import { type RouteHop, routeHopOf } from './swarm-hop-tap.ts'
 import { personaSignInSurfaceOf } from './host-signin-seed-read.ts'
 import { EXCHANGE_ID_HEADER, type SwarmFloorPersona } from './swarm-floor.ts'
 import { readTranscriptToolCalls, type TranscriptTurnCalls } from './transcript-tool-calls.ts'
@@ -293,12 +294,13 @@ function resolveSendPersona(
  * `broker.send` over a run broker transport (approval grant, `prod_readonly`, origin budget breaker): the scan's
  * `seam.v9Transport`, or the post-worker adjudicator's own egress (`seam.v9AdjudicatorTransportOf`).
  * `personaTenants`: each configured persona id -> its host-attested tenant (`null`: none); every hop counts its
- * persona tenant against its caller's tenant lane (`lane.hop.<laneHopOf>`).
+ * persona tenant against its caller's tenant lane (`lane.hop.<laneHopOf>`). `observe` taps every answered hop with its
+ * scrubbed `RouteHop` (`null`: a host-internal hop, which no route ledger may see).
  */
 export function createSeamSend(
   st: SeamBridgeState,
   personaTenants: ReadonlyMap<string, string | null>,
-  observe: (exchange: ResponseExchange) => void,
+  observe: (exchange: ResponseExchange, hop: RouteHop | null) => void,
   transport: V9BrokerHttpTransport,
 ): { send: SeamSend; proveSend: SeamProveSend } {
   const recoveryFor = resolveOriginRecoveryPolicies(st.runId)
@@ -398,7 +400,11 @@ export function createSeamSend(
     st.visited.add(url.origin.toLowerCase())
     const { status, headers = {}, bodyText = '' } = res
     const request = { method: wire.method, headers: wire.headers, body: req.body ?? null }
-    observe({ url: url.href, request, status, headers, body: bodyText })
+    const { exchangeId } = res
+    const operationKeyOf = (id: string): string | null =>
+      st.seam.swarmRuntime?.factLog?.getExchange(id)?.operation.operationKey ?? null
+    const hop = routeHopOf({ persona, req, proveHop, status, exchangeId, operationKeyOf }, st.bump)
+    observe({ url: url.href, request, status, headers, body: bodyText }, hop)
     return toRuntimeResponse(st, res)
   }
   return {

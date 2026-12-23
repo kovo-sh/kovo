@@ -85,8 +85,11 @@ export function headerOf(h: Readonly<Record<string, string>>, name: string): str
   return key === undefined ? undefined : h[key]
 }
 
+/** The script-authored URL and the resolved pathname of one hop, recorded or about to be sent. */
+type WireRouteSource = Pick<RecordedProveExchange, 'rawRequestUrl' | 'origin' | 'path'>
+
 /** Script-authored pathname (mint HANDLES, never plaintexts); the resolved path when unparseable. */
-export function scriptPathOf(ex: RecordedProveExchange): string {
+export function scriptPathOf(ex: WireRouteSource): string {
   try {
     return new URL(ex.rawRequestUrl, ex.origin).pathname
   } catch {
@@ -99,7 +102,7 @@ export function scriptPathOf(ex: RecordedProveExchange): string {
  * rewrote (a mint handle or a vault secret in the script URL) folds to `:id`, so neither a handle (a per-round phantom
  * route) nor its plaintext ever leaves; `null` when the substitution changed the segment count (no sound alignment).
  */
-export function wireRouteOf(ex: RecordedProveExchange): string | null {
+export function wireRouteOf(ex: WireRouteSource): string | null {
   const script = scriptPathOf(ex)
   if (script === ex.path) return ex.path
   const sent = ex.path.split('/')

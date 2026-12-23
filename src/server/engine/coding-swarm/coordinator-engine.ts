@@ -167,6 +167,8 @@ interface AgenticContext {
   /** The run's one board (floor, Root, sub-workers). */
   readonly board: SwarmBoard
   readonly ledger: SwarmRunLedger
+  /** The run's one route ledger, fed by the hop tap since before the floor's first GET. */
+  readonly routeLedger: SwarmRouteLedger
   readonly gate: RunStopGate
   readonly failures: unknown[]
   readonly floorSummary: string
@@ -285,12 +287,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
     const rejectClasses = new ProveRejectTally()
     const thrash = new ProveThrashTally()
     const personas = srt.personas ?? []
-    // C98 M1a + Flash W1: every explore round of every worker folds into ONE run-shared route ledger / anomaly index;
-    // each bound, unretired anomaly is posted once as a host `wire_fact` lead the Root reads on its board.
-    const wireLeads = { rt: srt, board: ctx.board, workerId: HOST_ID, area: ROOT_AREA }
-    const onAnomaly = (a: Parameters<typeof postWireFactLead>[1]) => postWireFactLead(wireLeads, a)
-    const routeLedger = new SwarmRouteLedger({ target: cfg.target, counter, personas, onAnomaly })
-    routeLedger.foldProveSightings(FLOOR_ID, FLOOR_ID, ctx.ledger.floorSightings)
+    const { routeLedger } = ctx
     const kernel: MinimalSwarmRuntime['kernel'] = {
       ...srt.kernel,
       runProofScript: async input => {
@@ -312,8 +309,6 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         })
         projections.run('route_ledger', undefined, () => {
           routeLedger.settleProve(disposition) // run-wide `settledOps`
-          // The round's recorded hops (redirect-followed included) are sightings only, never a settled operation.
-          routeLedger.foldProveSightings(workerId, `prove-r${outcome.round}`, hops)
         })
         projections.run('refused_writes', undefined, () => ctx.refusedWrites.settleProveHops(hops))
         projections.run('reject_tally', undefined, () => {
@@ -621,6 +616,16 @@ async function runCodingSwarmCoordinator(
   facts.observeBoard(board)
   const authNotes = bindPersonaAuthNotes(srt, board, counter)
   const ledger = createSwarmRunLedger()
+  // C98 M1a + Flash W1: every hop and explore round of the run lands in ONE route ledger / anomaly index; each bound,
+  // unretired anomaly is posted once as a host `wire_fact` lead the Root reads on its board.
+  const wireLeads = { rt: srt, board, workerId: HOST_ID, area: ROOT_AREA }
+  const routeLedger = new SwarmRouteLedger({
+    target: cfg.target,
+    counter,
+    personas: srt.personas ?? [],
+    onAnomaly: a => postWireFactLead(wireLeads, a),
+  })
+  const untapHops = srt.hopTap.subscribe(hop => routeLedger.recordHop(hop))
   const gate = new RunStopGate(hostRt, cfg, now)
   const failures: unknown[] = []
   const liveness = bindOriginLiveness({
@@ -698,7 +703,7 @@ async function runCodingSwarmCoordinator(
     else if (!gate.open()) counter('agentic.skipped_stopped')
     else {
       const shared = { srt, cfg, llm, board, ledger, gate, failures, floorSummary, counter, now }
-      const live = { liveness: liveness.monitor, factMirror, receiptCapsules, seed, refusedWrites }
+      const live = { routeLedger, liveness: liveness.monitor, factMirror, receiptCapsules, seed, refusedWrites }
       agentic = await runAgentic({ ...shared, ...live, provesRun, coverageFacts, settlement })
     }
     await seed
@@ -741,6 +746,7 @@ async function runCodingSwarmCoordinator(
     try {
       await hostRt.transcript.flush()
     } finally {
+      untapHops()
       liveness.unbind()
       authNotes.unbind()
       collapse.dispose()

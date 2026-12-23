@@ -19,6 +19,9 @@
  * an ambiguous reading lists its copy-paste candidate commands (none when no registry mode fits); a refused probe
  * renders its bail. With `--json` the same facts ride the `diffSettle` key.
  *
+ * Prior: one `prior:` line per operation of the round the run had already drawn an answer on (JSON: `prior`), naming each
+ * earlier persona, status and worker round. Raw facts of THIS new output only: no earlier output is ever rewritten.
+ *
  * Target logs: a round whose `kovo.targetLogs` is bound and that saw a 5xx or an empty-body 422 renders ONE `hint:`
  * line pointing at the redacted log read (JSON: `hint`); a clean round or an unbound reader renders none.
  */
@@ -32,6 +35,8 @@ import {
 } from '../../core/ports/explore-auto-matrix.ts'
 import type {
   AutoRefusedThenDoneRow,
+  ExplorePriorRow,
+  ExplorePriorSighting,
   ExploreScriptOutcome,
   RoundHarArtifact,
 } from '../../core/ports/kovo-scan-runtime.ts'
@@ -219,6 +224,13 @@ function targetLogsHintOf(out: ExploreScriptOutcome): readonly string[] {
   return opaque ? [TARGET_LOGS_HINT] : []
 }
 
+const priorSightingOf = (s: ExplorePriorSighting): string =>
+  `${s.persona} ${s.status} ${s.workerId}:${s.roundId}${s.universe === 'fork' ? ' fork' : ''}`
+
+/** `prior: GET /api/b (member 403 w1:r1, owner 200 root:prove-r1)`: one line per operation drawn before this round. */
+const renderPrior = (rows: readonly ExplorePriorRow[]): readonly string[] =>
+  rows.map(r => `prior: ${r.op} (${r.sightings.map(priorSightingOf).join(', ')})`)
+
 function artifactsOf(
   id: string,
   out: ExploreScriptOutcome,
@@ -322,6 +334,7 @@ export function renderExploreOutput(
         : {}),
       ...(out.autoSettle.kind !== 'none' ? { diffSettle: diffSettleJson(id, out.autoSettle) } : {}),
       ...(hint.length > 0 ? { hint: hint[0] } : {}),
+      ...(out.prior ? { prior: out.prior } : {}),
       artifacts,
     }
     return JSON.stringify(doc, null, 2)
@@ -332,6 +345,7 @@ export function renderExploreOutput(
     ...(out.autoRefusedThenDone ?? []).map(renderAutoRefusedThenDoneRow),
     ...renderDiffSettle(id, out.autoSettle),
     ...hint,
+    ...renderPrior(out.prior ?? []),
   ]
   const cleanup = (out.cleanupWarnings ?? []).map(renderCleanupWarningLine)
   return [...cleanup, table, ...hitLines, renderArtifactFooter(artifacts)].join('\n')

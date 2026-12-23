@@ -75,6 +75,7 @@ import { renderCheckpointResumeFacts } from './worker-checkpoint-state.ts'
 import { SourceLeadEmitter } from './source-leads.ts'
 import { isContextLengthRejection } from './swarm-llm-types.ts'
 import type { SwarmLlmPort, SwarmLlmResponse } from './swarm-llm-types.ts'
+import type { RouteHopTap } from './swarm-hop-tap.ts'
 import { WorkerSession } from './worker-checkpoint.ts'
 import { runKovoGraphBuiltin } from './code-graph-plane.ts'
 import { emptyShellHealthTally, type ShellHealthTally, WorkerShellHealth } from './shell-health.ts'
@@ -97,6 +98,8 @@ export interface MinimalSwarmRuntime extends KovoScanRuntime {
   readonly runId?: string
   readonly llm?: SwarmLlmPort | null
   readonly personas?: readonly SwarmPersonaSummary[]
+  /** The seam send's scrubbed per-hop feed (the engine subscribes the run's route ledger). */
+  readonly hopTap: RouteHopTap
   /** Non-secret pathnames of the personas' attested auth URLs (the Root card's base-prefix evidence). */
   readonly authPaths?: readonly string[]
   readonly repo:
@@ -124,7 +127,6 @@ export function createSwarmRunLedger(): SwarmRunLedger {
     ...emptySendTally(),
     turns: 0,
     ok2xxOps: new Set(),
-    floorSightings: [],
     confirmedByOracle: {},
     shell,
   }

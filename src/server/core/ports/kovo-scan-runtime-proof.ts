@@ -420,6 +420,22 @@ export interface ExploreScriptErrorInfo {
   readonly reasonCode?: string
 }
 
+/** The first time the run drew `(persona, status)` on an operation in one universe: which worker round, which exchange. */
+export interface ExplorePriorSighting {
+  readonly persona: string
+  readonly status: number
+  readonly universe: 'canonical' | 'fork'
+  readonly workerId: string
+  readonly roundId: string
+  readonly exchangeId: string
+}
+
+/** One operation an explore round sent that the run had already drawn answers on, in first-seen order. */
+export interface ExplorePriorRow {
+  readonly op: string
+  readonly sightings: readonly ExplorePriorSighting[]
+}
+
 export interface ExploreScriptOutcome {
   readonly ok: boolean
   readonly exitCode: 0 | 1
@@ -438,6 +454,8 @@ export interface ExploreScriptOutcome {
   readonly autoSettle: ExploreAutoSettle
   /** The round's DevTools HAR 1.2 (`/kovo-scratch/rounds/r<N>/network.har`); absent => no scratch binding. */
   readonly roundHar?: RoundHarArtifact
+  /** What the run had already drawn on the round's operations before it (absent: nothing, or no route ledger). */
+  readonly prior?: readonly ExplorePriorRow[]
   /** The round's `afterEach` cleanup failures (absent: none). */
   readonly cleanupWarnings?: readonly ProofCleanupWarning[]
 }

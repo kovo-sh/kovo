@@ -7,6 +7,7 @@
 import type {
   RuntimeHostCookieCustody,
   RuntimeHttpResponse,
+  RuntimeRouteStamp,
 } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
@@ -22,6 +23,7 @@ import { attributeCanaryMints } from './prove-tenant-choreography.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { nextHostTick, recordHostOrder } from './prove-host-order.ts'
+import { wireRouteOf } from './prove-wire-diff.ts'
 import { WS_EXCHANGE_METHOD as WS_METHOD } from './prove-ws-fact.ts'
 import { ensureStreamAnonControls } from './prove-stream-controls.ts'
 import { ProveHttpTransportError, proveSendFailureOf } from './prove-transport-error.ts'
@@ -394,6 +396,17 @@ const httpMisuse = (problem: string): ProveSandboxApiMisuseError =>
     'kovo.http(persona, { url, method?, headers?, json? })',
   )
 
+/** The hop's surfaceable route; a decoy, fork replay or host cookie-custody readback is host-internal (no stamp). */
+function routeStampOf(
+  state: RoundState,
+  p: PreparedExchange,
+): { readonly routeStamp?: RuntimeRouteStamp } {
+  if (p.wireArm !== 'hop' || p.hostCookieCustody.kind !== 'none') return {}
+  const { origin, pathname: path } = p.resolvedUrl
+  const wireRoute = wireRouteOf({ rawRequestUrl: p.rawReq.url, origin, path })
+  return { routeStamp: { round: state.round, wireRoute } }
+}
+
 /** A hop's response with its BH83 host order stamps (handed to the transport / response landed). */
 export interface SentExchange {
   readonly res: RuntimeHttpResponse
@@ -451,6 +464,7 @@ async function sendAdmittedExchange(
           ...(admission.kind === 'round_lease' ? { leaseToken: admission.leaseToken } : {}),
           // This round's host canary ledger so far: the egress attests these inside binary upload bytes.
           roundMints: state.canaries.map(c => c.plaintext),
+          ...routeStampOf(state, p),
           // A round-0 explore hop rides its dial's `ExploreCustody`: shared recon (non-destructive) or an S_0 fork.
           hopCustody: hopCustodyOf(core, state.explore, p.dial),
           ...(p.hostCookieCustody.kind === 'none'

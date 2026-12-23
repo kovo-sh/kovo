@@ -22,7 +22,6 @@ import {
 } from '../../boundary/transport/origin-budget-breaker.ts'
 import { hasStaticAssetExtension } from '../../core/discovery/harvest-route-class.ts'
 import type { ExploreScriptExchange, KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
-import type { ProofScriptTimelineExchange } from '../../core/ports/kovo-scan-runtime-proof.ts'
 import { isRuntimeDeclaredSpecProbePath } from '../../discovery/providers/runtime-spec-discovery.ts'
 import { personaAllowsOrigin } from '../broker-policy.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -163,8 +162,6 @@ export interface SwarmFloorLedger {
   /** Sends per persona and their HTTP 401 answers (the Root's `persona_auth_401_rate` fact). */
   readonly sendsByPersona: Map<string, PersonaStatusCount>
   readonly ok2xxOps: Set<string>
-  /** Every exchange-bound floor GET, whatever its status: the agentic route ledger folds them as sightings. */
-  readonly floorSightings: Omit<ProofScriptTimelineExchange, 'path'>[]
   readonly confirmedByOracle: Record<string, number>
 }
 
@@ -450,16 +447,6 @@ export async function runSwarmDeterministicFloor(
         if (res.status === 401) authed401 += 1
       }
       const exchangeId = res.headers[EXCHANGE_ID_HEADER]
-      if (exchangeId) {
-        const { status } = res
-        ledger.floorSightings.push({
-          exchangeId,
-          persona: p.id,
-          method: 'GET',
-          wireRoute: path,
-          status,
-        })
-      }
       if (!tallyLedgerSend(ledger, p.id, res.status)) continue
       ledger.ok2xxOps.add(opId)
       const bodyHash = createHash('sha256').update(res.body).digest('hex')

@@ -86,6 +86,7 @@ export function foldExploreRound(o: {
   })
   return {
     ...o.outcome,
+    ...(delta.prior.length > 0 ? { prior: delta.prior } : {}),
     notes: [
       ...o.outcome.notes,
       ...(diff === null ? [] : [{ label: 'host.route_ledger', detail: diff }]),
