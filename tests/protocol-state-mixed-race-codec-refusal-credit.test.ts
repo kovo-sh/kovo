@@ -54,7 +54,11 @@ describe('mixed_op_race credit side never widens the base acceptance', () => {
       points.map(v => v.variant),
       ['xml', 'csv'],
     )
-    const seed: FuzzSubject = { kind: 'oracle_input', oracle: 'mixed_op_race', input: tpOf(REDEEMED_TP) }
+    const seed: FuzzSubject = {
+      kind: 'oracle_input',
+      oracle: 'mixed_op_race',
+      input: tpOf(REDEEMED_TP),
+    }
     assert.equal(evaluate(seed.kind === 'oracle_input' ? seed.input : null).confirmed, true)
     for (const v of points) {
       const r = v.mutate(seed)
@@ -65,7 +69,11 @@ describe('mixed_op_race credit side never widens the base acceptance', () => {
       assert.equal(verdict.rejectedBy, 'mixed_op_race_parallel_effect_unattested', v.variant)
     }
     // A persisted-canary race carries no redemption: the mutator skips it rather than fuzz a vacuous mutant.
-    const readback: FuzzSubject = { kind: 'oracle_input', oracle: 'mixed_op_race', input: tpOf(READBACK_TP) }
+    const readback: FuzzSubject = {
+      kind: 'oracle_input',
+      oracle: 'mixed_op_race',
+      input: tpOf(READBACK_TP),
+    }
     for (const v of points) assert.equal(v.mutate(readback).applied, false, v.variant)
   })
 

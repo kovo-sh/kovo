@@ -399,7 +399,11 @@ const SIB: FuzzSubject = {
   input: { ...(WRITE.input as Ex), victimSetupExchange: sibSetup, transcript: SIB_LEDGER },
 }
 /** Redeemed-artifact race shape (Family C codec envelope): one parallel arm mints a voucher its redemption redeems. */
-const mixArm = ex('mixArm', 1, { method: 'POST', path: '/api/vouchers', responseJson: { v: 'vt-1' } })
+const mixArm = ex('mixArm', 1, {
+  method: 'POST',
+  path: '/api/vouchers',
+  responseJson: { v: 'vt-1' },
+})
 const mixRedeem = ex('mixRedeem', 2, { method: 'POST', responseJson: { valid: true } })
 const MIX: FuzzSubject = {
   kind: 'oracle_input',

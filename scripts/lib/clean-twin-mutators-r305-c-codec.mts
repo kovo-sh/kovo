@@ -50,7 +50,11 @@ function refuse(s: FuzzSubject, codec: Codec): MutationResult {
     arms.flatMap(a => {
       const r = isRec(a) ? a.redemption : null
       const id = idOf(r)
-      return isRec(r) && id !== null && typeof r.status === 'number' && r.status >= 200 && r.status < 300
+      return isRec(r) &&
+        id !== null &&
+        typeof r.status === 'number' &&
+        r.status >= 200 &&
+        r.status < 300
         ? [id]
         : []
     }),
