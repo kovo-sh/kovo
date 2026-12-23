@@ -248,7 +248,12 @@ test('a daemon error on a fallback per-id inspect fails closed even when ps drop
   assert.match(detailOf(got), new RegExp(`container ${VANISHED}: Error: request timed out`))
 })
 
-const UPLOADS = { kind: 'volume', name: 'app-a_uploads', target: '/uploads', readOnly: false } as const
+const UPLOADS = {
+  kind: 'volume',
+  name: 'app-a_uploads',
+  target: '/uploads',
+  readOnly: false,
+} as const
 const NO_VOLUME = (name: string): string =>
   `Error response from daemon: get ${name}: no such volume`
 
@@ -294,8 +299,7 @@ async function admit(input: {
     const ids = input.others.map(doc => String(doc.Id))
     if (argv[0] === 'ps')
       return [PRIMARY.id, ...ids.filter(id => !missed || !input.leaves?.includes(id))].join('\n')
-    if (argv[0] === 'info')
-      return JSON.stringify({ Name: hostname(), DockerRootDir: tmpdir() })
+    if (argv[0] === 'info') return JSON.stringify({ Name: hostname(), DockerRootDir: tmpdir() })
     if (argv[0] === 'network') return '{}'
     if (argv[0] === 'inspect')
       return JSON.stringify(argv.slice(3).map(id => input.others.find(doc => doc.Id === id)))
@@ -390,9 +394,14 @@ test('a missing volume of the primary or of a protected live server fails closed
   const missing = { 'app-a_pgdata': NO_VOLUME('app-a_pgdata') }
   const gone = { others: [liveDoc], missing, leaves: [LIVE_DB] }
   // Attested through the engine's `inspect` of every other container.
-  await assert.rejects(admit({ ...gone, servers: [LIVE_SERVER] }), /get app-a_pgdata: no such volume/)
+  await assert.rejects(
+    admit({ ...gone, servers: [LIVE_SERVER] }),
+    /get app-a_pgdata: no such volume/,
+  )
   // Attested through the frozen server's own spec.
-  const mounts = [{ kind: 'volume', name: 'app-a_pgdata', target: '/data', readOnly: false }] as const
+  const mounts = [
+    { kind: 'volume', name: 'app-a_pgdata', target: '/data', readOnly: false },
+  ] as const
   const frozen = { ...LIVE_SERVER, spec: { ...LIVE_SERVER.spec, mounts } }
   await assert.rejects(
     admit({ others: [], missing, servers: [frozen] }),
