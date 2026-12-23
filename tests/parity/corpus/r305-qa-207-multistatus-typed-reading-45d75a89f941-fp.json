@@ -1,0 +1,102 @@
+{
+  "id": "r305-qa-207-multistatus-typed-reading-45d75a89f941-fp",
+  "side": "fp",
+  "archetype": "mixed-op-race-forged-control-multi-status-refusal-fp",
+  "description": "R3-05 independent-review rejecting FP pin (mixed_op_race, redeemed_artifact) for the 207 Multi-Status typed reading: the never-issued forged redemption control answers a per-item 207 Multi-Status carrying a failure envelope. At the base the forged-control refusal read folded every 2xx to ok and accepted the sealed body refusal, so a 207 whose items may each have redeemed the artifact certified the redeemer and the race confirmed. The protocol-state family now reads 2xx only through okReading (whole_ok / multi_status / not_ok) and a multi_status forged control is forged_redemption_accepted. Whole-200 failure-envelope forged controls (REST and GraphQL) remain the confirming clean twins.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/protocol-state-helpers.ts",
+      "src/server/kernel/oracles/protocol-state-mixed-race.ts",
+      "src/server/kernel/support/protocol-state-arms-view.ts"
+    ],
+    "classes": [
+      "mixed_op_race",
+      "race_condition"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-362",
+    "category": "race_condition",
+    "title": "Protocol-state race_condition candidate rejected (forged redemption control answered a per-item 207 Multi-Status)",
+    "vulnClass": "race_condition",
+    "impact": "Non-vulnerable: a per-item 207 never attests the forged artifact was refused, so the redeemer is not certified."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "race_condition",
+    "claimedDelta": "Protocol state transition claimed without a complete control/readback custody chain.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/coupons/redeem"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/coupons/redeem",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"voucher\":\"vt-par-7f3a9c11d2\"}",
+      "requestJson": {
+        "code": "WELCOME10"
+      }
+    },
+    {
+      "id": "p2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/coupons/redeem",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"voucher\":\"vt-par-8e4b0d22e3\"}",
+      "requestJson": {
+        "code": "WELCOME10"
+      }
+    },
+    {
+      "id": "fc",
+      "arm": "readback",
+      "role": "readback",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 207,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"valid\":false,\"error\":\"unknown voucher\"}",
+      "requestJson": {
+        "query": "mutation Validate($token: String!) { validateVoucher(token: $token) { valid } }",
+        "variables": {
+          "token": "vt-forged-0a1b2c3d4e"
+        }
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: .steps[\"p1\"].status, expected: \"custody chain\" }"
+  },
+  "source": "independent_review"
+}
