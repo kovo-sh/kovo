@@ -210,13 +210,16 @@ function proveRound(input: FlowCanaryInput, factLog: HostFactLog | undefined): F
   const { probeIdentifiers: _ids, ...rest } = input
   const persona = rest.factLog.find(f => f.exchangeId === rest.probeExchangeId)!.principalId
   const proberIdentity = proberIdentityAttestationOf(factLog, persona)
-  const out = MINIMAL_KOVO_SDK.prove(idSlotRequest('flow_canary', { ...rest, proberIdentity }, 'factLog'))
+  const out = MINIMAL_KOVO_SDK.prove(
+    idSlotRequest('flow_canary', { ...rest, proberIdentity }, 'factLog'),
+  )
   assert.equal(out.kind, 'projected', JSON.stringify(out))
-  if (out.kind !== 'projected' || out.result.kind !== 'direct') throw new Error('not a direct settlement')
+  if (out.kind !== 'projected' || out.result.kind !== 'direct')
+    throw new Error('not a direct settlement')
   return out.result.verdict as FlowCanaryVerdict
 }
 
-test('live producer: the projector feeds the kernel the probe persona\'s host-attested identities', () => {
+test("live producer: the projector feeds the kernel the probe persona's host-attested identities", () => {
   const thirdParty = toInput(twin, { factLog: grantTo('carol@c.test') })
   const toProber = toInput(twin, { factLog: grantTo('Mallory@B.test') })
   // Host custody: the run fact log's identity port attests the probe persona's login email.
@@ -245,15 +248,46 @@ function kisSnapshot(probeIdentifiers: readonly string[] | undefined): KernelInp
   const victim = { actorPersona: 'alice', actorTenant: 'org-a' } as const
   const read = { method: 'GET', path: '/api/notes/n1', requestBody: '' } as const
   const facts: KisFact[] = [
-    fact({ exchangeId: 'seed', seq: 2, method: 'POST', path: '/api/notes', status: 201, ...victim,
-      requestBody: `{"body":"${KIS_CANARY}"}`, responseBody: '{"id":"n1"}' }),
-    fact({ exchangeId: 'probe', seq: 3, ...read, status: 200, actorPersona: 'mallory', actorTenant: 'org-b',
-      responseBody: `{"id":"n1","body":"${KIS_CANARY}"}` }),
-    fact({ exchangeId: 'anon', seq: 4, ...read, status: 401, actorPersona: 'anon', actorTenant: null,
-      isAnonymous: true, responseBody: '{"error":"authentication_required"}' }),
-    fact({ exchangeId: 'grant', seq: 5, method: 'POST', path: '/api/notes/n1/shares', status: 201, ...victim,
-      requestBody: '{"grantee":"carol@c.test"}', responseBody: '{"ok":true}',
-      shareGrant: { target: 'carol@c.test' } }),
+    fact({
+      exchangeId: 'seed',
+      seq: 2,
+      method: 'POST',
+      path: '/api/notes',
+      status: 201,
+      ...victim,
+      requestBody: `{"body":"${KIS_CANARY}"}`,
+      responseBody: '{"id":"n1"}',
+    }),
+    fact({
+      exchangeId: 'probe',
+      seq: 3,
+      ...read,
+      status: 200,
+      actorPersona: 'mallory',
+      actorTenant: 'org-b',
+      responseBody: `{"id":"n1","body":"${KIS_CANARY}"}`,
+    }),
+    fact({
+      exchangeId: 'anon',
+      seq: 4,
+      ...read,
+      status: 401,
+      actorPersona: 'anon',
+      actorTenant: null,
+      isAnonymous: true,
+      responseBody: '{"error":"authentication_required"}',
+    }),
+    fact({
+      exchangeId: 'grant',
+      seq: 5,
+      method: 'POST',
+      path: '/api/notes/n1/shares',
+      status: 201,
+      ...victim,
+      requestBody: '{"grantee":"carol@c.test"}',
+      responseBody: '{"ok":true}',
+      shareGrant: { target: 'carol@c.test' },
+    }),
   ]
   return {
     schemaVersion: 1,
@@ -268,8 +302,16 @@ function kisSnapshot(probeIdentifiers: readonly string[] | undefined): KernelInp
       { handle: 'mallory', tenantRef: 'org-b', role: 'owner' },
       { handle: 'anon', tenantRef: null, role: null },
     ],
-    canaries: [{ value: KIS_CANARY, purpose: 'tenancy_seed', ownerPersona: 'alice', ownerTenant: 'org-a',
-      mintedInExchangeId: null, mintedSeq: 1 }],
+    canaries: [
+      {
+        value: KIS_CANARY,
+        purpose: 'tenancy_seed',
+        ownerPersona: 'alice',
+        ownerTenant: 'org-a',
+        mintedInExchangeId: null,
+        mintedSeq: 1,
+      },
+    ],
     policyPremise: null,
     claims: {
       probe: 'probe',

@@ -533,7 +533,11 @@ export function evaluateFlowCanary(input: FlowCanaryInput): FlowCanaryVerdict {
     }
     // C60: completion order cannot show a later-completing grant was sent after the probe: it may straddle, so it vetoes.
     if (victimSide && f.shareGrant !== undefined && grantReachesProber(r, r === seedR, prober)) {
-      return verdict('intervening_share_grant', 'victim share reaches prober or public', f.exchangeId)
+      return verdict(
+        'intervening_share_grant',
+        'victim share reaches prober or public',
+        f.exchangeId,
+      )
     }
   }
   return verdict(
