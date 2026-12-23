@@ -73,7 +73,10 @@ test('--once processes a landing that arrives while it holds the claim', t => {
     hook(dir, ['--register', JSON.stringify({ stream, handoffGroup: 'g1', handoffGroupTotal: 2 })])
   }
   writeFileSync(join(dir, 'main-landings.jsonl'), `${landing('s-a', 'a'.repeat(40))}\n`)
-  const env = { MIDRUN_EVENTS: join(dir, 'main-landings.jsonl'), MIDRUN_LINE: landing('s-b', 'b'.repeat(40)) }
+  const env = {
+    MIDRUN_EVENTS: join(dir, 'main-landings.jsonl'),
+    MIDRUN_LINE: landing('s-b', 'b'.repeat(40)),
+  }
   const s = hook(dir, ['--once'], env, true)
   assert.equal(s.scanned, 2)
   assert.deepEqual(
