@@ -157,6 +157,9 @@ export function wireDigest(bytes: Uint8Array | string): string {
 }
 
 /** Run-scoped, HMAC-sealed, single-axis wire event log (module doc). */
+/** The canonical HMAC-SHA256 seal spelling `createHmac(...).digest('hex')` emits (64 lowercase hex digits). */
+const CANONICAL_SEAL_HEX_RE = /^[0-9a-f]{64}$/
+
 export class HostWireEventLog {
   readonly runId: string
   readonly epoch: WireEventEpoch
@@ -236,6 +239,8 @@ export class HostWireEventLog {
   /** Whether `event` carries this log's seal over its exact body (fails closed on any field change or foreign run). */
   verifyEventSeal(event: WireEvent): boolean {
     const { seal, ...body } = event
+    // Audit 16 D8: `Buffer.from(hex)` stops at the first non-hex pair, so only the canonical spelling decodes.
+    if (typeof seal !== 'string' || !CANONICAL_SEAL_HEX_RE.test(seal)) return false
     const expected = Buffer.from(this.#sealOf(body), 'hex')
     const actual = Buffer.from(seal, 'hex')
     return actual.length === expected.length && timingSafeEqual(actual, expected)

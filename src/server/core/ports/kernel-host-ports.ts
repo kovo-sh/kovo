@@ -645,6 +645,8 @@ export type SensorEnvelopeTrust =
   | { readonly kind: 'host_signed'; readonly signingKey: string }
   | ReplayOnlyTrust
 
+/** The canonical HMAC-SHA256 spelling `digest('hex')` emits (64 lowercase hex digits). */
+const CANONICAL_HMAC_HEX_RE = /^[0-9a-f]{64}$/
 const REPLAY_ONLY: ReplayOnlyTrust = Object.freeze({ kind: 'replay_only' }) as ReplayOnlyTrust
 
 /** Mint the replay-only trust for a rebuilt (replayed) fact log; a structural look-alike fails the runtime check. */
@@ -739,11 +741,11 @@ export function readSensorFactEnvelope(
   } else if (typeof trust.signingKey !== 'string' || trust.signingKey.length === 0) {
     return reject('missing_signing_key')
   } else {
+    // Audit 16 D8: `Buffer.from(hex)` stops at the first non-hex pair, so only the canonical spelling decodes.
+    const mac = signed.hmacSha256
+    if (typeof mac !== 'string' || !CANONICAL_HMAC_HEX_RE.test(mac)) return reject('signature_mismatch')
     const expected = Buffer.from(envelopeHmac(signed.envelope, trust.signingKey), 'hex')
-    const actual = Buffer.from(
-      typeof signed.hmacSha256 === 'string' ? signed.hmacSha256 : '',
-      'hex',
-    )
+    const actual = Buffer.from(mac, 'hex')
     if (actual.length !== expected.length || !timingSafeEqual(actual, expected))
       return reject('signature_mismatch')
   }
