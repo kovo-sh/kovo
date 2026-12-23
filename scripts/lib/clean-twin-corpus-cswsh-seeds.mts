@@ -20,9 +20,9 @@ export function cswshSeedsOf(file: string, parsed: unknown): FuzzFixture[] {
   return pins.flatMap(pin => {
     if (!isRec(pin) || pin.side !== 'tp' || typeof pin.id !== 'string' || !isRec(pin.input))
       return []
-    const input = structuredClone(pin.input)
+    const input: unknown = structuredClone(pin.input)
     try {
-      if (!evaluateBrowserCswsh(input as unknown as BrowserCswshInput).confirmed) return []
+      if (!evaluateBrowserCswsh(input as BrowserCswshInput).confirmed) return []
     } catch {
       return [] // a kernel throw on a pinned input is a fail-closed non-confirming seed
     }

@@ -14,6 +14,8 @@
 import {
   wsHttpOrigin,
   type SealedBrowserStackCustody,
+  type SealedWebSocketSession,
+  type SealedWsHandle,
 } from '../../kernel/support/browser-stack-custody.ts'
 import { evaluateBrowserCswsh, type CswshEvidence } from '../../kernel/oracles/browser-cswsh.ts'
 import type { CrossSiteSessionCookie } from '../../boundary/browser/cross-site-browser-session.ts'
@@ -56,6 +58,12 @@ export type CrossSiteCswshOutcome =
       readonly canaryOrigin: string
       readonly readbackExchangeIds: readonly string[]
     }
+
+/** The boundary's sealed socket as the kernel's branded record (the host recorder minted its handle). */
+export function sealedCswshSession(capture: CrossSiteWsCapture, canary: string | null): SealedWebSocketSession {
+  const sealed = sealCrossSiteWsSession(capture, canary)
+  return { ...sealed, handle: sealed.handle as SealedWsHandle }
+}
 
 type Socket =
   | { readonly kind: 'one'; readonly capture: CrossSiteWsCapture }
@@ -169,7 +177,7 @@ export function judgeCrossSiteCswsh(
           {
             kind: 'frame_disclosure',
             principalBPrivateCanary: canary,
-            twin: sealCrossSiteWsSession(twinCapture, canary),
+            twin: sealedCswshSession(twinCapture, canary),
           },
           canary,
         ],
@@ -191,7 +199,7 @@ export function judgeCrossSiteCswsh(
             {
               kind: 'state_mutation',
               principalBReadback: { before: vb, after: va },
-              twin: { session: sealCrossSiteWsSession(twinCapture, null), before: tb, after: ta },
+              twin: { session: sealedCswshSession(twinCapture, null), before: tb, after: ta },
             },
             null,
           ],
@@ -211,7 +219,7 @@ export function judgeCrossSiteCswsh(
         targetOrigin: ownerPage.targetOrigin,
         canaryOrigin: ownerPage.origin,
         custody,
-        principalB: sealCrossSiteWsSession(owner.capture, canary),
+        principalB: sealedCswshSession(owner.capture, canary),
         evidence: ev,
       })
       const { oracle, confirmed, reasonCode, reason } = verdict

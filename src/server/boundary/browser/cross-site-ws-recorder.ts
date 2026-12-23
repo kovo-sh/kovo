@@ -14,17 +14,10 @@
  *
  * Custody: cookie values never leave this module (HMAC'd with the recording's session key, `crossSiteCookieHmac`).
  * Frame payload bytes stay here too: `sealCrossSiteWsSession` hands the kernel only digests and the host's own canary
- * scan (`CanaryHit`). A session past the frame ceiling is `truncated`, a payload past the byte ceiling `unreadable`,
+ * scan (`CrossSiteWsCanaryHit`). A session past the frame ceiling is `truncated`, a payload past the byte ceiling `unreadable`,
  * and a socket whose handshake never settled is never sealed.
  */
 import { createHash } from 'node:crypto'
-import type {
-  CanaryHit,
-  SealedWebSocketSession,
-  SealedWsFrame,
-  SealedWsHandle,
-  WsHandshakeOutcome,
-} from '../../kernel/support/browser-stack-custody.ts'
 import { CROSS_SITE_CDP_MAX_RECORDS } from './cross-site-cdp-witness.ts'
 import type {
   CrossSiteAttachedCookies,
@@ -32,6 +25,43 @@ import type {
   CrossSiteHostSpan,
   CrossSiteRecordedHeaders,
 } from './cross-site-wire-recorder.ts'
+
+/** Chromium's own handshake outcome: an RFC 6455 upgrade, a refused handshake, or a socket the browser blocked. */
+export type CrossSiteWsHandshake =
+  | { readonly kind: 'upgraded'; readonly status: 101; readonly acceptVerified: boolean }
+  | { readonly kind: 'refused'; readonly status: number }
+  | { readonly kind: 'blocked_by_browser' }
+
+/** The host's canary scan of one frame payload (`unreadable`: over the retention ceiling, proves nothing). */
+export type CrossSiteWsCanaryHit =
+  | { readonly kind: 'carries' }
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'unreadable' }
+
+/** One sealed data frame: digest + host canary scan, never the payload. */
+export interface CrossSiteSealedWsFrame {
+  readonly direction: 'sent' | 'received'
+  readonly opcode: 'text' | 'binary'
+  readonly digest: string
+  readonly canary: CrossSiteWsCanaryHit
+  readonly hostSpan: CrossSiteHostSpan
+}
+
+/** The sealed socket record the verify layer brands into the kernel's `SealedWebSocketSession` (same shape). */
+export interface CrossSiteSealedWsSession {
+  readonly kind: 'sealed_ws_session'
+  readonly handle: string
+  readonly browserContextId: string
+  readonly initiatorOrigin: string
+  readonly wsUrl: string
+  readonly handshakeHeaders: CrossSiteRecordedHeaders
+  readonly attachedCookies: CrossSiteAttachedCookies
+  readonly handshake: CrossSiteWsHandshake
+  readonly handshakeSpan: CrossSiteHostSpan
+  readonly frames:
+    | { readonly kind: 'lossless'; readonly frames: readonly CrossSiteSealedWsFrame[] }
+    | { readonly kind: 'truncated'; readonly omitted: number }
+}
 
 // kovo-cap: physical:CROSS_SITE_WS_FRAME_PAYLOAD — per-frame decoded payload bytes retained for the host canary scan (over-ceiling = unreadable).
 const CROSS_SITE_WS_FRAME_MAX_BYTES = 256 * 1024
@@ -57,7 +87,7 @@ export interface CrossSiteWsCapture {
   readonly wsUrl: string
   readonly handshakeHeaders: CrossSiteRecordedHeaders
   readonly attachedCookies: CrossSiteAttachedCookies
-  readonly handshake: WsHandshakeOutcome
+  readonly handshake: CrossSiteWsHandshake
   readonly handshakeSpan: CrossSiteHostSpan
   readonly frames: readonly CapturedFrame[]
   /** Frames past the per-socket record ceiling (counted, never kept: the log is then truncated). */
@@ -154,7 +184,7 @@ function attachedOf(headers: Json, hmac: (v: string) => string): CrossSiteAttach
   return { kind: 'lossless', cookies }
 }
 
-function outcomeOf(s: MutableSocket): WsHandshakeOutcome | null {
+function outcomeOf(s: MutableSocket): CrossSiteWsHandshake | null {
   if (s.status === 101 && s.responseHeaders !== null)
     return {
       kind: 'upgraded',
@@ -288,7 +318,7 @@ export function createCrossSiteWsRecorder(deps: {
 }
 
 /** The host's canary scan of one frame (the payload bytes never leave the boundary). */
-function canaryHitOf(f: CapturedFrame, canary: Buffer | null): CanaryHit {
+function canaryHitOf(f: CapturedFrame, canary: Buffer | null): CrossSiteWsCanaryHit {
   if (f.bytes === null) return { kind: 'unreadable' }
   return canary !== null && canary.byteLength > 0 && f.bytes.includes(canary)
     ? { kind: 'carries' }
@@ -299,9 +329,9 @@ function canaryHitOf(f: CapturedFrame, canary: Buffer | null): CanaryHit {
 export function sealCrossSiteWsSession(
   capture: CrossSiteWsCapture,
   canary: string | null,
-): SealedWebSocketSession {
+): CrossSiteSealedWsSession {
   const needle = canary === null ? null : Buffer.from(canary, 'utf8')
-  const frames: SealedWsFrame[] = capture.frames.map(f => ({
+  const frames: CrossSiteSealedWsFrame[] = capture.frames.map(f => ({
     direction: f.direction,
     opcode: f.opcode,
     digest: f.digest,
@@ -310,7 +340,7 @@ export function sealCrossSiteWsSession(
   }))
   return {
     kind: 'sealed_ws_session',
-    handle: `${capture.browserContextId}:${capture.requestId}` as SealedWsHandle,
+    handle: `${capture.browserContextId}:${capture.requestId}`,
     browserContextId: capture.browserContextId,
     initiatorOrigin: capture.initiatorOrigin,
     wsUrl: capture.wsUrl,

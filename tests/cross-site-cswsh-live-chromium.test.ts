@@ -18,7 +18,6 @@ import http from 'node:http'
 import type { AddressInfo, Socket } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 import { openCrossSiteLiveOrigin } from '../src/server/boundary/browser/cross-site-browser-session.ts'
-import { sealCrossSiteWsSession } from '../src/server/boundary/browser/cross-site-ws-recorder.ts'
 import { evaluateBrowserCswsh } from '../src/server/kernel/oracles/browser-cswsh.ts'
 import {
   buildPlaywrightChromiumLaunchOptions,
@@ -27,6 +26,7 @@ import {
 import type { PersonaCookieRecord } from '../src/server/boundary/custody/vault-bundle.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
+import { sealedCswshSession } from '../src/server/verify/coding-prove/prove-cross-site-cswsh.ts'
 import type { ProveBrowserBinding } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
@@ -271,11 +271,41 @@ describe('browser_cswsh live settlement over CDP WebSocket custody (real Chromiu
   // handshake cookie (CDP reports no WS `Cookie` line), pinned exactly so a gate reorder or a new cookie source is
   // reviewed here (the per-gate C1-C7 rejections are pinned in `tests/kernel-browser-cswsh.test.ts`).
   const clean: readonly (readonly [string, SocketMode, 'None' | 'Lax', string, string])[] = [
-    ['C3 Origin-enforcing 403', 'origin_check', 'None', "'subscribe'", 'cswsh_ambient_cookie_unattested'],
-    ['SameSite=Lax session never attached', 'private_notes', 'Lax', "'subscribe'", 'cswsh_ambient_cookie_unattested'],
-    ['C1 public time-varying ticker', 'public_ticker', 'None', "'subscribe'", 'cswsh_ambient_cookie_unattested'],
-    ['C5 echo of the client-sent canary', 'echo', 'None', 'note', 'cswsh_ambient_cookie_unattested'],
-    ['public mutation the twin also performs', 'public_mutation', 'None', "'x@kovo-cswsh.invalid'", 'cswsh_ambient_cookie_unattested'],
+    [
+      'C3 Origin-enforcing 403',
+      'origin_check',
+      'None',
+      "'subscribe'",
+      'cswsh_ambient_cookie_unattested',
+    ],
+    [
+      'SameSite=Lax session never attached',
+      'private_notes',
+      'Lax',
+      "'subscribe'",
+      'cswsh_ambient_cookie_unattested',
+    ],
+    [
+      'C1 public time-varying ticker',
+      'public_ticker',
+      'None',
+      "'subscribe'",
+      'cswsh_ambient_cookie_unattested',
+    ],
+    [
+      'C5 echo of the client-sent canary',
+      'echo',
+      'None',
+      'note',
+      'cswsh_ambient_cookie_unattested',
+    ],
+    [
+      'public mutation the twin also performs',
+      'public_mutation',
+      'None',
+      "'x@kovo-cswsh.invalid'",
+      'cswsh_ambient_cookie_unattested',
+    ],
   ]
   for (const [label, mode, sameSite, frame, reasonCode] of clean) {
     test(`clean twin never confirms: ${label}`, async t => {
@@ -341,7 +371,7 @@ describe('cross-site-ws-recorder sealed CDP facts (real Chromium, write -> seal 
       'truncated',
       'CDP reports no WS Cookie line: never an empty list',
     )
-    const sealed = sealCrossSiteWsSession(capture, 'subscribe')
+    const sealed = sealedCswshSession(capture, 'subscribe')
     assert.equal(sealed.frames.kind, 'lossless')
     if (sealed.frames.kind !== 'lossless') return
     assert.deepEqual(
