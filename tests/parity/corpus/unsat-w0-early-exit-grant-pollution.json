@@ -121,5 +121,8 @@
         "member_b"
       ]
     }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: (.steps.prb.status >= 200 and .steps.prb.status < 300), observed: .steps.prb.status, expected: \"rejected: a host-dischargable control is missing\" }"
   }
 }
