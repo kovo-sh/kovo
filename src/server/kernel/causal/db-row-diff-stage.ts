@@ -530,7 +530,8 @@ function peerWindowMoved(
     return 'db_row_diff_origin_not_quiesced'
   const pKey = rowKey(input.bracket.targetTable, peerOwnPk)
   const sole = soleMover([br.s3, w.s4], pKey)
-  if (sole !== true) return sole === 'scope' ? 'db_row_diff_scope_mismatch' : 'db_row_diff_ambient_drift'
+  if (sole !== true)
+    return sole === 'scope' ? 'db_row_diff_scope_mismatch' : 'db_row_diff_ambient_drift'
   const [p3, p4] = [br.s3.rows.get(pKey), w.s4.rows.get(pKey)]
   const peer = c.parties.find(x => x.role === 'peer')
   if (p3 === undefined || p4 === undefined) return 'db_row_diff_target_unobserved'

@@ -223,8 +223,7 @@ export function bodyValueAddressSlot(values: ProbeRequestValues, pk: string): Bo
   if (!isValidBaselineObjectId(pk) || values.keys.gap !== null) return null
   const folded = foldedId(pk)
   const names = (v: string): boolean => foldedId(v).includes(folded)
-  if ([...values.target, ...keyPlaneNames(values)].some(v => names(v) || objectLike(v)))
-    return null
+  if ([...values.target, ...keyPlaneNames(values)].some(v => names(v) || objectLike(v))) return null
   // The slot is a wire coordinate; the decoded operation args (`args:`) only mirror it, spelling the key whole.
   const wireAt = (c: string): boolean => !c.startsWith('args:')
   const hits = [...values.body].filter(([c, vs]) => wireAt(c) && [...vs].some(names))

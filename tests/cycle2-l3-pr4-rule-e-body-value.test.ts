@@ -105,7 +105,11 @@ const BASE: Cells = {
   updated_at: ['temporal', '2026-01-01T00:00:00Z'],
 }
 const NOTE_SET: Cells = { ...BASE, note: ['text', NOTED] }
-const owned = (w: Who): RowOwnerCustody => ({ kind: 'owned', principal: w.persona, tenant: w.tenant })
+const owned = (w: Who): RowOwnerCustody => ({
+  kind: 'owned',
+  principal: w.persona,
+  tenant: w.tenant,
+})
 function row(table: string, pk: string, owner: Who, cells: Cells | 'absent'): DbRowObservation {
   if (cells === 'absent') return { table, pk, presence: 'absent', owner: owned(owner), cells: [] }
   return {
@@ -166,7 +170,10 @@ const swapRun = (probe: Raw, pk: string, peerPk: string): Raw => ({
   requestBody: (probe.requestBody ?? '').replaceAll(pk, peerPk),
 })
 
-function scenario(o: Scenario): { readonly req: CrossTenantDeltaRequest; readonly bracket: DbRowDiffBracket } {
+function scenario(o: Scenario): {
+  readonly req: CrossTenantDeltaRequest
+  readonly bracket: DbRowDiffBracket
+} {
   const [pk, peerPk] = [o.pk ?? PK, o.peerPk ?? PEER_PK]
   const target = { s0: BASE, s2: NOTE_SET, ...o.target }
   const peer = { s0: BASE, s4: NOTE_SET, ...o.peer }
@@ -200,7 +207,14 @@ function scenario(o: Scenario): { readonly req: CrossTenantDeltaRequest; readonl
   timeline.forEach((e, i) => {
     const [sent, done] = [(i + 1) * 10, (i + 1) * 10 + 5]
     if (e.kind === 'ex') {
-      ledger.push({ origin: ORIGIN, ...e.raw, exchangeId: e.tag, seq: ledger.length + 1, sentOrder: sent, doneOrder: done })
+      ledger.push({
+        origin: ORIGIN,
+        ...e.raw,
+        exchangeId: e.tag,
+        seq: ledger.length + 1,
+        sentOrder: sent,
+        doneOrder: done,
+      })
       return
     }
     const rows = rowsAt(e.tag)
@@ -212,7 +226,13 @@ function scenario(o: Scenario): { readonly req: CrossTenantDeltaRequest; readonl
         span: { startOrder: sent, endOrder: done },
         catalogDigest: 'catalog-1',
         tables: ['records'],
-        capture: { kind: 'complete', rows, links: [], rowCount: rows.length, digest: computeDbSnapshotDigest(rows, []) },
+        capture: {
+          kind: 'complete',
+          rows,
+          links: [],
+          rowCount: rows.length,
+          digest: computeDbSnapshotDigest(rows, []),
+        },
       },
       KEY,
     )
@@ -333,7 +353,11 @@ const PINNED: Readonly<Record<string, Scenario>> = {
   'entropic-ticket-beside-column': {
     probe: post(json({ ticketId: PK, columnId: ACTOR_PK, note: NOTED })),
   },
-  'small-int-id-beside-page': { probe: post(json({ id: 3, page: 3, note: NOTED })), pk: '3', peerPk: '4' },
+  'small-int-id-beside-page': {
+    probe: post(json({ id: 3, page: 3, note: NOTED })),
+    pk: '3',
+    peerPk: '4',
+  },
   'entropic-id-beside-page': { probe: post(json({ id: PK, page: 3, note: NOTED })) },
   'entropic-id-twice': { probe: post(json({ id: PK, ref: PK, note: NOTED })) },
   'duplicate-json-key-actor-last': {
@@ -346,12 +370,16 @@ const PINNED: Readonly<Record<string, Scenario>> = {
     probe: JSON_NOTE,
     peer: { s4: BASE },
     // Every read covers one row-key scope: the upserted row reads absent until the peer twin inserts it.
-    extra: tag => [row('records', UPSERT_PK, PEER, ['s4', 's5', 's6'].includes(tag) ? NOTE_SET : 'absent')],
+    extra: tag => [
+      row('records', UPSERT_PK, PEER, ['s4', 's5', 's6'].includes(tag) ? NOTE_SET : 'absent'),
+    ],
   },
   'actor-self-upsert-inserts-own-row': {
     probe: JSON_NOTE,
     target: { s2: BASE },
-    extra: tag => [row('records', ACTOR_PK, ACTOR, tag === 's0' || tag === 's1' ? 'absent' : NOTE_SET)],
+    extra: tag => [
+      row('records', ACTOR_PK, ACTOR, tag === 's0' || tag === 's1' ? 'absent' : NOTE_SET),
+    ],
   },
   'peer-own-wrong-column': {
     probe: JSON_NOTE,
@@ -409,7 +437,10 @@ describe('Cycle2 L3 PR-4 paired TPs: a body-value write confirms on the peer-rep
 
   test('a body-value delete credits only beside a peer-row delete', () => {
     assert.deepEqual(stage(deleted(JSON_DELETE)), { confirmed: true, credit: { kind: 'delete' } })
-    assert.equal(reasonOf(stage({ ...deleted(JSON_DELETE), peer: { s4: BASE } })), 'db_row_diff_unattributed_change')
+    assert.equal(
+      reasonOf(stage({ ...deleted(JSON_DELETE), peer: { s4: BASE } })),
+      'db_row_diff_unattributed_change',
+    )
   })
 
   test('the kernel route confirms the body-value shapes under planted-row custody', () => {
@@ -422,23 +453,36 @@ describe('Cycle2 L3 PR-4 paired TPs: a body-value write confirms on the peer-rep
 
 describe('Cycle2 L3 PR-4 clean twins fail closed', () => {
   const cases: readonly (readonly [string, Scenario, string])[] = [
-    ['no window after s3', { probe: JSON_NOTE, windowless: true }, 'db_row_diff_unattributed_change'],
-    ['the peer row never moves', { probe: JSON_NOTE, peer: { s4: BASE } }, 'db_row_diff_unattributed_change'],
+    [
+      'no window after s3',
+      { probe: JSON_NOTE, windowless: true },
+      'db_row_diff_unattributed_change',
+    ],
+    [
+      'the peer row never moves',
+      { probe: JSON_NOTE, peer: { s4: BASE } },
+      'db_row_diff_unattributed_change',
+    ],
     [
       'the peer row moves without the draw',
-      { probe: JSON_NOTE, peer: { s4: { ...BASE, note: 'other' } } },
+      { probe: JSON_NOTE, peer: { s4: { ...BASE, note: ['text', 'other'] } } },
       'db_row_diff_unattributed_change',
     ],
     [
       'a canary-less typed change never credits through a body value',
-      { probe: post(json({ id: PK, exported: 'true' })), target: { s2: { ...BASE, exported: ['boolean', 'true'] } } },
+      {
+        probe: post(json({ id: PK, exported: 'true' })),
+        target: { s2: { ...BASE, exported: ['boolean', 'true'] } },
+      },
       'db_row_diff_unattributed_change',
     ],
     [
       'a second row moves inside the peer window',
       {
         probe: JSON_NOTE,
-        extra: tag => [row('records', ACTOR_PK, ACTOR, ['s4', 's5', 's6'].includes(tag) ? NOTE_SET : BASE)],
+        extra: tag => [
+          row('records', ACTOR_PK, ACTOR, ['s4', 's5', 's6'].includes(tag) ? NOTE_SET : BASE),
+        ],
       },
       'db_row_diff_ambient_drift',
     ],
@@ -451,7 +495,14 @@ describe('Cycle2 L3 PR-4 clean twins fail closed', () => {
       'a second exchange intrudes on the peer window',
       {
         probe: JSON_NOTE,
-        tail: e => [snap('s3'), e!, ex('intruder', wire(OWNER, 'GET', '/api/records', 200)), snap('s4'), snap('s5'), snap('s6')],
+        tail: e => [
+          snap('s3'),
+          e!,
+          ex('intruder', wire(OWNER, 'GET', '/api/records', 200)),
+          snap('s4'),
+          snap('s5'),
+          snap('s6'),
+        ],
       },
       'db_row_diff_window_intruded',
     ],
@@ -475,11 +526,18 @@ describe('Cycle2 L3 PR-4 clean twins fail closed', () => {
       'a peer twin moving the key to another coordinate never discharges',
       {
         probe: JSON_NOTE,
-        peerOwn: (p, _pk, peerPk) => ({ ...replay(PEER, p, 200), requestBody: JSON.stringify({ note: NOTED, id: peerPk }) }),
+        peerOwn: (p, _pk, peerPk) => ({
+          ...replay(PEER, p, 200),
+          requestBody: JSON.stringify({ note: NOTED, id: peerPk }),
+        }),
       },
       'db_row_diff_control_not_denied',
     ],
-    ['an array-indexed key is a batch', { probe: post(json({ ids: [PK], note: NOTED })) }, 'db_row_diff_target_unobserved'],
+    [
+      'an array-indexed key is a batch',
+      { probe: post(json({ ids: [PK], note: NOTED })) },
+      'db_row_diff_target_unobserved',
+    ],
     [
       'a request target naming an object',
       { probe: post(json({ id: PK, note: NOTED }), `/api/groups/${ACTOR_PK}/update`) },
@@ -490,7 +548,11 @@ describe('Cycle2 L3 PR-4 clean twins fail closed', () => {
       { probe: post(json({ id: `${PK}-x`, note: NOTED })) },
       'db_row_diff_target_unobserved',
     ],
-    ['a read never addresses by a body value', { probe: wire(ACTOR, 'GET', `${UPDATE}?id=${PK}`, 200) }, 'db_row_diff_probe_is_read'],
+    [
+      'a read never addresses by a body value',
+      { probe: wire(ACTOR, 'GET', `${UPDATE}?id=${PK}`, 200) },
+      'db_row_diff_probe_is_read',
+    ],
   ]
   for (const [name, o, reason] of cases)
     test(name, () => {

@@ -546,7 +546,10 @@ describe('DJ-BHW S2 addressing: only a unique high-entropy body map key addresse
     const values = probeRequestValues(arm('probe'))
     assert.ok(values !== null)
     assert.equal(probeAddressSlot(values, PK), null)
-    assert.deepEqual(bodyValueAddressSlot(values, PK), { kind: 'body_value', at: 'form:product_id' })
+    assert.deepEqual(bodyValueAddressSlot(values, PK), {
+      kind: 'body_value',
+      at: 'form:product_id',
+    })
     assert.equal(reasonOf(stage(relinked(lone))), 'db_row_diff_unattributed_change')
     const linked = post(form(`product_id=${PK}&assignee_id=${ASSIGNEE_1}`), '/api/orders')
     const beside = probeRequestValues(sealed({ probe: linked }).arm('probe'))
