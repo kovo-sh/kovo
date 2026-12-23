@@ -13,12 +13,17 @@
  * header planes cross as wire lines (C63-W0F), and a response cut by the broker (`x-kovo-truncated`) or disagreeing
  * with its declared `Content-Length` (when no non-identity `Content-Encoding` applies) seals as a truncated capture
  * that never credits. On a rebuilt log, sealed headers, timing, clock placement and body come only from the verified
- * signed source entry, so an unsigned duplicate on the same exchange id never shadows them. Offline corpus fixtures
+ * signed source entry (request body and `Set-Cookie` cut flag included), so an unsigned duplicate on the same exchange
+ * id never shadows them. Offline corpus fixtures
  * keep using the test-only `sealOfflineSnapshotForTests` minter (`scripts/brand-registry.json`), which production code
  * can never reach.
  */
 import type { Claimed } from '../shared/brands.ts'
-import type { HostFactLog, HostFactLogCustody } from './host-fact-log.ts'
+import {
+  signedEntryRequestBody,
+  type HostFactLog,
+  type HostFactLogCustody,
+} from './host-fact-log.ts'
 import { headerRecord, sealLiveEvidenceView, wrapClaim } from './kernel/evidence-view/seal.ts'
 import type {
   EvidenceView,
@@ -204,13 +209,17 @@ export function sealHostFactEvidence(
         attestedAuthHeaders:
           (source !== null ? source.wireCredentialProvenance : fact.wireCredentialProvenance)
             ?.vaultHeaderNames ?? [],
-        body: fact.rawRequestBody,
+        // CO-S1: a rebuilt exchange's request bytes and Set-Cookie cut come from the HMAC-verified source only.
+        body: source !== null ? signedEntryRequestBody(source) : fact.rawRequestBody,
       },
       // DJ-RCP S0 (CE-21): a cut raw `Set-Cookie` line seals that header unobserved; never the body-cut mark.
       wire: {
         requestHeaders,
         responseHeaders,
-        responseSetCookieTruncated: fact.responseSetCookieHeaderTruncated === true,
+        responseSetCookieTruncated:
+          (source !== null
+            ? source.responseSetCookieHeaderTruncated
+            : fact.responseSetCookieHeaderTruncated) === true,
       },
     })
   })
