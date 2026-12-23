@@ -16,6 +16,8 @@
  * It owns no matching logic: every dimension delegates to the existing kernel binding helper. A `null` fact means the
  * host did not observe it (including a codec sentinel opId) and always fails closed as unbound. Pure and synchronous.
  */
+import { isContentNegotiationHeader } from '../../core/http/header-read.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { DecodedRequest } from '../../protocol/operation-ir.ts'
 import { parseQueryPairs } from '../evidence-view/wire-completeness.ts'
 import { sameImpactTarget, type BindingStep } from '../invariants/impact-step-binding.ts'
@@ -226,4 +228,175 @@ export function bindEvidence(required: readonly EvidenceBindingRequirement[]): E
   return foldEvidenceBinding(
     required.map(r => ({ dimension: r.dimension, reason: unboundReason(r) })),
   )
+}
+
+// ===== c60 control binding: one control / readback pairing primitive over every sealed request plane =====
+
+/**
+ * Every sealed request plane of one exchange as {@link sameTargetExceptValue} reads it. `null` = the host did not
+ * observe that plane (unparseable origin, no request-target, unrecorded header plane, lossy / cut body): it never
+ * binds. `body` is the raw wire request body (`''` = no body on the wire).
+ */
+export interface SealedRequestPlanes {
+  readonly origin: string | null
+  readonly method: string | null
+  readonly pathAndQuery: string | null
+  readonly headers: HeaderPlane | null
+  readonly body: string | null
+}
+
+/**
+ * What a control may legitimately vary from its probe. `none`: a repeated read (every non-credential plane identical;
+ * the query compares key-sorted, so reordered keys still bind). `one_value`: a differential twin whose request differs
+ * from the probe in at most one decoded query value or one body leaf value (same keys, same structure, same headers).
+ * Credentials are never compared here: principal custody binds through the `principal` dimension.
+ */
+export type ControlVariation =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'one_value' }
+  /**
+   * The control addresses the probe's exact object (origin, path, query, non-credential headers) through another
+   * operation on it: method and body may differ (a pre-chain denied read of the object the terminal probe writes).
+   */
+  | { readonly kind: 'any_operation' }
+
+/** R3-05: decodes only `%XX` escapes of RFC 3986 unreserved chars (equal in every decoder); `+` stays raw (never `%20`). */
+export function foldUnreservedEscapes(s: string): string {
+  let out = ''
+  for (let i = 0; i < s.length; i++) {
+    const hex = s[i] === '%' ? s.slice(i + 1, i + 3) : ''
+    const ch = hex.length === 2 ? String.fromCharCode(Number(`0x${hex}`)) : ''
+    const alnum = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
+    if (ch && (alnum || '-._~'.includes(ch))) {
+      out += ch
+      i += 2
+    } else out += s[i]
+  }
+  return out
+}
+
+/**
+ * `key=value` pairs of a query / urlencoded body stably sorted by key (repeated keys keep their wire order). Only
+ * unreserved escapes fold ({@link foldUnreservedEscapes}): `+` vs `%20` read differently across servers, never equal.
+ */
+function sortedPairs(text: string): (readonly [string, string])[] {
+  const pairs = text.split('&').map(raw => {
+    const seg = foldUnreservedEscapes(raw)
+    const eq = seg.indexOf('=')
+    return eq < 0 ? ([seg, ''] as const) : ([seg.slice(0, eq), seg.slice(eq)] as const)
+  })
+  return pairs.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+}
+
+/** The request-target's query pairs (`[]` when it carries no `?`). */
+function sortedQuery(pathAndQuery: string): (readonly [string, string])[] {
+  const at = pathAndQuery.indexOf('?')
+  return at < 0 ? [] : sortedPairs(pathAndQuery.slice(at + 1))
+}
+
+/** Differing values of two key-aligned pair lists (`null` = a key or arity differs: another request). */
+function pairValueDiffs(
+  a: readonly (readonly [string, string])[],
+  b: readonly (readonly [string, string])[],
+): number | null {
+  if (a.length !== b.length) return null
+  let diffs = 0
+  for (let i = 0; i < a.length; i++) {
+    if (a[i]![0] !== b[i]![0]) return null
+    if (a[i]![1] !== b[i]![1]) diffs += 1
+  }
+  return diffs
+}
+
+const isJsonContainer = (v: unknown): v is object => typeof v === 'object' && v !== null
+
+/** Differing scalar leaves of two JSON values of one shape (`null` = keys, arity or container shape differ). */
+function jsonLeafDiffs(a: unknown, b: unknown): number | null {
+  const stack: [unknown, unknown][] = [[a, b]]
+  let diffs = 0
+  while (stack.length > 0) {
+    const [x, y] = stack.pop()!
+    if (!isJsonContainer(x) || !isJsonContainer(y)) {
+      if (isJsonContainer(x) || isJsonContainer(y)) return null
+      if (x !== y) diffs += 1
+      continue
+    }
+    if (Array.isArray(x) !== Array.isArray(y)) return null
+    const [kx, ky] = [Object.keys(x).sort(), Object.keys(y).sort()]
+    if (kx.length !== ky.length || kx.some((k, i) => k !== ky[i])) return null
+    for (const k of kx)
+      stack.push([(x as Record<string, unknown>)[k], (y as Record<string, unknown>)[k]])
+  }
+  return diffs
+}
+
+/** Differing values of two raw request bodies: equal text, one-reading JSON leaves, else urlencoded pairs. */
+function bodyValueDiffs(a: string, b: string): number | null {
+  if (a === b) return 0
+  const [ja, jb] = [parseWireJsonText(a), parseWireJsonText(b)]
+  if (ja.kind === 'unique' && jb.kind === 'unique') return jsonLeafDiffs(ja.value, jb.value)
+  if (ja.kind !== 'invalid_or_truncated' || jb.kind !== 'invalid_or_truncated') return null
+  return pairValueDiffs(sortedPairs(a), sortedPairs(b))
+}
+
+/**
+ * Target-selecting header parity: every non-credential, non-volatile header ({@link nonCredHeadersMatch}) apart from
+ * RFC 9110 §12 content negotiation, which picks a representation of the target and never another target. A body's
+ * `content-type` still binds (it frames how the body plane reads).
+ */
+function targetHeadersMatch(a: SealedRequestPlanes, b: SealedRequestPlanes): boolean {
+  const framed = Boolean(a.body) || Boolean(b.body)
+  const plane = ({ headers }: SealedRequestPlanes): HeaderPlane => {
+    const kept = Object.entries(headers!.requestHeaders).filter(([k]) => {
+      const lk = k.trim().toLowerCase()
+      return !isContentNegotiationHeader(lk) || (framed && lk === 'content-type')
+    })
+    return { ...headers!, requestHeaders: Object.fromEntries(kept) }
+  }
+  return nonCredHeadersMatch(plane(a), plane(b))
+}
+
+/** The request-target's path (query dropped). */
+const pathOf = (pathAndQuery: string): string => pathAndQuery.split('?', 1)[0]!
+
+/**
+ * c60-4198fac91a / c60-c02f9f85c1: the one control / twin / readback pairing check. The control reads the probe's own
+ * target on EVERY sealed request plane (origin, method, path, query, non-credential non-volatile headers such as an
+ * org / tenant selector, body), apart from the one value `varied` admits. A route, template or family match alone
+ * never binds: a selector header, query key or body field can address another object behind one route. Any
+ * unobserved plane on either side fails closed. Pure and synchronous.
+ */
+export function sameTargetExceptValue(
+  probe: SealedRequestPlanes,
+  control: SealedRequestPlanes,
+  varied: ControlVariation,
+): boolean {
+  const planes = [probe, control]
+  const anyOp = varied.kind === 'any_operation'
+  if (planes.some(p => p.pathAndQuery === null || p.method === null || p.headers === null))
+    return false
+  if (!anyOp && planes.some(p => p.body === null)) return false
+  const [po, co] = [normalizeHttpOrigin(probe.origin), normalizeHttpOrigin(control.origin)]
+  if (po === null || po !== co) return false
+  const sameMethod = probe.method!.trim().toUpperCase() === control.method!.trim().toUpperCase()
+  if (!anyOp && !sameMethod) return false
+  if (pathOf(probe.pathAndQuery!) !== pathOf(control.pathAndQuery!)) return false
+  if (!targetHeadersMatch(probe, control)) return false
+  const queryDiffs = pairValueDiffs(sortedQuery(probe.pathAndQuery!), sortedQuery(control.pathAndQuery!))
+  if (queryDiffs === null) return false
+  if (anyOp) return queryDiffs === 0
+  const bodyDiffs = bodyValueDiffs(probe.body!, control.body!)
+  if (bodyDiffs === null) return false
+  switch (varied.kind) {
+    case 'none':
+      return queryDiffs + bodyDiffs === 0
+    case 'one_value':
+      return queryDiffs + bodyDiffs <= 1
+    default:
+      return assertNeverVariation(varied)
+  }
+}
+
+function assertNeverVariation(v: never): never {
+  throw new TypeError(`unknown control variation ${JSON.stringify(v)}`)
 }
