@@ -10,7 +10,8 @@
  * `5xx` / `429` jitter (`burst_arm_unstable`). PGT-E4: the release takes one host order tick strictly before any arm's
  * send stamp, recorded per round with the barrier's recorded arms (`burstReleasesOf`), so a causal race producer cites
  * a host-attested barrier (never a model claim). The socket-level last-byte H1 barrier (`executeSynchronizedBurst`)
- * needs the broker send seam and is not on this path yet.
+ * needs the broker send seam and is not on this path yet. Two arms never carry one persona's valid step-up code: it is
+ * good for one request, so the second arm would have to leave a time step later.
  */
 import { TARGET_LOAD_POLICY_HARD_CEILINGS } from '../../run-safety-budgets.ts'
 import { releaseRoundQuiesce, roundQuiesceLeaseOf, type ProveHostCore } from './prove-host-core.ts'
@@ -81,6 +82,18 @@ export async function dispatchBurst(
   for (const arm of arms) {
     prepared.push(await prepareExchange(core, state, arm.persona, arm.req, false))
   }
+  const factorPersonas = prepared.flatMap(p =>
+    p.secrets.kind === 'carried' ? p.secrets.factorPersonas : [],
+  )
+  const shared = factorPersonas.find((persona, i) => factorPersonas.indexOf(persona) !== i)
+  if (shared !== undefined) {
+    core.onCounter?.('coding_prove.sync.factor_shared')
+    throw syncFailure(
+      `two arms carry the valid stepUpFactor code of "${shared}", which one request may send per time step; send it ` +
+        'from one arm (no arm was released)',
+      'sandbox_api_misuse',
+    )
+  }
   const signal = prepared[0]!.signal
   // Explore holds its own exclusive lease for the burst window only; a proof round's lease outlives the burst.
   const ordinal = (burstOrdinalByRound.get(state) ?? 0) + 1
@@ -99,6 +112,9 @@ export async function dispatchBurst(
     }
     core.onCounter?.('coding_prove.burst.released')
     core.onCounter?.('coding_prove.burst.arms', prepared.length)
+    // Every factor code is drawn before the release: a step spent since its arm was prepared refuses the whole barrier
+    // here, and no released arm waits for a code.
+    for (const p of prepared) if (p.secrets.kind === 'carried') p.secrets.draw()
     // The release barrier: every send starts here, in this one synchronous turn. Each arm re-enters the exclusive lease,
     // so the broker admits the live arms together on bounded token debt instead of pacing them 1/rps apart (which would
     // serialize the race at the target and read as a false `parallel_within_limit`).

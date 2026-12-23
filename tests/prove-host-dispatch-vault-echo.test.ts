@@ -1,6 +1,6 @@
 /**
  * Rung-1 (<5s, $0) seam pin for `recordPreparedExchange` (pmr-4eb5021e76e4): a hop that carried a host-substituted
- * `user.secret()` vault value (`vaultSecrets.kind === 'substituted'`) records the LABELED request form AND masks every
+ * `user.secret()` vault value (`secrets.kind === 'carried'`) records the LABELED request form AND masks every
  * echo of the substituted value out of the recorded response headers, body and parsed JSON, so neither the round
  * ledger (`state.exchanges`) nor the script-visible frame ever holds the plaintext. A hop with no substitution keeps
  * its response byte-exact. A hop carrying a mint handle of another round (stale) is refused with zero hops sent, while
@@ -77,13 +77,21 @@ test('a substituted vault value echoed by the target is masked out of the record
   // The wire form carries the raw vault value; the round must record only the labeled form.
   const prepared = {
     ...plain,
-    resolvedBody: JSON.stringify({ password: VAULT_VALUE }),
-    vaultSecrets: {
-      kind: 'substituted' as const,
-      labeledHeaders: plain.resolvedHeaders,
-      labeledBody,
-      slots: 1,
-      masks: [{ placeholder: LABEL, value: VAULT_VALUE }],
+    secrets: {
+      kind: 'carried' as const,
+      factorPersonas: [],
+      carriesFactor: false,
+      draw: () => ({
+        headers: plain.resolvedHeaders,
+        body: JSON.stringify({ password: VAULT_VALUE }),
+        secrets: {
+          kind: 'substituted' as const,
+          labeledHeaders: plain.resolvedHeaders,
+          labeledBody,
+          slots: 1,
+          masks: [{ placeholder: LABEL, value: VAULT_VALUE }],
+        },
+      }),
     },
   }
   const recorded = await dispatchPreparedExchange(h.core, h.state, prepared)

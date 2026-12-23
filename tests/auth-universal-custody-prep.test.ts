@@ -855,6 +855,7 @@ test('browser login on a single-page identifier+password form sends exactly one 
       vendorRoutes: { kind: 'none' },
     },
     { issuedOn: () => [], withdraw: () => {} },
+    { kind: 'no_run' },
     undefined,
     null,
     false,

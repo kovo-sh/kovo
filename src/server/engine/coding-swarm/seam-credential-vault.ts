@@ -5,7 +5,8 @@
  *  - `vaultSecret`        -> the persona record's credential slot (`personaVaultSlotValue`); absent persona / slot =>
  *                            `null`, which the handshake turns into misuse naming only the persona + slot.
  *  - `stepUpFactorCode`   -> the persona's enrolled TOTP code (or a same-format decoy) at call time (a derived code once
- *                            per time step and run, else `step_spent`); no seed => `null`.
+ *                            per time step, sender and run, else `step_spent`); no seed => `null`. A sender the vault
+ *                            does not hold as another persona (a sign-in generation, a host ride) counts as the owner.
  *  - `personaLoginOrigins`-> the persona's allowlisted + login origins inside the run scope (substitution scope).
  *  - `loginPersona`       -> ONE fresh upstream login through the broker's isolated-session mint, keyed exactly as the
  *                            generation's hops (persona + upstream-login handle + caller assignment) resolve it, so the
@@ -18,7 +19,11 @@
  * `mint_unconfirmed` (never a denial), `wire_auth_denied` (the minted read itself was auth-denied) or `mint_fault`.
  */
 import { roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
-import { dispatchFactorCode } from '../../boundary/auth/factor-custody.ts'
+import {
+  dispatchFactorCode,
+  OWNER_SENDER,
+  type FactorSender,
+} from '../../boundary/auth/factor-custody.ts'
 import {
   personaVaultOrigins,
   personaVaultSlotValue,
@@ -111,9 +116,17 @@ export function seamCredentialVaultPort(
       const record = vault.get(persona)
       return record === undefined ? null : personaVaultSlotValue(record, slot)
     },
-    stepUpFactorCode: (persona, validity) => {
+    stepUpFactorCode: (persona, ask) => {
       const record = vault.get(persona)
-      return record === undefined ? null : dispatchFactorCode(runId, record, validity, Date.now())
+      if (record === undefined) return null
+      const other = ask.sender.kind === 'persona' ? vault.get(ask.sender.persona) : undefined
+      const sender: FactorSender =
+        ask.sender.kind !== 'persona'
+          ? ask.sender
+          : other === undefined || other.id === record.id
+            ? OWNER_SENDER
+            : { kind: 'persona', persona: other.id }
+      return dispatchFactorCode(runId, record, { ...ask, sender }, Date.now())
     },
     personaLoginOrigins: persona => {
       const record = vault.get(persona)

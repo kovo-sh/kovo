@@ -12,13 +12,17 @@ import { test, type TestContext } from 'node:test'
 import {
   disposeRunFactorSteps,
   dispatchFactorCode,
+  OWNER_SENDER,
+  type FactorValidity,
 } from '../src/server/boundary/auth/factor-custody.ts'
-import { generateTotp } from '../src/server/boundary/auth/persona-auth.ts'
 import { personaVaultSlotValue } from '../src/server/boundary/custody/vault-persona-slots.ts'
 import { createSecretNeedleBuilder } from '../src/server/boundary/custody/vault-secret-needles.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
+import { totpCodeAt } from './helpers/totp-code.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
+const draw = (validity: FactorValidity) =>
+  ({ validity, sender: OWNER_SENDER, mode: 'draw' }) as const
 const SEED = 'JBSWY3DPEHPK3PXP'
 const ALICE_SESSION = 'alice-session-5b1f09c2'
 
@@ -43,8 +47,7 @@ const personaWith = (totpSeed: string | undefined): ResolvedPersona => ({
 })
 
 /** Codes of the seed the loopback app accepts: the current RFC 6238 step and one either side. */
-const accepted = (): string[] =>
-  [-30_000, 0, 30_000].map(d => generateTotp(SEED, { atMs: Date.now() + d }))
+const accepted = (): string[] => [-30_000, 0, 30_000].map(d => totpCodeAt(SEED, Date.now() + d))
 
 /** A loopback app whose `POST /api/notes` wants alice's session and a valid code; it echoes the code it was sent. */
 async function stepUpApp(t: TestContext, enrolled: boolean, onAnswered: () => void = () => {}) {
@@ -301,35 +304,34 @@ test('a second code in one time step waits for the next step when the round has 
     for (let i = 0; i < 2; i += 1)
       console.log('SENT ' + (await alice.fetch('/api/notes', { method: 'POST', json: { otp } })).status)`)
   assert.deepEqual(out.consoleLines, ['SENT 200', 'SENT 200'], JSON.stringify(out))
-  const [first, second] = [Date.now() - STEP_MS, Date.now()].map(atMs =>
-    generateTotp(SEED, { atMs }),
-  )
+  const [first, second] = [Date.now() - STEP_MS, Date.now()].map(atMs => totpCodeAt(SEED, atMs))
   assert.deepEqual(app.codes, [first, second])
 })
 
 test('dispatchFactorCode: derived is the RFC 6238 code; a decoy misses every nearby step; no seed is no factor', () => {
   const atMs = 1_111_111_109_000
-  const code = generateTotp(SEED, { atMs })
-  assert.deepEqual(dispatchFactorCode('run-rfc', personaWith(SEED), 'derived', atMs), {
+  const code = totpCodeAt(SEED, atMs)
+  assert.deepEqual(dispatchFactorCode('run-rfc', personaWith(SEED), draw('derived'), atMs), {
     kind: 'code',
     code,
+    validUntilMs: 1_111_111_110_000,
   })
-  const near = new Set([-2, -1, 0, 1, 2].map(i => generateTotp(SEED, { atMs: atMs + i * 30_000 })))
+  const near = new Set([-2, -1, 0, 1, 2].map(i => totpCodeAt(SEED, atMs + i * 30_000)))
   for (let i = 0; i < 50; i += 1) {
-    const decoy = dispatchFactorCode('run-rfc', personaWith(SEED), 'decoy', atMs)
+    const decoy = dispatchFactorCode('run-rfc', personaWith(SEED), draw('decoy'), atMs)
     assert.ok(decoy?.kind === 'code')
     assert.match(decoy.code, /^\d{6}$/)
     assert.ok(!near.has(decoy.code))
   }
   for (const seed of [undefined, '', 'bad seed!'])
     for (const validity of ['derived', 'decoy'] as const)
-      assert.equal(dispatchFactorCode('run-rfc', personaWith(seed), validity, atMs), null)
+      assert.equal(dispatchFactorCode('run-rfc', personaWith(seed), draw(validity), atMs), null)
 })
 
 test('dispatchFactorCode: a time step is spent once per run and persona, across persona record clones', () => {
   const step = 40_000_000 * STEP_MS
   const ask = (runId: string, id: string, atMs: number) =>
-    dispatchFactorCode(runId, { ...personaWith(SEED), id }, 'derived', atMs)
+    dispatchFactorCode(runId, { ...personaWith(SEED), id }, draw('derived'), atMs)
   assert.equal(ask('run-a', 'alice', step + 1_000)?.kind, 'code')
   assert.deepEqual(ask('run-a', 'alice', step + 12_000), {
     kind: 'step_spent',

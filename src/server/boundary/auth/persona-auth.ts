@@ -56,7 +56,6 @@ export {
   type PersonaSessionRegistration,
   type PlaywrightFormBrowserLike,
 } from './persona-auth-types.ts'
-export { generateTotp, normalizeTotpSeed } from './persona-auth-login.ts'
 export { isHostInScope, isOriginInScope } from './persona-auth-cookies.ts'
 export { PersonaSessionCloneImpl, PersonaSessionPool, personaPoolKey } from './persona-auth-pool.ts'
 export { launchDefaultChromium } from './persona-auth-browser.ts'
@@ -328,6 +327,7 @@ export class PersonaAuthManager extends PersonaAuthManagerBase {
             storage, projectId, persona: r.persona, identifier: r.email, custody: this.custody,
             onWithdrawn: (handle, session) => void this.sessions.rotate(handle, session, runId),
           }),
+          runId === undefined ? { kind: 'no_run' } : { kind: 'run', runId },
           r.signal, r.tenantId, r.persist, r.afterSignIn,
         ),
       authenticateJson: r =>

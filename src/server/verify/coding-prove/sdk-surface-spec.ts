@@ -243,7 +243,8 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
     doc:
       "One-time code of `persona`'s enrolled TOTP factor, computed by the host when the request is sent; `decoy: true` = " +
       'a wrong code of the same format. Send the handle as the whole code field (header, JSON or form body, `page.fill`; ' +
-      "never the URL) on the persona's own origins. Throws `no_host_factor_atom` when the host holds no factor for it.",
+      "never the URL) on the persona's own origins. Throws `no_host_factor_atom` when the host holds no factor for it. " +
+      'Valid and wrong answers are plain exchanges: the host records no contrast between them.',
   },
   browserExecNonce: {
     opts: NO_OPTS,

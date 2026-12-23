@@ -14,13 +14,13 @@ import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { type DeclarativeReplaySpec, declarativeReplaySpecSchema } from '../src/replay-spec.ts'
 import {
-  generateTotp,
-  normalizeTotpSeed,
   PersonaAuthError,
   PersonaAuthManager,
   PersonaSessionPool,
   type PlaywrightFormBrowserLike,
 } from '../src/server/boundary/auth/persona-auth.ts'
+import { parseTotpSeed } from '../src/server/boundary/auth/totp.ts'
+import { totpCodeAt } from './helpers/totp-code.ts'
 import {
   buildPersonaHeader,
   createProjectPersona,
@@ -467,9 +467,9 @@ describe('v6-auth', () => {
     assert.ok(otpFill, 'OTP field must be filled from the TOTP seed')
     const now = Date.now()
     const validCodes = new Set([
-      generateTotp(seed, { atMs: now }),
-      generateTotp(seed, { atMs: now - 30_000 }),
-      generateTotp(seed, { atMs: now + 30_000 }),
+      totpCodeAt(seed, now),
+      totpCodeAt(seed, now - 30_000),
+      totpCodeAt(seed, now + 30_000),
     ])
     assert.ok(validCodes.has(otpFill!.value), `generated TOTP ${otpFill!.value} must be accepted`)
     assert.equal(seed.length, 16)
@@ -492,11 +492,10 @@ describe('v6-auth', () => {
   test('TOTP generation follows RFC 6238 and accepts otpauth URIs', () => {
     // RFC 6238 SHA-1 test vector: ASCII "12345678901234567890" base32.
     const seed = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ'
-    assert.equal(generateTotp(seed, { digits: 8, atMs: 59_000 }), '94287082')
-    assert.equal(generateTotp(seed, { digits: 8, atMs: 1_111_111_109_000 }), '07081804')
-    assert.ok(normalizeTotpSeed(`otpauth://totp/Kovo:test?secret=${seed}&issuer=Kovo`))
-    assert.equal(normalizeTotpSeed('not a base32 secret!'), null)
-    assert.throws(() => generateTotp('bad seed!'), (err: unknown) => err instanceof PersonaAuthError)
+    assert.equal(totpCodeAt(`otpauth://totp/Kovo:test?secret=${seed}&digits=8`, 59_000), '94287082')
+    assert.equal(totpCodeAt(`otpauth://totp/Kovo:test?secret=${seed}&digits=8`, 1_111_111_109_000), '07081804')
+    assert.ok(parseTotpSeed(`otpauth://totp/Kovo:test?secret=${seed}&issuer=Kovo`))
+    assert.equal(parseTotpSeed('not a base32 secret!'), null)
   })
 
   test('challenges are vendor-agnostic: challenge-named app routes are never aborted; a blocked submit fails closed', async t => {

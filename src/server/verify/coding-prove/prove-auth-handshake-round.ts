@@ -302,9 +302,9 @@ export function openRoundAuthHandshake(
       core.credentialVault.kind === 'bound'
         ? core.credentialVault.vaultSecret(persona, slot)
         : null,
-    stepUpFactorCode: (persona, validity) =>
+    stepUpFactorCode: (persona, ask) =>
       core.credentialVault.kind === 'bound'
-        ? core.credentialVault.stepUpFactorCode(persona, validity)
+        ? core.credentialVault.stepUpFactorCode(persona, ask)
         : null,
     bindWireValue: value => core.bindWireValue(value),
     onCounter: (name, n) => core.onCounter?.(name, n),
