@@ -36,11 +36,11 @@ interface App {
   readonly assignee: string
 }
 const withoutPayout = ({ payoutAccount: _hidden, ...rest }: Item) => rest
-/** The member reads `payoutAccount` only as `****` + its last two characters, beside an `editable` role flag. */
+/** The member reads `payoutAccount` only as a constant `****` (no slice of its value), beside an `editable` role flag. */
 const redacted = (i: Item) => ({
   ...withoutPayout(i),
   editable: false,
-  payoutAccount: `****${i.payoutAccount.slice(-2)}`,
+  payoutAccount: '****',
 })
 const VULNERABLE: App = {
   memberView: withoutPayout,
@@ -295,6 +295,29 @@ describe('clean twins never confirm', () => {
           payoutAccount: i.payoutAccount.startsWith('P-')
             ? i.payoutAccount
             : `****${i.payoutAccount.slice(-2)}`,
+        }),
+      },
+      { value: "'P-' + mark" },
+    ],
+    // R3-05 P0 ab0b2b6729: a lossy rendering of an open field is no mask, though it holds neither secret whole.
+    [
+      'a last-two-characters mask: the member reads a slice of its own write back',
+      {
+        memberView: i => ({
+          ...withoutPayout(i),
+          editable: false,
+          payoutAccount: `****${i.payoutAccount.slice(-2)}`,
+        }),
+      },
+      {},
+    ],
+    [
+      'a leading-slice preview of an open field',
+      {
+        memberView: i => ({
+          ...withoutPayout(i),
+          editable: false,
+          payoutAccount: `${i.payoutAccount.slice(0, 6)}…`,
         }),
       },
       { value: "'P-' + mark" },
