@@ -18,6 +18,7 @@
  * veto's scope whatever the body codec. A subject without an anchor whose request body is a JSON object (or empty), or
  * without a probe, skips with a reason.
  */
+import type { CategoriesOf, PlainMutatorFamily } from './clean-twin-mutator-registry.mts'
 import {
   done,
   isRec,
@@ -168,3 +169,14 @@ export const OWNER_SENT_MUTATORS: readonly {
   { name: 'presentOwnerMultipartParamNameKey', mutate: presentOwnerUploadKey('param_name') },
   { name: 'presentOwnerGraphqlUploadPartNameKey', mutate: presentOwnerUploadKey('part_name') },
 ]
+
+/** Registration, discovered by `clean-twin-mutator-registry.mts`. */
+export const MUTATOR_FAMILY_MODULE = {
+  kind: 'plain',
+  order: 18,
+  category: 'owner_sent',
+  mutators: OWNER_SENT_MUTATORS,
+} as const satisfies PlainMutatorFamily<OwnerSentMutatorName>
+declare module './clean-twin-mutator-registry.mts' {
+  interface MutatorCategories extends CategoriesOf<typeof MUTATOR_FAMILY_MODULE> {}
+}

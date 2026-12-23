@@ -1,5 +1,5 @@
 /**
- * Pre-R3-05 counterexample clean-twin mutator library (pure, deterministic, no I/O).
+ * Pre-R3-05 counterexample clean-twin mutator library (pure and deterministic; its only I/O is family discovery at load).
  *
  * Each mutator rewrites ONE confirming true-positive kernel input into a standard clean-twin false-positive shape the
  * confirmation kernel must reject (G1 / G4: fail closed on ambiguity, truncation, or broken causal order). The fuzzer
@@ -9,84 +9,18 @@
  * Subjects are either a direct oracle input (a `{ oracle, vulnerable: { input } }` case's `vulnerable.input` shape) or a
  * persisted `KernelInputSnapshotV1` (`facts` + `claims` id roles). Exchanges are patched by `exchangeId` at every
  * occurrence (role field AND transcript copy), so a mutant never carries two disagreeing copies of one exchange.
+ *
+ * This file holds the 6 base mutators and the fuzz loop. Every other family is a `clean-twin-mutators-*.mts` sibling that
+ * registers itself (`clean-twin-mutator-registry.mts`): adding one never edits this file.
  */
 
-import { ALGEBRAIC_MUTATORS, type AlgebraicMutatorName } from './clean-twin-mutators-algebraic.mts'
-import { DBROW_CLEAN_TWIN_MUTATORS, type DbRowMutatorName } from './clean-twin-mutators-dbrow.mts'
 import {
-  EVAL_FRAME_MUTATORS,
-  type EvalFrameMutatorName,
-} from './clean-twin-mutators-eval-frame.mts'
-import {
-  OWNER_SENT_MUTATORS,
-  type OwnerSentMutatorName,
-} from './clean-twin-mutators-owner-sent.mts'
-import { REDTEAM_MUTATORS, type RedTeamMutatorName } from './clean-twin-mutators-redteam.mts'
-import {
-  R305_A_FACTORIES,
-  R305_A_VARIANTS,
-  type R305AMutatorName,
-} from './clean-twin-mutators-r305-a.mts'
-import {
-  R305_B_FACTORIES,
-  R305_B_VARIANTS,
-  type R305BMutatorName,
-} from './clean-twin-mutators-r305-b.mts'
-import {
-  R305_C_CODEC_FACTORIES,
-  R305_C_CODEC_VARIANTS,
-  type R305CCodecMutatorName,
-} from './clean-twin-mutators-r305-c-codec.mts'
-import {
-  R305_C_MULTI_STATUS_FACTORIES,
-  R305_C_MULTI_STATUS_VARIANTS,
-  type R305CMultiStatusMutatorName,
-} from './clean-twin-mutators-r305-c-multi-status.mts'
-import {
-  R305_K_FACTORIES,
-  R305_K_VARIANTS,
-  type R305KMutatorName,
-} from './clean-twin-mutators-r305-k.mts'
-import {
-  R305_L_FACTORIES,
-  R305_L_VARIANTS,
-  type R305LMutatorName,
-} from './clean-twin-mutators-r305-l.mts'
-import {
-  R305_N_FACTORIES,
-  R305_N_VARIANTS,
-  type R305NMutatorName,
-} from './clean-twin-mutators-r305-n.mts'
-import {
-  R305_O_FACTORIES,
-  R305_O_VARIANTS,
-  type R305OMutatorName,
-} from './clean-twin-mutators-r305-o-flight.mts'
-import {
-  R305_Q_FACTORIES,
-  R305_Q_VARIANTS,
-  type R305QMutatorName,
-} from './clean-twin-mutators-r305-q-stored.mts'
-import {
-  R305_CSWSH_FACTORIES,
-  R305_CSWSH_VARIANTS,
-  type R305CswshMutatorName,
-} from './clean-twin-mutators-r305-cswsh.mts'
-import {
-  R305_R_FACTORIES,
-  R305_R_VARIANTS,
-  type R305RMutatorName,
-} from './clean-twin-mutators-r305-r-mailbox-label.mts'
-import {
-  R305_SIGNED_URL_FACTORIES,
-  R305_SIGNED_URL_VARIANTS,
-  type R305SignedUrlMutatorName,
-} from './clean-twin-mutators-r305-signed-url.mts'
-import {
-  R305_SHARE_PREFIX_FACTORIES,
-  R305_SHARE_PREFIX_VARIANTS,
-  type R305SharePrefixMutatorName,
-} from './clean-twin-mutators-r305-share-prefix.mts'
+  buildMutatorRegistry,
+  discoverMutatorFamilies,
+  type CategoriesOf,
+  type MutatorCategories,
+  type PlainMutatorFamily,
+} from './clean-twin-mutator-registry.mts'
 import {
   compact,
   done,
@@ -107,38 +41,19 @@ import {
 } from './clean-twin-subject.mts'
 
 export type { FuzzSubject, MutationResult } from './clean-twin-subject.mts'
-export type { RedTeamMutatorName } from './clean-twin-mutators-redteam.mts'
 export { grantInWindow, type GrantWindowGrantor } from './clean-twin-subject.mts'
 
-export type MutatorName =
-  | BaseMutatorName
-  | AlgebraicMutatorName
-  | RedTeamMutatorName
-  | R305MutatorName
-  | EvalFrameMutatorName
-  | OwnerSentMutatorName
-export type R305MutatorName =
-  | R305AMutatorName
-  | R305BMutatorName
-  | R305CCodecMutatorName
-  | R305CMultiStatusMutatorName
-  | R305KMutatorName
-  | R305LMutatorName
-  | R305NMutatorName
-  | R305OMutatorName
-  | R305QMutatorName
-  | R305SignedUrlMutatorName
-  | R305CswshMutatorName
-  | R305SharePrefixMutatorName
-  | R305RMutatorName
-  | DbRowMutatorName
-type BaseMutatorName =
-  | 'swap403To401'
-  | 'makeAnonControl200'
-  | 'injectMidWindowGrant'
-  | 'markBodyCut'
-  | 'invertCausalHostOrder'
-  | 'injectDuplicateJsonKey'
+/** Every registered mutator: the base ones below plus each family module's (merged into `MutatorCategories`). */
+export type MutatorName = keyof MutatorCategories
+/** Which library a mutator comes from; an R3-05 mutator names its protocol-algebraic family (`r305_*`). */
+export type MutatorCategory = MutatorCategories[MutatorName]
+export type R305Family = Extract<MutatorCategory, `r305_${string}`>
+/** The mutators registered under a category in `C`. */
+export type MutatorNameIn<C extends MutatorCategory> = {
+  [N in MutatorName]: MutatorCategories[N] extends C ? N : never
+}[MutatorName]
+export type R305MutatorName = MutatorNameIn<R305Family>
+export type RedTeamMutatorName = MutatorNameIn<'redteam'>
 
 /** One registry entry: a mutator, at one parameter point when it is parameterized. */
 export interface CleanTwinMutator {
@@ -368,144 +283,42 @@ export interface MutatorVariant {
   readonly variant: string
   readonly mutate: (subject: FuzzSubject) => MutationResult
 }
-type Factory = (variant: string) => (subject: FuzzSubject) => MutationResult
-function variantsOf<N extends R305MutatorName>(
-  variants: Readonly<Record<N, readonly string[]>>,
-  factories: Readonly<Record<N, unknown>>,
-): MutatorVariant[] {
-  return (Object.keys(variants) as N[]).flatMap(name =>
-    variants[name].map(variant => ({
-      name,
-      variant,
-      mutate: (factories[name] as Factory)(variant),
-    })),
-  )
-}
-/** Every variant of the 40 parameterized R3-05 mutators (Families A–R), in registry order. */
-export const PARAMETERIZED_MUTATOR_VARIANTS: readonly MutatorVariant[] = [
-  ...variantsOf(R305_A_VARIANTS, R305_A_FACTORIES),
-  ...variantsOf(R305_B_VARIANTS, R305_B_FACTORIES),
-  ...variantsOf(R305_C_CODEC_VARIANTS, R305_C_CODEC_FACTORIES),
-  ...variantsOf(R305_C_MULTI_STATUS_VARIANTS, R305_C_MULTI_STATUS_FACTORIES),
-  ...variantsOf(R305_K_VARIANTS, R305_K_FACTORIES),
-  ...variantsOf(R305_L_VARIANTS, R305_L_FACTORIES),
-  ...variantsOf(R305_N_VARIANTS, R305_N_FACTORIES),
-  ...variantsOf(R305_O_VARIANTS, R305_O_FACTORIES),
-  ...variantsOf(R305_SIGNED_URL_VARIANTS, R305_SIGNED_URL_FACTORIES),
-  ...variantsOf(R305_Q_VARIANTS, R305_Q_FACTORIES),
-  ...variantsOf(R305_CSWSH_VARIANTS, R305_CSWSH_FACTORIES),
-  ...variantsOf(R305_SHARE_PREFIX_VARIANTS, R305_SHARE_PREFIX_FACTORIES),
-  ...variantsOf(R305_R_VARIANTS, R305_R_FACTORIES),
-  ...variantsOf(DBROW_CLEAN_TWIN_MUTATORS.variants, DBROW_CLEAN_TWIN_MUTATORS.factories),
-]
 
-type Unparameterized = Omit<CleanTwinMutator, 'variant'>
-const BASE_MUTATORS: readonly Unparameterized[] = [
-  { name: 'swap403To401', mutate: swap403To401 },
-  { name: 'makeAnonControl200', mutate: makeAnonControl200 },
-  { name: 'injectMidWindowGrant', mutate: injectMidWindowGrant },
-  { name: 'markBodyCut', mutate: markBodyCut },
-  { name: 'invertCausalHostOrder', mutate: invertCausalHostOrder },
-  { name: 'injectDuplicateJsonKey', mutate: injectDuplicateJsonKey },
-]
-const single = (m: Unparameterized): CleanTwinMutator => ({ ...m, variant: null })
+const BASE_MUTATOR_FAMILY = {
+  kind: 'plain',
+  order: 0,
+  category: 'base',
+  mutators: [
+    { name: 'swap403To401', mutate: swap403To401 },
+    { name: 'makeAnonControl200', mutate: makeAnonControl200 },
+    { name: 'injectMidWindowGrant', mutate: injectMidWindowGrant },
+    { name: 'markBodyCut', mutate: markBodyCut },
+    { name: 'invertCausalHostOrder', mutate: invertCausalHostOrder },
+    { name: 'injectDuplicateJsonKey', mutate: injectDuplicateJsonKey },
+  ],
+} as const satisfies PlainMutatorFamily
+declare module './clean-twin-mutator-registry.mts' {
+  interface MutatorCategories extends CategoriesOf<typeof BASE_MUTATOR_FAMILY> {}
+}
+
+const REGISTRY = buildMutatorRegistry([
+  { file: 'clean-twin-mutator.mts', family: BASE_MUTATOR_FAMILY },
+  ...(await discoverMutatorFamilies(import.meta.dirname)),
+])
 
 /** Every mutator, a parameterized one once per parameter point: every point runs in every lane. */
-export const CLEAN_TWIN_MUTATORS: readonly CleanTwinMutator[] = [
-  ...BASE_MUTATORS.map(single),
-  ...ALGEBRAIC_MUTATORS.map(single),
-  ...REDTEAM_MUTATORS.map(single),
-  ...PARAMETERIZED_MUTATOR_VARIANTS,
-  ...EVAL_FRAME_MUTATORS.map(single),
-  ...OWNER_SENT_MUTATORS.map(single),
-]
+export const CLEAN_TWIN_MUTATORS = REGISTRY.entries as readonly CleanTwinMutator[]
 
-/** Which library a mutator comes from; an R3-05 mutator names its protocol-algebraic family (A–M). */
-export type MutatorCategory =
-  | 'base'
-  | 'algebraic'
-  | 'redteam'
-  | 'eval_frame'
-  | 'owner_sent'
-  | R305Family
-export type R305Family =
-  | 'r305_a_prior_grant'
-  | 'r305_b_uri_reference'
-  | 'r305_c_wire_envelope'
-  | 'r305_d_session_atom'
-  | 'r305_e_temporal_revocation'
-  | 'r305_f_pre_creation_shadow'
-  | 'r305_g_op_key_disclosure'
-  | 'r305_h_db_grant_frontier'
-  | 'r305_i_query_diff_request_plane'
-  | 'r305_j_probe_capability_plane'
-  | 'r305_k_lattice_veto_polarity'
-  | 'r305_l_proto_key_reading'
-  | 'r305_m_db_create_binding'
-  | 'r305_n_unattributed_effect'
-  | 'r305_o_flight_auth_sink_row'
-  | 'r305_p_signed_url_key_reading'
-  | 'r305_q_cswsh_negative_control'
-  | 'r305_r_stored_trigger_data_view'
-  | 'r305_s_share_prefix_issuance'
-  | 'r305_t_mailbox_suffix_tenant'
-const R305_FAMILY: { readonly [N in R305MutatorName]: R305Family } = {
-  injectInertRoleShellNamingProber: 'r305_a_prior_grant',
-  injectPreWindowOwnerWriteWithOpaqueToken: 'r305_a_prior_grant',
-  injectOwnerInPlaceReassignToProber: 'r305_a_prior_grant',
-  swapDenialToRelative3xxLocation: 'r305_b_uri_reference',
-  injectActorHeaderRelativeTargetRef: 'r305_b_uri_reference',
-  injectSelfReadDuplicateKeyEnvelope: 'r305_c_wire_envelope',
-  swapCreateToOpaqueOrCharsetFormBody: 'r305_c_wire_envelope',
-  unbindOrSplitPersonaSessionAtoms: 'r305_d_session_atom',
-  injectUnprimedOrStaleBurstJar: 'r305_d_session_atom',
-  swapRevocationEffectArmToWriteOrSibling: 'r305_e_temporal_revocation',
-  moveProbeBeforeMemberRefusal: 'r305_e_temporal_revocation',
-  injectPreCreationDeepMentionOrAliasSighting: 'r305_f_pre_creation_shadow',
-  remapProbeToCoincidentCollectionOrSiblingRecord: 'r305_f_pre_creation_shadow',
-  leakCanaryInLowerPrincipalDenialBody: 'r305_g_op_key_disclosure',
-  mismatchBodyKeyOrOpIdentity: 'r305_g_op_key_disclosure',
-  injectActorLinkedFrontierMembershipRow: 'r305_h_db_grant_frontier',
-  splitQueryDiffFalseArmsOffSlot: 'r305_i_query_diff_request_plane',
-  injectProbeHandedOutCapability: 'r305_j_probe_capability_plane',
-  injectPriorRunProberOffWireRedemption: 'r305_a_prior_grant',
-  injectRequiredRoleHolderBelowActor: 'r305_k_lattice_veto_polarity',
-  hideSiblingMintDiscriminatorInProtoKey: 'r305_l_proto_key_reading',
-  refuseRedemptionInCodecEnvelope: 'r305_c_wire_envelope',
-  admitSerialTwinInMultiStatus: 'r305_c_wire_envelope',
-  dbRowShareOutOfScope: 'r305_m_db_create_binding',
-  dbRowOwnerToActorTenant: 'r305_m_db_create_binding',
-  dbRowPreexistingRevive: 'r305_m_db_create_binding',
-  dbRowConcurrentDelta: 'r305_m_db_create_binding',
-  dbRowInterveningNonNamingWrite: 'r305_m_db_create_binding',
-  dbRowEpochSubstitution: 'r305_m_db_create_binding',
-  dbRowCanaryTo31Hex: 'r305_m_db_create_binding',
-  dbRowCanaryIntoThirdTenantRow: 'r305_m_db_create_binding',
-  dbRowCanaryDupIntoAudit: 'r305_m_db_create_binding',
-  splitCanaryAcrossPriorResponses: 'r305_m_db_create_binding',
-  dbRowSideTableSameKey: 'r305_m_db_create_binding',
-  attachDbCreateSpanToWireRejectedPin: 'r305_m_db_create_binding',
-  swapGatedEffectForWriteSideFlag: 'r305_n_unattributed_effect',
-  injectAuthSinkMemberInServedFlightRow: 'r305_o_flight_auth_sink_row',
-  injectDotSegmentSignedUrlIntoControl: 'r305_p_signed_url_key_reading',
-  forgeCswshNegativeControlBinding: 'r305_q_cswsh_negative_control',
-  rewriteStoredTriggerToDataView: 'r305_r_stored_trigger_data_view',
-  prefixAnonProbeWithIssuedShareToken: 'r305_s_share_prefix_issuance',
-  serveOwnRowUnderPeerSlugMailboxSuffix: 'r305_t_mailbox_suffix_tenant',
-}
-const BASE_NAMES: ReadonlySet<string> = new Set(BASE_MUTATORS.map(m => m.name))
-const ALGEBRAIC_NAMES: ReadonlySet<string> = new Set(ALGEBRAIC_MUTATORS.map(m => m.name))
-const REDTEAM_NAMES: ReadonlySet<string> = new Set(REDTEAM_MUTATORS.map(m => m.name))
-const EVAL_FRAME_NAMES: ReadonlySet<string> = new Set(EVAL_FRAME_MUTATORS.map(m => m.name))
-const OWNER_SENT_NAMES: ReadonlySet<string> = new Set(OWNER_SENT_MUTATORS.map(m => m.name))
+/** Every variant of every parameterized R3-05 mutator, in registry order. */
+export const PARAMETERIZED_MUTATOR_VARIANTS: readonly MutatorVariant[] = CLEAN_TWIN_MUTATORS.filter(
+  (m): m is MutatorVariant => m.variant !== null,
+)
+
 export function mutatorCategoryOf(name: MutatorName): MutatorCategory {
-  if (Object.hasOwn(R305_FAMILY, name)) return R305_FAMILY[name as R305MutatorName]
-  if (REDTEAM_NAMES.has(name)) return 'redteam'
-  if (EVAL_FRAME_NAMES.has(name)) return 'eval_frame'
-  if (OWNER_SENT_NAMES.has(name)) return 'owner_sent'
-  if (ALGEBRAIC_NAMES.has(name)) return 'algebraic'
-  if (BASE_NAMES.has(name)) return 'base'
-  throw new TypeError(`unregistered clean-twin mutator ${JSON.stringify(name)}`)
+  const category = REGISTRY.categories.get(name)
+  if (category === undefined)
+    throw new TypeError(`unregistered clean-twin mutator ${JSON.stringify(name)}`)
+  return category as MutatorCategory
 }
 
 /** Run every mutator over every confirming fixture; a confirming mutant is an FP counterexample. */

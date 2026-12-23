@@ -12,6 +12,7 @@
  *   - `signed_2xx_control`: the 2xx control of `key_traversal` now grants the probe's own (collapsed) directory.
  * Every mutant must reject: the control arm carries an ambiguous signed URL (`signed_url_ambiguous_key`).
  */
+import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
 import {
   done,
   isRec,
@@ -93,4 +94,18 @@ export const R305_SIGNED_URL_FACTORIES: {
   readonly [N in R305SignedUrlMutatorName]: (v: V<N>) => Mutate
 } = {
   injectDotSegmentSignedUrlIntoControl,
+}
+
+/** Registration, discovered by `clean-twin-mutator-registry.mts`. */
+export const MUTATOR_FAMILY_MODULE = {
+  kind: 'parameterized',
+  order: 11,
+  variants: R305_SIGNED_URL_VARIANTS,
+  factories: R305_SIGNED_URL_FACTORIES,
+  families: {
+    injectDotSegmentSignedUrlIntoControl: 'r305_p_signed_url_key_reading',
+  },
+} as const satisfies ParameterizedMutatorFamily<R305SignedUrlMutatorName>
+declare module './clean-twin-mutator-registry.mts' {
+  interface MutatorCategories extends CategoriesOf<typeof MUTATOR_FAMILY_MODULE> {}
 }

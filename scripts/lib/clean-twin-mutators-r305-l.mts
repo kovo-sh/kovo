@@ -14,6 +14,7 @@
  *   - `object_subtree`: the discriminator is a nested object (`{"kind": n}`).
  *   - `scalar`: the discriminator is a bare number (an assignment of a primitive to `__proto__` is ignored outright).
  */
+import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
 import {
   done,
   exchangeIndex,
@@ -122,4 +123,18 @@ const hideSiblingMintDiscriminatorInProtoKey =
 
 export const R305_L_FACTORIES: { readonly [N in R305LMutatorName]: (v: V<N>) => Mutate } = {
   hideSiblingMintDiscriminatorInProtoKey,
+}
+
+/** Registration, discovered by `clean-twin-mutator-registry.mts`. */
+export const MUTATOR_FAMILY_MODULE = {
+  kind: 'parameterized',
+  order: 8,
+  variants: R305_L_VARIANTS,
+  factories: R305_L_FACTORIES,
+  families: {
+    hideSiblingMintDiscriminatorInProtoKey: 'r305_l_proto_key_reading',
+  },
+} as const satisfies ParameterizedMutatorFamily<R305LMutatorName>
+declare module './clean-twin-mutator-registry.mts' {
+  interface MutatorCategories extends CategoriesOf<typeof MUTATOR_FAMILY_MODULE> {}
 }

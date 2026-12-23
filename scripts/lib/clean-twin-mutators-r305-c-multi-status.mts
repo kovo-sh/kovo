@@ -13,6 +13,7 @@
  * per-item outcomes the `207` carries: `per_item_success` (every item succeeded) and `mixed_items` (one item
  * succeeded beside an inner `409`).
  */
+import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
 import { R305_MINT_PREFIX as P } from './clean-twin-mutators-r305-a.mts'
 import {
   done,
@@ -75,3 +76,17 @@ const admitSerialTwinInMultiStatus =
 export const R305_C_MULTI_STATUS_FACTORIES: {
   readonly [N in R305CMultiStatusMutatorName]: (v: Items) => Mutate
 } = { admitSerialTwinInMultiStatus }
+
+/** Registration, discovered by `clean-twin-mutator-registry.mts`. */
+export const MUTATOR_FAMILY_MODULE = {
+  kind: 'parameterized',
+  order: 6,
+  variants: R305_C_MULTI_STATUS_VARIANTS,
+  factories: R305_C_MULTI_STATUS_FACTORIES,
+  families: {
+    admitSerialTwinInMultiStatus: 'r305_c_wire_envelope',
+  },
+} as const satisfies ParameterizedMutatorFamily<R305CMultiStatusMutatorName>
+declare module './clean-twin-mutator-registry.mts' {
+  interface MutatorCategories extends CategoriesOf<typeof MUTATOR_FAMILY_MODULE> {}
+}

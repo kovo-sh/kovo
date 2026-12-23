@@ -15,6 +15,7 @@
  *   - `owner_write_after_issuance`: the owner's write lands (`201`), but only after the token was issued.
  * Every mutant must reject: the probe presents a capability the owner was issued (`unauth_capability_provenance_unproven`).
  */
+import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
 import { R305_MINT_PREFIX as P } from './clean-twin-mutators-r305-a.mts'
 import {
   credentialOf,
@@ -130,4 +131,18 @@ export const R305_SHARE_PREFIX_FACTORIES: {
   readonly [N in R305SharePrefixMutatorName]: (v: V) => Mutate
 } = {
   prefixAnonProbeWithIssuedShareToken,
+}
+
+/** Registration, discovered by `clean-twin-mutator-registry.mts`. */
+export const MUTATOR_FAMILY_MODULE = {
+  kind: 'parameterized',
+  order: 14,
+  variants: R305_SHARE_PREFIX_VARIANTS,
+  factories: R305_SHARE_PREFIX_FACTORIES,
+  families: {
+    prefixAnonProbeWithIssuedShareToken: 'r305_s_share_prefix_issuance',
+  },
+} as const satisfies ParameterizedMutatorFamily<R305SharePrefixMutatorName>
+declare module './clean-twin-mutator-registry.mts' {
+  interface MutatorCategories extends CategoriesOf<typeof MUTATOR_FAMILY_MODULE> {}
 }

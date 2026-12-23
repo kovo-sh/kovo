@@ -1,6 +1,5 @@
 /**
- * The 19 parameterized R3-05 P0 clean-twin mutators (Families A–J: `scripts/lib/clean-twin-mutators-r305-a.mts`,
- * `scripts/lib/clean-twin-mutators-r305-b.mts`, registered in `scripts/lib/clean-twin-mutator.mts`) and the
+ * The parameterized R3-05 P0 clean-twin mutators (`scripts/lib/clean-twin-mutators-r305-*.mts`, auto-discovered) and the
  * TP-to-clean-twin monotonicity sweep + auto-shrinker (`scripts/lib/clean-twin-monotonicity.mts`).
  *
  * - Meta-tests on synthetic shape fixtures: every mutator (and every `PARAMETERIZED_MUTATOR_VARIANTS` point) applies,
@@ -20,7 +19,8 @@ import {
   type FuzzSubject,
   type FuzzVerdict,
   type MutatorName,
-  type R305MutatorName,
+  type MutatorNameIn,
+  type R305Family,
 } from '../scripts/lib/clean-twin-mutator.mts'
 import {
   applyChain,
@@ -39,14 +39,6 @@ import {
   MODEL_EVALUATORS,
 } from '../scripts/lib/clean-twin-corpus-seeds.mts'
 import { R305_MINT_PREFIX as P } from '../scripts/lib/clean-twin-mutators-r305-a.mts'
-import type { DbRowMutatorName } from '../scripts/lib/clean-twin-mutators-dbrow.mts'
-import type { R305NMutatorName } from '../scripts/lib/clean-twin-mutators-r305-n.mts'
-import type { R305OMutatorName } from '../scripts/lib/clean-twin-mutators-r305-o-flight.mts'
-import type { R305QMutatorName } from '../scripts/lib/clean-twin-mutators-r305-q-stored.mts'
-import type { R305SignedUrlMutatorName } from '../scripts/lib/clean-twin-mutators-r305-signed-url.mts'
-import type { R305CswshMutatorName } from '../scripts/lib/clean-twin-mutators-r305-cswsh.mts'
-import type { R305SharePrefixMutatorName } from '../scripts/lib/clean-twin-mutators-r305-share-prefix.mts'
-import type { R305RMutatorName } from '../scripts/lib/clean-twin-mutators-r305-r-mailbox-label.mts'
 
 /**
  * Families A–L, the synthetic-shape meta-tests' scope. Family M (the 12 DB-plane owner-create arms) needs a sealed
@@ -59,29 +51,23 @@ import type { R305RMutatorName } from '../scripts/lib/clean-twin-mutators-r305-r
  * CWE-306 `tenancy_canary` read (`tests/missing-authentication-unauth-tokens-share-prefix-mutator.test.ts`); Family T
  * needs a confirming proof-receipt corpus TP (`tests/oracle-invariants-2-mailbox-label-tenant.test.ts`).
  */
-type ShapeMutatorName = Exclude<
-  R305MutatorName,
-  | DbRowMutatorName
-  | R305NMutatorName
-  | R305OMutatorName
-  | R305QMutatorName
-  | R305SignedUrlMutatorName
-  | R305CswshMutatorName
-  | R305SharePrefixMutatorName
-  | R305RMutatorName
->
-const SEEDED_FAMILIES: ReadonlySet<string> = new Set([
-  'r305_m_db_create_binding',
-  'r305_n_unattributed_effect',
-  'r305_o_flight_auth_sink_row',
-  'r305_p_signed_url_key_reading',
-  'r305_q_cswsh_negative_control',
-  'r305_r_stored_trigger_data_view',
-  'r305_s_share_prefix_issuance',
-  'r305_t_mailbox_suffix_tenant',
-])
-const SHAPE_POINTS = PARAMETERIZED_MUTATOR_VARIANTS.filter(
-  v => !SEEDED_FAMILIES.has(mutatorCategoryOf(v.name)),
+const SHAPE_FAMILIES = [
+  'r305_a_prior_grant',
+  'r305_b_uri_reference',
+  'r305_c_wire_envelope',
+  'r305_d_session_atom',
+  'r305_e_temporal_revocation',
+  'r305_f_pre_creation_shadow',
+  'r305_g_op_key_disclosure',
+  'r305_h_db_grant_frontier',
+  'r305_i_query_diff_request_plane',
+  'r305_j_probe_capability_plane',
+  'r305_k_lattice_veto_polarity',
+  'r305_l_proto_key_reading',
+] as const satisfies readonly R305Family[]
+type ShapeMutatorName = MutatorNameIn<(typeof SHAPE_FAMILIES)[number]>
+const SHAPE_POINTS = PARAMETERIZED_MUTATOR_VARIANTS.filter(v =>
+  (SHAPE_FAMILIES as readonly string[]).includes(mutatorCategoryOf(v.name)),
 )
 
 const CANARY = 'kovo_tc_r305_victim_0123456789abcdef'
@@ -610,18 +596,18 @@ const appliesTo = (mutate: (s: FuzzSubject) => { applied: boolean }) =>
   fixtures.filter(f => mutate(f.subject).applied).map(f => f.fixture)
 
 describe('R3-05 P0 mutators (meta-test against mock kernels)', () => {
-  test('23 Family A–L shape mutators register (27 -> 50, + 12 Family M -> 62) with distinct names', () => {
-    const names = (ms: readonly { readonly name: MutatorName }[]) => new Set(ms.map(m => m.name))
-    assert.equal(names(R305).size, 23)
-    assert.equal(names(CLEAN_TWIN_MUTATORS).size, 27 + 23 + 12 + 4 + 1 + 1 + 1 + 1 + 1 + 1 + 1)
+  test('every Family A–L shape mutator registers under its family and has a signal', () => {
+    const names = new Set(R305.map(m => m.name))
+    assert.ok(names.size >= 23, `only ${names.size} Family A–L mutators`)
     assert.deepEqual(R305, SHAPE_POINTS, 'every parameter point is its own registry entry')
     assert.deepEqual(
       [...new Set(SHAPE_POINTS.map(v => v.name))].sort(),
       Object.keys(SIGNALS).sort(),
     )
-    const families = new Set(R305.map(m => mutatorCategoryOf(m.name)))
-    assert.equal(families.size, 12)
-    for (const f of families) assert.ok(f.startsWith('r305_'), f)
+    assert.deepEqual(
+      [...new Set(R305.map(m => mutatorCategoryOf(m.name)))].sort(),
+      [...SHAPE_FAMILIES].sort(),
+    )
     assert.equal(mutatorCategoryOf('swap403To401'), 'base')
     assert.equal(mutatorCategoryOf('dropNegativeControlArm'), 'algebraic')
     assert.equal(mutatorCategoryOf('revokeEffect401To403'), 'redteam')

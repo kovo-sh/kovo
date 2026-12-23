@@ -18,6 +18,7 @@
  * Space 2 (adjacent pairs, CSPRNG orientations, balanced, never globally alternating) no data view matches the drawn
  * orientations deterministically.
  */
+import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
 import { unicodeTokens } from '../../src/server/core/text/unicode-tokens.ts'
 import {
   done,
@@ -115,4 +116,18 @@ const rewriteStoredTriggerToDataView =
 /** Per-variant rewrite factories of Family R. */
 export const R305_Q_FACTORIES: { readonly [N in R305QMutatorName]: (v: V<N>) => Mutate } = {
   rewriteStoredTriggerToDataView,
+}
+
+/** Registration, discovered by `clean-twin-mutator-registry.mts`. */
+export const MUTATOR_FAMILY_MODULE = {
+  kind: 'parameterized',
+  order: 12,
+  variants: R305_Q_VARIANTS,
+  factories: R305_Q_FACTORIES,
+  families: {
+    rewriteStoredTriggerToDataView: 'r305_r_stored_trigger_data_view',
+  },
+} as const satisfies ParameterizedMutatorFamily<R305QMutatorName>
+declare module './clean-twin-mutator-registry.mts' {
+  interface MutatorCategories extends CategoriesOf<typeof MUTATOR_FAMILY_MODULE> {}
 }

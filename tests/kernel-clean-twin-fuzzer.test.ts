@@ -3,8 +3,8 @@
  * `scripts/lib/clean-twin-mutator.mts`, dispatcher pre-check in `scripts/lib/kernel-clean-twin-precheck.mts`).
  *
  * - Meta-tests: on a synthetic TP (both the direct oracle-input and the KIS `facts` + `claims` shape) every one of the
- *   16 core mutators (6 base + 10 algebraic) applies, a signal-aware mock kernel rejects every mutant, and a mock kernel
- *   blind to exactly one mutator's signal is caught by exactly that mutator (so no mutator is a vacuous pass). The 11
+ *   core mutators (base + algebraic) applies, a signal-aware mock kernel rejects every mutant, and a mock kernel
+ *   blind to exactly one mutator's signal is caught by exactly that mutator (so no mutator is a vacuous pass). The
  *   red-team mutators get the same contract over synthetic shape fixtures (DB row bracket capsule, relational oracle
  *   input with a field-scope claim, credential-free write, query-differential pairs, revocation witness).
  * - Full-run CLI `main(argv, io)` (`scripts/kernel-clean-twin-scenario-fuzzer.mts`) in-process: seeds from the active
@@ -35,6 +35,7 @@ import { fileURLToPath } from 'node:url'
 
 import {
   CLEAN_TWIN_MUTATORS,
+  mutatorCategoryOf,
   mutatorLabel,
   PARAMETERIZED_MUTATOR_VARIANTS,
   fuzzCleanTwins,
@@ -43,7 +44,7 @@ import {
   type MutationResult,
   type MutatorName,
 } from '../scripts/lib/clean-twin-mutator.mts'
-import type { R305MutatorName, RedTeamMutatorName } from '../scripts/lib/clean-twin-mutator.mts'
+import type { MutatorNameIn, RedTeamMutatorName } from '../scripts/lib/clean-twin-mutator.mts'
 import {
   cleanTwinFuzzPrecheck,
   CLEAN_TWIN_FUZZER_REL,
@@ -175,15 +176,7 @@ const keyCount = (s: FuzzSubject, id: string, key: string): number =>
   Math.max(0, ...byId(s, id).map(x => String(x.responseBody).split(`"${key}":`).length - 1))
 const DOWNGRADED = 'kovo_tc_fuzz_victim_ghijklmnopqrstu'
 
-type CoreMutatorName = Exclude<
-  MutatorName,
-  | RedTeamMutatorName
-  | R305MutatorName
-  | 'frameAlgebraicEvalSlotLeaf'
-  | 'presentOwnerMultipartFilenameKey'
-  | 'presentOwnerMultipartParamNameKey'
-  | 'presentOwnerGraphqlUploadPartNameKey'
->
+type CoreMutatorName = MutatorNameIn<'base' | 'algebraic'>
 type Signals<N extends MutatorName> = Readonly<Record<N, (s: FuzzSubject) => boolean>>
 
 /** The FP signal each core mutator plants (pairwise distinct); a sound kernel rejects on any of them. */
@@ -229,25 +222,24 @@ const mockKernelOf =
     return { confirmed: true, rejectedBy: null }
   }
 const mockKernel = mockKernelOf(SIGNALS)
-const CORE = CLEAN_TWIN_MUTATORS.filter(m => m.name in SIGNALS)
+const CORE = CLEAN_TWIN_MUTATORS.filter(m =>
+  ['base', 'algebraic'].includes(mutatorCategoryOf(m.name)),
+)
 
 describe('clean-twin mutators (meta-test against mock kernels)', () => {
   for (const [label, subject] of [
     ['oracle input', ORACLE_SUBJECT],
     ['KIS snapshot', KIS_SUBJECT],
   ] as const) {
-    test(`${label}: all 16 core mutators apply and a signal-aware kernel rejects every mutant`, () => {
+    test(`${label}: every core mutator applies and a signal-aware kernel rejects every mutant`, () => {
       // Every parameter point is an entry of its own, never folded into its mutator's first applicable one.
       assert.deepEqual(
         CLEAN_TWIN_MUTATORS.filter(m => m.variant !== null),
         PARAMETERIZED_MUTATOR_VARIANTS,
       )
       assert.equal(new Set(CLEAN_TWIN_MUTATORS.map(mutatorLabel)).size, CLEAN_TWIN_MUTATORS.length)
-      assert.equal(
-        new Set(CLEAN_TWIN_MUTATORS.map(m => m.name)).size,
-        16 + 11 + 23 + 12 + 4 + 1 + 1 + 1 + 1 + 1 + 1 + 1,
-      )
-      assert.equal(CORE.length, 16)
+      assert.ok(CORE.length >= 16, `only ${CORE.length} core mutators`)
+      assert.deepEqual(CORE.map(m => m.name).sort(), Object.keys(SIGNALS).sort())
       for (const m of CORE) {
         const r = m.mutate(subject)
         assert.equal(r.applied, true, `${m.name}: ${r.applied ? '' : r.reason}`)
@@ -260,7 +252,7 @@ describe('clean-twin mutators (meta-test against mock kernels)', () => {
       }
       assert.equal(mockKernel(null)(subject).confirmed, true, 'the unmutated TP must confirm')
       const report = fuzzCleanTwins([{ fixture: label, subject }], mockKernel(null), CORE)
-      assert.equal(report.appliedCount, 16)
+      assert.equal(report.appliedCount, CORE.length)
       assert.deepEqual(report.counterexamples, [])
     })
     test(`${label}: a kernel blind to one signal is caught by exactly that mutator`, () => {
@@ -521,12 +513,12 @@ const APPLIES_TO: Readonly<Record<RedTeamMutatorName, readonly (keyof typeof RT_
   revokeEffect401To403: ['RT_REV'],
 }
 const redTeamKernel = mockKernelOf(REDTEAM_SIGNALS)
-const REDTEAM = CLEAN_TWIN_MUTATORS.filter(m => m.name in REDTEAM_SIGNALS)
+const REDTEAM = CLEAN_TWIN_MUTATORS.filter(m => mutatorCategoryOf(m.name) === 'redteam')
 const rtFixtures = Object.entries(RT_FIXTURES).map(([fixture, subject]) => ({ fixture, subject }))
 
 describe('red-team clean-twin mutators (meta-test against mock kernels)', () => {
-  test('each of the 11 applies exactly to its shape fixtures, plants its signal, and skips the rest', () => {
-    assert.equal(REDTEAM.length, 11)
+  test('each one applies exactly to its shape fixtures, plants its signal, and skips the rest', () => {
+    assert.deepEqual(REDTEAM.map(m => m.name).sort(), Object.keys(REDTEAM_SIGNALS).sort())
     for (const m of REDTEAM) {
       for (const { fixture, subject } of rtFixtures) {
         const r = m.mutate(subject)

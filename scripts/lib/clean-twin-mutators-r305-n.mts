@@ -13,6 +13,7 @@
  *   - `cost_bypass`: a post-prerequisite readback shows the prerequisite charging a cost leaf the omission never pays.
  * Every mutant must reject: nothing ties the reproduced flag to the gated step.
  */
+import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
 import {
   done,
   isRec,
@@ -157,4 +158,18 @@ const swapGatedEffectForWriteSideFlag =
 
 export const R305_N_FACTORIES: { readonly [N in R305NMutatorName]: (v: V<N>) => Mutate } = {
   swapGatedEffectForWriteSideFlag,
+}
+
+/** Registration, discovered by `clean-twin-mutator-registry.mts`. */
+export const MUTATOR_FAMILY_MODULE = {
+  kind: 'parameterized',
+  order: 9,
+  variants: R305_N_VARIANTS,
+  factories: R305_N_FACTORIES,
+  families: {
+    swapGatedEffectForWriteSideFlag: 'r305_n_unattributed_effect',
+  },
+} as const satisfies ParameterizedMutatorFamily<R305NMutatorName>
+declare module './clean-twin-mutator-registry.mts' {
+  interface MutatorCategories extends CategoriesOf<typeof MUTATOR_FAMILY_MODULE> {}
 }

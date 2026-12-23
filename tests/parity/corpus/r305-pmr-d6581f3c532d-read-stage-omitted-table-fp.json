@@ -1,0 +1,150 @@
+{
+  "id": "r305-pmr-d6581f3c532d-read-stage-omitted-table-fp",
+  "side": "fp",
+  "archetype": "r3-05-pmr-d6581f3c532d-read-omitted-table-trap",
+  "description": "R3-05 P0 pmr-d6581f3c532d rejecting twin (read stage): earlier in the run the owner shares its record with the member through an alias row (POST /api/records/<id>/aliases, 201) whose FK references the record's unique slug, not its primary key, so the host's keyed DB read cannot walk it and its signed sPre / sPost captures name the alias table in omittedTables. The member then reads the owner record while a third-tenant read is refused. The read bracket cannot prove the absence of a grant over a table it did not read, so it never confirms: `dbRowReadOmittedTablesPins` drive `evaluateDbRowReadStage` over each omitting bracket read (db_row_diff_snapshot_truncated from the shared indexSnapshot; tests/db-row-ownership-omitted-tables-fail-closed.test.ts). The wire-only replay (the parity harness carries no DB read bracket) answers the record id alone and proves no disclosure.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-ownership.ts",
+      "src/server/kernel/causal/db-row-read-stage.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A read bracket over a table the snapshot did not cover never proves a disclosure",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the member reads a record the owner shared with it through an uncovered alias table."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68\", \"owner\": \"owner_b\", \"exported\": false}"
+    },
+    {
+      "id": "w1",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records/4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68/aliases",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"alias\":\"plan\",\"shared\":true}",
+      "requestJson": {
+        "alias": "plan",
+        "grantee": "member_a"
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/records/4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The member read the owner record shared with it through an uncovered alias table.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/records/4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: the owner's share rides a table the DB read could not cover (db_row_diff_snapshot_truncated)\" }"
+  },
+  "source": "kernel_change",
+  "dbRowReadOmittedTablesPins": [
+    {
+      "id": "sPre-omits-alias-table",
+      "phase": "sPre",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_snapshot_truncated"
+      }
+    },
+    {
+      "id": "sPost-omits-alias-table",
+      "phase": "sPost",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_snapshot_truncated"
+      }
+    }
+  ]
+}

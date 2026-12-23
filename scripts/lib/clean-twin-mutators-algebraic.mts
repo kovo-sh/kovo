@@ -6,6 +6,7 @@
  * boundary is unproven (no negative control, an unauthenticated control, a non-host-entropy canary). An inapplicable
  * mutator skips with a reason; it never returns its input as a "mutant".
  */
+import type { CategoriesOf, PlainMutatorFamily } from './clean-twin-mutator-registry.mts'
 import {
   credentialOf,
   dropExchanges,
@@ -366,3 +367,14 @@ export const ALGEBRAIC_MUTATORS: readonly {
     mutate: injectSharedTemplateOrPublicThirdTenant,
   },
 ]
+
+/** Registration, discovered by `clean-twin-mutator-registry.mts`. */
+export const MUTATOR_FAMILY_MODULE = {
+  kind: 'plain',
+  order: 1,
+  category: 'algebraic',
+  mutators: ALGEBRAIC_MUTATORS,
+} as const satisfies PlainMutatorFamily<AlgebraicMutatorName>
+declare module './clean-twin-mutator-registry.mts' {
+  interface MutatorCategories extends CategoriesOf<typeof MUTATOR_FAMILY_MODULE> {}
+}

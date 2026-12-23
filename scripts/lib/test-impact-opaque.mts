@@ -192,6 +192,13 @@ export const DYNAMIC_IMPORT_RESOLUTIONS: Readonly<Record<string, DynamicImportRe
     files: /^scripts\/lib\/clean-twin-bmc-family-[^/]+\.mts$/,
     reason: 'loadBmcFamilies imports every bounded-model-checker family module it lists',
   },
+  'scripts/lib/clean-twin-mutator-registry.mts': {
+    kind: 'scope',
+    dirs: ['scripts/lib'],
+    files: /^scripts\/lib\/clean-twin-mutators-[^/]+\.mts$/,
+    reason:
+      'discoverMutatorFamilies imports every clean-twin-mutators-*.mts family module beside it',
+  },
   'scripts/serve.ts': {
     kind: 'modules',
     entries: ['src/server.ts', 'src/router.tsx'],
