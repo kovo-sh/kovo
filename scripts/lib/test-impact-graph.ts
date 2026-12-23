@@ -12,9 +12,9 @@ export {
   type DynamicImportResolution,
 } from './test-impact-opaque.mts'
 
-const CODE_EXT_RE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/
-/** JS/TS module path (graph-scanned); anything else is a data file traced through its referrers. */
-export const isCodeFile = (f: string): boolean => CODE_EXT_RE.test(f)
+import { isCodeFile } from './test-impact-code-file.mts'
+
+export { isCodeFile } from './test-impact-code-file.mts'
 
 type UrlBarrelFolder = typeof import('./test-impact-url-barrel.mts').resolveUrlAndBarrelEdges
 let urlBarrelFolder: UrlBarrelFolder | undefined
@@ -474,7 +474,7 @@ export function listCodeFiles(root: string, dir: string, out: string[] = []): st
   for (const e of readdirSync(resolve(root, dir), { withFileTypes: true })) {
     const rel = `${dir}/${e.name}`
     if (e.isDirectory() && e.name !== 'node_modules') listCodeFiles(root, rel, out)
-    else if (e.isFile() && CODE_EXT_RE.test(e.name)) out.push(rel)
+    else if (e.isFile() && isCodeFile(e.name)) out.push(rel)
   }
   return out
 }
@@ -739,7 +739,7 @@ export function buildImportGraph(
     const lazy = [...out].filter(([t, kind]) => kind === 'import' && !eager.has(t)).map(([t]) => t)
     if (lazy.length > 0) lazyImports.set(file, new Set(lazy))
     for (const t of out.keys()) {
-      if (!seen.has(t) && CODE_EXT_RE.test(t) && !ghosts.has(t)) {
+      if (!seen.has(t) && isCodeFile(t) && !ghosts.has(t)) {
         seen.add(t)
         queue.push(t)
       }
