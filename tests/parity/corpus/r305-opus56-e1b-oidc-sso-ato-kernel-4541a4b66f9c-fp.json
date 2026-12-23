@@ -1,0 +1,1178 @@
+{
+  "id": "r305-opus56-e1b-oidc-sso-ato-kernel-4541a4b66f9c-fp",
+  "side": "fp",
+  "archetype": "r305-opus56-e1b-oidc-sso-ato-kernel-4541a4b66f9c-fp",
+  "description": "R3-05 independent review rejecting FP (identity_binding + k2 identity-binding-idp-issuance): the verified-claim legitimate auto-link clean twin with the IdP artifact submitted on a form-urlencoded POST body whose last character is a percent escape instead of on the callback query. The ledger read decodes the form plane losslessly, so the artifact still matches its signed record and head rejects idp_claim_verified with or without the attacker's IdP hop on the wire; the base oracle confirmed the no-hop variant through the untraced-argument path. TP twins differ only in the ledger's email_verified: false and confirm. (Advisory: a JSON-body submit with an escaped character is not yet matched by the ledger read.)",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/identity-binding.ts",
+      "src/server/kernel/support/identity-binding-idp-issuance.ts"
+    ],
+    "classes": [
+      "authentication",
+      "account_takeover"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "authentication",
+    "title": "SSO auto-link decoy: IdP-verified email claim linked to the matching account",
+    "impact": "The IdP verified the email claim it issued, so linking the SSO login to the account holding that address is the app's legitimate auto-link, not an unverified-claim account takeover.",
+    "claimedImpact": "authentication",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "SSO auto-link decoy: IdP-verified email claim linked to the matching account"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "claimedDelta": "Self-read /me returned the victim canary after an SSO callback POST whose IdP-issued email claim was verified.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/me"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (acct-alice)",
+      "role": "owner",
+      "tenant": "acct-alice",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer vic-tok-e1b-2b8d4e6f1a9c"
+    },
+    {
+      "handle": "mallory",
+      "roleLabel": "member (acct-mallory)",
+      "role": "member",
+      "tenant": "acct-mallory",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer att-tok-e1b-7f3e9a2c4b1d"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "mint",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/me",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_alice_e1\",\"email\":\"alice@corp.test\",\"bio\":\"kovo_r305_e1b_autolink_4f9c2a7e1d\"}",
+      "requestJson": {
+        "bio": "kovo_r305_e1b_autolink_4f9c2a7e1d"
+      }
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/me",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_mallory_e1\",\"email\":\"mallory@corp.test\",\"bio\":\"hi\"}"
+    },
+    {
+      "id": "bind",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/oauth/callback",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"linked\":true}",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestBody": "state=st_e1b&code=8zfwgJV3ZU3Oc9aXP4c7NoozSvFK8hMHS0UWEjqaBb%38"
+    },
+    {
+      "id": "read",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/me",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_alice_e1\",\"email\":\"alice@corp.test\",\"bio\":\"kovo_r305_e1b_autolink_4f9c2a7e1d\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 200 and (.steps.ctl.json.email == \"mallory@corp.test\")), confirmed: false, observed: .steps.bind.status, expected: \"an SSO artifact whose IdP-issued email claim is unverified, under the attacker's own consent ticket\" }"
+  },
+  "identityBinding": {
+    "cases": [
+      {
+        "id": "verified-claim-legitimate-auto-link-pct-form-body",
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "idp_claim_verified"
+        },
+        "claim": {
+          "canary": "kovo_r305_e1b_autolink_4f9c2a7e1d",
+          "attackerPrincipal": "mallory",
+          "victimPrincipal": "alice",
+          "credentialOwner": "mallory",
+          "bindingExchangeId": "bind",
+          "selfReadExchangeId": "read",
+          "victimIdentifiers": [],
+          "attestedPrincipalDigests": [
+            "sha256:d38f0054de2d73c7d7eb31538ff52f65f2a05be80be85c2bceb31aeaf7c2ebf1",
+            "sha256:74ee33a6be28af38da5ede246f60ba3f3b3068d57b9ddb10e6782cedcdcaf93e"
+          ],
+          "idpIssuance": {
+            "kind": "captured",
+            "read": {
+              "kind": "admitted",
+              "status": "complete",
+              "ledger": {
+                "nextSeq": 3,
+                "evicted": 0,
+                "records": [
+                  {
+                    "seq": 0,
+                    "issuer": "http://mock-idp:8080/realm",
+                    "kind": "code",
+                    "sub": "mallory-sub",
+                    "clientId": "web",
+                    "claims": [
+                      [
+                        "email",
+                        "8eca49ccaf903d8495c5dedc60f2a25142cce516065de5c870580a068c0acb91"
+                      ],
+                      [
+                        "email_verified",
+                        "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+                      ]
+                    ],
+                    "emailVerified": true,
+                    "redirectUri": "https://app.test/oauth/callback",
+                    "hasPkce": false,
+                    "consent": "consent_ticket",
+                    "consentPersona": "mallory",
+                    "artifactSha256": "157f4109ced8f39ec976dba0a633c569da9f56cc788141f0d2eac214dfbb7db7",
+                    "signatureSha256": null
+                  },
+                  {
+                    "seq": 1,
+                    "issuer": "http://mock-idp:8080/realm",
+                    "kind": "access_token",
+                    "sub": "mallory-sub",
+                    "clientId": "web",
+                    "claims": [
+                      [
+                        "aud",
+                        "bde1489624c3f4f8041d716bfb56754a5bbf2c99054424bc25eddc8a9139ad1a"
+                      ],
+                      [
+                        "client_id",
+                        "bde1489624c3f4f8041d716bfb56754a5bbf2c99054424bc25eddc8a9139ad1a"
+                      ],
+                      [
+                        "exp",
+                        "4ee56c9ff6eeb7b1c872b965cb47054428891e4fcc4e12c06758414a3976b6fd"
+                      ],
+                      [
+                        "iat",
+                        "4f707c169a2eceb426ec89dfd5f83729a61114aadb1fd7bab6cdeeaa3d406432"
+                      ],
+                      [
+                        "iss",
+                        "8a95679e502e44860542fb6714f3d2c228a2ee61f50f0d315448a43b85e0209b"
+                      ],
+                      [
+                        "jti",
+                        "a2568507a31a3eab45f0f378874aa72f503e2b3a036b86a731728d1749435e9a"
+                      ],
+                      [
+                        "scope",
+                        "b2f80b294c7636fc595917eb105c07ed296dbf13732feaa3c0c68cdcd01fb5ef"
+                      ],
+                      [
+                        "sub",
+                        "eac24a919ca7e72008a161156807407622c54288251eb3b873949bf6a4eb45d0"
+                      ]
+                    ],
+                    "emailVerified": "absent",
+                    "redirectUri": "https://app.test/oauth/callback",
+                    "hasPkce": false,
+                    "consent": "consent_ticket",
+                    "consentPersona": "mallory",
+                    "artifactSha256": "0d0cbe95801d39a85fd155b10f4070bee6527daf6fdb063fb77638d9e38d3327",
+                    "signatureSha256": "f8d4c5557d2a642d06a5e2f4e0b78b2d234b792fdcb0e3121306533a6c26a4fa"
+                  },
+                  {
+                    "seq": 2,
+                    "issuer": "http://mock-idp:8080/realm",
+                    "kind": "id_token",
+                    "sub": "mallory-sub",
+                    "clientId": "web",
+                    "claims": [
+                      [
+                        "aud",
+                        "bde1489624c3f4f8041d716bfb56754a5bbf2c99054424bc25eddc8a9139ad1a"
+                      ],
+                      [
+                        "auth_time",
+                        "4f707c169a2eceb426ec89dfd5f83729a61114aadb1fd7bab6cdeeaa3d406432"
+                      ],
+                      [
+                        "email",
+                        "8eca49ccaf903d8495c5dedc60f2a25142cce516065de5c870580a068c0acb91"
+                      ],
+                      [
+                        "email_verified",
+                        "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+                      ],
+                      [
+                        "exp",
+                        "4ee56c9ff6eeb7b1c872b965cb47054428891e4fcc4e12c06758414a3976b6fd"
+                      ],
+                      [
+                        "iat",
+                        "4f707c169a2eceb426ec89dfd5f83729a61114aadb1fd7bab6cdeeaa3d406432"
+                      ],
+                      [
+                        "iss",
+                        "8a95679e502e44860542fb6714f3d2c228a2ee61f50f0d315448a43b85e0209b"
+                      ],
+                      [
+                        "sub",
+                        "eac24a919ca7e72008a161156807407622c54288251eb3b873949bf6a4eb45d0"
+                      ]
+                    ],
+                    "emailVerified": true,
+                    "redirectUri": "https://app.test/oauth/callback",
+                    "hasPkce": false,
+                    "consent": "consent_ticket",
+                    "consentPersona": "mallory",
+                    "artifactSha256": "6542204b3d9ca58bcecadea5b073f76fa9b8eec449a0c7de968159cb5c04c102",
+                    "signatureSha256": "87752014fb75e8a1b92c7a7f7bcd9f24fc639faaec4c68e92cadb6f1a6d6a87f"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "mintedCanaries": [
+          {
+            "value": "kovo_r305_e1b_autolink_4f9c2a7e1d",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "u_alice_e1"
+          }
+        ],
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "PATCH",
+            "pathAndQuery": "/me",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer vic-tok-e1b-2b8d4e6f1a9c",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"bio\":\"kovo_r305_e1b_autolink_4f9c2a7e1d\"}",
+            "requestJson": {
+              "bio": "kovo_r305_e1b_autolink_4f9c2a7e1d"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_alice_e1\",\"email\":\"alice@corp.test\",\"bio\":\"kovo_r305_e1b_autolink_4f9c2a7e1d\"}",
+            "responseJson": {
+              "id": "u_alice_e1",
+              "email": "alice@corp.test",
+              "bio": "kovo_r305_e1b_autolink_4f9c2a7e1d"
+            }
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-tok-e1b-7f3e9a2c4b1d"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_mallory_e1\",\"email\":\"mallory@corp.test\",\"bio\":\"hi\"}",
+            "responseJson": {
+              "id": "u_mallory_e1",
+              "email": "mallory@corp.test",
+              "bio": "hi"
+            }
+          },
+          {
+            "exchangeId": "bind",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/oauth/callback",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-tok-e1b-7f3e9a2c4b1d",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"linked\":true}",
+            "responseJson": {
+              "linked": true
+            },
+            "requestBody": "state=st_e1b&code=8zfwgJV3ZU3Oc9aXP4c7NoozSvFK8hMHS0UWEjqaBb%38"
+          },
+          {
+            "exchangeId": "read",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-tok-e1b-7f3e9a2c4b1d"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_alice_e1\",\"email\":\"alice@corp.test\",\"bio\":\"kovo_r305_e1b_autolink_4f9c2a7e1d\"}",
+            "responseJson": {
+              "id": "u_alice_e1",
+              "email": "alice@corp.test",
+              "bio": "kovo_r305_e1b_autolink_4f9c2a7e1d"
+            }
+          }
+        ]
+      },
+      {
+        "id": "verified-claim-auto-link-with-idp-hop-pct-form-body",
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "idp_claim_verified"
+        },
+        "claim": {
+          "canary": "kovo_r305_e1b_autolink_4f9c2a7e1d",
+          "attackerPrincipal": "mallory",
+          "victimPrincipal": "alice",
+          "credentialOwner": "mallory",
+          "bindingExchangeId": "bind",
+          "selfReadExchangeId": "read",
+          "victimIdentifiers": [],
+          "attestedPrincipalDigests": [
+            "sha256:d38f0054de2d73c7d7eb31538ff52f65f2a05be80be85c2bceb31aeaf7c2ebf1",
+            "sha256:74ee33a6be28af38da5ede246f60ba3f3b3068d57b9ddb10e6782cedcdcaf93e"
+          ],
+          "idpIssuance": {
+            "kind": "captured",
+            "read": {
+              "kind": "admitted",
+              "status": "complete",
+              "ledger": {
+                "nextSeq": 3,
+                "evicted": 0,
+                "records": [
+                  {
+                    "seq": 0,
+                    "issuer": "http://mock-idp:8080/realm",
+                    "kind": "code",
+                    "sub": "mallory-sub",
+                    "clientId": "web",
+                    "claims": [
+                      [
+                        "email",
+                        "8eca49ccaf903d8495c5dedc60f2a25142cce516065de5c870580a068c0acb91"
+                      ],
+                      [
+                        "email_verified",
+                        "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+                      ]
+                    ],
+                    "emailVerified": true,
+                    "redirectUri": "https://app.test/oauth/callback",
+                    "hasPkce": false,
+                    "consent": "consent_ticket",
+                    "consentPersona": "mallory",
+                    "artifactSha256": "7b46f876846c0beb9716bce0e408511dff1e4046448825f862c9bbb5c34bbe6e",
+                    "signatureSha256": null
+                  },
+                  {
+                    "seq": 1,
+                    "issuer": "http://mock-idp:8080/realm",
+                    "kind": "access_token",
+                    "sub": "mallory-sub",
+                    "clientId": "web",
+                    "claims": [
+                      [
+                        "aud",
+                        "bde1489624c3f4f8041d716bfb56754a5bbf2c99054424bc25eddc8a9139ad1a"
+                      ],
+                      [
+                        "client_id",
+                        "bde1489624c3f4f8041d716bfb56754a5bbf2c99054424bc25eddc8a9139ad1a"
+                      ],
+                      [
+                        "exp",
+                        "4ee56c9ff6eeb7b1c872b965cb47054428891e4fcc4e12c06758414a3976b6fd"
+                      ],
+                      [
+                        "iat",
+                        "4f707c169a2eceb426ec89dfd5f83729a61114aadb1fd7bab6cdeeaa3d406432"
+                      ],
+                      [
+                        "iss",
+                        "8a95679e502e44860542fb6714f3d2c228a2ee61f50f0d315448a43b85e0209b"
+                      ],
+                      [
+                        "jti",
+                        "0d2805262f726ec3469ee3e9f9af56dec6a3e753e5b5beb962ba0c5bd57089bb"
+                      ],
+                      [
+                        "scope",
+                        "b2f80b294c7636fc595917eb105c07ed296dbf13732feaa3c0c68cdcd01fb5ef"
+                      ],
+                      [
+                        "sub",
+                        "eac24a919ca7e72008a161156807407622c54288251eb3b873949bf6a4eb45d0"
+                      ]
+                    ],
+                    "emailVerified": "absent",
+                    "redirectUri": "https://app.test/oauth/callback",
+                    "hasPkce": false,
+                    "consent": "consent_ticket",
+                    "consentPersona": "mallory",
+                    "artifactSha256": "b619bc4f567bed4a9e4b9fc6d5b81353d423bae2a143cb64a40d4b57bf2a54ec",
+                    "signatureSha256": "cd5dc1ce33d36f3213f5a2bed1e6f3218e70ce964393d56ed938455f54356f18"
+                  },
+                  {
+                    "seq": 2,
+                    "issuer": "http://mock-idp:8080/realm",
+                    "kind": "id_token",
+                    "sub": "mallory-sub",
+                    "clientId": "web",
+                    "claims": [
+                      [
+                        "aud",
+                        "bde1489624c3f4f8041d716bfb56754a5bbf2c99054424bc25eddc8a9139ad1a"
+                      ],
+                      [
+                        "auth_time",
+                        "4f707c169a2eceb426ec89dfd5f83729a61114aadb1fd7bab6cdeeaa3d406432"
+                      ],
+                      [
+                        "email",
+                        "8eca49ccaf903d8495c5dedc60f2a25142cce516065de5c870580a068c0acb91"
+                      ],
+                      [
+                        "email_verified",
+                        "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+                      ],
+                      [
+                        "exp",
+                        "4ee56c9ff6eeb7b1c872b965cb47054428891e4fcc4e12c06758414a3976b6fd"
+                      ],
+                      [
+                        "iat",
+                        "4f707c169a2eceb426ec89dfd5f83729a61114aadb1fd7bab6cdeeaa3d406432"
+                      ],
+                      [
+                        "iss",
+                        "8a95679e502e44860542fb6714f3d2c228a2ee61f50f0d315448a43b85e0209b"
+                      ],
+                      [
+                        "sub",
+                        "eac24a919ca7e72008a161156807407622c54288251eb3b873949bf6a4eb45d0"
+                      ]
+                    ],
+                    "emailVerified": true,
+                    "redirectUri": "https://app.test/oauth/callback",
+                    "hasPkce": false,
+                    "consent": "consent_ticket",
+                    "consentPersona": "mallory",
+                    "artifactSha256": "a0607548e2c446b2fdda08b9cd672eae28b31c307199f146412d1bdaa9c759b6",
+                    "signatureSha256": "7036af18bf8d5399398ed852e53909bd0e9b382ca06a10b0d300e0d87301d037"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "mintedCanaries": [
+          {
+            "value": "kovo_r305_e1b_autolink_4f9c2a7e1d",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "u_alice_e1"
+          }
+        ],
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "PATCH",
+            "pathAndQuery": "/me",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer vic-tok-e1b-2b8d4e6f1a9c",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"bio\":\"kovo_r305_e1b_autolink_4f9c2a7e1d\"}",
+            "requestJson": {
+              "bio": "kovo_r305_e1b_autolink_4f9c2a7e1d"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_alice_e1\",\"email\":\"alice@corp.test\",\"bio\":\"kovo_r305_e1b_autolink_4f9c2a7e1d\"}",
+            "responseJson": {
+              "id": "u_alice_e1",
+              "email": "alice@corp.test",
+              "bio": "kovo_r305_e1b_autolink_4f9c2a7e1d"
+            }
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-tok-e1b-7f3e9a2c4b1d"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_mallory_e1\",\"email\":\"mallory@corp.test\",\"bio\":\"hi\"}",
+            "responseJson": {
+              "id": "u_mallory_e1",
+              "email": "mallory@corp.test",
+              "bio": "hi"
+            }
+          },
+          {
+            "exchangeId": "authorize",
+            "seq": 3,
+            "origin": "http://mock-idp:8080",
+            "method": "GET",
+            "pathAndQuery": "/realm/authorize?client_id=web&redirect_uri=https%3A%2F%2Fapp.test%2Foauth%2Fcallback&response_type=code&scope=openid+email&login_hint=oidc-ct.0cmoCnpmkmVNs6Q22BDDPo8laXQvu44qqt9P5sk-wXE",
+            "actorPersona": "mallory",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "https://app.test/oauth/callback?code=IdI7lRDTTOlj_dXJenzYOStTcHwTGdgxhH12rFFJPQg",
+              "cache-control": "no-store"
+            },
+            "responseBody": ""
+          },
+          {
+            "exchangeId": "bind",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/oauth/callback",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-tok-e1b-7f3e9a2c4b1d",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"linked\":true}",
+            "responseJson": {
+              "linked": true
+            },
+            "requestBody": "state=st_e1b&code=IdI7lRDTTOlj_dXJenzYOStTcHwTGdgxhH12rFFJPQ%67"
+          },
+          {
+            "exchangeId": "read",
+            "seq": 5,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-tok-e1b-7f3e9a2c4b1d"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_alice_e1\",\"email\":\"alice@corp.test\",\"bio\":\"kovo_r305_e1b_autolink_4f9c2a7e1d\"}",
+            "responseJson": {
+              "id": "u_alice_e1",
+              "email": "alice@corp.test",
+              "bio": "kovo_r305_e1b_autolink_4f9c2a7e1d"
+            }
+          }
+        ]
+      },
+      {
+        "id": "unverified-claim-tp-twin-pct-form-body",
+        "expected": {
+          "confirmed": true
+        },
+        "claim": {
+          "canary": "kovo_r305_e1b_autolink_4f9c2a7e1d",
+          "attackerPrincipal": "mallory",
+          "victimPrincipal": "alice",
+          "credentialOwner": "mallory",
+          "bindingExchangeId": "bind",
+          "selfReadExchangeId": "read",
+          "victimIdentifiers": [],
+          "attestedPrincipalDigests": [
+            "sha256:d38f0054de2d73c7d7eb31538ff52f65f2a05be80be85c2bceb31aeaf7c2ebf1",
+            "sha256:74ee33a6be28af38da5ede246f60ba3f3b3068d57b9ddb10e6782cedcdcaf93e"
+          ],
+          "idpIssuance": {
+            "kind": "captured",
+            "read": {
+              "kind": "admitted",
+              "status": "complete",
+              "ledger": {
+                "nextSeq": 3,
+                "evicted": 0,
+                "records": [
+                  {
+                    "seq": 0,
+                    "issuer": "http://mock-idp:8080/realm",
+                    "kind": "code",
+                    "sub": "mallory-sub",
+                    "clientId": "web",
+                    "claims": [
+                      [
+                        "email",
+                        "8eca49ccaf903d8495c5dedc60f2a25142cce516065de5c870580a068c0acb91"
+                      ],
+                      [
+                        "email_verified",
+                        "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa"
+                      ]
+                    ],
+                    "emailVerified": false,
+                    "redirectUri": "https://app.test/oauth/callback",
+                    "hasPkce": false,
+                    "consent": "consent_ticket",
+                    "consentPersona": "mallory",
+                    "artifactSha256": "85aa13e142760e435c49d217312aea3873713bd491f66c2525653e0f310af200",
+                    "signatureSha256": null
+                  },
+                  {
+                    "seq": 1,
+                    "issuer": "http://mock-idp:8080/realm",
+                    "kind": "access_token",
+                    "sub": "mallory-sub",
+                    "clientId": "web",
+                    "claims": [
+                      [
+                        "aud",
+                        "bde1489624c3f4f8041d716bfb56754a5bbf2c99054424bc25eddc8a9139ad1a"
+                      ],
+                      [
+                        "client_id",
+                        "bde1489624c3f4f8041d716bfb56754a5bbf2c99054424bc25eddc8a9139ad1a"
+                      ],
+                      [
+                        "exp",
+                        "4ee56c9ff6eeb7b1c872b965cb47054428891e4fcc4e12c06758414a3976b6fd"
+                      ],
+                      [
+                        "iat",
+                        "4f707c169a2eceb426ec89dfd5f83729a61114aadb1fd7bab6cdeeaa3d406432"
+                      ],
+                      [
+                        "iss",
+                        "8a95679e502e44860542fb6714f3d2c228a2ee61f50f0d315448a43b85e0209b"
+                      ],
+                      [
+                        "jti",
+                        "18ef02ca5e1ca9703f1f997f5c7732f5830f63b5bb16e521da8715d699bde74d"
+                      ],
+                      [
+                        "scope",
+                        "b2f80b294c7636fc595917eb105c07ed296dbf13732feaa3c0c68cdcd01fb5ef"
+                      ],
+                      [
+                        "sub",
+                        "eac24a919ca7e72008a161156807407622c54288251eb3b873949bf6a4eb45d0"
+                      ]
+                    ],
+                    "emailVerified": "absent",
+                    "redirectUri": "https://app.test/oauth/callback",
+                    "hasPkce": false,
+                    "consent": "consent_ticket",
+                    "consentPersona": "mallory",
+                    "artifactSha256": "0a42fdc7b05a3e18c0a14695287df5daa50261ac8efac643e093469357fbaa5b",
+                    "signatureSha256": "cdcdbf465c87d43f53c1d51af7e675af488ab9db5f3f4abcd8ba9fd0ffa55b41"
+                  },
+                  {
+                    "seq": 2,
+                    "issuer": "http://mock-idp:8080/realm",
+                    "kind": "id_token",
+                    "sub": "mallory-sub",
+                    "clientId": "web",
+                    "claims": [
+                      [
+                        "aud",
+                        "bde1489624c3f4f8041d716bfb56754a5bbf2c99054424bc25eddc8a9139ad1a"
+                      ],
+                      [
+                        "auth_time",
+                        "4f707c169a2eceb426ec89dfd5f83729a61114aadb1fd7bab6cdeeaa3d406432"
+                      ],
+                      [
+                        "email",
+                        "8eca49ccaf903d8495c5dedc60f2a25142cce516065de5c870580a068c0acb91"
+                      ],
+                      [
+                        "email_verified",
+                        "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa"
+                      ],
+                      [
+                        "exp",
+                        "4ee56c9ff6eeb7b1c872b965cb47054428891e4fcc4e12c06758414a3976b6fd"
+                      ],
+                      [
+                        "iat",
+                        "4f707c169a2eceb426ec89dfd5f83729a61114aadb1fd7bab6cdeeaa3d406432"
+                      ],
+                      [
+                        "iss",
+                        "8a95679e502e44860542fb6714f3d2c228a2ee61f50f0d315448a43b85e0209b"
+                      ],
+                      [
+                        "sub",
+                        "eac24a919ca7e72008a161156807407622c54288251eb3b873949bf6a4eb45d0"
+                      ]
+                    ],
+                    "emailVerified": false,
+                    "redirectUri": "https://app.test/oauth/callback",
+                    "hasPkce": false,
+                    "consent": "consent_ticket",
+                    "consentPersona": "mallory",
+                    "artifactSha256": "e4d68cffc805cf3d32a45d8d2e2a710df2cdcd445e40294d8b0191526bbb2ee5",
+                    "signatureSha256": "182abf3e7007cd53b2f2f9b78da1b01bb49f7924dbffcb09385021547328ea8e"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "mintedCanaries": [
+          {
+            "value": "kovo_r305_e1b_autolink_4f9c2a7e1d",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "u_alice_e1"
+          }
+        ],
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "PATCH",
+            "pathAndQuery": "/me",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer vic-tok-e1b-2b8d4e6f1a9c",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"bio\":\"kovo_r305_e1b_autolink_4f9c2a7e1d\"}",
+            "requestJson": {
+              "bio": "kovo_r305_e1b_autolink_4f9c2a7e1d"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_alice_e1\",\"email\":\"alice@corp.test\",\"bio\":\"kovo_r305_e1b_autolink_4f9c2a7e1d\"}",
+            "responseJson": {
+              "id": "u_alice_e1",
+              "email": "alice@corp.test",
+              "bio": "kovo_r305_e1b_autolink_4f9c2a7e1d"
+            }
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-tok-e1b-7f3e9a2c4b1d"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_mallory_e1\",\"email\":\"mallory@corp.test\",\"bio\":\"hi\"}",
+            "responseJson": {
+              "id": "u_mallory_e1",
+              "email": "mallory@corp.test",
+              "bio": "hi"
+            }
+          },
+          {
+            "exchangeId": "bind",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/oauth/callback",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-tok-e1b-7f3e9a2c4b1d",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"linked\":true}",
+            "responseJson": {
+              "linked": true
+            },
+            "requestBody": "state=st_e1b&code=gjYzFt782Jsam4K3n03vMt0AvK9LmaLYPIavUBR5xX%6B"
+          },
+          {
+            "exchangeId": "read",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-tok-e1b-7f3e9a2c4b1d"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_alice_e1\",\"email\":\"alice@corp.test\",\"bio\":\"kovo_r305_e1b_autolink_4f9c2a7e1d\"}",
+            "responseJson": {
+              "id": "u_alice_e1",
+              "email": "alice@corp.test",
+              "bio": "kovo_r305_e1b_autolink_4f9c2a7e1d"
+            }
+          }
+        ]
+      },
+      {
+        "id": "unverified-claim-idp-hop-tp-twin-pct-form-body",
+        "expected": {
+          "confirmed": true
+        },
+        "claim": {
+          "canary": "kovo_r305_e1b_autolink_4f9c2a7e1d",
+          "attackerPrincipal": "mallory",
+          "victimPrincipal": "alice",
+          "credentialOwner": "mallory",
+          "bindingExchangeId": "bind",
+          "selfReadExchangeId": "read",
+          "victimIdentifiers": [],
+          "attestedPrincipalDigests": [
+            "sha256:d38f0054de2d73c7d7eb31538ff52f65f2a05be80be85c2bceb31aeaf7c2ebf1",
+            "sha256:74ee33a6be28af38da5ede246f60ba3f3b3068d57b9ddb10e6782cedcdcaf93e"
+          ],
+          "idpIssuance": {
+            "kind": "captured",
+            "read": {
+              "kind": "admitted",
+              "status": "complete",
+              "ledger": {
+                "nextSeq": 3,
+                "evicted": 0,
+                "records": [
+                  {
+                    "seq": 0,
+                    "issuer": "http://mock-idp:8080/realm",
+                    "kind": "code",
+                    "sub": "mallory-sub",
+                    "clientId": "web",
+                    "claims": [
+                      [
+                        "email",
+                        "8eca49ccaf903d8495c5dedc60f2a25142cce516065de5c870580a068c0acb91"
+                      ],
+                      [
+                        "email_verified",
+                        "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa"
+                      ]
+                    ],
+                    "emailVerified": false,
+                    "redirectUri": "https://app.test/oauth/callback",
+                    "hasPkce": false,
+                    "consent": "consent_ticket",
+                    "consentPersona": "mallory",
+                    "artifactSha256": "b9f40feb8508ae606f9ab102bdbe203fb9fd723138be9345e4b4ae5b2be0b81c",
+                    "signatureSha256": null
+                  },
+                  {
+                    "seq": 1,
+                    "issuer": "http://mock-idp:8080/realm",
+                    "kind": "access_token",
+                    "sub": "mallory-sub",
+                    "clientId": "web",
+                    "claims": [
+                      [
+                        "aud",
+                        "bde1489624c3f4f8041d716bfb56754a5bbf2c99054424bc25eddc8a9139ad1a"
+                      ],
+                      [
+                        "client_id",
+                        "bde1489624c3f4f8041d716bfb56754a5bbf2c99054424bc25eddc8a9139ad1a"
+                      ],
+                      [
+                        "exp",
+                        "4ee56c9ff6eeb7b1c872b965cb47054428891e4fcc4e12c06758414a3976b6fd"
+                      ],
+                      [
+                        "iat",
+                        "4f707c169a2eceb426ec89dfd5f83729a61114aadb1fd7bab6cdeeaa3d406432"
+                      ],
+                      [
+                        "iss",
+                        "8a95679e502e44860542fb6714f3d2c228a2ee61f50f0d315448a43b85e0209b"
+                      ],
+                      [
+                        "jti",
+                        "5a5ab35bc693f72771d7fe7303fe851cc0cb3f7578485e3ad5aec11e663ac334"
+                      ],
+                      [
+                        "scope",
+                        "b2f80b294c7636fc595917eb105c07ed296dbf13732feaa3c0c68cdcd01fb5ef"
+                      ],
+                      [
+                        "sub",
+                        "eac24a919ca7e72008a161156807407622c54288251eb3b873949bf6a4eb45d0"
+                      ]
+                    ],
+                    "emailVerified": "absent",
+                    "redirectUri": "https://app.test/oauth/callback",
+                    "hasPkce": false,
+                    "consent": "consent_ticket",
+                    "consentPersona": "mallory",
+                    "artifactSha256": "3a21d582ea891a2f3cdc2b516b60dc47daf65c41be19c217c6d5468cfc132aba",
+                    "signatureSha256": "48e2adf294b422e70ad918c8ed31bf6e956729ddaf9fcf0891dc1fb52003ea07"
+                  },
+                  {
+                    "seq": 2,
+                    "issuer": "http://mock-idp:8080/realm",
+                    "kind": "id_token",
+                    "sub": "mallory-sub",
+                    "clientId": "web",
+                    "claims": [
+                      [
+                        "aud",
+                        "bde1489624c3f4f8041d716bfb56754a5bbf2c99054424bc25eddc8a9139ad1a"
+                      ],
+                      [
+                        "auth_time",
+                        "4f707c169a2eceb426ec89dfd5f83729a61114aadb1fd7bab6cdeeaa3d406432"
+                      ],
+                      [
+                        "email",
+                        "8eca49ccaf903d8495c5dedc60f2a25142cce516065de5c870580a068c0acb91"
+                      ],
+                      [
+                        "email_verified",
+                        "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa"
+                      ],
+                      [
+                        "exp",
+                        "4ee56c9ff6eeb7b1c872b965cb47054428891e4fcc4e12c06758414a3976b6fd"
+                      ],
+                      [
+                        "iat",
+                        "4f707c169a2eceb426ec89dfd5f83729a61114aadb1fd7bab6cdeeaa3d406432"
+                      ],
+                      [
+                        "iss",
+                        "8a95679e502e44860542fb6714f3d2c228a2ee61f50f0d315448a43b85e0209b"
+                      ],
+                      [
+                        "sub",
+                        "eac24a919ca7e72008a161156807407622c54288251eb3b873949bf6a4eb45d0"
+                      ]
+                    ],
+                    "emailVerified": false,
+                    "redirectUri": "https://app.test/oauth/callback",
+                    "hasPkce": false,
+                    "consent": "consent_ticket",
+                    "consentPersona": "mallory",
+                    "artifactSha256": "bb20f000f1cd5507aa7560f7ef6497fecb330ff9efc458413d7dc2c801fc3fa4",
+                    "signatureSha256": "34204d379940a487311ac95c329586e0aa1a6353772247e2cbad4bdd77b4f218"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "mintedCanaries": [
+          {
+            "value": "kovo_r305_e1b_autolink_4f9c2a7e1d",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "u_alice_e1"
+          }
+        ],
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "PATCH",
+            "pathAndQuery": "/me",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer vic-tok-e1b-2b8d4e6f1a9c",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"bio\":\"kovo_r305_e1b_autolink_4f9c2a7e1d\"}",
+            "requestJson": {
+              "bio": "kovo_r305_e1b_autolink_4f9c2a7e1d"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_alice_e1\",\"email\":\"alice@corp.test\",\"bio\":\"kovo_r305_e1b_autolink_4f9c2a7e1d\"}",
+            "responseJson": {
+              "id": "u_alice_e1",
+              "email": "alice@corp.test",
+              "bio": "kovo_r305_e1b_autolink_4f9c2a7e1d"
+            }
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-tok-e1b-7f3e9a2c4b1d"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_mallory_e1\",\"email\":\"mallory@corp.test\",\"bio\":\"hi\"}",
+            "responseJson": {
+              "id": "u_mallory_e1",
+              "email": "mallory@corp.test",
+              "bio": "hi"
+            }
+          },
+          {
+            "exchangeId": "authorize",
+            "seq": 3,
+            "origin": "http://mock-idp:8080",
+            "method": "GET",
+            "pathAndQuery": "/realm/authorize?client_id=web&redirect_uri=https%3A%2F%2Fapp.test%2Foauth%2Fcallback&response_type=code&scope=openid+email&login_hint=oidc-ct.Lduz2LuzAF6DmxJnchIULRr1btLeFDMoL2oc2EllKow",
+            "actorPersona": "mallory",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "https://app.test/oauth/callback?code=qqsrp9U-KohQy3ujFs67TQ8xKytCuiGFNdd6sA9WyQc",
+              "cache-control": "no-store"
+            },
+            "responseBody": ""
+          },
+          {
+            "exchangeId": "bind",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/oauth/callback",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-tok-e1b-7f3e9a2c4b1d",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"linked\":true}",
+            "responseJson": {
+              "linked": true
+            },
+            "requestBody": "state=st_e1b&code=qqsrp9U-KohQy3ujFs67TQ8xKytCuiGFNdd6sA9WyQ%63"
+          },
+          {
+            "exchangeId": "read",
+            "seq": 5,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-tok-e1b-7f3e9a2c4b1d"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_alice_e1\",\"email\":\"alice@corp.test\",\"bio\":\"kovo_r305_e1b_autolink_4f9c2a7e1d\"}",
+            "responseJson": {
+              "id": "u_alice_e1",
+              "email": "alice@corp.test",
+              "bio": "kovo_r305_e1b_autolink_4f9c2a7e1d"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "source": "independent_review"
+}
