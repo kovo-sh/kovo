@@ -5,7 +5,9 @@
  * severities, or confirmation receipts.
  *
  * - `listVerificationLeads` reads the finding-free C19 `verification_leads` store (live leads only:
- *   superseded rows stay hidden unless asked for).
+ *   superseded rows stay hidden unless asked for) plus the run's Tier 1.5 Judged assessments, redacted
+ *   under the fail-closed export policy. A judged lead is placed once, as Tier 1.5, never again under
+ *   `leads`; the remaining leads sort Tier 2 Runtime-Evidenced before Tier 3 Unverified.
  * - With a `leadId`, dismiss / re-verify move the stored lead's operator disposition
  *   (`dismissed` / `reverify_requested`); without one they act on the legacy finding-backed lead.
  *
@@ -19,12 +21,17 @@
  */
 import { randomUUID } from 'node:crypto'
 import type { FindingStatus } from '../../../domain.ts'
+import type { LeadExportTier } from '../../../lead.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
 import type { Store } from '../../store.ts'
+import { redactExportJson } from '../../core/redact/redact-export.ts'
+import { loadExportRedactionPolicy } from '../export/export-redaction-policy.ts'
 import {
+  buildJudgedLeadExportRecord,
   buildStoredLeadRecord,
   selectStoredLeads,
+  type JudgedLeadExportRecord,
   type UnverifiedLeadRecord,
 } from '../export/leads-export.ts'
 import type { ActionContext } from '../action-context.ts'
@@ -38,6 +45,12 @@ const LEAD_FINDING_STATUSES = [
 
 /** The `inject_hint` command's goal-text length limit (`goalText` in `src/domain.ts`). */
 const HINT_TEXT_LIMIT = 2000 // kovo-cap: render:inject_hint goalText schema limit
+
+/** Tier 2 Runtime-Evidenced leads list before Tier 3 Unverified (stable within a tier). */
+const LEAD_TIER_RANK: Readonly<Record<LeadExportTier, number>> = {
+  tier_2_runtime_evidenced: 0,
+  tier_3_unverified: 1,
+}
 
 interface DismissLeadInput {
   runId: string
@@ -105,18 +118,56 @@ interface ListVerificationLeadsInput {
   includeSuperseded?: boolean
 }
 
+export interface VerificationLeadsRpcResponse {
+  readonly runId: string
+  readonly judgedAssessments: JudgedLeadExportRecord[]
+  readonly leads: UnverifiedLeadRecord[]
+  readonly tierCounts: {
+    readonly tier15Judged: number
+    readonly tier2RuntimeEvidenced: number
+    readonly tier3Unverified: number
+  }
+}
+
 function listVerificationLeads(
   { store }: ActionContext,
   data: ListVerificationLeadsInput,
-): { runId: string; leads: UnverifiedLeadRecord[] } {
+): VerificationLeadsRpcResponse {
   const db = store()
-  db.run(data.runId) // fails fast on an unknown run
-  const rows = db.listVerificationLeadsForRun(data.runId, {
-    includeSuperseded: data.includeSuperseded === true,
-  })
+  const run = db.run(data.runId) // fails fast on an unknown run
+  const includeSuperseded = data.includeSuperseded === true
+  const rows = db.listVerificationLeadsForRun(data.runId, { includeSuperseded })
+  const judgedAssessments = db
+    .listPolicyCorroboratedAssessmentsForRun(data.runId)
+    .map(buildJudgedLeadExportRecord)
+  const judgedLeadIds = new Set(judgedAssessments.map(j => j.leadId))
   // The same secret-free record `leads.json` exports (one projection for every lead surface).
-  const live = data.includeSuperseded === true ? rows : selectStoredLeads(rows)
-  return { runId: data.runId, leads: live.map(buildStoredLeadRecord) }
+  const live = includeSuperseded
+    ? rows
+    : selectStoredLeads(rows).filter(l => !judgedLeadIds.has(l.id))
+  const leads = live
+    .map(buildStoredLeadRecord)
+    .sort((a, b) => LEAD_TIER_RANK[a.tier] - LEAD_TIER_RANK[b.tier])
+  const policy = loadExportRedactionPolicy(db, run, {
+    zdr: undefined,
+    extraSecrets: [],
+    context: 'leads RPC',
+  })
+  // Titles, path templates, missing facts and steelman text carry target / model text: redact before the wire.
+  return redactExportJson(
+    {
+      runId: data.runId,
+      judgedAssessments,
+      leads,
+      tierCounts: {
+        tier15Judged: judgedAssessments.length,
+        tier2RuntimeEvidenced: leads.filter(l => l.tier === 'tier_2_runtime_evidenced').length,
+        tier3Unverified: leads.filter(l => l.tier === 'tier_3_unverified').length,
+      },
+    },
+    policy,
+    null,
+  )
 }
 
 /** Secret-free disposition receipt for a stored lead. */

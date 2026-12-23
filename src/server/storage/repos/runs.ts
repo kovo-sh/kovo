@@ -55,6 +55,7 @@ import {
 } from './runs-commands.ts'
 import type { RunsFacadeHost } from './runs-host.ts'
 import { VerificationLeadsRepository } from './verification-leads.ts'
+import { classifyLeadExportTier } from '../../../lead.ts'
 import {
   buildReportCoverage, reportChainStepMetrics, reportOwaspCoverage, reportPatchProposals, runDetailExchangeColumns, runDetailFindings,
   runDetailPaging, selectReportFindings, type RetainedAccessVerification,
@@ -82,6 +83,7 @@ function runDetailStoredLeads(session: DbSession, runId: string) {
       title: `Unverified ${l.vulnClass} lead on ${l.method} ${l.pathTemplate}`,
       rejectCode: l.rejectCode ?? l.admitClass, missingFact: l.missingFact, witnessKind: l.witnessKind,
       exchangeIds: [...l.exchangeIds], state: 'open' as const, createdAt: l.createdAt,
+      tier: classifyLeadExportTier(l), kisSnapshotId: l.kisSnapshotId, admitClass: l.admitClass,
     }))
 }
 
