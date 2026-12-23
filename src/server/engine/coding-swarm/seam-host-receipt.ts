@@ -8,9 +8,10 @@
  * terminal oracle spec) persists under its own id. The untouched confirmation kernel already confirmed over
  * host-recorded fact-log exchanges, so this projects that receipt onto the run's one persistence authority. It never
  * adjudicates and never mints a verdict: the kernel's own `confirmed` is relayed verbatim, and a receipt the kernel did
- * not confirm, naming no canonical route, citing no exchange (outside a `browser_exec` executing page), or citing ANY
- * exchange, OOB event (or a decisive probe) absent from the run fact log fails closed (`null`, nothing persisted). The kernel-cited OOB event ids and the
- * host-resolved actor of the decisive probe persist on the receipt, so CVSS never scores an authenticated actor `PR:N`:
+ * not confirm, naming no canonical route, citing no exchange (outside a `browser_exec` executing page or a
+ * `browser_cswsh` WebSocket endpoint), or citing ANY exchange, OOB event (or a decisive probe) absent from the run fact
+ * log fails closed (`null`, nothing persisted). The kernel-cited OOB event ids and the host-resolved
+ * actor of the decisive probe persist on the receipt, so CVSS never scores an authenticated actor `PR:N`:
  * only a probe the fact log proves credential-free persists as `anonymous`; ambiguous provenance is `unattested`.
  * The persisted ref carries the receipt's calibration (the FindingSink's CVSS band / score + settled primitive) for the
  * run-shared receipt capsule (`shared-plane-receipts.ts`).
@@ -42,6 +43,7 @@ import {
   confirmedChainCompositeOf,
   type ConfirmedChainComposite,
 } from '../../verify/coding-prove/prove-chain-settlement.ts'
+import { wsEndpointOf } from '../../verify/coding-prove/prove-cross-site-cswsh.ts'
 import type { BoundKernel } from '../../kernel/index.ts'
 import { agentProofAttribution } from '../../verify/inline/exec-verify-finding-identity.ts'
 import { resolveConfirmedOpId } from '../../verify/confirmed-finding-identity.ts'
@@ -66,7 +68,7 @@ export interface HostConfirmedProofReceipt {
   readonly exchangeIds: readonly string[]
   /** Host OOB callback event ids the confirming rounds' kernel receipts cited; every one must be in the run fact log. */
   readonly oobEventIds: readonly string[]
-  /** What the persisted finding is attributed to (decisive probe exchange, executing page, or last cited exchange). */
+  /** What the persisted finding is attributed to (decisive probe exchange, executing page, WebSocket endpoint, ...). */
   readonly target: HostReceiptTarget
   readonly hypothesis?: string
   /** How the kernel confirmed it: 2 isolated proof-script rounds, or one single-hop `kernel.prove` settlement. */
@@ -84,15 +86,26 @@ export interface HostReceiptExecutingPage {
   readonly path: string
 }
 
+/** The host-attested target endpoint of the socket a `browser_cswsh` round confirmed on (read off CDP, query dropped). */
+export interface HostReceiptWebSocketEndpoint {
+  readonly socketHandle: string
+  /** The handshake's http(s) origin (`wsEndpointOf(wsUrl)`). */
+  readonly origin: string
+  readonly path: string
+  readonly wsUrl: string
+}
+
 /**
  * Attribution target of a confirmed receipt. `browser_exec` confirms on a navigation, so its finding names the
- * executing page (never an HTTP hop that merely came last); every other route names its decisive probe exchange, else
- * the last cited exchange. `unattributed`: the round named an executing page the host cannot read (fails closed).
+ * executing page (never an HTTP hop that merely came last); `browser_cswsh` confirms on a WebSocket, so its finding
+ * names the socket's endpoint (never an `observe` readback hop); every other route names its decisive probe exchange, else
+ * the last cited exchange. `unattributed`: the round named a page or socket the host cannot read (fails closed).
  * `chain_composite`: the round settled through a kernel-confirmed composite chain (attributed to its last HTTP hop).
  */
 export type HostReceiptTarget =
   | { readonly kind: 'probe_exchange'; readonly exchangeId: string }
   | { readonly kind: 'executing_page'; readonly page: HostReceiptExecutingPage }
+  | { readonly kind: 'websocket_endpoint'; readonly endpoint: HostReceiptWebSocketEndpoint }
   | { readonly kind: 'last_cited_exchange' }
   | { readonly kind: 'unattributed' }
   | { readonly kind: 'chain_composite'; readonly chain: ConfirmedChainComposite }
@@ -111,17 +124,31 @@ function executingPageOf(raw: unknown): HostReceiptExecutingPage | null {
   return path.startsWith('/') ? { navigationId, origin, path } : null
 }
 
-/** The host-attested navigation ids the confirming round recorded (`navigationIds`); anything else names none. */
-function recordedNavigationIdsOf(round: Readonly<Record<string, unknown>>): ReadonlySet<string> {
-  const ids = round['navigationIds']
+/** The endpoint a round's `websocketEndpoint` names: its origin and path must be the ones of its own `wsUrl`. */
+function websocketEndpointOf(raw: unknown): HostReceiptWebSocketEndpoint | null {
+  if (raw === null || typeof raw !== 'object') return null
+  const { socketHandle, origin, path, wsUrl } = raw as Record<string, unknown>
+  if (!isNonEmptyString(socketHandle) || !isNonEmptyString(wsUrl)) return null
+  const reached = wsEndpointOf(wsUrl)
+  return reached !== null && reached.origin === origin && reached.path === path
+    ? { socketHandle, ...reached, wsUrl }
+    : null
+}
+
+/** The host-attested ids the confirming round recorded under `field`; anything else names none. */
+function recordedIdsOf(
+  round: Readonly<Record<string, unknown>>,
+  field: 'navigationIds' | 'socketHandles',
+): ReadonlySet<string> {
+  const ids = round[field]
   return new Set(Array.isArray(ids) ? ids.filter(isNonEmptyString) : [])
 }
 
 /**
  * The attribution target of a 2-round proof: the confirming round's host-minted confirmed composite chain, else its
- * host-recorded executing page when its settlement named one, else the host's decisive probe exchange, else the last
- * cited exchange. An executing page whose navigation the round never recorded is `unattributed` (fails closed), never
- * a page the host did not navigate.
+ * host-recorded executing page or WebSocket endpoint when its settlement named one, else the host's decisive probe
+ * exchange, else the last cited exchange. A page whose navigation (or an endpoint whose socket) the round never recorded
+ * is `unattributed` (fails closed), never a page the host did not navigate or a socket it did not seal.
  */
 export function hostReceiptTargetOf(
   confirmingRound: Readonly<Record<string, unknown>> | null,
@@ -131,8 +158,14 @@ export function hostReceiptTargetOf(
   if (chain) return { kind: 'chain_composite', chain }
   if (confirmingRound && Object.hasOwn(confirmingRound, 'executingPage')) {
     const page = executingPageOf(confirmingRound['executingPage'])
-    return page && recordedNavigationIdsOf(confirmingRound).has(page.navigationId)
+    return page && recordedIdsOf(confirmingRound, 'navigationIds').has(page.navigationId)
       ? { kind: 'executing_page', page }
+      : { kind: 'unattributed' }
+  }
+  if (confirmingRound && Object.hasOwn(confirmingRound, 'websocketEndpoint')) {
+    const endpoint = websocketEndpointOf(confirmingRound['websocketEndpoint'])
+    return endpoint && recordedIdsOf(confirmingRound, 'socketHandles').has(endpoint.socketHandle)
+      ? { kind: 'websocket_endpoint', endpoint }
       : { kind: 'unattributed' }
   }
   return probeExchangeId
@@ -295,8 +328,9 @@ interface ResolvedReceiptTarget {
 
 /**
  * Resolve `r.target` against the run fact log. A `browser_exec` route attributes only to its executing page and an
- * executing page only to a `browser_exec` route (an HTTP hop is never the page that executed); a decisive probe
- * absent from the fact log, or an unattributed page, fails closed (`null`).
+ * executing page only to a `browser_exec` route (an HTTP hop is never the page that executed); a WebSocket endpoint
+ * attributes only a `browser_cswsh` receipt; a decisive probe absent from the fact log, or an unattributed page or
+ * socket, fails closed (`null`).
  */
 function resolveReceiptTarget(
   r: HostConfirmedProofReceipt,
@@ -333,6 +367,18 @@ function resolveReceiptTarget(
             operationKey: undefined,
           }
         : null
+    case 'websocket_endpoint':
+      // The handshake is a GET. No recorded HTTP exchange is the socket's own hop, so no readback lends it an actor.
+      return settlesOnWebSocket(r)
+        ? {
+            origin: t.endpoint.origin,
+            pathAndQuery: t.endpoint.path,
+            method: 'GET',
+            actor: { kind: 'unattested' },
+            probeTenant: null,
+            operationKey: undefined,
+          }
+        : null
     case 'unattributed':
       return null
     case 'chain_composite': {
@@ -360,16 +406,29 @@ function resolveReceiptTarget(
   }
 }
 
+/** Only `browser_cswsh` settles on a host-sealed WebSocket: its endpoint never attributes another oracle's receipt. */
+const settlesOnWebSocket = (r: HostConfirmedProofReceipt): boolean => r.oracle === 'browser_cswsh'
+
 /**
- * A receipt may cite no exchange only when a `browser_exec` route confirmed on its host-attested executing page: a
- * reflected / DOM execution plants no write, so the navigation (not an HTTP hop) is the whole evidence. Every other
- * route or target confirmed over exchanges and must cite at least one.
+ * A receipt may cite no exchange only when its whole evidence is not an HTTP hop: a `browser_exec` route confirmed on its
+ * host-attested executing page (a reflected / DOM execution plants no write), or `browser_cswsh` confirmed on its
+ * host-sealed socket's frames (a disclosure round has no `observe` readback). Every other route or target confirmed over
+ * exchanges and must cite at least one.
  */
 function citesNoExchangeByConstruction(r: HostConfirmedProofReceipt): boolean {
-  return (
-    r.target.kind === 'executing_page' &&
-    resolveOracleRoute(r.oracle)?.settlement === 'browser_exec'
-  )
+  switch (r.target.kind) {
+    case 'executing_page':
+      return resolveOracleRoute(r.oracle)?.settlement === 'browser_exec'
+    case 'websocket_endpoint':
+      return settlesOnWebSocket(r)
+    case 'probe_exchange':
+    case 'last_cited_exchange':
+    case 'unattributed':
+    case 'chain_composite':
+      return false
+    default:
+      return assertNever(r.target, 'host receipt target')
+  }
 }
 
 /**
