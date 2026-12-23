@@ -26,6 +26,7 @@ import {
 } from '../../discovery/providers/runtime-spec-discovery.ts'
 import { readCompleteBrokerBody } from '../../boundary/transport/broker-captured-body.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { headerCI } from '../../core/http/header-read.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { readBrokerRefusalCode, type SeamBrokerRefusalCode } from './broker-refusal.ts'
 import type { KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
@@ -104,7 +105,7 @@ export interface ServedSpecScan {
   readonly wireOrigins: Set<string>
   /** Body digests of the served documents already folded (one read per distinct document). */
   readonly digests: Set<string>
-  /** Mounted spec / discovery-config paths `probeObservedMountSpecs` sent that drew a response (never resent). */
+  /** Mounted spec / link-followed paths `probeObservedMountSpecs` sent that drew a response (never resent). */
   readonly mountProbed: Set<string>
   readonly counter: (name: string, delta?: number) => void
 }
@@ -200,8 +201,8 @@ export type MountSpecProbeOutcome =
  * Live-observed mount-prefix spec probing: once live traffic reveals mount prefixes Phase-0 never saw, GET the
  * conventional spec locations under each (`buildMountedSpecProbePlan`, root locations dropped: Phase-0 owns them)
  * through the run broker, walked by the ONE mounted spec-probe loop Phase-0 uses (`walkMountedSpecPlan`: direct
- * locations, then discovery-config locations with one hop). The first body the ONE declared-spec codec admits wins
- * (`servedSpecRoutesOf`). A path that drew a response is never resent (`mountProbed`). A non-`2xx` or a broker-cut
+ * locations, each body's same-origin RFC 8288 `Link: rel="service-desc"` targets followed). The first body the ONE
+ * declared-spec codec admits wins (`servedSpecRoutesOf`). A path that drew a response is never resent (`mountProbed`). A non-`2xx` or a broker-cut
  * body (the reserved cut mark, or fewer bytes than its `content-length`: never parsed) is skipped and counted. A
  * transport error is skipped and counted but leaves its path unsent, and a structural broker refusal or the run's stop
  * signal ends the walk (`mount_spec_probe_stopped.<reason>`): either settles the walk `unsettled`, so the caller keeps
@@ -216,7 +217,7 @@ export async function probeObservedMountSpecs(
   const mounted = (path: string): boolean => prefixes.some(p => path.startsWith(`${p}/`))
   const plan = {
     directPaths: full.directPaths.filter(mounted),
-    discoveryConfigPaths: full.discoveryConfigPaths.filter(mounted),
+    linksetPaths: full.linksetPaths.filter(mounted),
   }
   const origin = new URL(s.target).origin
   let sendFailed = false
@@ -253,7 +254,7 @@ export async function probeObservedMountSpecs(
       s.counter('route_ledger.mount_spec_probe_body_truncated')
       return { kind: 'skip' }
     }
-    return { kind: 'body', text: captured.text }
+    return { kind: 'body', text: captured.text, linkHeader: headerCI(res.headers, 'link') }
   }
   const project = (path: string, body: string): ServedSpecRoutes['rows'][number][] | null => {
     const digest = createHash('sha256').update(body).digest('hex')

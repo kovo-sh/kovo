@@ -204,7 +204,7 @@ describe('swarm floor soft-404 body differential', () => {
     )
     assert.equal(r.proveCalls, 1)
     assert.ok(
-      probedPaths.includes('/ctx/swagger-ui/index.html'),
+      probedPaths.includes('/ctx/openapi.json'),
       'the root-redirect mount is probed',
     )
   })

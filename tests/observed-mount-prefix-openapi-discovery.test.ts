@@ -1,7 +1,7 @@
 /**
  * Observed-mount-prefix served OpenAPI discovery: a context-mounted app whose root `/openapi.json` is a 404 but whose
  * auth URL / root redirect / live wire paths reveal `/app-ctx/...` gets its spec probed under the mount (conventional
- * locations, self-named `/app-ctx/app-ctx.json`, Swagger-UI landing pages followed one hop to the same-origin spec).
+ * locations, self-named `/app-ctx/app-ctx.json`, RFC 8288 `Link: rel="service-desc"` targets followed to the spec).
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -12,7 +12,6 @@ import {
 } from '../src/server/core/url/mount-prefix.ts'
 import {
   buildMountedSpecProbePlan,
-  extractSwaggerSpecLinks,
   isRuntimeDeclaredSpecProbePath,
   runRuntimeDeclaredSpecDiscovery,
   type MountedSpecFetchOutcome,
@@ -76,7 +75,7 @@ describe('core mount-prefix inference', () => {
 })
 
 describe('mounted spec probe plan', () => {
-  it('probes conventional, self-named and discovery-config locations under every ancestor, then the root', () => {
+  it('probes conventional and self-named locations under every ancestor, then the root', () => {
     const plan = buildMountedSpecProbePlan(['/app-ctx/api/v1'])
     for (const p of [
       '/app-ctx/api-docs',
@@ -92,13 +91,13 @@ describe('mounted spec probe plan', () => {
     assert.ok(
       plan.directPaths.indexOf('/app-ctx/api-docs') < plan.directPaths.indexOf('/openapi.json'),
     )
-    assert.ok(plan.discoveryConfigPaths.includes('/app-ctx/swagger-ui/swagger-initializer.js'))
-    assert.ok(plan.discoveryConfigPaths.includes('/swagger-ui/index.html'))
+    assert.ok(!plan.directPaths.some(p => p.includes('swagger-ui')), 'no Swagger-UI page guesses')
+    assert.deepEqual(plan.linksetPaths, ['/.well-known/api-catalog'], 'the API catalog is root-only')
     assert.equal(new Set(plan.directPaths).size, plan.directPaths.length)
   })
 
   it('marks only the exact conventional root spec locations as probe paths, never suffix look-alikes', () => {
-    for (const p of ['/openapi.json', '/v3/api-docs', '/api/openapi.json'])
+    for (const p of ['/openapi.json', '/v3/api-docs', '/api/openapi.json', '/.well-known/api-catalog'])
       assert.equal(isRuntimeDeclaredSpecProbePath(p), true, p)
     for (const p of [
       '/api/orders',
@@ -108,48 +107,20 @@ describe('mounted spec probe plan', () => {
       '/reports/reports.json',
       '/app-ctx/app-ctx.json',
       '/app-ctx/api-docs',
+      '/app-ctx/.well-known/api-catalog',
     ])
       assert.equal(isRuntimeDeclaredSpecProbePath(p), false, p)
   })
 })
 
-describe('extractSwaggerSpecLinks', () => {
-  it('reads swagger-config JSON and drops external defaults', () => {
-    const body = JSON.stringify({
-      configUrl: '/app-ctx/v3/api-docs/swagger-config',
-      urls: [
-        { url: '/app-ctx/v3/api-docs/main', name: 'main' },
-        { url: 'https://external.example/spec.json', name: 'demo' },
-      ],
-    })
-    assert.deepEqual(extractSwaggerSpecLinks(body, ORIGIN, '/app-ctx/v3/api-docs/swagger-config'), [
-      '/app-ctx/v3/api-docs/swagger-config',
-      '/app-ctx/v3/api-docs/main',
-    ])
-  })
-
-  it('reads JS initializer props and HTML attributes, resolving relative values against the probe path', () => {
-    const js = `window.ui = SwaggerUIBundle({ url: "https://external.example/spec.json", configUrl : '../v3/api-docs/swagger-config', dom_id: '#ui' })`
-    assert.deepEqual(
-      extractSwaggerSpecLinks(js, ORIGIN, '/app-ctx/swagger-ui/swagger-initializer.js'),
-      ['/app-ctx/v3/api-docs/swagger-config'],
-    )
-    const html =
-      '<redoc spec-url="openapi/main.yaml"></redoc><div data-url=\'/app-ctx/api-docs\'></div>'
-    assert.deepEqual(extractSwaggerSpecLinks(html, ORIGIN, '/app-ctx/docs'), [
-      '/app-ctx/openapi/main.yaml',
-      '/app-ctx/api-docs',
-    ])
-    assert.deepEqual(extractSwaggerSpecLinks('<a href="/x">ok</a> curl -s', ORIGIN, '/docs'), [])
-  })
-})
-
 describe('runRuntimeDeclaredSpecDiscovery under an observed mount', () => {
-  it('finds the spec a mounted Swagger-UI initializer names when every root location is a 404', async () => {
+  it('finds the spec a mounted docs response Link names when every root location is a 404', async () => {
     const served: Record<string, string> = {
-      '/app-ctx/swagger-ui/swagger-initializer.js':
-        'SwaggerUIBundle({ url: "/app-ctx/v3/api-docs/main" })',
+      '/app-ctx/api-docs': '<html>docs</html>',
       '/app-ctx/v3/api-docs/main': OPENAPI,
+    }
+    const links: Record<string, string> = {
+      '/app-ctx/api-docs': '<v3/api-docs/main>; rel="service-desc"',
     }
     const probed: string[] = []
     const events: { kind: string; data: unknown }[] = []
@@ -171,8 +142,10 @@ describe('runRuntimeDeclaredSpecDiscovery under an observed mount', () => {
       broker: {
         async executeHttp(req: { pathAndQuery: string }) {
           const body = served[req.pathAndQuery]
+          const link = links[req.pathAndQuery]
           return {
             status: body === undefined ? 404 : 200,
+            respHeaders: link === undefined ? {} : { link },
             body: body ?? 'not found',
             bodyBytes: (body ?? 'not found').length,
             bodyTruncated: false,
@@ -209,57 +182,57 @@ describe('runRuntimeDeclaredSpecDiscovery under an observed mount', () => {
     assert.equal(summary.specs[0]!.endpoints, 1)
     assert.deepEqual(endpoints, ['GET /app-ctx/api/v1/items/:id'])
     assert.equal(probed.at(-1), '/app-ctx/v3/api-docs/main', 'stops at the first structural spec')
-    assert.ok(probed.includes('/openapi.json'), 'the root locations are still probed')
+    assert.ok(
+      !probed.includes('/openapi.json'),
+      'the declared service-desc link is followed at once, before the root location guesses',
+    )
     assert.equal(new Set(probed).size, probed.length, 'each location is fetched once')
   })
 })
 
 describe('walkMountedSpecPlan link frontier', () => {
-  const walk = async (served: Record<string, string>, configPaths: readonly string[]) => {
+  /** `served[path]` = [body, Link field value]. */
+  const walk = async (
+    served: Record<string, readonly [string, string]>,
+    plan: { directPaths?: readonly string[]; linksetPaths?: readonly string[] },
+  ) => {
     const fetched: string[] = []
     const out = await walkMountedSpecPlan<string, never>(
-      { directPaths: [], discoveryConfigPaths: configPaths },
+      { directPaths: plan.directPaths ?? [], linksetPaths: plan.linksetPaths ?? [] },
       ORIGIN,
       async (path): Promise<MountedSpecFetchOutcome<never>> => {
         fetched.push(path)
-        const text = served[path]
-        return text === undefined ? { kind: 'skip' } : { kind: 'body', text }
+        const hit = served[path]
+        return hit === undefined
+          ? { kind: 'skip' }
+          : { kind: 'body', text: hit[0], linkHeader: hit[1] }
       },
       (path, body) => (body.includes('"openapi"') ? path : null),
     )
     return { out, fetched }
   }
+  const desc = (href: string): string => `<${href}>; rel="service-desc"`
 
-  it('follows initializer -> swagger-config -> spec (2 hops) under a mount prefix', async () => {
-    assert.ok(
-      buildMountedSpecProbePlan(['/app-ctx']).discoveryConfigPaths.includes(
-        '/app-ctx/api-docs/swagger-config',
-      ),
-    )
+  it('follows catalog -> item -> service-desc (2 hops) from the root API catalog', async () => {
     const { out, fetched } = await walk(
       {
-        '/app-ctx/swagger-ui/swagger-initializer.js':
-          'SwaggerUIBundle({ configUrl: "/app-ctx/api-docs/swagger-config" })',
-        '/app-ctx/api-docs/swagger-config': JSON.stringify({ url: '/app-ctx/app.json' }),
-        '/app-ctx/app.json': OPENAPI,
+        '/.well-known/api-catalog': [
+          JSON.stringify({ linkset: [{ anchor: `${ORIGIN}/.well-known/api-catalog`, item: [{ href: '/app-ctx/api' }] }] }),
+          '',
+        ],
+        '/app-ctx/api': ['{}', desc('/app-ctx/app.json')],
+        '/app-ctx/app.json': [OPENAPI, ''],
       },
-      ['/app-ctx/swagger-ui/swagger-initializer.js'],
+      { linksetPaths: ['/.well-known/api-catalog'] },
     )
     assert.deepEqual(out, { kind: 'found', hit: '/app-ctx/app.json' })
-    assert.deepEqual(fetched, [
-      '/app-ctx/swagger-ui/swagger-initializer.js',
-      '/app-ctx/api-docs/swagger-config',
-      '/app-ctx/app.json',
-    ])
+    assert.deepEqual(fetched, ['/.well-known/api-catalog', '/app-ctx/api', '/app-ctx/app.json'])
   })
 
   it('terminates an A -> B -> A link cycle, fetching each location once', async () => {
     const { out, fetched } = await walk(
-      {
-        '/a': JSON.stringify({ url: '/b' }),
-        '/b': JSON.stringify({ url: '/a' }),
-      },
-      ['/a'],
+      { '/a': ['{}', desc('/b')], '/b': ['{}', desc('/a')] },
+      { directPaths: ['/a'] },
     )
     assert.deepEqual(out, { kind: 'absent' })
     assert.deepEqual(fetched, ['/a', '/b'])
@@ -268,12 +241,12 @@ describe('walkMountedSpecPlan link frontier', () => {
   it('never follows a third hop', async () => {
     const { out, fetched } = await walk(
       {
-        '/c0': JSON.stringify({ url: '/c1' }),
-        '/c1': JSON.stringify({ url: '/c2' }),
-        '/c2': JSON.stringify({ url: '/c3' }),
-        '/c3': OPENAPI,
+        '/c0': ['{}', desc('/c1')],
+        '/c1': ['{}', desc('/c2')],
+        '/c2': ['{}', desc('/c3')],
+        '/c3': [OPENAPI, ''],
       },
-      ['/c0'],
+      { directPaths: ['/c0'] },
     )
     assert.deepEqual(out, { kind: 'absent' })
     assert.deepEqual(fetched, ['/c0', '/c1', '/c2'])
@@ -282,18 +255,12 @@ describe('walkMountedSpecPlan link frontier', () => {
   it('rejects cross-origin links at every hop', async () => {
     const { out, fetched } = await walk(
       {
-        '/app-ctx/swagger-ui/swagger-initializer.js':
-          'SwaggerUIBundle({ configUrl: "/app-ctx/api-docs/swagger-config" })',
-        '/app-ctx/api-docs/swagger-config': JSON.stringify({
-          url: 'https://external.example/app.json',
-        }),
+        '/app-ctx/api-docs': ['{}', desc('/app-ctx/api-docs/main')],
+        '/app-ctx/api-docs/main': ['{}', desc('https://external.example/app.json')],
       },
-      ['/app-ctx/swagger-ui/swagger-initializer.js'],
+      { directPaths: ['/app-ctx/api-docs'] },
     )
     assert.deepEqual(out, { kind: 'absent' })
-    assert.deepEqual(fetched, [
-      '/app-ctx/swagger-ui/swagger-initializer.js',
-      '/app-ctx/api-docs/swagger-config',
-    ])
+    assert.deepEqual(fetched, ['/app-ctx/api-docs', '/app-ctx/api-docs/main'])
   })
 })
