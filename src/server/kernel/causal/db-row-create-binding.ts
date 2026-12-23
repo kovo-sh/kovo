@@ -58,6 +58,7 @@ import {
   locateByCanary,
   rowKey,
   sameScope,
+  canaryTokensOf,
   smallIntAddressSlot,
   textOf,
   uniformCanaryBits,
@@ -136,6 +137,16 @@ function intruded(
     const at = armPlace(x)
     return !before(at, a) && !before(b, at)
   })
+}
+
+/**
+ * `token`'s ONE honest host draw (`uniformCanaryBits`): the token itself, or its only >= 127-bit lowercase-hex run (a
+ * formatted `kovo_tc_<hex>` mint lays its draw out as one run); `null`: none, or two.
+ */
+export function hostDraw(token: string): string | null {
+  if (uniformCanaryBits(token) !== null) return token
+  const draws = canaryTokensOf(token)
+  return draws.length === 1 ? draws[0]! : null
 }
 
 /** Every 64-bit (16 lowercase hex) span of the canary: a split reflection of any one of them is an echo. */
@@ -307,11 +318,10 @@ export function attestDbOwnerCreate(i: DbOwnerCreateInput): DbOwnerCreateVerdict
         ? 'db_row_diff_target_unobserved'
         : 'db_row_diff_small_int_slot_unbound',
     )
-  const mut = i.mutationCanary
+  const mut = i.mutationCanary === null ? null : hostDraw(i.mutationCanary)
   const carries = (r: IndexedRow, t: string) => textOf(r).some(x => carriesToken(x, t))
   const mutatedInBoundRow =
     mut !== null &&
-    uniformCanaryBits(mut) !== null &&
     rAfter !== undefined &&
     rAfter.row.presence === 'present' &&
     !carries(rPreProbe, mut) &&

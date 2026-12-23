@@ -15,8 +15,8 @@
  *
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
  */
-import { attestDbOwnerCreate } from '../causal/db-row-create-binding.ts'
-import { canaryTokensOf, foldedId, wholeWire } from '../causal/db-row-diff-parties.ts'
+import { attestDbOwnerCreate, hostDraw } from '../causal/db-row-create-binding.ts'
+import { foldedId, wholeWire } from '../causal/db-row-diff-parties.ts'
 import { armPlace, before } from '../causal/db-row-diff-run-vetoes.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import { oracleFactId } from '../fact-graph/oracle-fact-adapter.ts'
@@ -54,7 +54,7 @@ export function dbCreateCreditedId(
     hostIds.get(o.probe) === probeKey &&
     o.span.createExchangeId === o.create &&
     o.span.probeExchangeId === o.probe &&
-    (o.span.canary === canary || canaryTokensOf(canary).includes(o.span.canary))
+    (o.span.canary === canary || o.span.canary === hostDraw(canary))
       ? [o.span]
       : [],
   )
