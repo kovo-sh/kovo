@@ -269,8 +269,8 @@ export type ControlVariation =
    * sealed decoded request. `principal`: `same` binds the credential plane too; `other` is a cross-principal readback;
    * `denied` is a pre-chain denied control of the probe's object by the probe's own principal (`principal_subset`: the
    * probe's own credential plane plus only attested carriers; never a swapped cookie or credential, and c60-81a80963da
-   * never anonymous beside a credentialed probe); `same_or_anonymous` is a same-principal or credential-free readback
-   * (`control_subset`). `body` (c60-96d53360f6 G4): `same_method` binds a same-method control's body too (a one-shot REST write denied
+   * never anonymous beside a credentialed probe); `same_or_anonymous` is a same-principal or credential-free readback,
+   * or the denied control of a persona-less capability-derived probe (`control_subset`). `body` (c60-96d53360f6 G4): `same_method` binds a same-method control's body too (a one-shot REST write denied
    * before the chain: a body field can select another object behind one target); `free` leaves it to the caller (a
    * readback, whose body-addressed read binds its arguments there).
    */
