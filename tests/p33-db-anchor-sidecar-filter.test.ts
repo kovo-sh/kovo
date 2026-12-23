@@ -2,8 +2,10 @@
  * DSN-alias anchoring skips sidecars that are no database of the lab (hermetic, < 5s, no Docker; the engine CLI is the
  * wire boundary, answering `ps` / `inspect` from container documents by rendering the requested Go template):
  *
- *   - Kovo's own lab sidecar (`dev.kovo.lab=1`) and an operator-attested bridge sidecar (`KOVO_LAB_SENSORS_FILE`
- *     `bridgePeers`), each answering a non-DB env alias, anchor nothing and never count towards `alias_ambiguous`;
+ *   - an operator-attested bridge sidecar (`KOVO_LAB_SENSORS_FILE` `bridgePeers`, by engine id), answering a non-DB
+ *     env alias, anchors nothing and never counts towards `alias_ambiguous`;
+ *   - a bare `dev.kovo.lab=1` label attests nothing (a target compose file can stamp it): such a container still
+ *     anchors and still makes a shared DSN alias `alias_ambiguous` (pmr-906e3d8a3c3e);
  *   - a genuine outside DB container still anchors, and an unattested engine-less one still fails closed;
  *   - the attestation reaches the anchor from both producers: `LabRunner` attach forks and the `kovo seed` attach plant.
  */
@@ -147,8 +149,11 @@ const fullApp = app('SMTP_HOST=mail-relay', 'DATABASE_URL=postgres://app:lab-pw@
 const attested: ReadonlySet<string> = new Set([RELAY])
 
 describe('dsnAliasAnchors', () => {
-  test('a dev.kovo.lab=1 sidecar answering a non-DB alias anchors nothing', async () => {
-    assert.deepEqual(await anchorsOf([mailApp, relay(RELAY, KOVO)]), { anchored: [], gaps: [] })
+  test('a bare dev.kovo.lab=1 label attests nothing: the labelled container still anchors', async () => {
+    assert.deepEqual(await anchorsOf([mailApp, relay(RELAY, KOVO)]), {
+      anchored: [RELAY],
+      gaps: [],
+    })
   })
 
   test('an attested sidecar anchors nothing, by its full or 12-char engine id', async () => {
@@ -163,9 +168,14 @@ describe('dsnAliasAnchors', () => {
     assert.deepEqual((await anchorsOf([mailApp, stamped])).anchored, [RELAY])
   })
 
-  test('skipped sidecars never count towards alias_ambiguous; two genuine holders still do', async () => {
+  test('attested sidecars never count towards alias_ambiguous; labelled or genuine holders do', async () => {
     const front: Ctr = { id: RELAY, aliases: ['db'], labels: KOVO }
-    assert.deepEqual(await anchorsOf([fullApp, front, pg]), { anchored: [PG], gaps: [] })
+    assert.deepEqual(await anchorsOf([fullApp, front, pg], attested), { anchored: [PG], gaps: [] })
+    // A self-stamped label is no proof of origin: the engine DNS may answer either holder of `db`.
+    assert.deepEqual(await anchorsOf([fullApp, front, pg]), {
+      anchored: [],
+      gaps: ['alias_ambiguous'],
+    })
     assert.deepEqual(await anchorsOf([mailApp, relay(), relay(RELAY_2)]), {
       anchored: [],
       gaps: ['alias_ambiguous'],
@@ -174,11 +184,12 @@ describe('dsnAliasAnchors', () => {
 })
 
 describe('discovery and startup plant', () => {
-  test('a genuine outside DB stays anchored beside both kinds of sidecar', async () => {
+  test('a genuine outside DB stays anchored beside attested sidecars', async () => {
     const exec = engine(fullApp, relay(), relay(RELAY_2, KOVO), pg)
-    const direct = await labDbConnections(exec, scope, signal(), attested)
+    const both: ReadonlySet<string> = new Set([RELAY, RELAY_2.slice(0, 12)])
+    const direct = await labDbConnections(exec, scope, signal(), both)
     assert.equal(direct.kind, 'connections')
-    const { conns, gaps } = await discoverKovoLabDbConnections(exec, scope, signal(), attested)
+    const { conns, gaps } = await discoverKovoLabDbConnections(exec, scope, signal(), both)
     assert.deepEqual(
       gaps.filter(g => g.reason === 'no_engine_env'),
       [],
