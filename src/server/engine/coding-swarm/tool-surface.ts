@@ -42,6 +42,8 @@ import {
 import { KOVO_RUN_INLINE_FLAG } from './kovo-run-inline.ts'
 import { renderKovoRunDiscoveryLine } from './kovo-run-render.ts'
 import { KOVO_BOARD_USAGE } from './kovo-board-command.ts'
+import { kovoRunHostError } from './run-artifacts.ts'
+import { sandboxDeadShellOf } from './shell-health.ts'
 
 export type CodingSwarmToolOutput = { readonly text: string; readonly exitCode: number }
 
@@ -418,27 +420,35 @@ export async function runToolCallBatch<T>(
 /**
  * Host builtin table, exhaustive over the closed `CodingSwarmHostBuiltin` union: each builtin is documented in the
  * `bash` schema; an `execute` parse (`parseCodingSwarmCommand`) or the relay frame guard (`isCodingSwarmHostBuiltin`,
- * `builtin-sandbox-relay.ts`) narrowed it.
+ * `builtin-sandbox-relay.ts`) narrowed it. A builtin that throws (a graph database that fails to open, a board mirror on
+ * a full disk) settles as a structured host error (exit 3), direct or relayed: a rejection here would end the session,
+ * and on the Root the run with every sibling proof. Only a dead worker shell, which the run must fail on, is rethrown.
  */
-export function dispatchCodingSwarmBuiltin(
+export async function dispatchCodingSwarmBuiltin(
   head: CodingSwarmHostBuiltin,
   argv: string[],
   stdin: string | undefined,
   h: CodingSwarmToolHandlers,
   origin: KovoRunOrigin,
-): Promise<CodingSwarmToolOutput> | CodingSwarmToolOutput {
-  switch (head) {
-    case 'kovo-run': {
-      h.counter(isProveArgv(argv) ? 'tool.kovo_run_prove' : 'tool.kovo_run')
-      return h.kovoRun(argv, stdin, origin)
+): Promise<CodingSwarmToolOutput> {
+  try {
+    switch (head) {
+      case 'kovo-run': {
+        h.counter(isProveArgv(argv) ? 'tool.kovo_run_prove' : 'tool.kovo_run')
+        return await h.kovoRun(argv, stdin, origin)
+      }
+      case 'kovo-board':
+        return await h.kovoBoard(argv, stdin)
+      case 'kovo-graph':
+        h.counter('tool.kovo_graph')
+        return await h.kovoGraph(argv, stdin)
+      default:
+        return assertNever(head, 'coding swarm host builtin')
     }
-    case 'kovo-board':
-      return h.kovoBoard(argv, stdin)
-    case 'kovo-graph':
-      h.counter('tool.kovo_graph')
-      return h.kovoGraph(argv, stdin)
-    default:
-      return assertNever(head, 'coding swarm host builtin')
+  } catch (err) {
+    if (sandboxDeadShellOf(err) !== null) throw err
+    h.counter('tool.builtin_host_error')
+    return kovoRunHostError(`${head}: host error: `, err)
   }
 }
 

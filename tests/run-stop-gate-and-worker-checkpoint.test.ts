@@ -73,6 +73,21 @@ describe('RunStopGate (typed trips, OperatorBudget, dispose teardown)', () => {
     assert.deepEqual([...counters], [['coding_swarm.stop_gate.worker_failed', 1]])
   })
 
+  it('a spent budget closes admission without aborting; the deadline behind it still does', async () => {
+    for (const trip of ['usd_budget', 'turn_budget'] as const) {
+      const { rt, counters } = gateRuntime(trip === 'usd_budget' ? 1 : 0)
+      const gate = new RunStopGate(rt, cfg({ deadlineMs: Date.now() + 50 }), Date.now)
+      if (trip === 'turn_budget') gate.stop(trip)
+      assert.equal(gate.open(), false)
+      assert.equal(gate.open(), false, 'admission stays closed')
+      assert.equal(gate.signal.aborted, false, 'work in flight drains')
+      await new Promise(resolve => gate.signal.addEventListener('abort', resolve, { once: true }))
+      assert.match(String(gate.signal.reason), /stopped: deadline/)
+      assert.equal(gate.first, trip, 'the first trip stays the stop reason')
+      assert.deepEqual([...counters], [[`coding_swarm.stop_gate.${trip}`, 1]])
+    }
+  })
+
   it('dispose() aborts a stragglers signal without any stop_gate counter (no run_end trip)', () => {
     const { rt, counters } = gateRuntime()
     const gate = new RunStopGate(rt, cfg({ deadlineMs: 10_000 }), () => 0)

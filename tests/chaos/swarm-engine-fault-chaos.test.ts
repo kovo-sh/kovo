@@ -14,11 +14,17 @@
  *      budget left and on one with no deadline alike (a reached deadline is the run's own cutoff, 3b).
  *   4. Fork teardown faults: a fork whose `dispose()` fails is counted `coding_prove.fork.dispose_retained` with a
  *      warning naming it; the round's output, every other fork's teardown and the confirmed finding are untouched.
+ *   5. Proof retention: a host builtin that throws is one exit-3 result, never the end of the run or a sibling's proof;
+ *      bridge teardown joins every live round (explore included), refuses new ones, and aborts a code-graph build in
+ *      flight after the run telemetry is durable.
  *
  * Every run carries an engine abort signal, so a hang surfaces as an aborted (failing) run, never a stuck suite;
  * every scenario also asserts it left no live timer behind.
  */
 import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import test, { after, mock } from 'node:test'
 import type { SynthRequestView } from '../../scripts/lib/synth-llm/types.ts'
 import { createSynthLlmServer } from '../../scripts/lib/synth-llm/server.ts'
@@ -28,6 +34,7 @@ import {
   SwarmRunFailedError,
   settlementFailsClosed,
 } from '../../src/server/engine/coding-swarm/run-failure-settlement.ts'
+import type { MinimalSwarmRuntime } from '../../src/server/engine/coding-swarm/worker-loop.ts'
 import type { FaultPlan } from '../../scripts/lib/synth-llm/types.ts'
 import {
   bashReply,
@@ -47,6 +54,7 @@ import {
   toolReply,
 } from '../helpers/engine-chaos-harness.ts'
 import { checkPerfBudget } from '../helpers/perf-budget.ts'
+import { loopbackKernel, whiteBoxBridge } from '../helpers/swarm-retention-seam.ts'
 import { withEnv } from '../helpers/with-env.ts'
 
 const env = withEnv({
@@ -450,8 +458,8 @@ test('stop_worker on a run with no deadline waits for the in-flight round: no wa
 const DELETE_OP = 'DELETE /api/items/{id}'
 
 /**
- * Root: prove the read (settled), spawn `w1` + `w2` (each proves its own write op; both rounds hold until their
- * caller signal aborts), then heartbeat `wait_for_workers` until the operator cutoff stops the run. Once BOTH worker
+ * Root: prove the read (settled), spawn `w1` + `w2` (each proves its own write op; both rounds hold until the gate has
+ * tripped, then settle unless their caller signal aborted), then heartbeat `wait_for_workers` until the operator cutoff stops the run. Once BOTH worker
  * rounds are in flight the cutoff arrives: the wall clock reaches `deadlineMs`, or the provider bill reaches the
  * $1 `budgetUsd`. Every brain call after the gate tripped is a turn admitted past the cutoff.
  */
@@ -499,18 +507,17 @@ async function cutoffMidSettlement(trip: 'deadline' | 'usd_budget') {
               if (trip === 'deadline') cfg.deadlineMs = cutoffAt
               else spentUsd = 1
             }
-            await new Promise<void>(resolve =>
-              signal.aborted
-                ? resolve()
-                : signal.addEventListener('abort', () => resolve(), { once: true }),
-            )
-            aborted.push({ opId: i.opId ?? '', at: Date.now() })
-            return {
-              confirmed: false,
-              oracle: i.oracle,
-              round: 1,
-              errorClass: 'sandbox_timeout',
-              reasonCode: 'round_aborted',
+            while (!tripped() && !signal.aborted) await new Promise(r => setTimeout(r, 5))
+            await new Promise(r => setTimeout(r, 25)) // the round is still on the wire after the trip
+            if (signal.aborted) {
+              aborted.push({ opId: i.opId ?? '', at: Date.now() })
+              return {
+                confirmed: false,
+                oracle: i.oracle,
+                round: 1,
+                errorClass: 'sandbox_timeout',
+                reasonCode: 'round_aborted',
+              }
             }
           }
           receipts.push(`${i.opId} rcpt-${receipts.length + 1}`)
@@ -540,7 +547,9 @@ async function cutoffMidSettlement(trip: 'deadline' | 'usd_budget') {
 }
 
 for (const trip of ['deadline', 'usd_budget'] as const) {
-  test(`${trip} cutoff mid-settlement across two concurrent workers: both rounds abort, the settled finding stays`, async () => {
+  const drains = trip === 'usd_budget' // a spent budget admits no turn, but proofs on the wire cost no LLM spend
+  const outcome = drains ? 'both rounds settle and confirm' : 'both rounds abort'
+  test(`${trip} cutoff mid-settlement across two concurrent workers: ${outcome}, the settled finding stays`, async () => {
     const timersBefore = liveTimers()
     const { run, receipts, aborted, postCutoffTurns, cutoffAt, spentUsd, c } =
       await cutoffMidSettlement(trip)
@@ -557,19 +566,20 @@ for (const trip of ['deadline', 'usd_budget'] as const) {
     assert.equal(c(`stop_gate.${other}`), undefined, `only the ${trip} cutoff tripped: ${diag}`)
     assert.deepEqual(
       aborted.map(a => a.opId).sort(),
-      [DELETE_OP, WRITE_OP],
-      'both concurrent in-flight rounds were cancelled by the cutoff',
+      drains ? [] : [DELETE_OP, WRITE_OP],
+      'only the wall clock cancels rounds in flight',
     )
     assert.ok(
       aborted.every(a => a.at >= cutoffAt),
       `no round was aborted before the cutoff: ${diag}`,
     )
-    assert.equal(c('worker.stop.aborted'), 2, diag)
+    assert.equal(c(drains ? 'worker.stop.budget' : 'worker.stop.aborted'), 2, diag)
     assert.equal(c('worker.drain_grace_expired'), undefined, 'no child outlived the cutoff drain')
     assert.deepEqual(postCutoffTurns, [], 'no LLM turn was admitted past the cutoff')
-    assert.deepEqual(receipts, [`${READ_OP} rcpt-1`], 'the cancelled rounds never settle a finding')
-    assert.equal(run.result.confirmedCount, 1, `the already-confirmed finding is retained: ${diag}`)
-    assert.deepEqual(run.result.confirmedByOracle, { cross_tenant_read: 1 }, diag)
+    const confirmedOps = receipts.map(r => r.split(' rcpt-')[0]).sort()
+    assert.deepEqual(confirmedOps, drains ? [DELETE_OP, READ_OP, WRITE_OP] : [READ_OP], diag)
+    assert.equal(run.result.confirmedCount, confirmedOps.length, diag)
+    assert.deepEqual(run.result.confirmedByOracle, { cross_tenant_read: confirmedOps.length }, diag)
     if (trip === 'usd_budget') assert.equal(spentUsd, 1, 'the bill stopped at the budget')
     budget(`cutoff-${trip}`, run.ms)
     assert.equal(
@@ -693,4 +703,143 @@ test('a fork teardown fault is surfaced as dispose_retained and isolated: round 
     await target.close()
   }
   assert.equal(liveTimers(), timersBefore, 'the teardown fault left no live timer behind')
+})
+
+// -------------------------------------------------------------------------------------------------
+// 5. Proof retention and teardown
+// -------------------------------------------------------------------------------------------------
+
+const tempDir = (t: { after(fn: () => void): void }): string => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-chaos-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  return dir
+}
+
+test('a host builtin that throws on the Root is an exit-3 result: the sibling proof in flight still lands', async t => {
+  const runScratchDir = tempDir(t)
+  const release = Promise.withResolvers<void>()
+  let roundLive = false
+  let graphAsked = false
+  let graphOutput = ''
+  const brain: RootBrain = view => {
+    const n = view.results.length
+    if (!isRoot(view))
+      return n === 0 ? proveReply('w1-prove', WRITE_OP) : textReply('w1-done', 'area covered')
+    if (n === 0)
+      return toolReply('spawn', 'spawn_worker', { area: 'svc/items', brief: 'prove the write' })
+    if (roundLive && !graphAsked) {
+      graphAsked = true
+      // The plane says the graph is ready, but its database cannot be opened.
+      const entries = readdirSync(runScratchDir, { recursive: true, encoding: 'utf8' })
+      const plane = entries.find(p => p.endsWith('/coordinator/shared')) ?? ''
+      mkdirSync(join(runScratchDir, plane, 'code-graph.sqlite'), { recursive: true })
+      writeFileSync(join(runScratchDir, plane, 'code-graph.md'), '# code graph\n')
+      return bashReply('graph', 'kovo-graph overview')
+    }
+    if (graphAsked && graphOutput === '') {
+      graphOutput = lastResult(view)
+      release.resolve()
+    }
+    return outputs(view).includes('"status": "finished"')
+      ? finishReply('finish')
+      : toolReply(`wait-${n}`, 'wait_for_workers', { waitSec: 0.05 })
+  }
+  await withSynth(async server => {
+    const { pool } = synthPool(server, brain, [clean])
+    const runId = chaosRunId('builtin-throw')
+    const { llm } = seamLlm(runId, pool, TARGET, FAST_TURNS)
+    const { rt, c, counters } = chaosRuntime({
+      runId,
+      target: TARGET,
+      llm,
+      kernel: {
+        runProofScript: async i => {
+          roundLive = true
+          await release.promise
+          const signal = i.caller?.kind === 'swarm_worker' ? i.caller.signal : undefined
+          assert.equal(signal?.aborted, false, 'the Root throw never aborted the sibling round')
+          return confirmed(i.oracle, 'rcpt-1')
+        },
+      },
+    })
+    const withScratch: MinimalSwarmRuntime = { ...rt, runScratchDir }
+    const run = await runEngine(withScratch)
+    const diag = JSON.stringify({ run, graphOutput })
+    assert.ok(run.kind === 'completed', diag)
+    assert.match(graphOutput, /^exit=3\b[^]*kovo-graph: host error: /, diag)
+    assert.equal(counters.get('coding_swarm_minimal.tool.builtin_host_error'), 1, diag)
+    assert.equal(c('stop.finished'), 1, diag)
+    assert.equal(run.result.confirmedCount, 1, diag)
+    budget('builtin-throw', run.ms)
+  })
+})
+
+test('a dead run store costs a source lead its row and its event, never the worker that posted it', async t => {
+  const h = await loopbackKernel({ store: 'dead' })
+  t.after(h.close)
+  h.kernel.postSourceLead({
+    workerId: 'w1',
+    mode: 'audit',
+    area: 'svc',
+    targetArea: null,
+    source: 'final_reply',
+    text: 'lead',
+  })
+  for (const name of ['persist_failed', 'persist_failed_event_unwritten'])
+    assert.ok(h.bumps.includes(`coding_swarm.source_lead.${name}`), h.bumps.join())
+})
+
+test('drainProofs joins a live explore round, refuses new ones, and the child abort ends it with its cleanup run', async t => {
+  const h = await loopbackKernel({ store: 'ok' })
+  t.after(h.close)
+  const round = h.explore(
+    `afterEach(() => kovo.http('alice', { method: 'POST', url: '/api/restore' }))
+     await kovo.http('alice', { url: '/api/slow' })`,
+  )
+  await h.received('GET /api/slow')
+  const drained = h.kernel.drainProofs()
+
+  const late = await h.explore(`await kovo.http('alice', { url: '/api/late' })`)
+  assert.equal(late.error?.reasonCode, 'seam_closed')
+  await new Promise(resolve => setTimeout(resolve, 25))
+  const at = (name: string): number => h.bumps.indexOf(name)
+  assert.equal(at('kernel.proof_drain_ms'), -1, 'the drain waits for the round on the wire')
+
+  h.child.abort(new Error('worker abandoned'))
+  const out = await round
+  await drained
+  assert.equal(out.error?.reasonCode, 'run_aborted', JSON.stringify(out.error))
+  const settledAt = at('kernel.explore_auto_matrix_off') // the round's own last settlement step
+  assert.ok(settledAt >= 0 && settledAt < at('kernel.proof_drain_ms'), h.bumps.join())
+  assert.deepEqual(h.requests, ['GET /api/slow', 'POST /api/restore'], 'no late round was sent')
+})
+
+test('bridge close aborts a code-graph build in flight, after the run telemetry is durable', async t => {
+  const repoDir = join(tempDir(t), 'repo')
+  // Enough source that the parser threads are still busy when the close arrives.
+  const source = 'export function handler(a: number) { return [a, a + 1].map(x => x * 2) }\n'
+  for (let i = 0; i < 48; i++) {
+    const file = join(repoDir, `src/m${i}/index.ts`)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, source.repeat(2_500))
+  }
+  const abortedAt: Record<string, number | undefined> = {}
+  const bridge = whiteBoxBridge({
+    repoDir,
+    transcriptDir: tempDir(t),
+    runScratchDir: tempDir(t),
+    onEvent: kind => {
+      abortedAt[kind] = bridge.snapshot().counters['surface.code_graph.build_aborted'] ?? 0
+    },
+  })
+  const { openWorkspace } = bridge.runtime
+  assert.ok(openWorkspace)
+  const opening = openWorkspace('root', new AbortController().signal).catch(String)
+  const started = performance.now()
+  const { counters } = await bridge.close()
+  budget('close-mid-graph-build', performance.now() - started)
+  assert.match(String(await opening), /closed or aborted/)
+  assert.equal(counters['surface.code_graph.build_aborted'], 1, JSON.stringify(counters))
+  assert.equal(counters['surface.code_graph.built'], undefined)
+  assert.equal(abortedAt['v9.option7.llm_telemetry'], 0, JSON.stringify(abortedAt))
 })

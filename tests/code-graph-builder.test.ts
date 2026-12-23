@@ -18,7 +18,7 @@ describe('code-graph builder (Tree-sitter -> SQLite)', () => {
     root = writeCodeGraphCorpus()
     dbPath = join(root, '..', `${root.split('/').pop()}.sqlite`)
     const t0 = performance.now()
-    const stats = await buildCodeGraph(root, dbPath)
+    const stats = await buildCodeGraph(root, dbPath, null)
     buildMs = performance.now() - t0
     assert.equal(stats.files, Object.keys(CODE_GRAPH_CORPUS).length)
     assert.equal(stats.walkTruncated, false)

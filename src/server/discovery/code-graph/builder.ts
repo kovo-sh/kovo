@@ -96,20 +96,32 @@ async function runShard(shard: readonly ShardItem[], pool: ParsePool): Promise<v
   for (let rest = shard; rest.length > 0;) rest = rest.slice(await runWorker(rest, pool))
 }
 
-/** Round-robin shards, one per available core (never more shards than files). */
+/**
+ * Round-robin shards, one per available core (never more shards than files). An abort terminates every live thread, so
+ * a parse that never finishes still settles (rejects with the signal's reason).
+ */
 async function parseAll(
   items: readonly ShardItem[],
+  signal: AbortSignal | null,
 ): Promise<Pick<ParsePool, 'files' | 'skipped'>> {
   const k = Math.min(availableParallelism(), items.length)
   const shards: ShardItem[][] = Array.from({ length: k }, () => [])
   items.forEach((f, i) => shards[i % k]!.push(f))
   const pool: ParsePool = { files: [], skipped: [], live: new Set(), stopped: false }
+  const stop = (): Promise<unknown> => {
+    pool.stopped = true
+    return Promise.all([...pool.live].map(w => w.terminate()))
+  }
+  const onAbort = (): void => void stop()
+  signal?.addEventListener('abort', onAbort, { once: true })
   try {
     await Promise.all(shards.map(s => runShard(s, pool)))
   } catch (err) {
-    pool.stopped = true
-    await Promise.all([...pool.live].map(w => w.terminate()))
+    await stop()
+    signal?.throwIfAborted() // the abort, not the terminated thread, is the cause
     throw err
+  } finally {
+    signal?.removeEventListener('abort', onAbort)
   }
   const [first] = pool.skipped
   if (first && pool.files.length === 0)
@@ -251,8 +263,16 @@ function insertAll(db: DatabaseSync, parsed: readonly ExtractedFile[], counts: I
   }
 }
 
-/** Build the code graph for `repoRoot` and atomically publish it at `dbPath`. */
-export async function buildCodeGraph(repoRoot: string, dbPath: string): Promise<BuildStats> {
+/**
+ * Build the code graph for `repoRoot` and atomically publish it at `dbPath`. An aborted `signal` rejects with its
+ * reason and publishes nothing (`null`: the caller never cancels).
+ */
+export async function buildCodeGraph(
+  repoRoot: string,
+  dbPath: string,
+  signal: AbortSignal | null,
+): Promise<BuildStats> {
+  signal?.throwIfAborted()
   const t0 = performance.now()
   const absRoot = resolve(repoRoot)
   const index = buildRepoSourceIndex(absRoot, resolveDataAccessObligationScanBudgets(), {
@@ -264,7 +284,8 @@ export async function buildCodeGraph(repoRoot: string, dbPath: string): Promise<
     if (grammar) items.push({ rel: f.rel, grammar, text: f.text })
   }
   const tWalk = performance.now()
-  const parse = await parseAll(items)
+  const parse = await parseAll(items, signal)
+  signal?.throwIfAborted()
   const parsed = parse.files
   const skipped: SkippedPath[] = [
     ...index.skipped.map(({ rel, reason, detail }) => ({ path: rel, reason, detail })),

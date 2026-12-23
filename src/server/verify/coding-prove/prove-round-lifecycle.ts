@@ -152,7 +152,7 @@ export async function runRoundScriptWithTimeout(opts: {
   readonly scope: Pick<VmRejectionScope, 'drain'>
   readonly abort: AbortController
   readonly driven: DrivenRealm
-  /** Upstream cancellation ending the script phase like a timeout (`null`: the round has none, e.g. explore). */
+  /** Upstream cancellation ending the script phase like a timeout (`null`: the round has none). */
   readonly cancel: AbortSignal | null
   readonly onCounter: Counter
 }): Promise<void> {
