@@ -554,15 +554,7 @@ function keyOf(path: CausalTenancyRbacWireFacts['entityPath']): string {
 // ---- the family ----
 
 /** SHRINK-ONLY: false positives live on `main`, each sealed by its own reviewed kernel change. */
-const LIVE_PINS: readonly KnownLiveBmcPin[] = [
-  {
-    id: 'causal-disclosure-off-wire-redemption',
-    family: 'causal_tenancy_rbac',
-    guard: OFF_WIRE_HANDLE,
-    summary:
-      "c60-2ee0219f3b: a disclosure does not judge the actor's off-wire invite redemption before its refused low read",
-  },
-]
+const LIVE_PINS: readonly KnownLiveBmcPin[] = []
 
 const causalPositives = (): readonly CausalTrace[] => {
   const base = new Map<string, CausalTenancyCell>()
