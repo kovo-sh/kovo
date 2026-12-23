@@ -32,6 +32,7 @@ import {
   releaseRepoIntake,
   verifyCitedSpans,
 } from '../src/server/verify/policy-corroboration/span-attestor.ts'
+import { spanClaimProbeOf } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import { createVerdictSubmissions } from '../src/server/verify/policy-corroboration/verdict-submissions.ts'
 import {
@@ -281,14 +282,29 @@ test('F4: a sibling refusal corroborates only as a 401/403 on the probed (collec
     const denials = denialsOf(rows)
     return [denials.length, gate(capsule(OPEN_WRITE), denials, ARCHIVE_LEAD)]
   }
-  // Read after a legitimate delete: a 404 is existence, whoever was served before.
+  // Read after a legitimate delete: a 404 is existence, whoever was served before. The attorney sees the raw fact in a
+  // section of its own, never as a denial, and it corroborates nothing.
   assert.deepEqual(
     judge([
       ['owner_a', '/api/projects/7', 200],
       ['member_a', '/api/projects/7', 404],
     ]),
-    [0, NO_RESTRICTION],
+    [1, NO_RESTRICTION],
   )
+  const deleted = denialsOf([
+    ['owner_a', '/api/projects/7', 200],
+    ['member_a', '/api/projects/7', 404],
+  ])
+  const doc = caseOf(capsule(OPEN_WRITE), deleted, ARCHIVE_LEAD)
+  assert.deepEqual(
+    doc.observedDenials.map(d => [d.outcome, d.objectRelation]),
+    [['not_found', 'probed_object']],
+  )
+  const text = projectDefenseCaseFile(doc)
+  assert.ok(text.includes('not-found responses for the probed object'))
+  assert.ok(!text.includes('observed denials'), 'no denial section')
+  const shown = spanClaimProbeOf(doc)
+  assert.deepEqual([shown?.probedObjectDenials.length, shown?.probedObjectNotFound.length], [0, 1])
   // The served half is another object of the same route.
   assert.deepEqual(
     judge([

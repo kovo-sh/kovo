@@ -503,6 +503,7 @@ const leadDoc: DefenseCaseDoc = {
   ],
   observedDenials: [
     {
+      outcome: 'refused',
       objectRelation: 'unrelated_object',
       refusedRank: 'self',
       operation: 'GET /api/teams/:id/roster',
@@ -510,6 +511,7 @@ const leadDoc: DefenseCaseDoc = {
       served: { party: P2, path: '/api/teams/3/roster', status: 200 },
     },
     {
+      outcome: 'refused',
       objectRelation: 'probed_object',
       refusedRank: 'self',
       operation: 'PATCH /api/records/:id',

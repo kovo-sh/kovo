@@ -127,16 +127,25 @@ interface RecordedRequest {
 }
 
 /**
- * An observed denial is an authorization refusal only when the app refused (`401` / `403`; a `404` is as consistent with
- * a deleted or absent record) one persona the very object it served (`2xx`) another. A route naming no id at all pairs
- * its own collection.
+ * How a sibling route withheld an object: `refused` (`401` / `403`, an authorization refusal) or `not_found` (`404`, as
+ * consistent with a deleted or absent record as with a hidden one: shown as a raw fact, never credited as a refusal).
+ */
+export type DenialOutcome = 'refused' | 'not_found'
+export function denialOutcomeOf(status: number): DenialOutcome | null {
+  if (status === 401 || status === 403) return 'refused'
+  return status === 404 ? 'not_found' : null
+}
+
+/**
+ * The app withheld (`denialOutcomeOf`) from one persona the very object it served (`2xx`) another. A route naming no id
+ * at all pairs its own collection.
  */
 export function isSameObjectDenial(
   routeTemplate: string,
   refused: RecordedRequest,
   served: RecordedRequest,
 ): boolean {
-  if (refused.status !== 401 && refused.status !== 403) return false
+  if (denialOutcomeOf(refused.status) === null) return false
   if (served.status < 200 || served.status > 299) return false
   const [r, s] = [
     requestObjectOf(routeTemplate, refused.path),

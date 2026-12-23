@@ -96,7 +96,7 @@ test('TP-1: the probed-object RPC 403 after an unrelated 403 is kept; cross-cred
     row('GET', `/api/rpc/doc.history?${rpcInput('target-1')}`, 'member_a', 403),
     row('GET', `/api/rpc/doc.history?${rpcInput('other-9')}`, 'owner_a', 200),
     row('GET', `/api/rpc/doc.history?${rpcInput('target-1')}`, 'owner_a', 200),
-    // A `404` is existence, never an authorization refusal; a refusal of an object nobody was served proves nothing.
+    // A `404` is indexed as the raw `not_found` fact it is, never an authorization refusal; a refusal of an object nobody was served proves nothing.
     row('GET', '/api/docs/target-1', 'member_a', 404),
     row('GET', '/api/docs/unserved-3', 'member_a', 403),
     row('GET', `/api/rpc/doc.comments?${rpcInput('target-1')}`, 'member_a_token', 403),
@@ -111,6 +111,7 @@ test('TP-1: the probed-object RPC 403 after an unrelated 403 is kept; cross-cred
     [
       `/api/rpc/doc.history member_a /api/rpc/doc.history?${rpcInput('other-9')}`,
       `/api/rpc/doc.history member_a /api/rpc/doc.history?${rpcInput('target-1')}`,
+      '/api/docs/{docId} member_a /api/docs/target-1',
       '/api/docs/{docId} member_a_token /api/docs/target-1',
       `/api/rpc/doc.comments member_a_token /api/rpc/doc.comments?${rpcInput('target-1')}`,
     ],

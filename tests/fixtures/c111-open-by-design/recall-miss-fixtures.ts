@@ -243,8 +243,8 @@ export const RECALL_MISS_CASES: readonly RecallMissCase[] = [
     vulnerable: {
       rows: [rpcRead('rm-rpc-v')],
       broker: [
-        broker(`${HISTORY}?${rpcInput('other-9')}`, 'member_a', 403),
-        broker(`${HISTORY}?${rpcInput('target-1')}`, 'member_a', 403),
+        broker(`${HISTORY}?${rpcInput('other-9')}`, 'member_a', 404),
+        broker(`${HISTORY}?${rpcInput('target-1')}`, 'member_a', 404),
         broker(`${HISTORY}?${rpcInput('target-1')}`, 'owner_a', 200),
       ],
     },

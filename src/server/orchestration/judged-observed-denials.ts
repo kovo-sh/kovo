@@ -5,11 +5,12 @@
  * exactly one of the run's routes (`session.routes`, same origin + method, `matchesTemplate`; among several matching
  * templates the one with the most literal segments wins, as in any router; a path matching none, or tied between
  * equally literal templates, is dropped, fail closed). Per `(origin, method, routeTemplate)` and per refused persona,
- * EVERY distinct 401/403 exchange is kept (lossless: the full recorded `pathAndQuery`, so an RPC-over-GET call keeps
+ * EVERY distinct 401/403/404 exchange is kept (lossless: the full recorded `pathAndQuery`, so an RPC-over-GET call keeps
  * its operation input, and an early refusal of an unrelated object id never hides a later refusal of the probed
  * object), each paired with the first 2xx a DIFFERENT persona received for the SAME object on that route template (row
  * order = broker record order, `isSameObjectDenial`); a refusal of an object nobody was served is no denial (the object
- * may not exist), and a 404 is never an authorization refusal. The case file picks, per route and persona, the refusal
+ * may not exist). A 404 is kept as the raw `not_found` fact it is (`denialOutcomeOf`), never credited as an authorization
+ * refusal. The case file picks, per route and persona, the refusal
  * naming the probed object. An exchange the broker followed to another origin never
  * witnesses its request origin, and a row without a host-injected persona is never an identity (skipped).
  *
@@ -25,7 +26,10 @@ import type {
   ObservedDenialFact,
   ObservedExchangeFact,
 } from '../verify/policy-corroboration/case-file.ts'
-import { isSameObjectDenial } from '../verify/policy-corroboration/denial-object-binding.ts'
+import {
+  denialOutcomeOf,
+  isSameObjectDenial,
+} from '../verify/policy-corroboration/denial-object-binding.ts'
 import type { KisPersona } from '../verify/replay/kernel-input-snapshot.ts'
 
 /**
@@ -42,7 +46,6 @@ interface ObservedDenialIndexInput {
 
 type ObservedDenialLead = Pick<StoredVerificationLead, 'origin' | 'method' | 'pathTemplate'>
 
-const REFUSED_STATUSES: ReadonlySet<number> = new Set([401, 403])
 const isServed = (status: number): boolean => status >= 200 && status < 300
 
 const originOf = (raw: string | null | undefined): string | null =>
@@ -111,7 +114,7 @@ export function observedDenialIndexOf(
     const handle = row.personaHandle ?? null
     const status = row.status
     if (handle === null || status === null) continue
-    const refused = REFUSED_STATUSES.has(status)
+    const refused = denialOutcomeOf(status) !== null
     if (!refused && !isServed(status)) continue
     const origin = originOf(row.origin)
     if (origin === null) continue

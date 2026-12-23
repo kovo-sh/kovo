@@ -390,7 +390,7 @@ const BROKER_ROWS: readonly BrokerExchangeOriginLike[] = [
   // Sibling list: served to a persona the claim never shows (provisioned in another tenant).
   row('GET', '/api/orgs/org-a/api-keys?page=2', 'member_a', 401),
   row('GET', '/api/orgs/org-a/api-keys?page=2', 'auditor_b', 200),
-  // Fail closed: a missing record (`404`) and a refusal of an object nobody was served are no authorization refusal.
+  // A missing record (`404`) is indexed raw but no authorization refusal; an object nobody was served is no denial.
   row('DELETE', '/api/orgs/org-a/api-keys/gone', 'member_a', 404),
   row('DELETE', '/api/orgs/org-a/api-keys/gone', 'owner_a', 204),
   row('DELETE', '/api/orgs/org-b/api-keys/k9', 'member_a', 403),
@@ -430,6 +430,7 @@ test('6. observed denials: actor + same-tenant peers of every rank, one per rout
     [
       'DELETE /api/orgs/{orgId}/api-keys/{keyId} member_a>owner_a',
       'DELETE /api/orgs/{orgId}/api-keys/{keyId} member_a>owner_a',
+      'DELETE /api/orgs/{orgId}/api-keys/{keyId} member_a>owner_a',
       'GET /api/orgs/{orgId}/api-keys member_a>auditor_b',
       'GET /api/orgs/{orgId}/members viewer_a>owner_a',
     ],
@@ -441,7 +442,7 @@ test('6. observed denials: actor + same-tenant peers of every rank, one per rout
     'a later refusal of another object is retained',
   )
   assert.equal(
-    facts[2]!.refused.path,
+    facts[3]!.refused.path,
     '/api/orgs/org-a/api-keys?page=2',
     'the recorded query is kept verbatim (lossless)',
   )
@@ -461,14 +462,14 @@ test('6. observed denials: actor + same-tenant peers of every rank, one per rout
   const doc = docOf(base, facts)
   assert.equal(
     doc.observedDenials.length,
-    3,
-    'one refusal per route and persona; a lower-ranked same-tenant peer refusal is kept as a raw host fact',
+    4,
+    'one row per route, persona and outcome (a 404 apart); a lower-ranked same-tenant peer refusal is kept as a raw host fact',
   )
   const actorParty = doc.actor === 'none' ? assert.fail('persona actor') : doc.actor
   for (const d of doc.observedDenials) assert.equal(d.refused.party.tenant, actorParty.tenant)
   assert.deepEqual(
     doc.observedDenials.map(d => d.refused.party.role).sort(),
-    ['member', 'member', 'viewer'],
+    ['member', 'member', 'member', 'viewer'],
     'the viewer refusal carries its own role and rank for the attorney to weigh',
   )
 
@@ -505,7 +506,9 @@ test('6. observed denials: actor + same-tenant peers of every rank, one per rout
       `${role}: every same-tenant rank, no other tenant`,
     )
   const owner = doc.exchanges.find(x => x.party.role === 'owner')!.party
-  const del = doc.observedDenials.find(d => d.operation.startsWith('DELETE '))!
+  const del = doc.observedDenials.find(
+    d => d.operation.startsWith('DELETE ') && d.outcome === 'refused',
+  )!
   assert.deepEqual(del.served, {
     party: owner,
     path: '/api/orgs/org-a/api-keys/[REDACTED:key]',

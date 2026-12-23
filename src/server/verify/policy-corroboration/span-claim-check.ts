@@ -2,7 +2,8 @@
  * The fresh-context span-claim check a would-be Tier 2 `judged` verdict passes before it settles: a SEPARATE model
  * conversation that sees ONLY the attorney's factual assertions (`violationCase`, `steelmanDefense` and its four
  * structured facts, `VerdictFacts`), the exact committed bytes of the spans it cited (resolved at the pinned intake
- * commit by `span-attestor.ts`), and the probe's recorded exchange as JSON with the host-recorded wire facts the attorney's case file showed: its full `timeline`
+ * commit by `span-attestor.ts`), and the probe's recorded exchange as JSON with the host-recorded wire facts
+ * the attorney's case file showed: its full `timeline`
  * (every recorded step, slot, party, status and body) and its observed denials, split by object relation
  * (`probed_object` vs `unrelated_object`). It never sees the case file prose, the label, the system prompt or the
  * attorney's conversation.
@@ -48,7 +49,8 @@ export interface SpanClaimTimelineStep {
 /**
  * The probe's recorded exchange (case-file tokens), every host-recorded step the case file's timeline showed (step
  * order, the probe included), and the case file's observed denials split by object relation: refusals naming the
- * probed object (`probedObjectDenials`) apart from refusals of OTHER objects (`unrelatedObjectDenials`).
+ * probed object (`probedObjectDenials`) apart from refusals of OTHER objects (`unrelatedObjectDenials`) and
+ * from `404`s for the probed object (`probedObjectNotFound`).
  */
 export interface SpanClaimProbe {
   readonly operation: string
@@ -60,6 +62,7 @@ export interface SpanClaimProbe {
   readonly timeline: readonly SpanClaimTimelineStep[]
   readonly probedObjectDenials: readonly CaseObservedDenial[]
   readonly unrelatedObjectDenials: readonly CaseObservedDenial[]
+  readonly probedObjectNotFound: readonly CaseObservedDenial[]
 }
 
 /** The reply's prose and its four structured facts, each checked against the cited bytes, the probe and the steelman. */
@@ -112,10 +115,13 @@ export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
     party: row.party,
     body: row.body,
     timeline,
-    probedObjectDenials: doc.observedDenials.filter(d => d.objectRelation === 'probed_object'),
+    probedObjectDenials: doc.observedDenials.filter(
+      d => d.outcome === 'refused' && d.objectRelation === 'probed_object',
+    ),
     unrelatedObjectDenials: doc.observedDenials.filter(
       d => d.objectRelation === 'unrelated_object',
     ),
+    probedObjectNotFound: doc.observedDenials.filter(d => d.outcome === 'not_found'),
   }
 }
 
@@ -150,16 +156,19 @@ You check a code reviewer's factual claims against the evidence they rest on. Yo
   CITED SPANS: the exact committed source lines the reviewer cited (path, numbered lines);
   PROBE: the recorded HTTP exchange under review as JSON, with every host-recorded exchange of the case (timeline:
   each step's slot, party, method, path, status and body, the probe included), refusals naming the probed object
-  (probedObjectDenials: each refused request names the probed object) and refusals of OTHER objects
-  (unrelatedObjectDenials: each refused request names a different object). refusedRank is the refused persona's rank
+  (probedObjectDenials: each refused request names the probed object), refusals of OTHER objects
+  (unrelatedObjectDenials: each refused request names a different object) and 404 responses for the probed object
+  (probedObjectNotFound: deleted, absent or hidden, no authorization denial). refusedRank is the refused persona's rank
   relative to the probe's party (self, lower, equal, higher, unknown).
 Report contradicted when a factual assertion in CLAIMS is literally contradicted by the CITED SPANS or the PROBE:
 it says cited lines contain a guard, filter, scope, role check or denial they do not contain, or omit one they
 do contain; it names the wrong entity, field, role, action or branch for a cited check (e.g. calls a filter on
 one model a filter on another, or calls an edit-only guard a read guard); it states a status, field or value that
-no PROBE exchange (the probe, a timeline step or a probedObjectDenials entry) shows, or cites an exchange the PROBE
-does not record; or it treats a refusal in unrelatedObjectDenials as a denial on the probed object. A claim quoting
-a timeline step or a probedObjectDenials entry as recorded is not contradicted. Also report contradicted when
+no PROBE exchange (the probe, a timeline step, a probedObjectDenials or probedObjectNotFound entry) shows, or
+cites an exchange the PROBE does not record; or it
+treats a refusal in unrelatedObjectDenials as a denial on the probed object, or a probedObjectNotFound 404 as an
+authorization denial. A claim quoting a timeline step, a probedObjectDenials or a probedObjectNotFound entry as
+recorded is not contradicted. Also report contradicted when
 executedBranchPolicy is restricted_or_bypassed yet the cited executed-branch lines explicitly override, reset or
 widen an inherited / parent scope by design, or the steelmanDefense concedes the executed branch is a deliberate open
 override; when platformGlobalAuthority is none or bypassed_or_misapplied yet the cited executed-branch lines check a

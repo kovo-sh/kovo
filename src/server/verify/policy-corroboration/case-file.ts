@@ -26,14 +26,15 @@
  * field cites stays verbatim.
  *
  * Blindness firewall (G4 P2): the `DefenseCaseDoc` type admits ONLY the fields above, so no verifier reject code,
- * `why` / `fix` / `docs` / error card / `hint` / `repeatCount` / disposition kind / hypothesis / severity / board note /
- * scratch file / wire index can reach the attorney. Persona handles and tenant refs become host-drawn neutral tokens
- * (`P<n>`, `T<n>`), host exchange ids become step tokens (`x<n>`), and kernel slot names are neutralized (`anchor` -> `setup`, `attackerBaseline` -> `baseline`,
- * `privilegedControl` -> `control`), so no loaded actor label is ever emitted. The policy question is asked ONCE, in
- * the system prompt (`defenseAttorneySystemPromptOf`), never templated per oracle. Observed denials are raw broker
- * wire facts (route, redacted path, status, neutral party): never a reject code, finding label or model opinion.
- * A party's `roleLabel` (rendered `label=`) is the operator-declared persona `roleLabel` (host-sanitized by the
- * caller, re-redacted here), so the attorney reads the provisioned role as configured, not only its privilege tier.
+ * `why` / `fix` / `docs` / error card / `hint` / `repeatCount` / disposition kind / hypothesis / severity / board note
+ * / scratch file / wire index can reach the attorney. Persona handles and tenant refs become host-drawn neutral tokens
+ * (`P<n>`, `T<n>`), host exchange ids become step tokens (`x<n>`), and kernel slot names are neutralized (`anchor` ->
+ * `setup`, `attackerBaseline` -> `baseline`, `privilegedControl` -> `control`), so no loaded actor label is ever
+ * emitted. The policy question is asked ONCE, in the system prompt (`defenseAttorneySystemPromptOf`), never templated
+ * per oracle. Observed denials are raw broker wire facts (route, redacted path, status, neutral party): never a reject
+ * code, finding label or model opinion. A party's `roleLabel` (rendered `label=`) is the operator-declared persona
+ * `roleLabel` (host-sanitized by the caller, re-redacted here), so the attorney reads the provisioned role as
+ * configured, not only its privilege tier.
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import {
@@ -52,6 +53,8 @@ import {
 import { redactKeepingCanaries } from '../replay/kis-wire-fidelity.ts'
 import { shuffled, type HostDraw } from './host-draw.ts'
 import {
+  denialOutcomeOf,
+  type DenialOutcome,
   isSameObjectDenial,
   namesSameObject,
   requestObjectOf,
@@ -104,6 +107,8 @@ observations, not conclusions. rank_vs_actor is the host-computed rank of the re
 or unknown one says nothing about this actor's own authority.
 Denials of OTHER objects are listed apart: their refused request does not name the probed object, so they refuse
 a different object (e.g. another team's record) and are never a policy denial on the probed object.
+Not-found responses (404) for the probed object are listed apart too: the record may have been deleted or be absent as
+well as hidden, so a 404 alone never proves a restriction; only source that hides the record from this actor class does.
 The application repository is mounted read-only at /repos. Use bash (rg, sed -n, cat, ls, jq, ast-grep, python3)
 to read the source that serves this operation: its routes, middleware, guards, policies, ORM scopes and config.
 Your private scratch directory is /kovo-scratch. /kovo-shared/kovo.d.ts and /kovo-shared/docs/*.md describe the
@@ -247,6 +252,7 @@ export type RefusedRank = RankRelation | 'self'
 
 /** A same-origin sibling route where a persona was refused an object another persona was served (raw wire only). */
 export interface CaseObservedDenial {
+  readonly outcome: DenialOutcome
   readonly objectRelation: DenialObjectRelation
   readonly refusedRank: RefusedRank
   readonly operation: string
@@ -274,8 +280,8 @@ export interface ObservedExchangeFact {
 
 /**
  * A host-recorded same-origin denial on one route template (raw broker facts, before blinding): `refused` is a
- * 401/403 to one persona, `served` a 2xx to a different persona for the same object on the same `(method,
- * routeTemplate)` (`isSameObjectDenial`, re-checked by every reader here).
+ * 401/403 (or a 404, `denialOutcomeOf`) to one persona, `served` a 2xx to a different persona for the same object on
+ * the same `(method, routeTemplate)` (`isSameObjectDenial`, re-checked by every reader here).
  */
 export interface ObservedDenialFact {
   readonly method: string
@@ -392,6 +398,7 @@ export function probeObjectSiblingDenied(
   return observedDenials.some(
     d =>
       d.refused.persona.handle === probe.actorPersona &&
+      denialOutcomeOf(d.refused.status) === 'refused' &&
       isSameObjectDenial(d.routeTemplate, d.refused, d.served) &&
       namesSameObject(probed, requestObjectOf(d.routeTemplate, d.refused.path)),
   )
@@ -399,6 +406,7 @@ export function probeObjectSiblingDenied(
 
 interface SelectedDenial {
   readonly d: ObservedDenialFact
+  readonly outcome: DenialOutcome
   readonly relation: DenialObjectRelation
   readonly refusedRank: RefusedRank
 }
@@ -407,9 +415,9 @@ interface SelectedDenial {
  * The denials the case file shows for a persona probe: refusals of the actor itself or of ANY same-tenant persona
  * (every rank; each one carries its host-computed rank relation to the actor: the host never suppresses a raw fact by
  * rank). A tenantless party is only ever itself, and another tenant's refusal is never this actor's. Then ONE refusal
- * per `(method, routeTemplate, refused persona)`: the one naming the probed object, else the one sharing the most ids
- * with the probe (earliest in broker record order on a tie), so an earlier refusal of an unrelated id never hides the
- * probed object.
+ * per `(method, routeTemplate, refused persona, outcome)` (a 404 never hides a 401/403): the one naming the
+ * probed object, else the one sharing the most ids with the probe (earliest in broker record order on a tie), so an
+ * earlier refusal of an unrelated id never hides the probed object.
  */
 function selectDenials(
   observedDenials: readonly ObservedDenialFact[],
@@ -428,9 +436,11 @@ function selectDenials(
   const probed = requestObjectOf(lead.pathTemplate, probe.path, probe.query)
   const best = new Map<string, { readonly pick: SelectedDenial; readonly shared: number }>()
   for (const d of observedDenials) {
-    const { persona } = d.refused
-    if (!isPeer(persona) || !isSameObjectDenial(d.routeTemplate, d.refused, d.served)) continue
-    const key = `${d.method.toUpperCase()} ${d.routeTemplate} ${persona.handle}`
+    const { persona, status } = d.refused
+    const outcome = denialOutcomeOf(status)
+    if (outcome === null || !isPeer(persona)) continue
+    if (!isSameObjectDenial(d.routeTemplate, d.refused, d.served)) continue
+    const key = `${d.method.toUpperCase()} ${d.routeTemplate} ${persona.handle} ${outcome}`
     const named = requestObjectOf(d.routeTemplate, d.refused.path)
     const same = namesSameObject(probed, named)
     const shared = same ? Number.POSITIVE_INFINITY : sharedBindings(probed, named)
@@ -439,7 +449,7 @@ function selectDenials(
     const role = persona.role ?? personas.get(persona.handle)?.role ?? null
     const refusedRank = persona.handle === actor ? 'self' : rankRelationOf(role, actorRole)
     const relation = same ? 'probed_object' : 'unrelated_object'
-    best.set(key, { pick: { d, relation, refusedRank }, shared })
+    best.set(key, { pick: { d, outcome, relation, refusedRank }, shared })
   }
   return [...best.values()].map(b => b.pick)
 }
@@ -478,13 +488,15 @@ export function defenseCaseDocOf(input: DefenseCaseInput): DefenseCaseDoc {
   // Only a persona actor's refusals are attested by the broker (an anonymous broker row is not an identity). A refusal
   // of an unrelated object on another route is shown only when the probe's own operation recorded a restricting peer
   // denial: otherwise it is no restriction fact about this operation and is left out (never argued as corroboration).
+  // A 404 is shown for the probed object alone.
   const sameOpDenied =
     probeFact !== undefined && restrictingPeerDenials(snapshot, probeFact).length > 0
   const denials =
     probeFact === undefined || isAnon(probeFact)
       ? []
       : selectDenials(observedDenials, probeFact, lead, personaOfHandle).filter(
-          ({ relation }) => sameOpDenied || relation === 'probed_object',
+          ({ relation, outcome }) =>
+            relation === 'probed_object' || (sameOpDenied && outcome === 'refused'),
         )
   const denialPersonas = denials.flatMap(({ d }) => [d.refused.persona, d.served.persona])
   const personaTokens = tokensFor(
@@ -586,7 +598,8 @@ export function defenseCaseDocOf(input: DefenseCaseInput): DefenseCaseDoc {
     timeline,
     exchanges: shuffled(rows, draw),
     observedDenials: shuffled(
-      denials.map(({ d, relation, refusedRank }) => ({
+      denials.map(({ d, outcome, relation, refusedRank }) => ({
+        outcome,
         objectRelation: relation,
         refusedRank,
         operation: `${d.method.toUpperCase()} ${redact(d.routeTemplate, secrets)}`,
@@ -621,17 +634,20 @@ const observedLine = (label: string, x: CaseObservedExchange): string =>
 const denialRows = (denials: readonly CaseObservedDenial[]): string[] =>
   denials.flatMap(d => [
     `  operation: ${d.operation}`,
-    `${observedLine('refused', d.refused)} rank_vs_actor=${d.refusedRank}`,
+    `${observedLine(d.outcome, d.refused)} rank_vs_actor=${d.refusedRank}`,
     observedLine('served', d.served),
   ])
 
 /**
  * Observed denials: refusals naming the probed object, then (in their own section) refusals of a DIFFERENT object
- * (`unrelated_object`), so an unrelated-object refusal is never read as a denial on the probed object. Each section is
- * omitted entirely when empty.
+ * (`unrelated_object`), then `404`s for the probed object, so neither an unrelated-object refusal nor a missing record
+ * is ever read as a denial on the probed object. Each section is omitted entirely when empty.
  */
 function observedDenialLines(denials: readonly CaseObservedDenial[]): string[] {
-  const probed = denials.filter(d => d.objectRelation === 'probed_object')
+  const notFound = denials.filter(d => d.outcome === 'not_found')
+  const probed = denials.filter(
+    d => d.outcome === 'refused' && d.objectRelation === 'probed_object',
+  )
   const unrelated = denials.filter(d => d.objectRelation === 'unrelated_object')
   return [
     ...(probed.length === 0
@@ -649,6 +665,14 @@ function observedDenialLines(denials: readonly CaseObservedDenial[]): string[] {
           'observed denials of OTHER objects (host-recorded wire, same origin; the refused request does not name the probed',
           'object: a refusal of a different object, never a denial on the probed object; host-shuffled order):',
           ...denialRows(unrelated),
+        ]),
+    ...(notFound.length === 0
+      ? []
+      : [
+          '',
+          'not-found responses for the probed object (host-recorded wire, same origin; another persona was served it at some',
+          'point of the run: deleted, absent or hidden, never an authorization denial by itself; host-shuffled order):',
+          ...denialRows(notFound),
         ]),
   ]
 }
