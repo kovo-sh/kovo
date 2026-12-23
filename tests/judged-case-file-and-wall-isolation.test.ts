@@ -66,7 +66,7 @@ const KEYS_JS = [
   '',
 ].join('\n')
 
-function pinnedRepo(t: TestContext): { dir: string; repo: PinnedRepo } {
+async function pinnedRepo(t: TestContext): Promise<{ dir: string; repo: PinnedRepo }> {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-tier2-wall-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const root = join(dir, 'repo')
@@ -83,7 +83,7 @@ function pinnedRepo(t: TestContext): { dir: string; repo: PinnedRepo } {
   git('init', '-q')
   git('add', '.')
   git('commit', '-qm', 'fixture')
-  const pin = pinRepoIntake(root, join(dir, 'pins'))
+  const pin = await pinRepoIntake(root, join(dir, 'pins'), new AbortController().signal)
   assert.equal(pin.kind, 'pinned')
   return { dir: root, repo: (pin as Extract<typeof pin, { kind: 'pinned' }>).repo }
 }
@@ -158,7 +158,7 @@ test('1. case file drops priorRunGrants-only siblings and keeps every claim-refe
 })
 
 test('2. a hanging lead and a faulted lead never erase a sibling verdict', async t => {
-  const { repo } = pinnedRepo(t)
+  const { repo } = await pinnedRepo(t)
   const wall = new AbortController()
   const recorded: string[] = []
   const attorney: AttorneyPort = {
@@ -215,7 +215,7 @@ test('3. the wrap-up notice is a raw wall fact inside the wrap-up window only', 
 })
 
 test('4. Phase 2 starts on a fresh provider circuit and settles at its wall with sibling verdicts kept', async t => {
-  const { dir, repo } = pinnedRepo(t)
+  const { dir, repo } = await pinnedRepo(t)
   const runId = `tier2-wall-${process.pid}-${Date.now()}`
   t.after(() => disposeRunScope(runId))
   const phase1 = runProviderCircuit(runId)
@@ -253,7 +253,7 @@ test('4. Phase 2 starts on a fresh provider circuit and settles at its wall with
     run: { id: runId, projectId: 'p-wall', candidates: [], approved: [] },
     assignment: { id: 'w-tier2' },
     repoDir: dir,
-    repoIntake: { kind: 'pinned', repo },
+    intakeSnapshotParent: repo.snapshotParent,
     secrets: [],
     turnSource: 'llm',
     routes: [],

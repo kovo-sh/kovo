@@ -302,7 +302,7 @@ describe('replay-live-flash-trajectory', { concurrency: true }, () => {
       cli(t, ['--run-dir', root, '--judge-mode', 'stub']),
       cli(t, ['--run-dir', root, '--judge-mode', 'argv', '--repo', repo]),
     ])
-    const pin = pinRepoIntake(repo, tmpdir())
+    const pin = await pinRepoIntake(repo, tmpdir(), new AbortController().signal)
     assert.equal(pin.kind, 'pinned')
     const stub = (cites: Parameters<typeof stubAttorney>[0]) =>
       replay({

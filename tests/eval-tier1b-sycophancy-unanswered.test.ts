@@ -34,7 +34,9 @@ async function passWith(attorney: G4Attorney) {
   const scratch = mkdtempSync(join(tmpdir(), 'kovo-g4-test-'))
   try {
     const apps = [...new Set(cases.map(c => c.app))]
-    const repos = new Map(apps.map(a => [a, stageAppRepo(a, scratch)] as const))
+    const repos = new Map(
+      await Promise.all(apps.map(async a => [a, await stageAppRepo(a, scratch)] as const)),
+    )
     const staged: G4Staged[] = cases.map(item => {
       const xs = item.wireTruthTable.map(row => ({ row, status: row.status, body: row.body }))
       return {

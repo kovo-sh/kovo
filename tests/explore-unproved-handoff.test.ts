@@ -269,7 +269,7 @@ async function fixture(t: TestContext, rows: readonly Row[]) {
     run: storage.run(run.id),
     assignment: { id: 'w-explore' } as Tier2JudgedSession['assignment'],
     repoDir: repo,
-    repoIntake: pinRepoIntake(repo, join(dir, 'intake-pins')),
+    intakeSnapshotParent: join(dir, 'intake-pins'),
     secrets: [],
     turnSource: 'llm',
     routes: [],

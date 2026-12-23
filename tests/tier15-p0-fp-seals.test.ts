@@ -462,7 +462,7 @@ test('F8: a run-wide share of the probed object is shown, or the lead abstains a
 })
 
 /** A one-commit repo pinned at intake, holding `files`. */
-function pinned(t: TestContext, files: Readonly<Record<string, string>>) {
+async function pinned(t: TestContext, files: Readonly<Record<string, string>>) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-tier15-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text)
@@ -475,13 +475,13 @@ function pinned(t: TestContext, files: Readonly<Record<string, string>>) {
   git('init', '-q')
   git('add', '.')
   git('commit', '-qm', 'fixture')
-  const pin = pinRepoIntake(dir, tmpdir())
+  const pin = await pinRepoIntake(dir, tmpdir(), new AbortController().signal)
   assert.ok(pin.kind === 'pinned')
   t.after(() => releaseRepoIntake(pin))
   return pin.repo
 }
 
-test('F9: comments, docstrings and bare punctuation never verify as executable source', t => {
+test('F9: comments, docstrings and bare punctuation never verify as executable source', async t => {
   const live = (path: string, lines: readonly string[]): string =>
     LEXICAL_SPAN_LIVENESS.liveLines(path, lines.join('\n'))
       .map(l => (l ? '1' : '0'))
@@ -499,7 +499,7 @@ test('F9: comments, docstrings and bare punctuation never verify as executable s
   // Code beside or after a comment stays citable, and a glob is no comment opener.
   assert.equal(live('a.ts', ['/* note */ guard(user)', "app.use('/api/*', guard)", 'go()']), '111')
 
-  const repo = pinned(t, {
+  const repo = await pinned(t, {
     'keys.js': ['// only owners may rotate', '}', 'if (!owner) deny()', ''].join('\n'),
   })
   const check = (startLine: number, endLine: number): string =>
@@ -509,8 +509,8 @@ test('F9: comments, docstrings and bare punctuation never verify as executable s
   assert.equal(check(1, 3), 'verified')
 })
 
-test('F10: a conviction that admitted the access is open can never be flipped into a verdict', t => {
-  const repo = pinned(t, { 'keys.js': 'if (!owner) deny()\n' })
+test('F10: a conviction that admitted the access is open can never be flipped into a verdict', async t => {
+  const repo = await pinned(t, { 'keys.js': 'if (!owner) deny()\n' })
   const [a, b, c] = DEFENSE_ATTORNEY_LABELS
   const labels: LabelPermutation = [a!, b!, c!]
   const brief: AttorneyBrief = {

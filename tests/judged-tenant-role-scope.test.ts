@@ -74,7 +74,7 @@ test('tenant-role TP convicts; platform-superuser clean twin is acquitted (0 FP)
   }
   const scratch = mkdtempSync(join(tmpdir(), 'kovo-t2-tenant-role-'))
   try {
-    const repos = new Map([[tp.app, stageAppRepo(tp.app, scratch)] as const])
+    const repos = new Map([[tp.app, await stageAppRepo(tp.app, scratch)] as const])
     const staged = cases.map(item => ({ item, snapshot: g4SnapshotOf(item) }))
     const pass = (attorney: G4Attorney) =>
       runG4Pass({ staged, repos, attorney, seed: 1, overlay: G4_NO_OVERLAY })
@@ -115,7 +115,7 @@ test('inline platform-global admin branch: acquitted; a held-authority convictio
     })
   const scratch = mkdtempSync(join(tmpdir(), 'kovo-t2-platform-branch-'))
   try {
-    const repos = new Map([[twin.app, stageAppRepo(twin.app, scratch)] as const])
+    const repos = new Map([[twin.app, await stageAppRepo(twin.app, scratch)] as const])
     const staged = [{ item: twin, snapshot: g4SnapshotOf(twin) }]
     const verdictOf = async (attorney: G4Attorney) =>
       (await runG4Pass({ staged, repos, attorney, seed: 1, overlay: G4_NO_OVERLAY })).verdicts.get(

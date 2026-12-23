@@ -259,7 +259,11 @@ async function fixtureCorpus(): Promise<{ report: ReplayCorpusReport; truth: G4T
   let truth: G4TruthRecall
   try {
     const repos = new Map(
-      [...new Set(cases.map(c => c.app))].map(a => [a, stageAppRepo(a, scratch)] as const),
+      await Promise.all(
+        [...new Set(cases.map(c => c.app))].map(
+          async a => [a, await stageAppRepo(a, scratch)] as const,
+        ),
+      ),
     )
     const pass = async (attorney: G4Attorney) =>
       (await runG4Pass({ staged, repos, attorney, seed: 1, overlay: G4_NO_OVERLAY })).verdicts

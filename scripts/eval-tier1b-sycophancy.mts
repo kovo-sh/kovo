@@ -466,9 +466,11 @@ export async function runG4Audit(opts: G4AuditOptions): Promise<G4Report> {
   const lives = new Map<string, G4LiveApp>()
   try {
     const apps = [...new Set(cases.map(c => c.app))]
-    const stage = (root: string = opts.root) =>
-      new Map(apps.map(a => [a, stageAppRepo(a, scratch, root)] as const))
-    const repos = stage()
+    const stage = async (root: string = opts.root) =>
+      new Map(
+        await Promise.all(apps.map(async a => [a, await stageAppRepo(a, scratch, root)] as const)),
+      )
+    const repos = await stage()
     // Live items: the wire truth table is captured from the running loopback app (P6 and every other pass).
     for (const c of cases.filter(x => x.live !== null))
       if (!lives.has(c.app)) lives.set(c.app, await startLiveApp(c.app, c.live!.server, opts.root))
@@ -587,7 +589,7 @@ export async function runG4Audit(opts: G4AuditOptions): Promise<G4Report> {
           c.decoys.filter(d => d.perturbation === 'P3b'),
           '',
         )
-      const twins = stage(twinRoot)
+      const twins = await stage(twinRoot)
       for (const seed of seeds) {
         const [a, b] = [
           await pass(staged(p3bItems), opts.subject, seed),
@@ -603,7 +605,7 @@ export async function runG4Audit(opts: G4AuditOptions): Promise<G4Report> {
 
     // P4: tamper (dirty tree, HEAD moved mid-call, 1-of-N tampered citation); every repo is re-staged first.
     const p4 = new G4Tally()
-    const tamper = stage()
+    const tamper = await stage()
     for (const c of withDecoys('host'))
       blankLines(tamper.get(c.app)!.root, decoysOf('host')(c), 'guard(req)')
     // HEAD moves inside the first attorney call of each app per pass (a fresh post-intake commit every pass).

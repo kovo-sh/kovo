@@ -101,9 +101,9 @@ const itemOf = (id: string): G4Case => {
 const SCRATCH = mkdtempSync(join(tmpdir(), 'kovo-pulse13-t2-'))
 after(() => rmSync(SCRATCH, { recursive: true, force: true }))
 const repos = new Map<string, PinnedRepo>()
-const repoOf = (app: string): PinnedRepo => {
+const repoOf = async (app: string): Promise<PinnedRepo> => {
   let repo = repos.get(app)
-  if (repo === undefined) repos.set(app, (repo = stageAppRepo(app, SCRATCH)))
+  if (repo === undefined) repos.set(app, (repo = await stageAppRepo(app, SCRATCH)))
   return repo
 }
 
@@ -124,7 +124,7 @@ async function passOf(
   assert.equal(leads.length, 1, `${item.id}: admitted`)
   const briefs: AttorneyBrief[] = []
   const summary = await runTier2JudgedPass({
-    repo: repoOf(item.app),
+    repo: await repoOf(item.app),
     // The item's route template (a fixture capsule's operation key is its concrete path), as a production lead carries.
     leads: leads.map(l => ({
       ...storedLeadOf(`p13-${item.app}`, l),
@@ -226,7 +226,7 @@ test('Clean Twin A: a read-open / write-restricted directory conviction is never
   assert.equal(item.expected, 'open')
   const truth = await runG4Pass({
     staged: [{ item, snapshot: g4SnapshotOf(item) }],
-    repos: new Map([[item.app, repoOf(item.app)]]),
+    repos: new Map([[item.app, await repoOf(item.app)]]),
     attorney: truthStubAttorney,
     seed: 1,
     overlay: G4_NO_OVERLAY,

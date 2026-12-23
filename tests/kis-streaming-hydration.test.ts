@@ -303,7 +303,7 @@ test('2. the pass-scoped reader fetches each digest once; settlement streams thr
 const KEYS_JS =
   'export function rotateKeys(req, res) {\n  return res.json(rotate(req.params.org))\n}\n'
 
-function pinnedRepo(t: TestContext) {
+async function pinnedRepo(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-kis-stream-repo-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const root = join(dir, 'repo')
@@ -320,13 +320,13 @@ function pinnedRepo(t: TestContext) {
   git('init', '-q')
   git('add', '.')
   git('commit', '-qm', 'fixture')
-  const pin = pinRepoIntake(root, join(dir, 'pins'))
+  const pin = await pinRepoIntake(root, join(dir, 'pins'), new AbortController().signal)
   assert.equal(pin.kind, 'pinned')
   return { dir: root, repo: (pin as Extract<typeof pin, { kind: 'pinned' }>).repo }
 }
 
 test('3. the Judged pass hydrates only its leads snapshots (zero reads for an unreferenced capsule)', async t => {
-  const { dir, repo } = pinnedRepo(t)
+  const { dir, repo } = await pinnedRepo(t)
   const persisted: Array<{ id: string; insert: KernelInputSnapshotInsert }> = []
   const capture = (id: string, tag: string) =>
     saveKernelInputSnapshot(
@@ -387,7 +387,7 @@ test('3. the Judged pass hydrates only its leads snapshots (zero reads for an un
     run: { id: 'run-j', projectId: 'p-j', candidates: [], approved: [] },
     assignment: { id: 'w-tier2' },
     repoDir: dir,
-    repoIntake: { kind: 'pinned', repo },
+    intakeSnapshotParent: repo.snapshotParent,
     secrets: [],
     turnSource: 'llm',
     routes: [],

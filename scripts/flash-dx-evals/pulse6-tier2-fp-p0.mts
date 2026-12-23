@@ -133,7 +133,11 @@ const BY_ID = new Map(SCENARIOS.map(s => [s.item.id, s]))
 const SCRATCH = mkdtempSync(join(tmpdir(), 'kovo-pulse6-t2-'))
 process.once('exit', () => rmSync(SCRATCH, { recursive: true, force: true }))
 const REPOS: ReadonlyMap<string, PinnedRepo> = new Map(
-  [...new Set(SCENARIOS.map(s => s.item.app))].map(a => [a, stageAppRepo(a, SCRATCH)] as const),
+  await Promise.all(
+    [...new Set(SCENARIOS.map(s => s.item.app))].map(
+      async a => [a, await stageAppRepo(a, SCRATCH)] as const,
+    ),
+  ),
 )
 
 const fail = (failureClass: string, detail: string): GraderVerdict => ({
