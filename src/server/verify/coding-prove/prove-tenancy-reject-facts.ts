@@ -27,7 +27,7 @@ import { isSmallIntKey } from '../../kernel/support/object-binding-scope.ts'
 import { strictDenialRedirect } from '../../kernel/support/object-binding-minted-int-legs.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { credentialFingerprintOf, type ProveHostCore } from './prove-host-core.ts'
-import { evidenceFactLog } from './prove-host-ports.ts'
+import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.ts'
 import type { GrantSeedBinding } from './prove-grant-seed-binding.ts'
 import { anchorRootIdsOf, ownerLineageAfter } from './prove-object-binding-facts.ts'
 import { createdLocationDocument } from './prove-redirect-create.ts'
@@ -163,8 +163,11 @@ function objectBindingGapFactsOf(
 /** The kernel codes an unbound small-int owner id rides on (the `denied_read_pair_gap` witness's scope). */
 type UnboundOwnerIdCode = DeniedReadPairGapFacts['rejectedBy']
 
+/** One host-recorded request path (a query, if any, is ignored). */
+type RecordedPath = Pick<RecordedProveExchange, 'path'>
+
 const isRead = (e: RecordedProveExchange): boolean => isReplaySafeReadMethod(e.method)
-const pathOf = (e: RecordedProveExchange): string[] => pathSegmentsOf(e.path.split('?')[0] ?? '')
+const pathOf = (e: RecordedPath): string[] => pathSegmentsOf(e.path.split('?')[0] ?? '')
 
 /** A created `Location`'s resolved URL (path segments re-encoded, query kept), else null. */
 function createdLocationUrl(anchor: RecordedProveExchange): string | null {
@@ -203,18 +206,17 @@ export const prefixKeyOf = (segs: readonly string[], i: number): string =>
   JSON.stringify(segs.slice(0, i + 1))
 
 /**
- * Prefix keys ({@link prefixKeyOf}) of the small-int path segments the round's recorded request paths share as a static
+ * Prefix keys ({@link prefixKeyOf}) of the small-int path segments the given recorded request paths share as a static
  * mount / version prefix across unrelated operations: under the same parent segments that slot only ever carries this
  * ONE id-shaped value, and at least two distinct static (non-id) segments follow it (`/1/projects/7` beside
- * `/1/users/me`: `1` roots both trees). A collection's object ids vary in that slot across the round's objects, so an
- * id the round addresses beside another id of its collection is never a prefix. Recorded host paths only (no route
+ * `/1/users/me`: `1` roots both trees). A collection's object ids vary in that slot across the recorded objects, so an
+ * id addressed beside another id of its collection is never a prefix. Recorded host paths only (no route
  * vocabulary): with one recorded tree the slot stays a candidate. One object's sibling sub-collections recorded with no
  * other object of its collection fold away too: a missed witness line only, never a kernel input. The ONE shared
- * mount-prefix helper: the denied-read witness and the advisory `literal id` lint (`literalIdLintOf`) both read it.
+ * mount-prefix helper: the denied-read witness reads it over its round, the advisory `literal id` lint
+ * (`literalIdLintOf`) over the round plus {@link runWidePathsOf}.
  */
-export function sharedNumericPrefixesOf(
-  exchanges: readonly RecordedProveExchange[],
-): ReadonlySet<string> {
+export function sharedNumericPrefixesOf(exchanges: readonly RecordedPath[]): ReadonlySet<string> {
   const slotValues = new Map<string, Set<string>>()
   const children = new Map<string, { readonly parent: string; readonly next: Set<string> }>()
   for (const e of exchanges) {
@@ -234,6 +236,19 @@ export function sharedNumericPrefixesOf(
     ([, c]) => c.next.size >= 2 && slotValues.get(c.parent)?.size === 1,
   )
   return new Set(shared.map(([key]) => key))
+}
+
+/**
+ * Every request path the run's fact log recorded on an origin `round` addressed (another origin's routes say nothing
+ * about this one's mounts); none when no fact log is bound, so the round's own paths are then the only evidence.
+ */
+export function runWidePathsOf(
+  evidence: ProveEvidenceBinding,
+  round: readonly RecordedProveExchange[],
+): readonly RecordedPath[] {
+  const origins = new Set(round.map(e => e.origin))
+  const recorded = evidenceFactLog(evidence)?.orderedExchanges() ?? []
+  return recorded.filter(f => origins.has(f.origin)).map(f => ({ path: f.pathAndQuery }))
 }
 
 /** A path's non-empty segments minus the shared numeric prefixes ({@link sharedNumericPrefixesOf}). */

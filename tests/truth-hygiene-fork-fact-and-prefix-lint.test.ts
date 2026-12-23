@@ -21,7 +21,10 @@ import {
   literalIdLintOf,
   type RecordedProveExchange,
 } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import type {
+  ProveEvidenceBinding,
+  ProveForkUniversePort,
+} from '../src/server/verify/coding-prove/prove-host-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 
@@ -146,6 +149,9 @@ function exchange(seq: number, path: string, responseBody = '{}'): RecordedProve
   }
 }
 
+/** No run-wide evidence: the round's own paths decide. */
+const NO_FACT_LOG: ProveEvidenceBinding = { kind: 'unbound', reason: 'test_no_fact_log' }
+
 describe('literalIdLintOf: shared numeric mount prefix', () => {
   const script = [
     "await kovo.http('alice', { method: 'GET', url: '/en/123/users/me' })",
@@ -153,10 +159,11 @@ describe('literalIdLintOf: shared numeric mount prefix', () => {
   ].join('\n')
 
   test('a shared mount prefix is not linted while the literal object id still is', () => {
-    const lint = literalIdLintOf(script, [
-      exchange(1, '/en/123/users/me'),
-      exchange(2, '/en/123/items/42'),
-    ])
+    const lint = literalIdLintOf(
+      script,
+      [exchange(1, '/en/123/users/me'), exchange(2, '/en/123/items/42')],
+      NO_FACT_LOG,
+    )
     assert.deepEqual(
       lint.map(l => l.segment),
       ['42'],
@@ -165,7 +172,7 @@ describe('literalIdLintOf: shared numeric mount prefix', () => {
   })
 
   test('with one recorded tree the slot stays a candidate (no prefix evidence, still linted)', () => {
-    const lint = literalIdLintOf(script, [exchange(1, '/en/123/items/42')])
+    const lint = literalIdLintOf(script, [exchange(1, '/en/123/items/42')], NO_FACT_LOG)
     assert.deepEqual(
       lint.map(l => l.segment),
       ['123', '42'],

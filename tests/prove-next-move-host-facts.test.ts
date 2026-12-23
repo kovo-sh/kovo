@@ -115,6 +115,7 @@ describe('intervening_share_or_grant: run-wide vs in-window grant facts', () => 
       },
       input: { oracle: 'tenancy_canary', script: '' },
       result,
+      evidence: { kind: 'unbound', reason: 'test_no_fact_log' },
       notes: new Map(),
       onCounter: undefined,
       detail: detailOf(result, exchanges),
