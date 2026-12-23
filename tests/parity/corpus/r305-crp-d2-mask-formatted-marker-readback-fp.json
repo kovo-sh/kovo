@@ -5,8 +5,9 @@
   "description": "Independent R3-05 rejecting FP pin (Track D2, intra_tenant_rbac_bfla, write_field_mask, redacted-string and sibling-metadata mask): the member read shows a formatted rendering of the field that holds no owner value, but its post-probe read exposes the marker (case-folded in the field, or verbatim in a sibling member), or no post-probe member read exists at all: the redaction is unproven. The premise must reject with field_mask_actor_exposed. The paired c32Pins tp twin masks internalNote as ****ab before and ****cd after the probe (the marker hidden from the member, verbatim on the owner readback) on a record whose editable sibling differs by role, and confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts",
       "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts",
       "src/server/kernel/oracles/intra-tenant-rbac-settlement.ts"
     ],
     "classes": [
