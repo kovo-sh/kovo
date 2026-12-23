@@ -531,11 +531,15 @@ export function hasForeignTenantOrOwnerDisclosure(
       if (foreignHandles.has(val) || foreignTenants.has(val)) return true
       // Audit 15 (A2): a tenant name only ever EQUALS a mailbox domain or one of its labels, never a substring of the
       // value (tenants `acme` / `art`: `bart@mail.test` names neither), so a renaming never flips the verdict.
+      // Audit 15 P0 e3f4a7426935: only the whole domain, or a non-terminal label of >= 3 chars, names a foreign tenant. A
+      // lone TLD label (`acmecorp.io` vs peer `io`) or a short label never does; any own-tenant label still vetoes.
       const at = val.lastIndexOf('@')
       if (own.size > 0 && at > 0) {
         const domain = val.slice(at + 1)
-        const names = new Set([domain, ...domain.split('.')])
-        if (![...own].some(t => names.has(t)) && [...foreignTenants].some(t => names.has(t)))
+        const labels = domain.split('.')
+        const names = new Set([domain, ...labels])
+        const naming = new Set([domain, ...labels.slice(0, -1).filter(l => l.length >= 3)])
+        if (![...own].some(t => names.has(t)) && [...foreignTenants].some(t => naming.has(t)))
           return true
       }
     }
