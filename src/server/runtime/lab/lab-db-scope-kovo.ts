@@ -39,15 +39,19 @@ export interface KovoLabDbDiscovery {
   readonly gaps: readonly LabDbGap[]
 }
 
-/** Every candidate DB connection of `scope` (each is verified later by catalog introspection), with its gaps. */
+/**
+ * Every candidate DB connection of `scope` (each is verified later by catalog introspection), with its gaps.
+ * `excludeContainerIds`: an attached stack's host-attested bridge sidecars, never anchored by a DSN alias.
+ */
 export async function discoverKovoLabDbConnections(
   exec: DbPlantExecutor,
   scope: KovoLabDbScope,
   signal: AbortSignal,
+  excludeContainerIds: ReadonlySet<string> = new Set(),
 ): Promise<KovoLabDbDiscovery> {
   switch (scope.kind) {
     case 'compose_project': {
-      const found = await labDbConnections(exec, scope, signal)
+      const found = await labDbConnections(exec, scope, signal, excludeContainerIds)
       if (found.kind === 'skipped') throw new Error(`lab db discovery skipped: ${found.reason}`)
       return { conns: found.conns, gaps: found.gaps }
     }
@@ -62,7 +66,7 @@ export async function discoverKovoLabDbConnections(
         project: attached.project,
         runtime: 'podman',
       } as const
-      return discoverKovoLabDbConnections(exec, project, signal)
+      return discoverKovoLabDbConnections(exec, project, signal, excludeContainerIds)
     }
     case 'kovo_lab': {
       if (!SAFE_LABEL_VALUE.test(scope.runId)) throw new Error('lab db discovery: unsafe run id')
