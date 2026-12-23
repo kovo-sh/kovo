@@ -27,6 +27,7 @@ import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-
 import { registerRunDisposer } from '../../run-disposers.ts'
 import { cookieValueStrength } from '../identity/cookie-ablation.ts'
 import { wireFailureOf, type WireFailureKind } from './transport-h2.ts'
+import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
 export type OriginBudgetDenialReason = 'budget_exhausted' | 'origin_quarantined'
 export type OriginWirePermit =
@@ -161,6 +162,10 @@ export function resolveHostTimeoutConfig(opts: HostTimeoutOptions = {}, env: Con
 
 /** Structured fail-fast error for a quarantined origin (named like the broker's circuit error for engine mapping). */
 export class HostQuarantinedError extends Error {
+  static {
+    brandAcrossModuleCopies(this, 'HostQuarantinedError')
+  }
+
   readonly code = 'HOST_QUARANTINED'
   readonly origin: string
   readonly reason: string

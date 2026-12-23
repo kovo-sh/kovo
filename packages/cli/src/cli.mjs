@@ -167,7 +167,7 @@ the repo and ports published beyond 127.0.0.1; then start it in Kovo's sandbox, 
 copy the code to Kovo. --service/--port choose the entry when several services publish ports.
 Reports which line to change, or lab health and log tails when a service fails.
 --plan starts nothing: it prints the address Kovo will open the app at (data.origin), known before the first boot and
-before the lab file exists, so the app's own public URL variables can be set in one pass.
+before the lab file exists, so the app's own public URL variables can be set in one pass. Later boots keep the choice.
 down: stop the lab and remove its containers, network and volumes. --purge also deletes the keys of the Clerk
 development app Kovo created for the lab (a plain down keeps them for the next boot).
 vendor: record the user's choice for a vendor in .kovo/lab.json vendors: Kovo's fake, the vendor's test mode
@@ -350,7 +350,7 @@ Options:
   --role <label>        Role label (default: the --privilege value, else empty)
   --privilege <p>       viewer|member|editor|admin|owner
   --origin <url>        Origins the account may sign in to (add: repeatable, default every project origin; test: one)
-  --verify-path <path>  A page only signed-in users can open (add: checked by every later test; test: this time)
+  --verify-path <path>  A page only signed-in users can open (checked by every later test; test saves it when it passes)
   --storage-state <f>   Playwright storageState.json of a signed-in browser session
   --secret-prompt       Type the secret at a hidden prompt (terminal only)
   --secret-stdin        Read the secret from stdin

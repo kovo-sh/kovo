@@ -10,6 +10,7 @@
  * `oob-drain.ts` has been loaded (which registers the real registry), so with nothing registered
  * there is provably nothing active to report or cancel.
  */
+import { brandAcrossModuleCopies } from '../js/module-copy-brand.ts'
 
 export interface OobDrainRegistryPort {
   /** True while a run has an active OOB drain poll or async finalization in flight. */
@@ -45,6 +46,10 @@ export function cancelOobDrainForRun(runId: string): void {
 
 /** Thrown by storage when a run row is gone (deleted concurrently); classified by type, never by message text. */
 export class RunNotFoundError extends Error {
+  static {
+    brandAcrossModuleCopies(this, 'RunNotFoundError')
+  }
+
   constructor() {
     super('Run not found.')
     this.name = 'RunNotFoundError'

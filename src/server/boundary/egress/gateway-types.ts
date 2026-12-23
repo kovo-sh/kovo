@@ -9,6 +9,7 @@ import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type { SseCaptureSummary } from './gateway-sse.ts'
 import type { ObservedWsHandshake } from './ws-handshake-wire-observer.ts'
 import type { EgressPolicy, EgressRawHttp1Options, LoopbackProxyPolicy } from './gateway.ts'
+import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
 // ---------------------------------------------------------------------------
 // Error & Classification Types
@@ -33,6 +34,10 @@ export type EgressDenyCode =
   | 'tunnel_lifetime_exceeded'
 
 export class EgressDeniedError extends Error {
+  static {
+    brandAcrossModuleCopies(this, 'EgressDeniedError')
+  }
+
   readonly code: EgressDenyCode
 
   constructor(code: EgressDenyCode, message: string) {

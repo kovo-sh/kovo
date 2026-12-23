@@ -17,6 +17,7 @@
 import { RunScope } from './core/fx/run-scope.ts'
 import { KillSwitchTrippedError } from './kill-switch.ts'
 import type { GlobalKillSwitch } from './kill-switch.ts'
+import { brandAcrossModuleCopies } from './core/js/module-copy-brand.ts'
 
 export class InvalidRunIdError extends Error {
   readonly code = 'INVALID_RUN_ID'
@@ -29,6 +30,10 @@ export class InvalidRunIdError extends Error {
 
 /** Typed run-teardown abort reason (context dispose, actor stop, parent abort); orphaned rejections match by class. */
 export class RunAbortError extends Error {
+  static {
+    brandAcrossModuleCopies(this, 'RunAbortError')
+  }
+
   constructor(message: string) {
     super(message)
     this.name = 'RunAbortError'

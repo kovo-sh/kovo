@@ -38,6 +38,7 @@ async function realGate(t, config) {
       http: null,
       relays: [],
       fakes: [],
+      redirects: { kind: 'refuse' },
       ...config,
     },
     line => lines.push(JSON.parse(line)),

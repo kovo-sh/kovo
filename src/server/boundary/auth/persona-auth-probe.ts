@@ -11,7 +11,11 @@ import type { BrokerExchangeResult, RequestBroker } from '../transport/broker.ts
 import { readCompleteBrokerBody } from '../transport/broker-captured-body.ts'
 import { PERSONA_LIVENESS_PROBE_CLASS } from '../transport/persona-auth-custody.ts'
 import { readRecord } from '../transport/persona-self-principal.ts'
-import { recordPersonaSignInCheck, storedVerifyPathOf } from '../custody/persona-sign-in-check.ts'
+import {
+  recordPersonaSignInCheck,
+  saveVerifyPath,
+  storedVerifyPathOf,
+} from '../custody/persona-sign-in-check.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import {
   describeHeldSession,
@@ -152,7 +156,10 @@ const CHECK_REQUEST = {
   disableAutoReauth: true,
 } as const
 
-/** Check that a persona signs in (on its stored verify path unless `input.path` names one) and record the verdict. */
+/**
+ * Check that a persona signs in (on its stored verify path unless `input.path` names one) and record the verdict. An
+ * `input.path` that passes becomes the stored one.
+ */
 export async function testPersonaAuth(
   storage: Store,
   broker: RequestBroker,
@@ -171,6 +178,8 @@ export async function testPersonaAuth(
   try {
     const result = await probePersonaAuth(storage, broker, input, check, personaAuth)
     record(result.outcome, result.path)
+    if (result.outcome === 'ok' && input.path !== undefined)
+      saveVerifyPath(storage, input.projectId, input.personaId, result.origin, check.path)
     return result
   } catch (err) {
     // A tripped kill switch says nothing about the account; any other error is a sign-in that did not work.
@@ -320,7 +329,7 @@ async function signInAgain(
         outcome: 'rejected',
         origin,
         path: initialPath,
-        status: 0,
+        status: err.observation?.httpStatus ?? 0,
         durationMs: 0,
         authHint: scrub(err.message),
         signIn: err.observation,

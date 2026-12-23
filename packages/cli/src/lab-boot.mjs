@@ -336,7 +336,8 @@ export function readLabRecord(home, project) {
   if (!existsSync(file)) return null
   const parsed = JSON.parse(readFileSync(file, 'utf8'))
   if (!isProjectId(parsed?.projectId)) return null
-  const origin = typeof parsed.origin === 'string' ? parsed.origin : ''
+  // An older record may spell a default port (`http://app:80`), which no browser origin does.
+  const origin = typeof parsed.origin === 'string' && URL.canParse(parsed.origin) ? new URL(parsed.origin).origin : ''
   const ports = Array.isArray(parsed.hostPorts) ? parsed.hostPorts : []
   const hostPorts = ports.filter(p => Number.isInteger(p) && p > 0 && p < 65536)
   return { projectId: parsed.projectId, origin, restore: parseRestore(parsed.restore), hostPorts }

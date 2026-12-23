@@ -31,7 +31,7 @@ app's service name in the lab file and the port the app listens on in its contai
 kovo lab boot --plan --service web --port 3000 --json
 ```
 
-It starts nothing. Set every such variable to its `data.origin`, allowed-origin lists such as `CORS_ALLOWED_ORIGINS` too,
+It starts nothing, and later boots keep the service and port. Set every such variable to its `data.origin`, allowed-origin lists such as `CORS_ALLOWED_ORIGINS` too,
 in the same pass as the other variables (and in `build.args` when the build reads them), then boot with the
 `remediation[].command` it returns. The address stays the same on later boots of this folder; renaming the service or
 changing its port changes it, and another clone has its own, so whoever boots that one sets it again. Put it directly in

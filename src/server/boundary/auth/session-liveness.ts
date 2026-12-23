@@ -21,6 +21,7 @@ import type { BrowserLivenessCalibration } from '../custody/vault-types.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { AuthLivenessCalibration } from './spi.ts'
 import type { SessionLivenessEvidence } from './session-liveness-refusal.ts'
+import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
 export interface AuthLivenessSignature extends AuthLivenessCalibration {
   verifyMethod: string
@@ -431,6 +432,10 @@ export type SessionLivenessFailureCode = 'SESSION_DEAD' | 'SESSION_BLOCKED' | 'S
 
 /** Typed refusal: a refresh whose liveness probe was not `alive` never reports `refreshed`. */
 export class SessionLivenessError extends Error {
+  static {
+    brandAcrossModuleCopies(this, 'SessionLivenessError')
+  }
+
   readonly verdict: FailedLiveness
   readonly code: SessionLivenessFailureCode
   /** Secret-free settle evidence (status + landing origin/path); `null` when the refusal had no bound probe. */

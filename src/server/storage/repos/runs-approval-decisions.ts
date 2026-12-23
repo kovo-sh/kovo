@@ -29,6 +29,7 @@ import * as tables from '../schema.ts'
 import type { ApprovalRequest, Assignment, Run } from '../store-session.ts'
 import type { RunsFacadeHost } from './runs-host.ts'
 import type { ApprovalRequestWithAudit } from './runs.ts'
+import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
 export type AutoApprovalDecisionInput = {
   origin: string
@@ -133,6 +134,10 @@ type ApprovalLeaseOptions = {
 
 /** Thrown when an approval card's scope revision went stale before the operator decided it. */
 export class StaleApprovalScopeError extends Error {
+  static {
+    brandAcrossModuleCopies(this, 'StaleApprovalScopeError')
+  }
+
   readonly runId: string
   readonly approvalId: string
   constructor(runId: string, approvalId: string) {

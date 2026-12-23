@@ -28,11 +28,16 @@ import type {
   ScopedLiveRouteHandler,
 } from './scoped-browser-live-page-types.ts'
 import type { LivePageIntervention } from './wire-tap-nav-ledger.ts'
+import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
 /** Stable reason code of a refused script `route.fulfill` (no forged response ever reaches the page or fact log). */
 export const ROUTE_FULFILL_FORBIDDEN = 'route_fulfill_forbidden'
 
 export class RouteFulfillForbiddenError extends Error {
+  static {
+    brandAcrossModuleCopies(this, 'RouteFulfillForbiddenError')
+  }
+
   readonly code = ROUTE_FULFILL_FORBIDDEN
   constructor() {
     super(

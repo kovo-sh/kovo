@@ -18,6 +18,7 @@ import {
   type EngineCli,
 } from '../sandbox/worker-backend-portability.ts'
 import { assertSandboxRuleArgv, type SandboxRuleRole } from './sandbox-rule.ts'
+import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
 const allowlistChecked = channel('lab.sandbox_rule.allowlist_checked')
 
@@ -69,6 +70,10 @@ export function spawnEngineArgv(
 
 /** An engine command that ended unsuccessfully, with how it ended kept apart from what it printed. */
 export class EngineArgvExitError extends Error {
+  static {
+    brandAcrossModuleCopies(this, 'EngineArgvExitError')
+  }
+
   /** The CLI's exit status (`null`: a signal ended the CLI itself). */
   readonly exitCode: number | null
   /** The command's trimmed stderr (empty for `logs`, whose stderr is withheld container output). */

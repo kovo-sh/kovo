@@ -34,7 +34,17 @@ const MAPS = { name: 'Maps', host: 'maps.example.com', mode: 'test' }
 async function realGate(t, config) {
   const lines = []
   const started = await gate.startGate(
-    { port: 0, relays: [], resolve: [], dns: [], tls: null, http: null, fakes: [], ...config },
+    {
+      port: 0,
+      relays: [],
+      resolve: [],
+      dns: [],
+      tls: null,
+      http: null,
+      fakes: [],
+      redirects: { kind: 'refuse' },
+      ...config,
+    },
     line => lines.push(JSON.parse(line)),
   )
   t.after(() => started.close())

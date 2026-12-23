@@ -37,6 +37,7 @@ import { assertSafeLabImageReference, LAB_LABELS } from './lab-proxy-spec.ts'
 import type { LabPrimaryVolume } from './lab-runner-base.ts'
 import { isLabUniverseScratchFile } from './lab-universe-pool.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
+import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
 const volumeMount = (volumeName: string, dataDir: string): string =>
   `type=volume,source=${volumeName},target=${dataDir}`
@@ -60,6 +61,10 @@ export function rebasedSqliteSidecarPaths(dataDir: string, liveFile: string): re
 
 /** The engine could not create or fill a clone volume (its own error is the `cause`), so no fork can own that data. */
 export class LabVolumeCloneError extends Error {
+  static {
+    brandAcrossModuleCopies(this, 'LabVolumeCloneError')
+  }
+
   constructor(context: string, cause: unknown) {
     super(`${context} failed: ${cause instanceof Error ? cause.message : String(cause)}`, { cause })
     this.name = 'LabVolumeCloneError'

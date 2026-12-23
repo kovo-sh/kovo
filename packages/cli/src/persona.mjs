@@ -534,9 +534,9 @@ function signInNextStep(outcome, persona) {
 /**
  * The remediation for a failed sign-in, matching {@link signInNextStep}: only a refusal of the credentials
  * (`rejected`) removes the persona to add it again; every other outcome fixes the cause, then tests again.
- * @param {string} outcome @param {PersonaView} persona @param {string} projectId
+ * @param {string} outcome @param {PersonaView} persona @param {string} projectId @param {string} retry the same test again
  */
-function signInRemediation(outcome, persona, projectId) {
+function signInRemediation(outcome, persona, projectId, retry) {
   const project = `--project ${projectId}`
   const again = `kovo persona test ${persona.handle} ${project}`
   switch (outcome) {
@@ -550,9 +550,9 @@ function signInRemediation(outcome, persona, projectId) {
           : ''),
       command: null }]
     case 'blocked':
-      return [{ text: 'Resolve the block on the account, then test again', command: again }]
+      return [{ text: 'Resolve the block on the account, then test again', command: retry }]
     default:
-      return [{ text: 'Fix what Kovo observed, then test again', command: again }]
+      return [{ text: 'Fix what Kovo observed, then test again', command: retry }]
   }
 }
 
@@ -574,6 +574,8 @@ function signInRemediation(outcome, persona, projectId) {
 async function checkSignIn(ctx, conn, flags, project, persona, words) {
   const path = flags['verify-path']
   const again = `kovo persona test ${persona.handle} --project ${project.projectId}`
+  // The same check once more; a page this test named is saved only when it passes.
+  const retry = path === undefined ? again : `${again} --verify-path ${userShellQuote(ctx, path)}`
   let result
   try {
     result = await rpcCall(ctx, conn, 'testPersonaAuthAction', {
@@ -587,7 +589,7 @@ async function checkSignIn(ctx, conn, flags, project, persona, words) {
     const check = { outcome: 'failed', origin: null, path: null, httpStatus: null, retryAfterSec: null, signIn: null }
     const facts = `Persona ${persona.handle} did not sign in: ${error.message}`
     const message = `${facts} ${signInNextStep('failed', persona)}`
-    return { status: 'error', message, check, fixes: signInRemediation('failed', persona, project.projectId), facts }
+    return { status: 'error', message, check, fixes: signInRemediation('failed', persona, project.projectId, retry), facts }
   }
   const check = {
     outcome: String(result?.outcome ?? 'failed'), origin: result?.origin ?? null, path: result?.path ?? null,
@@ -622,7 +624,7 @@ async function checkSignIn(ctx, conn, flags, project, persona, words) {
   if (check.outcome === 'rate_limited') {
     const message = `Persona ${persona.handle} was not checked (rate_limited).${observed} ${signInNextStep(check.outcome, persona)}`
     const wait = check.retryAfterSec === null ? 'Wait until the app accepts sign-ins again' : `Wait ${check.retryAfterSec} seconds`
-    return { status: 'error', message, check, fixes: [{ text: `${wait}, then test again`, command: again }], facts: null }
+    return { status: 'error', message, check, fixes: [{ text: `${wait}, then test again`, command: retry }], facts: null }
   }
   // A browser sign-in that stopped on a step says where, and its fix names that step's next move. An agent envelope
   // already carries the provider's own message in data.check.signIn, so only a human line quotes it.
@@ -645,7 +647,7 @@ async function checkSignIn(ctx, conn, flags, project, persona, words) {
   const facts = `Persona ${persona.handle} did not sign in (${check.outcome}) at ${where}.${observed}${saw}`
   return {
     status: 'error', message: `${facts} ${signInNextStep(check.outcome, persona)}`, check,
-    fixes: signInRemediation(check.outcome, persona, project.projectId),
+    fixes: signInRemediation(check.outcome, persona, project.projectId, retry),
     facts: check.outcome === 'rejected' || check.outcome === 'failed' ? facts : null,
   }
 }

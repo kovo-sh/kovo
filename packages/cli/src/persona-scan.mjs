@@ -1,6 +1,7 @@
 // Test accounts ("personas") as the CLI shows and picks them: the public view of `projectData().personas` and the
 // handle/id resolution shared by `kovo persona …` and `kovo scan --persona`. Leaf module: no I/O.
 import { createHash } from 'node:crypto'
+import { shellQuote } from './user-command.mjs'
 
 /**
  * @typedef {{ price: string, status: string, customer: string, subscription: string,
@@ -8,10 +9,11 @@ import { createHash } from 'node:crypto'
  *   the Stripe price and subscription status, their ids, and whether the app accepted the webhooks about it
  * @typedef {{ id: string, handle: string, roleLabel: string, tenantRef: string | null, privilege: string | null,
  *   entitlement: PersonaEntitlement | null, authKind: string, adapter: string | null, originAllowlist: string[],
- *   accountKey: string | null, signIn: PersonaSignIn }} PersonaView
+ *   accountKey: string | null, verifyPath: string | null, signIn: PersonaSignIn }} PersonaView
  *   `adapter` is the stored login adapter (`browser_session`, `json`, `imported`), null for cookie/bearer/header;
  *   `accountKey` is a SHA-256 digest of the account the persona signs in as (its normalized sign-in email), null when the
- *   server holds no sign-in identity for it (cookie, bearer, header and captured-session personas)
+ *   server holds no sign-in identity for it (cookie, bearer, header and captured-session personas); `verifyPath` is the
+ *   path the server checks it on at its first origin, null for the app root
  * @typedef {{ state: 'untested' } | { state: 'working', path: string, accountKeys: string[] }
  *   | { state: 'failing', outcome: string, path: string }} PersonaSignIn the last `kovo persona test` the server
  *   recorded since the persona was added or edited; `accountKeys` are digests of who it signed in as
@@ -50,8 +52,19 @@ export function personaView(p) {
     adapter: typeof p?.loginConfig?.adapter === 'string' ? p.loginConfig.adapter : null,
     originAllowlist: Array.isArray(p?.originAllowlist) ? p.originAllowlist.map(String) : [],
     accountKey: accountKey(p),
+    verifyPath: verifyPathOf(p),
     signIn: signInOf(p?.signInCheck),
   }
+}
+
+/**
+ * The verify path saved with a persona, as the server reads it (`storedVerifyPathOf`): one saved for another origin than the
+ * one a check opens does not apply. @param {any} p @returns {string | null}
+ */
+function verifyPathOf(p) {
+  const { verifyPath, verifyOrigin } = p?.loginConfig ?? {}
+  if (typeof verifyOrigin === 'string' && verifyOrigin !== p?.originAllowlist?.[0]) return null
+  return [verifyPath, p?.verifyPath].find(path => typeof path === 'string' && path !== '') ?? null
 }
 
 /** The recorded sign-in check (`PersonaSignInCheck`), or `untested`. @param {any} check @returns {PersonaSignIn} */
@@ -173,7 +186,8 @@ const PAIR_ORDER = ['cross_tenant', 'privilege', 'entitlement']
  * covers `privilege`, and `cross_tenant` is not applicable. `entitlement` = one paid and one free account, in one tenant
  * (which, like two roles, makes a single-tenant set covered) or in two (an app that bills whole tenants has no other
  * pair); it counts as missing only when the set shows a paid account and no free one. Only accounts whose last sign-in
- * check was `ok` count: a pair that needs an untested or failing account is missing until that account signs in.
+ * check was `ok` count: a pair that needs an untested or failing account is missing until that account signs in. A pair
+ * only a repeated account's tenant or privilege label formed is missing too: that label has no account of its own.
  * Advisory: it never blocks a scan.
  * @param {PersonaView[]} personas @param {string | null} [projectId] the project the check commands name
  * @param {SentKeys} [sent]
@@ -181,6 +195,7 @@ const PAIR_ORDER = ['cross_tenant', 'privilege', 'entitlement']
  */
 export function personaCoverage(personas, projectId = null, sent = {}) {
   const { duplicates, unconfirmed, distinct, note } = distinctAccounts(personas, sent)
+  const lost = lostLabels(personas, distinct)
   const notWorking = personas.flatMap(p => notWorkingOf(p, projectId))
   const accounts = { duplicates, unconfirmed, notWorking }
   const counted = pairsOf(distinct.filter(p => p.signIn.state === 'working'))
@@ -188,7 +203,8 @@ export function personaCoverage(personas, projectId = null, sent = {}) {
   const full = pairsOf(distinct)
   const { pairs } = counted
   const pending = full.pairs.filter(pair => !pairs.includes(pair))
-  const missing = PAIR_ORDER.filter(pair => pending.includes(pair) || full.missing.includes(pair))
+  const missing = PAIR_ORDER.filter(pair =>
+    pending.includes(pair) || full.missing.includes(pair) || (lost.pairs.includes(pair) && !full.pairs.includes(pair)))
   const said = notes => notes.filter(Boolean).join(' ')
   const signInNote = notWorking.length
     ? `Not counted, because the last sign-in check is missing or not ok: ${notWorking.map(p => p.handle).join(', ')}. Run each `
@@ -196,12 +212,42 @@ export function personaCoverage(personas, projectId = null, sent = {}) {
     : ''
   if (!missing.length) {
     return { kind: 'covered', pairs, notApplicable: counted.singleTenant ? ['cross_tenant'] : [], accounts,
-      hint: said([counted.singleTenant ? SINGLE_TENANT_NOTE : '', signInNote, note]) }
+      hint: said([counted.singleTenant ? SINGLE_TENANT_NOTE : '', signInNote, lost.note, note]) }
   }
   const toAdd = missing.filter(pair => full.missing.includes(pair)).map(pair => COVERAGE_HINT[pair])
-  const hint = personas.length ? said([signInNote, ...toAdd, note]) : COVERAGE_HINT.empty
+  const hint = personas.length ? said([signInNote, lost.note, ...toAdd, note]) : COVERAGE_HINT.empty
   return { kind: 'thin', pairs, missing, accounts, hint }
 }
+
+/**
+ * The tenant and privilege labels only repeated accounts carry, so counting each account once leaves them without an
+ * account: the pairs those labels formed, and a sentence naming the labels ('' for none).
+ * @param {PersonaView[]} personas @param {PersonaView[]} distinct @returns {{ pairs: PersonaPair[], note: string }}
+ */
+function lostLabels(personas, distinct) {
+  const tenants = new Set(distinct.map(p => p.tenantRef))
+  const roles = new Set(distinct.map(roleKey))
+  const dropped = personas.filter(p => !distinct.includes(p))
+  const noTenant = dropped.filter(p => p.tenantRef !== null && !tenants.has(p.tenantRef))
+  const noRole = dropped.filter(p => p.privilege !== null && !roles.has(roleKey(p)))
+  const labels = [...new Set([
+    ...noTenant.map(p => `tenant ${p.tenantRef}`),
+    ...noRole.filter(p => !noTenant.includes(p)).map(p => `privilege ${p.privilege}`
+      + (p.tenantRef === null ? '' : ` in tenant ${p.tenantRef}`)),
+  ])]
+  if (labels.length === 0) return { pairs: [], note: '' }
+  const formed = pairsOf(personas).pairs
+  const lost = /** @type {PersonaPair[]} */ ([...(noTenant.length ? ['cross_tenant'] : []), ...(noRole.length ? ['privilege'] : [])])
+  const handles = [...new Set([...noTenant, ...noRole].map(p => p.handle))].join(', ')
+  return {
+    pairs: lost.filter(pair => formed.includes(pair)),
+    note: `No distinct account has ${labels.join(' or ')} (only ${handles}, already counted under another handle): add a `
+      + 'different user there.',
+  }
+}
+
+/** A privilege inside its tenant. @param {PersonaView} p */
+const roleKey = p => JSON.stringify([p.tenantRef, p.privilege])
 
 /**
  * The entry of a persona coverage does not count (empty when it signs in).
@@ -209,6 +255,7 @@ export function personaCoverage(personas, projectId = null, sent = {}) {
  */
 function notWorkingOf(p, projectId) {
   const command = `kovo persona test ${p.handle}${projectId === null ? '' : ` --project ${projectId}`}`
+    + (p.verifyPath === null ? '' : ` --verify-path ${shellQuote(p.verifyPath)}`)
   switch (p.signIn.state) {
     case 'working':
       return []

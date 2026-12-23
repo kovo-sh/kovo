@@ -22,6 +22,7 @@
  *
  * Pure core primitive: no Node builtins beyond `Atomics`/`SharedArrayBuffer`, no storage imports.
  */
+import { brandAcrossModuleCopies } from '../js/module-copy-brand.ts'
 
 /** Machine reason codes (stable, secret-free) for stage failures. */
 export type StageFailureCode =
@@ -149,6 +150,10 @@ export function toStageFailure(
 
 /** Error carrying an explicit stage reason code (e.g. `schema_missing`, `corrupt_reference`). */
 export class StageError extends Error {
+  static {
+    brandAcrossModuleCopies(this, 'StageError')
+  }
+
   readonly stageCode: StageFailureCode
   constructor(stageCode: StageFailureCode, message: string) {
     super(message)
