@@ -87,4 +87,26 @@ describe('CSRF sendability uses the shared Fetch CORS safelist', () => {
       assert.equal(r.sendable, false, JSON.stringify(extra))
     }
   })
+  it('duplicate case-variant Content-Type copies fail Fetch MIME parsing and are never sendable', () => {
+    const r = sendable({ 'Content-Type': 'text/plain' })
+    assert.equal(r.sendable, false)
+    assert.match(r.reason ?? '', /content-type/i)
+    const twin = sendable({ 'Content-Type': 'application/x-www-form-urlencoded' })
+    assert.equal(twin.sendable, false, 'equal duplicate copies still fail closed')
+  })
+  it('an empty X-CSRF-Token header still vetoes (a cross-site form cannot attach it)', () => {
+    const r = sendable({ 'x-csrf-token': '' })
+    assert.equal(r.sendable, false)
+    assert.match(r.reason ?? '', /x-csrf-token/i)
+  })
+  it('an unsafe byte in an otherwise safelisted Accept value is never sendable', () => {
+    const r = sendable({ accept: 'text/html"' })
+    assert.equal(r.sendable, false)
+    assert.match(r.reason ?? '', /accept/i)
+    assert.equal(
+      sendable({ accept: 'text/html' }).sendable,
+      true,
+      'clean twin: same Accept without the byte',
+    )
+  })
 })

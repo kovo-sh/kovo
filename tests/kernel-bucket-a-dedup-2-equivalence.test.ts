@@ -18,7 +18,10 @@ import {
   PROTO_KEYS,
   normalizeExchangeOrigin,
 } from '../src/server/kernel/support/v8-family-evidence.ts'
-import { BOOLEAN_VOLATILE_HEADERS } from '../src/server/proof-kernel/boolean-differential.ts'
+import {
+  AUTH_HDRS,
+  BOOLEAN_VOLATILE_HEADERS,
+} from '../src/server/proof-kernel/boolean-differential.ts'
 import { TRIVIAL_VALUES } from '../src/server/proof-kernel/owner-binding.ts'
 import { TRANSPORT_HEADERS } from '../src/server/proof-kernel/reflection.ts'
 
@@ -100,11 +103,11 @@ test('BOOLEAN_VOLATILE_HEADERS derived from credential-headers keeps the base li
   assert.equal(BOOLEAN_VOLATILE_HEADERS.size, base.length)
 })
 
-test('AUTH_HDRS source sets keep the base literal membership', () => {
-  assert.deepEqual(
-    sorted([...RFC_REQUEST_CREDENTIAL_HEADERS, 'x-api-key']),
-    sorted(['authorization', 'cookie', 'proxy-authorization', 'x-api-key']),
-  )
+test('AUTH_HDRS keeps the exact base literal membership', () => {
+  const base = ['authorization', 'cookie', 'proxy-authorization', 'x-api-key']
+  assert.deepEqual(sorted(AUTH_HDRS), sorted(base))
+  assert.equal(AUTH_HDRS.size, base.length)
+  assert.deepEqual(sorted([...RFC_REQUEST_CREDENTIAL_HEADERS, 'x-api-key']), sorted(base))
   assert.deepEqual(
     sorted(RFC_CREDENTIAL_HEADERS),
     sorted(['authorization', 'proxy-authorization', 'cookie', 'set-cookie']),
