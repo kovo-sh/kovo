@@ -31,7 +31,11 @@ import {
   type VerifyResultLinkage,
 } from '../../verify/adjudicator/v11-claim-adjudicator.ts'
 import { liveKisSink } from '../../verify/replay/live-kis-sink.ts'
-import { readKernelInputSnapshot } from '../../verify/replay/kernel-input-snapshot.ts'
+import type { ProofWireWall } from '../../core/ports/kovo-scan-runtime-proof.ts'
+import {
+  readKernelInputSnapshot,
+  type KernelInputSnapshotV1,
+} from '../../verify/replay/kernel-input-snapshot.ts'
 import { kisInsertExchangeResolver } from '../../verify/replay/kis-v3-store-codec.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
 import type { LiveRoleDenialLedger } from '../live-role-denial-ledger.ts'
@@ -39,6 +43,7 @@ import { assertNever } from './seam-contracts.ts'
 import type { HostConfirmedProofReceipt } from './seam-host-receipt.ts'
 import { targetRouteFieldsOf, type VerdictTargetRoute } from './seam-verdict-target-route.ts'
 import type { VerifySettlementSource } from './swarm-floor.ts'
+import { evaluateWireWallOfframp } from './wire-wall-offramp.ts'
 
 /** The ledger surface the role-witness port reads (the run's `LiveRoleDenialLedger`). */
 type RoleWitnessLedger = Pick<
@@ -60,21 +65,23 @@ export function createRoleWitnessPort(ledger: RoleWitnessLedger | null): ProveRo
 /** The run's emit-time verdict -> KIS linkage (read once per final verdict). */
 export interface SeamKisLinkage {
   linkOf(probeExchangeId: string | null): KernelVerdictLinkage
+  /** The wire wall the probe's latest capsule was sealed at (`null`: none, or no capsule). */
+  wallOf(probeExchangeId: string | null): ProofWireWall | null
 }
 
 /**
- * The decisive probe exchange id a just-persisted capsule cites (`claims.probe`), read through the single KIS reader
- * over the insert's own content-addressed bodies; `null` when unreadable.
+ * The just-persisted capsule, read through the single KIS reader over the insert's own content-addressed bodies; `null`
+ * when unreadable or citing no decisive probe (`claims.probe`).
  */
-function persistedProbeOf(
+function persistedCapsuleOf(
   insert: KernelInputSnapshotInsert,
   row: KernelInputSnapshotRow,
-): string | null {
+): KernelInputSnapshotV1 | null {
   const read = readKernelInputSnapshot(
     row.snapshotJson,
     kisInsertExchangeResolver(insert.exchanges),
   )
-  return read.ok && read.snapshot.claims.probe ? read.snapshot.claims.probe : null
+  return read.ok && read.snapshot.claims.probe ? read.snapshot : null
 }
 
 /**
@@ -91,7 +98,10 @@ export function seamKernelSnapshotPort(
   ceilingBytes: number,
 ): { readonly port: ProveKernelSnapshotPort; readonly linkage: SeamKisLinkage } {
   // Run-scoped: owned by the run's kernel port and released with it; entries bounded by `ceilingBytes`.
-  const byProbe = new Map<string, KisSnapshotId>()
+  const byProbe = new Map<
+    string,
+    { readonly kisId: KisSnapshotId; readonly wall: ProofWireWall | null }
+  >()
   // c111 W0-B: content-addressed bodies already stored for the run (each counted once; bounded by `ceilingBytes`).
   const storedDigests = new Set<string>()
   let persistedBytes = 0
@@ -99,14 +109,15 @@ export function seamKernelSnapshotPort(
   const linkage: SeamKisLinkage = {
     linkOf: probe => {
       if (probe === null) return { kind: 'uncaptured', reason: 'no_decisive_probe' }
-      const kisId = byProbe.get(probe)
-      if (kisId) return { kind: 'linked', kisId }
+      const linked = byProbe.get(probe)
+      if (linked) return { kind: 'linked', kisId: linked.kisId }
       // Once the ceiling clipped a capsule, an unlinked probe is never claimed as a plain capture gap.
       return {
         kind: 'uncaptured',
         reason: clipped > 0 ? 'storage_ceiling_clipped' : 'no_snapshot_for_probe',
       }
     },
+    wallOf: probe => (probe === null ? null : (byProbe.get(probe)?.wall ?? null)),
   }
   const personas = seam.swarmRuntime?.personas
   if (!personas) return { port: { kind: 'unavailable', reason: 'seam_personas_absent' }, linkage }
@@ -149,9 +160,13 @@ export function seamKernelSnapshotPort(
           if ('refused' in row) return row
           persistedBytes += incomingBytes
           for (const e of fresh) storedDigests.add(e.sha256)
-          const probe = persistedProbeOf(insert, row)
-          if (probe === null) bump('kis.snapshot_probe_unreadable')
-          else byProbe.set(probe, kisSnapshotIdOf(row))
+          const capsule = persistedCapsuleOf(insert, row)
+          if (capsule === null) bump('kis.snapshot_probe_unreadable')
+          else {
+            const kisId = kisSnapshotIdOf(row)
+            const wall = evaluateWireWallOfframp(capsule, kisId)
+            byProbe.set(capsule.claims.probe, { kisId, wall })
+          }
           return row
         },
       },

@@ -90,6 +90,7 @@ import {
   reportSeamVerdict,
   seamKernelSnapshotPort,
 } from './seam-role-witness-port.ts'
+import { withWireWall } from './wire-wall-offramp.ts'
 import { verdictTargetRouteOf } from './seam-verdict-target-route.ts'
 import type { VerifySettlementSource } from './swarm-floor.ts'
 import { isUniversalProveOracle } from '../../verify/coding-prove/kovo-run-grammar.ts'
@@ -502,9 +503,10 @@ export function createSeamKernelPort(
     const [outcome, probeExchangeId] = [tally(autoRtd(decisive.outcome)), decisive.probeExchangeId]
     const unroutable =
       outcome.reasonCode === 'oracle_not_routable' && !proveHost.routesOracle(input.oracle)
-    const settled = unroutable
+    const verdict = unroutable
       ? settleUnroutableOracle(input, outcome)
       : settleProofScriptOutcome(input, outcome, probeExchangeId ?? null)
+    const settled = withWireWall(verdict, kis.linkage.wallOf(probeExchangeId ?? null), n => st.bump(n))
     // A clean auto-matrix sweep (no wire leak) never reached the kernel: a pre-kernel settlement, no KIS capsule.
     const noWireLeak = !settled.confirmed && settled.reasonCode === AUTO_MATRIX_NO_WIRE_LEAK
     reportSeamVerdict(

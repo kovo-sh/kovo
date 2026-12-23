@@ -9,8 +9,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
+import { evaluateWireWallOfframp } from '../src/server/engine/coding-swarm/wire-wall-offramp.ts'
 import { corroborateSingleSoftDenial } from '../src/server/verify/coding-prove/prove-rbac-arm-broker.ts'
-import { readbackless204Hint } from '../src/server/verify/coding-prove/prove-rbac-subreason-hints.ts'
 import type { AliveProbeRequest } from '../src/server/verify/coding-prove/prove-rbac-witness-plumbing.ts'
 import type {
   LiveDynamicDenialWitness,
@@ -135,20 +135,6 @@ test('TP: premise-verified bodyless 204 RBAC write -> structural_block, admitted
       'structural_block',
     )
   }
-  const probe = {
-    method: 'DELETE',
-    status: 204,
-    responseHeaders: {},
-    responseBody: '',
-    responseJson: undefined,
-  }
-  assert.match(
-    readbackless204Hint('missing_state_readback', probe, false),
-    /readbackless_tier2_ceiling=true/,
-  )
-  assert.equal(readbackless204Hint('missing_state_readback', probe, true), '')
-  assert.equal(readbackless204Hint('missing_state_readback', { ...probe, status: 200 }, false), '')
-  assert.equal(readbackless204Hint('missing_role_restriction_premise', probe, false), '')
 })
 
 /** A member `POST /settings/members` write whose markup readback is read by `reader` (canary in the after page). */
@@ -195,17 +181,6 @@ test('TP: premise-verified markup_readback_unbound read back by a distinct owner
   const out = select([markupWrite('kis-markup', 'owner_a')])
   assert.equal(out.leads.length, 1, JSON.stringify(Object.fromEntries(out.drops)))
   assert.equal(out.leads[0]!.admitClass, 'structural_block')
-  const probe = {
-    method: 'POST',
-    status: 200,
-    responseHeaders: {},
-    responseBody: '<html></html>',
-    responseJson: undefined,
-  }
-  assert.match(
-    readbackless204Hint('markup_readback_unbound', probe, true),
-    /readbackless_tier2_ceiling=true/,
-  )
 })
 
 test('clean twin CE-9: login-gated self-scoped 204 with no verified premise stays a hard drop', () => {
@@ -268,54 +243,32 @@ test('clean twin: a public 204 (anon served, or no anon denial) never admits', (
   assert.deepEqual(Object.fromEntries(noAnon.drops), { reject_class_not_admissible: 1 })
 })
 
-test('pmr-ad63f79fc1bb: the readbackless hint never claims a Tier 2 routing the lattice may hard-drop', () => {
-  // The prove host cannot see the sealed capsule's same-object anonymous denial (or CE-11's after-read persona), and
-  // the lattice hard-drops a public 204 or a prober-only markup echo: the hint must not say the attempt is queued, nor
-  // forbid the retry that adds the missing anonymous control; it names the precondition instead.
-  const probe = {
-    method: 'DELETE',
-    status: 204,
-    responseHeaders: {},
-    responseBody: '',
-    responseJson: undefined,
-  }
-  for (const [code, p, hasReadback] of [
-    ['missing_state_readback', probe, false],
-    ['markup_readback_unbound', { ...probe, status: 200, responseBody: '<html></html>' }, true],
-  ] as const) {
-    const hint = readbackless204Hint(code, p, hasReadback)
-    assert.match(hint, /readbackless_tier2_ceiling=true/, code)
-    assert.doesNotMatch(hint, /queued|do not retry/i, code)
-    assert.match(hint, /anonymous 401\/403 on the exact same method \+ object/, code)
-    assert.match(hint, /named persona other than the probe persona/, code)
-  }
-  // A broker-cut 204 is truncated custody, not a bodyless write (lead-admission `isBodyless204WriteNoReadback`).
-  const cut = { ...probe, responseHeaders: { 'X-Kovo-Truncated': '1' } }
-  assert.equal(readbackless204Hint('missing_state_readback', cut, false), '')
-})
+const wallOf = (row: SealedKisRow) => evaluateWireWallOfframp(row.snapshot, row.id)
 
-test('empty-body parity with lead-admission: undefined / null / "" bodies are bodyless, a non-empty body is not', () => {
-  const probe = {
-    method: 'DELETE',
-    status: 204,
-    responseHeaders: {},
-    responseJson: undefined,
-  }
-  for (const responseBody of [undefined, null, ''] as const) {
-    const p = { ...probe, responseBody } as Parameters<typeof readbackless204Hint>[1]
-    assert.match(
-      readbackless204Hint('missing_state_readback', p, false),
-      /readbackless_tier2_ceiling=true/,
-      String(responseBody),
+test('pmr-ad63f79fc1bb: the ceiling is claimed only for a capsule the lattice and the wire gate admit', () => {
+  const code = 'missing_state_readback'
+  const wall = (anonStatus?: number, body?: string) => {
+    const facts = bodyless204('w', CACHE, code, anonStatus)
+    return wallOf(
+      capsule('kis-w', [{ ...facts[0]!, ...(body === undefined ? {} : { body }) }, facts[1]!], {
+        reasonCode: code,
+      }),
     )
   }
-  for (const responseBody of [' ', '{}', '<html></html>']) {
-    assert.equal(
-      readbackless204Hint('missing_state_readback', { ...probe, responseBody }, false),
-      '',
-      responseBody,
-    )
-  }
+  assert.deepEqual(wall(), {
+    wall: 'readbackless_204',
+    reasonCode: code,
+    anonStatus: 401,
+    kisId: 'kis-w',
+  })
+  assert.equal(wallOf(markupWrite('kis-m', 'owner_a'))?.wall, 'markup_readback')
+  // Public, unmeasured, unpremised, prober-only echo, or not bodyless: the round stays an open rejection.
+  assert.equal(wall(204), null)
+  assert.equal(wall(401, '<html></html>'), null)
+  assert.equal(wallOf(markupWrite('kis-e', 'member_a')), null)
+  const facts = bodyless204('n', CACHE, code)
+  assert.equal(wallOf(capsule('kis-n', facts.slice(0, 1), { reasonCode: code })), null)
+  assert.equal(wallOf(capsule('kis-p', facts, { reasonCode: code, premise: null })), null)
 })
 
 // ------------------------------------------------------------------------------------------------

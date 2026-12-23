@@ -99,7 +99,7 @@ const absentFact = (exchangeId: string): KisFact => ({
   actorPersona: null,
   actorTenant: null,
 })
-function toOracleExchange(f: KisFact): TenancyCanaryExchange & IntraTenantRbacExchange {
+export function toOracleExchange(f: KisFact): TenancyCanaryExchange & IntraTenantRbacExchange {
   return {
     exchangeId: f.exchangeId,
     ...(f.seq !== null ? { seq: f.seq } : {}),

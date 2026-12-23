@@ -80,6 +80,7 @@ const kisFactOf = (h: FrozenHop): KisFact => ({
   origin: ORIGIN,
   method: h.method,
   path: h.path,
+  requestHeaders: {},
   status: h.status,
   actorPersona: h.who,
   actorTenant: h.who === null ? null : 't-1',

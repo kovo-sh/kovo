@@ -41,7 +41,6 @@ import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
 import {
   interveningIdOf,
   kernelSubReasonNote,
-  readbackless204Hint,
   type RbacTypedReject,
 } from './prove-rbac-subreason-hints.ts'
 import {
@@ -700,9 +699,6 @@ export async function settleProveIntraTenantRbac(
         (verdict.windowMutation === true ? '' : interveningRoleMutationNote(code)) +
         interveningExchangeNote(code, verdict, exchanges, probe) +
         kernelSubReasonNote(code, verdict, exchanges) +
-        (premise?.hostVerified === true
-          ? readbackless204Hint(code, probe, beforeRead !== undefined || afterRead !== undefined)
-          : '') +
         (advisory ? anchorFallthroughNote() : '') +
         (controlHint !== null ? ` ${controlHint}` : '') +
         (rtd ? refusedRerouteNote(rtd) : '') +
