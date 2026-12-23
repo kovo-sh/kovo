@@ -93,8 +93,8 @@ Proofs: mark the ONE probe once with ONE call, no oracle or slot names needed:
   - 'self_grant': the probe raises its own role or permissions
   - 'secondary_fk': the probe writes a reference to another tenant's object
   - 'field_scope': the probe reaches an out-of-scope field on an object it may access
-  - 'protocol_race': parallel probes overrun a one-use or counted limit
-  - 'protocol_state': the probe skips or reorders a required step
+  - 'protocol_state': parallel probes overrun a one-use or counted limit, or the probe skips or reorders a
+    required step (pass twins)
   - 'browser_exec': a kovo.mint('browserExecNonce') payload runs in a host page visit
   - 'oob_custody': a kovo.mint('oobCanary') value reaches the host's OOB listener
   - 'timing_dose': a kovo.mint('timingDose', opts) delay the response time tracks

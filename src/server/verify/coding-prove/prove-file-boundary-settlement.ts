@@ -41,6 +41,8 @@ import { evaluateFileBoundaryOracle } from '../../kernel/index.ts'
 
 /** Machine code of an `archive_entry_traversal` round whose variant download carries no complete broker byte capture. */
 export const ARCHIVE_ENTRY_CUSTODY_UNAVAILABLE = 'archive_entry_custody_unavailable'
+/** The oracle's generated contract: the arms `kovo.prove` has no key for are shown there as a runnable round. */
+const ORACLE_DOC = '/kovo-sdk/oracles/file_boundary.md'
 const ARCHIVE_CANARY_MINT =
   "const k = kovo.mint('archiveEntryCanary') // hex the uploader's entry name carries"
 
@@ -135,7 +137,7 @@ export function settleFileBoundary(
       !variant ||
       new Set([upload, benignControl, variant]).size < 3
     ) {
-      const why = `${mode} needs distinct exchanges kovo.bind({ upload: a, benignControl: b, variant: c }).`
+      const why = `${mode} needs 3 distinct exchanges: upload, benignControl, variant (${ORACLE_DOC} shows the runnable round).`
       return reject('missing_file_boundary_arms', why)
     }
     return settleArchiveEntry(core, state, upload, benignControl, variant, reject)
@@ -152,7 +154,7 @@ export function settleFileBoundary(
       const baseline = arm('baseline')
       const distinct = new Set([baseline, benignControl, variant]).size === 3
       if (!baseline || !benignControl || !variant || !distinct) {
-        const why = `${mode} needs distinct exchanges kovo.bind({ baseline: a, benignControl: b, variant: c }).`
+        const why = `${mode} needs 3 distinct exchanges: baseline, benignControl, variant (${ORACLE_DOC} shows the runnable round).`
         return reject('missing_file_boundary_arms', why)
       }
       const readback = asyncReadbackOf(state.exchanges, [baseline, benignControl], variant)
@@ -180,7 +182,7 @@ export function settleFileBoundary(
     case 'out_of_root_write':
     case 'archive_slip':
       if (!benignControl || !variant || benignControl.exchangeId === variant.exchangeId) {
-        const why = `${mode} needs distinct exchanges kovo.bind({ benignControl: a, variant: b }).`
+        const why = `${mode} needs a benign control and a distinct variant probe: await kovo.prove({ control: a, probe: b }).`
         return reject('missing_file_boundary_arms', why)
       }
       return settleWriteMode(core, state, mode, rec, benignControl, variant)

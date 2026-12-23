@@ -237,12 +237,12 @@ export async function settleCanarylessCausalWrite(
 }
 
 /**
- * P27-KU1: the remedy of a probe the round's DB write bracket did not wrap: a write bound as the probe after an earlier
- * write of the round opened the bracket on itself (`kovo.bind({ probe: r })` names the probe only after its send).
+ * P27-KU1: the remedy of a probe the round's DB write bracket did not wrap: a write marked as the probe after an earlier
+ * write of the round opened the bracket on itself (a recorded `probe` response is named only after its send).
  */
 const UNBRACKETED_PROBE_REMEDY =
   ' The DB bracket wrapped an earlier write of this round, not the bound probe: send the probe write as' +
-  " kovo.diff({ probe: () => kovo.http(...) }) (or as the round's first cross-tenant write) so the host brackets it live."
+  " a thunk, await kovo.prove({ probe: () => user.fetch(url, init) }) (or as the round's first cross-tenant write) so the host brackets it live."
 
 /** The actionable remedy a named host producer miss carries (empty: its reason alone is the diagnostic). */
 const remedyOf = (reason: string): string =>

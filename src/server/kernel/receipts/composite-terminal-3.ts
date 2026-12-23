@@ -11,6 +11,7 @@ import {
 } from '../support/conversion-guards.ts'
 import { isVolatileStateKey } from '../support/volatile-state-keys.ts'
 import { isVolatileTransportHeader } from '../support/request-credentials.ts'
+import { entryPairPlanes, sameTargetExceptValue } from '../support/evidence-binding.ts'
 import { parseRoleMemberships, stepReadsState } from '../../oracle-invariants.ts'
 import {
   isPreCreationNonexistenceControl,
@@ -491,12 +492,21 @@ export function isProtectedEffectExercise(
     )
   })
 }
+/** A Mode-A replay: the probe's own operation by its own credential plane; the body binds through `sameReplayTarget`. */
+const MODE_A_REPLAY = Object.freeze({
+  kind: 'any_operation',
+  principal: 'same',
+  body: 'free',
+} as const)
 const capSetKey = (e: Entry): string => [...new Set(e.consumedCapabilities ?? [])].sort().join('\n')
 /**
  * BH54: a Mode-B Mode-A failure is a later clean-session Mode-A replay of every terminal probe's own operation, target
  * and principal (same actor, or for a persona-less capability-derived probe the same host-tracked consumed capabilities).
  * C60-S9: "later" is `hostAfterIn` host order, and the replay must address the probe's own object (a replay of the same
  * operation on another GraphQL / RPC id or REST body object is another target: `sameReplayTarget`).
+ * c60-81a80963da: the replay also repeats the probe's every sealed request plane (`sameTargetExceptValue`: query,
+ * selector headers such as `X-Org-Id`, every cookie and credential by value), so a replay with a swapped, dropped or
+ * added selector header or org cookie, or an unrecorded header plane, addresses another scope and never binds.
  */
 export const isBoundModeAReplay = (
   f: Entry,
@@ -516,6 +526,7 @@ export const isBoundModeAReplay = (
         f.step.method.trim().toUpperCase() === a.step.method.trim().toUpperCase() &&
         protocolOperationsAgree(decodeEntryRequest(f), decodeEntryRequest(a), f, a) &&
         sameReplayTarget(f, a) &&
+        sameTargetExceptValue(...entryPairPlanes(a, f), MODE_A_REPLAY) &&
         cleanExactPath(rawPath(f)) === cleanExactPath(rawPath(a)) &&
         canonicalNonAuthQuery(rawPath(f)) === canonicalNonAuthQuery(rawPath(a)) &&
         (!a.entityId?.trim() || entryMatchesEntity(f, a.entityId.trim())) &&

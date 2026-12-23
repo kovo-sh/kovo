@@ -164,7 +164,7 @@ describe('typed causeOperands and lean rejection cards (real loopback -> untouch
   it('merges the wire trace into the timeline; the header grammar and v2 fields are unchanged', async t => {
     const { out, lines, doc } = await rejected(t, EXPORT_ORACLE, DECLARED)
     assert.deepEqual(parseProveHeader(lines[0] ?? ''), {
-      kind: 'setup_gap',
+      kind: 'kernel_open',
       reasonCode: 'causal_effect_unwitnessed',
       oracle: EXPORT_ORACLE,
       mode: null,

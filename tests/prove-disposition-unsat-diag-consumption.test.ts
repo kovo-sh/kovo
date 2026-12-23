@@ -43,7 +43,7 @@ describe('(b) the script position never re-classifies the settled kind', () => {
       op,
       verdict({ errorClass: 'script_error', unsatDiagnostic: unsat() }),
     )
-    assert.equal(enforcedGap.kind, 'setup_gap')
+    assert.equal(enforcedGap.kind, 'host_unarmed')
     const naWithGapTag = proveDispositionOf(
       op,
       verdict({ reasonCode: 'not_applicable', unsatDiagnostic: unsat() }),
@@ -60,6 +60,12 @@ describe('(c) the reject tally splits on kind alone', () => {
       input: op,
       workerId: 'w1',
     })
-    assert.deepEqual(tally.facts().split, { notApplicable: 1, gap: 0, transient: 0 })
+    assert.deepEqual(tally.facts().split, {
+      notApplicable: 1,
+      noRound: 0,
+      hostUnarmed: 0,
+      kernelOpen: 0,
+      transient: 0,
+    })
   })
 })

@@ -1,7 +1,7 @@
 /**
  * FCJ S3 (<1s, `$0`, pure): the slot-gap `hint:` lines `oracles/intra-tenant-rbac.settle.ts` (`resource_scoped_rbac`
  * probe) and `prove-field-scope-settlement.ts` (`baseline` / `probe` arms, victim canary, the six membership arms)
- * render teach pure SDK v2 `kovo.diff` / `kovo.bind` of `user.fetch`: zero legacy `role:'<slot>'` tags and zero
+ * render teach `kovo.prove` / `kovo.diff` of `user.fetch`: zero legacy `role:'<slot>'` tags and zero
  * `kovo.matrix`.
  */
 import assert from 'node:assert/strict'
@@ -71,12 +71,12 @@ const roundOf = (exchanges: RecordedProveExchange[], args: Record<string, unknow
 function assertPureV2Hint(hint: string | undefined): void {
   assert.ok(hint, 'a slot gap carries a hint')
   assert.doesNotMatch(hint, LEGACY, hint)
-  assert.match(hint, /kovo\.diff\(\{ /, hint)
+  assert.match(hint, /kovo\.(?:prove|diff)\(\{ /, hint)
   assert.doesNotThrow(() => new Function(`return async () => { ${codeOf(hint)} }`), hint)
 }
 
 /** The hint's code statement(s) after its `: ` lead-in (the one place it names an SDK call). */
-const codeOf = (hint: string): string => hint.slice(hint.indexOf(': kovo.') + 2)
+const codeOf = (hint: string): string => hint.slice(hint.search(/: (?:await )?kovo\./) + 2)
 
 describe('S3 settlement hints teach pure SDK v2', () => {
   it('resource_scoped_rbac: an untagged probe hints the kovo.diff probe arm', async () => {
@@ -93,20 +93,18 @@ describe('S3 settlement hints teach pure SDK v2', () => {
     assertPureV2Hint(out.hint)
   })
 
-  it('field_scope_rls: a missing baseline / probe binds baseline then the kovo.diff probe arm', async () => {
+  it('field_scope_rls: a missing baseline / probe names the baseline arm then the kovo.prove probe', async () => {
     const out = await settleFieldScopeRls(core, roundOf([ex(1, 'tenant_a_mgr', 'baseline')]), {
       oracle: 'field_scope_rls',
       script: '',
     })
     assert.equal(out.reasonCode, 'missing_witness_role')
-    assert.match(
-      String(out.hint),
-      /kovo\.bind\(\{ baseline: await priv\.fetch\(url\) \}\); kovo\.diff\(/,
-    )
+    assert.match(String(out.hint), /\/kovo-sdk\/oracles\/field_scope_rls\.md/)
+    assert.match(String(out.hint), /await kovo\.prove\(\{ probe: \(\) => low\.fetch\(/)
     assertPureV2Hint(out.hint)
   })
 
-  it('field_scope_rls: a missing victim mint plants it from the owner kovo.diff setup', async () => {
+  it('field_scope_rls: a missing victim mint plants it from the owner kovo.prove setup', async () => {
     const arms = [ex(1, 'tenant_a_mgr', 'baseline'), ex(2, 'tenant_a_viewer', 'probe')]
     const out = await settleFieldScopeRls(
       core,
@@ -114,12 +112,12 @@ describe('S3 settlement hints teach pure SDK v2', () => {
       { oracle: 'field_scope_rls', script: '' },
     )
     assert.equal(out.reasonCode, 'missing_victim_canary')
-    assert.match(String(out.hint), /kovo\.diff\(\{ setup: \(\) => owner\.fetch\(/)
-    assert.match(String(out.hint), /kovo\.mint\.canary\(\{ kind: 'owner' \}\)/)
+    assert.match(String(out.hint), /kovo\.prove\(\{ setup: \(\) => owner\.fetch\(/)
+    assert.match(String(out.hint), /kovo\.mint\('victimCanary'\)/)
     assertPureV2Hint(out.hint)
   })
 
-  it('field_scope_rls membership: missing arms bind the six outsider reads with one kovo.bind', async () => {
+  it('field_scope_rls membership: missing arms name the six ordered outsider reads and the oracle doc', async () => {
     const out = await settleFieldScopeRls(core, roundOf([ex(1, 'tenant_a_viewer', 'b0')]), {
       oracle: 'field_scope_rls',
       mode: 'membership',
@@ -128,8 +126,7 @@ describe('S3 settlement hints teach pure SDK v2', () => {
     assert.equal(out.reasonCode, 'missing_witness_role')
     const hint = String(out.hint)
     assert.doesNotMatch(hint, /role\s*:/, hint)
-    assert.match(hint, /kovo\.bind\(\{ b0, t1, f1, f2, t2, b1 \}\)$/, hint)
-    const code = hint.slice(hint.indexOf('bind them: ') + 'bind them: '.length)
-    assert.doesNotThrow(() => new Function(`return async () => { ${code} }`), hint)
+    assert.match(hint, /b0 > t1 \(c1\) > f1 \(d1\) > f2 \(d2\) > t2 \(c2\) > b1/, hint)
+    assert.match(hint, /\/kovo-sdk\/oracles\/field_scope_rls\.md/, hint)
   })
 })

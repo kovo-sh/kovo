@@ -11,8 +11,8 @@
  * v8 family candidate (`oracles/<family>.candidate.ts`) settles with its marked arms under its kernel role fields
  * (`GENERATED_CANDIDATE_ROLE_SLOTS`, `prove-candidate-role-slots.ts`). Each candidate consumes its own copy of the
  * round's used canary plaintexts; only the one confirmed oracle's additions are merged back. A pass confirming NOTHING
- * discharges one candidate's deferred live `OpenGoal` broker (`universal-opengoal-brokers.ts`) and re-runs the whole
- * set once over the grown transcript (never bypassing `ambiguous_multi_oracle`).
+ * discharges a candidate's deferred live `OpenGoal` broker (`universal-opengoal-brokers.ts`, each tactic at most once
+ * per round) and re-runs the whole set over the grown transcript (never bypassing `ambiguous_multi_oracle`).
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { dispatchArmedSettlement } from './auto-armer/engine.ts'
@@ -118,7 +118,7 @@ export async function settleRound(
     const deferred = candidates.flatMap(c => deferredOf.get(c.oracle) ?? [])
     return { out, deferred, plaintexts }
   }
-  // F2B: a 0-confirmation pass discharges ONE candidate's live broker and re-runs the full set (ambiguity included).
+  // F2B: a 0-confirmation pass discharges the next live broker tactic and re-runs the full set (ambiguity included).
   const { out, plaintexts } = await settleUniversalWithLiveBrokers(pass, onCounter)
   // Only the ONE confirmed oracle's consumed plaintexts merge back (a rejected or ambiguous round consumes none).
   if (out.confirmed && out.witness?.kind === 'settled')

@@ -167,12 +167,11 @@ describe('a) intra_tenant_rbac: a probe answered like the anonymous control sett
     })
   }
 
-  test('conflicting --guard-anchor vs kovo.bind guard anchors still reject typed (no host denial veto first)', async () => {
+  test('two differing advisory guard anchors never abort: the kernel judges the round (0 FP)', async () => {
     const [, round] = anonLike[0]!
     const { out, calls } = await settleRbac(round, { cli: 'src/a.ts:1', script: 'src/b.ts:2' })
     assert.equal(out.confirmed, false)
-    assert.equal(out.failedStage, 'guard_anchor_conflict', JSON.stringify(out))
-    assert.equal(calls.kernel, 0)
+    assert.equal(calls.kernel, 1)
   })
 })
 

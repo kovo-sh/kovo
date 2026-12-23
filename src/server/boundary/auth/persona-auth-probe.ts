@@ -110,6 +110,12 @@ function accountKeysOf(
   ]
 }
 
+/** What the running check has learned so far, so a check that throws is still recorded on the path it opened. */
+interface PendingCheck {
+  path: string
+  readonly accountKeys: string[]
+}
+
 /** Check that a persona signs in (on its stored verify path unless `input.path` names one) and record the verdict. */
 export async function testPersonaAuth(
   storage: Store,
@@ -117,29 +123,22 @@ export async function testPersonaAuth(
   input: PersonaAuthTestInput,
   personaAuth?: PersonaAuthManager,
 ): Promise<PersonaAuthTestResult> {
-  const stored = storedVerifyPathOf(storage, input.projectId, input.personaId)
-  const path = normalizeVerifyPath(input.path ?? stored)
-  const accountKeys: string[] = []
+  // An unusable `path` argument is the caller's mistake, never a check of the account.
+  const check: PendingCheck = { path: normalizeVerifyPath(input.path), accountKeys: [] }
   const record = (outcome: PersonaAuthTestOutcome, checkedPath: string) =>
     recordPersonaSignInCheck(storage, input.projectId, input.personaId, {
       outcome,
       path: checkedPath,
       checkedAt: Date.now(),
-      accountKeys: outcome === 'ok' ? accountKeys : [],
+      accountKeys: outcome === 'ok' ? check.accountKeys : [],
     })
   try {
-    const result = await probePersonaAuth(
-      storage,
-      broker,
-      { ...input, path },
-      accountKeys,
-      personaAuth,
-    )
+    const result = await probePersonaAuth(storage, broker, input, check, personaAuth)
     record(result.outcome, result.path)
     return result
   } catch (err) {
     // A tripped kill switch says nothing about the account; any other error is a sign-in that did not work.
-    if (!(err instanceof KillSwitchTrippedError)) record('failed', path)
+    if (!(err instanceof KillSwitchTrippedError)) record('failed', check.path)
     throw err
   }
 }
@@ -147,8 +146,8 @@ export async function testPersonaAuth(
 async function probePersonaAuth(
   storage: Store,
   broker: RequestBroker,
-  input: PersonaAuthTestInput & { path: string },
-  accountKeys: string[],
+  input: PersonaAuthTestInput,
+  check: PendingCheck,
   personaAuth: PersonaAuthManager | undefined,
 ): Promise<PersonaAuthTestResult> {
   const project = storage.project(input.projectId)
@@ -167,7 +166,10 @@ async function probePersonaAuth(
       : persona.originAllowlist[0]
   if (!origin) throw new Error('Persona has no allowlisted origin configured.')
 
-  const initialPath = input.path
+  const initialPath = normalizeVerifyPath(
+    input.path ?? storedVerifyPathOf(storage, project.id, persona.id, origin),
+  )
+  check.path = initialPath
 
   // Playwright / browser-form logins need more than 20 s for launch, hydration, and redirect.
   const timeoutMs = persona.authKind === 'login' ? 60_000 : 20_000
@@ -328,7 +330,7 @@ async function probePersonaAuth(
       }
     }
 
-    accountKeys.push(...accountKeysOf(`${origin}${effectivePath}`, res, raw.body))
+    check.accountKeys.push(...accountKeysOf(`${origin}${effectivePath}`, res, raw.body))
 
     const finalExpiry =
       res === firstAuthRes

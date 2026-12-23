@@ -138,7 +138,7 @@ const fullFacts: RootFooterFacts = {
   provesRun: { authz: 2, nonAuthz: 1 },
   confirmed: { authz: 1, nonAuthz: 0 },
   transportErrorUnresolved: 2,
-  rejectSplit: { notApplicable: 1, gap: 2, transient: 0 },
+  rejectSplit: { notApplicable: 1, noRound: 0, hostUnarmed: 1, kernelOpen: 1, transient: 0 },
   forbidden: { forbidden: 3, sends: 10 },
   personaExchanges: [
     { persona: 'alice', sends: 3 },

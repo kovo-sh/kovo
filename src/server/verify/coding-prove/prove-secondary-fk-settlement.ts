@@ -2,7 +2,7 @@
  * Explicit-binding `secondary_fk_write` settlement input for `CodingProveHost` (`layer: verify`, selection only).
  *
  * The script names every hop (`kovo.bind` / `role:` tags) and the probe body leaf carrying the other tenant's foreign
- * key (`kovo.bind({ fkLeafPath })`); the host only RESOLVES those bindings against the round's recorded exchanges:
+ * key (the `fkLeafPath` param); the host only RESOLVES those bindings against the round's recorded exchanges:
  *   - owner FK id: the scalar(s) at `fkLeafPath` (suffix match; RFC 6901 index segments pick one array element,
  *     unnamed array hops match every element) in the bound probe's body: the JSON body verbatim, else the
  *     url-encoded / multipart text fields the shared protocol decoder (the kernel's own) yields, keyed verbatim
@@ -327,14 +327,14 @@ export function planSecondaryFkSettlement(args: {
   if (!fkLeafPath) {
     return {
       reasonCode: 'missing_fk_leaf_path',
-      hint: "Bind the probe body leaf carrying the other tenant's id: kovo.bind({ fkLeafPath: '/field' }).",
+      hint: `Name the probe body leaf carrying the other tenant's id: --args '{"fkLeafPath":"/<field>"}'.`,
     }
   }
   const probe = exchanges.find(e => e.roleTag === 'probe')
   if (!probe || probe.credentialFingerprint === null || !isNamedTenant(probe.actorTenant)) {
     return {
       reasonCode: 'missing_cross_tenant_probe',
-      hint: 'Bind the authenticated attacker-tenant write as the probe: kovo.bind({ probe: res }).',
+      hint: 'Mark the authenticated attacker-tenant write as the probe: await kovo.prove({ probe: () => user.fetch(url, init) }).',
     }
   }
   const body = probeBodyRootOf(probe)
@@ -385,7 +385,9 @@ export function planSecondaryFkSettlement(args: {
   if (!anchor || !isOwnerExchange(anchor, probe)) {
     return {
       reasonCode: 'missing_victim_setup_exchange',
-      hint: "Bind the other tenant's authenticated 2xx exchange that returned the id: kovo.bind({ victimSetup: res }).",
+      hint:
+        "Mark the other tenant's authenticated 2xx create that returned the id as the setup; its body must carry " +
+        "kovo.mint('victimCanary'): await kovo.prove({ setup: created, probe: () => user.fetch(url, init) }).",
     }
   }
   const matches = adoptedHit

@@ -14,6 +14,10 @@
  * succeeded beside an inner `409`). `null_slot_batch` (P0 kernel-r305-qa-207-c60-ebbb1-1f6cdf9c6743-p0-2a851ed4b0)
  * answers a whole `200` batch array whose succeeded void slot serialized as `null` beside one failed item: the
  * partial-data reader skipped `null` slots, so the batch read as an all-failure whole refusal.
+ * `metadata_member_batch` / `wrapped_item_errors` (P0 kernel-r305-qa-207-leak7-p0-dab4bdb5ac06-p0-ada830ccc2) answer a
+ * whole `200` failure envelope whose succeeded item sits in an `extensions` member, or in a wrapped item that also
+ * carries an item-level `errors` list: the reader dropped `extensions` / `details` by name and read a wrapped failure item
+ * with a scalar result as dataless.
  */
 import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
 import { R305_MINT_PREFIX as P } from './clean-twin-mutators-r305-a.mts'
@@ -29,7 +33,13 @@ import {
 } from './clean-twin-subject.mts'
 
 export const R305_C_MULTI_STATUS_VARIANTS = {
-  admitSerialTwinInMultiStatus: ['per_item_success', 'mixed_items', 'null_slot_batch'],
+  admitSerialTwinInMultiStatus: [
+    'per_item_success',
+    'mixed_items',
+    'null_slot_batch',
+    'metadata_member_batch',
+    'wrapped_item_errors',
+  ],
 } as const
 export type R305CMultiStatusMutatorName = keyof typeof R305_C_MULTI_STATUS_VARIANTS
 type Items = (typeof R305_C_MULTI_STATUS_VARIANTS)['admitSerialTwinInMultiStatus'][number]
@@ -49,6 +59,17 @@ const ANSWERS: { readonly [I in Items]: { readonly status: number; readonly json
     },
   },
   null_slot_batch: { status: 200, json: [null, { ok: false, id: ITEM }] },
+  metadata_member_batch: {
+    status: 200,
+    json: {
+      errors: [{ index: 1, error: 'conflict' }],
+      extensions: { results: [{ ok: true, id: ITEM }] },
+    },
+  },
+  wrapped_item_errors: {
+    status: 200,
+    json: { errors: [{ index: 1 }], results: [{ result: ITEM, errors: [{ message: 'warn' }] }] },
+  },
 }
 
 const is2xx = (v: unknown): boolean => typeof v === 'number' && v >= 200 && v < 300

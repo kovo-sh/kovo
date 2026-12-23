@@ -6,14 +6,17 @@
 //     path): a database in them keeps the users and passwords it was first created with, which `kovo lab down` clears
 //   - the sandbox ran out of memory (a build or container killed for memory): say so with the sandbox's and the host's
 //     memory, never blame the lab file, and give the fixes in order (a lighter build, then a bigger sandbox)
+//   - the connection to an image registry broke (reset, timeout, a 5xx answer): a network fault to retry, not the lab file
 import { totalmem } from 'node:os'
-import { lastLine, PROJECT_LABEL } from './lab-network.mjs'
+import { boundedLogTail, lastLine, PROJECT_LABEL } from './lab-network.mjs'
 import { selectedLinuxEngine } from './setup-state.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
  * @typedef {{ service: string, state: string, health: string, exitCode: number | null }} ServiceState
- * @typedef {'compose_file' | 'kovo' | 'sandbox_memory'} LabBootFixBy
+ * @typedef {'compose_file' | 'kovo' | 'sandbox_memory' | 'build_hosts' | 'network'} LabBootFixBy `build_hosts`: add the
+ *   named hosts to `.kovo/lab.json` `buildHosts`; `network`: a passing network fault, retry unchanged
+ * @typedef {{ kind: 'none' } | { kind: 'network', hint: string }} RegistryFaultDiagnosis
  * @typedef {{ kind: 'known', names: string[] } | { kind: 'unknown', reason: string }} LabVolumes
  */
 
@@ -82,6 +85,43 @@ export function silentEntryHint(states, logTails, candidates) {
     return `${lead.hint} ${head}`
   }
   return `${head} Make the app listen on 0.0.0.0, or pass --service/--port for the right entry, then retry.`
+}
+
+// Fixed messages Docker's Go HTTP client prints when a registry connection breaks or stalls, and the registry answers
+// that mean "try again" (5xx). A refused connection or an unknown host is left out: a mistyped registry looks like that.
+const BROKEN_CONNECTION = Object.freeze([
+  'connection reset by peer',
+  'tls handshake timeout',
+  'i/o timeout',
+  'unexpected eof',
+  'broken pipe',
+  'client.timeout exceeded',
+  'request canceled while waiting for connection',
+])
+const REGISTRY_5XX = /unexpected (?:http )?status\b.*: 5\d\d\b/
+/** The lines of a build's output BuildKit itself wrote about the failure; a build step's own output is not evidence. */
+const BUILDKIT_ERROR = /^(?:#\d+ )?ERROR: |\bfailed to solve: /
+
+/** BuildKit's own error lines of a failed `compose build`. @param {string} text */
+export const buildkitErrors = text => text.split(/\r?\n/).filter(line => BUILDKIT_ERROR.test(line)).join('\n')
+
+/**
+ * Whether the engine failed because its connection to an image registry broke.
+ * @param {string} what e.g. "Starting the lab" @param {string} text the engine's own output, never a container's log
+ * @returns {RegistryFaultDiagnosis}
+ */
+export function diagnoseRegistryFault(what, text) {
+  const line = boundedLogTail(text).find(l => {
+    const lower = l.toLowerCase()
+    // `read unix ...docker.sock` is the client's own connection to the engine, not a registry.
+    return !lower.includes(' unix ') && (BROKEN_CONNECTION.some(m => lower.includes(m)) || REGISTRY_5XX.test(lower))
+  })
+  if (line === undefined) return { kind: 'none' }
+  const hint =
+    `${what} failed because the connection to an image registry broke: ${quoted(line.trim())}. This is a network fault, ` +
+    'usually a passing one, not a mistake in the lab file: change nothing and run `kovo lab boot --json` again. If it ' +
+    "keeps failing the same way, ask the user to check this machine's network (proxy, VPN, firewall)."
+  return { kind: 'network', hint }
 }
 
 /**

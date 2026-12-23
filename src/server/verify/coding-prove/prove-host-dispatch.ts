@@ -99,6 +99,7 @@ import {
   type HopDial,
   type HopDialSource,
 } from './prove-fork-universe.ts'
+import { assertNoLivePrincipalWrite } from './prove-live-principal-seal.ts'
 
 export async function dispatchExchange(
   core: ProveHostCore,
@@ -329,6 +330,7 @@ async function prepareHop(
   const dial = await hopDialOf(core, state, resolvedUrl.origin, dialSource, method)
   if (state.explore && dial.kind === 'canonical')
     dispatchPersonaOf(core, state, persona, 'canonical_only')
+  await assertNoLivePrincipalWrite(core, state, { dial, method, url: resolvedUrl })
   // Every host pre-hop leg below (pre-probe / control-first arms, CSRF warm-up, render twins) reads the placeholder
   // form: a replay of a vault value refuses fail closed (zero hops), never re-sends or records the plaintext.
   const vault =

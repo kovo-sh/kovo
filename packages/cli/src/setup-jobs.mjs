@@ -511,6 +511,15 @@ export const runningJobData = poll => ({
   startedAt: new Date(poll.startedAt).toISOString(),
 })
 
+/** @type {Record<import('./lab-boot-diagnostics.mjs').LabBootFixBy, string>} */
+const FIX_THEN_RETRY = {
+  compose_file: 'Retry after updating the lab configuration',
+  build_hosts: 'Retry after setting `buildHosts` in .kovo/lab.json as the message says',
+  network: 'Retry unchanged: the network fault is usually a passing one',
+  sandbox_memory: 'Retry after making the lab build lighter or giving the sandbox more memory',
+  kovo: 'Retry once the Kovo problem in the message is resolved',
+}
+
 /** Retry advice that matches who can fix a lab boot failure (`LabBootResult.fixBy`). */
 export const labBootFixes = result =>
   result.kind === 'needs_human'
@@ -520,11 +529,7 @@ export const labBootFixes = result =>
     : result.kind === 'vendor_choice'
       ? // Each option's own command waits in data.vendorQuestions: the fix after the user's choice is a new boot.
         [remediation('Run the command of the option the user picks (data.vendorQuestions), then boot again', LAB_BOOT)]
-      : result.kind === 'failed' && result.fixBy === 'compose_file'
-        ? [remediation('Retry after updating the lab configuration', LAB_BOOT)]
-        : result.kind === 'failed' && result.fixBy === 'sandbox_memory'
-          ? [remediation('Retry after making the lab build lighter or giving the sandbox more memory', LAB_BOOT)]
-          : [remediation('Retry once the Kovo problem in the message is resolved', LAB_BOOT)]
+      : [remediation(FIX_THEN_RETRY[result.kind === 'failed' ? result.fixBy : 'kovo'], LAB_BOOT)]
 
 const VENDOR_OR_ENTRY = {
   needs_human: 'Choose the service and port Kovo should test.',

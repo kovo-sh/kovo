@@ -29,10 +29,27 @@ import type { ReadDisclosureEffect } from '../effects/read-disclosure-effect.ts'
 import { OTHER_PRINCIPAL, primitiveMiss, SAME_PRINCIPAL } from './authz-causal-bridge.ts'
 import { bodyText, sealedResponseJson, type Fail } from './authz-causal-bridge-helpers.ts'
 import type { Citation, CitedBoundary } from './intra-tenant-causal-sealer.ts'
-import { withDecoded } from './off-wire-handle-hop.ts'
+import { offWireHandleHop, withDecoded } from './off-wire-handle-hop.ts'
 
 const premiseMiss = (reason: string): Fail =>
   primitiveMiss('causal_premise_unmet', 'premise_chain', reason)
+
+/** Every arm the disclosure proof cites (the boundary's probe, victim and control, the effect's own reads / plant). */
+function citedArms(
+  b: Extract<CitedBoundary, { readonly dimension: 'cross_tenant' }>,
+  disclosure: ReadDisclosureEffect,
+  cite: Citation,
+): readonly CustodyArm[] {
+  const control =
+    b.control.kind === 'canonical_op_denied'
+      ? [b.control.ctrl, b.control.peerOwn]
+      : [b.control.ctrl]
+  const effect =
+    disclosure.kind === 'secret_mint'
+      ? [disclosure.plant, disclosure.lowBefore, disclosure.exposure, disclosure.anonControl]
+      : disclosure.targets.flatMap(t => [t.privileged, t.lowBefore, t.exposure, t.anonControl])
+  return [...[b.probe, b.entitlement.victim, ...control].map(id => cite.arm(id)), ...effect]
+}
 
 /** The veto a confirmed cross-tenant disclosure owes its sealed round (`null`: the wire grants the actor nothing). */
 export function disclosureGrantMiss(
@@ -98,16 +115,28 @@ export function disclosureGrantMiss(
         res === null ? null : [res, ...Object.values(arm.fact.responseHeaders)].join('\n'),
     }
   })
+  const before = (x: ProvenanceExchange, y: ProvenanceExchange) =>
+    p.view.order(byId.get(x.id)!.ref, byId.get(y.id)!.ref) === 'before'
+  // Only the host's own high-entropy secret mint is surely host-issued (a projection differential mints none).
+  const hostMinted = new Set(disclosure.kind === 'secret_mint' ? [disclosure.mint.value] : [])
   const veto = causalGrantProvenanceVeto({
     exchanges,
-    before: (x, y) => p.view.order(byId.get(x.id)!.ref, byId.get(y.id)!.ref) === 'before',
+    before,
     attestation: FRESH_TENANTS_UNATTESTED,
-    // Only the host's own high-entropy secret mint is surely host-issued (a projection differential mints none).
-    hostMinted: new Set(disclosure.kind === 'secret_mint' ? [disclosure.mint.value] : []),
+    hostMinted,
     // No entity handle path rides a disclosure: no post-probe hop takes the probed-leaf exemption (fail closed).
     probedObjectIds: new Set(),
   })
-  if (veto === null) return null
+  if (veto === null) {
+    // R3-05 (c60-2ee0219f3b): no value links, yet an uncited poisoning prober hop not surely after the cited victim arm
+    // (the disclosure analogue of the delta path's entity create) that presents a handle no sealed response issued and
+    // the host never minted may have redeemed an off-wire grant (an emailed invite code): fail closed.
+    const cited = new Set(citedArms(b, disclosure, cite).map(arm => arm.fact.exchangeId))
+    const hop = offWireHandleHop(p, byId, exchanges, before, hostMinted, { create: victim, cited })
+    return hop === null
+      ? null
+      : premiseMiss('causal_prior_grant_unproven:off_wire_handle_presented')
+  }
   const tag =
     veto.kind === 'unsealable' || veto.kind === 'unattested_cross_tenant_link'
       ? 'causal_prior_grant_unproven'

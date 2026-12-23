@@ -146,6 +146,9 @@ On `validate`, `message` names the line of the lab file to change.
   When the app does not answer, `message` says which address the lab name resolves to inside Kovo and which address
   the app's container has. If they match, the app is not listening on that port. If they differ, it is a Kovo
   networking problem, not your lab file.
+- `data.fixBy` `build_hosts`: Kovo's sealed build blocked a download; the lab file is not wrong. Set `buildHosts` in
+  `.kovo/lab.json` to the value `message` gives and boot again. If the log shows some other error, fix that instead.
+- `data.fixBy` `network`: the connection to an image registry broke. Change nothing and boot again.
 - `data.fixBy` `sandbox_memory`: the build or the app ran out of memory in Kovo's sandbox; the lab file is not
   wrong. Follow the fixes in `message` in order.
 - `data.blockedHosts` and `data.blockedSummary`: hosts the lab tried to reach and was refused; see the

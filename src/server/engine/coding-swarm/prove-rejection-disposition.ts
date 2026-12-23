@@ -1,8 +1,8 @@
 /**
  * C98 M2a: the post-verdict disposition of one settled (non-dry-run) prove, a total projection of the shared
  * `classifyProveOutcome` obligation outcome (never a second classifier), keyed by a METHOD-EXACT operation key
- * `(method, pathTemplate, oracle)`. Only `confirmed` / `not_applicable` settle an operation; a setup gap (open,
- * script error, missing prerequisite) and a transport-transient verdict leave it owed. A `GET` verdict never keys the
+ * `(method, pathTemplate, oracle)`. Only `confirmed` / `not_applicable` settle an operation; a gap (`no_round`,
+ * `host_unarmed` or `kernel_open`: `proveGapKindOf`) and a transport-transient verdict leave it owed. A `GET` verdict never keys the
  * `PATCH` on the same path, and a prove whose `opId` is not `METHOD /path` has no operation key (it settles nothing);
  * a flagless `kovo.prove(...)` confirmation keys on its receipt's attested probe method + path template, and a flagless
  * rejection on its `decisive.probe` (host-anchored probe only, never a positional fallback).
@@ -13,7 +13,9 @@
  */
 import {
   classifyProveSettlement,
+  proveGapKindOf,
   reachedNoProveRound,
+  type ProveGapKind,
   type ProveOutcomeEvidence,
 } from '../../core/coverage/prove-outcome-classifier.ts'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
@@ -31,7 +33,7 @@ import { matchesTemplate } from '../../core/url/route-shape.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
 import { assertNever } from './seam-contracts.ts'
 
-export type ProveDispositionKind = 'confirmed' | 'not_applicable' | 'setup_gap' | 'transient'
+export type ProveDispositionKind = 'confirmed' | 'not_applicable' | ProveGapKind | 'transient'
 
 /**
  * Whom a settled verdict settles its operation for. `operation`: every persona (a confirmation, or a structural
@@ -61,7 +63,9 @@ export function settlesOperation(d: ProveDisposition): boolean {
       return true
     case 'not_applicable':
       return d.scope.kind === 'operation'
-    case 'setup_gap':
+    case 'no_round':
+    case 'host_unarmed':
+    case 'kernel_open':
     case 'transient':
       return false
     default:
@@ -197,7 +201,7 @@ function operationKeyOf(
 /**
  * Disposition of one settled prove. `enforced_control` (the host watched the target refuse this exact actor and
  * operation) renders like `not_applicable` but is `actor`-scoped: it never settles the operation for other personas. A
- * verdict no kernel round produced (`reachedNoProveRound`) is a setup gap (or transient), whatever its code says.
+ * verdict no kernel round produced (`reachedNoProveRound`) is `no_round` (or transient), whatever its code says.
  */
 export function proveDispositionOf(
   input: Pick<ProofScriptInput, 'oracle' | 'opId'>,
@@ -207,7 +211,7 @@ export function proveDispositionOf(
   const operationKey = operationKeyOf(input, outcome)
   const noRound = reachedNoProveRound(outcome)
   const kind = ((): ProveDispositionKind => {
-    if (noRound) return settlement.outcome === 'transient_error' ? 'transient' : 'setup_gap'
+    if (noRound) return settlement.outcome === 'transient_error' ? 'transient' : 'no_round'
     switch (settlement.outcome) {
       case 'confirmed':
         return 'confirmed'
@@ -218,7 +222,7 @@ export function proveDispositionOf(
         return 'transient'
       case 'blocked_missing_prereq':
       case 'open':
-        return 'setup_gap'
+        return proveGapKindOf(outcome)
       default:
         return assertNever(settlement.outcome, 'ObligationOutcome')
     }

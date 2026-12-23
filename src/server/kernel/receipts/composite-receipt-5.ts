@@ -75,14 +75,25 @@ import {
 import type { ReceiptCtx } from './composite-receipt-3.ts'
 
 /**
- * A pre-chain denied control: the terminal probe's exact object, another operation on it, anonymous or the probe's own
- * credential plane (`denied`: a control holding the terminal credential before the chain minted it carries none).
+ * A pre-chain denied control: the terminal probe's exact object, another operation on it. c60-81a80963da: a persona
+ * probe's control is that persona's own credential plane (`denied`: an anonymous 401 proves only that the route needs
+ * some credential); a persona-less capability-derived probe (its principal is the host-tracked capability the chain
+ * minted, as in `isBoundModeAReplay`) is denied without it: credential-free or its own plane (`same_or_anonymous`).
  */
 const DENIED_PRE_CHAIN = Object.freeze({
   kind: 'any_operation',
   principal: 'denied',
   body: 'same_method',
 } as const)
+const DENIED_PRE_CAPABILITY = Object.freeze({
+  kind: 'any_operation',
+  principal: 'same_or_anonymous',
+  body: 'same_method',
+} as const)
+const preChainVariation = (p: Ex) =>
+  !p.actorPersona?.trim() && (p.consumedCapabilities ?? []).some(cap => cap.trim() !== '')
+    ? DENIED_PRE_CAPABILITY
+    : DENIED_PRE_CHAIN
 /** A post-chain readback: the terminal object read by any principal (the readback's reader binds elsewhere). */
 const READBACK = Object.freeze({ kind: 'any_operation', principal: 'other', body: 'free' } as const)
 
@@ -172,7 +183,7 @@ export function verifyReplayMode(c: ReceiptCtx): ReplayGate {
     return modeBRefs.every(
       p =>
         p !== undefined &&
-        sameTargetExceptValue(planes(p), planes(e), DENIED_PRE_CHAIN) &&
+        sameTargetExceptValue(planes(p), planes(e), preChainVariation(p)) &&
         envelopeBinds(e, p),
     )
   })

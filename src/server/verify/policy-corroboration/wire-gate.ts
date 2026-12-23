@@ -9,8 +9,8 @@
  * Every gate first refuses what no attorney may argue:
  *   - `wire_lacks_restriction_fact`: an access-control / tenancy claim on an object a sealed anonymous fact was served
  *     data on (the probe's exact operation and path): it is public;
- *   - `prior_grant_not_shown`: the kernel rejected on an intervening share / grant, but no run-wide exchange touching
- *     the probed object or actor can be shown to the attorney (`priorRunExchangesOf`).
+ *   - `intervening_state_pollution`: the host attested a mid-run grant, role or state change (`state-pollution.ts`), on
+ *     this capsule or, for an `explore_unproved` one, anywhere in the run.
  * Gate (a) `wire_read_lacks_counterparty_data` — a read probe is a leak only when the wire shows counterparty data:
  *   - host-minted canaries exist that are not the actor's own (nor proof of its own write): the probe response must be
  *     whole (no broker cut mark) and carry one its request did not, in a decoded leaf (of the claimed `readbackField`);
@@ -42,6 +42,7 @@ import {
   type KisCanary,
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
+import { statePollutionOf } from './state-pollution.ts'
 import {
   anonVetoScopeOf,
   decodedRequestOf,
@@ -49,7 +50,6 @@ import {
   isAnonymousKisFact,
   isServedStatus,
   operationKeyOf,
-  priorRunExchangesOf,
   responseLeavesOf,
   restrictingPeerDenials,
   sameOperationFactsOf,
@@ -60,7 +60,7 @@ export type Tier2WireGateReason =
   | 'wire_read_lacks_counterparty_data'
   | 'control_operation_mismatch'
   | 'wire_lacks_restriction_fact'
-  | 'prior_grant_not_shown'
+  | 'intervening_state_pollution'
 
 /**
  * Whether the host recorded the probe actor itself refused (401/403) a sibling-route request naming the probed object
@@ -285,18 +285,14 @@ function publicObjectGate(snapshot: KernelInputSnapshotV1, probe: KisFact): Tier
     : PASS
 }
 
-/** The kernel's reject code for an active share / grant that explains the access. */
-const INTERVENING_GRANT = 'intervening_share_or_grant'
-
-function priorGrantGate(snapshot: KernelInputSnapshotV1): Tier2WireGateResult {
-  if ((snapshot.reasonCode ?? snapshot.verdict.reasonCode) !== INTERVENING_GRANT) return PASS
-  const { touching, unrelated } = priorRunExchangesOf(snapshot)
-  // No run-wide sibling at all: the kernel cited a grant inside the round, which the timeline already shows.
-  return touching.length > 0 || unrelated.length === 0
+/** Mid-run state pollution refuses the claim outright: showing the attorney the grant never restores the premise. */
+function statePollutionGate(snapshot: KernelInputSnapshotV1): Tier2WireGateResult {
+  const code = statePollutionOf(snapshot)
+  return code === null
     ? PASS
     : refuse(
-        'prior_grant_not_shown',
-        `the kernel cited an intervening grant; none of ${unrelated.length} run-wide exchange(s) is tied to the probe`,
+        'intervening_state_pollution',
+        `${code}: the run changed a grant, role or the state under test`,
       )
 }
 
@@ -312,8 +308,8 @@ export function checkTier2WireGate(
       `probe ${snapshot.claims.probe} is not a recorded fact`,
     )
   for (const gate of [
+    () => statePollutionGate(snapshot),
     () => publicObjectGate(snapshot, probe),
-    () => priorGrantGate(snapshot),
     () => readGate(snapshot, probe),
     () => controlGate(snapshot, probe),
   ]) {

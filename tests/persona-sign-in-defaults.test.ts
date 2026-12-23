@@ -185,3 +185,54 @@ test('a header persona is checked on its stored verify path; one user behind two
   const edited = listProjectPersonas(storage, projectId).find(p => p.id === ada.personaId)
   assert.deepEqual([edited?.signInCheck, edited?.verifyPath], [null, '/api/me'])
 })
+
+test('persona test opens the verify path saved with the persona; --verify-path and another verify origin win', async t => {
+  const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
+  t.after(() => env[Symbol.dispose]())
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-persona-verify-path-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const storage = new Store(dir)
+  t.after(() => storage.close())
+  const { id: projectId } = storage.createProject({
+    requestId: randomUUID(),
+    name: 'Verify path',
+    seeds: [ORIGIN],
+    environment: 'local-lab',
+  })
+  const add = (handle: string, saved: { verifyPath?: string; verifyOrigin?: string }) =>
+    createProjectPersona(storage, {
+      requestId: randomUUID(),
+      projectId,
+      handle,
+      roleLabel: 'Member',
+      originAllowlist: [ORIGIN],
+      authKind: 'login',
+      loginConfig: { adapter: 'imported', ...saved },
+      secret: `sid=session_${handle}_77`,
+      canaryMarkers: [],
+    }).id
+  // A single-page app: every page is the same shell signed in or out; only the API tells them apart.
+  const broker = new RequestBroker({
+    transport: async (url, _addr, _sig, opts) => {
+      const signedIn = JSON.stringify(opts?.headers ?? {}).includes('_77')
+      if (!new URL(url).pathname.startsWith('/api/'))
+        return { status: 200, headers: { 'content-type': 'text/html' }, body: '<div id="root">' }
+      return {
+        status: signedIn ? 200 : 401,
+        headers: { 'content-type': 'application/json' },
+        body: signedIn ? '{"user":"ada"}' : '{"error":"unauthenticated"}',
+      }
+    },
+  })
+  const check = async (personaId: string, path?: string) => {
+    const res = await testPersonaAuth(storage, broker, { projectId, personaId, path })
+    return [res.path, res.outcome]
+  }
+
+  const saved = add('ada', { verifyPath: '/api/users/me' })
+  assert.deepEqual(await check(saved), ['/api/users/me', 'ok'])
+  assert.deepEqual(await check(saved, '/account'), ['/account', 'inconclusive'])
+  assert.deepEqual(await check(add('bob', {})), ['/', 'inconclusive'])
+  const elsewhere = { verifyPath: '/dashboard', verifyOrigin: 'http://127.0.0.1:4497' }
+  assert.deepEqual(await check(add('cy', elsewhere)), ['/', 'inconclusive'])
+})

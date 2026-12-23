@@ -40,11 +40,12 @@ import {
   type LabelPermutation,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
 import { checkTier2WireGate } from '../src/server/verify/policy-corroboration/wire-gate.ts'
-import type {
-  KernelInputSnapshotV1,
-  KisCanary,
-  KisFact,
-  KisPersona,
+import {
+  saveKernelInputSnapshot,
+  type KernelInputSnapshotV1,
+  type KisCanary,
+  type KisFact,
+  type KisPersona,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 
 const ORIGIN = 'http://app-a.test'
@@ -366,6 +367,7 @@ test('F5: a sibling-route refusal is never a control of an explore lead', () => 
     storage: {
       findingsRepo: { listRunBrokerOriginRows: () => rows },
       getExchange: (_run: string, id: string) => rows.find(r => r.id === id),
+      listKernelInputSnapshots: () => [],
     },
   } as unknown as Parameters<typeof leadSnapshotSource>[0])
   const snapshot = source.snapshotOf(lead)
@@ -431,7 +433,9 @@ test('F7: a GraphQL query over POST is a read and must show counterparty data', 
   assert.equal(gate(query(MINT)), 'ok')
 })
 
-test('F8: a run-wide share of the probed object is shown, or the lead abstains at $0', () => {
+const POLLUTED = 'intervening_state_pollution'
+
+test('F8: a kernel-cited grant abstains at $0; any other run-wide write is shown', () => {
   const readLead: CaseLead = { method: 'GET', pathTemplate: '/api/projects/{id}' }
   const withGrant = (path: string, reasonCode: string): KernelInputSnapshotV1 =>
     capsule(
@@ -450,15 +454,129 @@ test('F8: a run-wide share of the probed object is shown, or the lead abstains a
     caseOf(s, [], readLead)
       .exchanges.map(x => x.slot)
       .sort()
-  for (const reasonCode of ['intervening_share_or_grant', 'other_reason']) {
-    const touching = withGrant('/api/projects/7/shares', reasonCode)
-    assert.deepEqual(slotsShown(touching), ['prior', 'probe'], reasonCode)
-    assert.equal(gate(touching), 'ok', 'the attorney can weigh the grant it sees')
-  }
+  const touching = withGrant('/api/projects/7/shares', 'other_reason')
+  assert.deepEqual(slotsShown(touching), ['prior', 'probe'])
+  assert.equal(gate(touching), 'ok', 'the attorney can weigh the write it sees')
+  // A grant the kernel itself cited is never argued, shown or not.
+  const cited = withGrant('/api/projects/7/shares', 'intervening_share_or_grant')
+  assert.deepEqual(slotsShown(cited), ['prior', 'probe'])
+  assert.equal(gate(cited), POLLUTED)
   const hidden = withGrant('/api/teams/3/shares', 'intervening_share_or_grant')
   assert.deepEqual(slotsShown(hidden), ['probe'])
-  assert.equal(gate(hidden), 'prior_grant_not_shown')
+  assert.equal(gate(hidden), POLLUTED)
   assert.equal(gate(withGrant('/api/teams/3/shares', 'other_reason')), 'ok')
+})
+
+/** The exact capsule JSON the production writer persists. */
+function persistedJsonOf(snapshot: KernelInputSnapshotV1): string {
+  let json = ''
+  const saved = saveKernelInputSnapshot(
+    {
+      insertKernelInputSnapshot: row => {
+        json = row.snapshotJson
+        return { ...row, id: 'kis', attemptIndex: 0, createdAt: '' }
+      },
+    },
+    snapshot,
+    { runId: 'run-1' },
+  )
+  assert.ok(saved.saved)
+  return json
+}
+
+test('F8b: an explore read is never argued past a mid-run grant or role change', () => {
+  type Hit = readonly [id: string, who: string, method: string, path: string, status: number]
+  const PROBE: Hit = ['x-probe', 'member_a', 'GET', '/api/projects/7', 200]
+  const PEER: Hit = ['x-peer', 'member_a2', 'GET', '/api/projects/7', 403]
+  const EARLY: Hit = ['x-early', 'member_a', 'GET', '/api/projects/7', 403]
+  const PROMOTE: Hit = ['x-role', 'owner_a', 'PATCH', '/api/teams/3', 200]
+  const judge = (
+    hits: readonly Hit[],
+    sealed: readonly KernelInputSnapshotV1[] = [],
+    jsonOf: (s: KernelInputSnapshotV1) => string = persistedJsonOf,
+  ): string => {
+    const rows = hits.map(([id, personaHandle, method, pathAndQuery, status]) => ({
+      id,
+      origin: ORIGIN,
+      method,
+      pathAndQuery,
+      personaHandle,
+      status,
+      reqHeaders: {},
+      respHeaders: { 'content-type': 'application/json' },
+      sealedBody: { kind: 'complete', text: '{"id":7}' },
+    }))
+    const lead = {
+      admitClass: 'explore_unproved',
+      kisSnapshotId: null,
+      exchangeIds: ['x-probe', 'x-peer'],
+      evidence: {},
+    } as unknown as StoredVerificationLead
+    const source = leadSnapshotSource({
+      runId: 'run-1',
+      leads: [lead],
+      personas: new Map(
+        PERSONAS.map(p => [p.handle, { privilege: p.role, tenantRef: p.tenantRef }]),
+      ),
+      storage: {
+        findingsRepo: { listRunBrokerOriginRows: () => rows },
+        getExchange: (_run: string, id: string) => rows.find(r => r.id === id),
+        listKernelInputSnapshots: () =>
+          sealed.map((s, i) => ({ id: `kis-${i}`, snapshotJson: jsonOf(s) })),
+        createKisExchangeReader: () => ({ read: () => null, dispose: () => undefined }),
+      },
+    } as unknown as Parameters<typeof leadSnapshotSource>[0])
+    const snapshot = source.snapshotOf(lead)
+    source.dispose()
+    assert.ok(snapshot)
+    return gate(snapshot)
+  }
+  const sealedWith = (reasonCode: string): KernelInputSnapshotV1 =>
+    capsule([fact('probe', 'member_b', 'GET', '/api/notes/1', 200, { id: 1 })], { reasonCode })
+  assert.equal(judge([PROBE, PEER]), 'ok', 'an untainted run keeps the lead')
+  // The kernel attested a grant / role change on ANY sealed attempt of the run.
+  for (const code of ['intervening_share_or_grant', 'intervening_role_mutation'])
+    assert.equal(judge([PROBE, PEER], [sealedWith('r'), sealedWith(code)]), POLLUTED, code)
+  const causal = sealedWith('causal_premise_unmet')
+  const reason = 'causal causal_premise_unmet (premise:causal_intervening_grant:unsealable)'
+  assert.equal(
+    judge(
+      [PROBE, PEER],
+      [{ ...causal, verdict: { ...causal.verdict, reason } } as KernelInputSnapshotV1],
+    ),
+    POLLUTED,
+    'a causal grant veto lives only in the persisted verdict text',
+  )
+  assert.equal(
+    judge([PROBE, PEER], [sealedWith('r')], () => '{'),
+    POLLUTED,
+    'an unreadable attempt may hide a grant',
+  )
+  // Another round's own concurrent write says nothing about who may read this object.
+  assert.equal(judge([PROBE, PEER], [sealedWith('intervening_mutation')]), 'ok')
+  // No prove round saw it: the prober was refused, a write was served, then the prober was served.
+  assert.equal(judge([EARLY, PROMOTE, PROBE, PEER]), POLLUTED)
+  // The cited peer lost its access mid-run.
+  assert.equal(
+    judge([['x-was', 'member_a2', 'GET', '/api/projects/7', 200], PROMOTE, PROBE, PEER]),
+    POLLUTED,
+  )
+  // No write between the two answers, a lapsed session (401) or another persona's flip taints nothing.
+  assert.equal(judge([PROMOTE, EARLY, PROBE, PEER]), 'ok')
+  assert.equal(
+    judge([['x-lapsed', 'member_a', 'GET', '/api/projects/7', 401], PROMOTE, PROBE, PEER]),
+    'ok',
+  )
+  assert.equal(
+    judge([
+      ['x-v1', 'viewer_a', 'GET', '/api/billing/2', 403],
+      PROMOTE,
+      ['x-v2', 'viewer_a', 'GET', '/api/billing/2', 200],
+      PROBE,
+      PEER,
+    ]),
+    'ok',
+  )
 })
 
 /** A one-commit repo pinned at intake, holding `files`. */

@@ -340,7 +340,9 @@ export async function exploreOnFork<T>(
   onCounter: (name: string) => void,
   body: (forkOrigin: string) => Promise<T>,
 ): Promise<T> {
-  const checkout = source.fork(new AbortController().signal)
+  const checkout = source
+    .fork(new AbortController().signal)
+    .then(out => (out.kind === 'forked' ? out : { ...out, why: 'unforkable' as const }))
   const state = { fork: newRoundForkLedger({ kind: 'fork_on_first_hop', checkout }) }
   try {
     const out = await checkout
