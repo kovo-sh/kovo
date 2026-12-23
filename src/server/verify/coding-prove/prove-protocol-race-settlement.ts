@@ -73,7 +73,11 @@ const spanOf = (fact: Readonly<HostExchangeFact> | undefined) => ({
   durationMs: (fact?.endedAt ?? Number.NaN) - (fact?.startedAt ?? Number.NaN),
 })
 
-function roundEntryOf(core: ProveHostCore, ex: RecordedRoundExchange, fact: Readonly<HostExchangeFact> | undefined) {
+function roundEntryOf(
+  core: ProveHostCore,
+  ex: RecordedRoundExchange,
+  fact: Readonly<HostExchangeFact> | undefined,
+) {
   return {
     seq: fact?.seq ?? ex.seq,
     roundId: ex.exchangeId,
@@ -144,9 +148,18 @@ function foreignEntryOf(fact: Readonly<HostExchangeFact>): RaceTranscriptEntry {
  * A fact that completed (`seq`) and ended (host clock) strictly before the round's first exchange started can sit in no
  * readback window of the round; every other run-wide fact (concurrent sibling rounds / workers, unstamped spans) stays.
  */
-function precedesRound(fact: Readonly<HostExchangeFact>, firstSeq: number, firstStart: number): boolean {
+function precedesRound(
+  fact: Readonly<HostExchangeFact>,
+  firstSeq: number,
+  firstStart: number,
+): boolean {
   const ended = fact.endedAt ?? Number.NaN
-  return fact.seq < firstSeq && Number.isFinite(ended) && Number.isFinite(firstStart) && ended < firstStart
+  return (
+    fact.seq < firstSeq &&
+    Number.isFinite(ended) &&
+    Number.isFinite(firstStart) &&
+    ended < firstStart
+  )
 }
 
 /**
@@ -162,7 +175,10 @@ function raceTranscriptOf(
   if (!factLog) return null
   const round = exchanges.map(ex => roundEntryOf(core, ex, factLog.getExchange(ex.exchangeId)))
   const roundIds = new Set(exchanges.map(ex => ex.exchangeId))
-  const first = round.reduce<RaceTranscriptEntry | null>((a, e) => (a && a.seq <= e.seq ? a : e), null)
+  const first = round.reduce<RaceTranscriptEntry | null>(
+    (a, e) => (a && a.seq <= e.seq ? a : e),
+    null,
+  )
   const foreign = factLog
     .orderedExchanges()
     .filter(f => !roundIds.has(f.exchangeId))
