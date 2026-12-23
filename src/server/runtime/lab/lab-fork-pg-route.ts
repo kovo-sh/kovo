@@ -13,17 +13,15 @@
  *     no servers): a primary mounting a socket dir (live server or packaged, by target or host source), or a writable
  *     mount source (as the host stores it: canonical paths, inspected volumes; `lab-fork-pg-mounts.ts`) of a live server
  *     or of ANY other container, running or stopped (whatever its env or network; this run's own forks and their helpers aside), is refused
- *     (`db_env_unrewritable`), as is one whose engine cannot attest every container's mounts, one whose uncloned
- *     (read-only) mount the primary itself can write through another mount, one binding a host tree not attested free of
- *     sockets, and one whose env dials a unix socket on an uncloned mount; and
- *     so is one with a live peer, on any network of the primary, the fork bridge can never carry
+ *     (`db_env_unrewritable`), as is one whose engine cannot attest every container's mounts, one whose read-only
+ *     mount the primary itself can write through another mount, and one whose primary no longer is the inspected
+ *     container with those mounts; and so is one with a live peer, on any network of the primary, the fork bridge can never carry
  *     (`fork_peers_unreachable`, `lab-fork-pg-peers.ts`); otherwise the fork is admitted with the live peers its bridge
  *     carries. {@link readmitIsolatedFork} asks the same again right before a fork runs and before a standby is handed over.
  *   - {@link pgForkConnections}: the fork's DB connections, each live member's own database on its server's clone.
  */
 import { isDeepStrictEqual } from 'node:util'
 import { LAB_PROXY_IMAGE_ENV } from './lab-proxy-spec.ts'
-import { mountCovers } from './lab-attach-fork-launch.ts'
 import type { AttachMount } from './lab-attach-fork-launch.ts'
 import {
   clonedServerAdapterFor,
@@ -40,11 +38,10 @@ import type {
   ForkIsolation,
   LabForkRelayImage,
 } from './lab-fork-cloned-server.ts'
-import { unixSocketEnvPaths } from './lab-fork-host-paths.ts'
 import {
   hasSharedServerMount,
   otherContainerMounts,
-  unattestedHostMount,
+  primaryMountDrift,
 } from './lab-fork-pg-mounts.ts'
 import { attestPgForkPeers, unreachableOtherNetworkPeers } from './lab-fork-pg-peers.ts'
 import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
@@ -158,14 +155,12 @@ export interface IsolatedForkInput {
   readonly otherNetworks: readonly string[]
   readonly primary: { readonly name: string; readonly id: string }
   /**
-   * The primary's mounts, as it holds them, but the ones in `replacedMounts` and the host-minted FS sentinel: a writable
-   * one launches as the fork's own clone, a read-only one is shared.
+   * The primary's mounts, as it holds them, but the ones in `replacedMounts` and the host-minted FS sentinel: each
+   * launches as the fork's own clone, a read-only one still `readonly`.
    */
   readonly primaryMounts: readonly AttachMount[]
   /** The primary's mounts the fork never shares because its DB fork replaces them (the cloned SQLite data volume). */
   readonly replacedMounts: readonly AttachMount[]
-  /** The env the primary runs with (every value). */
-  readonly env: Readonly<Record<string, string>>
   readonly servers: readonly ClonedServerS0[]
   /** Engine ids the host-only sensors descriptor attests as bridgeable external sidecars (booted mode: empty). */
   readonly externalBridgePeerIds: ReadonlySet<string>
@@ -174,7 +169,7 @@ export interface IsolatedForkInput {
 
 /**
  * Admit an isolated fork of `primary` over the frozen `servers` (`[]` for a SQLite / pool universe: the same admission,
- * engine-blind): refused when a mount or an env socket could reach a live process ({@link forkReachesLiveMount}), or
+ * engine-blind): refused when a mount could reach a live process ({@link forkReachesLiveMount}), or
  * when any network of the primary holds a peer the fork bridge can never carry; else admitted with every bridgeable
  * peer of `networkName`. Every fork, whatever its engine, then runs only on its own `--internal` bridge.
  */
@@ -230,9 +225,10 @@ const OWN_FORK_ROLES: ReadonlySet<string> = new Set([
 
 /**
  * How a fork could reach a live process over its mounts, or null when it cannot: the frozen servers' mounts and socket
- * dirs unioned with every other container's mounts (an unattestable container shares everything); then, for the mounts
- * the fork shares uncloned (read-only in the primary, yet a unix socket connects through a read-only mount), the
- * primary's own writable mounts, any host bind not attested socket-free, and any env unix socket under one of them.
+ * dirs unioned with every other container's mounts (an unattestable container shares everything); then a read-only mount
+ * the primary also writes through another one (the fork's two clones would diverge where the live mounts agree); then a
+ * primary recreated since its mounts were read. A socket inside a mount never matters: the fork holds a copy of every
+ * mount, where it has no listener, whenever the live one appears.
  */
 async function forkReachesLiveMount(io: ForkIo, input: IsolatedForkInput): Promise<string | null> {
   const { runId, primary, primaryMounts, signal } = input
@@ -252,24 +248,17 @@ async function forkReachesLiveMount(io: ForkIo, input: IsolatedForkInput): Promi
   }
   if (await hasSharedServerMount(io.exec, shared, PACKAGED_SOCKET_DIRS))
     return 'it shares a socket dir or a writable mount with a live container'
-  const uncloned = primaryMounts.filter(m => m.readOnly)
+  const held = [...primaryMounts, ...input.replacedMounts]
   const own = {
-    primaryMounts: uncloned,
-    livePgMounts: [...primaryMounts, ...input.replacedMounts].filter(m => !m.readOnly),
+    primaryMounts: primaryMounts.filter(m => m.readOnly),
+    livePgMounts: held.filter(m => !m.readOnly),
     otherMounts: [],
     unixSocketDirs: [],
     signal,
   }
   if (await hasSharedServerMount(io.exec, own, []))
-    return 'the primary can write a mount the fork would share read-only'
-  const host = await unattestedHostMount(io.exec, primaryMounts, signal)
-  if (host !== null) return host
-  const dialed = unixSocketEnvPaths(input.env).find(({ path }) =>
-    uncloned.some(m => mountCovers(m.target, path)),
-  )
-  return dialed === undefined
-    ? null
-    : `env ${dialed.key} dials a unix socket on a mount shared with the live primary`
+    return 'the primary can write a mount it also holds read-only'
+  return primaryMountDrift(io.exec, { primary, mounts: held, signal })
 }
 
 /**

@@ -1,7 +1,8 @@
 /**
  * Rung 1 (real engine) for the mounts a fork app launches with (`lab-fork-app-mounts.ts`): a container DOES connect to a
- * live unix socket through a `readonly` bind (why no writable mount is ever shared), while in the fork's own clone of
- * that bind, or of a volume, the copied socket refuses, files are the fork's to write and the live source never changes.
+ * live unix socket through a `readonly` bind (why no live mount is ever shared), while in the fork's own clone of
+ * that bind, or of a volume, the copied socket refuses, files are the fork's to write (a read-only mount's stay read-only)
+ * and the live source never changes; a socket created on the live bind after the clone never appears in it.
  * A root-seeded volume clones for an unprivileged fork user, who owns and writes the copy.
  *
  * Gate: with `KOVO_REQUIRE_DOCKER_TESTS=1` a missing daemon or image FAILS the case; unset, it is a named skip. Every
@@ -36,7 +37,6 @@ import {
   cloneForkAppMounts,
   reapForkClones,
 } from '../src/server/runtime/lab/lab-fork-app-mounts.ts'
-import { unattestedHostMount } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { fromTest } from './helpers/disposable.ts'
 
@@ -111,15 +111,12 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
       )
     ).trim()
 
-  // The premise: `readonly` never stops a connect, so admission refuses the bind while its socket exists.
+  // The premise: `readonly` never stops a connect, so the fork never mounts the live bind.
   const shared = `type=bind,source=${dir},target=/srv/run,readonly`
   assert.equal(await node(shared, CONNECT_JS, '/srv/run/app.sock'), 'connected')
-  const exec = { run: (argv: readonly string[], s: AbortSignal) => docker([...argv], s) }
   const bind: AttachMount = { kind: 'bind', source: dir, target: '/srv/run', readOnly: false }
-  assert.match((await unattestedHostMount(exec, [bind], signal)) ?? '', /app\.sock is a socket/)
-
+  const roBind: AttachMount = { ...bind, target: '/srv/ro', readOnly: true }
   const file: AttachMount = { kind: 'bind', source: conf, target: '/etc/app.conf', readOnly: false }
-  assert.equal(await unattestedHostMount(exec, [file], signal), null, 'a regular file is attested')
   const liveVolume = `kovo-lab-livevol-${runId}`
   await docker(['volume', 'create', '--label', label, liveVolume], signal)
   await node(
@@ -154,15 +151,27 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
   const own = await cloneForkAppMounts(
     io,
     {
-      ...{ runId, writable: [bind, file, volume, rooted], forkUser: '1000:1000' },
+      ...{ runId, mounts: [bind, file, volume, rooted, roBind], forkUser: '1000:1000' },
       bindImage: image,
     },
     clones,
     signal,
   )
-  const [dirClone = '', fileClone = '', volumeClone = '', rootClone = ''] = own.map(o => o.value)
+  const [dirClone = '', fileClone = '', volumeClone = '', rootClone = '', roClone = ''] = own.map(
+    o => o.value,
+  )
   assert.equal(await node(dirClone, CONNECT_JS, '/srv/run/app.sock'), 'ECONNREFUSED')
   assert.equal(await node(volumeClone, CONNECT_JS, '/home/node/v.sock'), 'ECONNREFUSED')
+  assert.equal(await node(roClone, CONNECT_JS, '/srv/ro/app.sock'), 'ECONNREFUSED')
+  const late = join(dir, 'late.sock')
+  await listenDisposableStream(fromTest(t), socket => socket.end(), { socketPath: late })
+  chmodSync(late, 0o777)
+  assert.equal(await node(shared, CONNECT_JS, '/srv/run/late.sock'), 'connected')
+  assert.equal(await node(roClone, CONNECT_JS, '/srv/ro/late.sock'), 'ENOENT')
+  await assert.rejects(
+    node(roClone, "require('fs').writeFileSync(process.argv[1],'x')", '/srv/ro/new'),
+    /EROFS/,
+  )
   const edit =
     "const f=require('fs'),p=process.argv[1];f.appendFileSync(p,'+fork');" +
     "console.log(f.readFileSync(p,'utf8'))"

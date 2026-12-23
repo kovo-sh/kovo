@@ -25,8 +25,8 @@
  *   - Container: the primary's own launch input (already-built image, non-root `--user`, `--cap-drop ALL`,
  *     `no-new-privileges`, `--read-only`; only the fork's own bridge, with the live launch's resolver mirrored) under a
  *     fresh name with NO live service alias, labelled `dev.kovo.role=fork`, named in the run's write-ahead record
- *     before `run`. Only a mount the live primary itself holds read-only is shared, `readonly`; its cloned data volume,
- *     a clone of every other writable mount (`lab-fork-app-mounts.ts`) and a private FS-sentinel write dir (in place of
+ *     before `run`. It shares no live mount but the read-only FS sentinel file: its cloned data volume,
+ *     a clone of every other mount (`lab-fork-app-mounts.ts`) and a private FS-sentinel write dir (in place of
  *     the run's shared one, `lab-fork-shared-mounts.ts`) are its own.
  *   - Re-admission: the live stack can change while a fork builds or a standby idles, so the same admission runs again
  *     right before `docker run` and, once the fork is healthy, before any fork (cold or standby) is handed over
@@ -203,7 +203,7 @@ export interface LabForkNetwork {
   readonly resolver: LabContainerResolver
 }
 
-/** The env and mounts one fork primary launches with (shared live mounts ride `readonly`; its own ones stay writable). */
+/** The env and mounts one fork primary launches with. */
 export interface LabForkRunInput {
   readonly env: Record<string, string>
   readonly extraEnv: Record<string, string>
@@ -434,7 +434,7 @@ export class LabForkRouter {
 
   /**
    * The fork's DB and admitted isolation: clones of the frozen servers (no pool), else one warm-pool checkout and its
-   * env rewrite; either way the ONE admission (`admitIsolatedFork`) over the mounts it shares with the live primary.
+   * env rewrite; either way the ONE admission (`admitIsolatedFork`) over the live primary's mounts.
    */
   async #forkDb(
     runId: string,
@@ -508,7 +508,7 @@ export class LabForkRouter {
     }
   }
 
-  /** The ONE fork admission over the live primary's mounts and env, with its own re-admission. */
+  /** The ONE fork admission over the live primary's mounts, with its own re-admission. */
   async #admit(
     runId: string,
     template: LabForkTemplate,
@@ -527,7 +527,6 @@ export class LabForkRouter {
       otherNetworks: [], // a booted lab's primary joins its run bridge only
       primary,
       ...admissionMounts(primaryMountsOfArgs(runArgs.mountArgs), { cloned, sentinel }),
-      env: { ...runArgs.env, ...runArgs.extraEnv },
       servers,
       externalBridgePeerIds: new Set<string>(), // a booted lab's bridge carries only its own relays
     }
@@ -553,7 +552,7 @@ export class LabForkRouter {
     const ledger: ForkPgLedger = { runId, created: [] }
     let forwarder: TcpServer | undefined
     let forkVolume: LabPrimaryVolume | undefined
-    /** Every per-fork clone of the primary's other writable mounts, named write-ahead. */
+    /** Every per-fork clone of the primary's other mounts, named write-ahead. */
     const clones: AttachForkVolumeClone[] = []
     let sentinelDir: ForkSentinelWriteDir | null = null
     let teardown: Promise<void> | null = null
@@ -628,12 +627,12 @@ export class LabForkRouter {
       const { primaryMounts } = admissionMounts(live, { cloned, sentinel: fsSentinel })
       const app = {
         runId,
-        writable: primaryMounts.filter(m => !m.readOnly),
+        mounts: primaryMounts,
         forkUser: template.runArgs.user,
         bindImage: relayImageOf(this.#deps.relayImage),
       }
       const own = await cloneForkAppMounts(this.#io, app, clones, signal)
-      if (sentinelDir !== null) own.push(sentinelDir.own)
+      if (sentinelDir !== null) own.push(...sentinelDir.own)
       const mounts = bootedForkMountArgs(template.runArgs.mountArgs, { clone, own })
       const argv = buildLabForkRunArgs(template, containerName, { ...rewrite, mounts, network })
       const readmission = await db.readmit(signal)

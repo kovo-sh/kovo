@@ -14,11 +14,15 @@
  * server, front, peer, `others` (running on no live network) and `stopped` container, and
  * `inspect --type container <ids...>` answers them as one array.
  *
+ * The live app `primary`, when named, answers its own `inspect` with the mounts its launch argv holds (read on every
+ * call: a getter recreates it mid-run); `ps` does not list it.
+ *
  * `answer(argv)` returns the engine's stdout for those argvs and `undefined` for anything else, so a test's own
  * scripted docker / exec answers the rest.
  */
 import { createHash } from 'node:crypto'
 import { hostname, tmpdir } from 'node:os'
+import { primaryMountsOfArgs } from '../../src/server/runtime/lab/lab-fork-pg-route.ts'
 
 export interface PgForkEngineHost {
   readonly container: string
@@ -28,6 +32,22 @@ export interface PgForkEngineHost {
   /** Engine-reported `Config.Labels`. */
   readonly labels?: Readonly<Record<string, string>>
 }
+
+/** The live app primary a fork clones, by its launch's mount argv. */
+export interface PgForkEnginePrimary {
+  readonly name: string
+  readonly id: string
+  readonly mountArgs: readonly string[]
+}
+
+const primaryDoc = ({ id, name, mountArgs }: PgForkEnginePrimary): Record<string, unknown> => ({
+  Id: id,
+  Name: `/${name}`,
+  Mounts: primaryMountsOfArgs(mountArgs).map(m => ({
+    ...(m.kind === 'volume' ? { Type: 'volume', Name: m.name } : { Type: 'bind', Source: m.source }),
+    ...{ Destination: m.target, RW: !m.readOnly },
+  })),
+})
 
 export const idOf = (container: string): string =>
   createHash('sha256').update(container).digest('hex')
@@ -88,6 +108,7 @@ export function pgForkEngine(input: {
   readonly network: string
   readonly servers: readonly PgForkEngineHost[]
   readonly fronts?: readonly PgForkEngineHost[]
+  readonly primary?: PgForkEnginePrimary
   /** Other live-network members (neither a server nor a front of one). */
   readonly peers?: readonly PgForkEngineHost[]
   /** Live-network members the engine lists but cannot inspect. */
@@ -166,6 +187,7 @@ export function pgForkEngine(input: {
         ),
       )
     if (verb === 'inspect' && argv[2] === '{{json .}}') {
+      if (input.primary?.id === target) return JSON.stringify(primaryDoc(input.primary))
       const host = hosts.find(h => h.container === target || idOf(h.container) === target)
       if (host === undefined) return undefined
       inspected.add(host.container)

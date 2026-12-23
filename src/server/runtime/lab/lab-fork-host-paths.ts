@@ -1,19 +1,15 @@
 /**
- * Host-filesystem facts of a fork's isolation (`layer: runtime`, read by `lab-fork-pg-mounts.ts` and
- * `lab-fork-pg-route.ts`): the engine reports bind sources as paths on ITS host, so this process may only resolve or
- * scan them once it proved it runs on that same host.
+ * Host-filesystem facts of a fork's isolation (`layer: runtime`, read by `lab-fork-pg-mounts.ts`): the engine reports
+ * bind sources as paths on ITS host, so this process may only resolve them once it proved it runs on that same host.
  *
  *   - {@link attestEngineLocality}: `local` only when the engine's own `info` names this host, its data root exists
  *     here and no Docker-out-of-Docker scratch translation is configured. A remote, VM-backed or unreadable engine is
  *     `remote`: every host path it names is then unattestable (the caller fails closed).
- *   - {@link attestSocketFree}: whether a bind source holds no unix socket, FIFO or device node. A read-only mount
- *     never stops `connect(2)` (nor opening a FIFO for write), so `readonly` alone does not isolate a shared bind.
- *   - {@link unixSocketEnvPaths}: the in-container paths an env's unix-socket URLs dial.
+ *   - {@link canonicalHostPath}: how that host stores a path the engine names (symlinks resolved).
  */
 import { lstatSync, realpathSync } from 'node:fs'
-import { lstat, opendir } from 'node:fs/promises'
 import { hostname } from 'node:os'
-import { join, posix } from 'node:path'
+import { posix } from 'node:path'
 import { z } from 'zod'
 import { runtimeConfigEnv } from '../../core/config/index.ts'
 import { resolveDoodScratchConfig } from '../sandbox/worker-backend-docker.ts'
@@ -83,77 +79,4 @@ export function canonicalHostPath(path: string): string {
       at = posix.dirname(at)
     }
   }
-}
-
-export type SocketFreeAttestation =
-  | { readonly kind: 'socket_free' }
-  | { readonly kind: 'refused'; readonly detail: string }
-
-type InodeKind = Pick<
-  Awaited<ReturnType<typeof lstat>>,
-  'isSocket' | 'isFIFO' | 'isBlockDevice' | 'isCharacterDevice'
->
-
-/** An inode another process answers behind: connecting to or opening it reaches its live peer through any mount. */
-const isLiveEndpoint = (node: InodeKind): boolean =>
-  node.isSocket() || node.isFIFO() || node.isBlockDevice() || node.isCharacterDevice()
-
-/**
- * Walks `source` (never following a symlink: it resolves inside the container, not here) until `signal` aborts. The
- * first socket / FIFO / device, a missing source, or any directory this process cannot read refuses; an entry that
- * vanished mid-walk is skipped.
- */
-export async function attestSocketFree(
-  source: string,
-  signal: AbortSignal,
-): Promise<SocketFreeAttestation> {
-  const root = canonicalHostPath(source)
-  try {
-    const top = await lstat(root)
-    if (isLiveEndpoint(top))
-      return { kind: 'refused', detail: `${source} is a socket, FIFO or device` }
-    if (!top.isDirectory()) return { kind: 'socket_free' }
-  } catch (err) {
-    return { kind: 'refused', detail: `${source} is unattestable: ${errDetail(err)}` }
-  }
-  const pending = [root]
-  for (let dir = pending.pop(); dir !== undefined; dir = pending.pop()) {
-    signal.throwIfAborted()
-    try {
-      for await (const entry of await opendir(dir)) {
-        if (isLiveEndpoint(entry))
-          return { kind: 'refused', detail: `${join(dir, entry.name)} is a socket, FIFO or device` }
-        if (entry.isDirectory()) pending.push(join(dir, entry.name))
-      }
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT' && dir !== root) continue
-      return { kind: 'refused', detail: `${dir} is unattestable: ${errDetail(err)}` }
-    }
-  }
-  return { kind: 'socket_free' }
-}
-
-/**
- * Every absolute in-container path a unix-socket URL in `env` dials. The scheme is URI grammar: `unix:`, or a compound
- * `<app>+unix:` / `<app>+socket:` transport suffix.
- */
-export function unixSocketEnvPaths(
-  env: Readonly<Record<string, string>>,
-): { readonly key: string; readonly path: string }[] {
-  return Object.entries(env).flatMap(([key, value]) => {
-    const url = URL.parse(value.trim())
-    if (url === null) return []
-    const [scheme = '', transport] = url.protocol.slice(0, -1).split('+')
-    if (scheme !== 'unix' && transport !== 'unix' && transport !== 'socket') return []
-    // `http+unix://%2Frun%2Fapp.sock/path` carries the socket path percent-encoded in its authority.
-    return [url.pathname, url.host].flatMap(raw => {
-      let path: string
-      try {
-        path = decodeURIComponent(raw)
-      } catch {
-        path = raw // a malformed escape: compared as spelled
-      }
-      return posix.isAbsolute(path) ? [{ key, path: posix.normalize(path) }] : []
-    })
-  })
 }

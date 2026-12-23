@@ -348,7 +348,7 @@ describe('boot-failure state: healthcheck output passes the container env saniti
   })
 })
 
-describe('attach fork argv: cgroup limits and no shared writable mount', () => {
+describe('attach fork argv: cgroup limits and no shared live mount', () => {
   const volumeClone = (name: string, target: string, clone: string): ForkOwnMount => ({
     live: { kind: 'volume', name, target, readOnly: false },
     value: `type=volume,source=${clone},target=${target}`,
@@ -358,6 +358,10 @@ describe('attach fork argv: cgroup limits and no shared writable mount', () => {
   const cache: ForkOwnMount = {
     live: { kind: 'bind', source: '/srv/app-a/cache', target: '/app/cache', readOnly: false },
     value: 'type=volume,source=kovo-lab-cache-fork-0033,target=/app/cache,volume-subpath=c',
+  }
+  const conf: ForkOwnMount = {
+    live: { kind: 'bind', source: '/srv/app-a/conf', target: '/app/conf', readOnly: true },
+    value: 'type=volume,source=kovo-lab-conf-fork-0044,target=/app/conf,readonly',
   }
   const template: AttachForkTemplate = {
     image: 'sha256:0011',
@@ -380,7 +384,7 @@ describe('attach fork argv: cgroup limits and no shared writable mount', () => {
   const build = (
     env: NodeJS.ProcessEnv,
     cloned: boolean,
-    ownMounts = cloned ? [uploads, cache] : [uploads, cache, data],
+    ownMounts = cloned ? [uploads, cache, conf] : [uploads, cache, conf, data],
   ) =>
     buildAttachForkRunArgs({
       runId: RUN_ID,
@@ -422,12 +426,12 @@ describe('attach fork argv: cgroup limits and no shared writable mount', () => {
     assert.equal(flag(build({ KOVO_LAB_MAX_MEMORY_LIMIT: '512m' }, true), '--memory'), '512m')
   })
 
-  it('every writable mount, volume or bind, is its own clone; only a read-only mount is shared', () => {
+  it('every mount, volume or bind, read-only or not, is its own clone', () => {
     assert.deepEqual(mounts(build({}, true)), [
       'type=volume,source=kovo-lab-data-fork-0011,target=/data',
       'type=volume,source=kovo-lab-up-fork-0011,target=/app/uploads',
       'type=volume,source=kovo-lab-cache-fork-0033,target=/app/cache,volume-subpath=c',
-      'type=bind,source=/srv/app-a/conf,target=/app/conf,readonly',
+      conf.value,
     ])
     const live = mounts(build({}, false))
     assert.deepEqual(live.slice(0, 2), [
@@ -439,12 +443,16 @@ describe('attach fork argv: cgroup limits and no shared writable mount', () => {
       'the fork never mounts a live writable volume',
     )
     assert.throws(
-      () => build({}, true, [cache]),
+      () => build({}, true, [cache, conf]),
       /app-a_uploads at \/app\/uploads has no per-fork clone/,
     )
     assert.throws(
       () => build({}, true, [uploads]),
       /bind \/srv\/app-a\/cache at \/app\/cache has no per-fork clone/,
+    )
+    assert.throws(
+      () => build({}, true, [uploads, cache]),
+      /bind \/srv\/app-a\/conf at \/app\/conf has no per-fork clone/,
     )
     const argv = build({}, true)
     assert.equal(flag(argv, '--tmpfs'), '/tmp:rw,size=64m,nosuid,nodev')

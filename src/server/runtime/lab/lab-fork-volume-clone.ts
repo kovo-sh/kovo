@@ -9,14 +9,14 @@
  *     no other argument may name the live volume, else it throws (the fork must never reach the live volume).
  *   - The clone itself ({@link createLabVolumeClone} + {@link copyIntoLabVolumeClone}) is the one path both a booted
  *     lab's patch-swap / fork clone (`cloneLabPrimaryVolume`) and an attach-mode fork (`lab-attach-fork.ts`) use.
- *   - An app's other writable mount, a volume or a host bind ({@link copyMountIntoLabVolumeClone}), is copied under one
+ *   - An app's other mount, a volume or a host bind ({@link copyMountIntoLabVolumeClone}), is copied under one
  *     fixed subpath of a fresh volume, which the fork then mounts by `volume-subpath` ({@link mountCloneValue}). The
  *     fork user owns that copy whoever owns the source, and its helper image is the caller's (never the primary's, which
  *     may ship no `cp` and seeds a fresh volume with its own, possibly root, ownership).
  *   - Every helper is unprivileged (`--cap-drop ALL`, non-root, `--network none`, `--read-only`), and this module admits
  *     its argv through `assertSandboxRuleArgv` (role `lab`) before the engine sees it. A clone helper is named after the
  *     volume it fills, so one whose engine CLI was cut off (timeout or abort) is force-removed, never left holding it.
- *   - A refused `volume create` or copy is a {@link LabVolumeCloneError}; the caller's own abort stays that abort.
+ *   - A refused `volume create` or copy (by the engine, or an engine-socket source by the sandbox rule) is a {@link LabVolumeCloneError}; the caller's own abort stays that abort.
  */
 import { LAB_CONTAINER_RM_TIMEOUT_MS } from '../../run-safety-budgets.ts'
 import {
@@ -152,8 +152,8 @@ async function runCloneHelper(
     ...['--mount', volumeMount(into.volumeName, into.dataDir)],
     ...['--', assertSafeLabImageReference(imageName, input.context), '-a', copy.from, copy.to],
   ]
-  assertSandboxRuleArgv(argv, 'lab')
   try {
+    assertSandboxRuleArgv(argv, 'lab')
     await docker(argv, cloneSignal)
   } catch (err) {
     // A cut-off CLI leaves its container running: only its removal releases the volume.

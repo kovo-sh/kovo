@@ -1,0 +1,169 @@
+/**
+ * Fork mounts, one rule (hermetic, scripted engine CLI edge, real host inodes): a fork launches with its own clone of
+ * every live mount, so no admission ever scans a host tree or reads the env for sockets.
+ *
+ * - `cloneForkAppMounts` copies a read-only host bind (one holding a socket) and a read-only volume into labelled
+ *   per-fork volumes the fork mounts `readonly`; an engine-socket bind is the typed clone refusal, never mounted.
+ * - `readmitIsolatedFork` re-inspects the primary: a stack recreated with its `:ro` mount turned `rw` (in place or under
+ *   a new id), or whose primary is gone or unreadable, refuses the fork; an unchanged one holds.
+ */
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import type { TestContext } from 'node:test'
+import type { DockerRunner } from '../src/server/lab-proxy.ts'
+import { ContainerSupervisor } from '../src/server/lab-runner.ts'
+import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
+import type { AttachForkVolumeClone } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
+import { cloneForkAppMounts } from '../src/server/runtime/lab/lab-fork-app-mounts.ts'
+import * as hostPaths from '../src/server/runtime/lab/lab-fork-host-paths.ts'
+import * as pgMounts from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
+import {
+  admitIsolatedFork,
+  primaryMountsOfArgs,
+  readmitIsolatedFork,
+} from '../src/server/runtime/lab/lab-fork-pg-route.ts'
+import { LabVolumeCloneError } from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
+import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { fromTest } from './helpers/disposable.ts'
+import { flagValues, idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
+import type { PgForkEnginePrimary } from './helpers/pg-fork-server-engine.ts'
+
+const RUN = 'run-ro-clone'
+const NETWORK = 'app-a_default'
+const PRIMARY = { name: 'app-a-web-1', id: idOf('app-a-web-1') }
+const REFUSED = { kind: 'unavailable', reason: 'db_env_unrewritable' } as const
+const signal = (): AbortSignal => AbortSignal.timeout(4_000)
+
+function scratch(t: TestContext): string {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'kro-')))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  return dir
+}
+
+/** The engine edge; `state.primary` is the live primary it answers now (null: `no such object`). */
+function harness(t: TestContext, mountArgs: readonly string[]) {
+  const state: { primary: PgForkEnginePrimary | null } = { primary: { ...PRIMARY, mountArgs } }
+  const engine = pgForkEngine({
+    network: NETWORK,
+    servers: [],
+    get primary() {
+      return state.primary ?? undefined
+    },
+  })
+  const calls: string[][] = []
+  const docker: DockerRunner = async args => {
+    assertSandboxRuleArgv(args, 'lab')
+    calls.push([...args])
+    const answered = engine.answer(args)
+    if (answered === undefined) throw new Error(`Error: No such object: ${args.at(-1)}`)
+    return answered
+  }
+  const supervisor = new ContainerSupervisor({
+    docker,
+    stateDir: scratch(t),
+    ownerPid: process.pid,
+  })
+  const io = { docker, exec: { run: (argv: readonly string[]) => docker([...argv]) }, supervisor }
+  const input = {
+    ...{ runId: RUN, networkName: NETWORK, otherNetworks: [], primary: PRIMARY, servers: [] },
+    primaryMounts: primaryMountsOfArgs(mountArgs),
+    replacedMounts: [],
+    externalBridgePeerIds: new Set<string>(),
+  }
+  return { state, engine, calls, io, input }
+}
+
+test('read-only binds and volumes are cloned into per-fork volumes, mounted readonly', async t => {
+  const dir = scratch(t)
+  mkdirSync(join(dir, 'sub'))
+  writeFileSync(join(dir, 'sub', 'app.conf'), 'x=1\n')
+  await listenDisposableStream(fromTest(t), socket => socket.end(), {
+    socketPath: join(dir, 'app.sock'),
+  })
+  const sources = [`type=bind,source=${dir}`, 'type=volume,source=app-a_assets']
+  const targets = ['/srv/run', '/srv/assets']
+  const mountArgs = sources.flatMap((s, at) => ['--mount', `${s},target=${targets[at]},readonly`])
+  const h = harness(t, mountArgs)
+  // The socket in the bind is no refusal: the fork never mounts the live tree.
+  assert.deepEqual(await admitIsolatedFork(h.io, { ...h.input, signal: signal() }), {
+    kind: 'admitted',
+    peers: [],
+  })
+  const clones: AttachForkVolumeClone[] = []
+  const app = { runId: RUN, forkUser: '1000:1000', bindImage: 'kovo-relay:local' }
+  const own = await cloneForkAppMounts(
+    h.io,
+    { ...app, mounts: h.input.primaryMounts },
+    clones,
+    signal(),
+  )
+  const names = clones.map(c => c.volume.volumeName)
+  assert.equal(new Set(names).size, 2)
+  assert.deepEqual(h.engine.volumes, names)
+  assert.deepEqual(
+    own.map(o => o.value),
+    names.map(
+      (n, at) =>
+        `type=volume,source=${n},target=${targets[at]},volume-subpath=kovo-clone,readonly`,
+    ),
+  )
+  const helpers = h.calls.filter(a => a[0] === 'run')
+  assert.deepEqual(
+    helpers.map(a => flagValues(a, '--mount')[0]),
+    sources.map(s => `${s},target=/kovo-baseline,readonly`),
+  )
+})
+
+test('an engine-socket bind is the typed clone refusal: no helper ever mounts it', async t => {
+  const sock = '/var/run/docker.sock'
+  const h = harness(t, [])
+  const mounts = [{ kind: 'bind', source: sock, target: sock, readOnly: true }] as const
+  const app = { runId: RUN, forkUser: '1000:1000', bindImage: 'kovo-relay:local' }
+  await assert.rejects(
+    cloneForkAppMounts(h.io, { ...app, mounts }, [], signal()),
+    (err: unknown) =>
+      err instanceof LabVolumeCloneError && /container-engine socket/.test(err.message),
+  )
+  assert.ok(!h.calls.some(a => a[0] === 'run'))
+})
+
+test('re-admission re-inspects the primary: a recreate swapping :ro to rw, or a lost primary, refuses', async t => {
+  const dir = scratch(t)
+  const ro = `type=bind,source=${dir},target=/srv/conf,readonly`
+  const rw = `type=bind,source=${dir},target=/srv/conf`
+  const recreated = idOf('app-a-web-1-recreated')
+  const drifts: readonly (readonly [string, PgForkEnginePrimary | null, RegExp])[] = [
+    [
+      'rw under the same id',
+      { ...PRIMARY, mountArgs: ['--mount', rw] },
+      /no longer holds its read-only mount at \/srv\/conf/,
+    ],
+    ['recreated under a new id', { ...PRIMARY, id: recreated, mountArgs: ['--mount', rw] }, /unattested/],
+    ['renamed mid-recreate', { ...PRIMARY, name: 'old_app-a-web-1', mountArgs: ['--mount', ro] }, /replaced/],
+    ['mount dropped', { ...PRIMARY, mountArgs: [] }, /no longer holds/],
+    ['gone', null, /No such object/],
+  ]
+  for (const [what, primary, detail] of drifts) {
+    const h = harness(t, ['--mount', ro])
+    const admission = await admitIsolatedFork(h.io, { ...h.input, signal: signal() })
+    assert.ok(admission.kind === 'admitted', what)
+    const readmit = () =>
+      readmitIsolatedFork(h.io, { ...h.input, signal: signal() }, admission.peers)
+    assert.deepEqual(await readmit(), { kind: 'admitted' }, 'an unchanged primary still holds')
+    h.state.primary = primary
+    const warned: string[] = []
+    const warn = t.mock.method(console, 'warn', (line: string) => void warned.push(line))
+    assert.deepEqual(await readmit(), REFUSED, what)
+    warn.mock.restore()
+    assert.match(warned.join('\n'), detail, what)
+  }
+})
+
+test('the socket scan and env wordlist are gone; host-path attestation stays', () => {
+  for (const gone of ['unixSocketEnvPaths', 'attestSocketFree', 'unattestedHostMount'])
+    assert.ok(!(gone in hostPaths) && !(gone in pgMounts), gone)
+  assert.deepEqual(Object.keys(hostPaths).sort(), ['attestEngineLocality', 'canonicalHostPath'])
+})

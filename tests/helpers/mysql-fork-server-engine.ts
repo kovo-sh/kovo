@@ -16,7 +16,7 @@
  * `answer(argv)` returns stdout for those argvs and `undefined` for anything else (a test's executor throws on it).
  */
 import { pgForkEngine } from './pg-fork-server-engine.ts'
-import type { PgForkEngine, PgForkEngineHost } from './pg-fork-server-engine.ts'
+import type { PgForkEngine, PgForkEngineHost, PgForkEnginePrimary } from './pg-fork-server-engine.ts'
 
 export type MysqlForkFlavor = 'mariadb' | 'mysql'
 
@@ -106,6 +106,7 @@ export function mysqlForkEngine(input: {
   readonly roleEdges?: readonly (readonly [string, string])[]
   readonly plugins?: readonly (readonly [string, string])[]
   readonly lowerCaseTableNames?: string
+  readonly primary?: PgForkEnginePrimary
   readonly peers?: readonly PgForkEngineHost[]
   /** Stopped containers and the `info` host name, as {@link pgForkEngine} takes them. */
   readonly stopped?: readonly PgForkEngineHost[]
@@ -125,6 +126,7 @@ export function mysqlForkEngine(input: {
         },
       ],
     })),
+    primary: input.primary,
     peers: input.peers ?? [],
     stopped: input.stopped,
     engineHost: input.engineHost,
