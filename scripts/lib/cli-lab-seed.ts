@@ -30,6 +30,7 @@ import { join, relative, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
+import { idpIssuanceLedgerPlane } from '../../src/server/runtime/lab/ext-oidc-issuance-ledger.ts'
 import { LabExternalServicesHost } from '../../src/server/runtime/lab/lab-external-host.ts'
 import {
   KOVO_SENSOR_BPF_SOCKET_PATH,
@@ -389,7 +390,12 @@ export async function rehydrateSeedExtHost(input: {
       binding: {
         endpoints,
         canonical: [{ service: 'oidc', origin: host.oidc.issuer }],
-        planeCaptures: { smtp: opened.smtp, http: opened.http, sensors: opened.sensors },
+        planeCaptures: {
+          smtp: opened.smtp,
+          http: opened.http,
+          sensors: opened.sensors,
+          oidc: idpIssuanceLedgerPlane(opened.oidc),
+        },
         attachSensors: targets =>
           opened.attachEbpfSensors({
             ...targets,

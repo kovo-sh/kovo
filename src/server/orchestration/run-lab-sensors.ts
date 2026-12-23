@@ -120,7 +120,10 @@ export function bindRunLabSensors(
   return {
     signingKey,
     binding,
-    planeCaptures: { kind: 'bound', port: { smtp: raw.smtp, http: raw.http, sensors } },
+    planeCaptures: {
+      kind: 'bound',
+      port: { smtp: raw.smtp, http: raw.http, sensors, oidc: raw.oidc },
+    },
     admit: factLog => {
       const read = factLog.admitSensorEnvelope(
         signSensorFactEnvelope(raw.sensors.envelope(), signingKey),

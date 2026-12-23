@@ -5,7 +5,7 @@
  * - `bind` validates the canonical origins through {@link LabExtResolverMap.fromEndpoints}; a refused origin, or a
  *   second binding for the same run, closes the handed-in host before rethrowing (fail closed, nothing left listening).
  * - `resolverFor` is the run's map, or the empty map when the run has no external services (never `undefined`).
- * - `planeCapturesFor` is the run's read-only SMTP / HTTP / physical-sensor capture planes, else `unbound`.
+ * - `planeCapturesFor` is the run's read-only SMTP / HTTP / physical-sensor / IdP-issuance capture planes, else `unbound`.
  * - `release` / `releaseAll` close every bound host exactly once and forget the run (LabRunner stop / stopAll).
  */
 import { LabExtResolverMap } from './lab-ext-resolver.ts'
@@ -14,6 +14,7 @@ import type { LabExternalEndpoints } from './lab-external-host.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import type { MockHttpSink } from './ext-mock-http.ts'
 import type { MockSmtpInbox } from './ext-mock-smtp.ts'
+import type { IdpIssuanceLedgerPlane } from './ext-oidc-issuance-ledger.ts'
 import type { LabPhysicalSensorJournal } from './physical-sensor-envelope.ts'
 
 /**
@@ -27,6 +28,8 @@ export interface LabExtPlaneCapturePort {
     LabPhysicalSensorJournal,
     'envelope' | 'status' | 'telemetry' | 'watchSecret'
   >
+  /** The mock IdP's issuance ledger: host-signed snapshots in host `seq` order, read back fail closed. */
+  readonly oidc: IdpIssuanceLedgerPlane
 }
 
 /** A run's capture planes: `bound` once its ext host is bound, else `unbound` (never a silent empty plane). */
@@ -44,7 +47,7 @@ export interface LabRunSensorContainers {
 export interface LabRunExtServicesBinding {
   readonly endpoints: LabExternalEndpoints
   readonly canonical: readonly LabExtCanonicalOrigin[]
-  /** The host's own SMTP inbox / HTTP sink / physical-sensor journal, read-only. */
+  /** The host's own SMTP inbox / HTTP sink / physical-sensor journal / IdP issuance ledger, read-only. */
   readonly planeCaptures: LabExtPlaneCapturePort
   /** Attach the host's physical (eBPF) sensors to the run's target containers; an unavailable sensor never throws. */
   attachSensors(targets: LabRunSensorContainers): Promise<void>

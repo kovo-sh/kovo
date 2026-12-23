@@ -15,10 +15,16 @@
  *  - header repetition seals: a case-folded repeated request header on the probe or the control is ambiguous (a
  *    first-wins server may read the other copy), so no carrier is derived from it.
  * Every producer miss is an explicit `unarmed` reason (the round is refused, never confirmed); only the kernel settles.
+ * OPUS56 E1a: assembly captures the run's host-signed mock IdP issuance ledger (`core.planeCaptures` `oidc` plane) and
+ * counts its read as `coding_prove.causal_jwt.idp_issuance.<label>`; it is not yet a kernel input.
  */
 import { createHash } from 'node:crypto'
 import type { CausalProofFacadeResult, JwtOauthBypassCausalRequest } from '../../kernel/index.ts'
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
+import {
+  captureIdpIssuanceLedger,
+  idpIssuanceCaptureLabel,
+} from '../../runtime/lab/ext-oidc-issuance-ledger.ts'
 import { evaluateCausalProofWithKis, otherLedgerWrites } from './prove-causal-authz-settlement.ts'
 import {
   type CausalDeltaEffectRound,
@@ -172,6 +178,8 @@ export function settleJwtOauthBypassCausal(
   custody: JwtCausalCustody,
   tamperKind: JwtForgeTechnique,
 ): JwtCausalSettlement {
+  const idpIssuance = captureIdpIssuanceLedger(core.planeCaptures)
+  core.onCounter?.(`coding_prove.causal_jwt.idp_issuance.${idpIssuanceCaptureLabel(idpIssuance)}`)
   const round = {
     exchanges: state.exchanges,
     ledger: roundFactExchanges(core, state),

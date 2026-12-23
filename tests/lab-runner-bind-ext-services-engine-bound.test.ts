@@ -34,6 +34,7 @@ const planeCaptures: LabExtPlaneCapturePort = {
   smtp: { list: () => [], get: unread, extractLinks: () => [], telemetry: unread },
   http: { exchanges: () => [], exchange: unread, telemetry: unread },
   sensors: { envelope: unread, status: unread, telemetry: unread, watchSecret: unread },
+  oidc: { signedSnapshot: unread, read: unread },
 }
 
 function binding(): { binding: LabRunExtServicesBinding; closes: () => number } {
