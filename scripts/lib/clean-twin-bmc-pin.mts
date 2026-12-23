@@ -85,6 +85,7 @@ const FAMILY_CASE: {
     files: [
       'src/server/kernel/causal/state-transition-stage.ts',
       'src/server/kernel/causal/transition-value.ts',
+      'src/server/kernel/causal/transition-cross-key.ts',
     ],
     outerSignature: 'proof_receipt/conserved_balance:oracle_disagreement',
   },

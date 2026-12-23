@@ -1,7 +1,7 @@
 // @kernel
 /**
  * The BMC families `state_race` and `db_bracket` (`scripts/lib/clean-twin-bmc-family-state-db.mts`) end to end on the
- * real kernel, every DB read HMAC-signed: both are clean and non-vacuous on this tree but for two pinned live false
+ * real kernel, every DB read HMAC-signed: both are clean and non-vacuous on this tree with zero pinned live false
  * positives, and re-opening one seal of each stage is caught, shrunk to a minimal clean twin and formatted as a pin.
  *
  * A seeded regression never edits the kernel. When the real kernel rejects a round through the seal under test, the round
@@ -76,12 +76,8 @@ describe('state_race and db_bracket (real kernel, real HMAC)', () => {
     assert.equal(report.positiveWitnessesConfirmed, report.positiveWitnessesExpected)
     for (const f of report.families)
       assert.ok(f.checked > 0 && f.enumeratedTpConfirmed > 0, `${f.family} is one-sided`)
-    // Shrink-only: the two live false positives are witnessed, and no third one hides behind a pin.
-    assert.deepEqual(report.knownLive.map(k => k.pin.id).sort(), [
-      'state-race-coincident-counter',
-      'state-race-safe-get-served-flip-before-probe',
-    ])
-    for (const k of report.knownLive) assert.equal(k.witness.replayVerified, true)
+    // Shrink-only: both former live false positives are sealed (recorded corpus pins), and none hides behind a pin.
+    assert.deepEqual(report.knownLive, [])
   })
 
   test('the registry discovers both families', async () => {

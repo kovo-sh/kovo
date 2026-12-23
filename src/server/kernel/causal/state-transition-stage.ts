@@ -27,7 +27,14 @@ import { judgeLinkedExistence } from './linked-existence.ts'
 import { judgeRehomeMove } from './rehome-collection-value.ts'
 import { calibrationCustodyMiss } from './calibrated-submitter-custody.ts'
 import { codecDocumentOf, domTextRead, ownerRead } from './sealed-owner-read.ts'
-import { bindCreatedEntity, readCodecPath, sameCodecPath } from './entity-binding.ts'
+import {
+  bindCreatedEntity,
+  entityBoundAt,
+  readCodecPath,
+  sameCodecPath,
+  type EntityBinding,
+} from './entity-binding.ts'
+import { sameLeaf } from './delta-witness.ts'
 import { restActionReadbackUnbound } from './rest-action-binding.ts'
 import { readFormBodyField } from './form-request-body.ts'
 import { jsonDocument, uniqueProbeValueLeaf } from './small-domain-diff.ts'
@@ -189,6 +196,8 @@ export function smallDomainStage(
         : {}),
     })
   if (!r.ok) return miss(r.reject)
+  if (judged.ok && afterServedBeforeProbe(p, probe, e, after, judged.binding))
+    return miss('effect_precedes_probe')
   const acceptance = mintPrgAcceptance(p, probe, r)
   const anon = dischargeNegControl(
     p,
@@ -280,6 +289,46 @@ function postReadArms(p: FactEvidenceProjection, readback: CustodyArm): readonly
     if (arm === null || arm === readback) return []
     const arms = { readback: readback.fact.exchangeId, later: fact.exchangeId }
     return evaluateObligationTree(POST_READ, p.view, { arms, groups: {} }).ok ? [arm] : []
+  })
+}
+
+const SERVED_EARLY = need({ kind: 'before', a: 'read', b: 'probe' }, 'unbound')
+const SERVED_PRIOR = need({ kind: 'before', a: 'read', b: 'anchor' }, 'unbound')
+
+/**
+ * R3-05 (`state-race-safe-get-served-flip-before-probe`): some sealed exchange served a whole document binding the
+ * entity whose field already reads the owner's after leaf, wholly before the probe was sent and not provably before the
+ * owner's last pre-probe read (the re-read, else the baseline). Any method counts (a "safe" `GET` may flip state), so
+ * the observed transition was on the wire before the probe and nothing the probe did explains it.
+ */
+function afterServedBeforeProbe(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  e: SmallDomainTransitionEffect,
+  after: SmallDomainOwnerRead,
+  binding: EntityBinding,
+): boolean {
+  if (e.target.kind !== 'field' || after.kind !== 'served') return false
+  const flipped = readCodecPath(after.document, e.target.fieldPath)
+  if (!flipped.ok) return false
+  const { fieldPath } = e.target
+  const anchor = e.stability.kind === 're_read' ? e.stability.arm : e.ownerBefore
+  return p.facts.some(fact => {
+    const arm = p.arm(fact)
+    if (arm === null || arm === probe) return false
+    const arms = {
+      read: fact.exchangeId,
+      probe: probe.fact.exchangeId,
+      anchor: anchor.fact.exchangeId,
+    }
+    const at = { arms, groups: {} }
+    // Served wholly before the probe, and not before the owner's last old-value read (that read proves it reverted).
+    if (!evaluateObligationTree(SERVED_EARLY, p.view, at).ok) return false
+    if (evaluateObligationTree(SERVED_PRIOR, p.view, at).ok) return false
+    const read = ownerRead(p, arm)
+    if (read.kind !== 'served' || !entityBoundAt(binding, read.document).ok) return false
+    const leaf = readCodecPath(read.document, fieldPath)
+    return leaf.ok && sameLeaf(leaf.leaf, flipped.leaf)
   })
 }
 
