@@ -17,6 +17,7 @@ import type {
 } from '../../scripts/lib/synth-llm/types.ts'
 import type { ResolvedModelProfile } from '../../src/server/runtime/llm/model-settings.ts'
 import type { ProviderTestSeams } from '../../src/server/runtime/llm/provider-core-options.ts'
+import type { HostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import type { SimRuntime } from './sim-runtime.ts'
 
 export interface SimProfile {
@@ -27,7 +28,7 @@ export interface SimProfile {
 
 export interface SimProviderOptions {
   readonly seed: number
-  readonly runtime: SimRuntime
+  readonly runtime: HostRuntime & Pick<SimRuntime, 'attributeRealTimer'>
   /** Priority order: the first profile leads, the rest are failover targets. */
   readonly profiles: readonly SimProfile[]
   /** The scripted model: one reply per request, read from the request's own wire structure. */

@@ -218,7 +218,7 @@ export function collectMutatingReplayLog(
     const rows = storage.client.prepare(
       "select method, path_and_query as pathAndQuery, persona_handle as personaHandle, status, body_preview as bodyPreview "
       + "from broker_exchanges where run_id = ? and method in ('POST', 'PUT', 'PATCH') "
-      + 'and status >= 200 and status < 300 and created_at <= ? order by created_at asc limit 100',
+      + 'and status >= 200 and status < 300 and created_at <= ? order by created_at asc, wire_seq asc, rowid asc limit 100',
     ).all(runId, boundary) as Array<{
       method?: string
       pathAndQuery?: string

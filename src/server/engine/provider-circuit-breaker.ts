@@ -1,8 +1,7 @@
 /**
  * V9-A5: Sticky-session adaptive provider circuit-breaker router.
  *
- * Pure, dependency-free routing primitive layered over `ModelPool` candidate ordering in
- * `providerPool` (`src/server/runtime/llm/provider.ts`):
+ * Pure routing primitive layered over `ModelPool` candidate ordering in `providerPool` (`runtime/llm/provider.ts`):
  *   - Sticky session affinity: a persistent investigator/session (`investigatorId ?? sessionId`) stays
  *     pinned to the provider that last served it successfully for as long as that provider is routable, even
  *     after a strictly higher-priority candidate recovers. Failing back mid-session would re-send the whole
@@ -39,9 +38,10 @@
  *     in `core/budgets/run-safety-budgets-llm.ts`) is the run-wide profile shared by every parallel hunter /
  *     planner / asset turn of one run (`engine/run-provider-circuit.ts`).
  *
- * Everything is typed records driven by an injectable clock (`now`) — no timers, no text parsing.
+ * Everything is typed records driven by an injectable monotonic clock (`now`) — no timers, no text parsing.
  */
 import { RUN_SHARED_COOLDOWN_POLICY } from '../core/budgets/run-safety-budgets-llm.ts'
+import { liveHostRuntime } from '../core/fx/host-runtime.ts'
 import {
   createFailbackDemotionState,
   failbackDemotedUntilMs,
@@ -362,7 +362,7 @@ export class ProviderCircuitBreakerRouter {
   }
 
   constructor(options: ProviderCircuitBreakerOptions = {}) {
-    this.now = options.now ?? (() => Date.now())
+    this.now = options.now ?? liveHostRuntime.monotonicNow
     this.config = resolveConfig(options)
   }
 
@@ -448,7 +448,7 @@ export class ProviderCircuitBreakerRouter {
     if (this.availability(leadId, now) !== 'routable' || now < failbackDemotedUntilMs(lead?.failback)) return null
     const pinnedMedianMs = latencyMedian(this.providers.get(pinned.providerId)?.latencySamples ?? [])
     const leadMedianMs = latencyMedian(lead?.latencySamples ?? [])
-    const base = { sessionKey, fromProfileId: pinned.providerId, toProfileId: leadId, pinAgeMs: now - pinned.pinnedAtMs }
+    const base = { sessionKey, fromProfileId: pinned.providerId, toProfileId: leadId, pinAgeMs: Math.floor(now - pinned.pinnedAtMs) }
     if (pinnedMedianMs !== null && leadMedianMs !== null && pinnedMedianMs >= policy.slowFallbackLatencyRatio * leadMedianMs) {
       return { ...base, reason: 'slow_fallback', pinnedMedianMs, leadMedianMs }
     }
@@ -494,13 +494,13 @@ export class ProviderCircuitBreakerRouter {
     return events
   }
 
-  /** Remaining `OPEN` cooldown for a provider at `now()` (0 when routable or half-open). */
+  /** Remaining `OPEN` cooldown in whole ms, rounded up so a wait on it never wakes early (0 when routable or half-open). */
   cooldownRemainingMs(providerId: string): number {
     const rec = this.providers.get(providerId)
     if (!rec) return 0
     const now = this.now()
     this.refresh(rec, now)
-    return rec.state === 'OPEN' && rec.cooldownUntilMs !== null ? Math.max(0, rec.cooldownUntilMs - now) : 0
+    return rec.state === 'OPEN' && rec.cooldownUntilMs !== null ? Math.max(0, Math.ceil(rec.cooldownUntilMs - now)) : 0
   }
 
   /**

@@ -457,7 +457,7 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
        LEFT JOIN projects p ON p.id = r.project_id
        WHERE r.workspace_id = ?
          AND COALESCE(NULLIF(r.tenant_id, 'default'), p.tenant_id, 'default') = ?
-       ORDER BY r.created_at DESC`,
+       ORDER BY r.created_at DESC, r.rowid DESC`,
       )
       .all(this.session.workspace.id, normalized) as Array<{ id: string }>
     return rows.map(r => this.run(r.id))

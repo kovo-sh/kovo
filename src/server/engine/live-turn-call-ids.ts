@@ -15,6 +15,7 @@
  */
 import { createHash } from 'node:crypto'
 import type { Message } from '@earendil-works/pi-ai'
+import { liveHostRuntime } from '../core/fx/host-runtime.ts'
 import { replayToolArguments } from './assistant-parts-codec.ts'
 import { decodeAssistantTurn } from './live-turn-kv-prefix.ts'
 import type { AssistantReasoning, ContextMessage, TurnWireOrigin } from './engine-contracts.ts'
@@ -141,6 +142,7 @@ export function toV9PiMessages(
   messages: readonly ContextMessage[],
   model: ReplayTargetModel,
   originOf: (callId: string) => TurnWireOrigin | undefined,
+  now: () => number = liveHostRuntime.wallNow,
 ): {
   systemPrompt: string
   piMessages: Message[]
@@ -155,7 +157,7 @@ export function toV9PiMessages(
   const callNames = new Map<string, string>()
   /** Raw call id -> the portable id its foreign turn replayed under (its tool result follows the same mapping). */
   const portableIds = new Map<string, string>()
-  const now = Date.now()
+  const stampMs = now()
   let assistantTextPreserved = 0
   let failoverSanitized = 0
   let partsPreserved = 0
@@ -165,7 +167,7 @@ export function toV9PiMessages(
   for (const msg of messages) {
     if (msg.role === 'system') continue
     if (msg.role === 'user') {
-      piMessages.push({ role: 'user', content: msg.content, timestamp: now })
+      piMessages.push({ role: 'user', content: msg.content, timestamp: stampMs })
       continue
     }
     const turn = decodeAssistantTurn(msg)
@@ -211,7 +213,7 @@ export function toV9PiMessages(
         model: originModel,
         usage: ZERO_USAGE,
         stopReason,
-        timestamp: now,
+        timestamp: stampMs,
       })
       continue
     }
@@ -228,7 +230,7 @@ export function toV9PiMessages(
       toolName,
       content: [{ type: 'text', text: msg.content }],
       isError: false,
-      timestamp: now,
+      timestamp: stampMs,
     })
   }
   return {
