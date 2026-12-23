@@ -11,7 +11,13 @@ import { resourceDelta } from '../../scripts/lib/resource-delta.mts'
 import type { FaultPlan } from '../../scripts/lib/synth-llm/types.ts'
 import { createSimTapes, overridesOf, type SimProfile, type SimTapes } from './sim-provider.ts'
 import type { SimRuntime } from './sim-runtime.ts'
-import { COLLECTIONS, type SimScan, type SimScanOptions, simulateScan } from './sim-scan.ts'
+import {
+  assertSound,
+  COLLECTIONS,
+  type SimScan,
+  type SimScanOptions,
+  simulateScan,
+} from './sim-scan.ts'
 import {
   check,
   type ChoiceOverride,
@@ -56,18 +62,7 @@ const measured: SimScan[] = []
 async function scan(options: SimScanOptions): Promise<SimScan> {
   const s = await simulateScan(options)
   measured.push(s)
-  s.runtime.assertClean()
-  const count = (name: string): number => s.counters[name] ?? 0
-  assert.equal(s.confirmedRows.length, count('kernel.confirmed'), 'SQLite rows = kernel verdicts')
-  assert.equal(
-    s.confirmedPersisted,
-    count('kernel.confirmed'),
-    'persisted metric = kernel verdicts',
-  )
-  assert.equal(count('finding.persist_failed'), 0)
-  assert.equal(count('coding_prove.rejected.host_promise_hooks_active'), 0)
-  assert.equal(count('coding_prove.rejected.sandbox_timeout'), 0)
-  assert.ok(s.probesSent > 0, 'the scan reached the target')
+  assertSound(s)
   return s
 }
 

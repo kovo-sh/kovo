@@ -24,7 +24,8 @@ export interface SimTarget {
 const HOST = 'records.kovo-sim.example'
 const ADDRESS: PublicAddress = { address: '93.184.216.34', family: 4 }
 
-const netError = (code: string, detail: string): Error =>
+/** A socket error as Node raises it. */
+export const netError = (code: string, detail: string): Error =>
   Object.assign(new Error(`${code}: ${detail}`), { code })
 
 const headerOf = (headers: Readonly<Record<string, string>>, name: string): string =>

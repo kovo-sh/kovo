@@ -41,6 +41,7 @@ const DST_SCOPE: readonly string[] = [
   'src/server/engine/live-turn-cooldown-wait.ts',
   'src/server/engine/live-turn-driver.ts',
   'src/server/engine/provider-circuit-breaker.ts',
+  'src/server/orchestration/run-fork-prewarm.ts',
   'src/server/orchestration/run-session-judged.ts',
   'src/server/orchestration/run-session.ts',
   'src/server/runtime/llm/llm-concurrency-governor.ts',
@@ -56,6 +57,7 @@ const DST_SCOPE: readonly string[] = [
   'src/server/verify/coding-prove/prove-realm-microtasks.ts',
   'src/server/verify/coding-prove/prove-round-runner.ts',
   'src/server/verify/coding-prove/prove-settlement-clock.ts',
+  'src/server/verify/finding-sink.ts',
 ]
 
 /** Ambient members by the global that owns them. */
