@@ -32,6 +32,7 @@ import type {
 } from '../../runtime/lab/db-row-snapshot.ts'
 import type { BindingObservationClaim } from './prove-binding-ledger.ts'
 import {
+  actorUnresolved,
   boundSnapshotPort,
   norm,
   openDbBracketCursor,
@@ -308,6 +309,11 @@ async function sealOnProbe(
   probe: RecordedProveExchange,
   signal: AbortSignal,
 ): Promise<void> {
+  // CE-2 / CE-8 (the sibling brackets' guard): an actor some span read's live plane cannot pin to one identity row may be
+  // linked to the row unseen, and the sealed span carries the party list only folded into `ownershipDigest`.
+  const planes = [b.pre.value, b.sCreatePost.plane, b.sPreProbe.plane]
+  if (planes.some(plane => actorUnresolved(plane, probe.actorPersona)))
+    return voidSpan(core, state, 'actor_identity_unresolved')
   const port = boundSnapshotPort(core)
   if (port === null) return voidSpan(core, state, 'port_unbound')
   const intent = state.settlementIntent

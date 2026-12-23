@@ -190,7 +190,10 @@ export async function signRoundDbRead(
 export type ReadPlane = Pick<DbSnapshotReadOutcome, 'ownerProofs' | 'unresolvedParties'>
 
 /** The probe's actor has no live identity row (by persona id or canonical alias): its link to the row is unseen. */
-export const actorUnresolved = (plane: ReadPlane, actor: string): boolean =>
+export const actorUnresolved = (
+  plane: Pick<ReadPlane, 'unresolvedParties'>,
+  actor: string,
+): boolean =>
   plane.unresolvedParties.includes(actor) ||
   plane.unresolvedParties.includes(canonicalPersonaId(actor))
 
