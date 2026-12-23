@@ -59,9 +59,16 @@ interface OwnedFixOwner {
 export type OwnedFix =
   | (OwnedFixOwner & { readonly status: 'running' })
   | (OwnedFixOwner & {
-      readonly status: 'merged' | 'enqueued' | 'failed' | 'deferred'
+      readonly status: 'merged' | 'failed' | 'deferred'
       readonly endedAt: string
       readonly detail: string
+    })
+  | (OwnedFixOwner & {
+      readonly status: 'enqueued'
+      readonly endedAt: string
+      readonly detail: string
+      /** The head handed to the train (ci-heal-train-fate.mts reads its ticket back); absent in pre-fix state files. */
+      readonly sha?: string
     })
 
 /** Forward-only: a later start wins; for the same start a settled outcome never reverts to `running`. Pure. */
@@ -135,7 +142,10 @@ export function saveState(paths: HealStatePaths, state: HealState): void {
   writeFileAtomic(paths.stateFile, `${JSON.stringify(state, null, 2)}\n`)
 }
 
-/** Forward-only outcome order: an in-flight attempt yields to any terminal outcome; `merged` / `enqueued` never yield. */
+/**
+ * Forward-only outcome order: an in-flight attempt yields to any terminal outcome; `merged` / `enqueued` never yield.
+ * `enqueued` is only a hand-off: ci-heal-train-fate.mts reads the train ticket back to decide whether it landed.
+ */
 function outcomeRank(outcome: string): number {
   if (outcome === 'merged' || outcome === 'enqueued') return 2
   return outcome === 'dispatching' ? 0 : 1
