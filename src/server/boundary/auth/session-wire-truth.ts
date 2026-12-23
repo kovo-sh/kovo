@@ -249,7 +249,7 @@ export function selectLoginWireTruthBearers(
   targetOrigin: string,
   wireByOrigin: ReadonlyMap<string, Record<string, string>>,
   storage: readonly StorageTokenCandidate[],
-): { primary: string | null; byOrigin: Map<string, string>; storageTokens: string[] } {
+): { primary: string | null; byOrigin: Map<string, string> } {
   const picks = [...selectWireTruthCredential(Object.fromEntries(wireByOrigin), storage).values()]
   const tokenPicks = picks.flatMap(pick => (pick.source === 'wire_session' ? [] : [pick]))
   const byOrigin = new Map(tokenPicks.map(pick => [pick.origin, pick.token] as const))
@@ -257,7 +257,6 @@ export function selectLoginWireTruthBearers(
   return {
     primary: byOrigin.get(targetOrigin) ?? fallback?.token ?? null,
     byOrigin,
-    storageTokens: storage.map(c => c.value),
   }
 }
 
