@@ -44,6 +44,7 @@ declare const hostVerifiedPremiseTag: unique symbol
 declare const nonEmptyStringTag: unique symbol
 declare const wireHitUnboundCandidateTag: unique symbol
 declare const policyCorroboratedVerdictTag: unique symbol
+declare const sourceEvidencedVerdictTag: unique symbol
 declare const statePlaneIdTag: unique symbol
 declare const identityLaneIdTag: unique symbol
 
@@ -173,9 +174,9 @@ export type ConfirmedPremise<K extends string> = { readonly [confirmedPremiseTag
 export type RoleOrderProof<K extends string> = { readonly [roleOrderProofTag]: (kind: K) => K }
 
 /*
- * C111 W1-E three-tier verdict lattice (Tier 1 Proven / Tier 2 Judged / Tier 3 Suspected). Each tier is a distinct
- * nominal brand, so no lower tier is assignable to `KernelConfirmedVerdict` (Tier 1, CI exit 2) and `FindingSink.confirm`
- * never accepts one. The CI exit policy of the two lower tiers is a compile-time literal `0`.
+ * C111 W1-E verdict lattice (Tier 1 Proven / Tier 2 Judged / Tier 3 Source-Evidenced, plus the kernel's Suspected wire
+ * candidate). Each tier is a distinct nominal brand, so no lower tier is assignable to `KernelConfirmedVerdict` (Tier 1,
+ * CI exit 2) and `FindingSink.confirm` never accepts one. The CI exit policy of every lower tier is a compile-time `0`.
  */
 
 /** A string proven non-blank by its minting module. Only `src/server/kernel/causal/wire-effect-witness.ts` mints it. */
@@ -196,13 +197,40 @@ export type WireHitUnboundCandidate = {
 
 /**
  * Tier 2 Judged: a verdict corroborated by declared policy rather than discharged on the wire. CI exit is locked to `0`
- * at compile time and `FindingSink.confirm` never accepts it. Reserved tag: the judged lane has no minter yet.
+ * at compile time and `FindingSink.confirm` never accepts it. Minted only by the Tier 2 host gate
+ * (`src/server/verify/policy-corroboration/verdict.ts#settleTier2Assessment`); the judged store requires it.
  */
-export type PolicyCorroboratedVerdict<T extends { readonly confirmed: boolean }> = Readonly<T> & {
+export type PolicyCorroboratedVerdict<T extends object> = Readonly<T> & {
   readonly [policyCorroboratedVerdictTag]: true
   readonly tier: 'judged'
   readonly ciExitPolicy: 0
 }
+
+/**
+ * Where a Tier 3 Source-Evidenced review started: an agent's `kovo-board lead` (no wire context at all), or a
+ * kernel-rejected, KIS-bound lead Tier 2 never LLM-reviewed (its host-witnessed wire context `W` is always carried).
+ */
+export type SourceEvidenceIntake<W extends object> =
+  | { readonly intakeSource: 'board_lead'; readonly wireWitness: null }
+  | { readonly intakeSource: 'kernel_reject_unreviewed'; readonly wireWitness: Readonly<W> }
+
+/**
+ * Tier 3 Source-Evidenced: a blind Defense-Attorney argued a defect over source spans the host re-read at the pinned
+ * intake commit. Explicitly NOT wire proof (`wireProven: false`), never runtime-confirmed, never counted as confirmed,
+ * CI exit locked to `0`, and it carries no `confirmed` verdict at all, so it is unassignable to `KernelConfirmedVerdict`
+ * (Tier 1) and `PolicyCorroboratedVerdict` (Tier 2). Minted only by
+ * `src/server/verify/source-evidence/verdict.ts#settleSourceEvidencedVerdict`.
+ */
+export type SourceEvidencedVerdict<T extends object, W extends object> = Readonly<T> &
+  SourceEvidenceIntake<W> & {
+    readonly [sourceEvidencedVerdictTag]: true
+    readonly tier: 'source_evidenced'
+    readonly wireProven: false
+    readonly runtimeConfirmed: false
+    readonly countsTowardConfirmed: false
+    readonly ciExitPolicy: 0
+    readonly confirmed?: never
+  }
 
 /**
  * A role / tenancy premise the host verified on the wire (value-less, invariant in the premise kind `K`). Reserved tag:

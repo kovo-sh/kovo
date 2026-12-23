@@ -71,7 +71,8 @@
     "src/server/verify/coding-prove/prove-wire-diff.ts::PUBLIC_ANCHOR_PIVOT",
     "src/server/verify/inline/role-premise-projection.ts::buildHostRolePremisesFromPolicy",
     "src/server/verify/inline/role-premise-projection.ts::canonicalizePremiseOpKey",
-    "src/server/verify/inline/role-premise-projection.ts::routeHintParts"
+    "src/server/verify/inline/role-premise-projection.ts::routeHintParts",
+    "src/server/verify/source-evidence/verdict.ts::settleSourceEvidencedVerdict"
   ],
   "ticketedAdditions": [
     {
@@ -259,6 +260,12 @@
       "owner": "djbl-s4-delete-audit-syntax",
       "ticket": "djbl-s5-retire-static-role-premise-projection",
       "expires": "2027-01-17"
+    },
+    {
+      "key": "src/server/verify/source-evidence/verdict.ts::settleSourceEvidencedVerdict",
+      "owner": "t3-s1-adts-db-firewalls",
+      "ticket": "t3-s2-source-reviewer-pass",
+      "expires": "2027-01-31"
     }
   ]
 }

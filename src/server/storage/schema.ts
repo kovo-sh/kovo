@@ -14,6 +14,7 @@ import type { DeclarativeReplaySpec } from '../../replay-spec.ts'
 import type { SecretMatch } from '../redact.ts'
 import type { EnvironmentMode } from '../core/scope/policy.ts'
 import { brokerExchangeAttributionColumns } from './broker-exchange-attribution.ts'
+import { defineSourceEvidencedFindingsTable } from './schema-source-evidence.ts'
 
 export const workspaces = sqliteTable('workspaces', {
   id: text('id').primaryKey().notNull(),
@@ -728,6 +729,9 @@ export const boardMessages = sqliteTable('board_messages', {
   sourceOrigins: text('source_origins', { mode: 'json' }).$type<string[]>().notNull(),
   tainted: integer('tainted', { mode: 'boolean' }).default(false).notNull(),
   createdAt: integer('created_at').notNull(),
+  // The structured source-lead columns (`source`, `area`, `route`, `oracle`, `raw_body`) are lazy runtime columns
+  // (`store-facade-migrations-core.ts#BOARD_MESSAGE_SOURCE_LEAD_COLUMNS`), deliberately not declared here: a Drizzle
+  // select names every declared column, so declaring them would break reads of a read-only pre-upgrade store.
 }, table => [
   uniqueIndex('board_messages_run_seq').on(table.runId, table.seq),
   index('board_messages_run_tainted').on(table.runId, table.tainted, table.seq),
@@ -944,3 +948,6 @@ export const policyCorroboratedAssessments = sqliteTable('policy_corroborated_as
 }, table => [
   uniqueIndex('policy_corroborated_assessments_lead').on(table.runId, table.leadId),
 ])
+
+/** Tier 3 Source-Evidenced findings (`schema-source-evidence.ts`), cascading from `runs`. */
+export const sourceEvidencedFindings = defineSourceEvidencedFindingsTable(() => runs.id)

@@ -102,8 +102,13 @@
       "ciExitPolicy": 0
     },
     "PolicyCorroboratedVerdict": {
-      "ownerFile": "src/server/kernel/spi.ts",
+      "ownerFile": "src/server/verify/policy-corroboration/verdict.ts",
       "tier": "judged",
+      "ciExitPolicy": 0
+    },
+    "SourceEvidencedVerdict": {
+      "ownerFile": "src/server/verify/source-evidence/verdict.ts",
+      "tier": "source_evidenced",
       "ciExitPolicy": 0
     },
     "HostVerifiedPremise": {

@@ -6,18 +6,22 @@ import {
   promotedFindingColumnSql,
   promotedFindingDriftSql,
 } from '../core/dedup/finding-codec.ts'
+import { assertNever } from '../../shared/run-status.ts'
 import { validateCitingColumnsAgainstTables } from '../evidence-citations.ts'
 import * as tables from './schema.ts'
+import { SOURCE_EVIDENCED_FINDINGS_TABLE } from './schema-source-evidence.ts'
+import { BOARD_MESSAGE_SOURCE_LEAD_COLUMNS } from './store-facade-migrations-core.ts'
 import type { MigrationContext } from './store-session.ts'
 
 // Store schema helpers moved verbatim from `src/server/store.ts` (facade re-wires them).
 
 /**
- * Runtime columns added lazily by `RunsRepository` (`ensureDeclinedOriginsColumn`, `ensureRunLabelColumn`).
- * Allowed by `Store.verifySchema()` on reopened DBs so existing user data dirs remain valid without
- * relaxing drift detection on any unexpected column.
+ * Runtime columns outside the Drizzle tables: added lazily by `RunsRepository` (`ensureDeclinedOriginsColumn`,
+ * `ensureRunLabelColumn`), or additively on every writable open (`board_messages` source-lead columns, read and written
+ * by raw SQL so a pre-upgrade store without them still reads). Allowed by `Store.verifySchema()` on reopened DBs so
+ * existing user data dirs remain valid without relaxing drift detection on any unexpected column.
  */
-const ALLOWED_LAZY_RUNTIME_COLUMNS: Readonly<Record<string, Readonly<Record<string, true>>>> = {
+export const ALLOWED_LAZY_RUNTIME_COLUMNS: Readonly<Record<string, Readonly<Record<string, true>>>> = {
   runs: { declined_origins: true, label: true },
   approval_requests: {
     original_judge_decision: true,
@@ -25,7 +29,21 @@ const ALLOWED_LAZY_RUNTIME_COLUMNS: Readonly<Record<string, Readonly<Record<stri
     host_floor: true,
     fail_safe_reason: true,
   },
+  board_messages: Object.fromEntries(
+    BOARD_MESSAGE_SOURCE_LEAD_COLUMNS.map(([column]) => [column, true] as const),
+  ),
 }
+
+/**
+ * How the live schema reached `verifyStoreSchema`. `migrated`: a writable open ran every ordered migration and
+ * `applyAdditiveStoreTables`, so every Drizzle table must exist. `read_only_snapshot`: `kovo inspect` opened a store it
+ * must never write, possibly last opened by an older kovo, so an additive table that older kovo never created may be
+ * absent (its repository reads it as empty); every table that IS present is still verified column by column.
+ */
+export type StoreSchemaOpen = 'migrated' | 'read_only_snapshot'
+
+/** Additive tables a pre-upgrade read-only snapshot may lack (their repositories read an absent table as empty). */
+const READ_ONLY_ADDITIVE_TABLES: ReadonlySet<string> = new Set([SOURCE_EVIDENCED_FINDINGS_TABLE])
 
 /** Typed fail-closed refusal: the confirmation-evidence / promoted-sync triggers require SQLite JSON1. */
 export class SqliteJson1UnavailableError extends Error {
@@ -101,6 +119,17 @@ export function repairStalePromotedFindingSync(ctx: MigrationContext): boolean {
   return true
 }
 
+function tolerateMissingTable(open: StoreSchemaOpen, table: string): boolean {
+  switch (open) {
+    case 'migrated':
+      return false
+    case 'read_only_snapshot':
+      return READ_ONLY_ADDITIVE_TABLES.has(table)
+    default:
+      return assertNever(open, 'StoreSchemaOpen')
+  }
+}
+
 function getDrizzleSchemaTables(): Array<ReturnType<typeof getTableConfig>> {
   const results: Array<ReturnType<typeof getTableConfig>> = []
   for (const value of Object.values(tables)) {
@@ -126,7 +155,7 @@ function getDrizzleSchemaTables(): Array<ReturnType<typeof getTableConfig>> {
  * Fail-closed schema verification comparing live SQLite `PRAGMA table_info(...)` against every
  * Drizzle table in `src/server/schema.ts` plus the shared `CITING_COLUMNS` registry.
  */
-export function verifyStoreSchema(client: DatabaseSync): void {
+export function verifyStoreSchema(client: DatabaseSync, open: StoreSchemaOpen): void {
   const schemaTables = getDrizzleSchemaTables()
   const drift: string[] = []
 
@@ -137,7 +166,7 @@ export function verifyStoreSchema(client: DatabaseSync): void {
       pk: number
     }>
     if (rows.length === 0) {
-      drift.push(`missing table "${config.name}"`)
+      if (!tolerateMissingTable(open, config.name)) drift.push(`missing table "${config.name}"`)
       continue
     }
     const sqliteByName = new Map(rows.map(r => [r.name, r]))

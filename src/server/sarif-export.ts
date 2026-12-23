@@ -277,7 +277,10 @@ export function buildSarifLog(input: SarifBuildInput): SarifLog {
             tier1Proved: confirmedCount,
             tier15Judged: judgedLeadIds.size,
             tier2RuntimeEvidenced,
+            // No reviewed Tier 3 row reaches SARIF yet, and every stored lead is still user-facing.
+            tier3SourceEvidenced: 0,
             tier3Unverified: unverifiedLeads.length + liveStoredLeads.length - tier2RuntimeEvidenced,
+            internalInvestigationLeads: 0,
           } satisfies ExportedTierCounts,
           ...(leadExport.kind === 'review_rows'
             ? { unverifiedLeadsIncluded: true, storedVerificationLeadsIncluded: storedLeadsIncluded }

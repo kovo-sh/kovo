@@ -1,12 +1,14 @@
 /**
  * c111 Tier 2 **Judged** store: one advisory row per `(runId, leadId)` for an open Tier 3 lead the single blind
- * Defense-Attorney corroborated over host-attested source spans. Rows are written ONLY from a `judged` assessment (the
- * input type pins `tier: 'judged'` / `ciExitPolicy: 0`), never touch `findings` or `verification_leads`, never count
- * as confirmed, and never change a CI exit code. Exposed on the `Store` facade.
+ * Defense-Attorney corroborated over host-attested source spans. Rows are written ONLY from a `judged` assessment the
+ * Tier 2 host gate minted (the input is the branded `PolicyCorroboratedVerdict`, so a structural `{ tier: 'judged' }`
+ * literal or a Tier 3 `SourceEvidencedVerdict` is a `tsc` error), never touch `findings` or `verification_leads`, never
+ * count as confirmed, and never change a CI exit code. Exposed on the `Store` facade.
  */
 import { randomUUID } from 'node:crypto'
 import { and, asc, eq } from 'drizzle-orm'
 import { JUDGED_EXPORTED_TIER } from '../../../lead.ts'
+import type { PolicyCorroboratedVerdict } from '../../../shared/brands.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import { policyCorroboratedAssessments } from '../schema.ts'
 import { InvariantError } from '../store-session.ts'
@@ -23,15 +25,16 @@ export interface StoredCitedSpan {
   readonly spanSha256: string
 }
 
-/** The judged assessment the host gate minted (structurally `verify/policy-corroboration/verdict.ts#JudgedAssessment`). */
-export interface JudgedAssessmentRecord {
-  readonly tier: 'judged'
-  readonly ciExitPolicy: 0
+/** The persisted facts of a judged assessment (a structural subset of `verify/policy-corroboration/verdict.ts`). */
+interface JudgedAssessmentRecordFacts {
   readonly label: 'EXPLICIT_RESTRICTION_VIOLATED'
   readonly steelmanDefense: string
   readonly citedSpans: readonly StoredCitedSpan[]
   readonly packetSha256: string
 }
+
+/** The judged assessment the Tier 2 host gate minted: only its brand (`tier: 'judged'`, CI exit `0`) is accepted. */
+export type JudgedAssessmentRecord = PolicyCorroboratedVerdict<JudgedAssessmentRecordFacts>
 
 /** The open Tier 3 lead a judged assessment corroborates. */
 export interface CorroboratedLeadRef {

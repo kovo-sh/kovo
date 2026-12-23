@@ -272,7 +272,10 @@ export function buildUnverifiedLeadsDocument(
     tierCounts: {
       tier15Judged: judgedAssessments.length,
       tier2RuntimeEvidenced: countTier(leads, 'tier_2_runtime_evidenced'),
+      // No reviewed Tier 3 row reaches this projection yet, and every stored lead is still user-facing.
+      tier3SourceEvidenced: 0,
       tier3Unverified: countTier(leads, 'tier_3_unverified'),
+      internalInvestigationLeads: 0,
     },
     judgedAssessments,
     unverifiedLeadsCount: leads.length,
