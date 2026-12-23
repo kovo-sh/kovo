@@ -136,6 +136,7 @@ function deps(counters: Map<string, number>, archive?: { scratchDir: string; run
     onCounter: (name: string, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
     reasonCodeOf: (err: unknown) => (err instanceof ExploreStateError ? err.reasonCode : undefined),
     errorClassOf: () => 'script_error' as const,
+    cancel: null,
     ...(archive ? { archive: { ...archive, shared: sharedOf(archive.scratchDir) } } : {}),
   }
 }

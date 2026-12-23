@@ -63,17 +63,19 @@ const OVERVIEW_OPTIONS = {
 
 /**
  * Build the graph of `repoRoot` into `sharedDir`, then its summary. Never rejects: a failed build is counted, leaves no
- * summary and records its cause for the workers. What a published graph is missing is counted per reason.
+ * summary and records its cause for the workers. What a published graph is missing is counted per reason. An aborted
+ * `signal` (the run is closing) ends the build promptly, counted `build_aborted`.
  */
 export async function stageCodeGraph(
   repoRoot: string,
   sharedDir: string,
   bump: (name: string, delta?: number) => void,
+  signal: AbortSignal,
 ): Promise<void> {
   const dbPath = join(sharedDir, CODE_GRAPH_DB_FILE)
   try {
     writeBuildMark(sharedDir, { kind: 'pending' })
-    const stats = await buildCodeGraph(repoRoot, dbPath)
+    const stats = await buildCodeGraph(repoRoot, dbPath, signal)
     chmodSync(dbPath, CODE_GRAPH_DB_MODE)
     const overview = runCodeGraphQuery(dbPath, ['overview'], OVERVIEW_OPTIONS)
     if (overview.code !== 0)
@@ -95,9 +97,12 @@ export async function stageCodeGraph(
     if (stats.parseErrorFiles > 0)
       bump('surface.code_graph.parse_error_files', stats.parseErrorFiles)
   } catch (err) {
-    const code = (err as NodeJS.ErrnoException | null)?.code
-    bump('surface.code_graph.build_failed')
-    if (typeof code === 'string') bump(`surface.code_graph.build_failed.${code}`)
+    if (signal.aborted) bump('surface.code_graph.build_aborted')
+    else {
+      const code = (err as NodeJS.ErrnoException | null)?.code
+      bump('surface.code_graph.build_failed')
+      if (typeof code === 'string') bump(`surface.code_graph.build_failed.${code}`)
+    }
     try {
       writeBuildMark(sharedDir, { kind: 'failed', reason: codeGraphFailureReason(err) })
     } catch {

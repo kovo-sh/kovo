@@ -295,7 +295,7 @@ function scenarioGraph(): Promise<string> {
     writeFileSync(join(repo, path), text)
   }
   const db = join(root, 'graph.sqlite')
-  graphDb = buildCodeGraph(repo, db).then(() => db)
+  graphDb = buildCodeGraph(repo, db, null).then(() => db)
   return graphDb
 }
 
