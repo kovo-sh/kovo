@@ -222,7 +222,7 @@ test('shell decoder: the plain-text --prove verdict decodes to a structured refu
       ],
     }).results[0]!
   const rejected = decode(
-    'exit=1\nREJECTED [setup_gap] canary_absent tenancy_canary r2\nwhy: stage probe reason canary_absent\n',
+    'exit=1\nREJECTED [kernel_open] canary_absent tenancy_canary r2\nwhy: stage probe reason canary_absent\n',
   )
   assert.equal(rejected.toolName, SHELL_PROVE_TOOL)
   assert.deepEqual(
@@ -232,7 +232,7 @@ test('shell decoder: the plain-text --prove verdict decodes to a structured refu
       rejected.json?.failedStage,
       rejected.json?.disposition,
     ],
-    [false, 'canary_absent', 'probe', 'setup_gap'],
+    [false, 'canary_absent', 'probe', 'kernel_open'],
   )
   const confirmed = decode('exit=0\nCONFIRMED tenancy_canary r2\nreceipt: rcpt_1\n')
   assert.equal(confirmed.verified, true)

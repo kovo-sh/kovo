@@ -75,7 +75,9 @@ export interface RejectClassCount {
 /** Settled non-confirmed proves by disposition (`proveDispositionOf`): the footer's `reject_split(...)`. */
 export interface RejectSplit {
   readonly notApplicable: number
-  readonly gap: number
+  readonly noRound: number
+  readonly hostUnarmed: number
+  readonly kernelOpen: number
   readonly transient: number
 }
 
@@ -96,7 +98,13 @@ export interface ProveRejectAttempt {
  */
 export class ProveRejectTally {
   private readonly counts = new Map<string, number>()
-  private readonly split = { notApplicable: 0, gap: 0, transient: 0 }
+  private readonly split = {
+    notApplicable: 0,
+    noRound: 0,
+    hostUnarmed: 0,
+    kernelOpen: 0,
+    transient: 0,
+  }
 
   settle(outcome: ProofScriptOutcome, attempt: ProveRejectAttempt): void {
     if (outcome.confirmed) return
@@ -104,14 +112,20 @@ export class ProveRejectTally {
     const { reasonCode } = disposition
     if (reasonCode !== null) this.counts.set(reasonCode, (this.counts.get(reasonCode) ?? 0) + 1)
     switch (disposition.kind) {
-      // unreachable: a `confirmed` outcome returned above (a receipt-less one classifies as a setup gap)
+      // unreachable: a `confirmed` outcome returned above (a receipt-less one classifies as `host_unarmed`)
       case 'confirmed':
         return
       case 'not_applicable':
         this.split.notApplicable += 1
         break
-      case 'setup_gap':
-        this.split.gap += 1
+      case 'no_round':
+        this.split.noRound += 1
+        break
+      case 'host_unarmed':
+        this.split.hostUnarmed += 1
+        break
+      case 'kernel_open':
+        this.split.kernelOpen += 1
         break
       case 'transient':
         this.split.transient += 1
@@ -260,7 +274,7 @@ const counted = (key: RootFooterKey, n: number): RootFooterSegment[] =>
 function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
   const { forbidden: s, rejectSplit: r } = f
   const pct = s.sends > 0 ? Math.round((100 * s.forbidden) / s.sends) : 0
-  const rejects = r.notApplicable + r.gap + r.transient
+  const rejects = r.notApplicable + r.noRound + r.hostUnarmed + r.kernelOpen + r.transient
   const { inspected, total, dirsTouched, dirsTotal } = f.sourceModules
   return [
     { key: 'left', text: renderRunway(f) },
@@ -279,7 +293,9 @@ function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
       : [
           {
             key: 'reject_split' as const,
-            text: `reject_split(not_applicable=${r.notApplicable} gap=${r.gap} transient=${r.transient})`,
+            text:
+              `reject_split(not_applicable=${r.notApplicable} no_round=${r.noRound} ` +
+              `host_unarmed=${r.hostUnarmed} kernel_open=${r.kernelOpen} transient=${r.transient})`,
           },
         ]),
     ...(s.forbidden > 0 && s.sends > 0

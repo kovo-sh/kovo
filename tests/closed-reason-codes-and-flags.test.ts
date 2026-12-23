@@ -55,7 +55,9 @@ describe('closed RejectReasonCode union', () => {
   test("'open'-classified host codes never settle an obligation; settled codes still do", () => {
     for (const code of REJECT_REASON_CODES) {
       const got = classifyProveOutcome({ confirmed: false, reasonCode: code })
-      assert.equal(got, REASON_CLASS[code], code)
+      const cls = REASON_CLASS[code]
+      // `host_unarmed` only splits the gap telemetry: its obligation outcome stays `open`.
+      assert.equal(got, cls === 'host_unarmed' ? 'open' : cls, code)
     }
     assert.equal(classifyProveOutcome({ confirmed: false, reasonCode: 'not_a_known_code' }), 'open')
   })

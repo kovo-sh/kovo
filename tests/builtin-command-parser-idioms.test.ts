@@ -189,7 +189,7 @@ describe('kovo-run --prove argv (shared builtin table, no --compact dual path)',
       stdin: 'return 1\n',
     })
     const seen: string[][] = []
-    const reply = 'REJECTED [setup_gap] x tenancy/m r1'
+    const reply = 'REJECTED [kernel_open] x tenancy/m r1'
     assert.deepEqual(await bash(command, handlers(reply, seen)), { exitCode: 1, text: reply })
     const relayed = await dispatchCodingSwarmBuiltin(
       'kovo-run',

@@ -296,7 +296,7 @@ describe('tenancy premise gaps stay open', () => {
           reasonCode: code,
         },
       )
-      assert.equal(d.kind, 'setup_gap', code)
+      assert.equal(d.kind, 'kernel_open', code)
       assert.equal(settlesOperation(d), false, code)
     }
   })

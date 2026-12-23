@@ -134,7 +134,9 @@ describe('(1) untrimmed, token-wide caret code frame', () => {
 const KINDS: Readonly<Record<ProveDispositionKind, true>> = {
   confirmed: true,
   not_applicable: true,
-  setup_gap: true,
+  no_round: true,
+  host_unarmed: true,
+  kernel_open: true,
   transient: true,
 }
 
@@ -163,13 +165,13 @@ describe('(2) header grammar round trip', () => {
     }
     assert.equal(
       formatProveHeader({
-        kind: 'setup_gap',
+        kind: 'host_unarmed',
         reasonCode: 'script_error',
         oracle: 'intra_tenant_rbac',
         mode: 'role_write',
         round: 2,
       }),
-      'REJECTED [setup_gap] script_error intra_tenant_rbac/role_write r2',
+      'REJECTED [host_unarmed] script_error intra_tenant_rbac/role_write r2',
     )
     assert.equal(
       formatProveHeader({ kind: 'confirmed', oracle: 'idor', mode: null, round: 2 }),
@@ -183,9 +185,9 @@ describe('(2) header grammar round trip', () => {
       'CONFIRMED idor r3',
       'REJECTED [confirmed] x idor r1',
       'REJECTED [CLEAN_TWIN_ENFORCED] x idor r1',
-      'REJECTED setup_gap x idor r1',
-      'REJECTED [setup_gap] x idor/ r1',
-      'REJECTED [setup_gap]  idor r1',
+      'REJECTED kernel_open x idor r1',
+      'REJECTED [kernel_open] x idor/ r1',
+      'REJECTED [kernel_open]  idor r1',
     ])
       assert.equal(parseProveHeader(bad), null, bad)
     const route = { oracle: 'idor', mode: null, round: 1 } as const

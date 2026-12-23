@@ -54,7 +54,9 @@ export class ProveThrashTally {
         this.confirmed.add(d.operationKey)
         return
       case 'not_applicable':
-      case 'setup_gap':
+      case 'no_round':
+      case 'host_unarmed':
+      case 'kernel_open':
       case 'transient':
         this.nonConfirming.set(d.operationKey, (this.nonConfirming.get(d.operationKey) ?? 0) + 1)
         return

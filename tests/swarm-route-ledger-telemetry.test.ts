@@ -156,7 +156,7 @@ describe('(a) refused or gap-ended writes stay unprobed', () => {
     ledger.seedDeclaredRoutes([declared('DELETE', '/api/notes/{noteId}')])
     round('r1', [ex('alice', 'DELETE', '/api/notes/1', 403)])
     const write = 'DELETE /api/notes/1'
-    assert.equal(settle(ledger, write, 'no_isolated_id'), 'setup_gap')
+    assert.equal(settle(ledger, write, 'no_isolated_id'), 'host_unarmed')
     settle(ledger, write, 'enforced_control')
     assert.deepEqual(ledger.probeCoverage().unprobedRoutes, ['DELETE /api/notes/{noteId}'])
     assert.deepEqual(ledger.unprobedRouteFamilies(), ['/api/notes'])

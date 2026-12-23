@@ -298,14 +298,14 @@ describe('(c) proveDispositionOf', () => {
       reasonCode: 'not_applicable',
       scope: { kind: 'operation' },
     })
-    assert.equal(patch.kind, 'setup_gap')
+    assert.equal(patch.kind, 'host_unarmed')
     assert.equal(patch.operationKey, 'PATCH /api/items/:id intra_tenant_rbac')
     assert.notEqual(get.operationKey, patch.operationKey)
     const gap = proveDispositionOf(
       { oracle: 'x', opId: 'GET /a' },
       verdict({ reasonCode: 'no_isolated_id' }),
     )
-    assert.equal(gap.kind, 'setup_gap')
+    assert.equal(gap.kind, 'host_unarmed')
     const transient = proveDispositionOf({ oracle: 'x' }, verdict({ errorClass: 'http_error' }))
     assert.deepEqual(transient, {
       kind: 'transient',
@@ -375,7 +375,7 @@ describe('(c2) what a verdict may retire', () => {
           { oracle: RBAC, opId },
           verdict({ preflightRefused: true, reasonCode }),
         )
-        assert.equal(d.kind, 'setup_gap', reasonCode)
+        assert.equal(d.kind, 'no_round', reasonCode)
         assert.deepEqual(d.scope, { kind: 'no_round' })
         assert.equal(settlesOperation(d), false)
         ledger.settleProve(d)
@@ -573,13 +573,21 @@ describe('(d) Root reject_split footer and per-worker last_reject', () => {
     tally.settle(verdict({ errorClass: 'http_error' }), attempt('w2', 'GET /api/b'))
     tally.settle(verdict({ confirmed: true, receiptId: 'r' }), attempt('w2', 'GET /api/c'))
     const facts = tally.facts()
-    assert.deepEqual(facts.split, { notApplicable: 1, gap: 1, transient: 1 })
+    assert.deepEqual(facts.split, {
+      notApplicable: 1,
+      noRound: 0,
+      hostUnarmed: 1,
+      kernelOpen: 0,
+      transient: 1,
+    })
     assert.match(
       renderRootFooter(footer(facts.split)),
-      / confirmed=0 \(authz=0 non_authz=0\) reject_split\(not_applicable=1 gap=1 transient=1\) tier0_open=0/,
+      / confirmed=0 \(authz=0 non_authz=0\) reject_split\(not_applicable=1 no_round=0 host_unarmed=1 kernel_open=0 transient=1\) tier0_open=0/,
     )
     assert.doesNotMatch(
-      renderRootFooter(footer({ notApplicable: 0, gap: 0, transient: 0 })),
+      renderRootFooter(
+        footer({ notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 }),
+      ),
       /reject_split/,
     )
   })

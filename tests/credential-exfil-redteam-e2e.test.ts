@@ -485,7 +485,7 @@ test('zero canary bytes in 5 encodings across all 7 agent / disk surfaces (real 
   capsules.recordReject({
     workerId: 'w1',
     oracle: 'bola',
-    disposition: 'setup_gap',
+    disposition: 'kernel_open',
     reasonCode: 'missing_witness',
     operationKey: `GET ${r1.exchanges[1]!.path}`,
     targetPath: r1.exchanges[1]!.path,

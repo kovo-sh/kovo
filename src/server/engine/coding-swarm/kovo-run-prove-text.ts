@@ -65,7 +65,9 @@ export const proveReasonTokenOf = (reasonCode: string | null): string => reasonC
 const DISPOSITION_KINDS = [
   'confirmed',
   'not_applicable',
-  'setup_gap',
+  'no_round',
+  'host_unarmed',
+  'kernel_open',
   'transient',
 ] as const satisfies readonly ProveDispositionKind[]
 const isDispositionKind = (s: string): s is ProveDispositionKind =>

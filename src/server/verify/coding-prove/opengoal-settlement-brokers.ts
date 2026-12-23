@@ -1,7 +1,7 @@
 /**
  * Live `OpenGoal` settlement brokers (`layer: verify`; host sends only, the untouched kernel re-judges every transcript
- * through the caller's `rejudge`). Each broker re-sends the round's ONE tagged probe at most once per round (shared
- * round-scoped guard, so the tactic loop's termination stays structural): probe1 stays in the round ledger untagged
+ * through the caller's `rejudge`). A broker that re-sends the round's ONE tagged probe does so at most once per round
+ * (one round-scoped guard shared by all of them, so the tactic loop's termination stays structural): probe1 stays in the round ledger untagged
  * (an earlier write the kernel still sees, e.g. as an `otherWrites` intruder of any window it lands in) and probe2 rides
  * the round's own probe-hop pipeline, so every pre-probe host arm (CONTROL_FIRST: the credential-free anonymous replay,
  * the third-tenant peer control, the post-control re-read) is sent exactly as for a script probe hop, in strict host
@@ -19,23 +19,46 @@
  *     re-sent only when the role-denial ledger gained a witness of the probe persona since the settlement began (the
  *     settlement's own dominance-pair / pre-probe witness brokers minted it AFTER probe1); a write probe is never
  *     re-sent (never double-mutating).
+ *   - `thirdTenantControl` (`NeedThirdTenantControl`): the round's safe-read probe replayed as a third-tenant principal
+ *     (`armForeignTenantPeerControl`: neither the owner's nor the prober's tenant, by host persona custody). No such
+ *     persona, a control already recorded, an unsafe probe or a SERVED peer (the object is no tenant boundary) sends
+ *     nothing more.
+ *   - `peerOwnTwin` (`NeedPeerOwnTwin`): the denied third-tenant peer's own-object read of the probe's operation, on the
+ *     denied control's own header plane, so its denial reads as an object boundary and never as a missing capability.
+ *     The own object is a wire fact only: one the peer was already served on that operation, else the same-origin
+ *     `Location` of its own served create; neither sends nothing.
+ *   - `secondMetamorphicPair` (`NeedSecondMetamorphicPair`): the round's one safe-read `control` then its probe, re-sent
+ *     as a fresh pair; a pair that does not reproduce the first pair's statuses is undone (an unstable target).
+ *   - `freshPersistenceRead` (`NeedFreshPersistenceRead`): the owner's anchor read re-sent after a served write probe as
+ *     the round's ONE `afterRead`; the write itself is never re-sent.
  */
 import { isReplaySafeReadMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import type { OpenGoal, SettlementBrokers, TacticDischarge } from './opengoal-tactic-engine.ts'
+import {
+  armForeignTenantPeerControl,
+  type ForeignPeerReplayPort,
+} from './prove-causal-arm-broker.ts'
 import { probeDeltaMint } from './prove-causal-authz-settlement.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
 import { roundMintApi } from './prove-host-mints.ts'
 import type { ProveRoleWitnessPort } from './prove-host-ports.ts'
 import { ledgerWitnessesOf } from './prove-rbac-premise-query.ts'
+import { custodiedCreatedLocation } from './prove-redirect-create.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
 import type { RoundState } from './prove-round-state.ts'
 import type { ProveHttpRequest } from './prove-sandbox-api.ts'
+import { proveOperationKeyOf } from './prove-tenant-choreography.ts'
 import { recordedProbeIntentOf } from './prove-universal-intent.ts'
 import { replayProveWireBody, retagRecordedExchange } from './prove-wire-body.ts'
-import { ownerReadAnchorOf } from './support/prove-armer-helpers.ts'
+import {
+  foreignPeerReplayPort,
+  isReplayableReadProbe,
+  liveTenantOf,
+  ownerReadAnchorOf,
+} from './support/prove-armer-helpers.ts'
 
 /** The host seams the brokers send through (production: {@link liveSettlementBrokerPorts}). */
 export interface SettlementBrokerPorts {
@@ -44,6 +67,8 @@ export interface SettlementBrokerPorts {
   /** One fresh host delta mint (a slug `mutationCanary`): its self-substituting handle. */
   readonly mintDelta: () => string
   readonly roleWitnesses: ProveRoleWitnessPort
+  /** The host persona custody and the credential-swapping replay of a recorded request as another persona. */
+  readonly peerReplay: ForeignPeerReplayPort
   readonly onCounter: (name: string) => void
 }
 
@@ -69,6 +94,7 @@ export function liveSettlementBrokerPorts(
       return handle
     },
     roleWitnesses: core.roleWitnesses,
+    peerReplay: foreignPeerReplayPort(core, state),
     onCounter: name => core.onCounter?.(name),
   }
 }
@@ -115,7 +141,7 @@ function untag(state: RoundState, ex: RecordedProveExchange): () => void {
  * Any thrown send or named miss undoes every retag and untags every hop this call recorded (the round's prior slot
  * assignment stands), counted and surfaced as `unavailable`, never thrown.
  */
-async function rebracket(
+async function hostSends(
   state: RoundState,
   ports: SettlementBrokerPorts,
   tactic: string,
@@ -124,7 +150,6 @@ async function rebracket(
     untagged: (ex: RecordedProveExchange) => void,
   ) => Promise<string | null>,
 ): Promise<TacticDischarge> {
-  RESENT.add(state)
   const undo: (() => void)[] = []
   const recorded: RecordedProveExchange[] = []
   const send = async (persona: string, req: ProveHttpRequest) => {
@@ -148,6 +173,12 @@ async function rebracket(
   }
   ports.onCounter(`${COUNTER}.${tactic}.resent`)
   return { kind: 'sent' }
+}
+
+/** {@link hostSends} of a broker that re-sends the round's probe: spends the round's one probe re-send. */
+function rebracket(...args: Parameters<typeof hostSends>): Promise<TacticDischarge> {
+  RESENT.add(args[0])
+  return hostSends(...args)
 }
 
 /** The script's raw request of a recorded exchange (handles unresolved: the hop pipeline re-resolves them). */
@@ -233,6 +264,132 @@ function roleDominanceWitnessOf(
   }
 }
 
+/** The third-tenant control broker (module doc). */
+function thirdTenantControlOf(state: RoundState, ports: SettlementBrokerPorts) {
+  return async (_goal: OpenGoal): Promise<TacticDischarge> => {
+    const probe = taggedProbeOf(state)
+    if (probe === null) return unavailable('probe_unbound')
+    const anchor = ownerReadAnchorOf(state.exchanges, probe.actorPersona)
+    if (anchor.kind === 'none' && anchor.reason !== 'baseline_missing')
+      return unavailable(`owner_anchor_${anchor.reason}`)
+    const { owner } = anchor
+    const ownerTenantId = liveTenantOf(ports.peerReplay.personaMap, owner)
+    const first = state.exchanges.find(e => e.actorPersona === owner && e.roleTag !== undefined)
+    if (ownerTenantId === null || first === undefined) return unavailable('owner_tenant_unattested')
+    const armed = await armForeignTenantPeerControl(ports.peerReplay, {
+      ownerTenantId,
+      proberPersona: probe.actorPersona,
+      probe,
+      anchorSeq: first.seq,
+      recorded: state.exchanges,
+    })
+    if (!armed.ok) return unavailable(armed.reason)
+    if (armed.source === 'recorded') return unavailable('peer_control_already_recorded')
+    ports.onCounter(`${COUNTER}.NeedThirdTenantControl.resent`)
+    return { kind: 'sent' }
+  }
+}
+
+/** The raw URL of an object `peer` holds on `probe`'s operation, by wire facts only (`null`: none recorded). */
+function peerOwnUrlOf(
+  state: RoundState,
+  probe: RecordedProveExchange,
+  peer: string,
+): string | null {
+  const operation = proveOperationKeyOf(probe)
+  const byPeer = state.exchanges.filter(
+    e => e.actorPersona === peer && e.origin === probe.origin && isHttp2xx(e.status),
+  )
+  const served = byPeer.findLast(
+    e =>
+      isReplayableReadProbe(e) &&
+      e.pathAndQuery !== probe.pathAndQuery &&
+      proveOperationKeyOf(e) === operation,
+  )
+  if (served !== undefined) return served.rawRequestUrl
+  const create = byPeer.findLast(e => isStateChangingMethod(e.method))
+  return create === undefined ? null : (custodiedCreatedLocation(create)?.target.href ?? null)
+}
+
+/** The peer own-object twin broker (module doc). */
+function peerOwnTwinOf(state: RoundState, ports: SettlementBrokerPorts) {
+  return async (_goal: OpenGoal): Promise<TacticDischarge> => {
+    const probe = taggedProbeOf(state)
+    if (probe === null) return unavailable('probe_unbound')
+    if (!isReplayableReadProbe(probe)) return unavailable('write_probe_has_no_read_twin')
+    const denied = state.exchanges.findLast(e => {
+      const tenant = liveTenantOf(ports.peerReplay.personaMap, e.actorPersona)
+      return (
+        e.roleTag === 'control' &&
+        tenant !== null &&
+        tenant !== probe.actorTenant &&
+        e.method === probe.method &&
+        e.origin === probe.origin &&
+        e.pathAndQuery === probe.pathAndQuery &&
+        (e.status === 403 || e.status === 404)
+      )
+    })
+    if (denied === undefined) return unavailable('denied_peer_control_missing')
+    const url = peerOwnUrlOf(state, probe, denied.actorPersona)
+    if (url === null) return unavailable('peer_own_object_unattested')
+    return hostSends(state, ports, 'NeedPeerOwnTwin', async send => {
+      const twin = await send(denied.actorPersona, { ...rawRequestOf(denied), url })
+      if (!isHttp2xx(twin.status)) return 'peer_own_object_not_served'
+      const contrasted =
+        twin.pathAndQuery !== probe.pathAndQuery &&
+        proveOperationKeyOf(twin) === proveOperationKeyOf(probe)
+      return contrasted ? null : 'peer_own_object_not_on_operation'
+    })
+  }
+}
+
+/** The second metamorphic pair broker (module doc). */
+function secondMetamorphicPairOf(state: RoundState, ports: SettlementBrokerPorts) {
+  return async (_goal: OpenGoal): Promise<TacticDischarge> => {
+    if (RESENT.has(state)) return unavailable('probe_already_resent')
+    const probe = taggedProbeOf(state)
+    if (probe === null) return unavailable('probe_unbound')
+    const controls = state.exchanges.filter(e => e.roleTag === 'control')
+    const [control] = controls
+    if (control === undefined || controls.length > 1)
+      return unavailable(control === undefined ? 'control_unbound' : 'control_ambiguous')
+    if (![control, probe].every(isReplayableReadProbe))
+      return unavailable('write_pair_never_resent')
+    return rebracket(state, ports, 'NeedSecondMetamorphicPair', async (send, untagged) => {
+      for (const [first, role] of [
+        [control, 'control'],
+        [probe, 'probe'],
+      ] as const) {
+        untagged(first)
+        const again = await send(first.actorPersona, { ...rawRequestOf(first), role })
+        if (again.status !== first.status) return `${role}_not_reproduced`
+      }
+      return null
+    })
+  }
+}
+
+/** The fresh persistence read broker (module doc). */
+function freshPersistenceReadOf(state: RoundState, ports: SettlementBrokerPorts) {
+  return async (_goal: OpenGoal): Promise<TacticDischarge> => {
+    const probe = taggedProbeOf(state)
+    if (probe === null) return unavailable('probe_unbound')
+    if (!isStateChangingMethod(probe.method) || !isHttp2xx(probe.status))
+      return unavailable('probe_not_served_write')
+    const anchor = ownerReadAnchorOf(state.exchanges, probe.actorPersona)
+    if (anchor.kind === 'none') return unavailable(`owner_anchor_${anchor.reason}`)
+    const stale = state.exchanges.filter(e => e.roleTag === 'afterRead')
+    return hostSends(state, ports, 'NeedFreshPersistenceRead', async (send, untagged) => {
+      stale.forEach(untagged)
+      const after = await send(anchor.owner, {
+        ...rawRequestOf(anchor.baseline),
+        role: 'afterRead',
+      })
+      return isHttp2xx(after.status) ? null : 'owner_reread_not_served'
+    })
+  }
+}
+
 /**
  * The live brokers of one declared round, each bound when its tactic table binds it (before the round's first
  * settlement): the role-denial ledger snapshot taken at that bind is what a later witness counts as new against.
@@ -248,5 +405,9 @@ export function settlementBrokersOf(
       const before = probe === null ? null : memberWitnessKeys(ports.roleWitnesses, probe)
       return roleDominanceWitnessOf(state, ports, before)
     },
+    thirdTenantControl: () => thirdTenantControlOf(state, ports),
+    peerOwnTwin: () => peerOwnTwinOf(state, ports),
+    secondMetamorphicPair: () => secondMetamorphicPairOf(state, ports),
+    freshPersistenceRead: () => freshPersistenceReadOf(state, ports),
   }
 }
