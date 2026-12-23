@@ -58,7 +58,8 @@ async function fakeEmulate(routes) {
 async function withService(service, routes, fn, fixes = null) {
   const upstream = await fakeEmulate(routes)
   const logs = []
-  const loaded = fixes ?? (await loadFixes([service], SEED, { env: {}, log: () => {} })).get(service)
+  const loaded =
+    fixes ?? (await loadFixes([service], SEED, { env: {}, log: () => {} })).get(service)
   const server = createProxy({
     service,
     upstreamPort: upstream.port,
@@ -240,7 +241,8 @@ const CUSTOMER = { id: 'cus_1', object: 'customer', email: 'a@example.com' }
 
 /** Every field of `expected` is in `actual` with the same value (the layer may add Stripe's other fields). */
 const assertSubset = (actual, expected, message) => {
-  for (const [key, value] of Object.entries(expected)) assert.deepEqual(actual?.[key], value, `${message ?? ''} .${key}`)
+  for (const [key, value] of Object.entries(expected))
+    assert.deepEqual(actual?.[key], value, `${message ?? ''} .${key}`)
 }
 
 test('stripe-expand: expand[N] on a retrieve is taken from the query and the object inlined from Emulate', () =>
@@ -252,7 +254,12 @@ test('stripe-expand: expand[N] on a retrieve is taken from the query and the obj
         headers: STRIPE_AUTH,
       })
       assert.equal(res.status, 200)
-      assertSubset(res.json, { ...PRICE, product: PRODUCT, recurring: null, billing_scheme: 'per_unit' })
+      assertSubset(res.json, {
+        ...PRICE,
+        product: PRODUCT,
+        recurring: null,
+        billing_scheme: 'per_unit',
+      })
       assert.deepEqual(
         upstream.requests.map(r => [r.method, r.url, r.headers.authorization]),
         [
@@ -274,7 +281,13 @@ test('stripe-expand: expand in a form POST body is removed before Emulate and ap
     {
       'POST /v1/payment_intents': [
         200,
-        { id: 'pi_1', object: 'payment_intent', customer: 'cus_1', amount: 500, status: 'requires_payment_method' },
+        {
+          id: 'pi_1',
+          object: 'payment_intent',
+          customer: 'cus_1',
+          amount: 500,
+          status: 'requires_payment_method',
+        },
       ],
       'GET /v1/customers/cus_1': [200, CUSTOMER],
     },
@@ -341,11 +354,19 @@ test('stripe-expand: data.* expands every list item, nested paths continue insid
 test('stripe-expand: an id nobody serves fails closed with 502, never a half-expanded answer', async () => {
   for (const [id, why] of [
     ['in_1', /stripe-expand failed: No such invoice: 'in_1'/],
-    ['txn_1', /stripe-expand failed: cannot expand txn_1: neither Emulate nor the layer serves Stripe txn_ ids/],
+    [
+      'txn_1',
+      /stripe-expand failed: cannot expand txn_1: neither Emulate nor the layer serves Stripe txn_ ids/,
+    ],
   ])
     await withService(
       'stripe',
-      { 'GET /v1/payment_intents/pi_1': [200, { id: 'pi_1', object: 'payment_intent', link: id, status: 'succeeded' }] },
+      {
+        'GET /v1/payment_intents/pi_1': [
+          200,
+          { id: 'pi_1', object: 'payment_intent', link: id, status: 'succeeded' },
+        ],
+      },
       async ({ call }) => {
         const res = await call('/v1/payment_intents/pi_1?expand[0]=link', { headers: STRIPE_AUTH })
         assert.equal(res.status, 502)
@@ -379,7 +400,12 @@ test('stripe-object-shape: a customer create reaches Emulate byte for byte; the 
         ...CUSTOMER,
         test_clock: null,
         delinquent: false,
-        invoice_settings: { custom_fields: null, default_payment_method: null, footer: null, rendering_options: null },
+        invoice_settings: {
+          custom_fields: null,
+          default_payment_method: null,
+          footer: null,
+          rendering_options: null,
+        },
       })
       assert.equal(upstream.requests.length, 1)
       assert.equal(upstream.requests[0].body, 'email=a%40example.com&metadata[plan]=pro')
@@ -430,7 +456,12 @@ test('stripe-object-shape: checkout sessions (create, retrieve, list) gain the f
         headers: { ...STRIPE_AUTH, 'content-type': 'application/x-www-form-urlencoded' },
         body: 'mode=subscription&line_items[0][price]=price_1&line_items[0][quantity]=2&allow_promotion_codes=true',
       })
-      assertSubset(created.json, { ...SESSION, ...SESSION_DEFAULTS, amount_total: 4000, allow_promotion_codes: true })
+      assertSubset(created.json, {
+        ...SESSION,
+        ...SESSION_DEFAULTS,
+        amount_total: 4000,
+        allow_promotion_codes: true,
+      })
       const read = await call('/v1/checkout/sessions/cs_1', { headers: STRIPE_AUTH })
       assert.deepEqual(
         read.json.payment_method_types,

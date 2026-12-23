@@ -30,7 +30,8 @@ export class StripeError extends Error {
 export const newId = prefix => `${prefix}_${randomBytes(12).toString('hex')}`
 
 /** Whether every key of a decoded bracket object is an array index. @param {Record<string, unknown>} node */
-const indexKeys = node => Object.keys(node).every(k => k !== '' && [...k].every(ch => ch >= '0' && ch <= '9'))
+const indexKeys = node =>
+  Object.keys(node).every(k => k !== '' && [...k].every(ch => ch >= '0' && ch <= '9'))
 
 /** The bracket steps of a key: `items[0][price]` → `['items', '0', 'price']`; `expand[]` → `['expand', '']`. */
 function keySteps(key) {
@@ -115,7 +116,9 @@ export function oneOf(v, allowed, fallback, name) {
   const s = str(v, name)
   if (s === null) return fallback
   if (!allowed.includes(/** @type {T} */ (s)))
-    throw new StripeError(400, `Invalid ${name}: must be one of ${allowed.join(', ')}`, { param: name })
+    throw new StripeError(400, `Invalid ${name}: must be one of ${allowed.join(', ')}`, {
+      param: name,
+    })
   return /** @type {T} */ (s)
 }
 
@@ -134,10 +137,12 @@ export function list(v, name) {
 export function mergeMetadata(current, v) {
   if (v === undefined) return current
   if (v === '') return {}
-  if (!isParams(v)) throw new StripeError(400, 'Invalid metadata: must be an object', { param: 'metadata' })
+  if (!isParams(v))
+    throw new StripeError(400, 'Invalid metadata: must be an object', { param: 'metadata' })
   const out = { ...current }
   for (const [key, value] of Object.entries(v)) {
-    if (typeof value !== 'string') throw new StripeError(400, `Invalid metadata[${key}]`, { param: `metadata[${key}]` })
+    if (typeof value !== 'string')
+      throw new StripeError(400, `Invalid metadata[${key}]`, { param: `metadata[${key}]` })
     if (value === '') delete out[key]
     else out[key] = value
   }
@@ -152,18 +157,27 @@ export function mergeMetadata(current, v) {
  */
 export function listPage(items, params, url) {
   const limit = int(params.limit, 'limit') ?? 10
-  if (limit < 1 || limit > 100) throw new StripeError(400, 'This value must be between 1 and 100.', { param: 'limit' })
+  if (limit < 1 || limit > 100)
+    throw new StripeError(400, 'This value must be between 1 and 100.', { param: 'limit' })
   const after = str(params.starting_after, 'starting_after')
   const before = str(params.ending_before, 'ending_before')
   const ids = items.map(item => /** @type {any} */ (item).id)
   let page = items
   if (after !== null) {
     const at = ids.indexOf(after)
-    if (at < 0) throw new StripeError(400, `No such object: '${after}'`, { code: 'resource_missing', param: 'starting_after' })
+    if (at < 0)
+      throw new StripeError(400, `No such object: '${after}'`, {
+        code: 'resource_missing',
+        param: 'starting_after',
+      })
     page = items.slice(at + 1)
   } else if (before !== null) {
     const at = ids.indexOf(before)
-    if (at < 0) throw new StripeError(400, `No such object: '${before}'`, { code: 'resource_missing', param: 'ending_before' })
+    if (at < 0)
+      throw new StripeError(400, `No such object: '${before}'`, {
+        code: 'resource_missing',
+        param: 'ending_before',
+      })
     page = items.slice(Math.max(0, at - limit), at)
     return { object: 'list', data: page, has_more: at - limit > 0, url }
   }
@@ -171,4 +185,8 @@ export function listPage(items, params, url) {
 }
 
 /** Newest first: by `created`, then by insertion order (later first). @param {Iterable<any>} values */
-export const newestFirst = values => [...values].map((v, i) => [v, i]).sort((a, b) => b[0].created - a[0].created || b[1] - a[1]).map(([v]) => v)
+export const newestFirst = values =>
+  [...values]
+    .map((v, i) => [v, i])
+    .sort((a, b) => b[0].created - a[0].created || b[1] - a[1])
+    .map(([v]) => v)

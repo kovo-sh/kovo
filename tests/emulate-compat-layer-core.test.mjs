@@ -60,7 +60,8 @@ async function fakeUpstream(handler = null) {
 /** Start one service's proxy in front of `upstreamPort`, with its real fixes (or `fixes`). */
 async function startProxy(service, upstreamPort, { seed = SEED, fixes = null } = {}) {
   const logs = []
-  const loaded = fixes ?? (await loadFixes([service], seed, { env: {}, log: () => {} })).get(service)
+  const loaded =
+    fixes ?? (await loadFixes([service], seed, { env: {}, log: () => {} })).get(service)
   const server = createProxy({ service, upstreamPort, fixes: loaded, log: line => logs.push(line) })
   await new Promise(r => server.listen(0, '127.0.0.1', r))
   return {
@@ -644,8 +645,14 @@ test('start arguments mirror emulate start, and a service without a fix file is 
     'usage',
   )
   assert.equal(parseStartArgs(['start', '--seed', '/s.json']).kind, 'usage')
-  await assert.rejects(loadFixes(['vercel'], {}, { env: {}, log: () => {} }), /no services\/vercel\.mjs/)
-  await assert.rejects(loadFixes(['../layer'], {}, { env: {}, log: () => {} }), /not a service name/)
+  await assert.rejects(
+    loadFixes(['vercel'], {}, { env: {}, log: () => {} }),
+    /no services\/vercel\.mjs/,
+  )
+  await assert.rejects(
+    loadFixes(['../layer'], {}, { env: {}, log: () => {} }),
+    /not a service name/,
+  )
 })
 
 /** A fake `emulate` binary: serves each seeded service on its seed port, echoing which service answered. */

@@ -12,6 +12,8 @@ export const TRIAL_WILL_END_S = 3 * DAY_S
 /** Stripe expires an `incomplete` subscription whose first invoice is not paid within 23 hours. */
 export const INCOMPLETE_EXPIRES_S = 23 * 60 * 60
 /** The fake account `accounts.retrieve` answers with. */
+/** Subscription statuses after which nothing more happens. */
+export const ENDED = new Set(['canceled', 'incomplete_expired'])
 export const ACCOUNT_ID = 'acct_kovolab0000000001'
 const ACCOUNT_NAME = 'Kovo Lab'
 
@@ -49,13 +51,21 @@ const days = { day: 1, week: 7 }
  */
 export function addInterval(at, every, anchor, count = 1) {
   const n = every.interval_count * count
-  if (every.interval === 'day' || every.interval === 'week') return at + n * days[every.interval] * DAY_S
+  if (every.interval === 'day' || every.interval === 'week')
+    return at + n * days[every.interval] * DAY_S
   const from = new Date(at * 1000)
   const day = new Date(anchor * 1000).getUTCDate()
   const months = every.interval === 'year' ? 12 * n : n
   const month = from.getUTCMonth() + months
   const last = new Date(Date.UTC(from.getUTCFullYear(), month + 1, 0)).getUTCDate()
-  const to = Date.UTC(from.getUTCFullYear(), month, Math.min(day, last), from.getUTCHours(), from.getUTCMinutes(), from.getUTCSeconds())
+  const to = Date.UTC(
+    from.getUTCFullYear(),
+    month,
+    Math.min(day, last),
+    from.getUTCHours(),
+    from.getUTCMinutes(),
+    from.getUTCSeconds(),
+  )
   return Math.floor(to / 1000)
 }
 
@@ -152,7 +162,14 @@ export function account(at) {
   return {
     id: ACCOUNT_ID,
     object: 'account',
-    business_profile: { mcc: null, name: ACCOUNT_NAME, support_email: null, support_phone: null, support_url: null, url: null },
+    business_profile: {
+      mcc: null,
+      name: ACCOUNT_NAME,
+      support_email: null,
+      support_phone: null,
+      support_url: null,
+      url: null,
+    },
     business_type: null,
     capabilities: { card_payments: 'active', transfers: 'active' },
     charges_enabled: true,
@@ -165,7 +182,10 @@ export function account(at) {
     payouts_enabled: true,
     settings: {
       branding: { icon: null, logo: null, primary_color: null, secondary_color: null },
-      card_payments: { decline_on: { avs_failure: false, cvc_failure: false }, statement_descriptor_prefix: null },
+      card_payments: {
+        decline_on: { avs_failure: false, cvc_failure: false },
+        statement_descriptor_prefix: null,
+      },
       dashboard: { display_name: ACCOUNT_NAME, timezone: 'Etc/UTC' },
       payments: { statement_descriptor: ACCOUNT_NAME.toUpperCase() },
     },
@@ -255,14 +275,24 @@ export function subscription(p) {
     discounts: [],
     ended_at: null,
     invoice_settings: { account_tax_ids: null, issuer: { type: 'self' } },
-    items: { object: 'list', data: [], has_more: false, total_count: 0, url: `/v1/subscription_items?subscription=${p.id}` },
+    items: {
+      object: 'list',
+      data: [],
+      has_more: false,
+      total_count: 0,
+      url: `/v1/subscription_items?subscription=${p.id}`,
+    },
     latest_invoice: null,
     livemode: false,
     metadata: p.metadata,
     next_pending_invoice_item_invoice: null,
     on_behalf_of: null,
     pause_collection: null,
-    payment_settings: { payment_method_options: null, payment_method_types: null, save_default_payment_method: 'off' },
+    payment_settings: {
+      payment_method_options: null,
+      payment_method_types: null,
+      save_default_payment_method: 'off',
+    },
     pending_invoice_item_interval: null,
     pending_setup_intent: null,
     pending_update: null,
@@ -344,7 +374,13 @@ export function invoice(p) {
     attempt_count: 0,
     attempted: false,
     auto_advance: true,
-    automatic_tax: { disabled_reason: null, enabled: false, liability: null, provider: null, status: null },
+    automatic_tax: {
+      disabled_reason: null,
+      enabled: false,
+      liability: null,
+      provider: null,
+      status: null,
+    },
     automatically_finalizes_at: null,
     billing_reason: p.reason,
     collection_method: p.sub.collection_method,
@@ -375,7 +411,13 @@ export function invoice(p) {
     issuer: { type: 'self' },
     last_finalization_error: null,
     latest_revision: null,
-    lines: { object: 'list', data: p.lines, has_more: false, total_count: p.lines.length, url: `/v1/invoices/${p.id}/lines` },
+    lines: {
+      object: 'list',
+      data: p.lines,
+      has_more: false,
+      total_count: p.lines.length,
+      url: `/v1/invoices/${p.id}/lines`,
+    },
     livemode: false,
     metadata: {},
     next_payment_attempt: null,
@@ -386,7 +428,11 @@ export function invoice(p) {
       subscription_details: { metadata: p.sub.metadata, subscription: p.sub.id },
       type: 'subscription_details',
     },
-    payment_settings: { default_mandate: null, payment_method_options: null, payment_method_types: null },
+    payment_settings: {
+      default_mandate: null,
+      payment_method_options: null,
+      payment_method_types: null,
+    },
     period_end: p.periodEnd,
     period_start: p.periodStart,
     post_payment_credit_notes_amount: 0,
@@ -398,7 +444,12 @@ export function invoice(p) {
     starting_balance: 0,
     statement_descriptor: null,
     status: 'draft',
-    status_transitions: { finalized_at: null, marked_uncollectible_at: null, paid_at: null, voided_at: null },
+    status_transitions: {
+      finalized_at: null,
+      marked_uncollectible_at: null,
+      paid_at: null,
+      voided_at: null,
+    },
     subtotal: total,
     subtotal_excluding_tax: total,
     test_clock: p.sub.test_clock,

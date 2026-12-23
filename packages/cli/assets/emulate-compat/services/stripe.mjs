@@ -74,7 +74,12 @@ const EMULATE_PATH = new Map([
  */
 function withPriceIds(seed) {
   if (!Array.isArray(seed.prices)) return seed
-  return { ...seed, prices: seed.prices.map((p, i) => (typeof p?.id === 'string' ? p : { ...p, id: `price_seed${i}` })) }
+  return {
+    ...seed,
+    prices: seed.prices.map((p, i) =>
+      typeof p?.id === 'string' ? p : { ...p, id: `price_seed${i}` },
+    ),
+  }
 }
 
 /**
@@ -139,7 +144,10 @@ async function requestParams(req) {
   const body = (await req.body()).toString('utf8')
   const media = mediaType(req.headers.get('content-type'))
   if (body === '' || media === 'application/x-www-form-urlencoded') return decodeParams(body)
-  throw new StripeError(400, `Invalid request: the Stripe API takes form-encoded bodies, not ${media}.`)
+  throw new StripeError(
+    400,
+    `Invalid request: the Stripe API takes form-encoded bodies, not ${media}.`,
+  )
 }
 
 /**
@@ -152,13 +160,23 @@ export function fixes({ seed, tokens, env, log }) {
   const apiKeys = Array.isArray(seed.api_keys) ? seed.api_keys : []
   const seededKeys = [...apiKeys, ...seedTokenKeys(tokens)]
   const now = () => Math.floor(Date.now() / 1000)
-  const baseUrl = typeof seed.baseUrl === 'string' ? seed.baseUrl.replace(/\/+$/, '') : `http://localhost:${seed.port}`
+  const baseUrl =
+    typeof seed.baseUrl === 'string'
+      ? seed.baseUrl.replace(/\/+$/, '')
+      : `http://localhost:${seed.port}`
   const ledger = createLedger({ now, checkoutTtl: CHECKOUT_DEFAULT_TTL_S })
   for (const price of withPriceIds(seed).prices ?? []) {
     const r = price?.recurring
     if (!isObject(r)) continue
-    const recurring = { interval: String(r.interval), interval_count: Number(r.interval_count ?? 1) }
-    ledger.prices.set(price.id, { recurring, lookup_key: price.lookup_key ?? null, nickname: price.nickname ?? null })
+    const recurring = {
+      interval: String(r.interval),
+      interval_count: Number(r.interval_count ?? 1),
+    }
+    ledger.prices.set(price.id, {
+      recurring,
+      lookup_key: price.lookup_key ?? null,
+      nickname: price.nickname ?? null,
+    })
   }
   const webhooks = createWebhooks({ seeded: seedEndpoints(seed.webhooks, env), now, log })
   const subs = createSubscriptions(ledger)
@@ -170,10 +188,15 @@ export function fixes({ seed, tokens, env, log }) {
   function port(req) {
     const key = seededKeys[0]
     const call = (method, path, form = null) => {
-      if (key === undefined) throw new Error('the stripe seed has no api_keys, so the layer cannot read Emulate')
+      if (key === undefined)
+        throw new Error('the stripe seed has no api_keys, so the layer cannot read Emulate')
       const headers = new Headers({ accept: 'application/json', authorization: `Bearer ${key}` })
       if (form !== null) headers.set('content-type', 'application/x-www-form-urlencoded')
-      return req.emulate(path, { method, headers, body: form === null ? null : new URLSearchParams(form).toString() })
+      return req.emulate(path, {
+        method,
+        headers,
+        body: form === null ? null : new URLSearchParams(form).toString(),
+      })
     }
     const read = async path => {
       const res = await call('GET', path)
@@ -186,7 +209,12 @@ export function fixes({ seed, tokens, env, log }) {
     const write = async (path, form) => {
       const res = await call('POST', path, form)
       const obj = await res.json()
-      if (!res.ok) throw new StripeError(res.status, obj?.error?.message ?? `Emulate answered ${res.status}`, obj?.error ?? {})
+      if (!res.ok)
+        throw new StripeError(
+          res.status,
+          obj?.error?.message ?? `Emulate answered ${res.status}`,
+          obj?.error ?? {},
+        )
       ledger.decorate(obj)
       return obj
     }
@@ -195,8 +223,10 @@ export function fixes({ seed, tokens, env, log }) {
       customer: id => read(`/v1/customers/${enc(id)}`),
       async customers() {
         const all = []
-        for (let after = ''; ; ) {
-          const page = await read(`/v1/customers?limit=100${after === '' ? '' : `&starting_after=${enc(after)}`}`)
+        for (let after = ''; ;) {
+          const page = await read(
+            `/v1/customers?limit=100${after === '' ? '' : `&starting_after=${enc(after)}`}`,
+          )
           all.push(...page.data)
           if (!page.has_more) return all
           after = page.data.at(-1).id
@@ -205,13 +235,15 @@ export function fixes({ seed, tokens, env, log }) {
       price: id => read(`/v1/prices/${enc(id)}`),
       createCustomer: fields => write('/v1/customers', fields),
       createPaymentIntent: fields => write('/v1/payment_intents', fields),
-      confirmPaymentIntent: (id, pm) => write(`/v1/payment_intents/${enc(id)}/confirm`, { payment_method: pm }),
+      confirmPaymentIntent: (id, pm) =>
+        write(`/v1/payment_intents/${enc(id)}/confirm`, { payment_method: pm }),
       paymentIntent: id => read(`/v1/payment_intents/${enc(id)}`),
       session: id => read(`/v1/checkout/sessions/${enc(id)}`),
       async completeSession(id) {
         const res = await call('POST', `/checkout/${enc(id)}/complete`)
         await res.arrayBuffer()
-        if (res.status >= 400) throw new Error(`Emulate answered ${res.status} completing checkout session ${id}`)
+        if (res.status >= 400)
+          throw new Error(`Emulate answered ${res.status} completing checkout session ${id}`)
       },
       /** @param {string} pi */
       async charge(pi) {
@@ -243,7 +275,10 @@ export function fixes({ seed, tokens, env, log }) {
     }
     const cut = id.indexOf('_')
     const path = EMULATE_PATH.get(cut > 0 ? id.slice(0, cut) : id)
-    if (path === undefined) throw new Error(`cannot expand ${id}: neither Emulate nor the layer serves Stripe ${id.slice(0, cut)}_ ids`)
+    if (path === undefined)
+      throw new Error(
+        `cannot expand ${id}: neither Emulate nor the layer serves Stripe ${id.slice(0, cut)}_ ids`,
+      )
     const found = await io.read(`${path}${encodeURIComponent(id)}`)
     if (found === null) throw new Error(`cannot expand ${id}: Emulate answered 404`)
     return found
@@ -282,8 +317,10 @@ export function fixes({ seed, tokens, env, log }) {
     try {
       await subs.advance(io, null, now())
       const form = () => req.body().then(b => new URLSearchParams(b.toString('utf8')))
-      if (kind === 'checkout' && req.method === 'GET' && action === undefined) return await pages.checkoutPage(io, id)
-      if (kind === 'checkout' && req.method === 'POST' && action === 'complete') return await pages.completeCheckout(io, id, await form())
+      if (kind === 'checkout' && req.method === 'GET' && action === undefined)
+        return await pages.checkoutPage(io, id)
+      if (kind === 'checkout' && req.method === 'POST' && action === 'complete')
+        return await pages.completeCheckout(io, id, await form())
       return null
     } finally {
       flush()
@@ -298,7 +335,12 @@ export function fixes({ seed, tokens, env, log }) {
       await subs.advance(io, null, now())
       if (req.method === 'GET' && action === undefined) return pages.portalPage(id)
       if (req.method === 'POST' && (action === 'cancel' || action === 'resume'))
-        return await pages.portalAction(io, id, action, new URLSearchParams((await req.body()).toString('utf8')))
+        return await pages.portalAction(
+          io,
+          id,
+          action,
+          new URLSearchParams((await req.body()).toString('utf8')),
+        )
       return null
     } finally {
       flush()
@@ -320,14 +362,25 @@ export function fixes({ seed, tokens, env, log }) {
         if (ref === null || ref === '') return null
         const pm = ledger.paymentMethod(ref, now())
         if (ledger.outcomes.get(pm.id) === 'declined') throw cardDeclined()
-        if (pm.customer !== null) throw new StripeError(400, 'This PaymentMethod was previously attached to another customer.')
+        if (pm.customer !== null)
+          throw new StripeError(
+            400,
+            'This PaymentMethod was previously attached to another customer.',
+          )
         return pm.id
       }
       const attach = usable(str(params.payment_method, 'payment_method'))
-      const preferred = usable(str(settings.default_payment_method, 'invoice_settings[default_payment_method]'))
+      const preferred = usable(
+        str(settings.default_payment_method, 'invoice_settings[default_payment_method]'),
+      )
       return { kind: 'customer_created', clock, attach, preferred }
     }
-    if (parts.length === 4 && parts[2] === 'customers' && parts[3] !== 'search' && (req.method === 'POST' || req.method === 'DELETE')) {
+    if (
+      parts.length === 4 &&
+      parts[2] === 'customers' &&
+      parts[3] !== 'search' &&
+      (req.method === 'POST' || req.method === 'DELETE')
+    ) {
       const before = await io.customer(decodeURIComponent(parts[3]))
       if (req.method === 'DELETE') return { kind: 'customer_deleted', before }
       const params = await requestParams(req)
@@ -336,17 +389,28 @@ export function fixes({ seed, tokens, env, log }) {
       if (before !== null && ref !== null && ref !== '') {
         const pm = ledger.methods.get(ref)
         if (pm === undefined || pm.customer !== before.id)
-          throw new StripeError(400, `The customer does not have a payment method with the ID ${ref}.`, { param: 'invoice_settings[default_payment_method]' })
+          throw new StripeError(
+            400,
+            `The customer does not have a payment method with the ID ${ref}.`,
+            { param: 'invoice_settings[default_payment_method]' },
+          )
       }
       return { kind: 'customer_updated', params, before }
     }
-    if (req.method === 'POST' && path === '/v1/prices') return { kind: 'price_created', params: await requestParams(req) }
-    if (req.method === 'POST' && path === '/v1/products') return { kind: 'created', type: 'product.created' }
-    if (req.method === 'POST' && path === '/v1/payment_intents') return { kind: 'created', type: 'payment_intent.created' }
-    if (req.method === 'POST' && path === '/v1/checkout/sessions') return { kind: 'session_created', params: await requestParams(req) }
-    if (req.method === 'POST' && parts[2] === 'payment_intents' && parts[4] === 'confirm') return { kind: 'intent_confirmed' }
-    if (req.method === 'POST' && parts[2] === 'payment_intents' && parts[4] === 'cancel') return { kind: 'created', type: 'payment_intent.canceled' }
-    if (req.method === 'POST' && parts[3] === 'sessions' && parts[5] === 'expire') return { kind: 'created', type: 'checkout.session.expired' }
+    if (req.method === 'POST' && path === '/v1/prices')
+      return { kind: 'price_created', params: await requestParams(req) }
+    if (req.method === 'POST' && path === '/v1/products')
+      return { kind: 'created', type: 'product.created' }
+    if (req.method === 'POST' && path === '/v1/payment_intents')
+      return { kind: 'created', type: 'payment_intent.created' }
+    if (req.method === 'POST' && path === '/v1/checkout/sessions')
+      return { kind: 'session_created', params: await requestParams(req) }
+    if (req.method === 'POST' && parts[2] === 'payment_intents' && parts[4] === 'confirm')
+      return { kind: 'intent_confirmed' }
+    if (req.method === 'POST' && parts[2] === 'payment_intents' && parts[4] === 'cancel')
+      return { kind: 'created', type: 'payment_intent.canceled' }
+    if (req.method === 'POST' && parts[3] === 'sessions' && parts[5] === 'expire')
+      return { kind: 'created', type: 'checkout.session.expired' }
     return null
   }
 
@@ -356,7 +420,8 @@ export function fixes({ seed, tokens, env, log }) {
     switch (seen.kind) {
       case 'customer_created': {
         ledger.customers.set(obj.id, { test_clock: seen.clock })
-        for (const pm of [seen.attach, seen.preferred]) if (pm !== null) ledger.attach(pm, obj.id, at)
+        for (const pm of [seen.attach, seen.preferred])
+          if (pm !== null) ledger.attach(pm, obj.id, at)
         const preferred = seen.preferred ?? seen.attach
         if (preferred !== null) ledger.customers.set(obj.id, { default_payment_method: preferred })
         ledger.decorate(obj)
@@ -365,9 +430,14 @@ export function fixes({ seed, tokens, env, log }) {
       case 'customer_updated': {
         const settings = isParams(seen.params.invoice_settings) ? seen.params.invoice_settings : {}
         const ref = str(settings.default_payment_method, 'invoice_settings[default_payment_method]')
-        if (ref !== null) ledger.customers.set(obj.id, { default_payment_method: ref === '' ? null : ref })
+        if (ref !== null)
+          ledger.customers.set(obj.id, { default_payment_method: ref === '' ? null : ref })
         ledger.decorate(obj)
-        return ledger.emit('customer.updated', obj, seen.before === null ? null : changedFields(seen.before, obj))
+        return ledger.emit(
+          'customer.updated',
+          obj,
+          seen.before === null ? null : changedFields(seen.before, obj),
+        )
       }
       case 'customer_deleted':
         return seen.before === null ? undefined : ledger.emit('customer.deleted', seen.before)
@@ -375,7 +445,10 @@ export function fixes({ seed, tokens, env, log }) {
         const r = seen.params.recurring
         if (isParams(r))
           ledger.prices.set(obj.id, {
-            recurring: { interval: str(r.interval, 'recurring[interval]') ?? 'month', interval_count: int(r.interval_count, 'recurring[interval_count]') ?? 1 },
+            recurring: {
+              interval: str(r.interval, 'recurring[interval]') ?? 'month',
+              interval_count: int(r.interval_count, 'recurring[interval_count]') ?? 1,
+            },
             lookup_key: str(seen.params.lookup_key, 'lookup_key'),
             nickname: str(seen.params.nickname, 'nickname'),
           })
@@ -384,7 +457,9 @@ export function fixes({ seed, tokens, env, log }) {
       }
       case 'session_created': {
         const p = seen.params
-        const items = list(p.line_items, 'line_items').filter(isParams).map(li => ({ price: String(li.price), quantity: Number(li.quantity ?? 1) }))
+        const items = list(p.line_items, 'line_items')
+          .filter(isParams)
+          .map(li => ({ price: String(li.price), quantity: Number(li.quantity ?? 1) }))
         let total = 0
         let currency = null
         for (const li of items) {
@@ -432,7 +507,8 @@ export function fixes({ seed, tokens, env, log }) {
       probe: 'auth: made-up secret key refused',
       seeded: seededKeys,
       clientAuth: () => false,
-      presented: req => authorizationCredential(req.headers.get('authorization'), ['bearer'], ({ user }) => [user]),
+      presented: req =>
+        authorizationCredential(req.headers.get('authorization'), ['bearer'], ({ user }) => [user]),
       verify: noSelfProvingCredentials,
       issuer: () => null,
       // Stripe's answer to an unknown key. Stripe echoes a masked key in the message; the layer echoes none of it.
@@ -452,15 +528,25 @@ export function fixes({ seed, tokens, env, log }) {
         const path = req.url.pathname
         if (path.startsWith('/checkout/') || path.startsWith('/p/session/')) {
           const response = path.startsWith('/p/') ? await servePortal(req) : await servePage(req)
-          return response === null ? { kind: 'forward' } : { kind: 'respond', response, note: 'served-billing-page' }
+          return response === null
+            ? { kind: 'forward' }
+            : { kind: 'respond', response, note: 'served-billing-page' }
         }
         if (!path.startsWith('/v1/')) return { kind: 'forward' }
         const hit = matchRoute(routes, req.method, path)
         if (hit !== null) {
           // The credential gate checked any key the request carries; a request with none is refused as Stripe does.
           if (req.headers.get('authorization') === null)
-            return { kind: 'respond', response: errorResponse(new StripeError(401, MISSING_KEY)), note: 'refused-missing-key' }
-          return { kind: 'respond', response: await serve(req, hit.route, hit.ids), note: 'served-billing-route' }
+            return {
+              kind: 'respond',
+              response: errorResponse(new StripeError(401, MISSING_KEY)),
+              note: 'refused-missing-key',
+            }
+          return {
+            kind: 'respond',
+            response: await serve(req, hit.route, hit.ids),
+            note: 'served-billing-route',
+          }
         }
         try {
           await subs.advance(port(req), null, now())
@@ -468,7 +554,12 @@ export function fixes({ seed, tokens, env, log }) {
           if (seen !== null) captured.set(req, seen)
           return { kind: 'forward' }
         } catch (error) {
-          if (error instanceof StripeError) return { kind: 'respond', response: errorResponse(error), note: 'refused-billing-param' }
+          if (error instanceof StripeError)
+            return {
+              kind: 'respond',
+              response: errorResponse(error),
+              note: 'refused-billing-param',
+            }
           throw error
         } finally {
           flush()
@@ -503,8 +594,11 @@ export function fixes({ seed, tokens, env, log }) {
       appliesTo: req => req.url.pathname.startsWith('/v1/'),
       async onRequest(req) {
         const query = splitExpand(req.url.searchParams)
-        const form = mediaType(req.headers.get('content-type')) === 'application/x-www-form-urlencoded'
-        const body = form ? splitExpand(new URLSearchParams((await req.body()).toString('utf8'))) : null
+        const form =
+          mediaType(req.headers.get('content-type')) === 'application/x-www-form-urlencoded'
+        const body = form
+          ? splitExpand(new URLSearchParams((await req.body()).toString('utf8')))
+          : null
         const paths = [...query.paths, ...(body?.paths ?? [])]
         if (paths.length === 0) return { kind: 'forward' }
         checkPaths(paths)

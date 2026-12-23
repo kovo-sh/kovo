@@ -2,7 +2,18 @@
 // invoices, invoice payments, payment methods, customer search, the account, billing portal sessions, test clocks,
 // webhook endpoints and events. Each route reads its decoded params and answers a Stripe object or list; the caller
 // (`services/stripe.mjs`) expands, publishes the queued events and sends it.
-import { StripeError, bool, int, isParams, list, listPage, mergeMetadata, newId, newestFirst, str } from './params.mjs'
+import {
+  StripeError,
+  bool,
+  int,
+  isParams,
+  list,
+  listPage,
+  mergeMetadata,
+  newId,
+  newestFirst,
+  str,
+} from './params.mjs'
 import { noSuch } from './ledger.mjs'
 import { ACCOUNT_ID, account } from './shapes.mjs'
 
@@ -18,19 +29,34 @@ import { ACCOUNT_ID, account } from './shapes.mjs'
 
 /** Stripe answers an unauthenticated API request with 401 and this message. */
 export const MISSING_KEY =
-  "You did not provide an API key. You need to provide your API key in the Authorization header, using Bearer auth (e.g. 'Authorization: Bearer YOUR_SECRET_KEY')."
+  'You did not provide an API key. You need to provide your API key in the Authorization header, ' +
+  "using Bearer auth (e.g. 'Authorization: Bearer YOUR_SECRET_KEY')."
 const BILLING_PORTAL_CONFIGURATION = 'bpc_kovolab0000000001'
-const SUBSCRIPTION_STATUSES = ['active', 'all', 'canceled', 'ended', 'incomplete', 'incomplete_expired', 'past_due', 'paused', 'trialing', 'unpaid']
+const SUBSCRIPTION_STATUSES = [
+  'active',
+  'all',
+  'canceled',
+  'ended',
+  'incomplete',
+  'incomplete_expired',
+  'past_due',
+  'paused',
+  'trialing',
+  'unpaid',
+]
 
 /** A search clause: `field:'value'` (exact) or `field~'value'` (contains), `-` negates, `metadata['key']`. */
 function parseClause(text) {
   const negate = text.startsWith('-')
   const body = negate ? text.slice(1) : text
-  const op = [...body].findIndex((ch, i) => (ch === ':' || ch === '~') && !body.slice(0, i).includes("'"))
+  const op = [...body].findIndex(
+    (ch, i) => (ch === ':' || ch === '~') && !body.slice(0, i).includes("'"),
+  )
   if (op <= 0) throw new StripeError(400, `Invalid search query: ${text}`, { param: 'query' })
   const field = body.slice(0, op)
   const raw = body.slice(op + 1)
-  if (!raw.startsWith("'") || !raw.endsWith("'") || raw.length < 2) throw new StripeError(400, `Invalid search query: ${text}`, { param: 'query' })
+  if (!raw.startsWith("'") || !raw.endsWith("'") || raw.length < 2)
+    throw new StripeError(400, `Invalid search query: ${text}`, { param: 'query' })
   const value = raw.slice(1, -1).replaceAll("\\'", "'")
   return { negate, field, op: body[op], value }
 }
@@ -55,7 +81,8 @@ function splitQuery(query) {
     }
   }
   parts.push(query.slice(start).trim())
-  if (joins.size > 1) throw new StripeError(400, 'A search query cannot mix AND and OR.', { param: 'query' })
+  if (joins.size > 1)
+    throw new StripeError(400, 'A search query cannot mix AND and OR.', { param: 'query' })
   return { clauses: parts.map(parseClause), any: joins.has('OR') }
 }
 
@@ -64,9 +91,15 @@ const SEARCH_FIELDS = new Set(['email', 'name', 'phone', 'description', 'test_cl
 /** Whether a customer matches one clause. @param {StripeObject} c */
 function matchClause(c, { negate, field, op, value }) {
   let actual
-  if (field.startsWith("metadata['") && field.endsWith("']")) actual = c.metadata?.[field.slice(10, -2)]
+  if (field.startsWith("metadata['") && field.endsWith("']"))
+    actual = c.metadata?.[field.slice(10, -2)]
   else if (SEARCH_FIELDS.has(field)) actual = c[field]
-  else throw new StripeError(400, `Field \`${field}\` is an unsupported search field for resource \`customers\`.`, { param: 'query' })
+  else
+    throw new StripeError(
+      400,
+      `Field \`${field}\` is an unsupported search field for resource \`customers\`.`,
+      { param: 'query' },
+    )
   const have = typeof actual === 'string' ? actual.toLowerCase() : null
   const want = value.toLowerCase()
   const hit = have !== null && (op === ':' ? have === want : have.includes(want))
@@ -95,7 +128,11 @@ export function billingRoutes({ ledger, subs, webhooks, baseUrl, now }) {
       ({ params, path }) => {
         const status = filter(params, 'status')
         if (status !== null && !SUBSCRIPTION_STATUSES.includes(status))
-          throw new StripeError(400, `Invalid status: must be one of ${SUBSCRIPTION_STATUSES.join(', ')}`, { param: 'status' })
+          throw new StripeError(
+            400,
+            `Invalid status: must be one of ${SUBSCRIPTION_STATUSES.join(', ')}`,
+            { param: 'status' },
+          )
         const customer = filter(params, 'customer')
         const price = filter(params, 'price')
         const clock = filter(params, 'test_clock')
@@ -108,7 +145,8 @@ export function billingRoutes({ ledger, subs, webhooks, baseUrl, now }) {
             (collection === null || s.collection_method === collection) &&
             (status === 'all' ||
               (status === null && s.status !== 'canceled' && s.status !== 'incomplete_expired') ||
-              (status === 'ended' && (s.status === 'canceled' || s.status === 'incomplete_expired')) ||
+              (status === 'ended' &&
+                (s.status === 'canceled' || s.status === 'incomplete_expired')) ||
               s.status === status),
         )
         return listPage(newestFirst(found), params, path)
@@ -125,13 +163,19 @@ export function billingRoutes({ ledger, subs, webhooks, baseUrl, now }) {
       '/v1/subscription_schedules',
       ({ params, path }) => {
         const customer = filter(params, 'customer')
-        const found = [...subs.schedules.values()].filter(s => customer === null || s.customer === customer)
+        const found = [...subs.schedules.values()].filter(
+          s => customer === null || s.customer === customer,
+        )
         return listPage(newestFirst(found), params, path)
       },
     ],
     ['POST', '/v1/subscription_schedules', ({ io, params }) => subs.createSchedule(io, params)],
     ['GET', '/v1/subscription_schedules/:id', ({ ids }) => subs.scheduleById(ids[0])],
-    ['POST', '/v1/subscription_schedules/:id', ({ io, ids, params }) => subs.updateSchedule(io, ids[0], params)],
+    [
+      'POST',
+      '/v1/subscription_schedules/:id',
+      ({ io, ids, params }) => subs.updateSchedule(io, ids[0], params),
+    ],
     ['POST', '/v1/subscription_schedules/:id/release', ({ ids }) => subs.release(ids[0])],
     ['POST', '/v1/subscription_schedules/:id/cancel', ({ ids }) => subs.cancelSchedule(ids[0])],
     // Invoices and their payments.
@@ -139,7 +183,12 @@ export function billingRoutes({ ledger, subs, webhooks, baseUrl, now }) {
       'GET',
       '/v1/invoices',
       ({ params, path }) => {
-        const [customer, subscription, status, collection] = ['customer', 'subscription', 'status', 'collection_method'].map(k => filter(params, k))
+        const [customer, subscription, status, collection] = [
+          'customer',
+          'subscription',
+          'status',
+          'collection_method',
+        ].map(k => filter(params, k))
         const found = [...ledger.invoices.values()].filter(
           i =>
             (customer === null || i.customer === customer) &&
@@ -151,7 +200,11 @@ export function billingRoutes({ ledger, subs, webhooks, baseUrl, now }) {
       },
     ],
     ['GET', '/v1/invoices/:id', ({ ids }) => ledger.invoiceById(ids[0])],
-    ['GET', '/v1/invoices/:id/lines', ({ ids, params, path }) => listPage(ledger.invoiceById(ids[0]).lines.data, params, path)],
+    [
+      'GET',
+      '/v1/invoices/:id/lines',
+      ({ ids, params, path }) => listPage(ledger.invoiceById(ids[0]).lines.data, params, path),
+    ],
     [
       'POST',
       '/v1/invoices/:id/void',
@@ -171,21 +224,38 @@ export function billingRoutes({ ledger, subs, webhooks, baseUrl, now }) {
         return inv
       },
     ],
-    ['POST', '/v1/invoices/:id/mark_uncollectible', ({ ids }) => ledger.markUncollectible(ids[0], ledger.timeOf(ledger.invoiceById(ids[0]).customer))],
+    [
+      'POST',
+      '/v1/invoices/:id/mark_uncollectible',
+      ({ ids }) =>
+        ledger.markUncollectible(ids[0], ledger.timeOf(ledger.invoiceById(ids[0]).customer)),
+    ],
     [
       'POST',
       '/v1/invoices/:id/pay',
       async ({ io, ids, params }) => {
         const inv = ledger.invoiceById(ids[0])
-        if (inv.status !== 'open') throw new StripeError(400, `Invoice is already ${inv.status}.`, { code: 'invoice_unexpected_state' })
+        if (inv.status !== 'open')
+          throw new StripeError(400, `Invoice is already ${inv.status}.`, {
+            code: 'invoice_unexpected_state',
+          })
         const at = ledger.timeOf(inv.customer)
         const ref = str(params.payment_method, 'payment_method')
         const sub = subscriptionOf(inv)
         const fallback = sub === null ? null : ledger.chargeMethod(subs.byId(sub))
         const pm = ref === null ? fallback : ledger.attach(ref, inv.customer, at)
         if (!(await ledger.collect(io, inv, pm, at))) {
-          if (pm === null) throw new StripeError(400, 'This customer has no attached payment source or default payment method.', { code: 'resource_missing' })
-          throw new StripeError(402, 'Your card was declined.', { type: 'card_error', code: 'card_declined', decline_code: 'generic_decline' })
+          if (pm === null)
+            throw new StripeError(
+              400,
+              'This customer has no attached payment source or default payment method.',
+              { code: 'resource_missing' },
+            )
+          throw new StripeError(402, 'Your card was declined.', {
+            type: 'card_error',
+            code: 'card_declined',
+            decline_code: 'generic_decline',
+          })
         }
         if (sub !== null) subs.settleStatus(sub)
         return inv
@@ -224,7 +294,12 @@ export function billingRoutes({ ledger, subs, webhooks, baseUrl, now }) {
       ({ params, path }) => {
         const customer = filter(params, 'customer')
         const type = filter(params, 'type')
-        const found = [...ledger.methods.values()].filter(pm => pm.customer !== null && (customer === null || pm.customer === customer) && (type === null || pm.type === type))
+        const found = [...ledger.methods.values()].filter(
+          pm =>
+            pm.customer !== null &&
+            (customer === null || pm.customer === customer) &&
+            (type === null || pm.type === type),
+        )
         return listPage(newestFirst(found), params, path)
       },
     ],
@@ -233,7 +308,9 @@ export function billingRoutes({ ledger, subs, webhooks, baseUrl, now }) {
       '/v1/customers/:id/payment_methods',
       ({ ids, params, path }) => {
         const type = filter(params, 'type')
-        const found = [...ledger.methods.values()].filter(pm => pm.customer === ids[0] && (type === null || pm.type === type))
+        const found = [...ledger.methods.values()].filter(
+          pm => pm.customer === ids[0] && (type === null || pm.type === type),
+        )
         return listPage(newestFirst(found), params, path)
       },
     ],
@@ -251,7 +328,8 @@ export function billingRoutes({ ledger, subs, webhooks, baseUrl, now }) {
       '/v1/payment_methods/:id/attach',
       async ({ io, ids, params }) => {
         const customer = str(params.customer, 'customer')
-        if (customer === null) throw new StripeError(400, 'Missing required param: customer.', { param: 'customer' })
+        if (customer === null)
+          throw new StripeError(400, 'Missing required param: customer.', { param: 'customer' })
         if ((await io.customer(customer)) === null) throw noSuch('customer', customer, 'customer')
         return ledger.attach(ids[0], customer, ledger.timeOf(customer), 'id')
       },
@@ -263,11 +341,20 @@ export function billingRoutes({ ledger, subs, webhooks, baseUrl, now }) {
       '/v1/customers/search',
       async ({ io, params, path }) => {
         const query = str(params.query, 'query')
-        if (query === null || query.trim() === '') throw new StripeError(400, 'Missing required param: query.', { param: 'query' })
+        if (query === null || query.trim() === '')
+          throw new StripeError(400, 'Missing required param: query.', { param: 'query' })
         const { clauses, any } = splitQuery(query.trim())
-        const found = (await io.customers()).filter(c => (any ? clauses.some(cl => matchClause(c, cl)) : clauses.every(cl => matchClause(c, cl))))
+        const found = (await io.customers()).filter(c =>
+          any ? clauses.some(cl => matchClause(c, cl)) : clauses.every(cl => matchClause(c, cl)),
+        )
         const page = listPage(found, { limit: params.limit ?? '10' }, path)
-        return { object: 'search_result', data: page.data, has_more: page.has_more, next_page: null, url: path }
+        return {
+          object: 'search_result',
+          data: page.data,
+          has_more: page.has_more,
+          next_page: null,
+          url: path,
+        }
       },
     ],
     // Account.
@@ -286,7 +373,8 @@ export function billingRoutes({ ledger, subs, webhooks, baseUrl, now }) {
       '/v1/billing_portal/sessions',
       async ({ io, params }) => {
         const customer = str(params.customer, 'customer')
-        if (customer === null) throw new StripeError(400, 'Missing required param: customer.', { param: 'customer' })
+        if (customer === null)
+          throw new StripeError(400, 'Missing required param: customer.', { param: 'customer' })
         if ((await io.customer(customer)) === null) throw noSuch('customer', customer, 'customer')
         const id = newId('bps')
         const session = {
@@ -318,7 +406,10 @@ export function billingRoutes({ ledger, subs, webhooks, baseUrl, now }) {
       '/v1/test_helpers/test_clocks',
       ({ params }) => {
         const frozen = int(params.frozen_time, 'frozen_time')
-        if (frozen === null) throw new StripeError(400, 'Missing required param: frozen_time.', { param: 'frozen_time' })
+        if (frozen === null)
+          throw new StripeError(400, 'Missing required param: frozen_time.', {
+            param: 'frozen_time',
+          })
         return ledger.createClock(frozen, str(params.name, 'name'))
       },
     ],
@@ -338,8 +429,16 @@ export function billingRoutes({ ledger, subs, webhooks, baseUrl, now }) {
       async ({ io, ids, params }) => {
         const clock = ledger.clockById(ids[0])
         const to = int(params.frozen_time, 'frozen_time')
-        if (to === null) throw new StripeError(400, 'Missing required param: frozen_time.', { param: 'frozen_time' })
-        if (to <= clock.frozen_time) throw new StripeError(400, 'The frozen_time must be after the current frozen_time of the test clock.', { param: 'frozen_time' })
+        if (to === null)
+          throw new StripeError(400, 'Missing required param: frozen_time.', {
+            param: 'frozen_time',
+          })
+        if (to <= clock.frozen_time)
+          throw new StripeError(
+            400,
+            'The frozen_time must be after the current frozen_time of the test clock.',
+            { param: 'frozen_time' },
+          )
         clock.status = 'advancing'
         const answer = structuredClone(clock)
         ledger.emit('test_helpers.test_clock.advancing', clock)
@@ -354,15 +453,25 @@ export function billingRoutes({ ledger, subs, webhooks, baseUrl, now }) {
       },
     ],
     // Webhook endpoints and events.
-    ['GET', '/v1/webhook_endpoints', ({ params, path }) => listPage(webhooks.endpoints(), params, path)],
+    [
+      'GET',
+      '/v1/webhook_endpoints',
+      ({ params, path }) => listPage(webhooks.endpoints(), params, path),
+    ],
     [
       'POST',
       '/v1/webhook_endpoints',
       ({ params }) => {
         const url = str(params.url, 'url')
-        if (url === null || !URL.canParse(url)) throw new StripeError(400, 'Invalid URL: must be an http(s) URL.', { param: 'url' })
-        const enabled = list(params.enabled_events, 'enabled_events').filter(e => typeof e === 'string')
-        if (enabled.length === 0) throw new StripeError(400, 'Missing required param: enabled_events.', { param: 'enabled_events' })
+        if (url === null || !URL.canParse(url))
+          throw new StripeError(400, 'Invalid URL: must be an http(s) URL.', { param: 'url' })
+        const enabled = list(params.enabled_events, 'enabled_events').filter(
+          e => typeof e === 'string',
+        )
+        if (enabled.length === 0)
+          throw new StripeError(400, 'Missing required param: enabled_events.', {
+            param: 'enabled_events',
+          })
         return webhooks.createEndpoint({
           url,
           enabled: /** @type {string[]} */ (enabled),
@@ -380,19 +489,28 @@ export function billingRoutes({ ledger, subs, webhooks, baseUrl, now }) {
         const endpoint = webhooks.endpoint(ids[0])
         const url = str(params.url, 'url')
         if (url !== null) endpoint.url = url
-        if (params.enabled_events !== undefined) endpoint.enabled_events = list(params.enabled_events, 'enabled_events')
+        if (params.enabled_events !== undefined)
+          endpoint.enabled_events = list(params.enabled_events, 'enabled_events')
         const disabled = bool(params.disabled, 'disabled')
         if (disabled !== null) endpoint.status = disabled ? 'disabled' : 'enabled'
-        if (params.description !== undefined) endpoint.description = str(params.description, 'description') || null
+        if (params.description !== undefined)
+          endpoint.description = str(params.description, 'description') || null
         endpoint.metadata = mergeMetadata(endpoint.metadata, params.metadata)
         return endpoint
       },
     ],
     ['DELETE', '/v1/webhook_endpoints/:id', ({ ids }) => webhooks.deleteEndpoint(ids[0])],
-    ['GET', '/v1/events', ({ params, path }) => listPage(webhooks.events(filter(params, 'type')), params, path)],
+    [
+      'GET',
+      '/v1/events',
+      ({ params, path }) => listPage(webhooks.events(filter(params, 'type')), params, path),
+    ],
     ['GET', '/v1/events/:id', ({ ids }) => webhooks.event(ids[0])],
   ]
-  return { routes: table.map(([method, path, route]) => ({ method, pattern: path.split('/'), route })), portals }
+  return {
+    routes: table.map(([method, path, route]) => ({ method, pattern: path.split('/'), route })),
+    portals,
+  }
 }
 
 /**

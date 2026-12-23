@@ -144,7 +144,10 @@ function parseLabVendors(manifest, catalog) {
     if (webhookSecretEnv !== null) {
       if (spec.webhookSecret === null) return invalid(`${at}.webhookSecretEnv: Kovo's ${spec.label} fake sends no webhooks`)
       if (typeof webhookSecretEnv !== 'string' || !ENV_NAME.test(webhookSecretEnv))
-        return invalid(`${at}.webhookSecretEnv must be the name of the variable the app reads its webhook secret from, such as STRIPE_WEBHOOK_SECRET`)
+        return invalid(
+          `${at}.webhookSecretEnv must be the name of the variable the app reads its webhook secret from, ` +
+            'such as STRIPE_WEBHOOK_SECRET',
+        )
     }
     const { use, decidedBy } = entry
     if (use === undefined && decidedBy === undefined) {

@@ -34,14 +34,19 @@ export function seedEndpoints(webhooks, env) {
   if (!Array.isArray(webhooks)) throw new Error('the stripe seed `webhooks` must be a list')
   return webhooks.map((hook, i) => {
     const at = `stripe.webhooks[${i}]`
-    if (typeof hook?.url !== 'string' || !URL.canParse(hook.url)) throw new Error(`${at}.url must be an http(s) URL`)
+    if (typeof hook?.url !== 'string' || !URL.canParse(hook.url))
+      throw new Error(`${at}.url must be an http(s) URL`)
     const events = hook.events ?? ['*']
-    if (!Array.isArray(events) || !events.every(e => typeof e === 'string')) throw new Error(`${at}.events must list event types`)
+    if (!Array.isArray(events) || !events.every(e => typeof e === 'string'))
+      throw new Error(`${at}.events must list event types`)
     const named = typeof hook.secret_env === 'string'
-    if (named === (typeof hook.secret === 'string')) throw new Error(`${at} needs exactly one of secret or secret_env`)
+    if (named === (typeof hook.secret === 'string'))
+      throw new Error(`${at} needs exactly one of secret or secret_env`)
     const secret = named ? env[hook.secret_env] : hook.secret
     if (typeof secret !== 'string' || secret === '')
-      throw new Error(`${at}.secret_env names ${hook.secret_env}, which is not set in the Emulate container's environment`)
+      throw new Error(
+        `${at}.secret_env names ${hook.secret_env}, which is not set in the Emulate container's environment`,
+      )
     return { url: hook.url, events, secret }
   })
 }
@@ -60,7 +65,8 @@ export function createWebhooks({ seeded, now, log }) {
   const events = new Map()
 
   /** @param {Record<string, any>} endpoint @param {string} secret */
-  const register = (endpoint, secret) => endpoints.set(endpoint.id, { endpoint, secret, queue: Promise.resolve() })
+  const register = (endpoint, secret) =>
+    endpoints.set(endpoint.id, { endpoint, secret, queue: Promise.resolve() })
   const endpointObject = (url, enabled, at, extra = {}) => ({
     id: newId('we'),
     object: 'webhook_endpoint',
@@ -93,10 +99,14 @@ export function createWebhooks({ seeded, now, log }) {
         redirect: 'manual',
       })
       await res.arrayBuffer()
-      log(`kovo-compat service=stripe webhook=${event.type} endpoint=${target.endpoint.id} status=${res.status}`)
+      log(
+        `kovo-compat service=stripe webhook=${event.type} endpoint=${target.endpoint.id} status=${res.status}`,
+      )
     } catch (error) {
       const why = error?.cause?.code ?? error?.name ?? 'error'
-      log(`kovo-compat service=stripe webhook=${event.type} endpoint=${target.endpoint.id} failed=${why}`)
+      log(
+        `kovo-compat service=stripe webhook=${event.type} endpoint=${target.endpoint.id} failed=${why}`,
+      )
     }
   }
 
@@ -107,7 +117,9 @@ export function createWebhooks({ seeded, now, log }) {
      * @returns {StripeEvent}
      */
     publish(type, object, previous) {
-      const targets = [...endpoints.values()].filter(t => t.endpoint.status === 'enabled' && matches(t.endpoint.enabled_events, type))
+      const targets = [...endpoints.values()].filter(
+        t => t.endpoint.status === 'enabled' && matches(t.endpoint.enabled_events, type),
+      )
       /** @type {StripeEvent} */
       const event = {
         id: newId('evt'),
@@ -135,7 +147,11 @@ export function createWebhooks({ seeded, now, log }) {
     /** @param {string} id */
     event(id) {
       const event = events.get(id)
-      if (event === undefined) throw new StripeError(404, `No such event: '${id}'`, { code: 'resource_missing', param: 'id' })
+      if (event === undefined)
+        throw new StripeError(404, `No such event: '${id}'`, {
+          code: 'resource_missing',
+          param: 'id',
+        })
       return event
     },
     /** @param {string | null} type */
@@ -147,14 +163,22 @@ export function createWebhooks({ seeded, now, log }) {
      */
     createEndpoint(p) {
       const secret = `whsec_${randomBytes(24).toString('hex')}`
-      const endpoint = endpointObject(p.url, p.enabled, now(), { api_version: p.apiVersion, description: p.description, metadata: p.metadata })
+      const endpoint = endpointObject(p.url, p.enabled, now(), {
+        api_version: p.apiVersion,
+        description: p.description,
+        metadata: p.metadata,
+      })
       register(endpoint, secret)
       return { ...endpoint, secret }
     },
     /** @param {string} id */
     endpoint(id) {
       const found = endpoints.get(id)
-      if (found === undefined) throw new StripeError(404, `No such webhook endpoint: '${id}'`, { code: 'resource_missing', param: 'id' })
+      if (found === undefined)
+        throw new StripeError(404, `No such webhook endpoint: '${id}'`, {
+          code: 'resource_missing',
+          param: 'id',
+        })
       return found.endpoint
     },
     endpoints: () => newestFirst([...endpoints.values()].map(t => t.endpoint)),
