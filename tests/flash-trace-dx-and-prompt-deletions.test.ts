@@ -164,8 +164,14 @@ describe('rejected --prove: computed facts reach text and p<N>.json', () => {
     // Wire trace: each timeline row carries its computed wire facts (role tag, sent keys, seen response shape).
     const at = lines.indexOf('timeline:')
     assert.ok(at > 0, text)
-    assert.match(lines[at + 1] ?? '', /^ {2}#1 \S+ 200 GET \/api\/orders\/1 \| alice \[victimSetup\] /)
-    assert.match(lines[at + 2] ?? '', /^ {2}#2 \S+ 200 GET \/api\/orders\/2 \| bob \[probe\] .*seen:/)
+    assert.match(
+      lines[at + 1] ?? '',
+      /^ {2}#1 \S+ 200 GET \/api\/orders\/1 \| alice \[victimSetup\] /,
+    )
+    assert.match(
+      lines[at + 2] ?? '',
+      /^ {2}#2 \S+ 200 GET \/api\/orders\/2 \| bob \[probe\] .*seen:/,
+    )
     // Obligation operands: the cause's own fields beside its kind.
     const kernel = lines.find(l => l.startsWith('kernel: ')) ?? ''
     assert.match(

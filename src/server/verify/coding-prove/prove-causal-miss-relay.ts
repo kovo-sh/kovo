@@ -17,8 +17,9 @@ const HOST_ONLY_MOVE = 'redraw_host_entropy' satisfies CausalPrimitiveMiss['next
 export type WorkerCausalMove = Exclude<CausalPrimitiveMiss['nextMove'], typeof HOST_ONLY_MOVE>
 
 /** The worker's move of a primitive miss (`null`: only the host could make it). */
-export const workerMoveOf = (miss: Pick<CausalPrimitiveMiss, 'nextMove'>): WorkerCausalMove | null =>
-  miss.nextMove === HOST_ONLY_MOVE ? null : miss.nextMove
+export const workerMoveOf = (
+  miss: Pick<CausalPrimitiveMiss, 'nextMove'>,
+): WorkerCausalMove | null => (miss.nextMove === HOST_ONLY_MOVE ? null : miss.nextMove)
 
 /** The hint's `; next move: <moves>` tail, verbatim (`''`: no move a worker can make). */
 export function nextMoveClause(moves: readonly string[]): string {

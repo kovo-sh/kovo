@@ -10,11 +10,7 @@ import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { baselineReadbackRejectFactsOf } from './prove-readback-shape-diff.ts'
 import { ensureAuthContractCausalArms } from './prove-auth-contract-arms.ts'
 import { internalSentinelOf } from './prove-host-ports.ts'
-import {
-  machineCode,
-  rejectedSettlement,
-  settleTerminalOracle,
-} from './prove-terminal-evidence.ts'
+import { machineCode, rejectedSettlement, settleTerminalOracle } from './prove-terminal-evidence.ts'
 import {
   attestRoundOobCustody,
   isOobReceiptClass,

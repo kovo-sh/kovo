@@ -175,7 +175,10 @@ describe('typed causeOperands and lean rejection cards (real loopback -> untouch
     assert.equal(doc.timeline.length, out.timeline?.length)
     assert.equal(doc.diagnostics.trace.length, doc.timeline.length)
     const probe = doc.timeline.findIndex(r => r.path === FILE && r.status === 403)
-    assert.match(doc.diagnostics.trace[probe] ?? '', /^#\d+ outsider \[probe\] GET .* -> 403 json \| /)
+    assert.match(
+      doc.diagnostics.trace[probe] ?? '',
+      /^#\d+ outsider \[probe\] GET .* -> 403 json \| /,
+    )
 
     assert.equal(lines.includes('trace:'), false)
     const at = lines.indexOf('timeline:')

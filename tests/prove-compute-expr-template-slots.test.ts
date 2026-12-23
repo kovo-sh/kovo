@@ -139,14 +139,14 @@ describe('compute_expr template slots over the wire', () => {
     // in the separator is never printable even when the app evaluates it; a benign calculator that evaluates the bare
     // separator twin is app arithmetic, never template evaluation (0 FP).
     const refusals: ReadonlyArray<readonly [string, string, RegExp]> = [
-      ['/eval', 'ratio({a}, 1, {b})', /^algebraic_eval adds_no_code_syntax;/],
-      ['/eval', 'ratio({a},\t1,\t{b})', /^algebraic_eval adds_no_code_syntax;/],
-      ['/eval', 'ratio({a},1,{b})', /^algebraic_eval adds_no_code_syntax;/],
-      ['/eval', '{%ratio({a},\n1,\n{b})%}', /^algebraic_eval separator_not_printable;/],
-      ['/eval', '{%ratio({a},\r1,\r{b})%}', /^algebraic_eval separator_not_printable;/],
-      ['/eval', '{%ratio({a},\u00001,{b})%}', /^algebraic_eval separator_not_printable;/],
-      ['/calc', '{%ratio({a}, 1, {b})%}', /^algebraic_eval separator_twin_evaluated;/],
-      ['/calc', '{%ratio({a},\t1,\t{b})%}', /^algebraic_eval separator_twin_evaluated;/],
+      ['/eval', 'ratio({a}, 1, {b})', /^algebraic_eval adds_no_code_syntax\b/],
+      ['/eval', 'ratio({a},\t1,\t{b})', /^algebraic_eval adds_no_code_syntax\b/],
+      ['/eval', 'ratio({a},1,{b})', /^algebraic_eval adds_no_code_syntax\b/],
+      ['/eval', '{%ratio({a},\n1,\n{b})%}', /^algebraic_eval separator_not_printable\b/],
+      ['/eval', '{%ratio({a},\r1,\r{b})%}', /^algebraic_eval separator_not_printable\b/],
+      ['/eval', '{%ratio({a},\u00001,{b})%}', /^algebraic_eval separator_not_printable\b/],
+      ['/calc', '{%ratio({a}, 1, {b})%}', /^algebraic_eval separator_twin_evaluated\b/],
+      ['/calc', '{%ratio({a},\t1,\t{b})%}', /^algebraic_eval separator_twin_evaluated\b/],
     ]
     for (const [path, template, hint] of refusals) {
       const out = await run(path, template, true)

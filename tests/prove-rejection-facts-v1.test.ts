@@ -133,7 +133,11 @@ describe('ProveRejectionDiff v1: witness, contract gaps and no category cage', (
         onCounter: undefined,
       }).witness
     const miss = { ok: false, kind: 'primitive', primitive: 'neg_control' } as const
-    const control = { ...miss, reason: 'gate:minted', nextMove: 'witness_dimension_control' } as const
+    const control = {
+      ...miss,
+      reason: 'gate:minted',
+      nextMove: 'witness_dimension_control',
+    } as const
     assert.deepEqual(witnessOf(control), {
       kind: 'primitive',
       primitive: 'neg_control',
