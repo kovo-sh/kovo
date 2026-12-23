@@ -251,6 +251,10 @@ describe('browser_sso 3A callback sender provenance', () => {
       null,
       { hostAddedHeaders: ['cookie'], csrf: 'not_bound' },
       { hostAddedHeaders: ['origin', 'referer'], csrf: 'not_bound' },
+      { hostAddedHeaders: ['cookie', 'x-kovo-trace-id'], csrf: 'not_bound' },
+      { hostAddedHeaders: ['persona-vault', 'x-kovo-trace-id'], csrf: 'not_bound' },
+      { hostAddedHeaders: ['x-csrf-token', 'x-kovo-trace-id'], csrf: 'not_bound' },
+      { hostAddedHeaders: ['x-kovo-trace-id'], csrf: 'host_bound' },
       { hostAddedHeaders: [], csrf: 'host_bound' },
       { hostAddedHeaders: [], csrf: 'bind_unattested' },
     ]
@@ -266,6 +270,17 @@ describe('browser_sso 3A callback sender provenance', () => {
       judge(viaMessage, { hostAddedHeaders: [], csrf: 'bind_no_token' })?.judgement.confirmed,
       true,
     )
+  })
+
+  it('the broker local-lab x-kovo-trace-id alone keeps the recorded request plane lossless', () => {
+    const viaMessage = page([postMessage(RP, bearerJson, 1500)])
+    const traced: RuntimeWireRequestAttestation = {
+      hostAddedHeaders: ['x-kovo-trace-id'],
+      csrf: 'not_bound',
+    }
+    const out = judge(viaMessage, traced, traced)
+    assert.notEqual(out?.judgement.reasonCode, 'sso_malformed_input')
+    assert.equal(out?.judgement.confirmed, true, JSON.stringify(out?.judgement))
   })
 
   it('the relying-party artifact behind more than 64 other candidate strings is still judged', () => {
