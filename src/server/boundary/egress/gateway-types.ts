@@ -7,7 +7,7 @@ import type { request as httpsRequest } from 'node:https'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type { SseCaptureSummary } from './gateway-sse.ts'
-import type { ObservedWsHandshakeCookies } from './ws-handshake-wire-observer.ts'
+import type { ObservedWsHandshake } from './ws-handshake-wire-observer.ts'
 import type { EgressPolicy, EgressRawHttp1Options, LoopbackProxyPolicy } from './gateway.ts'
 
 // ---------------------------------------------------------------------------
@@ -135,10 +135,10 @@ export interface EgressLoopbackProxy {
   close(): Promise<void>
 }
 
-/** A cross-site session's proxy: also attests the cookies Chromium sent on each plaintext WebSocket upgrade. */
+/** A cross-site session's proxy: also attests each plaintext WebSocket upgrade (cookies sent, status answered). */
 export interface CrossSiteLoopbackProxy extends EgressLoopbackProxy {
-  /** The cookies of the target upgrade that carried exactly this `Sec-WebSocket-Key` (`null`: none observed). */
-  lookupWsHandshakeCookies(secWebSocketKey: string): ObservedWsHandshakeCookies | null
+  /** The target upgrade that carried exactly this `Sec-WebSocket-Key` (`null`: none observed). */
+  lookupWsHandshake(secWebSocketKey: string): ObservedWsHandshake | null
 }
 
 // ---------------------------------------------------------------------------

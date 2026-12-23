@@ -65,6 +65,7 @@ import {
 import { startLoopbackProxy } from './gateway-loopback-proxy.ts'
 import { dialPinnedFetchStream } from './gateway-stream.ts'
 import type { VirtualUpstreamMap } from './gateway-virtual-upstream.ts'
+import type { ConnectTunnelTap } from './ws-handshake-wire-observer.ts'
 import type {
   EgressDenyCode,
   EgressGatewayHost,
@@ -207,11 +208,11 @@ export interface LoopbackProxyPolicy extends Omit<EgressPolicy, 'allowLocalLab' 
    */
   virtualUpstreams?: VirtualUpstreamMap
   /**
-   * Read-only tap on an established `CONNECT host:port` tunnel: receives a copy of each client-to-target chunk, in
-   * order, or `null` to leave that tunnel unobserved. It never alters, delays or refuses the tunnel. Never asked for a
-   * virtual upstream.
+   * Read-only tap on an established `CONNECT host:port` tunnel: receives a copy of each chunk of either
+   * direction, in order and before it is forwarded, or `null` to leave that tunnel unobserved. It never alters, delays
+   * or refuses the tunnel. Never asked for a virtual upstream.
    */
-  tapConnectTunnel?: (authority: string) => ((chunk: Buffer) => void) | null
+  tapConnectTunnel?: (authority: string) => ConnectTunnelTap | null
 }
 
 // ---------------------------------------------------------------------------
