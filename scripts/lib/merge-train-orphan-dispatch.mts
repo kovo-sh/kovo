@@ -5,7 +5,13 @@
 import { spawn } from 'node:child_process'
 import { closeSync, fstatSync, openSync } from 'node:fs'
 import { join } from 'node:path'
+import {
+  type GeneratedBrief,
+  generatedBriefRawTerms,
+  rawTermsArgv,
+} from './generated-brief-raw-terms.mts'
 import { BOUNDED_REPAIR_MODEL } from './kovo-dispatch-gate-repair.mts'
+import { writeGeneratedBrief } from './log-redact.mts'
 import { DISPATCH_SCRIPT_NAME } from './merge-train-dispatch-owners.mts'
 import { leaseOriginOf, type LeaseSource } from './merge-train-lease-source.mts'
 import type { TicketPriority } from './merge-train-priority.mts'
@@ -50,17 +56,34 @@ export function orphanDispatchManifest(o: {
 }
 
 /**
+ * Write one orphan repair brief to `promptFile` through the shared raw-terms rule (generated-brief-raw-terms.mts):
+ * neutralized prose, verbatim changed-file paths and code spans; the result says whether the dispatch needs the flag.
+ */
+export function writeOrphanBrief(
+  promptFile: string,
+  brief: string,
+  stream: string,
+): GeneratedBrief {
+  const generated = generatedBriefRawTerms(brief, { stream })
+  writeGeneratedBrief(promptFile, generated.text)
+  return generated
+}
+
+/**
  * kovo-dispatch argv (after the script path) for one orphan repair's `manifestFile`. A non-kernel repair is placed
- * by the pool (`--pool auto`): a merge host whose `local` node is disabled never runs it itself.
+ * by the pool (`--pool auto`): a merge host whose `local` node is disabled never runs it itself. `brief` adds the
+ * raw-terms flag only when a verbatim path/code span is its sole remaining lint finding.
  */
 export function orphanDispatchArgs(o: {
   manifestFile: string
   kernel: boolean
   bounded: boolean
+  brief: GeneratedBrief
 }): string[] {
   const route = o.kernel ? ['--kernel-review'] : ['--pool', 'auto']
   // A bounded round is the branch's whole repair budget: the dispatch's own auto-repair loop must not add rounds.
-  return ['--dag', o.manifestFile, '--auto-merge', '--auto-repair', o.bounded ? '0' : '1', ...route]
+  const repair = ['--auto-repair', o.bounded ? '0' : '1']
+  return ['--dag', o.manifestFile, '--auto-merge', ...repair, ...route, ...rawTermsArgv(o.brief)]
 }
 
 export interface DispatchLaunch {
