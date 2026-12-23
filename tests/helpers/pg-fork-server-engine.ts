@@ -10,6 +10,8 @@
  * answers its endpoint inspect at the next bridge IPv4. `network inspect` of the live network lists, by engine id, every
  * server the fork inspected (the discovered universe), every front and every extra `peers` member (a compose sibling, a
  * run infra container with its labels) and every `uninspectable` member (listed, but its `inspect` answers nothing).
+ * `ps --quiet --no-trunc` lists every server, front, peer and `others` container (running on no live network), and
+ * `inspect --type container <ids...>` answers them as one array.
  *
  * `answer(argv)` returns the engine's stdout for those argvs and `undefined` for anything else, so a test's own
  * scripted docker / exec answers the rest.
@@ -88,6 +90,8 @@ export function pgForkEngine(input: {
   readonly peers?: readonly PgForkEngineHost[]
   /** Live-network members the engine lists but cannot inspect. */
   readonly uninspectable?: readonly string[]
+  /** Other running containers on no live network (`network_mode: none`, another stack): `docker ps` lists them. */
+  readonly others?: readonly PgForkEngineHost[]
   readonly port?: number
   /** The live identity's `pg_authid` read privilege (default `t`: a superuser). */
   readonly authid?: 't' | 'f'
@@ -95,7 +99,12 @@ export function pgForkEngine(input: {
   /** `volume inspect` docs by volume name (default: a plain local volume under `/var/lib/docker/volumes`). */
   readonly volumes?: Readonly<Record<string, Record<string, unknown>>>
 }): PgForkEngine {
-  const hosts = [...input.servers, ...(input.fronts ?? []), ...(input.peers ?? [])]
+  const hosts = [
+    ...input.servers,
+    ...(input.fronts ?? []),
+    ...(input.peers ?? []),
+    ...(input.others ?? []),
+  ]
   const engine: PgForkEngine = {
     answer,
     dumps: [],
@@ -113,6 +122,29 @@ export function pgForkEngine(input: {
   }
   const appIps = new Map<string, { network: string; ip: string }>()
   const inspected = new Set<string>()
+  function docOf(host: PgForkEngineHost): Record<string, unknown> {
+    const onLive = !(input.others ?? []).includes(host)
+    return {
+      Id: idOf(host.container),
+      Name: `/${host.container}`,
+      Image: PG_FORK_ENGINE_IMAGE,
+      Config: { Labels: host.labels ?? {} },
+      Mounts: host.mounts ?? [
+        { Type: 'volume', Name: `${host.container}-data`, Destination: PG_FORK_ENGINE_DATA_DIR },
+      ],
+      NetworkSettings: {
+        Networks: onLive
+          ? {
+              [input.network]: {
+                NetworkID: `net-${input.network}`,
+                Aliases: host.aliases,
+                DNSNames: host.aliases,
+              },
+            }
+          : {},
+      },
+    }
+  }
   function answer(argv: readonly string[]): string | undefined {
     const [verb, sub] = argv
     const target = argv.at(-1) ?? ''
@@ -131,24 +163,14 @@ export function pgForkEngine(input: {
       const host = hosts.find(h => h.container === target || idOf(h.container) === target)
       if (host === undefined) return undefined
       inspected.add(host.container)
-      return JSON.stringify({
-        Id: idOf(host.container),
-        Name: `/${host.container}`,
-        Image: PG_FORK_ENGINE_IMAGE,
-        Config: { Labels: host.labels ?? {} },
-        Mounts: host.mounts ?? [
-          { Type: 'volume', Name: `${host.container}-data`, Destination: PG_FORK_ENGINE_DATA_DIR },
-        ],
-        NetworkSettings: {
-          Networks: {
-            [input.network]: {
-              NetworkID: `net-${input.network}`,
-              Aliases: host.aliases,
-              DNSNames: host.aliases,
-            },
-          },
-        },
-      })
+      return JSON.stringify(docOf(host))
+    }
+    // Every running container (each listed by full id); `inspect --type container` answers them as one array.
+    if (verb === 'ps' && argv.includes('--quiet') && argv.includes('--no-trunc'))
+      return hosts.map(h => `${idOf(h.container)}\n`).join('')
+    if (verb === 'inspect' && sub === '--type' && argv[2] === 'container') {
+      const docs = argv.slice(3).map(id => hosts.find(h => idOf(h.container) === id))
+      return docs.every(h => h !== undefined) ? JSON.stringify(docs.map(docOf)) : undefined
     }
     if (argv.includes('--command=SHOW port')) return `${input.port ?? 5432}\n`
     if (argv.includes('--command=SHOW data_directory')) return `${PG_FORK_ENGINE_DATA_DIR}\n`

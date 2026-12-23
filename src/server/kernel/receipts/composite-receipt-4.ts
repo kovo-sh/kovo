@@ -419,8 +419,7 @@ export function verifyAttackerProvenance(
         victimSetup &&
         victimSetup.boundCap === cap &&
         em?.exchangeId === victimSetup.setupEx.exchangeId &&
-        !c.isLogin(cap) &&
-        !/(?:token|secret|key|auth|session|jwt|bearer|cookie|cred|pass|login|sign)/i.test(cap)
+        !c.isLogin(cap)
       if (em && !skipVictim) {
         if (isForbiddenOnEntry(em.actor, em.role, em.roleLabel, e, isTermHop))
           return provFail(label, e.exchangeId, badPersonaMsg(cap, em.actor ?? em.role))

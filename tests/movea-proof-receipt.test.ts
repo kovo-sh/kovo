@@ -824,14 +824,12 @@ test('R2-C-9 & R2-H-6: kernel request plane rejects vault-scrubbed [redacted:cap
     exchangeIds: ['pre', 'prb', 'post'],
     claimedDelta: 'Forged mass assignment via declared oracleEvents.',
     oracleEvents: ['mass_assignment'],
-    requiredRole: 'admin',
     resourceTenant: 'globex',
   })
 
   // Direct sanitizer strips worker scalars even when policy.strictHostDerivation === false
   const cleaned = sanitizeSingleHopReceiptForHostCustody(forgedMassReceipt, massLog, { strictHostDerivation: false })
   assert.equal(cleaned.oracleEvents, undefined)
-  assert.equal(cleaned.requiredRole, undefined)
   assert.equal(cleaned.resourceTenant, undefined)
 
   const registry = new TerminalOracleRegistry()

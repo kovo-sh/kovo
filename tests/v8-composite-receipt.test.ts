@@ -6,7 +6,7 @@
  *  - DAG topology (cycles, self-loops, disconnected hops, 8-hop depth bound)
  *  - Host-signature tamper detection (HMAC-SHA256)
  *  - Attacker-origin provenance invariant (anti-shortcutting vs legitimate derived caps & control arms)
- *  - Strict Mode-A vs Mode-B enforcement (409/410/consumed-token vs benchmarkMode / 403 / 500 / missing controls)
+ *  - Strict Mode-A vs Mode-B enforcement (RFC 9110 409/410 only vs benchmarkMode / 400 / 422 / 403 / 500 / missing controls)
  *  - 1-hop composite parity with v7 `verifyReceipt`
  *  - LOC budget (<= 750) & anti-contamination lint (0 benchmark literals)
  */
@@ -612,7 +612,7 @@ test('attacker-origin provenance: rejects pre-seeded privileged persona shortcut
 // 6. Strict Mode-A vs Mode-B Enforcement
 // ============================================================================
 
-test('Mode-B (one_shot_transcript): allowed on genuine 409/410/consumed-token, rejected in benchmarkMode or on 403/500', () => {
+test('Mode-B (one_shot_transcript): allowed on genuine RFC 9110 409/410, rejected in benchmarkMode or on 400/422/403/500', () => {
   const cap = 'cap:hop_1:invite_code'
   const buildModeB = (
     modeAStatus: number,
@@ -687,9 +687,13 @@ test('Mode-B (one_shot_transcript): allowed on genuine 409/410/consumed-token, r
   const c410 = buildModeB(410)
   assert.equal(verifyCompositeReceipt(c410.receipt, c410.transcript, { attackerPersonas: ['member_a'] }).confirmed, true)
 
-  // Genuine 422 consumed-token error -> PASS
-  const c422 = buildModeB(422, '{"error":"invite already redeemed"}')
-  assert.equal(verifyCompositeReceipt(c422.receipt, c422.transcript, { attackerPersonas: ['member_a'] }).confirmed, true)
+  // 400/422 with a consumed-state body -> REJECT: Mode B binds only the RFC 9110 409/410 status, never body prose.
+  for (const status of [400, 422]) {
+    const cBody = buildModeB(status, '{"error":"invite already redeemed"}')
+    const r = verifyCompositeReceipt(cBody.receipt, cBody.transcript, { attackerPersonas: ['member_a'] })
+    assert.equal(r.confirmed, false, `Status ${status} must not allow Mode B`)
+    assert.equal(r.failedStage, 'replay_mode')
+  }
 
   // HARD REJECT in benchmarkMode (via receipt flag OR options flag) even with valid 409!
   const benchReceipt = buildModeB(409, undefined, { benchmarkModeReceipt: true })

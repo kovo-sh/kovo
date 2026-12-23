@@ -6,11 +6,16 @@
  * (a straddling or half-stamped arm is never ordered), wholly unstamped arms keep the completion-seq fallback, and raw
  * wire bodies win over the host's pre-parsed records (a cut body or a repeated JSON / form key is unobserved).
  */
-import type { AttestedExchangeRef } from '../../../shared/brands.ts'
-import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
-import type { EvidenceView, TimelineEpoch } from '../evidence-view/types.ts'
 import { foldStatus } from '../support/typed-outcome.ts'
-import type { ObservedOrAbsentBaseline } from '../support/typed-baseline.ts'
+import {
+  sealArms as sealArmsView,
+  sealedAccepted,
+  sealedControlAccepted,
+  sealedWriteAccepted,
+  UNOBSERVED,
+  type ArmsPolicy,
+  type ArmsView as ArmsViewOf,
+} from '../support/protocol-state-arms-view.ts'
 import { unauthControlDenied } from '../support/unauth-denial-parity.ts'
 import * as H from './protocol-state-helpers.ts'
 import {
@@ -67,45 +72,9 @@ const controlOp = (cs: readonly ProtocolReadArm[], p: ProtocolReadArm) =>
     ? operationBindingSuffix(bindEvidence(cs.map(c => armOperation(p, c))))
     : 'target_mismatch'
 
-// ===== C60: one sealed EvidenceView over an evaluation's arms =====
+// ===== C60: one sealed EvidenceView over an evaluation's arms (`../support/protocol-state-arms-view.ts`) =====
 
-const ARMS_EPOCH: TimelineEpoch = Object.freeze({ id: 'protocol-state-round' })
-/** A request body the sealed view cannot show whole or as one reading (cut, lossy, repeated key, unsealable arm). */
-const UNOBSERVED: unknown = Object.freeze({ unobserved: 'protocol-state-request-body' })
-/** A sealed response: complete raw text (`''` = a recorded empty body), its JSON (`undefined` = not JSON), and `text/html`. */
-interface SealedResponse {
-  readonly text: string
-  readonly json: unknown
-  readonly isHtml: boolean
-}
-
-interface ArmsView {
-  /** `a` completed before `b` was sent; an unsealable, straddling or mixed-stamp pair is never ordered. */
-  readonly precedes: (a: H.Arm, b: H.Arm) => boolean
-  /** `x` provably ran wholly before `open` or wholly after `close` (`overlapping` / `unplaced` = inside). */
-  readonly outside: (x: H.Arm, open: H.ProtocolExchange, close: H.ProtocolExchange) => boolean
-  /** Decoded request body (`undefined` = none sent): raw JSON text, else a urlencoded form; never the record. */
-  readonly requestPayload: (x: H.Arm) => unknown
-  /** QA-03AAD72E4: `absent` (unrecorded, cut, lossy, contradicted, unsealable) is never an observed empty body. */
-  readonly response: (x: H.Arm) => ObservedOrAbsentBaseline<SealedResponse>
-}
-
-/** The single `Content-Type` of a sealed request is a urlencoded form (a repeated or unrecorded header is not). */
-function isFormBody(view: EvidenceView, r: AttestedExchangeRef): boolean {
-  const ct = view.wireHeaders(r, 'request', 'content-type')
-  if ('kind' in ct || ct.length !== 1) return false
-  const media = view.read(ct[0]!).split(';')[0]!.trim().toLowerCase()
-  return media === 'application/x-www-form-urlencoded'
-}
-
-/** The single `Content-Type` of a sealed response is `text/html` (a repeated, comma-folded, non-HTML or unrecorded header is not). */
-function isHtmlResponse(view: EvidenceView, r: AttestedExchangeRef): boolean {
-  const ct = view.wireHeaders(r, 'response', 'content-type')
-  if ('kind' in ct || ct.length !== 1) return false
-  const raw = view.read(ct[0]!)
-  return !raw.includes(',') && raw.split(';')[0]!.trim().toLowerCase() === 'text/html'
-}
-
+type ArmsView = ArmsViewOf<H.ProtocolExchange>
 /** Urlencoded form fields as own properties (a `__proto__` key stays data); a repeated key is two readings. */
 function formFields(text: string): unknown {
   const fields: Record<string, string> = {}
@@ -121,94 +90,23 @@ function formFields(text: string): unknown {
   return fields
 }
 
-/** Seals the arms (first occurrence per exchange id wins); `null` when the seal refuses (fail closed). */
-function sealArms(arms: readonly H.Arm[]): ArmsView | null {
-  const ids = new Set<string>()
-  const exchanges = arms.filter((x): x is H.ProtocolExchange => {
-    if (!x || typeof x.exchangeId !== 'string' || x.exchangeId === '' || ids.has(x.exchangeId))
-      return false
-    ids.add(x.exchangeId)
-    return true
-  })
-  let view: EvidenceView
-  try {
-    view = sealLiveEvidenceView({
-      kind: 'protocol_state_arms',
-      epoch: ARMS_EPOCH,
-      custody: 'legacy_host_window',
-      exchanges,
-    })
-  } catch (err) {
-    if (err instanceof TypeError) return null
-    throw err
-  }
-  const ref = (x: H.Arm): AttestedExchangeRef | null => {
-    const r = x && typeof x.exchangeId === 'string' ? view.ref(x.exchangeId) : null
-    return r === null || 'kind' in r ? null : r
-  }
-  const precedes = (a: H.Arm, b: H.Arm): boolean => {
-    const [ra, rb] = [ref(a), ref(b)]
-    return !!ra && !!rb && view.order(ra, rb) === 'before'
-  }
-  const outside = (x: H.Arm, open: H.ProtocolExchange, close: H.ProtocolExchange): boolean => {
-    const [r, ro, rc] = [ref(x), ref(open), ref(close)]
-    const at = r && ro && rc ? view.placeIn(r, { open: ro, close: rc }) : 'unplaced'
-    return at === 'before' || at === 'after'
-  }
-  const requestPayload = (x: H.Arm): unknown => {
-    const r = ref(x)
-    const raw = r ? view.rawBodyText(r, 'request') : null
-    if (!r || !raw) return UNOBSERVED
-    if ('kind' in raw) return raw.suffix === 'envelope_absent' ? undefined : UNOBSERVED
-    const text = view.read(raw)
-    if (text.trim() === '') return undefined
-    const walk = view.walkPayload(r, 'request', null)
-    if (walk.kind !== 'unwalked') return JSON.parse(text) as unknown
-    // R3-05: a repeated form key is two readings, like a repeated JSON key.
-    if (walk.fact.suffix !== 'json_malformed' || !isFormBody(view, r)) return UNOBSERVED
-    return formFields(text)
-  }
-  const response = (x: H.Arm): ObservedOrAbsentBaseline<SealedResponse> => {
-    const r = ref(x)
-    const raw = r ? view.rawBodyText(r, 'response') : null
-    if (!r || !raw) return { kind: 'absent', reason: 'exchange_unsealable' }
-    if ('kind' in raw) return { kind: 'absent', reason: raw.suffix }
+/** The family's acceptance readings; the sealed walk's single JSON reading is decoded here (allowlisted bare parse). */
+const ARMS_POLICY = Object.freeze<ArmsPolicy<H.ProtocolExchange>>({
+  decodeJson: (text: string): unknown => JSON.parse(text) as unknown,
+  isAccepted: H.isAccepted,
+  isOk: H.isOk,
+  isStructuredFailure: H.isStructuredFailure,
+  writeAccepted,
+  responseJsonReading: (view, r) => {
     const walk = view.walkPayload(r, 'response', null)
     if (walk.kind === 'unwalked' && walk.fact.kind === 'contradicted')
       return { kind: 'absent', reason: walk.fact.suffix }
     const json = view.responseJson(r)
-    const value = { text: view.read(raw), json: 'kind' in json ? undefined : view.read(json) }
-    return { kind: 'observed', value: { ...value, isHtml: isHtmlResponse(view, r) } }
-  }
-  return Object.freeze({ precedes, outside, requestPayload, response })
-}
-
-/**
- * R3-05 credit-side sealed acceptance: `H.isAccepted(ex)` plus an observed raw-wire response must not carry a
- * structured failure envelope (raw wire wins over pre-parsed `responseJson`). An `absent` body stays unhandled here so
- * callers that require an observed body fail under their own unobserved-body code (e.g. `readback_failed`,
- * `rotation_not_fresh`) rather than misclassifying a cut response as a refuting rejection.
- */
-function sealedAccepted(ex: H.ProtocolExchange, av: ArmsView): boolean {
-  if (!H.isAccepted(ex)) return false
-  const r = av.response(ex)
-  return r.kind === 'absent' || !H.isStructuredFailure(r.value.json)
-}
-
-/**
- * R3-05 veto-side sealed acceptance: true when `H.isAccepted(ex)` holds OR a 2xx arm's sealed raw-wire response is
- * absent / cut / contradicted or lacks a structured failure envelope (a stale pre-parsed failure never masks wire 2xx).
- */
-function sealedControlAccepted(ex: H.ProtocolExchange, av: ArmsView): boolean {
-  if (H.isAccepted(ex)) return true
-  if (!H.isOk(ex.status)) return false
-  const r = av.response(ex)
-  return r.kind === 'absent' || !H.isStructuredFailure(r.value.json)
-}
-
-/** R3-05: a write accepted by `writeAccepted` (2xx or PRG) still fails closed on a raw-wire 2xx structured failure. */
-const sealedWriteAccepted = (ex: H.ProtocolExchange, av: ArmsView): boolean =>
-  writeAccepted(ex) && (!H.isOk(ex.status) || sealedAccepted(ex, av))
+    return { kind: 'observed', value: 'kind' in json ? undefined : view.read(json) }
+  },
+  formFields,
+})
+const sealArms = (arms: readonly H.Arm[]): ArmsView | null => sealArmsView(arms, ARMS_POLICY)
 
 // ===== 1. CSRF contract violation with principal_b-state readback custody =====
 

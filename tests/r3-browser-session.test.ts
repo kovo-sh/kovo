@@ -118,6 +118,8 @@ test('R3-H-3: browser-session proxy policy denies arbitrary public HTTPS origins
       v: 1,
       capturedAt: 1_000,
       refreshTuples: [{ origin: 'https://api.northstar.example', method: 'POST', path: '/v1/refresh' }],
+      loginEntryRoutes: [],
+      sessionEndRoutes: [],
       truncated: false,
     },
   })

@@ -6,6 +6,8 @@
 import { createHash } from 'node:crypto'
 import { normalizeFindingSeverity } from '../../../findings-view.ts'
 import type { ProjectedFindingItem } from '../../../findings-view.ts'
+import { exportedTierSpec } from '../../../lead.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { computeFindingFingerprint } from '../../core/dedup/dedupe.ts'
 import type { PortableCompositeReceiptRecord } from '../../receipt-export.ts'
 import { redact, redactForExport } from '../../redact.ts'
@@ -405,6 +407,7 @@ export function buildFindingSarifResult(
         verificationTier,
         runtimeConfirmed: !isStaticVerified,
         tierSection: suppressed ? 'suppressed' : isStaticVerified ? 'static_advisory' : 'confirmed',
+        ...(!isStaticVerified && !suppressed ? { exportedTier: 'tier_1_proved' } : {}),
         ...buildFindingAnchors(finding, secrets),
         ...(runtimeProofGap ? { runtimeProofGap } : {}),
         exchangeIds: approvedExchanges,
@@ -469,6 +472,24 @@ export function buildStoredReviewLeadSarifResult(
   return reviewLeadSarifResult(ctx, buildStoredLeadRecord(stored), stored.origin)
 }
 
+/** The tier-specific SARIF row fields of one review lead (`exportedTierSpec`; Tier 2 names its sealed KIS snapshot). */
+function reviewLeadTierFields(lead: UnverifiedLeadRecord) {
+  const spec = exportedTierSpec(lead.tier)
+  const banner = `[${spec.displayTier} ${spec.label} — not confirmed]`
+  switch (lead.tier) {
+    case 'tier_2_runtime_evidenced':
+      return {
+        banner,
+        tierSection: 'runtime_evidenced_lead',
+        kisSnapshotId: lead.kisSnapshotId,
+      } as const
+    case 'tier_3_unverified':
+      return { banner, tierSection: 'unverified_lead', kisSnapshotId: null } as const
+    default:
+      return assertNever(lead.tier, 'LeadExportTier')
+  }
+}
+
 function reviewLeadSarifResult(
   ctx: SarifResultContext,
   lead: UnverifiedLeadRecord,
@@ -494,13 +515,14 @@ function reviewLeadSarifResult(
   const exchangeIds = lead.exchangeIds.filter(
     id => !ctx.approvedExchangeIds || ctx.approvedExchangeIds.has(id),
   )
+  const tier = reviewLeadTierFields(lead)
   return {
     ruleId,
     ruleIndex,
     kind: 'review',
     level: 'none',
     message: {
-      text: redact(`[Unverified Lead — not confirmed] ${lead.title} (${origin})`, secrets),
+      text: redact(`${tier.banner} ${lead.title} (${origin})`, secrets),
     },
     locations: [
       {
@@ -521,7 +543,12 @@ function reviewLeadSarifResult(
         status: lead.status,
         disposition: 'unverified',
         runtimeConfirmed: false,
-        tierSection: 'unverified_lead',
+        countsTowardConfirmed: false,
+        ciExitPolicy: 0,
+        tierSection: tier.tierSection,
+        exportedTier: lead.tier,
+        kisSnapshotId: tier.kisSnapshotId,
+        admitClass: lead.admitClass,
         method: lead.method,
         pathTemplate: lead.pathTemplate,
         oracle: lead.oracle,

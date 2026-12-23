@@ -7,7 +7,8 @@
     "files": [
       "src/server/kernel/causal/effects/exported-artifact-read-effect.ts",
       "src/server/kernel/causal/adapters/exported-artifact-causal-adapter.ts",
-      "src/server/kernel/causal/adapters/causal-request-sealer.ts"
+      "src/server/kernel/causal/adapters/causal-request-sealer.ts",
+      "src/server/kernel/causal/effects/exported-artifact-target-custody.ts"
     ],
     "classes": [
       "missing_authentication",

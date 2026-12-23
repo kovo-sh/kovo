@@ -1,4 +1,4 @@
 {
   "id": "r305-qa-caab-c-dup-json-refusal-fp",
-  "signature": "tenancy_canary/missing_same_object_anon_control"
+  "signature": "tenancy_canary/public_route_or_anon_canary_leak"
 }

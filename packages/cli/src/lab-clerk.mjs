@@ -1,0 +1,389 @@
+// Clerk in a lab with no Clerk account. Emulate's Clerk fake has no Frontend API, so a lab app's Clerk widgets cannot
+// sign anyone in through it; `vendors.clerk` `use: 'test'` runs the app against a real Clerk development instance
+// instead. When the user supplied no keys of their own (`CLERK_SECRET_KEY` in `.kovo/.env`, typed at the hidden prompt
+// of `kovo lab vendor clerk --use test`, which always win), Kovo creates ONE unclaimed ("accountless") Clerk development
+// app per lab project at boot and reuses it on later boots.
+//
+// The call is the one the official Clerk CLI makes for `clerk init --accountless`, read from its source at the pinned
+// version (npm `clerk@4.7.1`, integrity sha512-6HnguKbfBLay0QikZZJRJh1VXKlIlTR/9e8UV+MslUJtJZY4r8K+qaeTyRPK0WRgtQpCpqldhqb9xiZE++reZQ==;
+// `packages/cli-core/src/lib/keyless.ts` `createAccountlessApp`): an unauthenticated form POST to
+// `https://api.clerk.com/v1/accountless_applications` answering `{ publishable_key, secret_key, claim_url }`. Kovo makes
+// that one call itself, so no third-party code runs, nothing is scaffolded, and no Clerk account is ever signed in to.
+//
+//   keys      `<kovoHome>/labs/<project>.clerk/app.json`, mode 600: never printed, never on argv, never in the repo or
+//             its `.env*` files. They reach the lab as compose process env, so `${NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY}`
+//             and `${CLERK_SECRET_KEY}` in the lab file (service `environment` and `build.args`) resolve to them, and
+//             every boot result is scrubbed of them. `kovo lab down --purge` deletes them.
+//   settings  organizations through `PATCH /v1/instance/organization_settings` when `uses` lists them; sign-in methods
+//             have no Backend API route on an unclaimed app, so Kovo reads the Frontend API environment and says when
+//             email + password sign-in needs the app claimed.
+//   egress    `api.clerk.com` and the Frontend API host the publishable key encodes, for the lab app at runtime and
+//             (as a persona origin) for Kovo's sign-in browser.
+//   personas  `kovo persona add --create-in-clerk` creates the user through the Backend API with the lab's secret key.
+import { randomBytes } from 'node:crypto'
+import { existsSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { writeFileDurable } from './durable-write.mjs'
+import { clerkFrontendHost, readLabSecrets } from './lab-repo-config.mjs'
+
+/**
+ * @typedef {{ publishableKey: string, secretKey: string }} ClerkKeys
+ * @typedef {{ keys: ClerkKeys, claimUrl: string, createdAt: string, organizations: boolean }} StoredClerkApp
+ *   `claimUrl` hands the app to whoever opens it, so it is kept like the keys; `organizations`: Kovo turned them on
+ * @typedef {(url: string, init: RequestInit) => Promise<Response>} ClerkFetch the standard `fetch`
+ * @typedef {{ home: string, project: string, repo: string, vendors: import('./lab-vendors.mjs').VendorReport[] }} ClerkLab
+ * @typedef {{ kind: 'off' }
+ *   | { kind: 'user_keys', frontendHost: string | null, notes: string[] }
+ *   | { kind: 'kovo_app', keys: ClerkKeys, frontendHost: string, created: boolean, dir: string, notes: string[] }
+ *   | { kind: 'failed', reason: string }} LabClerk `off`: the lab does not run Clerk in test mode; `user_keys`: the
+ *   user's keys in `.kovo/.env` (compose already reads them); `kovo_app`: the app Kovo created
+ * @typedef {{ kind: 'none' } | { kind: 'clerk', secretKey: string, frontendOrigin: string | null }} PersonaClerk
+ */
+
+/** The variables the lab reads the keys from (the Next.js names; a lab file maps them to any other name). */
+export const CLERK_ENV = Object.freeze({ publishable: 'NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', secret: 'CLERK_SECRET_KEY' })
+/** Where the keys of the app Kovo created live, as a scrubbed boot result names them (`[CLERK_SECRET_KEY from …]`). */
+export const KOVO_CLERK_KEYS = "Kovo's Clerk app keys"
+const CLERK_API = 'https://api.clerk.com'
+const CLERK_API_HOST = 'api.clerk.com'
+/** `applications.from_source` of the apps Kovo creates (the pinned CLI accepts `^[a-z0-9._-]{1,36}$`). */
+const ACCOUNTLESS_SOURCE = 'kovo-lab'
+/** The pinned CLI's own `CREATE_TIMEOUT_MS` for the same call, used for every Clerk request. */
+const CLERK_REQUEST_TIMEOUT_MS = 15_000
+const SECRET_KEY = /^sk_test_[A-Za-z0-9]+$/
+const OWN_KEYS = 'To use your own Clerk development keys instead, run `kovo lab vendor clerk --use test` in your own terminal'
+
+/** Where Kovo keeps the lab's Clerk app. @param {string} home @param {string} project */
+export const clerkAppDir = (home, project) => join(home, 'labs', `${project}.clerk`)
+const appFile = (home, project) => join(clerkAppDir(home, project), 'app.json')
+
+/** `vendors.clerk` of `.kovo/lab.json` (`settleLabVendors` checks it at every boot), or null. @param {string} repo */
+function labFileClerk(repo) {
+  const file = join(repo, '.kovo', 'lab.json')
+  if (!existsSync(file)) return null
+  let entry
+  try {
+    entry = JSON.parse(readFileSync(file, 'utf8'))?.vendors?.clerk
+  } catch {
+    return null
+  }
+  return entry !== null && typeof entry === 'object' ? entry : null
+}
+
+/** The Clerk features the lab file lists (`vendors.clerk.uses`). @param {string} repo @returns {string[]} */
+function clerkUses(repo) {
+  const uses = labFileClerk(repo)?.uses
+  return Array.isArray(uses) ? uses.filter(u => typeof u === 'string') : []
+}
+
+/** A publishable key and the secret key, as Clerk issues development keys. @returns {ClerkKeys | null} */
+function checkedKeys(publishableKey, secretKey) {
+  if (typeof publishableKey !== 'string' || !publishableKey.startsWith('pk_test_')) return null
+  if (clerkFrontendHost(publishableKey) === null || typeof secretKey !== 'string' || !SECRET_KEY.test(secretKey)) return null
+  return { publishableKey, secretKey }
+}
+
+/** @param {string} home @param {string} project @returns {{ kind: 'none' } | { kind: 'stored', app: StoredClerkApp } | { kind: 'invalid', reason: string }} */
+function readStoredApp(home, project) {
+  const file = appFile(home, project)
+  if (!existsSync(file) || !statSync(file).isFile()) return { kind: 'none' }
+  const invalid = { kind: 'invalid', reason: `${file} is not a Clerk app Kovo wrote. Run \`kovo lab down --purge\`, then boot again.` }
+  let raw
+  try {
+    raw = JSON.parse(readFileSync(file, 'utf8'))
+  } catch {
+    return invalid
+  }
+  const keys = checkedKeys(raw?.publishableKey, raw?.secretKey)
+  if (keys === null || typeof raw.claimUrl !== 'string' || typeof raw.createdAt !== 'string' || typeof raw.organizations !== 'boolean')
+    return invalid
+  return { kind: 'stored', app: { keys, claimUrl: raw.claimUrl, createdAt: raw.createdAt, organizations: raw.organizations } }
+}
+
+/** @param {string} home @param {string} project @param {StoredClerkApp} app */
+function storeApp(home, project, app) {
+  const { keys, claimUrl, createdAt, organizations } = app
+  const text = JSON.stringify({ ...keys, claimUrl, createdAt, organizations }, null, 2)
+  writeFileDurable(appFile(home, project), `${text}\n`, 0o600)
+}
+
+/** Whether the lab runs Clerk in test mode. @param {ClerkLab['vendors']} vendors */
+const clerkInTestMode = vendors => vendors.some(v => v.vendor === 'clerk' && v.use === 'test')
+
+/** The user's own keys in `.kovo/.env`, which always win over an app Kovo created. @param {string} repo */
+function userKeys(repo) {
+  const secrets = readLabSecrets(repo)
+  const secret = secrets.find(s => s.name === CLERK_ENV.secret)
+  if (secret === undefined) return null
+  const publishable = secrets.find(s => s.name === CLERK_ENV.publishable)
+  return { secretKey: secret.value, frontendHost: publishable === undefined ? null : clerkFrontendHost(publishable.value) }
+}
+
+/** One Clerk request with the pinned CLI's timeout. @param {ClerkFetch} fetch @param {string} url @param {RequestInit} init */
+const clerkRequest = (fetch, url, init) =>
+  fetch(url, { ...init, headers: { Accept: 'application/json', ...init.headers }, signal: AbortSignal.timeout(CLERK_REQUEST_TIMEOUT_MS) })
+
+/** Clerk's own error code and message from an error answer (never a key: error bodies carry none). @param {Response} res */
+async function clerkError(res) {
+  const text = await res.text().catch(error => `unreadable body: ${String(error?.message ?? error)}`)
+  let detail = text.slice(0, 200)
+  try {
+    const first = JSON.parse(text)?.errors?.[0]
+    if (typeof first?.code === 'string') detail = `${first.code}: ${String(first.long_message ?? first.message ?? '')}`
+  } catch {
+    // Not JSON: the trimmed text is the detail.
+  }
+  return `HTTP ${res.status}${detail ? ` (${detail.trim()})` : ''}`
+}
+
+/** A failed Clerk call as a readable reason. @param {unknown} error */
+const unreachable = error => `Clerk did not answer (${String(/** @type {any} */ (error)?.message ?? error)})`
+
+/**
+ * Create one accountless Clerk development app: the pinned CLI's `createAccountlessApp` call.
+ * @param {ClerkFetch} fetch @param {() => number} now
+ * @returns {Promise<{ kind: 'created', app: StoredClerkApp } | { kind: 'failed', reason: string }>}
+ */
+async function createAccountlessApp(fetch, now) {
+  const why = 'Kovo could not create a Clerk development app for this lab'
+  const choices = `Boot again later, or ${OWN_KEYS[0].toLowerCase()}${OWN_KEYS.slice(1)}, or pick \`--use fake\` or \`--use off\` for Clerk.`
+  let res
+  try {
+    res = await clerkRequest(fetch, `${CLERK_API}/v1/accountless_applications`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ source: ACCOUNTLESS_SOURCE }).toString(),
+    })
+  } catch (error) {
+    return { kind: 'failed', reason: `${why}: ${unreachable(error)}. ${choices}` }
+  }
+  if (!res.ok) return { kind: 'failed', reason: `${why}: Clerk answered ${await clerkError(res)}. ${choices}` }
+  let body
+  try {
+    body = await res.json()
+  } catch {
+    body = null
+  }
+  const keys = checkedKeys(body?.publishable_key, body?.secret_key)
+  if (keys === null || typeof body?.claim_url !== 'string')
+    return { kind: 'failed', reason: `${why}: Clerk's answer holds no development key pair. ${choices}` }
+  return { kind: 'created', app: { keys, claimUrl: body.claim_url, createdAt: new Date(now()).toISOString(), organizations: false } }
+}
+
+/**
+ * Turn organizations on in the app (a Backend API setting an unclaimed app accepts).
+ * @param {ClerkFetch} fetch @param {ClerkKeys} keys @returns {Promise<{ kind: 'on' } | { kind: 'failed', reason: string }>}
+ */
+async function enableOrganizations(fetch, keys) {
+  try {
+    const res = await clerkRequest(fetch, `${CLERK_API}/v1/instance/organization_settings`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${keys.secretKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: true }),
+    })
+    return res.ok ? { kind: 'on' } : { kind: 'failed', reason: `Clerk answered ${await clerkError(res)}` }
+  } catch (error) {
+    return { kind: 'failed', reason: unreachable(error) }
+  }
+}
+
+/**
+ * Whether the app lets users sign in with email + password, from its public Frontend API environment
+ * (`user_settings.attributes`); an unclaimed app cannot change it through any Backend API route.
+ * @param {ClerkFetch} fetch @param {string} frontendHost
+ * @returns {Promise<{ kind: 'on' } | { kind: 'off', missing: string[] } | { kind: 'unknown', reason: string }>}
+ */
+async function emailPasswordSignIn(fetch, frontendHost) {
+  let body
+  try {
+    const res = await clerkRequest(fetch, `https://${frontendHost}/v1/environment`, { method: 'GET', headers: {} })
+    if (!res.ok) return { kind: 'unknown', reason: `Clerk answered ${await clerkError(res)}` }
+    body = await res.json()
+  } catch (error) {
+    return { kind: 'unknown', reason: unreachable(error) }
+  }
+  const attributes = body?.user_settings?.attributes
+  const email = attributes?.email_address
+  const password = attributes?.password
+  if (typeof email?.enabled !== 'boolean' || typeof password?.enabled !== 'boolean')
+    return { kind: 'unknown', reason: 'its environment lists no email or password setting' }
+  const missing = [
+    ...(email.enabled && email.used_for_first_factor !== false ? [] : ['email address sign-in']),
+    ...(password.enabled ? [] : ['password']),
+  ]
+  return missing.length === 0 ? { kind: 'on' } : { kind: 'off', missing }
+}
+
+/** What the boot cannot do for a Clerk app, whoever's keys it runs on. @param {string[]} uses */
+function webhookNotes(uses) {
+  if (!uses.includes('webhooks')) return []
+  return ['Clerk cannot deliver webhooks into the lab (the lab is not reachable from the internet), so the app\'s Clerk webhook handler is not tested']
+}
+
+/**
+ * The lab's Clerk keys at a restore or a persona command: the user's keys, else the app Kovo stored. Never calls Clerk.
+ * @param {ClerkLab} lab @returns {LabClerk}
+ */
+export function storedLabClerk(lab) {
+  return clerkInTestMode(lab.vendors) ? storedClerk(lab.home, lab.project, lab.repo) : { kind: 'off' }
+}
+
+/** @param {string} home @param {string} project @param {string} repo @returns {LabClerk} */
+function storedClerk(home, project, repo) {
+  const lab = { home, project, repo }
+  const notes = webhookNotes(clerkUses(lab.repo))
+  const user = userKeys(lab.repo)
+  if (user !== null) return { kind: 'user_keys', frontendHost: user.frontendHost, notes }
+  const stored = readStoredApp(lab.home, lab.project)
+  if (stored.kind === 'invalid') return { kind: 'failed', reason: stored.reason }
+  if (stored.kind === 'none')
+    return { kind: 'failed', reason: 'Kovo has no Clerk development app for this lab any more. Run `kovo lab boot --json` to create one.' }
+  const { keys } = stored.app
+  const frontendHost = /** @type {string} */ (clerkFrontendHost(keys.publishableKey))
+  return { kind: 'kovo_app', keys, frontendHost, created: false, dir: clerkAppDir(lab.home, lab.project), notes }
+}
+
+/**
+ * Before a boot: the user's keys, else the app Kovo created for this lab, created now when there is none, with
+ * organizations turned on when the lab uses them and a report on email + password sign-in.
+ * @param {{ fetch: ClerkFetch, now: () => number }} port @param {ClerkLab} lab @returns {Promise<LabClerk>}
+ */
+export async function prepareLabClerk(port, lab) {
+  if (!clerkInTestMode(lab.vendors)) return { kind: 'off' }
+  const uses = clerkUses(lab.repo)
+  const notes = webhookNotes(uses)
+  const user = userKeys(lab.repo)
+  if (user !== null) {
+    const pk = user.frontendHost === null
+      ? [`${CLERK_ENV.publishable} is missing from .kovo/.env, so the lab cannot reach Clerk's Frontend API. ${OWN_KEYS} and type both keys`]
+      : []
+    return { kind: 'user_keys', frontendHost: user.frontendHost, notes: [...pk, ...notes] }
+  }
+  const stored = readStoredApp(lab.home, lab.project)
+  if (stored.kind === 'invalid') return { kind: 'failed', reason: stored.reason }
+  let app
+  if (stored.kind === 'stored') app = stored.app
+  else {
+    const created = await createAccountlessApp(port.fetch, port.now)
+    if (created.kind === 'failed') return created
+    app = created.app
+    storeApp(lab.home, lab.project, app)
+  }
+  const dir = clerkAppDir(lab.home, lab.project)
+  const frontendHost = /** @type {string} */ (clerkFrontendHost(app.keys.publishableKey))
+  const settings = []
+  if (uses.includes('organizations') && !app.organizations) {
+    const orgs = await enableOrganizations(port.fetch, app.keys)
+    if (orgs.kind === 'on') storeApp(lab.home, lab.project, { ...app, organizations: true })
+    else settings.push(`Kovo could not turn on organizations in the Clerk app (${orgs.reason}); the next boot tries again`)
+  }
+  const signIn = await emailPasswordSignIn(port.fetch, frontendHost)
+  const claim = `the user opens the claim link in ${join(dir, 'app.json')} (\`claimUrl\`), signs in to Clerk and turns it on`
+  if (signIn.kind === 'off')
+    settings.push(`The Clerk app has ${signIn.missing.join(' and ')} off, and Clerk changes sign-in methods only on a claimed app: ${claim}`)
+  if (signIn.kind === 'unknown')
+    settings.push(`Kovo could not read the Clerk app's sign-in methods (${signIn.reason}); if \`kovo persona test\` cannot sign in, ${claim} (email + password)`)
+  return { kind: 'kovo_app', keys: app.keys, frontendHost, created: stored.kind === 'none', dir, notes: [...settings, ...notes] }
+}
+
+/**
+ * How a boot or restore applies the lab's Clerk keys: compose process env (empty unless Kovo's app), the values to scrub
+ * from every result, the outside hosts the lab may reach, and the Clerk vendor line for the ready envelope.
+ * @param {LabClerk} clerk @param {import('./lab-vendors.mjs').VendorReport[]} vendors
+ * @param {import('./lab-repo-config.mjs').ExternalService[]} externalServices
+ */
+export function labClerkWiring(clerk, vendors, externalServices) {
+  if (clerk.kind === 'off' || clerk.kind === 'failed') return { env: {}, secrets: [], externalServices, vendors }
+  const hosts = [CLERK_API_HOST, ...(clerk.frontendHost === null ? [] : [clerk.frontendHost])]
+  const known = new Set(externalServices.map(s => s.host))
+  const added = hosts.filter(host => !known.has(host)).map(host => ({
+    name: host === CLERK_API_HOST ? 'Clerk' : 'Clerk Frontend API', host, mode: /** @type {const} */ ('test'),
+  }))
+  const lines = clerk.kind === 'user_keys'
+    ? ['Clerk: using your Clerk development keys from .kovo/.env']
+    : [
+        `Clerk: ${clerk.created ? 'Kovo created a Clerk development app for this lab' : 'using the Clerk development app Kovo created for this lab'} ` +
+          `(no Clerk account needed). Its keys are in ${clerk.dir} (never printed) and reach the lab as ` +
+          `\${${CLERK_ENV.publishable}} and \${${CLERK_ENV.secret}}; pass both to the app in the lab file (environment, ` +
+          `and the publishable key as a build arg too). ${OWN_KEYS}`,
+      ]
+  const note = [...lines, ...clerk.notes].join('. ')
+  const reported = vendors.map(v => (v.vendor === 'clerk' && v.use === 'test' ? { ...v, note } : v))
+  if (clerk.kind === 'user_keys') return { env: {}, secrets: [], externalServices: [...externalServices, ...added], vendors: reported }
+  const { publishableKey, secretKey } = clerk.keys
+  return {
+    env: { [CLERK_ENV.publishable]: publishableKey, [CLERK_ENV.secret]: secretKey },
+    secrets: [
+      { name: CLERK_ENV.secret, value: secretKey },
+      { name: CLERK_ENV.publishable, value: publishableKey },
+    ],
+    externalServices: [...externalServices, ...added],
+    vendors: reported,
+  }
+}
+
+/**
+ * `kovo lab down --purge`: delete the keys of the Clerk app Kovo created for the lab (the unclaimed app itself stays
+ * at Clerk, unused). @param {string} home @param {string} project @returns {boolean} whether there were keys
+ */
+export function purgeLabClerk(home, project) {
+  const dir = clerkAppDir(home, project)
+  const had = existsSync(dir)
+  rmSync(dir, { recursive: true, force: true })
+  return had
+}
+
+/**
+ * The secret key a persona command creates users with, and the Frontend API origin Kovo's sign-in browser must reach,
+ * for a lab whose `.kovo/lab.json` runs Clerk in test mode (read as recorded: a persona command settles nothing).
+ * @param {string} home @param {string} project the lab's compose project @param {string} repo host path
+ * @returns {PersonaClerk}
+ */
+export function personaClerk(home, project, repo) {
+  if (labFileClerk(repo)?.use !== 'test') return { kind: 'none' }
+  const clerk = storedClerk(home, project, repo)
+  if (clerk.kind === 'kovo_app')
+    return { kind: 'clerk', secretKey: clerk.keys.secretKey, frontendOrigin: `https://${clerk.frontendHost}` }
+  if (clerk.kind !== 'user_keys') return { kind: 'none' }
+  const user = /** @type {{ secretKey: string }} */ (userKeys(repo))
+  return { kind: 'clerk', secretKey: user.secretKey, frontendOrigin: clerk.frontendHost === null ? null : `https://${clerk.frontendHost}` }
+}
+
+/**
+ * Create (or, when the email exists, re-key) a Clerk user with a fresh random password through the Backend API, so a
+ * persona needs no secret from anyone. The password goes only into the request bodies and the returned value.
+ * @param {ClerkFetch} fetch @param {string} secretKey @param {string} email
+ * @returns {Promise<{ kind: 'ready', password: string, created: boolean } | { kind: 'failed', reason: string }>}
+ */
+export async function createClerkUser(fetch, secretKey, email) {
+  const password = randomBytes(24).toString('base64url')
+  const auth = { Authorization: `Bearer ${secretKey}`, 'Content-Type': 'application/json' }
+  const scrub = text => text.split(password).join('[password]')
+  const failed = (what, detail) => ({ kind: /** @type {const} */ ('failed'), reason: scrub(`Clerk refused ${what} ${email}: ${detail}`) })
+  try {
+    const created = await clerkRequest(fetch, `${CLERK_API}/v1/users`, {
+      method: 'POST',
+      headers: auth,
+      body: JSON.stringify({ email_address: [email], password, skip_password_checks: true }),
+    })
+    if (created.ok) return { kind: 'ready', password, created: true }
+    const detail = await clerkError(created)
+    if (created.status !== 422 || !detail.includes('form_identifier_exists')) return failed('to create', detail)
+    const found = await clerkRequest(fetch, `${CLERK_API}/v1/users?${new URLSearchParams({ email_address: email })}`, {
+      method: 'GET',
+      headers: { Authorization: auth.Authorization },
+    })
+    if (!found.ok) return failed('to look up', await clerkError(found))
+    const users = await found.json()
+    const id = Array.isArray(users) && users.length === 1 && typeof users[0]?.id === 'string' ? users[0].id : null
+    if (id === null) return failed('to look up', 'no single user has that email')
+    const updated = await clerkRequest(fetch, `${CLERK_API}/v1/users/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: auth,
+      body: JSON.stringify({ password, skip_password_checks: true }),
+    })
+    return updated.ok ? { kind: 'ready', password, created: false } : failed('a new password for', await clerkError(updated))
+  } catch (error) {
+    return failed('a user for', unreachable(error))
+  }
+}

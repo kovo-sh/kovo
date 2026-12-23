@@ -379,7 +379,6 @@ export function serializeProofReceiptRow(pair: {
       browserTraceIds: receipt.browserTraceIds,
       claimedDelta: receipt.claimedDelta,
       ...(receipt.oracleEvents ? { oracleEvents: receipt.oracleEvents } : {}),
-      ...(receipt.requiredRole ? { requiredRole: receipt.requiredRole } : {}),
       ...(receipt.resourceTenant ? { resourceTenant: receipt.resourceTenant } : {}),
       ...(receipt.expectControlDenied !== undefined
         ? { expectControlDenied: receipt.expectControlDenied }

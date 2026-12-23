@@ -7,7 +7,8 @@ import type { RoutePattern, ScopePolicy, ScopeRequest } from './policy-origins.t
 import { headerValue } from './policy-text-scan.ts'
 import { detectMethodOverride, isReadOnlyHttpMethod } from './policy-method-override.ts'
 import { hasDestructiveActionToken } from '../../../domain/approval.ts'
-import { hasSessionEndToken } from '../http/session-end-token.ts'
+import type { AuthCustodyRoute } from '../http/auth-custody-facts.ts'
+import { hitsSessionEndRoute } from '../http/session-end-wire.ts'
 
 /** Host-injected tracing/tagging headers that must NEVER serve as standalone isolation proof. */
 const HOST_INJECTED_TENANT_HEADERS: Readonly<Record<string, true>> = {
@@ -24,8 +25,9 @@ const INERT_ASSET_PATH_RE = /\.(?:css|map|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|
 export type ReadOnlyPrivilegedReason = 'privileged_mutation' | 'privileged_side_effect_get'
 
 /**
- * True when a path/query names a session- or state-destroying action (`/logout`, `?action=delete`, `revokeToken`,
- * `/api/keys/regenerate`, glued `deleteuser`): destructive verbs are judged ONLY by the shared domain predicate.
+ * True when a path/query names a state-destroying action (`?action=delete`, `revokeToken`, `/api/keys/regenerate`,
+ * glued `deleteuser`): destructive verbs are judged ONLY by the shared domain predicate. A session end is never read
+ * from a path spelling: only a wire-attested session-end route refuses (`evaluateReadOnlyPrivilegedGuard`).
  */
 function hasPrivilegedSideEffectToken(pathAndQuery: string): boolean {
   let decoded = pathAndQuery
@@ -34,8 +36,6 @@ function hasPrivilegedSideEffectToken(pathAndQuery: string): boolean {
   } catch {
     /* malformed percent-encoding: judge the raw spelling */
   }
-  // A session end kills the persona jar whatever suffix the route carries (`/logout.css`, `/logout;x.css`).
-  if (hasSessionEndToken(decoded)) return true
   if (INERT_ASSET_PATH_RE.test(decoded.split(/[?#]/, 1)[0]!)) return false
   return hasDestructiveActionToken(decoded)
 }
@@ -43,11 +43,16 @@ function hasPrivilegedSideEffectToken(pathAndQuery: string): boolean {
 /**
  * `readOnlyPrivileged` guard for persona-backed (privileged) read-only exploration: permits idempotent reads
  * (safe methods, or a body operation the Operation IR decoded as read-only) and denies + records mutations,
- * method-override carriers, and side-effecting GETs that would destroy the session or state.
+ * method-override carriers, side-effecting GETs that would destroy state, and any request to a route the wire
+ * attested to end a session (`sessionEndRoutes`: login-capture custody plus the broker's session-end tripwire).
  */
 export function evaluateReadOnlyPrivilegedGuard(input: {
   method: string
+  /** Request origin (`URL.origin`): session-end routes are origin-qualified. */
+  origin: string
   pathAndQuery: string
+  /** The run's wire-attested session-end routes (`RequestBroker.sessionEndRoutes`). */
+  sessionEndRoutes: readonly AuthCustodyRoute[]
   body?: string | null
   headers?: Record<string, string>
   readOperation: boolean
@@ -64,6 +69,11 @@ export function evaluateReadOnlyPrivilegedGuard(input: {
   ) {
     return { allowed: false, reason: 'privileged_mutation' }
   }
+  const cut = [input.pathAndQuery.indexOf('?'), input.pathAndQuery.indexOf('#')].filter(i => i >= 0)
+  const path = cut.length === 0 ? input.pathAndQuery : input.pathAndQuery.slice(0, Math.min(...cut))
+  const route = { origin: input.origin, method: override.effectiveMethod, path }
+  if (hitsSessionEndRoute(input.sessionEndRoutes, route))
+    return { allowed: false, reason: 'privileged_side_effect_get' }
   if (hasPrivilegedSideEffectToken(input.pathAndQuery))
     return { allowed: false, reason: 'privileged_side_effect_get' }
   return { allowed: true, reason: null }

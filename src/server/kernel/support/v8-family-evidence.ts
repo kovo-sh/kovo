@@ -118,8 +118,13 @@ export function canonicalDiffHeaders(
   return sortedLines(pairs)
 }
 
-const isProtoKey = (k: string): boolean =>
-  k === '__proto__' || k === 'constructor' || k === 'prototype'
+/**
+ * The kernel's one JS prototype-pollution key set (`__proto__`, `constructor`, `prototype`): set-equal to the host's
+ * `core/js/proto-keys.ts` `RESERVED_PROTO_KEYS` (pinned by `tests/kernel-bucket-a-dedup-2-equivalence.test.ts`).
+ */
+// @syntactic-regex: wire-grammar ECMA-262 §20.1.3 / Annex B.2.2.1 prototype-chain property names
+export const PROTO_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype'])
+const isProtoKey = (k: string): boolean => PROTO_KEYS.has(k)
 const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean =>
   a.size === b.size && [...a].every(x => b.has(x))
 
@@ -740,7 +745,8 @@ export function parseJsonPayload(json: unknown, body: string | undefined): unkno
 
 const ABSOLUTE_URL_RE = /^[a-z][a-z0-9+.-]*:\/\//i,
   ORIGIN_CONTROL_WS_RE = /[\s\x00-\x1f]/,
-  ALLOWED_ORIGIN_PROTOCOLS: ReadonlySet<string> = new Set(['http:', 'https:', 'ws:', 'wss:'])
+  // @syntactic-regex: wire-grammar WHATWG URL §4.1 special schemes with a tuple origin (minus `ftp:`)
+  ORIGIN_SCHEMES: ReadonlySet<string> = new Set(['http:', 'https:', 'ws:', 'wss:'])
 /** Exchange origin of a host record: its `origin`, else an absolute URL target; `''` when unparseable. */
 export interface OriginBearing {
   readonly origin?: string | null | undefined
@@ -770,11 +776,7 @@ export function normalizeExchangeOrigin(x: OriginBearing | null | undefined): st
   try {
     const p = new URL(raw),
       o = p.origin
-    return !ALLOWED_ORIGIN_PROTOCOLS.has(p.protocol) ||
-      p.username ||
-      p.password ||
-      !o ||
-      o === 'null'
+    return !ORIGIN_SCHEMES.has(p.protocol) || p.username || p.password || !o || o === 'null'
       ? ''
       : o.toLowerCase()
   } catch {

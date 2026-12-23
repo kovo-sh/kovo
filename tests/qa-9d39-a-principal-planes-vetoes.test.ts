@@ -160,9 +160,9 @@ describe('QA-9D39-A principalPlanesOf: served structured results read the raw wi
     assert.equal(wireRefusalStanding(f, 'denied_or_not_found', 'complete').kind, 'refused_complete')
   })
 
-  it('GraphQL 200 `data` beside a typed FORBIDDEN serves a record the REST-only servedRecord misses', () => {
+  it('GraphQL 200 `data` beside a typed FORBIDDEN serves a record (servedRecord reads it since QA-CF0E-A)', () => {
     const f = gql({ folder: { id: 'fd_z3w6' } })
-    assert.equal(servedRecord(f), false)
+    assert.equal(servedRecord(f), true)
     assert.equal(structuredResultOf(f, principalPlanesOf(f)), 'served')
     const nulled = gql({ folder: null })
     assert.equal(structuredResultOf(nulled, principalPlanesOf(nulled)), 'none')

@@ -20,11 +20,14 @@ import {
   readDecodedKey,
 } from '../support/decoded-request-plane.ts'
 import { type ReceiptTranscriptEntry, headerValue, queryPartOf } from './proof-receipt-2.ts'
-import { isCorsSafelistedMethod } from '../support/fetch-cors-safelist.ts'
+import {
+  SIMPLE_MEDIA,
+  corsUnsafeHeaderNames,
+  essence,
+  isCorsSafelistedMethod,
+} from '../support/fetch-cors-safelist.ts'
 import { compareSchemefulSite } from '../support/schemeful-site.ts'
 import {
-  SIMPLE_CSRF_CONTENT_TYPES,
-  ALLOWED_SIMPLE_CSRF_HEADERS,
   csrfBodyTokenGuard,
   extractRequestParamMap,
   requestBodyOfEntry,
@@ -143,20 +146,23 @@ export function isCrossSiteSendableCsrfRequest(
     }
   }
   const rawCt = headerValue(reqHeaders, 'content-type')
-  const mediaType = rawCt ? rawCt.split(';')[0]!.trim().toLowerCase() : null
-  if (mediaType !== null && !SIMPLE_CSRF_CONTENT_TYPES.has(mediaType)) {
+  const mediaType = rawCt ? essence(rawCt) : null
+  if (mediaType !== null && !SIMPLE_MEDIA.has(mediaType)) {
     return {
       sendable: false,
       reason: `Content-Type "${mediaType}" requires a CORS preflight and is not cross-site sendable without CORS`,
     }
   }
-  for (const k of Object.keys(reqHeaders)) {
-    // C60-D5C3C36585: a present non-safelisted name vetoes even with an empty value (`csrfBrowserGate`, Fetch CORS).
-    const lower = k.trim().toLowerCase()
-    if (lower.startsWith('sec-fetch-') || ALLOWED_SIMPLE_CSRF_HEADERS.has(lower)) continue
+  // C60-D5C3C36585: one Fetch CORS safelist shared with `csrfBrowserGate`: a present non-safelisted name vetoes even
+  // with an empty value, and safelisted names must also pass the Fetch value byte rules.
+  const unsafeNames = corsUnsafeHeaderNames(reqHeaders)
+  if (unsafeNames === null || unsafeNames.length > 0) {
     return {
       sendable: false,
-      reason: `custom request header "${k}" triggers CORS preflight / acts as a CSRF guard`,
+      reason:
+        unsafeNames === null
+          ? 'request header map is not host-recorded (framing unknown)'
+          : `custom request header "${unsafeNames[0]}" triggers CORS preflight / acts as a CSRF guard`,
     }
   }
   // QA-A306F7B55 n11 / R3-05: every decoded query pair in wire order (never a case-folded last-wins map, which let a

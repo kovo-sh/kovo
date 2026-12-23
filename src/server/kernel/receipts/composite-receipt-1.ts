@@ -326,10 +326,6 @@ export interface CompositeReceiptVerification {
   evidence?: AnyRec
 }
 
-export const CONSUMED_STATE_RES: readonly RegExp[] = Object.freeze([
-  /\b(?:already[_\s-]?(?:consumed|redeemed|used|claimed|applied|settled)|token[_\s-]?(?:consumed|used|redeemed|spent)|one[_\s-]?time)\b/i,
-  /\b(?:nonce[_\s-]?(?:used|replayed|consumed)|invite[_\s-]?(?:redeemed|consumed|used)|state[_\s-]?(?:consumed|exhausted|finalized))\b/i,
-])
 export const AUTH_LOGIC_CLS_RES: readonly RegExp[] = Object.freeze([
   /(?:^|_)(?:auth|authentication|jwt|oauth|sso|token|session|stale|privilege)(?:_|$)/i,
   /(?:^|_)(?:unauthori[sz]ed|unapproved|maker_checker|mfa|login|password|credential)(?:_|$)/i,

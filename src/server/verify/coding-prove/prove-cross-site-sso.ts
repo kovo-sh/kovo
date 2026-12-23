@@ -126,11 +126,18 @@ function headerValuesCI(headers: CrossSiteRecordedHeaders, name: string): readon
 }
 
 /**
+ * The one host-added header that never leaves the record short of a credential: the broker's local-lab trace id
+ * (`applyLabTraceIdHeader`; a caller can never set it, so it is always host-minted correlation, never custody).
+ */
+const HOST_TRACE_ID_HEADER = 'x-kovo-trace-id'
+
+/**
  * Whether the recorded request header / entity record is the wire request. The round records the script's request
  * view; the broker may add headers (jar `Cookie`, `Origin` / `Referer`, an anti-forgery header) and bind a CSRF token
  * into the body, reporting only their names via `wireRequest`. The record is the wire header plane only when the broker
- * attested the hop and added no header and bound no token, and the wire entity only when no token was (or may have
- * been) bound. Otherwise the plane is sealed `truncated`, so the closed-world 3A credential gate fails closed.
+ * attested the hop, added no header beyond its non-credential trace id, and bound no token, and the wire entity only
+ * when no token was (or may have been) bound. Otherwise the plane is sealed `truncated`, so the closed-world 3A
+ * credential gate fails closed.
  */
 function recordedRequestPlaneOf(ex: Pick<RecordedProveExchange, 'wireRequest'>): {
   readonly headers: boolean
@@ -139,7 +146,8 @@ function recordedRequestPlaneOf(ex: Pick<RecordedProveExchange, 'wireRequest'>):
   const wire = ex.wireRequest
   if (wire === undefined) return { headers: false, entity: false }
   const tokenFree = wire.csrf === 'not_bound' || wire.csrf === 'bind_no_token'
-  return { headers: tokenFree && wire.hostAddedHeaders.length === 0, entity: tokenFree }
+  const onlyTraceId = wire.hostAddedHeaders.every(h => h.toLowerCase() === HOST_TRACE_ID_HEADER)
+  return { headers: tokenFree && onlyTraceId, entity: tokenFree }
 }
 
 function proveExchangeToSso(

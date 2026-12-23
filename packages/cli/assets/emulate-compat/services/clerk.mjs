@@ -23,6 +23,8 @@ export const vendor = {
   // mode); with `use: 'test'` the egress gate lets them out to the real vendor.
   hosts: ['api.clerk.com'],
   testKey: { env: 'CLERK_SECRET_KEY', prefixes: ['sk_test_'] },
+  // `use: 'test'` needs no key: Kovo creates an accountless Clerk development app for the lab (`lab-clerk.mjs`).
+  accountless: true,
   webhookSecret: null,
   features: [
     { id: 'users', fake: 'works' },

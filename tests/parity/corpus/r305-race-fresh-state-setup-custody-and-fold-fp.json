@@ -5,7 +5,8 @@
   "description": "Independent R3-05 review pin for mixed_op_race per-run fresh-state custody: rejects clean-twin FP bypasses via asymmetric setup parameters, token-folded principal/credential or request-header differences, stale interleaved setups, uncited pre-arm intervening mutations or token spenders, non-mutating GET setups, header-only setup tokens, and setups carrying an arm witness, while confirming a request-carried own-token twin.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/protocol-state-mixed-race.ts"
+      "src/server/kernel/oracles/protocol-state-mixed-race.ts",
+      "src/server/kernel/support/protocol-state-fresh-state.ts"
     ],
     "classes": [
       "mixed_op_race",

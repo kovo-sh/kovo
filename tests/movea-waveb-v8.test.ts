@@ -347,7 +347,7 @@ test('R2-H-6: rejects embedded proofReceipt class laundering, unbound exchange I
   const forgedEventsProof: ProofReceipt = {
     vulnClass: 'mass_assignment', target: { origin: ORIGIN, method: 'PATCH', pathAndQuery: '/api/profile/me' },
     exchangeIds: ['ex-pre', 'ex-patch', 'ex-post'], oobEventIds: [], browserTraceIds: [],
-    claimedDelta: 'Modified own bio field.', oracleEvents: ['mass_assignment'], requiredRole: 'admin',
+    claimedDelta: 'Modified own bio field.', oracleEvents: ['mass_assignment'],
   }
   const sanitized = verifyCompositeReceipt({
     chainId: 'r2-h6-forged-events', terminalVulnClass: 'mass_assignment',

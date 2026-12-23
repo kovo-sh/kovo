@@ -6,10 +6,10 @@
  *   - Wire-attested status first: `401` / `403` / non-gone `404` is a refusal on any method.
  *   - A `2xx` "semantic denial" (body code, envelope or typed error) is credited on a side-effect-free read only when
  *     nothing was served: a code-basis typed structured denial or bare denial envelope (no data beside the error), or a
- *     GraphQL result its own response grammar marks as producing no data; a GraphQL read that served any root (partial
- *     data beside a sibling's field error) never refuses. Message text never refuses.
- *   - A tRPC `2xx` (read or write) that served a `result` in any sealed reading never refuses, whatever error rides
- *     beside it (c60-7447775396).
+ *     GraphQL result its own response grammar marks as producing no data. Message text never refuses.
+ *   - A `2xx` (read or write, any transport) that served data beside its refusal in any sealed reading or batch member
+ *     never refuses, whatever error rides beside it ({@link servedBesideRefusal}: a GraphQL root beside a sibling's
+ *     field error, a tRPC / JSON-RPC `result`, a REST record; c60-7447775396, QA-CF0E-A).
  *   - A state-changing request is refused only when the C47 commit reading ({@link mutationMayHaveCommitted}) proves
  *     nothing committed: a REST `2xx` soft denial never does, and a GraphQL `2xx` mutation does only when every root is
  *     cleanly refused (a partial-data response whose sibling root committed is no refusal: fail closed).
@@ -33,14 +33,11 @@ import {
   decodesNotFound,
   decodesRefusal,
   jsonSubstantiveness,
+  servedBesideRefusal,
 } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { isLoginBounce } from './login-bounce.ts'
-import {
-  principalPlanesOf,
-  sealedResponseJsonReadings,
-  structuredResultOf,
-} from './principal-planes.ts'
+import { sealedResponseJsonReadings } from './principal-planes.ts'
 import { isMethodOverridden } from './tenancy-visibility-helpers.ts'
 import { foldStatus, outcomeIsAuthDenial, outcomeIsDeniedOrNotFound } from './typed-outcome.ts'
 
@@ -100,19 +97,6 @@ function everyReading(f: FactExchange, p: (json: unknown) => boolean): boolean {
   return sealed.kind === 'read' && sealed.readings.every(p)
 }
 
-/**
- * A GraphQL read whose (batch) result served a root: `data` (any item) is a non-object, or holds a non-`null` root
- * besides `__typename` (partial data beside field errors). A served root is never hidden by a sibling's error.
- */
-const gqlServedRoot = (json: unknown): boolean =>
-  (Array.isArray(json) ? json : [json]).some(item => {
-    const data: unknown =
-      item !== null && typeof item === 'object' ? (item as { data?: unknown }).data : undefined
-    if (data === undefined || data === null) return false
-    if (typeof data !== 'object' || Array.isArray(data)) return true
-    return Object.entries(data).some(([k, v]) => k !== '__typename' && v !== null)
-  })
-
 /** A state-changing request: not a read, or a read-typed method the request overrides into a write. */
 const stateChanging = (f: FactExchange): boolean => !f.isReadOperation || isMethodOverridden(f)
 
@@ -121,16 +105,12 @@ function refused(f: FactExchange): boolean {
   if (outcomeIsDeniedOrNotFound(foldStatus(f.status))) return true
   const two = isHttp2xx(f.status)
   const write = stateChanging(f)
-  // c60-7447775396: a tRPC 2xx whose (batch) item serves a `result` in ANY sealed reading refuses nothing (read or
-  // write): a typed FORBIDDEN `error` beside it, an `error: null` shadowed by a later error, or a served `result` shadowed
-  // by a later `result: null` never hides it; a cut body may serve one, so it fails closed too.
-  if (two && f.transport === 'trpc' && structuredResultOf(f, principalPlanesOf(f)) !== 'none')
-    return false
+  // c60-7447775396 / QA-CF0E-A: a 2xx whose (batch) item serves data beside its refusal in ANY sealed reading refuses
+  // nothing (read or write, every transport): a typed FORBIDDEN `error` beside a tRPC / JSON-RPC `result` or a GraphQL
+  // root, or a served member shadowed by a later `null` copy, never hides it; a cut body may serve one (fail closed).
+  if (two && servedBesideRefusal(f)) return false
   // A committed write (a GraphQL partial-data mutation whose sibling root committed included) refuses nothing.
   if (write && mutationMayHaveCommitted(f)) return false
-  // A GraphQL 2xx read that served any root refuses nothing.
-  if (!write && two && f.transport === 'graphql' && !everyReading(f, r => !gqlServedRoot(r)))
-    return false
   return decodesRefusal(f) && decodedRefusalHolds(f, two, write)
 }
 

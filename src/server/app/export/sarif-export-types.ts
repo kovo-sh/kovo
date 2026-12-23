@@ -239,14 +239,18 @@ export interface SarifBuildInput {
    */
   leads?: SarifLeadExport
   /**
-   * c111 Tier 2 Judged assessments (`policy_corroborated_assessments`): emitted as `kind: 'review'`, `level: 'none'`
+   * c111 Tier 1.5 Judged assessments (`policy_corroborated_assessments`): emitted as `kind: 'review'`, `level: 'none'`
    * rows with `tierSection: 'policy_corroborated'`; never `fail` rows, never in `confirmedCount`, never an exit code.
    */
   policyCorroborated?: readonly StoredPolicyCorroboratedAssessment[]
 }
 
+/**
+ * `count_only` emits zero lead rows (results byte-identical regardless of lead volume); its optional `storedLeads` only
+ * feed `runs[0].properties.tierCounts`. `review_rows` emits one disjoint `review`/`none` row per live lead.
+ */
 export type SarifLeadExport =
-  | { readonly kind: 'count_only' }
+  | { readonly kind: 'count_only'; readonly storedLeads?: readonly StoredVerificationLead[] }
   | { readonly kind: 'review_rows'; readonly storedLeads: readonly StoredVerificationLead[] }
 
 export interface ExportReportSarifOptions {

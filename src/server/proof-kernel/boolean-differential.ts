@@ -2,6 +2,11 @@
 import { createHash, createHmac, randomInt, randomUUID } from 'node:crypto'
 import { flattenJson, isBooleanDifferentialEchoOnly } from './reflection.ts'
 import {
+  RFC_CREDENTIAL_HEADERS,
+  RFC_REQUEST_CREDENTIAL_HEADERS,
+  TRACE_CORRELATION_REQUEST_HEADERS,
+} from '../core/http/credential-headers.ts'
+import {
   booleanDivergenceIsDriftOrEcho,
   type BooleanExactnessRound,
 } from './boolean-baseline-exactness.ts'
@@ -163,24 +168,14 @@ export interface StampedBooleanPairRoundInput<
   exactPathnameOf: (pathAndQuery: string) => string
 }
 
+/** Per-exchange volatile headers: RFC credential carriers, trace / correlation ids and the RFC 9110 `Date` stamp. */
 export const BOOLEAN_VOLATILE_HEADERS: ReadonlySet<string> = new Set([
-  'authorization',
-  'cookie',
-  'proxy-authorization',
-  'x-request-id',
-  'x-correlation-id',
-  'x-trace-id',
-  'traceparent',
-  'tracestate',
+  ...RFC_CREDENTIAL_HEADERS,
+  ...TRACE_CORRELATION_REQUEST_HEADERS,
   'date',
-  'set-cookie',
 ])
-const AUTH_HDRS: ReadonlySet<string> = new Set([
-  'authorization',
-  'cookie',
-  'proxy-authorization',
-  'x-api-key',
-])
+/** Request auth carriers folded into the auth digest: the RFC request credential carriers plus `X-Api-Key`. */
+const AUTH_HDRS: ReadonlySet<string> = new Set([...RFC_REQUEST_CREDENTIAL_HEADERS, 'x-api-key'])
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const MAX_PREDICATE_INPUT_LEN = 4096
 const NUM_PRED_RE =

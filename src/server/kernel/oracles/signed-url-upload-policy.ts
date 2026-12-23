@@ -21,7 +21,7 @@ import {
   type SignedCloudStorageProvider,
   type SignedUrlWireProvenance,
 } from '../support/signed-url-parse.ts'
-import { hasDuplicateJsonKeyInRaw } from '../support/v8-family-evidence.ts'
+import { PROTO_KEYS, hasDuplicateJsonKeyInRaw } from '../support/v8-family-evidence.ts'
 import {
   CONTROL_CHAR_RE,
   CONTROL_OR_SPACE_RE,
@@ -115,7 +115,6 @@ const MIN_EPOCH_MS = 1_000_000_000_000
 const MAX_FUTURE_DATE_SKEW_MS = 300_000
 const MAX_PRESIGN_EXPIRES_SEC = 604_800
 const MAX_SCAN_DEPTH = 8
-const PROTO_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype'])
 const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 const SIZE_BOUND_KEYS: ReadonlySet<string> = new Set([
   'x-goog-content-length-range',

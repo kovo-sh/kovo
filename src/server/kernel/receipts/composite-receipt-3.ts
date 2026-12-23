@@ -81,6 +81,7 @@ import {
   type DagTopology,
 } from './composite-receipt-2.ts'
 import * as HO from '../support/host-order.ts'
+import { canonicalRole } from '../../core/auth/declared-role-rank.ts'
 
 function verifyAsyncPivotBinding(
   base: EdgeBase,
@@ -485,6 +486,7 @@ export function collectCausalAdminPrimes(
     }),
   )
 }
+const isOwnerOrAdmin = (r: string | null): boolean => r === 'owner' || r === 'admin'
 export const isBadTenant = (t: string): boolean =>
   !t || NON_TENANT_RE.test(t) || /^(?:all|any|every(?:one|tenant)?|global)$/i.test(t)
 export function isGlobalRoleOrLabel(
@@ -516,7 +518,7 @@ export function isGlobalRoleOrLabel(
       p =>
         isAuth(p) &&
         collectElevatedTenants(p).length === 0 &&
-        !(parts.length === 1 && scoped && /^(?:owner|admin)$/i.test(p)),
+        !(parts.length === 1 && scoped && isOwnerOrAdmin(canonicalRole(p))),
     )
   )
     return true

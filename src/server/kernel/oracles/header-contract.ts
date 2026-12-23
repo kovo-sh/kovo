@@ -74,6 +74,7 @@ import {
   type WitnessedWireExchange,
 } from '../wire-leaves.ts'
 import { isVolatileTransportHeader } from '../support/request-credentials.ts'
+import { SIMPLE_MEDIA } from '../support/fetch-cors-safelist.ts'
 import { foldSealedOutcome, foldStatus } from '../support/typed-outcome.ts'
 import {
   isHostVerifiedExchangeWitness,
@@ -904,13 +905,6 @@ function controlBindsRequest(input: OpenRedirectInput, names: CanaryMatcher): bo
   )
 }
 
-/** WHATWG HTML form enctypes: the only request bodies a cross-site `<form method=post>` sends without a CORS preflight. */
-const FORM_ENCTYPES: ReadonlySet<string> = new Set([
-  'application/x-www-form-urlencoded',
-  'multipart/form-data',
-  'text/plain',
-])
-
 /** A browser link navigation sends neither body bytes nor headers framing one (`Content-Length` != 0 / `Transfer-Encoding`). */
 function bodilessNavigation(ex: WitnessedWireExchange): boolean {
   if (requestText(ex) !== '') return false
@@ -942,8 +936,9 @@ function unsafeMethodDeliveryError(
   if (ANTI_FORGERY_HEADER_NAMES.some(h => values.has(h)) || !isAnonymousExchange(v))
     return 'redirect_unsafe_method_csrf_protected'
   const types = values.get('content-type') ?? []
+  // WHATWG HTML form enctypes are exactly the Fetch CORS-safelisted `Content-Type` essences (`SIMPLE_MEDIA`).
   const formBody =
-    types.length === 1 && FORM_ENCTYPES.has(types[0]!.split(';')[0]!.trim().toLowerCase())
+    types.length === 1 && SIMPLE_MEDIA.has(types[0]!.split(';')[0]!.trim().toLowerCase())
   if (canonicalMethod(v.method) !== 'POST' || !formBody)
     return 'redirect_unsafe_method_not_form_deliverable'
   for (const [h, vs] of values)

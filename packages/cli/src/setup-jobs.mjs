@@ -141,6 +141,7 @@ async function executeTask(ctx, home, task, deps, onProgress) {
         enableLocalLab: () => enableLocalLabAnswering(ctx, home, deps),
         onProgress,
         knownProjectId: task.projectId,
+        fetch: (url, init) => fetch(url, init),
       }))
     }
     case 'lab_restore': {

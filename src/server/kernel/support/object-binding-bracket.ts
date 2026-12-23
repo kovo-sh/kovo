@@ -47,7 +47,7 @@ import { enclosingSpan, htmlElementSpans } from './html-element-spans.ts'
 import { extractRequestAddressSurface, requestPathSegments } from './object-address.ts'
 import { foldRequestHeaders } from './object-address-planes.ts'
 import { prgLocation } from './object-binding-containment.ts'
-import { sameOwnerReadPlane } from './object-binding-controls.ts'
+import { URL_ATTRS, sameOwnerReadPlane } from './object-binding-controls.ts'
 import { exchangeAuthHeaderPredicate } from './request-credentials.ts'
 import {
   isSmallIntKey,
@@ -93,10 +93,6 @@ export interface BracketProof {
 
 const unbound = (why: string): BindingRejection =>
   rejected('victim_object_binding_missing', `creation bracket: ${why}`)
-
-/** The URL-valued attributes of an element (HTML Standard), the `html_attr` slot roles. */
-// @syntactic-regex: whatwg — HTML URL-valued attribute names the `html_attr` SlotRole models.
-const URL_ATTRS: ReadonlySet<string> = new Set(['href', 'action', 'src', 'formaction'])
 
 interface PageLink {
   /** The address slot role: plane, position and the folded static prefix before it. */

@@ -89,6 +89,7 @@
     "src/server/kernel/causal/effects/effect-module-contract.ts",
     "src/server/kernel/causal/effects/event-plane-race-effect.ts",
     "src/server/kernel/causal/effects/exported-artifact-read-effect.ts",
+    "src/server/kernel/causal/effects/exported-artifact-target-custody.ts",
     "src/server/kernel/causal/effects/generated-effects-index.ts",
     "src/server/kernel/causal/effects/observational-quotient-effect.ts",
     "src/server/kernel/causal/effects/oob-blind-exec-effect.ts",
@@ -389,6 +390,8 @@
     "src/server/kernel/support/prior-round-mint-slot.ts",
     "src/server/kernel/support/proof-receipt-origin-binding.ts",
     "src/server/kernel/support/protocol-operation-agree.ts",
+    "src/server/kernel/support/protocol-state-arms-view.ts",
+    "src/server/kernel/support/protocol-state-fresh-state.ts",
     "src/server/kernel/support/rbac-enum-subject-state.ts",
     "src/server/kernel/support/rbac-markup-readback.ts",
     "src/server/kernel/support/rbac-priv-control.ts",
@@ -540,9 +543,11 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
-        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -1833,6 +1838,14 @@
       "reachableFrom": []
     },
     {
+      "file": "src/server/kernel/causal/effects/exported-artifact-target-custody.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
       "file": "src/server/kernel/causal/effects/generated-effects-index.ts",
       "reasons": [
         "kernel_directory"
@@ -2588,8 +2601,7 @@
         "src/server/oracle-invariants.ts::assessReadDisclosure",
         "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
         "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -5090,6 +5102,7 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
@@ -5758,6 +5771,26 @@
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
         "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/protocol-state-arms-view.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/protocol-state-fresh-state.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle"
       ]
     },
     {

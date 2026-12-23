@@ -282,6 +282,8 @@ describe('deriveObservedAuthCustodyFacts', () => {
     const manifest = {
       v: 1 as const,
       capturedAt: 0,
+      loginEntryRoutes: [],
+      sessionEndRoutes: [],
       truncated: false,
       refreshTuples: [{ origin: 'https://idp.example.test', method: 'POST', path: '/r' }],
     }

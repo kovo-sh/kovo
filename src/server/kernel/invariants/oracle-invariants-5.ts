@@ -546,13 +546,8 @@ export function routeFamily(pathAndQuery: string | null | undefined): string {
     path
       .split('/')
       .map(segment => {
-        if (
-          !segment ||
-          /^(?:api|rest|v\d+|read|public|admin|me|settings|login|logout|auth|token|refresh|verify|mfa|2fa|otp|session)$/i.test(
-            segment,
-          )
-        )
-          return segment
+        // A version segment (`v1`) is id-shaped below yet names the API version, never a resource.
+        if (/^v\d+$/.test(segment)) return segment
         const idShaped =
           /(?:^|[-_.])\d|^[0-9a-f]{8,}$|^[a-z]{2,10}_[A-Za-z0-9_-]{4,}$|^[A-Za-z0-9_-]*\d[A-Za-z0-9_-]*$/.test(
             segment,

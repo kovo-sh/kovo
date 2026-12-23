@@ -19,6 +19,8 @@ import { stepRequestBody } from '../kernel/support/v8-family-evidence.ts'
 import type { ActorIdentity, ImpactStep } from '../kernel/ir/oracle-invariants-types.ts'
 import { flattenJson } from './reflection.ts'
 
+/** Scalar wire leaves that never bind an owner: the empty string, `0`, and the JSON / JS literal names. */
+// @syntactic-regex: wire-grammar RFC 8259 §3 literal names (`null` / `true` / `false`) plus `''`, `0`, `undefined`
 export const TRIVIAL_VALUES: ReadonlySet<string> = new Set([
   '',
   '0',

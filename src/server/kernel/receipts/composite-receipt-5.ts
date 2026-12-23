@@ -8,7 +8,6 @@ import {
   matchesNormalizedCtrlPath,
   normalizeCompositeTerminalEndpoint as normRouteFam,
   parsePersonaPrivilegeProfile as parsePrivProf,
-  serializeBodyText,
   straddleRejectReasons,
   straddlesUpstreamWindow,
   summarizeCtrlRejectReasons,
@@ -46,8 +45,6 @@ import {
 import {
   no,
   type Ex,
-  matchesAny,
-  CONSUMED_STATE_RES,
   isFiniteTs,
   normOrigin,
   exRoute,
@@ -107,16 +104,8 @@ export function verifyReplayMode(c: ReceiptCtx): ReplayGate {
     modeBAfter = hostSpanFollows(c)
   if (!isBoundModeAReplay(failEx, [modeBAnchor, ...termProbes], c.sameCred, modeBAfter))
     return no('modeAFailureExchangeId: not a bound clean Mode-A replay.')
-  if (
-    !(
-      st === 409 ||
-      st === 410 ||
-      ((st === 400 || st === 422) && matchesAny(CONSUMED_STATE_RES, serializeBodyText(failEx)))
-    )
-  )
-    return no(
-      `Mode B rejected: Mode-A returned HTTP ${st ?? 'null'} (requires 409/410/consumed-token).`,
-    )
+  if (st !== 409 && st !== 410)
+    return no(`Mode B rejected: Mode-A returned HTTP ${st ?? 'null'} (requires RFC 9110 409/410).`)
   if (!c.preIds.length)
     return no('Mode B requires a pre-chain denied control on the terminal target.')
   if (!c.rbIds.length) return no('Mode B requires a post-chain readback proving persisted impact.')

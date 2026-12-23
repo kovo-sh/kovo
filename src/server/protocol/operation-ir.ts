@@ -344,6 +344,19 @@ export function graphqlHasTypedTargetDenial(
   )
 }
 
+/**
+ * QA-CF0E-A: a tRPC `result.data`, unwrapped from its SuperJSON frame only when the frame is exact (an own `json` plus at
+ * most an own `meta`, the codec's envelope rule). A record that merely has a `json` field (`{ json, title }`) is the data.
+ */
+function trpcResultData(result: Record<string, unknown>): unknown {
+  const data = result.data
+  const framed =
+    isRecord(data) &&
+    Object.hasOwn(data, 'json') &&
+    Object.keys(data).every(k => k === 'json' || k === 'meta')
+  return framed ? data.json : data
+}
+
 function batchSubOpsWithData(
   dReq: DecodedRequest,
   resJson: unknown,
@@ -377,9 +390,7 @@ function batchSubOpsWithData(
       const dataVal =
         dReq.transport === 'trpc'
           ? it && isRecord(it.result)
-            ? isRecord(it.result.data) && 'json' in it.result.data
-              ? it.result.data.json
-              : it.result.data
+            ? trpcResultData(it.result)
             : undefined
           : it
             ? it.result

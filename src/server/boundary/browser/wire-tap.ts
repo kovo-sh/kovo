@@ -744,7 +744,8 @@ export async function interceptBrowserRequest(route: WireTapRoute, context: Wire
   let denyReason = allowed ? null : (decision.reason ?? 'denied')
   if (!denyReason && persona && site.readOnlyPrivileged && url.href !== site.readOnlyPrivileged.primaryHref) {
     denyReason = evaluateReadOnlyPrivilegedGuard({
-      method: req.method, pathAndQuery: url.pathname + url.search, body: req.body, headers: req.headers,
+      method: req.method, origin: url.origin, pathAndQuery: url.pathname + url.search, body: req.body, headers: req.headers,
+      sessionEndRoutes: site.broker.sessionEndRoutes(site.brokerScope.runId, grant),
       readOperation: decision.readOnlyGraphql || (req.method === 'POST' && isReadOnlyIntent(req)),
     }).reason
   }

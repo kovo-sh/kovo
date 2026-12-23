@@ -23,6 +23,7 @@ export const vendor = {
   // mode); with `use: 'test'` the egress gate lets them out to the real vendor.
   hosts: ['api.github.com'],
   testKey: null,
+  accountless: false,
   webhookSecret: null,
   features: [
     { id: 'users', fake: 'works' },
