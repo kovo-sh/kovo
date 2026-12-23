@@ -28,8 +28,14 @@ const SILENCE_MEMBERS: ReadonlySet<string> = new Set([
 ])
 const PREFILTER = /BrowserVisitResult|RenderSweepVisit|\.visitPage\(|\.visit\(/
 
-/** A tracked visit binding: `settledKind` = its own `.kind` is the settlement outcome (a boundary visit). */
-type VisitBinding = { readonly settledKind: boolean }
+/**
+ * A tracked visit binding: `settledKind` = its own `.kind` is the settlement outcome (a boundary visit); `origin` =
+ * the identity of the visit it was derived from (shared by aliases and destructured members), so a hydration switch
+ * clears only reads of the visit that owns that hydration.
+ */
+type VisitBinding = { readonly settledKind: boolean; readonly origin: object }
+
+const fresh = (settledKind: boolean): VisitBinding => ({ settledKind, origin: {} })
 
 const memberName = (node: ts.Node): string | null => {
   if (ts.isPropertyAccessExpression(node)) return node.name.text
@@ -86,7 +92,7 @@ function scanUncheckedVisitReads(sf: ts.SourceFile): UncheckedVisitRead[] {
   const typed = (t: ts.TypeNode | undefined): VisitBinding | null => {
     if (t === undefined || ts.isArrayTypeNode(t)) return null
     const text = t.getText(sf)
-    return VISIT_TYPE.test(text) ? { settledKind: SETTLED_KIND_TYPE.test(text) } : null
+    return VISIT_TYPE.test(text) ? fresh(SETTLED_KIND_TYPE.test(text)) : null
   }
   const declare = (node: ts.Node): void => {
     if (ts.isParameter(node) && ts.isIdentifier(node.name)) {
@@ -102,14 +108,15 @@ function scanUncheckedVisitReads(sf: ts.SourceFile): UncheckedVisitRead[] {
       if (ts.isIdentifier(node.name)) {
         const name = node.name.text
         if (annotated) bind(node, name, annotated)
-        else if (callee) bind(node, name, { settledKind: callee === 'visitPage' })
+        else if (callee) bind(node, name, fresh(callee === 'visitPage'))
         else if (aliased && init && unwrapExpression(init) !== source)
-          bind(node, name, { settledKind: false })
+          bind(node, name, { settledKind: false, origin: aliased.origin })
         else if (aliased) bind(node, name, aliased)
       } else if (ts.isObjectBindingPattern(node.name) && (aliased || callee || annotated)) {
         // Destructured members of a visit are visit facts too (never its settlement `kind`).
+        const origin = (aliased ?? annotated ?? fresh(false)).origin
         for (const el of node.name.elements)
-          if (ts.isIdentifier(el.name)) bind(node, el.name.text, { settledKind: false })
+          if (ts.isIdentifier(el.name)) bind(node, el.name.text, { settledKind: false, origin })
       }
     }
     ts.forEachChild(node, declare)
@@ -121,13 +128,17 @@ function scanUncheckedVisitReads(sf: ts.SourceFile): UncheckedVisitRead[] {
     const subject = unwrapExpression(clause.parent.parent.expression)
     if (!ts.isPropertyAccessExpression(subject) || subject.name.text !== 'kind') return false
     const receiver = unwrapExpression(subject.expression)
-    if (ts.isIdentifier(receiver) && receiver.text === 'hydration') return true
-    if (ts.isPropertyAccessExpression(receiver) && receiver.name.text === 'hydration') return true
-    return (
-      ts.isIdentifier(receiver) &&
-      receiver.text === root &&
-      lookup(clause, root)?.settledKind === true
-    )
+    const target = lookup(clause, root)
+    if (!target) return false
+    // `switch (<owner>.hydration.kind)` / `switch (hydration.kind)`: only when that hydration is this visit's own.
+    const owner =
+      ts.isIdentifier(receiver) && receiver.text === 'hydration'
+        ? receiver
+        : ts.isPropertyAccessExpression(receiver) && receiver.name.text === 'hydration'
+          ? rootOf(receiver.expression)
+          : null
+    if (owner) return lookup(clause, owner.text)?.origin === target.origin
+    return ts.isIdentifier(receiver) && receiver.text === root && target.settledKind
   }
   const relaysHydration = (obj: ts.ObjectLiteralExpression): boolean =>
     obj.properties.some(
