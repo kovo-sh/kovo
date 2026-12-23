@@ -17,11 +17,7 @@ import {
   brokerPreProbeParentWitness,
   ensureParentCollectionWitness,
 } from '../src/server/verify/coding-prove/auto-armer/families/rbac.ts'
-import {
-  brokerPreProbeRoleRestriction,
-  completeRbacCausalArms,
-  type RbacArmBrokerDeps,
-} from '../src/server/verify/coding-prove/prove-rbac-arm-broker.ts'
+import { brokerPreProbeRoleRestriction, completeRbacCausalArms, type RbacArmBrokerDeps } from '../src/server/verify/coding-prove/tactics/role-dominance.tactic.ts'
 import type { RbacMemberAlivePort } from '../src/server/verify/coding-prove/prove-rbac-cutover-wiring.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { listenDisposable } from './helpers/disposable.ts'

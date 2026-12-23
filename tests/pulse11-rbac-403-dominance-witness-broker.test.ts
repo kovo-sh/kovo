@@ -16,7 +16,7 @@ import {
   LiveRoleDenialLedger,
   type LiveRoleDenialExchange,
 } from '../src/server/engine/live-role-denial-ledger.ts'
-import { completeRbacCausalArms } from '../src/server/verify/coding-prove/prove-rbac-arm-broker.ts'
+import { completeRbacCausalArms } from '../src/server/verify/coding-prove/tactics/role-dominance.tactic.ts'
 import { settlementPersonaOrder } from '../src/server/verify/coding-prove/prove-rbac-premise-query.ts'
 import type { AliveProbeRequest } from '../src/server/verify/coding-prove/prove-rbac-witness-plumbing.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'

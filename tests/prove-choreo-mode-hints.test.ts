@@ -16,11 +16,9 @@ import { after, describe, it } from 'node:test'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { canaryReflectedNote } from '../src/server/verify/coding-prove/prove-request-targets.ts'
-import {
-  missingOwnerCanaryDiagnostic,
-  type ProveCanaryMint,
-  strayMutationCanaryNote,
-} from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
+import { missingOwnerCanaryDiagnostic } from '../src/server/verify/coding-prove/prove-missing-owner-diagnostic.ts'
+import { type ProveCanaryMint } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
+import { strayMutationCanaryNote } from '../src/server/verify/coding-prove/support/owner-canary-binding.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
 after(async () => {

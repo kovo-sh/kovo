@@ -21,10 +21,7 @@ import {
   vetoConfirmedTenancy,
   type ConfirmedTenancyClaim,
 } from '../src/server/verify/coding-prove/prove-canaryless-causal-dispatch.ts'
-import {
-  planCrossTenantControls,
-  sameOperationOutsiderDenied,
-} from '../src/server/verify/coding-prove/prove-cross-tenant-control-planner.ts'
+import { planCrossTenantControls, sameOperationOutsiderDenied } from '../src/server/verify/coding-prove/support/cross-tenant-controls.ts'
 import type {
   CodingProvePersonaInfo,
   ProveHostCore,

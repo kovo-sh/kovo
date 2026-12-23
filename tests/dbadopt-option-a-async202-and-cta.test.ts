@@ -32,10 +32,8 @@ import type {
   RoundExecutionResult,
   RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import {
-  bindOwnerCanary,
-  type ProveCanaryMint,
-} from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
+import { bindOwnerCanary } from '../src/server/verify/coding-prove/support/owner-canary-binding.ts'
+import { type ProveCanaryMint } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'

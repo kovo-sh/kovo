@@ -42,7 +42,7 @@ import {
 } from './prove-db-plant-binding.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { isTenantAttributedActor } from './prove-request-targets.ts'
-import type { ProveCanaryMint } from './prove-tenant-choreography.ts'
+import type { ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts'
 
 /** Settlement counter: a read round bound its owner to a grant seed marker. */
 export const GRANT_SEED_BOUND_COUNTER = 'coding_prove.tenancy.grant_seed_bound'

@@ -39,7 +39,7 @@ import {
   hostMintLedgerOf,
   type ProveCanaryMint,
   type OwnerBaselineBinding,
-} from './prove-tenant-choreography.ts'
+} from './support/prove-exchange-custody-leaves.ts'
 
 /** The settlement's bound round facts (every member required: an absent fact is an explicit `undefined` / `null`). */
 export interface TenancyKernelRoundFacts {

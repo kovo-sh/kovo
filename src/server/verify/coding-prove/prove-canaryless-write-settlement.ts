@@ -48,7 +48,7 @@
  */
 import { isBodilessReadMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import { toAuthenticatedPersona } from './persona-aliases.ts'
-import { completeTenancyCausalArms } from './prove-causal-arm-broker.ts'
+import { completeTenancyCausalArms } from './tactics/causal-refuters.ts'
 import {
   armCausalTenancyDelta,
   bodyKeyControlUncitable,
@@ -58,7 +58,7 @@ import {
 import { seededCreateOf } from './prove-causal-seed-anchor.ts'
 import { causalMissRejection } from './prove-causal-veto.ts'
 import { armDbRowDiffRequest, buildDbRowDiffBracket } from './prove-db-row-bracket.ts'
-import { anonControlOf } from './prove-cross-tenant-control-planner.ts'
+import { anonControlOf } from './support/cross-tenant-controls.ts'
 import { causalTransitionGapOf } from './prove-custody-gap-facts.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
@@ -66,7 +66,7 @@ import { evidenceFactLog } from './prove-host-ports.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
-import { selectOwnerReadbacks } from './prove-tenant-choreography.ts'
+import { selectOwnerReadbacks } from './support/settlement-probe.ts'
 import { confirmedSettlement, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { plantedWriteAnchorOf } from './prove-transition-target-derivation.ts'
 import { armPlannedAnonReplay } from './prove-neg-control-planner.ts'

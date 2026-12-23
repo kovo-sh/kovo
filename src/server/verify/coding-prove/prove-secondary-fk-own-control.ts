@@ -43,7 +43,7 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import type { ProveHttpRequest } from './prove-sandbox-api.ts'
 import { controlBodyOf, fkBodyOf, mapFkBody } from './prove-secondary-fk-int-control.ts'
-import type { ProveCanaryMint } from './prove-tenant-choreography.ts'
+import type { ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts'
 import { ProveHttpTransportError } from './prove-transport-error.ts'
 
 const COUNTER = 'coding_prove.secondary_fk.own_control'

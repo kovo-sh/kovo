@@ -45,12 +45,14 @@ import {
 } from './prove-rbac-subreason-hints.ts'
 import {
   completeRbacCausalArms,
+  type ProveRbacPersona,
+  type RbacArmBrokerDeps,
+} from './tactics/role-dominance.tactic.ts'
+import {
   misorderedControlHint,
   misorderedControlOf,
   selectPrivilegedControl,
-  type ProveRbacPersona,
-  type RbacArmBrokerDeps,
-} from './prove-rbac-arm-broker.ts'
+} from './support/rbac-privileged-control.ts'
 import { controlExchangesFor, markerReadbackFieldOf } from './prove-rbac-cutover-wiring.ts'
 import type { ProveKernelSnapshotPort } from './prove-host-core.ts'
 import { RETIRED_GUARD_ANCHOR, settlementPersonaOrder } from './prove-rbac-premise-query.ts'
@@ -81,11 +83,10 @@ import type {
 } from './prove-round-state.ts'
 import {
   hostMintLedgerOf,
-  missingProbeTagHint,
   proveOperationKeyOf,
-  selectSettlementProbe,
   type ProveCanaryMint,
-} from './prove-tenant-choreography.ts'
+} from './support/prove-exchange-custody-leaves.ts'
+import { missingProbeTagHint, selectSettlementProbe } from './support/settlement-probe.ts'
 import { machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
 
 export type { ProveRbacPersona }

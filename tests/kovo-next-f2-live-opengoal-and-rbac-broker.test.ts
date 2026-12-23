@@ -47,7 +47,7 @@ import { settleCanarylessCausalWrite } from '../src/server/verify/coding-prove/p
 import { brokerControlFirstWriteArms } from '../src/server/verify/coding-prove/prove-control-first-arms.ts'
 import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { PreProbeHop } from '../src/server/verify/coding-prove/prove-pre-probe-arms.ts'
-import { completeRbacCausalArms } from '../src/server/verify/coding-prove/prove-rbac-arm-broker.ts'
+import { completeRbacCausalArms } from '../src/server/verify/coding-prove/tactics/role-dominance.tactic.ts'
 import type { RbacMemberAlivePort } from '../src/server/verify/coding-prove/prove-rbac-cutover-wiring.ts'
 import {
   brokerDominancePair,

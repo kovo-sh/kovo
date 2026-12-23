@@ -9,7 +9,7 @@ import { describe, it } from 'node:test'
 import { ambiguousProbeTagOf } from '../src/server/verify/coding-prove/prove-probe-tag.ts'
 import { missingPremiseHint } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { selectSettlementProbe } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
+import { selectSettlementProbe } from '../src/server/verify/coding-prove/support/settlement-probe.ts'
 
 describe('missing_role_restriction_premise hint facts', () => {
   const reason = 'no role premise'

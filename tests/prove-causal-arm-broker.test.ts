@@ -1,5 +1,5 @@
 /**
- * Foreign-tenant peer arm + persona tenancy derivation (`prove-causal-arm-broker.ts`): host persona custody only,
+ * Foreign-tenant peer arm + persona tenancy derivation (`tactics/third-tenant-control.tactic.ts`): host persona custody only,
  * a third-tenant `peer_denied` control reused or replayed once, and every miss failing closed.
  */
 import assert from 'node:assert/strict'
@@ -8,11 +8,8 @@ import { dischargeNegControl } from '../src/server/kernel/causal/neg-control.ts'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import { projectFactEvidence } from '../src/server/kernel/support/typed-outcome.ts'
-import {
-  armForeignTenantPeerControl,
-  derivePersonaTenancy,
-  type ForeignPeerReplayPort,
-} from '../src/server/verify/coding-prove/prove-causal-arm-broker.ts'
+import { armForeignTenantPeerControl, type ForeignPeerReplayPort } from '../src/server/verify/coding-prove/tactics/third-tenant-control.tactic.ts'
+import { derivePersonaTenancy } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
 import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 

@@ -33,7 +33,7 @@ import {
   ProveSandboxApiMisuseError,
   replaceHandlesRaw,
 } from './prove-sandbox-api.ts'
-import { attributeCanaryMints } from './prove-tenant-choreography.ts'
+import { attributeCanaryMints } from './support/prove-exchange-custody-leaves.ts'
 import { ProveHttpTransportError, proveSendFailureOf } from './prove-transport-error.ts'
 import {
   KOVO_WS_USAGE,

@@ -14,10 +14,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { createKernel } from '../src/server/kernel/index.ts'
 import { withPeerSelfSuccess } from './helpers/peer-forgery-plane.ts'
-import {
-  armForeignTenantPeerControl,
-  type ForeignPeerReplayPort,
-} from '../src/server/verify/coding-prove/prove-causal-arm-broker.ts'
+import { armForeignTenantPeerControl, type ForeignPeerReplayPort } from '../src/server/verify/coding-prove/tactics/third-tenant-control.tactic.ts'
 import {
   armCausalTenancyDelta,
   evaluateCausalProofWithKis,

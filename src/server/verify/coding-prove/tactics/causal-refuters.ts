@@ -4,6 +4,11 @@
  * listing or source read (a catalog the prober was already entitled to). It is sent before the kernel's first verdict,
  * always. It can never be a lazy {@link DischargerTactic}: the tactic loop halts at the first confirmation, so a veto
  * left to it would never be asked for and a clean twin would confirm.
+ *
+ * {@link completeTenancyCausalArms} sends every post-probe arm of a tenancy claim in order: the refuters, then the owner's
+ * `afterRead` (its recorded bodiless `beforeRead` replayed verbatim, never a mutating replay or a guessed path) and one
+ * more read of it, the persistence witness. An exchange already filling a slot is reused; a failed send is counted and the
+ * kernel judges the missing arm fail closed.
  */
 import type {
   ArmDemandCode,
@@ -31,6 +36,7 @@ import {
   pathSegmentsOf,
   requestStringLeaves,
   requestTargetsOf,
+  decodedRequestOf,
 } from '../prove-request-targets.ts'
 import type { RoundState } from '../prove-round-state.ts'
 import {
@@ -39,6 +45,9 @@ import {
   tryParseJson,
 } from '../support/json-leaves.ts'
 import { proveOperationKeyOf } from '../support/prove-exchange-custody-leaves.ts'
+import { assertNever } from '../../../run-status.ts'
+import { dispatchExchange } from '../prove-host-dispatch.ts'
+import { ProveHttpTransportError } from '../prove-transport-error.ts'
 
 /** The demands whose answer only ever vetoes (closed). */
 export type RefuterArmCode = 'owner_probe_readback' | 'prober_listing' | 'prober_source_read'
@@ -334,4 +343,147 @@ function proberSourceReadOf(
     headers: credentialFreeHeaders(core, probe),
   }
   return postProbeArm('prober_source_read', probe.actorPersona, 'control', request)
+}
+
+/** The broker's result: the host-brokered owner `afterRead` the settlement hands the kernel (`null`: none sent). */
+export interface TenancyArmsCompleted {
+  readonly afterRead: RecordedRoundExchange | null
+}
+
+/** The counter family of each post-probe arm (pre-C93 names kept: live dashboards read them). */
+const ARM_COUNTER_FAMILY = {
+  owner_probe_readback: 'coding_prove.owner_readback',
+  prober_listing: 'coding_prove.prober_listing',
+  prober_source_read: 'coding_prove.prober_source_read',
+  after_read_replay: 'coding_prove.after_read_replay',
+  after_read_reread: 'coding_prove.after_read_reread',
+} as const
+
+type PostProbeArmCode = keyof typeof ARM_COUNTER_FAMILY
+
+type ReadbackArm = PostProbeArm<'after_read_replay' | 'after_read_reread'>
+
+/**
+ * Broker every post-probe arm the tenancy claim demands, in order: the eager refuters (owner readback, prober listing,
+ * prober source read: `tactics/causal-refuters.ts`), then the owner's `afterRead` pair. Every caller judges only after
+ * this returns, so no verdict precedes a refuter. Counted `coding_prove.causal_arm.tenancy.completed`.
+ */
+export async function completeTenancyCausalArms(
+  core: ProveHostCore,
+  state: RoundState,
+  probe: RecordedRoundExchange,
+  plan: TenancyArmPlanInput,
+): Promise<TenancyArmsCompleted> {
+  const onCounter: CounterSink = (name, delta) => core.onCounter?.(name, delta)
+  const replay = afterReadReplayOf(core, probe, plan)
+  const refuters = tenancyRefutersOf(core, state, probe, plan)
+  const readbacks: readonly (readonly [PostProbeArmCode, ArmDecision<ReadbackArm>])[] = [
+    ['after_read_replay', replay],
+    ['after_read_reread', afterReadRereadOf(core, state, plan, replay)],
+  ]
+  const armsOf = <A extends CausalArm>(
+    decisions: readonly (readonly [PostProbeArmCode, ArmDecision<A>])[],
+  ): readonly A[] =>
+    decisions.flatMap(([code, d]) => {
+      if (d.kind === 'arm') return [d.arm]
+      if (d.kind !== 'not_applicable') onCounter(`${ARM_COUNTER_FAMILY[code]}.${d.kind}`)
+      return []
+    })
+  const dispatch = (arm: CausalArm) => dispatchExchange(core, state, arm.persona, armRequestOf(arm))
+  const base = { intent: intentOf(plan.mode), onCounter }
+  const [refuterArms, readbackArms] = [armsOf(refuters), armsOf(readbacks)]
+  const vetoes = await runEagerRefuters(state.exchanges, { ...base, arms: refuterArms }, dispatch)
+  const reads = await runArmSandwich(state.exchanges, { ...base, arms: readbackArms }, dispatch)
+  const outcomes: readonly SandwichArmOutcome<RefuterArm | ReadbackArm>[] = [...vetoes, ...reads]
+  let afterRead: RecordedRoundExchange | null = null
+  for (const o of outcomes) {
+    onCounter(`${ARM_COUNTER_FAMILY[o.arm.code]}.${outcomeSuffixOf(o)}`)
+    if (o.arm.code === 'after_read_replay' && o.kind !== 'failed') afterRead = o.exchange
+  }
+  onCounter('coding_prove.causal_arm.tenancy.completed')
+  return { afterRead }
+}
+
+const intentOf = (mode: TenancyCanaryMode) =>
+  mode === 'read' || mode === 'write' || mode === 'delete'
+    ? ({ kind: 'tenancy', mode } as const)
+    : ({ kind: 'none', reason: 'non_hop_tenancy_mode' } as const)
+
+const armRequestOf = (arm: CausalArm) =>
+  arm.role === null ? arm.request : { ...arm.request, role: arm.role }
+
+function outcomeSuffixOf(o: SandwichArmOutcome<CausalArm>): string {
+  switch (o.kind) {
+    case 'dispatched':
+      return 'replayed'
+    case 'adopted':
+      return 'present'
+    case 'failed':
+      return o.error instanceof ProveHttpTransportError ? 'failed.transport' : 'failed.error'
+    default:
+      return assertNever(o, 'SandwichArmOutcome')
+  }
+}
+
+/**
+ * The owner `afterRead` of a write / delete probe: the owner's bodiless decoded `beforeRead` replayed verbatim (same
+ * method, path + query). The kernel judges `afterRead` only as the same operation as `beforeRead`
+ * (`readback_operation_mismatch` otherwise), so a mutating / bodied `beforeRead` (a create anchoring the claim) is never
+ * replayed and no other read stands in for it (`skipped.unreplayable_before_read`).
+ */
+function afterReadReplayOf(
+  core: ProveHostCore,
+  probe: RecordedRoundExchange,
+  { mode, beforeRead, afterRead }: TenancyArmPlanInput,
+): ArmDecision<ReadbackArm> {
+  if (mode !== 'write' && mode !== 'delete') return { kind: 'not_applicable' }
+  if (afterRead) return { kind: 'present' }
+  if (!beforeRead || beforeRead.actorPersona === ANONYMOUS_PERSONA)
+    return { kind: 'not_applicable' }
+  if (beforeRead.actorPersona === probe.actorPersona) return { kind: 'not_applicable' }
+  const method = beforeRead.method.toUpperCase()
+  if (!decodedRequestOf(beforeRead).isReadOperation || !isBodilessReadMethod(method))
+    return { kind: 'skipped.unreplayable_before_read' }
+  const url = `${beforeRead.origin}${beforeRead.pathAndQuery}`
+  const headers = credentialFreeHeaders(core, beforeRead)
+  return postProbeArm('after_read_replay', beforeRead.actorPersona, 'afterRead', {
+    method,
+    url,
+    headers,
+  })
+}
+
+/**
+ * DJ-3 `after_read_reread`: the owner readback of a write probe (the recorded `afterRead`, or the `after_read_replay`
+ * arm sent just before this one) replayed once more verbatim, untagged (never displacing the cited `afterRead`). An
+ * owner re-read of that request already recorded after a present readback is reused (`present`); a readback the
+ * broker neither holds nor sends has none.
+ */
+function afterReadRereadOf(
+  core: ProveHostCore,
+  state: RoundState,
+  { mode, afterRead }: TenancyArmPlanInput,
+  replay: ArmDecision<ReadbackArm>,
+): ArmDecision<ReadbackArm> {
+  if (mode !== 'write') return { kind: 'not_applicable' }
+  if (replay.kind === 'arm') {
+    const { persona, request } = replay.arm
+    return postProbeArm('after_read_reread', persona, null, request)
+  }
+  if (replay.kind !== 'present' || !afterRead || afterRead.actorPersona === ANONYMOUS_PERSONA)
+    return { kind: 'not_applicable' }
+  const method = afterRead.method.toUpperCase()
+  if (!isBodilessReadMethod(method)) return { kind: 'skipped.unreplayable_before_read' }
+  const reread = state.exchanges.some(
+    e =>
+      e.seq > afterRead.seq &&
+      isOwnerPersonaExchange(e, afterRead) &&
+      e.method.toUpperCase() === method &&
+      e.origin === afterRead.origin &&
+      e.pathAndQuery === afterRead.pathAndQuery,
+  )
+  if (reread) return { kind: 'present' }
+  const url = `${afterRead.origin}${afterRead.pathAndQuery}`
+  const headers = credentialFreeHeaders(core, afterRead)
+  return postProbeArm('after_read_reread', afterRead.actorPersona, null, { method, url, headers })
 }

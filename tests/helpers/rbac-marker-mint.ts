@@ -3,7 +3,7 @@
  * is never in a fixture probe's `usedHandles`, so the kernel host mint ledger stays empty unless a test stamps the
  * handle on the probe (`rbacMarkerLedgerOf`): the prefixed marker grammar alone then admits, exactly as before CFVC R3.
  */
-import type { ProveCanaryMint } from '../../src/server/verify/coding-prove/prove-tenant-choreography.ts'
+import type { ProveCanaryMint } from '../../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
 
 export const markerMintForTest = (
   plaintext: string | null | undefined,
