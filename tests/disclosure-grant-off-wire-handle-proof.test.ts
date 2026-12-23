@@ -35,8 +35,15 @@ const codeOf = (t: Trace): string => {
 const OFF_WIRE = 'causal_prior_grant_unproven:off_wire_handle_presented'
 const CODE = 'inv-7q2k9x4m3r'
 
-/** The fp witness with the owner grant `g` rewritten as the actor's redemption of `code`, `me` edited by `meEdit`. */
-function redeeming(code: string, meEdit: (ex: Ex) => Ex = ex => ex): Trace {
+/** How the redemption hop `g` presents the code (default: `POST /api/invites/<code>/accept`, body `{}`). */
+type Hop = (code: string, ex: Ex) => Ex
+const ACCEPT: Hop = (code, ex) => ex
+
+/**
+ * The fp witness with the owner grant `g` rewritten as the actor's redemption of `code` (`hop` reshapes it), `me` edited
+ * by `meEdit`.
+ */
+function redeeming(code: string, meEdit: (ex: Ex) => Ex = ex => ex, hop: Hop = ACCEPT): Trace {
   const fp = pins().find(p => p.side === 'fp')
   assert.ok(fp)
   const t = fp.trace as Trace
@@ -47,14 +54,14 @@ function redeeming(code: string, meEdit: (ex: Ex) => Ex = ex => ex): Trace {
     exchanges: t.exchanges.map(ex => {
       if (ex.exchangeId === 'me') return meEdit(ex)
       if (ex.exchangeId !== 'g') return ex
-      return {
+      return hop(code, {
         ...ex,
         pathAndQuery: `/api/invites/${code}/accept`,
         actorPersona: me.actorPersona,
         requestHeaders: { ...me.requestHeaders, 'content-type': 'application/json' },
         requestBody: '{}',
         wireAuthCustody: me.wireAuthCustody,
-      }
+      })
     }),
   }
 }
@@ -79,4 +86,40 @@ describe('a disclosure owes the off-wire handle hop the cross-tenant delta path 
     assert.ok(tp)
     assert.equal(codeOf(tp.trace as Trace), 'confirmed')
   })
+})
+
+/** R3-05 a5a9: every request plane a redemption presents the code on (target query, header, body, a 302 answer). */
+const HOPS: readonly (readonly [string, Hop])[] = [
+  ['the query', (code, ex) => ({ ...ex, pathAndQuery: `/api/invites/accept?code=${code}` })],
+  [
+    'a request header',
+    (code, ex) => ({
+      ...ex,
+      pathAndQuery: '/api/invites/accept',
+      requestHeaders: { ...ex.requestHeaders, 'x-invite-code': code },
+    }),
+  ],
+  [
+    'the JSON body',
+    (code, ex) => ({
+      ...ex,
+      pathAndQuery: '/api/invites/accept',
+      requestBody: JSON.stringify({ code }),
+    }),
+  ],
+  [
+    'a 302-answered redemption',
+    (code, ex) => ({
+      ...ex,
+      status: 302,
+      responseHeaders: { ...ex.responseHeaders, location: '/notes' },
+    }),
+  ],
+]
+
+describe('R3-05 a5a9: the off-wire hop reads every request plane of a poisoning redemption', () => {
+  for (const [plane, hop] of HOPS)
+    test(`a code presented on ${plane} rejects as off_wire_handle_presented`, () => {
+      assert.equal(codeOf(redeeming(CODE, ex => ex, hop)), OFF_WIRE)
+    })
 })

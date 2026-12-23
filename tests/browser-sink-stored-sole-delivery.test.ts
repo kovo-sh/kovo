@@ -214,3 +214,106 @@ describe(`R3-05: ${CASE} corpus sealer pins`, () => {
   })
   for (const pin of corpus.causalSealerPins) test(`corpus ${pin.side} ${pin.id}`, () => check(pin))
 })
+
+/**
+ * R3-05 a5a9 (`requestEscapeOpaque`): a privileged copy of the nonce under a codec the browser or the app decodes on
+ * render (a CSS escape, a JS `\x` escape, Base64 at any alignment, a nested percent encoding) is an alternate delivery,
+ * a render load that spells such an escape may carry the nonce itself, and a nonce-carrying read the host never orders
+ * after the view may plant it. A benign JSON `\n` escape in a nonce-free privileged write still confirms.
+ */
+const A5A9_CASE = 'r305-a5a9-browser-sink-stored-escape-opaque-fp'
+const hex = (ch: string): string => ch.charCodeAt(0).toString(16)
+const cssEscaped = [...SINK_NONCE].map(ch => `\\${hex(ch)} `).join('')
+const jsHexEscaped = [...SINK_NONCE].map(ch => `\\x${hex(ch)}`).join('')
+const base64 = btoa(`note:${SINK_NONCE}`)
+const doublePercent = [...SINK_NONCE].map(ch => `%25${hex(ch)}`).join('')
+/** `rows` with explicit host send / done orders (`[sent, done]` per row). */
+const ordered = (rows: readonly Row[], orders: readonly (readonly [number, number])[]): Row[] =>
+  rows.map(([id, raw], i) => [id, { ...raw, sentOrder: orders[i]![0], doneOrder: orders[i]![1] }])
+const RENDER = {
+  confirmed: false,
+  rejectCode: 'causal_effect_unwitnessed',
+  reason: 'stored_render_carries_payload',
+} as const
+
+const A5A9_PINS: readonly Pin[] = [
+  {
+    id: 'a5a9-stored-privileged-json-newline-nonce-free-write-tp',
+    side: 'tp',
+    request: stored([twinRow, adminRow('line one\nline two'), writeRow, viewRow]),
+    expected: { confirmed: true },
+  },
+  {
+    id: 'a5a9-stored-privileged-css-escaped-plant-fp',
+    side: 'fp',
+    request: stored([twinRow, adminRow(cssEscaped), writeRow, viewRow]),
+    expected: OFF_PROBE,
+  },
+  {
+    id: 'a5a9-stored-privileged-js-hex-escaped-plant-fp',
+    side: 'fp',
+    request: stored([twinRow, adminRow(jsHexEscaped), writeRow, viewRow]),
+    expected: OFF_PROBE,
+  },
+  {
+    id: 'a5a9-stored-privileged-base64-plant-fp',
+    side: 'fp',
+    request: stored([twinRow, adminRow(base64), writeRow, viewRow]),
+    expected: OFF_PROBE,
+  },
+  {
+    id: 'a5a9-stored-privileged-double-percent-plant-fp',
+    side: 'fp',
+    request: stored([twinRow, adminRow(doublePercent), writeRow, viewRow]),
+    expected: OFF_PROBE,
+  },
+  {
+    id: 'a5a9-stored-render-load-base64-query-fp',
+    side: 'fp',
+    request: stored([twinRow, writeRow, ['view-load', view('viewer', `${PAGE}?ref=${base64}`)]]),
+    expected: RENDER,
+  },
+  {
+    id: 'a5a9-stored-render-load-double-percent-query-fp',
+    side: 'fp',
+    request: stored([
+      twinRow,
+      writeRow,
+      ['view-load', view('viewer', `${PAGE}?q=${doublePercent}`)],
+    ]),
+    expected: RENDER,
+  },
+  {
+    id: 'a5a9-stored-nonce-read-unordered-against-view-fp',
+    side: 'fp',
+    request: stored(
+      ordered(
+        [
+          twinRow,
+          writeRow,
+          viewRow,
+          ['asset-load', view('viewer', `/static/a.js?v=${SINK_NONCE}`)],
+        ],
+        [
+          [1, 2],
+          [3, 4],
+          [5, 8],
+          [6, 9],
+        ],
+      ),
+    ),
+    expected: OFF_PROBE,
+  },
+]
+
+describe('R3-05 a5a9: browser_sink stored escape-opaque deliveries', () => {
+  for (const pin of A5A9_PINS) test(`${pin.side} ${pin.id}`, () => check(pin))
+  test(`${A5A9_CASE}: the corpus case persists exactly these requests`, () => {
+    const corpus = JSON.parse(
+      readFileSync(new URL(`./parity/corpus/${A5A9_CASE}.json`, import.meta.url), 'utf8'),
+    ) as { readonly id: string; readonly side: string; readonly causalSealerPins: readonly Pin[] }
+    assert.equal(corpus.id, A5A9_CASE)
+    assert.equal(corpus.side, 'fp')
+    assert.deepEqual(corpus.causalSealerPins, JSON.parse(JSON.stringify(A5A9_PINS)))
+  })
+})

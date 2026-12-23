@@ -12,6 +12,9 @@
  *     text on another item page still confirm.
  *  2. self `existence`: the owner's exact readback request credited a `404` after the re-read and before the bodyless
  *     delete rejects `effect_precedes_probe`; another principal's `404` (a denial, never an absence) still confirms.
+ * R3-05 a5a9 (corpus `r305-a5a9-*-fp`): the early read matches any page that may alias the readback (a trailing slash,
+ * an extra query key, a percent-encoded path) and fails closed on a served page with no decidable reading; the self
+ * existence pins persist in the corpus; a `rehome` reads its move's after state (`rehomeAfterShown`).
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -158,3 +161,27 @@ describe('c60-0702bc9c75 self existence absence served before the probe (@kernel
     assert.equal(verdictOf(r), 'causal_effect_unwitnessed:effect_precedes_probe')
   })
 })
+
+const A5A9 = [
+  'r305-a5a9-html-dom-text-early-read-alias-fp',
+  'r305-a5a9-self-existence-early-read-fp',
+  'r305-a5a9-rehome-attach-early-read-fp',
+] as const
+for (const id of A5A9)
+  describe(`R3-05 a5a9 early read of the after state: ${id} (@kernel)`, () => {
+    const c = JSON.parse(
+      readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8'),
+    ) as Corpus & { readonly id: string; readonly side: string }
+    test('the corpus case is a rejecting FP pin with confirming clean twins', () => {
+      assert.equal(c.id, id)
+      assert.equal(c.side, 'fp')
+      assert.deepEqual([...new Set(c.causalSealerPins.map(pin => pin.side))].sort(), ['fp', 'tp'])
+    })
+    for (const pin of c.causalSealerPins)
+      test(`${pin.side}: ${pin.id}`, () => {
+        const want = pin.expected.confirmed
+          ? 'confirmed'
+          : `causal_effect_unwitnessed:${pin.expected.reason}`
+        assert.equal(verdictOf(settle(pin.request)), want)
+      })
+  })

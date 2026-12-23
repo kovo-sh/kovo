@@ -801,6 +801,86 @@ function moveCustody(
   return r.ok ? null : no(r.code)
 }
 
+const SAME_REQUEST = need({ kind: 'same', a: 'x', b: 'y', axis: SAME_READ }, 'unbound')
+
+/** The arm sends `target`'s exact request (origin, object, operation, principal, header plane). */
+function sameRequest(p: FactEvidenceProjection, target: CustodyArm, arm: CustodyArm): boolean {
+  const arms = { x: target.fact.exchangeId, y: arm.fact.exchangeId }
+  return evaluateObligationTree(SAME_REQUEST, p.view, { arms, groups: {} }).ok
+}
+
+/** Veto polarity: the arm may be served (any `ok` but an empty one, an unsealed or ambiguous outcome included). */
+function mayServe(p: FactEvidenceProjection, arm: CustodyArm): boolean {
+  const o = foldSealedOutcome(p.view, arm.ref)
+  return outcomeAdmits(o, 'ok', 'veto') && !(o.kind === 'ok' && o.payload === 'empty')
+}
+
+/**
+ * R3-05 a5a9 (`c60-0702bc9c75` class): the move's after state as an early read of `afterServedBeforeProbe`
+ * (`./state-transition-stage.ts`), which runs it on every sealed exchange served wholly before the probe and not before
+ * the owner's last pre-probe read; `true`: the arm may already show the after state, so the probe never caused it.
+ *  - `rehome_attach`: a served read binding the entity holds the prober's container handle at `containerPath`;
+ *  - `rehome_seizure`: the owner's exact readback request is wire-denied, or the prober's exact after request serves
+ *    the entity (or may be served with no bound reading);
+ *  - `collection_removal`: the owner's exact listing request, not before the listing's first read, serves a listing
+ *    without the entity (or may be served with no decidable member set);
+ *  - `collection_birth`: `null`, its child is first-sight (`birthChild` rejects any response not surely after the probe
+ *    that may show it).
+ * An unbindable entity or container vetoes every early read (fail closed; the value layer never confirms one).
+ */
+export function rehomeAfterShown(
+  p: FactEvidenceProjection,
+  e: SmallDomainTransitionEffect,
+  m: RehomeMove<CustodyArm>,
+): ((arm: CustodyArm) => boolean) | null {
+  const bound = bindCreatedEntity(codecDocumentOf(p, e.create), e.entityPath)
+  if (!bound.ok) return () => true
+  const entity = bound.binding
+  switch (m.kind) {
+    case 'rehome_attach': {
+      const container = bindCreatedEntity(
+        codecDocumentOf(p, m.proberContainer),
+        m.containerHandlePath,
+      )
+      if (!container.ok) return () => true
+      return arm => {
+        const doc = boundDocument(ownerRead(p, arm), entity)
+        if (doc !== null) return namesHandle(doc, m.containerPath, container.binding.handle)
+        return (
+          sameRequest(p, e.ownerAfter, arm) &&
+          ownerRead(p, arm).kind === 'unsettled' &&
+          mayServe(p, arm)
+        )
+      }
+    }
+    case 'rehome_seizure':
+      return arm => {
+        if (sameRequest(p, e.ownerAfter, arm) && wireDenied(p, arm)) return true
+        if (!sameRequest(p, m.proberAfter, arm)) return false
+        return (
+          boundDocument(ownerRead(p, arm), entity) !== null ||
+          (ownerRead(p, arm).kind === 'unsettled' && mayServe(p, arm))
+        )
+      }
+    case 'collection_removal': {
+      const h = String(entity.handle.value)
+      return arm => {
+        if (
+          !sameRequest(p, m.listingAfter, arm) ||
+          p.view.order(arm.ref, m.listingBefore.ref) === 'before'
+        )
+          return false
+        const members = memberHandles(ownerRead(p, arm), m)
+        return members === null ? mayServe(p, arm) : !members.has(h)
+      }
+    }
+    case 'collection_birth':
+      return null
+    default:
+      return assertNeverMove(m)
+  }
+}
+
 /**
  * Judges a `rehome` target on its sealed arms (module doc); `null`: the target is no rehome (the field / existence
  * value layer judges it). The shared small-domain custody bar is the evaluator's.
