@@ -4,6 +4,7 @@
  */
 import { createHash } from 'node:crypto'
 import type { ProviderSettings, RoleAffinity, ThinkingLevel } from '../../../domain.ts'
+import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import type { ProviderFailureKind, UsageCallback } from '../../core/ports/llm-judge.ts'
 import type { ProviderCircuitBreakerRouter } from '../../engine/provider-circuit-breaker.ts'
 import {
@@ -14,6 +15,7 @@ import {
 } from '../../provider-runtime-policy.ts'
 import { assertNever } from '../../run-status.ts'
 import { clampRateLimitCooldownMs } from './failure-policy.ts'
+import type { LlmConcurrencyGovernor } from './llm-concurrency-governor.ts'
 import type { ProviderFailureError } from './provider-core-errors.ts'
 import type { SseToolCallArgTracker } from './provider-core-tool-args.ts'
 import {
@@ -144,6 +146,10 @@ export const noProviderTestSeams: ProviderTestSeams = Object.freeze({})
 
 export type ProviderOptions = {
   signal?: AbortSignal
+  /** Clock + timer source of every provider wait, watchdog and cooldown (default: `liveHostRuntime`). */
+  readonly runtime?: HostRuntime
+  /** Run-scoped in-flight governor for every candidate (default: the process-wide one of each profile). */
+  readonly governor?: LlmConcurrencyGovernor
   /** Optional session identifier propagated to prompt_cache_key and session-affinity headers. */
   sessionId?: string
   /**
@@ -483,9 +489,9 @@ export function notifyProactiveBurstCooldown(
   profileId: string | undefined,
   status: number,
   burst: ProviderResponseCooldown,
+  now: number,
   onProfileFailure?: ProviderOptions['onProfileFailure'],
 ): number {
-  const now = Date.now()
   const cooldownUntilMs = now + clampRateLimitCooldownMs(burst.cooldownMs)
   if (profileId) {
     noteLatestProviderFailureForProfile(profileId, {

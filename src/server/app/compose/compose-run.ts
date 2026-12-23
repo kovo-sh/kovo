@@ -151,7 +151,9 @@ export function composeRun(deps: RunComposeDeps, run: Run): LiveRunGraph {
     priorQuarantine: deps.priorQuarantine ?? (() => []),
     recordCoverage: deps.recordCoverage ?? createCoverageRecorder(storage, deps.permitted),
     canaryRegistry,
-    originBudgetBreaker: new OriginBudgetBreaker(resolveHostTimeoutConfig(deps.hostTimeouts)),
+    originBudgetBreaker: new OriginBudgetBreaker(
+      resolveHostTimeoutConfig({ now: deps.broker.runtime.monotonicNow, ...deps.hostTimeouts }),
+    ),
     personaLedger: new PersonaObjectLedger(),
     frontierStore: { db: storage.client, runId },
     findingSink: createFindingSinkSlot(storage, run),

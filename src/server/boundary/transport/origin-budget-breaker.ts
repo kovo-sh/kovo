@@ -21,6 +21,7 @@
  */
 import { createHash } from 'node:crypto'
 import { runtimeConfigEnv, type ConfigEnv } from '../../core/config/index.ts'
+import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { isPrincipalCredentialHeader } from '../../core/http/credential-headers.ts'
 import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { registerRunDisposer } from '../../run-disposers.ts'
@@ -58,7 +59,7 @@ export interface OriginBudgetBreakerConfig {
   readonly tarpitThresholdMs?: number
   /** EWMA smoothing factor in (0, 1]. */
   readonly latencyEwmaAlpha?: number
-  /** Injectable clock (tests). */
+  /** Monotonic ms clock (default: the live `HostRuntime`); the composition root passes the run broker's. */
   readonly now?: () => number
 }
 
@@ -138,7 +139,7 @@ export interface HostTimeoutOptions {
   readonly requestTimeoutMs?: number
   /** First half-open cooldown (`KOVO_V9_HOST_QUARANTINE_COOLDOWN_MS`). */
   readonly quarantineCooldownMs?: number
-  /** Injectable clock (tests). */
+  /** Monotonic ms clock (default: the live `HostRuntime`); the composition root passes the run broker's. */
   readonly now?: () => number
 }
 
@@ -204,7 +205,7 @@ export class OriginBudgetBreaker {
     this.requestTimeoutMs = clampInt(config.requestTimeoutMs, HOST_REQUEST_TIMEOUT_MS, MIN_REQUEST_TIMEOUT_MS, MAX_REQUEST_TIMEOUT_MS)
     this.tarpitMs = positiveOr(config.tarpitThresholdMs, DEFAULT_TARPIT_THRESHOLD_MS)
     this.alpha = Math.min(1, positiveOr(config.latencyEwmaAlpha, LATENCY_EWMA_ALPHA))
-    this.clock = config.now ?? Date.now
+    this.clock = config.now ?? liveHostRuntime.monotonicNow
   }
 
   /** The breaker's clock (send seams time completions with it so injected test clocks stay authoritative). */
@@ -488,29 +489,30 @@ export type OriginWireLease = { readonly ok: true; readonly settle: () => void }
 
 /**
  * Broker seam: pre-dial permit for one wire dial. Grants return `settle()` (call when the dial's lease is released;
- * feeds tarpit latency). Denials emit one structured event per origin and must fail the dial closed.
+ * feeds tarpit latency). A breaker created here runs on `runtime`'s monotonic clock. Denials emit one structured event per origin and must fail the dial closed.
  */
 export function acquireOriginWirePermit(
   runId: string | null | undefined,
   origin: string,
   config: OriginBudgetBreakerConfig | undefined,
   emit: (event: OriginBudgetEvent) => void,
+  runtime: HostRuntime,
 ): OriginWireLease {
-  const breaker = resolveRunOriginBudgetBreaker(runId, config)
+  const breaker = resolveRunOriginBudgetBreaker(runId, config && { now: runtime.monotonicNow, ...config })
   if (!breaker) return { ok: true, settle: () => undefined }
   const permit = breaker.tryAcquireWirePermit(origin)
   if (!permit.ok) {
     if (permit.firstDenial) emit({ kind: 'broker.wire_budget_exhausted', origin, reason: `Pre-dial wire budget exhausted for ${origin}.` })
     return { ok: false, reason: permit.reason }
   }
-  const startedAt = Date.now()
+  const startedAt = breaker.now()
   let settled = false
   return {
     ok: true,
     settle: () => {
       if (settled) return
       settled = true
-      emitQuarantine(breaker.recordLatency(origin, Date.now() - startedAt), origin, emit)
+      emitQuarantine(breaker.recordLatency(origin, breaker.now() - startedAt), origin, emit)
     },
   }
 }

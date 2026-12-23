@@ -14,6 +14,7 @@
  *   3. Provider transport retry eligibility and backoff calculation.
  */
 import { LLM_POOL_COOLDOWN_WAIT_BOUNDS } from '../../core/budgets/run-safety-budgets-llm.ts'
+import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import type { RuntimeEnv } from '../../core/fx/runtime-env.ts'
 import { FAILURE_POLICY } from './failure-policy.ts'
 
@@ -71,7 +72,7 @@ export function noteLatestProviderFailureForProfile(
 /** Read (without clearing) a recent typed profile failure recorded for `profileId`. */
 export function peekLatestProviderFailureForProfile(
   profileId: string,
-  nowMs = Date.now(),
+  nowMs = liveHostRuntime.wallNow(),
 ): PersistedProviderFailureMeta | null {
   const entry = latestProfileFailureMeta.get(profileId)
   if (!entry) return null
@@ -85,7 +86,7 @@ export function peekLatestProviderFailureForProfile(
 /** Consume and clear a recent typed profile failure recorded for `profileId`. */
 export function consumeLatestProviderFailureForProfile(
   profileId: string,
-  nowMs = Date.now(),
+  nowMs = liveHostRuntime.wallNow(),
 ): PersistedProviderFailureMeta | null {
   const entry = peekLatestProviderFailureForProfile(profileId, nowMs)
   latestProfileFailureMeta.delete(profileId)

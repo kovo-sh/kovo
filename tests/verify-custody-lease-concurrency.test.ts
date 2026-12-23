@@ -5,14 +5,16 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { LLM_CONCURRENCY_GOVERNOR_BOUNDS } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { createLlmConcurrencyGovernor } from '../src/server/runtime/llm/llm-concurrency-governor.ts'
 
+const runtimeAt = (monotonicNow: () => number) => ({ ...liveHostRuntime, monotonicNow })
 const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
 
 test('AIMD governor: 429 multiplicative decrease to the floor, clean-streak additive recovery, FIFO permits', async () => {
   const b = LLM_CONCURRENCY_GOVERNOR_BOUNDS
   let clock = 0
-  const gov = createLlmConcurrencyGovernor({ now: () => clock })
+  const gov = createLlmConcurrencyGovernor({ runtime: runtimeAt(() => clock) })
   assert.equal(gov.snapshot().limit, b.initialLimit)
   gov.noteThrottle('http_429')
   assert.equal(gov.snapshot().limit, Math.floor(b.initialLimit * b.decreaseFactor))
@@ -53,7 +55,7 @@ test('AIMD governor reclaims an abandoned permit after the hold ceiling (counted
     initialLimit: 1,
     minLimit: 1,
     maxLimit: 1,
-    now: () => clock,
+    runtime: runtimeAt(() => clock),
   })
   await gov.acquire() // abandoned: never released
   clock += LLM_CONCURRENCY_GOVERNOR_BOUNDS.permitMaxHoldMs + 1

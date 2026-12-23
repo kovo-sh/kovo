@@ -5,16 +5,23 @@
  * (`FAILURE_POLICY.cooldown.hardMs`) while any non-hard sibling remains, and it types an exhausted call only when no
  * profile failed soft. Shared by the runtime `providerPool` and the v9 turn driver (one primitive, both callers).
  */
+import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { FAILURE_POLICY } from './failure-policy.ts'
 
 /** Profiles whose latest failure was hard, excluded from routing until their hard cooldown expires. */
 export class HardFailedProfiles {
   /** Hard-cooldown expiry per profile id (bounded by the pool's profiles; a success clears its entry). */
   private readonly untilMs = new Map<string, number>()
+  private readonly runtime: HostRuntime
+
+  constructor(runtime: HostRuntime = liveHostRuntime) {
+    this.runtime = runtime
+  }
 
   /** Record a failed attempt: a hard failure excludes the profile; a soft one leaves its state untouched. */
   note(profileId: string, hard: boolean): void {
-    if (hard) this.untilMs.set(profileId, Date.now() + FAILURE_POLICY.cooldown.hardMs)
+    if (!hard) return
+    this.untilMs.set(profileId, this.runtime.monotonicNow() + FAILURE_POLICY.cooldown.hardMs)
   }
 
   /** A served attempt re-admits the profile. */
@@ -26,7 +33,7 @@ export class HardFailedProfiles {
   excludes(profileId: string): boolean {
     const until = this.untilMs.get(profileId)
     if (until === undefined) return false
-    if (until > Date.now()) return true
+    if (until > this.runtime.monotonicNow()) return true
     this.untilMs.delete(profileId)
     return false
   }

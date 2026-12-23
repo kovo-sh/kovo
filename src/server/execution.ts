@@ -11,7 +11,6 @@ import {
 import { WarmSpecialistController } from './board-tools.ts'
 import {
   RequestBroker,
-  type BrokerOptions,
   type Grant,
   type RawHttpResponse,
 } from './boundary/transport/broker.ts'
@@ -45,6 +44,7 @@ import { assertV9ModelConfigured } from './engine/live-adapters.ts'
 import { runRunSession } from './orchestration/run-session.ts'
 import { closeUnsettledRun } from './orchestration/run-session-close.ts'
 import { createLlmTurnSource, createNullTurnSource } from './orchestration/run-session-turn-sources.ts'
+import type { HostRuntime } from './core/fx/host-runtime.ts'
 import type { KovoEngine } from './core/ports/kovo-scan-runtime.ts'
 import { codingSwarmEngine } from './engine/coding-swarm/coordinator-engine.ts'
 import { openV9RunWorldState, releaseV9RunWorldState } from './engine/run-world-state.ts'
@@ -182,26 +182,22 @@ function dialFixture(
 export function createBroker(options: {
   storage: SecondOrderStore
   canaryBroker: CanaryBroker
-  reauth?: BrokerOptions['reauth']
-  mintIsolatedSession?: BrokerOptions['mintIsolatedSession']
+  runtime: HostRuntime
 }) {
   const target = process.env.KOVO_NETWORK_FIXTURE
   const sharedOpts = { // shared by all three production brokers: `{}` = default run-scoped pre-dial wire budget + tarpit quarantine (C14)
-    originBudgetBreaker: {}, ...(options.reauth ? { reauth: options.reauth } : {}),
-    ...(options.mintIsolatedSession ? { mintIsolatedSession: options.mintIsolatedSession } : {}),
+    originBudgetBreaker: {}, storage: options.storage, canaryBroker: options.canaryBroker, runtime: options.runtime,
   }
   if (!target) {
     return process.env.KOVO_OFFLINE === '1'
-      ? new RequestBroker({ resolve: async () => [], storage: options.storage, canaryBroker: options.canaryBroker, ...sharedOpts })
-      : new RequestBroker({ storage: options.storage, canaryBroker: options.canaryBroker, ...sharedOpts })
+      ? new RequestBroker({ resolve: async () => [], ...sharedOpts })
+      : new RequestBroker(sharedOpts)
   }
   const fixture = new URL(target)
   if (fixture.origin !== target || fixture.hostname !== '127.0.0.1' || fixture.protocol !== 'http:' || !fixture.port) {
     throw new Error('KOVO_NETWORK_FIXTURE must identify a loopback HTTP origin.')
   }
   return new RequestBroker({
-    storage: options.storage,
-    canaryBroker: options.canaryBroker,
     ...sharedOpts,
     source: 'fixture response',
     resolve: async host => host.endsWith('.private-fixture.example')
@@ -264,6 +260,8 @@ export interface ExecutionOptions extends ExecutionWallClockOptions {
   turnTimeouts?: V9TurnTimeoutOverrides
   /** Optional AppRuntime composition root (defaults to `getAppRuntime()`). */
   runtime?: AppRuntime
+  /** Clock + timer source of the engine-owned broker, hence of every run (default: `liveHostRuntime`). */
+  hostRuntime?: HostRuntime
   /** Engine collaborator, defaulting to the production coding swarm in both turn-source modes. */
   engine?: KovoEngine
 }

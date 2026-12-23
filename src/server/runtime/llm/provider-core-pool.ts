@@ -2,7 +2,6 @@
  * Multi-profile provider pool: ordered failover inside the safe window (before the first non-error
  * event), same-provider retry planning, circuit routing, and the synthetic connection test.
  */
-import { setTimeout as delay } from 'node:timers/promises'
 import type { Api, ProviderStreams } from '@earendil-works/pi-ai'
 import { createModels, createProvider } from '@earendil-works/pi-ai/models'
 import { obj, str } from '@earendil-works/pi-schema'
@@ -11,6 +10,7 @@ import { ProviderCircuitBreakerRouter } from '../../engine/provider-circuit-brea
 import { providerOptionsFor } from '../../provider-runtime-policy.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import { LLM_POOL_COOLDOWN_WAIT_BOUNDS } from '../../core/budgets/run-safety-budgets-llm.ts'
+import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { defaultRuntimeEnv } from '../../core/fx/runtime-env.ts'
 import { ModelPool, orderProfiles } from './model-pool.ts'
 import type { ResolvedModelProfile } from './model-settings.ts'
@@ -34,7 +34,7 @@ import {
   type ProviderTestSeams,
 } from './provider-core-options.ts'
 import { buildSingleStreamImpl, providerWithHost } from './provider-core-stream.ts'
-import { llmConcurrencyGovernorFor } from './llm-concurrency-governor.ts'
+import { llmConcurrencyGovernorFor, type LlmConcurrencyGovernor } from './llm-concurrency-governor.ts'
 import { noteProfileCooldownHandoff, resolveSecretSource } from './provider-stream.ts'
 import { HardFailedProfiles, PoolExhaustionFailure } from './pool-hard-failures.ts'
 import type { ProviderResponseCooldown } from './provider-transport-hooks.ts'
@@ -85,11 +85,12 @@ function reportPoolCandidateFailureHelper(
   onProfileFailure: ProviderOptions['onProfileFailure'],
   circuitRouter: ProviderCircuitBreakerRouter,
   session: string | null,
+  governor: LlmConcurrencyGovernor,
 ): number | null {
   const { recordedAt: nowMs, cooldownUntilMs } = pool.noteFailure(candidate.id, typed)
   // C26 W0: provider back-pressure shrinks the profile's AIMD in-flight limit.
   if (typed.status === 429 || typed.kind === 'rate_limited')
-    llmConcurrencyGovernorFor(candidate.id).noteThrottle('http_429')
+    governor.noteThrottle('http_429')
   circuitRouter.recordFailure(
     candidate.id,
     { kind: typed.kind, status: typed.status, retryAfterMs: typed.retryAfterMs, hard: typed.hard },
@@ -144,6 +145,10 @@ interface PoolCallState {
 /** Per-pool state shared by every `wrapMethod` call (built once in `providerPoolWithHost`). */
 interface PoolCallContext {
   readonly host: ProviderCoreHost
+  readonly runtime: HostRuntime
+  /** The call's abort signal (a never-aborting one when the caller passed none). */
+  readonly signal: AbortSignal
+  readonly governorFor: (profileId: string) => LlmConcurrencyGovernor
   readonly scenario: string
   readonly options: ProviderOptions
   readonly poolOptions: ProviderOptions
@@ -184,7 +189,7 @@ async function* runPoolCallAttempts(
   route: PoolCallRoute,
   callBox: PoolCallBox | undefined,
 ) {
-  const { options, callCounter } = ctx
+  const { options, callCounter, runtime, signal } = ctx
   options.beforeCall?.()
   if (callCounter.count + 1 > callCounter.maxCalls) {
     const budgetErr = new BudgetExceededError(
@@ -209,7 +214,7 @@ async function* runPoolCallAttempts(
     if (state.siblingWaitMs === null) break
     // Every routable profile failed transiently while a sibling cools down: wait for the soonest recovery (plus a
     // jittered wake spread so parked calls do not re-hit it in one burst), re-route. Cooldowns are wall-clock
-    // (`Date.now()`) while timers run on libuv's monotonic ms, which can fire ~1ms early by the wall clock: sleep until
+    // (`wallNow()`) while timers run on the monotonic clock, which can fire ~1ms early by the wall clock: sleep until
     // the wall-clock deadline so the re-route never sees the awaited sibling still cooling.
     const budgetLeftMs = LLM_POOL_COOLDOWN_WAIT_BOUNDS.maxTotalWaitMs - state.cooldownWaitedMs
     const waitMs = spreadSiblingWakeMs({
@@ -217,10 +222,10 @@ async function* runPoolCallAttempts(
       budgetLeftMs,
       random: defaultRuntimeEnv().random,
     })
-    const wakeAtMs = Date.now() + waitMs
+    const wakeAtMs = runtime.wallNow() + waitMs
     try {
-      for (let leftMs: number = waitMs; leftMs > 0; leftMs = wakeAtMs - Date.now()) {
-        await delay(leftMs, undefined, { signal: options.signal })
+      for (let leftMs: number = waitMs; leftMs > 0; leftMs = wakeAtMs - runtime.wallNow()) {
+        await runtime.sleep(leftMs, signal)
       }
     } catch (waitErr) {
       const abortErr = options.signal?.reason ?? waitErr
@@ -254,7 +259,7 @@ async function* runPoolRound(
   callBox: PoolCallBox | undefined,
 ) {
   const { host, scenario, options, poolOptions, testSeams, pool, callCounter, emitTelemetry } = ctx
-  const { retryBaseMs } = ctx
+  const { retryBaseMs, runtime, signal } = ctx
   const { recordPoolAttemptFailure, reportPoolCandidateFailure, noteCandidateSuccess } = ctx
   const circuitSession = route.sessionKey
   /** Whether a failed attempt is followed by another (same-profile retry, next profile, or sibling cooldown wait). */
@@ -290,7 +295,7 @@ async function* runPoolRound(
     }
 
     let attempt = 0
-    const governor = llmConcurrencyGovernorFor(candidate.id)
+    const governor = ctx.governorFor(candidate.id)
     for (;;) {
       // C26 W0: one AIMD permit per in-flight attempt; released before any retry backoff and on every exit path.
       const releasePermit = await governor.acquire(options.signal).catch((abortErr: unknown) => {
@@ -373,7 +378,7 @@ async function* runPoolRound(
 
           if (retrySame) {
             releasePermit()
-            if (retryWaitMs > 0) await delay(retryWaitMs, undefined, { signal: options.signal })
+            if (retryWaitMs > 0) await runtime.sleep(retryWaitMs, signal)
             continue
           }
           if (failedOver) break
@@ -395,7 +400,7 @@ async function* runPoolRound(
               state.transientAttempts++
               attempt++
               releasePermit()
-              if (waitMs > 0) await delay(waitMs, undefined, { signal: options.signal })
+              if (waitMs > 0) await runtime.sleep(waitMs, signal)
               continue
             }
           }
@@ -417,6 +422,7 @@ async function* runPoolRound(
                 candidate.id,
                 200,
                 attemptBurstCooldownState.cooldown,
+                runtime.wallNow(),
                 options.onProfileFailure,
               ),
             )
@@ -464,7 +470,7 @@ async function* runPoolRound(
           state.transientAttempts++
           attempt++
           releasePermit()
-          if (waitMs > 0) await delay(waitMs, undefined, { signal: options.signal })
+          if (waitMs > 0) await runtime.sleep(waitMs, signal)
           continue
         }
       } finally {
@@ -563,8 +569,13 @@ export function providerPoolWithHost(
 ) {
   if (!profiles.length) throw new Error('No enabled workspace model profiles are configured.')
   // W1-C: `ModelPool` owns ordering, sticky affinity, anti-bounce cooldown overrides, and retry planning.
-  const pool = new ModelPool(profiles, { roleAffinity: options.roleAffinity })
-  const circuitRouter = options.circuitBreaker ?? new ProviderCircuitBreakerRouter() // V9-A5: sticky-session circuit breaker over `ModelPool` ordering.
+  const runtime = options.runtime ?? liveHostRuntime
+  const governorFor = (profileId: string) =>
+    options.governor ?? llmConcurrencyGovernorFor(profileId)
+  const pool = new ModelPool(profiles, { roleAffinity: options.roleAffinity, runtime })
+  // V9-A5: sticky-session circuit breaker over `ModelPool` ordering.
+  const circuitRouter =
+    options.circuitBreaker ?? new ProviderCircuitBreakerRouter({ now: runtime.wallNow })
   const primary = pool.primary()
   const callCounter = { count: 0, maxCalls: options.maxCalls ?? defaultMaxCalls }
   const poolKeySecrets: readonly NamedSecret[] = profiles.map(p => ({
@@ -613,7 +624,7 @@ export function providerPoolWithHost(
   /** Pool-local cooldown expiry per profile (bounded by the pool's profiles): times the sibling cooldown wait. */
   const poolCooldownUntilMs = new Map<string, number>()
   /** Auth / quota-dead profiles: routed around (and never waited on) while a non-hard sibling remains. */
-  const hardFailed = new HardFailedProfiles()
+  const hardFailed = new HardFailedProfiles(runtime)
   const reportPoolCandidateFailure = (
     candidate: ResolvedModelProfile,
     typed: ProviderFailureError,
@@ -626,6 +637,7 @@ export function providerPoolWithHost(
       options.onProfileFailure,
       circuitRouter,
       session,
+      governorFor(candidate.id),
     )
     if (cooldownUntilMs !== null) poolCooldownUntilMs.set(candidate.id, cooldownUntilMs)
     hardFailed.note(candidate.id, typed.hard)
@@ -643,12 +655,15 @@ export function providerPoolWithHost(
   }
   /** Soonest recovery (persisted breaker, pool-local, run circuit) of a context-fitting profile left out of `tried`. */
   const siblingCooldownWaitMs = (tokens: number, tried: PoolProfiles, waitedMs: number) => {
-    const now = Date.now()
+    const now = runtime.wallNow()
     const uncooled = pool.sorted.map(p => ({ ...p, healthState: 'closed' as const }))
-    const fitting = orderProfiles(uncooled, tokens, options.roleAffinity, {
-      tick: 0,
-      pinnedId: null,
-    })
+    const fitting = orderProfiles(
+      uncooled,
+      tokens,
+      options.roleAffinity,
+      { tick: 0, pinnedId: null },
+      now,
+    )
     let soonestMs = Number.POSITIVE_INFINITY
     for (const p of pool.sorted) {
       if (tried.some(t => t.id === p.id) || !fitting.some(f => f.id === p.id)) continue
@@ -663,6 +678,9 @@ export function providerPoolWithHost(
   }
   const callContext: PoolCallContext = {
     host,
+    runtime,
+    signal: options.signal ?? new AbortController().signal,
+    governorFor,
     scenario,
     options,
     poolOptions,
@@ -750,7 +768,13 @@ export async function testProviderWithHost(
   )
   const stream = models.stream(model, {
     systemPrompt: 'Kovo connection test. Call kovo_connection with status ready. Do not add prose.',
-    messages: [{ role: 'user', content: 'Check the Kovo connection.', timestamp: Date.now() }],
+    messages: [
+      {
+        role: 'user',
+        content: 'Check the Kovo connection.',
+        timestamp: liveHostRuntime.wallNow(),
+      },
+    ],
     tools: [
       {
         name: 'kovo_connection',

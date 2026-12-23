@@ -1,3 +1,5 @@
+import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
+
 // ---------------------------------------------------------------------------
 // Session affinity headers & profile cooldown handoff
 // ---------------------------------------------------------------------------
@@ -47,7 +49,7 @@ export function noteProfileCooldownHandoff(
 
 export function consumeProfileCooldownHandoff(
   profileId: string,
-  nowMs = Date.now(),
+  nowMs = liveHostRuntime.wallNow(),
 ): ProfileCooldownHandoff | null {
   const entry = latestProfileCooldownHandoffs.get(profileId)
   if (!entry) return null

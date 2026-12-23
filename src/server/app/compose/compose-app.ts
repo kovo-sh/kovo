@@ -12,6 +12,7 @@ import { reauthSucceeded } from '../../boundary/auth/session-liveness.ts'
 import { ScopedBrowser } from '../../boundary/browser/scoped-browser.ts'
 import type { RequestBroker } from '../../boundary/transport/broker.ts'
 import { CanaryBroker } from '../../boundary/transport/canary-broker.ts'
+import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { getSharedLabRunner, type LabRunner } from '../../lab-runner.ts'
 import { LinuxWorkerBackend, type WorkerBackend } from '../../runtime/sandbox/worker-backend.ts'
 import type { Store } from '../../store.ts'
@@ -24,6 +25,8 @@ export interface ExecutionServiceOverrides {
   readonly backend?: WorkerBackend
   readonly personaAuth?: PersonaAuthManager
   readonly labRunner?: LabRunner
+  /** Clock + timer source of the broker composed here (default: `liveHostRuntime`); an injected `broker` brings its own. */
+  readonly hostRuntime?: HostRuntime
 }
 
 export interface ExecutionServices {
@@ -50,6 +53,7 @@ interface ExecutionServiceRuntime {
 export type BrokerFactory = (options: {
   storage: Store
   canaryBroker: CanaryBroker
+  runtime: HostRuntime
 }) => RequestBroker
 
 /** ONE canary broker per runtime: an injected broker is attached to a runtime without one; otherwise the runtime's own. */
@@ -104,9 +108,14 @@ export function composeExecutionServices(
 ): ExecutionServices {
   const canaryBroker = resolveCanaryBroker(storage, runtime, overrides.canaryBroker)
   const personaAuth = overrides.personaAuth ?? new PersonaAuthManager()
+  const hostRuntime = overrides.hostRuntime ?? liveHostRuntime
   const broker =
     overrides.broker ??
-    wireOwnedBroker(createBroker({ storage, canaryBroker }), storage, personaAuth)
+    wireOwnedBroker(
+      createBroker({ storage, canaryBroker, runtime: hostRuntime }),
+      storage,
+      personaAuth,
+    )
   return {
     canaryBroker,
     personaAuth,

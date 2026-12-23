@@ -8,6 +8,7 @@
  * classifier still reports `llm.stall.deadline`.
  */
 import { resolveActiveStreamTotalTimeoutMs } from '../../core/budgets/run-safety-budgets-llm.ts'
+import type { HostRuntime, HostTimer } from '../../core/fx/host-runtime.ts'
 
 export interface ProviderStreamDeadline {
   readonly signal: AbortSignal
@@ -19,27 +20,28 @@ export interface ProviderStreamDeadline {
 
 export function createProviderStreamDeadline(
   totalTimeoutMs: number,
+  /** Request send on `runtime.monotonicNow()`. */
   startedAtMs: number,
-  now: () => number,
+  runtime: HostRuntime,
 ): ProviderStreamDeadline {
   const controller = new AbortController()
   let deadlineMs = totalTimeoutMs
   let extended = false
-  let timer: ReturnType<typeof setTimeout> | undefined
+  let timer: HostTimer | undefined
   const arm = (): void => {
-    if (timer) clearTimeout(timer)
+    timer?.dispose()
     timer = undefined
     if (controller.signal.aborted || !Number.isFinite(deadlineMs)) return
-    timer = setTimeout(
+    timer = runtime.schedule(
+      Math.max(0, startedAtMs + deadlineMs - runtime.monotonicNow()),
       () => {
         timer = undefined
         controller.abort(
           new DOMException('The operation was aborted due to timeout', 'TimeoutError'),
         )
       },
-      Math.max(0, startedAtMs + deadlineMs - now()),
+      'unref',
     )
-    timer.unref?.()
   }
   arm()
   return {
@@ -53,7 +55,7 @@ export function createProviderStreamDeadline(
       arm()
     },
     dispose: () => {
-      if (timer) clearTimeout(timer)
+      timer?.dispose()
       timer = undefined
     },
   }
