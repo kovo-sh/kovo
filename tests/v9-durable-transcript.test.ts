@@ -339,7 +339,7 @@ test('5: reader formats v9 tools and marks confirmed verify_finding / verify_cha
           { callId: 'c5', tool: 'verify_chain', arguments: { terminalExchangeId: 'ex_9' }, result: '{"compiled":true,"verified":true,"findingId":"f1"}' },
           { callId: 'c6', tool: 'kovo_verify', arguments: { title: 'Cross-tenant order read', script: 'a\nb\nc' }, result: longConfirmed },
           { callId: 'c7', tool: 'verify_chain', arguments: {}, result: '{"ok":false,"errorCode":"NO_DRAFT"}', isError: true },
-          { callId: 'c8', tool: 'http_send', arguments: { method: 'post', path: '/api/x', capabilityId: 'cap3', origin: ORIGIN }, result: '{"status":201}' },
+          { callId: 'c8', tool: 'http_send', arguments: { method: 'post', path: '/api/x', origin: ORIGIN }, result: '{"status":201}' },
           {
             callId: 'c9', tool: 'verify_finding', arguments: { exchangeIds: ['ex_1', 'ex_2'], oracle: 'tenancy_canary' },
             result: '{"verified":true,"findingId":"f2"}',
@@ -363,7 +363,7 @@ test('5: reader formats v9 tools and marks confirmed verify_finding / verify_cha
       assert.equal(by('c6').status, 'finding', 'confirmed kovo_verify longer than the preview cap must still classify')
       assert.equal(by('c7').argsPreview, 'terminal=auto')
       assert.equal(by('c7').status, 'error')
-      assert.equal(by('c8').argsPreview, 'POST /api/x [cap:cap3]')
+      assert.equal(by('c8').argsPreview, 'POST /api/x')
       assert.equal(by('c8').status, 'ok')
       assert.equal(by('c9').argsPreview, 'exchanges=ex_1,ex_2 oracle=tenancy_canary')
       assert.equal(by('c9').status, 'finding', 'a kernel-confirmed verify_finding renders as a finding in the Workflow UI')

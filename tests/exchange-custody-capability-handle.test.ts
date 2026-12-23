@@ -1,49 +1,14 @@
 /**
- * Capability custody after the never-populated derived-credential store was deleted: a capability-authenticated
- * send records only its canonical `cap:` handle (no invented derived-credential id or digest), and fact-log replay
- * attributes each exchange to its host-recorded actor alone (an unattributed capability hop stays unattributed).
+ * Fact-log replay custody: each exchange is attributed to its host-recorded actor alone (an unattributed capability
+ * hop stays unattributed), and recorded response bodies decode fail-closed.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { captureV9ExchangeCustody } from '../src/server/engine/exchange-custody-helpers.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { parseJsonSafe } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
 import { recordedExchangeOfFact } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 
 const ORIGIN = 'http://127.0.0.1:4010'
-
-function capture(capabilityId: string | null): Record<string, unknown> {
-  const { recorded } = captureV9ExchangeCustody({
-    exchangeId: 'ex_cap_1',
-    usePersona: false,
-    capabilityId,
-    responseBody: '{}',
-    responseHeaders: {},
-    timestampMs: 1,
-    brokerResult: {
-      origin: ORIGIN,
-      method: 'GET',
-      pathAndQuery: '/api/items/1',
-      personaHandle: null,
-      status: 200,
-      mediaType: 'application/json',
-      reqHeaders: {},
-      bodySha256: 'a'.repeat(64),
-    },
-  })
-  return { ...recorded }
-}
-
-test('capability sends stamp the canonical cap: handle and nothing derived', () => {
-  for (const id of ['api_key_b', 'cap:api_key_b', '  api_key_b  ']) {
-    const rec = capture(id)
-    assert.deepEqual(rec.consumedCapabilities, ['cap:api_key_b'], id)
-    assert.equal('derivedCredentialId' in rec, false, id)
-    assert.equal('injectedRequestDigests' in rec, false, id)
-  }
-  for (const id of [null, '', '   '])
-    assert.equal('consumedCapabilities' in capture(id), false, String(id))
-})
 
 test('fact-log replay keeps host-recorded actors and never attributes an unattributed capability hop', () => {
   const log = new HostFactLog()
