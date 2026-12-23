@@ -62,8 +62,7 @@ describe('duplicate_of_confirmed host fact', () => {
     const third = await h.prove('compute_expr')
     assert.equal(
       second.hint,
-      'duplicate_of_confirmed: compute_expr on /api/calc was already confirmed earlier in this run (count=2); ' +
-        'pivot to an unconfirmed route or oracle class',
+      'duplicate_of_confirmed: compute_expr on /api/calc was already confirmed earlier in this run (count=2)',
     )
     assert.match(
       third.hint ?? '',

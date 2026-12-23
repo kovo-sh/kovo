@@ -5,11 +5,11 @@
  *
  * Only host-owned facts: the kinds of the round's host mints, the typed witnesses its `kovo.prove({ witness })` calls
  * declared (`prove-prove-api.ts`), the slots bound by `kovo.prove` / `kovo.diff` / `kovo.bind`, and the single bound
- * probe's wire method and persona authentication. A candidate predicate never searches role bindings: every candidate
+ * probe's decoded read / write semantics and persona authentication. A candidate predicate never searches role bindings: every candidate
  * settles the ONE script-marked probe through the untouched kernel, and the set settlement fails closed unless exactly
  * one oracle id confirms.
  */
-import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { isNamedTenant, normStr } from '../../kernel/support/tenant-identity.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type {
@@ -19,6 +19,7 @@ import type {
 } from './prove-round-state.ts'
 import type { SettleOutcome, SettleSeriesRecord } from './prove-settle-poll.ts'
 import type { BurstRelease } from './prove-burst.ts'
+import { equalRankPeers, plantedOwnersOf } from './prove-probe-owners.ts'
 
 /**
  * The `kovo.mint(kind)` a composite mint's per-arm ledger entry came from: a composite mint (`mathChallenge`,
@@ -111,7 +112,10 @@ export interface ProveCallRecord {
   readonly twins: ProveCallTwins
 }
 
-/** The round's single bound probe (`roleTag === 'probe'`), as a candidate predicate reads it. */
+/**
+ * The round's single bound probe (`roleTag === 'probe'`), as a candidate predicate reads it. `read` is the decoded
+ * protocol operation's (a GraphQL query `POST` reads, a mutation over `GET` writes), never the raw HTTP verb's.
+ */
 export type SealedProbe =
   | { readonly kind: 'none' }
   | { readonly kind: 'many'; readonly count: number }
@@ -132,10 +136,12 @@ export type SealedProveArms =
 
 /**
  * The tenants the round's authenticated actors acted from (each exchange's host-stamped `actorTenant`): `single` when
- * every authenticated exchange of the round was sent from ONE named tenant, `cross` when 2+ named tenants acted,
+ * every authenticated exchange of the round was sent from ONE named tenant, `equal_rank_peers` when that one tenant's
+ * object owner is an equal-rank peer of the probe's actor (horizontal isolation: the kernel's own `peerTierOf`),
+ * `cross` when 2+ named tenants acted,
  * `unknown` when no authenticated exchange was sent or one came from a persona with no named tenant.
  */
-export type SealedRoundTenancy = 'single' | 'cross' | 'unknown'
+export type SealedRoundTenancy = 'single' | 'equal_rank_peers' | 'cross' | 'unknown'
 
 /**
  * One sealed `kovo.settle` series, as a candidate predicate reads it: its host-minted id, its recorded member exchanges
@@ -180,6 +186,17 @@ export interface SealedRoundSource {
   readonly settleSeries: readonly SettleSeriesRecord[]
 }
 
+/** Whether the exchange's decoded protocol operation is a read (decoded here: this module stays an import leaf). */
+const decodesToRead = (ex: RecordedProveExchange): boolean =>
+  decodeProtocolRequest({
+    origin: ex.origin,
+    method: ex.method,
+    path: ex.path,
+    query: ex.query,
+    headers: ex.requestHeaders,
+    body: ex.requestBody ?? ex.requestJson,
+  }).isReadOperation
+
 export function sealedRoundFactsOf(
   state: SealedRoundSource,
   personas: ReadonlyMap<string, { readonly authenticated: boolean }>,
@@ -204,7 +221,7 @@ export function sealedRoundFactsOf(
         ? { kind: 'many', count: probes.length }
         : {
             kind: 'one',
-            read: isReplaySafeReadMethod(probes[0]!.method),
+            read: decodesToRead(probes[0]!),
             // A persona outside the run's configured map (the anonymous persona) carries no credential.
             authenticated: personas.get(probes[0]!.actorPersona)?.authenticated === true,
           }
@@ -215,7 +232,7 @@ export function sealedRoundFactsOf(
     boundSlots,
     probe,
     arms: proveArmsOf(state),
-    tenancy: tenancyOf(state.exchanges, personas),
+    tenancy: tenancyOf(state, probes, personas),
     settleSeries: state.settleSeries.map(series => sealedSeriesOf(series, state, personas)),
     twinKind: roundTwinsOf(state.proveCalls)?.of ?? 'none',
     burstReleases: releases.length,
@@ -254,14 +271,22 @@ export const ownedSettleSeries = (f: SealedRoundFacts): boolean =>
 
 /** {@link SealedRoundTenancy} of a round's exchanges (an anonymous / unconfigured persona carries no tenant). */
 function tenancyOf(
-  exchanges: readonly RecordedProveExchange[],
+  { exchanges, mints }: Pick<SealedRoundSource, 'exchanges' | 'mints'>,
+  probes: readonly RecordedProveExchange[],
   personas: ReadonlyMap<string, { readonly authenticated: boolean }>,
 ): SealedRoundTenancy {
   const authed = exchanges.filter(e => personas.get(e.actorPersona)?.authenticated === true)
   const tenants = authed.map(e => normStr(e.actorTenant))
   const named = new Set(tenants.filter(isNamedTenant))
   if (named.size > 1) return 'cross'
-  return named.size === 1 && tenants.every(isNamedTenant) ? 'single' : 'unknown'
+  if (named.size !== 1 || !tenants.every(isNamedTenant)) return 'unknown'
+  const [probe, ...more] = probes
+  if (probe === undefined || more.length > 0) return 'single'
+  const victimHandles = new Set(
+    [...mints].flatMap(([handle, m]) => (m.kind === 'victimCanary' ? [handle] : [])),
+  )
+  const owners = plantedOwnersOf(exchanges, probe.actorPersona, victimHandles)
+  return owners.some(o => equalRankPeers(o, probe)) ? 'equal_rank_peers' : 'single'
 }
 
 /** The recorded arms of the round's single `kovo.prove` call (`none`: zero or several calls, or an unrecorded probe). */
@@ -287,8 +312,8 @@ export const minted = (f: SealedRoundFacts, ...kinds: readonly string[]): boolea
   kinds.some(k => f.mintKinds.has(k))
 
 /**
- * Whether every authenticated exchange of the round acted from ONE named tenant: no foreign-tenant persona acted (so
- * none planted a foreign canary), and a cross-tenant candidate has no foreign owner to settle against.
+ * Whether every authenticated exchange of the round acted from ONE named tenant and the probe's actor is no equal-rank
+ * peer of the object's owner: a cross-tenant candidate has neither a foreign nor a peer owner to settle against.
  */
 export const singleTenantRound = (f: SealedRoundFacts): boolean => f.tenancy === 'single'
 

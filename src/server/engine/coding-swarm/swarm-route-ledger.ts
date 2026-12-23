@@ -30,9 +30,9 @@ import { join } from 'node:path'
 import type { ExploreAutoMatrixRow } from '../../core/ports/explore-auto-matrix.ts'
 import { exploreAutoMatrixProofsOf } from '../../core/ports/explore-auto-matrix.ts'
 import type { ExploreScriptExchange } from '../../core/ports/kovo-scan-runtime.ts'
-import type { ProofScriptTimelineExchange } from '../../core/ports/kovo-scan-runtime-proof.ts'
 import { appendLineShared, mkdirShared } from '../../core/scratch/shared-plane-files.ts'
 import { canonicalMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
+import { foldHostMarkers } from '../../core/url/host-marker-path.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { verticalCanaryHitsOf } from '../../verify/coding-prove/prove-explore-foreign-canary.ts'
 import { statusBucketOf } from './kovo-run-render.ts'
@@ -53,6 +53,7 @@ import {
   type MountPrefixEvidence,
 } from './route-mount-prefix.ts'
 import { RoundRepeats } from './route-ledger-repeats.ts'
+import { hopFactsOf, type RouteHop, RoutePriorIndex } from './swarm-hop-tap.ts'
 import { isLiveWriteFoothold, wireRetiresRoute } from './route-write-siblings.ts'
 import { methodClassFamilyOf, observedReadOnlyIdRoutesOf } from './route-write-siblings.ts'
 import { unsentWriteSiblingsOf } from './route-write-siblings.ts'
@@ -177,6 +178,8 @@ export class SwarmRouteLedger {
   private readonly mountSpecFlights = new MountPrefixSingleFlight()
   /** Bytes of the run's `wire-index.jsonl` already folded (complete lines only). */
   private wireIndexOffset = 0
+  /** Every tapped hop by operation: what the run drew before a round (`RouteLedgerDelta.prior`). */
+  private readonly priors: RoutePriorIndex
   private readonly target: string
   private readonly counter: (name: string, delta?: number) => void
   private readonly authenticated: ReadonlySet<string>
@@ -185,6 +188,7 @@ export class SwarmRouteLedger {
 
   constructor(o: SwarmRouteLedgerOptions) {
     this.target = o.target
+    this.priors = new RoutePriorIndex(new URL(o.target).origin)
     const wireOrigins = new Set([new URL(o.target).origin])
     this.servedSpecs = {
       target: o.target,
@@ -399,7 +403,7 @@ export class SwarmRouteLedger {
     const where = url.origin === new URL(this.target).origin ? '' : url.origin
     return {
       method: canonicalMethod(rawMethod),
-      pathTemplate: `${where}${normalizePathTemplate(url.pathname)}`,
+      pathTemplate: `${where}${normalizePathTemplate(foldHostMarkers(url.pathname))}`,
     }
   }
 
@@ -534,10 +538,14 @@ export class SwarmRouteLedger {
     const lines: string[] = []
     const touched = new Set<string>()
     const repeats = new RoundRepeats(fold)
+    const ids = fold.exchanges.map(ex => ex.exchangeId)
+    const { byExchange, prior } = this.priors.claimRound(fold.workerId, fold.roundId, ids)
     for (const ex of fold.exchanges) {
+      const hop = byExchange.get(ex.exchangeId)
       let url: URL
       try {
-        url = new URL(ex.path, this.target)
+        // The tapped hop's scrubbed route: `ex.path` is the resolved wire path and may spell a round mint.
+        url = new URL(hop === undefined ? ex.path : `${hop.origin}${hop.wireRoute}`, this.target)
       } catch {
         this.counter('route_ledger.unparsable_exchange_path')
         continue
@@ -557,6 +565,7 @@ export class SwarmRouteLedger {
           status,
           bytes,
           bodyDigest,
+          ...hopFactsOf(hop),
         }),
       )
       this.openExchangeAnomalies(ex, method, pathTemplate, fold)
@@ -594,30 +603,22 @@ export class SwarmRouteLedger {
     }
     if (facts.length > 0) this.counter('route_ledger.cross_round_diff', facts.length)
     for (const f of facts) if (f.kind !== 'status_split') openFact(f)
-    return { roundId: fold.roundId, facts, seenBefore: repeats.rows() }
+    return { roundId: fold.roundId, facts, seenBefore: repeats.rows(), prior }
   }
 
   /**
-   * One settled prove round's host-recorded hops (redirect-followed hops included) as plain sightings: they surface in
-   * `unprovedLive2xxOps` / coverage like explored routes and never settle an operation (only `settleProve` does). The
-   * deterministic floor's GETs (`SwarmFloorLedger.floorSightings`) fold through here too.
+   * One tapped, already scrubbed hop (`routeHopOf`). A floor GET or proof-round hop is a plain sighting at once: it
+   * surfaces in `unprovedLive2xxOps` / coverage like an explored route and never settles an operation (only `settleProve`
+   * does). An explore hop waits for `foldExplore`, which sights its round's exchanges.
    */
-  foldProveSightings(
-    workerId: string,
-    roundId: string,
-    hops: readonly Omit<ProofScriptTimelineExchange, 'path'>[],
-  ): void {
-    // Keyed on the host-SENT route (`wireRoute`), never the script text: a mint handle in the script path would mint a
-    // phantom per-round route that never crossed the wire.
-    for (const { method: m, wireRoute, persona, status, exchangeId } of hops) {
-      if (wireRoute === null) {
-        this.counter('route_ledger.unaligned_prove_wire_route')
-        continue
-      }
-      const r = this.routeKeyOf(m, wireRoute)
-      if (r === null) this.counter('route_ledger.unparsable_exchange_path')
-      else this.sight(r.method, r.pathTemplate, { persona, status, workerId, roundId, exchangeId })
-    }
+  recordHop(hop: RouteHop): void {
+    const { lane, method, persona, status, exchangeId } = hop
+    if (lane.kind === 'explore_round') return this.priors.hold(hop)
+    const { workerId, roundId } = lane
+    this.priors.add(hop, workerId, roundId)
+    const r = this.routeKeyOf(method, `${hop.origin}${hop.wireRoute}`)
+    if (r === null) this.counter('route_ledger.unparsable_exchange_path')
+    else this.sight(r.method, r.pathTemplate, { persona, status, workerId, roundId, exchangeId })
   }
 
   /** Record one `(persona, status)` sighting of `METHOD template`: `null` when new, else its first sighting. */

@@ -18,11 +18,8 @@ import {
   persistentReadFrame,
   type DbReadSessionSpawner,
 } from '../src/server/runtime/lab/db-plant-read-session.ts'
-import {
-  sqlRunner,
-  type DbConnection,
-  type DbPlantExecutor,
-} from '../src/server/runtime/lab/db-plant.ts'
+import { sqlRunner } from '../src/server/runtime/lab/db-plant-sql-client.ts'
+import { type DbConnection, type DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'kovo-g10-read-session-'))

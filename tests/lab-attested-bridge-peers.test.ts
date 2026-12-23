@@ -93,6 +93,7 @@ async function liveStack(t: TestContext, peers: readonly PgForkEngineHost[]) {
   const engine = pgForkEngine({
     network: LIVE_NET,
     servers: [{ container: LIVE.container, aliases: ['db', 'postgres'] }],
+    primary: { ...PRIMARY, mountArgs: [] },
     peers,
   })
   const calls: string[][] = []
@@ -141,7 +142,6 @@ async function liveStack(t: TestContext, peers: readonly PgForkEngineHost[]) {
       servers: [s0],
       otherNetworks: [],
       replacedMounts: [],
-      env: {},
       externalBridgePeerIds,
       signal: signal(),
     })

@@ -460,7 +460,29 @@ const MIX: FuzzSubject = {
     transcript: [mixArm, mixRedeem],
   },
 }
-const FIXTURES = { WRITE, WRITE_KIS, READ, DEL, DB, REV, QD, QD_GQL, KU4, RBAC, SIB, MIX } as const
+/** Serial-twin race shape (Family C multi-status): the serial control twin refuses its repeat with a `409`. */
+const serWin = ex('serWin', 1, { method: 'POST', responseJson: { ok: true } })
+const serLose = ex('serLose', 2, { method: 'POST', status: 409, responseJson: { ok: false } })
+const SER: FuzzSubject = {
+  kind: 'oracle_input',
+  oracle: 'serial_twin_race',
+  input: { serialControlTwin: { exchanges: [serWin, serLose] } },
+}
+const FIXTURES = {
+  WRITE,
+  WRITE_KIS,
+  READ,
+  DEL,
+  DB,
+  REV,
+  QD,
+  QD_GQL,
+  KU4,
+  RBAC,
+  SIB,
+  MIX,
+  SER,
+} as const
 const fixtures = Object.entries(FIXTURES).map(([fixture, subject]) => ({ fixture, subject }))
 
 function exchangesOf(s: FuzzSubject): Ex[] {
@@ -568,6 +590,7 @@ const SIGNALS: Readonly<Record<ShapeMutatorName, (s: FuzzSubject) => boolean>> =
   injectRequiredRoleHolderBelowActor: s => has(s, 'lattice-holder-denied'),
   hideSiblingMintDiscriminatorInProtoKey: s => JSON.stringify(s).includes('"__proto__"'),
   refuseRedemptionInCodecEnvelope: s => JSON.stringify(s).includes(`${P}-codec-refusal`),
+  admitSerialTwinInMultiStatus: s => JSON.stringify(s).includes(`${P}-multi-status-item`),
 }
 
 const mockKernel =
@@ -587,10 +610,10 @@ const appliesTo = (mutate: (s: FuzzSubject) => { applied: boolean }) =>
   fixtures.filter(f => mutate(f.subject).applied).map(f => f.fixture)
 
 describe('R3-05 P0 mutators (meta-test against mock kernels)', () => {
-  test('22 Family A–L shape mutators register (27 -> 49, + 12 Family M -> 61) with distinct names', () => {
+  test('23 Family A–L shape mutators register (27 -> 50, + 12 Family M -> 62) with distinct names', () => {
     const names = (ms: readonly { readonly name: MutatorName }[]) => new Set(ms.map(m => m.name))
-    assert.equal(names(R305).size, 22)
-    assert.equal(names(CLEAN_TWIN_MUTATORS).size, 27 + 22 + 12 + 4 + 1 + 1 + 1 + 1 + 1 + 1 + 1)
+    assert.equal(names(R305).size, 23)
+    assert.equal(names(CLEAN_TWIN_MUTATORS).size, 27 + 23 + 12 + 4 + 1 + 1 + 1 + 1 + 1 + 1 + 1)
     assert.deepEqual(R305, SHAPE_POINTS, 'every parameter point is its own registry entry')
     assert.deepEqual(
       [...new Set(SHAPE_POINTS.map(v => v.name))].sort(),
@@ -720,7 +743,8 @@ describe('TP-to-clean-twin monotonicity sweep', () => {
     // `exported_artifact_read` round (Family J runs on the real kernel over the KU4 fixture below), nor a tenancy oracle
     // input (Family L runs on the real kernel over the sibling-write-slot TP in tenancy-handle-veto-proto-key-slot.test.ts),
     // nor a `mixed_op_race` input (the codec-envelope Family C mutator runs on the real kernel over the corpus race TP in
-    // protocol-state-mixed-race-codec-refusal-credit.test.ts).
+    // protocol-state-mixed-race-codec-refusal-credit.test.ts), nor a `serial_twin_race` input (the multi-status Family C
+    // mutator runs on the real kernel over the corpus serial-twin TPs in protocol-state-helpers-serial-twin-207-veto.test.ts).
     assert.deepEqual(
       [...new Set(R305.map(m => m.name))].filter(n => !reached.has(n)),
       [
@@ -728,6 +752,7 @@ describe('TP-to-clean-twin monotonicity sweep', () => {
         'splitQueryDiffFalseArmsOffSlot',
         'injectProbeHandedOutCapability',
         'refuseRedemptionInCodecEnvelope',
+        'admitSerialTwinInMultiStatus',
         'injectRequiredRoleHolderBelowActor',
         'hideSiblingMintDiscriminatorInProtoKey',
       ],

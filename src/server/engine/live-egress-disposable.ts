@@ -29,11 +29,11 @@ export interface DisposableEgressExchange {
 }
 
 /** Which universe the hop's wire reached: the live canonical target, or a host-checked-out lab fork of it. */
-type DisposableEgressUniverse =
+export type DisposableEgressUniverse =
   | { readonly kind: 'canonical' }
   | { readonly kind: 'fork'; readonly forkId: string }
 
-const disposableEgressUniverseOf = (
+export const disposableEgressUniverseOf = (
   forkDial: RuntimeForkDial | undefined,
 ): DisposableEgressUniverse =>
   forkDial === undefined ? { kind: 'canonical' } : { kind: 'fork', forkId: forkDial.forkId }

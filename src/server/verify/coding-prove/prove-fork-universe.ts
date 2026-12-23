@@ -66,6 +66,16 @@ export type HopDial =
 const CANONICAL_DIAL: HopDial = Object.freeze({ kind: 'canonical' })
 
 /**
+ * Where a prepared hop takes its dial from. `round`: the round's current ledger (a script hop, a settlement-time send).
+ * `inherit`: the dial of the hop a host arm belongs to, so the arm never re-reads a ledger another call moved meanwhile.
+ */
+export type HopDialSource =
+  | { readonly kind: 'round' }
+  | { readonly kind: 'inherit'; readonly dial: HopDial }
+
+export const ROUND_DIAL: HopDialSource = Object.freeze({ kind: 'round' })
+
+/**
  * DJBLH W0-B: the custody an explore (round-0) hop rides, read only off its host-prepared dial. A canonical dial reaches
  * the shared seeded `S_0` state every later proof rides (`shared_recon_readonly`: local-lab state changes stay
  * host-classified non-destructive); a fork dial reaches only a disposable universe cloned from the frozen zero-client
@@ -178,6 +188,14 @@ interface ForkProbeSend {
 }
 
 /**
+ * The one universe a round's wire is committed to, never reset. `none`: no hop dialed yet; `live`: a hop captured the
+ * live dial (its response may still be in flight), so a later fork entry refuses; `fork`: the round entered its one fork
+ * scope or installed its explore auto-fork (kept after {@link releaseExploreFork}), so a second entry and every live hop
+ * to the canonical origin refuse.
+ */
+type RoundUniverseUse = 'none' | 'live' | 'fork'
+
+/**
  * The round's fork ledger (`RoundState.fork`): where new hops dial, and which recorded exchanges dialed a fork. A round
  * that enters a fork runs its WHOLE wire on forks: the entry must precede the round's first exchange, and once used, no
  * hop of the round (a later script hop, a host settlement replay or cleanup) dials the live target again, so no host
@@ -186,8 +204,8 @@ interface ForkProbeSend {
 export interface RoundForkLedger {
   /** `true` from a `kovo.fork` / twins entry until its last fork is disposed (refuses a nested entry). */
   entered: boolean
-  /** `true` once the round entered its one fork scope (never reset: refuses a second entry and every live hop). */
-  used: boolean
+  /** The universe the round is committed to ({@link RoundUniverseUse}). */
+  used: RoundUniverseUse
   active: HopDial
   readonly scopes: ForkScopedExchange[]
   /** The active probe fork's answered hops in record order (cleared when the probe fork is disposed). */
@@ -201,7 +219,7 @@ export interface RoundForkLedger {
 /** A fresh round fork ledger on the canonical dial, opening with `explore` ({@link exploreForkStateOf}). */
 export const newRoundForkLedger = (explore: ExploreForkState): RoundForkLedger => ({
   entered: false,
-  used: false,
+  used: 'none',
   active: CANONICAL_DIAL,
   scopes: [],
   probeSends: [],
@@ -219,21 +237,55 @@ const FORK_OFF_TARGET_HOP =
   'fork_scope_unsupported — a fork universe serves only the canonical target origin: no hop to another origin inside it'
 
 /**
- * The dial a hop to `origin` prepared now rides. Every round send (script hop, host arm, CSRF warm-up) resolves its
- * dial here: a live hop of a round that already used its fork scope fails closed, and so does a hop inside a fork to
- * an origin other than the canonical target its forwarder serves (it would be answered by the wrong universe).
+ * The dial a hop to `origin` prepared now rides, off the round ledger: a live hop of a round that already used its fork
+ * scope fails closed, and so does a hop inside a fork to an origin its forwarder does not serve. A canonical dial marks
+ * the round's use `live` in the same tick, so no fork entry slips in between the capture and the recorded response.
  */
 export function roundHopDialOf(state: Pick<RoundState, 'fork'>, origin: string): HopDial {
   const { active, used } = state.fork
-  if (active.kind === 'canonical' && used)
+  if (active.kind === 'canonical' && used === 'fork')
     throw forkMisuse('kovo.fork', FORKED_ROUND_LIVE_HOP, KOVO_FORK_USAGE, 'fork_scope_unsupported')
-  if (active.kind === 'fork' && origin !== active.fork.canonicalOrigin) {
-    // An explore round's auto-fork serves only the canonical origin: another allowed origin keeps shared recon custody
-    // (its persona re-check is the dispatcher's `canonical_only` plane).
-    if (active.role === 'explore') return CANONICAL_DIAL
-    throw forkMisuse('kovo.fork', FORK_OFF_TARGET_HOP, KOVO_FORK_USAGE, 'fork_scope_unsupported')
+  const dial = servedDialOf(active, origin)
+  if (dial.kind === 'canonical') commitLiveUse(state)
+  return dial
+}
+
+/** Commit an uncommitted round to the live target (a round already on its fork scope stays there). */
+function commitLiveUse(state: Pick<RoundState, 'fork'>): void {
+  if (state.fork.used === 'none') state.fork.used = 'live'
+}
+
+/** `dial` for a hop to `origin`: a fork serves only its canonical origin (any other would be the wrong universe). */
+function servedDialOf(dial: HopDial, origin: string): HopDial {
+  if (dial.kind === 'canonical' || origin === dial.fork.canonicalOrigin) return dial
+  // An explore round's auto-fork serves only the canonical origin: another allowed origin keeps shared recon custody
+  // (its persona re-check is the dispatcher's `canonical_only` plane).
+  if (dial.role === 'explore') return CANONICAL_DIAL
+  throw forkMisuse('kovo.fork', FORK_OFF_TARGET_HOP, KOVO_FORK_USAGE, 'fork_scope_unsupported')
+}
+
+/** The dial of a hop to `origin` under its {@link HopDialSource}. */
+export async function hopDialOf(
+  core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin'>,
+  state: Pick<RoundState, 'fork' | 'signal' | 'clock' | 'explore'>,
+  origin: string,
+  source: HopDialSource,
+): Promise<HopDial> {
+  switch (source.kind) {
+    case 'round':
+      return exploreHopDialOf(core, state, origin)
+    case 'inherit':
+      return servedDialOf(source.dial, origin)
+    default:
+      return assertNever(source, 'HopDialSource')
   }
-  return active
+}
+
+/** The dial of a live page hop: always the live target, so it refuses in a forked round and commits the round `live`. */
+export function livePageDialOf(state: Pick<RoundState, 'fork'>): HopDial {
+  assertCanonicalUniverse(state, 'kovo.browser')
+  commitLiveUse(state)
+  return CANONICAL_DIAL
 }
 
 const EXPLORE_FORK_USAGE =
@@ -247,16 +299,17 @@ const EXPLORE_FORK_USAGE =
  * reserved persona still fails closed as `persona_reserved_for_prove`). A hop after the round released its fork throws
  * `fork_unavailable`.
  */
-export async function exploreHopDialOf(
+async function exploreHopDialOf(
   core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin'>,
   state: Pick<RoundState, 'fork' | 'signal' | 'clock' | 'explore'>,
   origin: string,
 ): Promise<HopDial> {
   const ledger = state.fork
   const canonical = new URL(core.targetOrigin).origin
-  const pending = ledger.active.kind === 'canonical' && !ledger.used && !ledger.entered
-  if (!state.explore || !pending || origin !== canonical) return roundHopDialOf(state, origin)
   const explore = ledger.explore
+  const unforked = ledger.used !== 'fork' || explore.kind === 'fork_released'
+  const pending = ledger.active.kind === 'canonical' && unforked && !ledger.entered
+  if (!state.explore || !pending || origin !== canonical) return roundHopDialOf(state, origin)
   switch (explore.kind) {
     case 'shared_recon_readonly':
       return roundHopDialOf(state, origin)
@@ -295,10 +348,11 @@ export async function exploreHopDialOf(
     return roundHopDialOf(state, origin)
   }
   // The first hop to resolve the checkout installs the dial (a concurrent `kovo.fork` entry keeps its own scope).
-  if (ledger.active.kind === 'canonical' && !ledger.used && !ledger.entered) {
+  if (ledger.active.kind === 'canonical' && ledger.used !== 'fork' && !ledger.entered) {
     core.onCounter?.(`${FORK_COUNTER}.explore_checked_out`)
     enterForkSentinels(ledger.sentinels, out.fork)
     ledger.active = dialOf('explore', out.fork, core.targetOrigin)
+    ledger.used = 'fork'
   }
   return roundHopDialOf(state, origin)
 }
@@ -413,10 +467,9 @@ const exploreForkHeld = ({ active, explore }: RoundForkLedger): boolean =>
  * checked out: the round's `kovo.http` hops and that plane would otherwise observe two different universes.
  */
 export function assertCanonicalUniverse(state: Pick<RoundState, 'fork'>, entry: string): void {
-  if (!state.fork.entered && !state.fork.used) {
-    if (!exploreForkHeld(state.fork)) return
+  if (!state.fork.entered && exploreForkHeld(state.fork))
     throw forkMisuse(entry, EXPLORE_FORK_SPLIT, EXPLORE_FORK_USAGE, 'fork_scope_unsupported')
-  }
+  if (!state.fork.entered && state.fork.used !== 'fork') return
   const problem = 'fork_scope_unsupported — only kovo.http / kovo.sync hops dial the fork universe'
   throw forkMisuse(entry, problem, KOVO_FORK_USAGE, 'fork_scope_unsupported')
 }
@@ -507,7 +560,8 @@ async function onFork<T>(
 
 /**
  * Enter the round's one fork scope: a nested, concurrent or second entry fails closed as `fork_nested`, an entry after
- * the round already recorded a live exchange as `fork_scope_unsupported` (wrap the round's whole script instead).
+ * the round already dialed the live target or its explore auto-fork (the response may still be in flight) as
+ * `fork_scope_unsupported` (wrap the round's whole script instead).
  */
 async function withForkEntry<T>(
   state: Pick<RoundState, 'fork' | 'exchanges'>,
@@ -515,15 +569,16 @@ async function withForkEntry<T>(
   usage: string,
   body: () => Promise<T>,
 ): Promise<T> {
-  if (state.fork.entered || state.fork.used)
+  const { entered, used } = state.fork
+  if (entered || (used === 'fork' && !exploreForkHeld(state.fork)))
     throw forkMisuse(entry, 'fork_nested — the round already entered its one fork scope', usage)
-  if (state.exchanges.length > 0) {
+  if (used !== 'none' || state.exchanges.length > 0) {
     const problem =
       'fork_scope_unsupported — enter the fork before the round sends its first request'
     throw forkMisuse(entry, problem, usage, 'fork_scope_unsupported')
   }
   state.fork.entered = true
-  state.fork.used = true
+  state.fork.used = 'fork'
   try {
     return await body()
   } finally {

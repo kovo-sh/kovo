@@ -1,0 +1,51 @@
+/** Answered hops for route-ledger tests, always built through the REAL tap projection (`routeHopOf`: lane + scrub). */
+import assert from 'node:assert/strict'
+import type {
+  RuntimeHttpRequest,
+  RuntimeRoundCaller,
+} from '../../src/server/core/ports/kovo-scan-runtime.ts'
+import { type RouteHop, routeHopOf } from '../../src/server/engine/coding-swarm/swarm-hop-tap.ts'
+
+export const rootCaller = (workerId = 'root'): RuntimeRoundCaller => ({
+  kind: 'root_agent',
+  workerId,
+  refusedWrites: { refusedWrite: () => {} },
+})
+
+export interface HopSpec {
+  readonly url: string
+  readonly persona: string
+  readonly status: number
+  readonly exchangeId: string
+  readonly method?: string
+  readonly workerId?: string
+  /** `0` = explore round. */
+  readonly round?: 0 | 1 | 2
+  /** The host-stamped route (default: the URL's own pathname, i.e. nothing was substituted). */
+  readonly wireRoute?: string | null
+  readonly req?: Partial<RuntimeHttpRequest>
+}
+
+/** One prove-host hop as the seam send taps it (`null`: host-internal or unscrubbable). */
+export function tapHop(h: HopSpec, bump: (name: string) => void = () => {}): RouteHop | null {
+  const wireRoute = h.wireRoute === undefined ? new URL(h.url).pathname : h.wireRoute
+  const req: RuntimeHttpRequest = {
+    method: h.method ?? 'GET',
+    url: h.url,
+    caller: rootCaller(h.workerId),
+    routeStamp: { round: h.round ?? 1, wireRoute },
+    ...h.req,
+  }
+  const { persona, status, exchangeId } = h
+  return routeHopOf(
+    { persona, req, proveHop: true, status, exchangeId, operationKeyOf: () => null },
+    bump,
+  )
+}
+
+/** {@link tapHop} for a hop that must reach the ledger. */
+export function tappedHop(h: HopSpec): RouteHop {
+  const hop = tapHop(h)
+  assert.ok(hop, `${h.url} was not tapped`)
+  return hop
+}

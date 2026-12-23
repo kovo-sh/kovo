@@ -38,12 +38,13 @@ import {
   type HopDial,
 } from '../prove-fork-universe.ts'
 
-/** The hop about to reach the wire (its resolved target and headers). */
+/** The hop about to reach the wire (its resolved target, headers and the universe it dials). */
 export interface CsrfSurfaceHop {
   readonly persona: string
   readonly method: string
   readonly resolvedUrl: URL
   readonly resolvedHeaders: HeaderBag
+  readonly dial: HopDial
 }
 
 /** What the pre-window warm-up of one (round, origin) did. */
@@ -72,7 +73,7 @@ export function acquireSurfaceCsrfPreWindow(
   state: RoundState,
   hop: CsrfSurfaceHop,
 ): Promise<CsrfSurfaceOutcome> | null {
-  if (state.settlementIntent.kind === 'none' || isReplaySafeReadMethod(hop.method)) return null
+  if (!needsControlPair(core, state, hop)) return null
   if (readRoundOffProbe(state)) return null
   return warmOnce(core, state, hop)
 }
@@ -82,32 +83,43 @@ export function acquireSurfaceCsrfPreWindow(
  * round's probe bound outside `kovo.diff` (`kovo.bind({ probe })`) is indistinguishable from a setup write until it
  * is bound, so the pre-window warm-up skipped it. Its anonymous control (an unsafe replay of the probe) warms the
  * `control` jar right before it is sent, so the broker binds the anonymous principal's own pair and the probe's foreign
- * carriers are stripped. Same gates and the same one-warm-up-per-(round, origin) memo as the pre-window warm-up.
+ * carriers are stripped. Same gates and the same one-warm-up-per-(round, origin) memo as the pre-window warm-up. A
+ * recorded probe carries no prepared dial, so this one resolves the round's (a live warm-up of a forked round, or one
+ * off its target, fails closed).
  */
 export function acquireSurfaceCsrfForControl(
   core: ProveHostCore,
   state: RoundState,
-  hop: CsrfSurfaceHop,
+  hop: Omit<CsrfSurfaceHop, 'dial'>,
 ): Promise<CsrfSurfaceOutcome> | null {
-  if (state.settlementIntent.kind === 'none' || isReplaySafeReadMethod(hop.method)) return null
-  return warmOnce(core, state, hop)
+  if (!needsControlPair(core, state, hop)) return null
+  return warmOnce(core, state, { ...hop, dial: roundHopDialOf(state, hop.resolvedUrl.origin) })
 }
 
+/** An unsafe authenticated hop of a settling round: the only hop whose anonymous control needs its own pair. */
+const needsControlPair = (
+  core: ProveHostCore,
+  state: RoundState,
+  hop: Pick<CsrfSurfaceHop, 'persona' | 'method'>,
+): boolean =>
+  state.settlementIntent.kind !== 'none' &&
+  !isReplaySafeReadMethod(hop.method) &&
+  personaInfoOf(core, hop.persona).authenticated
+
+/** The one warm-up of `hop`'s origin in the universe the hop itself dials. */
 function warmOnce(
   core: ProveHostCore,
   state: RoundState,
   hop: CsrfSurfaceHop,
-): Promise<CsrfSurfaceOutcome> | null {
-  if (!personaInfoOf(core, hop.persona).authenticated) return null
+): Promise<CsrfSurfaceOutcome> {
   const origin = hop.resolvedUrl.origin
-  // The warm-up dials the hop's own universe (a live warm-up of a forked round, or one off its target, fails closed).
-  const dial = roundHopDialOf(state, origin)
+  const { dial } = hop
   const key = surfaceKeyOf(dial, origin)
   let byOrigin = SURFACES.get(state)
   if (!byOrigin) SURFACES.set(state, (byOrigin = new Map()))
   const prior = byOrigin.get(key)
   if (prior) return prior
-  const pending = warmControlJar(core, state, hop, dial).then(outcome => {
+  const pending = warmControlJar(core, state, hop).then(outcome => {
     core.onCounter?.(`coding_prove.auto_armer.csrf_surface_${outcomeCounter(outcome)}`)
     return outcome
   })
@@ -118,12 +130,13 @@ function warmOnce(
 const surfaceKeyOf = (dial: HopDial, origin: string): string =>
   `${hopUniverseKeyOf(dial)}\0${origin}`
 
-/** The round's settled warm-up on `origin` (`null` = never warmed: no unsafe authenticated hop reached it). */
+/** The round's settled warm-up on `origin` in `dial`'s universe (`null` = never warmed: no unsafe authenticated hop reached it). */
 export function csrfSurfaceOutcomeOf(
   state: RoundState,
   origin: string,
+  dial: HopDial,
 ): Promise<CsrfSurfaceOutcome> | null {
-  return SURFACES.get(state)?.get(surfaceKeyOf(state.fork.active, origin)) ?? null
+  return SURFACES.get(state)?.get(surfaceKeyOf(dial, origin)) ?? null
 }
 
 /**
@@ -136,8 +149,9 @@ export function csrfSurfaceOutcomeOf(
 export async function anonControlJarOf(
   state: RoundState,
   origin: string,
+  dial: HopDial,
 ): Promise<'control' | 'unarmed'> {
-  const surface = await csrfSurfaceOutcomeOf(state, origin)
+  const surface = await csrfSurfaceOutcomeOf(state, origin, dial)
   if (surface === null) return 'control'
   switch (surface.kind) {
     case 'acquired':
@@ -191,10 +205,10 @@ async function warmControlJar(
   core: ProveHostCore,
   state: RoundState,
   hop: CsrfSurfaceHop,
-  dial: HopDial,
 ): Promise<CsrfSurfaceOutcome> {
   const session = roundEphemeralJarSessionKey(state.session, 'control')
   const headers = warmUpHeadersOf(core, hop)
+  const { dial } = hop
   const origin = hop.resolvedUrl.origin
   for (const target of csrfSurfaceTargets(hop)) {
     const visited = new Set<string>([new URL(target).href])

@@ -37,7 +37,6 @@ import {
   WHOLE_TARGET_LEASE_AREA,
 } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
-  EXCHANGE_ID_HEADER,
   runSwarmDeterministicFloor,
   swarmFloorPersonasOf,
 } from '../src/server/engine/coding-swarm/swarm-floor.ts'
@@ -49,6 +48,7 @@ import {
   type SwarmLlmRequest,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { chaosRuntime } from './helpers/engine-chaos-harness.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 const TARGET = 'http://app-a.test'
 const dirs: string[] = []
@@ -86,9 +86,10 @@ const ex = (
 
 function harness(
   onAnomaly: ConstructorParameters<typeof SwarmRouteLedger>[0]['onAnomaly'] = () => {},
+  target = TARGET,
 ) {
   const ledger = new SwarmRouteLedger({
-    target: TARGET,
+    target,
     counter: () => {},
     personas: PERSONAS,
     onAnomaly,
@@ -212,35 +213,29 @@ describe('(b) seen_before round footer', () => {
       server.close()
     })
     const target = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-    const { rt } = chaosRuntime({ runId: 'link3-floor', target, llm: scripted(() => 'unused') })
-    const runLedger = createSwarmRunLedger()
+    const headersOf = (id: string) => ({
+      headers: { 'x-persona': id },
+      tenant: 't1',
+      role: 'member',
+    })
+    const rt = await createSeamScanRuntime({
+      target,
+      personas: { alice: headersOf('alice'), bob: headersOf('bob') },
+      seedTemplates: [{ method: 'GET', pathTemplate: '/api/reports' }],
+    })
+    t.after(() => rt.dispose())
+    const { ledger, round } = harness(() => {}, target)
+    ledger.seedDeclaredRoutes([declared('GET', '/api/reports')])
+    assert.deepEqual(ledger.probeCoverage().unprobedRoutes, ['GET /api/reports'])
+    rt.hopTap.subscribe(hop => ledger.recordHop(hop))
     await runSwarmDeterministicFloor({
-      rt: {
-        ...rt,
-        vault: {
-          ...rt.vault,
-          listTemplates: () => [{ method: 'GET', pathTemplate: '/api/reports' }],
-          listConcreteGets: () => [],
-        },
-        broker: {
-          ...rt.broker,
-          send: async (persona, req) => {
-            const res = await fetch(req.url, { headers: { 'x-persona': persona } })
-            const headers = { [EXCHANGE_ID_HEADER]: `floor-${persona}` }
-            return { status: res.status, headers, body: await res.text() }
-          },
-        },
-      },
+      rt,
       personas: swarmFloorPersonasOf(PERSONAS),
       target,
-      ledger: runLedger,
+      ledger: createSwarmRunLedger(),
       shouldStop: () => false,
       counterPrefix: 'link3',
     })
-    const { ledger, round } = harness()
-    ledger.seedDeclaredRoutes([declared('GET', '/api/reports')])
-    assert.deepEqual(ledger.probeCoverage().unprobedRoutes, ['GET /api/reports'])
-    ledger.foldProveSightings('floor', 'floor', runLedger.floorSightings)
     assert.deepEqual(ledger.probeCoverage().unprobedRoutes, [])
     assert.match(
       round('r1', [ex('bob', 'GET', '/api/reports', 403)]),

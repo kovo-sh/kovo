@@ -38,6 +38,11 @@ import {
   type R305CCodecMutatorName,
 } from './clean-twin-mutators-r305-c-codec.mts'
 import {
+  R305_C_MULTI_STATUS_FACTORIES,
+  R305_C_MULTI_STATUS_VARIANTS,
+  type R305CMultiStatusMutatorName,
+} from './clean-twin-mutators-r305-c-multi-status.mts'
+import {
   R305_K_FACTORIES,
   R305_K_VARIANTS,
   type R305KMutatorName,
@@ -116,6 +121,7 @@ export type R305MutatorName =
   | R305AMutatorName
   | R305BMutatorName
   | R305CCodecMutatorName
+  | R305CMultiStatusMutatorName
   | R305KMutatorName
   | R305LMutatorName
   | R305NMutatorName
@@ -375,11 +381,12 @@ function variantsOf<N extends R305MutatorName>(
     })),
   )
 }
-/** Every variant of the 39 parameterized R3-05 mutators (Families A–R), in registry order. */
+/** Every variant of the 40 parameterized R3-05 mutators (Families A–R), in registry order. */
 export const PARAMETERIZED_MUTATOR_VARIANTS: readonly MutatorVariant[] = [
   ...variantsOf(R305_A_VARIANTS, R305_A_FACTORIES),
   ...variantsOf(R305_B_VARIANTS, R305_B_FACTORIES),
   ...variantsOf(R305_C_CODEC_VARIANTS, R305_C_CODEC_FACTORIES),
+  ...variantsOf(R305_C_MULTI_STATUS_VARIANTS, R305_C_MULTI_STATUS_FACTORIES),
   ...variantsOf(R305_K_VARIANTS, R305_K_FACTORIES),
   ...variantsOf(R305_L_VARIANTS, R305_L_FACTORIES),
   ...variantsOf(R305_N_VARIANTS, R305_N_FACTORIES),
@@ -465,6 +472,7 @@ const R305_FAMILY: { readonly [N in R305MutatorName]: R305Family } = {
   injectRequiredRoleHolderBelowActor: 'r305_k_lattice_veto_polarity',
   hideSiblingMintDiscriminatorInProtoKey: 'r305_l_proto_key_reading',
   refuseRedemptionInCodecEnvelope: 'r305_c_wire_envelope',
+  admitSerialTwinInMultiStatus: 'r305_c_wire_envelope',
   dbRowShareOutOfScope: 'r305_m_db_create_binding',
   dbRowOwnerToActorTenant: 'r305_m_db_create_binding',
   dbRowPreexistingRevive: 'r305_m_db_create_binding',

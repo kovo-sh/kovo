@@ -58,6 +58,7 @@ import { proveOperationKeyOf } from '../prove-tenant-choreography.ts'
 import { ProveHttpTransportError } from '../prove-transport-error.ts'
 import { replayProveWireBody } from '../prove-wire-body.ts'
 import { ownerReadAnchorOf } from '../support/prove-armer-helpers.ts'
+import type { HopDial } from '../prove-fork-universe.ts'
 import { attestedRedirectTarget } from './attested-redirect.ts'
 import {
   acquireSurfaceCsrfForControl,
@@ -155,6 +156,7 @@ export async function runIsolatedAnonControl(
           await withoutForeignAntiForgery(
             state,
             probe.origin,
+            state.fork.active,
             { headers: asRawCallerHeaders(probe.requestHeaders), body: blank(probe.requestBody) },
             () => {},
           )
@@ -212,7 +214,13 @@ export async function runIsolatedAnonControl(
   if (swap !== null) count('coding_prove.anon_control.write_canary_swapped')
   const plane = read
     ? { headers, body: text }
-    : await withoutForeignAntiForgery(state, probe.origin, { headers, body: text }, count)
+    : await withoutForeignAntiForgery(
+        state,
+        probe.origin,
+        state.fork.active,
+        { headers, body: text },
+        count,
+      )
   const url = `${probe.origin}${pathAndQuery}`
   const body = plane.body === undefined ? {} : { body: plane.body }
   const req: ProveHttpRequest = {
@@ -237,7 +245,7 @@ export async function runIsolatedAnonControl(
 }
 
 /** The probe as the hop its control-time warm-up reads (its persona, method, target and recorded headers). */
-function controlWarmHopOf(probe: RecordedRoundExchange): CsrfSurfaceHop {
+function controlWarmHopOf(probe: RecordedRoundExchange): Omit<CsrfSurfaceHop, 'dial'> {
   return {
     persona: probe.actorPersona,
     method: probe.method,
@@ -296,17 +304,20 @@ export interface AntiForgeryReplayPlane {
  * anonymous principal's own pair, they are dropped so the broker binds that pair instead: the broker's anti-forgery
  * request headers, and every header value, url-encoded form field or top-level JSON key whose value is broker-attested
  * CSRF custody ({@link foreignCarrierOf}). No token name is ever classified. An unarmed jar keeps the replay plane as is
- * (a session-less token may still validate, and an absent one is never a cleaner control). Shared by the post-probe
+ * (a session-less token may still validate, and an absent one is never a cleaner control: stripping it there turns a
+ * public write's `200` into a token `403` that would pass as a boundary, `tests/link5-flagless-prove-universal-intent.test.ts`).
+ * A settling round, flagless included, always warms that jar before an unsafe control. Shared by the post-probe
  * isolated control and every pre-probe anonymous arm the host dispatches on the `control` jar
  * (`prove-host-dispatch.ts`).
  */
 export async function withoutForeignAntiForgery(
   state: RoundState,
   origin: string,
+  dial: HopDial,
   plane: AntiForgeryReplayPlane,
   count: (name: string) => void,
 ): Promise<AntiForgeryReplayPlane> {
-  const surface = await csrfSurfaceOutcomeOf(state, origin)
+  const surface = await csrfSurfaceOutcomeOf(state, origin, dial)
   if (surface?.kind !== 'acquired') return plane
   const foreign = foreignCarrierOf(state)
   const kept = Object.entries(plane.headers).filter(

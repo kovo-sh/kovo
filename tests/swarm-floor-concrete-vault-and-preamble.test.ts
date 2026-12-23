@@ -54,7 +54,6 @@ const ledger = (): SwarmFloorLedger => ({
   sends403: 0,
   sendsByPersona: new Map(),
   ok2xxOps: new Set(),
-  floorSightings: [],
   confirmedByOracle: {},
 })
 

@@ -13,6 +13,7 @@ import { readFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import { isOpenApiDocument } from '../../core/http/openapi-document.ts'
+import { HOST_PROBE_CALLER } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { resolveOpenApiServerMount } from '../../discovery/graph/world-graph-openapi.ts'
 import { parseJsonOrYaml } from '../../discovery/providers/phase0/surface-parsers.ts'
@@ -178,7 +179,7 @@ export function mountSpecProbePortOf(
   signal: AbortSignal,
 ): MountSpecProbePort {
   return {
-    send: (persona, req) => rt.broker.send(persona, req),
+    send: (persona, req) => rt.broker.send(persona, { ...req, caller: HOST_PROBE_CALLER }),
     persona: rt.personas?.[0]?.id ?? ANONYMOUS_PERSONA,
     signal,
     authPaths: rt.authPaths ?? [],

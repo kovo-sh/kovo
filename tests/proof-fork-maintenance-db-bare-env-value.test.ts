@@ -80,6 +80,7 @@ async function bootedRun(
   const engine = pgForkEngine({
     network: LIVE_NET,
     servers: [{ container: SERVER, aliases: ['postgres', 'db', 'app-db-1'] }],
+    primary: { ...PRIMARY, mountArgs: input.mountArgs ?? [] },
   })
   const calls: string[][] = []
   const siblings = (argv: readonly string[]): string | undefined => {

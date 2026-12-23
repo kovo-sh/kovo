@@ -16,8 +16,8 @@
  * {@link otherContainerMounts} widens the live side to EVERY other container on the engine, stopped ones included
  * (`docker ps --all` + `docker inspect`: a stopped container can start at any time), whatever its env or network: a
  * sidecar on `network_mode: none` serving a live server's socket in a writable volume the primary also mounts reaches
- * that server as surely as the server itself. {@link unattestedHostMount} finds the first host bind of the primary not
- * proven free of live sockets.
+ * that server as surely as the server itself. {@link primaryMountDrift} re-inspects the primary itself, so every other
+ * check weighs the mounts it holds now.
  *
  * A container can vanish after its mounts were attested, taking its volumes along: {@link hasSharedPgMount} drops a
  * volume the engine answers `no such volume` for only when it came from an unprotected container a fresh `ps --all` no
@@ -25,9 +25,10 @@
  */
 import { posix } from 'node:path'
 import type { DbPlantExecutor } from './db-plant.ts'
+import { isSameMount } from './lab-attach-fork-launch.ts'
 import type { AttachMount } from './lab-attach-fork-launch.ts'
 import { shortId } from './lab-db-anchor.ts'
-import { attestEngineLocality, attestSocketFree, canonicalHostPath } from './lab-fork-host-paths.ts'
+import { attestEngineLocality, canonicalHostPath } from './lab-fork-host-paths.ts'
 import type { EngineLocality } from './lab-fork-host-paths.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
@@ -196,36 +197,6 @@ export async function hasSharedPgMount(
  */
 export const hasSharedServerMount = hasSharedPgMount
 
-/**
- * Why the first host bind among `mounts` (a bind mount, or a volume backed by a host directory) is not attested free of
- * live sockets, or null when every one is: its tree holds a socket, FIFO or device, cannot be read whole, or sits on an
- * engine not attested to run on this host. Admission asks this before the fork is built and again right before it runs.
- */
-export async function unattestedHostMount(
-  exec: DbPlantExecutor,
-  mounts: readonly AttachMount[],
-  signal: AbortSignal,
-): Promise<string | null> {
-  const sources: string[] = []
-  for (const mount of mounts) {
-    if (mount.kind === 'bind') {
-      sources.push(mount.source)
-      continue
-    }
-    const volume = await inspectVolume(exec, mount.name, signal)
-    if (volume.kind === 'unattested') return `volume ${mount.name} has no attested source`
-    if (volume.device !== 'none') sources.push(volume.device.path)
-  }
-  if (sources.length === 0) return null
-  const locality = await attestEngineLocality(exec, signal)
-  if (locality.kind === 'remote') return locality.detail
-  for (const source of sources) {
-    const attested = await attestSocketFree(source, signal)
-    if (attested.kind === 'refused') return attested.detail
-  }
-  return null
-}
-
 /** One mount of another container, and whether that container may vanish (`protected`: a live server or the primary). */
 export interface OtherContainerMount {
   readonly containerId: string
@@ -278,17 +249,21 @@ function inspectedMounts(
   return mounts
 }
 
-/** One inspected container's mounts, `skip` for the primary or this run's own forks, or why it is unattested. */
+/** One inspected container's name (Docker spells it with a leading slash). */
+function inspectedName(doc: Record<string, unknown>): string {
+  const name = asString(doc.Name)
+  return name.startsWith('/') ? name.slice(1) : name
+}
+
+/** One inspected container's mounts, `skip` for this run's own forks, or why it is unattested. */
 function containerMounts(
   doc: Record<string, unknown>,
   id: string,
-  input: Pick<OtherContainerMountsInput, 'runId' | 'primary' | 'ownForkRoles' | 'protectedIds'>,
+  input: Pick<OtherContainerMountsInput, 'runId' | 'ownForkRoles' | 'protectedIds'>,
 ): OtherContainerMount[] | 'skip' | { readonly unattested: string } {
   if (asString(doc.Id) !== id)
     return { unattested: `inspect of ${id} answered id ${JSON.stringify(doc.Id)}` }
-  const rawName = asString(doc.Name)
-  const name = rawName.startsWith('/') ? rawName.slice(1) : rawName
-  if (name === input.primary.name) return 'skip'
+  const name = inspectedName(doc)
   const labels = asRecord(asRecord(doc.Config).Labels)
   const role = asString(labels[LAB_LABELS.role])
   const ownFork =
@@ -387,6 +362,45 @@ export async function otherContainerMounts(
     signal.throwIfAborted()
     return { kind: 'unattested', detail: errDetail(err) }
   }
+}
+
+/**
+ * How the live primary differs from the one the fork's mounts were read from, or null when it does not: the engine must
+ * still answer container `primary.id` under `primary.name`, holding every one of `mounts` with the same source, target
+ * and access. A stack that recreated its primary (a `:ro` mount turned `rw`) or an unreadable one is drift (an abort
+ * still rejects). Mounts the primary holds beyond `mounts` (its FS sentinel, an anonymous image volume) are not drift.
+ */
+export async function primaryMountDrift(
+  exec: DbPlantExecutor,
+  input: {
+    readonly primary: { readonly name: string; readonly id: string }
+    readonly mounts: readonly AttachMount[]
+    readonly signal: AbortSignal
+  },
+): Promise<string | null> {
+  const { primary, signal } = input
+  const argv = ['inspect', '--format', '{{json .}}', primary.id]
+  assertSandboxRuleArgv(argv, 'lab')
+  let doc: Record<string, unknown>
+  try {
+    doc = asRecord(JSON.parse((await exec.run(argv, signal)).trim()) as unknown)
+  } catch (err) {
+    signal.throwIfAborted()
+    return `primary ${primary.name} is unattested: ${errDetail(err)}`
+  }
+  if (!isId(asString(doc.Id), primary.id) || inspectedName(doc) !== primary.name)
+    return `primary ${primary.name} was replaced`
+  const inspected = inspectedMounts(doc, primary.name)
+  if ('unattested' in inspected) return inspected.unattested
+  const onHost = (m: AttachMount): AttachMount =>
+    m.kind === 'bind' ? { ...m, source: canonicalHostPath(m.source) } : m
+  const held = inspected.map(onHost)
+  const drifted = input.mounts
+    .map(onHost)
+    .find(m => !held.some(h => isSameMount(h, m) && h.readOnly === m.readOnly))
+  return drifted === undefined
+    ? null
+    : `primary ${primary.name} no longer holds its ${drifted.readOnly ? 'read-only' : 'writable'} mount at ${drifted.target}`
 }
 
 /** {@link otherContainerMounts}' single-pass fallback after a batched `inspect` answered `no such` container. */

@@ -400,6 +400,7 @@ export class RootOrchestrator {
       secondsLeft: this.secondsLeft(),
       activeChildren: host.activeChildren(),
       maxChildren: this.liveMaxChildren().maxChildren,
+      uncollectedReports: host.uncollectedReports(),
       provesRun: host.provesRun(),
       confirmed: host.confirmed(),
       transportErrorUnresolved: host.unresolvedTransportErrorProves(),

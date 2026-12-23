@@ -592,12 +592,20 @@ test('attach fork (SQLite nested in a named volume, code-configured): exact volu
   assert.deepEqual(mv?.slice(-3), ['--', fork.file, live.file])
   assert.ok(mountsOf(mv ?? []).every(m => m.startsWith(`type=volume,source=${cloneName},`)))
 
+  // The read-only checkout is copied too: the fork never mounts the live bind.
+  const bindCopy = engine.calls.find(a =>
+    mountsOf(a).includes(`type=bind,source=${checkout},target=/kovo-baseline,readonly`),
+  )
+  const bindClone = mountsOf(bindCopy ?? [])[1]
+    ?.split(',')[1]
+    ?.slice('source='.length)
+  assert.ok(bindClone)
   const run = forkRunOf(engine.calls)
   assert.ok(run)
   assertHardened(run)
   assert.deepEqual(mountsOf(run), [
     `type=volume,source=${cloneName},target=/var/lib/app`,
-    `type=bind,source=${checkout},target=/srv/app,readonly`,
+    `type=volume,source=${bindClone},target=/srv/app,volume-subpath=kovo-clone,readonly`,
   ])
   assert.ok(!run.some(a => a.includes('app-a_state')), 'the live data volume is never mounted')
   assert.deepEqual(
@@ -730,11 +738,14 @@ test('attach fork fails closed: root-owned SQLite and a primary docker.sock bind
   const h3 = harness(t, sock, LIVE_PG)
   assert.deepEqual(await h3.router.portFor('run-s', ORIGIN).fork(AbortSignal.timeout(2_000)), {
     kind: 'unavailable',
-    reason: 'db_env_unrewritable',
+    reason: 'fork_volume_clone_failed',
   })
   assert.equal(forkRunOf(sock.calls), undefined, 'a docker.sock bind is refused before docker run')
-  assert.deepEqual(sock.pg.clones, [], 'refused at admission: no server clone started')
-  assert.deepEqual(sock.pg.networks, [], 'and no bridge created')
+  assert.ok(
+    !sock.calls.some(a => a[0] === 'run' && a.some(v => v.includes('docker.sock'))),
+    'no helper ever mounts it',
+  )
+  assert.deepEqual(sock.pg.removedNetworks, sock.pg.networks, 'its bridge is reaped')
   assertPoolUntouched(h3)
   assert.deepEqual(readLabRunRecord(h3.stateDir, 'run-s')?.containerNames, [])
   await h3.router.disposeRun('run-s')

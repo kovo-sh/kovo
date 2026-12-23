@@ -11,7 +11,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 
-import type { ProofScriptTimelineExchange } from '../src/server/core/ports/kovo-scan-runtime-proof.ts'
 import { OPENAPI_ROUTES_DOC } from '../src/server/engine/coding-swarm/seam-surface.ts'
 import {
   mountSpecProbePortOf,
@@ -20,6 +19,7 @@ import {
 import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
 import { SeamBrokerRefusal } from '../src/server/engine/coding-swarm/broker-refusal.ts'
 import { BROKER_CUT_MARK_HEADER } from '../src/server/core/http/stream-horizon.ts'
+import { tappedHop } from './helpers/route-hops.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 
@@ -76,14 +76,8 @@ function harness(
   return { ledger, port, plane, sent: b.sent, counters }
 }
 
-const hop = (path: string): ProofScriptTimelineExchange =>
-  ({
-    method: 'GET',
-    wireRoute: path,
-    persona: 'alice',
-    status: 200,
-    exchangeId: `ex-${path}`,
-  }) as ProofScriptTimelineExchange
+const hop = (path: string) =>
+  tappedHop({ url: `${TARGET}${path}`, persona: 'alice', status: 200, exchangeId: `ex-${path}` })
 
 const rowsOf = (plane: string): { method: string; pathTemplate: string; sourceFile: string }[] =>
   readFileSync(join(plane, OPENAPI_ROUTES_DOC), 'utf8')
@@ -99,11 +93,9 @@ describe('probeMountSpecs (live-observed mount-prefix spec probing)', () => {
       { '/app-ctx/api-docs': '<contract/spec.json>; rel="service-desc"' },
     )
     t.after(() => rmSync(h.plane, { recursive: true, force: true }))
-    h.ledger.foldProveSightings('root', 'prove-r1', [
-      hop('/app-ctx/api/v1/items/1'),
-      hop('/app-ctx/api/v1/orders/2'),
-      hop('/app-ctx/api/v1/users/3'),
-    ])
+    h.ledger.recordHop(hop('/app-ctx/api/v1/items/1'))
+    h.ledger.recordHop(hop('/app-ctx/api/v1/orders/2'))
+    h.ledger.recordHop(hop('/app-ctx/api/v1/users/3'))
     await h.ledger.probeMountSpecs(h.port, h.plane)
     assert.ok(
       h.sent.every(p => p.startsWith('/app-ctx/')),
@@ -119,7 +111,7 @@ describe('probeMountSpecs (live-observed mount-prefix spec probing)', () => {
     assert.equal(h.counters.get('route_ledger.served_spec_documents'), 1)
     // A folded spec ends probing: a later round sends nothing more.
     const before = h.sent.length
-    h.ledger.foldProveSightings('root', 'prove-r2', [hop('/other-ctx/x/1')])
+    h.ledger.recordHop(hop('/other-ctx/x/1'))
     await h.ledger.probeMountSpecs(h.port, h.plane)
     assert.equal(h.sent.length, before)
   })

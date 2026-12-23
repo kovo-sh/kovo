@@ -245,7 +245,7 @@ describe('clean-twin mutators (meta-test against mock kernels)', () => {
       assert.equal(new Set(CLEAN_TWIN_MUTATORS.map(mutatorLabel)).size, CLEAN_TWIN_MUTATORS.length)
       assert.equal(
         new Set(CLEAN_TWIN_MUTATORS.map(m => m.name)).size,
-        16 + 11 + 22 + 12 + 4 + 1 + 1 + 1 + 1 + 1 + 1 + 1,
+        16 + 11 + 23 + 12 + 4 + 1 + 1 + 1 + 1 + 1 + 1 + 1,
       )
       assert.equal(CORE.length, 16)
       for (const m of CORE) {

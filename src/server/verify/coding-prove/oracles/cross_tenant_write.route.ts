@@ -17,8 +17,9 @@ export const spec: RouteRow = {
 }
 
 /**
- * Universal `kovo-run --prove` candidate (auto): a state-changing probe; `witness: { kind: 'secondary_fk' }` opts in
- * a shared-FK write.
+ * Universal `kovo-run --prove` candidate (auto): a state-changing probe (a `DELETE` settles in mode `delete`) in a round
+ * with a foreign-tenant actor or an equal-rank same-tenant object owner; `witness: { kind: 'secondary_fk' }` opts in a
+ * shared-FK write.
  */
 export const canSettle: RouteCanSettle = f =>
   ((unwitnessed(f) && !singleTenantRound(f)) || witnessedOnly(f, 'secondary_fk')) &&

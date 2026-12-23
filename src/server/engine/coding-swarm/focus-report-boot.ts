@@ -6,6 +6,7 @@
  * (`personaAuthPreflight`: broker custody health + all-401 sessions) reads the same raw facts before any LLM turn.
  * A send throw is never absorbed: the run fails closed before the Root.
  */
+import { HOST_PROBE_CALLER } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
 import { ANONYMOUS_PERSONA } from '../../core/auth/unauthenticated-persona.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -55,7 +56,11 @@ export async function runFocusReportAuthPreflight(i: FocusReportPreflightInput):
     if (i.shouldStop()) break
     let status: number
     try {
-      ;({ status } = await i.rt.broker.send(p.id, { method: 'GET', url }))
+      ;({ status } = await i.rt.broker.send(p.id, {
+        method: 'GET',
+        url,
+        caller: HOST_PROBE_CALLER,
+      }))
     } catch (err) {
       i.counter('focus_report.preflight_send_failed')
       throw new Error(`FOCUS_REPORT_PREFLIGHT_SEND_FAILED: persona ${p.id} GET ${url}`, {

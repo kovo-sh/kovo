@@ -41,6 +41,7 @@ import {
   sealedRoundLedgerOf,
 } from './prove-db-bracket-scope.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
+import { ROUND_DIAL } from './prove-fork-universe.ts'
 import { hostPreProbeArmDispatch } from './prove-host-dispatch.ts'
 import { UNPLANTED_HOP } from './prove-quiet-window.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -148,7 +149,7 @@ export async function settleDbInsertBracket(
   if (outsider === null) return { kind: 'unarmed', reason: 'db_insert_outsider_unresolved' }
   const onCounter: CounterSink = (name, delta) => core.onCounter?.(name, delta)
   const signal = effectiveRoundSignal(state.signal)
-  const dispatch = hostPreProbeArmDispatch(core, state, 'round')
+  const dispatch = hostPreProbeArmDispatch(core, state, 'round', ROUND_DIAL)
   const ledger = state.dbRowSnapshots
   /**
    * Replay `ex`'s resolved wire request (its transport-set content type and body) as `persona`, credentials stripped
