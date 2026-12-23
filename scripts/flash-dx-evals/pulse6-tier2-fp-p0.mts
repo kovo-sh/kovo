@@ -18,7 +18,6 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
-import { resolveTier2JudgedBudget } from '../../src/server/run-safety-budgets.ts'
 import { selectWireLeads } from '../../src/server/verify/leads/lead-admission.ts'
 import {
   defenseAttorneySystemPromptOf,
@@ -92,7 +91,6 @@ function scenarioOf(item: G4Case, seed: number): Scenario {
   const { leads } = selectWireLeads({
     rows: [{ id: item.id, snapshot }],
     confirmed: [],
-    maxLeads: resolveTier2JudgedBudget({}).maxCalls,
   })
   const [lead] = leads
   if (lead === undefined) throw new Error(`${item.id}: not admitted by selectWireLeads`)

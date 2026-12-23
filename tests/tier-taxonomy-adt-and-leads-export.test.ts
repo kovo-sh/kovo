@@ -31,7 +31,6 @@ import {
   type UnverifiedLeadsDocument,
 } from '../src/server/app/export/leads-export.ts'
 import type { RedactionPolicy } from '../src/server/redact.ts'
-import { resolveTier2JudgedBudget } from '../src/server/run-safety-budgets.ts'
 import type { VerificationLeadInput } from '../src/server/storage/repos/verification-leads.ts'
 import { Store } from '../src/server/store.ts'
 import {
@@ -62,7 +61,6 @@ function kernelLeads(): readonly VerificationLead[] {
   const { leads } = selectWireLeads({
     rows: cases.map(c => ({ id: c.id, snapshot: g4SnapshotOf(c) })),
     confirmed: [],
-    maxLeads: resolveTier2JudgedBudget({}).maxCalls,
   })
   assert.equal(leads.length, 2, 'both sealed attempts admit as kernel-reject leads')
   return leads
@@ -89,7 +87,6 @@ function exploreLead(): VerificationLead {
     ],
     attempted: [],
     confirmed: [],
-    maxLeads: 16,
   })
   assert.equal(leads.length, 1)
   assert.equal(leads[0]!.admitClass, 'explore_unproved')

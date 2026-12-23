@@ -121,11 +121,8 @@ const admissible = (
     { anon: [`${id}-anon`], ...extra },
   )
 
-const select = (
-  rows: readonly SealedKisRow[],
-  confirmed: readonly ConfirmedLeadOperation[] = [],
-  maxLeads = 16,
-) => selectWireLeads({ rows, confirmed, maxLeads })
+const select = (rows: readonly SealedKisRow[], confirmed: readonly ConfirmedLeadOperation[] = []) =>
+  selectWireLeads({ rows, confirmed })
 const dropsOf = (
   rows: readonly SealedKisRow[],
   confirmed: readonly ConfirmedLeadOperation[] = [],
@@ -470,14 +467,13 @@ test('predicate 5: one lead per (leadOrigin, canonicalLeadOperationKey); distinc
   assert.equal(res.drops.get('duplicate_operation'), 1)
 })
 
-test('predicate 6: the selection is bounded by maxLeads (TIER2_JUDGED_BUDGET.maxCalls); overflow is counted', () => {
+test('every admissible operation persists: no pre-persistence lead cap (the Judged pass owns the budget)', () => {
   const rows = ['rotate', 'revoke', 'rename'].map((verb, i) =>
     admissible(`k${i}`, `/api/orgs/42/api-keys/${verb}`),
   )
-  const res = selectWireLeads({ rows, confirmed: [], maxLeads: 2 })
-  assert.equal(res.leads.length, 2)
-  assert.equal(res.drops.get('tier2_budget_exhausted'), 1)
-  assert.equal(selectWireLeads({ rows, confirmed: [], maxLeads: 0 }).leads.length, 0)
+  const res = selectWireLeads({ rows, confirmed: [] })
+  assert.equal(res.leads.length, 3)
+  assert.equal(res.drops.size, 0)
 })
 
 // ------------------------------------------------------------------------------------------------

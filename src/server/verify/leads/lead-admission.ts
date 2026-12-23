@@ -16,10 +16,13 @@
  *      on the probe's EXACT request target (operation + concrete pathname, any row; never a template-erased sibling
  *      object): a public object never admits. A non-authz capsule (header contract, browser execution, OOB custody,
  *      protocol state, ...) is never vetoed by an anonymous 2xx;
- *   5. first admissible row per operation only (dedupe); a later same-oracle admissible row that probed a distinct
- *      `(operation, persona, path)` object rides that lead as an alternate witness (`alternateKisSnapshotIds`, bounded
- *      by `TIER2_JUDGED_ALTERNATE_WITNESSES`), so a distinct target object is never dropped as a duplicate;
- *   6. at most `maxLeads` (`TIER2_JUDGED_BUDGET.maxCalls`); the overflow is counted, never silent.
+ *   5. first admissible row per operation only (dedupe); every later same-oracle admissible row that probed a
+ *      distinct `(operation, persona, path)` object rides that lead as an alternate witness (`alternateKisSnapshotIds`),
+ *      so a distinct target object is never dropped as a duplicate.
+ * Every admitted lead persists: no pre-persistence count cap exists here. The registered Tier 2 budget
+ * (`TIER2_JUDGED_BUDGET.maxCalls`) bounds the attorney calls the Judged pass spends on the open leads, not which leads
+ * are recorded. A causal capsule's oracle identity is its causal family (`leadOracleOf`): one family's refutation or
+ * confirmation never speaks for another family the same `causal_authz` capsule tag carries.
  * Never emits a finding, verdict, or receipt.
  */
 import {
@@ -52,9 +55,6 @@ import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { responseLeaves } from '../../kernel/support/response-leaves.ts'
 import { parseJsonSafe } from '../../protocol/slot-codec-framings.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import { TIER2_JUDGED_ALTERNATE_WITNESSES } from '../../run-safety-budgets.ts'
-
-const MAX_ALTERNATES = TIER2_JUDGED_ALTERNATE_WITNESSES.maxAlternateWitnesses
 
 /** One decoded `kernel_input_snapshots` row (`id` = the persisted row identity, `verification_leads.kis_snapshot_id`). */
 export interface SealedKisRow {
@@ -102,7 +102,6 @@ export function createConfirmedOperationLedger(): ConfirmedOperationLedger {
 export interface WireLeadSelectionInput {
   readonly rows: readonly SealedKisRow[]
   readonly confirmed: readonly ConfirmedLeadOperation[]
-  readonly maxLeads: number
 }
 /** Why a rejected row did not become a lead (finite, secret-free). */
 export type WireLeadDrop =
@@ -113,8 +112,6 @@ export type WireLeadDrop =
   | 'operation_kernel_refuted'
   | 'operation_anon_2xx'
   | 'duplicate_operation'
-  | 'alternate_witness_budget_exhausted'
-  | 'tier2_budget_exhausted'
 export interface WireLeadSelection {
   readonly leads: readonly KernelRejectLead[]
   readonly drops: ReadonlyMap<WireLeadDrop, number>
@@ -378,6 +375,13 @@ function anonVetoScopeOf(s: KernelInputSnapshotV1): AnonVetoScope {
   return 'access_control_or_tenancy'
 }
 
+/**
+ * The oracle identity a row's refutation, confirmation and lead speak for: a causal capsule's causal family (every
+ * causal family persists under the one `causal_authz` tag), else the persisted oracle.
+ */
+const leadOracleOf = (s: KernelInputSnapshotV1): string =>
+  s.causal !== undefined ? s.causal.family : s.oracle
+
 function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
   const probe = s.facts.find(f => f.exchangeId === s.claims.probe)
   const op = probe ? operationOf(probe, s) : null
@@ -388,7 +392,7 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
     anonDeniedOnSameObject: anon.some(
       f => isDenied(f.status) && f.path === probe.path && operationOf(f, s) === op,
     ),
-    oracle: s.oracle,
+    oracle: leadOracleOf(s),
     bodyless204WriteNoReadback: isBodyless204WriteNoReadback(s, probe),
     policyPremiseVerified:
       s.policyPremise !== null &&
@@ -422,7 +426,7 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
 const summaryOf = (row: SealedKisRow): WireLeadRowSummary => ({
   id: row.id,
   outcome: row.snapshot.outcome,
-  oracle: row.snapshot.oracle,
+  oracle: leadOracleOf(row.snapshot),
   reasonCode: rowCode(row.snapshot),
   missingFact: row.snapshot.verdict.missingFact ?? null,
   bound: boundSummaryOf(row.snapshot),
@@ -480,7 +484,7 @@ const coveredBy = (c: ConfirmedLeadOperation, b: BoundRowSummary, oracle: string
  */
 export interface WireLeadAccumulator {
   add(row: SealedKisRow): void
-  select(confirmed: readonly ConfirmedLeadOperation[], maxLeads: number): WireLeadSelection
+  select(confirmed: readonly ConfirmedLeadOperation[]): WireLeadSelection
   /** Every bound operation a sealed prove attempt (any outcome) already carried: the explore intake skips them. */
   attemptedOperations(): readonly LeadOperation[]
 }
@@ -489,7 +493,7 @@ export function createWireLeadAccumulator(): WireLeadAccumulator {
   const rows: WireLeadRowSummary[] = []
   return {
     add: row => void rows.push(summaryOf(row)),
-    select: (confirmed, maxLeads) => selectFromSummaries(rows, confirmed, maxLeads),
+    select: confirmed => selectFromSummaries(rows, confirmed),
     attemptedOperations: () =>
       rows.flatMap(r =>
         r.bound ? [{ origin: r.bound.origin, operationKey: r.bound.operationKey }] : [],
@@ -500,7 +504,6 @@ export function createWireLeadAccumulator(): WireLeadAccumulator {
 function selectFromSummaries(
   rows: readonly WireLeadRowSummary[],
   confirmed: readonly ConfirmedLeadOperation[],
-  maxLeads: number,
 ): WireLeadSelection {
   const drops = new Map<WireLeadDrop, number>()
   const count = (reason: WireLeadDrop): void => void drops.set(reason, (drops.get(reason) ?? 0) + 1)
@@ -548,13 +551,10 @@ function selectFromSummaries(
       count('operation_anon_2xx')
     else if (pick !== undefined && (objects.has(object) || pick.r.oracle !== r.oracle))
       count('duplicate_operation')
-    else if (pick !== undefined && pick.alternates.length >= MAX_ALTERNATES)
-      count('alternate_witness_budget_exhausted')
     else if (pick !== undefined) {
       objects.add(object)
       pick.alternates.push(r.id)
-    } else if (picks.length >= maxLeads) count('tier2_budget_exhausted')
-    else {
+    } else {
       objects.add(object)
       const fresh = { r, b, cls: cls as LeadAdmitClass, alternates: [] }
       byOp.set(b.op, fresh)
@@ -581,11 +581,11 @@ function selectFromSummaries(
   return { leads, drops, refutingCapsules: refuting.length }
 }
 
-/** The pure pre-close selector: one open lead per operation, bounded by the registered Tier 2 budget. */
+/** The pure pre-close selector: one open lead per operation (every admitted lead, uncapped). */
 export function selectWireLeads(input: WireLeadSelectionInput): WireLeadSelection {
   const acc = createWireLeadAccumulator()
   for (const row of input.rows) acc.add(row)
-  return acc.select(input.confirmed, input.maxLeads)
+  return acc.select(input.confirmed)
 }
 
 /**
@@ -606,7 +606,6 @@ export interface UnprovedExploreSelectionInput {
   /** Operations a sealed prove attempt already carried (`WireLeadAccumulator.attemptedOperations`). */
   readonly attempted: readonly LeadOperation[]
   readonly confirmed: readonly ConfirmedLeadOperation[]
-  readonly maxLeads: number
 }
 /** Why a served explore operation did not become a lead (finite, secret-free). */
 export type ExploreLeadDrop =
@@ -614,7 +613,6 @@ export type ExploreLeadDrop =
   | 'no_denial_witness'
   | 'operation_already_confirmed'
   | 'operation_prove_attempted'
-  | 'tier2_budget_exhausted'
 export interface UnprovedExploreSelection {
   readonly leads: readonly UnprovedExploreLead[]
   readonly drops: ReadonlyMap<ExploreLeadDrop, number>
@@ -700,7 +698,7 @@ function siblingDenialsOf(
  * on a sibling operation another persona was served (it is a restricted principal). An anonymous refusal alone proves
  * authentication, never authorization (an auth-gated self route served to every persona is no lead). Operations a
  * sealed attempt or a Tier 1 confirmation
- * already covers drop (template-aware). First qualifying persona per operation; at most `maxLeads`, overflow counted.
+ * already covers drop (template-aware). First qualifying persona per operation; every qualifying operation persists.
  * Pure, zero I/O; never a finding (the lead carries no snapshot, so it stays Tier 3 Suspected).
  */
 export function selectUnprovedExploreLeads(
@@ -729,7 +727,6 @@ export function selectUnprovedExploreLeads(
     else if (input.confirmed.some(c => sameLeadOperation(c, o)))
       count('operation_already_confirmed')
     else if (input.attempted.some(a => sameLeadOperation(a, o))) count('operation_prove_attempted')
-    else if (leads.length >= input.maxLeads) count('tier2_budget_exhausted')
     else
       leads.push(
         mintVerificationLead({

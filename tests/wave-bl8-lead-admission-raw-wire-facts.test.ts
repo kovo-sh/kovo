@@ -81,7 +81,7 @@ function row(
 }
 
 const select = (rows: readonly SealedKisRow[]) => {
-  const { leads, drops } = selectWireLeads({ rows, confirmed: [], maxLeads: 16 })
+  const { leads, drops } = selectWireLeads({ rows, confirmed: [] })
   return {
     leads: leads.map(l => l.kisSnapshotId),
     drops: Object.fromEntries(drops) as Partial<Record<WireLeadDrop, number>>,
@@ -173,7 +173,6 @@ const explore = (rows: readonly ExploreExchangeRow[]) => {
     rows,
     attempted: [],
     confirmed: [],
-    maxLeads: 16,
   })
   return { leads, drops: Object.fromEntries(drops) }
 }

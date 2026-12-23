@@ -16,10 +16,17 @@ import {
   type RefusedThenDoneInput,
 } from '../../kernel/index.ts'
 import type { HostVerifiedExchangeWitness } from '../../kernel/support/host-exchange-witness.ts'
-import { sealWitnessedWireExchange, type WitnessedWireExchange } from '../../kernel/wire-leaves.ts'
+import {
+  sealWitnessedWireExchange,
+  type WireHeadersLike,
+  type WitnessedWireExchange,
+} from '../../kernel/wire-leaves.ts'
+import type { KisCausalProofInput } from './kis-causal-capsule.ts'
 import type {
   KisCanary,
   KisCaptureMeta,
+  KisFact,
+  KisHeaderContractInput,
   KisKernelResult,
   KisPersona,
   KisSnapshotEnvelope,
@@ -374,4 +381,172 @@ export function evaluateScenarioSnapshot(
       : kernel.evaluateUniversalImpact({ oracle: r.family, input: r.input })
   const reasonCode = v.confirmed ? null : v.rejectedBy
   return { confirmed: v.confirmed, reasonCode, rejectedBy: reasonCode, reason: v.reason }
+}
+
+// ------------------------------------------------------------------------------------------------
+// Tier 2 fact view of a capsule whose kernel input is not exchange facts
+// ------------------------------------------------------------------------------------------------
+
+/** One sealed raw fact-ledger arm (a causal request's `ledger`, a refused-then-done `transcript`). */
+type KisRawLedgerFact =
+  | KisCausalProofInput['ledger'][number]
+  | RefusedThenDoneInput['transcript'][number]
+
+/**
+ * `path` + its decoded query record of a recorded `path?query` request line; `null` when a query name repeats (a
+ * record cannot carry both values: the fact stays out of the view, fail closed) or the line is no absolute path.
+ */
+function splitPathAndQuery(
+  raw: string,
+): { readonly path: string; readonly query?: Readonly<Record<string, string>> } | null {
+  const hash = raw.indexOf('#')
+  const line = hash === -1 ? raw : raw.slice(0, hash)
+  const at = line.indexOf('?')
+  const path = at === -1 ? line : line.slice(0, at)
+  if (!path.startsWith('/')) return null
+  if (at === -1 || at === line.length - 1) return { path }
+  const query = new Map<string, string>()
+  for (const [k, v] of new URLSearchParams(line.slice(at + 1))) {
+    if (query.has(k)) return null
+    query.set(k, v)
+  }
+  return { path, query: Object.fromEntries(query) }
+}
+
+/**
+ * A recorded wire header map as a single-value `HeaderBag`: a list value is combined with `, ` (RFC 9110 field
+ * combination), except a repeated singleton `Location` (an ambiguous redirect target), which is left out (fail closed).
+ */
+function headerBagOf(h: WireHeadersLike | null | undefined): Record<string, string> | undefined {
+  if (h === null || h === undefined) return undefined
+  const out = new Map<string, string>()
+  for (const [name, value] of Object.entries(h)) {
+    if (value === null || value === undefined) continue
+    if (typeof value === 'string') out.set(name, value)
+    else if (value.length === 1 || name.toLowerCase() !== 'location')
+      out.set(name, value.join(', '))
+  }
+  return Object.fromEntries(out)
+}
+
+const orderOf = (e: {
+  readonly sentOrder?: number | null
+  readonly doneOrder?: number | null
+}) => ({
+  ...(typeof e.sentOrder === 'number' ? { sentOrder: e.sentOrder } : {}),
+  ...(typeof e.doneOrder === 'number' ? { doneOrder: e.doneOrder } : {}),
+})
+
+/** A sealed raw ledger arm as a `KisFact` (`null`: no origin, status or absolute path recorded). */
+function rawLedgerFactOf(e: KisRawLedgerFact): KisFact | null {
+  const line = e.pathAndQuery ? splitPathAndQuery(e.pathAndQuery) : null
+  if (!e.origin || line === null || typeof e.status !== 'number') return null
+  const requestBody = e.requestBody ?? e.requestJson
+  return {
+    exchangeId: e.exchangeId,
+    seq: e.seq,
+    origin: e.origin,
+    method: e.method,
+    ...line,
+    ...(e.requestHeaders ? { requestHeaders: { ...e.requestHeaders } } : {}),
+    ...(requestBody !== undefined && requestBody !== null ? { requestBody } : {}),
+    status: e.status,
+    ...(e.responseHeaders ? { responseHeaders: { ...e.responseHeaders } } : {}),
+    ...(typeof e.responseBody === 'string' ? { responseBody: e.responseBody } : {}),
+    ...(e.responseJson !== undefined ? { responseJson: e.responseJson } : {}),
+    ...(e.responseBinary ? { responseBinary: { ...e.responseBinary } } : {}),
+    actorPersona: e.actorPersona || null,
+    actorTenant: e.tenant ?? null,
+    ...(e.role !== undefined ? { actorRole: e.role } : {}),
+    ...(e.wireAuthCustody !== undefined ? { wireAuthCustody: e.wireAuthCustody } : {}),
+    ...orderOf(e),
+  }
+}
+
+/** A persisted host-witnessed wire exchange as a `KisFact` (`null`: no status or absolute path recorded). */
+function wireExchangeFactOf(e: KisWireExchange): KisFact | null {
+  const line = splitPathAndQuery(e.path)
+  if (line === null || typeof e.status !== 'number') return null
+  const anonymous = e.principal === '' || e.principal === 'anonymous'
+  const requestHeaders = headerBagOf(e.requestHeaders)
+  const responseHeaders = headerBagOf(e.responseHeaders)
+  return {
+    exchangeId: e.hostWitness.signedExchangeId,
+    seq: e.seq,
+    origin: e.origin,
+    method: e.method,
+    ...line,
+    ...(requestHeaders ? { requestHeaders } : {}),
+    ...(typeof e.requestBody === 'string' ? { requestBody: e.requestBody } : {}),
+    status: e.status,
+    ...(responseHeaders ? { responseHeaders } : {}),
+    ...(typeof e.responseBody === 'string' ? { responseBody: e.responseBody } : {}),
+    // An absent truncation flag beside binary custody fails closed as a prefix.
+    ...(typeof e.responseBodyBase64 === 'string'
+      ? {
+          responseBinary: {
+            bodyBase64: e.responseBodyBase64,
+            truncated: e.responseBodyTruncated !== false,
+          },
+        }
+      : {}),
+    actorPersona: anonymous ? null : e.principal,
+    actorTenant: null,
+    ...(anonymous ? { isAnonymous: true } : {}),
+    ...(e.credentialFingerprint !== undefined
+      ? { credentialFingerprint: e.credentialFingerprint }
+      : {}),
+    ...(e.wireAuthCustody !== undefined ? { wireAuthCustody: e.wireAuthCustody } : {}),
+    ...orderOf(e),
+  }
+}
+
+/** First-seen per exchange id (kernel input order), unprojectable arms left out. */
+function factsOf<T>(arms: readonly T[], project: (arm: T) => KisFact | null): KisFact[] {
+  const out = new Map<string, KisFact>()
+  for (const arm of arms) {
+    const f = project(arm)
+    if (f !== null && !out.has(f.exchangeId)) out.set(f.exchangeId, f)
+  }
+  return [...out.values()]
+}
+
+/**
+ * The Tier 2 fact view (`facts`) of a capsule whose kernel input is not exchange facts, derived on read from the ONE
+ * persisted copy of each arm (a causal request's sealed ledger, a header-contract input's wire arms, a scenario's round
+ * transcript / conservation arms), so the wire selector, wire gate and case file read the probe the kernel judged.
+ * Never persisted (capture writes `facts: []`): two copies of one exchange would drift. `null`: an exchange-fact family
+ * (flow / tenancy / RBAC), whose `facts` ARE its kernel input.
+ */
+export function capsuleFactViewOf(s: {
+  readonly causal?: KisCausalProofInput
+  readonly headerContract?: KisHeaderContractInput
+  readonly scenario?: KisScenarioCapsule
+}): KisFact[] | null {
+  if (s.causal !== undefined) return factsOf(s.causal.ledger, rawLedgerFactOf)
+  if (s.headerContract !== undefined) return headerContractFactsOf(s.headerContract)
+  if (s.scenario !== undefined) return scenarioFactsOf(s.scenario)
+  return null
+}
+
+/** Every wire arm of a `header_contract` kernel input (witness ids). */
+function headerContractFactsOf(h: KisHeaderContractInput): KisFact[] {
+  const arms =
+    h.mode === 'cors_credentialed_read'
+      ? [h.victimRead, h.anonControl]
+      : [h.variantProbe, h.benignControl, ...h.transcript]
+  return factsOf(arms, wireExchangeFactOf)
+}
+
+/** A scenario capsule's raw round transcript, or every conservation wire arm. */
+function scenarioFactsOf(c: KisScenarioCapsule): KisFact[] {
+  switch (c.family) {
+    case 'same_tenant_refused_then_done':
+      return factsOf(c.input.transcript, rawLedgerFactOf)
+    case 'economic_conservation':
+      return factsOf(
+        [...conservationArms(c.input), ...(c.input.transcript ?? [])],
+        wireExchangeFactOf,
+      )
+  }
 }

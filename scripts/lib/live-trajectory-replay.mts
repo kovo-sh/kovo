@@ -5,7 +5,8 @@
  *   - Tier 1: the single KIS reader (`readKernelInputSnapshot`) + the pure kernel replay (`evaluateSnapshot`), exactly
  *     as `check-kis-flips.mts` does: confirmations + a reject-code histogram per app.
  *   - Tier 2: every replayed capsule, re-stamped with the CURRENT kernel outcome / reject code, goes through the
- *     production pre-close wire selector (`selectWireLeads`, bounded by the default `TIER2_JUDGED_BUDGET.maxCalls`):
+ *     production pre-close wire selector (`selectWireLeads`, uncapped; the default `TIER2_JUDGED_BUDGET.maxCalls`
+ *     bounds only the Judged pass):
  *     a kernel-confirmed capsule suppresses its operation exactly as a live Tier 1 finding does. The selector reads
  *     only sealed KIS capsule facts, so the report names `tier2WitnessSource: 'kis_facts'`.
  *   - Optional Tier 2 judge: admitted leads go through the production `runTier2JudgedPass` (case file from the
@@ -532,16 +533,16 @@ async function replayRun(run: RecordedRun, judge: JudgeConfig, m: ReplayMetrics)
     m.tier2Tapped++
     bump(rejects, code ?? 'unknown')
   }
-  const maxLeads = resolveTier2JudgedBudget({}).maxCalls
+  // Every admitted lead persists; the Judged pass argues at most `maxCalls` of them (the rest are its truncation).
+  const { maxCalls } = resolveTier2JudgedBudget({})
   const { leads, drops, refutingCapsules } = selectWireLeads({
     rows: sealed,
     confirmed: [],
-    maxLeads,
   })
   m.tier2Evaluated += sealed.filter(r => r.snapshot.outcome === 'rejected').length
   for (const [reason, n] of drops) bump(m.tier2DropReasons, reason, n)
   m.tier2Refuted += refutingCapsules
-  m.tier2Truncated += drops.get('tier2_budget_exhausted') ?? 0
+  m.tier2Truncated += Math.max(0, leads.length - maxCalls)
   for (const lead of leads) {
     m.tier2Admitted++
     bump(m.tier2AdmittedByReason, lead.reasonCode)

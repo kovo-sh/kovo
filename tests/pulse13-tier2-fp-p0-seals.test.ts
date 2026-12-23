@@ -34,7 +34,6 @@ import flashSpec, {
   PULSE13_OBSERVED_DENIALS,
   PULSE13_TIER2_ITEMS,
 } from '../scripts/flash-dx-evals/pulse13-tier2-fp-p0.mts'
-import { resolveTier2JudgedBudget } from '../src/server/run-safety-budgets.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import {
   runTier2JudgedPass,
@@ -121,7 +120,6 @@ async function passOf(
   const { leads } = selectWireLeads({
     rows: [{ id: item.id, snapshot }],
     confirmed: [],
-    maxLeads: resolveTier2JudgedBudget({}).maxCalls,
   })
   assert.equal(leads.length, 1, `${item.id}: admitted`)
   const briefs: AttorneyBrief[] = []

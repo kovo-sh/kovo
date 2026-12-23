@@ -33,7 +33,6 @@ import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
 import type { VerificationLead } from '../src/lead.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
-import { resolveTier2JudgedBudget } from '../src/server/run-safety-budgets.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import {
@@ -272,13 +271,11 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
       snapshots.set(row.id, snapshot)
     }
     const brokerRows = loopbackBrokerOriginRows(factLog)
-    const { maxCalls } = resolveTier2JudgedBudget({ runWorkload: zoo.routes.length })
-    const selection = accumulator.select([], maxCalls)
+    const selection = accumulator.select([])
     const explore = selectUnprovedExploreLeads({
       rows: brokerRows,
       attempted: accumulator.attemptedOperations(),
       confirmed: [],
-      maxLeads: maxCalls,
     })
     const leads = [...selection.leads, ...explore.leads].map(storedLeadOf)
     const denialsOf = observedDenialIndexOf({

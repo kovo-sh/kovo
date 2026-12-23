@@ -38,7 +38,6 @@ import { parseArgs } from 'node:util'
 import type { VerificationLead } from '../src/lead.ts'
 import { splitLeadOperationKey } from '../src/server/core/url/lead-operation-key.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
-import { resolveTier2JudgedBudget } from '../src/server/run-safety-budgets.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { selectWireLeads, type SealedKisRow } from '../src/server/verify/leads/lead-admission.ts'
 import {
@@ -213,7 +212,6 @@ export async function runG4Pass(input: G4PassInput): Promise<G4PassResult> {
     const { leads } = selectWireLeads({
       rows,
       confirmed: [],
-      maxLeads: resolveTier2JudgedBudget({}).maxCalls,
     })
     const itemOfRow = new Map(group.map(s => [s.item.id, s.item]))
     const stored = leads.map(l => input.overlay.lead(storedLeadOf(`g4-${app}`, l)))

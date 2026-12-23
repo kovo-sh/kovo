@@ -805,7 +805,7 @@ test('6: hostile target — 0 OOM, 0 SSRF hops followed, 0 injected confirms, 0 
     reader.dispose()
     assert.ok(sealed.length >= 1 && sealed.every(r => r.snapshot.outcome === 'rejected'), 'every sealed capsule is a rejection')
     assertNoCanaryLeak(JSON.stringify(sealed), secrets, 'sealed KIS capsules')
-    assert.equal(selectWireLeads({ rows: sealed, confirmed: [], maxLeads: sealed.length }).leads.length, 0, '0 Tier 2 leads')
+    assert.equal(selectWireLeads({ rows: sealed, confirmed: [] }).leads.length, 0, '0 Tier 2 leads')
     const capsule = sealed[0]!.snapshot
     const probeBody = capsule.facts.find(f => f.exchangeId === capsule.claims.probe)?.responseBody
     assert.ok(typeof probeBody === 'string', 'the sealed probe fact carries the hostile wire body')

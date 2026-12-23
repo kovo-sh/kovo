@@ -137,7 +137,7 @@ test('in-session: the selector keeps the opId in the saved key and #A never supp
   const kept = createConfirmedOperationLedger()
   kept.observe(ORIGIN, 'POST', ROTATE, DELETE)
   kept.observe(ORIGIN, 'POST', ROTATE)
-  const res = selectWireLeads({ rows: [gqlRow(CREATE)], confirmed: kept.operations(), maxLeads: 4 })
+  const res = selectWireLeads({ rows: [gqlRow(CREATE)], confirmed: kept.operations() })
   assert.equal(res.leads.length, 1, 'a different / missing opId does not suppress the lead')
   assert.equal(res.leads[0]!.operationKey, `POST ${ROTATE}#${CREATE}`)
 
@@ -146,7 +146,6 @@ test('in-session: the selector keeps the opId in the saved key and #A never supp
   const res2 = selectWireLeads({
     rows: [gqlRow(CREATE)],
     confirmed: same.operations(),
-    maxLeads: 4,
   })
   assert.equal(res2.leads.length, 0)
   assert.equal(res2.drops.get('operation_already_confirmed'), 1)

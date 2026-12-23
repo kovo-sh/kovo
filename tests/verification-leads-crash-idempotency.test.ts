@@ -4,8 +4,8 @@
  *      and reopened) loses nothing: the next settlement selects and persists the lead from the sealed row;
  *   2. replaying the same lead (a later session's settlement, or repeated upserts) yields 0 duplicate rows and leaves
  *      `attemptCount` unchanged; only a NEW attempt (new exchange id) bumps it;
- *   3. a refutation on the same operation (any family) suppresses the lead; the selection stays within the registered
- *      `TIER2_JUDGED_BUDGET.maxCalls`.
+ *   3. a refutation on the same operation (any family) suppresses the lead; every admitted lead persists, even past
+ *      `TIER2_JUDGED_BUDGET.maxCalls` (that budget bounds only the Judged pass's attorney calls).
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -118,12 +118,12 @@ test('a refutation on the operation (same oracle) suppresses its lead', async t 
   assert.equal(rawRows(storage, run.id).length, 0)
 })
 
-test('the selection stays within the registered TIER2_JUDGED_BUDGET.maxCalls', async t => {
+test('every admitted lead persists past TIER2_JUDGED_BUDGET.maxCalls (no pre-persistence cap)', async t => {
   const { storage, run } = await approvedRun(t, { [TIER2_JUDGED_BUDGET_ENV_KEYS.maxCalls]: '1' })
   const s = stripped()
   for (const path of [ROTATE, '/api/orgs/org-a/api-keys/revoke'])
     assert.ok(saveKernelInputSnapshot(storage, onPath(s, path), { runId: run.id }).saved)
   const res = settle({ storage, trace: createSeamTrace() }, run.id)
-  assert.deepEqual([res.evaluated, res.admitted, res.persisted], [2, 1, 1])
-  assert.equal(rawRows(storage, run.id).length, 1)
+  assert.deepEqual([res.evaluated, res.admitted, res.persisted], [2, 2, 2])
+  assert.equal(rawRows(storage, run.id).length, 2)
 })

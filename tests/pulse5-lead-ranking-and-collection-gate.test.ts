@@ -69,7 +69,6 @@ describe('distinct-object lead witnesses', () => {
     const { leads, drops } = selectWireLeads({
       rows: [PUBLIC_ROW, RESTRICTED_ROW, { ...PUBLIC_ROW, id: 'kis-public#replayed' }],
       confirmed: [],
-      maxLeads: 16,
     })
     assert.equal(leads.length, 1)
     assert.equal(leads[0]!.kisSnapshotId, 'kis-public')

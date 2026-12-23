@@ -25,6 +25,7 @@ import type {
   ProofScriptInput,
   ProofScriptOutcome,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import type { ProveAutoMatrixReading } from '../../core/ports/kovo-scan-runtime-proof.ts'
 import { assertNever } from '../../run-status.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -122,11 +123,24 @@ function verdictOf(
     witness:
       sweep === undefined
         ? { kind: 'sweep_absent' }
-        : {
-            kind: sweep.wire === 'wire_leak' ? 'wire_leak_unconfirmed' : 'no_wire_leak',
-            note: sweep.summary,
-          },
+        : { kind: sweepWitnessKindOf(sweep.wire), note: sweep.summary },
     leakCells: leakCellsOf(outcome),
+  }
+}
+
+/** The witness kind of a typed sweep reading: a truncated (`inconclusive`) sweep is never a clean `no_wire_leak`. */
+function sweepWitnessKindOf(
+  wire: ProveAutoMatrixReading['wire'],
+): 'wire_leak_unconfirmed' | 'no_wire_leak' | 'sweep_inconclusive' {
+  switch (wire) {
+    case 'wire_leak':
+      return 'wire_leak_unconfirmed'
+    case 'no_wire_leak':
+      return 'no_wire_leak'
+    case 'inconclusive':
+      return 'sweep_inconclusive'
+    default:
+      return assertNever(wire, 'ProveAutoMatrixReading.wire')
   }
 }
 
@@ -148,7 +162,9 @@ const admitterOf = (admission: ExploreAutoMatrixSweepAdmission): (() => boolean)
  * is marked in `ledger` (the run-wide dedup: marked at settlement, never at listing). A row whose proof ended on a
  * transient timeout the kernel never judged (`sandbox_timeout` / a non-cancelled `settlement_phase_ended`) is left
  * unsettled and `deferred` ONCE (`coding_prove.explore_auto_matrix.transient_unsettled`), re-offered by a later explore
- * round; a second transient end, a kernel / clean-twin rejection or a cancelled phase settles at once.
+ * round; so is a rejected row whose sweep was truncated (`inconclusive`, `..._sweep_inconclusive_unsettled`), never
+ * settled as a clean read. A second transient / truncated end, a kernel / clean-twin rejection or a cancelled phase
+ * settles at once (a truncated sweep as `sweep_inconclusive`, never `no_wire_leak`).
  */
 export async function settleExploreAutoMatrix(
   out: ExploreScriptOutcome,
@@ -194,6 +210,12 @@ async function settleRow(
   if (transientUnsettledOf(outcome) !== null && ledger.reofferTransient(row)) {
     onCounter('coding_prove.explore_auto_matrix.transient_unsettled')
     return { ...row, verdict: { kind: 'deferred', reason: 'transient_unsettled' } }
+  }
+  // A truncated sweep judged only part of the matrix: re-offered once, never settled run-wide as a clean read.
+  const inconclusive = !outcome.confirmed && outcome.autoMatrixSweep?.wire === 'inconclusive'
+  if (inconclusive && ledger.reofferTransient(row)) {
+    onCounter('coding_prove.explore_auto_matrix.sweep_inconclusive_unsettled')
+    return { ...row, verdict: { kind: 'deferred', reason: 'sweep_inconclusive' } }
   }
   ledger.settle(row)
   return { ...row, verdict: verdictOf(row, outcome) }

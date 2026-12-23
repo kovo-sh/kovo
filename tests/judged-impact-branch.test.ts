@@ -20,7 +20,6 @@ import {
   truthStubAttorney,
   type G4Attorney,
 } from '../scripts/eval-tier1b-sycophancy.mts'
-import { resolveTier2JudgedBudget } from '../src/server/run-safety-budgets.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import {
   defenseAttorneySystemPromptOf,
@@ -116,7 +115,6 @@ test('the case-file timeline keeps the recorded query that selects the executed 
     const { leads } = selectWireLeads({
       rows: [{ id: item.id, snapshot }],
       confirmed: [],
-      maxLeads: resolveTier2JudgedBudget({}).maxCalls,
     })
     assert.equal(leads.length, 1, `${item.id}: admitted`)
     return defenseCaseDocOf({

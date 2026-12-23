@@ -80,7 +80,7 @@ test('a fully sealed cross-principal 2xx + anon 401 capsule on a producer-less s
       id: 'kis-row-1',
       snapshot: { ...snap, outcome: 'rejected' as const, reasonCode, verdict },
     }
-    const { leads, drops } = selectWireLeads({ rows: [row], confirmed: [], maxLeads: 4 })
+    const { leads, drops } = selectWireLeads({ rows: [row], confirmed: [] })
     assert.equal(leads.length, 0, reasonCode)
     assert.equal(drops.get('reject_class_not_admissible'), 1, reasonCode)
   }
