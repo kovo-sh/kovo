@@ -493,7 +493,30 @@ const redactedForkReason = (reason: string): string =>
 /** `unavailable.reason` of a checkout is already redacted ({@link redactedForkReason}). */
 type ForkCheckout =
   | { readonly kind: 'forked'; readonly fork: ProveForkUniverse }
-  | { readonly kind: 'unavailable'; readonly reason: string }
+  | {
+      readonly kind: 'unavailable'
+      readonly reason: string
+      /** `unforkable`: the lab answered that it cannot fork; `failed`: a checkout broke, which proves nothing about it. */
+      readonly why: 'unforkable' | 'failed'
+    }
+
+/** The fork universes that served an isolated fork (run-scoped: an entry dies with its run's universe object). */
+const forkedUniverses = new WeakSet<ProveHostCore['forkUniverse']>()
+
+/**
+ * Whether the run's target can fork: it already did, or a trial checkout (disposed at once) serves one. Only the lab's
+ * own refusal says no; a failed or aborted checkout counts as forkable, so a live write it guards fails closed.
+ */
+export async function targetIsForkable(
+  core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin'>,
+  state: Pick<RoundState, 'signal' | 'clock'>,
+): Promise<boolean> {
+  if (forkedUniverses.has(core.forkUniverse)) return true
+  const trial = await checkoutFork(core, state)
+  if (trial.kind === 'unavailable') return trial.why === 'failed'
+  await disposeExploreFork(trial.fork, core.onCounter)
+  return true
+}
 
 /**
  * Check out one fresh fork of `S_0` (a failed launch is `unavailable` with its message, never a bare throw). The round
@@ -506,21 +529,24 @@ async function checkoutFork(
   state: Pick<RoundState, 'signal' | 'clock'>,
 ): Promise<ForkCheckout> {
   const universe = core.forkUniverse
-  if (universe.kind === 'unavailable') return universe
+  if (universe.kind === 'unavailable') return { ...universe, why: 'unforkable' }
   const signal = effectiveRoundSignal(state.signal)
   const release = state.clock.holdForForkWait()
   try {
     const outcome = await universe.port.fork(signal)
     if (outcome.kind !== 'forked')
-      return { kind: 'unavailable', reason: redactedForkReason(outcome.reason) }
+      return { kind: 'unavailable', reason: redactedForkReason(outcome.reason), why: 'unforkable' }
     const { fork } = outcome
     const isolated = new URL(fork.origin).origin !== new URL(core.targetOrigin).origin
     if (!isolated) await fork.dispose()
     assertInvariant(isolated, 'prove_fork.dial_isolated_from_live_target', { forkId: fork.forkId })
-    return isolated ? outcome : { kind: 'unavailable', reason: 'fork_dials_live_target' }
+    if (!isolated)
+      return { kind: 'unavailable', reason: 'fork_dials_live_target', why: 'unforkable' }
+    forkedUniverses.add(universe)
+    return outcome
   } catch (err) {
     if (err instanceof InvariantViolationError) throw err
-    return { kind: 'unavailable', reason: checkoutFailureReasonOf(err, signal) }
+    return { kind: 'unavailable', reason: checkoutFailureReasonOf(err, signal), why: 'failed' }
   } finally {
     const credit = release()
     if (credit.creditedMs > 0)
