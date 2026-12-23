@@ -20,6 +20,7 @@ import { decodeJwtPayload } from './auth-credential-codec.ts'
 import { refreshIntervalSecOf, resolveRefreshCadence } from './persona-refresh-flight.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway.ts'
 import type { MintedPersonaSession, ResolvedPersona } from '../custody/vault.ts'
+import type { PersonaSignIn } from '../custody/lab-sign-in-providers.ts'
 import type { PersonaLoginConfig } from '../../../domain.ts'
 import { firstPresentLocator, LOGIN_AFFORDANCES } from './login-affordances.ts'
 import {
@@ -84,8 +85,10 @@ function loginFieldSelector(declared: string | undefined, affordance: string): L
 }
 
 /**
- * Universal browser credential login through the persona's existing origin allowlist (the `authOrigins`
- * contract), with optional TOTP generation. Every navigation/subresource is origin-guarded and DNS-pinned.
+ * Universal browser credential login through the persona's origin allowlist plus the lab sign-in identity providers
+ * the host registered for it (`labSignIn`: navigate and submit only, never a credential origin), answering a one-time
+ * code step from the persona's TOTP seed or the provider's development test code. Every navigation/subresource is
+ * origin-guarded and DNS-pinned.
  * Without a configured `loginUrl` the login page is the app root (`<targetOrigin>/`): an app signing in elsewhere
  * sets `loginUrl` (`kovo persona add --login-url`); Kovo never guesses sign-in paths.
  */
@@ -97,6 +100,7 @@ export async function browserLoginStrategy(
   password: string,
   targetOrigin: string,
   plaintext: CredentialPlaintextGrant,
+  labSignIn: PersonaSignIn,
   signal?: AbortSignal,
   tenantId?: string | null,
   persist = true,
@@ -108,7 +112,6 @@ export async function browserLoginStrategy(
       : new PersonaAuthError('AUTH_FAILED', 'Browser login aborted.')
   }
   const ext = config as PersonaLoginConfig & {
-    authOrigins?: string[]
     totpSeed?: string
     headers?: Record<string, string>
     postLoginUrl?: string
@@ -120,14 +123,13 @@ export async function browserLoginStrategy(
     'Browser login URL',
     { requireResolution: false },
   )
-  // `authOrigins` are the existing allowlisted origins (target + IdP); a runtime extra list is
-  // only honoured when every entry is already inside that allowlist (the `form_login` policy).
+  // The persona's own origins carry its credentials; the host-registered lab sign-in providers are auth-only.
   const policy = resolveAuthOriginPolicy({
     profile: 'form_login',
     targetUrl: loginTarget.url,
     allowlist: persona.originAllowlist,
     allowLocalLab: plaintext === 'local_lab',
-    idpOrigins: Array.isArray(ext.authOrigins) ? ext.authOrigins : [],
+    idpOrigins: labSignIn.idpOrigins,
     scopePolicy: undefined,
     custodyManifest: undefined,
   })
@@ -143,7 +145,7 @@ export async function browserLoginStrategy(
       normalizeHostname(loginTarget.url.hostname),
       normalizeHostname(new URL(targetOrigin).hostname),
       ...allowedHostnames(persona.originAllowlist),
-      ...[...policy.personaOrigins].map(origin => {
+      ...[...policy.personaOrigins, ...policy.idpOrigins].map(origin => {
         try {
           return normalizeHostname(new URL(origin).hostname)
         } catch {
@@ -269,12 +271,16 @@ export async function browserLoginStrategy(
     }
 
     await page.waitForTimeout(800)
-    // TOTP challenge (only when the IdP actually presents a code field).
+    // One-time-code challenge (only when the IdP actually presents a code field): the persona's TOTP seed, else the
+    // development test code a registered lab sign-in provider accepts for this persona's test address.
     if (await otpVisible(page)) {
-      if (!totpSeed) {
+      const code = totpSeed
+        ? generateTotp(totpSeed)
+        : labSignIn.emailCode.kind === 'vendor_test_code' ? labSignIn.emailCode.code : null
+      if (code === null) {
         throw new PersonaAuthError('MFA_REQUIRED', deps.mfaAbortMessage(email))
       }
-      await page.locator(OTP_INPUT).first().fill(generateTotp(totpSeed), { timeout: 5_000 })
+      await page.locator(OTP_INPUT).first().fill(code, { timeout: 5_000 })
       await submit(page, OTP_INPUT)
       await page.waitForTimeout(800)
     }

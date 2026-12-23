@@ -53,7 +53,7 @@ import {
 import { planBaseImages, stageBaseImages } from './lab-base-images.mjs'
 import { diagnoseBuilder, removeLabBuilder, startLabBuild, stopLabBuild } from './lab-build.mjs'
 import { planTransparentMode, removeLabCa } from './lab-ca.mjs'
-import { KOVO_CLERK_KEYS, labClerkWiring, prepareLabClerk } from './lab-clerk.mjs'
+import { clerkSignIn, KOVO_CLERK_KEYS, labClerkWiring, prepareLabClerk, registerLabSignIn } from './lab-clerk.mjs'
 import { labVolumes, mountedVolumes } from './lab-down-volumes.mjs'
 import { planLabSubnets, readHostRoutes } from './lab-dns.mjs'
 import { probeEmulateCredentials } from './lab-emulate.mjs'
@@ -684,6 +684,12 @@ async function bootLab(ctx, input, secrets, egress) {
   const knownId = readLabRecord(input.home, project)?.projectId ?? input.knownProjectId
   const registered = await registerLabProject(input.rpc, knownId, origin, basename(repoDir))
   if (registered.kind === 'failed') return failed('register', 'kovo', [], registered.reason)
+  // The lab's Clerk Frontend API is the project's sign-in provider: personas sign in there, Kovo never scans it.
+  const signIn = clerkSignIn(clerk)
+  if (signIn !== null) {
+    const provider = await registerLabSignIn(input.rpc, registered.projectId, signIn)
+    if (provider.kind === 'failed') return failed('register', 'kovo', [], redactText(provider.reason))
+  }
   const restore = { args: base, override, service, network: network.name, alias, root: input.labRoot, composeFile: shown }
   writeLabRecord(input.home, project, { projectId: registered.projectId, origin, restore, hostPorts: [] })
   const copied = await copyRepo(ctx, engine, kovo.id, repoDir, registered.projectId)

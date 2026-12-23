@@ -31,6 +31,7 @@ import { loginHeaderTemplates, resolveLoginPersonaExtraHeaders, withLoginEmailCa
 import * as lifecycleFile from './persona-lifecycle-sidecar.ts'
 import * as principalFile from './persona-principal-sidecar.ts'
 import { assertOriginsWithinProjectScope } from './vault-scope-anchors.ts'
+import { withAdmittedSignInOrigins } from './lab-sign-in-providers.ts'
 import { registerRunDisposer } from '../../run-disposers.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
 import type { PersonaRow, PersonaRowInsert } from '../../core/ports/storage-boundary-ports.ts'
@@ -147,6 +148,10 @@ export function createProjectPersona(
         storedLoginConfig = {
           ...restLoginConfig,
           ...(email ? { email } : {}),
+        }
+        // Sign-in identity providers come only from the lab's registered vendor state (`lab-sign-in-providers.ts`).
+        if (!isImported) {
+          storedLoginConfig = withAdmittedSignInOrigins(storage, project.id, storedLoginConfig, input.loginConfig.idpOrigins)
         }
         canaryMarkers = withLoginEmailCanary(storage, input.handle, canaryMarkers, email)
         const payload: LoginCredentialFilePayload = {
@@ -318,6 +323,10 @@ export function updateProjectPersona(storage: Store, input: z.output<typeof upda
         }
       } else {
         storedLoginConfig = mergeEditedLoginConfig(mergeBase, input.loginConfig)
+        if (!nextIsImported) {
+          const requested = input.loginConfig.idpOrigins ?? undefined
+          storedLoginConfig = withAdmittedSignInOrigins(storage, input.projectId, storedLoginConfig, requested)
+        }
         const email = storedLoginConfig.email?.trim() ?? ''
         if (!nextIsImported && !email) {
           throw new Error('Email and login configuration are required for Email + Password personas.')

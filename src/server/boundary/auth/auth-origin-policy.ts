@@ -488,22 +488,26 @@ function headlessRefreshPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPoli
 // ---------------------------------------------------------------------------
 
 /**
- * Form/OIDC login browser: `idpOrigins` is the runtime `authOrigins` extra list, honoured only for entries already
- * inside the persona allowlist scope. Exact origins (allowlist + login origin + in-scope extras) are reachable with
- * any method; other in-scope origins (the allowlist + login origin scope) only read-only; plaintext only exactly.
+ * Form/OIDC login browser: exact origins (allowlist + login origin) are reachable with any method; other in-scope
+ * origins (the allowlist + login origin scope) only read-only; plaintext only exactly. `idpOrigins` are the lab sign-in
+ * identity providers the host registered for the persona (`lab-sign-in-providers.ts`): HTTPS only, any method (the
+ * sign-in widget navigates and submits there), and never an exact credential origin (no cookie, storage or bearer
+ * capture, no lab plaintext grant).
  */
 function formLoginPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPolicy {
   const { allowlist } = p
   const loginOrigin = p.targetUrl.origin
-  const authOrigins = [
-    ...new Set([...allowlistOrigins(allowlist), loginOrigin, ...(p.idpOrigins ?? [])]),
-  ].filter(origin => origin === loginOrigin || isOriginInScope(origin, allowlist))
-  const exact = new Set<string>([...authOrigins, loginOrigin])
+  const exact = new Set<string>([...allowlistOrigins(allowlist), loginOrigin])
+  const signInProviders = new Set<string>()
+  for (const entry of p.idpOrigins ?? []) {
+    const normalized = validateAndNormalizeOriginEntry(entry, false, 'idpOrigins', true)
+    if (normalized && !exact.has(normalized)) signInProviders.add(normalized)
+  }
   const lab = { allowLocalLab: p.allowLocalLab, isExactAllowlisted: (o: string) => exact.has(o) }
   const subresourceScope = Object.freeze([...allowlist, loginOrigin])
   const loopbackHosts = new Set<string>()
   const ports = new Set<number>([443])
-  for (const origin of exact) {
+  for (const origin of [...exact, ...signInProviders]) {
     if (!URL.canParse(origin)) continue
     const parsed = new URL(origin)
     const host = normalizeHostname(parsed.hostname)
@@ -512,6 +516,7 @@ function formLoginPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPolicy {
     if (isValidPort(port)) ports.add(port)
   }
   const evaluateEgress = ({ origin, method, url }: AuthEgressRequest): EgressVerdict => {
+    if (signInProviders.has(origin) && url.protocol === 'https:') return ALLOWED
     const exactAllowed = exact.has(origin)
     if (method === 'CONNECT') {
       if (exactAllowed || isOriginInScope(origin, subresourceScope)) return ALLOWED
@@ -537,9 +542,7 @@ function formLoginPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPolicy {
     profile: 'form_login' as const,
     targetOrigins: subresourceScope,
     personaOrigins: exact,
-    idpOrigins: new Set(
-      authOrigins.filter(origin => !allowlistOrigins(allowlist).includes(origin)),
-    ),
+    idpOrigins: signInProviders,
     allowLocalLab: p.allowLocalLab,
     scopePolicy: p.scopePolicy,
     custodyManifest: undefined,

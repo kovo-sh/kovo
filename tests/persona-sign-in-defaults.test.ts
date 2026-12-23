@@ -34,6 +34,7 @@ test('without a configured login URL the browser login opens the app root', asyn
     },
   } as unknown as PersonaAuthStrategyDeps
   const persona = { id: 'p1', originAllowlist: [ORIGIN] } as unknown as ResolvedPersona
+  const NO_SIGN_IN = { idpOrigins: [], emailCode: { kind: 'none' } } as const
   for (const [config, want] of [
     [{ adapter: 'browser_session', email: 'ada@app-a.test' }, `${ORIGIN}/`],
     [
@@ -42,7 +43,7 @@ test('without a configured login URL the browser login opens the app root', asyn
     ],
   ] as const) {
     await assert.rejects(
-      browserLoginStrategy(deps, persona, config, 'ada@app-a.test', PASSWORD, ORIGIN, 'local_lab'),
+      browserLoginStrategy(deps, persona, config, 'ada@app-a.test', PASSWORD, ORIGIN, 'local_lab', NO_SIGN_IN),
       /stop after the login URL is chosen/,
     )
     assert.equal(opened.at(-1), want)

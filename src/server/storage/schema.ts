@@ -4,7 +4,7 @@ import type {
   ApprovalLeaseScope, ApprovalPolicy, ApprovedEndpointPattern, AssessmentCheckId, BenchmarkFunnel, BoardAuthorRole, BoardMemberRole, BoardMemberState,
   BoardMessageKind, CallerCompatibility, Candidate, CapabilityTier, CheckCoverage,
   CodeLocation, DnsSource, DynamicRetestVerdict, EndpointSource, EvidenceSummary, FailureTaxonomyBucket, Finding, InlineVerifyFeedback, LabConfig,
-  OwaspCategory, ParamLocation, PatchProposalStatus, PersonaAuthKind, PersonaLoginConfig, PersonaPrivilege, Phase,
+  LabSignInProvider, OwaspCategory, ParamLocation, PatchProposalStatus, PersonaAuthKind, PersonaLoginConfig, PersonaPrivilege, Phase,
   PreparedObservation, ProviderProtocol, ReportBody, ReviewPlan, RoleAffinity, RunStatus, SecondOrderCanaryStatus, SpecialistProfile, ThinkingLevel, ThreatModelSummary,
   VerificationTier, WorkerPhase, WorkerStatus,
 } from '../../domain.ts'
@@ -77,6 +77,8 @@ export const projects = sqliteTable('projects', {
   defaultScope: text('default_scope', { mode: 'json' }).$type<string[]>().notNull(),
   labConfig: text('lab_config', { mode: 'json' }).$type<LabConfig | null>(),
   sandboxWriteAllowlist: text('sandbox_write_allowlist', { mode: 'json' }).$type<ApprovedEndpointPattern[]>().default([]).notNull(),
+  /** Lab sign-in identity providers `kovo lab boot` registered (`domain/lab-sign-in.ts`). */
+  labSignInProviders: text('lab_sign_in_providers', { mode: 'json' }).$type<LabSignInProvider[]>().default([]).notNull(),
   createdAt: integer('created_at').notNull(),
 }, table => [index('projects_tenant').on(table.tenantId)])
 

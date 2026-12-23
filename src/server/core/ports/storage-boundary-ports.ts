@@ -14,7 +14,7 @@
  *   their concrete types, so ports hand back the exact class (`OobRelay`, `Store`) with no casts and
  *   no type-level import from the consuming layer.
  */
-import type { PersonaAuthKind, PersonaLoginConfig, PersonaPrivilege } from '../../../domain.ts'
+import type { LabSignInProvider, PersonaAuthKind, PersonaLoginConfig, PersonaPrivilege } from '../../../domain.ts'
 import { defineLatePort } from './late-port.ts'
 
 /**
@@ -98,6 +98,10 @@ export interface BoundaryRowsPort {
   updateProjectPersona(projectId: string, personaId: string, patch: Partial<PersonaRowInsert>): void
   deletePersona(personaId: string): void
   listProjectPersonaRows(projectId: string): PersonaRow[]
+  /** The lab sign-in identity providers `kovo lab boot` registered for the project (`domain/lab-sign-in.ts`). */
+  projectLabSignInProviders(projectId: string): LabSignInProvider[]
+  /** Replace the project's lab sign-in identity providers (one per vendor; the caller admitted every entry). */
+  setProjectLabSignInProviders(projectId: string, providers: readonly LabSignInProvider[]): void
   /** `(origin, thirdParty)` for every asset of the project. */
   projectAssetOrigins(projectId: string): Array<{ origin: string; thirdParty: boolean }>
   /** `runId` when it belongs to the project in this workspace, else `null`. */

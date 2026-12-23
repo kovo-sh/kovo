@@ -19,6 +19,7 @@ import type { ScopeEvaluator } from '../../core/scope/spi.ts'
 import type { CustodyVault } from '../custody/spi.ts'
 import type { BrowserSessionLoginConfig, ResolvedPersona } from '../custody/vault.ts'
 import type { BrowserLivenessCalibration } from '../custody/vault-types.ts'
+import type { PersonaSignIn } from '../custody/lab-sign-in-providers.ts'
 import type { EgressBoundary } from '../egress/spi.ts'
 import type { AuthenticateResult } from './persona-auth.ts'
 import type { CredentialPlaintextGrant } from './persona-auth-types.ts'
@@ -41,6 +42,8 @@ export interface CredentialAuthRequest {
   readonly targetOrigin: string
   /** `local_lab` only for a local-lab project on a lab-enabled server (see `CredentialPlaintextGrant`). */
   readonly plaintext: CredentialPlaintextGrant
+  /** The lab's registered sign-in identity providers for this persona (`lab-sign-in-providers.ts`). */
+  readonly signIn: PersonaSignIn
   readonly signal?: AbortSignal | undefined
   readonly tenantId: string | null
   readonly persist: boolean
