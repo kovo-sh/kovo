@@ -588,8 +588,10 @@ const appliesTo = (mutate: (s: FuzzSubject) => { applied: boolean }) =>
 
 describe('R3-05 P0 mutators (meta-test against mock kernels)', () => {
   test('22 Family A–L shape mutators register (27 -> 49, + 12 Family M -> 61) with distinct names', () => {
-    assert.equal(R305.length, 22)
-    assert.equal(CLEAN_TWIN_MUTATORS.length, 27 + 22 + 12 + 4 + 1 + 1 + 1 + 1 + 1 + 1 + 1)
+    const names = (ms: readonly { readonly name: MutatorName }[]) => new Set(ms.map(m => m.name))
+    assert.equal(names(R305).size, 22)
+    assert.equal(names(CLEAN_TWIN_MUTATORS).size, 27 + 22 + 12 + 4 + 1 + 1 + 1 + 1 + 1 + 1 + 1)
+    assert.deepEqual(R305, SHAPE_POINTS, 'every parameter point is its own registry entry')
     assert.deepEqual(
       [...new Set(SHAPE_POINTS.map(v => v.name))].sort(),
       Object.keys(SIGNALS).sort(),
@@ -641,11 +643,16 @@ describe('R3-05 P0 mutators (meta-test against mock kernels)', () => {
   })
   test('a kernel blind to one signal is caught by exactly that mutator on exactly its fixtures', () => {
     assert.deepEqual(fuzzCleanTwins(fixtures, mockKernel(NONE), R305).counterexamples, [])
-    for (const m of R305) {
-      const report = fuzzCleanTwins(fixtures, mockKernel(new Set([m.name])), R305)
+    for (const name of new Set(R305.map(m => m.name))) {
+      const report = fuzzCleanTwins(fixtures, mockKernel(new Set([name])), R305)
+      const points = R305.filter(m => m.name === name)
       assert.deepEqual(
-        report.counterexamples.map(c => [c.fixture, c.mutator]),
-        appliesTo(m.mutate).map(f => [f, m.name]),
+        report.counterexamples.map(c => [c.fixture, c.mutator, c.variant]),
+        fixtures.flatMap(f =>
+          points
+            .filter(m => m.mutate(f.subject).applied)
+            .map(m => [f.fixture, name, m.variant] as const),
+        ),
       )
     }
   })
@@ -715,7 +722,7 @@ describe('TP-to-clean-twin monotonicity sweep', () => {
     // nor a `mixed_op_race` input (the codec-envelope Family C mutator runs on the real kernel over the corpus race TP in
     // protocol-state-mixed-race-codec-refusal-credit.test.ts).
     assert.deepEqual(
-      R305.map(m => m.name).filter(n => !reached.has(n)),
+      [...new Set(R305.map(m => m.name))].filter(n => !reached.has(n)),
       [
         'swapRevocationEffectArmToWriteOrSibling',
         'splitQueryDiffFalseArmsOffSlot',

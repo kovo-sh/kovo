@@ -22,12 +22,17 @@
  * `tenancyPin` sealing a `db_create_span`) seeds the DB-create sub-cube (`clean-twin-model-dbcreate.mts`): every variant
  * of the 12 Family M arms (`clean-twin-mutators-dbrow.mts`) alone and stacked in pairs, each one realized.
  *
+ * Both modes also run the constructive bounded model checker (`clean-twin-bmc.mts`, one pool job per family of
+ * `WAVE0_BMC_FAMILIES`): whole multi-exchange rounds built from scratch, never from a corpus seed. A confirming clean
+ * twin prints its shrunk witness (`CLEAN_TWIN_FP {"bmc": ...}`) and the ready-to-drop corpus pin files (`BMC_PIN`).
+ *
  * Exit 0: every applied mutant and every realized must-reject model cell rejected (0 FP), at least one mutator applied.
  * Exit 1: a mutant confirmed; stderr carries each exact `{ fixture, mutator, confirmed: true }` counterexample, and
  * each confirming model cell as its auto-shrunk minimal `{ model: witness }` JSON (both on `CLEAN_TWIN_FP` lines).
  * Exit 2: usage / fixture-load / unscoreable twin-cell error, or a vacuous run: zero applied mutants overall or on
  * the twin-cell scenario seeds, or a model / DB-frame / lifecycle lane that realized nothing (or left an axis value
- * or invariant unrealized where one is required); see `settleFuzzerRun`.
+ * or invariant unrealized where one is required), or a BMC family that checked nothing, left a cell unrealized, lost a
+ * paired positive witness or a declared reject guard, or was turned away by a harness-misuse code; see `settleFuzzerRun`.
  * Exit 75 (`POOL_FAULT_EXIT`, = INFRA_FAULT_EXIT): a pool worker crashed or exited without a report — no verdict,
  * never a blame (a job that threw inside a worker is a deterministic fault instead: exit 2).
  *
@@ -38,7 +43,7 @@
  *
  * Flags: `--input <path>` (KIS snapshot or `{ oracle, vulnerable: { input } }` case JSON), `--no-scenarios` (only
  * `--input` subjects: no scenario, corpus or model seeds), `--fast` (corpus seeds + model checker, no twin cells),
- * `--json` (full report on stdout), `--worlds <N>` (seeded property worlds over the corpus seeds, default 10000, 0 =
+ * `--deep` (the BMC families' full product instead of their fast tier), `--json` (full report on stdout), `--worlds <N>` (seeded property worlds over the corpus seeds, default 10000, 0 =
  * off; `clean-twin-property-fuzzer.mts`: 1–3 stacked mutators per world on a `worker_threads` pool, each confirming
  * world a `CLEAN_TWIN_FP {"property": ...}` line with its greedy-shrunk chain), `--seed <uint32>` (the worlds' stream).
  */
@@ -52,6 +57,14 @@ import {
   loadAllCorpusSeeds,
   modelSeedsOf,
 } from './lib/clean-twin-corpus-seeds.mts'
+import { WAVE0_BMC_FAMILIES } from './lib/clean-twin-bmc-auth.mts'
+import {
+  bmcSuiteReportOf,
+  type BmcCounterexample,
+  type BmcSuiteReport,
+  type BmcTier,
+} from './lib/clean-twin-bmc.mts'
+import { bmcOuterSignatureOf, formatBmcCorpusPin } from './lib/clean-twin-bmc-pin.mts'
 import { evaluateFuzzSubject, runFuzzShards } from './lib/clean-twin-fuzz-shards.mts'
 import { modelCheckDbCreate, type DbCreateCubeReport } from './lib/clean-twin-model-dbcreate.mts'
 import { runModelShards } from './lib/clean-twin-model-shards.mts'
@@ -84,6 +97,7 @@ interface Args {
   readonly scenarios: boolean
   readonly fast: boolean
   readonly json: boolean
+  readonly bmcTier: BmcTier
   /** Seeded property worlds over the corpus seeds (0 = lane off). */
   readonly worlds: number
   readonly seed: number
@@ -106,6 +120,7 @@ function parseArgs(argv: readonly string[]): Args {
   let scenarios = true
   let json = false
   let fast = false
+  let bmcTier: BmcTier = 'fast'
   let worlds = PRE_ENQUEUE_WORLDS
   let seed = WORLD_STREAM_SEED
   for (let i = 0; i < argv.length; i++) {
@@ -117,12 +132,14 @@ function parseArgs(argv: readonly string[]): Args {
     } else if (a === '--no-scenarios') scenarios = false
     else if (a === '--json') json = true
     else if (a === '--fast') fast = true
+    else if (a === '--deep') bmcTier = 'deep'
     else if (a === '--worlds') worlds = intFlag(a, argv[++i], Number.MAX_SAFE_INTEGER)
     else if (a === '--seed') seed = intFlag(a, argv[++i], 0xffffffff)
     else throw new Error(`unknown argument ${a}`)
   }
+  if (bmcTier === 'deep' && !scenarios) throw new Error('--deep and --no-scenarios are exclusive')
   if (fast && !scenarios) throw new Error('--fast and --no-scenarios are exclusive')
-  return { inputs, scenarios, fast, json, worlds, seed }
+  return { inputs, scenarios, fast, json, bmcTier, worlds, seed }
 }
 
 const isRec = (v: unknown): v is Record<string, unknown> =>
@@ -213,6 +230,14 @@ export async function main(
   }
 }
 
+/** Every BMC family on `pool`, one job each, merged in registry order. */
+async function runBmcLane(pool: CleanTwinPool, tier: BmcTier): Promise<BmcSuiteReport> {
+  const shards = await Promise.all(
+    WAVE0_BMC_FAMILIES.map(f => pool.submit({ kind: 'bmc', family: f.id, tier })),
+  )
+  return bmcSuiteReportOf(shards.flatMap(s => s.families))
+}
+
 /** The lanes of one run on `pool`, settled in a fixed order; resolves to the process exit code. */
 async function runLanes(
   args: Args,
@@ -229,6 +254,7 @@ async function runLanes(
   let modelRun: Promise<ModelReport> | null = null
   let tierBRun: Promise<TierBReport> | null = null
   let worlds: Promise<PropertyReport> | null = null
+  let bmcRun: Promise<BmcSuiteReport> | null = null
   let scenarioSeeds: readonly string[] | null = null
   try {
     fixtures = inputFixtures(args)
@@ -237,15 +263,17 @@ async function runLanes(
       // The model check goes first, one job per seed, so its shards spread over the workers ahead of the world chunks.
       modelRun = runModelShards(pool, modelSeedsOf(corpus.causal))
       tierBRun = runTierBShards(pool, modelSeedsOf(corpus.causal))
+      bmcRun = runBmcLane(pool, args.bmcTier)
       // The world tables are computed here, on this thread, while the model check's workers start up.
       worlds =
         args.worlds > 0
           ? runPropertyWorlds(pool, corpus.causal, { worlds: args.worlds, seed: args.seed })
           : null
-      // Both awaited below; marked handled so an exit-2 throw first never also reports them unhandled.
+      // All awaited below; marked handled so an exit-2 throw first never also reports them unhandled.
       modelRun.catch(() => undefined)
       tierBRun.catch(() => undefined)
       worlds?.catch(() => undefined)
+      bmcRun.catch(() => undefined)
       dbFrame = modelCheckDbFrame(dbFrameSeeds(), DB_FRAME_EVALUATORS)
       lifecycle = checkLifecycleInvariants(corpus.lifecycle)
       dbCreate = modelCheckDbCreate(corpus.dbCreate, evaluateFuzzSubject)
@@ -261,23 +289,26 @@ async function runLanes(
     io.stderr(`kernel-clean-twin-fuzzer: ${err instanceof Error ? err.message : String(err)}\n`)
     return 2
   }
-  const [fuzzEnd, modelEnd, worldsEnd, tierBEnd] = await Promise.allSettled([
+  const [fuzzEnd, modelEnd, worldsEnd, tierBEnd, bmcEnd] = await Promise.allSettled([
     runFuzzShards(pool, fixtures),
     modelRun,
     worlds,
     tierBRun,
+    bmcRun,
   ])
   if (
     fuzzEnd.status === 'rejected' ||
     modelEnd.status === 'rejected' ||
     worldsEnd.status === 'rejected' ||
-    tierBEnd.status === 'rejected'
+    tierBEnd.status === 'rejected' ||
+    bmcEnd.status === 'rejected'
   ) {
     const failures = [
       { lane: 'fuzz', end: fuzzEnd },
       { lane: 'model check', end: modelEnd },
       { lane: 'tier-b axioms', end: tierBEnd },
       { lane: 'property worlds', end: worldsEnd },
+      { lane: 'bmc', end: bmcEnd },
     ].flatMap(({ lane, end }) => (end.status === 'rejected' ? [{ lane, err: end.reason }] : []))
     // A job that threw is a deterministic harness / fixture fault (exit 2), exactly as when the lane ran on this
     // thread; a dead pool worker (one that cannot start or exits without a report) is an infra fault that names no
@@ -299,6 +330,7 @@ async function runLanes(
       report,
       model: modelEnd.value,
       tierB: tierBEnd.value,
+      bmc: bmcEnd.value,
       dbFrame,
       lifecycle,
       dbCreate,
@@ -317,6 +349,8 @@ export interface FuzzerRun {
   readonly model: ModelReport | null
   /** Tier-B kernel-axiom check over the model seeds' refused one-axis cells (`clean-twin-tierb-axioms.mts`). */
   readonly tierB: TierBReport | null
+  /** The constructive bounded model checker (`null`: `--no-scenarios`). */
+  readonly bmc: BmcSuiteReport | null
   readonly dbFrame: DbFrameReport | null
   readonly lifecycle: LifecycleReport | null
   /** The DB-create sub-cube over the corpus DB-plane owner-create seeds (`null`: `--no-scenarios`). */
@@ -329,20 +363,45 @@ export interface FuzzerRun {
   readonly json: boolean
 }
 
+/** Why a BMC run proves nothing (`null`: every family is exercised, paired and guard-covered). */
+function bmcVacuity(bmc: BmcSuiteReport): string | null {
+  const idle = bmc.families.filter(f => f.checked === 0).map(f => f.family)
+  if (bmc.checked === 0 || idle.length > 0) return `0 checked clean twins [${idle.join(',')}]`
+  if (bmc.unrealizedCells.length > 0) return `unrealized cell(s) [${bmc.unrealizedCells.join(',')}]`
+  if (bmc.positiveWitnessesConfirmed < bmc.positiveWitnessesExpected)
+    return `${bmc.positiveWitnessesConfirmed} of ${bmc.positiveWitnessesExpected} paired positive witness(es) confirmed`
+  if (bmc.missingRejectGuards.length > 0)
+    return `uncovered reject guard(s) [${bmc.missingRejectGuards.join(',')}]`
+  return bmc.vacuousRejects > 0
+    ? `${bmc.vacuousRejects} clean twin(s) rejected before any guard judged them`
+    : null
+}
+
+/** The corpus pin of one counterexample: a fixed kernel rejects the witness by the guard its own facts name. */
+function bmcPinFiles({ shrunk, positiveTwin }: BmcCounterexample) {
+  const { family, expectedCleanTwin: expected } = shrunk
+  return formatBmcCorpusPin({
+    witness: shrunk,
+    fixedVerdict: { confirmed: false, family, rejectCode: expected.guard, detail: expected.why },
+    positiveTwin,
+    outerSignature: bmcOuterSignatureOf(family),
+  })
+}
+
 /**
  * The run's exit code (0 OK, 1 FP / stale pin, 2 vacuous) plus its report lines. A lane that ran but exercised
  * nothing is vacuous, never OK: the model check with 0 realized must-reject cells, the DB frame sub-cube with 0
  * realized cells or an axis value no seed realized, the lifecycle lane with 0 checked invariants or an invariant no
- * seed realized, the DB-create sub-cube with 0 seeds, 0 realized cells or a Family M variant no seed realized alone, a
+ * seed realized, a BMC run with a gap (`bmcVacuity`), the DB-create sub-cube with 0 seeds, 0 realized cells or a Family M variant no seed realized alone, a
  * full run whose
  * twin-cell scenario lane applied 0 mutants (corpus seeds alone never stand in for it), and a fuzz with 0 applied
  * mutants. Every skipped baseline of every lane is reported.
  */
 export function settleFuzzerRun(run: FuzzerRun, io: FuzzerIo): number {
-  const { report, model, tierB, dbFrame, lifecycle, dbCreate, property, elapsedMs: ms } = run
+  const { report, model, tierB, bmc, dbFrame, lifecycle, dbCreate, property, elapsedMs: ms } = run
   if (run.json)
     io.stdout(
-      `${JSON.stringify({ ...report, modelCheck: model, tierB, dbFrame, lifecycle, dbCreate, property, elapsedMs: ms }, null, 2)}\n`,
+      `${JSON.stringify({ ...report, modelCheck: model, tierB, bmc, dbFrame, lifecycle, dbCreate, property, elapsedMs: ms }, null, 2)}\n`,
     )
   for (const b of report.skippedBaselines)
     io.stderr(
@@ -369,6 +428,7 @@ export function settleFuzzerRun(run: FuzzerRun, io: FuzzerIo): number {
   const witnesses = [
     ...(model?.counterexamples ?? []).map(w => ({ model: w })),
     ...(tierB?.counterexamples ?? []).map(w => ({ tierB: w })),
+    ...(bmc?.counterexamples ?? []).map(w => ({ bmc: w })),
     ...(dbFrame?.counterexamples ?? []).map(w => ({ dbFrame: w })),
     ...(lifecycle?.counterexamples ?? []).map(w => ({ lifecycle: w })),
     ...(dbCreate?.counterexamples ?? []).map(w => ({ dbCreate: w })),
@@ -379,6 +439,8 @@ export function settleFuzzerRun(run: FuzzerRun, io: FuzzerIo): number {
   if (report.counterexamples.length > 0 || witnesses.length > 0) {
     for (const c of report.counterexamples) io.stderr(`CLEAN_TWIN_FP ${JSON.stringify(c)}\n`)
     for (const w of witnesses) io.stderr(`CLEAN_TWIN_FP ${JSON.stringify(w)}\n`)
+    for (const c of bmc?.counterexamples ?? [])
+      for (const file of bmcPinFiles(c)) io.stderr(`BMC_PIN ${JSON.stringify(file)}\n`)
     io.stderr(
       `kernel-clean-twin-fuzzer: FAIL ${report.counterexamples.length} adversarial clean-twin mutant(s) and ` +
         `${witnesses.length} model cell(s) / invariant(s) confirmed (0.0% FP contract broken) — fix the kernel ` +
@@ -397,6 +459,11 @@ export function settleFuzzerRun(run: FuzzerRun, io: FuzzerIo): number {
     io.stderr(
       `kernel-clean-twin-fuzzer: VACUOUS model check: ${model.seeds} seed(s), 0 realized must-reject cells\n`,
     )
+    return 2
+  }
+  const bmcGap = bmc === null ? null : bmcVacuity(bmc)
+  if (bmcGap !== null) {
+    io.stderr(`kernel-clean-twin-fuzzer: VACUOUS bmc check: ${bmcGap}\n`)
     return 2
   }
   if (tierB !== null && (tierB.checked === 0 || tierB.unrealizedAxioms.length > 0)) {
@@ -466,6 +533,11 @@ export function settleFuzzerRun(run: FuzzerRun, io: FuzzerIo): number {
       ? ''
       : ` tierb_anchors=${tierB.anchors} tierb_checked=${tierB.checked} ` +
         `tierb_recall_flips=${tierB.recallFlips.length}`) +
+    (bmc === null
+      ? ''
+      : ` bmc_families=${bmc.families.length} bmc_checked=${bmc.checked} ` +
+        `bmc_unrealized=${bmc.unrealizedCells.length} bmc_tp=${bmc.positiveWitnessesConfirmed} ` +
+        `bmc_missing_guards=${bmc.missingRejectGuards.length}`) +
     (dbFrame === null
       ? ''
       : ` db_frame_cells=${dbFrame.cells} db_frame_realized=${dbFrame.realized} ` +

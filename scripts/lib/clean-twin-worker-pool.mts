@@ -1,6 +1,6 @@
 /**
  * The clean-twin fuzzer's one `worker_threads` pool (`scripts/kernel-clean-twin-fuzzer.mts`): the relational model
- * check, the single-mutator fuzz shards and the seeded property world chunks all queue FIFO on the same
+ * check, the bounded model checker's families, the single-mutator fuzz shards and the seeded property world chunks all queue FIFO on the same
  * `W = clamp(floor(cpus / 2), 2, 8)` workers, so each worker loads the kernel module graph once and the lanes overlap
  * instead of running serially on the main thread. A job is plain structured-clone data (seeds, fixtures, the world
  * tables the main thread computed once); a worker never reads disk and never recomputes another job's inputs.
@@ -19,6 +19,7 @@
 import { availableParallelism } from 'node:os'
 import { Worker } from 'node:worker_threads'
 
+import type { BmcFamilyId, BmcSuiteReport, BmcTier } from './clean-twin-bmc.mts'
 import type { FuzzFixture, FuzzReport } from './clean-twin-mutator.mts'
 import type { ModelReport, ModelSeed } from './clean-twin-model-checker.mts'
 import type { PropertyJob, PropertyShard } from './clean-twin-property-fuzzer.mts'
@@ -42,7 +43,14 @@ export interface FuzzJob {
   readonly fixtures: readonly FuzzFixture[]
 }
 
-export type PoolJob = PropertyJob | ModelJob | TierBJob | FuzzJob
+/** `runBmcSuite` over the one registered family `family` (its spec holds functions, so only its id is shipped). */
+export interface BmcJob {
+  readonly kind: 'bmc'
+  readonly family: BmcFamilyId
+  readonly tier: BmcTier
+}
+
+export type PoolJob = PropertyJob | ModelJob | TierBJob | FuzzJob | BmcJob
 
 /** The pool's last message to a worker: end the thread with `process.exit(0)` (its `exit` hooks run). */
 export interface PoolClose {
@@ -58,6 +66,7 @@ export interface PoolReplies {
   readonly model: ModelReport
   readonly tierb: TierBReport
   readonly fuzz: FuzzReport
+  readonly bmc: BmcSuiteReport
 }
 
 /** A worker's one message per job: the job's value, or the message of the throw that ended it. */
