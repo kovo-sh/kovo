@@ -8,14 +8,13 @@
  *   4. GraphQL JSON (single, batched, GET variables, inline args) & GraphQL Raw (application/graphql)
  *   5. Next.js Flight Array & Next.js Flight Multipart ($ACTION_* control parts, $K* / $undefined sentinels)
  *   6. tRPC SuperJSON & Batch (GET/POST, numeric object & array batches, meta preservation)
- * Plus `matrix-sweep-protocol-slots.ts` integration and non-kernel boundary verification.
+ * Plus non-kernel boundary verification.
  */
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import {
-  BidirectionalSlotCodec,
   decodeWireEnvelope,
   encodeWireEnvelope,
   patchWireSlot,
@@ -23,8 +22,6 @@ import {
   type SlotValue,
   type WireEnvelopeInput,
 } from '../src/server/protocol/slot-codec.ts'
-
-const codec = new BidirectionalSlotCodec()
 
 /** Assert GetPut (`encode(decode(req)) === req`) and PutGet (`decode(encode(patch(tree, p, v)))` updates only `p`). */
 function assertLensLaws(
@@ -134,10 +131,10 @@ test('1: application/json — GetPut, PutGet, PutPut across nested objects, arra
   assertLensLaws(req, 'path.5', 'doc_b_2002')
   assertLensLaws(req, 'query.expand', 'members')
 
-  // Orthogonal multi-patch via BidirectionalSlotCodec facade
-  const t1 = codec.decode(req)
-  const t2 = codec.patchSlot(codec.patchSlot(t1, 'path.3', 'ws_999'), 'body.id', 'doc_b_2002')
-  const out = codec.encode(t2)
+  // Orthogonal multi-patch
+  const t1 = decodeWireEnvelope(req)
+  const t2 = patchWireSlot(patchWireSlot(t1, 'path.3', 'ws_999'), 'body.id', 'doc_b_2002')
+  const out = encodeWireEnvelope(t2)
   assert.equal(out.path, '/api/v1/workspaces/ws_999/docs/doc_a_1001?expand=owner&rev=2')
   assert.deepEqual(JSON.parse(out.body!), {
     id: 'doc_b_2002',

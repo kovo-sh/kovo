@@ -9,7 +9,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { newProject, newRun } from '../src/domain.ts'
-import { WarmSpecialistController } from '../src/server/board-tools.ts'
 import { Execution } from '../src/server/execution.ts'
 import {
   BOARD_MEMBER_IDLE_GRACE_MS,
@@ -19,7 +18,6 @@ import {
   type EmitRunLivenessStore,
   type RunLivenessSnapshot,
 } from '../src/server/lifecycle.ts'
-import { ExecBoardManager, type ExecBoardHost } from '../src/server/orchestration/frontier/exec-board.ts'
 import {
   RUN_WALL_CLOCK_BUDGET_HARD_CEILINGS,
   resolveRunWallClockBudget,
@@ -208,58 +206,4 @@ test('liveness: 51 flapping sweeps emit working_board_member_idle at most once (
   // Run disposal evicts the sticky ledger.
   clearRunLivenessState(ledgerB, RUN.id)
   assert.equal(ledgerB.has(RUN.id), false)
-})
-
-function makeBoard(store: Store, handles = new Map<string, string>()): ExecBoardManager {
-  return new ExecBoardManager({
-    storage: store,
-    warm: new WarmSpecialistController(),
-    boardHandleByAssignment: handles,
-    approvedOriginsSet: () => new Set<string>(),
-    scheduleWake: () => {},
-  } as unknown as ExecBoardHost)
-}
-
-test('board: terminal assignments reset their roster member even when the in-memory handle map was lost', t => {
-  const { store, runId } = makeApprovedRun(t)
-  const run = store.run(runId)
-  const asset = run.candidates[0]!
-  const worker = store.makeWorker(run, 'investigation', asset, 'Board Worker', 'Verify controls')
-  store.upsertBoardMember(run, { handle: 'bola', role: 'specialist', specialistProfile: 'bola-bfla-specialist', sessionId: worker.sessionId, activeAssignmentId: worker.id, state: 'working', sourceOrigins: [asset.origin] })
-  const board = makeBoard(store) // empty boardHandleByAssignment: simulates restart / evicted map
-
-  // Still running: never touched.
-  assert.equal(board.settleTerminalAssignmentMembers(store.run(runId), new Set()), 0)
-  assert.equal(store.boardMember(runId, 'bola')?.state, 'working')
-
-  store.client.prepare("UPDATE assignments SET status = 'complete' WHERE id = ?").run(worker.id)
-  // Live in-process handle: the worker's own finally owns the reset.
-  assert.equal(board.settleTerminalAssignmentMembers(store.run(runId), new Set([worker.id])), 0)
-  assert.equal(store.boardMember(runId, 'bola')?.state, 'working')
-
-  assert.equal(board.settleTerminalAssignmentMembers(store.run(runId), new Set()), 1)
-  const member = store.boardMember(runId, 'bola')
-  assert.notEqual(member?.state, 'working')
-  assert.equal(member?.activeAssignmentId, null)
-
-  // Liveness after settle: no idle violation, even with zero grace.
-  const ledger = new Map<string, Set<string>>()
-  const out = emitRunLivenessViolations(store, store.run(runId), new Set(), ledger, () => {}, Date.now() + 60_000)
-  assert.equal(out.filter(v => v.code === 'working_board_member_idle').length, 0)
-})
-
-test('board: finishing a stale assignment never clobbers a member already re-assigned to a newer assignment', t => {
-  const { store, runId } = makeApprovedRun(t)
-  const run = store.run(runId)
-  const asset = run.candidates[0]!
-  const oldWorker = store.makeWorker(run, 'investigation', asset, 'Old Worker', 'Verify controls')
-  const newWorker = store.makeWorker(run, 'investigation', asset, 'New Worker', 'Verify controls')
-  const handles = new Map<string, string>([[oldWorker.id, 'bola']])
-  store.upsertBoardMember(run, { handle: 'bola', role: 'specialist', specialistProfile: 'bola-bfla-specialist', sessionId: newWorker.sessionId, activeAssignmentId: newWorker.id, state: 'working', sourceOrigins: [asset.origin] })
-  store.client.prepare("UPDATE assignments SET status = 'complete' WHERE id = ?").run(oldWorker.id)
-  makeBoard(store, handles).finishBoardMember(store.run(runId), oldWorker.id)
-  const member = store.boardMember(runId, 'bola')
-  assert.equal(member?.state, 'working')
-  assert.equal(member?.activeAssignmentId, newWorker.id)
-  assert.equal(handles.has(oldWorker.id), false, 'stale mapping is still released')
 })

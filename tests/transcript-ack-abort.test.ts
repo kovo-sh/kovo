@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { KovoEngine, KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { runCodingSwarmOnSeam } from '../src/server/engine/coding-swarm/index.ts'
 import { createSeamSandbox } from '../src/server/engine/coding-swarm/seam-workspace.ts'
@@ -81,6 +82,7 @@ describe('durable transcript commit acknowledgments', () => {
     const events: { kind: string; detail: Record<string, unknown> }[] = []
     const turns: number[] = []
     const seam = {
+      hostRuntime: liveHostRuntime,
       storage: {
         event: (
           _r: string | null,

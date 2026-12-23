@@ -12,8 +12,6 @@ import {
   matchesAutoAdmitAnchor,
   rankScopeAssets,
 } from '../src/server/discovery/surface/subdomain-discovery.ts'
-import { WarmSpecialistController } from '../src/server/board-tools.ts'
-import { ExecBoardManager } from '../src/server/orchestration/frontier/exec-board.ts'
 import { Store } from '../src/server/store.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
@@ -203,10 +201,10 @@ test('RPS-only raise_budget succeeds near budget cap, and budget_paused resume p
 })
 
 // ---------------------------------------------------------------------------
-// 2. Operator board_post sourceOrigins defaulting + cold @specialist wakeup
+// 2. Operator board_post sourceOrigins defaulting + specialist mention refusal
 // ---------------------------------------------------------------------------
 
-test('Operator board_post defaults sourceOrigins to approved origins and wakes cold @specialist mentions', t => {
+test('Operator board_post defaults sourceOrigins to approved origins and refuses specialist mentions', t => {
   const store = makeStore(t)
   const { runId } = setupApprovedRun(store, [
     { origin: 'https://app.example.test' },
@@ -218,42 +216,28 @@ test('Operator board_post defaults sourceOrigins to approved origins and wakes c
     requestId: randomUUID(),
     runId,
     action: 'board_post',
-    body: '@bola check cross-tenant object reads on /api/orders',
+    body: '@verifier recheck cross-tenant object reads on /api/orders',
   }))
-  const msgsAfterCmd = store.listBoardMessages(runId)
-  const post = msgsAfterCmd.at(-1)!
+  const post = store.listBoardMessages(runId).at(-1)!
   assert.equal(post.authorHandle, 'operator')
-  assert.deepEqual(post.mentions, ['bola'])
+  assert.deepEqual(post.mentions, ['verifier'])
   assert.deepEqual(post.sourceOrigins, ['https://app.example.test'])
 
-  // 2. Cold @bola mention actually wakes @bola via ExecBoardManager (creates step + roster row)
-  assert.equal(store.boardMember(runId, 'bola'), undefined, '@bola starts cold (not on roster yet)')
-  let wakeScheduled = 0
-  const execBoard = new ExecBoardManager({
-    storage: store,
-    warm: new WarmSpecialistController(),
-    boardHandleByAssignment: new Map(),
-    approvedOriginsSet: r => new Set(r.candidates.filter(c => r.approved.includes(c.id)).map(c => c.origin)),
-    scheduleWake: () => { wakeScheduled += 1 },
-  })
-  execBoard.routeOperatorBoardMessages(store.run(runId))
-
-  const bolaMember = store.boardMember(runId, 'bola')
-  assert.ok(bolaMember, 'cold @bola specialist must be spawned on the roster')
-  assert.equal(bolaMember.specialistProfile, 'bola-bfla-specialist')
-  assert.deepEqual(bolaMember.sourceOrigins, ['https://app.example.test'])
-  const steps = store.listChainSteps(runId)
-  assert.equal(steps.length, 1)
-  assert.equal(steps[0]!.specialistProfile, 'bola-bfla-specialist')
-  assert.deepEqual(steps[0]!.sourceOrigins, ['https://app.example.test'])
-  assert.ok(wakeScheduled >= 1)
+  // 2. No specialist roster exists to wake: a specialist mention is refused, never silently parked
+  assert.throws(
+    () => store.command(runCommand.parse({
+      requestId: randomUUID(), runId, action: 'board_post', body: '@bola check /api/orders',
+    })),
+    /Cannot mention unknown board handle @bola/,
+  )
+  assert.equal(store.listChainSteps(runId).length, 0)
 
   // 3. Direct postBoardMessage with empty sourceOrigins: [] for operator still defaults to approved origins
   const emptyOrigPost = store.postBoardMessage(runId, {
     authorHandle: 'operator',
     authorRole: 'operator',
     kind: 'handoff',
-    body: '@injection inspect search filter',
+    body: '@coordinator inspect search filter',
     sourceOrigins: [],
   })
   assert.deepEqual(emptyOrigPost.sourceOrigins, ['https://app.example.test'])

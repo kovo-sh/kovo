@@ -21,6 +21,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { CompositeProofReceipt } from '../src/server/composite-receipt.ts'
 import {
   bindHostReceiptPersistence,
@@ -186,6 +187,7 @@ async function proveAndPersist(
     {
       runId: RUN_ID,
       seam: {
+        hostRuntime: liveHostRuntime,
         browser: null,
         v9CrossOriginRead: null,
         v9CrossSiteOrigin: null,

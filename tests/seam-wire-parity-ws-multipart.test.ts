@@ -9,6 +9,7 @@
  *
  * Defensive QA verification only: every exchange is a benign loopback request against a host-owned fixture.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -124,6 +125,7 @@ function harness() {
   let n = 0
   const e = {
     host: {
+      runtime: liveHostRuntime,
       signal: new AbortController().signal,
       broker: new RequestBroker({ rejectUnauthorized: false, storage: store as never }),
       storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },

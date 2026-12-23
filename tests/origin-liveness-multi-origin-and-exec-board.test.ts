@@ -1,9 +1,6 @@
 /**
- * Multi-origin target liveness and the board's chain-step ceiling:
- *   - each approved origin is `live | lost`; one origin dropping in a 2-origin run never stops the run, and only the
- *     loss of EVERY approved origin stops it with `origin_liveness_lost`;
- *   - a peer-handoff wakeup is bounded by the registered `chainStepsCeiling` physical ceiling, never by the run's
- *     planner-computed dynamic step budget.
+ * Multi-origin target liveness: each approved origin is `live | lost`; one origin dropping in a 2-origin run never stops
+ * the run, and only the loss of EVERY approved origin stops it with `origin_liveness_lost`.
  */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
@@ -17,15 +14,6 @@ import {
   type OriginRecoveryWatch,
 } from '../src/server/engine/coding-swarm/origin-liveness.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
-import {
-  ExecBoardManager,
-  type ExecBoardHost,
-} from '../src/server/orchestration/frontier/exec-board.ts'
-import {
-  RUN_SAFETY_BUDGET_DEFAULTS,
-  resolveRunSafetyBudgets,
-} from '../src/server/run-safety-budgets.ts'
-import type { BoardMessageRow, Run, Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const A = 'http://app-a.test'
@@ -185,92 +173,5 @@ describe('multi-origin liveness: abort only when every approved origin is lost',
     assert.ok(failures[0] instanceof OriginLivenessLostError)
     assert.equal(failures[0]!.loss.origin, b)
     assert.equal(counters.get('origin.liveness_lost'), 1)
-  })
-})
-
-describe('exec board: peer-handoff wakeups are bounded by the registered chainStepsCeiling', () => {
-  const ORIGIN = 'http://lab.test'
-  const run = {
-    id: 'run-board-ceiling',
-    status: 'running',
-    phase: 'investigation',
-    goalRevision: 0,
-    candidates: [{ id: 'asset-1', origin: ORIGIN }],
-    approved: ['asset-1'],
-    // A stale planner-computed budget: the board no longer reads it.
-    dynamicStepBudget: 1,
-  } as unknown as Run
-  const message = {
-    id: 'msg-1',
-    seq: 1,
-    kind: 'note',
-    authorHandle: 'coordinator',
-    body: 'look at orders',
-    sourceOrigins: [ORIGIN],
-    refFactIds: [],
-  } as unknown as BoardMessageRow
-
-  function boardWith(existingSteps: number) {
-    const added: unknown[] = []
-    const storage = {
-      checkBudgetExceeded: () => false,
-      boardMember: () => null,
-      listChainSteps: () =>
-        Array.from({ length: existingSteps }, (_, i) => ({ id: `s${i}`, status: 'done' })),
-      addChainStep: (_run: Run, input: unknown) => (
-        added.push(input),
-        { id: `new-${added.length}` }
-      ),
-      upsertBoardMember: () => {},
-      event: () => {},
-    } as unknown as Store
-    const host = {
-      storage,
-      warm: { register: () => {} },
-      boardHandleByAssignment: new Map(),
-      approvedOriginsSet: () => new Set([ORIGIN]),
-      scheduleWake: () => {},
-    } as unknown as ExecBoardHost
-    return { board: new ExecBoardManager(host), added }
-  }
-
-  it('the ceiling is the registered physical budget (300 by default, env may only lower it)', () => {
-    assert.equal(
-      resolveRunSafetyBudgets({ env: {} }).chainStepsCeiling,
-      RUN_SAFETY_BUDGET_DEFAULTS.chainStepsCeiling,
-    )
-    assert.equal(RUN_SAFETY_BUDGET_DEFAULTS.chainStepsCeiling, 300)
-    assert.equal(
-      resolveRunSafetyBudgets({ env: { KOVO_CHAIN_STEPS_CEILING: '9999' } }).chainStepsCeiling,
-      300,
-    )
-    assert.equal(
-      resolveRunSafetyBudgets({ env: { KOVO_CHAIN_STEPS_CEILING: '2' } }).chainStepsCeiling,
-      2,
-    )
-  })
-
-  it('a run past its stale dynamic step budget still wakes below the ceiling', () => {
-    const { board, added } = boardWith(5)
-    const step = withEnv({ KOVO_CHAIN_STEPS_CEILING: undefined }, () =>
-      board.wakeBoardMember(run, 'bola', message),
-    )
-    assert.notEqual(step, null)
-    assert.equal(added.length, 1)
-  })
-
-  it('a run at resolveRunSafetyBudgets().chainStepsCeiling adds no further step', () => {
-    const { board, added } = boardWith(3)
-    const step = withEnv({ KOVO_CHAIN_STEPS_CEILING: '3' }, () =>
-      board.wakeBoardMember(run, 'bola', message),
-    )
-    assert.equal(step, null)
-    assert.equal(added.length, 0)
-    const { board: below, added: belowAdded } = boardWith(2)
-    assert.notEqual(
-      withEnv({ KOVO_CHAIN_STEPS_CEILING: '3' }, () => below.wakeBoardMember(run, 'bola', message)),
-      null,
-    )
-    assert.equal(belowAdded.length, 1)
   })
 })

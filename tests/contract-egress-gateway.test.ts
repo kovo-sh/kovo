@@ -7,13 +7,12 @@
  *  2. Single-resolution pinned DNS (rebinding immunity) + preserved `Host` header.
  *  3. Manual redirect hopping with per-hop re-validation (refusing redirects to private/loopback/metadata IPs,
  *     cross-origin sensitive header stripping, bounded maxRedirects).
- *  4. Pinned-IP HTTP/2 execution (`egressHttp2`) + SSRF enforcement.
- *  5. Host loopback HTTP + HTTPS `CONNECT` proxy (`createLoopbackProxy`): pinned IP dialing, header
+ *  4. Host loopback HTTP + HTTPS `CONNECT` proxy (`createLoopbackProxy`): pinned IP dialing, header
  *     injection/stripping hooks, and SSRF/metadata/scope refusal on both HTTP and CONNECT tunnels.
- *  6. `ScopedBrowser` integration: loopback proxy wired into `visitPage`,
+ *  5. `ScopedBrowser` integration: loopback proxy wired into `visitPage`,
  *     origin-locked storage hydration (`window.location.origin === targetOrigin`),
  *     and `EgressSanitizer` scrubbing.
- *  7. Static TypeScript AST contract test scanning `src/server/*.ts` for raw `fetch(`, `http.request(`,
+ *  6. Static TypeScript AST contract test scanning `src/server/*.ts` for raw `fetch(`, `http.request(`,
  *     `https.request(`, `http2.connect(`, `undici.request(` against a tightly documented, shrinking
  *     Wave-2B migration allowlist (strictly forbidding `persona-auth.ts`, `scoped-browser.ts`, and any
  *     new file from bypassing `EgressGateway`).
@@ -23,8 +22,6 @@ import { once } from 'node:events'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { createServer as createHttpServer, request as nodeHttpRequest } from 'node:http'
 import type { RequestListener } from 'node:http'
-import { createServer as createH2Server } from 'node:http2'
-import type { ServerHttp2Stream } from 'node:http2'
 import { connect as netConnect, createServer as createTcpServer } from 'node:net'
 import type { AddressInfo } from 'node:net'
 import { join, relative, resolve } from 'node:path'
@@ -36,19 +33,7 @@ import { CREDENTIAL_HEADERS } from '../src/server/core/http/credential-headers.t
 import { BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import {
-  EgressDeniedError,
-  EgressGateway,
-  classifyAddress,
-  classifyDetailedAddress,
-  createLoopbackProxy,
-  createPinnedLookup,
-  egressFetch,
-  egressHttp2,
-  egressRawHttp1,
-  isMetadataOrLinkLocalAddress,
-  isPublicIpAddress,
-} from '../src/server/boundary/egress/gateway.ts'
+import { EgressDeniedError, EgressGateway, classifyAddress, classifyDetailedAddress, createLoopbackProxy, createPinnedLookup, egressFetch, egressRawHttp1, isMetadataOrLinkLocalAddress, isPublicIpAddress } from '../src/server/boundary/egress/gateway.ts'
 import { ScopedBrowser, originLockInitScript } from '../src/server/boundary/browser/scoped-browser.ts'
 import { buildChromiumLaunchArgs } from '../src/server/boundary/browser/launch.ts'
 import type { PlaywrightBrowserLike } from '../src/server/boundary/browser/scoped-browser.ts'
@@ -411,62 +396,6 @@ describe('EgressGateway: redirect-hop re-validation & header stripping', () => {
       assert.ok(CREDENTIAL_HEADERS.has(name), `${name} must stay in the canonical credential vocabulary`)
     }
     assert.equal(secondHopHeaders['x-custom-trace'], 'keep-me')
-  })
-})
-
-// ---------------------------------------------------------------------------
-// 3. Pinned-IP HTTP/2 Helper (`egressHttp2`)
-// ---------------------------------------------------------------------------
-
-describe('EgressGateway: egressHttp2 pinned-IP HTTP/2 helper', () => {
-  test('dials pinned IP with preserved :authority and enforces SSRF blocking', async t => {
-    const seenAuthorities: string[] = []
-    const h2 = createH2Server()
-    h2.on('stream', (stream: ServerHttp2Stream, headers) => {
-      seenAuthorities.push(String(headers[':authority'] ?? ''))
-      stream.respond({ ':status': 200, 'content-type': 'application/json', 'x-proto': 'h2c' })
-      stream.end(JSON.stringify({ ok: true, method: headers[':method'], path: headers[':path'] }))
-    })
-    await new Promise<void>(r => h2.listen(0, '127.0.0.1', r))
-    t.after(() => new Promise<void>(r => h2.close(() => r())))
-    const port = (h2.address() as AddressInfo).port
-
-    let resolves = 0
-    const res = await egressHttp2(`http://h2.local-pin.test:${port}/v2/status?ok=1`, {
-      method: 'GET',
-      headers: { 'x-probe': 'alpha' },
-    }, {
-      allowLocalLab: true,
-      allowLocalLabOrigin: origin => origin === `http://h2.local-pin.test:${port}`,
-      resolveHost: async () => {
-        resolves += 1
-        return ['127.0.0.1']
-      },
-    })
-    assert.equal(res.status, 200)
-    assert.equal(res.pinnedAddress, '127.0.0.1')
-    assert.equal(res.headers['x-proto'], 'h2c')
-    assert.equal(resolves, 1)
-    assert.equal(seenAuthorities[0], `h2.local-pin.test:${port}`)
-    const parsed = JSON.parse(res.body) as { ok: boolean; path: string }
-    assert.equal(parsed.ok, true)
-    assert.equal(parsed.path, '/v2/status?ok=1')
-
-    // SSRF refusal on egressHttp2
-    await assert.rejects(
-      egressHttp2('https://meta.example/v2', {}, {
-        allowLocalLab: true,
-        resolveHost: async () => ['169.254.169.254'],
-      }),
-      (err: unknown) => err instanceof EgressDeniedError && err.code === 'metadata_blocked',
-    )
-    await assert.rejects(
-      egressHttp2('https://ula.example/v2', {}, {
-        allowLocalLab: false,
-        resolveHost: async () => ['fd00::1'],
-      }),
-      (err: unknown) => err instanceof EgressDeniedError && err.code === 'private_ip_blocked',
-    )
   })
 })
 
@@ -865,8 +794,23 @@ type HasKey<T, K extends PropertyKey> = K extends keyof T ? true : false
 /** Max positional args a production call may pass before it reaches the trailing `ProviderTestSeams` slot. */
 const PROVIDER_FACTORY_PRODUCTION_ARITY: Readonly<Record<string, number>> = { provider: 3, providerPool: 3, testProvider: 2 }
 
-/** The only production forward of a test seam: the LLM-judge port relays its caller-supplied stub `fetch`. */
-const PROVIDER_TEST_SEAM_FORWARD_ALLOWLIST: Readonly<Record<string, number>> = { 'src/server/runtime/llm/provider.ts': 1 }
+/**
+ * The only production forwards of a test seam: the LLM-judge port relays its caller-supplied stub `fetch`, and the live
+ * turn driver relays the run graph's `providerSeams` (whose every production source is pinned below).
+ */
+const PROVIDER_TEST_SEAM_FORWARD_ALLOWLIST: Readonly<Record<string, number>> = {
+  'src/server/engine/live-turn-driver.ts': 1,
+  'src/server/runtime/llm/provider.ts': 1,
+}
+
+/**
+ * Every `providerSeams` binding in `src/`: `composeRun` defaults it to the egress gateway (`noProviderTestSeams`) and the
+ * live seam relays it. A binding anywhere else would be production code choosing its own provider transport.
+ */
+const PROVIDER_SEAMS_BINDINGS: readonly string[] = [
+  'src/server/app/compose/compose-run.ts: deps.providerSeams ?? noProviderTestSeams',
+  'src/server/engine/live-adapters.ts: host.config.providerSeams',
+]
 
 describe('Contract: provider egress cannot be bypassed via production ProviderOptions', () => {
   test('ProviderOptions / ProviderOptionsForInput carry no fetch or resolveHost seam (ProviderTestSeams only)', () => {
@@ -910,5 +854,23 @@ describe('Contract: provider egress cannot be bypassed via production ProviderOp
     }
     assert.deepEqual(violations, [], `Production code must not bypass EgressGateway via ProviderTestSeams:\n${violations.join('\n')}`)
     assert.deepEqual(seen, PROVIDER_TEST_SEAM_FORWARD_ALLOWLIST, 'test-seam forward allowlist must match exactly (shrink-only)')
+  })
+
+  test('no production code supplies providerSeams: composeRun defaults to the gateway, the live seam only relays', () => {
+    const bindings: string[] = []
+    for (const absPath of collectServerTsFiles(join(repoRoot, 'src'))) {
+      const text = readFileSync(absPath, 'utf8')
+      if (!text.includes('providerSeams')) continue
+      const rel = relative(repoRoot, absPath).replaceAll('\\', '/')
+      const sf = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true)
+      const visit = (node: ts.Node): void => {
+        if (ts.isPropertyAssignment(node) && node.name.getText(sf) === 'providerSeams')
+          bindings.push(`${rel}: ${node.initializer.getText(sf)}`)
+        if (ts.isShorthandPropertyAssignment(node) && node.name.text === 'providerSeams') bindings.push(`${rel}: shorthand`)
+        ts.forEachChild(node, visit)
+      }
+      visit(sf)
+    }
+    assert.deepEqual(bindings, PROVIDER_SEAMS_BINDINGS)
   })
 })

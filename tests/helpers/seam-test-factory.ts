@@ -8,6 +8,7 @@
  *
  * Lives under `tests/` (never `src/`): no production module may import a test factory.
  */
+import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import type {
   CodingSwarmSeamContract,
   RunLlmBinding,
@@ -86,6 +87,7 @@ export function createTestExecutionSeam(
 ): V9Option7ExecutionSeam {
   const defaults: V9Option7ExecutionSeam = {
     storage: INERT_TEST_SEAM_STORAGE,
+    hostRuntime: liveHostRuntime,
     v9AdjudicatorTransportOf: () => () =>
       Promise.reject(new Error('test seam: no adjudicator egress bound')),
     browser: null,

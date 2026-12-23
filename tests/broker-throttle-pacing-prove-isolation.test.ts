@@ -10,6 +10,7 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
   BrokerCircuitOpen,
   BrokerThrottled,
@@ -111,7 +112,7 @@ function seamState(v9Transport: () => Promise<never>): SeamBridgeState {
   const counters = new Map<string, number>()
   return {
     runId: 'run-g2',
-    seam: { v9Transport } as unknown as V9Option7ExecutionSeam,
+    seam: { hostRuntime: liveHostRuntime, v9Transport } as unknown as V9Option7ExecutionSeam,
     counters,
     refusals: new Map(),
     visited: new Set(),

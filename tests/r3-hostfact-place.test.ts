@@ -19,7 +19,7 @@
  *            `verifyBooleanTriangleBinding` so integer-coercion triangles fail closed.
  *  - H-14:   Signed `wireCredentialProvenance` actively read and enforced in `proof-receipt.ts`
  *            `auth_bypass` guard, and session-jar identity (`sessionId`) preserved on verify-path
- *            `HostFactLog` facts (`buildHostFactLog` and `fromTranscriptStore`).
+ *            `HostFactLog` facts (`buildHostFactLog` and `fromTranscript`).
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'

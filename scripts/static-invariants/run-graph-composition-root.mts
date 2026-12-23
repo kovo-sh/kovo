@@ -16,10 +16,10 @@ const ENGINE = 'src/server/engine'
 const LEGACY_HOST = 'V9LiveSeamHost'
 const SMUGGLED = 'credentialProvenance'
 const REQUIRED_SERVICES = [
+  'runtime',
   'config',
   'storage',
   'broker',
-  'canaryRegistry',
   'originBudgetBreaker',
   'frontierStore',
   'findingSink',

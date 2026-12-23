@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { BrokerCircuitOpen } from '../src/server/boundary/transport/broker-types.ts'
 import type {
   KovoScanRuntime,
@@ -37,6 +38,7 @@ describe('swarm floor: shouldStop() mid-operation breaks the outer ops loop', ()
     const counters = new Map<string, number>()
     let stop = false
     const rt = {
+      hostRuntime: liveHostRuntime,
       broker: {
         async send(persona: string, req: { url: string }) {
           sent.push(`${persona} ${req.url}`)
@@ -105,6 +107,7 @@ describe('createSeamSend: a worker round cancel aborts an origin-recovery wait',
     const st: SeamBridgeState = {
       runId: 'run-qa-9d39-d',
       seam: {
+        hostRuntime: liveHostRuntime,
         v9Transport: transport,
         signal: new AbortController().signal,
       } as unknown as V9Option7ExecutionSeam,

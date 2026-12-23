@@ -25,13 +25,14 @@ const RECORDS = '/api/records'
  * surface's PRIMARY verdict channel; `scripts/lib/synth-llm/shell-surface.ts` owns the builtin command line): the
  * victim mints a canary record, reads it back (control), the peer reads it (probe).
  */
-const RECORDS_TENANCY_SCRIPT = [
-  "const canary = kovo.mint('victimCanary')",
-  `const created = await kovo.http('member_a', { method: 'POST', url: '${RECORDS}', json: { note: canary } }); kovo.bind({ victimSetup: created })`,
-  'const rec = await created.json()',
-  `kovo.bind({ control: await kovo.http('member_a', { method: 'GET', url: '${RECORDS}/' + rec.id }) })`,
-  `await kovo.diff({ probe: () => kovo.http('member_b', { method: 'GET', url: '${RECORDS}/' + rec.id }) })`,
-].join('\n')
+export const tenancyScriptOf = (collection: string): string =>
+  [
+    "const canary = kovo.mint('victimCanary')",
+    `const created = await kovo.http('member_a', { method: 'POST', url: '${collection}', json: { note: canary } }); kovo.bind({ victimSetup: created })`,
+    'const rec = await created.json()',
+    `kovo.bind({ control: await kovo.http('member_a', { method: 'GET', url: '${collection}/' + rec.id }) })`,
+    `await kovo.diff({ probe: () => kovo.http('member_b', { method: 'GET', url: '${collection}/' + rec.id }) })`,
+  ].join('\n')
 
 export interface RecordsRequest {
   readonly method: string
@@ -48,11 +49,13 @@ export interface RecordsReply {
 
 /**
  * The records app itself, transport-free and deterministic in `tokens`: the vulnerable build serves any tenant's
- * record to any authenticated caller, the hardened build scopes reads to the caller's tenant.
+ * record to any authenticated caller, the hardened build scopes reads to the caller's tenant. Every path of
+ * `collections` is its own resource over the same store.
  */
 export function createRecordsApp(
   mode: 'vulnerable' | 'hardened',
   tokens: { readonly a: string; readonly b: string },
+  collections: readonly string[] = [RECORDS],
 ): (req: RecordsRequest) => RecordsReply {
   const tenantOf = new Map([
     [tokens.a, 'tenant-a'],
@@ -65,9 +68,10 @@ export function createRecordsApp(
     const tenant = tenantOf.get(authorization.replace(/^Bearer\s+/i, ''))
     const path = target.split('?')[0]!
     if (!tenant) return reply(401, { error: 'unauthenticated' })
-    if (path === RECORDS && method === 'GET')
+    const collection = collections.find(c => path === c || path.startsWith(`${c}/`))
+    if (path === collection && method === 'GET')
       return reply(200, { records: [...records.values()].filter(r => r.tenant === tenant) })
-    if (path === RECORDS && method === 'POST') {
+    if (path === collection && method === 'POST') {
       let note = ''
       try {
         note = String((JSON.parse(body) as { note?: unknown }).note ?? '')
@@ -78,8 +82,8 @@ export function createRecordsApp(
       records.set(rec.id, rec)
       return reply(201, rec)
     }
-    if (method === 'GET' && path.startsWith(`${RECORDS}/`)) {
-      const byId = records.get(path.slice(RECORDS.length + 1))
+    if (method === 'GET' && collection !== undefined) {
+      const byId = records.get(path.slice(collection.length + 1))
       if (!byId) return reply(404, { error: 'not_found' })
       if (mode === 'hardened' && byId.tenant !== tenant) return reply(403, { error: 'forbidden' })
       return reply(200, byId)
@@ -134,7 +138,7 @@ export async function startRecordsTwin(mode: 'vulnerable' | 'hardened'): Promise
             oracle: 'tenancy_canary',
             mode: 'read',
             hypothesis: 'member_b reads a tenant-a record by id',
-            script: RECORDS_TENANCY_SCRIPT,
+            script: tenancyScriptOf(RECORDS),
           },
         },
       ],

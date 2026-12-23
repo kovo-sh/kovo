@@ -48,7 +48,6 @@ import type {
   ReceiptTranscriptEntry,
   ScriptProofExchange,
 } from './proof-receipt.ts'
-import type { TranscriptStore, VerifyTranscriptRecord } from './verify-claims.ts'
 import { stampOperation, type OperationStamp } from './protocol/operation-stamp.ts'
 import { decodeProtocolRequest } from './protocol/operation-ir.ts'
 import type { ObservedAuthCustodyFacts } from './core/http/auth-custody-facts.ts'
@@ -494,16 +493,6 @@ const TRANSCRIPT_PASSTHROUGH_KEYS = [
   'replayAttempt',
   'hostSignature',
   'carrierText',
-] as const
-
-const STORE_HOST_ENTRY_KEYS = [
-  'binaryUploadCanariesCarried',
-  'armProvenance',
-  'observedResponseDigests',
-  'injectedRequestDigests',
-  'cryptoAttestations',
-  'correlationIds',
-  'cleanSession',
 ] as const
 
 const BROKER_META_KEYS = [
@@ -1900,183 +1889,6 @@ export class HostFactLog {
       log.rememberSignedEntry(entry)
     })
     log.recordSideChannels(transcript)
-    return log
-  }
-
-  /** `HostFactLog` from a `TranscriptStore`; a stored / captured request body binds only to its signed digest (QA-A306F7B55). */
-  static fromTranscriptStore(
-    store: TranscriptStore,
-    opts?: {
-      rawRequestBodies?: ReadonlyMap<string, string>
-      hostTranscript?: HostSignedTranscript | null
-      sanitizer?: Ports.EgressSanitizerPort
-      runId?: string
-    },
-  ): HostFactLog {
-    const effRunId = opts?.runId ?? opts?.hostTranscript?.runId ?? store.runId
-    const log = new HostFactLog(
-      omitUndefined({ sanitizer: opts?.sanitizer, runId: effRunId || undefined }),
-    )
-    log.rebuiltSourceSigned = new Map()
-    const hostEntriesById = new Map(
-      (opts?.hostTranscript?.entries ?? []).map(e => [e.exchangeId, e as HostTranscriptEntry]),
-    )
-    const records = store.list() as readonly VerifyTranscriptRecord[]
-    for (const record of records) {
-      const hostEntry = hostEntriesById.get(record.exchangeId)
-      const req = record.request
-      const rawResp =
-        hostEntry?.step.body ??
-        (hostEntry?.step.json !== undefined ? JSON.stringify(hostEntry.step.json) : undefined) ??
-        store.body(record.exchangeId) ??
-        null
-      // CO-S1 (R3-05): a signed host entry binds the request body itself; the store's `bodySha256` is unsigned
-      // metadata, so it only binds a store body when no signed entry recorded the exchange.
-      const storeBound = (b?: string) => (sha256Hex(b ?? '') === req?.bodySha256 ? b : undefined)
-      const rawReq = hostEntry?.hostSignature
-        ? signedEntryRequestBody(hostEntry)
-        : (storeBound(store.requestBody?.(record.exchangeId)) ??
-          storeBound(opts?.rawRequestBodies?.get(record.exchangeId)) ??
-          (hostEntry ? signedEntryRequestBody(hostEntry) : null))
-      const reqExtra = req as
-        | (typeof req & {
-            kernelPathAndQuery?: string
-            rawPathAndQuery?: string
-            kernelHeaders?: Record<string, string>
-            rawHeaders?: Record<string, string>
-            raceBatchId?: string | null
-            credentialPlacement?: HostCredentialPlacement
-            wireCredentialProvenance?: WireCredentialProvenance
-            sessionId?: string | null
-          })
-        | undefined
-      const artExtra = record.artifact as
-        | (typeof record.artifact & {
-            subscriptionId?: string
-            canaryId?: string
-            callbackId?: string
-            receivedAtMs?: number
-            hostSignature?: string
-            callbackSignature?: string
-          })
-        | undefined
-      const kernelPathAndQuery =
-        reqExtra?.kernelPathAndQuery ??
-        reqExtra?.rawPathAndQuery ??
-        req?.pathAndQuery ??
-        hostEntry?.step.pathAndQuery ??
-        hostEntry?.step.route ??
-        '/'
-      const kernelHeaders =
-        reqExtra?.kernelHeaders ??
-        reqExtra?.rawHeaders ??
-        req?.headers ??
-        hostEntry?.step.requestHeaders ??
-        null
-      const rawActorPrivilege =
-        req?.actorPrivilege !== undefined
-          ? req.actorPrivilege
-          : hostEntry?.actorPrivilege !== undefined
-            ? hostEntry.actorPrivilege
-            : (hostEntry?.step.actor.role ?? undefined)
-      const rawActorTenant =
-        req?.actorTenant !== undefined
-          ? req.actorTenant
-          : hostEntry?.actorTenant !== undefined
-            ? hostEntry.actorTenant
-            : (hostEntry?.step.actor.tenant ?? undefined)
-      const capHandle =
-        record.op === 'capability' && typeof record.artifact?.capabilityHandle === 'string'
-          ? record.artifact.capabilityHandle
-          : ''
-      const artifact = record.artifact
-        ? {
-            kind: record.artifact.kind,
-            token: record.artifact.token,
-            url: record.artifact.url,
-            dnsHost: record.artifact.dnsHost,
-            hit: record.artifact.hit,
-            ...omitUndefined({
-              subscriptionId: artExtra?.subscriptionId || undefined,
-              canaryId: artExtra?.canaryId || undefined,
-              callbackId: artExtra?.callbackId || undefined,
-              receivedAtMs: artExtra?.receivedAtMs,
-              hostSignature: artExtra?.hostSignature || undefined,
-              callbackSignature: artExtra?.callbackSignature || undefined,
-            }),
-          }
-        : undefined
-      log.recordExchange(
-        omitUndefined({
-          ...pickKeys(hostEntry, STORE_HOST_ENTRY_KEYS),
-          // ABN R7: a stored replay hydrates the broker wire custody its host entry sealed.
-          ...pickKeys(
-            hostEntry as Pick<HydratableEntry, HostWireBindingKey> | undefined,
-            HOST_WIRE_BINDING_KEYS,
-          ),
-          seq: record.seq,
-          exchangeId: record.exchangeId,
-          op: record.op,
-          method: req?.method ?? hostEntry?.step.method ?? (record.op === 'oob' ? 'OOB' : 'GET'),
-          origin: req?.origin ?? hostEntry?.origin ?? '',
-          pathAndQuery: kernelPathAndQuery,
-          status: record.response?.status ?? hostEntry?.step.status ?? null,
-          requestHeaders: kernelHeaders,
-          rawRequestBody: rawReq,
-          responseHeaders: record.response?.headers ?? hostEntry?.step.responseHeaders ?? null,
-          rawResponseBody: rawResp,
-          actor:
-            req?.personaHandle ?? hostEntry?.actorPersona ?? hostEntry?.step.actor.handle ?? null,
-          actorPrivilege: rawActorPrivilege,
-          actorRoleLabel: req?.actorRoleLabel ?? hostEntry?.actorRoleLabel ?? null,
-          actorTenant: rawActorTenant,
-          ambientAuth: hostEntry?.step.actor.auth,
-          sameSite: hostEntry?.step.actor.sameSite ?? undefined,
-          credentialPlacement: reqExtra?.credentialPlacement ?? hostEntry?.credentialPlacement,
-          wireCredentialProvenance:
-            reqExtra?.wireCredentialProvenance ?? hostEntry?.wireCredentialProvenance,
-          raceBatchId: reqExtra?.raceBatchId ?? hostEntry?.raceBatchId,
-          hostExpressionChallenge:
-            hostEntry?.hostExpressionChallenge ?? record.hostExpressionChallenge,
-          hostTimingChallenge: hostEntry?.hostTimingChallenge ?? record.hostTimingStamp,
-          hostBooleanPair: hostEntry?.hostBooleanPair ?? record.hostBooleanPair,
-          hostRedirectCanaryHost:
-            hostEntry?.hostRedirectCanaryHost ??
-            record.hostRedirectHost ??
-            record.hostRedirectCanary?.host,
-          hostRedirectCanary: hostEntry?.hostRedirectCanary ?? record.hostRedirectCanary,
-          durationMs: record.durationMs,
-          startedAt: record.startedAt,
-          endedAt: record.startedAt + Math.max(0, record.durationMs),
-          timestampMs: hostEntry?.timestampMs ?? record.startedAt,
-          arm: hostEntry?.step.arm,
-          sessionRole: req?.sessionRole ?? null,
-          sessionId:
-            reqExtra?.sessionId ??
-            hostEntry?.sessionId ??
-            reqExtra?.wireCredentialProvenance?.session ??
-            hostEntry?.wireCredentialProvenance?.session,
-          evidenceRole: hostEntry?.evidenceRole || undefined,
-          consumedCapabilityId: req?.consumedCapabilityId,
-          consumedCapabilities:
-            hostEntry?.consumedCapabilities ??
-            (req?.consumedCapabilityId ? [req.consumedCapabilityId] : undefined),
-          emittedCapabilities:
-            hostEntry?.emittedCapabilities ?? (capHandle ? [capHandle] : undefined),
-          entityId: hostEntry?.entityId || undefined,
-          replayAttempt: hostEntry?.replayAttempt || undefined,
-          hostSignature: hostEntry?.hostSignature || undefined,
-          carrierText:
-            hostEntry?.carrierText && !hasVaultScrubbedToken(hostEntry.carrierText)
-              ? hostEntry.carrierText
-              : undefined,
-          artifact,
-          responseSetCookieHeaderTruncated: hostEntry?.responseSetCookieHeaderTruncated,
-        }),
-      )
-      log.rememberSignedEntry(hostEntry)
-    }
-    log.recordSideChannels(opts?.hostTranscript)
     return log
   }
 

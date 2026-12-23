@@ -437,10 +437,11 @@ export function createSeamKernelPort(
     async drainProofs() {
       const first = !draining
       draining = true
-      const startedMs = performance.now() // monotonic: the bridge's `transcript.close()` awaits this drain (no timer)
+      const startedMs = st.seam.hostRuntime.monotonicNow() // monotonic: the bridge's `transcript.close()` awaits this drain (no timer)
       if (inFlight.size > 0) st.bump('kernel.proof_drain_awaited', inFlight.size)
       await Promise.allSettled([...inFlight])
-      if (first) st.bump('kernel.proof_drain_ms', Math.round(performance.now() - startedMs))
+      if (first)
+        st.bump('kernel.proof_drain_ms', Math.round(st.seam.hostRuntime.monotonicNow() - startedMs))
       if (first) rounds.reportQuiesceTelemetry()
     },
     runProofScript: ({ settlementSource: _s, ...input }) => runProofScript(input, 'agent_prove'),
@@ -651,7 +652,7 @@ export function createSeamKernelPort(
         proof: input,
         targetOrigin: allowedOrigins[0]!,
         personas,
-        createdAt: Date.now(),
+        createdAt: st.seam.hostRuntime.wallNow(),
       })
       persist(findingId, artifact)
       st.bump('prove_artifact.persisted')

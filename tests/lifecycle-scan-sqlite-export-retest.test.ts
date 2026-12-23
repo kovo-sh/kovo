@@ -22,6 +22,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
   buildRunUnverifiedLeadsDocument,
   formatUnverifiedLeadsJson,
@@ -122,6 +123,7 @@ async function proveAndPersist(t: TestContext, origin: string) {
     {
       runId: run.id,
       seam: {
+        hostRuntime: liveHostRuntime,
         browser: null,
         v9CrossOriginRead: null,
         v9CrossSiteOrigin: null,

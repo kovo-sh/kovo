@@ -17,11 +17,11 @@ import type {
   ProtocolReadArm,
   ProtocolStateOracleRequest,
 } from '../../kernel/oracles/protocol-state.ts'
-import { TranscriptStore } from '../../verify-claims.ts'
 import {
   serialTwinRaceCustodyRequest,
   type NonAuthzCustodyRequest,
 } from '../inline/non-authz-dispatch.ts'
+import type { RaceExchangeRecord, RaceTranscript } from '../inline/race-twin-request-identity.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
@@ -59,13 +59,11 @@ const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex
 const headerOf = (headers: Readonly<Record<string, string>>, name: string): string | null =>
   Object.entries(headers).find(([k]) => k.toLowerCase() === name)?.[1] ?? null
 
-type RaceTranscriptInput = Parameters<TranscriptStore['record']>[0]
-
-/** One race-transcript entry in host `seq` order: a round exchange (`roundId`) or a run-wide fact-log write witness. */
+/** One race-transcript entry: a round exchange or a run-wide fact-log write witness, under its own host id and `seq`. */
 interface RaceTranscriptEntry {
-  readonly seq: number
-  readonly roundId: string | null
-  readonly input: RaceTranscriptInput
+  readonly record: RaceExchangeRecord
+  readonly body: string
+  readonly requestBody: string
 }
 
 const spanOf = (fact: Readonly<HostExchangeFact> | undefined) => ({
@@ -77,12 +75,11 @@ function roundEntryOf(
   core: ProveHostCore,
   ex: RecordedRoundExchange,
   fact: Readonly<HostExchangeFact> | undefined,
-) {
+): RaceTranscriptEntry {
   return {
-    seq: fact?.seq ?? ex.seq,
-    roundId: ex.exchangeId,
-    input: {
-      op: 'http',
+    record: {
+      exchangeId: ex.exchangeId,
+      seq: fact?.seq ?? ex.seq,
       ...spanOf(fact),
       request: {
         origin: ex.origin,
@@ -101,10 +98,10 @@ function roundEntryOf(
         bodySha256: sha256(ex.responseBody),
         mediaType: headerOf(ex.responseHeaders, 'content-type') ?? '',
       },
-      body: ex.responseBody,
-      rawRequestBody: ex.requestBody ?? '',
     },
-  } satisfies RaceTranscriptEntry
+    body: ex.responseBody,
+    requestBody: ex.requestBody ?? '',
+  }
 }
 
 /** A run-wide sealed fact the round never cited: recorded verbatim so the readback-window veto sees its write. */
@@ -112,10 +109,9 @@ function foreignEntryOf(fact: Readonly<HostExchangeFact>): RaceTranscriptEntry {
   const requestBody = fact.rawRequestBody ?? ''
   const responseBody = fact.rawResponseBody ?? ''
   return {
-    seq: fact.seq,
-    roundId: null,
-    input: {
-      op: 'http',
+    record: {
+      exchangeId: fact.exchangeId,
+      seq: fact.seq,
       ...spanOf(fact),
       request: {
         origin: fact.origin,
@@ -138,9 +134,9 @@ function foreignEntryOf(fact: Readonly<HostExchangeFact>): RaceTranscriptEntry {
               mediaType: headerOf(fact.responseHeaders, 'content-type') ?? '',
             },
           }),
-      body: responseBody,
-      rawRequestBody: requestBody,
     },
+    body: responseBody,
+    requestBody,
   }
 }
 
@@ -163,34 +159,37 @@ function precedesRound(
 }
 
 /**
- * A scratch transcript for race custody: the round's host facts (start time + duration from the run fact log) merged
- * in host `seq` order with every run-wide sealed exchange the round did not record (sibling rounds / workers), so the
- * readback-window write-quiescence veto (`readbackWindowQuiescent`) inspects every write inside a twin's window.
+ * The race custody view: the round's host facts (start time + duration from the run fact log) merged in host `seq`
+ * order with every run-wide sealed exchange the round did not record (sibling rounds / workers), so the readback-window
+ * write-quiescence veto (`readbackWindowQuiescent`) inspects every write inside a twin's window. It reads the sealed
+ * facts directly and holds all of them: a bounded copy would evict the very write the veto exists to see.
  */
 function raceTranscriptOf(
   core: ProveHostCore,
   exchanges: readonly RecordedRoundExchange[],
-): { transcript: TranscriptStore; idOf: Map<string, string> } | null {
+): RaceTranscript | null {
   const factLog = evidenceFactLog(core.evidence)
   if (!factLog) return null
   const round = exchanges.map(ex => roundEntryOf(core, ex, factLog.getExchange(ex.exchangeId)))
   const roundIds = new Set(exchanges.map(ex => ex.exchangeId))
-  const first = round.reduce<RaceTranscriptEntry | null>(
-    (a, e) => (a && a.seq <= e.seq ? a : e),
+  const first = round.reduce<RaceExchangeRecord | null>(
+    (a, { record }) => (a && a.seq <= record.seq ? a : record),
     null,
   )
   const foreign = factLog
     .orderedExchanges()
     .filter(f => !roundIds.has(f.exchangeId))
-    .filter(f => !first || !precedesRound(f, first.seq, first.input.startedAt))
+    .filter(f => !first || !precedesRound(f, first.seq, first.startedAt))
     .map(foreignEntryOf)
-  const transcript = new TranscriptStore(undefined, { runId: core.runId })
-  const idOf = new Map<string, string>()
-  for (const entry of [...round, ...foreign].sort((a, b) => a.seq - b.seq)) {
-    const rec = transcript.record(entry.input)
-    if (entry.roundId !== null) idOf.set(entry.roundId, rec.exchangeId)
+  const entries = [...round, ...foreign].sort((a, b) => a.record.seq - b.record.seq)
+  const byId = new Map(entries.map(e => [e.record.exchangeId, e]))
+  const records = entries.map(e => e.record)
+  return {
+    get: id => byId.get(id)?.record,
+    body: id => byId.get(id)?.body,
+    requestBody: id => byId.get(id)?.requestBody,
+    list: () => records,
   }
-  return { transcript, idOf }
 }
 
 /** Plaintext of every host-minted `mutationCanary` handle of the round. */
@@ -265,11 +264,9 @@ export function shapeSerialTwinRace(
       'its race as ONE kovo.sync([...]) barrier)'
     return { kind: 'burst_missing', gap }
   }
-  const built = raceTranscriptOf(core, xs)
-  if (!built) return { kind: 'no_custody' }
-  const { transcript, idOf } = built
-  const gx = (ex: RecordedRoundExchange | undefined): string =>
-    ex ? (idOf.get(ex.exchangeId) ?? '') : ''
+  const transcript = raceTranscriptOf(core, xs)
+  if (!transcript) return { kind: 'no_custody' }
+  const idOf = (ex: RecordedRoundExchange | undefined): string => ex?.exchangeId ?? ''
   const canaryPlaintexts = mutationCanariesOf(state)
   const twin = (batch: readonly RecordedRoundExchange[]) => {
     const lo = Math.min(...batch.map(e => e.seq))
@@ -298,22 +295,22 @@ export function shapeSerialTwinRace(
   const request = serialTwinRaceCustodyRequest({
     transcript,
     batchId: `${core.runId}:r${state.round}:race`,
-    burst: parallel.map(e => ({ exchangeId: gx(e), status: e.status })),
-    serial: serial.map(e => ({ exchangeId: gx(e), status: e.status })),
+    burst: parallel.map(e => ({ exchangeId: idOf(e), status: e.status })),
+    serial: serial.map(e => ({ exchangeId: idOf(e), status: e.status })),
     state: {
       kind: 'fresh_twins',
       statePath: statePath(),
       parallel: {
         freshStateId: p.freshState!.id,
         freshStateToken: p.freshState!.token,
-        beforeReadId: gx(p.before),
-        afterReadId: gx(p.after),
+        beforeReadId: idOf(p.before),
+        afterReadId: idOf(p.after),
       },
       serial: {
         freshStateId: s.freshState!.id,
         freshStateToken: s.freshState!.token,
-        beforeReadId: gx(s.before),
-        afterReadId: gx(s.after),
+        beforeReadId: idOf(s.before),
+        afterReadId: idOf(s.after),
       },
     },
   })

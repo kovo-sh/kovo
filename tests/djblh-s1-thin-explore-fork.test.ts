@@ -14,6 +14,7 @@
  * with the production persona projection (`resolvePersonas(...).prove`) and the real local-lab approval judge
  * (`buildV9Grant(...).isStateChangeApproved`) inside the fake transport.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
   RunDisposableObjectLedger,
   UNTRACKED_DISPOSABLE_OBJECTS,
@@ -104,6 +105,7 @@ function localLabJudge(disposableObjects: RunDisposableObjectPort = UNTRACKED_DI
     maxRpsPerOrigin: 10,
   } as unknown as Run
   const host = {
+    runtime: liveHostRuntime,
     storage: {
       project: () => ({ environment: 'local-lab', tenantId: 't1' }),
       scopePolicy: () => ({}),

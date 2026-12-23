@@ -15,6 +15,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
   brokerSessionHandle,
   resolveIsolatedSessionKey,
@@ -151,7 +152,7 @@ function seamProveSend(
   }
   const st = {
     runId,
-    seam: { v9Transport },
+    seam: { hostRuntime: liveHostRuntime, v9Transport },
     counters: new Map<string, number>(),
     refusals: new Map<string, number>(),
     visited: new Set<string>(),

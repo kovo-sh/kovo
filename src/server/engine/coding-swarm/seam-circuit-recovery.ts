@@ -30,13 +30,13 @@
  *
  * A pre-wire or connect refusal wrote nothing and consumed no custody stamp, so re-admitting the same request is exact.
  */
-import { setTimeout as delay } from 'node:timers/promises'
 import { BrokerCircuitOpen, BrokerThrottled } from '../../boundary/transport/broker-types.ts'
 import { HostQuarantinedError } from '../../boundary/transport/origin-budget-breaker.ts'
 import {
   originRecoveryGates,
   type OriginRecoveryPhase,
 } from '../../boundary/transport/run-keyed-feed.ts'
+import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { socketLossOf } from '../../core/coverage/prove-outcome-classifier.ts'
 import { resolveOriginRestartGraceMs } from '../../run-safety-budgets.ts'
 import { TARGET_LOAD_POLICY_DEFAULTS } from '../../target-load-policy.ts'
@@ -46,7 +46,7 @@ export interface OriginRecoveryPolicy {
   readonly graceMs: number
   readonly pollMs: number
   readonly now: () => number
-  /** Injectable poll wait (rejects on `signal` abort); default: a real timer. */
+  /** Injectable poll wait (rejects on `signal` abort); default: the live runtime's. */
   readonly sleep?: (ms: number, signal: AbortSignal) => Promise<void>
   /** The send origin's phase on its run's shared recovery gate; absent: no run-scoped liveness monitor to follow. */
   readonly phase?: () => OriginRecoveryPhase
@@ -61,12 +61,14 @@ const LIVE: OriginRecoveryPhase = { kind: 'live' }
  */
 export function resolveOriginRecoveryPolicies(
   runId: string,
+  runtime: HostRuntime,
 ): (origin: string) => OriginRecoveryPolicy {
   const graceMs = resolveOriginRestartGraceMs()
   return origin => ({
     graceMs,
     pollMs: TARGET_LOAD_POLICY_DEFAULTS.circuitBackoffBaseMs,
-    now: Date.now,
+    now: runtime.monotonicNow,
+    sleep: runtime.sleep,
     phase: () => originRecoveryGates.get(runId)?.phase(origin) ?? LIVE,
   })
 }
@@ -99,9 +101,6 @@ function isTransientOriginOutage(err: unknown, scope: ResendScope): boolean {
   return socketLossOf(err) === 'unconnected'
 }
 
-const realSleep = (ms: number, signal: AbortSignal): Promise<void> =>
-  delay(ms, undefined, { signal })
-
 /**
  * `send()`, re-admitted while it fails on a transient origin outage (within `scope`), until it answers, fails
  * otherwise, the shared recovery window lapses, or `signal` aborts (the last failure then propagates). `onWait` fires
@@ -114,7 +113,7 @@ export async function sendThroughOriginRecovery<T>(
   policy: OriginRecoveryPolicy,
   onWait: (err: unknown) => void,
 ): Promise<T> {
-  const sleep = policy.sleep ?? realSleep
+  const sleep = policy.sleep ?? liveHostRuntime.sleep
   let deadline: number | null = null
   for (;;) {
     try {

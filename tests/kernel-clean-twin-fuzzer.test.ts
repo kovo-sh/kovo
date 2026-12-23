@@ -852,6 +852,12 @@ describe('cleanTwinFuzzPrecheck (dispatcher pre-R3-05 hook, real spawn)', () => 
     )
     assert.doesNotMatch(pass ?? '', /property_worlds=/)
     assert.doesNotMatch(stderr, /CLEAN_TWIN_FP/)
-    assert.equal((stderr.match(/^KNOWN_LIVE_P0 /gm) ?? []).length, 0, stderr)
+    // Only a BMC family's declared live pin may print one, each counted in the summary.
+    const known = stderr.split('\n').filter(l => l.startsWith('KNOWN_LIVE_P0 '))
+    assert.ok(
+      known.every(l => l.includes('"bmc":')),
+      stderr,
+    )
+    assert.equal(String(known.length), / bmc_known_live=(\d+) /.exec(pass ?? '')?.[1], stderr)
   })
 })

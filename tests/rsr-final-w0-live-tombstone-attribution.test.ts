@@ -12,6 +12,7 @@
  * `priorRunGrants` still attribute each hop to the tombstoned incarnation that rode it (tenant, fingerprint,
  * creationSeq), and a plain static / anonymous hop keeps its own attribution (no host persona leaks onto it).
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -153,6 +154,7 @@ function liveProveCore() {
   let n = 0
   const egress = {
     host: {
+      runtime: liveHostRuntime,
       signal: new AbortController().signal,
       broker,
       storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
@@ -173,6 +175,7 @@ function liveProveCore() {
     factLog,
   } as unknown as V9EgressCtx
   const seam = {
+    hostRuntime: liveHostRuntime,
     v9Transport: createV9BrokerTransport(egress),
     storage: { event() {}, run: (id: string) => ({ id, approvedPersonaIds: ['persona-alice'] }) },
     onEvent: () => {},

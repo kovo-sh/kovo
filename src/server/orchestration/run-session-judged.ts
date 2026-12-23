@@ -41,12 +41,7 @@ import { LEXICAL_SPAN_LIVENESS } from '../verify/policy-corroboration/lexical-li
 import { createStallCreditedRunTimeHorizon } from '../engine/coding-swarm/seam-contracts.ts'
 import { createSeamLlmPort } from '../engine/coding-swarm/seam-llm-port.ts'
 import { createSeamSandbox } from '../engine/coding-swarm/seam-workspace.ts'
-import {
-  attorneyBashPiToolOf,
-  attorneyBashToolDefOf,
-  renderSandboxResult,
-  shellTimeoutMsOf,
-} from '../engine/coding-swarm/tool-surface.ts'
+import { attorneyBashPiToolOf, attorneyBashToolDefOf } from '../engine/coding-swarm/tool-surface.ts'
 import { parseCodingSwarmCommand } from '../engine/coding-swarm/builtin-command-parser.ts'
 import { kovoRunScriptOf } from '../engine/coding-swarm/kovo-run-inline.ts'
 import {
@@ -73,6 +68,7 @@ import type {
   ObservedDenialFact,
 } from '../verify/policy-corroboration/case-file.ts'
 import { personaLabelOf } from '../engine/coding-swarm/seam-surface.ts'
+import { attorneyCommandOf, runSandboxCommand } from './judged-attorney-shell.ts'
 import { observedDenialIndexOf } from './judged-observed-denials.ts'
 import { liveSpanClaimCheckOf } from './run-session-span-claims.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
@@ -122,7 +118,10 @@ export type Tier2JudgedSession = Pick<
   | 'personas'
   | 'maxDurationMs'
 > & {
-  readonly graph: Pick<RunSession['graph'], 'storage' | 'signal' | 'backend' | 'profiles'>
+  readonly graph: Pick<
+    RunSession['graph'],
+    'storage' | 'signal' | 'backend' | 'profiles' | 'runtime'
+  >
 }
 
 /** What a binder hands the pass: a bound attorney (closed after the pass), or why none can run. */
@@ -310,7 +309,7 @@ export function startTier2JudgedPass(
   const signal = AbortSignal.any([session.graph.signal, wall.signal])
   // The pass wall: registered, proportional to the run wall and the passed lead count (no separate Judged wall knob).
   const maxWallMs = resolveTier2JudgedWallMs(session.maxDurationMs, leads.length)
-  const deadlineMs = Date.now() + maxWallMs
+  const deadlineMs = session.graph.runtime.wallNow() + maxWallMs
   let binding: Tier2AttorneyBinding
   try {
     binding = binder({
@@ -340,9 +339,11 @@ export function startTier2JudgedPass(
     leads: leads.length,
     network: binding.network.kind,
   })
-  const timer = setTimeout(
-    () => wall.abort(new Error('Tier 2 Judged wall budget (resolveTier2JudgedWallMs) exhausted')),
+  const wallSpent = 'Tier 2 Judged wall budget (resolveTier2JudgedWallMs) exhausted'
+  const timer = session.graph.runtime.schedule(
     maxWallMs,
+    () => wall.abort(new Error(wallSpent)),
+    'ref',
   )
   let recording = true
   const snapshots = leadSnapshotSource({
@@ -405,7 +406,7 @@ export function startTier2JudgedPass(
     recording = false
     snapshots.dispose()
     denialsOf = null
-    clearTimeout(timer)
+    timer.dispose()
     wall.abort(new Error('Tier 2 Judged pass ended'))
     const common = {
       leadsTruncated: judgeable.length - leads.length,
@@ -496,6 +497,7 @@ export interface AttorneyKovoRunCall {
   readonly signal: AbortSignal
   /** The Judged pass wall's epoch deadline: the round's wall clock and the adjudicator egress run limit. */
   readonly passDeadlineMs: number
+  readonly nowMs: () => number
 }
 
 const ATTORNEY_KOVO_RUN_DISPOSED =
@@ -528,7 +530,7 @@ export async function liveReadOnlyKovoRun(
       args: args.args ?? null,
       leadId: call.leadId,
       signal: call.signal,
-      timeoutMs: Math.max(1, call.passDeadlineMs - Date.now()),
+      timeoutMs: Math.max(1, call.passDeadlineMs - call.nowMs()),
       passDeadlineMs: call.passDeadlineMs,
     })
     switch (res.kind) {
@@ -541,32 +543,6 @@ export async function liveReadOnlyKovoRun(
     }
   } catch (err) {
     return `kovo-run: host error: ${err instanceof Error ? err.message : String(err)}`
-  }
-}
-
-/** The attorney `bash` call's parsed command line, or the tool-result text of a malformed call. */
-function attorneyCommandOf(rawArguments: string): { readonly command: string } | string {
-  let command: unknown
-  try {
-    command = (JSON.parse(rawArguments) as { command?: unknown }).command
-  } catch (err) {
-    return `bash: malformed arguments (${(err as Error).message}); expected {"command": "<command line>"}`
-  }
-  if (typeof command !== 'string' || command === '')
-    return 'bash: expected {"command": "<command line>"}'
-  return { command }
-}
-
-/** One sandbox command; a sandbox fault is the tool result (never a throw). */
-async function runSandboxCommand(
-  sandbox: Pick<SwarmSandboxPort, 'execBash'>,
-  command: string,
-): Promise<string> {
-  try {
-    const timeoutMs = shellTimeoutMsOf('default', undefined, Date.now())
-    return renderSandboxResult(await sandbox.execBash({ command, timeoutMs }))
-  } catch (err) {
-    return `bash: sandbox error: ${err instanceof Error ? err.message : String(err)}`
   }
 }
 
@@ -583,11 +559,11 @@ async function runAttorneyBash(
   const parsedArgs = attorneyCommandOf(rawArguments)
   if (typeof parsedArgs === 'string') return parsedArgs
   const { command } = parsedArgs
-  if (adjudicator.kind === 'unavailable') return runSandboxCommand(sandbox, command)
+  if (adjudicator.kind === 'unavailable') return runSandboxCommand(sandbox, command, call.nowMs())
   const parsed = parseCodingSwarmCommand(command, undefined, 'execute')
   switch (parsed.kind) {
     case 'shell':
-      return runSandboxCommand(sandbox, command)
+      return runSandboxCommand(sandbox, command, call.nowMs())
     case 'error':
       return parsed.message
     case 'relay':
@@ -659,7 +635,7 @@ export function bindLiveAttorney(
     costUsd: 0,
     tokens: 0,
     confirmedPersisted: 0,
-    startedAt: Date.now(),
+    startedAt: graph.runtime.wallNow(),
     terminationReason: 'completed',
   }
   // Hard-stopped at the pass wall: credited stalls, cooldown and Retry-After waits all stay inside `maxWallMs`.
@@ -668,8 +644,10 @@ export function bindLiveAttorney(
     maxDurationMs: input.maxWallMs,
     signal,
     hardStop: { hardStopMs: input.deadlineMs, wrapReserveMs: 0 },
+    runtime: graph.runtime,
   })
-  const limits = { signal, storage: graph.storage }
+  const { runtime: hostRuntime, storage } = graph
+  const limits = { signal, storage, runtime: hostRuntime }
   const deadline = (): number => horizon.deadlineMs
   const network: AttorneyNetwork =
     adjudicator.kind === 'live' ? { kind: 'live_read_only' } : { kind: 'offline' }
@@ -683,7 +661,8 @@ export function bindLiveAttorney(
     createSeamLlmPort(
       {
         turnDriver: createV9TurnDriver({
-          storage: graph.storage,
+          storage,
+          runtime: hostRuntime,
           signal: callSignal,
           run,
           pool,
@@ -726,7 +705,7 @@ export function bindLiveAttorney(
         const notice = wrapUpNoticed
           ? null
           : tier2WrapUpNoticeOf({
-              nowMs: Date.now(),
+              nowMs: hostRuntime.wallNow(),
               deadlineMs: input.deadlineMs,
               maxWallMs: input.maxWallMs,
             })
@@ -763,6 +742,7 @@ export function bindLiveAttorney(
                     leadId: brief.leadId,
                     signal: callSignal,
                     passDeadlineMs: input.deadlineMs,
+                    nowMs: hostRuntime.wallNow,
                   })
                 : `unknown tool ${name}: use bash or ${SUBMIT_VERDICT_TOOL_NAME}`
           messages.push({ role: 'tool', tool_call_id: call.id, content })

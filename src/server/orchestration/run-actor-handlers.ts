@@ -215,7 +215,6 @@ export abstract class RunTier3ApprovalCoordinatorBase {
         postedApprovalId = req.id
         this.host.postApprovalCard(
           run,
-          job.assignment.id,
           {
             approvalId: req.id,
             origin: input.origin,
@@ -248,7 +247,7 @@ export abstract class RunTier3ApprovalCoordinatorBase {
             /* approval row or store may already be gone */
           }
           try {
-            this.host.postApprovalResolution(run, job.assignment.id, {
+            this.host.postApprovalResolution(run, {
               approvalId: postedApprovalId,
               decision: 'canceled',
               origin: input.origin,
@@ -266,7 +265,7 @@ export abstract class RunTier3ApprovalCoordinatorBase {
       }
 
       if (postedApprovalId) {
-        this.host.postApprovalResolution(run, job.assignment.id, {
+        this.host.postApprovalResolution(run, {
           approvalId: postedApprovalId,
           decision,
           origin: input.origin,

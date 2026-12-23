@@ -3,7 +3,7 @@
  *
  * `openRunSession(graph, run, source)` runs the exact same session bootstrap for every mode over the composition-root
  * `RunGraph` (`app/compose/compose-run.ts:composeRun`): worker assignment + live claim, persona sessions/clones +
- * principal custody, grid principals + arm scope, grant, prior-quarantine breaker seeding, persona ledger + wire
+ * principal custody, grid principals + arm scope, grant, prior-quarantine breaker seeding, wire
  * catalog world state, coverage ledger, the run's ONE `FindingSink`, Phase-0 runtime catalogs/routes, SDL operations
  * and the ONE `SessionStaticSurface` (`session-static-surface.ts`: workspace scope, route IR, policy
  * model, disk SDL operations, sink hypotheses). The mode is ONLY the `TurnSource`: `createLlmTurnSource` (live Option 7
@@ -40,12 +40,7 @@ import {
   type V9LiveMetrics,
   type V9PriorQuarantine,
 } from '../engine/live-adapters.ts'
-import { normalizeHttpMethod } from '../engine/live-bootstrap.ts'
-import type { WorldSetupTransport } from '../engine/engine-types.ts'
-import type { RunEntityFactory } from '../engine/entity-factory.ts'
 import { capturedWireTierCounters, sealCapturedWirePhase0 } from '../engine/captured-wire-vault.ts'
-import { stripNamedSecrets } from '../engine/exchange-custody-helpers.ts'
-import { sendThroughHostBreaker } from '../boundary/transport/origin-budget-breaker.ts'
 import {
   createV9CoverageLedger,
   markV9InvestigationPhase,
@@ -54,17 +49,10 @@ import {
   v9TransportDeadOrigins,
 } from '../engine/live-seam-helpers.ts'
 import {
-  hydratePersonaLedgerFromStorage,
-  type PersonaObjectLedger,
-} from '../engine/persona-object-ledger.ts'
-import {
   LiveRoleDenialLedger,
   personaCustodyIdentifiers,
 } from '../engine/live-role-denial-ledger.ts'
-import {
-  loadRuntimeServerActionsFromStorage,
-  type RuntimeServerAction,
-} from '../engine/probing-helpers.ts'
+import { loadRuntimeServerActionsFromStorage } from '../engine/probing-helpers.ts'
 import { resumeRunFrontierOnOpen } from './run-coverage-summary.ts'
 import { openRunDisposableObjects } from './run-disposable-objects-seed.ts'
 import { closeRunSession } from './run-session-close.ts'
@@ -133,7 +121,6 @@ interface RunSessionDigest {
   readonly secrets: number
   readonly findingSinkBound: boolean
   readonly exchangeRecorder: boolean
-  readonly entityFactoryBound: boolean
 }
 
 export interface RunSession extends LiveRunSession {
@@ -375,23 +362,15 @@ export function openRunSession(
     (msg, detail) =>
       storage.event(run.id, 'host.quarantined', msg, { assignmentId: assignment.id, ...detail }),
   )
-  const personaLedger = graph.personaLedger
-  personaLedger.registerPrincipals(principals)
   const wireCatalog = adoptV9RunWorldState({
     runId: run.id,
     storage,
     approvedOrigins,
     secrets,
   })
-  hydratePersonaLedgerFromStorage(personaLedger, storage, run.id, secrets)
   // Phase 0 is over once the session opens: its captures stay pinned (Tier 0) against later probe churn.
   sealCapturedWirePhase0(graph.capturedWireVault)
   emitVaultTiers(graph, run.id, assignment.id, 'sealed')
-  for (const frame of graph.capturedWireVault.listReplayable()) {
-    personaLedger.ingestCapturedFrame(frame, secrets)
-  }
-  const emitTenantHeaders = createTenantHeaderEmitter(graph, run.id, assignment.id, personaLedger)
-  emitTenantHeaders()
   const liveRoleDenialLedger = new LiveRoleDenialLedger({
     count: name => trace.count(name),
     // C50: the run's vault personas are the one custody source for every ledger recording path.
@@ -447,26 +426,10 @@ export function openRunSession(
     primaryOrigin,
     dbPrewarm.signal,
   )
-  const entityFactory: RunEntityFactory = graph.canaryRegistry.createFactory({
-    ledger: personaLedger,
-    transport: createSessionSetupTransport(graph, run.id, assignment.id, grant, secrets, metrics),
-    allowedOrigins: approvedOrigins,
-    actionExports: serverActionExportNames(runtimeServerActions),
-  })
   const sdlOperations = mergeGraphqlSdlOperations(
     statics.diskSdlOperations,
     runtimeCatalogs.sdlOperations,
   )
-  // Full-vault view: writes become create recipes, reads feed by-id / collection readback learning.
-  entityFactory.learnFromVault(graph.capturedWireVault)
-  const unsubscribeVault = graph.capturedWireVault.onRecord(frame => {
-    const ingested = personaLedger.ingestCapturedFrame(frame, secrets)
-    if (ingested.headersAdded > 0) emitTenantHeaders()
-    if (frame.isMutation && frame.status >= 200 && frame.status < 400)
-      entityFactory.learnFromVault(graph.capturedWireVault)
-    else if (!frame.isMutation && frame.status >= 200 && frame.status < 300)
-      entityFactory.learnFromVault(graph.capturedWireVault, { readback: frame })
-  })
   // A `.git`-less intake is sealed under the data dir's swept `tmp/` (never the attorney's `/workspace` mount).
   const repoIntake: RepoIntakePin =
     repoDir === null
@@ -479,7 +442,6 @@ export function openRunSession(
     if (closed) return
     closed = true
     dbPrewarm.abort()
-    unsubscribeVault()
     emitVaultTiers(graph, run.id, assignment.id, 'closed')
     try {
       storage.event(
@@ -516,9 +478,7 @@ export function openRunSession(
     secrets,
     grant,
     disposableObjects,
-    personaLedger,
     wireCatalog,
-    entityFactory,
     coverage,
     findingSink,
     approvedOrigins,
@@ -567,17 +527,6 @@ export function openRunSession(
   return session
 }
 
-/** Lower-case Server Action id -> export name (`createSurveyAction`), for the factory's action entity kinds. */
-function serverActionExportNames(actions: readonly RuntimeServerAction[]): Map<string, string> {
-  const out = new Map<string, string>()
-  for (const action of actions) {
-    const id = action.actionId?.trim().toLowerCase()
-    const name = action.exportName?.trim()
-    if (id && name && !out.has(id)) out.set(id, name)
-  }
-  return out
-}
-
 function digestSession(session: RunSession): RunSessionDigest {
   const custody = getOrCreatePrincipalCustodyStore(session.run.id, {
     persistDir: session.graph.storage.directory,
@@ -599,73 +548,6 @@ function digestSession(session: RunSession): RunSessionDigest {
     secrets: session.secrets.length,
     findingSinkBound: session.graph.findingSink.bound === session.findingSink,
     exchangeRecorder: typeof session.graph.exchangeRecorder.record === 'function',
-    entityFactoryBound: typeof session.entityFactory.mintAndBind === 'function',
-  }
-}
-
-/** Broker-backed setup transport for `RunSession.entityFactory` (routes through host breaker + exchange recorder). */
-function createSessionSetupTransport(
-  graph: LiveRunGraph,
-  runId: string,
-  assignmentId: string,
-  grant: LiveRunSession['grant'],
-  secrets: readonly NamedSecret[],
-  metrics: V9LiveMetrics,
-): WorldSetupTransport {
-  const breaker = graph.originBudgetBreaker
-  const hooks = {
-    aborted: () => graph.signal.aborted,
-    emitQuarantined: (msg: string, detail: Record<string, string | number>) => {
-      try {
-        graph.storage.event(runId, 'host.quarantined', msg, {
-          assignmentId,
-          workerId: assignmentId,
-          ...detail,
-        })
-      } catch {
-        /* ignore if closed */
-      }
-    },
-  }
-  return async req => {
-    const method = normalizeHttpMethod(req.method)
-    const res = await sendThroughHostBreaker(breaker, req.origin, hooks, () =>
-      graph.broker.executeHttp(
-        {
-          origin: req.origin,
-          method,
-          pathAndQuery: req.path,
-          headers: { ...req.headers },
-          ...(req.body !== undefined ? { body: req.body } : {}),
-          persona: req.principalId,
-          // World setup writes ride the admin-mutation lane: never against a principal an active prove round measures.
-          lane: 'admin_mutation',
-          sessionGroupRole: req.arm === 'control' ? 'control' : 'setup',
-          csrfBind: method !== 'GET' && method !== 'HEAD',
-          followRedirects: req.followRedirects ?? false,
-          hopCustody: 'host_choreography',
-          assignmentId,
-          timeoutMs: breaker.requestTimeoutMs,
-          secrets,
-        },
-        grant,
-        graph.signal,
-      ),
-    )
-    metrics.probesSent += 1
-    const saved = graph.exchangeRecorder.record({
-      assignmentId,
-      exchange: res,
-      secrets,
-      requestedPersona: req.principalId,
-      attribution: { workerId: assignmentId },
-    })
-    return {
-      status: res.status,
-      exchangeId: saved.id,
-      headers: res.respHeaders ?? {},
-      bodyText: stripNamedSecrets(res.body ?? '', secrets),
-    }
   }
 }
 
@@ -689,36 +571,6 @@ function emitVaultTiers(
     console.warn(
       `[run-session] vault tier telemetry skipped: ${err instanceof Error ? err.name : 'error'}`,
     )
-  }
-}
-
-/** Emit secret-free `autorize.ledger.tenant_headers_hydrated` whenever observed tenant headers grow above 0. */
-function createTenantHeaderEmitter(
-  graph: LiveRunGraph,
-  runId: string,
-  assignmentId: string,
-  personaLedger: PersonaObjectLedger,
-): () => void {
-  let emittedCount = 0
-  return () => {
-    const headers = personaLedger.listTenantHeaders()
-    if (headers.length <= emittedCount) return
-    emittedCount = headers.length
-    try {
-      graph.storage.event(
-        runId,
-        'autorize.ledger.tenant_headers_hydrated',
-        `Hydrated ${headers.length} tenant-context header(s) into PersonaObjectLedger.`,
-        {
-          assignmentId,
-          observed: headers.length,
-          count: headers.length,
-          headerNames: [...new Set(headers.map(h => h.headerName))].sort(),
-        },
-      )
-    } catch {
-      /* ignore if closed */
-    }
   }
 }
 

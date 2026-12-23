@@ -12,6 +12,7 @@
  *
  * Defensive QA verification only: every exchange is a benign loopback request against a host-owned fixture.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -172,6 +173,7 @@ function seamRuntime(): RuntimeUnderTest {
   const factLog = new HostFactLog()
   const egress = {
     host: {
+      runtime: liveHostRuntime,
       signal: new AbortController().signal,
       broker: new RequestBroker({
         rejectUnauthorized: false,
@@ -207,6 +209,7 @@ function seamRuntime(): RuntimeUnderTest {
     multiTenant: false,
   })
   const seam = {
+    hostRuntime: liveHostRuntime,
     storage: {
       event: () => {},
       listEndpoints: () => [],

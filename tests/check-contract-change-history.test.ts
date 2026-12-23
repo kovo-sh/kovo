@@ -206,10 +206,11 @@ test('R3-04: isConfirmationKernelFile and kernel-manifest.json include all 7 pre
   // W4-A3 demoted verify-rpc / agent-script-proof to `src/server/verify/{rpc,script}/` (layer verify);
   // Cut C2 ejected non-verdict proposers/handlers (verify-prove-handlers, causal-proof-compiler, composite-autodag)
   // out of the pure de Bruijn confirmation kernel — their verdict authority is gated through these live kernel successors.
+  // systemic-1160ddbd55 retired the `verify-claims.ts` TranscriptStore: the sealed `HostFactLog` is its custody successor.
   const demotedSuccessors: Record<string, string> = {
-    'src/server/verify-rpc.ts': 'src/server/verify-claims.ts',
+    'src/server/verify-rpc.ts': 'src/server/host-fact-log.ts',
     'src/server/agent-script-proof.ts': 'src/server/composite-receipt.ts',
-    'src/server/verify-prove-handlers.ts': 'src/server/verify-claims.ts',
+    'src/server/verify-prove-handlers.ts': 'src/server/host-fact-log.ts',
     'src/server/causal-proof-compiler.ts': 'src/server/composite-terminal.ts',
     'src/server/composite-autodag.ts': 'src/server/composite-terminal.ts',
   }
@@ -335,6 +336,9 @@ test('R3-04 corpus covers: all 40 corpus files declare valid covers.files/classe
     // C85-W0-CAP (D1=A): the availability verdict moved into kernel/support/oracle-availability.ts; the verify module
     // kept only host wiring and left the manifest, while its R3-05 pins still evidence the commits that touched it.
     'src/server/verify/coding-prove/run-capability-manifest.ts',
+    // systemic-1160ddbd55: `HostFactLog.fromTranscriptStore` (the last kernel import of the 512-record TranscriptStore)
+    // was retired, so verify-claims.ts left the manifest; its R3-05 pins still evidence the commits that touched it.
+    'src/server/verify-claims.ts',
   ])
   // BLK-P1: the prod-dead floor verdict halves were deleted outright (no move-ledger destination); historical
   // corpus entries citing them stay valid evidence of the fail-closed cases they pinned.

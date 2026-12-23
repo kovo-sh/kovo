@@ -1,11 +1,9 @@
 /**
- * Read-only header planes for persona custody inputs and the branded HTTP/2 request section:
+ * Read-only header planes for persona custody inputs:
  * - custody codecs (`resolvePostLoginHeaders`, `loginPersonaFrame`, `loginHeaderTemplates`, `personaExtraHeaderSecrets`)
  *   read operator bags through the shared `HeaderBag` plane, so an absent (`null`) bag reads as empty, never throws;
  * - credential bundle / per-origin attachment headers are read-only: a frozen declared bag frames without mutation and
- *   the minted frame never aliases it;
- * - `stripHttp2HopByHopHeaders` mints `Http2RequestHeaders` (lowercase names, no pseudo / host / connection-specific /
- *   `Connection`-listed fields), the only way to obtain that brand.
+ *   the minted frame never aliases it.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -25,10 +23,6 @@ import type {
   CreateBrowserSessionPersonaInput,
   UpdateBrowserSessionPersonaInput,
 } from '../src/server/boundary/custody/vault.ts'
-import {
-  stripHttp2HopByHopHeaders,
-  type Http2RequestHeaders,
-} from '../src/server/boundary/egress/gateway-headers.ts'
 
 const APP = 'https://app.custody-w3.example'
 
@@ -113,28 +107,4 @@ test('browser-session persona inputs accept a read-only or absent observed heade
   }
   assert.equal(create.observedHeaders, observed)
   assert.equal(update.observedHeaders, null)
-})
-
-test('stripHttp2HopByHopHeaders mints a lowercase HTTP/2 section without connection-specific fields', () => {
-  const caller = Object.freeze({
-    ':authority': 'evil.example',
-    Host: 'evil.example',
-    Connection: 'keep-alive, X-Drop-Me',
-    'Keep-Alive': 'timeout=5',
-    'Transfer-Encoding': 'chunked',
-    Upgrade: 'h2c',
-    'X-Drop-Me': '1',
-    'X-Keep': 'k',
-    Accept: 'application/json',
-  })
-  const section: Http2RequestHeaders = stripHttp2HopByHopHeaders(caller)
-  assert.deepEqual({ ...section }, { 'x-keep': 'k', accept: 'application/json' })
-  section['content-length'] = '2'
-  assert.equal(section['content-length'], '2', 'the dial may add the framing fields it computes')
-  assert.equal(Object.isFrozen(caller), true)
-  assert.deepEqual({ ...stripHttp2HopByHopHeaders(null) }, {})
-  assert.deepEqual({ ...stripHttp2HopByHopHeaders(undefined) }, {})
-  // @ts-expect-error a raw caller bag is not a stripped HTTP/2 section
-  const raw: Http2RequestHeaders = { 'x-keep': 'k' }
-  assert.ok(raw)
 })

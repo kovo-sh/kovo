@@ -41,13 +41,15 @@ const NEW_PURE_KERNEL_FILES = [
 /**
  * Files that left the manifest (historical covers stay valid): prod-dead verdict cores deleted outright
  * (BL-DELETE-DEAD-KERNEL-RECEIPTS-AND-RAR), the discovery-shared core similarity primitive whose only kernel
- * caller (`structuralDiffNormalized`) was deleted by BL-TRIM-COMPOSITE-HOST-AND-STRUCTURAL-DIFF, and the zero-caller
- * structural comparison core deleted by DJ-BL6-S3.
+ * caller (`structuralDiffNormalized`) was deleted by BL-TRIM-COMPOSITE-HOST-AND-STRUCTURAL-DIFF, the zero-caller
+ * structural comparison core deleted by DJ-BL6-S3, and `verify-claims.ts`, whose last kernel import
+ * (`HostFactLog.fromTranscriptStore`) was retired with `TranscriptStore` by systemic-1160ddbd55.
  */
 const DELETED_KERNEL_FILES: ReadonlySet<string> = new Set([
   'src/server/kernel/receipts/composite-script.ts',
   'src/server/kernel/receipts/script-replay.ts',
   'src/server/core/text/response-similarity.ts',
+  'src/server/verify-claims.ts',
   'src/server/kernel/support/structural-diff.ts',
 ])
 

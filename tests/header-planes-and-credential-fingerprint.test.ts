@@ -13,6 +13,7 @@
  *
  * Defensive QA verification only: benign GETs to a host-owned loopback fixture.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
@@ -250,6 +251,7 @@ describe('loopback: live-egress carries the pre-redaction fingerprint', () => {
     const exchangeMeta = new Map<string, { credentialFingerprint: string | null }>()
     const ctx = {
       host: {
+        runtime: liveHostRuntime,
         signal: new AbortController().signal,
         broker: new RequestBroker({
           rejectUnauthorized: false,

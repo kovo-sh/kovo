@@ -12,6 +12,7 @@
  * `buildV9LiveSeam` wires `v9AdjudicatorTransportOf`) against one
  * host-owned 127.0.0.1 HTTP fixture. Defensive QA verification only.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -80,6 +81,7 @@ function phase1TimedOut(): Fixture {
   let n = 0
   const egress = {
     host: {
+      runtime: liveHostRuntime,
       signal: new AbortController().signal,
       broker,
       storage: {
@@ -104,6 +106,7 @@ function phase1TimedOut(): Fixture {
     factLog,
   } as unknown as V9EgressCtx
   const seam = {
+    hostRuntime: liveHostRuntime,
     storage: { event: () => {}, run: (id: string) => ({ id, approvedPersonaIds: [] }) },
     v9Transport: createV9BrokerTransport(egress),
     v9AdjudicatorTransportOf: deadline =>

@@ -17,6 +17,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { composeRun } from '../src/server/app/compose/compose-run.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
@@ -121,6 +122,7 @@ function loopbackSeam(onComplete: V9Option7ExecutionSeam['onComplete']) {
   dirs.push(dir)
   const events: SeamEvent[] = []
   const seam = createTestExecutionSeam({
+    hostRuntime: liveHostRuntime,
     storage: {
       event: (_r, kind, _m, detail = {}) => void events.push({ kind, detail }),
       run: id => ({ id, approvedPersonaIds: ['alice'], budgetUsd: 5, spentUsd: 0 }),
@@ -177,6 +179,7 @@ async function attorneyKovoRun(
   assert.equal(parsed.kind, 'builtin', command)
   if (parsed.kind !== 'builtin') throw new Error('unreachable')
   return liveReadOnlyKovoRun(adjudicator, {
+    nowMs: Date.now,
     argv: parsed.argv,
     stdin: parsed.stdin,
     scriptId,

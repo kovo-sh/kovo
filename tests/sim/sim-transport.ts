@@ -28,9 +28,14 @@ const netError = (code: string, detail: string): Error =>
 const headerOf = (headers: Readonly<Record<string, string>>, name: string): string =>
   Object.entries(headers).find(([key]) => key.toLowerCase() === name)?.[1] ?? ''
 
-export function createSimTarget(mode: 'vulnerable' | 'hardened', seed: number): SimTarget {
+/** `collections`: the app's resource paths (default: the twin's one). */
+export function createSimTarget(
+  mode: 'vulnerable' | 'hardened',
+  seed: number,
+  collections?: readonly string[],
+): SimTarget {
   const tokens = { a: `rec-a-sim-token-${seed}`, b: `rec-b-sim-token-${seed}` }
-  const app = createRecordsApp(mode, tokens)
+  const app = createRecordsApp(mode, tokens, collections)
   const requests: string[] = []
   return {
     origin: `https://${HOST}`,

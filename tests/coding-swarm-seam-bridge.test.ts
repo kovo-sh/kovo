@@ -11,6 +11,7 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { BrokerCircuitOpen, BrokerDenied } from '../src/server/boundary/transport/broker-types.ts'
 import type {
   BrokerWebsocketRequest,
@@ -166,6 +167,7 @@ function harness(opts: HarnessOptions = {}): Harness {
     },
   }
   const seam = {
+    hostRuntime: liveHostRuntime,
     storage: {
       event: (
         _runId: string | null,

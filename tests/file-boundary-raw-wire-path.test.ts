@@ -151,7 +151,6 @@ test('admission fail-closed invariants: non-localLab, non-rawWirePath, non-http,
 
   // Non-http kind / redirectHop / raceBurst with rawWirePath -> malformed_path.
   for (const req of [
-    { kind: 'http2' as const, origin, method: 'GET', pathAndQuery: relPath, rawWirePath: true },
     { kind: 'websocket' as const, origin, method: 'WS', pathAndQuery: relPath, rawWirePath: true },
     {
       kind: 'http' as const,

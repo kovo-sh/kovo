@@ -37,6 +37,7 @@ import { attachTurnUsage } from '../src/server/engine/swarm-worker.ts'
 import { Store } from '../src/server/store.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
+import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 
 const TARGET = 'http://app.test'
 const PREFIX = 'coding_swarm.worker_usage.w1.'
@@ -110,6 +111,7 @@ async function runStoppedWorker(): Promise<Run> {
   }
   const rt: MinimalSwarmRuntime = {
     ...inertScanRuntimePorts(),
+    hostRuntime: liveRuntimeAtWall(() => clock),
     allowedOrigins: [TARGET],
     personas: [],
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
@@ -152,7 +154,6 @@ async function runStoppedWorker(): Promise<Run> {
     admitTurn: () => true,
     contextWindow: 64_000,
     toolOutputMaxBytes: 16_384,
-    nowMs: () => clock,
   })
   return { counters, turns, executed, result }
 }

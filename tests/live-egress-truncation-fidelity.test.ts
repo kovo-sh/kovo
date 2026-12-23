@@ -8,6 +8,7 @@
  * Real loopback: a production `RequestBroker` behind `createV9BrokerTransport` against one host-owned HTTP fixture; the
  * only shim lowers the per-exchange body ceiling so a tiny body crosses it. Defensive QA verification only.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -69,6 +70,7 @@ function egressCtx(maxBodyBytes: number | null, factLog: HostFactLog): V9EgressC
   let n = 0
   return {
     host: {
+      runtime: liveHostRuntime,
       signal: new AbortController().signal,
       broker,
       storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },

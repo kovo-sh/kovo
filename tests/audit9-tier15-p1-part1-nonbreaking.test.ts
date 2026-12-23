@@ -337,6 +337,7 @@ const refusal = (exchangeId: string): ExploreScriptExchange => ({
 async function explore(adjudicator: PostWorkerAdjudicator): Promise<string> {
   assert.ok(adjudicator.kind === 'live')
   return liveReadOnlyKovoRun(adjudicator, {
+    nowMs: Date.now,
     argv: [],
     stdin: "await kovo.user('member_a').fetch('/api/orgs/org-a')",
     scriptId: 'r1',

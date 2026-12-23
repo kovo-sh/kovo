@@ -400,6 +400,7 @@ export function buildCodingSwarmRuntimeFromSeam(
   const counters = new Map<string, number>()
   const refusals = new Map<string, number>()
   const checkpoint = createCountersCheckpoint({
+    runtime: seam.hostRuntime,
     intervalMs: COUNTERS_CHECKPOINT_INTERVAL_MS,
     counters,
     refusals,
@@ -442,6 +443,7 @@ export function buildCodingSwarmRuntimeFromSeam(
   const repoRoot = targetModeRepoRoot(contract.targetMode)
   const vault = createSeamVaultPort(st, allowedOrigins)
   const surface = createSeamSurface({
+    runtime: seam.hostRuntime,
     repoRoot,
     listTemplates: vault.listTemplates,
     rolePairs: () => seam.swarmRuntime?.liveRoleDenialLedger?.pairs() ?? [],
@@ -459,7 +461,7 @@ export function buildCodingSwarmRuntimeFromSeam(
     },
   )
   const factLog = seam.swarmRuntime!.factLog!
-  const startedAtMs = Date.now()
+  const startedAtMs = seam.hostRuntime.wallNow()
   // A re-proof of an already-confirmed finding row carries the `duplicate_of_confirmed` host fact (never refused).
   const duplicates = createConfirmedDuplicateTracker(st.bump)
   // `--parent-receipt` preflight + raw post-confirm escalation facts on every confirmed proof (host reads only).
@@ -476,12 +478,13 @@ export function buildCodingSwarmRuntimeFromSeam(
         remainingSec:
           deadlineMs === undefined
             ? null
-            : Math.max(0, Math.round((deadlineMs - Date.now()) / 1000)),
+            : Math.max(0, Math.round((deadlineMs - seam.hostRuntime.wallNow()) / 1000)),
       }
     },
     responseBodyOf: id => factLog.getExchange(id)?.rawResponseBody ?? null,
   })
   const runtime: SeamCodingSwarmRuntime = {
+    hostRuntime: seam.hostRuntime,
     runId: run.id,
     allowedOrigins,
     personas: personas.summaries,
@@ -523,7 +526,8 @@ export function buildCodingSwarmRuntimeFromSeam(
       },
       spendUsd: () =>
         Math.max(seam.getMetrics?.().costUsd ?? 0, seam.storage.run(run.id).spentUsd ?? 0),
-      elapsedSec: () => (seam.getMetrics?.().elapsedMs ?? Date.now() - startedAtMs) / 1000,
+      elapsedSec: () =>
+        (seam.getMetrics?.().elapsedMs ?? seam.hostRuntime.wallNow() - startedAtMs) / 1000,
     },
   }
   const snapshot = (): SeamBridgeSnapshot => {

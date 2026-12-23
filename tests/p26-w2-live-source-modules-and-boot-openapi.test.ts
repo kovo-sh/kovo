@@ -22,6 +22,7 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, describe, it } from 'node:test'
 
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
   originBootFactsOf,
   recordOriginBootFacts,
@@ -79,6 +80,7 @@ describe('live source modules: seeded at bind time, idempotent with the projecti
   it('the seam bridge seeds sourceModules on a white-box live scan before any projection', () => {
     const repo = syntheticRepo()
     const seam = {
+      hostRuntime: liveHostRuntime,
       storage: {
         event: () => {},
         listEndpoints: () => [],

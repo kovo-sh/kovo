@@ -9,6 +9,7 @@
  * vulnerable twin (the read surface still honours the revoked token) confirms.
  */
 import assert from 'node:assert/strict'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { responseCredentialAttestationOf } from '../src/server/boundary/transport/broker-response-custody.ts'
 import { describe, test } from 'node:test'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
@@ -149,7 +150,7 @@ function seamProveSend(
   }
   const st = {
     runId,
-    seam: { v9Transport },
+    seam: { hostRuntime: liveHostRuntime, v9Transport },
     counters: new Map<string, number>(),
     refusals: new Map<string, number>(),
     visited: new Set<string>(),

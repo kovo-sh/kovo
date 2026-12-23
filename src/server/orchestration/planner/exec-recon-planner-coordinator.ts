@@ -62,11 +62,9 @@ export function startReconCoordinatorChat(
       item.role === 'operator' &&
       !answered.has(item.id) &&
       item.id !== run.reviewPlan?.goalMessageId &&
-      !item.content.startsWith('Steering hint:') &&
-      host.shouldCoordinatorAnswer(item.content),
+      !item.content.startsWith('Steering hint:'),
   )
   if (!next) return
-  host.resetBoardHops(run)
 
   const controller = new AbortController()
   const task: CoordinatorTask = {

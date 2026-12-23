@@ -62,7 +62,6 @@ export const BASELINE_EMPTY_CATCH_BY_FILE: Readonly<Record<string, number>> = Ob
   'src/server/orchestration/execution-run-lifecycle.ts': 12,
   'src/server/orchestration/execution-scheduling.ts': 0,
   'src/server/orchestration/execution-wake.ts': 0,
-  'src/server/orchestration/frontier/exec-board.ts': 10,
   'src/server/orchestration/planner/exec-recon-planner.ts': 3,
   'src/server/orchestration/planner/exec-recon-planner-phase0.ts': 0,
   'src/server/orchestration/planner/exec-recon-planner-state.ts': 2,

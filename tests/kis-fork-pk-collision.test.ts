@@ -17,6 +17,7 @@
  * Real seams: `createCodingProveHost` (`prove-host-dispatch` -> `prove-fork-universe` -> recording transport ->
  * `prove-prior-run-grants` -> untouched tenancy kernel) over an in-memory per-universe target and a fake `LabForkPort`.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
@@ -438,6 +439,7 @@ describe('DJBLH W0-B: the local-lab approval judge admits a destructive isolated
       maxRpsPerOrigin: 10,
     } as unknown as Run
     const host = {
+      runtime: liveHostRuntime,
       storage: {
         project: () => ({ environment: 'local-lab', tenantId: 't1' }),
         scopePolicy: () => ({}),

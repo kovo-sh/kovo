@@ -30,6 +30,7 @@ import {
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -171,6 +172,7 @@ function workerRuntime(
 ): MinimalSwarmRuntime {
   return {
     ...inertScanRuntimePorts(),
+    hostRuntime: liveRuntimeAtWall(() => 0),
     allowedOrigins: [TARGET],
     personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
@@ -236,7 +238,6 @@ async function runWorker(delays: Readonly<Record<string, number>>) {
     admitTurn: () => true,
     contextWindow: 64_000,
     toolOutputMaxBytes: 16_384,
-    nowMs: () => 0,
   })
   return { r, seen, root, finished, elapsed: Date.now() - started }
 }

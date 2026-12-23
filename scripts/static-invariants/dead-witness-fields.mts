@@ -51,7 +51,6 @@ const LEGACY_DEBT: readonly string[] = [
   'OPTIONAL_CONTROL_FIELD src/server/kernel/fact-graph/types.ts RawFactExchangeInput.responseBinary',
   'OPTIONAL_CONTROL_FIELD src/server/kernel/fact-graph/types.ts RawFactExchangeInput.wireAuthCustody',
   'OPTIONAL_CONTROL_FIELD src/server/kernel/support/tenancy-types.ts TenancyCanaryInput.bindingLedger',
-  'OPTIONAL_CONTROL_FIELD src/server/engine/entity-factory.ts RunEntityFactoryDeps.mintCanary',
   'OPTIONAL_CONTROL_FIELD src/server/orchestration/assignments/exec-dispatch-runner.ts RunOrchestrationState.plannerTimerCancel',
   'OPTIONAL_CONTROL_FIELD src/server/orchestration/assignments/exec-dispatch-runner.ts RunOrchestrationState.stepIds',
   'OPTIONAL_CONTROL_FIELD src/server/orchestration/assignments/exec-dispatch-runner.ts RunOrchestrationState.runLifecycleUnsub',

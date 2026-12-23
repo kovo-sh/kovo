@@ -3,7 +3,7 @@
  *
  * Defensive QA verification covering:
  *  1. HostFactLog dual-plane immutability (scrubbing worker views via EgressSanitizer never
- *     mutates stored pre-redaction host facts; TranscriptStore exposes no in-place rescrubBodies).
+ *     mutates stored pre-redaction host facts).
  *  2. Deterministic host `seq` ordering (worker-supplied ID order never reorders custody facts).
  *  3. Unified TerminalOracleRegistry dispatch across single-hop ProofReceipt rules (including
  *     1-hop CompositeProofReceipt custody boundary + form/xml boolean differentials) AND all 6
@@ -37,7 +37,6 @@ import {
   TerminalOracleRegistry,
   defaultTerminalOracleRegistry,
 } from '../src/server/terminal-oracle-registry.ts'
-import { TranscriptStore } from '../src/server/verify-claims.ts'
 import { signHostRecord, type HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 
 const ORIGIN = 'https://app.example.invalid'
@@ -123,10 +122,6 @@ test('HostFactLog: buildWorkerView scrubs secrets via EgressSanitizer without mu
   assert.equal(after.sameSite, null)
   assert.equal(after.actorRole, 'member')
   assert.equal(after.actorTenant, 'acme')
-
-  // TranscriptStore no longer exposes in-place body mutation via rescrubBodies().
-  const store = new TranscriptStore()
-  assert.equal('rescrubBodies' in store, false, 'TranscriptStore must not expose mutating rescrubBodies()')
 })
 
 // ============================================================================

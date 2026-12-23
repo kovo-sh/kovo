@@ -1,10 +1,10 @@
 /**
  * Canonical outbound network egress gateway (`EgressGateway`).
  *
- * Single choke point for target-facing HTTP/1.1 (`egressFetch`), HTTP/2 (`egressHttp2`),
+ * Single choke point for target-facing HTTP/1.1 (`egressFetch`)
  * and Playwright Chromium host-loopback proxying (`createLoopbackProxy`).
  *
- * Security invariants enforced uniformly across all three paths:
+ * Security invariants enforced uniformly across both paths:
  *  1. Scheme & userinfo validation (`http:`/`https:` only; userinfo always refused).
  *  2. Scope & denylist validation before DNS resolution.
  *  3. Single-resolution pinned DNS (`createPinnedLookup` / pinned-IP socket dial) so a
@@ -23,13 +23,12 @@
  * pinned to it (raw node dialers, env-proxy warning, kill-switch and loopback-policy resolvers,
  * redirect caps), handing them to the transports through `EgressGatewayHost`:
  * `gateway-address.ts` (classification, pinned DNS, pre-dial validation), `gateway-headers.ts`
- * (wire helpers), `gateway-http1.ts` / `gateway-stream.ts` / `gateway-http2.ts` (dialers),
+ * (wire helpers), `gateway-http1.ts` / `gateway-stream.ts` (dialers),
  * `gateway-loopback-proxy.ts` + `gateway-loopback-handlers.ts` (Chromium loopback proxy).
  */
 import { request as httpRequest } from 'node:http'
 import type { IncomingHttpHeaders } from 'node:http'
 import { request as httpsRequest } from 'node:https'
-import { connect as http2Connect } from 'node:http2'
 import type { TLSSocket } from 'node:tls'
 import { globalKillSwitch } from '../../kill-switch.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
@@ -63,15 +62,12 @@ import {
   resolveEgressDialFloors,
   urlDialPort,
 } from './gateway-http1.ts'
-import { dialPinnedHttp2 } from './gateway-http2.ts'
 import { startLoopbackProxy } from './gateway-loopback-proxy.ts'
 import { dialPinnedFetchStream } from './gateway-stream.ts'
 import type { VirtualUpstreamMap } from './gateway-virtual-upstream.ts'
 import type {
   EgressDenyCode,
   EgressGatewayHost,
-  EgressHttp2Init,
-  EgressHttp2Response,
   EgressLoopbackProxy,
   EgressRawHttp1Response,
 } from './gateway-types.ts'
@@ -97,8 +93,6 @@ export type {
   AddressClass,
   DetailedAddressClass,
   EgressDenyCode,
-  EgressHttp2Init,
-  EgressHttp2Response,
   EgressLoopbackProxy,
   EgressRawHttp1Response,
   LoopbackProxyContextBinding,
@@ -313,7 +307,6 @@ function resolveDynamicLoopbackPolicy(state: LoopbackProxyPolicy): {
 const GATEWAY_HOST: EgressGatewayHost = Object.freeze({
   httpRequest,
   httpsRequest,
-  http2Connect,
   warnIfEnvProxyEnabled,
   constantTimeStringEqual,
   resolveEgressKillSwitch,
@@ -466,25 +459,7 @@ export function egressRawHttp1<TTls = unknown>(
 }
 
 // ---------------------------------------------------------------------------
-// 2. Canonical HTTP/2 Outbound Dialer (`egressHttp2`)
-// ---------------------------------------------------------------------------
-
-/**
- * Pinned-IP HTTP/2 request helper (used by `RequestBroker.executeHttp2Exchange`).
- * Resolves DNS once, validates all IPs, enforces global/tenant kill-switch (`H-2`), strips
- * hop-by-hop headers (`C-1`), decompresses via `stream.pipeline` (`R2-H-19`), and dials the
- * pinned IP directly via `createConnection` with TLS SNI (`servername`) and `:authority` preserved.
- */
-export function egressHttp2(
-  urlInput: string | URL,
-  init: EgressHttp2Init = {},
-  policy: EgressPolicy = {},
-): Promise<EgressHttp2Response> {
-  return dialPinnedHttp2(GATEWAY_HOST, urlInput, init, policy)
-}
-
-// ---------------------------------------------------------------------------
-// 3. Host Loopback HTTP + HTTPS CONNECT Proxy for Chromium (`createLoopbackProxy`)
+// 2. Host Loopback HTTP + HTTPS CONNECT Proxy for Chromium (`createLoopbackProxy`)
 // ---------------------------------------------------------------------------
 
 /**
@@ -506,7 +481,6 @@ export const EgressGateway = {
   egressFetch,
   egressFetchStream,
   egressRawHttp1,
-  egressHttp2,
   createLoopbackProxy,
   resolveAndValidateHost,
   createPinnedLookup,

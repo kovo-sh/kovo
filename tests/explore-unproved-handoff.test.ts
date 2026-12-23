@@ -11,6 +11,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
   startTier2JudgedPass,
   type Tier2AttorneyBinder,
@@ -275,6 +276,7 @@ async function fixture(t: TestContext, rows: readonly Row[]) {
     personas: PERSONAS,
     maxDurationMs: 60_000,
     graph: {
+      runtime: liveHostRuntime,
       storage: recording,
       signal: new AbortController().signal,
       backend: null,

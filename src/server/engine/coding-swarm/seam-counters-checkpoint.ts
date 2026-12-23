@@ -9,6 +9,7 @@
  * The interval timer is unref'd and cleared by `dispose()` (idempotent); after dispose nothing is emitted. A failed
  * event write is never swallowed silently: it is counted on the run's counters (`telemetry.counters_checkpoint_failed`).
  */
+import type { HostRuntime, HostTimer } from '../../core/fx/host-runtime.ts'
 import { STOP_GATE_TRIPPED_COUNTER_PREFIX } from './types.ts'
 
 /** Checkpoint cadence of the run's counters while they change (`v9.option7.counters_checkpoint`). */
@@ -28,6 +29,7 @@ export interface CountersCheckpointDetail {
 }
 
 export interface CountersCheckpointInput {
+  readonly runtime: HostRuntime
   readonly intervalMs: number
   readonly counters: Map<string, number>
   readonly refusals: ReadonlyMap<string, number>
@@ -48,7 +50,7 @@ function sorted(map: ReadonlyMap<string, number>): Record<string, number> {
 }
 
 export function createCountersCheckpoint(input: CountersCheckpointInput): CountersCheckpoint {
-  let timer: ReturnType<typeof setInterval> | null = null
+  let timer: HostTimer | null = null
   let disposed = false
   let dirty = false
   let stopGateSeen = false
@@ -71,13 +73,14 @@ export function createCountersCheckpoint(input: CountersCheckpointInput): Counte
       input.counters.set(COUNTERS_CHECKPOINT_FAILED_COUNTER, n + 1)
     }
   }
+  const tick = (): void => {
+    timer = input.runtime.schedule(input.intervalMs, tick, 'unref')
+    if (dirty) write('interval', null)
+  }
   return {
     start() {
       if (disposed || timer !== null) return
-      timer = setInterval(() => {
-        if (!disposed && dirty) write('interval', null)
-      }, input.intervalMs)
-      timer.unref()
+      timer = input.runtime.schedule(input.intervalMs, tick, 'unref')
     },
     observe(name) {
       if (disposed) return
@@ -88,7 +91,7 @@ export function createCountersCheckpoint(input: CountersCheckpointInput): Counte
     },
     dispose() {
       disposed = true
-      if (timer !== null) clearInterval(timer)
+      timer?.dispose()
       timer = null
     },
   }

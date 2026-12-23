@@ -12,6 +12,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { BrokerDenied } from '../src/server/boundary/transport/broker-types.ts'
 import { personaAuthHealthFeed } from '../src/server/boundary/transport/persona-auth-custody.ts'
 import { PERSONA_SESSION_KEEPER_LIMITS } from '../src/server/core/budgets/run-safety-budgets-auth.ts'
@@ -63,7 +64,10 @@ function limitRun(t: TestContext) {
     ...{ capabilityTier: 1, budgetUsd: 1, budgetRequests: 10, maxRpsPerOrigin: 1 },
     ...{ workerConcurrency: 1, workerMaxTurns: 1 },
   })
-  return { host: { signal: new AbortController().signal, storage }, runId }
+  return {
+    host: { signal: new AbortController().signal, storage, runtime: liveHostRuntime },
+    runId,
+  }
 }
 
 test('egress run limit re-reads the stall-credited deadline accessor (+240s credit keeps the run alive)', t => {

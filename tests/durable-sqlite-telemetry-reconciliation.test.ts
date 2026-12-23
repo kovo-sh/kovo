@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, it, type TestContext } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { newProject, newRun } from '../src/domain.ts'
 import {
   LLM_COUNTERS,
@@ -72,6 +73,7 @@ function bridgeSeam(
   event: V9Option7ExecutionSeam['storage']['event'],
 ): V9Option7ExecutionSeam {
   const seam = {
+    hostRuntime: liveHostRuntime,
     storage: {
       event,
       listEndpoints: () => [],

@@ -95,13 +95,11 @@ import {
   hostCookieCustodyBrokerFields,
 } from './live-egress-cookie-custody.ts'
 import { currentWireSecrets } from '../boundary/transport/broker-exact-wire-view.ts'
-import type { PersonaObjectLedger } from './persona-object-ledger.ts'
 import type { GridPrincipal } from './proxy-grid.ts'
 import type { WireTemplateCatalog } from './wire-template-catalog.ts'
 import { sendEgressDispatch, wsConversationCustody } from './live-egress-dispatch.ts'
 import {
   factActorWitnessOf,
-  ingestV9RedirectIds,
   recordLiveRoleDenialWitness,
   stampLiveEgressExchange,
   type LiveRoleDenialSink,
@@ -204,7 +202,6 @@ export interface V9EgressCtx {
   readonly deadlineMs: RunDeadline
   readonly breaker: OriginBudgetBreaker
   readonly factLog?: HostFactLog
-  readonly personaLedger?: PersonaObjectLedger
   readonly wireCatalog?: WireTemplateCatalog
   readonly hostMintLedger?: HostCanaryMintRecord[]
   readonly nonProbeArms?: Map<string, NonProbeArm>
@@ -256,7 +253,7 @@ function graphqlMountIndexOf(
 const hasHeaderCI = (h: Readonly<Record<string, string>>, targetLower: string): boolean =>
   Object.keys(h).some(k => k.toLowerCase() === targetLower)
 
-type RunLimitHost = Pick<LiveRunGraph, 'signal' | 'storage'>
+type RunLimitHost = Pick<LiveRunGraph, 'signal' | 'storage' | 'runtime'>
 /**
  * The run deadline an egress hop enforces: a fixed epoch-ms deadline, or a live accessor (e.g. the turn driver's
  * provider-stall-credited `effectiveDeadlineMs`) re-read on every check so credited stalls extend the egress horizon.
@@ -272,7 +269,8 @@ export function checkRunLimit(
 ): V9TerminationReason | null {
   if (metrics.terminationReason !== 'completed') return metrics.terminationReason
   if (host.signal.aborted) return (metrics.terminationReason = 'aborted')
-  if (Date.now() >= resolveRunDeadlineMs(deadline)) return (metrics.terminationReason = 'timed_out')
+  if (host.runtime.wallNow() >= resolveRunDeadlineMs(deadline))
+    return (metrics.terminationReason = 'timed_out')
   return host.storage.checkBudgetExceeded(runId)
     ? (metrics.terminationReason = 'budget_exhausted')
     : null
@@ -463,10 +461,8 @@ export function createV9BrokerWebSocketTransport(e: V9EgressCtx): V9WebSocketTra
       throw new V9WebSocketRefused('unknown_persona', `"${actor}" is not a configured run persona`)
     }
     const timeoutMs = Math.max(1, Math.min(req.timeoutMs ?? B.defaultTimeoutMs, B.maxTimeoutMs))
-    const signal = AbortSignal.any([
-      e.host.signal,
-      AbortSignal.timeout(timeoutMs + B.admissionGraceMs),
-    ])
+    const deadline = e.host.runtime.deadline(timeoutMs + B.admissionGraceMs)
+    const signal = AbortSignal.any([e.host.signal, deadline.signal])
     e.metrics.probesSent += 1
     const res = await sendRecordedWsConversation(
       wsConversationCustody(e, actor, exchangeId),
@@ -489,7 +485,7 @@ export function createV9BrokerWebSocketTransport(e: V9EgressCtx): V9WebSocketTra
             quiesce,
           }),
         ),
-    )
+    ).finally(() => deadline.dispose())
     const gql = res.graphqlWs?.outcome
     const frameBudget = res.receivedFrames >= B.maxFrames || gql === 'frame_budget_exhausted'
     const byteBudget = res.totalBytes >= B.maxBytes || gql === 'byte_budget_exhausted'
@@ -667,16 +663,6 @@ function recordV9Exchange(
   if (res.status >= 200 && res.status < 400) {
     const ownerPersona = res.personaHandle ?? req.principalId ?? 'anon',
       ownerRec = e.grant.personas?.get(ownerPersona)
-    ingestV9RedirectIds(e, res, ownerPersona, saved.id)
-    e.personaLedger?.ingestLiveResponse({
-      origin: res.origin,
-      method: res.method,
-      path: res.pathAndQuery,
-      status: res.status,
-      ownerPersona,
-      ...(respJson !== undefined ? { responseJson: respJson } : { bodyText: res.body }),
-      secrets,
-    })
     e.wireCatalog?.record({
       origin: res.origin,
       method: res.method,
@@ -778,7 +764,10 @@ export const createV9BrokerTransport =
       ),
     )
     // n14: ledger host order read synchronously at send (before any quiesce park: earlier = conservative).
-    const sent0 = { atMs: Date.now(), ledgerOrder: e.liveRoleDenial?.ledger.dispatchOrder() ?? 0 }
+    const sent0 = {
+      atMs: e.host.runtime.wallNow(),
+      ledgerOrder: e.liveRoleDenial?.ledger.dispatchOrder() ?? 0,
+    }
     // Dispatch-order mark: `queued` at send, re-stamped when the quiesce barrier admits the hop (parked = off the wire).
     const slot: { dispatch: OriginDispatch | null } = { dispatch: null }
     try {

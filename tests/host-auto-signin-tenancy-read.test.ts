@@ -13,6 +13,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
@@ -214,6 +215,7 @@ function harness(runId: string, mode: Mode, opts: { readonly loginProvider: bool
   const bump = (name: string, delta = 1) =>
     void counters.set(name, (counters.get(name) ?? 0) + delta)
   const seam = {
+    hostRuntime: liveHostRuntime,
     v9Transport,
     browser: null,
     storage: {
@@ -253,6 +255,7 @@ function harness(runId: string, mode: Mode, opts: { readonly loginProvider: bool
     ],
   )
   const rt = {
+    hostRuntime: liveHostRuntime,
     kernel,
     telemetry: { recordCounter: (name: string, delta = 1) => bump(name, delta) },
   } as unknown as KovoScanRuntime

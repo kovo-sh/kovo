@@ -111,7 +111,6 @@ const countRows = (db, table) =>
 export const FUNNEL_EVENT_KINDS = Object.freeze([
   'session.static_surface.built',
   'phase0.completed',
-  'autorize.ledger.tenant_headers_hydrated',
   'v9.option7.verify_result',
   'v9.option7.submit_verify_script',
   'v9.option7.completed',
@@ -284,11 +283,6 @@ function readEvents(db, acc) {
     if (kind === 'session.static_surface.built') {
       const th = num(d.tenantHeaders) ?? num(d.tenantHeadersObserved) ?? num(d.tenantHeaderHints)
       acc.tenantHeaders = maxOf(acc.tenantHeaders, th)
-    } else if (kind === 'autorize.ledger.tenant_headers_hydrated') {
-      acc.tenantHeaders = maxOf(
-        acc.tenantHeaders,
-        num(d.observed) ?? num(d.count) ?? num(d.added) ?? num(d.hydrated),
-      )
     } else if (kind === 'phase0.completed') {
       acc.harvestEvent = maxOf(
         acc.harvestEvent,

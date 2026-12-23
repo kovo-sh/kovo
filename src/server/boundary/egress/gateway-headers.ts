@@ -1,13 +1,12 @@
 /**
  * `EgressGateway` shared wire helpers: default budgets, null-prototype header parsing, request body
- * normalization, response decompression, and kill-switch signal binding. Connection-specific header names come from
- * `core/http/hop-by-hop.ts` (`h2RequestFieldAllowed`) and reserved prototype keys from `core/js/proto-keys.ts`.
+ * normalization, response decompression, and kill-switch signal binding. Reserved prototype keys come from
+ * `core/js/proto-keys.ts`.
  */
 import type { IncomingHttpHeaders } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib'
 import type { HeaderBag } from '../../core/http/header-read.ts'
-import { h2RequestFieldAllowed } from '../../core/http/hop-by-hop.ts'
 import { RESERVED_PROTO_KEYS } from '../../core/js/proto-keys.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
@@ -155,41 +154,6 @@ export function createResponseDecompressor(
   if (encoding === 'deflate') return { decoder: createInflate(), encoding }
   if (encoding === 'br') return { decoder: createBrotliDecompress(), encoding }
   return null
-}
-
-declare const http2RequestHeadersBrand: unique symbol
-
-/**
- * An HTTP/2 request header field section (RFC 9113 §8.2): every name lowercased, with no `:pseudo-header`, no `host`,
- * no connection-specific field and no name listed in the caller's `Connection` header. Minted only by
- * {@link stripHttp2HopByHopHeaders}, so a raw caller bag cannot reach the HTTP/2 dial as a stripped section; the dial
- * may still add framing fields it computes itself (`content-length`).
- */
-export type Http2RequestHeaders = Record<string, string> & {
-  readonly [http2RequestHeadersBrand]: true
-}
-
-/**
- * Strip RFC 9110/9113 hop-by-hop headers (plus any header names listed in `Connection` and
- * `:pseudo-headers` / `host`) before sending an HTTP/2 request (`C-1`).
- */
-export function stripHttp2HopByHopHeaders(headers: HeaderBag): Http2RequestHeaders {
-  const connectionListed = new Set<string>()
-  for (const [k, v] of Object.entries(headers ?? {})) {
-    if (k.toLowerCase() !== 'connection') continue
-    for (const token of v.split(',')) {
-      const name = token.trim().toLowerCase()
-      if (name) connectionListed.add(name)
-    }
-  }
-  const out: Record<string, string> = {}
-  for (const [k, v] of Object.entries(headers ?? {})) {
-    if (k.trimStart().startsWith(':')) continue
-    const lower = k.toLowerCase()
-    if (!h2RequestFieldAllowed(lower, v) || connectionListed.has(lower)) continue
-    out[lower] = v
-  }
-  return out as Http2RequestHeaders
 }
 
 /**

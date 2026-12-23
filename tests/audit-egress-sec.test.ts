@@ -12,7 +12,6 @@
  *         expanded sensitive headers & encodings (hex, double-URL, `\uXXXX`, cookie value-only),
  *         and ReDoS + binary-search oracle hardening for `capability.seal` regexes.
  *   - H9: `createLoopbackProxy` `allowConnectPort` / `scopePolicy` / `maxResponseBytes`,
- *         `egressHttp2` gzip/deflate/br decompression,
  *         origin-filtered cookie hydration, isolated `visitPage` `ScopePolicy` enforcement, and
  *         `installWebSocketGuard` `allowConnectPort` + `scopePolicy` enforcement.
  *   - H10-egress: `resolveAndValidateHost` intersects `allowedOrigins` AND `allowOrigin` (never OR).
@@ -30,15 +29,12 @@ import {
 } from 'node:fs'
 import { createServer as createHttpServer, request as nodeHttpRequest } from 'node:http'
 import type { RequestListener } from 'node:http'
-import { createServer as createH2Server } from 'node:http2'
-import type { ServerHttp2Stream } from 'node:http2'
 import { connect as netConnect, createServer as createTcpServer } from 'node:net'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
-import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib'
 import { eq } from 'drizzle-orm'
 
 import { providerSettings } from '../src/domain.ts'
@@ -49,13 +45,7 @@ import {
   DerivedCustodyError,
   vaultScrubDescriptors,
 } from '../src/server/boundary/custody/derived.ts'
-import {
-  EgressDeniedError,
-  createLoopbackProxy,
-  egressFetch,
-  egressHttp2,
-  resolveAndValidateHost,
-} from '../src/server/boundary/egress/gateway.ts'
+import { EgressDeniedError, createLoopbackProxy, resolveAndValidateHost } from '../src/server/boundary/egress/gateway.ts'
 import { createEgressSanitizer } from '../src/server/boundary/egress/sanitizer.ts'
 import {
   checkModelConnection,
@@ -529,45 +519,6 @@ describe('C5, H9, H10-egress: EgressGateway proxy auth, limits, HTTP/2 decompres
     const okConnect = await sendProxyConnect(proxy.port, `app.local:${tcpPort}`, proxy.authorizationHeader, 'HI')
     assert.match(okConnect.statusLine, /^HTTP\/1\.1 200 /)
     assert.equal(okConnect.body, 'ECHO:HI')
-  })
-
-  test('H9: egressHttp2 transparently decompresses gzip, deflate, and brotli responses', async t => {
-    const sessions = new Set<import('node:http2').ServerHttp2Session>()
-    const h2 = createH2Server()
-    h2.on('session', s => {
-      sessions.add(s)
-      s.once('close', () => sessions.delete(s))
-    })
-    h2.on('stream', (stream: ServerHttp2Stream, headers) => {
-      const path = String(headers[':path'] ?? '/')
-      const payload = Buffer.from(`decompressed-payload:${path}`, 'utf8')
-      if (path === '/gzip') {
-        stream.respond({ ':status': 200, 'content-type': 'text/plain', 'content-encoding': 'gzip' })
-        stream.end(gzipSync(payload))
-      } else if (path === '/deflate') {
-        stream.respond({ ':status': 200, 'content-type': 'text/plain', 'content-encoding': 'deflate' })
-        stream.end(deflateSync(payload))
-      } else if (path === '/br') {
-        stream.respond({ ':status': 200, 'content-type': 'text/plain', 'content-encoding': 'br' })
-        stream.end(brotliCompressSync(payload))
-      } else {
-        stream.respond({ ':status': 200, 'content-type': 'text/plain' })
-        stream.end(payload)
-      }
-    })
-    await new Promise<void>(r => h2.listen(0, '127.0.0.1', r))
-    t.after(async () => {
-      for (const s of sessions) s.destroy()
-      await new Promise<void>(r => h2.close(() => r()))
-    })
-    const port = (h2.address() as AddressInfo).port
-
-    for (const enc of ['gzip', 'deflate', 'br'] as const) {
-      const res = await egressHttp2(`http://127.0.0.1:${port}/${enc}`, { method: 'GET' }, { allowLocalLab: true })
-      assert.equal(res.status, 200)
-      assert.equal(res.body, `decompressed-payload:/${enc}`)
-      assert.equal(res.headers['content-encoding'], undefined, `decompressed ${enc} must strip content-encoding`)
-    }
   })
 })
 

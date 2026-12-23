@@ -7,8 +7,7 @@
  * byte-length-matched to its plaintext, so it substitutes in place inside a binary (non-UTF-8) body, and only a
  * substitution that would still change the byte length fails closed (`binary_substitution_length_mismatch`).
  * Response trailer fields (HTTP/1.1 chunked trailer section, HTTP/2 trailing HEADERS) are captured by the shared
- * capped reader (a real 127.0.0.1 HTTP/1.1 server; the HTTP/2 dial's loopback lives in
- * `egress-reader-contract-fields.test.ts`), redacted by the broker like `respHeaders`, and read as `res.trailers`;
+ * capped reader (a real 127.0.0.1 HTTP/1.1 server), redacted by the broker like `respHeaders`, and read as `res.trailers`;
  * `te: trailers` (the one connection-specific field RFC 9113 §8.2.2 admits) rides HTTP/2.
  *
  * Defensive QA verification only: benign fixture requests against a stub transport; no real target is reached.
@@ -23,7 +22,6 @@ import {
   type CappedResponseBody,
   readCappedResponseBody,
 } from '../src/server/boundary/egress/gateway-http1.ts'
-import { stripHttp2HopByHopHeaders } from '../src/server/boundary/egress/gateway-headers.ts'
 import {
   brokerTrailerProjection,
   responseTrailersOf,
@@ -355,11 +353,6 @@ describe('response trailers (H1 chunked trailer section / H2 trailing HEADERS)',
     assert.equal(h2RequestFieldAllowed('transfer-encoding', 'chunked'), false)
     assert.equal(h2RequestFieldAllowed('host', 'a'), false)
     assert.equal(h2RequestFieldAllowed('accept', '*/*'), true)
-    assert.deepEqual(
-      { ...stripHttp2HopByHopHeaders({ te: 'trailers', Upgrade: 'h2c', Accept: 'x' }) },
-      { te: 'trailers', accept: 'x' },
-    )
-    assert.deepEqual({ ...stripHttp2HopByHopHeaders({ TE: 'deflate' }) }, {})
   })
 
   test('the broker redacts trailer values like respHeaders and projects them onto the runtime response', () => {

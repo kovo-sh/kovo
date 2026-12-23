@@ -6,6 +6,7 @@
  * cookie atoms: one jar seals one deterministic identity across arms (vulnerable twin confirms), a jar the app rotates
  * mid-round seals a second identity (rejects), and a socket-keyed limiter never lets the spoofed header open a bucket.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
@@ -107,6 +108,7 @@ async function liveRound(app: RequestListener): Promise<LiveRound> {
     let n = 0
     const ctx = {
       host: {
+        runtime: liveHostRuntime,
         signal: new AbortController().signal,
         broker: new RequestBroker({
           rejectUnauthorized: false,
