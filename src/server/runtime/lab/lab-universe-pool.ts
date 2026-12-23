@@ -200,6 +200,10 @@ class WarmUniversePool {
   private refill: Promise<void> = Promise.resolve()
   private refillFailure: { readonly error: unknown } | null = null
   private disposal: Promise<void> | null = null
+  /** The in-flight `S_0` freeze: teardown awaits it before removing `S_0`, so `rm` never races `VACUUM INTO`. */
+  private freezing: Promise<void> | null = null
+  /** Each fork drop in flight: a racing `dispose` / teardown awaits it instead of dropping the fork twice. */
+  private readonly inFlightDrops = new Map<string, Promise<void>>()
   private readonly forker: TupleForker
   private readonly depth: number
 
@@ -211,7 +215,8 @@ class WarmUniversePool {
 
   /** Freezes `S_0` and mints the full standby; rejects with the first engine failure. */
   async warm(): Promise<void> {
-    await this.forker.freeze(this.mintSignal)
+    this.freezing = this.forker.freeze(this.mintSignal)
+    await this.freezing
     for (let at = 0; at < this.depth; at++) this.queueMint()
     await this.refill
     if (this.refillFailure) throw this.refillFailure.error
@@ -273,14 +278,23 @@ class WarmUniversePool {
     }
   }
 
-  private async drop(forkId: string): Promise<void> {
-    if (!this.minted.has(forkId)) return
-    await this.forker.drop(forkId, TEARDOWN_SIGNAL)
-    this.minted.delete(forkId)
+  /** Drops `forkId` once at a time; it leaves `minted` only after its drop succeeded, so teardown retries a failure. */
+  private drop(forkId: string): Promise<void> {
+    const inFlight = this.inFlightDrops.get(forkId)
+    if (inFlight) return inFlight
+    if (!this.minted.has(forkId)) return Promise.resolve()
+    const dropping = this.forker
+      .drop(forkId, TEARDOWN_SIGNAL)
+      .then(() => void this.minted.delete(forkId))
+      .finally(() => this.inFlightDrops.delete(forkId))
+    this.inFlightDrops.set(forkId, dropping)
+    return dropping
   }
 
   private async teardown(): Promise<void> {
     this.stop.abort()
+    // The freeze rejects once aborted; its partial `S_0` files are still removed by `dropFrozen` below.
+    await this.freezing?.catch(() => undefined)
     await this.refill
     this.standby.length = 0
     const failures: unknown[] = []

@@ -295,7 +295,8 @@ async function routerHarness(
     connections: opts.forks,
     dispose: async () => void drops.push(handle.forkId),
   }
-  const universe: Pick<LabUniversePort, 'start' | 'checkout'> = {
+  const universe: Pick<LabUniversePort, 'start' | 'checkout' | 'disposeRun'> = {
+    disposeRun: async () => {},
     start: async (_runId, members) => {
       started.push(members)
       return { kind: 'warm', backend: handle.backend, standby: 1 }

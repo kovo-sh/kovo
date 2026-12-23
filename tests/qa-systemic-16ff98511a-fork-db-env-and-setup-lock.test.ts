@@ -158,7 +158,8 @@ async function routerHarness(
   })
   const startSignals: AbortSignal[] = []
   // A Postgres universe has ONE `S_0` (its frozen servers): the warm DB pool is never started nor checked out.
-  const universe: Pick<LabUniversePort, 'start' | 'checkout'> = {
+  const universe: Pick<LabUniversePort, 'start' | 'checkout' | 'disposeRun'> = {
+    disposeRun: async () => {},
     start: () => assert.fail('a Postgres universe never starts the warm DB pool'),
     checkout: () => assert.fail('a Postgres fork never checks out a pool fork'),
   }

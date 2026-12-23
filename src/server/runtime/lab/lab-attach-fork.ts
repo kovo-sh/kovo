@@ -81,7 +81,8 @@ import type {
   LabForkRelayImage,
   PgServerS0,
 } from './lab-fork-pg-server.ts'
-import { discoverLabForkLiveDbs, forkDbPairs, untilAborted } from './lab-fork-universe-discovery.ts'
+import { LabForkRunState, TEARDOWN_SIGNAL, throwAll } from './lab-fork-run-state.ts'
+import { discoverLabForkLiveDbs, forkDbPairs } from './lab-fork-universe-discovery.ts'
 import type { LabForkLiveDbDiscovery } from './lab-fork-universe-discovery.ts'
 import {
   copyIntoLabVolumeClone,
@@ -108,9 +109,6 @@ import {
 } from './lab-attach-sqlite-stage.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 import { isAttachableOrigin, resolveAttachContainersByOrigin } from './target-log-reader.ts'
-
-/** Teardown runs after the run's lifetime may have aborted: volume removal is never cut short by it. */
-const TEARDOWN_SIGNAL = new AbortController().signal
 
 /**
  * Which stack a run's fork / physical-sensor bindings target: the lab this runner booted or adopted for it (`lab`), or
@@ -167,6 +165,12 @@ type AttachStart =
       readonly pg: PgForkRunServers
     }
   | { readonly kind: 'unavailable'; readonly reason: LabForkUnavailableReason }
+type AttachReady = Extract<AttachStart, { kind: 'ready' }>
+
+/** An attach run's standby key: the origin its stack was attached by (one per run). */
+interface OriginKey {
+  readonly id: string
+}
 
 /**
  * The path a fork of the attached `origin` is health-probed on: the one the lab health check saw the origin answer on
@@ -194,14 +198,6 @@ type AttachForkDb =
       /** This run's own relays the fork bridge carries under their live names (`attestPgForkPeers`). */
       readonly peers: readonly PgForkBridgePeer[]
     }
-
-interface AttachRun {
-  readonly origin: string
-  readonly lifetime: AbortController
-  readonly started: Promise<AttachStart>
-  readonly forks: Map<string, LabForkUniverse>
-  readonly inflight: Set<Promise<LabForkOutcome>>
-}
 
 /**
  * The attached stack's candidate live DBs (the DB snapshot's `attach_origin` discovery), each Postgres server expanded
@@ -247,81 +243,72 @@ function numericUidGid(value: string): { uid: number; gid: number } | null {
   return Number.isSafeInteger(uid) && Number.isSafeInteger(gid) ? { uid, gid } : null
 }
 
-const throwAll = (failures: readonly unknown[], message: string): void => {
-  if (failures.length === 1) throw failures[0]
-  if (failures.length > 1) throw new AggregateError(failures, message)
-}
-
 /** Run-scoped attach fork universes over the runner's DB universe pool; disposed on stop / stopAll / session close. */
 export class LabAttachForkRouter {
   readonly #deps: LabAttachForkDeps
-  readonly #runs = new Map<string, AttachRun>()
+  /** Run lifetime, single-flight start, standby and teardown order (`lab-fork-run-state.ts`). */
+  readonly #state: LabForkRunState<AttachReady, OriginKey>
+  /** Each live run's attached origin (one per run); dropped with the run. */
+  readonly #origins = new Map<string, string>()
 
   constructor(deps: LabAttachForkDeps) {
     this.#deps = deps
+    this.#state = new LabForkRunState<AttachReady, OriginKey>({
+      label: 'lab attach fork',
+      start: (runId, signal) => this.#startRun(runId, signal),
+      keyOf: runId => {
+        const origin = this.#origins.get(runId)
+        return origin === undefined ? undefined : { id: origin }
+      },
+      launch: (runId, started, _key, signal) => this.#forkIn(runId, started, signal),
+      dropStarted: (runId, started) => this.#dropStarted(runId, started),
+    })
   }
 
   portFor(runId: string, origin: string): LabForkPort {
-    return { fork: signal => this.#fork(runId, origin, signal) }
+    return {
+      fork: async signal => this.#state.fork(this.#pin(runId, origin), signal),
+      prewarm: async signal => this.#state.prewarm(this.#pin(runId, origin), signal),
+    }
   }
 
   async disposeRun(runId: string): Promise<void> {
-    const run = this.#runs.get(runId)
-    if (run === undefined) return
-    this.#runs.delete(runId)
-    run.lifetime.abort(new Error(`lab attach fork run ${runId} disposed`))
-    await Promise.allSettled(run.inflight)
-    const settled = await Promise.allSettled([
-      ...[...run.forks.values()].map(fork => fork.dispose()),
-    ])
-    run.forks.clear()
-    const failures = settled.flatMap(s => (s.status === 'rejected' ? [s.reason as unknown] : []))
     try {
-      await this.#deps.universe.disposeRun(runId)
-    } catch (error) {
-      failures.push(error)
-    }
-    const started = await run.started.catch(() => null)
-    if (started?.kind === 'ready')
-      await dropPgForkServers(this.#io, runId, started.pg).catch((e: unknown) => failures.push(e))
-    throwAll(failures, `lab attach fork teardown of run ${runId} failed`)
-  }
-
-  async disposeAll(): Promise<void> {
-    const settled = await Promise.allSettled([...this.#runs.keys()].map(id => this.disposeRun(id)))
-    throwAll(
-      settled.flatMap(s => (s.status === 'rejected' ? [s.reason as unknown] : [])),
-      'lab attach fork disposeAll failed',
-    )
-  }
-
-  async #fork(runId: string, origin: string, signal: AbortSignal): Promise<LabForkOutcome> {
-    let run = this.#runs.get(runId)
-    if (run !== undefined && run.origin !== origin)
-      throw new Error(`lab attach fork: run ${runId} is already attached to another origin`)
-    if (run === undefined) {
-      const lifetime = new AbortController()
-      const fresh: AttachRun = {
-        origin,
-        lifetime,
-        started: this.#start(runId, origin, lifetime.signal),
-        forks: new Map(),
-        inflight: new Set(),
-      }
-      this.#runs.set(runId, fresh)
-      // A failed start launched nothing: the next fork retries it (each caller sees the rejection itself).
-      fresh.started.catch(() => {
-        if (this.#runs.get(runId) === fresh && fresh.forks.size === 0) this.#runs.delete(runId)
-      })
-      run = fresh
-    }
-    const pending = this.#forkIn(runId, run, signal)
-    run.inflight.add(pending)
-    try {
-      return await pending
+      await this.#state.disposeRun(runId)
     } finally {
-      run.inflight.delete(pending)
+      if (!this.#state.isLive(runId)) this.#origins.delete(runId)
     }
+  }
+
+  disposeAll(): Promise<void> {
+    return this.#state.disposeAll().finally(() => {
+      for (const runId of [...this.#origins.keys()])
+        if (!this.#state.isLive(runId)) this.#origins.delete(runId)
+    })
+  }
+
+  /** Pin the run to `origin` (its first caller's): a live run attached to another origin throws. */
+  #pin(runId: string, origin: string): string {
+    const pinned = this.#origins.get(runId)
+    if (this.#state.isLive(runId) && pinned !== undefined && pinned !== origin)
+      throw new Error(`lab attach fork: run ${runId} is already attached to another origin`)
+    this.#origins.set(runId, origin)
+    return runId
+  }
+
+  /** The run's universe (`S_0` + standby) and frozen Postgres server `S_0`s; both are idempotent. */
+  async #dropStarted(runId: string, started: AttachReady | null): Promise<void> {
+    const failures: unknown[] = []
+    await this.#deps.universe.disposeRun(runId).catch((e: unknown) => void failures.push(e))
+    if (started !== null)
+      await dropPgForkServers(this.#io, runId, started.pg).catch((e: unknown) => failures.push(e))
+    throwAll(failures, `lab attach fork drop of run ${runId} failed`)
+  }
+
+  async #startRun(runId: string, signal: AbortSignal): Promise<AttachStart> {
+    const origin = this.#origins.get(runId)
+    if (origin === undefined) throw new Error(`lab attach fork: run ${runId} has no attached origin`)
+    return this.#start(runId, origin, signal)
   }
 
   async #start(runId: string, origin: string, signal: AbortSignal): Promise<AttachStart> {
@@ -456,22 +443,18 @@ export class LabAttachForkRouter {
     return network
   }
 
-  async #forkIn(runId: string, run: AttachRun, signal: AbortSignal): Promise<LabForkOutcome> {
-    const started = await untilAborted(run.started, signal)
-    if (started.kind === 'unavailable') return started
-    if (this.#runs.get(runId) !== run) return { kind: 'unavailable', reason: 'run_disposed' }
-    const launchSignal = AbortSignal.any([signal, run.lifetime.signal])
+  async #forkIn(runId: string, started: AttachReady, signal: AbortSignal): Promise<LabForkOutcome> {
     const { template, pg } = started
     if (pg.kind === 'frozen') {
       const { servers } = pg
       const { network: networkName } = started
       const { primaryContainer: primary, mounts: primaryMounts } = template
-      const admit = { runId, networkName, primary, primaryMounts, servers, signal: launchSignal }
+      const admit = { runId, networkName, primary, primaryMounts, servers, signal }
       const admission = await admitPgFork(this.#io, admit)
       if (admission.kind === 'unavailable') return admission
       const forkId = `kovo-pgfork-${randomBytes(8).toString('hex')}`
       const db = { kind: 'pg_cloned_server', forkId, servers, peers: admission.peers } as const
-      return this.#settle(runId, run, await this.#launch(runId, run, started, db, launchSignal))
+      return { kind: 'forked', fork: await this.#launch(runId, started, db, signal) }
     }
     const checkout = this.#deps.universe.checkout(runId)
     if (checkout.kind === 'unsupported') return { kind: 'unavailable', reason: checkout.reason }
@@ -523,23 +506,12 @@ export class LabAttachForkRouter {
       return { kind: 'unavailable', reason }
     }
     const db = { kind: 'pool', handle: checkout.handle, rewrite, placement } as const
-    return this.#settle(runId, run, await this.#launch(runId, run, started, db, launchSignal))
-  }
-
-  /** Register a launched fork, or tear it down when its run was disposed meanwhile. */
-  async #settle(runId: string, run: AttachRun, fork: LabForkUniverse): Promise<LabForkOutcome> {
-    if (this.#runs.get(runId) !== run) {
-      await fork.dispose()
-      return { kind: 'unavailable', reason: 'run_disposed' }
-    }
-    run.forks.set(fork.forkId, fork)
-    return { kind: 'forked', fork }
+    return { kind: 'forked', fork: await this.#launch(runId, started, db, signal) }
   }
 
   async #launch(
     runId: string,
-    run: AttachRun,
-    started: Extract<AttachStart, { kind: 'ready' }>,
+    started: AttachReady,
     db: AttachForkDb,
     signal: AbortSignal,
   ): Promise<LabForkUniverse> {
@@ -594,7 +566,6 @@ export class LabAttachForkRouter {
         } catch (error) {
           failures.push(error)
         }
-        run.forks.delete(forkId)
         throwAll(failures, `lab attach fork ${forkId} teardown failed`)
       })())
     try {
