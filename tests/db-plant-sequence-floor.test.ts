@@ -154,6 +154,8 @@ function scripted(
     async run(argv) {
       assertSandboxRuleArgv(argv, 'lab')
       assert.ok(argv.includes(client), JSON.stringify(argv))
+      // The MySQL-family client ladder's presence probe (`lab-db-mysql-client.ts`).
+      if (argv.at(-1) === '--version') return `${client} Ver 8.4\n`
       const sql = argv.at(-1)!.replace(/^--(command|execute)=/, '')
       if (sql.includes('pg_sequences') || sql.includes("'ai', CAST(tb.AUTO_INCREMENT")) {
         reads.push(sql)

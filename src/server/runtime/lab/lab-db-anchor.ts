@@ -330,10 +330,13 @@ export type ServerCandidate =
   | { readonly kind: 'connection'; readonly conn: DbConnection }
   | { readonly kind: 'none' }
   | { readonly kind: 'refused'; readonly detail: string }
+  | { readonly kind: 'unattested'; readonly detail: string }
 
 /**
  * Server-engine client login per the official image env contract (`<ENGINE>_USER` / `_PASSWORD` / `_DB`, each also
- * via `_FILE`; MariaDB images accept the `MYSQL_*` spelling as an alias). A `refused` is always a `_FILE` refusal.
+ * via `_FILE`; MariaDB images accept the `MYSQL_*` spelling as an alias). A `refused` is always a `_FILE` refusal; a
+ * MySQL / MariaDB server declaring a login (`*_ROOT_PASSWORD`, or `*_USER` + `*_PASSWORD`) but no `*_DATABASE` is
+ * `unattested`: a live server the host cannot name a database of (never silently `none`).
  */
 export async function serverConnection(
   meta: ContainerMeta,
@@ -373,7 +376,8 @@ export async function serverConnection(
     )
   }
   const database = await env('DATABASE')
-  if (database.kind !== 'value') return database.kind === 'refused' ? database : { kind: 'none' }
+  if (database.kind === 'refused') return database
+  if (database.kind === 'absent') return mysqlWithoutDatabase(engine, env)
   const appUser = await env('USER')
   if (appUser.kind === 'refused') return appUser
   if (appUser.kind === 'value') {
@@ -389,6 +393,27 @@ export async function serverConnection(
   if (rootPassword.kind !== 'value')
     return rootPassword.kind === 'refused' ? rootPassword : { kind: 'none' }
   return login('root', database.value, { kind: 'password_env', password: rootPassword.value })
+}
+
+/** A MySQL / MariaDB server without `*_DATABASE`: `unattested` when it still declares a login (`serverConnection`). */
+async function mysqlWithoutDatabase(
+  engine: 'mysql' | 'mariadb',
+  env: (suffix: string) => Promise<EnvValue>,
+): Promise<ServerCandidate> {
+  for (const login of [['ROOT_PASSWORD'], ['USER', 'PASSWORD']]) {
+    let declared = true
+    for (const suffix of login) {
+      const v = await env(suffix)
+      if (v.kind === 'refused') return v
+      declared &&= v.kind === 'value'
+    }
+    if (declared)
+      return {
+        kind: 'unattested',
+        detail: `${engine} login ${login.join(' + ')} declared without a DATABASE: no database to attest`,
+      }
+  }
+  return { kind: 'none' }
 }
 
 /** A server-engine login allowed to change the engine's global query-log settings (`target-log-reader.ts`). */

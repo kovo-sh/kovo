@@ -25,6 +25,7 @@ import type { DisposableChild } from '../disposable-handles.ts'
 import { runEngineArgv, spawnEngineArgv } from './container-engine-runner.ts'
 import type { DbClientAuth, DbConnection, DbPlantExecutor } from './db-plant.ts'
 import type { SqliteAccess } from './db-plant-sqlite-client.ts'
+import { serverClientBin } from './lab-db-mysql-client.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 /** Spawns admitted piped engine children for persistent read sessions, all reaped when `lifetimeSignal` aborts. */
@@ -60,8 +61,11 @@ export function authEnv(auth: DbClientAuth, envName: string): string[] {
   }
 }
 
-/** Engine-native interactive read client argv (no shell; SANDBOX-RULE admits `exec -i`). */
-export function persistentReadArgv(conn: DbConnection): string[] {
+/**
+ * Engine-native interactive read client argv (no shell; SANDBOX-RULE admits `exec -i`); `clientBin` is the engine's
+ * client binary (`sqlite3`; `serverClientBin`: `psql`, or the MySQL-family client the container ships).
+ */
+export function persistentReadArgv(conn: DbConnection, clientBin: string): string[] {
   switch (conn.engine) {
     case 'postgres':
       return [
@@ -69,7 +73,7 @@ export function persistentReadArgv(conn: DbConnection): string[] {
         '-i',
         ...authEnv(conn.auth, 'PGPASSWORD'),
         conn.container,
-        'psql',
+        clientBin,
         '--no-psqlrc',
         '--quiet',
         '--tuples-only',
@@ -85,7 +89,7 @@ export function persistentReadArgv(conn: DbConnection): string[] {
         '-i',
         ...authEnv(conn.auth, 'MYSQL_PWD'),
         conn.container,
-        conn.engine,
+        clientBin,
         '--batch',
         '--raw',
         '--skip-column-names',
@@ -98,7 +102,7 @@ export function persistentReadArgv(conn: DbConnection): string[] {
         'exec',
         '-i',
         conn.container,
-        'sqlite3',
+        clientBin,
         '-batch',
         '-bail',
         '-noheader',
@@ -309,8 +313,12 @@ const reap = (live: Live): Promise<void> =>
 
 const sessionsByExecutor = new WeakMap<DbReadSessionSpawner, Map<string, ReadSession>>()
 
-function sessionFor(conn: DbConnection, spawner: DbReadSessionSpawner): ReadSession {
-  const argv = persistentReadArgv(conn)
+function sessionFor(
+  conn: DbConnection,
+  clientBin: string,
+  spawner: DbReadSessionSpawner,
+): ReadSession {
+  const argv = persistentReadArgv(conn, clientBin)
   assertSandboxRuleArgv(argv, 'lab')
   let sessions = sessionsByExecutor.get(spawner)
   if (sessions === undefined) {
@@ -343,8 +351,12 @@ export function createPersistentReadRunner(
 ): Runner {
   const spawner = executor.readSession
   if (spawner === undefined) return oneShot
-  return (sql, access, signal) =>
-    access === 'read' ? sessionFor(conn, spawner).query(sql, signal) : oneShot(sql, access, signal)
+  const clientBin = (signal: AbortSignal): Promise<string> =>
+    conn.engine === 'sqlite' ? Promise.resolve('sqlite3') : serverClientBin(conn, executor, signal)
+  return async (sql, access, signal) =>
+    access === 'read'
+      ? sessionFor(conn, await clientBin(signal), spawner).query(sql, signal)
+      : oneShot(sql, access, signal)
 }
 
 function assertNever(value: never): never {

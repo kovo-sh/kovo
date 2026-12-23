@@ -1,19 +1,19 @@
 /**
  * Fork-universe discovery and pairing (`layer: runtime`, shared by `lab-fork-router.ts` and `lab-attach-fork.ts`): a
- * run's candidate live DBs (each Postgres server expanded to its sibling databases, a listing gap failing closed), the
+ * run's candidate live DBs (each server-engine DB expanded to its sibling databases, a listing gap failing closed), the
  * index-aligned `(live_i, fork_i)` pairs of one checked-out universe tuple, and a caller-abortable wait on shared work.
  */
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import { discoverKovoLabDbConnections } from './lab-db-scope-kovo.ts'
 import type { KovoLabDbScope } from './lab-db-scope-kovo.ts'
-import { expandPostgresSiblingDatabases } from './lab-db-postgres-siblings.ts'
+import { expandServerSiblingDatabases } from './lab-db-server-siblings.ts'
 import type { LabForkDbPair } from './lab-fork-router.ts'
 import type { LabUniverseMembers } from './lab-runner-types.ts'
 
 /**
  * Why a fork's candidate live-DB set is unattestable: a container's discovery left a candidate DB undiscovered (a
  * refused `_FILE` secret, an unreachable or unresolved SQLite path, an engine-less DSN anchor: an un-frozen live DB
- * a fork could still write), or a Postgres server's sibling databases could not all be listed.
+ * a fork could still write), or a DB server's sibling databases could not all be listed.
  */
 export type LabForkDiscoveryGapReason = 'db_discovery_incomplete' | 'db_sibling_discovery_gap'
 
@@ -28,8 +28,8 @@ export type LabForkLiveDbDiscovery =
 
 /**
  * A fork's candidate live DBs in `scope`: a booted run's own lab DBs (`kovo_lab`: every container stamped
- * `dev.kovo.run=<runId>`) or an attached stack's (`attach_origin`), each Postgres server expanded to its sibling
- * databases (`expandPostgresSiblingDatabases`); any discovery or listing gap fails closed, before any sibling listing.
+ * `dev.kovo.run=<runId>`) or an attached stack's (`attach_origin`), each DB server expanded to its sibling
+ * databases (`expandServerSiblingDatabases`); any discovery or listing gap fails closed, before any sibling listing.
  */
 export async function discoverLabForkLiveDbs(
   exec: DbPlantExecutor,
@@ -41,7 +41,7 @@ export async function discoverLabForkLiveDbs(
     const gaps = found.gaps.map(gap => `${gap.reason}: ${gap.detail}`)
     return { kind: 'gaps', reason: 'db_discovery_incomplete', gaps }
   }
-  const expanded = await expandPostgresSiblingDatabases(found.conns, exec, signal)
+  const expanded = await expandServerSiblingDatabases(found.conns, exec, signal)
   return expanded.gaps.length > 0
     ? { kind: 'gaps', reason: 'db_sibling_discovery_gap', gaps: expanded.gaps }
     : { kind: 'discovered', conns: expanded.conns }
