@@ -190,92 +190,89 @@ function witnessKernelVerdict<V extends { readonly confirmed: boolean }>(
   return checked as V & { readonly confirmed: false }
 }
 
-/** Re-type one pure single-input kernel evaluator as its witnessing facade (same verdict, confirmation minted). */
-function witnessing<I, V extends { readonly confirmed: boolean }>(
-  evaluate: (input: I) => V,
-  label: string,
-): (input: I) => KernelWitnessedVerdict<V> {
-  return (input: I) => witnessKernelVerdict(evaluate(input), label)
-}
-
 /*
  * The confirmation evaluators the kernel facade exports: each is the oracle's own pure verdict, with a confirmation
  * minted as its `KernelConfirmedVerdict` witness (a host settlement seam can require the witness, never a raw `true`).
+ * Each is a plain arrow over its raw oracle, so the kernel call graph (evidence-binding guard) sees through it.
  */
-export const evaluateBrowserCsrf = witnessing(rawEvaluateBrowserCsrf, 'kernel.evaluateBrowserCsrf')
-export const evaluateBrowserClickjacking = witnessing(
-  rawEvaluateBrowserClickjacking,
-  'kernel.evaluateBrowserClickjacking',
-)
-export const evaluateBrowserSso = witnessing(rawEvaluateBrowserSso, 'kernel.evaluateBrowserSso')
-export const evaluateBrowserCswsh = witnessing(
-  rawEvaluateBrowserCswsh,
-  'kernel.evaluateBrowserCswsh',
-)
-export const assessEgressExfil = witnessing(rawAssessEgressExfil, 'kernel.assessEgressExfil')
-export const assessSentinelEgress = witnessing(
-  rawAssessSentinelEgress,
-  'kernel.assessSentinelEgress',
-)
-export const evaluateAntiAbuseParity = witnessing(
-  rawEvaluateAntiAbuseParity,
-  'kernel.evaluateAntiAbuseParity',
-)
-export const evaluateAuthStateMachineOracle = witnessing(
-  rawEvaluateAuthStateMachineOracle,
-  'kernel.evaluateAuthStateMachineOracle',
-)
-export const evaluateFileBoundaryOracle = witnessing(
-  rawEvaluateFileBoundaryOracle,
-  'kernel.evaluateFileBoundaryOracle',
-)
-export const evaluateHeaderContract = witnessing(
-  rawEvaluateHeaderContract,
-  'kernel.evaluateHeaderContract',
-)
-export const evaluateSignedUrlUploadPolicy = witnessing(
-  rawEvaluateSignedUrlUploadPolicy,
-  'kernel.evaluateSignedUrlUploadPolicy',
-)
-export const evaluateAppStatedLimits = witnessing(
-  rawEvaluateAppStatedLimits,
-  'kernel.evaluateAppStatedLimits',
-)
-export const evaluateUniversalImpact = witnessing(
-  rawEvaluateUniversalImpact,
-  'kernel.evaluateUniversalImpact',
-)
-export const evaluateTenancyHandleSquat = witnessing(
-  rawEvaluateTenancyHandleSquat,
-  'kernel.evaluateTenancyHandleSquat',
-)
-export const evaluateIdentityBindingOracle = witnessing(
-  rawEvaluateIdentityBindingOracle,
-  'kernel.evaluateIdentityBindingOracle',
-)
-export const assessMissingAuthenticationDifferential = witnessing(
-  rawAssessMissingAuthenticationDifferential,
-  'kernel.assessMissingAuthenticationDifferential',
-)
-export const evaluateFlowCanary = witnessing(rawEvaluateFlowCanary, 'kernel.evaluateFlowCanary')
-export const evaluateScaCorroboratedCve = witnessing(
-  rawEvaluateScaCorroboratedCve,
-  'kernel.evaluateScaCorroboratedCve',
-)
-export const evaluateXffRateLimitBypass = witnessing(
-  rawEvaluateXffRateLimitBypass,
-  'kernel.evaluateXffRateLimitBypass',
-)
+export const evaluateBrowserCsrf = (input: Parameters<typeof rawEvaluateBrowserCsrf>[0]) =>
+  witnessKernelVerdict(rawEvaluateBrowserCsrf(input), 'kernel.evaluateBrowserCsrf')
+export const evaluateBrowserClickjacking = (
+  input: Parameters<typeof rawEvaluateBrowserClickjacking>[0],
+) =>
+  witnessKernelVerdict(rawEvaluateBrowserClickjacking(input), 'kernel.evaluateBrowserClickjacking')
+export const evaluateBrowserSso = (input: Parameters<typeof rawEvaluateBrowserSso>[0]) =>
+  witnessKernelVerdict(rawEvaluateBrowserSso(input), 'kernel.evaluateBrowserSso')
+export const evaluateBrowserCswsh = (input: Parameters<typeof rawEvaluateBrowserCswsh>[0]) =>
+  witnessKernelVerdict(rawEvaluateBrowserCswsh(input), 'kernel.evaluateBrowserCswsh')
+export const assessEgressExfil = (input: Parameters<typeof rawAssessEgressExfil>[0]) =>
+  witnessKernelVerdict(rawAssessEgressExfil(input), 'kernel.assessEgressExfil')
+export const assessSentinelEgress = (input: Parameters<typeof rawAssessSentinelEgress>[0]) =>
+  witnessKernelVerdict(rawAssessSentinelEgress(input), 'kernel.assessSentinelEgress')
+export const evaluateAntiAbuseParity = (input: Parameters<typeof rawEvaluateAntiAbuseParity>[0]) =>
+  witnessKernelVerdict(rawEvaluateAntiAbuseParity(input), 'kernel.evaluateAntiAbuseParity')
+export const evaluateAuthStateMachineOracle = (
+  input: Parameters<typeof rawEvaluateAuthStateMachineOracle>[0],
+) =>
+  witnessKernelVerdict(
+    rawEvaluateAuthStateMachineOracle(input),
+    'kernel.evaluateAuthStateMachineOracle',
+  )
+export const evaluateFileBoundaryOracle = (
+  input: Parameters<typeof rawEvaluateFileBoundaryOracle>[0],
+) => witnessKernelVerdict(rawEvaluateFileBoundaryOracle(input), 'kernel.evaluateFileBoundaryOracle')
+export const evaluateHeaderContract = (input: Parameters<typeof rawEvaluateHeaderContract>[0]) =>
+  witnessKernelVerdict(rawEvaluateHeaderContract(input), 'kernel.evaluateHeaderContract')
+export const evaluateSignedUrlUploadPolicy = (
+  input: Parameters<typeof rawEvaluateSignedUrlUploadPolicy>[0],
+) =>
+  witnessKernelVerdict(
+    rawEvaluateSignedUrlUploadPolicy(input),
+    'kernel.evaluateSignedUrlUploadPolicy',
+  )
+export const evaluateAppStatedLimits = (input: Parameters<typeof rawEvaluateAppStatedLimits>[0]) =>
+  witnessKernelVerdict(rawEvaluateAppStatedLimits(input), 'kernel.evaluateAppStatedLimits')
+export const evaluateUniversalImpact = (input: Parameters<typeof rawEvaluateUniversalImpact>[0]) =>
+  witnessKernelVerdict(rawEvaluateUniversalImpact(input), 'kernel.evaluateUniversalImpact')
+export const evaluateTenancyHandleSquat = (
+  input: Parameters<typeof rawEvaluateTenancyHandleSquat>[0],
+) => witnessKernelVerdict(rawEvaluateTenancyHandleSquat(input), 'kernel.evaluateTenancyHandleSquat')
+export const evaluateIdentityBindingOracle = (
+  input: Parameters<typeof rawEvaluateIdentityBindingOracle>[0],
+) =>
+  witnessKernelVerdict(
+    rawEvaluateIdentityBindingOracle(input),
+    'kernel.evaluateIdentityBindingOracle',
+  )
+export const assessMissingAuthenticationDifferential = (
+  input: Parameters<typeof rawAssessMissingAuthenticationDifferential>[0],
+) =>
+  witnessKernelVerdict(
+    rawAssessMissingAuthenticationDifferential(input),
+    'kernel.assessMissingAuthenticationDifferential',
+  )
+export const evaluateFlowCanary = (input: Parameters<typeof rawEvaluateFlowCanary>[0]) =>
+  witnessKernelVerdict(rawEvaluateFlowCanary(input), 'kernel.evaluateFlowCanary')
+export const evaluateScaCorroboratedCve = (
+  input: Parameters<typeof rawEvaluateScaCorroboratedCve>[0],
+) => witnessKernelVerdict(rawEvaluateScaCorroboratedCve(input), 'kernel.evaluateScaCorroboratedCve')
+export const evaluateXffRateLimitBypass = (
+  input: Parameters<typeof rawEvaluateXffRateLimitBypass>[0],
+) => witnessKernelVerdict(rawEvaluateXffRateLimitBypass(input), 'kernel.evaluateXffRateLimitBypass')
 // Relayed by `relayCustodyOutcome` (non-authz custody dispatch): query-differential, protocol-state, timing-dose.
-export const settleQueryDifferentialRound = witnessing(
-  rawSettleQueryDifferentialRound,
-  'kernel.settleQueryDifferentialRound',
-)
-export const evaluateProtocolStateOracle = witnessing(
-  rawEvaluateProtocolStateOracle,
-  'kernel.evaluateProtocolStateOracle',
-)
-export const evaluateTimingDose = witnessing(rawEvaluateTimingDose, 'kernel.evaluateTimingDose')
+export const settleQueryDifferentialRound = (
+  input: Parameters<typeof rawSettleQueryDifferentialRound>[0],
+) =>
+  witnessKernelVerdict(
+    rawSettleQueryDifferentialRound(input),
+    'kernel.settleQueryDifferentialRound',
+  )
+export const evaluateProtocolStateOracle = (
+  input: Parameters<typeof rawEvaluateProtocolStateOracle>[0],
+) =>
+  witnessKernelVerdict(rawEvaluateProtocolStateOracle(input), 'kernel.evaluateProtocolStateOracle')
+export const evaluateTimingDose = (input: Parameters<typeof rawEvaluateTimingDose>[0]) =>
+  witnessKernelVerdict(rawEvaluateTimingDose(input), 'kernel.evaluateTimingDose')
 
 export interface CreateKernelOptions {
   /** Instance-scoped terminal oracle handlers (isolated to the returned kernel). */
@@ -312,7 +309,7 @@ export interface KernelVerdictBindings extends KernelVerdictCore {
   readonly evaluateUniversalImpact: typeof evaluateUniversalImpact
   readonly evaluateCausalProof: CausalProofFacade
 }
-// PPIR W0-B1b: every non-authz confirmation binding above is its witnessed free export (`witnessing`), so a facade
+// PPIR W0-B1b: every non-authz confirmation binding above is its witnessed free export (`witnessKernelVerdict`), so a facade
 // confirmation leaves the kernel only as its minted `KernelConfirmedVerdict` witness.
 
 /** An authz / RLS oracle function re-typed as its witnessing facade (`witnessAuthzVerdict`). */
