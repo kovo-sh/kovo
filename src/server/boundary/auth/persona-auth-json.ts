@@ -377,8 +377,7 @@ export async function jsonLoginStrategy(
         cookieDomainMatchesHost(cookie.domain, loginTarget.url.hostname),
     )
     const cookies = new Map(csrfCookies.map(({ name, value }) => [name, value]))
-    if (cookies.size)
-      setHeader(loginHeaders, 'Cookie', cookieCodec.serializeCookieHeader(cookies))
+    if (cookies.size) setHeader(loginHeaders, 'Cookie', cookieCodec.serializeCookieHeader(cookies))
 
     const csrf = detectCsrfDelivery(csrfRes.headers, csrfText, csrfCookies)
     for (const [header, token] of csrf.headers) setHeader(loginHeaders, header, token)
