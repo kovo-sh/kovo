@@ -17,7 +17,6 @@ import { codingSwarmEngine } from '../engine/coding-swarm/coordinator-engine.ts'
 import { runCodingSwarmOnSeam } from '../engine/coding-swarm/index.ts'
 import type { V9Option7ExecutionSeam } from '../engine/index.ts'
 import {
-  armedRunCodeAuditorBackend,
   armRunCodeAuditorBackendFromSetting,
   disarmRunCodeAuditorBackend,
   splitCodeAuditorProfiles,
@@ -28,21 +27,6 @@ import {
   scaleRunWorkerConcurrency,
   type ScaleRunWorkerConcurrencyInput,
 } from './startup-parallel.ts'
-
-/**
- * The session the live seam builds from: identity unless the run armed a Dual-Role `profile` auditor backend, whose
- * profile becomes the run's only reasoning profile (`splitCodeAuditorProfiles`; hunters stay on the tactical pool).
- * Prototype delegation keeps every live session getter / method (`closed`, `close`) bound to the real session.
- */
-function codeAuditorSeamSession(session: RunSession): RunSession {
-  const config = armedRunCodeAuditorBackend(session.run.id)
-  if (config.kind !== 'profile') return session
-  const profiles = splitCodeAuditorProfiles(session.graph.profiles, config)
-  const graph = Object.create(session.graph, {
-    profiles: { value: profiles },
-  }) as RunSession['graph']
-  return Object.create(session, { graph: { value: graph } }) as RunSession
-}
 
 /**
  * The run-level seam fields both live seam roots (`driveLiveEngine`, the in-process cell) bind over the session: the
@@ -82,8 +66,8 @@ export function createLlmTurnSource(
       assertV9ModelConfigured(graph.storage, run, graph.profiles)
       // Run-scoped disposal of the run's armed auditor backend on EVERY exit path (the graph scope drains on close).
       graph.scope.defer('code-auditor-backend', () => disarmRunCodeAuditorBackend(run.id))
-      // Settings -> Code Auditor backend (an explicit CLI `--auditor-*` arming wins); a Dual-Role `profile` backend
-      // must resolve to an enabled profile before the run starts.
+      // Settings -> Code Auditor backend (an explicit CLI `--auditor-*` arming wins); an armed Dual-Role `profile`
+      // backend fails the run start (no session is served by a reasoning pool, so it would be silently ignored).
       splitCodeAuditorProfiles(
         graph.profiles,
         armRunCodeAuditorBackendFromSetting(graph.storage, run.id),
@@ -107,7 +91,7 @@ async function driveLiveEngine(
   llm: LiveSeamLlmBinding,
   engine: KovoEngine,
 ): Promise<void> {
-  const seam = buildV9LiveSeam(codeAuditorSeamSession(session), llm)
+  const seam = buildV9LiveSeam(session, llm)
   await runCodingSwarmOnSeam(
     { ...seam, ...sessionSeamRunFields(session, concurrency) },
     session.run,

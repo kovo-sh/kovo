@@ -96,27 +96,19 @@ export function armRunCodeAuditorBackendFromSetting(
   return config
 }
 
-/** The enabled profile an operator named (exact id first, then a unique name); throws when absent or ambiguous. */
-export function resolveAuditorProfile(
-  profiles: readonly ResolvedModelProfile[],
-  idOrName: string,
-): ResolvedModelProfile {
-  const enabled = profiles.filter(p => p.enabled)
-  const byId = enabled.find(p => p.id === idOrName)
-  if (byId) return byId
-  const byName = enabled.filter(p => p.name === idOrName)
-  if (byName.length === 1) return byName[0]!
-  throw new Error(
-    byName.length > 1
-      ? 'auditor profile name is ambiguous; pass the profile id instead'
-      : 'auditor profile not found among the enabled model profiles',
-  )
-}
+/**
+ * Fail-closed message for an armed Dual-Role `profile` auditor backend: no swarm session sends a `role: 'reasoning'`
+ * turn (source-audit sessions were deleted), so the auditor profile could never be served; the run refuses to start
+ * instead of proceeding as if the option were honored.
+ */
+export const CODE_AUDITOR_PROFILE_UNSERVED =
+  'Code Auditor profile backend is not supported: no swarm session runs on a reasoning model, so the auditor ' +
+  'profile would never be used. Set Settings -> Code Auditor backend to default (or drop the --auditor-* flags).'
 
 /**
  * The run's profile list for its armed auditor backend (the ONE run-start check over every backend kind): identity
- * for `default`; for `profile`, the auditor profile becomes the ONLY reasoning profile (other reasoning profiles are
- * disabled for this run) and an unresolvable profile throws.
+ * for `default`; a `profile` backend throws (`CODE_AUDITOR_PROFILE_UNSERVED`): no turn ever asks for the reasoning
+ * pool, so honoring it silently would be a no-op.
  */
 export function splitCodeAuditorProfiles(
   profiles: readonly ResolvedModelProfile[],
@@ -125,15 +117,7 @@ export function splitCodeAuditorProfiles(
   switch (config.kind) {
     case 'default':
       return profiles
-    case 'profile': {
-      const target = resolveAuditorProfile(profiles, config.profileId)
-      return profiles.map(p =>
-        p.id === target.id
-          ? { ...p, roleAffinity: 'reasoning' as const }
-          : p.roleAffinity === 'reasoning'
-            ? { ...p, enabled: false }
-            : p,
-      )
-    }
+    case 'profile':
+      throw new Error(CODE_AUDITOR_PROFILE_UNSERVED)
   }
 }
