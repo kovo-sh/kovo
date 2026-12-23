@@ -18,7 +18,7 @@ import { stableCanonicalJson } from './json-leaves.ts'
 import {
   HTTPS_URL_CANDIDATE_RE,
   REDACTED_PLACEHOLDER_RE,
-  parseSignedCloudUrl,
+  readSignedCloudUrl,
   type ParsedSignedCloudUrl,
   type SignedCloudUrlExtraction,
   type SignedUrlMintExchange,
@@ -119,11 +119,7 @@ function canonicalSealedBody(body: SealedRequest): string | null {
   return body.json === undefined ? body.text.trim() : stableCanonicalJson(body.json.value)
 }
 
-export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): {
-  urls: ParsedSignedCloudUrl[]
-  hasWriteEnvelopeHint: boolean
-  writeHintReason: string | null
-} {
+export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): SignedCloudUrlExtraction {
   const candidates: string[] = []
   const seen = new Set<string>()
   let hasWriteEnvelopeHint = false
@@ -196,15 +192,18 @@ export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): {
   }
 
   const urls: ParsedSignedCloudUrl[] = []
+  const ambiguousKeyUrls: string[] = []
   const seenUrls = new Set<string>()
   for (const raw of candidates) {
-    const parsed = parseSignedCloudUrl(raw)
-    if (parsed && !seenUrls.has(parsed.rawUrl)) {
-      seenUrls.add(parsed.rawUrl)
-      urls.push(parsed)
-    }
+    const reading = readSignedCloudUrl(raw)
+    if (reading.kind === 'not_signed') continue
+    const rawUrl = reading.kind === 'signed' ? reading.url.rawUrl : reading.rawUrl
+    if (seenUrls.has(rawUrl)) continue
+    seenUrls.add(rawUrl)
+    if (reading.kind === 'signed') urls.push(reading.url)
+    else ambiguousKeyUrls.push(rawUrl)
   }
-  return { urls, hasWriteEnvelopeHint, writeHintReason }
+  return { urls, ambiguousKeyUrls, hasWriteEnvelopeHint, writeHintReason }
 }
 
 /** Request-plane text (target, headers, raw wire body); `null` when the body is unobserved (a lossy record only). */
