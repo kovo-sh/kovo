@@ -75,6 +75,7 @@ import {
   isCapRef,
   sameCredIdentity,
   probeTenantOf,
+  probeTenantsOf,
   isLoginCap,
 } from './composite-receipt-1.ts'
 import type { ReceiptCtx } from './composite-receipt-3.ts'
@@ -83,10 +84,11 @@ import type { ReceiptCtx } from './composite-receipt-3.ts'
  * A pre-chain denied control: the terminal probe's exact object, another operation on it. c60-81a80963da: a persona
  * probe's control is that persona's own credential plane (`denied`: an anonymous 401 proves only that the route needs
  * some credential); a persona-less capability-derived probe (its principal is the host-tracked capability the chain
- * minted, as in `isBoundModeAReplay`) is denied without it. Route-keyed P1: only the probe's host-attested capability
- * carrier sheds (`capability` / `carrier_shed`: the broker's caller-auth and vault header names on the probe's sealed
- * wire provenance), so a session cookie or credential riding beside the capability stays bound and an anonymous 401
- * never stands in for a session-bearing capability probe.
+ * minted, as in `isBoundModeAReplay`) is denied without it. Route-keyed P1 (rk2 P0 340b0e03a0): only the probe's
+ * host-attested capability carrier sheds (`capability` / `carrier_shed`: a header carrying a value the host recorded
+ * injecting). The broker's caller-auth and vault header names are the probe's session custody, never its capability
+ * carrier, so a session Bearer or cookie riding beside a body-carried capability stays bound and an anonymous 401 never
+ * stands in for a session-bearing capability probe.
  */
 const DENIED_PRE_CHAIN = Object.freeze({
   kind: 'any_operation',
@@ -117,41 +119,64 @@ const injectedCarrierNames = (p: Ex): string[] => {
     return lk !== 'cookie' && values.some(x => x !== '' && injected.has(sha256Hex(x))) ? [lk] : []
   })
 }
+/** A capability probe's planes attest its capability carrier: only the headers carrying a value the host injected. */
+const preChainProbePlanes = (p: Ex, planes: SealedRequestPlanes): SealedRequestPlanes =>
+  !isCapabilityProbe(p) || planes.headers === null
+    ? planes
+    : { ...planes, headers: { ...planes.headers, attestedAuthHeaders: injectedCarrierNames(p) } }
 /**
- * A capability probe's planes attest its capability carrier: the custody header names the broker sealed on its wire,
- * and every header carrying a value the host recorded injecting.
+ * Route-keyed P1 / rk2: the host-attested principal key of a Mode B pairing, read from the host's `actorPersona` only
+ * (never the model-authored `step.actor`): `persona:<handle>` (a login capability resolves to its host-indexed
+ * persona), `ANONYMOUS` (a host-recorded persona-less send), `capability:<ref>` (any other `cap:` actor ref: its own
+ * principal, never folded to anonymous), or an unattested entry's own key no other entry shares. A recorded plane may
+ * hold no credential at all (the vault's persona credential rides host custody), so the credential plane alone never
+ * proves the principal.
  */
-const preChainProbePlanes = (p: Ex, planes: SealedRequestPlanes): SealedRequestPlanes => {
-  if (!isCapabilityProbe(p) || planes.headers === null) return planes
-  const wire = p.wireCredentialProvenance
-  const carriers = [
-    ...(wire?.callerAuthHeaderNames ?? []),
-    ...(wire?.vaultHeaderNames ?? []),
-    ...injectedCarrierNames(p),
-  ]
-  return { ...planes, headers: { ...planes.headers, attestedAuthHeaders: carriers } }
+const ANONYMOUS = 'anonymous'
+const prePrincipalOf = (c: ReceiptCtx, e: Ex): string => {
+  if (e.actorPersona === undefined) return `unattested:${e.exchangeId}`
+  const raw = e.actorPersona?.trim() ?? '',
+    a = normAct(raw)
+  if (a === null) return ANONYMOUS
+  if (!isCapRef(a)) return `persona:${a}`
+  const login = isLoginCap(raw, c.capIdx) ? normAct(c.capIdx.actorOf(raw)) : null
+  return login !== null && !isCapRef(login) ? `persona:${login}` : `capability:${a}`
 }
 /**
- * Route-keyed P1: the host-attested principal of a pre-chain pairing (`actorOf`, a `cap:` actor ref or anonymous alias
- * folded to `null`). A recorded plane may hold no credential at all (the vault's persona credential rides host
- * custody), so the credential plane alone never proves the principal.
+ * The principals a pre-chain control of `p` may be: a persona probe's own persona; for a persona-less or
+ * capability-principal probe, persona-less or the host-indexed emitter persona of a capability it acts as or consumed
+ * (denied before the chain minted it).
  */
-const prePrincipalOf = (e: Ex): string | null => {
-  const a = normAct(actorOf(e))
-  return a !== null && !isCapRef(a) ? a : null
+const prePrincipalsFor = (c: ReceiptCtx, p: Ex): ReadonlySet<string> => {
+  const own = prePrincipalOf(c, p),
+    asCap = own.startsWith('capability:')
+  if (own !== ANONYMOUS && !asCap) return new Set([own])
+  const caps = [...(asCap ? [p.actorPersona!.trim()] : []), ...consumedCapsOf(p)]
+  const emitters = caps.map(cap => normAct(c.capIdx.actorOf(cap)))
+  return new Set([ANONYMOUS, ...emitters.flatMap(a => (a && !isCapRef(a) ? [`persona:${a}`] : []))])
 }
 /**
- * The principals a pre-chain control of `p` may be: a persona probe's own persona; for a persona-less capability probe,
- * persona-less or the host-indexed emitter persona of a capability it consumed (denied before the chain minted it).
+ * A post-chain readback: the terminal object read by any principal. rk2: its reader binds by host-attested identity.
+ * The anchor's own persona reads on its own credential plane (`same`: a selector cookie swapped or dropped beside an
+ * off-plane vault session reads another object); another host-attested persona of the anchor's host-attested tenant
+ * may read on its own wholly disjoint cookie jar (`other`); any other reader is cookie-free or re-carries the anchor's
+ * cookie plane (`unattested_reader`: a disjoint jar there may be a selector-only swap).
  */
-const prePrincipalsFor = (c: ReceiptCtx, p: Ex): ReadonlySet<string | null> => {
-  const own = prePrincipalOf(p)
-  if (own !== null) return new Set([own])
-  const emitters = consumedCapsOf(p).map(cap => normAct(c.capIdx.actorOf(cap)))
-  return new Set([null, ...emitters.filter(a => a !== null && !isCapRef(a))])
+const readbackOf = (principal: 'same' | 'other' | 'unattested_reader') =>
+  Object.freeze({ kind: 'any_operation', principal, body: 'free' } as const)
+const [READBACK_SAME, READBACK_OTHER, READBACK_UNATTESTED] = [
+  readbackOf('same'),
+  readbackOf('other'),
+  readbackOf('unattested_reader'),
+]
+const readbackReader = (c: ReceiptCtx, rb: Ex, anchor: Ex) => {
+  const [reader, own] = [prePrincipalOf(c, rb), prePrincipalOf(c, anchor)]
+  if (!reader.startsWith('persona:')) return READBACK_UNATTESTED
+  if (reader === own) return READBACK_SAME
+  const [rt, at] = [probeTenantsOf(rb, c.capIdx), probeTenantsOf(anchor, c.capIdx)]
+  const sameTenant = rt.length > 0 && rt.length === at.length && rt.every(t => at.includes(t))
+  return sameTenant && !prePrincipalsFor(c, anchor).has(reader) ? READBACK_OTHER : READBACK_UNATTESTED
 }
-/** A post-chain readback: the terminal object read by any principal (the readback's reader binds elsewhere). */
-const READBACK = Object.freeze({ kind: 'any_operation', principal: 'other', body: 'free' } as const)
 
 /**
  * c60-fce987ea7f G4: a structured-envelope (GraphQL / RPC) pair addresses one object only through its decoded
@@ -219,7 +244,7 @@ export function verifyReplayMode(c: ReceiptCtx): ReplayGate {
       e.step.arm !== 'control' ||
       !isHttpAuthDenied(effSt) ||
       !isFiniteTs(e.timestampMs) ||
-      !modeBRefs.every(p => p && modeBAfter(p, e) && prePrincipalsFor(c, p).has(prePrincipalOf(e)))
+      !modeBRefs.every(p => p && modeBAfter(p, e) && prePrincipalsFor(c, p).has(prePrincipalOf(c, e)))
     )
       return false
     if (
@@ -250,7 +275,7 @@ export function verifyReplayMode(c: ReceiptCtx): ReplayGate {
   const readsAnchor = (e: Ex): boolean =>
     modeBAnchor !== undefined &&
     ((isRestEntryPair(e, modeBAnchor) &&
-      sameTargetExceptValue(planes(modeBAnchor), planes(e), READBACK)) ||
+      sameTargetExceptValue(planes(modeBAnchor), planes(e), readbackReader(c, e, modeBAnchor))) ||
       readbackRefsTargetEntity(e, modeBAnchor))
   const hasRead = c.rbIds.some(id => {
     const e = preSet.has(id) ? undefined : c.exOf(id)

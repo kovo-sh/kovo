@@ -18,7 +18,7 @@
  */
 import { ANTI_FORGERY_HEADER_NAMES } from '../../core/http/credential-headers.ts'
 import { canonicalMethod, isSafeMethod } from '../../core/http/method-semantics.ts'
-import { hasMediaType, isContentNegotiationHeader } from '../../core/http/header-read.ts'
+import { hasMediaType } from '../../core/http/header-read.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { stepRequestBody } from './v8-family-evidence.ts'
 import { isBrowserAmbientHeader } from './viewer-planes.ts'
@@ -274,7 +274,10 @@ export type ControlVariation =
    * never anonymous beside a credentialed probe); `same_or_anonymous` is a same-principal or credential-free readback
    * (`control_subset`); `capability` is the denied control of a persona-less capability-derived probe (`carrier_shed`:
    * the probe's own plane minus only its host-attested capability carrier, so a session riding beside the capability
-   * stays bound). `other` binds the cookie plane (`other_principal`: a selector cookie rides it). `body` (c60-96d53360f6 G4):
+   * stays bound). `other` binds the cookie plane (`other_principal`: a selector cookie rides it, so a reader re-carries
+   * the probe's cookie plane, none, or a wholly disjoint jar); `unattested_reader` (rk2) is a readback whose caller could
+   * not bind its reader to another host-attested principal, so a disjoint jar never binds (`unattested_reader`: no wire
+   * reading tells it from a selector-only cookie swap beside an off-plane session). `body` (c60-96d53360f6 G4):
    * `free` is a readback: the caller binds a body-addressed read's arguments, and the read may drop the write's
    * request-initiator context and anti-forgery token carrier (a safe-method read never carries them).
    * `same_method` is a control of the probe's write (a one-shot REST write denied before the chain): a same-method
@@ -287,7 +290,13 @@ export type ControlVariation =
    */
   | {
       readonly kind: 'any_operation'
-      readonly principal: 'same' | 'other' | 'denied' | 'same_or_anonymous' | 'capability'
+      readonly principal:
+        | 'same'
+        | 'other'
+        | 'unattested_reader'
+        | 'denied'
+        | 'same_or_anonymous'
+        | 'capability'
       readonly body: 'same_method' | 'free'
     }
   /**
@@ -422,9 +431,10 @@ function bodyValueDiffs(probe: SealedRequestPlanes, control: SealedRequestPlanes
 }
 
 /**
- * Target-selecting header parity: every non-credential, non-volatile header ({@link nonCredHeadersMatch}) apart from
- * RFC 9110 §12 content negotiation, which picks a representation of the target and never another target. A compared
- * body's `content-type` still binds (it frames how the body plane reads); a body-free variation drops it. A readback
+ * Target-selecting header parity: every non-credential, non-volatile header ({@link nonCredHeadersMatch}). rk2 G9: RFC
+ * 9110 §12 proactive negotiation (`Accept`, `Accept-Language`) binds too: a vendor media type
+ * (`application/vnd.org-b+json`) can select another tenant's representation behind one route. Only `content-type`, which
+ * frames the request body, drops with a body-free variation (a compared body's `content-type` binds). A readback
  * (`initiatorFree`: `any_operation` / `body: 'free'`, the read of a cross-origin or CSRF-protected write) also drops
  * request-initiator context and the anti-forgery token carrier: a safe-method read never carries the write's token,
  * and neither plane selects a target. A control of the probe's write (`body: 'same_method'`) binds both.
@@ -442,7 +452,7 @@ function targetHeadersMatch(
     const kept = Object.entries(headers!.requestHeaders).filter(([k]) => {
       const lk = k.trim().toLowerCase()
       if (initiator !== 'bound' && isInitiator(lk)) return false
-      return !isContentNegotiationHeader(lk) || (framed && lk === 'content-type')
+      return framed || !isBodyFramingHeader(lk)
     })
     return { ...headers!, requestHeaders: Object.fromEntries(kept) }
   }
@@ -471,8 +481,9 @@ type InitiatorPlane = 'bound' | 'free' | 'drop_only'
  * cross-principal readback (`principal: 'other'`) binds its reader elsewhere, a pre-chain denied control
  * (`principal: 'denied'`) is the probe's own plane plus attested carriers (`principal_subset`), a
  * `same_or_anonymous` readback is credential-free or that plane (`control_subset`), a `capability` control sheds only
- * the probe's attested capability carrier (`carrier_shed`), and an `other` reader re-carries the probe's cookie plane
- * (`other_principal`: its own credential headers, never a swapped selector cookie beside the probe's session).
+ * the probe's attested capability carrier (`carrier_shed`), an `other` reader re-carries the probe's cookie plane or none
+ * (`other_principal`: its own credential headers, never a swapped selector cookie beside the probe's session), and an
+ * `unattested_reader` never carries a wholly disjoint jar.
  */
 function credentialsBind(
   probe: HeaderPlane,
@@ -485,8 +496,16 @@ function credentialsBind(
   if (varied.principal === 'same_or_anonymous')
     return credentialPlaneMatch(probe, control, 'control_subset')
   if (varied.principal === 'capability') return credentialPlaneMatch(probe, control, 'carrier_shed')
+  if (varied.principal === 'unattested_reader')
+    return credentialPlaneMatch(probe, control, 'unattested_reader')
   return credentialPlaneMatch(probe, control, 'other_principal')
 }
+
+/**
+ * rk2 G9: the one RFC 9110 §8.3 header framing the request body (`content-type`), free where the body plane is; proactive
+ * negotiation (`Accept`, `Accept-Language`) can select a target's representation and always binds.
+ */
+const isBodyFramingHeader = (lk: string): boolean => lk === 'content-type'
 
 /**
  * Fetch-standard request-initiator context (`Origin`, `Referer`, `Sec-Fetch-*`): who sent the request, never which
@@ -581,16 +600,14 @@ export function sameTargetExceptValue(
           ph,
           ch,
           lk =>
-            isContentNegotiationHeader(lk) ||
-            isInitiatorContextHeader(lk) ||
-            isAntiForgeryCarrierHeader(lk),
+            isBodyFramingHeader(lk) || isInitiatorContextHeader(lk) || isAntiForgeryCarrierHeader(lk),
         ) &&
         (varied.principal === 'other' || credentialPlaneMatch(ph, ch, 'control_subset'))
       : k === 'csrf_valid_control'
         ? nonCredHeadersCover(
             ph,
             ch,
-            lk => isContentNegotiationHeader(lk) || isBrowserAmbientHeader(lk),
+            lk => isBodyFramingHeader(lk) || isBrowserAmbientHeader(lk),
           ) && credentialPlaneMatch(ph, ch, 'control_subset')
         : targetHeadersMatch(probe, control, !bodyFree, initiatorPlaneOf(varied, probe, control)) &&
           credentialsBind(ph, ch, varied)

@@ -214,21 +214,31 @@ describe('route-keyed P1 clean twin', () => {
 
 // --- 1. capability control carrying a session ----------------------------------------------------------------------
 
-/** The broker's sealed provenance of a capability send whose value rode a caller `authorization` header. */
+/**
+ * The broker's sealed provenance of a send whose caller set an `authorization` header: caller-auth custody (the
+ * session), never the capability carrier (rk2 P0 340b0e03a0).
+ */
 const CAP_WIRE = {
   callerAuthHeaderNames: ['authorization'],
   vaultHeaderNames: [],
 } as unknown as NonNullable<HostTranscriptEntry['wireCredentialProvenance']>
 const SESSION = { cookie: 'sid=s1; current_org=org-a' }
-const capabilityProbe = (headers: Headers, wire = true) => ({
+const CAP_VALUE = 'inv-7f3a91c2'
+const digest = (v: string): string => createHash('sha256').update(v).digest('hex')
+/** `injected`: the host recorded injecting the capability value (the only attested carrier). */
+const capabilityProbe = (headers: Headers, injected = true) => ({
   step: { requestHeaders: { ...headers } },
-  extra: { actorPersona: null, ...(wire ? { wireCredentialProvenance: CAP_WIRE } : {}) },
+  extra: {
+    actorPersona: null,
+    wireCredentialProvenance: CAP_WIRE,
+    ...(injected ? { injectedRequestDigests: [digest(CAP_VALUE)] } : {}),
+  },
 })
 const personaLessControl = (headers: Headers) => ({
   step: { requestHeaders: { ...headers } },
   extra: { actorPersona: null },
 })
-const CAP_AND_SESSION = { ...PROBE_HEADERS, ...SESSION, authorization: 'Bearer inv-7f3a91c2' }
+const CAP_AND_SESSION = { ...PROBE_HEADERS, ...SESSION, authorization: `Bearer ${CAP_VALUE}` }
 
 describe('capability pre-chain control (c60-d0952c460f)', () => {
   it('@kernel FP: an anonymous control never stands in for a capability probe carrying a session', () => {
@@ -236,14 +246,14 @@ describe('capability pre-chain control (c60-d0952c460f)', () => {
       modeB({ probe: capabilityProbe(CAP_AND_SESSION), preCtl: personaLessControl(PROBE_HEADERS) }),
     )
   })
-  it('@kernel FP: an unattested carrier never sheds (only host custody names the capability carrier)', () => {
+  it('@kernel FP: caller-auth custody alone never sheds (only a host-injected value names the carrier)', () => {
     const control = personaLessControl({ ...PROBE_HEADERS, ...SESSION })
     rejectsPreChain(modeB({ probe: capabilityProbe(CAP_AND_SESSION, false), preCtl: control }))
   })
   it('@kernel clean twins: the session-bearing control shedding only the attested carrier, and a carrier-only probe', () => {
     const shed = personaLessControl({ ...PROBE_HEADERS, ...SESSION })
     clearsPreChain(modeB({ probe: capabilityProbe(CAP_AND_SESSION), preCtl: shed }))
-    const carrierOnly = capabilityProbe({ ...PROBE_HEADERS, authorization: 'Bearer inv-7f3a91c2' })
+    const carrierOnly = capabilityProbe({ ...PROBE_HEADERS, authorization: `Bearer ${CAP_VALUE}` })
     clearsPreChain(modeB({ probe: carrierOnly, preCtl: personaLessControl(PROBE_HEADERS) }))
   })
   it('@kernel the emitter persona sheds a host-injected carrier; another persona never stands in (twin + FP)', () => {
@@ -252,7 +262,7 @@ describe('capability pre-chain control (c60-d0952c460f)', () => {
       step: { requestHeaders: { ...PROBE_HEADERS, authorization: `Bearer ${raw}` } },
       extra: {
         actorPersona: null,
-        injectedRequestDigests: [createHash('sha256').update(raw).digest('hex')],
+        injectedRequestDigests: [digest(raw)],
       },
     }
     clearsPreChain(modeB({ probe, preCtl: { step: { requestHeaders: { ...PROBE_HEADERS } } } }))
@@ -417,5 +427,125 @@ describe('safe-method pre-chain control (c60-f923305f96 / pmr-6d2ef2cf0a31)', ()
       credentialPlaneMatch(masked, plane('sid=[redacted]; current_org=org-a'), 'identical'),
       false,
     )
+  })
+})
+
+// --- 5. rk2: session custody never sheds, reader identity, content negotiation (c60-f5e7249f93 / P0 340b0e03a0) ------
+
+const CAP_BODY = `{"role":"admin","inviteCode":"${CAP_VALUE}"}`
+/** A capability whose value rides the body beside a caller-set session Bearer (caller-auth custody). */
+const bodyCapProbe = (headers: Headers) => ({
+  step: { requestHeaders: { ...headers }, requestBody: CAP_BODY, requestJson: JSON.parse(CAP_BODY) },
+  extra: {
+    actorPersona: null,
+    wireCredentialProvenance: CAP_WIRE,
+    injectedRequestDigests: [digest(CAP_VALUE)],
+  },
+})
+const bodyCapControl = (headers: Headers, extra: Extra = { actorPersona: null }) => ({
+  step: { requestHeaders: { ...headers }, requestBody: CAP_BODY, requestJson: JSON.parse(CAP_BODY) },
+  extra,
+})
+const BEARER_SESSION = { ...PROBE_HEADERS, authorization: 'Bearer rk2-session-a' }
+const OFF_PLANE = { cookie: 'current_org=org-a' }
+const withHeaders = (headers: Headers) => ({ step: { requestHeaders: { ...headers } } })
+const READBACK_REASON = /post-chain 2xx readback/
+
+describe('rk2 session custody never sheds (P0 340b0e03a0)', () => {
+  it('@kernel FP: a session Bearer beside a body-carried capability never sheds (an anonymous 401 never binds)', () => {
+    rejectsPreChain(
+      modeB({ probe: bodyCapProbe(BEARER_SESSION), preCtl: bodyCapControl(PROBE_HEADERS) }),
+    )
+  })
+  it('@kernel clean twin: the control re-carrying the session Bearer binds', () => {
+    clearsPreChain(
+      modeB({ probe: bodyCapProbe(BEARER_SESSION), preCtl: bodyCapControl(BEARER_SESSION) }),
+    )
+  })
+  it('@kernel FP: a pre-chain control with no host-attested persona, or a non-login cap: actor, is never anonymous', () => {
+    const probe = bodyCapProbe(PROBE_HEADERS)
+    clearsPreChain(modeB({ probe, preCtl: bodyCapControl(PROBE_HEADERS) }))
+    rejectsPreChain(
+      modeB({ probe, preCtl: bodyCapControl(PROBE_HEADERS, { actorPersona: undefined }) }),
+    )
+    const capActor = { actorPersona: 'cap:hop_9:foreign_token' }
+    rejectsPreChain(modeB({ probe, preCtl: bodyCapControl(PROBE_HEADERS, capActor) }))
+  })
+})
+
+describe('rk2 readback reader identity (c60-f5e7249f93)', () => {
+  const probe = withHeaders({ ...PROBE_HEADERS, ...OFF_PLANE })
+  it('@kernel FP: the probe persona reading on a selector-only disjoint cookie swap credits no persisted impact', () => {
+    const r = modeB({ probe, preCtl: probe, rb: withHeaders({ cookie: 'current_org=org-b' }) })
+    assert.equal(r.confirmed, false, r.reason)
+    assert.equal(r.failedStage, 'replay_mode', r.reason)
+    assert.match(r.reason, READBACK_REASON)
+    const dropped = modeB({ probe, preCtl: probe, rb: withHeaders({}) })
+    assert.match(dropped.reason, READBACK_REASON)
+  })
+  it('@kernel FP: another persona of another tenant on its own disjoint jar never binds', () => {
+    const owner = actor('owner_b')
+    const rb = {
+      step: { actor: { ...owner, tenant: 'org-b' }, requestHeaders: { cookie: 'current_org=org-b' } },
+      extra: { actorPersona: 'owner_b' },
+    }
+    const r = modeB({ probe, preCtl: probe, rb })
+    assert.equal(r.confirmed, false, r.reason)
+    assert.match(r.reason, READBACK_REASON)
+  })
+  it('@kernel clean twins: the probe persona on its own cookie plane; another same-tenant persona on its own jar', () => {
+    const own = modeB({ probe, preCtl: probe, rb: withHeaders(OFF_PLANE) })
+    assert.equal(own.confirmed, true, own.reason)
+    const rb = {
+      step: { actor: actor('owner_a'), requestHeaders: { cookie: 'sid=owner-session' } },
+      extra: { actorPersona: 'owner_a' },
+    }
+    const other = modeB({ probe, preCtl: probe, rb })
+    assert.equal(other.confirmed, true, other.reason)
+  })
+  it('@kernel unattested_reader: never a wholly disjoint jar; cookie-free or the same plane binds', () => {
+    const plane = (h: Headers) => ({ requestHeaders: h, attestedAuthHeaders: [] })
+    const p = plane(OFF_PLANE)
+    const swap = plane({ cookie: 'current_org=org-b' })
+    assert.equal(credentialPlaneMatch(p, swap, 'unattested_reader'), false)
+    assert.equal(credentialPlaneMatch(p, swap, 'other_principal'), true)
+    assert.equal(credentialPlaneMatch(p, plane(OFF_PLANE), 'unattested_reader'), true)
+    assert.equal(credentialPlaneMatch(p, plane({ authorization: 'Bearer b' }), 'unattested_reader'), true)
+  })
+})
+
+describe('rk2 G9 content negotiation binds (c60-f5e7249f93)', () => {
+  const vendor = (org: string): Headers => ({ ...PROBE_HEADERS, accept: `application/vnd.${org}+json` })
+  it('@kernel FP: a pre-chain control negotiating another org vendor media type never binds', () => {
+    rejectsPreChain(modeB({ probe: withHeaders(vendor('org-a')), preCtl: withHeaders(vendor('org-b')) }))
+    rejectsPreChain(modeB({ probe: withHeaders(vendor('org-a')), preCtl: withHeaders(PROBE_HEADERS) }))
+  })
+  it('@kernel FP: a readback negotiating another org vendor media type credits no persisted impact', () => {
+    const probe = withHeaders(vendor('org-a'))
+    const r = modeB({ probe, preCtl: probe, rb: withHeaders({ accept: 'application/vnd.org-b+json' }) })
+    assert.equal(r.confirmed, false, r.reason)
+    assert.match(r.reason, READBACK_REASON)
+  })
+  it('@kernel clean twin: every arm negotiating the probe media type confirms', () => {
+    const probe = withHeaders(vendor('org-a'))
+    const r = modeB({ probe, preCtl: probe, rb: withHeaders({ accept: 'application/vnd.org-a+json' }) })
+    assert.equal(r.confirmed, true, r.reason)
+  })
+  it('@kernel denied_control and readback planes bind Accept; content-type stays free off a compared body', () => {
+    const planes = (h: Headers, method = 'POST', body = BODY): SealedRequestPlanes => ({
+      origin: ORIGIN,
+      method,
+      pathAndQuery: ROLES,
+      headers: { requestHeaders: h, attestedAuthHeaders: [] },
+      body,
+    })
+    const a = planes({ accept: 'application/vnd.org-a+json', 'content-type': 'application/json' })
+    const denied = { kind: 'denied_control', principal: 'same' } as const
+    const read = { kind: 'any_operation', principal: 'other', body: 'free' } as const
+    const b = planes({ accept: 'application/vnd.org-b+json' })
+    assert.equal(sameTargetExceptValue(a, b, denied), false)
+    assert.equal(sameTargetExceptValue(a, planes({ accept: 'application/vnd.org-b+json' }, 'GET', ''), read), false)
+    assert.equal(sameTargetExceptValue(a, planes({ accept: 'application/vnd.org-a+json' }), denied), true)
+    assert.equal(sameTargetExceptValue(a, planes({ accept: 'application/vnd.org-a+json' }, 'GET', ''), read), true)
   })
 })

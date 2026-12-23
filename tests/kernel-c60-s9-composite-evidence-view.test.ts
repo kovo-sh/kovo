@@ -253,26 +253,32 @@ const CAP_CARRIER_WIRE = {
 } as unknown as NonNullable<HostTranscriptEntry['wireCredentialProvenance']>
 /** c60-81a80963da: per-exchange recorded request headers (`null` = unrecorded header plane). */
 type HeaderOverrides = Readonly<Record<string, Readonly<Record<string, string>> | null>>
-/** `capability`: the terminal probe and its Mode-A replay are persona-less, principal = the consumed capability. */
+/**
+ * `capability`: the terminal probe and its Mode-A replay are host-recorded persona-less sends, principal = the consumed
+ * capability. `injectedCarrier`: the capability value the host recorded injecting into their request (its digest).
+ */
 function modeB(
   replayCode: string,
   headers: HeaderOverrides = {},
   principal: 'persona' | 'capability' = 'persona',
+  injectedCarrier: string | null = null,
 ) {
-  // Route-keyed P1: a capability probe's pre-chain control is persona-less too; the probe's sealed wire provenance
-  // attests its `authorization` capability carrier (the one credential its control may shed).
+  // Route-keyed P1 / rk2 P0 340b0e03a0: a capability probe's pre-chain control is persona-less too. Its sealed wire
+  // provenance names `authorization` as caller-auth custody (the session), never the capability carrier: only a header
+  // carrying a host-injected value (`injectedRequestDigests`) is the one credential its control may shed.
   const capabilityPrincipal = (e: HostTranscriptEntry): HostTranscriptEntry =>
     principal !== 'capability'
       ? e
       : e.exchangeId === 'ex_2' || e.exchangeId === 'mode_a'
         ? {
             ...e,
-            actorPersona: undefined,
+            actorPersona: null,
             consumedCapabilities: [CAP],
             wireCredentialProvenance: CAP_CARRIER_WIRE,
+            ...(injectedCarrier ? { injectedRequestDigests: [sha256Hex(injectedCarrier)] } : {}),
           }
         : e.exchangeId === 'pre_ctl'
-          ? { ...e, actorPersona: undefined }
+          ? { ...e, actorPersona: null }
           : e
   const withHeaders = (e: HostTranscriptEntry): HostTranscriptEntry =>
     capabilityPrincipal(
@@ -467,22 +473,50 @@ test('pre-chain principal FP (route-keyed P1): an anonymous control never stands
   assert.match(res.reason, /pre-chain 401\/403 control on the terminal target/)
 })
 
-test('pre-chain principal: a capability probe is denied without only its attested carrier (clean twins)', () => {
-  const { authorization: _carrier, ...session } = ORG_A
+// rk2 P0 340b0e03a0 (Verdict-flip): the probe's `authorization: Bearer member-a` is its session (caller-auth custody on
+// the sealed wire provenance); the capability rides the body. Shedding the session lets a session-less or anonymous 401
+// stand in for it, so both fail closed now.
+test('pre-chain principal FP (rk2 P0): a session Bearer beside a body-carried capability never sheds', () => {
+  const { authorization: _session, ...sessionLess } = ORG_A
   const shed = modeB(
     'inv-7f3a91c2',
-    allOrgA({ pre_ctl: session, vault_ctl: session }),
+    allOrgA({ pre_ctl: sessionLess, vault_ctl: sessionLess }),
     'capability',
+  )
+  assert.equal(shed.res.confirmed, false, shed.res.reason)
+  assert.match(shed.res.reason, /pre-chain 401\/403 control on the terminal target/)
+  const bearerOnly = { authorization: ORG_A.authorization, 'x-org-id': 'org-a' }
+  const anon = { 'x-org-id': 'org-a' }
+  const bare = modeB(
+    'inv-7f3a91c2',
+    allOrgA({ ex_2: bearerOnly, mode_a: bearerOnly, pre_ctl: anon, vault_ctl: anon }),
+    'capability',
+  )
+  assert.equal(bare.res.confirmed, false, bare.res.reason)
+  assert.match(bare.res.reason, /pre-chain 401\/403 control on the terminal target/)
+})
+
+test('pre-chain principal: a capability probe is denied without only its host-injected carrier (clean twins)', () => {
+  const CODE = 'inv-7f3a91c2'
+  const carrier = `Bearer ${CODE}`
+  const { authorization: _session, ...session } = ORG_A
+  const withCap = { ...session, authorization: carrier }
+  const shed = modeB(
+    CODE,
+    allOrgA({ ex_2: withCap, mode_a: withCap, pre_ctl: session, vault_ctl: session }),
+    'capability',
+    CODE,
   )
   assert.doesNotMatch(shed.res.reason ?? '', /pre-chain 401\/403 control/)
   assert.notEqual(shed.res.failedStage, 'replay_mode', shed.res.reason)
   // A carrier-only capability probe (no session beside it) is denied by a credential-free control.
-  const carrierOnly = { authorization: ORG_A.authorization, 'x-org-id': 'org-a' }
+  const carrierOnly = { authorization: carrier, 'x-org-id': 'org-a' }
   const anon = { 'x-org-id': 'org-a' }
   const bare = modeB(
-    'inv-7f3a91c2',
+    CODE,
     allOrgA({ ex_2: carrierOnly, mode_a: carrierOnly, pre_ctl: anon, vault_ctl: anon }),
     'capability',
+    CODE,
   )
   assert.doesNotMatch(bare.res.reason ?? '', /pre-chain 401\/403 control/)
   assert.notEqual(bare.res.failedStage, 'replay_mode', bare.res.reason)
