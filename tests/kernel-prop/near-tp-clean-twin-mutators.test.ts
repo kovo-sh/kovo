@@ -18,14 +18,21 @@
  *      never strictly dominating, so its denial says nothing about the actor's grant.
  *
  * Both kernel entrypoints judge every mutant (`evaluateEither`: a mutant confirming on either is an FP), and a direct
- * `createKernel().evaluateCausalProof` replays the mutated request. Positive control: every unmutated seed confirms,
+ * `createKernel().evaluateCausalProof` replays the mutated request (once: that replay answers `evaluateEither`'s
+ * `evaluateCausalProof` leg, the same pure call on the same request, see `judge`). Positive control: every unmutated seed confirms,
  * and every family applies to at least one seed, so a 0.0% FP rate is never a vacuous pass.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { corpusCausalSeeds, evaluateEither } from '../../scripts/lib/clean-twin-corpus-seeds.mts'
-import type { FuzzFixture } from '../../scripts/lib/clean-twin-mutator.mts'
+import {
+  MODEL_EVALUATORS,
+  corpusCausalSeeds,
+  evaluateCausalCapsule,
+  evaluateEither,
+} from '../../scripts/lib/clean-twin-corpus-seeds.mts'
+import type { ModelEvaluator } from '../../scripts/lib/clean-twin-model-checker.mts'
+import type { FuzzFixture, FuzzVerdict } from '../../scripts/lib/clean-twin-mutator.mts'
 import type { FuzzSubject } from '../../scripts/lib/clean-twin-subject.mts'
 import { createKernel, type CausalProofRequest } from '../../src/server/kernel/index.ts'
 import { checkPerfBudget } from '../helpers/perf-budget.ts'
@@ -347,6 +354,30 @@ function directVerdict(request: CausalProofRequest): DirectVerdict {
   }
 }
 
+/**
+ * Both kernel entrypoints judge `subject` (`evaluateEither`) beside its direct replay, with the `evaluateCausalProof`
+ * evaluator answered by that one replay: it calls `kernel.evaluateCausalProof` on the capsule's `causal`, the very
+ * request `directVerdict` replays, and the pure kernel (G7) returns the same verdict, so a second call would only
+ * re-derive it. Every other entrypoint (`evaluateSnapshot`) still evaluates the capsule itself.
+ */
+function judge(subject: FuzzSubject): {
+  readonly either: FuzzVerdict
+  readonly direct: DirectVerdict
+} {
+  const direct = directVerdict(causalOf(subject))
+  const replayed: FuzzVerdict =
+    direct.kind === 'confirmed'
+      ? { confirmed: true, rejectedBy: null }
+      : {
+          confirmed: false,
+          rejectedBy: direct.kind === 'rejected' ? direct.code : `kernel_threw:${direct.message}`,
+        }
+  const evaluators: ModelEvaluator[] = MODEL_EVALUATORS.map(e =>
+    e.evaluate === evaluateCausalCapsule ? { name: e.name, evaluate: () => replayed } : e,
+  )
+  return { either: evaluateEither(subject, evaluators), direct }
+}
+
 interface FamilyTally {
   applied: number
   falsePositives: string[]
@@ -356,6 +387,11 @@ interface FamilyTally {
 }
 
 describe('near-TP clean-twin mutators over confirmed causal seeds', () => {
+  it('the direct replay stands in for exactly one entrypoint, and evaluateSnapshot still runs', () => {
+    assert.equal(MODEL_EVALUATORS.filter(e => e.evaluate === evaluateCausalCapsule).length, 1)
+    assert.ok(MODEL_EVALUATORS.some(e => e.name === 'evaluateSnapshot'))
+  })
+
   const started = performance.now()
   const seeds: FuzzFixture[] = corpusCausalSeeds()
   const tally = new Map<string, FamilyTally>(
@@ -372,8 +408,7 @@ describe('near-TP clean-twin mutators over confirmed causal seeds', () => {
       const t = tally.get(m.family)!
       assert.notDeepEqual(mutation.request, request, `${m.family} on ${seed.fixture} is a no-op`)
       t.applied++
-      const either = evaluateEither(withCausal(seed.subject, mutation.request))
-      const direct = directVerdict(mutation.request)
+      const { either, direct } = judge(withCausal(seed.subject, mutation.request))
       if (either.confirmed || direct.kind === 'confirmed')
         t.falsePositives.push(`${seed.fixture} (${String(either.rejectedBy)})`)
       else if (direct.kind === 'threw') t.unjudged.push(`${seed.fixture}: ${direct.message}`)
@@ -385,8 +420,9 @@ describe('near-TP clean-twin mutators over confirmed causal seeds', () => {
   it('positive control: every unmutated seed confirms on both entrypoints and the direct kernel', () => {
     assert.ok(seeds.length > 0, 'the corpus yields confirmed causal seeds')
     for (const seed of seeds) {
-      assert.equal(evaluateEither(seed.subject).confirmed, true, seed.fixture)
-      assert.equal(directVerdict(causalOf(seed.subject)).kind, 'confirmed', seed.fixture)
+      const { either, direct } = judge(seed.subject)
+      assert.equal(either.confirmed, true, seed.fixture)
+      assert.equal(direct.kind, 'confirmed', seed.fixture)
     }
   })
 
