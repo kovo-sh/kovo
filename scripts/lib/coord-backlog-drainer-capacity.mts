@@ -90,7 +90,10 @@ export async function probeFleetNodes(env: Record<string, string | undefined>) {
  */
 export function canHost(node: ProbedNode, demand: CapacityDemand): boolean {
   if ((demand.pool === 'local') !== (node.local === true)) return false
-  const registry = node as ProbedNode & { readonly state?: NodeLifecycle; readonly brokerNode?: boolean }
+  const registry = node as ProbedNode & {
+    readonly state?: NodeLifecycle
+    readonly brokerNode?: boolean
+  }
   if (isBrokerNode(registry) || nodeLifecycle(registry) !== 'online' || !node.online) return false
   return partitionByCapability([node], demand.requiredCap).capable.length === 1
 }

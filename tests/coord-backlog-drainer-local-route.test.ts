@@ -15,7 +15,9 @@ import {
 import { route } from '../scripts/lib/coord-backlog-drainer-route.mts'
 import type { BacklogItem } from '../scripts/lib/coord-backlog.mts'
 
-const scheduler = (await import(new URL('../scripts/pool-scheduler.mjs', import.meta.url).href)) as {
+const scheduler = (await import(
+  new URL('../scripts/pool-scheduler.mjs', import.meta.url).href
+)) as {
   selectNode(
     nodes: readonly ProbedNode[],
     jobKind: string,
@@ -40,8 +42,13 @@ const healthy: ProbedNode = {
   load15: 0,
   diskFreeGb: 500,
 }
-const mechanical = { id: 'infra-x', track: 'infra', files: ['scripts/x.mts'] } as unknown as BacklogItem
-const routed = (node: ProbedNode) => route(mechanical, false, undefined, canHost(node, LOCAL_DEMAND)).pool
+const mechanical = {
+  id: 'infra-x',
+  track: 'infra',
+  files: ['scripts/x.mts'],
+} as unknown as BacklogItem
+const routed = (node: ProbedNode) =>
+  route(mechanical, false, undefined, canHost(node, LOCAL_DEMAND)).pool
 
 test('healthy codex-capable online local node takes mechanical work locally', () => {
   assert.equal(canHost(healthy, LOCAL_DEMAND), true)
@@ -54,7 +61,10 @@ test('online local node without the codex CLI routes remote (selectNode answers 
   assert.equal(routed(node), 'remote')
   const d = scheduler.selectNode([node], LOCAL_DEMAND.jobKind, {}, { requiredCap: 'codex' })
   assert.notEqual(d.action, 'place')
-  assert.ok(d.rejected?.some(r => r.reason === 'requires_codex'), JSON.stringify(d))
+  assert.ok(
+    d.rejected?.some(r => r.reason === 'requires_codex'),
+    JSON.stringify(d),
+  )
 })
 
 for (const state of ['draining', 'terminated', 'preempted'] as const)
