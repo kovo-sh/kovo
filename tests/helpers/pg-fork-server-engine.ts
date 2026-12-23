@@ -10,13 +10,14 @@
  * answers its endpoint inspect at the next bridge IPv4. `network inspect` of the live network lists, by engine id, every
  * server the fork inspected (the discovered universe), every front and every extra `peers` member (a compose sibling, a
  * run infra container with its labels) and every `uninspectable` member (listed, but its `inspect` answers nothing).
- * `ps --quiet --no-trunc` lists every server, front, peer and `others` container (running on no live network), and
+ * `info` names this host (a local engine) unless `engineHost` says otherwise. `ps --all --quiet --no-trunc` lists every server, front, peer and `others` container (running on no live network), and
  * `inspect --type container <ids...>` answers them as one array.
  *
  * `answer(argv)` returns the engine's stdout for those argvs and `undefined` for anything else, so a test's own
  * scripted docker / exec answers the rest.
  */
 import { createHash } from 'node:crypto'
+import { hostname, tmpdir } from 'node:os'
 
 export interface PgForkEngineHost {
   readonly container: string
@@ -92,7 +93,11 @@ export function pgForkEngine(input: {
   readonly uninspectable?: readonly string[]
   /** Other running containers on no live network (`network_mode: none`, another stack): `docker ps` lists them. */
   readonly others?: readonly PgForkEngineHost[]
+  /** Stopped containers, read on every call (a test may add one mid-run): only `docker ps --all` lists them. */
+  readonly stopped?: readonly PgForkEngineHost[]
   readonly port?: number
+  /** The host name `info` reports (default: this host, so the engine is attested local). */
+  readonly engineHost?: string
   /** The live identity's `pg_authid` read privilege (default `t`: a superuser). */
   readonly authid?: 't' | 'f'
   readonly hba?: string
@@ -123,7 +128,7 @@ export function pgForkEngine(input: {
   const appIps = new Map<string, { network: string; ip: string }>()
   const inspected = new Set<string>()
   function docOf(host: PgForkEngineHost): Record<string, unknown> {
-    const onLive = !(input.others ?? []).includes(host)
+    const onLive = ![...(input.others ?? []), ...(input.stopped ?? [])].includes(host)
     return {
       Id: idOf(host.container),
       Name: `/${host.container}`,
@@ -165,11 +170,16 @@ export function pgForkEngine(input: {
       inspected.add(host.container)
       return JSON.stringify(docOf(host))
     }
+    if (verb === 'info')
+      return JSON.stringify({ Name: input.engineHost ?? hostname(), DockerRootDir: tmpdir() })
     // Every running container (each listed by full id); `inspect --type container` answers them as one array.
     if (verb === 'ps' && argv.includes('--quiet') && argv.includes('--no-trunc'))
-      return hosts.map(h => `${idOf(h.container)}\n`).join('')
+      return [...hosts, ...(argv.includes('--all') ? (input.stopped ?? []) : [])]
+        .map(h => `${idOf(h.container)}\n`)
+        .join('')
     if (verb === 'inspect' && sub === '--type' && argv[2] === 'container') {
-      const docs = argv.slice(3).map(id => hosts.find(h => idOf(h.container) === id))
+      const known = [...hosts, ...(input.stopped ?? [])]
+      const docs = argv.slice(3).map(id => known.find(h => idOf(h.container) === id))
       return docs.every(h => h !== undefined) ? JSON.stringify(docs.map(docOf)) : undefined
     }
     if (argv.includes('--command=SHOW port')) return `${input.port ?? 5432}\n`

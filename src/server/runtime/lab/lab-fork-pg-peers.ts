@@ -23,7 +23,8 @@
  *     live application or compose sibling, labelled or not (a connection pooler, an API, a worker, a cache, a second
  *     database server no discovery named: any of them can forward a fork's application-layer writes into a live
  *     server, so none ever joins the fork bridge); a container of another Kovo run, an uninspectable member, a front
- *     answering some but not every name of a cloned server, or ANY host `db-tap` (`dev.kovo.role=db-tap`) not wholly
+ *     answering some but not every name of a cloned server, a peer on any OTHER network the primary joins that this
+ *     run neither stamped nor attested ({@link unreachableOtherNetworkPeers}), or ANY host `db-tap` (`dev.kovo.role=db-tap`) not wholly
  *     covered by clones (it fronts a live server no clone replaces; never bridged nor exempt), or one answering a
  *     name no `network connect --alias` can carry.
  */
@@ -193,4 +194,23 @@ export async function attestPgForkPeers(
   }
   bridgeable.sort((a, b) => a.container.localeCompare(b.container))
   return { bridgeable, unreachable: unreachable.sort() }
+}
+
+/**
+ * The peers the primary dials on its networks other than the one its fork mirrors: the fork joins none of them, so each
+ * one that is not the primary, a cloned server, this run's own infrastructure or a host-attested sidecar (whose network
+ * `resolveAttachForkNetwork` drops on purpose) would silently resolve to nothing. Non-empty: refuse the fork.
+ */
+export async function unreachableOtherNetworkPeers(
+  exec: DbPlantExecutor,
+  input: Omit<Parameters<typeof attestPgForkPeers>[1], 'networkName'> & {
+    readonly otherNetworks: readonly string[]
+  },
+): Promise<string[]> {
+  const unreachable: string[] = []
+  for (const networkName of input.otherNetworks) {
+    const attested = await attestPgForkPeers(exec, { ...input, networkName })
+    unreachable.push(...attested.unreachable.map(peer => `${networkName}: ${peer}`))
+  }
+  return unreachable
 }

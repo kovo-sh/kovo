@@ -289,6 +289,7 @@ export class LabRunner extends LabRunnerBase {
     exec: this.forkExec, supervisor: this.supervisor, universe: this.universePort,
     healthTimeoutMs: LAB_COLD_BOOT_DISCOVERY_MAX_MS, // no labConfig in attach mode: the cold-boot physical ceiling
     relayImage: labForkRelayImage(this.env),
+    fsSentinelFor: id => this.fsSentinelMountFor(id),
     env: this.env,
     discover: (origin, signal) => discoverAttachLiveDbs(this.forkExec, origin, signal),
   })

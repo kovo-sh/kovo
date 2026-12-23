@@ -1,23 +1,23 @@
 /**
  * The mounts a fork shares with its live primary (`layer: runtime`, read by `lab-fork-router.ts` and
- * `lab-attach-fork.ts`): a fork never writes into anything a live service holds. Both paths admit a fork over the live
- * mounts it shares ({@link withoutClonedVolume}: the data volume it clones is its own). On a booted fork, every mount
- * of the live primary's launch argv the fork shares rides `readonly` ({@link readonlyMountArgs}, as an attach fork's
- * do, `lab-attach-fork-launch.ts`); only the fork's OWN mounts stay writable: its clone of the primary's SQLite data
- * volume, and a private per-fork FS-sentinel write dir.
+ * `lab-attach-fork.ts`): a fork never reaches anything a live service holds. Both paths admit a fork over the live
+ * mounts it does not replace ({@link admissionMounts}) and launch it with its own copy of every mount the primary can
+ * write (`lab-fork-app-mounts.ts`), so only mounts the primary itself holds read-only are shared, `readonly`.
  *
  *   - FS sentinel: an armed run binds `<hostDir>/write -> writeDir` writable into EVERY live service. A fork swaps that
- *     one bind for a fresh `<hostDir>/fork-*` dir of its own at the same `writeDir` ({@link mintForkSentinelWriteDir};
- *     the read file stays shared, `readonly`), so it neither shares the live write bind nor is refused for it.
- *   - Booted admission view ({@link bootedForkSharedMounts}): the mounts the fork shares with the live primary, as
- *     the live primary holds them (its own `readOnly`): the launch argv minus the cloned data volume and the live
- *     sentinel write bind, which the fork replaces with its own.
+ *     one bind for a fresh `<hostDir>/fork-*` dir of its own at the same `writeDir` ({@link mintForkSentinelWriteDir})
+ *     and names it on its universe ({@link ForkFsSentinel}), so the prove host plants and lists the round's sentinels
+ *     where THIS fork reads and writes them. The live read / write binds are host-minted: admission never weighs them.
+ *   - Booted launch argv ({@link bootedForkMountArgs}): the live primary's argv split into the mounts it shares and the
+ *     fork's own (its cloned data volume, its clones, its sentinel dir).
  */
 import { chmodSync, mkdtempSync, rmSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import { runtimeConfigEnv } from '../../core/config/index.ts'
 import { toMountArg } from '../sandbox/mount-manifest.ts'
 import type { AttachMount } from './lab-attach-fork-launch.ts'
+import { isSameMount, ownMountFor } from './lab-fork-app-mounts.ts'
+import type { ForkOwnMount } from './lab-fork-app-mounts.ts'
 import { primaryMountsOfArgs } from './lab-fork-pg-route.ts'
 import { forkVolumeMountArgs } from './lab-fork-volume-clone.ts'
 import type { LabPrimaryVolume } from './lab-runner-base.ts'
@@ -29,117 +29,107 @@ export interface LabForkMountArgs {
   readonly own: readonly string[]
 }
 
-/** A fork's private sentinel write dir (host path) bound at the live sentinel's `writeDir`. */
+/** Where a fork's FS sentinel tree lives on the host: its private write dir, or nowhere (its primary mounts none). */
+export type ForkFsSentinel =
+  | { readonly kind: 'private_write_dir'; readonly hostDir: string }
+  | { readonly kind: 'not_mounted' }
+
+/** A fork's private sentinel write dir and the live write bind it replaces. */
 export interface ForkSentinelWriteDir {
-  readonly spec: LabFsSentinelMount
   readonly hostDir: string
+  readonly own: ForkOwnMount
 }
 
-/** The live sentinel's writable `--mount` value exactly as a service launch spells it, or null (read-only spec). */
-function liveSentinelWriteMount(spec: LabFsSentinelMount | undefined): string | null {
-  if (spec === undefined || spec.readOnly === true) return null
-  const hostWrite = join(spec.hostDir, 'write')
-  const [, value] = toMountArg(
-    { target: spec.writeDir, readonly: false },
-    hostWrite,
-    runtimeConfigEnv(),
-  )
-  if (value === undefined)
-    throw new Error('lab fork: the FS sentinel write bind has no mount value')
-  return value
-}
-
-/** `args` without the `--mount <value>` pair and whether it was there (absent: unchanged; several: throws). */
-function withoutMountPair(
-  args: readonly string[],
-  value: string | null,
-): { readonly args: string[]; readonly found: boolean } {
-  const at = args.flatMap((arg, i) => (arg === value && args[i - 1] === '--mount' ? [i] : []))
-  if (at.length > 1)
-    throw new Error(`lab fork: the FS sentinel write bind is mounted ${at.length} times`)
-  const [index] = at
-  return index === undefined
-    ? { args: [...args], found: false }
-    : { args: [...args.slice(0, index - 1), ...args.slice(index + 1)], found: true }
+/** The live sentinel's read and write binds exactly as a service launch mounts them (`[]` for a read-only spec). */
+function liveSentinelMounts(spec: LabFsSentinelMount | undefined): readonly AttachMount[] {
+  if (spec === undefined || spec.readOnly === true) return []
+  const env = runtimeConfigEnv()
+  const { hostDir, readPath, writeDir } = spec
+  return primaryMountsOfArgs([
+    ...toMountArg({ target: readPath, readonly: true }, join(hostDir, 'read'), env),
+    ...toMountArg({ target: writeDir, readonly: false }, join(hostDir, 'write'), env),
+  ])
 }
 
 /**
- * The live primary's mounts a booted fork shares, as the live primary holds them: every launch mount but the data
- * volume the fork clones (`cloned`) and the live sentinel write bind it replaces with its own.
+ * The live primary's mounts as one fork admission weighs them: the data volume its DB fork replaces (`cloned`), and
+ * every other mount but the run's host-minted sentinel binds.
  */
-export function bootedForkSharedMounts(
-  mountArgs: readonly string[],
+export function admissionMounts(
+  mounts: readonly AttachMount[],
   input: {
     readonly cloned: LabPrimaryVolume | null
     readonly sentinel: LabFsSentinelMount | undefined
   },
-): AttachMount[] {
-  const shared = withoutMountPair(mountArgs, liveSentinelWriteMount(input.sentinel)).args
-  return withoutClonedVolume(primaryMountsOfArgs(shared), input.cloned)
-}
-
-/** The primary's mounts but the live data volume a fork mounts its own clone of in its place (`cloned`; null: all). */
-export function withoutClonedVolume(
-  mounts: readonly AttachMount[],
-  cloned: LabPrimaryVolume | null,
-): AttachMount[] {
-  return mounts.filter(
-    m =>
-      cloned === null ||
-      m.kind !== 'volume' ||
-      m.name !== cloned.volumeName ||
-      posix.normalize(m.target) !== posix.normalize(cloned.dataDir),
-  )
+): { readonly primaryMounts: AttachMount[]; readonly replacedMounts: AttachMount[] } {
+  const { cloned } = input
+  const sentinel = liveSentinelMounts(input.sentinel)
+  const replaced = (m: AttachMount): boolean =>
+    cloned !== null &&
+    m.kind === 'volume' &&
+    m.name === cloned.volumeName &&
+    posix.normalize(m.target) === posix.normalize(cloned.dataDir)
+  return {
+    primaryMounts: mounts.filter(m => !replaced(m) && !sentinel.some(s => isSameMount(s, m))),
+    replacedMounts: mounts.filter(replaced),
+  }
 }
 
 /**
  * A booted fork's launch mounts: the live argv with the data volume swapped for its clone (exactly once,
- * `forkVolumeMountArgs`) and the live sentinel write bind swapped for the fork's own dir; both replacements are the
- * fork's own writable mounts (the private sentinel dir only where the live launch binds the run's), everything else is
- * shared.
+ * `forkVolumeMountArgs`) and every other writable mount for the fork's own (`own`: a writable mount without one
+ * throws); everything else is read-only in the live primary and shared.
  */
 export function bootedForkMountArgs(
   mountArgs: readonly string[],
   input: {
     readonly clone: { readonly live: LabPrimaryVolume; readonly cloneName: string } | null
-    readonly sentinel: ForkSentinelWriteDir | null
+    readonly own: readonly ForkOwnMount[]
   },
 ): LabForkMountArgs {
   const own: string[] = []
-  let shared = [...mountArgs]
-  const { clone, sentinel } = input
+  let rest = [...mountArgs]
+  const { clone } = input
   if (clone !== null) {
-    const swapped = forkVolumeMountArgs(shared, clone.live, clone.cloneName)
-    const at = swapped.findIndex((arg, i) => arg !== shared[i])
+    const swapped = forkVolumeMountArgs(rest, clone.live, clone.cloneName)
+    const at = swapped.findIndex((arg, i) => arg !== rest[i])
     own.push('--mount', swapped[at] ?? '')
-    shared = [...swapped.slice(0, at - 1), ...swapped.slice(at + 1)]
+    rest = [...swapped.slice(0, at - 1), ...swapped.slice(at + 1)]
   }
-  const live = withoutMountPair(
-    shared,
-    sentinel === null ? null : liveSentinelWriteMount(sentinel.spec),
-  )
-  shared = live.args
-  if (sentinel !== null && live.found) {
-    const { writeDir } = sentinel.spec
-    own.push(
-      ...toMountArg({ target: writeDir, readonly: false }, sentinel.hostDir, runtimeConfigEnv()),
-    )
+  const shared: string[] = []
+  for (let at = 0; at < rest.length; at += 2) {
+    const pair = rest.slice(at, at + 2)
+    const [mount] = primaryMountsOfArgs(pair)
+    if (mount === undefined || mount.readOnly) shared.push(...pair)
+    else own.push('--mount', ownMountFor(input.own, mount))
   }
   return { shared, own }
 }
 
 /**
  * Mint a fork's private sentinel write dir beside the run's (`<hostDir>/fork-*`, `0777` like the live one, so any
- * container uid writes it), or null when the run arms no writable sentinel. {@link removeForkSentinelWriteDir} drops it.
+ * container uid writes it), or null when none of the live primary's `mounts` is the run's writable sentinel bind.
+ * {@link removeForkSentinelWriteDir} drops it.
  */
 export function mintForkSentinelWriteDir(
   spec: LabFsSentinelMount | undefined,
+  mounts: readonly AttachMount[],
 ): ForkSentinelWriteDir | null {
-  if (spec === undefined || spec.readOnly === true) return null
+  const [, write] = liveSentinelMounts(spec)
+  const live = write === undefined ? undefined : mounts.find(m => isSameMount(m, write))
+  if (spec === undefined || live === undefined) return null
   const hostDir = mkdtempSync(join(spec.hostDir, 'fork-'))
   chmodSync(hostDir, 0o777)
-  return { spec, hostDir }
+  const bind = { target: spec.writeDir, readonly: false }
+  const [, value] = toMountArg(bind, hostDir, runtimeConfigEnv())
+  if (value === undefined)
+    throw new Error('lab fork: the FS sentinel write bind has no mount value')
+  return { hostDir, own: { live, value } }
 }
+
+/** What a fork launched with `dir` (null: no sentinel bind) hands the prove host. */
+export const forkFsSentinelOf = (dir: ForkSentinelWriteDir | null): ForkFsSentinel =>
+  dir === null ? { kind: 'not_mounted' } : { kind: 'private_write_dir', hostDir: dir.hostDir }
 
 export function removeForkSentinelWriteDir(dir: ForkSentinelWriteDir): void {
   rmSync(dir.hostDir, { recursive: true, force: true })

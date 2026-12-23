@@ -26,6 +26,13 @@ import type { HopCustody, RuntimeForkDial } from '../../core/ports/kovo-scan-run
 import { redact } from '../../redact.ts'
 import { maskDsnUserinfo, maskSqlLiterals } from '../../runtime/lab/log-sanitizer.ts'
 import { ChainAblationNotSent } from './prove-chain-ablation.ts'
+import {
+  enterForkSentinels,
+  leaveForkSentinels,
+  mirrorForkSentinels,
+  newForkSentinelLedger,
+} from './prove-fork-sentinel.ts'
+import type { ForkSentinelLedger } from './prove-fork-sentinel.ts'
 import { countPrimitiveCall } from './prove-exchange-scope.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { PreparedExchange, SentExchange } from './prove-host-dispatch.ts'
@@ -185,6 +192,8 @@ export interface RoundForkLedger {
   readonly probeSends: ForkProbeSend[]
   /** An explore round's auto-fork lifecycle ({@link ExploreForkState}); `shared_recon_readonly` in a proof round. */
   explore: ExploreForkState
+  /** The round's planted FS sentinels and the universe their drop listings read (`prove-fork-sentinel.ts`). */
+  readonly sentinels: ForkSentinelLedger
 }
 
 /** A fresh round fork ledger on the canonical dial, opening with `explore` ({@link exploreForkStateOf}). */
@@ -195,6 +204,7 @@ export const newRoundForkLedger = (explore: ExploreForkState): RoundForkLedger =
   scopes: [],
   probeSends: [],
   explore,
+  sentinels: newForkSentinelLedger(),
 })
 
 /** A ledger for a round state no fork universe backs (`newRoundExecLedgers`): shared recon custody. */
@@ -285,6 +295,7 @@ export async function exploreHopDialOf(
   // The first hop to resolve the checkout installs the dial (a concurrent `kovo.fork` entry keeps its own scope).
   if (ledger.active.kind === 'canonical' && !ledger.used && !ledger.entered) {
     core.onCounter?.(`${FORK_COUNTER}.explore_checked_out`)
+    enterForkSentinels(ledger.sentinels, out.fork)
     ledger.active = dialOf('explore', out.fork, core.targetOrigin)
   }
   return roundHopDialOf(state, origin)
@@ -321,6 +332,7 @@ export async function releaseExploreFork(
   state.fork.explore = { kind: 'fork_released' }
   if (state.fork.active.kind === 'fork' && state.fork.active.role === 'explore')
     state.fork.active = CANONICAL_DIAL
+  if (state.fork.sentinels.universe.kind === 'fork') leaveForkSentinels(state.fork.sentinels)
   if (explore.checkout === null) return
   const out = await explore.checkout
   if (out.kind !== 'forked') return
@@ -447,11 +459,13 @@ async function onFork<T>(
   }
   const { fork } = checkout
   core.onCounter?.(`${FORK_COUNTER}.checked_out`)
-  state.fork.active = dialOf(role, fork, core.targetOrigin)
   try {
+    enterForkSentinels(state.fork.sentinels, fork)
+    state.fork.active = dialOf(role, fork, core.targetOrigin)
     return await body(fork.forkId)
   } finally {
     state.fork.active = CANONICAL_DIAL
+    leaveForkSentinels(state.fork.sentinels)
     state.fork.probeSends.length = 0
     await fork.dispose()
   }
@@ -549,6 +563,7 @@ export async function sendForkIsolatedDecoy(
     s => s.hop.dial.kind === 'fork' && s.hop.dial.fork.forkId === dial.fork.forkId,
   )
   try {
+    mirrorForkSentinels(state.fork.sentinels, sibling)
     for (const { hop, status } of prior) {
       const replay: PreparedExchange = {
         ...hop,
