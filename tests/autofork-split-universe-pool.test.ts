@@ -335,7 +335,7 @@ describe('otherContainerMounts: this run’s own cloned fork servers never refus
               ]),
       },
       {
-        ...{ runId: RUN, primary: PRIMARY, cloneRoles: new Set(['fork-pg']) },
+        ...{ runId: RUN, primary: PRIMARY, ownForkRoles: new Set(['fork-pg']) },
         ...{ protectedIds: new Set([PRIMARY.id]), signal: SIGNAL() },
       },
     )

@@ -4,11 +4,19 @@
  * vanished primary or live DB container, and any other engine rejection (daemon error, timeout, a bare `not found`)
  * keep the result `unattested`. The engine is a scripted `docker` CLI at the `DbPlantExecutor` wire boundary (each
  * `ps` answers the next listed set). `ps` lists stopped containers too: one can start (and serve its socket) any time.
+ *
+ * `admitIsolatedFork` over the same wire boundary: this run's own fork helpers (all six roles) never refuse a sibling
+ * fork, and a `no such volume` is tolerated only for an unprotected container `ps` no longer lists.
  */
 import assert from 'node:assert/strict'
+import { hostname, tmpdir } from 'node:os'
 import test from 'node:test'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { otherContainerMounts } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
+import { admitIsolatedFork } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
+import type { ClonedServerS0 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
+import { PG_ADAPTER } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
+import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 
 const idOf = (name: string): string =>
@@ -26,7 +34,13 @@ const siblingDoc = {
   Name: '/app-b-web-1',
   Mounts: [{ Type: 'volume', Name: 'app-b_data', Destination: '/data', RW: true }],
 }
-const siblingMounts = [{ kind: 'volume', name: 'app-b_data', target: '/data', readOnly: false }]
+const siblingMounts = [
+  {
+    containerId: SIBLING,
+    owner: 'unprotected',
+    mount: { kind: 'volume', name: 'app-b_data', target: '/data', readOnly: false },
+  },
+]
 
 /** A scripted engine: `ps` answers `psSets` in order (the last repeats); `inspect` answers `docs` or throws `fail`. */
 function engine(
@@ -57,7 +71,7 @@ const run = (exec: DbPlantExecutor, liveDbs: readonly string[] = []) =>
   otherContainerMounts(exec, {
     runId: 'run-a',
     primary: PRIMARY,
-    cloneRoles: new Set(['fork-pg']),
+    ownForkRoles: new Set(['fork-pg']),
     protectedIds: new Set([PRIMARY.id, ...liveDbs]),
     signal: new AbortController().signal,
   })
@@ -142,7 +156,7 @@ test('an aborted caller still rejects from the fallback', async () => {
     otherContainerMounts(exec, {
       runId: 'run-a',
       primary: PRIMARY,
-      cloneRoles: new Set(['fork-pg']),
+      ownForkRoles: new Set(['fork-pg']),
       protectedIds: new Set([PRIMARY.id]),
       signal: ac.signal,
     }),
@@ -232,4 +246,158 @@ test('a daemon error on a fallback per-id inspect fails closed even when ps drop
   const got = await run(exec)
   assert.equal(got.kind, 'unattested')
   assert.match(detailOf(got), new RegExp(`container ${VANISHED}: Error: request timed out`))
+})
+
+const UPLOADS = { kind: 'volume', name: 'app-a_uploads', target: '/uploads', readOnly: false } as const
+const NO_VOLUME = (name: string): string =>
+  `Error response from daemon: get ${name}: no such volume`
+
+/** A frozen live server (`LIVE_DB`) with no mounts of its own spec: the engine's `inspect` still answers its volume. */
+const LIVE_SERVER: ClonedServerS0 = {
+  volume: 'kovo-lab-pgs0-1',
+  adapter: PG_ADAPTER,
+  spec: {
+    live: {
+      engine: 'postgres',
+      container: 'app-a-pg-1',
+      user: 'app',
+      database: 'app',
+      auth: { kind: 'password_env', password: 'pw' },
+    },
+    liveId: LIVE_DB,
+    image: 'sha256:0',
+    port: 5432,
+    user: '999:999',
+    dataDirectory: '/data',
+    dataMount: '/data',
+    socketDirs: [],
+    mounts: [],
+    aliases: [],
+  },
+}
+
+/**
+ * The production admission of a fork mounting `app-a_uploads` beside `others`: `ps` lists them until a volume inspect
+ * answers from `missing` (volume name to engine stderr), then only those not in `leaves`.
+ */
+async function admit(input: {
+  readonly others: readonly Record<string, unknown>[]
+  readonly missing?: Readonly<Record<string, string>>
+  readonly leaves?: readonly string[]
+  readonly servers?: readonly ClonedServerS0[]
+}) {
+  let missed = false
+  const calls: (readonly string[])[] = []
+  const answer = async (argv: readonly string[]): Promise<string> => {
+    assertSandboxRuleArgv([...argv], 'lab')
+    calls.push(argv)
+    const ids = input.others.map(doc => String(doc.Id))
+    if (argv[0] === 'ps')
+      return [PRIMARY.id, ...ids.filter(id => !missed || !input.leaves?.includes(id))].join('\n')
+    if (argv[0] === 'info')
+      return JSON.stringify({ Name: hostname(), DockerRootDir: tmpdir() })
+    if (argv[0] === 'network') return '{}'
+    if (argv[0] === 'inspect')
+      return JSON.stringify(argv.slice(3).map(id => input.others.find(doc => doc.Id === id)))
+    assert.deepEqual(argv.slice(0, 2), ['volume', 'inspect'])
+    const name = argv.at(-1) ?? ''
+    const stderr = input.missing?.[name]
+    if (stderr !== undefined) {
+      missed = true
+      throw new Error(stderr)
+    }
+    return JSON.stringify({ Driver: 'local', Mountpoint: `/var/lib/docker/volumes/${name}/_data` })
+  }
+  const supervisor = new ContainerSupervisor({
+    docker: answer,
+    stateDir: tmpdir(),
+    ownerPid: process.pid,
+  })
+  const admission = await admitIsolatedFork(
+    { docker: answer, exec: { run: answer }, supervisor },
+    {
+      runId: 'run-a',
+      networkName: 'app-a_default',
+      otherNetworks: [],
+      primary: PRIMARY,
+      primaryMounts: [UPLOADS],
+      replacedMounts: [],
+      env: {},
+      servers: input.servers ?? [],
+      externalBridgePeerIds: new Set<string>(),
+      signal: AbortSignal.timeout(5_000),
+    },
+  )
+  return { admission, calls }
+}
+const ADMITTED = { kind: 'admitted', peers: [] }
+const REFUSED = { kind: 'unavailable', reason: 'db_env_unrewritable' }
+
+test('every own-run fork helper role is skipped; another run, role or an unstamped container still refuses', async () => {
+  // Each shares the primary's writable volume, so only the skip can admit the fork.
+  const helper = (labels: Record<string, string>) => ({
+    ...{ Id: SIBLING, Name: '/helper-1', Config: { Labels: labels } },
+    Mounts: [{ Type: 'volume', Name: UPLOADS.name, Destination: '/from', RW: true }],
+  })
+  const own = { 'dev.kovo.lab': '1', 'dev.kovo.run': 'run-a' }
+  for (const role of ['fork', 'fork-pg', 'fork-mysql', 'pg-s0', 'mysql-s0', 'fork-relay']) {
+    const labels = { ...own, 'dev.kovo.role': role }
+    assert.deepEqual((await admit({ others: [helper(labels)] })).admission, ADMITTED, role)
+    for (const foreign of [
+      { ...labels, 'dev.kovo.run': 'run-b' },
+      { 'dev.kovo.run': 'run-a', 'dev.kovo.role': role },
+    ])
+      assert.deepEqual(
+        (await admit({ others: [helper(foreign)] })).admission,
+        REFUSED,
+        JSON.stringify(foreign),
+      )
+  }
+  for (const labels of [own, { ...own, 'dev.kovo.role': 'db-tap' }, {}])
+    assert.deepEqual((await admit({ others: [helper(labels)] })).admission, REFUSED)
+})
+
+test('a vanished unprotected container takes its removed volume along: the fork is admitted', async () => {
+  for (const stderr of [NO_VOLUME('app-b_data'), 'Error: No such volume: app-b_data']) {
+    const { admission, calls } = await admit({
+      others: [siblingDoc],
+      missing: { 'app-b_data': stderr },
+      leaves: [SIBLING],
+    })
+    assert.deepEqual(admission, ADMITTED)
+    assert.equal(psCount(calls), 2, 'the vanish is confirmed by a fresh ps')
+  }
+})
+
+test('a missing volume of a still-listed container, or any other volume error, fails closed', async () => {
+  const missing = { 'app-b_data': NO_VOLUME('app-b_data') }
+  await assert.rejects(admit({ others: [siblingDoc], missing }), /no such volume/)
+  for (const stderr of ['Error: request timed out', 'Error: not found'])
+    await assert.rejects(
+      admit({ others: [siblingDoc], missing: { 'app-b_data': stderr }, leaves: [SIBLING] }),
+      { message: stderr },
+    )
+})
+
+test('a missing volume of the primary or of a protected live server fails closed, even once ps drops it', async () => {
+  const primaryGone = { [UPLOADS.name]: NO_VOLUME(UPLOADS.name) }
+  await assert.rejects(
+    admit({ others: [siblingDoc], missing: primaryGone, leaves: [SIBLING] }),
+    /get app-a_uploads: no such volume/,
+  )
+  const pgdata = { Type: 'volume', Name: 'app-a_pgdata', Destination: '/data', RW: true }
+  const liveDoc = { Id: LIVE_DB, Name: '/app-a-pg-1', Mounts: [pgdata] }
+  const missing = { 'app-a_pgdata': NO_VOLUME('app-a_pgdata') }
+  const gone = { others: [liveDoc], missing, leaves: [LIVE_DB] }
+  // Attested through the engine's `inspect` of every other container.
+  await assert.rejects(admit({ ...gone, servers: [LIVE_SERVER] }), /get app-a_pgdata: no such volume/)
+  // Attested through the frozen server's own spec.
+  const mounts = [{ kind: 'volume', name: 'app-a_pgdata', target: '/data', readOnly: false }] as const
+  const frozen = { ...LIVE_SERVER, spec: { ...LIVE_SERVER.spec, mounts } }
+  await assert.rejects(
+    admit({ others: [], missing, servers: [frozen] }),
+    /get app-a_pgdata: no such volume/,
+  )
+  // The same container unprotected (no frozen server names it) is the tolerated case.
+  assert.deepEqual((await admit(gone)).admission, ADMITTED)
 })
