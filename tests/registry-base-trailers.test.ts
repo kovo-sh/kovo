@@ -17,14 +17,18 @@ const DIR = 'tests/registry'
 test('only a body trailer paragraph allows dropping an active record', t => {
   const repo = mkdtempSync(join(tmpdir(), 'registry-base-trailers-'))
   t.after(() => rmSync(repo, { recursive: true, force: true }))
-  const env = { ...process.env, KOVO_GATE_BASE_REF: '' }
+  const env: NodeJS.ProcessEnv = { ...process.env, KOVO_GATE_BASE_REF: '' }
   for (const k of Object.keys(env)) if (k.startsWith('GIT_')) delete env[k]
   const git = (...args: string[]) =>
-    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], {
-      cwd: repo,
-      encoding: 'utf8',
-      env,
-    })
+    execFileSync(
+      'git',
+      ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args],
+      {
+        cwd: repo,
+        encoding: 'utf8',
+        env,
+      },
+    )
   git('init', '-q', '-b', 'main')
   mkdirSync(join(repo, DIR), { recursive: true })
   writeFileSync(join(repo, DIR, 'a.json'), '{"id":"a","status":"active"}\n')
@@ -36,13 +40,23 @@ test('only a body trailer paragraph allows dropping an active record', t => {
   git('add', '-A')
   git('commit', '-q', '-m', 'Verdict-flip: retire a (subject line)')
   const gate = () =>
-    spawnSync(process.execPath, [CLI, '--dir', DIR, '--base', 'main'], { cwd: repo, encoding: 'utf8', env })
+    spawnSync(process.execPath, [CLI, '--dir', DIR, '--base', 'main'], {
+      cwd: repo,
+      encoding: 'utf8',
+      env,
+    })
   for (const msg of [null, 'drop a\n\n  Verdict-flip: retire a (indented)']) {
     if (msg !== null) git('commit', '-q', '--amend', '-m', msg)
     const res = gate()
     assert.equal(res.status, 1, `${msg}\n${res.stdout}${res.stderr}`)
   }
-  git('commit', '-q', '--amend', '-m', 'drop a\n\nverdict-flip: retire a\n\nCo-Authored-By: x <x@x>')
+  git(
+    'commit',
+    '-q',
+    '--amend',
+    '-m',
+    'drop a\n\nverdict-flip: retire a\n\nCo-Authored-By: x <x@x>',
+  )
   const ok = gate()
   assert.equal(ok.status, 0, ok.stdout + ok.stderr)
 })

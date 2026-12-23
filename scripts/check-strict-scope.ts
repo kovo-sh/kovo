@@ -79,7 +79,12 @@ function runLane(root: string, config: string): LaneReport {
   // and read as a FAIL blamed on the branch.
   if (!existsSync(TSC)) {
     const cause = `tsc not found at ${TSC} (install dependencies)`
-    return { config, outcome: { kind: 'no-verdict', cause }, elapsedMs: Date.now() - started, output: cause }
+    return {
+      config,
+      outcome: { kind: 'no-verdict', cause },
+      elapsedMs: Date.now() - started,
+      output: cause,
+    }
   }
   const res = spawnSync(process.execPath, args, {
     cwd: root,

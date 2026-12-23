@@ -162,7 +162,10 @@ export type TrailerKeys = { readonly has: (key: string) => boolean }
  * commit bodies only (a trailer-shaped subject never counts), unindented `Key: value` lines of every trailer
  * paragraph (not only git's last one), and a key counts only with a non-empty value.
  */
-export function trailersSinceBase(root: string, base: Extract<ScenarioBase, { kind: 'resolved' }>): TrailerKeys {
+export function trailersSinceBase(
+  root: string,
+  base: Extract<ScenarioBase, { kind: 'resolved' }>,
+): TrailerKeys {
   const log = git(root, ['log', ...COMMIT_BODY_LOG_ARGS, `${base.commit}..HEAD`])
   if (!log.ok) throw new Error(`git log ${base.ref}..HEAD: ${log.stderr}`)
   const keys = new Set<string>()

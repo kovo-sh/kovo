@@ -106,8 +106,14 @@ for (const [strict, scripts, checkerExit, gateExit] of CASES) {
 test('a missing tsc is no verdict (exit 2, gate INFRA 75), never a FAIL blamed on the tree', t => {
   const { wt } = checkout(t, 'pass', 'pass')
   rmSync(join(wt, 'node_modules/typescript/bin/tsc'))
-  const c = spawnSync(process.execPath, ['scripts/check-strict-scope.ts'], { cwd: wt, encoding: 'utf8' })
+  const c = spawnSync(process.execPath, ['scripts/check-strict-scope.ts'], {
+    cwd: wt,
+    encoding: 'utf8',
+  })
   assert.equal(c.status, 2, c.stdout + c.stderr)
-  assert.match(c.stdout, /tsc not found at .*\nstrict-scope: NO_VERDICT \(config=tsconfig\.strict\.json/)
+  assert.match(
+    c.stdout,
+    /tsc not found at .*\nstrict-scope: NO_VERDICT \(config=tsconfig\.strict\.json/,
+  )
   assert.doesNotMatch(c.stdout, /FAIL/)
 })

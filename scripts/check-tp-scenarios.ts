@@ -29,7 +29,12 @@ import {
   SUBSTRATE_IDS,
   type TpScenario,
 } from './lib/tp-scenario.ts'
-import { loadBaseRecords, resolveScenarioBase, trailersSinceBase, type TrailerKeys } from './lib/registry-base.mts'
+import {
+  loadBaseRecords,
+  resolveScenarioBase,
+  trailersSinceBase,
+  type TrailerKeys,
+} from './lib/registry-base.mts'
 import {
   buildInventory,
   diffInventory,

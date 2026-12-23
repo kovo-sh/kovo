@@ -84,7 +84,8 @@ function readsPidOf(scope: ts.Node, name: string, seen: Set<string>): boolean {
   let found = false
   const visit = (n: ts.Node): void => {
     if (found) return
-    if (ts.isIdentifier(n) && n.text === name && isValueUse(n) && valueReadsPid(n, scope, seen)) found = true
+    if (ts.isIdentifier(n) && n.text === name && isValueUse(n) && valueReadsPid(n, scope, seen))
+      found = true
     ts.forEachChild(n, visit)
   }
   visit(scope)
@@ -95,9 +96,13 @@ function readsPidOf(scope: ts.Node, name: string, seen: Set<string>): boolean {
 function isValueUse(id: ts.Identifier): boolean {
   const p = id.parent
   if (ts.isPropertyAccessExpression(p) && p.name === id) return false
-  if ((ts.isVariableDeclaration(p) || ts.isParameter(p) || ts.isBindingElement(p)) && p.name === id) return false
+  if ((ts.isVariableDeclaration(p) || ts.isParameter(p) || ts.isBindingElement(p)) && p.name === id)
+    return false
   if (ts.isBindingElement(p) && p.propertyName === id) return false
-  if ((ts.isPropertyAssignment(p) || ts.isPropertyDeclaration(p) || ts.isMethodDeclaration(p)) && p.name === id)
+  if (
+    (ts.isPropertyAssignment(p) || ts.isPropertyDeclaration(p) || ts.isMethodDeclaration(p)) &&
+    p.name === id
+  )
     return false
   return !ts.isFunctionLike(p) || (p as ts.SignatureDeclaration).name !== id
 }
@@ -120,9 +125,13 @@ function valueReadsPid(value: ts.Node, scope: ts.Node, seen: Set<string>): boole
     parent.left.text === PID
   )
     return true
-  if ((ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) && parent.expression === top)
+  if (
+    (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) &&
+    parent.expression === top
+  )
     return valueReadsPid(parent, scope, seen)
-  if (ts.isCallExpression(parent) && parent.arguments.some(a => a === top)) return valueReadsPid(parent, scope, seen)
+  if (ts.isCallExpression(parent) && parent.arguments.some(a => a === top))
+    return valueReadsPid(parent, scope, seen)
   if (ts.isVariableDeclaration(parent) && parent.initializer === top) {
     if (bindsPid(parent.name)) return true
     return ts.isIdentifier(parent.name) && readsPidOf(scope, parent.name.text, seen)
@@ -134,7 +143,9 @@ function valueReadsPid(value: ts.Node, scope: ts.Node, seen: Set<string>): boole
   ) {
     if (ts.isObjectLiteralExpression(parent.left))
       return parent.left.properties.some(
-        pr => (ts.isShorthandPropertyAssignment(pr) || ts.isPropertyAssignment(pr)) && pr.name.getText() === PID,
+        pr =>
+          (ts.isShorthandPropertyAssignment(pr) || ts.isPropertyAssignment(pr)) &&
+          pr.name.getText() === PID,
       )
     return ts.isIdentifier(parent.left) && readsPidOf(scope, parent.left.text, seen)
   }
