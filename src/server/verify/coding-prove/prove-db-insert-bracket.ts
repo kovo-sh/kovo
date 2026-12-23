@@ -20,7 +20,10 @@
  * missing round role, an incomplete read or a failed send leaves the bracket unarmed (the caller keeps its own verdict).
  */
 import { ANONYMOUS_PERSONA } from '../../core/ports/kernel-host-ports.ts'
-import type { HostDbRowSnapshotFact } from '../../host-db-snapshot-log.ts'
+import {
+  verifyHostDbRowSnapshotFact,
+  type HostDbRowSnapshotFact,
+} from '../../host-db-snapshot-log.ts'
 import type { MissingAuthnCausalRequest } from '../../kernel/causal/adapters/missing-authn-causal-adapter.ts'
 import { isDirectSiblingRoute } from '../../kernel/causal/anon-create-entitlement.ts'
 import type { DbRowInsertBracket } from '../../kernel/causal/db-row-diff-types.ts'
@@ -219,6 +222,11 @@ export async function settleDbInsertBracket(
   if (sealed.kind === 'unarmed') return sealed
   if (sealed.raced) onCounter('coding_prove.db_row_insert.quiesce_raced')
   const s = (slot: Slot) => facts.get(slot)!
+  // CO-S2 (R3-05): the kernel's keyless replay checks only signature shape, so every read's HMAC is verified here
+  // under the round's host key before it is cited (as `buildDbRowDiffBracket` / the read bracket do).
+  const key = state.dbRowSnapshots.signingKey
+  if (!SLOTS.every(slot => verifyHostDbRowSnapshotFact(s(slot), key)))
+    return { kind: 'unarmed', reason: 'db_insert_snapshot_unsigned' }
   const bracket: DbRowInsertBracket = {
     kind: 'db_row_insert',
     sWarm0: s('sWarm0'),

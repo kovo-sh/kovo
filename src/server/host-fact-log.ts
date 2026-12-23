@@ -20,7 +20,11 @@ import {
 } from './oracle-invariants.ts'
 export type { ArmProvenance, HostStatePlaneBinding, WireCredentialProvenance }
 import type { HostStatePlaneBinding } from './core/ids/state-plane.ts'
-import { sha256Hex, signHostRecord } from './kernel/invariants/crypto-forgery.ts'
+import {
+  sha256Hex,
+  signHostRecord,
+  verifyHostRecordSignature,
+} from './kernel/invariants/crypto-forgery.ts'
 import type {
   HostTranscriptEntry as SignedEntry,
   HydratableEntry,
@@ -1390,7 +1394,6 @@ export class HostFactLog {
     }
 
     const oobCallbacks = Object.freeze((input.oobCallbacks ?? []).map(freezeSideChannel))
-    for (const cb of oobCallbacks) recordOnce(this.oobEvents, cb)
 
     const fact: HostExchangeFact = freezeCompact({
       ...pickKeys(input, FACT_SCALAR_KEYS),
@@ -1450,17 +1453,29 @@ export class HostFactLog {
         input.responseSetCookieHeaderTruncated === true || undefined,
     })
     this.exchanges.set(exchangeId, fact)
+    const signed = this.signingKey ? this.hostSigned(exchangeId, fact, this.signingKey) : fact
+    for (const cb of oobCallbacks) recordOnce(this.oobEvents, cb)
     if (this.boundOrder.kind === 'clocked' && this.rebuiltSourceSigned === null)
       this.orderStamps.set(exchangeId, this.boundOrder.clock.stamp())
-    if (this.signingKey && !fact.hostSignature) {
-      const unsignedEntry = this.projectFactToHostEntry(fact)
-      const hostSignature = signHostRecord(unsignedEntry, this.signingKey)
-      const signedFact: HostExchangeFact = Object.freeze({ ...fact, hostSignature })
-      this.exchanges.set(exchangeId, signedFact)
-      this.signedEntries.set(exchangeId, freezeHostEntry({ ...unsignedEntry, hostSignature }))
-      return signedFact
+    return signed
+  }
+
+  /**
+   * CO-S2 (R3-05): a keyed log signs every fact itself (the projection reads the recorded fact back); a caller-preset
+   * `hostSignature` the host key does not verify un-records the exchange and throws (never kept as host-signed).
+   */
+  private hostSigned(exchangeId: ExchangeId, fact: HostExchangeFact, key: string) {
+    const { hostSignature: preset, ...unsigned } = fact
+    const entry = this.projectFactToHostEntry(unsigned)
+    if (preset && !verifyHostRecordSignature({ ...entry, hostSignature: preset }, key)) {
+      this.exchanges.delete(exchangeId)
+      throw new Error(`HostFactLog.recordExchange: forged hostSignature on ${fact.exchangeId}`)
     }
-    return fact
+    const hostSignature = signHostRecord(entry, key)
+    const signedFact: HostExchangeFact = Object.freeze({ ...unsigned, hostSignature })
+    this.exchanges.set(exchangeId, signedFact)
+    this.signedEntries.set(exchangeId, freezeHostEntry({ ...entry, hostSignature }))
+    return signedFact
   }
 
   recordOobEvent(
