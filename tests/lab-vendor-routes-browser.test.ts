@@ -635,3 +635,37 @@ test('answerLabVendorHop aborts (never continues) a refused hop', async () => {
   assert.equal(outcome.kind === 'refused' && outcome.code, 'gate_unreachable')
   assert.deepEqual(calls, ['abort:blockedbyclient'])
 })
+
+test('a vendor hop is refused before connecting when a secret hides behind a form `+` or a malformed escape', async () => {
+  const routes: LabVendorRoutes = {
+    kind: 'gate',
+    proxy: { host: '127.0.0.1', port: 9 },
+    caPem: labCa.createLabCa('app-a', NOW).cert,
+    hosts: [{ host: CHECKOUT, vendor: 'stripe', label: 'Stripe' }],
+  }
+  const spaced = 'persona pass phrase 42'
+  const hop = (path: string, body: string | null, secrets: readonly string[]) =>
+    new LabVendorSession().exchange(
+      vendorOf(routes, `https://${CHECKOUT}${path}`),
+      {
+        method: body === null ? 'GET' : 'POST',
+        url: new URL(`https://${CHECKOUT}${path}`),
+        headers: asRawCallerHeaders({ 'content-type': 'application/x-www-form-urlencoded' }),
+        body: body === null ? null : Buffer.from(body),
+      },
+      secrets,
+      signal(),
+    )
+  const code = (outcome: Awaited<ReturnType<typeof hop>>) =>
+    outcome.kind === 'refused' ? outcome.code : outcome.kind
+  const form = new URLSearchParams({ pw: spaced }).toString()
+  assert.ok(form.includes('+'), 'URLSearchParams form-encodes a space as `+`')
+  assert.equal(code(await hop('/pay', form, [spaced])), 'persona_secret_in_request')
+  assert.equal(code(await hop(`/pay?${form}`, null, [spaced])), 'persona_secret_in_request')
+  const malformed = `note=100%zz&pw=${encodeURIComponent(PERSONA_PASSWORD).replace('-', '%2D')}`
+  assert.equal(code(await hop('/pay', malformed, [PERSONA_PASSWORD])), 'request_undecodable')
+  assert.equal(code(await hop(`/pay?${malformed}`, null, [PERSONA_PASSWORD])), 'request_undecodable')
+  // A clean request (and any request when the context holds no secret) still goes to the gate.
+  assert.equal(code(await hop('/pay', 'note=fine', [PERSONA_PASSWORD])), 'gate_unreachable')
+  assert.equal(code(await hop('/pay', malformed, [])), 'gate_unreachable')
+})

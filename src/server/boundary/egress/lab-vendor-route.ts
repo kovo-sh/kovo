@@ -91,6 +91,7 @@ export type LabVendorOutcome =
 
 export type LabVendorRefusal =
   | 'persona_secret_in_request'
+  | 'request_undecodable'
   | 'gate_refused'
   | 'gate_unreachable'
   | 'tls_untrusted'
@@ -145,11 +146,21 @@ export class LabVendorSession {
         continue
       forwarded.set(lower, value)
     }
-    if (carriesSecret(req, [...forwarded.values()], secrets)) {
+    const scan = carriesSecret(req, [...forwarded.values()], secrets)
+    if (scan === 'secret') {
       return {
         kind: 'refused',
         code: 'persona_secret_in_request',
         reason: `Kovo refused to send a persona credential to the faked vendor host ${match.host}.`,
+      }
+    }
+    if (scan === 'undecodable') {
+      return {
+        kind: 'refused',
+        code: 'request_undecodable',
+        reason:
+          `Kovo refused a request to the faked vendor host ${match.host}: its URL or body has a malformed percent ` +
+          'escape, so it cannot be checked for persona credentials.',
       }
     }
     forwarded.set('accept-encoding', 'identity')
@@ -180,28 +191,34 @@ export class LabVendorSession {
   }
 }
 
-/** Whether a persona secret appears in the request's URL (raw or percent-decoded), forwarded headers or body. */
+/**
+ * Whether a persona secret appears in the request's URL or body (raw, percent-decoded, or form-decoded with `+` as a
+ * space) or its forwarded headers. A URL or body that does not percent-decode is `undecodable`: its escapes could hide
+ * a secret, so the hop is refused rather than checked on its raw text alone.
+ */
 function carriesSecret(
   req: LabVendorRequest,
   headerValues: readonly string[],
   secrets: readonly string[],
-): boolean {
-  const body = req.body === null ? '' : req.body.toString('utf8')
-  const texts = [
-    req.url.href,
-    decodeURIComponentSafe(req.url.href),
-    body,
-    decodeURIComponentSafe(body),
-    ...headerValues,
-  ]
-  return secrets.some(secret => secret.length > 0 && texts.some(text => text.includes(secret)))
+): 'clean' | 'secret' | 'undecodable' {
+  const wanted = secrets.filter(secret => secret.length > 0)
+  if (wanted.length === 0) return 'clean'
+  const texts: string[] = [...headerValues]
+  for (const text of [req.url.href, req.body === null ? '' : req.body.toString('utf8')]) {
+    const decoded = decodeURIComponentOrNull(text)
+    const formDecoded = decodeURIComponentOrNull(text.replaceAll('+', ' '))
+    if (decoded === null || formDecoded === null) return 'undecodable'
+    texts.push(text, decoded, formDecoded)
+  }
+  return wanted.some(secret => texts.some(text => text.includes(secret))) ? 'secret' : 'clean'
 }
 
-function decodeURIComponentSafe(text: string): string {
+function decodeURIComponentOrNull(text: string): string | null {
   try {
     return decodeURIComponent(text)
-  } catch {
-    return text
+  } catch (error) {
+    if (error instanceof URIError) return null
+    throw error
   }
 }
 
