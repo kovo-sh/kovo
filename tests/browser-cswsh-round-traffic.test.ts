@@ -6,7 +6,17 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { CrossSiteRecordedWireExchange } from '../src/server/boundary/browser/cross-site-wire-recorder.ts'
+import { CROSS_SITE_CDP_MAX_RECORDS } from '../src/server/boundary/browser/cross-site-cdp-witness.ts'
+import {
+  attachCrossSiteWireRecorder,
+  mergeCrossSiteWireLogs,
+  type CrossSiteRecordedWireExchange,
+  type CrossSiteWireRecorder,
+} from '../src/server/boundary/browser/cross-site-wire-recorder.ts'
+import type {
+  PlaywrightBrowserContext,
+  PlaywrightLivePage,
+} from '../src/server/boundary/browser/launch.ts'
 import { cswshRoundTraffic } from '../src/server/verify/coding-prove/prove-cross-site-cswsh.ts'
 import type { CrossSitePageRecord } from '../src/server/verify/coding-prove/prove-cross-site-settlement.ts'
 import { CROSS_SITE_CDP_TAG } from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
@@ -34,7 +44,7 @@ const page = (hops: readonly CrossSiteRecordedWireExchange[]) =>
   ({
     origin: CANARY,
     targetOrigin: TARGET,
-    session: { exchanges: () => hops },
+    session: { exchanges: () => hops, wireLog: () => ({ kind: 'lossless', exchanges: hops }) },
     actions: () => [],
   }) as unknown as CrossSitePageRecord
 
@@ -79,6 +89,97 @@ describe('browser_cswsh round traffic (P0 78ab731fb5c4)', () => {
     assert.deepEqual(
       cswshRoundTraffic([], [inFlight], () => null),
       { kind: 'unplaced', count: 1 },
+    )
+  })
+})
+
+/** The real recorder over a fake CDP session (the Chromium process edge): `emit` replays one CDP event. */
+async function recorderOverFakeCdp(): Promise<{
+  recorder: CrossSiteWireRecorder
+  emit: (event: string, params: Record<string, unknown>) => void
+}> {
+  const listeners = new Map<string, (p: unknown) => void>()
+  const cdp = {
+    send: async (method: string) =>
+      method === 'Page.getFrameTree'
+        ? { frameTree: { frame: { id: 'F', url: `${CANARY}/page` } } }
+        : {},
+    on: (event: string, listener: (p: unknown) => void) => void listeners.set(event, listener),
+  }
+  const context = { newCDPSession: async () => cdp } as unknown as PlaywrightBrowserContext
+  const recorder = await attachCrossSiteWireRecorder(
+    context,
+    {} as unknown as PlaywrightLivePage,
+    'ctx-1',
+    Buffer.alloc(32, 1),
+  )
+  return { recorder, emit: (event, params) => listeners.get(event)?.(params) }
+}
+
+const issue = (emit: (e: string, p: Record<string, unknown>) => void, id: string, url: string) =>
+  emit('Network.requestWillBeSent', {
+    requestId: id,
+    frameId: 'F',
+    type: 'Fetch',
+    request: { url, method: 'POST', headers: {} },
+  })
+
+const recordedPage = (recorder: CrossSiteWireRecorder) =>
+  ({
+    origin: CANARY,
+    targetOrigin: TARGET,
+    session: recorder,
+    actions: () => [],
+  }) as unknown as CrossSitePageRecord
+
+describe('browser_cswsh round traffic over an overflowed wire log (P0 pmr-c17e1776b579)', () => {
+  it("still counts the owner page's own target write while the log is whole (P0 598f1bbf5c path)", async () => {
+    const { recorder, emit } = await recorderOverFakeCdp()
+    issue(emit, 'r-0', `${TARGET}/api/email`)
+    assert.equal(recorder.wireLog().kind, 'lossless')
+    const traffic = cswshRoundTraffic([], [recordedPage(recorder)], () => null)
+    // The in-flight owner write is counted (unplaced until the host clock places it), never dropped silently.
+    assert.deepEqual(traffic, { kind: 'unplaced', count: 1 })
+  })
+
+  it('fails the log closed when the page dropped requests past the record ceiling', async () => {
+    const { recorder, emit } = await recorderOverFakeCdp()
+    for (let i = 0; i < CROSS_SITE_CDP_MAX_RECORDS; i += 1)
+      issue(emit, `r-${i}`, `${CANARY}/asset-${i}`)
+    assert.equal(recorder.wireLog().kind, 'lossless')
+    assert.deepEqual(
+      cswshRoundTraffic([], [recordedPage(recorder)], () => null),
+      {
+        kind: 'lossless',
+        requests: [],
+      },
+    )
+    // The dropped request is the owner's own write inside the bracket: it must never vanish into a lossless log.
+    issue(emit, 'r-dropped', `${TARGET}/api/delete?id=1`)
+    const log = recorder.wireLog()
+    assert.equal(log.kind, 'overflow')
+    assert.equal(log.exchanges.length, CROSS_SITE_CDP_MAX_RECORDS)
+    assert.deepEqual(
+      cswshRoundTraffic([], [recordedPage(recorder)], () => null),
+      {
+        kind: 'unplaced',
+        count: 1,
+      },
+    )
+  })
+
+  it('merges per-recorder logs: any overflowed recorder overflows the page', () => {
+    const kept = [hop(`${TARGET}/api/a`, 'fetch', 1, 2)]
+    assert.deepEqual(mergeCrossSiteWireLogs([{ kind: 'lossless', exchanges: kept }]), {
+      kind: 'lossless',
+      exchanges: kept,
+    })
+    assert.deepEqual(
+      mergeCrossSiteWireLogs([
+        { kind: 'lossless', exchanges: kept },
+        { kind: 'overflow', exchanges: [], omitted: 3 },
+      ]),
+      { kind: 'overflow', exchanges: kept, omitted: 3 },
     )
   })
 })
