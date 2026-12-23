@@ -19,6 +19,7 @@ import { type NamedSecret, redactHeaders } from '../../redact.ts'
 import { KIS_ARCHIVE_MEMBER_INFLATE_MAX_BYTES } from '../../run-safety-budgets.ts'
 import { REDACTION_SENTINEL_RE } from '../custody/derived.ts'
 import type { SecondOrderTelemetryPort } from './canary-broker-types.ts'
+import type { BrokerExchangeResult } from './broker-types.ts'
 import { HEADER_VALUE_CEILING_CHARS } from '../egress/gateway-types.ts'
 import { type CsrfWireCarriers, wireRequestCsrfOf } from './broker-csrf-wire-binding.ts'
 import {
@@ -311,23 +312,35 @@ export function projectResponseBodyCustody(
 }
 
 /**
- * The exchange's `bodyTruncated` flag: the broker's response-ceiling cut OR a body custody that flagged its capture
- * incomplete (`secret_scrubbed`). Every custody plane then carries the reserved `x-kovo-truncated` mark, so the fact
- * seal reads the lossy binary text as a cut capture (fail closed), never as the complete wire body.
+ * The exchange's body-capture facts, kept as two distinct states: `bodyTruncated` = the capture is incomplete (the
+ * broker's response-ceiling cut OR a `secret_scrubbed` custody), so every custody plane carries the reserved
+ * `x-kovo-truncated` mark and the fact seal reads lossy binary text as a cut capture (fail closed); and, present only
+ * for `secret_scrubbed`, `secretScrubbedBody.ceilingCut` names whether the ceiling ALSO cut it. A scrubbed body is not a
+ * ceiling cut: {@link responseBodyCeilingCut} reads the split, so a browser page is never failed as over-ceiling for it.
  */
-export function responseBodyCaptureTruncated(
+export function responseBodyCaptureProjection(
   custody: ResponseBodyCustody,
   ceilingCut: boolean,
-): boolean {
+): Pick<BrokerExchangeResult, 'bodyTruncated' | 'secretScrubbedBody'> {
   switch (custody.outcome) {
     case 'utf8':
     case 'preserved':
-      return ceilingCut
+      return { bodyTruncated: ceilingCut }
     case 'secret_scrubbed':
-      return custody.captureTruncated
+      return { bodyTruncated: custody.captureTruncated, secretScrubbedBody: { ceilingCut } }
     default:
       return assertNever(custody)
   }
+}
+
+/**
+ * Whether the broker's response-body ceiling cut this exchange's body: a `secret_scrubbed` capture reports its own
+ * ceiling bit; any other exchange's `bodyTruncated` IS the ceiling cut (absent split = fail closed on `bodyTruncated`).
+ */
+export function responseBodyCeilingCut(
+  exchange: Pick<BrokerExchangeResult, 'bodyTruncated' | 'secretScrubbedBody'>,
+): boolean {
+  return exchange.secretScrubbedBody?.ceilingCut ?? exchange.bodyTruncated
 }
 
 /**
