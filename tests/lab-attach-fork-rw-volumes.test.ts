@@ -69,7 +69,7 @@ function fakeEngine(forkHostPort: number, opts: EngineOptions = {}) {
     const [verb] = args
     const target = args.at(-1) ?? ''
     if (verb === 'ps') return `${PRIMARY_ID}\n${DB_ID}\n`
-    if (verb === 'inspect' && args[2]?.startsWith('[{{json .Id}}')) {
+    if (verb === 'inspect' && args[4]?.startsWith('[{{json .Id}}')) {
       const ports = { '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: '18080' }] }
       const labels = { 'com.docker.compose.project': 'app-a' }
       return [
@@ -77,7 +77,7 @@ function fakeEngine(forkHostPort: number, opts: EngineOptions = {}) {
         JSON.stringify([DB_ID, { '5432/tcp': null }, labels]),
       ].join('\n')
     }
-    if (verb === 'inspect' && args[2] === '{{json .}}')
+    if (verb === 'inspect' && args[4] === '{{json .}}')
       return JSON.stringify({
         Id: PRIMARY_ID,
         Name: '/app-a-web-1',
@@ -101,11 +101,11 @@ function fakeEngine(forkHostPort: number, opts: EngineOptions = {}) {
           Networks: { 'app-a_backend': {} },
         },
       })
-    if (verb === 'inspect' && args[2] === '{{json .NetworkSettings.Ports}}')
+    if (verb === 'inspect' && args[4] === '{{json .NetworkSettings.Ports}}')
       return JSON.stringify({
         '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: String(forkHostPort) }],
       })
-    if (verb === 'inspect' && args[2] === '{{json .NetworkSettings.Networks}}')
+    if (verb === 'inspect' && args[4] === '{{json .NetworkSettings.Networks}}')
       return JSON.stringify({ 'app-a_backend': {} })
     if (
       verb === 'inspect' &&

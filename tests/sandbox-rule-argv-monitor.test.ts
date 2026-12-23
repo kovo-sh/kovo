@@ -207,6 +207,7 @@ describe('SANDBOX-RULE argv monitor: admitted lab argvs', () => {
       '{{.State.Status}} exit={{.State.ExitCode}}',
       'kovo-lab-proxy-abc',
     ])
+    admits('inspect', ['inspect', '--type', 'container', '--format', '{{json .}}', 'a'.repeat(64)])
     admits('image', ['image', 'inspect', '-f', '{{json .Config.ExposedPorts}}', '--', IMAGE])
     admits('image', ['image', 'rm', '--force', 'kovo-lab-img-abc'])
     admits('image', ['image', 'pull', IMAGE])

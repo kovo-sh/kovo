@@ -90,9 +90,9 @@ function engineCli(engine: Engine, members: string) {
     if (argv[0] === 'network' && argv[1] === 'inspect' && [NETWORK, NETWORK_ID].includes(target))
       return `${members}\n`
     const host = HOSTS.find(h => h.id === target)
-    if (argv[0] === 'inspect' && host && argv[2] === '{{json .}}')
+    if (argv[0] === 'inspect' && host && argv[4] === '{{json .}}')
       return JSON.stringify(inspectDoc(engine, host))
-    if (argv[0] === 'inspect' && host && argv[2] === '{{json .Config.Labels}}')
+    if (argv[0] === 'inspect' && host && argv[4] === '{{json .Config.Labels}}')
       return JSON.stringify(host.labels)
     throw new Error(`unexpected argv ${argv.join(' ')}`)
   }

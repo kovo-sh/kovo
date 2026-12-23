@@ -426,7 +426,7 @@ describe('A5#4 host-randomized stored window through the real prove host (loopba
 const BUDGET = 64 * 1024
 const b64 = (text: string): string => Buffer.from(text).toString('base64')
 /** Docker's pid lookup (outer process edge): `app-a` is THIS process, a real cgroup-v2 member. */
-const docker: DockerRunner = async args => (args[3] === 'app-a' ? `${process.pid}\n` : '0\n')
+const docker: DockerRunner = async args => (args.at(-1) === 'app-a' ? `${process.pid}\n` : '0\n')
 
 interface SensorDaemon {
   readonly socketPath: string

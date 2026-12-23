@@ -306,7 +306,7 @@ const errDetail = (err: unknown): string => (err instanceof Error ? err.message 
  * container`, Podman `no such container` / `no such object`); a daemon error, timeout or abort never is.
  */
 // @syntactic-regex: wire-grammar OCI engine CLI stderr for an unknown container id — Docker / Podman
-const vanished = (err: unknown): boolean => /no such (container|object)/i.test(errDetail(err))
+export const containerGone = (err: unknown): boolean => /no such (container|object)/i.test(errDetail(err))
 
 /** Whether an engine CLI rejection is the engine's own answer that a volume does not exist. */
 // @syntactic-regex: wire-grammar OCI engine CLI stderr for an unknown volume name — Docker / Podman
@@ -342,7 +342,7 @@ export async function otherContainerMounts(
       batch = await exec.run(inspect, signal)
     } catch (err) {
       signal.throwIfAborted()
-      if (!vanished(err)) return { kind: 'unattested', detail: errDetail(err) }
+      if (!containerGone(err)) return { kind: 'unattested', detail: errDetail(err) }
       return await inspectEachLive(exec, input)
     }
     const docs = JSON.parse(batch.trim()) as unknown
@@ -420,7 +420,7 @@ export async function primaryMountDrift(
   },
 ): Promise<string | null> {
   const { primary, signal } = input
-  const argv = ['inspect', '--format', '{{json .}}', primary.id]
+  const argv = ['inspect', '--type', 'container', '--format', '{{json .}}', primary.id]
   assertSandboxRuleArgv(argv, 'lab')
   let doc: Record<string, unknown>
   try {
@@ -463,7 +463,7 @@ async function inspectEachLive(
       out = await exec.run(inspect, signal)
     } catch (err) {
       signal.throwIfAborted()
-      if (isProtected(id, protectedIds) || !vanished(err))
+      if (isProtected(id, protectedIds) || !containerGone(err))
         return { kind: 'unattested', detail: `container ${id}: ${errDetail(err)}` }
       if (othersOf(await listedIds(exec, signal), primary).includes(id))
         return { kind: 'unattested', detail: `listed container ${id}: ${errDetail(err)}` }
