@@ -206,7 +206,7 @@ export const actorUnresolved = (
 export const boundSnapshotPort = (core: ProveHostCore) =>
   core.dbSnapshots.kind === 'bound' ? core.dbSnapshots : null
 
-export function sealedRowsOf(rows: readonly PersonaPlantedRow[] | undefined) {
+function sealedRowsOf(rows: readonly PersonaPlantedRow[] | undefined) {
   return (rows ?? []).flatMap(r => sealedPlantedRowOf(r) ?? [])
 }
 

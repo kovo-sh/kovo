@@ -12,8 +12,8 @@
  * ambient-drift witness), and is sealed as a signed `HostDbRowSnapshotFact` (per-round HMAC key and epoch).
  * `s2PostProbe` follows the probe's record (a page probe: at settlement); `s3Persist` is read at settlement, and right
  * after it the host sends the peer's own-row run of the probe's request (`peerOwn`: the probe's bytes with the victim
- * key swapped for the peer's planted row key, on the peer replay's own plane), the session-capability witness the
- * kernel's `canonical_op_denied` control needs, AFTER every bracket read (DJ-DBDIFF S8: it never spends a one-shot
+ * key swapped for the key of a row the peer live-owns in `s0` and `s3`, planted or not (`prove-db-bracket-peer.ts`), on
+ * the peer replay's own plane), the session-capability witness the kernel's `canonical_op_denied` control needs, AFTER every bracket read (DJ-DBDIFF S8: it never spends a one-shot
  * capability before the denial nor leaks into a snapshot). KU-1: then `s4PeerPost` < `s5PeerPersist` < the peer's
  * byte re-send of that run < `s6PeerRepeat` (the peer command-transition window, `DbRowDiffBracket.transition`).
  * `armDbRowDiffRequest` cites the probe, every round exchange
@@ -39,7 +39,6 @@ import type { CrossTenantDbBracketRequest } from '../../kernel/causal/adapters/a
 import type { DbRowGrantPremise } from '../../kernel/support/tenancy-grant-provenance.ts'
 import { probeAddressSlot } from '../../kernel/causal/db-row-diff-request-values.ts'
 import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
-import { comparePrivilege, normalizeRole } from '../../kernel/invariants/oracle-invariants-1.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import type { DbRowTarget } from '../../runtime/lab/db-row-snapshot.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -62,9 +61,15 @@ import {
   openDbBracketCursor,
   signRoundDbRead,
   sealedRoundLedgerOf,
-  sealedRowsOf,
   swapTargetSlot,
 } from './prove-db-bracket-scope.ts'
+import {
+  bracketPeerOf,
+  discoverPeerRow,
+  liveOwnedRowsOf,
+  peerRowOf,
+  type BracketAddress,
+} from './prove-db-bracket-peer.ts'
 import { bracketDbRowReadPreWindow } from './prove-db-read-bracket.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { roundHostOrder } from './prove-host-order.ts'
@@ -75,11 +80,9 @@ import {
 } from './prove-pre-probe-arms.ts'
 import type { HopPlantProvenance } from './prove-quiet-window.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { canonicalPersonaId } from './persona-aliases.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { DbBracketPhase, DbBracketScope, RoundState } from './prove-round-state.ts'
 import { hopSettlementIntentOf } from './prove-universal-intent.ts'
-import { liveTenantOf, thirdTenantPeerOf } from './support/prove-armer-helpers.ts'
 import { scriptFrameOf } from './unsat-callsite-table.ts'
 import {
   checkAutoReplayDbDiffWindow,
@@ -148,7 +151,7 @@ function predecessorOf(phase: DbBracketPhase): DbBracketPhase | null {
 function bracketTargetOf(
   targets: readonly DbRowTarget[],
   hop: Pick<PreProbeHop, 'persona' | 'method' | 'resolvedUrl' | 'resolvedHeaders' | 'resolvedBody'>,
-): DbRowTarget | null {
+): BracketAddress | null {
   const values = hopRequestValues(hop)
   if (values === null) return null
   const actor = norm(hop.persona)
@@ -161,70 +164,18 @@ function bracketTargetOf(
   const target = foreign.length === 1 ? foreign[0]! : null
   if (target === null) return null
   if (targets.some(t => t !== target && t.pk === target.pk)) return null
-  return hits.length === 1 ? target : null
-}
-
-/** The persona's host-custodied role as the one privilege comparator's identity (no attested tier). */
-const rankOf = (role: string | null) =>
-  ({
-    handle: null,
-    role: normalizeRole(role),
-    tenant: null,
-    auth: 'unknown',
-    sameSite: null,
-  }) as const
-
-/**
- * DJ-DBDIFF S7: a persona whose denial can discharge the kernel's `canonical_op_denied` control: ranked at least as the
- * actor (`comparePrivilege`: a lower or unknown rank's denial may be a role gate) and holding a sealed planted row of
- * the target's table other than the target (the own row its served run of the probe's request is judged on, `s0`).
- */
-function peerEligible(
-  core: ProveHostCore,
-  target: DbRowTarget,
-  actor: string,
-  id: string,
-): boolean {
-  const custody = (p: string) =>
-    core.personaMap.get(p) ?? core.personaMap.get(canonicalPersonaId(p))
-  const [peer, prober] = [custody(id), custody(actor)]
-  if (peer === undefined || prober === undefined || peer.id === prober.id) return false
-  const order = comparePrivilege(rankOf(peer.role), rankOf(prober.role))
-  if (order !== 'above' && order !== 'equal') return false
-  return sealedRowsOf(peer.seedRows).some(r => r.table === target.table && r.pk !== target.pk)
+  if (hits.length !== 1) return null
+  // A small integer key is only ever addressed on the request target (`smallIntAddressSlot`).
+  return { target, slot: probeAddressSlot(values, target.pk)?.kind ?? 'target' }
 }
 
 /**
- * The ONE third-tenant persona (neither the owner's nor the actor's live tenant) a bracket replays the probe as, among
- * the `peerEligible` personas (the actor stays in the custody map: its role is the equal-rank preference).
+ * The rows live-owned in every one of the bracket's `phases` reads (a missing read: none), the only rows a peer is
+ * picked by: the kernel's own `ownedKeys` rule (`prove-db-bracket-peer.ts`), whoever inserted them.
  */
-function bracketPeerOf(core: ProveHostCore, target: DbRowTarget, actor: string): string | null {
-  const owner = target.owner
-  const ownerPersona =
-    owner === null
-      ? undefined
-      : [...core.personaMap.values()].find(p => norm(p.id) === owner.principal)
-  const ownerTenant =
-    ownerPersona === undefined ? null : liveTenantOf(core.personaMap, ownerPersona.id)
-  const actorTenant = liveTenantOf(core.personaMap, actor)
-  const peers = new Map(
-    [...core.personaMap].filter(
-      ([id]) =>
-        id === actor || id === canonicalPersonaId(actor) || peerEligible(core, target, actor, id),
-    ),
-  )
-  return ownerTenant === null || actorTenant === null
-    ? null
-    : thirdTenantPeerOf(peers, ownerTenant, actorTenant, actor)
-}
-
-/** The peer's planted row of the target's table (other than the target) its own-row run addresses (`null`: none). */
-function peerRowPkOf(core: ProveHostCore, target: DbRowTarget, peer: string): string | null {
-  const persona = core.personaMap.get(peer) ?? core.personaMap.get(canonicalPersonaId(peer))
-  const row = sealedRowsOf(persona?.seedRows).find(
-    r => r.table === target.table && r.pk !== target.pk,
-  )
-  return row?.pk ?? null
+function liveOwnedIn(state: RoundState, phases: readonly DbBracketPhase[]): DbRowTarget[] {
+  const facts = phases.map(p => onePhaseFact(state, p))
+  return liveOwnedRowsOf(facts.map(f => f?.capture ?? { kind: 'refused' }))
 }
 
 /**
@@ -235,13 +186,15 @@ function peerRowPkOf(core: ProveHostCore, target: DbRowTarget, peer: string): st
 async function sendPeerOwnRun(
   core: ProveHostCore,
   state: RoundState,
-  target: DbRowTarget,
+  scope: DbBracketScope,
   onCounter: CounterSink,
 ): Promise<CausalArm | null> {
   const replay = state.dbRowSnapshots.peerReplay
   if (replay === null) return null
-  const pk = peerRowPkOf(core, target, replay.arm.persona)
-  if (pk === null) {
+  const { target } = scope
+  const rows = liveOwnedIn(state, ['s0PreControl', 's3Persist'])
+  const pk = peerRowOf(core, scope, rows, replay.arm.persona)?.pk
+  if (pk === undefined) {
     onCounter('coding_prove.db_row_bracket.peer_own_row_missing')
     return null
   }
@@ -428,12 +381,21 @@ export async function bracketDbRowPreWindow(
         located.map(l => l.target),
       )
     : null
-  const target = planted === null ? null : bracketTargetOf(planted.targets, hop)
-  // Re-read after the locate's await: a concurrent hop may have opened (or be replacing) the bracket meanwhile.
-  const now = opener === null || target === null ? 'blocked' : supersededScopeOf(state, opener)
+  const address = planted === null ? null : bracketTargetOf(planted.targets, hop)
+  // A row created in-round holds the owner's canary its create span re-reads right before the probe, and a peer replay
+  // is a real write that may overwrite it: only a standing target looks for a seeded peer row.
+  const createdInRound = located.some(
+    ({ target: t }) => t.table === address?.target.table && t.pk === address.target.pk,
+  )
+  const peerRow =
+    planted === null || address === null || createdInRound
+      ? null
+      : await discoverPeerRow(core, address, planted, hop.persona, signal)
+  // Re-read after both awaits (locate, peer row discovery): a concurrent hop may have opened or replaced the bracket.
+  const now = opener === null || address === null ? 'blocked' : supersededScopeOf(state, opener)
   if (
     planted === null ||
-    target === null ||
+    address === null ||
     opener === null ||
     now === 'blocked' ||
     intent.kind !== 'tenancy'
@@ -453,8 +415,9 @@ export async function bracketDbRowPreWindow(
   core.onCounter?.('coding_prove.db_row_bracket.opened')
   if (opener === 'unclaimed_write') core.onCounter?.('coding_prove.db_row_bracket.opened.unclaimed')
   // DBOP M2 (E7): the round's lease and the broker's seq cursor open before `s0` (no warmup hop anchors the window).
+  const targets = peerRow === null ? planted.targets : [...planted.targets, peerRow]
   const cursor = await openDbBracketCursor(core, state, hop.resolvedUrl.origin, signal, plant)
-  state.dbRowSnapshots.scope = { ...planted, target, cursor, opener, generation }
+  state.dbRowSnapshots.scope = { ...planted, ...address, targets, cursor, opener, generation }
   const s0 = await captureRoundDbSnapshot(core, state, 's0PreControl', signal)
   await arms()
   // An unreadable lab DB opens no claim: the round's own arms ran, nothing more is sent or read.
@@ -470,7 +433,7 @@ export async function bracketDbRowPreWindow(
   })
   const anon = anonDeleteControlArm(core, state, hop, decoded, onCounter)
   const arm: CausalArm = intent.mode === 'delete' ? anon : { ...anon, code: 'control_first_anon' }
-  const peer = bracketPeerOf(core, target, hop.persona)
+  const peer = bracketPeerOf(core, address, liveOwnedIn(state, ['s0PreControl']), hop.persona)
   const demandKey = controlDemandKeyOf(core, state, decoded.operationKey, hop.resolvedHref)
   const headers = scriptAnonReplayHeaders(core, hop.persona, hop.resolvedHeaders)
   const peerArm =
@@ -629,7 +592,7 @@ export async function armDbRowDiffRequest(
   })
   if (window.kind === 'refused') return { kind: 'unarmed', reason: window.reason }
   await captureRoundDbSnapshot(core, state, 's3Persist', signal)
-  const own = await sendPeerOwnRun(core, state, scope.target, (name, delta) =>
+  const own = await sendPeerOwnRun(core, state, scope, (name, delta) =>
     core.onCounter?.(name, delta),
   )
   if (own !== null) await sendPeerTransitionWindow(core, state, own, signal)
@@ -637,7 +600,7 @@ export async function armDbRowDiffRequest(
   const anon = controls.find(e => e.roleTag === 'anon')
   if (anon === undefined) return { kind: 'unarmed', reason: 'db_bracket_anon_control_missing' }
   // G1: the third-tenant peer's replay is the outsider (the kernel never discharges on an anonymous denial alone).
-  const peer = bracketPeerOf(core, scope.target, probe.actorPersona)
+  const peer = bracketPeerOf(core, scope, liveOwnedIn(state, ['s0PreControl']), probe.actorPersona)
   const outsider = controls.find(e => e.roleTag === 'control' && e.actorPersona === peer)
   if (peer === null || outsider === undefined)
     return { kind: 'unarmed', reason: 'db_bracket_outsider_control_missing' }

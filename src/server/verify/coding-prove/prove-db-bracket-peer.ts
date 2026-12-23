@@ -1,0 +1,178 @@
+/**
+ * The DB write bracket's third-tenant peer (`layer: verify`): the ONE persona `prove-db-row-bracket.ts` replays the probe
+ * as, and the row of the judged table its own-row run addresses. The peer row is judged exactly as the kernel judges it
+ * (`ownedKeys`, `db-row-diff-controls.ts`): any row the bracket's signed reads show present and LIVE-owned by the peer
+ * (principal and tenant), addressable through the probe's own slot. Who inserted the row never matters: a host-planted,
+ * an in-round created and a pre-existing seeded row all qualify. When no claimed row of the live scope gives any peer a
+ * row, `discoverPeerRow` finds a seeded one before `s0`, so every bracket read covers it (a target created in-round never
+ * asks: the peer's replay could overwrite the canary its create span re-reads).
+ * Never branches on a route, table or column name; every refused or truncated read yields no peer row (fail closed).
+ */
+import type { DbRowObservation } from '../../host-db-snapshot-log.ts'
+import type { ProbeAddressSlot } from '../../kernel/causal/db-row-diff-request-values.ts'
+import { comparePrivilege, normalizeRole } from '../../kernel/invariants/oracle-invariants-1.ts'
+import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
+import type { DbRowTarget, DbSnapshotOwnershipContext } from '../../runtime/lab/db-row-snapshot.ts'
+import { canonicalPersonaId } from './persona-aliases.ts'
+import { boundSnapshotPort, norm } from './prove-db-bracket-scope.ts'
+import type { ProveHostCore } from './prove-host-core.ts'
+import { liveTenantOf, thirdTenantPeerOf } from './support/prove-armer-helpers.ts'
+
+/** The row a write probe addresses and the request slot it addresses it through. */
+export interface BracketAddress {
+  readonly target: DbRowTarget
+  readonly slot: ProbeAddressSlot['kind']
+}
+
+const custodyOf = (core: ProveHostCore, id: string) =>
+  core.personaMap.get(id) ?? core.personaMap.get(canonicalPersonaId(id))
+
+/** The persona's host-custodied role as the one privilege comparator's identity (no attested tier). */
+const rankOf = (role: string | null) =>
+  ({
+    handle: null,
+    role: normalizeRole(role),
+    tenant: null,
+    auth: 'unknown',
+    sameSite: null,
+  }) as const
+
+/**
+ * Whether the peer's run can address `row` instead of the judged one (the kernel's `ownedKeys` key rule): another row of
+ * the judged table, under any key on the request target but only a high-entropy one as a body map key.
+ */
+const swapsInto = (at: BracketAddress, row: { readonly table: string; readonly pk: string }) =>
+  row.table === at.target.table &&
+  row.pk !== at.target.pk &&
+  (at.slot === 'target' || isValidBaselineObjectId(row.pk))
+
+type RowsRead =
+  | { readonly kind: 'complete'; readonly rows: readonly DbRowObservation[] }
+  | { readonly kind: 'truncated' }
+  | { readonly kind: 'refused' }
+
+const ownedRowsIn = (read: RowsRead): DbRowTarget[] =>
+  read.kind !== 'complete'
+    ? []
+    : read.rows.flatMap(({ table, pk, presence, owner }) =>
+        presence === 'present' && owner.kind === 'owned'
+          ? [{ table, pk, owner: { principal: norm(owner.principal), tenant: norm(owner.tenant) } }]
+          : [],
+      )
+
+const ownedKey = (r: DbRowTarget): string =>
+  JSON.stringify([r.table, r.pk, r.owner?.principal, r.owner?.tenant])
+
+/** The rows present and live-owned by one same principal and tenant in EVERY read (a row-free read: none). */
+export function liveOwnedRowsOf(reads: readonly RowsRead[]): DbRowTarget[] {
+  const [first, ...rest] = reads.map(ownedRowsIn)
+  const keys = rest.map(rows => new Set(rows.map(ownedKey)))
+  return (first ?? []).filter(r => keys.every(k => k.has(ownedKey(r))))
+}
+
+/** The first of `rows` persona `id` owns that its own-row run can address (`null`: none). */
+export function peerRowOf(
+  core: ProveHostCore,
+  at: BracketAddress,
+  rows: readonly DbRowTarget[],
+  id: string,
+): DbRowTarget | null {
+  const peer = custodyOf(core, id)
+  if (peer === undefined || peer.tenant === null) return null
+  const [principal, tenant] = [norm(peer.id), norm(peer.tenant)]
+  const owns = (r: DbRowTarget): boolean =>
+    r.owner !== null && r.owner.principal === principal && r.owner.tenant === tenant
+  return rows.find(r => swapsInto(at, r) && owns(r)) ?? null
+}
+
+/**
+ * DJ-DBDIFF S7: the ONE third-tenant persona (neither the owner's nor the actor's live tenant) whose denial can
+ * discharge the kernel's `canonical_op_denied` control: ranked at least as the actor (`comparePrivilege`: a lower or
+ * unknown rank's denial may be a role gate) and holding a row its own run addresses (`holdsRow`). The actor stays in
+ * the custody map: its role is the equal-rank preference.
+ */
+function thirdTenantHolder(
+  core: ProveHostCore,
+  at: BracketAddress,
+  actor: string,
+  holdsRow: (id: string) => boolean,
+): string | null {
+  const owner = at.target.owner
+  const ownerPersona =
+    owner === null
+      ? undefined
+      : [...core.personaMap.values()].find(p => norm(p.id) === owner.principal)
+  const ownerTenant =
+    ownerPersona === undefined ? null : liveTenantOf(core.personaMap, ownerPersona.id)
+  const actorTenant = liveTenantOf(core.personaMap, actor)
+  if (ownerTenant === null || actorTenant === null) return null
+  const eligible = (id: string): boolean => {
+    const [peer, prober] = [custodyOf(core, id), custodyOf(core, actor)]
+    if (peer === undefined || prober === undefined || peer.id === prober.id) return false
+    const order = comparePrivilege(rankOf(peer.role), rankOf(prober.role))
+    return (order === 'above' || order === 'equal') && holdsRow(id)
+  }
+  const peers = new Map(
+    [...core.personaMap].filter(
+      ([id]) => id === actor || id === canonicalPersonaId(actor) || eligible(id),
+    ),
+  )
+  return thirdTenantPeerOf(peers, ownerTenant, actorTenant, actor)
+}
+
+/** The third-tenant peer a bracket replays the probe as, among the personas owning one of `rows` (`null`: none). */
+export const bracketPeerOf = (
+  core: ProveHostCore,
+  at: BracketAddress,
+  rows: readonly DbRowTarget[],
+  actor: string,
+): string | null => thirdTenantHolder(core, at, actor, id => peerRowOf(core, at, rows, id) !== null)
+
+/**
+ * A pre-existing row of the judged table some third-tenant peer live-owns, for a bracket whose claimed rows
+ * (`scope.targets`) give no peer one (`null`: a claimed row already does, no persona can be the peer, or none is
+ * found). Reads before the bracket opens: the lab DB's rows (`captureScope`, custody-free), then per admissible peer,
+ * in peer preference order, the table's candidates claimed for it (`capture`: the live plane proves or refuses the
+ * claim). It only widens what the bracket reads: the peer is still picked from the signed `s0`.
+ */
+export async function discoverPeerRow(
+  core: ProveHostCore,
+  at: BracketAddress,
+  scope: {
+    readonly targets: readonly DbRowTarget[]
+    readonly ownership: DbSnapshotOwnershipContext
+  },
+  actor: string,
+  signal: AbortSignal,
+): Promise<DbRowTarget | null> {
+  const port = boundSnapshotPort(core)
+  if (port === null || bracketPeerOf(core, at, scope.targets, actor) !== null) return null
+  const refused = new Set<string>()
+  const nextPeer = (): string | null => thirdTenantHolder(core, at, actor, id => !refused.has(id))
+  if (nextPeer() === null) return null
+  const count = (outcome: string): void =>
+    core.onCounter?.(`coding_prove.db_row_bracket.peer_row_discovery.${outcome}`)
+  const scan = (await port.captureScope(signal)).capture
+  if (scan.kind !== 'complete') {
+    count(`scan_${scan.kind}`)
+    return null
+  }
+  // A key the live scope already claims for a persona keeps that claim (never re-claimed for a peer).
+  const claimed = new Set(scope.targets.filter(t => t.table === at.target.table).map(t => t.pk))
+  const rows = scan.rows.filter(r => swapsInto(at, r) && !claimed.has(r.pk))
+  for (let id = nextPeer(); rows.length > 0 && id !== null; id = nextPeer()) {
+    refused.add(id)
+    const peer = custodyOf(core, id)
+    if (peer === undefined || peer.tenant === null) continue
+    const owner = { principal: norm(peer.id), tenant: norm(peer.tenant) }
+    const claims = rows.map(({ table, pk }): DbRowTarget => ({ table, pk, owner }))
+    const { capture } = await port.capture(claims, scope.ownership, signal)
+    if (capture.kind !== 'complete') count(`custody_${capture.kind}`)
+    const row = peerRowOf(core, at, liveOwnedRowsOf([capture]), id)
+    if (row === null) continue
+    count('found')
+    return row
+  }
+  count('no_live_owned_row')
+  return null
+}
