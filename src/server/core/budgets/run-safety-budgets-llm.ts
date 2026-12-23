@@ -326,7 +326,7 @@ export const LLM_POOL_COOLDOWN_WAIT_BOUNDS = Object.freeze({
 
 /**
  * C27 W0B / C64 dual-role: Code Auditor `reasoning` pool ceiling (`bindLiveTurnDriver` -> `ReasoningPoolGovernor`).
- * Only `reasoning` conversations (source audit workers, `modelRoleOf`) ever route to a distinct reasoning profile. The
+ * Only `reasoning` conversations (a turn request with `role: 'reasoning'`) ever route to a distinct reasoning profile. The
  * ceiling is run-constant per conversation: a conversation whose first turn arrives after the run's reasoning spend
  * (an upper bound: all run spend observed while any reasoning turn was in flight) reached this fraction of the run USD
  * budget rides the tactical pool for its whole life; an admitted conversation's turns past the ceiling are refused

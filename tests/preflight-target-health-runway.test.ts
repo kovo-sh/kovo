@@ -49,7 +49,7 @@ const PERSONAS = [
 type Ledger = ReturnType<typeof createSwarmRunLedger>
 
 const sends = (ledger: Ledger, persona: string, statuses: number[]): void => {
-  for (const status of statuses) tallyLedgerSend(ledger, persona, status)
+  for (const status of statuses) tallyLedgerSend(ledger, persona, status, null)
 }
 
 function harness(ledger: Ledger, o: { proves?: number } = {}) {

@@ -298,11 +298,9 @@ function settlementPool(deadlineMs: () => number | null) {
     counter: (n, d = 1) => count(`coding_swarm.${n}`, d),
     failRun: err => assert.fail(String(err)),
   })
-  assert.equal(board.claimArea('w1', 'items'), true)
-  board.recordWorkerLifecycle('w1', { phase: 'spawned', mode: 'verify', area: 'items' })
+  board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'items' })
   pool.launch({
     workerId: 'w1',
-    mode: 'verify',
     area: 'items',
     brief: 'prove items',
     lead: UNANCHORED_LEAD,

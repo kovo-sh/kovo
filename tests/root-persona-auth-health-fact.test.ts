@@ -39,7 +39,7 @@ function sends(
   persona: string,
   statuses: number[],
 ): void {
-  for (const status of statuses) tallyLedgerSend(ledger, persona, status)
+  for (const status of statuses) tallyLedgerSend(ledger, persona, status, null)
 }
 
 function harness(ledger: ReturnType<typeof createSwarmRunLedger>) {

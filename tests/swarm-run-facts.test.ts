@@ -56,7 +56,7 @@ function runtime(confirmed: boolean): { rt: KovoScanRuntime; calls: string[] } {
 describe('SwarmBoard', () => {
   test('readDeltaSince returns only events after the cursor; earlier events never change', () => {
     const board = new SwarmBoard(() => assert.fail('no truncation expected'))
-    board.recordWorkerLifecycle('w1', { phase: 'spawned', mode: 'verify', area: 'repo:src/api' })
+    board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'repo:src/api' })
     board.postNote('w1', 'first note')
     const first = board.readDeltaSince(0)
     assert.equal(first.cursor, 2)
@@ -163,8 +163,8 @@ describe('PassiveRunFactsLedger', () => {
     assert.equal((observed as unknown as { marker: string }).marker, 'kept')
     const board = new SwarmBoard(() => undefined)
     facts.observeBoard(board)
-    board.recordWorkerLifecycle('w1', { phase: 'spawned', mode: 'verify', area: 'a' })
-    board.recordWorkerLifecycle('w2', { phase: 'spawned', mode: 'verify', area: 'b' })
+    board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'a' })
+    board.recordWorkerLifecycle('w2', { phase: 'spawned', area: 'b' })
     await observed.kernel.prove({} as never)
     await observed.kernel.runProofScript!({} as never)
     board.markConfirmed({
@@ -311,8 +311,7 @@ describe('production coding swarm emits the passive host summary', () => {
             usage,
             model: 'mock',
           }
-        if (turn === 0)
-          return tool('spawn_worker', { mode: 'audit', area: 'svc/api', brief: 'read' })
+        if (turn === 0) return tool('spawn_worker', { area: 'svc/api', brief: 'read' })
         const lastTurn = req.messages.slice(req.messages.findLastIndex(m => m.role === 'assistant'))
         if (lastTurn.some(m => (m.content ?? '').includes('sub-worker results not delivered yet')))
           return tool('wait_for_workers', { waitSec: 5 })

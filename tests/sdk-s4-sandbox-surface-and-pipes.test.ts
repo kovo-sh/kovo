@@ -42,7 +42,6 @@ import {
   runMinimalCodingWorker,
   type MinimalSwarmRuntime,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import type { RootWorkerMode } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import { proveReq } from './helpers/prove-render-req.ts'
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 
@@ -72,7 +71,6 @@ interface Step {
 
 /** One worker session: one tool call per turn; returns each call's tool message + `last-run.out` right after it. */
 async function runSteps(
-  mode: RootWorkerMode,
   steps: readonly Step[],
   kernel: Partial<MinimalSwarmRuntime['kernel']>,
 ): Promise<{ outputs: string[]; lastRun: string[] }> {
@@ -135,7 +133,7 @@ async function runSteps(
     surface: { read: () => null },
   }
   await runMinimalCodingWorker({
-    role: { kind: 'child', mode, brief: '' } as const,
+    role: { kind: 'child', brief: '' } as const,
     rt,
     llm,
     board: new SwarmBoard(() => {}),
@@ -182,7 +180,6 @@ describe('S4 last-run.out + exit taxonomy (real worker loop, no workspace)', () 
       error: { name: 'Error', message: 'boom', errorClass: 'script_error' },
     }
     const { outputs, lastRun } = await runSteps(
-      'verify',
       [
         { command: 'kovo-run --json', stdin: "await kovo.http('a', '/v/1')" },
         { command: "kovo-run --json | jq -r '.exchanges[0].status'", stdin: 'return 1' },
@@ -238,7 +235,6 @@ describe('S4 last-run.out + exit taxonomy (real worker loop, no workspace)', () 
   it('audit mode runs the full kovo-run surface: help (exit 0) and an explore round reach the kernel', async () => {
     const scripts: string[] = []
     const { outputs, lastRun } = await runSteps(
-      'audit',
       [
         { command: 'kovo-run --help' },
         { command: 'kovo-run --oracle bola --help' },

@@ -51,12 +51,11 @@ test('the Root prompt carries progress facts (no solo probe workflow); a sub-wor
   )
   assert.ok(prompt.includes(renderRootProgressLegend()))
   assert.ok(prompt.includes('source_modules: <inspected>/<total>'))
-  for (const kind of ['child_audit', 'child_verify'] as const) {
+  for (const kind of ['child_verify'] as const) {
     const child = buildWorkerSystemPrompt(rt, 'http://127.0.0.1:9/', kind)
     assert.equal(child.includes(renderRootProgressLegend()), false, kind)
   }
   const brief = renderRootWorkerBrief('worker-1', {
-    mode: 'verify',
     area: 'area',
     brief: 'verify a concrete boundary',
   })
@@ -68,18 +67,12 @@ test('the Root prompt carries progress facts (no solo probe workflow); a sub-wor
   )
 })
 
-test('regex-free board keeps exclusive leases and renders a lead without parsing it', () => {
+test('regex-free board renders a lead without parsing it and refuses use after dispose', () => {
   const board = new SwarmBoard(() => assert.fail('unexpected truncation'))
-  assert.equal(board.claimArea('w1', 'area'), true)
-  assert.equal(board.claimArea('w2', 'area'), false)
-  board.releaseArea('w2', 'area')
-  assert.equal(board.areaOwner('area'), 'w1')
   assert.equal(board.postLead('w1', 'area-2', 'inspect concrete boundary').kind, 'posted')
   assert.equal(board.readDeltaSince(0).events[0]?.kind, 'note')
-  board.releaseArea('w1', 'area')
-  assert.equal(board.claimArea('w2', 'area'), true)
   board.dispose()
-  assert.throws(() => board.areaOwner('area'))
+  assert.throws(() => board.releaseAttempt('w1'))
 })
 
 test(
@@ -145,12 +138,10 @@ test(
       },
     })
     try {
-      // The Root's orchestrator admits a launch: lease claimed + `spawned` recorded before the pool starts it.
-      assert.equal(board.claimArea('w1', 'area'), true)
-      board.recordWorkerLifecycle('w1', { phase: 'spawned', mode: 'verify', area: 'area' })
+      // The Root's orchestrator admits a launch: `spawned` recorded before the pool starts it.
+      board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'area' })
       pool.launch({
         workerId: 'w1',
-        mode: 'verify',
         area: 'area',
         brief: 'verify',
         lead: UNANCHORED_LEAD,
@@ -316,11 +307,9 @@ test(
     })
     type Facts = { workerId: string; wireHops: number; proves: number; confirmed: number }
     try {
-      assert.equal(board.claimArea('w1', 'items'), true)
-      board.recordWorkerLifecycle('w1', { phase: 'spawned', mode: 'verify', area: 'items' })
+      board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'items' })
       pool.launch({
         workerId: 'w1',
-        mode: 'verify',
         area: 'items',
         brief: 'brief',
         lead: UNANCHORED_LEAD,

@@ -225,7 +225,7 @@ export function parseKovoRunArgv(argv: readonly string[]): KovoRunArgs | string 
 
 /**
  * Zero-egress `kovo-run` argv: registry `--help`, `--prove <oracle> --dry-run` (the host's static preflight +
- * contract listing) and the `--premise` query send zero requests (the audit-worker egress split, `countKovoRun`).
+ * contract listing) and the `--premise` query send zero requests.
  */
 export function isZeroEgressKovoRun(argv: readonly string[]): boolean {
   if (kovoRunHelpOf(argv) !== null) return true

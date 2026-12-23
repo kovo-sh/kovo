@@ -174,7 +174,7 @@ describe('worker explore round: route-observation spill, structural facts, no sc
     }
     const scratchDir = join(fresh(), 'w1')
     await runMinimalCodingWorker({
-      role: { kind: 'child', mode: 'verify', brief: '' } as const,
+      role: { kind: 'child', brief: '' } as const,
       rt,
       llm,
       board: new SwarmBoard(() => {}),

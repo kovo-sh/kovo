@@ -1,6 +1,6 @@
 /**
  * One session of the production coding swarm: the run's Universal Root Agent (Turn 0, control tools, non-terminal
- * narration) or a Root-spawned area-leased sub-worker (`root-session.ts` binds the role). The host serves `kovo-run`
+ * narration) or a Root-spawned sub-worker (`root-session.ts` binds the role). The host serves `kovo-run`
  * through the broker and confirmation kernel and `kovo-board` through the run's one `SwarmBoard`. Every session opens
  * with the run-constant `buildWorkerSystemPrompt()` prefix, the run-shared plane facts (`/kovo-shared`) and its brief.
  * Other commands run in the session's own workspace container (scratch at `/kovo-scratch`), else the run sandbox, with a
@@ -35,7 +35,7 @@ import { leadRouteOf, renderSwarmBoardEvent } from './swarm-board.ts'
 import type { SwarmBoard, SwarmBoardEvent } from './swarm-board.ts'
 import * as role from './root-session.ts'
 import { PREFIX_CACHE_HIT_TURNS_COUNTER } from './types.ts'
-import { buildWorkerSystemPrompt, modelRoleOf, sessionKindOf } from './swarm-prompt-doctrine.ts'
+import { buildWorkerSystemPrompt, sessionKindOf } from './swarm-prompt-doctrine.ts'
 import { emptySendTally, tallyLedgerSend } from './swarm-floor.ts'
 import type { SwarmFloorLedger, SwarmFloorPersona } from './swarm-floor.ts'
 import {
@@ -126,7 +126,6 @@ export function createSwarmRunLedger(): SwarmRunLedger {
   return {
     ...emptySendTally(),
     turns: 0,
-    ok2xxOps: new Set(),
     confirmedByOracle: {},
     shell,
   }
@@ -173,7 +172,7 @@ export interface MinimalWorkerOptions {
   readonly contextWindow: number
   /** Registered window-scaled in-context bound for one tool result (`resolveToolOutputMaxBytes`). */
   readonly toolOutputMaxBytes: number
-  /** Root (control tools, non-terminal narration) or a Root-spawned child (`audit` | `verify`) with its brief. */
+  /** Root (control tools, non-terminal narration) or a Root-spawned child with its brief. */
   readonly role: role.SwarmSessionRole
   /** Run USD budget + absolute deadline (epoch ms): when either is bound, each turn appends a host progress line. */
   readonly budgetUsd?: number
@@ -198,7 +197,7 @@ export interface MinimalWorkerResult {
 
 type ToolOutput = CodingSwarmToolOutput
 
-/** One area-leased worker; its conversation (append-only, checkpoint resets) is its `WorkerSession`. */
+/** One worker; its conversation (append-only, checkpoint resets) is its `WorkerSession`. */
 class MinimalCodingWorker {
   private readonly confirmed: MinimalConfirmation[] = []
   private readonly outputsDir: string
@@ -311,7 +310,6 @@ class MinimalCodingWorker {
           messages: session.snapshot(),
           tools: role.sessionTools(this.o.role),
           toolChoice: 'auto',
-          modelRole: modelRoleOf(sessionKindOf(this.o.role)), // pure of the readonly role: immutable per worker
           conversation: { id: session.conversationId(), turn: session.sessionTurns },
           signal,
         })
@@ -519,7 +517,7 @@ class MinimalCodingWorker {
   private async kovoRun(argv: string[], stdin: string | undefined, origin: KovoRunOrigin) {
     const help = this.refuseAfterStop('kovo-run') ?? kovoRunHelpOf(argv) // zero-LLM help: no round/egress
     if (help !== null) return help
-    role.countKovoRun(this.o.role, this.swarmCounter, argv)
+    role.countKovoRun(this.o.role, this.swarmCounter)
     const args = parseKovoRunArgv(argv)
     if (typeof args === 'string') {
       this.counter('tool.invalid_args')
@@ -625,17 +623,13 @@ class MinimalCodingWorker {
     const { ledger, target } = this.o
     const targetOrigin = new URL(target).origin
     for (const ex of exchanges) {
-      const ok = tallyLedgerSend(ledger, ex.persona, ex.status)
-      let url: URL
-      try {
-        url = new URL(ex.path, target)
-      } catch {
-        this.counter('kovo_run.unparsable_exchange_path')
-        continue
-      }
-      const where = url.origin === targetOrigin ? '' : url.origin
-      const method = ex.method.toUpperCase()
-      if (ok) ledger.ok2xxOps.add(`${method} ${where}${url.pathname}`)
+      let op: string | null = null
+      if (URL.canParse(ex.path, target)) {
+        const url = new URL(ex.path, target)
+        const where = url.origin === targetOrigin ? '' : url.origin
+        op = `${ex.method.toUpperCase()} ${where}${url.pathname}`
+      } else this.counter('kovo_run.unparsable_exchange_path')
+      tallyLedgerSend(ledger, ex.persona, ex.status, op)
     }
   }
 

@@ -105,7 +105,6 @@ import {
   FINISH_SCAN_PI_TOOL,
   MESSAGE_WORKER_PI_TOOL,
   ROOT_TERMINAL_DISPOSITIONS,
-  ROOT_WORKER_MODES,
 } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import {
   renderRootBrief,
@@ -188,7 +187,6 @@ const promptRuntime: WorkerPromptRuntime = {
 }
 const sessionKinds = [
   'root',
-  'child_audit',
   'child_verify',
 ] as const satisfies readonly SwarmSessionKind[]
 const workerPrompt = (kind: SwarmSessionKind) =>
@@ -206,7 +204,6 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
         ? ROOT_SESSION_TOOLS
         : sessionTools({
             kind: 'child',
-            mode: kind === 'child_audit' ? 'audit' : 'verify',
             brief: '',
           })
     const opening = [
@@ -286,9 +283,7 @@ test('rendered prompts, docs and tool schemas only reference mounted paths and v
   const sources = [
     ...sessionKinds.map(workerPrompt),
     rootBrief,
-    ...(['audit', 'verify'] as const).map(mode =>
-      renderRootWorkerBrief('fixture', { mode, area: 'src', brief: 'Review the assigned area.' }),
-    ),
+    renderRootWorkerBrief('fixture', { area: 'src', brief: 'Review the assigned area.' }),
     ...ROOT_SESSION_TOOLS.map(t => t.function.description),
     ...ROOT_SESSION_TOOLS.map(t => JSON.stringify(t.function.parameters)),
     renderKovoSdkDts(),
@@ -422,7 +417,6 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
   }
   const expected = {
     root: 'a4e9bb0705bd91c2ffdf358814aae1cabae9b0f21d38fad2fb49af5a7e58f50f',
-    child_audit: '54d5bfefe1a20637aed51a3c22d5844a7a1c3d18a91e98b3f46844f4125fa19b',
     child_verify: '3d40dd799055fe4083511a29b1bdfe5c9d869821eb03c5c8acac518a3d0d22d1',
   }
   const split = (prompt: string) => {
@@ -444,10 +438,10 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     assert.equal(sha256(head), expected[kind], kind)
     assert.equal(workerPrompt(kind), workerPrompt(kind), kind)
   }
-  // Every live session role routes to its own head: each Root-spawn mode owns exactly one child kind.
+  // Every live session role routes to its own head: every Root-spawned child shares one.
   const routed = [
     sessionKindOf({ kind: 'root', orchestrator: {} as never, brief: '' }),
-    ...ROOT_WORKER_MODES.map(mode => sessionKindOf({ kind: 'child', mode, brief: '' })),
+    sessionKindOf({ kind: 'child', brief: '' }),
   ]
   assert.deepEqual([...routed].sort(), [...sessionKinds].sort())
 })

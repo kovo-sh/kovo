@@ -374,7 +374,7 @@ describe('worker: every kovo.diff reading renders raw facts; the host never runs
     const scratchDir = join(mkdtempSync(join(tmpdir(), 'auto-settle-')), 'w1')
     dirs.push(scratchDir)
     await runMinimalCodingWorker({
-      role: { kind: 'child', mode: 'verify', brief: '' } as const,
+      role: { kind: 'child', brief: '' } as const,
       rt,
       llm,
       board: new SwarmBoard(() => {}),

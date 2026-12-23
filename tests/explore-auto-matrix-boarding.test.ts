@@ -150,7 +150,7 @@ describe('kovo-run explore: confirmed auto-matrix receipts board like a --prove 
     const scratchDir = join(mkdtempSync(join(tmpdir(), 'kovo-am-boarding-')), 'w1')
     dirs.push(scratchDir)
     const result = await runMinimalCodingWorker({
-      role: { kind: 'child', mode: 'verify', brief: '' } as const,
+      role: { kind: 'child', brief: '' } as const,
       rt,
       llm,
       board,

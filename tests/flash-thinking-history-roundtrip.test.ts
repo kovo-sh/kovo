@@ -176,7 +176,7 @@ describe('multi-turn worker history -> responses wire body', () => {
     )
     const root = tempDir('flash-thinking-worker-')
     const r = await runMinimalCodingWorker({
-      role: { kind: 'child', mode: 'verify', brief: '' } as const,
+      role: { kind: 'child', brief: '' } as const,
       rt: workerRuntime(),
       llm,
       board: new SwarmBoard(() => {}),
@@ -309,7 +309,7 @@ describe('WorkerSession overflow accounting', () => {
         sessionId: 'run:w1',
         scratchDir,
         contextWindow: 10_000,
-        role: { kind: 'child', mode: 'audit', brief: 'BRIEF' },
+        role: { kind: 'child', brief: 'BRIEF' },
       },
       scratch: new WorkerScratch(scratchDir, undefined),
       systemPrompt: 'SYSTEM',

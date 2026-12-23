@@ -11,7 +11,6 @@
  *     assistant prose, the clipped thinking (durable transcript) + verbatim reasoning blocks (replayed history) and the
  *     provider-reported usage of the served request;
  *   - a request without a worker conversation (one-shot callers) is served on an auto-minted ephemeral branch;
- *   - a `reasoning` model role -> the driver's `role: 'reasoning'` on every turn of that conversation (immutable);
  *   - an unserved turn (the driver refused it: budget, deadline, abort) -> `SwarmTurnRefusedError`, so the worker
  *     stops with `budget` instead of reading an empty turn as "area exhausted";
  *   - an upstream provider failure every pool profile hit -> the driver's typed `ProviderFailureError` (HTTP status +
@@ -158,9 +157,6 @@ export function createSeamLlmPort(
         messages: toContextMessages(req.messages),
         toolNames: (req.tools ?? []).map(t => t.function.name),
         expand: false,
-        // The conversation's immutable model role: a `reasoning` worker asks for the reasoning pool on every turn (the
-        // live seam binds it per run); a `default` turn carries no role, byte-identical to the tactical request.
-        ...(req.modelRole === 'reasoning' ? { role: 'reasoning' as const } : {}),
         // The caller's stop signal cancels the in-flight provider stream (the driver settles it as a refused turn).
         ...(req.signal ? { signal: req.signal } : {}),
       }

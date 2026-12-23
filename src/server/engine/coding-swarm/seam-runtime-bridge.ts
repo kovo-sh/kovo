@@ -427,12 +427,11 @@ export function buildCodingSwarmRuntimeFromSeam(
   const personas = resolvePersonas(seam)
   const transcript = createSeamTranscript(st, openSeamTranscriptWriter(seam, run.id))
   const coverage = bindSeamCoverage(st, contract, personas.summaries)
-  // Host-isolation M3: each hop's persona tenant is counted against its caller's tenant lane.
-  const personaTenants = new Map(personas.prove.map(p => [p.id, p.tenant] as const))
+  const personaIds = new Set(personas.prove.map(p => p.id))
   const hopTap = createRouteHopTap(st.bump)
   const { send, proveSend } = createSeamSend(
     st,
-    personaTenants,
+    personaIds,
     (exchange, hop) => {
       coverage.observeExchange(exchange)
       if (hop !== null) hopTap.record(hop)

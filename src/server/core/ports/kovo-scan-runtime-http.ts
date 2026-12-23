@@ -169,14 +169,12 @@ export type RuntimeRoundCaller =
       readonly kind: 'swarm_worker'
       readonly workerId: string
       readonly signal: AbortSignal
-      /** Host-isolation M3: the disjoint tenant pair this worker holds while it runs (`seam-worker-identity.ts`). */
-      readonly lane: WorkerTenantLane
       /** The host sink for this worker's typed shared-explore write refusals (one open board obligation each). */
       readonly refusedWrites: RefusedWriteSink
     }
   /**
    * W5-5: the Root agent's own session (one per outer wave). It sends under the run-session assignment and run signal
-   * (no tenant lane), but its shared-explore write refusals reach the board through `refusedWrites` like a worker's.
+   * but its shared-explore write refusals reach the board through `refusedWrites` like a worker's.
    */
   | {
       readonly kind: 'root_agent'
@@ -192,22 +190,6 @@ export type RuntimeRoundCaller =
       readonly leadId: string
       readonly signal: AbortSignal
     }
-
-/**
- * Host-isolation M3: one swarm worker's tenant lane. `tenant_pair` = a disjoint pair of the operator-configured roster
- * tenants (`laneIndex` of `laneCount` = floor(tenants / 2)), held by no running sibling; `shared_fallback` = no such
- * pair for this worker: `no_tenant_pair` (the roster has no two disjoint pairs, i.e. < 4 tenants: a lone pair is never
- * partitioned) or `lanes_exhausted` (every pair is held by a running sibling). The lane count derives from the roster
- * alone (no worker-count cap): overflow degrades to shared.
- */
-export type WorkerTenantLane =
-  | {
-      readonly kind: 'tenant_pair'
-      readonly laneIndex: number
-      readonly laneCount: number
-      readonly tenants: readonly [string, string]
-    }
-  | { readonly kind: 'shared_fallback'; readonly reason: 'no_tenant_pair' | 'lanes_exhausted' }
 
 export const RUN_SESSION_CALLER: RuntimeRoundCaller = Object.freeze({ kind: 'run_session' })
 export const HOST_PROBE_CALLER: RuntimeRoundCaller = Object.freeze({ kind: 'host_probe' })

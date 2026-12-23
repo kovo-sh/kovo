@@ -10,8 +10,8 @@
  *   E3  state plane -> round quiesce: a proof round's lease holds the whole plane domain (both origins), so a sibling's
  *       foreign write on the OTHER origin parks until round end.
  *   E4  tight window end: a foreign write before the LAST verdict control is counted and the untouched kernel rejects.
- *   E5  worker identity lane: a swarm worker's Round 0 explore and Round 1-2 proof hops ride the real seam send, which
- *       counts each hop against its lane (`lane.hop.in_lane`).
+ *   E5  worker identity: a swarm worker's Round 0 explore and Round 1-2 proof hops ride the real seam send, which
+ *       stamps each hop with that worker's caller.
  *
  * Clean twins (no foreign write, a lease-held window) never reject: 0 FP.
  */
@@ -33,10 +33,7 @@ import {
   createSeamSend,
   resolvePersonas,
 } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
-import {
-  createTenantLanePool,
-  withWorkerIdentity,
-} from '../src/server/engine/coding-swarm/seam-worker-identity.ts'
+import { withWorkerIdentity } from '../src/server/engine/coding-swarm/seam-worker-identity.ts'
 import { swarmFloorPersonasOf } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
@@ -303,10 +300,10 @@ describe('M2: multi-origin shared-store quiesce, tight window end', () => {
   })
 })
 
-describe('M3: worker identity lanes across Rounds 0-2 on the real seam send', () => {
-  it('E5: Round 0 explore and Round 1-2 proof hops count in-lane on the seam send', async () => {
-    const { summaries, prove } = resolvePersonas(seamOf(GRANT))
-    const personaTenants = new Map(prove.map(p => [p.id, p.tenant]))
+describe('M3: worker identity across Rounds 0-2 on the real seam send', () => {
+  it('E5: Round 0 explore and Round 1-2 proof hops carry the worker caller on the seam send', async () => {
+    const { prove } = resolvePersonas(seamOf(GRANT))
+    const personaIds = new Set(prove.map(p => p.id))
     const counters = new Map<string, number>()
     const wired: V9EngineHttpRequest[] = []
     let seq = 0
@@ -320,7 +317,7 @@ describe('M3: worker identity lanes across Rounds 0-2 on the real seam send', ()
       createTestExecutionSeam({ v9Transport: transport }),
       counters,
     )
-    const { send } = createSeamSend(st, personaTenants, () => {}, transport)
+    const { send } = createSeamSend(st, personaIds, () => {}, transport)
     const hop = (persona: string, caller: RuntimeHttpRequest['caller']) =>
       send(persona, { method: 'GET', url: `${A}/rows`, caller })
     const rt = {
@@ -337,21 +334,17 @@ describe('M3: worker identity lanes across Rounds 0-2 on the real seam send', ()
         },
       },
     } as unknown as MinimalSwarmRuntime
-    const pool = createTenantLanePool(summaries)
-    const lane = pool.acquire()
-    assert.deepEqual(lane.kind === 'tenant_pair' && lane.tenants, ['tenant-a', 'tenant-b'])
-    const worker = withWorkerIdentity(rt, 'w1', new AbortController().signal, lane, {
+    const worker = withWorkerIdentity(rt, 'w1', new AbortController().signal, {
       refusedWrite: () => {},
     })
     await worker.kernel.runExploreScript!({} as KernelExploreInput)
     await worker.kernel.runProofScript({} as ProofScriptInput)
     await worker.broker.send('a-user', { method: 'GET', url: `${B}/rows` })
-    assert.equal(counters.get('lane.hop.in_lane'), 3)
-    assert.equal(counters.get('lane.hop.foreign_tenant'), 1)
-    assert.equal(counters.get('lane.hop.unlaned') ?? 0, 0)
-    assert.ok(wired.every(w => w.caller?.kind === 'swarm_worker'))
-    pool.release(lane)
-    edges.E5 += counters.get('lane.hop.in_lane') ?? 0
+    const stamped = wired.filter(
+      w => w.caller?.kind === 'swarm_worker' && w.caller.workerId === 'w1',
+    )
+    assert.deepEqual([wired.length, stamped.length], [4, 4])
+    edges.E5 += stamped.length
   })
 })
 

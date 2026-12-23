@@ -7,15 +7,15 @@
  *   - tools: the Root's list is `bash` + the run-constant Root control tools (`spawn_worker` stays offered even when
  *     `max_children === 0`: KV-prefix invariance); a child gets exactly `[bash]`;
  *   - board delivery: the Root reads every foreign board event; a child reads its O(N) scoped view
- *     (`SwarmBoard.readScopedDeltaFor`: confirmations, notes addressed to it, overlapping-lease lifecycle), counted as
+ *     (`SwarmBoard.readScopedDeltaFor`: confirmations, notes addressed to it, overlapping-area lifecycle), counted as
  *     `coding_swarm.board.scoped_delivery`;
  *   - control dispatch: Root control calls go to the run's `RootOrchestrator`; `spawn_worker` / `message_worker` /
  *     `stop_worker` are concurrent (several spawns in one turn fan out together), `wait_for_workers` / `finish_scan`
  *     stay ordered barriers; an accepted `finish_scan` ends the Root session (in-flight sub-workers are drained by the engine);
  *   - read boundary: `acknowledgeRoleDeliveries` tells the Root's orchestrator a turn was served with every earlier
  *     `wait_for_workers` delivery in context (an unread one holds `finish_scan`);
- *   - `kovo-run`: every session runs the full Script API (an `audit` child is no longer egress-blocked); the Root's own
- *     rounds count `coding_swarm.root.direct_kovo_run`, an audit child's split zero-egress vs egress;
+ *   - `kovo-run`: every session runs the full Script API; the Root's own rounds count
+ *     `coding_swarm.root.direct_kovo_run`;
  *   - narration: a tool-less Root reply is NEVER terminal (one `[host notice]` fact line is appended); a child's
  *     prose-only reply ends its session;
  *   - host facts: every Root `[host progress]` line carries the raw `active_children` / `max_children` /
@@ -29,11 +29,9 @@ import {
   SPAWN_WORKER_PI_TOOL,
   STOP_WORKER_PI_TOOL,
   WAIT_FOR_WORKERS_PI_TOOL,
-  type RootWorkerMode,
 } from './coordinator-tool-surface.ts'
 import type { RootOrchestrator } from './root-orchestration.ts'
 import { renderRootFooterDelta, type RootFooterDeltaState } from './root-finish-telemetry.ts'
-import { isZeroEgressKovoRun } from './kovo-run-render.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { SwarmBoard, SwarmBoardDelta } from './swarm-board.ts'
 import type { SwarmLlmToolCall, SwarmLlmToolDef } from './swarm-llm-types.ts'
@@ -54,7 +52,6 @@ export type SwarmSessionRole =
     }
   | {
       readonly kind: 'child'
-      readonly mode: RootWorkerMode
       /** The full, untruncated Root brief (`renderRootWorkerBrief`), closing its opening facts. */
       readonly brief: string
     }
@@ -121,7 +118,8 @@ export function unseenBoardEvents(
 
 /**
  * Root control scheduling: `spawn_worker` / `message_worker` / `stop_worker` settle synchronously inside the
- * orchestrator (slot check, lease claim and launch / board post / child abort run without an await, ids assigned in call-index order), so a turn's spawns fan
+ * orchestrator (slot check, attempt-slot claim and launch / board post / child abort run without an await,
+ * ids assigned in call-index order), so a turn's spawns fan
  * out together; `wait_for_workers` and `finish_scan` are ordered barriers (one at its index). An unknown name settles
  * as the orchestrator's usage error (ordered). Every non-control call keeps the bash scheduling.
  */
@@ -172,37 +170,9 @@ export async function dispatchRootControl(
   }
 }
 
-/**
- * `kovo-run` telemetry (never a refusal: every session, `audit` children included, runs the full Script API): the
- * Root's own runs count `root.direct_kovo_run`; an audit child's runs count whether they could reach the target
- * (`worker.audit_kovo_run_egress`) or send zero requests (`--help`, `--prove <oracle> --dry-run`, `--premise`).
- */
-export function countKovoRun(
-  role: SwarmSessionRole,
-  counter: SwarmCounter,
-  argv: readonly string[],
-): void {
-  switch (role.kind) {
-    case 'root':
-      counter('root.direct_kovo_run')
-      return
-    case 'child':
-      switch (role.mode) {
-        case 'audit':
-          counter(
-            isZeroEgressKovoRun(argv)
-              ? 'worker.audit_kovo_run_zero_egress'
-              : 'worker.audit_kovo_run_egress',
-          )
-          return
-        case 'verify':
-          return
-        default:
-          return assertNever(role.mode, 'RootWorkerMode')
-      }
-    default:
-      return assertNever(role, 'SwarmSessionRole')
-  }
+/** `kovo-run` telemetry (never a refusal): the Root's own runs count `root.direct_kovo_run`. */
+export function countKovoRun(role: SwarmSessionRole, counter: SwarmCounter): void {
+  if (role.kind === 'root') counter('root.direct_kovo_run')
 }
 
 /** A turn was served with every earlier tool result in context: the Root's orchestrator marks each delivery read. */

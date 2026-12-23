@@ -185,7 +185,7 @@ function session() {
       sessionId: 'run:w1',
       scratchDir,
       contextWindow: 10_000,
-      role: { kind: 'child', mode: 'audit', brief: 'BRIEF' },
+      role: { kind: 'child', brief: 'BRIEF' },
     },
     scratch: new WorkerScratch(scratchDir, undefined),
     systemPrompt: 'SYSTEM',

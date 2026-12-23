@@ -13,10 +13,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import {
-  COORDINATOR_SWARM_TOOLS,
-  SWARM_LENSES,
-} from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
+import { COORDINATOR_SWARM_TOOLS } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import {
   renderRootBrief,
   renderRootWorkerBrief,
@@ -216,13 +213,13 @@ describe('check 1: every coding-swarm tool accepts JSON null for omitted optiona
     assert.deepEqual(waits, [undefined])
   })
 
-  it('spawn_worker with mode null spawns the default verify worker', async () => {
+  it('spawn_worker with null optional args spawns a plain worker', async () => {
     const { root } = rootHarness()
     const out = await root.dispatch(
-      call('spawn_worker', { mode: null, area: 'src/a', brief: 'b', lens: null, lead: null }),
+      call('spawn_worker', { area: 'src/a', brief: 'b', lead: null, attempt: null }),
     )
     assert.equal(out.kind, 'output')
-    assert.match(out.kind === 'output' ? out.text : '', /^spawned w1 mode=verify /)
+    assert.match(out.kind === 'output' ? out.text : '', /^spawned w1 area=/)
   })
 })
 
@@ -231,7 +228,7 @@ describe('check 1: every coding-swarm tool accepts JSON null for omitted optiona
 // ---------------------------------------------------------------------------------------------------------------
 
 const TARGET = 'http://app.test'
-const SESSION_KINDS: readonly SwarmSessionKind[] = ['root', 'child_audit', 'child_verify']
+const SESSION_KINDS: readonly SwarmSessionKind[] = ['root', 'child_verify']
 
 function promptRuntime(repo: boolean) {
   return {
@@ -270,14 +267,11 @@ function renderedPromptSurfaces(): Readonly<Record<string, string>> {
       maxChildren: 4,
       wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
     })
-  for (const mode of ['audit', 'verify'] as const)
-    out[`worker-brief:${mode}`] = renderRootWorkerBrief('w1', { mode, area: 'src', brief: 'b' })
-  for (const lens of SWARM_LENSES)
-    out[`focus:${lens}`] = renderWorkerFocusLines({
-      lens,
-      attempt: { group: 'g', slot: 1, k: 2 },
-      leadLine: null,
-    }).join('\n')
+  out['worker-brief'] = renderRootWorkerBrief('w1', { area: 'src', brief: 'b' })
+  out.focus = renderWorkerFocusLines({
+    attempt: { group: 'g', slot: 1, k: 2 },
+    leadLine: null,
+  }).join('\n')
   return out
 }
 

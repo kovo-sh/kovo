@@ -2,9 +2,7 @@
  * Flash Conversion S4 (`FCJ-DISPATCH-3: a + b + c + d`) (< 5s):
  *   (a) a `finish_scan` refused for running sub-workers names the live `active_children=N` in its head line;
  *   (b) a `finish_scan` paired in the SAME Root turn with a `wait_for_workers` that delivered new reports / open leads
- *       is held (the model has not read them); the next turn (`acknowledgeRoleDeliveries`) applies it, and an empty wait never holds;
- *   (d) `audit` workers run the full Script API: `kovo-run` is never refused, their head carries the Script API and the
- *       run-facts oracle line, and the false `AUDIT_WORKER_HOST_FACTS` export is gone.
+ *       is held (the model has not read them); the next turn (`acknowledgeRoleDeliveries`) applies it, and an empty wait never holds.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -14,12 +12,7 @@ import {
   type RootToolOutcome,
   type RootWaitDelivery,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
-import {
-  acknowledgeRoleDeliveries,
-  countKovoRun,
-} from '../src/server/engine/coding-swarm/root-session.ts'
-import { CODING_SWARM_PROOF_API_PREAMBLE } from '../src/server/engine/coding-swarm/swarm-floor.ts'
-import * as doctrine from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
+import { acknowledgeRoleDeliveries } from '../src/server/engine/coding-swarm/root-session.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 
 const NOW = 1_000_000
@@ -148,38 +141,5 @@ describe('(b) same-turn wait_for_workers + finish_scan hold', () => {
     )
     h.state.active = 1
     assert.match(textOf(await h.finish()), /\(active_children=1 uncollected_reports=0; /)
-  })
-})
-
-describe('(d) audit workers on the full Script API', () => {
-  it('never refuses an audit kovo-run (explore or prove), counting the egress split', () => {
-    const audit = { kind: 'child', mode: 'audit', brief: '' } as const
-    const counters: string[] = []
-    countKovoRun(audit, n => void counters.push(n), ['--prove', 'bola'])
-    countKovoRun(audit, n => void counters.push(n), ['--help'])
-    assert.deepEqual(counters, [
-      'worker.audit_kovo_run_egress',
-      'worker.audit_kovo_run_zero_egress',
-    ])
-  })
-
-  it('the audit head carries the Script API, safety rules and oracle facts; AUDIT_WORKER_HOST_FACTS is gone', () => {
-    const prompt = doctrine.buildWorkerSystemPrompt(
-      {
-        allowedOrigins: ['http://a.test'],
-        personas: [{ id: 'a', authenticated: true, tenant: 't1', role: 'member' }],
-        repo: null,
-        kernel: { listOracles: () => [] },
-        telemetry: { recordCounter: () => {} },
-      },
-      'http://a.test/',
-      'child_audit',
-    )
-    assert.ok(prompt.startsWith('You are a source audit worker'))
-    assert.ok(prompt.includes(CODING_SWARM_PROOF_API_PREAMBLE))
-    assert.ok(prompt.includes(doctrine.NON_DESTRUCTIVE_SAFETY_RULES))
-    assert.match(prompt, /^Unavailable this run \(kernel\): /m)
-    assert.doesNotMatch(prompt, /egress is disabled|kovo-run calls are refused/)
-    assert.equal('AUDIT_WORKER_HOST_FACTS' in doctrine, false)
   })
 })

@@ -319,9 +319,7 @@ describe('RunStopGate deadline timer + bounded SwarmWorkerPool.drain()', () => {
         return new Promise<SwarmLlmResponse>(() => {}) // a provider call that ignores every abort
       }
       if (turn === 0)
-        return reply('fan out', [
-          ['spawn_worker', { mode: 'verify', area: 'src/api', brief: 'probe' }],
-        ])
+        return reply('fan out', [['spawn_worker', { area: 'src/api', brief: 'probe' }]])
       return reply('wait', [['wait_for_workers', {}]])
     })
     const { rt, counters } = runtime(llm)

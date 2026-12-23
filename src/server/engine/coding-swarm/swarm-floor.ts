@@ -165,28 +165,36 @@ export interface SwarmFloorLedger {
   readonly confirmedByOracle: Record<string, number>
 }
 
-/** A fresh run ledger's send tallies. */
+/** A fresh run ledger's send tallies ({@link tallyLedgerSend} is their one writer). */
 export const emptySendTally = (): Pick<
   SwarmFloorLedger,
-  'sends' | 'sends2xx' | 'sends403' | 'sendsByPersona'
+  'sends' | 'sends2xx' | 'sends403' | 'sendsByPersona' | 'ok2xxOps'
 > => ({
   sends: 0,
   sends2xx: 0,
   sends403: 0,
   sendsByPersona: new Map(),
+  ok2xxOps: new Set(),
 })
 
-/** Fold one brokered send's status into the run ledger's send tallies; true when it was a 2xx. */
+/**
+ * Fold one brokered send into the run ledger's send tallies; true when it was a 2xx, which also records `op` (its
+ * `METHOD /path` key; `null`: a send that names no surface op) in `ok2xxOps`.
+ */
 export function tallyLedgerSend(
   ledger: SwarmFloorLedger,
   persona: string,
   status: number,
+  op: string | null,
 ): boolean {
   ledger.sends += 1
   foldPersonaSend(ledger.sendsByPersona, persona, status)
   if (status === 403) ledger.sends403 += 1
   const ok = is2xx(status)
-  if (ok) ledger.sends2xx += 1
+  if (ok) {
+    ledger.sends2xx += 1
+    if (op !== null) ledger.ok2xxOps.add(op)
+  }
   return ok
 }
 
@@ -447,8 +455,7 @@ export async function runSwarmDeterministicFloor(
         if (res.status === 401) authed401 += 1
       }
       const exchangeId = res.headers[EXCHANGE_ID_HEADER]
-      if (!tallyLedgerSend(ledger, p.id, res.status)) continue
-      ledger.ok2xxOps.add(opId)
+      if (!tallyLedgerSend(ledger, p.id, res.status, opId)) continue
       const bodyHash = createHash('sha256').update(res.body).digest('hex')
       if (!p.authenticated) anonBodyHashes.add(bodyHash)
       if (exchangeId)

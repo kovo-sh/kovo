@@ -173,7 +173,7 @@ describe('createSeamSend: a prove hop forwards its own custody, never a default'
       visited: new Set(),
       bump: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
     }
-    return { wires, sends: createSeamSend(st, new Map(), () => {}, st.seam.v9Transport!) }
+    return { wires, sends: createSeamSend(st, new Set(), () => {}, st.seam.v9Transport!) }
   }
 
   it('stamps exactly the hop custody; the agent shared send is shared_explore', async () => {

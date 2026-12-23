@@ -203,9 +203,8 @@ describe('Root untouched-surface raw facts', () => {
 })
 
 describe('child prose-only reply', () => {
-  it('ends the session of either child mode with no host notice', () => {
-    for (const mode of ['verify', 'audit'] as const)
-      assert.equal(narrationNotice({ kind: 'child', mode, brief: 'probe' }), null, mode)
+  it('ends the session of a child with no host notice', () => {
+    assert.equal(narrationNotice({ kind: 'child', brief: 'probe' }), null)
   })
 
   it('the Turn-0 prompt head is byte-identical and carries no per-session counts', () => {

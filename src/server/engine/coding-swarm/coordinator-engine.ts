@@ -139,7 +139,7 @@ const FLOOR_ID = 'floor'
 const HOST_ID = 'host'
 /** The Root's worker / board / conversation id (its role-meter family: `coordinator`, `coordinator.r<n>`). */
 const ROOT_ID = COORDINATOR_BOARD_ID
-/** The Root's area label: the whole authorized target (it holds no lease; sub-workers lease sub-areas). */
+/** The Root's area label: the whole authorized target (sub-workers take sub-areas). */
 const ROOT_AREA = WHOLE_TARGET_LEASE_AREA
 
 /** The engine result with the measured per-role LLM cost of the run. */

@@ -155,7 +155,7 @@ describe('opening turn: children see the code graph inline, the Root keeps the p
     '# code graph · 3 files · 9 defs · 0 parse-error files\nexamples    kovo-graph subclasses View\n'
   writeFileSync(join(planeDir, CODE_GRAPH_SUMMARY_FILE), summary)
   const plane = { hostDir: planeDir, mountedAt: '/kovo-shared' }
-  const turn = (kind: 'root' | 'child_audit' | 'child_verify'): string =>
+  const turn = (kind: 'root' | 'child_verify'): string =>
     renderOpeningTurn(
       {
         area: 'a',
@@ -169,8 +169,8 @@ describe('opening turn: children see the code graph inline, the Root keeps the p
       [],
     )
 
-  it('child_audit / child_verify open with the turn-1 kovo-graph imperative above the inline code-graph.md', () => {
-    for (const kind of ['child_audit', 'child_verify'] as const) {
+  it('child_verify opens with the turn-1 kovo-graph imperative above the inline code-graph.md', () => {
+    for (const kind of ['child_verify'] as const) {
       const text = turn(kind)
       const header =
         'Code graph READY (inline below — do NOT cat code-graph.md). Start THIS turn by running 1-2 `kovo-graph` ' +
@@ -213,7 +213,7 @@ describe('tool surface and run facts name kovo-graph', () => {
       kernel: { listOracles: () => [] },
       telemetry: { recordCounter: () => {} },
     })
-    for (const kind of ['root', 'child_audit', 'child_verify'] as const) {
+    for (const kind of ['root', 'child_verify'] as const) {
       const wb = buildWorkerSystemPrompt(runtime(true), 'http://127.0.0.1:9', kind)
       const bb = buildWorkerSystemPrompt(runtime(false), 'http://127.0.0.1:9', kind)
       const [head, facts = ''] = wb.split('Run facts:')

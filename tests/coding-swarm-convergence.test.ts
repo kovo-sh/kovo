@@ -242,11 +242,8 @@ describe('coding swarm KV-cache prefix invariant (codingSwarmEngine, Universal R
       if (id === ROOT) {
         if (turn === 0)
           return reply('', [
-            [
-              'spawn_worker',
-              { mode: 'verify', area: 'src/items', brief: 'cross-tenant item reads' },
-            ],
-            ['spawn_worker', { mode: 'verify', area: 'src/billing', brief: 'invoice reads' }],
+            ['spawn_worker', { area: 'src/items', brief: 'cross-tenant item reads' }],
+            ['spawn_worker', { area: 'src/billing', brief: 'invoice reads' }],
           ])
         if (turn === 1) {
           // Steer only once w2's first turn is in flight, so the note lands at its NEXT turn boundary.

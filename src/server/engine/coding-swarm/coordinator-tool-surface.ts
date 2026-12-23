@@ -17,34 +17,6 @@
 import type { Tool } from '@earendil-works/pi-ai'
 import type { TerminalDisposition } from '../../core/ports/kovo-scan-runtime.ts'
 
-/**
- * Sub-worker modes, both on the full Script API (`kovo-run` probes and proves through the broker): `verify` works a
- * leased area probe-first; `audit` is the lease-free source-first lane that posts leads (`FCJ-DISPATCH-3`).
- */
-export type RootWorkerMode = 'audit' | 'verify'
-
-export const ROOT_WORKER_MODES: readonly RootWorkerMode[] = ['audit', 'verify']
-
-/**
- * The mode an omitted `spawn_worker.mode` resolves to: `verify` (full source + live probes + kernel prove), so leads a
- * worker finds are never stranded unprobed by default. `audit` is a lease-free, source-first white-box worker whose
- * board leads verify workers prove.
- */
-export const DEFAULT_ROOT_WORKER_MODE: RootWorkerMode = 'verify'
-
-/** Orthogonal verification lenses a sub-worker can be focused on (its fixed paragraph rides its opening brief). */
-export type SwarmLens = 'cross_tenant' | 'vertical_role' | 'state_mutation' | 'browser_client'
-
-export const SWARM_LENSES: readonly SwarmLens[] = [
-  'cross_tenant',
-  'vertical_role',
-  'state_mutation',
-  'browser_client',
-]
-
-/** A verify lease's lens component: an omitted `spawn_worker.lens` leases the `general` lane. */
-export type LeaseLens = SwarmLens | 'general'
-
 /** Every `TerminalDisposition`, in schema order. */
 export const ROOT_TERMINAL_DISPOSITIONS: readonly TerminalDisposition[] = [
   'verified',
@@ -54,17 +26,16 @@ export const ROOT_TERMINAL_DISPOSITIONS: readonly TerminalDisposition[] = [
 ]
 
 /**
- * `spawn_worker`: launch one sub-worker on a path-prefix area (refused with raw host facts when no slot is free). The
- * schema offers no lens and no audit-vs-verify mode (DJBLH S2a: no forced lens or lane split); `root-orchestration.ts`
- * still parses both when a caller sends them.
+ * `spawn_worker`: launch one sub-worker on a path-prefix area (refused with raw host facts when no slot is free;
+ * areas may overlap). The schema offers no lens and no worker mode (DJBLH S2a: the model decides the split).
  */
 export const SPAWN_WORKER_PI_TOOL: Tool = {
   name: 'spawn_worker',
   description:
     'Launch one parallel sub-worker on an independent area while you investigate another (idle slots = spare wall). It reads ' +
-    'source, probes the live target with kovo-run and proves findings through the kernel, like you. Its area is a ' +
-    'path-prefix lease: one overlapping a running worker area is refused unless it is another slot of the same ' +
-    'attempt group; when one attempt of a group confirms, the host posts that fact to its running siblings and you. ' +
+    'source, probes the live target with kovo-run and proves findings through the kernel, like you. Areas of ' +
+    'running workers may overlap. When one attempt of a group confirms, the host posts that fact to its running ' +
+    'siblings and you. ' +
     'Refused with raw host facts (never an error) when every sub-worker slot is busy or the run grants none. ' +
     'Brief one focused hypothesis: the worker reads the handler, probes its exact HTTP verb with kovo-run and ' +
     'settles each differential with a kovo.prove script (plain `kovo-run`, no flag).',
@@ -73,7 +44,7 @@ export const SPAWN_WORKER_PI_TOOL: Tool = {
     properties: {
       area: {
         type: 'string',
-        description: 'Repo-relative path prefix or short label the worker covers (its lease).',
+        description: 'Repo-relative path prefix or short label the worker covers.',
       },
       brief: {
         type: 'string',
@@ -83,9 +54,7 @@ export const SPAWN_WORKER_PI_TOOL: Tool = {
       },
       lead: {
         type: 'integer',
-        description:
-          'Optional board seq of a kovo-board lead (#N) the worker follows up: any area for a lead that ' +
-          'names a route, else one overlapping the lead area.',
+        description: 'Optional board seq of a kovo-board lead (#N) the worker follows up.',
       },
       attempt: {
         type: 'object',
@@ -158,8 +127,8 @@ export const MESSAGE_WORKER_PI_TOOL: Tool = {
 export const STOP_WORKER_PI_TOOL: Tool = {
   name: 'stop_worker',
   description:
-    'Cancel one running worker (e.g. a stuck or off-track one): its in-flight turn is aborted, it settles, its area ' +
-    'lease frees, and its report arrives through wait_for_workers. Other workers and the scan keep running. ' +
+    'Cancel one running worker (e.g. a stuck or off-track one): its in-flight turn is aborted, it settles, its ' +
+    'slot frees, and its report arrives through wait_for_workers. Other workers and the scan keep running. ' +
     'Before cancelling, read its raw counters in wait_for_workers (status, turns, wireHops, proves, confirmed, ' +
     'elapsedSec): a worker still taking turns may be mid prove. The host enforces the wall deadline, so never stop a worker just to wrap up. ' +
     'Refused with host facts when the worker is no longer running.',

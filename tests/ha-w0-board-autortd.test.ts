@@ -183,7 +183,7 @@ describe('worker: auto refused-then-done receipts board like a --prove confirmat
     const scratchDir = join(mkdtempSync(join(tmpdir(), 'ha-w0-autortd-')), 'w1')
     dirs.push(scratchDir)
     const result = await runMinimalCodingWorker({
-      role: { kind: 'child', mode: 'verify', brief: '' } as const,
+      role: { kind: 'child', brief: '' } as const,
       rt: facts.observeRuntime(workerRuntime(llm)),
       llm,
       board,

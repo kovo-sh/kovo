@@ -10,17 +10,16 @@
  *     staged report doc; on a dev-only
  *     `--focus-endpoint` run 1 line naming the operator endpoints to explore and verify first.
  *   - `renderRootWorkerBrief()` — the FULL, untruncated brief a Root-spawned sub-worker reads before its first turn
- *     (both modes run the full Script API: `audit` source-first, `verify` probe-first). Briefs carry only the assignment: the
- *     goal and workflow line already sit in the worker system prompt. A `spawn_worker` lens / attempt / lead focus
- *     (`renderWorkerFocusLines`) opens that brief, never the system prompt: every lens shares ONE byte-identical
- *     `child_verify` head (KV prefix).
+ *     (full Script API). Briefs carry only the assignment: the
+ *     goal and workflow line already sit in the worker system prompt. A `spawn_worker` attempt / lead focus
+ *     (`renderWorkerFocusLines`) opens that brief, never the system prompt: every child shares ONE byte-identical head
+ *     (KV prefix).
  *   - `renderNarrationOnlyNotice()` — the ONE raw `[host notice]` fact line a tool-less Root turn appends (a narration
  *     turn is never a finish; only `finish_scan`, the turn gate, the deadline / abort or a provider failure end it).
  *
  * Zero framework hints, zero ranked probe-class checklists and no tenancy-only bias: the model decides from the facts.
  */
 import { assertNever, type TargetMode } from './seam-contracts.ts'
-import type { RootWorkerMode, SwarmLens } from './coordinator-tool-surface.ts'
 import { STRUCTURAL_INDEX_DOC } from '../../discovery/stage1-structural-index.ts'
 
 function targetModeLine(mode: TargetMode): string {
@@ -94,7 +93,7 @@ function planePointersLine(mode: TargetMode): string {
   )
 }
 
-/** The Root's assignment: one reviewer of the whole target that may delegate leased areas to sub-workers. */
+/** The Root's assignment: one reviewer of the whole target that may delegate areas to sub-workers. */
 export function renderRootBrief(f: RootBriefFacts): string {
   return [
     `[root brief] You are the Root on ${f.target} and own the full loop: read source, explore the live ` +
@@ -119,56 +118,27 @@ export function renderRootBrief(f: RootBriefFacts): string {
 /** The full brief a Root-spawned sub-worker reads before its first turn (never cut at the board entry ceiling). */
 export function renderRootWorkerBrief(
   workerId: string,
-  spec: { readonly mode: RootWorkerMode; readonly area: string; readonly brief: string },
+  spec: { readonly area: string; readonly brief: string },
 ): string {
-  return `[root brief for ${workerId} — mode ${spec.mode}, area ${spec.area}]\n${spec.brief}`
+  return `[root brief for ${workerId} — area ${spec.area}]\n${spec.brief}`
 }
 
-/** The fixed paragraph of each lens (run-constant text; it opens the worker brief, never the system prompt). */
-const LENS_PARAGRAPH: Readonly<Record<SwarmLens, string>> = {
-  cross_tenant:
-    'Lens cross_tenant: test whether a principal of one tenant can read, change or enumerate records another ' +
-    'tenant owns in your area (control: the owning persona; variant: a persona of another tenant).',
-  vertical_role:
-    'Lens vertical_role: test whether a lower-privilege persona can invoke an operation the target reserves for a ' +
-    'higher role in your area (control: the entitled persona; variant: the lower-ranked one).',
-  state_mutation:
-    'Lens state_mutation: test the writes and state transitions in your area: changes to records the persona does ' +
-    'not own, steps a workflow should forbid, fields a client should not set, and concurrent writes that should ' +
-    'have one winner.',
-  browser_client:
-    'Lens browser_client: test what the browser executes or follows in your area: script execution from ' +
-    'attacker-controlled input, redirects to off-origin targets, and client-side session or token handling ' +
-    '(kovo.browser records the frames).',
-}
-
-/** A spawn's focus as raw host facts: its lens (`null`: general), pass@k slot and followed board lead line. */
+/** A spawn's focus as raw host facts: its pass@k slot and followed board lead line. */
 export interface WorkerFocusFacts {
-  readonly lens: SwarmLens | null
   readonly attempt: { readonly group: string; readonly slot: number; readonly k: number } | null
   /** The followed lead's board line (`renderSwarmBoardEvent`), or `null`. */
   readonly leadLine: string | null
 }
 
-/**
- * W5-5: a lens-scoped worker's out-of-lens hand-off (brief only, never the KV-cached system prompt): a concrete defect
- * outside its lens becomes a board lead another lane verifies instead of being dropped.
- */
-const OUT_OF_LENS_HANDOFF =
-  'If you spot a concrete defect outside your lens, post it with ' +
-  "`kovo-board lead <area> --route 'METHOD /path' <text>` so another lane verifies it."
-
-/** The focus lines that open a sub-worker brief (none for a general, primary, lead-less spawn). */
+/** The focus lines that open a sub-worker brief (none for a plain spawn). */
 export function renderWorkerFocusLines(f: WorkerFocusFacts): string[] {
-  const { lens, attempt, leadLine } = f
+  const { attempt, leadLine } = f
   return [
-    lens === null ? '' : LENS_PARAGRAPH[lens],
     attempt === null
       ? ''
       : `[attempt ${attempt.group} slot ${attempt.slot}/${attempt.k}] ${attempt.k} independent attempts share ` +
-        "this area and lens; a sibling's confirmation reaches you as an attempt_group board fact.",
+        "this area; a sibling's confirmation reaches you as an attempt_group board fact.",
     leadLine === null ? '' : `[lead] ${leadLine}`,
-    lens === null ? '' : OUT_OF_LENS_HANDOFF,
   ].filter(Boolean)
 }
 

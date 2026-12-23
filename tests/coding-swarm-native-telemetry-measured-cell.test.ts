@@ -187,11 +187,9 @@ describe('Root wait_for_workers: raw Law-3 live facts', () => {
       failRun: err => assert.fail(String(err)),
     })
     // Admitted the way the Root's orchestrator admits it: lease + `spawned` first, then the launch.
-    assert.equal(board.claimArea('w1', 'items'), true)
-    board.recordWorkerLifecycle('w1', { phase: 'spawned', mode: 'verify', area: 'items' })
+    board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'items' })
     pool.launch({
       workerId: 'w1',
-      mode: 'verify',
       area: 'items',
       brief: 'brief',
       lead: UNANCHORED_LEAD,

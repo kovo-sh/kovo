@@ -119,7 +119,7 @@ describe('createSeamSend: a worker round cancel aborts an origin-recovery wait',
     const restore = withEnv({ KOVO_ORIGIN_RESTART_GRACE_MS: '3000' })
     let sends: ReturnType<typeof createSeamSend>
     try {
-      sends = createSeamSend(st, new Map(), () => {}, transport)
+      sends = createSeamSend(st, new Set(), () => {}, transport)
     } finally {
       restore[Symbol.dispose]()
     }

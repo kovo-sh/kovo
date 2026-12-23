@@ -139,14 +139,11 @@ function poolOf(o: {
     failRun: err => assert.fail(String(err)),
   })
   const launch = (workerId: string, lead: LeadAnchor = UNANCHORED_LEAD, group?: string): void => {
-    const lane =
-      group === undefined
-        ? ({ kind: 'primary', lens: 'general' } as const)
-        : ({ kind: 'attempt', lens: 'general', group, k: 4 } as const)
     const area = group ?? workerId
-    assert.equal(board.claimLease(workerId, area, lane).kind, 'claimed')
-    board.recordWorkerLifecycle(workerId, { phase: 'spawned', mode: 'verify', area })
-    pool.launch({ workerId, mode: 'verify', area, brief: 'prove it', lead })
+    if (group !== undefined)
+      assert.equal(board.claimAttempt(workerId, area, { group, k: 4 }).kind, 'claimed')
+    board.recordWorkerLifecycle(workerId, { phase: 'spawned', area })
+    pool.launch({ workerId, area, brief: 'prove it', lead })
   }
   const close = async (): Promise<void> => {
     run.abort()

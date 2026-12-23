@@ -170,7 +170,6 @@ function readyOpeningLine(plane: RunSharedPlane, kind: SwarmSessionKind, summary
   switch (kind) {
     case 'root':
       return pointer
-    case 'child_audit':
     case 'child_verify':
       return `${CHILD_TURN1_HEADER}\n${summary.trimEnd()}`
     default:

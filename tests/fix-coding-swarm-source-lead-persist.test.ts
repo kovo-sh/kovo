@@ -1,10 +1,10 @@
 /**
  * CHMONAPP-AUTOPSY-BUGS #3 Rung-1 gate (< 5s): coding-swarm worker source leads persist at EMISSION time.
  *
- *   - Scripted run over the REAL engine (`codingSwarmEngine`): an `audit` child posts `kovo-board lead` and then its
+ *   - Scripted run over the REAL engine (`codingSwarmEngine`): a child posts `kovo-board lead` and then its
  *     final text reply; both reach `postSourceLead` before the Root's first `finish_scan` (which the host holds until
  *     `wait_for_workers` delivers the child's report). After the engine completes (pool and board disposed) the kernel
- *     port's `postSourceLead` holds BOTH records; the audit `kovo-run` refusal is unchanged.
+ *     port's `postSourceLead` holds BOTH records.
  *   - Seam kernel port: `postSourceLead` delegates to `swarmRuntime.persistSwarmLead` (counted), and a seam without a
  *     swarm runtime or a refused write is counted + evented, never thrown into the worker.
  *   - Live-adapter binding: `bindSwarmLeadPersistence` writes ONE `board_messages` row with run secrets scrubbed.
@@ -88,7 +88,7 @@ function storeWithRun(t: TestContext): { store: Store; runId: string } {
 }
 
 describe('coding-swarm source leads persist at emission time', () => {
-  it('audit board lead + final reply reach postSourceLead before finish_scan; both survive disposal', async () => {
+  it('a child board lead + final reply reach postSourceLead before finish_scan; both survive disposal', async () => {
     const leads: RuntimeSourceLead[] = []
     let finalPersisted = (): void => {}
     const w1Done = new Promise<void>(r => (finalPersisted = r))
@@ -108,9 +108,7 @@ describe('coding-swarm source leads persist at emission time', () => {
           return reply(FINAL_TEXT)
         }
         if (turn === 0) {
-          return reply('', [
-            ['spawn_worker', { mode: 'audit', area: 'src/api', brief: 'read handlers' }],
-          ])
+          return reply('', [['spawn_worker', { area: 'src/api', brief: 'read handlers' }]])
         }
         // The Root asks to finish as soon as the child's final reply was emitted (persisted before any collection);
         // finish_scan is held until wait_for_workers delivers the child's report.
@@ -142,7 +140,7 @@ describe('coding-swarm source leads persist at emission time', () => {
         }),
         listOracles: () => [],
         runProofScript: async () => assert.fail('no proof round expected'),
-        runExploreScript: async () => assert.fail('an audit child never explores'),
+        runExploreScript: async () => assert.fail('this child never explores'),
         queryRbacPremise: unwiredPremiseQuery,
         postSourceLead: lead => {
           leads.push(lead)
@@ -171,7 +169,7 @@ describe('coding-swarm source leads persist at emission time', () => {
       [
         {
           workerId: 'w1',
-          mode: 'audit',
+          mode: 'child',
           area: 'src/api',
           targetArea: 'src/orders',
           text: LEAD_TEXT,
@@ -179,7 +177,7 @@ describe('coding-swarm source leads persist at emission time', () => {
         },
         {
           workerId: 'w1',
-          mode: 'audit',
+          mode: 'child',
           area: 'src/api',
           targetArea: null,
           text: FINAL_TEXT,
@@ -192,7 +190,7 @@ describe('coding-swarm source leads persist at emission time', () => {
   it('the seam kernel port delegates to persistSwarmLead; absent runtime / refused writes are counted + evented', () => {
     const lead: RuntimeSourceLead = {
       workerId: 'w1',
-      mode: 'audit',
+      mode: 'child',
       area: 'src/api',
       targetArea: 'src/orders',
       text: LEAD_TEXT,
@@ -252,7 +250,7 @@ describe('coding-swarm source leads persist at emission time', () => {
       board,
       workerId: 'w1',
       area: 'src/views',
-      role: { kind: 'child', mode: 'audit', brief: 'read templates' },
+      role: { kind: 'child', brief: 'read templates' },
     })
     const leadText =
       'settings view renders <form action="/settings"> with no CSRF field & <a href="/x">'
@@ -302,7 +300,7 @@ describe('coding-swarm source leads persist at emission time', () => {
     const before = store.listBoardMessages(runId, {}).length
     persist({
       workerId: 'w1',
-      mode: 'audit',
+      mode: 'child',
       area: 'src/api',
       targetArea: 'src/orders',
       text: `${LEAD_TEXT} (fixture token ${synthetic}) @w9`,
@@ -313,7 +311,7 @@ describe('coding-swarm source leads persist at emission time', () => {
     const row = rows.at(-1)!
     assert.equal(row.kind, 'lead')
     assert.ok(row.body.includes(LEAD_TEXT))
-    assert.ok(row.body.includes('[board_lead w1 (audit) @ src/api -> src/orders]'))
+    assert.ok(row.body.includes('[board_lead w1 (child) @ src/api -> src/orders]'))
     assert.ok(!row.body.includes(synthetic), 'run secret scrubbed before the row is written')
     assert.ok(row.body.includes('[persona:a:token]'))
   })
@@ -337,7 +335,7 @@ describe('source-lead inert encoding keeps heuristic credential redaction custod
       board: new SwarmBoard(() => {}),
       workerId: 'w1',
       area: 'src/views',
-      role: { kind: 'child', mode: 'audit', brief: 'read config' },
+      role: { kind: 'child', brief: 'read config' },
     })
     const json = 'fixturejsonvalueQ1'
     const dq = 'fixturedqvalueQ2'

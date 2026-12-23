@@ -637,7 +637,7 @@ export function renderDecisionTurn(f: DecisionFixture): RenderedDecisionTurn {
               maxBytes,
             }).text,
           })
-        : renderRootWorkerBrief(workerId, { mode: 'verify', area, brief: f.session.brief })
+        : renderRootWorkerBrief(workerId, { area, brief: f.session.brief })
     const published =
       f.observed.length > 0
         ? { lines: f.observed.length, at: publishObservedSurface(plane, f.observed) }

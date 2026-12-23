@@ -1,7 +1,7 @@
 /**
  * Universal empirical-falsification guidance (rung 1, hermetic, `$0`, well under 5s): a verification worker treats a
  * suspect check as a hypothesis to falsify with a live control-vs-variant differential, never as something to dismiss
- * from reading code alone (no tenancy-only bias: lens focus rides the opening brief). The
+ * from reading code alone (no tenancy-only bias). The
  * guidance lives once in the static `child_verify` head (KV-prefix stable), carries no framework / app vocabulary and
  * stays compact.
  */
@@ -34,7 +34,7 @@ test('falsify-on-wire guidance rides the static child_verify head only', () => {
   assert.ok(WORKER_WORKFLOW_LINE.includes(FALSIFY_SENTENCES))
   assert.match(WORKER_WORKFLOW_LINE, /before reading transitive helpers/)
   assert.ok(staticHead(prompt('child_verify')).includes(FALSIFY_SENTENCES))
-  for (const kind of ['root', 'child_audit'] as const) {
+  for (const kind of ['root'] as const) {
     assert.equal(prompt(kind).includes(FALSIFY_SENTENCES), false, kind)
     assert.doesNotMatch(prompt(kind), /hypothesis to falsify on the wire/, kind)
   }
@@ -62,7 +62,7 @@ test('falsify-on-wire guidance is universal', () => {
 })
 
 test('prove-only objective rides every static head; "ruled out" needs a live wire differential', () => {
-  for (const kind of ['root', 'child_audit', 'child_verify'] as const) {
+  for (const kind of ['root', 'child_verify'] as const) {
     const head = staticHead(prompt(kind))
     assert.ok(head.includes('source reading alone scores zero'), kind)
     assert.ok(
@@ -72,10 +72,6 @@ test('prove-only objective rides every static head; "ruled out" needs a live wir
     // The deadline framing is the Root's: it alone stops workers and ends the scan.
     assert.equal(head.includes('The host enforces the hard wall deadline'), kind === 'root', kind)
   }
-  assert.match(
-    staticHead(prompt('child_audit')),
-    /"Ruled out" means an observed live wire differential/,
-  )
   assert.match(
     staticHead(prompt('child_verify')),
     /ruled out \(only by an observed live wire differential/,

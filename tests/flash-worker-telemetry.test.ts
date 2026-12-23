@@ -140,7 +140,7 @@ async function runStoppedWorker(): Promise<Run> {
   }
   const root = tempDir('flash-worker-telemetry-')
   const result = await runMinimalCodingWorker({
-    role: { kind: 'child', mode: 'verify', brief: '' } as const,
+    role: { kind: 'child', brief: '' } as const,
     rt,
     llm,
     board: new SwarmBoard(() => {}),

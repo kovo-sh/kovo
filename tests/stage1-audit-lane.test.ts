@@ -3,9 +3,8 @@
  *   1. the live seam's `seedSharedPlane` writes a deterministic `structural-index.jsonl` (declared route / spec /
  *      schema rows projected from the ONE surface walk) beside the topology docs; a black-box seam writes nothing;
  *   2. the index builder is order-independent (byte-identical rows for a shuffled input);
- *   3. the Root brief points at the index docs only when source is mounted and states the raw audit-worker host
- *      mechanics (no path-prefix lease, overlap with verify areas, board leads) without an audit-lane mandate; the host
- *      never appends lane text to a sub-worker brief (the `child_audit` head owns it).
+ *   3. the Root brief points at the index docs only when source is mounted and carries no
+ *      audit-lane mandate; the host never appends lane text to a sub-worker brief.
  * Hermetic (temp repo), < 5s.
  */
 import assert from 'node:assert/strict'
@@ -206,9 +205,7 @@ describe('white-box audit lane', () => {
   })
 
   it('a sub-worker brief stays the Root-written assignment verbatim (no host-appended lane text)', () => {
-    for (const mode of ['audit', 'verify'] as const) {
-      const brief = renderRootWorkerBrief('w1', { mode, area: 'src/items', brief: 'Review items.' })
-      assert.equal(brief, `[root brief for w1 — mode ${mode}, area src/items]\nReview items.`)
-    }
+    const brief = renderRootWorkerBrief('w1', { area: 'src/items', brief: 'Review items.' })
+    assert.equal(brief, '[root brief for w1 — area src/items]\nReview items.')
   })
 })

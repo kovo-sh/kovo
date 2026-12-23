@@ -531,7 +531,7 @@ function bindLiveTurnDriver(
 ): V9SeamLlm {
   const { graph: host, run, metrics, maxDurationMs, secrets } = session
   assertV9ModelConfigured(host.storage, run, host.profiles)
-  // Dual-role routing: a `reasoning` conversation (role bound once per worker, `modelRoleOf`) is admitted to the
+  // Dual-role routing: a `reasoning` conversation (`role` on every turn request) is admitted to the
   // distinct reasoning pool once, run-constant, under the registered reasoning USD ceiling.
   const { pool, reasoningPool, turnDriver } = bindReasoningPoolTurnDriver(
     host.profiles,

@@ -13,7 +13,6 @@ import {
   recordSharedReconRefusal,
   SeamBrokerRefusal,
 } from '../src/server/engine/coding-swarm/broker-refusal.ts'
-import { renderWorkerFocusLines } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import {
   RefusedWriteFrontier,
   refusedWriteLeadSink,
@@ -25,7 +24,6 @@ import {
 import type { RootIdleSurfaceFacts } from '../src/server/engine/coding-swarm/root-idle-surface.ts'
 import {
   callerWorkerIdOf,
-  laneHopOf,
   roundCancelOf,
   withRootIdentity,
   workerAssignmentIdOf,
@@ -44,7 +42,6 @@ import {
 import { COORDINATOR_SWARM_TOOLS } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import {
   canonicalLeaseArea,
-  GENERAL_LANE,
   leaseAreasOverlap,
   renderSwarmBoardEvent,
   SwarmBoard,
@@ -165,49 +162,29 @@ describe('resolveMaxSubWorkers', () => {
 })
 
 describe('RootOrchestrator control tools', () => {
-  it('spawns lease-free audit + leased verify workers; overlapping verify areas are refused', async () => {
-    const { board, root, launched } = harness({ explicitOverride: 4 })
-    const a = await root.dispatch(
-      call('spawn_worker', { mode: 'audit', area: './src//api/', brief: 'read guards' }),
-    )
-    assert.equal(a.kind, 'output')
-    assert.match(a.kind === 'output' ? a.text : '', /^spawned w1 mode=audit area='src\/api'/)
-    assert.equal(board.areaOwner('src/api'), undefined, 'an audit worker holds no lease')
-    const b = await root.dispatch(
-      call('spawn_worker', { mode: 'verify', area: 'src/api/users', brief: 'probe' }),
-    )
+  it('spawns workers on canonical, freely overlapping areas', async () => {
+    const { root, launched, counters } = harness({ explicitOverride: 4 })
+    const text = async (args: unknown) => {
+      const o = await root.dispatch(call('spawn_worker', args))
+      return o.kind === 'output' ? o.text : ''
+    }
     assert.match(
-      b.kind === 'output' ? b.text : '',
-      /^spawned w2 mode=verify area='src\/api\/users'/,
+      await text({ area: './src//api/', brief: 'read guards' }),
+      /^spawned w1 area='src\/api'; /,
     )
-    const refused = await root.dispatch(
-      call('spawn_worker', { mode: 'verify', area: 'src/api', brief: 'probe' }),
-    )
-    assert.equal(
-      refused.kind === 'output' && refused.text,
-      "[host facts] spawn_worker refused: area 'src/api' overlaps lease 'src/api/users' held by w2",
-    )
-    const c = await root.dispatch(
-      call('spawn_worker', { mode: 'verify', area: 'src/apiv2', brief: 'probe' }),
-    )
-    assert.match(c.kind === 'output' ? c.text : '', /^spawned w3 mode=verify/)
+    assert.match(await text({ area: 'src/api/users', brief: 'probe' }), /^spawned w2 /)
+    assert.match(await text({ area: 'src/api', brief: 'probe' }), /^spawned w3 /)
     assert.deepEqual(
-      launched.map(s => [s.workerId, s.mode, s.area]),
+      launched.map(s => [s.workerId, s.area]),
       [
-        ['w1', 'audit', 'src/api'],
-        ['w2', 'verify', 'src/api/users'],
-        ['w3', 'verify', 'src/apiv2'],
+        ['w1', 'src/api'],
+        ['w2', 'src/api/users'],
+        ['w3', 'src/api'],
       ],
     )
-    assert.equal(board.areaOwner('src/api/users'), 'w2')
-    const bad = await root.dispatch(
-      call('spawn_worker', { mode: 'exploit', area: 'x', brief: 'y' }),
-    )
-    assert.match(bad.kind === 'output' ? bad.text : '', /mode \(audit \| verify\)/)
-    const climb = await root.dispatch(
-      call('spawn_worker', { mode: 'audit', area: '../etc', brief: 'y' }),
-    )
-    assert.match(climb.kind === 'output' ? climb.text : '', /not a repo-relative path prefix/)
+    assert.equal(counters.filter(c => c === 'root.spawn').length, 3)
+    assert.match(await text({ area: 'x' }), /area and brief are required/)
+    assert.match(await text({ area: '../etc', brief: 'y' }), /not a repo-relative path prefix/)
   })
 
   it('keeps spawn_worker in the run-constant schema and refuses cleanly at max_children = 0', async () => {
@@ -217,9 +194,7 @@ describe('RootOrchestrator control tools', () => {
     )
     const { root, launched } = harness({ explicitOverride: 1 })
     assert.equal(root.topology.maxChildren, 0)
-    const out = await root.dispatch(
-      call('spawn_worker', { mode: 'audit', area: 'src', brief: 'x' }),
-    )
+    const out = await root.dispatch(call('spawn_worker', { area: 'src', brief: 'x' }))
     assert.deepEqual(out, {
       kind: 'output',
       text: '[host facts] spawn_worker refused: active_children=0 max_children=0',
@@ -248,9 +223,7 @@ describe('RootOrchestrator control tools', () => {
       counters.some(c => c.startsWith('root.finish.reflection')),
       false,
     )
-    const after = await root.dispatch(
-      call('spawn_worker', { mode: 'audit', area: 'a', brief: 'b' }),
-    )
+    const after = await root.dispatch(call('spawn_worker', { area: 'a', brief: 'b' }))
     assert.match(
       after.kind === 'output' ? after.text : '',
       /already accepted \(disposition=inconclusive\)/,
@@ -282,7 +255,7 @@ describe('RootOrchestrator control tools', () => {
       absent.kind === 'output' ? absent.text : '',
       /^\[host facts\] message_worker refused: w9 is not running/,
     )
-    await root.dispatch(call('spawn_worker', { mode: 'audit', area: 'lib', brief: 'b' }))
+    await root.dispatch(call('spawn_worker', { area: 'lib', brief: 'b' }))
     const sent = await root.dispatch(
       call('message_worker', { workerId: 'w1', message: 'check lib/auth' }),
     )
@@ -294,8 +267,8 @@ describe('RootOrchestrator control tools', () => {
   })
 })
 
-describe('SwarmBoard scoped deltas and canonical leases', () => {
-  it('canonicalizes lease areas and detects whole-segment prefix overlap only', () => {
+describe('SwarmBoard scoped deltas and canonical areas', () => {
+  it('canonicalizes areas and detects whole-segment prefix overlap only', () => {
     assert.equal(canonicalLeaseArea(' ./src\\api// '), 'src/api')
     assert.equal(canonicalLeaseArea('a/../b'), null)
     assert.equal(canonicalLeaseArea(' / '), null)
@@ -303,26 +276,12 @@ describe('SwarmBoard scoped deltas and canonical leases', () => {
     assert.equal(leaseAreasOverlap('src/api/', './src/api'), true)
     assert.equal(leaseAreasOverlap('src/api', 'src/apiv2'), false)
     assert.equal(leaseAreasOverlap('auth flow', 'billing'), false)
-    const board = new SwarmBoard(() => {})
-    assert.equal(board.claimArea('w1', 'src/api'), true)
-    const conflict = board.claimLease('w2', 'src/api/users', GENERAL_LANE)
-    assert.deepEqual(conflict.kind === 'conflict' && [conflict.held.area, conflict.held.owner], [
-      'src/api',
-      'w1',
-    ])
-    assert.equal(
-      board.claimLease('w1', 'src/api/users', GENERAL_LANE).kind,
-      'claimed',
-      'own lease never conflicts',
-    )
-    assert.equal(board.claimLease('w2', 'web', GENERAL_LANE).kind, 'claimed')
   })
 
-  it('delivers only confirmations, own messages and overlapping-lease lifecycle (O(N), not full fan-out)', () => {
+  it('delivers only confirmations, own messages and overlapping-area lifecycle (O(N), not full fan-out)', () => {
     const board = new SwarmBoard(() => {})
     const spawn = (id: string, area: string) => {
-      board.claimArea(id, area)
-      board.recordWorkerLifecycle(id, { phase: 'spawned', mode: 'verify', area })
+      board.recordWorkerLifecycle(id, { phase: 'spawned', area })
     }
     spawn('w1', 'src/api')
     spawn('w2', 'src/api/admin')
@@ -343,7 +302,7 @@ describe('SwarmBoard scoped deltas and canonical leases', () => {
     const w1 = board.readScopedDeltaFor('w1', 0)
     assert.equal(w1.cursor, board.head)
     assert.deepEqual(w1.events.map(renderSwarmBoardEvent), [
-      '#2 w2 spawned (verify) on src/api/admin',
+      '#2 w2 spawned on src/api/admin',
       '#6 note (root -> w1) for w1 only',
       '#7 confirmed idor on GET /x by w3 (receipt r1)',
       '#8 w2 stopped: done',
@@ -364,52 +323,17 @@ describe('SwarmBoard scoped deltas and canonical leases', () => {
   })
 })
 
-describe('c90 M4-A: zero-lease audit workers and raw board lead counts', () => {
-  const spawn = (mode: string, area: string) =>
-    call('spawn_worker', { mode, area, brief: `${mode} ${area}` })
-  const out = (o: Awaited<ReturnType<RootOrchestrator['dispatch']>>): string =>
-    o.kind === 'output' ? o.text : ''
-
-  it('a running audit worker never blocks verify on its area; overlapping verify workers still exclude', async () => {
-    const { board, root, counters } = harness({ explicitOverride: 5 })
-    assert.match(out(await root.dispatch(spawn('audit', 'src/api'))), /^spawned w1 mode=audit/)
-    assert.match(
-      out(await root.dispatch(spawn('audit', 'src/api/users'))),
-      /^spawned w2 mode=audit/,
-    )
-    assert.equal(counters.filter(c => c === 'board.audit_lease_skipped').length, 2)
-    assert.match(out(await root.dispatch(spawn('verify', 'src/api'))), /^spawned w3 mode=verify/)
-    assert.equal(
-      out(await root.dispatch(spawn('verify', 'src/api/users'))),
-      "[host facts] spawn_worker refused: area 'src/api/users' overlaps lease 'src/api' held by w3",
-    )
-    assert.equal(counters.filter(c => c === 'root.spawn.refused_lease').length, 1)
-    assert.equal(board.areaOwner('src/api'), 'w3')
-    assert.deepEqual(
-      board
-        .readDeltaSince(0)
-        .events.flatMap(e =>
-          e.kind === 'lifecycle' && e.phase === 'spawned' ? [[e.workerId, e.mode]] : [],
-        ),
-      [
-        ['w1', 'audit'],
-        ['w2', 'audit'],
-        ['w3', 'verify'],
-      ],
-    )
-  })
-
-  it('board_leads counts every lead note: neither an audit nor a verify spawn clears one host-side', async () => {
+describe('raw board lead counts', () => {
+  it('board_leads counts every lead note: a covering spawn never clears one host-side', async () => {
     const { board, root } = harness({ explicitOverride: 5 })
     board.postLead('w9', 'src/billing', 'tenant id flows unchecked')
     assert.match(root.hostFacts(), / board_leads=1 /)
-    await root.dispatch(spawn('audit', 'src/billing'))
-    await root.dispatch(spawn('verify', 'src/billing/invoices'))
+    await root.dispatch(call('spawn_worker', { area: 'src/billing', brief: 'b' }))
     assert.match(root.hostFacts(), / board_leads=1 /, 'the Root judges coverage, not the host')
   })
 })
 
-describe('W5-5: Root refused writes, whole-target leads, delta-only lead delivery, out-of-lens hand-off', () => {
+describe('W5-5: Root refused writes, whole-target leads, delta-only lead delivery', () => {
   const ORIGIN = 'http://127.0.0.1:4013'
 
   it("the Root's refused DELETE becomes a board lead and a tier0Open obligation (root_agent caller)", async () => {
@@ -429,12 +353,11 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
     await rootRt.broker.send('alice', { method: 'DELETE', url: `${ORIGIN}/api/items/12` })
     const caller = (sent[0] as { caller: RuntimeRoundCaller }).caller
     assert.equal(caller.kind, 'root_agent')
-    // The Root keeps the run-session assignment and run signal; it holds no tenant lane.
+    // The Root keeps the run-session assignment and run signal.
     const run = new AbortController().signal
     assert.equal(workerAssignmentIdOf('sess', caller), 'sess')
     assert.equal(callerWorkerIdOf(caller, 'root'), 'root')
     assert.equal(roundCancelOf(run, caller), run)
-    assert.equal(laneHopOf(caller, 't1'), 'unlaned')
     const refusal = new SeamBrokerRefusal(
       'BROKER_DENIED',
       ORIGIN,
@@ -459,8 +382,7 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
     assert.equal(leaseAreasOverlap('src/api', ` ${WHOLE_TARGET_LEASE_AREA} `), true)
     assert.equal(leaseAreasOverlap('src/api', 'web'), false)
     const board = new SwarmBoard(() => {})
-    assert.equal(board.claimArea('w1', 'src/api'), true)
-    board.recordWorkerLifecycle('w1', { phase: 'spawned', mode: 'verify', area: 'src/api' })
+    board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'src/api' })
     const lead = board.postLead(
       'host',
       WHOLE_TARGET_LEASE_AREA,
@@ -534,22 +456,11 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
     }
   })
 
-  it('a lens-scoped worker brief carries the one-line out-of-lens hand-off; a lens-less one does not', () => {
-    const handoff =
-      'If you spot a concrete defect outside your lens, post it with ' +
-      "`kovo-board lead <area> --route 'METHOD /path' <text>` so another lane verifies it."
-    const lensed = renderWorkerFocusLines({ lens: 'cross_tenant', attempt: null, leadLine: null })
-    assert.equal(lensed.at(-1), handoff)
-    assert.equal(lensed.filter(l => l === handoff).length, 1)
-    const plain = renderWorkerFocusLines({ lens: null, attempt: null, leadLine: '#3 lead x' })
-    assert.ok(!plain.includes(handoff))
-  })
-
-  it('the KV-cached session prompts stay at the exact token budget (2483/1838/1987)', () => {
+  it('the KV-cached session prompts stay at the exact token budget (2483/1987)', () => {
     const r = spawnSync(process.execPath, ['scripts/lib/session-prompt-token-budget.mts'], {
       encoding: 'utf8',
     })
     assert.equal(r.status, 0, r.stderr)
-    assert.match(r.stdout, /"root":2483,"child_audit":1838,"child_verify":1987/)
+    assert.match(r.stdout, /"root":2483,"child_verify":1987/)
   })
 })

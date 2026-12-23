@@ -3,7 +3,7 @@
  * footer legend + delta footer, the `wait_for_workers` schema and the session prompt token pins.
  *
  *   1. every reusable doctrine line rides the run-invariant static head (system prompt, before the per-worker
- *      `Your area lease` / `Worker id`); the opening tail is a one-line kicker; the deleted hunting hints are gone;
+ *      `Your area` / `Worker id`); the opening tail is a one-line kicker; the deleted hunting hints are gone;
  *   2. `renderRootProgressLegend()` documents every `RootFooterKey` the footer renders (1:1, compile-time exhaustive);
  *   3. the Root footer delta: a session's first footer carries every segment (minus the duplicate `left` runway),
  *      later ones only changed segments, a dropped segment reads `<key>=none`;
@@ -47,7 +47,7 @@ import {
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
-const KINDS: readonly SwarmSessionKind[] = ['root', 'child_audit', 'child_verify']
+const KINDS: readonly SwarmSessionKind[] = ['root', 'child_verify']
 
 const runtime: WorkerPromptRuntime = {
   allowedOrigins: ['https://app-a.test'],
@@ -87,7 +87,7 @@ describe('KV-shared static head, one-line opening tail', () => {
       const head = headOf(kind)
       const opening = openingOf(kind)
       const tail = SESSION_OPENING_TAIL[kind]
-      assert.ok(opening.indexOf('Your area lease:') < opening.indexOf(tail), kind)
+      assert.ok(opening.indexOf('Your area:') < opening.indexOf(tail), kind)
       assert.equal(tail.includes('\n'), false, kind)
       // The Root tail carries the conditional spawn-or-solo opening; the token pin covers its exact size.
       if (kind !== 'root')
@@ -104,7 +104,7 @@ describe('KV-shared static head, one-line opening tail', () => {
       for (const line of [renderRootProgressLegend(), 'kovo-board fact'])
         assert.equal(opening.includes(line), false, `${kind} opening: ${line.slice(0, 40)}`)
     }
-    for (const kind of ['child_audit', 'child_verify'] as const) {
+    for (const kind of ['child_verify'] as const) {
       assert.ok(headOf(kind).includes('kovo-board fact'), kind)
     }
     assert.ok(headOf('root').includes(renderRootProgressLegend()))

@@ -27,10 +27,7 @@ import {
   renderKovoRunDiscoveryLine,
   renderKovoRunHelp,
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
-import {
-  COORDINATOR_SWARM_TOOLS,
-  SWARM_LENSES,
-} from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
+import { COORDINATOR_SWARM_TOOLS } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import {
   renderRootBrief,
   renderRootWorkerBrief,
@@ -76,7 +73,7 @@ function llmFacingTexts(): ReadonlyArray<readonly [string, string]> {
 }
 
 const TARGET = 'http://app.test'
-const SESSION_KINDS: readonly SwarmSessionKind[] = ['root', 'child_audit', 'child_verify']
+const SESSION_KINDS: readonly SwarmSessionKind[] = ['root', 'child_verify']
 
 /** A minimal prompt runtime (white-box when `repo`): enough for `buildWorkerSystemPrompt` to render every section. */
 const promptRuntime = (repo: boolean) => ({
@@ -90,7 +87,7 @@ const promptRuntime = (repo: boolean) => ({
   kernel: { listOracles: () => ['bola', 'tenancy_canary', 'query_differential'] },
 })
 
-/** {@link llmFacingTexts} plus every session prompt surface: system prompts, Root / coordinator tools, briefs, lenses. */
+/** {@link llmFacingTexts} plus every session prompt surface: system prompts, Root / coordinator tools, briefs, focus lines. */
 function liveRenders(): ReadonlyArray<readonly [string, string]> {
   const out: Array<readonly [string, string]> = [...llmFacingTexts()]
   for (const repo of [true, false])
@@ -120,18 +117,11 @@ function liveRenders(): ReadonlyArray<readonly [string, string]> {
         wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
       }),
     ])
-  for (const mode of ['audit', 'verify'] as const)
-    out.push([
-      `worker brief:${mode}`,
-      renderRootWorkerBrief('w1', { mode, area: 'src', brief: 'b' }),
-    ])
-  for (const lens of SWARM_LENSES)
-    out.push([
-      `focus:${lens}`,
-      renderWorkerFocusLines({ lens, attempt: { group: 'g', slot: 1, k: 2 }, leadLine: null }).join(
-        '\n',
-      ),
-    ])
+  out.push(['worker brief', renderRootWorkerBrief('w1', { area: 'src', brief: 'b' })])
+  out.push([
+    'focus',
+    renderWorkerFocusLines({ attempt: { group: 'g', slot: 1, k: 2 }, leadLine: null }).join('\n'),
+  ])
   return out
 }
 
@@ -333,8 +323,8 @@ describe('pure SDK v2 live renders', () => {
       'root tool:',
       'coordinator tool:',
       'root brief:',
-      'worker brief:',
-      'focus:',
+      'worker brief',
+      'focus',
     ])
       assert.ok(
         renders.some(([where]) => where.startsWith(kind)),

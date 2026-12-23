@@ -214,10 +214,10 @@ describe('(b) spawn_worker: no forced lens, no audit-vs-verify split', () => {
       call('spawn_worker', { area: 'src/api', brief: 'check owners' }),
     )
     assert.equal(out.kind, 'output')
-    assert.match(out.kind === 'output' ? out.text : '', /^spawned w1 mode=verify area='src\/api'; /)
+    assert.match(out.kind === 'output' ? out.text : '', /^spawned w1 area='src\/api'; /)
     assert.deepEqual(
-      launched.map(s => [s.workerId, s.mode, s.area, s.brief]),
-      [['w1', 'verify', 'src/api', 'check owners']],
+      launched.map(s => [s.workerId, s.area, s.brief]),
+      [['w1', 'src/api', 'check owners']],
     )
     board.dispose()
   })
@@ -356,7 +356,7 @@ describe('(d) worker-explore auto_matrix is off', () => {
     }
     const board = new SwarmBoard(() => {})
     await runMinimalCodingWorker({
-      role: { kind: 'child', mode: 'verify', brief: '' } as const,
+      role: { kind: 'child', brief: '' } as const,
       rt,
       llm,
       board,

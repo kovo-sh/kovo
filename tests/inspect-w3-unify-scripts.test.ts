@@ -80,7 +80,7 @@ function digestRunDir(root: string): string {
   db.close()
   sessionDb(join(dataDir, 'agent-sessions', 'root.sqlite'), [
     turnRow('run-1:coordinator', 1, 2_000, [
-      ['spawn_worker', { brief: 'b' }, 'exit=0\nspawned w1 mode=verify'],
+      ['spawn_worker', { brief: 'b' }, 'exit=0\nspawned w1 area=src'],
     ]),
     turnRow('run-1:coordinator', 2, 9_000, [
       ['finish_scan', { disposition: 'done' }, 'exit=0\nok'],
@@ -179,7 +179,7 @@ describe('INSPECT-W3 scripts over the session-query core', { concurrency: true }
     assert.equal(run.milestoneCount, 3)
     assert.equal(run.trajectory.rootTurns, 2)
     assert.equal(run.trajectory.workerTurns, 1)
-    assert.deepEqual(run.trajectory.workers, { total: 1, verify: 1, audit: 0 })
+    assert.deepEqual(run.trajectory.workers, { total: 1 })
     assert.equal(run.trajectory.finishScanCalls, 1)
     assert.deepEqual(run.trajectory.boardCommands.bySubcommand, [
       { subcommand: 'list', count: 1, errors: 1 },
@@ -187,7 +187,7 @@ describe('INSPECT-W3 scripts over the session-query core', { concurrency: true }
     // Cross-session rows interleave by turn timestamp: spawn (root) -> board (w1) -> finish_scan (root).
     const timeline = readFileSync(join(outDir, 'app-a-timeline.md'), 'utf8')
     const lines = [
-      '- 1s coordinator#1 spawn w1 mode=verify',
+      '- 1s coordinator#1 spawn w1',
       '- 3s w1#1 board list exit=3',
       '- 8s coordinator#2 finish_scan done',
     ]

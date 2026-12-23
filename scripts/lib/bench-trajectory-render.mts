@@ -1,7 +1,6 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeFileAtomic } from '../../src/server/core/scratch/shared-plane-files.ts'
-import type { RootWorkerMode } from '../../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import { PAIR_ROLES, type PairRole } from './arena-pair-eligibility.mts'
 import type { OutcomeFields, ReportKind } from './bench-trajectory-classify.mts'
 import { renderDispatchLine, type DispatchSummary } from './bench-trajectory-dispatch.mts'
@@ -46,7 +45,6 @@ export interface Milestone {
   readonly code: string | null
   readonly exit: number | null
   readonly worker?: string
-  readonly mode?: RootWorkerMode
   readonly oracle?: string | null
   readonly confirmed?: boolean
 }
@@ -60,7 +58,7 @@ export interface BoardCommandCount {
 export interface TrajectoryCounts {
   readonly rootTurns: number
   readonly workerTurns: number
-  readonly workers: { readonly total: number; readonly verify: number; readonly audit: number }
+  readonly workers: { readonly total: number }
   readonly spawnRefused: number
   readonly kovoRunCalls: number
   readonly kovoRunErrors: number
@@ -165,7 +163,7 @@ function milestoneLine(m: Milestone): string {
   const exit = m.exit !== null && m.exit !== 0 ? ` exit=${m.exit}` : ''
   switch (m.kind) {
     case 'spawn':
-      return `- ${when} ${who} spawn ${m.worker} mode=${m.mode}`
+      return `- ${when} ${who} spawn ${m.worker}`
     case 'prove':
       return `- ${when} ${who} prove ${fmt(m.oracle)} -> ${m.confirmed ? 'CONFIRMED' : `rejected:${fmt(m.code)}`}${exit}`
     case 'board':
@@ -209,7 +207,7 @@ function runSection(d: RunTrajectoryDigest): string[] {
   if (t)
     lines.push(
       `- rootTurns=${t.rootTurns} workerTurns=${t.workerTurns} workers=${t.workers.total} ` +
-        `(verify ${t.workers.verify} / audit ${t.workers.audit}, refused ${t.spawnRefused})`,
+        `(refused ${t.spawnRefused})`,
       `- kovo-run=${t.kovoRunCalls} (errors ${t.kovoRunErrors}) prove=${t.proveCalls} ` +
         `(confirmed ${t.proveConfirmed}) builtinRefused=${t.builtinRefused} finish_scan=${t.finishScanCalls}`,
       `- board=${t.boardCommands.total} (errors ${t.boardCommands.errors}): ` +
@@ -253,14 +251,14 @@ export function renderOverviewMarkdown(o: TrajectoryOverview): string {
   const lines = [
     `### Trajectory digest (${o.runCount} runs, $0 LLM)`,
     '',
-    '| app | run | role | status | stop | conf | root turns | workers v/a | prove | board err | top reject |',
+    '| app | run | role | status | stop | conf | root turns | workers | prove | board err | top reject |',
     '|---|---|---|---|---|---|---|---|---|---|---|',
   ]
   for (const r of o.runs) {
     const t = r.trajectory
     const stop = `${fmt(r.stopReason)}${r.hostSummary === 'missing' ? ' (no host summary)' : ''}`
     const status = r.outcome === 'failed' ? `failed (${fmt(r.status)})` : fmt(r.status)
-    const workers = t ? `${t.workers.verify}/${t.workers.audit}` : '-'
+    const workers = fmt(t?.workers.total)
     const top = r.topRejectReasons[0]
     lines.push(
       `| ${r.app} | ${r.runDir} | ${r.pairRole} | ${status} | ${stop} | ` +

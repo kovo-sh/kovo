@@ -94,7 +94,7 @@ describe('boardLeadRows: raw lead notes, no host claim fold', () => {
   it('lists every lead note in board order without its kind / audience tags; other notes never appear', () => {
     const board = newBoard()
     board.postLead('w9', 'src/billing', 'lead', { route: 'GET /billing', oracle: null })
-    board.recordWorkerLifecycle('w1', { phase: 'spawned', mode: 'verify', area: 'src' })
+    board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'src' })
     board.recordWorkerLifecycle('w1', { phase: 'stopped', reason: 'finished' })
     board.markConfirmed(agentic('w2', 'r1', 'GET /billing'))
     board.postLead('w1', 'src', 'second', { route: null, oracle: 'bola' })
@@ -162,7 +162,7 @@ describe('boardLeadRows: raw lead notes, no host claim fold', () => {
     })
     board.postLead('w9', 'src', 'lead', { route: 'GET /api', oracle: 'bola' })
     assert.match(root.hostFacts(), / board_leads=1 /)
-    board.recordWorkerLifecycle('w1', { phase: 'spawned', mode: 'verify', area: 'src/api' })
+    board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'src/api' })
     board.markConfirmed(agentic('w1', 'r1', 'GET /api'))
     board.recordWorkerLifecycle('w1', { phase: 'stopped', reason: 'finished' })
     assert.match(root.hostFacts(), / board_leads=1 /)
