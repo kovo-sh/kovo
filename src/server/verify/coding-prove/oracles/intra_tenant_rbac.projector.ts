@@ -1,17 +1,28 @@
 /**
  * DJBLH W0-D `intra_tenant_rbac` projector (auto-discovered by `scripts/gen-oracle-module-index.mts`): the kernel's
  * `IntraTenantRbacInput` slot table for the universal fact projector, settled through the untouched kernel and
- * captured by the existing RBAC (`access_control`) KIS codec. Data only: which exchange-typed kernel field each arm
- * fills and whether the derived transcript keeps it.
+ * captured by the existing RBAC (`access_control`) KIS codec. The host supplies its live premise ledger:
+ * the probe operation's premise and the tenant it is claimed over are resolved by the pure fact sealer.
  */
-import type { IntraTenantRbacExchange, IntraTenantRbacInput } from '../../../kernel/index.ts'
+import type {
+  IntraTenantRbacExchange,
+  IntraTenantRbacInput,
+  IntraTenantRolePremise,
+} from '../../../kernel/index.ts'
 import { captureIntraTenantRbacSnapshot } from '../../replay/kernel-input-snapshot.ts'
-import { defineSlotProjector } from '../projector/universal-fact-projector.ts'
+import { sealPremiseCustody, type PremiseClaims } from '../projector/pure-fact-sealer.ts'
+import { defineSlotProjector, type CustodyOf } from '../projector/universal-fact-projector.ts'
+
+type HostCustody = Omit<
+  CustodyOf<IntraTenantRbacInput, IntraTenantRbacExchange>,
+  keyof PremiseClaims
+> & { readonly premiseLedger: readonly IntraTenantRolePremise[] }
 
 export const projector = defineSlotProjector<
   'intra_tenant_rbac',
   IntraTenantRbacInput,
-  IntraTenantRbacExchange
+  IntraTenantRbacExchange,
+  HostCustody
 >({
   family: 'intra_tenant_rbac',
   slots: {
@@ -29,12 +40,12 @@ export const projector = defineSlotProjector<
   sdkAliases: {
     probe: 'probeExchange',
     control: 'controlExchanges',
-    anonControl: 'anonExchanges',
     before: 'beforeReadExchange',
     after: 'afterReadExchange',
   },
-  settle: (input, kernel, meta) => ({
-    kind: 'kis',
-    snapshot: captureIntraTenantRbacSnapshot(input, kernel.evaluateIntraTenantRbac(input), meta),
-  }),
+  seal: (host, slots) => sealPremiseCustody(host, slots.probeExchange),
+  settle: (input, kernel, meta) => {
+    const verdict = kernel.evaluateIntraTenantRbac(input)
+    return { kind: 'kis', snapshot: captureIntraTenantRbacSnapshot(input, verdict, meta), verdict }
+  },
 })

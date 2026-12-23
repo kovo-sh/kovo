@@ -20,15 +20,12 @@ export const projector = defineGraphProjector<'economic_conservation', EconomicC
   },
   pointers: {},
   sdkAliases: {},
-  settle: (input, kernel, meta) => ({
-    kind: 'kis',
-    snapshot: captureScenarioSnapshot(
-      {
-        family: 'economic_conservation',
-        input,
-        verdict: kernel.evaluateUniversalImpact({ oracle: 'economic_conservation', input }),
-      },
+  settle: (input, kernel, meta) => {
+    const verdict = kernel.evaluateUniversalImpact({ oracle: 'economic_conservation', input })
+    const snapshot = captureScenarioSnapshot(
+      { family: 'economic_conservation', input, verdict },
       meta,
-    ),
-  }),
+    )
+    return { kind: 'kis', snapshot, verdict }
+  },
 })

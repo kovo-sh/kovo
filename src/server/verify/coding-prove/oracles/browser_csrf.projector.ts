@@ -4,7 +4,8 @@
  * protected-state readbacks and the unauthenticated twin), so every field is sealed host custody. Settled by the
  * untouched kernel and returned verbatim (no KIS codec captures this family yet). Data only.
  */
-import { evaluateBrowserCsrf, type BrowserCsrfInput } from '../../../kernel/oracles/browser-csrf.ts'
+import { evaluateBrowserCsrf } from '../../../kernel/index.ts'
+import type { BrowserCsrfInput } from '../../../kernel/oracles/browser-csrf.ts'
 import { defineGraphProjector } from '../projector/exchange-id-projector.ts'
 
 export const projector = defineGraphProjector<'browser_csrf', BrowserCsrfInput>({

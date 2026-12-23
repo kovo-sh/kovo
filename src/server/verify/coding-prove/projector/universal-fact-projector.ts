@@ -12,8 +12,9 @@
  *   - synthesizes the anon controls (`universal-control-synthesizer.ts`);
  *   - derives the transcript: every fact in host order except those a slot excludes and host-custody facts (facts
  *     whose bytes the host already sealed into custody, e.g. a mint's witness);
- *   - hands the input, verbatim, to the untouched kernel and captures the KIS through the existing capture codec (or,
- *     for a family with no KIS codec yet, returns the kernel's verdict verbatim: a `direct` settlement).
+ *   - seals the round's custody ledgers into the kernel input's custody claims (`pure-fact-sealer.ts`);
+ *   - hands the input, verbatim, to the untouched kernel, relays its witnessed verdict and captures the KIS through the
+ *     existing capture codec (a family with no KIS codec yet settles `direct`: the verdict alone).
  * Kernel inputs that reference exchanges by string id, or that are a host-built fact graph + claim / witness pointer,
  * use the sibling builders in `exchange-id-projector.ts` over the same fact tagging (`tagFacts`, `pickSingle`).
  * Every family-specific choice is data in the family's `.projector.ts` (auto-discovered by
@@ -21,7 +22,9 @@
  */
 import type { BoundKernel } from '../../../kernel/index.ts'
 import type { KernelInputSnapshotV1, KisPersona } from '../../replay/kernel-input-snapshot.ts'
+import type { KernelRelayInput } from '../../inline/kernel-witness-relay.ts'
 import type { ProveBaseKey } from '../sdk-minimal-surface.ts'
+import type { Sealed, SealRefusal } from './pure-fact-sealer.ts'
 import {
   synthesizeAnonControls,
   type AnonControlSynthesis,
@@ -65,7 +68,7 @@ export interface UniversalProjectionInput<
   C = unknown,
 > {
   readonly facts: readonly ProveFact<E>[]
-  /** The kernel input's non-exchange fields (mint ledger, premise, fact graph, claim, ...), sealed by the host. */
+  /** The host's custody of the round (mint ledger, premise ledger, fact graph, claim, ...), never worker-supplied. */
   readonly custody: C
   readonly anonControls: AnonControlSynthesis
   readonly meta: ProjectionMeta
@@ -81,20 +84,22 @@ export type ProjectionRefusal =
       readonly slot: string
       readonly exchangeIds: readonly string[]
     }
-  | { readonly code: 'missing_slot'; readonly slot: string }
+  | SealRefusal
 
 /**
- * What an oracle's `settle` hands back from the untouched kernel: the Kernel-Input Snapshot through the family's
- * existing KIS codec, or (for a family with no KIS codec yet) the kernel's verdict verbatim.
+ * What an oracle's `settle` hands back from the untouched kernel: its verdict verbatim (a confirmation is typed as the
+ * kernel-minted witness, so a raw `true` is a tsc error), plus the Kernel-Input Snapshot where the family has a codec.
  */
 export type KernelSettlement =
-  | { readonly kind: 'kis'; readonly snapshot: KernelInputSnapshotV1 }
-  | { readonly kind: 'direct'; readonly verdict: unknown }
+  | {
+      readonly kind: 'kis'
+      readonly snapshot: KernelInputSnapshotV1
+      readonly verdict: KernelRelayInput
+    }
+  | { readonly kind: 'direct'; readonly verdict: KernelRelayInput }
 
-/** A settled projection; a `direct` verdict carries the family the builder (never the settle hook) stamped on it. */
-export type ProjectedSettlement =
-  | { readonly kind: 'kis'; readonly snapshot: KernelInputSnapshotV1 }
-  | { readonly kind: 'direct'; readonly family: string; readonly verdict: unknown }
+/** A settled projection, carrying the family the builder (never the settle hook) stamped on it. */
+export type ProjectedSettlement = KernelSettlement & { readonly family: string }
 
 export type ProjectionOutcome =
   | { readonly kind: 'projected'; readonly result: ProjectedSettlement }
@@ -114,12 +119,9 @@ export interface UniversalProjectorModule<
   project(input: UniversalProjectionInput<E, C>): ProjectionOutcome
 }
 
-/** Stamp the module's family on a kernel settlement (the one place a `direct` verdict gets its family). */
+/** Stamp the module's family on a kernel settlement (the one place it gets its family). */
 export function projected(family: string, settled: KernelSettlement): ProjectionOutcome {
-  return {
-    kind: 'projected',
-    result: settled.kind === 'kis' ? settled : { kind: 'direct', family, verdict: settled.verdict },
-  }
+  return { kind: 'projected', result: { ...settled, family } }
 }
 
 type Refused = { readonly kind: 'refused'; readonly refusal: ProjectionRefusal }
@@ -230,11 +232,16 @@ type SlotRule =
 /** The custody half of kernel input `I`: every non-exchange field. */
 export type CustodyOf<I, E> = Omit<I, IntentKeysOf<I, E>>
 
-export interface SlotProjectorSpec<F extends string, I, E extends ProjectableExchange> {
+/** The placed exchanges a seal attributes custody to (a slot left empty is absent or `null`). */
+export type PlacedSlots<I, E> = Readonly<Partial<Pick<I, IntentKeysOf<I, E>>>>
+
+export interface SlotProjectorSpec<F extends string, I, E extends ProjectableExchange, H> {
   readonly family: F
   readonly slots: SlotTable<I, E>
   readonly sdkAliases: Readonly<Partial<Record<ProveBaseKey, IntentKeysOf<I, E>>>>
-  /** Evaluate the untouched kernel on the projected input: its KIS (the existing codec) or its verdict verbatim. */
+  /** Seal the host's custody ledgers `H` into the kernel input's custody half (`pure-fact-sealer.ts`): pure, no I/O. */
+  readonly seal: (host: H, slots: PlacedSlots<I, E>) => Sealed<CustodyOf<I, E>>
+  /** Evaluate the untouched kernel on the projected input: its verdict, plus its KIS where a codec exists. */
   readonly settle: (input: I, kernel: BoundKernel, meta: ProjectionMeta) => KernelSettlement
 }
 
@@ -307,15 +314,18 @@ function placeSlots<E extends ProjectableExchange>(
 }
 
 /**
- * Build one oracle's projector from its slot table: the universal placement above + the oracle's kernel call.
+ * Build one oracle's projector from its slot table: the universal placement above + the custody seal + the kernel call.
  * A table holds at most one `derived_transcript` slot (none for a family whose kernel input has no transcript, e.g. a
  * burst or a spoofed-header round), and a table with an `anon_controls` slot holds at most one required single slot
  * (the probe the anon synthesizer excludes); a malformed table throws at module load (a programming error, never a
  * runtime verdict).
  */
-export function defineSlotProjector<F extends string, I, E extends ProjectableExchange>(
-  spec: SlotProjectorSpec<F, I, E>,
-): UniversalProjectorModule<F, E, CustodyOf<I, E>> {
+export function defineSlotProjector<
+  F extends string,
+  I,
+  E extends ProjectableExchange,
+  H = CustodyOf<I, E>,
+>(spec: SlotProjectorSpec<F, I, E, H>): UniversalProjectorModule<F, E, H> {
   const rules = new Map<string, SlotRule>(Object.entries(spec.slots) as [string, SlotRule][])
   const count = (kind: SlotRule['kind']): number =>
     [...rules.values()].filter(r => r.kind === kind).length
@@ -332,13 +342,15 @@ export function defineSlotProjector<F extends string, I, E extends ProjectableEx
       [...rules].filter(([, r]) => r.kind !== 'derived_transcript').map(([key]) => key),
     ),
     sdkAliases: Object.freeze({ ...spec.sdkAliases }),
-    project(input: UniversalProjectionInput<E, CustodyOf<I, E>>): ProjectionOutcome {
+    project(input: UniversalProjectionInput<E, H>): ProjectionOutcome {
       const placed = placeSlots(rules, input)
       if (placed.kind === 'refused') return placed
-      // The slot table is exact over `IntentKeysOf<I, E>` and custody is `Omit<I, IntentKeysOf<I, E>>`: together they
+      // The slot table is exact over `IntentKeysOf<I, E>` and the sealed custody is `Omit<I, IntentKeysOf<I, E>>`: they
       // are `I` (a required slot left empty already refused above); TypeScript cannot see through the key split.
-      const slots = Object.fromEntries(placed.fields) as Partial<Pick<I, IntentKeysOf<I, E>>>
-      const kernelInput = { ...input.custody, ...slots } as I
+      const slots = Object.fromEntries(placed.fields) as PlacedSlots<I, E>
+      const sealed = spec.seal(input.custody, slots)
+      if (sealed.kind === 'refused') return sealed
+      const kernelInput = { ...sealed.custody, ...slots } as I
       return projected(spec.family, spec.settle(kernelInput, input.kernel, input.meta))
     },
   })

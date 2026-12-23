@@ -24,7 +24,6 @@ export const projector = defineIdSlotProjector<
   sdkAliases: {
     setup: 'seedExchangeId',
     probe: 'probeExchangeId',
-    anonControl: 'anonControlExchangeId',
   },
   settle: (input, kernel) => ({ kind: 'direct', verdict: kernel.evaluateFlowCanary(input) }),
 })

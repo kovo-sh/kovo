@@ -8,7 +8,8 @@
  *     `expected.confirmed` here too, so the reference cannot drift from the incumbent gate silently;
  *   - PROJECTOR: the same recorded exchanges in host order, each tagged only with the `kovo.prove` arm that sent it,
  *     settled end to end through `sdk-minimal-surface.ts` (`MINIMAL_KOVO_SDK.prove`) -> `projector/universal-fact-projector.ts` ->
- *     `oracles/<family>.projector.ts` (the transcript and synthesized anon controls are derived, never pinned).
+ *     `oracles/<family>.projector.ts` (the transcript, the synthesized anon controls and every custody claim the pure
+ *     fact sealer attributes -- owner / mutation canary, premise, target tenant -- are derived, never pinned).
  * The two snapshots must be byte-identical in the persisted tagged-JSON codec.
  */
 import assert from 'node:assert/strict'
@@ -297,15 +298,13 @@ function tenancyPair(c: Case): ParityPair {
   const attackerBaseline = cfg.attackerBaseline ? byId.get(cfg.attackerBaseline) : undefined
   const seedAnchored =
     cfg.mode === 'read' || cfg.mode === 'secondary_fk_write' || cfg.mode === 'derived_copy'
-  // Sealed host custody: every non-exchange kernel input field (identical on both paths).
+  // Host custody both paths share; the canary claims below reach the projector only as the mint ledger.
   const custody = {
     runGrantCustody: pinRunGrantCustody(cfg, probe.actorPersona),
     mode: cfg.mode,
-    victimCanary: victimCanary ?? '',
     hostMintLedger: [...ledger, ...(own?.mints ?? [])],
     ...(own ? { secondaryFkAttachWitness: own.witness } : {}),
     ...(cfg.peerIsolation ? { peerIsolation: true } : {}),
-    ...(isWriteLike && mutationCanary ? { mutationCanary } : {}),
     ...(cfg.secondaryFkField ? { secondaryFkField: cfg.secondaryFkField } : {}),
     ...(cfg.bindingLedger
       ? { bindingLedger: sealHostBindingLedger({ kind: 'replay', recorded: cfg.bindingLedger }) }
@@ -320,6 +319,8 @@ function tenancyPair(c: Case): ParityPair {
   const after = afterRaw ? reid(afterRaw) : undefined
   const reference: TenancyIn = {
     ...custody,
+    victimCanary: victimCanary ?? '',
+    ...(isWriteLike && mutationCanary ? { mutationCanary } : {}),
     ...(seedAnchored ? { victimSetupExchange: anchor } : { beforeReadExchange: anchor }),
     ...(before ? { beforeReadExchange: before } : {}),
     ...(attackerBaseline ? { attackerBaselineExchange: attackerBaseline } : {}),
@@ -341,7 +342,7 @@ function tenancyPair(c: Case): ParityPair {
     if (ex === beforeRaw) tag('before')
     if (ex === afterRaw) tag('after')
     if (ex === attackerBaseline) tag('attackerBaselineExchange')
-    if (cfg.anon && anonRaw.includes(ex)) tag('anonControl', anonRaw.indexOf(ex))
+    if (cfg.anon && anonRaw.includes(ex)) tag('anonExchanges', anonRaw.indexOf(ex))
     if (controlsRaw.includes(ex)) tag('control', controlsRaw.indexOf(ex))
     if (priorIds.includes(id)) tag('priorRunGrants', priorIds.indexOf(id))
     if (ownIds.includes(id)) tag(HOST_CUSTODY_ARM)
@@ -404,13 +405,9 @@ function rbacPair(c: Case): ParityPair {
     method: probe.method,
     path: probe.path,
   }).operationKey
+  const premise =
+    cfg.premise ?? (cfg.targetTenant ? RBAC_PREMISE_KEY_ROTATION(operationKey) : undefined)
   const custody = {
-    ...(cfg.premise
-      ? { premise: cfg.premise }
-      : cfg.targetTenant
-        ? { premise: RBAC_PREMISE_KEY_ROTATION(operationKey) }
-        : {}),
-    ...(cfg.targetTenant ? { targetTenant: cfg.targetTenant } : {}),
     ...(cfg.readbackMarker ? { readbackMarker: cfg.readbackMarker } : {}),
     ...(cfg.readbackField ? { readbackField: cfg.readbackField } : {}),
   }
@@ -418,6 +415,8 @@ function rbacPair(c: Case): ParityPair {
     priorRunGrants: exchanges.filter(ex => priorIds.has(ex.exchangeId)),
     probeExchange: probe,
     ...custody,
+    ...(premise ? { premise } : {}),
+    ...(cfg.targetTenant ? { targetTenant: cfg.targetTenant } : {}),
     ...(privileged ? { privilegedControlExchange: privileged } : {}),
     ...(before ? { beforeReadExchange: before } : {}),
     ...(after ? { afterReadExchange: after } : {}),
@@ -434,7 +433,7 @@ function rbacPair(c: Case): ParityPair {
     if (ex === before) tag('before')
     if (ex === after) tag('after')
     if (ex === privileged) tag('privilegedControlExchange')
-    if (cfg.anon && anon.includes(ex)) tag('anonControl', anon.indexOf(ex))
+    if (cfg.anon && anon.includes(ex)) tag('anonExchanges', anon.indexOf(ex))
     if (controls?.includes(ex)) tag('control', controls.indexOf(ex))
     if (priorIds.has(ex.exchangeId)) tag('priorRunGrants')
     return { exchange: ex, arms }
@@ -448,12 +447,20 @@ function rbacPair(c: Case): ParityPair {
     request: {
       oracle: 'intra_tenant_rbac',
       facts,
-      custody,
+      custody: { ...custody, premiseLedger: premise ? [premise] : [] },
       anonControls: { kind: cfg.anon ? 'explicit' : 'unauthenticated_facts' },
       meta: META(c),
       kernel,
     },
   }
+}
+
+/** Freeze a round in place (byte arrays cannot be frozen and are skipped). */
+function deepFreeze(value: unknown): void {
+  if (value === null || typeof value !== 'object') return
+  if (ArrayBuffer.isView(value) || Object.isFrozen(value)) return
+  Object.freeze(value)
+  for (const child of Object.values(value)) deepFreeze(child)
 }
 
 function assertFamilyParity(cases: readonly Case[], pair: (c: Case) => ParityPair): void {
@@ -467,6 +474,8 @@ function assertFamilyParity(cases: readonly Case[], pair: (c: Case) => ParityPai
         c.expected.confirmed,
         `${c.id}: reference verdict drifted from the incumbent pin (${reference.verdict.reason})`,
       )
+    // Deep-frozen facts and custody: a projection that wrote to the round would throw here.
+    deepFreeze([request.facts, request.custody])
     const out = MINIMAL_KOVO_SDK.prove(request)
     if (out.kind !== 'projected') {
       drift.push(`${c.id}: refused ${JSON.stringify(out.refusal)}`)
@@ -476,7 +485,9 @@ function assertFamilyParity(cases: readonly Case[], pair: (c: Case) => ParityPai
       drift.push(`${c.id}: settled a direct verdict, not a KIS`)
       continue
     }
-    const { snapshot } = out.result
+    const { snapshot, verdict } = out.result
+    if (verdict.confirmed !== reference.verdict.confirmed)
+      drift.push(`${c.id}: relayed verdict differs from the reference`)
     if (bytes(snapshot) !== bytes(reference))
       drift.push(`${c.id}: KIS bytes differ (${reference.outcome} -> ${snapshot.outcome})`)
   }
@@ -556,16 +567,15 @@ describe('control synthesizer and minimal SDK surface', () => {
     )
   })
 
-  test('the 8-member kovo.d.ts lists every discovered oracle and its kernel-generated intent keys', () => {
+  test('the 7-member kovo.d.ts is thunk-only: no oracle, no anonymous control, no unbacked chain', () => {
     const dts = MINIMAL_KOVO_SDK.renderDts()
-    for (const member of ['origin', 'users', 'user', 'mint', 'prove', 'sync', 'chain', 'settle'])
+    for (const member of ['origin', 'users', 'user', 'mint', 'prove', 'sync', 'settle'])
       assert.ok(dts.includes(`  readonly ${member}:`) || dts.includes(`  ${member}(`), member)
-    for (const [family, module] of Object.entries(GENERATED_ORACLE_PROJECTORS)) {
+    for (const gone of ['oracle:', 'anonControl', 'chain('])
+      assert.ok(!dts.includes(gone), `${gone} is not part of the worker surface`)
+    assert.ok(dts.includes('  probe: KovoArm'), 'the probe is the one required arm')
+    for (const [family, module] of Object.entries(GENERATED_ORACLE_PROJECTORS))
       assert.equal(module.family, family)
-      assert.ok(dts.includes(`oracle: '${family}'`), family)
-      for (const key of module.intentKeys) assert.ok(dts.includes(key), `${family}.${key}`)
-    }
-    assert.ok(!dts.includes('transcript?:'), 'the derived transcript is never an arm')
   })
 
   const gen = (args: readonly string[]) => {

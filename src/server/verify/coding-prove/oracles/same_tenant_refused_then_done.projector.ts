@@ -23,15 +23,12 @@ export const projector = defineIdSlotProjector<
   },
   transcript: 'transcript',
   sdkAliases: { before: 'deniedId', probe: 'replayId' },
-  settle: (input, kernel, meta) => ({
-    kind: 'kis',
-    snapshot: captureScenarioSnapshot(
-      {
-        family: 'same_tenant_refused_then_done',
-        input,
-        verdict: kernel.evaluateSameTenantRefusedThenDone(input),
-      },
+  settle: (input, kernel, meta) => {
+    const verdict = kernel.evaluateSameTenantRefusedThenDone(input)
+    const snapshot = captureScenarioSnapshot(
+      { family: 'same_tenant_refused_then_done', input, verdict },
       meta,
-    ),
-  }),
+    )
+    return { kind: 'kis', snapshot, verdict }
+  },
 })
