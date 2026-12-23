@@ -54,6 +54,7 @@ import { decodeProtocolRequest } from './protocol/operation-ir.ts'
 import type { ObservedAuthCustodyFacts } from './core/http/auth-custody-facts.ts'
 import { CREDENTIAL_HEADERS, isNonCredentialShapingHeader } from './core/http/credential-headers.ts'
 import { hasMediaType } from './core/http/header-read.ts'
+import { RESERVED_PROTO_KEYS } from './core/js/proto-keys.ts'
 import {
   foldSetCookieEntry,
   setCookieAttributes,
@@ -75,14 +76,13 @@ type HostTranscriptEntry = SignedEntry<ReceiptTranscriptEntry, HostCryptoAttesta
 }
 
 const BEARER_RE = /^bearer\s+/i
-const PROTO_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype'])
 
 type UndefKeys<T> = { [K in keyof T]-?: undefined extends T[K] ? K : never }[keyof T]
 type Compacted<T> = Omit<T, UndefKeys<T>> & { [K in UndefKeys<T>]?: Exclude<T[K], undefined> } // omitUndefined(T)
 type Loose<T> = { [K in keyof T]?: T[K] | undefined } // optional keys that may still hold `undefined`
 function omitUndefined<T extends object>(obj: T): Compacted<T> {
   return Object.fromEntries(
-    Object.entries(obj).filter(([k, v]) => v !== undefined && !PROTO_KEYS.has(k)),
+    Object.entries(obj).filter(([k, v]) => v !== undefined && !RESERVED_PROTO_KEYS.has(k)),
   ) as Compacted<T>
 }
 
@@ -93,7 +93,8 @@ function pickKeys<T extends object, K extends keyof T>(
   const out: Partial<Pick<T, K>> = {}
   if (!src) return out
   for (const k of keys) {
-    if (Object.hasOwn(src, k) && src[k] !== undefined && !PROTO_KEYS.has(String(k))) out[k] = src[k]
+    if (Object.hasOwn(src, k) && src[k] !== undefined && !RESERVED_PROTO_KEYS.has(String(k)))
+      out[k] = src[k]
   }
   return out
 }
@@ -561,7 +562,7 @@ function freezeHeaderMap(
   const entries: [string, string][] = []
   if (headers && typeof headers === 'object') {
     for (const [k, v] of Object.entries(headers)) {
-      if (typeof v === 'string' && !PROTO_KEYS.has(k)) entries.push([k, v])
+      if (typeof v === 'string' && !RESERVED_PROTO_KEYS.has(k)) entries.push([k, v])
     }
   }
   return Object.freeze(Object.fromEntries(entries))
@@ -650,7 +651,7 @@ const stricterFact = (a: SameSiteFact, b: SameSiteFact): SameSiteFact => ({
 function sameSiteIssue(line: string, refMs: number): SetCookieIssue<SameSiteFact> {
   const c = setCookieAttributes(line)
   const name = c?.name.toLowerCase() ?? ''
-  if (!c || PROTO_KEYS.has(name)) return { kind: 'nameless' }
+  if (!c || RESERVED_PROTO_KEYS.has(name)) return { kind: 'nameless' }
   const [domain, expiresAt, raw] = [
     setCookieDomain(c),
     setCookieExpiresAt(c, refMs),

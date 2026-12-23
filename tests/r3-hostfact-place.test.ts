@@ -935,3 +935,14 @@ test('R3-05 strict-scope review: unrecorded (empty) and opaque origins never bin
   assert.equal(opaqueLog.resolveSameSite('opaque-probe'), 'Lax')
   assert.equal(opaqueLog.resolveSameSite('empty-target-probe'), 'Lax')
 })
+
+test('W01-G2: host-fact-log and the next-action codec read the one shared RESERVED_PROTO_KEYS table', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { RESERVED_PROTO_KEYS } = await import('../src/server/core/js/proto-keys.ts')
+  for (const file of ['src/server/host-fact-log.ts', 'src/server/protocol/codecs/next-action.ts']) {
+    const text = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
+    assert.ok(text.includes("import { RESERVED_PROTO_KEYS } from '"), `${file} imports the shared table`)
+    assert.ok(!text.includes("'__proto__'"), `${file} spells no local prototype-key copy`)
+  }
+  assert.deepEqual([...RESERVED_PROTO_KEYS].sort(), ['__proto__', 'constructor', 'prototype'])
+})
