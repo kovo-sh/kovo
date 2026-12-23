@@ -256,7 +256,7 @@ describe('Root dynamic observation: raw probe coverage, remaining wall time, fre
 
   it('accepts finish_scan on the very first call with every coverage list open', async () => {
     const { root, counters, call } = rootOf(OPEN)
-    root.beginTurn()
+    root.acknowledgeDeliveries()
     const out = await call('finish_scan', { disposition: 'inconclusive', summary: 'done' })
     assert.equal(out.kind, 'finished', 'zero forced continue, zero turn/phase gate')
     assert.ok(counters.includes('root.finish.inconclusive'))

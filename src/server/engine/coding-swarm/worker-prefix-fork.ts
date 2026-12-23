@@ -7,9 +7,11 @@
  *     seam's own `createKvPrefixGuard` (the group is one branch key: the first request freezes the head, every later
  *     request of any sibling must re-send it byte for byte). A drifted head fails closed (throws): a fork never
  *     silently runs over a different prefix.
- *   - The group cancels its running siblings on the FIRST kernel `CONFIRMED` receipt of any member: each sibling's own
- *     `AbortController` (the pool's `stop_worker` path, so its report still reaches the Root); later confirmations of
- *     the same group cancel nothing more.
+ *   - A member's kernel `CONFIRMED` receipt cancels exactly the running siblings whose own anchored lead (`spawn_worker`
+ *     `lead`) it settles (`confirmationSettlesLead`: same operation, and same oracle when the lead names one): each
+ *     sibling's own `AbortController` (the pool's `stop_worker` path, so its report still reaches the Root). An
+ *     unrelated confirmation, or a sibling with no anchored lead, cancels nothing: the board's `attempt_group` fact
+ *     already tells every sibling, and the model decides.
  *   - Branch factor: how many of the group's `k` forks the live burn-bound width (`resolveBurnBoundMaxSubWorkers`)
  *     funds right now (`forkBranchFactor`): never a static concurrency count.
  *
@@ -18,6 +20,7 @@
 import type { LiveMaxSubWorkers } from '../../core/budgets/run-safety-budgets-workload.ts'
 import { createKvPrefixGuard, type KvPrefixGuard } from '../live-turn-kv-prefix.ts'
 import type { ContextMessage } from '../engine-contracts.ts'
+import { operationMatchesLeadRoute, type LeadAnchor, type SwarmBoardEvent } from './swarm-board.ts'
 import type { SwarmLlmMessage } from './swarm-llm-types.ts'
 
 /** Concurrent forks of a `k`-attempt group the live width funds at a spawn (`active`: children running before it). */
@@ -58,14 +61,32 @@ export function forkWorkerPrefix(
   return { workerId, prefix: out.messages, kvPrefixHash: out.kvPrefixHash }
 }
 
+/** One running attempt: the lead it follows and its cancel (the pool's per-worker `AbortController`). */
+export interface AttemptGroupMember {
+  readonly lead: LeadAnchor
+  readonly cancel: (reason: string) => void
+}
+
+/** A member's boarded confirmation (the board's `confirmed` event). */
+type AttemptConfirmation = Pick<
+  Extract<SwarmBoardEvent, { readonly kind: 'confirmed' }>,
+  'workerId' | 'oracle' | 'operationKey'
+>
+
+/** Whether a confirmation settles the lead `anchor` names: its exact route, and its oracle when it names one. */
+function confirmationSettlesLead(anchor: LeadAnchor, c: AttemptConfirmation): boolean {
+  if (anchor.route === null || c.operationKey === undefined) return false
+  if (anchor.oracle !== null && anchor.oracle !== c.oracle) return false
+  return operationMatchesLeadRoute(anchor.route, c.operationKey)
+}
+
 interface AttemptGroupState {
   readonly guard: KvPrefixGuard
   /** Provider requests verified so far (any sibling). */
   requests: number
   kvPrefixHash: string | null
-  /** Running members and their cancel (the pool's per-worker `AbortController` via `stop_worker`). */
-  readonly members: Map<string, (reason: string) => void>
-  confirmedBy: string | null
+  /** Running members; `settled` once a confirmation settled the member's lead (its own, or the one that cancelled it). */
+  readonly members: Map<string, AttemptGroupMember & { settled: boolean }>
 }
 
 /** The pool's run-scoped attempt-group fork registry. */
@@ -78,15 +99,15 @@ export class AttemptGroupForks {
     this.counter = counter
   }
 
-  /** Fork `workerId` into `group` (its cancel: the pool's per-worker `AbortController` via `stop_worker`). */
-  join(group: string, workerId: string, cancel: (reason: string) => void): void {
+  /** Fork `workerId` into `group`. */
+  join(group: string, workerId: string, member: AttemptGroupMember): void {
     let g = this.groups.get(group)
     if (g === undefined) {
       const guard = createKvPrefixGuard({ prefixMessages: 1 })
-      g = { guard, requests: 0, kvPrefixHash: null, members: new Map(), confirmedBy: null }
+      g = { guard, requests: 0, kvPrefixHash: null, members: new Map() }
       this.groups.set(group, g)
     }
-    g.members.set(workerId, cancel)
+    g.members.set(workerId, { ...member, settled: false })
     this.groupOf.set(workerId, group)
     this.counter('fork.attempt_group_joined')
   }
@@ -111,18 +132,25 @@ export class AttemptGroupForks {
   }
 
   /**
-   * A member's kernel confirmation: on the group's FIRST one, cancel every other running member and return their ids;
-   * a later confirmation (or a worker outside any group) cancels nothing.
+   * A member's kernel confirmation: cancel every other running member whose anchored lead it settles, once each, and
+   * return their ids. A member that confirmed its own lead is never cancelled by a sibling's later confirmation.
    */
-  onConfirmed(workerId: string): readonly string[] {
-    const group = this.groupOf.get(workerId)
+  onConfirmed(c: AttemptConfirmation): readonly string[] {
+    const group = this.groupOf.get(c.workerId)
     const g = group === undefined ? undefined : this.groups.get(group)
-    if (g === undefined || g.confirmedBy !== null) return []
-    g.confirmedBy = workerId
-    const siblings = [...g.members.keys()].filter(id => id !== workerId)
-    for (const id of siblings) g.members.get(id)!(`attempt_group ${group} confirmed by ${workerId}`)
-    this.counter('fork.siblings_cancelled', siblings.length)
-    return siblings
+    if (g === undefined) return []
+    const cancelled: string[] = []
+    for (const [id, m] of g.members) {
+      if (m.settled || !confirmationSettlesLead(m.lead, c)) continue
+      m.settled = true
+      if (id === c.workerId) continue
+      cancelled.push(id)
+      m.cancel(
+        `attempt_group ${group} confirmed by ${c.workerId}: ${c.oracle} on ${c.operationKey}`,
+      )
+    }
+    if (cancelled.length > 0) this.counter('fork.siblings_cancelled', cancelled.length)
+    return cancelled
   }
 
   /** A member settled: drop it, and its group once empty. */

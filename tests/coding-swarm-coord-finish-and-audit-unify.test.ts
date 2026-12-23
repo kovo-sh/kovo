@@ -2,7 +2,7 @@
  * Flash Conversion S4 (`FCJ-DISPATCH-3: a + b + c + d`) (< 5s):
  *   (a) a `finish_scan` refused for running sub-workers names the live `active_children=N` in its head line;
  *   (b) a `finish_scan` paired in the SAME Root turn with a `wait_for_workers` that delivered new reports / open leads
- *       is held (the model has not read them); the next turn (`beginRoleTurn`) applies it, and an empty wait never holds;
+ *       is held (the model has not read them); the next turn (`acknowledgeRoleDeliveries`) applies it, and an empty wait never holds;
  *   (d) `audit` workers run the full Script API: `kovo-run` is never refused, their head carries the Script API and the
  *       run-facts oracle line, and the false `AUDIT_WORKER_HOST_FACTS` export is gone.
  */
@@ -14,7 +14,10 @@ import {
   type RootToolOutcome,
   type RootWaitDelivery,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
-import { beginRoleTurn, countKovoRun } from '../src/server/engine/coding-swarm/root-session.ts'
+import {
+  acknowledgeRoleDeliveries,
+  countKovoRun,
+} from '../src/server/engine/coding-swarm/root-session.ts'
 import { CODING_SWARM_PROOF_API_PREAMBLE } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import * as doctrine from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
@@ -107,18 +110,18 @@ describe('(b) same-turn wait_for_workers + finish_scan hold', () => {
     ]) {
       const h = harness()
       h.state.delivery = delivery
-      beginRoleTurn(h.role)
+      acknowledgeRoleDeliveries(h.role)
       assert.equal(textOf(await h.wait()), '{}')
       const held = await h.finish()
       assert.equal(held.kind, 'output')
       assert.equal(
         textOf(held),
         `[host facts] finish_scan not applied: wait_for_workers delivered reports=${delivery.reports} ` +
-          `open_leads=${delivery.openLeads} earlier in this same turn, not read yet; a finish_scan in a later turn applies`,
+          `open_leads=${delivery.openLeads} that no earlier turn has read yet; a finish_scan in a later turn applies`,
       )
       assert.equal(h.counters.filter(c => c === 'root.finish.held_same_turn_delivery').length, 1)
       assert.equal(h.root.disposition, null)
-      beginRoleTurn(h.role) // the Root read the delivery: a new turn
+      acknowledgeRoleDeliveries(h.role) // the Root read the delivery: a new turn
       assert.equal((await h.finish()).kind, 'finished')
       assert.equal(h.root.disposition, 'inconclusive')
     }
@@ -126,7 +129,7 @@ describe('(b) same-turn wait_for_workers + finish_scan hold', () => {
 
   it('an empty wait (heartbeat, nothing new) never holds a same-turn finish_scan', async () => {
     const h = harness()
-    beginRoleTurn(h.role)
+    acknowledgeRoleDeliveries(h.role)
     await h.wait()
     assert.equal((await h.finish()).kind, 'finished')
     assert.ok(!h.counters.includes('root.finish.held_same_turn_delivery'))
@@ -134,14 +137,14 @@ describe('(b) same-turn wait_for_workers + finish_scan hold', () => {
 
   it('accumulates every delivering wait of the turn; a running child keeps the active_children hold first', async () => {
     const h = harness()
-    beginRoleTurn(h.role)
+    acknowledgeRoleDeliveries(h.role)
     h.state.delivery = { reports: 1, openLeads: 0 }
     await h.wait()
     h.state.delivery = { reports: 0, openLeads: 1 }
     await h.wait()
     assert.match(
       textOf(await h.finish()),
-      /delivered reports=1 open_leads=1 earlier in this same turn/,
+      /delivered reports=1 open_leads=1 that no earlier turn has read yet/,
     )
     h.state.active = 1
     assert.match(textOf(await h.finish()), /\(active_children=1 uncollected_reports=0; /)

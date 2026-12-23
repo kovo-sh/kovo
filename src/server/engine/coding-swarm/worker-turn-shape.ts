@@ -27,6 +27,8 @@ export class WorkerTurnShape {
   private lastText = ''
   /** Whether the latest served turn carried provider thinking (non-empty even with no text / tool call). */
   private lastThought = false
+  /** Replies the session kept going after (an unread message to the worker): the report still carries each one. */
+  private readonly heldReplies: string[] = []
   private emptyStreak = 0
   /** Consecutive served turns that carried only thinking (no tool call, no text); reset by any other turn. */
   private thoughtOnlyStreak = 0
@@ -58,8 +60,15 @@ export class WorkerTurnShape {
     return { kind: 'retry', notice: EMPTY_RESPONSE_NOTICE }
   }
 
-  /** The worker's report summary: its actual final text, else the explicit `empty_exit` fact line. */
+  /** The latest reply does not end the session (a message arrived meanwhile): keep it for the report. */
+  holdReply(): void {
+    this.heldReplies.push(this.lastText)
+  }
+
+  /** The worker's report summary: every held reply and its actual final text, else the `empty_exit` fact line. */
   exitSummary(): string {
-    return this.lastText !== '' ? this.lastText : 'empty_exit (no final text reply)'
+    const held = this.heldReplies
+    const last = this.lastText === '' || this.lastText === held.at(-1) ? [] : [this.lastText]
+    return [...held, ...last].join('\n\n') || 'empty_exit (no final text reply)'
   }
 }
