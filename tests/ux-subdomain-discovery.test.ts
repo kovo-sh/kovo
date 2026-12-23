@@ -495,7 +495,11 @@ test('wildcard DNS probe error or timeout fails closed: a subdomain seed stays a
       wildcardProbeLabel: 'kovo-nx-failclosed',
     })
     assert.deepEqual(res.queriedApexes, [`app.${label}-probe.example`], `${label}: anchored at the seed host`)
-    assert.deepEqual(res.wildcardApexes, [], `${label}: an unknown probe is not recorded as a wildcard`)
+    assert.deepEqual(
+      res.wildcardApexes,
+      [`app.${label}-probe.example`],
+      `${label}: an unknown probe wildcard-taints the queried anchor (no auto-admission)`,
+    )
     assert.ok(
       res.warnings.some(w => w.includes(`Wildcard DNS probe for app.${label}-probe.example:`)),
       `${label}: the probe failure is surfaced`,

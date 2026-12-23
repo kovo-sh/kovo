@@ -579,7 +579,12 @@ export async function discoverSubdomainsForOrigins(
   for (const anchor of queriedApexes) {
     if (options.signal?.aborted) break
     const probe = await probeOnce(anchor)
-    if (probe.kind === 'unresolved') warnUnresolved(anchor, probe.reason)
+    if (probe.kind === 'unresolved') {
+      // Wildcard status unknown: CT leads still surface for review, but the anchor is wildcard-tainted so
+      // `applyDiscoveredSubdomainsToRun` never auto-admits a host that may only answer via wildcard DNS.
+      warnUnresolved(anchor, probe.reason)
+      if (!wildcardApexes.includes(anchor)) wildcardApexes.push(anchor)
+    }
     const wildcard = probe.kind === 'wildcard' ? probe.signature : null
     await discoverApexSubdomains(pass, anchor, apexToParent.get(anchor)!, wildcard)
   }

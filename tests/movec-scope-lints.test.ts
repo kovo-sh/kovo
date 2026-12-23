@@ -138,6 +138,72 @@ test('R2-H-5: discoverSubdomainsForOrigins checks seed third-party CNAMEs and ap
   assert.equal(store.run(run.id).approved.length, 1)
 })
 
+test('R2-H-5: an unresolved wildcard probe on the anchor wildcard-taints it so CT hosts are never auto-admitted', async t => {
+  const dir = tempDir('kovo-r2h5-unresolved-')
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const store = new Store(dir)
+  t.after(() => store.close())
+
+  const ctFetch: typeof fetch = async input =>
+    String(input).includes('crt.sh')
+      ? new Response(JSON.stringify([{ name_value: 'ghost.app.unknown.example' }]), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      : new Response('', { status: 200 })
+  // Every wildcard probe errors; every other host answers (as a wildcard zone would).
+  const dns: SubdomainDnsResolver = async host => {
+    if (host.startsWith('kovo-nx-')) throw new Error('SERVFAIL')
+    return { cnames: [], addresses: ['203.0.113.9'] }
+  }
+  const discovery = await discoverSubdomainsForOrigins(['https://app.unknown.example'], {
+    fetchImpl: ctFetch,
+    dnsResolver: dns,
+    dnsTimeoutMs: 50,
+    retryDelayMs: 0,
+    wildcardProbeLabel: 'kovo-nx-unresolved',
+  })
+  assert.deepEqual(discovery.queriedApexes, ['app.unknown.example'])
+  assert.ok(discovery.discovered.some(d => d.hostname === 'ghost.app.unknown.example'), 'CT lead still surfaces')
+  assert.deepEqual(discovery.wildcardApexes, ['app.unknown.example'])
+
+  const proj = store.createProject({
+    requestId: randomUUID(),
+    name: 'Unresolved Probe Project',
+    seeds: ['https://app.unknown.example'],
+    environment: 'public',
+    includeSubdomains: true,
+  })
+  const run = store.createRun({
+    requestId: randomUUID(),
+    projectId: proj.id,
+    goal: 'Unresolved wildcard probe fails closed',
+    sourceMode: 'public',
+    capabilityTier: 1,
+    budgetUsd: 5,
+    budgetRequests: 0,
+    maxRpsPerOrigin: 3,
+    workerConcurrency: 1,
+    workerMaxTurns: 10,
+  })
+  store.command({ requestId: randomUUID(), runId: run.id, action: 'discover', consent: true })
+  const reviewRun = store.run(run.id)
+  store.command({
+    requestId: randomUUID(),
+    runId: run.id,
+    action: 'scope',
+    assetIds: [reviewRun.candidates[0]!.id],
+    expectedScopeRevision: reviewRun.scopeRevision,
+    consent: true,
+    capabilityTier: 1,
+  })
+  const approvedOrigins = new Set(['https://app.unknown.example'])
+  const applied = applyDiscoveredSubdomainsToRun(store, run.id, discovery, approvedOrigins)
+  assert.deepEqual(applied.admittedOrigins, [])
+  assert.ok(applied.candidateOrigins.includes('https://ghost.app.unknown.example'))
+  assert.equal(approvedOrigins.has('https://ghost.app.unknown.example'), false)
+})
+
 test('R2-H-5: setScope persists operator-declined hosts, blocks re-admission, and admitDynamicOrigin bumps scopeRevision + emits event', () => {
   const dir = tempDir('kovo-r2h5-declined-')
   try {
