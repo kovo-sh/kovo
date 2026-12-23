@@ -24,22 +24,51 @@ export interface ExportedArtifactCausalRequest extends ExportedArtifactReadInput
   readonly premises: readonly CitedPremise[]
 }
 
-/** The target custody, an `anon_index` listing resolved to a sealed arm (an untagged one fails in the leaf). */
+type Cite = Pick<Citation, 'arm' | 'ids'>
+const idOf = (cite: Cite, id: string): string => cite.arm(id).fact.exchangeId
+
+/** The target custody, a listing resolved to a sealed arm (an untagged one fails in the leaf). */
 function targetCustody(
   t: ExportedArtifactReadInput['target'],
-  cite: Pick<Citation, 'arm'>,
+  cite: Cite,
 ): ExportedArtifactReadInput['target'] {
   const custody: ExportedArtifactReadInput['target'] | undefined = t
-  return custody?.kind === 'anon_index'
-    ? { kind: custody.kind, index: cite.arm(custody.index).fact.exchangeId }
+  return custody?.kind === 'anon_index' || custody?.kind === 'probe_index'
+    ? { kind: custody.kind, index: idOf(cite, custody.index) }
     : t
+}
+
+/** A queued export's job poll series, each poll resolved to a sealed arm (an untagged one fails in the leaf). */
+function exportMint(
+  m: ExportedArtifactReadInput['exportMint'],
+  cite: Cite,
+): ExportedArtifactReadInput['exportMint'] {
+  const mint: ExportedArtifactReadInput['exportMint'] | undefined = m
+  return mint?.kind === 'async_poll' && Array.isArray(mint.pollSeries)
+    ? {
+        ...mint,
+        jobPoll: idOf(cite, mint.jobPoll),
+        pollSeries: mint.pollSeries.map(id => idOf(cite, id)),
+      }
+    : m
+}
+
+/** An outsider probe's credential-free replay resolved to a sealed arm (an untagged one fails in the leaf). */
+function probeCustody(
+  c: ExportedArtifactReadInput['probeCustody'],
+  cite: Cite,
+): ExportedArtifactReadInput['probeCustody'] {
+  const custody: ExportedArtifactReadInput['probeCustody'] | undefined = c
+  return custody?.kind === 'outsider_tenant'
+    ? { ...custody, anonProbeDenied: idOf(cite, custody.anonProbeDenied) }
+    : c
 }
 
 /** Settles one `exported_artifact_read` request on its sealed projection (every cited id resolved through `cite`). */
 export function adaptExportedArtifactRead(
   req: ExportedArtifactCausalRequest,
   p: FactEvidenceProjection,
-  cite: Pick<Citation, 'arm' | 'ids'>,
+  cite: Cite,
   premises: readonly PremiseHandoff[],
 ): CausalProofEvaluation {
   const a: ExportedArtifactReadInput = {
@@ -57,6 +86,8 @@ export function adaptExportedArtifactRead(
     outsiderExportDenied: cite.arm(req.outsiderExportDenied).fact.exchangeId,
     target: targetCustody(req.target, cite),
     otherWrites: cite.ids(req.otherWrites),
+    exportMint: exportMint(req.exportMint, cite),
+    probeCustody: probeCustody(req.probeCustody, cite),
   }
   return evaluateCausalProof(
     {

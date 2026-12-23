@@ -316,6 +316,9 @@ async function armOrThrow(
     outsiderExportDenied: controls.outsiderExportDenied.exchangeId,
     target: targetOf(claim.target),
     otherWrites: [],
+    // The live route arms the synchronous, credential-free round (S1-C async / outsider custody is kernel-only).
+    exportMint: { kind: 'sync' },
+    probeCustody: { kind: 'anonymous' },
   }
   // The ledger is read after every control landed: the kernel seals the round's complete record.
   const factLog = evidenceFactLog(core.evidence)
@@ -333,8 +336,12 @@ async function armOrThrow(
   }
 }
 
-/** Every exchange id the input cites (its arms, controls and an `anon_index` listing; `otherWrites` are context). */
+/**
+ * Every exchange id the input cites (its arms, controls, a listing, a queued export's polls and an outsider probe's
+ * credential-free replay; `otherWrites` are context).
+ */
 export function exportedArtifactCitedArms(input: ExportedArtifactReadInput): readonly string[] {
+  const { target: t, exportMint: m, probeCustody: c } = input
   return [
     input.plant,
     input.sourceReadBefore,
@@ -347,7 +354,9 @@ export function exportedArtifactCitedArms(input: ExportedArtifactReadInput): rea
     input.anonSourceDeniedAfter,
     input.outsiderSourceDenied,
     input.outsiderExportDenied,
-    ...(input.target.kind === 'anon_index' ? [input.target.index] : []),
+    ...(t.kind === 'anon_index' || t.kind === 'probe_index' ? [t.index] : []),
+    ...(m.kind === 'async_poll' ? m.pollSeries : []),
+    ...(c.kind === 'outsider_tenant' ? [c.anonProbeDenied] : []),
   ]
 }
 
