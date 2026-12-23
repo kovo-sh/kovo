@@ -11,15 +11,13 @@
 //
 // A lab with no faked vendor registers an empty route list, so routes a previous boot registered never outlive it.
 import { randomUUID } from 'node:crypto'
+import { GATE_PORT } from './lab-egress.mjs'
 
 /**
  * @typedef {import('./lab-ca.mjs').TransparentPlan} TransparentPlan
  * @typedef {import('./lab-register.mjs').LabRpc} LabRpc
  * @typedef {{ kind: 'registered', hosts: string[] } | { kind: 'failed', reason: string }} VendorRouteRegistration
  */
-
-/** The egress gate's proxy port inside its container (`lab-egress.mjs` `GATE_PORT`). */
-export const LAB_GATE_PROXY_PORT = 3128
 
 /**
  * The `registerLabVendorRoutes` request for a boot: every faked host (one entry per host, sorted) and, when any, the
@@ -34,7 +32,7 @@ export function vendorRoutesRequest(projectId, transparent, gateAddress) {
   return {
     requestId: randomUUID(),
     projectId,
-    routes: { kind: 'gate', proxy: { host: gateAddress, port: LAB_GATE_PROXY_PORT }, caPem: transparent.caPem, hosts },
+    routes: { kind: 'gate', proxy: { host: gateAddress, port: GATE_PORT }, caPem: transparent.caPem, hosts },
   }
 }
 

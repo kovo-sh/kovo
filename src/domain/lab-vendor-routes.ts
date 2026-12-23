@@ -41,7 +41,7 @@ const DNS_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
 const ALL_DIGITS = /^[0-9]+$/
 
 /** A bare lowercase DNS host name (at least two labels, never an IP literal, port or trailing dot). */
-export function isBareDnsHost(host: string): boolean {
+function isBareDnsHost(host: string): boolean {
   const labels = host.split('.')
   return (
     host.length <= 253 &&

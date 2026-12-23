@@ -70,7 +70,7 @@ import { lastLine, LAB_PROBE_PAUSE_MS } from './lab-network.mjs'
 const EGRESS_SERVICE = 'kovo-egress'
 const EGRESS_OUT_NETWORK = 'kovo-egress-out'
 /** The gate's proxy port inside its container, and the first port its relays listen on. */
-const GATE_PORT = 3128
+export const GATE_PORT = 3128
 const RELAY_BASE_PORT = 20000
 /** The gate's name server and forwarders: the standard DNS, HTTPS and HTTP ports, forwarded to the same port. */
 const GATE_DNS_PORT = 53

@@ -24,6 +24,8 @@ import net from 'node:net'
 import tls from 'node:tls'
 import type { LabVendorRoutes } from '../../../domain.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { CREDENTIAL_HEADERS, RFC_CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
+import { CONNECTION_SPECIFIC, HOP_BY_HOP_HEADERS } from '../../core/http/hop-by-hop.ts'
 import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../../run-safety-budgets.ts'
 
 /** The registered routes of a project's lab (the `gate` variant). */
@@ -76,7 +78,7 @@ export interface LabVendorRequest {
 
 export interface LabVendorResponse {
   readonly status: number
-  /** Response headers for the page, without hop-by-hop headers, `Set-Cookie` (kept host-side) or encodings. */
+  /** Response headers for the page, without transport-managed headers or `Set-Cookie` (kept host-side). */
   readonly headers: Readonly<Record<string, string>>
   readonly body: Buffer
 }
@@ -95,36 +97,21 @@ export type LabVendorRefusal =
   | 'aborted'
 
 /**
- * Request headers never forwarded to a vendor host: credentials (`authorization`, `proxy-authorization`, `cookie`;
- * the session's own vendor cookies are added back), and the RFC 9110 hop-by-hop / framing headers Node recomputes.
- * `accept-encoding` is replaced by `identity`, so the page body needs no decoding before the browser gets it.
+ * Whether a browser request header is never forwarded to a vendor host: a credential carrier
+ * (`core/http/credential-headers.ts`; the session's own vendor cookies are added back) or a transport-managed /
+ * connection-specific header Node recomputes (`core/http/hop-by-hop.ts`). `accept-encoding` is among the latter and is
+ * set to `identity`, so the page body needs no decoding before the browser gets it.
  */
-const DROPPED_REQUEST_HEADERS: ReadonlySet<string> = new Set([
-  'authorization',
-  'proxy-authorization',
-  'cookie',
-  'host',
-  'connection',
-  'keep-alive',
-  'proxy-connection',
-  'transfer-encoding',
-  'te',
-  'trailer',
-  'upgrade',
-  'content-length',
-  'accept-encoding',
-])
-/** Response headers the page never sees from a vendor hop (framing Node already decoded, and `set-cookie`). */
-const DROPPED_RESPONSE_HEADERS: ReadonlySet<string> = new Set([
-  'set-cookie',
-  'connection',
-  'keep-alive',
-  'transfer-encoding',
-  'content-length',
-  'content-encoding',
-  'trailer',
-  'upgrade',
-])
+const droppedRequestHeader = (lower: string): boolean =>
+  CREDENTIAL_HEADERS.has(lower) || HOP_BY_HOP_HEADERS.has(lower) || CONNECTION_SPECIFIC.has(lower)
+/**
+ * Whether a vendor response header never reaches the page: a credential carrier (`set-cookie`, kept host-side) or a
+ * transport-managed / connection-specific header (Playwright frames the fulfilled body itself).
+ */
+const droppedResponseHeader = (lower: string): boolean =>
+  RFC_CREDENTIAL_HEADERS.has(lower) ||
+  HOP_BY_HOP_HEADERS.has(lower) ||
+  CONNECTION_SPECIFIC.has(lower)
 /** Host placeholders the wire vault mints (`scoped-browser-wire-vault.ts` `BROWSER_PLACEHOLDER_MARKER`). */
 const PLACEHOLDER_MARKER = 'kovo_ph_'
 
@@ -149,7 +136,7 @@ export class LabVendorSession {
     for (const [name, value] of Object.entries(req.headers)) {
       const lower = name.toLowerCase()
       if (
-        DROPPED_REQUEST_HEADERS.has(lower) ||
+        droppedRequestHeader(lower) ||
         lower.startsWith(':') ||
         value.includes(PLACEHOLDER_MARKER)
       )
@@ -374,7 +361,7 @@ async function exchangeThroughGate(
         res.once('end', () => {
           const out = new Map<string, string>()
           for (const [name, value] of Object.entries(res.headers)) {
-            if (value === undefined || DROPPED_RESPONSE_HEADERS.has(name)) continue
+            if (value === undefined || droppedResponseHeader(name)) continue
             out.set(name, Array.isArray(value) ? value.join(', ') : value)
           }
           const raw = res.headers['set-cookie']
