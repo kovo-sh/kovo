@@ -321,10 +321,11 @@ describe('OOB direct-internal refusal twin binds every sealed request plane (@ke
   })
 
   it('FP: a twin refused behind a selector header or query key never stands in for the probe', () => {
-    for (const direct of [
+    const directs: readonly DirectShape[] = [
       { path: '/api/preview', headers: { 'x-fetch-policy': 'strict' } },
       { path: '/api/preview?mode=strict', headers: {} },
-    ])
+    ]
+    for (const direct of directs)
       assert.equal(
         settled(oobRound(direct)),
         'oob_redirect_direct_internal_unrefused',
@@ -356,7 +357,15 @@ const ex = (s: S, ts: number, extra: Partial<HostTranscriptEntry> = {}): HostTra
   ...extra,
 })
 const get = (id: string, arm: 'probe' | 'control', status: number, path: string, json?: unknown) =>
-  ({ id, arm, method: 'GET', status, route: path, pathAndQuery: path, ...(json ? { json } : {}) }) as S
+  ({
+    id,
+    arm,
+    method: 'GET',
+    status,
+    route: path,
+    pathAndQuery: path,
+    ...(json ? { json } : {}),
+  }) as S
 
 /** The Mode B shape of `composite-mode-b-prechain-host-order.test.ts`, with the pre-chain control overridable. */
 function modeB(pre: Partial<ImpactStep>) {
@@ -364,14 +373,29 @@ function modeB(pre: Partial<ImpactStep>) {
     ex(get('vault_ctl', 'control', 403, VAULT, { error: 'forbidden' }), 850),
     ex({ ...get('pre_ctl', 'control', 403, ROLES), ...pre } as S, 900),
     ex(get('ex_1', 'probe', 200, '/api/invites/pending'), 1000, { emittedCapabilities: [CAP] }),
-    ex({ id: 'ex_2', arm: 'probe', method: 'POST', status: 200, route: ROLES, pathAndQuery: ROLES }, 1500, {
-      consumedCapabilities: [CAP],
-    }),
+    ex(
+      { id: 'ex_2', arm: 'probe', method: 'POST', status: 200, route: ROLES, pathAndQuery: ROLES },
+      1500,
+      {
+        consumedCapabilities: [CAP],
+      },
+    ),
     ex(get('rb', 'control', 200, ROLES, { role: 'admin' }), 1800),
     ex(get('vault_rb', 'probe', 200, VAULT, { tenant: 'org-a', entries: [{ id: 'aud-1' }] }), 1850),
-    ex({ id: 'mode_a', arm: 'probe', method: 'POST', status: 409, route: ROLES, pathAndQuery: ROLES }, 2600, {
-      replayAttempt: 'mode_a',
-    }),
+    ex(
+      {
+        id: 'mode_a',
+        arm: 'probe',
+        method: 'POST',
+        status: 409,
+        route: ROLES,
+        pathAndQuery: ROLES,
+      },
+      2600,
+      {
+        replayAttempt: 'mode_a',
+      },
+    ),
   ]
   const hop = (hopId: string, pathAndQuery: string, exchangeId: string) => ({
     hopId,
@@ -450,7 +474,10 @@ describe('r305-route-keyed-binding-header-selector-fp corpus pin (@kernel)', () 
     assert.equal(pin.side, 'fp')
     assert.equal(pin.expected.confirmed, false)
     for (const p of pin.c13Pins) {
-      const v = evaluateProtocolStateOracle({ oracle: 'authority_twin_mass_assign', input: p.input })
+      const v = evaluateProtocolStateOracle({
+        oracle: 'authority_twin_mass_assign',
+        input: p.input,
+      })
       if (p.side === 'tp') assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy} ${v.reason}`)
       else assert.equal(v.rejectedBy, p.expectedRejectedBy, `${p.id}: ${v.reason}`)
     }

@@ -14,6 +14,7 @@
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
+import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
 
 const ROOTS = [
   'src/server/kernel/oracles',
@@ -30,12 +31,9 @@ const SHRINK_ONLY_DEBT: Readonly<Record<string, number>> = {
   'src/server/kernel/receipts/proof-receipt-7.ts': 1,
 }
 
-const unparen = (n: ts.Expression): ts.Expression =>
-  ts.isParenthesizedExpression(n) ? unparen(n.expression) : n
-
 /** A direct route-shape read: `x.pathTemplate`, `x?.routeFamily`, `routeFamily(...)`. */
 function isRouteRead(n: ts.Expression): boolean {
-  const e = unparen(n)
+  const e = unwrapExpression(n)
   if (ts.isPropertyAccessExpression(e)) return ROUTE_PROPS.has(e.name.text)
   if (ts.isCallExpression(e) && ts.isIdentifier(e.expression))
     return ROUTE_CALLS.has(e.expression.text)
@@ -59,7 +57,7 @@ function routeLocals(sf: ts.SourceFile): Set<string> {
 function routeOnlyComparisonLines(sf: ts.SourceFile): number[] {
   const locals = routeLocals(sf)
   const isKey = (n: ts.Expression): boolean => {
-    const e = unparen(n)
+    const e = unwrapExpression(n)
     return isRouteRead(e) || (ts.isIdentifier(e) && locals.has(e.text))
   }
   const out: number[] = []
