@@ -376,7 +376,9 @@ async function collect(root: string, timeoutMs: number): Promise<Record<MetricKe
       settled.forEach((r, i) => {
         const where = label(SOURCES[key][i]!)
         if (r.status === 'rejected') {
-          errors.push(`${where}: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`)
+          errors.push(
+            `${where}: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`,
+          )
           return
         }
         const reading = r.value
