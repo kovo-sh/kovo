@@ -319,7 +319,10 @@ const reversedKeys = (v: unknown): unknown =>
       : v
 /** `input` with only its `k`-th `responseJson` reading key-reversed (wire text and every other field untouched), so two
  * readings of one same-shaped body differ in key order; `k` past the last reading reverses none. */
-const reverseReading = <T>(input: T, k: number): { readonly input: T; readonly readings: number } => {
+const reverseReading = <T>(
+  input: T,
+  k: number,
+): { readonly input: T; readonly readings: number } => {
   let n = 0
   const walk = (v: unknown): unknown =>
     Array.isArray(v)
