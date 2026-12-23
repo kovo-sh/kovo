@@ -338,17 +338,24 @@ export async function browserLoginStrategy(
       ...(labIdp ? [renders(LAB_IDP_FORM)] : []),
     ]
     const atLabIdp = () => labIdpRequest(vendorRoutes, page!.url())
-    await firstReached(page, [...signInInputs, renders(SSO_HANDOFF_LINK)], deps.timeoutMs)
+    // In such a lab the hand-off may also be the page's one submit button (a "continue with the provider" form).
+    const continueButton = async () => {
+      if (!labIdp || (await hasCredentialInput())) return null
+      const only = await chooseSubmitControl(page!, LOGIN_AFFORDANCES.submitControls)
+      return only.kind === 'click' ? only.control : null
+    }
+    const started = firstReached(page, [...signInInputs, renders(SSO_HANDOFF_LINK)], deps.timeoutMs)
+    if (labIdp) {
+      // That page renders none of the inputs waited for: once it has loaded, its button is enough to go on.
+      const loaded = page.waitForLoadState?.('networkidle', { timeout: deps.timeoutMs })
+      await Promise.race([started, loaded?.catch(() => undefined) ?? started])
+    }
+    if ((await continueButton()) === null) await started
     // A page with no credential inputs that links into an authorization endpoint is an SSO hand-off; a page
     // that already renders a login form is never derailed into a side IdP link (e.g. a social sign-in button).
     if (atLabIdp() === null && !(await hasCredentialInput())) {
       const ssoLink = page.locator(SSO_HANDOFF_LINK).first()
-      // In such a lab the hand-off may also be the page's one submit button (a "continue with the provider" form).
-      const only = labIdp
-        ? await chooseSubmitControl(page, LOGIN_AFFORDANCES.submitControls)
-        : ({ kind: 'press_enter' } as const)
-      const handOff =
-        (await ssoLink.count()) > 0 ? ssoLink : only.kind === 'click' ? only.control : null
+      const handOff = (await ssoLink.count()) > 0 ? ssoLink : await continueButton()
       if (handOff !== null) {
         await handOff.click({ timeout: 5_000 })
         await firstReached(page, signInInputs, deps.timeoutMs)
