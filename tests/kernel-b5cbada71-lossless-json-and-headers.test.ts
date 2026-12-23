@@ -92,6 +92,7 @@ describe('n2 identity-binding: the self-read R never displaces through a repeate
     credentialOwner: 'mallory',
     bindingExchangeId: 'bind',
     selfReadExchangeId: 'read',
+    idpIssuance: { kind: 'unbound', reason: 'no lab IdP in this fixture' },
     victimIdentifiers: ['u_alice_c5'],
   }
   const run = (read: Partial<Ex>) =>

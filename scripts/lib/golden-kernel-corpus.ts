@@ -449,6 +449,7 @@ function replayV11Fixture(
       claim: {
         canary: b.victimCanary ?? '', attackerPrincipal: b.attacker ?? '', victimPrincipal: b.victim ?? '',
         credentialOwner: byId.get(selfReadExchangeId)?.x.persona ?? '', bindingExchangeId: b.binding ?? '', selfReadExchangeId,
+        idpIssuance: { kind: 'unbound', reason: 'golden corpus fixtures bind no lab IdP' },
         ...(b.victimIdentifiers ? { victimIdentifiers: b.victimIdentifiers } : {}),
       },
     })

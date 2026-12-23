@@ -299,6 +299,7 @@ function identityBindingCases(): FixtureCase<IdentityBindingInput>[] {
     credentialOwner: 'mallory',
     bindingExchangeId: 'bind',
     selfReadExchangeId: 'read',
+    idpIssuance: { kind: 'unbound', reason: 'no lab IdP in this fixture' },
     victimIdentifiers: ['alice@corp.test', VIC_ID],
   }
   const input = (exchanges: Ex[]): IdentityBindingInput => ({

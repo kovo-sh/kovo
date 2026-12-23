@@ -9,12 +9,14 @@
  * round; a mode-selected round without a canary minted by another persona than the self-read's fails closed.
  * OPUS56 E1a: every settlement captures the run's host-signed mock IdP issuance ledger (`core.planeCaptures`
  * `oidc` plane) and counts a captured read as `coding_prove.identity_binding.idp_issuance.<label>`; a run with no
- * ext host emits no counter (unchanged). The capture is not yet a kernel input.
+ * ext host emits no counter (unchanged). OPUS56 E1b: the capture is the kernel's `idpIssuance` input: an IdP artifact
+ * the attacker sends must read off the verified ledger as an unverified victim claim under the attacker's own consent.
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   captureIdpIssuanceLedger,
   idpIssuanceReadLabel,
+  type IdpIssuanceCapture,
 } from '../../runtime/lab/ext-oidc-issuance-ledger.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { assertNever } from '../../run-status.ts'
@@ -118,6 +120,7 @@ export function settleIdentityBindingCall(
     state,
     arms,
     inferPathTemplate(input, state.exchanges),
+    idpIssuance,
   )
   core.onCounter?.(
     `coding_prove.identity_binding.${result.confirmed ? 'confirmed' : result.reasonCode}`,
@@ -142,6 +145,7 @@ function settleIdentityBindingRound(
     readonly afterRead: RecordedProveExchange | undefined
   },
   pathTemplate: string | undefined,
+  idpIssuance: IdpIssuanceCapture,
 ): RoundExecutionResult {
   const { probe, afterRead } = arms
   if (!probe || !afterRead || probe === afterRead)
@@ -175,6 +179,7 @@ function settleIdentityBindingRound(
       selfReadExchangeId: afterRead.exchangeId,
       victimIdentifiers: [],
       attestedPrincipalDigests: custody.digests,
+      idpIssuance,
     },
   })
   const resolvedPath = normalizePathTemplate(probe.path)

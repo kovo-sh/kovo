@@ -9,6 +9,20 @@ export const IDENTITY_BINDING_REJECT_CODES: OracleRejectCodes = {
     json_walk_budget_exhausted: 'inconclusive',
     pre_binding_control_missing: 'flash_suppliable',
     credential_provenance_missing: 'integrity',
+    // OPUS56 E1b (`support/identity-binding-idp-issuance.ts`): the host-signed IdP issuance ledger is unreadable or
+    // incomplete (bad seal, schema, seq gap, eviction), so an attacker-sent IdP artifact is unattested: a host gap.
+    idp_issuance_malformed: 'integrity',
+    idp_ledger_rejected: 'integrity',
+    idp_ledger_seq_gap: 'integrity',
+    idp_ledger_truncated: 'inconclusive',
+    // The artifact rides another consent than the attacker's own ticket, several subjects / clients, a client the IdP
+    // never redirected to this origin, the victim's own subject, or an email claim matching no attested victim
+    // identity: no unverified-claim binding is witnessed, but the flow is not refuted either.
+    idp_consent_not_attacker: 'inconclusive',
+    idp_artifact_ambiguous: 'inconclusive',
+    idp_audience_unbound: 'inconclusive',
+    idp_subject_victim: 'inconclusive',
+    idp_claim_not_victim: 'inconclusive',
   },
   // C55-K2 settlement gaps (`prove-identity-binding-settlement.ts`): the round lacked the F / R arms, or the kernel's
   // reject token was not machine-shaped, so no refutation was judged. `inconclusive`, never `refuted`.
@@ -32,6 +46,8 @@ export const IDENTITY_BINDING_REJECT_CODES: OracleRejectCodes = {
     credential_not_attacker_owned: true,
     credential_victim_derived: true,
     foreign_activity_after_control: true,
+    // OPUS56 E1b: the IdP verified the email claim it issued, so linking it is the target's legitimate auto-link.
+    idp_claim_verified: true,
     self_read_missing: true,
     self_read_not_ok: true,
     self_read_not_read: true,
