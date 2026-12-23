@@ -54,7 +54,9 @@ import {
   settleUniversalWithLiveBrokers,
   type DeferredOpenGoal,
 } from '../src/server/verify/coding-prove/universal-opengoal-brokers.ts'
+import { foreignPeerReplayPort } from '../src/server/verify/coding-prove/support/prove-armer-helpers.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 
 const TENANT = 'tenant-a'
 const DENIED = { error: 'forbidden' }
@@ -277,6 +279,7 @@ async function roleRound(t: TestContext, twin: RoleTwin, shadow = false) {
     },
     mintDelta: () => assert.fail('a role re-witness never mints'),
     roleWitnesses,
+    peerReplay: foreignPeerReplayPort(testProveHostCore(), state),
     onCounter: () => {},
   }
   /**
@@ -471,6 +474,7 @@ async function writeRound(t: TestContext, twin: WriteTwin) {
     },
     mintDelta: () => mintSlug(state),
     roleWitnesses: { kind: 'unavailable', reason: 'test_write_round' },
+    peerReplay: foreignPeerReplayPort(testProveHostCore(), state),
     onCounter: () => {},
   }
   /**

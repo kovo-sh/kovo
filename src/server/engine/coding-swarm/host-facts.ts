@@ -43,7 +43,8 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   proves_run: 'kernel prove calls so far as N (authz=A non_authz=B)',
   confirmed: 'kernel confirmations, same split',
   transport_error_unresolved: 'prove keys whose latest verdict is a transport failure',
-  reject_split: 'settled non-confirmed proves as (not_applicable=N gap=M transient=K)',
+  reject_split:
+    'settled non-confirmed proves as (not_applicable=N no_round=A host_unarmed=B kernel_open=C transient=K)',
   status_403: 'brokered sends answered 403 / all brokered sends (share)',
   persona_exchanges: 'brokered sends per configured persona as <id>:<n>,...',
   persona_401: 'per authenticated persona <id>:<401 answers>/<sends>',

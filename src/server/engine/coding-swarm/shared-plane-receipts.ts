@@ -32,7 +32,11 @@ import { redact, type NamedSecret } from '../../redact.ts'
 import type { PersistedProveArtifact } from '../../verify/coding-prove/prove-artifact.ts'
 import type { ConfirmedFindingRef } from '../../verify/finding-sink.ts'
 import type { ProofScriptInput, ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
-import type { ProveDisposition, ProveDispositionScope } from './prove-rejection-disposition.ts'
+import type {
+  ProveDisposition,
+  ProveDispositionKind,
+  ProveDispositionScope,
+} from './prove-rejection-disposition.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import {
   CONFIRMED_FINDINGS_FILE,
@@ -126,7 +130,7 @@ export interface SwarmRejectedProve {
   readonly workerId: string
   readonly oracle: string
   /** `proveDispositionOf` kind of the unconfirmed prove. */
-  readonly disposition: 'not_applicable' | 'setup_gap' | 'transient'
+  readonly disposition: Exclude<ProveDispositionKind, 'confirmed'>
   /** The machine reason the verdict recorded, `null` when none. */
   readonly reasonCode: string | null
   /** Host-attested `METHOD /template oracle` of the prove; `null` when it named no method-exact operation. */
@@ -153,7 +157,9 @@ export function rejectedProveOf(
     case 'confirmed':
       return null
     case 'not_applicable':
-    case 'setup_gap':
+    case 'no_round':
+    case 'host_unarmed':
+    case 'kernel_open':
     case 'transient':
       return {
         workerId,

@@ -62,6 +62,7 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { foreignPeerReplayPort } from '../src/server/verify/coding-prove/support/prove-armer-helpers.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import {
   boundKernelSnapshotTestPort,
@@ -561,6 +562,10 @@ describe('(5) OpenGoal goals of typed reject facts', () => {
     const brokers = {
       freshRebracket: () => async () => (calls.push('rebracket'), { kind: 'sent' as const }),
       roleDominanceWitness: () => async () => (calls.push('role'), { kind: 'sent' as const }),
+      thirdTenantControl: () => async () => assert.fail('not this goal'),
+      peerOwnTwin: () => async () => assert.fail('not this goal'),
+      secondMetamorphicPair: () => async () => assert.fail('not this goal'),
+      freshPersistenceRead: () => async () => assert.fail('not this goal'),
     }
     const live = { kind: 'live', brokers } as const
     for (const [initial, p, tactic] of [
@@ -886,6 +891,7 @@ async function rebracketRound(t: TestContext, twin: RebracketTwin) {
     },
     mintDelta: () => mintSlug(state),
     roleWitnesses: core.roleWitnesses,
+    peerReplay: foreignPeerReplayPort(core, state),
     onCounter: name => void counters.push(name),
   }
   const p = {
@@ -1043,6 +1049,7 @@ async function roleWitnessRound(t: TestContext, allowed: ReadonlySet<string>, me
     },
     mintDelta: () => assert.fail('a role re-witness never mints'),
     roleWitnesses,
+    peerReplay: foreignPeerReplayPort(testProveHostCore(), state),
     onCounter: name => void counters.push(name),
   }
   const p = {

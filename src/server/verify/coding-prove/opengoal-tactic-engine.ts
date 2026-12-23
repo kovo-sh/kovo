@@ -78,6 +78,14 @@ export interface SettlementBrokers {
   readonly freshRebracket: () => (goal: OpenGoal) => Promise<TacticDischarge>
   /** A safe-read probe re-sent once a role-denial witness the settlement minted after it landed. */
   readonly roleDominanceWitness: () => (goal: OpenGoal) => Promise<TacticDischarge>
+  /** The round's safe-read probe replayed as a third-tenant principal on its own credentials. */
+  readonly thirdTenantControl: () => (goal: OpenGoal) => Promise<TacticDischarge>
+  /** The denied third-tenant peer's own-object read of the probe's operation (its capability twin). */
+  readonly peerOwnTwin: () => (goal: OpenGoal) => Promise<TacticDischarge>
+  /** The round's safe-read control and probe re-sent as one fresh pair that must reproduce the first. */
+  readonly secondMetamorphicPair: () => (goal: OpenGoal) => Promise<TacticDischarge>
+  /** The owner's anchor read re-sent after a served write probe, as the round's one `afterRead`. */
+  readonly freshPersistenceRead: () => (goal: OpenGoal) => Promise<TacticDischarge>
 }
 
 /** What a settlement's tactic table may bind: live brokers, or none (a universal candidate's shared transcript). */
@@ -199,10 +207,12 @@ export function goalStateOf(result: RoundExecutionResult, plan: AutoArmerPlan): 
 }
 
 /**
- * The production tactic bindings of a plan. Live: `NeedFreshRebracket` (an armed anonymous gate) and a same-tenant
- * row's `NeedRoleDominanceWitness` bind their host brokers; the armed anonymous replay stays `brokered_in_settlement`,
- * a declined anonymous gate is `gate_declined`, a universal candidate's shared transcript binds no broker, and every
- * other tactic has no host broker on this arm (the script binds it).
+ * The production tactic bindings of a plan. Live: `NeedFreshRebracket` (an armed anonymous gate), a same-tenant row's
+ * `NeedRoleDominanceWitness`, a cross-tenant row's `NeedThirdTenantControl`, and `NeedPeerOwnTwin`,
+ * `NeedSecondMetamorphicPair` and `NeedFreshPersistenceRead` bind their host brokers (each fails closed on the round's
+ * own recorded facts); the armed anonymous replay stays `brokered_in_settlement`, a declined anonymous gate is
+ * `gate_declined`, a universal candidate's shared transcript binds no broker, and a principal control the route row's
+ * persona pairing does not name has no host broker on this arm.
  */
 export function settlementTacticTableOf(
   deps: SettlementTacticDeps,
@@ -229,14 +239,22 @@ export function settlementTacticTableOf(
     : live === null
       ? shared
       : { kind: 'broker', discharge: live.roleDominanceWitness() }
+  const thirdTenant: HostTacticBinding =
+    pairingOf(plan) !== 'cross_tenant'
+      ? none
+      : live === null
+        ? shared
+        : { kind: 'broker', discharge: live.thirdTenantControl() }
   return {
     NeedAnonControl: anon,
-    NeedThirdTenantControl: none,
-    NeedPeerOwnTwin: none,
+    NeedThirdTenantControl: thirdTenant,
+    NeedPeerOwnTwin: live === null ? shared : { kind: 'broker', discharge: live.peerOwnTwin() },
     NeedRoleDominanceWitness: role,
     NeedFreshRebracket: rebracket,
-    NeedSecondMetamorphicPair: none,
-    NeedFreshPersistenceRead: none,
+    NeedSecondMetamorphicPair:
+      live === null ? shared : { kind: 'broker', discharge: live.secondMetamorphicPair() },
+    NeedFreshPersistenceRead:
+      live === null ? shared : { kind: 'broker', discharge: live.freshPersistenceRead() },
   }
 }
 

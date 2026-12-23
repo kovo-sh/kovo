@@ -4,15 +4,16 @@
  * A universal round's candidates (`kovo-run --prove` without `<oracle>`) first settle over the round's ONE shared
  * transcript, so their tactic loops bind no broker (`shared_transcript`). Each candidate still binds its live broker
  * table BEFORE its first settlement (the role-denial ledger snapshot a later witness counts as new against), and a loop
- * that declined a tactic the live table binds a broker for (`NeedFreshRebracket`, `NeedRoleDominanceWitness`) leaves a
- * {@link DeferredOpenGoal}. {@link settleUniversalWithLiveBrokers}: only when the shared pass confirms NOTHING
- * (`unconfirmed`; an `ambiguous_multi_oracle`, `settled` or `no_candidate` pass stands verbatim) the deferred goals are
- * tried in menu order until ONE broker sends (the brokers' round-scoped re-send guard keeps it to one probe re-send per
- * round), then the WHOLE universal settlement re-runs over the grown transcript, every candidate again through the
- * untouched kernel and the full ambiguity check. Termination is structural: at most one re-run.
+ * that declined a tactic the live table binds a broker for leaves a {@link DeferredOpenGoal}.
+ * {@link settleUniversalWithLiveBrokers}: while a pass confirms NOTHING (`unconfirmed`; an `ambiguous_multi_oracle`,
+ * `settled` or `no_candidate` pass stands verbatim) its deferred goals are tried in menu order until a broker sends,
+ * then the WHOLE universal settlement re-runs over the grown transcript, every candidate again through the untouched
+ * kernel and the full ambiguity check. Termination is structural, never a count: each of the finitely many
+ * {@link HostTactic}s is discharged at most once per round, and a pass with no tactic left to send stands.
  */
 import {
   goalStateOf,
+  type HostTactic,
   type HostTacticTable,
   type OpenGoal,
   type TacticDischarge,
@@ -57,22 +58,36 @@ export function deferredOpenGoalOf(
 const COUNTER = 'coding_prove.universal.opengoal'
 
 /**
- * Settle a universal round: the shared pass, then (0 confirmations only) one live broker discharge and ONE full
- * re-run. Returns the pass whose result stands (the caller merges only that pass's confirmed plaintexts).
+ * Settle a universal round: the shared pass, then (0 confirmations only) a full re-run after each live discharge of a
+ * tactic this round has not discharged yet. Returns the pass whose result stands (the caller merges only that pass's
+ * confirmed plaintexts).
  */
 export async function settleUniversalWithLiveBrokers<P extends UniversalSettlementPass>(
   pass: () => Promise<P>,
   onCounter: (name: string) => void,
 ): Promise<P> {
-  const first = await pass()
-  if (first.out.confirmed || first.out.witness?.kind !== 'unconfirmed') return first
-  for (const d of first.deferred) {
-    const sent = await d.discharge(d.goal)
-    onCounter(`${COUNTER}.${d.goal.tactic}.${sent.kind}`)
-    if (sent.kind !== 'sent') continue
-    const rerun = await pass()
-    onCounter(`${COUNTER}.rerun.${rerun.out.confirmed ? 'confirmed' : 'unconfirmed'}`)
-    return rerun
+  const discharged = new Set<HostTactic>()
+  /** The first undischarged goal, in menu order, whose broker sends; `false`: the pass leaves nothing to send. */
+  const dischargeNext = async (deferred: readonly DeferredOpenGoal[]): Promise<boolean> => {
+    for (const d of deferred) {
+      const { tactic } = d.goal
+      if (discharged.has(tactic)) continue
+      const sent = await d.discharge(d.goal)
+      onCounter(`${COUNTER}.${tactic}.${sent.kind}`)
+      if (sent.kind !== 'sent') continue
+      discharged.add(tactic)
+      return true
+    }
+    return false
   }
-  return first
+  let current = await pass()
+  while (
+    !current.out.confirmed &&
+    current.out.witness?.kind === 'unconfirmed' &&
+    (await dischargeNext(current.deferred))
+  ) {
+    current = await pass()
+    onCounter(`${COUNTER}.rerun.${current.out.confirmed ? 'confirmed' : 'unconfirmed'}`)
+  }
+  return current
 }

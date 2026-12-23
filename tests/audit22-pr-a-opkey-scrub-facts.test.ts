@@ -196,7 +196,7 @@ describe('(c) uncollected_reports footer fact', () => {
     provesRun: { authz: 0, nonAuthz: 0 },
     confirmed: { authz: 0, nonAuthz: 0 },
     transportErrorUnresolved: 0,
-    rejectSplit: { notApplicable: 0, gap: 0, transient: 0 },
+    rejectSplit: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
     forbidden: { forbidden: 0, sends: 0 },
     personaExchanges: [],
     authenticatedSends: [],
