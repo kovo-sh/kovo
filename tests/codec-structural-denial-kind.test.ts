@@ -348,12 +348,22 @@ describe('neutral header reads + Flight framing split', () => {
     assert.equal(diff(base, { ...base, host: 'app.example' }), false)
     assert.equal(diff(base, { ...base, host: 'other.example' }), true)
     assert.equal(diff(base, { ...base, cookie: 's=1' }), true)
-    assert.equal(diff(base, { ...base, 'x-tenant-id': 't2' }), true, 'a tenant selector is a real differential')
+    assert.equal(
+      diff(base, { ...base, 'x-tenant-id': 't2' }),
+      true,
+      'a tenant selector is a real differential',
+    )
   })
 
   test('one volatile-transport vocabulary in header-read: trace + framing, never host', () => {
     assert.equal('IGNORED_DIFF_HEADERS' in nextFlight, false)
-    for (const h of ['traceparent', 'tracestate', 'user-agent', 'content-length', 'x-kovo-trace-id'])
+    for (const h of [
+      'traceparent',
+      'tracestate',
+      'user-agent',
+      'content-length',
+      'x-kovo-trace-id',
+    ])
       assert.equal(headerRead.isVolatileTransportHeader(h), true, h)
     for (const h of ['host', 'cookie', 'authorization', 'x-tenant-id', 'next-action'])
       assert.equal(headerRead.isVolatileTransportHeader(h), false, h)
