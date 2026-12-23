@@ -253,8 +253,7 @@ export function mysqlForkEngine(input: {
   function query(sql: string): string | undefined {
     engine.queries.push(sql)
     if (
-      sql ===
-      'SELECT VERSION(), @@port, @@datadir, @@socket, @@lower_case_table_names, @@hostname'
+      sql === 'SELECT VERSION(), @@port, @@datadir, @@socket, @@lower_case_table_names, @@hostname'
     )
       return rows([
         [
@@ -271,24 +270,20 @@ export function mysqlForkEngine(input: {
     const saved = input.persisted === undefined ? [] : input.persisted
     const persisted = flavor === 'mysql' ? saved : null
     if (sql === "SHOW VARIABLES WHERE Variable_name = 'persisted_globals_load'")
-      return persisted === null ? '' : rows([['persisted_globals_load', input.persistedGlobalsLoad ?? 'ON']])
+      return persisted === null
+        ? ''
+        : rows([['persisted_globals_load', input.persistedGlobalsLoad ?? 'ON']])
     if (sql.startsWith('SELECT ') && sql.includes(' FROM performance_schema.')) {
       const read = persisted === null ? undefined : performanceSchemaRows(persisted, sql)
       return read === undefined ? undefined : rows(read)
     }
     if (sql.startsWith('SELECT CURRENT_USER(), (SELECT COUNT(*)'))
       return rows([[currentUser, admin ? '1' : '0']])
-    if (
-      sql ===
-      `SELECT User, Host, ${flavor === 'mariadb' ? 'is_role' : "'N'"} FROM mysql.user`
-    )
+    if (sql === `SELECT User, Host, ${flavor === 'mariadb' ? 'is_role' : "'N'"} FROM mysql.user`)
       return rows(accounts.map(a => [a.user, a.role ? '' : a.host, a.role ? 'Y' : 'N']))
     if (sql === 'SELECT FROM_USER, FROM_HOST FROM mysql.role_edges')
       return rows(input.roleEdges ?? [])
-    if (
-      sql ===
-      'SELECT name, dl FROM mysql.plugin WHERE name IN (SELECT plugin FROM mysql.user)'
-    )
+    if (sql === 'SELECT name, dl FROM mysql.plugin WHERE name IN (SELECT plugin FROM mysql.user)')
       return rows(input.plugins ?? [])
     if (sql.startsWith('SELECT COALESCE(JSON_ARRAYAGG('))
       return `${JSON.stringify((input.siblings ?? ['app2']).map(n => ({ n })))}\n`

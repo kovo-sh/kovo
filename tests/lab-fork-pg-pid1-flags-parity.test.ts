@@ -355,7 +355,10 @@ for (const [source, live] of [
       .map(flag => (source === 'SET PERSIST' ? flag.replace('--', '--loose-') : flag))
     const own = command.args.indexOf(STANDALONE)
     assert.deepEqual(command.args.slice(0, own), ['--no-defaults', ...kept])
-    assert.ok(!command.args.slice(own).some(arg => arg.includes('read-only')), 'parity on the clone')
+    assert.ok(
+      !command.args.slice(own).some(arg => arg.includes('read-only')),
+      'parity on the clone',
+    )
     // The last value of an option wins: every refusal is lifted after the live settings.
     assert.deepEqual(
       initEnv.split('\n').filter(line => line.startsWith('KOVO_MYARG_')),
