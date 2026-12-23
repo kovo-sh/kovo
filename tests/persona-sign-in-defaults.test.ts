@@ -133,24 +133,32 @@ test('persona test opens the verify path saved with the persona; --verify-path a
       roleLabel: 'Member',
       originAllowlist: [ORIGIN],
       authKind: 'login',
-      loginConfig: { adapter: 'browser_session', email: `${handle}@app-a.test`, ...saved },
-      secret: PASSWORD,
+      loginConfig: { adapter: 'imported', ...saved },
+      secret: `sid=session_${handle}_77`,
       canaryMarkers: [],
     }).id
-  const personaAuth = {
-    custodyTelemetry: () => ({}),
-    authenticatePersona: async () => {
-      throw new PersonaAuthError('INVALID_CREDENTIALS', 'refused')
+  // A single-page app: every page is the same shell signed in or out; only the API tells them apart.
+  const broker = new RequestBroker({
+    transport: async (url, _addr, _sig, opts) => {
+      const signedIn = JSON.stringify(opts?.headers ?? {}).includes('_77')
+      if (!new URL(url).pathname.startsWith('/api/'))
+        return { status: 200, headers: { 'content-type': 'text/html' }, body: '<div id="root">' }
+      return {
+        status: signedIn ? 200 : 401,
+        headers: { 'content-type': 'application/json' },
+        body: signedIn ? '{"user":"ada"}' : '{"error":"unauthenticated"}',
+      }
     },
-  } as unknown as PersonaAuthManager
-  const broker = new RequestBroker({ transport: async () => assert.fail('no probe request') })
-  const opened = async (personaId: string, path?: string) =>
-    (await testPersonaAuth(storage, broker, { projectId, personaId, path }, personaAuth)).path
+  })
+  const check = async (personaId: string, path?: string) => {
+    const res = await testPersonaAuth(storage, broker, { projectId, personaId, path })
+    return [res.path, res.outcome]
+  }
 
   const saved = add('ada', { verifyPath: '/api/users/me' })
-  assert.equal(await opened(saved), '/api/users/me')
-  assert.equal(await opened(saved, '/account'), '/account')
-  assert.equal(await opened(add('bob', {})), '/')
+  assert.deepEqual(await check(saved), ['/api/users/me', 'ok'])
+  assert.deepEqual(await check(saved, '/account'), ['/account', 'inconclusive'])
+  assert.deepEqual(await check(add('bob', {})), ['/', 'inconclusive'])
   const elsewhere = { verifyPath: '/dashboard', verifyOrigin: 'http://127.0.0.1:4497' }
-  assert.equal(await opened(add('cy', elsewhere)), '/')
+  assert.deepEqual(await check(add('cy', elsewhere)), ['/', 'inconclusive'])
 })

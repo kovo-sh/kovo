@@ -44,7 +44,11 @@ const built = f => ({ ...service('3000'), image: undefined, build: { context: f.
 /** Boot once on a fake engine; `answers(origin)` is the HTTP probe, `build` / `up` the compose results. */
 function boot(f, services, { answers = () => ok('200\n'), build, up, flags, egress } = {}) {
   let clock = 0
-  const model = { name: f.project, services, networks: { default: { name: `${f.project}_default` } } }
+  const model = {
+    name: f.project,
+    services,
+    networks: { default: { name: `${f.project}_default` } },
+  }
   const engine = {
     kovoProject: 'kovo',
     compose: async args => {
@@ -143,16 +147,16 @@ test('a registry connection reset is a network fault to retry, at every place th
   const pulling = fixture(t)
   const up = await boot(pulling, { web: service('3000') }, { up: fail(RESET) })
   const basing = fixture(t, { dockerfile: 'FROM node:22\n' })
-  const base = await boot(
-    basing,
-    { web: built(basing) },
-    { egress: { pull: () => fail(RESET) } },
-  )
+  const base = await boot(basing, { web: built(basing) }, { egress: { pull: () => fail(RESET) } })
   const building = fixture(t)
   const frontend = await boot(
     building,
     { web: built(building) },
-    { build: fail(`#2 ERROR: failed to do request: Head "https://registry-1.docker.io/v2/": ${RESET}`) },
+    {
+      build: fail(
+        `#2 ERROR: failed to do request: Head "https://registry-1.docker.io/v2/": ${RESET}`,
+      ),
+    },
   )
   for (const [result, stage] of [
     [up, 'start'],
@@ -177,10 +181,12 @@ test('other start and build failures stay the lab file: bad image, refused regis
     const result = await boot(fixture(t), { web: service('3000') }, { up: fail(stderr) })
     assert.equal(result.fixBy, 'compose_file', stderr)
   }
-  const step = '#7 2.0 Error: connection reset by peer\n#7 ERROR: process "/bin/sh -c npm test" did not complete'
+  const step =
+    '#7 2.0 Error: connection reset by peer\n#7 ERROR: process "/bin/sh -c npm test" did not complete'
   const f = fixture(t)
   assert.equal((await boot(f, { web: built(f) }, { build: fail(step) })).fixBy, 'compose_file')
-  const socket = 'error during connect: read unix @->/run/docker.sock: read: connection reset by peer'
+  const socket =
+    'error during connect: read unix @->/run/docker.sock: read: connection reset by peer'
   assert.equal(diagnostics.diagnoseRegistryFault('Starting the lab', socket).kind, 'none')
   const busy = 'received unexpected HTTP status: 503 Service Unavailable'
   assert.equal(diagnostics.diagnoseRegistryFault('Starting the lab', busy).kind, 'network')
@@ -202,7 +208,10 @@ test('the --service/--port choice is remembered, even when that boot failed, unt
   assert.equal(plain.origin, f.origin('web', 3000))
 
   // Flags win and replace the saved choice.
-  assert.equal((await boot(f, services, { flags: { service: 'api' } })).origin, f.origin('api', 8000))
+  assert.equal(
+    (await boot(f, services, { flags: { service: 'api' } })).origin,
+    f.origin('api', 8000),
+  )
   assert.equal((await boot(f, services)).origin, f.origin('api', 8000))
 
   // The chosen port or service is gone from the lab file: ask again.

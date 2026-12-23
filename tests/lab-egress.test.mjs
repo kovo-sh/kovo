@@ -563,7 +563,10 @@ test('diagnoseBuildBlocks: the faked-vendor hint still shows when a framework te
   assert.equal(hit.kind, 'vendor_blocked')
   assert.deepEqual(hit.hosts, ['api.stripe.com'])
   assert.match(hit.hint, /blocked api\.stripe\.com: the build calls Stripe, which the lab fakes/)
-  assert.match(hit.hint, /The gate also blocked telemetry\.framework\.example: set `"buildHosts": \["telemetry\.framework\.example"\]`/)
+  assert.match(
+    hit.hint,
+    /The gate also blocked telemetry\.framework\.example: set `"buildHosts": \["telemetry\.framework\.example"\]`/,
+  )
   assert.match(hit.hint, /"Faked vendor hosts \(transparent mode\)" section/)
   // A runtime-phase block is not a build host.
   assert.deepEqual(
