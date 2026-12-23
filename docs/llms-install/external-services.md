@@ -221,7 +221,9 @@ For every vendor whose decision is `"use": "fake"`, the lab's name server answer
 `emulate` service. There, Kovo's layer presents a certificate for that host from a certificate authority Kovo created
 for this lab, and hands the request to the matching fake. The app needs no base URL and no code change: an SDK with
 its own HTTP agent and one that honours `HTTPS_PROXY` both reach the fake. The ready message lists each route
-(`Routed inside the lab: api.stripe.com -> Kovo fake Stripe`), as does `data.vendors[].routes`. The CA's private key
+(`Routed inside the lab: api.stripe.com -> Kovo fake Stripe`), as does `data.vendors[].routes`. A vendor's hosted
+pages route the same way (`checkout.stripe.com`, `billing.stripe.com`), so a Checkout or billing portal session's
+`url` opens in a browser inside the lab. The CA's private key
 stays in Kovo's own folder, never in the repo; do not copy any certificate into the repo.
 
 Every lab service trusts that CA: Kovo mounts it read-only at `/etc/kovo/lab-ca.pem` and sets `NODE_EXTRA_CA_CERTS`

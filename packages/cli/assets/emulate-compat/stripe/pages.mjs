@@ -153,6 +153,7 @@ export function billingPages({ ledger, subs, portals, now }) {
           metadata: mergeMetadata({}, sd.metadata),
           description: typeof sd.description === 'string' ? sd.description : null,
           at,
+          created: 'incomplete_until_paid',
         })
         extra.subscription = sub.id
         extra.invoice = sub.latest_invoice

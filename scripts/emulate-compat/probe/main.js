@@ -12,8 +12,12 @@ const HERE = import.meta.dirname
 const READY_TIMEOUT_MS = 60_000
 const READY_POLL_MS = 250
 
-/** Webhook receiver: every request any service delivers to `http://probe:8080/<path>`, in arrival order. */
+/**
+ * Webhook receiver: every request any service delivers to `http://probe:8080/<path>`, in arrival order. A path ending
+ * in `/fail-once` answers its first request 500 (a failed delivery the sender should retry), then 200.
+ */
 const deliveries = []
+const failedOnce = new Set()
 const receiver = createServer((req, res) => {
   const chunks = []
   req.on('data', c => chunks.push(c))
@@ -24,7 +28,9 @@ const receiver = createServer((req, res) => {
       headers: req.headers,
       body: Buffer.concat(chunks).toString(),
     })
-    res.writeHead(200, { 'content-type': 'application/json' }).end('{}')
+    const fail = req.url.endsWith('/fail-once') && !failedOnce.has(req.url)
+    if (fail) failedOnce.add(req.url)
+    res.writeHead(fail ? 500 : 200, { 'content-type': 'application/json' }).end('{}')
   })
 })
 await new Promise(resolve => receiver.listen(RECEIVER_PORT, '0.0.0.0', resolve))

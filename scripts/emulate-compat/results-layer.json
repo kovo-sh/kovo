@@ -472,6 +472,13 @@
     },
     {
       "service": "stripe",
+      "call": "webhook order: Checkout completion (subscription, invoice events, then checkout.session.completed)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
       "call": "checkout.sessions.create (payment mode)",
       "result": {
         "kind": "works"
@@ -654,6 +661,13 @@
     },
     {
       "service": "stripe",
+      "call": "hosted Checkout and portal urls open on the vendor hosts (checkout.stripe.com, billing.stripe.com)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
       "call": "accounts.retrieve",
       "result": {
         "kind": "works"
@@ -696,6 +710,13 @@
     },
     {
       "service": "stripe",
+      "call": "webhook retry: a failed delivery is retried (pending_webhooks counts it until it lands)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
       "call": "test helpers (test clocks drive subscription webhooks)",
       "result": {
         "kind": "works"
@@ -710,6 +731,13 @@
     },
     {
       "service": "stripe",
+      "call": "webhook order: a trial ends (invoice.created, invoice.finalized, invoice.paid, then customer.subscription.updated)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
       "call": "test clock: a declined renewal makes the subscription past_due",
       "result": {
         "kind": "works"
@@ -718,6 +746,20 @@
     {
       "service": "stripe",
       "call": "webhook invoice.payment_failed",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "webhook order: a declined renewal (invoice.created, invoice.finalized, invoice.payment_failed, then customer.subscription.updated)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "ids: <prefix>_ + alphanumerics (customers, products, prices, checkout sessions)",
       "result": {
         "kind": "works"
       }

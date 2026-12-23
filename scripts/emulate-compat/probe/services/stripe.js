@@ -254,6 +254,39 @@ export async function run({ seed, waitForDelivery, deliveries }) {
       const shape = shapeResult('stripe', 'event', event, `${type} event`)
       return shape.kind === 'works' ? check(event) : shape
     })
+  /** Every verified event on the billing endpoint, in arrival order. */
+  const billingEvents = () =>
+    deliveries
+      .filter(d => d.path === '/stripe-billing')
+      .flatMap(d => {
+        try {
+          return [
+            stripe.webhooks.constructEvent(d.body, d.headers['stripe-signature'], billingSecret),
+          ]
+        } catch {
+          return []
+        }
+      })
+  /**
+   * A row checking Stripe's event order: from the first event `from` picks, each type of `order` arrives after the one
+   * before it (other events may sit between).
+   */
+  const orderRow = (call, from, order) =>
+    p(call, async () => {
+      const deadline = Date.now() + 4_000
+      let types = []
+      while (Date.now() < deadline) {
+        const events = billingEvents()
+        const first = events.findIndex(from)
+        types = first < 0 ? [] : events.slice(first).map(e => e.type)
+        let at = -1
+        const seen = order.every(type => (at = types.indexOf(type, at + 1)) >= 0)
+        if (seen) return works()
+        await new Promise(r => setTimeout(r, 100))
+      }
+      if (types.length === 0) return missing(`the events of ${call} on the webhook endpoint`, 'no')
+      return differs(`arrived ${types.filter(t => order.includes(t)).join(' → ')}`, 'yes')
+    })
   /** Run `fn` only when every value it needs exists; else a row saying which earlier step failed. */
   const after = (needs, fn) => async () =>
     needs.every(v => v !== undefined && v !== null)
@@ -341,6 +374,19 @@ export async function run({ seed, waitForDelivery, deliveries }) {
     ),
   )
 
+  out.push(
+    await orderRow(
+      'webhook order: Checkout completion (subscription, invoice events, then checkout.session.completed)',
+      e => e.type === 'customer.subscription.created' && e.data.object.id === checkoutSub?.id,
+      [
+        'customer.subscription.created',
+        'invoice.created',
+        'invoice.finalized',
+        'invoice.paid',
+        'checkout.session.completed',
+      ],
+    ),
+  )
   let paySession
   out.push(
     await p('checkout.sessions.create (payment mode)', () =>
@@ -775,6 +821,7 @@ export async function run({ seed, waitForDelivery, deliveries }) {
   )
   out.push(await eventRow('invoice.voided'))
 
+  let portalUrl
   out.push(
     await p('billingPortal.sessions.create', () =>
       expectOk(
@@ -784,11 +831,34 @@ export async function run({ seed, waitForDelivery, deliveries }) {
             customer: payer?.id ?? someCustomer,
             return_url: 'http://probe:8080/account',
           }),
-        s =>
-          typeof s.url === 'string'
+        s => {
+          portalUrl = s.url
+          return typeof s.url === 'string'
             ? shapeResult('stripe', 'billing_portal.session', s, 'billingPortal.sessions.create')
-            : differs('portal session has no url', 'no'),
+            : differs('portal session has no url', 'no')
+        },
       ),
+    ),
+  )
+  out.push(
+    await p(
+      'hosted Checkout and portal urls open on the vendor hosts (checkout.stripe.com, billing.stripe.com)',
+      after([portalUrl], async () => {
+        const open = await stripe.checkout.sessions.create({
+          mode: 'subscription',
+          line_items: [{ price: seeded.id, quantity: 1 }],
+          success_url: 'http://probe:8080/success',
+        })
+        for (const [url, host] of [
+          [open.url, 'checkout.stripe.com'],
+          [portalUrl, 'billing.stripe.com'],
+        ]) {
+          if (new URL(url).hostname !== host) return differs(`a hosted page url is ${url}`, 'yes')
+          const page = await fetch(url)
+          if (!page.ok) return differs(`${url} answered ${page.status}`, 'no')
+        }
+        return works()
+      }),
     ),
   )
   out.push(
@@ -855,6 +925,42 @@ export async function run({ seed, waitForDelivery, deliveries }) {
     }),
   )
 
+  out.push(
+    await p(
+      'webhook retry: a failed delivery is retried (pending_webhooks counts it until it lands)',
+      async () => {
+        const path = '/stripe-retry/fail-once'
+        const endpoint = await stripe.webhookEndpoints
+          .create({ url: `http://probe:8080${path}`, enabled_events: ['customer.created'] })
+          .catch(() => null)
+        if (endpoint === null) return missing('POST /v1/webhook_endpoints', 'no')
+        await stripe.customers.create({ email: 'retry@example.com' })
+        const deadline = Date.now() + 8_000
+        let hits = []
+        while (Date.now() < deadline && hits.length < 2) {
+          hits = deliveries.filter(d => d.path === path)
+          await new Promise(r => setTimeout(r, 100))
+        }
+        if (hits.length < 2)
+          return differs(`${hits.length} delivery attempt(s) after a 500; Stripe retries`, 'yes')
+        const [first, retry] = hits.map(d =>
+          stripe.webhooks.constructEvent(d.body, d.headers['stripe-signature'], endpoint.secret),
+        )
+        if (retry.id !== first.id) return differs('the retry is a different event', 'no')
+        if (first.pending_webhooks < 1)
+          return differs(
+            `pending_webhooks=${first.pending_webhooks} while a delivery is owed`,
+            'no',
+          )
+        for (let i = 0; i < 20; i++) {
+          if ((await stripe.events.retrieve(first.id)).pending_webhooks === 0) return works()
+          await new Promise(r => setTimeout(r, 100))
+        }
+        return differs('pending_webhooks never reached 0 after the retry landed', 'no')
+      },
+    ),
+  )
+
   // Time: a test clock drives a trial's end, renewals and a declined renewal.
   const start = Math.floor(Date.now() / 1000)
   let clock
@@ -905,6 +1011,20 @@ export async function run({ seed, waitForDelivery, deliveries }) {
       }),
     ),
   )
+  /** The first `type` event about a subscription-cycle invoice of the clocked subscription (`invoice` id if given). */
+  const cycleInvoice = (type, invoice) => e =>
+    e.type === type &&
+    e.data.object.billing_reason === 'subscription_cycle' &&
+    e.data.object.parent?.subscription_details?.subscription === trialSub?.id &&
+    (invoice === undefined || e.data.object.id === invoice)
+  out.push(
+    await orderRow(
+      'webhook order: a trial ends (invoice.created, invoice.finalized, invoice.paid, then customer.subscription.updated)',
+      cycleInvoice('invoice.created'),
+      ['invoice.created', 'invoice.finalized', 'invoice.paid', 'customer.subscription.updated'],
+    ),
+  )
+  let declined
   out.push(
     await p(
       'test clock: a declined renewal makes the subscription past_due',
@@ -918,6 +1038,7 @@ export async function run({ seed, waitForDelivery, deliveries }) {
         const s0 = await stripe.subscriptions.retrieve(trialSub.id)
         await advance(s0.items.data[0].current_period_end + 3600)
         const s = await stripe.subscriptions.retrieve(trialSub.id, { expand: ['latest_invoice'] })
+        declined = s.latest_invoice?.id
         return s.status === 'past_due' && s.latest_invoice.status === 'open'
           ? works()
           : differs(`status=${s.status} invoice=${s.latest_invoice?.status}`, 'no')
@@ -925,5 +1046,37 @@ export async function run({ seed, waitForDelivery, deliveries }) {
     ),
   )
   out.push(await eventRow('invoice.payment_failed', e => e.data.object.customer === clocked?.id))
+  out.push(
+    await orderRow(
+      'webhook order: a declined renewal (invoice.created, invoice.finalized, invoice.payment_failed, then customer.subscription.updated)',
+      e => declined !== undefined && cycleInvoice('invoice.created', declined)(e),
+      [
+        'invoice.created',
+        'invoice.finalized',
+        'invoice.payment_failed',
+        'customer.subscription.updated',
+      ],
+    ),
+  )
+  out.push(
+    await p(
+      'ids: <prefix>_ + alphanumerics (customers, products, prices, checkout sessions)',
+      async () => {
+        const ids = [
+          ...(await stripe.customers.list({ limit: 100 })).data.map(o => o.id),
+          ...(await stripe.products.list({ limit: 100 })).data.map(o => o.id),
+          ...(await stripe.prices.list({ limit: 100 })).data.map(o => o.id),
+          ...[session?.id, paySession?.id].filter(id => typeof id === 'string'),
+        ]
+        const odd = ids.filter(id => !/^[a-z]+_[A-Za-z0-9]+$/.test(id))
+        return odd.length === 0
+          ? works()
+          : differs(
+              `${odd.length} of ${ids.length} ids are not <prefix>_ + alphanumerics: ${odd[0]}`,
+              'yes',
+            )
+      },
+    ),
+  )
   return out
 }

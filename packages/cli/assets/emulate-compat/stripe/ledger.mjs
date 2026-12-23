@@ -74,9 +74,11 @@ export const noSuch = (what, id, param = 'id') =>
   new StripeError(404, `No such ${what}: '${id}'`, { code: 'resource_missing', param })
 
 /**
- * @param {{ now: () => number, checkoutTtl: number }} opts `now`: real unix seconds
+ * @param {{ now: () => number, checkoutTtl: number, checkoutOrigin: string | null }} opts `now`: real unix seconds;
+ *   `checkoutOrigin`: where a browser opens the hosted Checkout page (`https://checkout.stripe.com` when the lab routes
+ *   that host to the layer; null keeps the seed URL Emulate writes)
  */
-export function createLedger({ now, checkoutTtl }) {
+export function createLedger({ now, checkoutTtl, checkoutOrigin }) {
   /** @type {Map<string, CustomerExtra>} */
   const customers = new Map()
   /** @type {Map<string, PriceExtra>} */
@@ -150,7 +152,12 @@ export function createLedger({ now, checkoutTtl }) {
       currency: null,
       default_source: null,
       discount: null,
-      invoice_prefix: c.id.slice(-8).toUpperCase(),
+      // Stripe's prefix is 8 upper-case alphanumerics; Emulate's ids may carry `-` and `_`.
+      invoice_prefix: [...c.id.slice(c.id.indexOf('_') + 1)]
+        .filter(ch => /[A-Za-z0-9]/.test(ch))
+        .slice(-8)
+        .join('')
+        .toUpperCase(),
       next_invoice_sequence: 1,
       phone: null,
       preferred_locales: [],
@@ -244,6 +251,7 @@ export function createLedger({ now, checkoutTtl }) {
       shipping_options: [],
       subscription: null,
     })
+    if (checkoutOrigin !== null && s.status === 'open') s.url = `${checkoutOrigin}/checkout/${s.id}`
     if (extra === undefined) return true
     for (const key of [
       'allow_promotion_codes',
