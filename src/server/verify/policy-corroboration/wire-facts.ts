@@ -94,9 +94,7 @@ function isDataFreeRefusal(f: KisFact): boolean {
     ...(f.responseJson !== undefined ? { json: f.responseJson } : {}),
   })
   if (decoded.hasSubstantiveData) return false
-  return (
-    decoded.outcome === 'denied' || (decoded.transport !== 'rest' && decoded.outcome !== 'ok')
-  )
+  return decoded.outcome === 'denied' || (decoded.transport !== 'rest' && decoded.outcome !== 'ok')
 }
 
 /**

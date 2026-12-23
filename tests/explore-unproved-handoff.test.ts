@@ -342,7 +342,10 @@ describe('Judged pass: explore_unproved handoff', () => {
     assert.equal(cases.length, 0)
     const abstained = events.find(e => e.kind === 'policy.tier2_judged.lead_abstained')!
     assert.equal(abstained.detail.ciExitPolicy, 0)
-    assert.match(String(abstained.detail.detail), /without a 401\/403 of an equal-or-higher-rank same-tenant peer/)
+    assert.match(
+      String(abstained.detail.detail),
+      /without a 401\/403 of an equal-or-higher-rank same-tenant peer/,
+    )
   })
 
   test('fails closed before any attorney call when the probe body has no leaves', async t => {

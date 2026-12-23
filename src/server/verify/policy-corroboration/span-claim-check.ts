@@ -1,8 +1,8 @@
 /**
  * The fresh-context span-claim check a would-be Tier 2 `judged` verdict passes before it settles: a SEPARATE model
  * conversation that sees ONLY the attorney's factual assertions (`violationCase`, `steelmanDefense` and its four
- * structured facts, `VerdictFacts`), the exact committed bytes of the spans it cited (resolved at the pinned intake commit by `span-attestor.ts`), and the probe's
- * recorded exchange as JSON with the host-recorded wire facts the attorney's case file showed: its full `timeline`
+ * structured facts, `VerdictFacts`), the exact committed bytes of the spans it cited (resolved at the pinned intake
+ * commit by `span-attestor.ts`), and the probe's recorded exchange as JSON with the host-recorded wire facts the attorney's case file showed: its full `timeline`
  * (every recorded step, slot, party, status and body) and its observed denials, split by object relation
  * (`probed_object` vs `unrelated_object`). It never sees the case file prose, the label, the system prompt or the
  * attorney's conversation.

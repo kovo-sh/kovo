@@ -106,7 +106,9 @@ const sameValues = (a: ReadonlySet<string>, b: ReadonlySet<string> | undefined):
 
 /** No key both requests bind carries different values (`/orgs/1/items/7` is not `/orgs/2/items/7`). */
 const agree = (a: RequestObject, b: RequestObject): boolean =>
-  [...a.bindings].every(([k, values]) => !b.bindings.has(k) || sameValues(values, b.bindings.get(k)))
+  [...a.bindings].every(
+    ([k, values]) => !b.bindings.has(k) || sameValues(values, b.bindings.get(k)),
+  )
 
 /** `other` names `object`'s own object: every key naming it is bound to the same values, and nothing conflicts. */
 export const namesSameObject = (object: RequestObject, other: RequestObject): boolean =>

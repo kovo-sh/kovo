@@ -6,8 +6,8 @@
  * - An `explore_unproved` lead seals no capsule: its in-memory snapshot is built strictly from the raw host-recorded
  *   broker rows it cites (`lead.exchangeIds`: the served probe first, then the recorded 401/403 witnesses of the
  *   probe's own operation; a cited exchange of any other operation is left out, since a sibling refusal reaches the
- *   case file only through the run's denial index, with its object relation), with each body resolved through the one hash-verified sealed-body resolver. A body that cannot be verified rides as its
- *   clipped preview under the broker cut mark (the wire gate then refuses it). No model claim, label or prior
+ *   case file only through the run's denial index, with its object relation), with each body resolved through the one
+ *   hash-verified sealed-body resolver. A body that cannot be verified rides as its clipped preview under the broker cut mark (the wire gate then refuses it). No model claim, label or prior
  *   judgment enters the capsule (raw wire facts only); the host wire gate (`checkTier2WireGate`) decides whether it
  *   can reach the attorney at all.
  * An unreadable capsule or a missing cited exchange resolves `null`: that lead stays Tier 3 Suspected.

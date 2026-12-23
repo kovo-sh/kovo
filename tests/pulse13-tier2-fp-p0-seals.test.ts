@@ -182,7 +182,10 @@ test('restrictionBasis: required closed enum; only same_entity_read_restricted p
     const text = submitVerdictRejectionText(r, OFFERED)
     assert.ok(text.includes('different_entity_only'))
     assert.match(text, /a later EXPLICIT_RESTRICTION_VIOLATED is not accepted/)
-    assert.ok(!text.includes('same_entity_read_restricted'), 'the convicting value is never coached')
+    assert.ok(
+      !text.includes('same_entity_read_restricted'),
+      'the convicting value is never coached',
+    )
   }
   const role = decodeSubmitVerdict(
     { ...conviction, executedBranchPolicy: 'authorized_by_role_or_scope' },
