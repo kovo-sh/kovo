@@ -643,7 +643,7 @@ async function kovoClerkLab(name: string): Promise<string> {
   return projectId
 }
 
-test('sign-in answers the email-code step with the development code only for a +clerk_test persona on a Kovo-created app', async () => {
+test('sign-in answers the email-code step with the development code only for a +clerk_test persona, on a Kovo-created or user-owned app', async () => {
   const projectId = await kovoClerkLab('Lab · email code')
   const signIn = (handle: string, email: string) =>
     signInThrough(projectId, handle, email, clerkSignInBrowser())
@@ -659,7 +659,7 @@ test('sign-in answers the email-code step with the development code only for a +
     'no code is guessed for a real address',
   )
 
-  // The user's own development app: Kovo never answers the code step for it.
+  // The user's own development app accepts the same fixed code, for a test address only.
   await serverFn('registerLabSignInProvider', {
     requestId: randomUUID(),
     projectId,
@@ -669,8 +669,13 @@ test('sign-in answers the email-code step with the development code only for a +
     assetHosts: [CLERK_ASSETS],
   })
   const own = await signIn('carol', 'carol+clerk_test@example.com')
-  assert.ok(own.result instanceof PersonaAuthError)
-  assert.equal(own.result.code, 'MFA_REQUIRED')
+  assert.ok(!(own.result instanceof Error), String(own.result))
+  assert.ok(own.filled.some(f => f.selector.includes('one-time-code') && f.value === '424242'))
+
+  const ownPlain = await signIn('dave', 'dave@example.com')
+  assert.ok(ownPlain.result instanceof PersonaAuthError)
+  assert.equal(ownPlain.result.code, 'MFA_REQUIRED')
+  assert.ok(!ownPlain.filled.some(f => f.selector.includes('one-time-code')))
 })
 
 for (const layout of ['one_page', 'stepped'] as const) {

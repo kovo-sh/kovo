@@ -52,14 +52,16 @@ kovo persona add --handle ada --tenant org-a --privilege admin --kind login --em
 
 Use a real-looking domain such as `example.com`: Clerk refuses `.test` addresses. Kovo signs the user up as a Clerk test
 address (`ada+clerk_test@example.com`), so when Clerk asks a new device for an email code after the password, Kovo's
-sign-in answers with Clerk's fixed development code (on an app Kovo created) and no email is sent. Kovo's sign-in browser may reach the app's
+sign-in answers with Clerk's fixed development code and no email is sent. Kovo's sign-in browser may reach the app's
 Clerk Frontend API (registered by `kovo lab boot` as the persona's sign-in provider) only to sign in; it is never
 scanned and never receives other credentials.
 
 When the lab runs on the user's own Clerk development keys (the ready message names the file), the account is created
 in the user's own Clerk development instance and stays there until they delete it: tell the user. Clerk sends no email
-to its `+clerk_test` address. Kovo answers the email-code step only on an app Kovo created; if the user's instance asks
-for a code, set `"keysFrom": "kovo"` in `vendors.clerk` of `.kovo/lab.json`, boot again and add the accounts again.
+to its `+clerk_test` address, and Kovo answers the email-code step there too. Kovo never answers a code for any other
+address, so when you add an account that already exists in Clerk by its email, use a `+clerk_test` one. If the user turned
+off test mode in their Clerk instance, it refuses the code: ask them to turn it on, or set `"keysFrom": "kovo"` in
+`vendors.clerk` of `.kovo/lab.json`, boot again and add the accounts again.
 
 Other sign-in through a third-party provider that is not OIDC (such as GitHub OAuth) goes through Emulate (see
 https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-services.md), seeded with the same

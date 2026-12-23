@@ -195,7 +195,8 @@ const isClerkTestAddress = (email: string): boolean => {
 
 /**
  * The persona's sign-in providers that the project's lab still registers (a stale one is dropped, never widened), and
- * Clerk's fixed development email code only for a `+clerk_test` address on a development app Kovo created.
+ * Clerk's fixed development email code only for a `+clerk_test` address on a registered Clerk provider, whoever owns the
+ * development app: registration admits only development instances, and Clerk sends no email to such an address.
  */
 export function personaSignIn(
   storage: Store,
@@ -208,8 +209,7 @@ export function personaSignIn(
   const providers = storage.boundaryRows
     .projectLabSignInProviders(projectId)
     .filter(p => wanted.has(p.origin))
-  const testCode =
-    isClerkTestAddress(email) && providers.some(p => p.vendor === 'clerk' && p.devApp === 'kovo')
+  const testCode = isClerkTestAddress(email) && providers.some(p => p.vendor === 'clerk')
   return {
     idpOrigins: providers.map(p => p.origin),
     assetOrigins: [...new Set(providers.flatMap(p => p.assetOrigins))],
