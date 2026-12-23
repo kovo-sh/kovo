@@ -29,8 +29,8 @@ import {
   createRoundCallGate,
   inAfterEachCleanup,
   runAfterEachCleanup,
-  runRoundSettlePoll,
 } from './prove-round-lifecycle.ts'
+import { roundSettleApi } from './prove-round-settle-api.ts'
 import { postVerdictSubRound } from './auto-armer/engine.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { ProveRoundClock } from './prove-realm-microtasks.ts'
@@ -61,7 +61,6 @@ import { frameProveHttpResponse } from './prove-web-response.ts'
 import {
   dispatchPersonaOf,
   exploreSendableIdsOf,
-  releaseRoundQuiesce,
   sandboxPersonasOf,
   type ProveHostCore,
 } from './prove-host-core.ts'
@@ -135,9 +134,7 @@ import {
   recordExchangeHostSpan,
 } from './prove-cross-site-settlement.ts'
 import {
-  beginScopedSeries,
   recordScopedExchange,
-  runExchangeScope,
   type ChoreographyDeps,
 } from './prove-exchange-scope.ts'
 import { roundBrowserCustody } from './prove-browser-exec-settlement.ts'
@@ -160,80 +157,8 @@ import { openRoundAuthJars } from './prove-auth-jar-transition.ts'
 
 const EMPTY_STATE_SNAPSHOT: Readonly<Record<string, unknown>> = Object.freeze({})
 
-const KOVO_SETTLE_USAGE =
-  'await kovo.settle(() => kovo.http(persona, url), { windowMs?: number }) -> { outcome, budgetMs, reads }'
-const SETTLE_READ_SCOPE = { seriesRead: true } as const
 const AFTER_EACH_USAGE =
   'afterEach(async ({ mutatedUsers }) => { for (const u of mutatedUsers) await owner.fetch(url(u), { method: "DELETE" }) })'
-
-const settleMisuse = (problem: string) =>
-  new ProveSandboxApiMisuseError(`kovo.settle: ${problem}`, KOVO_SETTLE_USAGE)
-
-/** `kovo.settle` options: only `windowMs` (finite, non-negative ms); anything else is misuse. */
-function settleWindowOf(raw: unknown): number | undefined {
-  if (raw === undefined) return undefined
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
-    throw settleMisuse('options must be a plain object')
-  }
-  const unknownKeys = Object.keys(raw).filter(k => k !== 'windowMs')
-  if (unknownKeys.length > 0) throw settleMisuse(`unknown option key(s): ${unknownKeys.join(', ')}`)
-  const windowMs = (raw as { windowMs?: unknown }).windowMs
-  if (windowMs === undefined) return undefined
-  if (typeof windowMs !== 'number' || !Number.isFinite(windowMs) || windowMs < 0) {
-    throw settleMisuse('windowMs must be a finite, non-negative number of milliseconds')
-  }
-  return windowMs
-}
-
-/**
- * `kovo.settle(read, opts?)`: the host re-runs the script's `read` callback (each run must await >= 1 `kovo.http`)
- * every registered poll interval until two consecutive reads' LAST host-recorded responses share a normalized digest
- * (`runRoundSettlePoll`), returning the full series. Inside a role-scoped
- * `kovo.diff` arm every read carries that arm's role.
- */
-function roundSettleApi(deps: {
-  readonly core: ProveHostCore
-  readonly state: RoundState
-  /** Whether the round keeps its exclusive origin lease through every settle wait (else it yields it). */
-  readonly holdsLeaseThroughWaits: () => boolean
-  /** Enter the script's `read` through `VmRejectionScope.call` (a realm drain under the round clock). */
-  readonly callScript: (fn: (...a: unknown[]) => unknown) => Promise<unknown>
-  readonly gate: <T>(op: () => Promise<T>) => Promise<T>
-}): (read: unknown, opts?: unknown) => Promise<unknown> {
-  const { core, state } = deps
-  return (read, opts) => {
-    if (typeof read !== 'function') throw settleMisuse('read must be a function')
-    const windowMs = settleWindowOf(opts)
-    return deps.gate(async () => {
-      beginScopedSeries()
-      const res = await runRoundSettlePoll({
-        clock: state.clock,
-        scriptSignal: state.signal,
-        windowMs,
-        readsOriginQuiesceWindow: deps.holdsLeaseThroughWaits(),
-        releaseLease: () => releaseRoundQuiesce(core, state.session),
-        read: async () => {
-          const run = await runExchangeScope(SETTLE_READ_SCOPE, () =>
-            deps.callScript(read as (...a: unknown[]) => unknown),
-          )
-          const last = run.recorded.at(-1)
-          if (last === undefined) throw settleMisuse('each read must await a kovo.http request')
-          return { value: run.value, sample: { status: last.status, body: last.responseBody } }
-        },
-        project: r => r.sample,
-        onCounter: core.onCounter,
-      })
-      const reads = res.reads.map(r =>
-        Object.freeze({ atMs: r.atMs, digest: r.digest, value: unboxRealmValue(r.value.value) }),
-      )
-      return Object.freeze({
-        outcome: res.outcome,
-        budgetMs: res.budgetMs,
-        reads: Object.freeze(reads),
-      })
-    })
-  }
-}
 
 function roundSessionPlan(
   round: 0 | 1 | 2,
@@ -745,7 +670,7 @@ export function openRoundSandbox(
         input.oracle === undefined ||
         oracleReadsQuiesceWindow(input.oracle) ||
         core.fsSentinelHolds.has(state.session),
-      callScript: fn => callScript(fn, []),
+      callScript,
       gate: op => callGate(op),
     }),
     ...roundStateApi(round, io, {

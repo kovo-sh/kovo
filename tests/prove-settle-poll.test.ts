@@ -16,6 +16,8 @@ import {
   runSettlePoll,
   type SettlePollTimer,
   type SettleSample,
+  type SettleSeriesRecord,
+  type SettleStopRule,
   settleBudgetMs,
   settleReadDigest,
 } from '../src/server/verify/coding-prove/prove-settle-poll.ts'
@@ -52,6 +54,7 @@ function scriptedReads(bodies: readonly string[], events: string[] = []) {
 }
 
 const identity = (s: SettleSample): SettleSample => s
+const CONVERGE: SettleStopRule<SettleSample> = { kind: 'digest_convergence' }
 
 test('converges on two consecutive identical normalized digests and returns the full series', async () => {
   const timer = fakeTimer()
@@ -64,6 +67,7 @@ test('converges on two consecutive identical normalized digests and returns the 
       '{"state":"done","b":2}',
     ]),
     project: identity,
+    until: CONVERGE,
     budgetMs: OOB_CUSTODY_GRACE_DEFAULT_MS,
     signal: new AbortController().signal,
     timer,
@@ -97,6 +101,7 @@ test('a non-repeating digest (A, B, A) never converges: only CONSECUTIVE reads c
   const res = await runSettlePoll({
     read: scriptedReads(['A', 'B', 'A', 'B', 'A', 'B']),
     project: identity,
+    until: CONVERGE,
     budgetMs: PROVE_SETTLE_POLL_INTERVAL_MS * 3,
     signal: new AbortController().signal,
     timer: fakeTimer(),
@@ -138,6 +143,7 @@ test('respects the deadline on a fake clock: read count derives from budget / in
   const res = await runSettlePoll({
     read: async () => ({ status: 200, body: String(n++) }),
     project: identity,
+    until: CONVERGE,
     budgetMs: OOB_CUSTODY_GRACE_MAX_MS,
     signal: new AbortController().signal,
     timer,
@@ -161,6 +167,7 @@ test('a frozen fake clock still terminates on the derived read count', async () 
   const res = await runSettlePoll({
     read: async () => ({ status: 200, body: String(n++) }),
     project: identity,
+    until: CONVERGE,
     budgetMs: PROVE_SETTLE_POLL_INTERVAL_MS * 4,
     signal: new AbortController().signal,
     timer: { now: () => 0, wait: async () => {} },
@@ -178,6 +185,7 @@ test('yields the origin lease before every wait ONLY when the round does not rea
     const res = await runSettlePoll({
       read: scriptedReads(['a', 'b', 'c', 'c'], events),
       project: identity,
+      until: CONVERGE,
       budgetMs: OOB_CUSTODY_GRACE_DEFAULT_MS,
       signal: new AbortController().signal,
       timer: fakeTimer(events),
@@ -199,6 +207,7 @@ test('abort stops the poll before the next read and keeps the recorded series', 
   const res = await runSettlePoll({
     read: scriptedReads(['a', 'b', 'c']),
     project: identity,
+    until: CONVERGE,
     budgetMs: OOB_CUSTODY_GRACE_DEFAULT_MS,
     signal: ac.signal,
     timer: { now: timer.now, wait: async (ms, s) => (await timer.wait(ms, s), ac.abort()) },
@@ -218,8 +227,11 @@ test('round entry: budget comes from the round clock (unarmed clock => one read,
     windowMs: undefined,
     readsOriginQuiesceWindow: false,
     releaseLease: () => released.push(1),
+    until: CONVERGE,
     read: scriptedReads(['x', 'x']),
     project: identity,
+    exchangeIdOf: s => s.body,
+    settleSeries: [],
     onCounter: undefined,
   })
   assert.equal(res.budgetMs, 0)
@@ -240,8 +252,11 @@ test('round entry: an armed clock clamps the window; a halted script signal stop
       windowMs: 10 * OOB_CUSTODY_GRACE_MAX_MS,
       readsOriginQuiesceWindow: true,
       releaseLease: () => {},
+      until: CONVERGE,
       read: scriptedReads(['x']),
       project: identity,
+      exchangeIdOf: s => s.body,
+      settleSeries: [],
       onCounter: undefined,
     })
     assert.equal(res.budgetMs, OOB_CUSTODY_GRACE_MAX_MS)
@@ -250,4 +265,110 @@ test('round entry: an armed clock clamps the window; a halted script signal stop
   } finally {
     clock.end()
   }
+})
+
+test('until: a queued job read twice never converges; the stop-hint ends the poll on the landed read', async () => {
+  const timer = fakeTimer()
+  const counters: string[] = []
+  const tested: string[] = []
+  const res = await runSettlePoll({
+    read: scriptedReads(['{"state":"queued"}', '{"state":"queued"}', '{"state":"done"}', 'later']),
+    project: identity,
+    until: {
+      kind: 'until',
+      test: async s => {
+        // A repeated body read inside `until` sees the same value every time (the read value is never consumed).
+        tested.push(s.body, s.body)
+        return (JSON.parse(s.body) as { state: string }).state === 'done'
+      },
+    },
+    budgetMs: OOB_CUSTODY_GRACE_DEFAULT_MS,
+    signal: new AbortController().signal,
+    timer,
+    readsOriginQuiesceWindow: true,
+    releaseLease: () => {},
+    onCounter: name => counters.push(name),
+  })
+  assert.equal(res.outcome, 'until_met')
+  assert.deepEqual(
+    res.reads.map(r => r.value.body),
+    ['{"state":"queued"}', '{"state":"queued"}', '{"state":"done"}'],
+  )
+  // Digests stay recorded on an `until` poll (the identical queued pair did not stop it).
+  assert.equal(res.reads[0]!.digest, res.reads[1]!.digest)
+  assert.equal(tested.length, 6)
+  assert.ok(counters.includes('coding_prove.settle.until_met'))
+})
+
+test('until: the window still bounds a stop-hint that never holds (budget cap, derived read count)', async () => {
+  const res = await runSettlePoll({
+    read: scriptedReads(['{"state":"queued"}']),
+    project: identity,
+    until: { kind: 'until', test: async () => false },
+    budgetMs: settleBudgetMs(10 * OOB_CUSTODY_GRACE_MAX_MS, 3 * PROVE_SETTLE_POLL_INTERVAL_MS),
+    signal: new AbortController().signal,
+    timer: fakeTimer(),
+    readsOriginQuiesceWindow: true,
+    releaseLease: () => {},
+    onCounter: undefined,
+  })
+  assert.equal(res.budgetMs, 3 * PROVE_SETTLE_POLL_INTERVAL_MS)
+  assert.equal(res.outcome, 'budget_exhausted')
+  assert.equal(res.reads.length, 4)
+})
+
+test('until: a throwing stop-hint propagates (fail closed) instead of ending the series as met', async () => {
+  await assert.rejects(
+    runSettlePoll({
+      read: scriptedReads(['a']),
+      project: identity,
+      until: {
+        kind: 'until',
+        test: async () => {
+          throw new TypeError('bad predicate')
+        },
+      },
+      budgetMs: OOB_CUSTODY_GRACE_DEFAULT_MS,
+      signal: new AbortController().signal,
+      timer: fakeTimer(),
+      readsOriginQuiesceWindow: true,
+      releaseLease: () => {},
+      onCounter: undefined,
+    }),
+    /bad predicate/,
+  )
+})
+
+test('round entry: every finished series is sealed with its digested exchange ids, digests and outcome', async () => {
+  const clock = new ProveRoundClock()
+  clock.arm(2 * OOB_CUSTODY_GRACE_MAX_MS, () => {})
+  const ledger: SettleSeriesRecord[] = []
+  try {
+    for (const until of [CONVERGE, { kind: 'until', test: async () => true } as const]) {
+      await runRoundSettlePoll({
+        clock,
+        scriptSignal: new AbortController().signal,
+        windowMs: 0,
+        until,
+        readsOriginQuiesceWindow: true,
+        releaseLease: () => {},
+        read: scriptedReads(['ex-1']),
+        project: identity,
+        exchangeIdOf: s => `id:${s.body}`,
+        settleSeries: ledger,
+        onCounter: undefined,
+      })
+    }
+  } finally {
+    clock.end()
+  }
+  assert.deepEqual(
+    ledger.map(s => [s.seriesId, s.exchangeIds, s.outcome, s.budgetMs, s.digests.length]),
+    [
+      ['settle-1', ['id:ex-1'], 'budget_exhausted', 0, 1],
+      ['settle-2', ['id:ex-1'], 'until_met', 0, 1],
+    ],
+  )
+  assert.equal(ledger[0]!.digests[0], settleReadDigest({ status: 200, body: 'ex-1' }))
+  assert.ok(Object.isFrozen(ledger[0]) && Object.isFrozen(ledger[0]!.exchangeIds))
 })

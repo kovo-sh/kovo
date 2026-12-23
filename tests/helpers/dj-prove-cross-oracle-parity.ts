@@ -119,6 +119,7 @@ export function admittedCandidates(v: Variant): readonly string[] {
       arms: { kind: 'none' },
       // Unknown tenancy: the tenant-gated candidates stay admitted, settled per fixture on its own personas.
       tenancy: 'unknown',
+      settleSeries: [],
     }
     for (const [oracle, canSettle] of Object.entries(GENERATED_ROUTE_CAN_SETTLE))
       if (canSettle(facts)) out.add(oracle)

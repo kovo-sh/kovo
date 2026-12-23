@@ -97,6 +97,7 @@ function facts(opts: {
     {
       mints: new Map((opts.mints ?? []).map((kind, i) => [`h${i}`, { kind }])),
       oobMints: [],
+      settleSeries: [],
       browserExecNonces: [],
       exchanges: opts.exchanges,
       proveCalls: Array.from({ length: opts.proveCalls ?? 1 }, () => ({
