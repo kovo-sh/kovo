@@ -8,7 +8,12 @@
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
+import {
+  assertOobBoundaryPinCausal,
+  type OobBoundaryPin,
+} from './helpers/oob-boundary-causal-replay.ts'
 import type { OobBoundaryEvidence } from '../src/server/kernel/causal/effects/oob-blind-exec-effect.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
@@ -246,4 +251,36 @@ describe('OOB refusal twin over a non-form body fails closed (@kernel)', () => {
       'oob_redirect_direct_internal_unrefused',
     )
   })
+})
+
+// ===== 3. R3-05 independent-review corpus pin: legacy oobBoundaryPins replayed on the causal kernel =====
+
+const REVIEW_CASE = 'r305-pmr-9b6a432f0900-multipart-twin-tenant-field-fp'
+
+describe(`R3-05 review pin ${REVIEW_CASE} (@kernel)`, () => {
+  const corpus = JSON.parse(
+    readFileSync(new URL(`./parity/corpus/${REVIEW_CASE}.json`, import.meta.url), 'utf8'),
+  ) as {
+    readonly id: string
+    readonly side: string
+    readonly expected: { readonly confirmed: boolean }
+    readonly oobBoundaryPins: readonly OobBoundaryPin[]
+  }
+
+  it('is a rejecting FP case with a clean twin and >= 3 FP variant pins', () => {
+    assert.equal(corpus.id, REVIEW_CASE)
+    assert.equal(corpus.side, 'fp')
+    assert.equal(corpus.expected.confirmed, false)
+    assert.ok(corpus.oobBoundaryPins.some(p => p.side === 'tp'))
+    assert.ok(corpus.oobBoundaryPins.filter(p => p.side === 'fp').length >= 3)
+  })
+
+  for (const p of corpus.oobBoundaryPins)
+    it(`${p.side} ${p.id} settles on its pinned reason`, () => {
+      const code = assertOobBoundaryPinCausal(p)
+      const reason = p.expected.reasonCode ?? 'confirmed'
+      // Twin-pairing pins must reach the refusal-twin gate (not an earlier, unrelated reject).
+      if (/^pmr-9b6a-(multipart|form)-/.test(p.id))
+        assert.equal(code.endsWith(reason), true, `${p.id}: ${code}`)
+    })
 })
