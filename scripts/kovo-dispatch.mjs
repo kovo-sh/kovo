@@ -137,7 +137,7 @@ import { classifySyntheticHandoff, formatTargetBranchPlan, readFreshHandoff, rep
 import { recordCooldownLease, retryPlacementLadder, targetBranchProblem, targetLockDir } from './lib/kovo-dispatch-helpers.mjs'
 import { ALLOW_RAW_SECURITY_TERMS_FLAG, formatBriefLintFailure, lintDispatchJobs } from './check-worker-brief.mjs'
 import { runDispatchValidate, VALIDATE_FLAG } from './lib/kovo-dispatch-validate.mts'
-import { applyDagSignoffOrigin, createDispatchSignoffs } from './lib/kovo-dispatch-signoff.mts'
+import { applyDagSignoffOrigin, createDispatchSignoffs, recordAuditDeliveries } from './lib/kovo-dispatch-signoff.mts'
 import { MILESTONE_ID_FLAG, ORIGIN_ROOM_FLAG, signoffOriginFields } from './lib/kovo-dispatch-signoff.mts'
 import { SNIPER_VERIFY_FLAG, normalizeSniperVerify, parseSniperVerifyFlag } from './lib/kovo-dispatch-sniper-verify.mts'
 import { JOB_PROFILES, PoolConfigError, REMOTE_PATH_PREFIX, WAIT_EXIT_CODE, loadPoolConfig, shellQuote, validateBranchName } from './pool-scheduler.mjs'
@@ -2249,6 +2249,7 @@ export async function runKovoDispatch(argv, deps = {}) {
     unavailableExit: POOL_UNAVAILABLE_EXIT_CODE, isPlacementRefusal: (err) => err instanceof KovoDispatchUsageError })
   const execute = async (p, o, d) => {
     const res = await executeDispatch(p, o, { ...d, sessions }, planFor)
+    recordAuditDeliveries(res.rows, { env, say }) // read-only Opus 5.6 audits (single job + every DAG node)
     const unplaced = res.rows.filter((r) => r.exit === POOL_UNAVAILABLE_EXIT_CODE)
     if (unplaced.length) rejected('pool_unavailable', { jobs: o.jobs.filter((j) => unplaced.some((r) => r.stream === j.stream)) })
     return res
