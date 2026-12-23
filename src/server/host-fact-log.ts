@@ -471,7 +471,6 @@ const HOST_ENTRY_SCALAR_KEYS = [
   'cleanSession',
   'replayAttempt',
   'hostSignature',
-  'responseSetCookieHeaderTruncated',
 ] as const
 
 const TRANSCRIPT_PASSTHROUGH_KEYS = [
@@ -490,7 +489,6 @@ const TRANSCRIPT_PASSTHROUGH_KEYS = [
   'replayAttempt',
   'hostSignature',
   'carrierText',
-  'responseSetCookieHeaderTruncated',
 ] as const
 
 const STORE_HOST_ENTRY_KEYS = [
@@ -501,7 +499,6 @@ const STORE_HOST_ENTRY_KEYS = [
   'cryptoAttestations',
   'correlationIds',
   'cleanSession',
-  'responseSetCookieHeaderTruncated',
 ] as const
 
 const BROKER_META_KEYS = [
@@ -1670,7 +1667,8 @@ export class HostFactLog {
     if (!fact) return undefined
     const reading = sealedResponseJson(fact)
     const json = reading.kind === 'read' ? reading.json : undefined
-    const requestJson = fact.rawRequestBody !== null ? requestJsonOf(fact.rawRequestBody) : undefined
+    const requestJson =
+      fact.rawRequestBody !== null ? requestJsonOf(fact.rawRequestBody) : undefined
     const evidenceRole = overrides?.evidenceRole ?? fact.evidenceRole
     return omitUndefined({
       id: fact.exchangeId,
@@ -1784,6 +1782,8 @@ export class HostFactLog {
       injectedRequestDigests: cloneList(fact.injectedRequestDigests),
       cryptoAttestations: fact.cryptoAttestations?.map(a => ({ ...a })),
       correlationIds: cloneList(fact.correlationIds),
+      // CO-S1: the broker's Set-Cookie cut flag rides inside the HMAC-covered entry.
+      responseSetCookieHeaderTruncated: fact.responseSetCookieHeaderTruncated,
     })
   }
 
@@ -1878,6 +1878,7 @@ export class HostFactLog {
           evidenceRole: (entry.evidenceRole ?? step.evidenceRole) || undefined,
           sessionId: resolveEntrySessionId(entry.sessionId, entry.wireCredentialProvenance),
           secretMatches: step.secretMatches,
+          responseSetCookieHeaderTruncated: entry.responseSetCookieHeaderTruncated,
         }),
       )
       log.rememberSignedEntry(entry)
@@ -2054,6 +2055,7 @@ export class HostFactLog {
               ? hostEntry.carrierText
               : undefined,
           artifact,
+          responseSetCookieHeaderTruncated: hostEntry?.responseSetCookieHeaderTruncated,
         }),
       )
       log.rememberSignedEntry(hostEntry)

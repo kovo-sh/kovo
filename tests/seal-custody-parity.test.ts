@@ -81,7 +81,10 @@ before(async () => {
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 })
-after(() => new Promise<void>(resolve => server.close(() => resolve())))
+after(() => {
+  server.closeAllConnections()
+  return new Promise<void>(resolve => server.close(() => resolve()))
+})
 
 interface Recorded {
   readonly log: HostFactLog
@@ -91,7 +94,9 @@ interface Recorded {
 }
 
 /** Sends every shot over loopback and records it in a signed in-process log and in a transcript store. */
-async function recordAll(storeBodyOf: (shot: Shot) => string | undefined = s => s.body): Promise<Recorded> {
+async function recordAll(
+  storeBodyOf: (shot: Shot) => string | undefined = s => s.body,
+): Promise<Recorded> {
   const log = new HostFactLog({ signingKey: KEY, runId: RUN_ID })
   const store = new TranscriptStore(undefined, { runId: RUN_ID })
   const ids: string[] = []
@@ -252,11 +257,20 @@ describe('CO-S1 seal custody parity: tampered unsigned custody fails closed', ()
     const { log, ids } = await recordAll()
     const transcript = transcriptOf(log)
     const signed = transcript.entries!.find(e => e.exchangeId === ids[0])!
-    assert.equal((signed as { responseSetCookieHeaderTruncated?: true }).responseSetCookieHeaderTruncated, true)
-    const { hostSignature: _sig, responseSetCookieHeaderTruncated: _cut, ...unsigned } =
-      signed as typeof signed & { responseSetCookieHeaderTruncated?: true }
+    assert.equal(
+      (signed as { responseSetCookieHeaderTruncated?: true }).responseSetCookieHeaderTruncated,
+      true,
+    )
+    const {
+      hostSignature: _sig,
+      responseSetCookieHeaderTruncated: _cut,
+      ...unsigned
+    } = signed as typeof signed & { responseSetCookieHeaderTruncated?: true }
     // The unsigned twin records first, so the rebuilt fact carries no cut flag; the signed source still does.
-    const rebuilt = HostFactLog.fromTranscript({ ...transcript, entries: [unsigned, ...transcript.entries!] })
+    const rebuilt = HostFactLog.fromTranscript({
+      ...transcript,
+      entries: [unsigned, ...transcript.entries!],
+    })
     assert.equal(rebuilt.getExchange(ids[0]!)?.responseSetCookieHeaderTruncated, undefined)
     const sealed = sealHostFactEvidence(rebuilt, KEY)
     const ref = sealed.view.ref(ids[0]!)
