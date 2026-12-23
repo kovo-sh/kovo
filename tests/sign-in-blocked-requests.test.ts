@@ -7,7 +7,9 @@ import {
 } from '../src/server/boundary/auth/sign-in-blocked-requests.ts'
 import type { PlaywrightPageLike } from '../src/server/boundary/auth/browser-session-auth-types.ts'
 
-function pageAnnouncing(requests: ReadonlyArray<{ url: string; resourceType: string }>): PlaywrightPageLike {
+function pageAnnouncing(
+  requests: ReadonlyArray<{ url: string; resourceType: string }>,
+): PlaywrightPageLike {
   return {
     on(event: string, listener: (raw: unknown) => void) {
       if (event !== 'request') return
@@ -18,7 +20,9 @@ function pageAnnouncing(requests: ReadonlyArray<{ url: string; resourceType: str
 
 test('a refused HTTPS tunnel to a font host is presentational, never a Kovo-caused sign-in failure', () => {
   const recorder = createSignInBlockRecorder()
-  recorder.attach(pageAnnouncing([{ url: 'https://fonts.example.test/a.woff2', resourceType: 'font' }]))
+  recorder.attach(
+    pageAnnouncing([{ url: 'https://fonts.example.test/a.woff2', resourceType: 'font' }]),
+  )
   recorder.onDenied({
     url: 'https://fonts.example.test',
     origin: 'https://fonts.example.test',
@@ -70,7 +74,9 @@ test('a refused HTTPS tunnel that carried a page script is named as the needed r
 
 test('a plain-HTTP refusal joins its own request URL exactly', () => {
   const recorder = createSignInBlockRecorder()
-  recorder.attach(pageAnnouncing([{ url: 'http://app.example.test/api/login', resourceType: 'fetch' }]))
+  recorder.attach(
+    pageAnnouncing([{ url: 'http://app.example.test/api/login', resourceType: 'fetch' }]),
+  )
   recorder.onDenied({
     url: 'http://app.example.test/api/login',
     origin: 'http://app.example.test',

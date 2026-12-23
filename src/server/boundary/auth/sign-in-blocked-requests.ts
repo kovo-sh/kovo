@@ -45,7 +45,9 @@ export interface SignInBlockRecorder {
 type RefusalScope = { kind: 'request'; url: string } | { kind: 'tunnel'; origin: string }
 
 function refusalScope({ url, origin }: ProxyDenial): RefusalScope {
-  return url === origin ? { kind: 'tunnel', origin: normalizedOrigin(origin) ?? origin } : { kind: 'request', url }
+  return url === origin
+    ? { kind: 'tunnel', origin: normalizedOrigin(origin) ?? origin }
+    : { kind: 'request', url }
 }
 
 function normalizedOrigin(url: string): string | null {
@@ -58,7 +60,10 @@ interface AnnouncedRequest {
 }
 
 /** The page's own requests a refusal covers, needed ones first; empty when the page announced none of them. */
-function coveredRequests(scope: RefusalScope, announced: ReadonlyMap<string, string>): AnnouncedRequest[] {
+function coveredRequests(
+  scope: RefusalScope,
+  announced: ReadonlyMap<string, string>,
+): AnnouncedRequest[] {
   const covered: AnnouncedRequest[] = []
   switch (scope.kind) {
     case 'request': {
@@ -74,7 +79,9 @@ function coveredRequests(scope: RefusalScope, announced: ReadonlyMap<string, str
     default:
       assertNever(scope)
   }
-  return covered.sort((a, b) => Number(canStopSignIn(b.resourceType)) - Number(canStopSignIn(a.resourceType)))
+  return covered.sort(
+    (a, b) => Number(canStopSignIn(b.resourceType)) - Number(canStopSignIn(a.resourceType)),
+  )
 }
 
 export function createSignInBlockRecorder(): SignInBlockRecorder {
@@ -105,7 +112,10 @@ export function createSignInBlockRecorder(): SignInBlockRecorder {
           resourceType,
           url: sanitizedOriginPath(first?.url ?? denial.url),
           code: denial.code,
-          reason: present.reduce((out, secret) => out.replaceAll(secret, '[redacted]'), denial.reason),
+          reason: present.reduce(
+            (out, secret) => out.replaceAll(secret, '[redacted]'),
+            denial.reason,
+          ),
           needed: resourceType !== null && canStopSignIn(resourceType),
         }
       })
