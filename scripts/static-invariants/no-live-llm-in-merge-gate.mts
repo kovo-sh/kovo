@@ -1,8 +1,8 @@
 /**
  * NO-LIVE-LLM-IN-MERGE-GATE (DJ-5 S4): the merge gate stays `$0` and deterministic. No merge-gate script may run a
- * live target-model eval: `flash-dx-eval.mts` (any mode) or `flash-gauntlet.mts` other than `--mode smoke`; both are
- * Design Jam Gate A/B tools. `flash-gauntlet.mts --mode smoke` and `eval-tier2-judged-replay.mts` stay allowed (the
- * pre-enqueue recall ratchet, scripts/lib/pre-enqueue-recall-ratchet.mts, runs exactly those). The argv rule is the
+ * live target-model eval: `flash-dx-eval.mts` (any mode), or `flash-gauntlet.mts` / `flash-gauntlet-bisect.mts` other
+ * than `--mode smoke`; all are Design Jam Gate A/B tools. `flash-gauntlet.mts --mode smoke` and
+ * `eval-tier2-judged-replay.mts` stay allowed (the pre-enqueue recall ratchet, scripts/lib/pre-enqueue-recall-ratchet.mts, runs exactly those). The argv rule is the
  * one shared with the Deliverable Check `exit_commands` lint (scripts/lib/live-llm-eval-fence.mts).
  *
  * Merge-gate scripts are auto-discovered: `scripts/worker-gate.sh`, `scripts/run-fast-tests.sh`, and every
@@ -21,7 +21,7 @@ const FIXED_GATES: readonly string[] = ['scripts/worker-gate.sh', 'scripts/run-f
 const GATE_DIRS: readonly string[] = ['scripts', 'scripts/lib']
 const GATE_NAME_RE = /^(?:pre-enqueue-|merge-train).*\.(?:sh|mts|ts|mjs)$/
 const TS_RE = /\.(?:mts|ts|mjs)$/
-const EVAL_SCRIPT_RE = /(?:^|\/)flash-(?:dx-eval|gauntlet)\.mts$/
+const EVAL_SCRIPT_RE = /(?:^|\/)flash-(?:dx-eval|gauntlet|gauntlet-bisect)\.mts$/
 const SHELL_COMMAND_SPLIT_RE = /[;|&()]+/
 const SHELL_WORD_SPLIT_RE = /[\s'"=]+/
 
@@ -137,7 +137,7 @@ const VIOLATING_SH = [
 export const invariant: RepoInvariant = {
   id: 'no-live-llm-in-merge-gate',
   description:
-    'merge-gate scripts (worker-gate.sh, run-fast-tests.sh, pre-enqueue-*, merge-train*) never run flash-dx-eval.mts or flash-gauntlet.mts beyond --mode smoke',
+    'merge-gate scripts (worker-gate.sh, run-fast-tests.sh, pre-enqueue-*, merge-train*) never run flash-dx-eval.mts, or flash-gauntlet.mts / flash-gauntlet-bisect.mts beyond --mode smoke',
   check(ctx) {
     return gateFiles(ctx).flatMap(file =>
       TS_RE.test(file)

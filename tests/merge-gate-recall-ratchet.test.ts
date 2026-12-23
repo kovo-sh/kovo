@@ -200,4 +200,10 @@ test('liveLlmEvalWhy reads --mode as flash-gauntlet.mts parseGauntletArgs does: 
     liveLlmEvalWhy(['node', g, '--mode', 'smoke', 'node', g, '--mode', 'live']) ?? '',
     /--mode live/,
   )
+  const bisect = 'scripts/flash-gauntlet-bisect.mts'
+  assert.equal(liveLlmEvalWhy(['node', bisect, '--mode', 'smoke']), null)
+  assert.match(
+    liveLlmEvalWhy(['node', bisect, '--mode', 'live']) ?? '',
+    /flash-gauntlet-bisect\.mts --mode live/,
+  )
 })
