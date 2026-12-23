@@ -1,8 +1,8 @@
 /**
- * `signed_url_upload_policy` custody builder (`layer: verify`, synchronous, zero sends): the round's recorded 2xx `role:'probe'` mint plus the
- * host's white-box attestation of the named mint handler (over the run's mounted repo) -> the untouched kernel
- * `evaluateSignedUrlUploadPolicy`. Persona privilege is host-declared and anonymity is the broker-observed wire
- * provenance; an unattested handler or an unrecorded probe fails closed before the kernel.
+ * `signed_url_upload_policy` custody builder (`layer: verify`, synchronous, zero sends): the round's recorded 2xx
+ * `role:'probe'` mint plus the host's white-box attestation of the named mint handler (over the run's mounted repo) ->
+ * the untouched kernel `evaluateSignedUrlUploadPolicy`. Persona privilege is host-declared and anonymity is the
+ * broker-observed wire provenance; an unattested handler or an unrecorded probe fails closed before the kernel.
  */
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
 import {

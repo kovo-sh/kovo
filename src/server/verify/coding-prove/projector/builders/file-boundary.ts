@@ -1,7 +1,9 @@
 /**
- * `file_boundary` custody builder (`layer: verify`, synchronous, zero sends): the exhaustive (mode, host capability) gate
- * and the per-mode kernel input the `file_boundary` projector judges, relayed by `file-boundary/relay.obligation.ts`. FS-sentinel modes need a target-reachable sentinel mount; `archive_entry_traversal` needs none: it seals the
- * broker-captured raw ZIP bytes of the downloads (never script bytes) beside a host-minted `archiveEntryCanary`.
+ * `file_boundary` custody builder (`layer: verify`, synchronous, zero sends): the exhaustive (mode, host capability)
+ * gate and the per-mode kernel input the `file_boundary` projector judges, relayed by
+ * `file-boundary/relay.obligation.ts`. FS-sentinel modes need a target-reachable sentinel mount;
+ * `archive_entry_traversal` needs none: it seals the broker-captured raw ZIP bytes of the downloads (never script
+ * bytes) beside a host-minted `archiveEntryCanary`.
  */
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
 import {

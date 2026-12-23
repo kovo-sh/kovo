@@ -137,7 +137,8 @@ const CASES: readonly Case[] = [
     cleanReason: 'signed_url_bounded_signed_header',
     args: { handler: SIGNED_URL_HANDLER_REF, mintedMethod: 'PUT' },
     script: `
-      await kovo.diff({ probe: () => kovo.http('member', kovo.args.base + '/presign', { method: 'POST', json: { filename: 'report.bin' } }) })
+      const mint = { method: 'POST', json: { filename: 'report.bin' } }
+      await kovo.diff({ probe: () => kovo.http('member', kovo.args.base + '/presign', mint) })
     `,
   },
 ]
