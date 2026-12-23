@@ -22,11 +22,11 @@ export interface WebLink {
 export const API_CATALOG_WELL_KNOWN_PATH = '/.well-known/api-catalog'
 
 /** Relation types a `Link` header names a served API description (or its catalog) with. */
-// @syntactic-regex: IANA link relation registry tokens (RFC 8631 `service-desc`, RFC 9727 `api-catalog`)
+// @syntactic-regex: rfc RFC 8288 §2.1.1 registered relation types (RFC 8631 `service-desc`, RFC 9727 `api-catalog`)
 const SPEC_LINK_RELS: ReadonlySet<string> = new Set(['service-desc', 'api-catalog'])
 
 /** Relation types an API catalog linkset names APIs (`item`) and their descriptions with. */
-// @syntactic-regex: IANA link relation registry tokens (RFC 8631, RFC 9727 `item` / `api-catalog`)
+// @syntactic-regex: rfc RFC 9264 linkset relation types (RFC 8631 `service-desc`, RFC 9727 `item` / `api-catalog`)
 const CATALOG_LINK_RELS: ReadonlySet<string> = new Set(['service-desc', 'api-catalog', 'item'])
 
 /** Whitespace between link elements: RFC 9110 OWS, plus CR / LF for the multi-line `application/linkset` form. */

@@ -8,9 +8,10 @@ import {
   discoverApexSubdomains,
   probeWildcardDns,
   type ApexDiscoveryPass,
-  type WildcardDnsSignature,
+  type WildcardDnsProbe,
 } from './subdomain-discovery-apex.ts'
 import { buildDnsSource } from './subdomain-discovery-apply.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import {
   extractOriginHostname,
   normalizeCandidateHost,
@@ -358,6 +359,11 @@ function reuseRecentSubdomainDiscovery(
   const seedHosts = seedHostsOf(origins)
   const skippedOrigins: string[] = []
   const apexToParent = new Map<string, string>()
+  // `for <anchor>:` marks the anchor unclean so `rememberSubdomainDiscovery` never reuses a fail-closed scope.
+  const warnUnresolved = (anchor: string, reason: string): void => {
+    const msg = `Wildcard DNS probe for ${anchor}: ${reason}; discovery stays anchored at the seed host.`
+    if (!warnings.includes(msg)) warnings.push(msg)
+  }
   for (const origin of origins) {
     let host: string
     try { host = normalizeHostname(new URL(origin).hostname) } catch { skippedOrigins.push(origin); continue }
@@ -495,12 +501,20 @@ export async function discoverSubdomainsForOrigins(
     probeLabel: rawProbeLabel.trim().toLowerCase().replace(/[^a-z0-9-]/g, '') || `kovo-nx-${randomBytes(6).toString('hex')}`,
   }
   // One RFC 4592 probe per anchor per pass, always completed BEFORE any CT query for that anchor.
-  const wildcardByAnchor = new Map<string, WildcardDnsSignature | null>()
-  const probeOnce = async (anchor: string): Promise<WildcardDnsSignature | null> => {
-    if (!wildcardByAnchor.has(anchor)) wildcardByAnchor.set(anchor, await probeWildcardDns(pass, anchor))
-    return wildcardByAnchor.get(anchor) ?? null
+  const wildcardByAnchor = new Map<string, WildcardDnsProbe>()
+  const probeOnce = async (anchor: string): Promise<WildcardDnsProbe> => {
+    const cached = wildcardByAnchor.get(anchor)
+    if (cached) return cached
+    const probe = await probeWildcardDns(pass, anchor)
+    wildcardByAnchor.set(anchor, probe)
+    return probe
   }
   const apexToParent = new Map<string, string>()
+  // `for <anchor>:` marks the anchor unclean so `rememberSubdomainDiscovery` never reuses a fail-closed scope.
+  const warnUnresolved = (anchor: string, reason: string): void => {
+    const msg = `Wildcard DNS probe for ${anchor}: ${reason}; discovery stays anchored at the seed host.`
+    if (!warnings.includes(msg)) warnings.push(msg)
+  }
 
   for (const origin of origins) {
     let seedHost: string
@@ -540,9 +554,21 @@ export async function discoverSubdomainsForOrigins(
       }
       // A wildcard registrable apex (shared-tenant vendor zones such as `*.vendor.example`) keeps
       // discovery anchored strictly at the seed host: siblings under the apex are never widened into.
-      if (await probeOnce(apex)) {
-        if (!wildcardApexes.includes(apex)) wildcardApexes.push(apex)
-        anchor = seedHost
+      // An unresolved probe (DNS error / timeout) fails closed the same way: wildcard status unknown.
+      const apexProbe = await probeOnce(apex)
+      switch (apexProbe.kind) {
+        case 'no_wildcard':
+          break
+        case 'wildcard':
+          if (!wildcardApexes.includes(apex)) wildcardApexes.push(apex)
+          anchor = seedHost
+          break
+        case 'unresolved':
+          anchor = seedHost
+          warnUnresolved(seedHost, apexProbe.reason)
+          break
+        default:
+          assertNever(apexProbe, 'subdomain-discovery.wildcard-probe')
       }
     }
     if (!apexToParent.has(anchor)) {
@@ -557,7 +583,9 @@ export async function discoverSubdomainsForOrigins(
   const queriedApexes = [...apexToParent.keys()]
   for (const anchor of queriedApexes) {
     if (options.signal?.aborted) break
-    const wildcard = await probeOnce(anchor)
+    const probe = await probeOnce(anchor)
+    if (probe.kind === 'unresolved') warnUnresolved(anchor, probe.reason)
+    const wildcard = probe.kind === 'wildcard' ? probe.signature : null
     await discoverApexSubdomains(pass, anchor, apexToParent.get(anchor)!, wildcard)
   }
 

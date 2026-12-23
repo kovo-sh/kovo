@@ -68,31 +68,57 @@ export interface WildcardDnsSignature {
 }
 
 /**
+ * RFC 4592 wildcard probe outcome. `unresolved` (resolver threw, timed out, or the pass was aborted) is NOT
+ * NXDOMAIN: the zone's wildcard status is unknown, so callers fail closed and never widen past the seed host.
+ */
+export type WildcardDnsProbe =
+  | { kind: 'no_wildcard' }
+  | { kind: 'wildcard'; signature: WildcardDnsSignature }
+  | { kind: 'unresolved'; reason: string }
+
+/** Distinct timeout fallback so a probe that never answers is never read as an empty (NXDOMAIN) answer. */
+const PROBE_TIMED_OUT: unique symbol = Symbol('wildcard-probe-timeout')
+
+/**
  * RFC 4592 wildcard probe for `anchor`: resolves `<probeLabel>.<anchor>` and returns its answer signature
- * when it resolves (the zone has a `*.anchor` wildcard) or `null` when it does not. Callers complete this
- * probe for a registrable apex BEFORE any CT widening query so a wildcard apex never widens past the seed.
+ * when it resolves (the zone has a `*.anchor` wildcard), `no_wildcard` when it answers empty, or
+ * `unresolved` when the lookup errors / times out / is aborted. Callers complete this probe for a
+ * registrable apex BEFORE any CT widening query so a wildcard or unknown apex never widens past the seed.
  */
 export async function probeWildcardDns(
   pass: ApexDiscoveryPass,
   anchor: string,
-): Promise<WildcardDnsSignature | null> {
-  if (pass.options.signal?.aborted) return null
+): Promise<WildcardDnsProbe> {
+  const probeHost = `${pass.probeLabel}.${anchor}`
+  if (pass.options.signal?.aborted) return { kind: 'unresolved', reason: `${probeHost}: aborted` }
+  let probe: DnsLookupResult | typeof PROBE_TIMED_OUT
+  let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    const probe = await withTimeout(
-      pass.dnsResolver(`${pass.probeLabel}.${anchor}`, pass.options.signal),
-      pass.dnsTimeoutMs,
-      { cnames: [], addresses: [] },
-    )
-    const probeCnames = (probe.cnames ?? []).map(normalizeHostname).filter(Boolean)
-    const probeAddrs = (probe.addresses ?? []).filter(Boolean)
-    if (probeCnames.length === 0 && probeAddrs.length === 0) return null
-    return {
+    probe = await Promise.race([
+      pass.dnsResolver(probeHost, pass.options.signal),
+      new Promise<typeof PROBE_TIMED_OUT>(resolve => {
+        timer = setTimeout(() => resolve(PROBE_TIMED_OUT), pass.dnsTimeoutMs)
+        timer.unref?.()
+      }),
+    ])
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    return { kind: 'unresolved', reason: `${probeHost}: ${msg}` }
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+  if (probe === PROBE_TIMED_OUT) {
+    return { kind: 'unresolved', reason: `${probeHost}: timed out after ${pass.dnsTimeoutMs}ms` }
+  }
+  const probeCnames = (probe.cnames ?? []).map(normalizeHostname).filter(Boolean)
+  const probeAddrs = (probe.addresses ?? []).filter(Boolean)
+  if (probeCnames.length === 0 && probeAddrs.length === 0) return { kind: 'no_wildcard' }
+  return {
+    kind: 'wildcard',
+    signature: {
       cnamesKey: [...probeCnames].sort().join(','),
       addressesKey: [...probeAddrs].sort().join(','),
-    }
-  } catch {
-    // A failing resolver answers like NXDOMAIN (no wildcard), matching `resolveHostCached`.
-    return null
+    },
   }
 }
 

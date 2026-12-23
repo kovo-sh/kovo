@@ -467,3 +467,43 @@ test('actions.ts wires auto-discovery in createRun and subdomain discovery in co
   assert.match(actionsSrc, /export const createRun[\s\S]*?action:\s*'discover'[\s\S]*?runDiscoverySubdomainsForRun\(/)
   assert.match(actionsSrc, /export const commandRun[\s\S]*?data\.action === 'discover'[\s\S]*?runDiscoverySubdomainsForRun\(/)
 })
+
+test('wildcard DNS probe error or timeout fails closed: a subdomain seed stays anchored at the seed host, never widened to the apex', async () => {
+  const ctQueries: string[] = []
+  const ctFetch: typeof fetch = async input => {
+    const url = String(input)
+    ctQueries.push(url)
+    if (url.includes('hackertarget')) return new Response('', { status: 200 })
+    return new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+  const throwingDns: SubdomainDnsResolver = async host => {
+    if (host.startsWith('kovo-nx-')) throw new Error('SERVFAIL')
+    return { cnames: [], addresses: ['203.0.113.7'] }
+  }
+  const hangingDns: SubdomainDnsResolver = host =>
+    host.startsWith('kovo-nx-')
+      ? new Promise(() => {})
+      : Promise.resolve({ cnames: [], addresses: ['203.0.113.7'] })
+
+  for (const [label, dnsResolver] of [['error', throwingDns], ['timeout', hangingDns]] as const) {
+    ctQueries.length = 0
+    const res = await discoverSubdomainsForOrigins([`https://app.${label}-probe.example`], {
+      fetchImpl: ctFetch,
+      dnsResolver,
+      dnsTimeoutMs: 20,
+      retryDelayMs: 0,
+      wildcardProbeLabel: 'kovo-nx-failclosed',
+    })
+    assert.deepEqual(res.queriedApexes, [`app.${label}-probe.example`], `${label}: anchored at the seed host`)
+    assert.deepEqual(res.wildcardApexes, [], `${label}: an unknown probe is not recorded as a wildcard`)
+    assert.ok(
+      res.warnings.some(w => w.includes(`Wildcard DNS probe for app.${label}-probe.example:`)),
+      `${label}: the probe failure is surfaced`,
+    )
+    assert.equal(
+      ctQueries.some(u => u.includes(`${label}-probe.example`) && !u.includes(`app.${label}-probe.example`)),
+      false,
+      `${label}: no CT query widens to the registrable apex`,
+    )
+  }
+})
