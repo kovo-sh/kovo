@@ -352,6 +352,7 @@
     "src/server.ts": "app",
     "src/server/access-policy-checks.ts": "verify",
     "src/server/app-runtime.ts": "app",
+    "src/server/approval-lease-carriers.ts": "core",
     "src/server/approval-pattern.ts": "core",
     "src/server/assignment-claim.ts": "orchestration",
     "src/server/broker-session-isolation.ts": "boundary",
