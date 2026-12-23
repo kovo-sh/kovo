@@ -286,6 +286,7 @@ describe('(c) proveDispositionOf', () => {
       kind: 'not_applicable',
       operationKey: 'GET /api/items/:id intra_tenant_rbac',
       reasonCode: 'not_applicable',
+      scope: { kind: 'operation' },
     })
     assert.equal(patch.kind, 'setup_gap')
     assert.equal(patch.operationKey, 'PATCH /api/items/:id intra_tenant_rbac')
@@ -300,6 +301,7 @@ describe('(c) proveDispositionOf', () => {
       kind: 'transient',
       operationKey: null,
       reasonCode: 'http_error',
+      scope: { kind: 'operation' },
     })
     assert.equal(
       proveDispositionOf({ oracle: 'x', opId: 'listItems' }, verdict({})).operationKey,

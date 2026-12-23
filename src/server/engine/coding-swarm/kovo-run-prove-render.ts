@@ -13,7 +13,9 @@ import { renderOracleRecipe } from '../../verify/coding-prove/kovo-run-grammar.t
 
 /**
  * Session-scoped prove recipes: the FIRST rejection of an (oracle, mode) whose settlement reported missing roles
- * (`expectedRoles.missing`) carries the one-line registry recipe; later misses of the same contract do not repeat it (bounded by the registry's mode count).
+ * (`expectedRoles.missing`) carries the one-line registry recipe; later misses of the same contract do not repeat the
+ * recipe (bounded by the registry's mode count). The missing-roles guidance itself is never suppressed: every miss
+ * renders its `roles:` line and persists it in `p<N>.json` (`proveDiagnosticsOf`).
  */
 export class KovoRunRecipeCards {
   private readonly carded = new Set<string>()

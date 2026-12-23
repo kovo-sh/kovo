@@ -492,6 +492,7 @@ test('zero canary bytes in 5 encodings across all 7 agent / disk surfaces (real 
     reasonCode: 'missing_witness',
     operationKey: `GET ${r1.exchanges[1]!.path}`,
     targetPath: r1.exchanges[1]!.path,
+    scope: { kind: 'operation' },
   })
 
   // ---- surfaces 3 + 6: a stored verification lead -> leads.json and SARIF (the CLI's export policy)

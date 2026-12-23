@@ -96,7 +96,7 @@ function ledgerOf(): { ledger: SwarmRouteLedger; fold: (xs: ExploreScriptExchang
 const prove = (opId: string) =>
   proveDispositionOf(
     { oracle: 'cross_tenant_read', opId },
-    { confirmed: false, reasonCode: 'enforced_control' },
+    { confirmed: false, reasonCode: 'not_applicable' }, // operation-scoped (an actor's `403` settles no peer)
   )
 
 describe('SwarmRouteLedger route-coverage queries', () => {

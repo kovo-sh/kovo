@@ -12,11 +12,27 @@ import {
   type ProveOutcomeEvidence,
 } from '../../core/coverage/prove-outcome-classifier.ts'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
-import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
+import type {
+  ProofScriptInput,
+  ProofScriptOutcome,
+  ProofScriptTimelineExchange,
+} from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
+import { matchesTemplate } from '../../core/url/route-shape.ts'
 import { assertNever } from './seam-contracts.ts'
 
 export type ProveDispositionKind = 'confirmed' | 'not_applicable' | 'setup_gap' | 'transient'
+
+/**
+ * Whom a settled verdict settles its operation for. `operation`: every persona (a confirmation, or a structural
+ * inapplicability of the oracle to the operation). `actor`: the host watched the target refuse ONE actor (an
+ * `enforced_control` denial, e.g. a `403`): it settles nothing for the other personas, so the route stays open
+ * swarm-wide. `persona` is the refused exchange's host-attested actor (`null`: the rejecting round's timeline attests no
+ * single refused persona on the operation).
+ */
+export type ProveDispositionScope =
+  | { readonly kind: 'operation' }
+  | { readonly kind: 'actor'; readonly persona: string | null }
 
 export interface ProveDisposition {
   readonly kind: ProveDispositionKind
@@ -24,6 +40,55 @@ export interface ProveDisposition {
   readonly operationKey: string | null
   /** The machine reason the verdict recorded (`classifyProveSettlement`), `null` when none. */
   readonly reasonCode: string | null
+  readonly scope: ProveDispositionScope
+}
+
+/** Whether a disposition settles its operation for every persona (`confirmed`, or an operation-wide `not_applicable`). */
+export function settlesOperation(d: ProveDisposition): boolean {
+  switch (d.kind) {
+    case 'confirmed':
+      return true
+    case 'not_applicable':
+      return d.scope.kind === 'operation'
+    case 'setup_gap':
+    case 'transient':
+      return false
+    default:
+      return assertNever(d.kind, 'ProveDispositionKind')
+  }
+}
+
+/** `METHOD /template` of an operation key (`null`: the key is not that shape). */
+function routeOfKey(operationKey: string): { method: string; template: string } | null {
+  const [method, template] = operationKey.split(' ', 2)
+  return method === undefined || template === undefined ? null : { method, template }
+}
+
+/**
+ * The single host-attested actor persona the rejecting round's timeline shows refused (status >= 400) on the operation
+ * (method-exact, template-matched); `null` when none or more than one distinct persona was refused (fail closed).
+ */
+function refusedActorOf(
+  operationKey: string | null,
+  timeline: readonly ProofScriptTimelineExchange[],
+): string | null {
+  const route = operationKey === null ? null : routeOfKey(operationKey)
+  if (route === null) return null
+  const personas = new Set<string>()
+  for (const x of timeline) {
+    if (x.status < 400 || x.wireRoute === null || canonicalMethod(x.method) !== route.method)
+      continue
+    const wire = normalizePathTemplate(x.wireRoute)
+    if (
+      wire !== route.template &&
+      !matchesTemplate(wire, route.template) &&
+      !matchesTemplate(route.template, wire)
+    )
+      continue
+    personas.add(x.persona)
+  }
+  const [only] = personas
+  return personas.size === 1 && only !== undefined ? only : null
 }
 
 /** `METHOD /template oracle` from an `opId` of the exact `METHOD /path` shape, else `null` (fail closed). */
@@ -40,13 +105,14 @@ function operationKeyOf(input: Pick<ProofScriptInput, 'oracle' | 'opId'>): strin
 
 /**
  * Disposition of one settled prove. `enforced_control` (the host watched the target refuse this exact actor and
- * operation) settles like `not_applicable`: the oracle's flaw does not hold on that operation.
+ * operation) renders like `not_applicable` but is `actor`-scoped: it never settles the operation for other personas.
  */
 export function proveDispositionOf(
   input: Pick<ProofScriptInput, 'oracle' | 'opId'>,
-  outcome: ProveOutcomeEvidence,
+  outcome: ProveOutcomeEvidence & Pick<ProofScriptOutcome, 'timeline'>,
 ): ProveDisposition {
   const settlement = classifyProveSettlement(outcome)
+  const operationKey = operationKeyOf(input)
   const kind = ((): ProveDispositionKind => {
     switch (settlement.outcome) {
       case 'confirmed':
@@ -63,9 +129,9 @@ export function proveDispositionOf(
         return assertNever(settlement.outcome, 'ObligationOutcome')
     }
   })()
-  return {
-    kind,
-    operationKey: operationKeyOf(input),
-    reasonCode: settlement.reasonCode,
-  }
+  const scope: ProveDispositionScope =
+    settlement.outcome === 'enforced_control'
+      ? { kind: 'actor', persona: refusedActorOf(operationKey, outcome.timeline ?? []) }
+      : { kind: 'operation' }
+  return { kind, operationKey, reasonCode: settlement.reasonCode, scope }
 }

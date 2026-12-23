@@ -53,6 +53,7 @@ import {
   KOVO_SDK_DOCS,
   type ExploreScriptStore,
 } from './kovo-run-render.ts'
+import { proveDiagnosticsOf, type ProveDiagnostics } from './kovo-run-prove-text.ts'
 import { KOVO_SHARED_DIR, listSharedPlaneDir, readSharedPlaneFile } from './shared-plane-readme.ts'
 import {
   usageError,
@@ -169,6 +170,8 @@ interface ProveRunRecord {
   readonly witnessKind: string | null
   /** The host's structured rejection facts (`ProveRejectionDiff` v1 facts) of a settled round, else `null`. */
   readonly facts: ProveRejectionFactsWire | null
+  /** The rejection's settlement diagnostics, the same projection the rendered verdict carries (every miss). */
+  readonly diagnostics: ProveDiagnostics
   readonly errorClass: ProofScriptErrorClass | null
   readonly failedStage: string | null
   readonly exitCode: number
@@ -212,6 +215,7 @@ function proveRunRecordOf(id: string, run: ProveRunStage): ProveRunRecord {
     disposition: proveDispositionOf(run),
     witnessKind: o.rejectionFacts?.witness?.kind ?? null,
     facts: o.rejectionFacts ?? null,
+    diagnostics: proveDiagnosticsOf(o, text => text),
     errorClass: o.errorClass ?? null,
     failedStage: o.failedStage ?? null,
     exitCode: run.exitCode,
