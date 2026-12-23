@@ -4,6 +4,8 @@
 // browser typed (`login-observation.ts`). This module reads it off the wire, says it in one sentence and names the
 // concrete next step, owned by whoever answered: an error answer is the app's or the provider's, never the secret's.
 
+import { removeEach } from './persona-test-output.mjs'
+
 /**
  * @typedef {'open_sign_in' | 'identifier' | 'password' | 'one_time_code' | 'completion'} SignInStep
  * @typedef {{ identifier: boolean, password: boolean, oneTimeCode: boolean, ssoLink: boolean }} SignInInputs
@@ -161,14 +163,13 @@ function errorResponseFix(r, again) {
  * The concrete next step for a sign-in that failed at the observed step, or for the app's or identity provider's error
  * answer when there was one. `null`: the outcome's own remediation applies (the completion check is a refusal of the
  * credentials, which `rejected` already handles).
- * @param {SignInObservation} o @param {{ handle: string }} persona @param {string} projectId
+ * @param {SignInObservation} o @param {string[]} handles every persona that stopped this way @param {string} projectId
  * @returns {Fix[] | null}
  */
-export function signInObservationFix(o, persona, projectId) {
-  const remove = `kovo persona remove ${persona.handle} --project ${projectId}`
+export function signInObservationFix(o, handles, projectId) {
   // The last error answer is the one the sign-in stopped on; it names its owner's fix at any step.
   const answer = o.errorResponses.at(-1)
-  if (answer !== undefined) return errorResponseFix(answer, `kovo persona test ${persona.handle} --project ${projectId}`)
+  if (answer !== undefined) return errorResponseFix(answer, `kovo persona test ${handles.join(' ')} --project ${projectId}`)
   // Kovo's own proxy refused a request of the page, and the app answered no error: nothing in the persona can fix that.
   if (o.blockedRequests.some(blocked => blocked.needed)) {
     return [{
@@ -183,26 +184,20 @@ export function signInObservationFix(o, persona, projectId) {
       const lead = o.httpStatus !== null && o.httpStatus >= 400
         ? `The sign-in page answered HTTP ${o.httpStatus}`
         : `No email/username or password field appeared on ${o.url ?? 'the sign-in page'} within the sign-in step timeout`
-      return [{
-        text: `${lead}: open the app's sign-in page (the one with the email/username or password field), then remove `
-          + 'the persona and add it again with --login-url <absolute URL of that page>',
-        command: remove,
-      }]
+      return removeEach(handles, projectId,
+        `${lead}: open the app's sign-in page (the one with the email/username or password field), then remove `
+          + 'the persona and add it again with --login-url <absolute URL of that page>')
     }
     case 'identifier':
-      return [{
-        text: 'Kovo submitted the email/username, but no password or one-time-code field followed: make sure the user '
+      return removeEach(handles, projectId,
+        'Kovo submitted the email/username, but no password or one-time-code field followed: make sure the user '
           + 'exists in the app and signs in with a password (in a lab running Clerk in test mode, remove the persona and '
-          + 'add it again with --create-in-clerk), then test again',
-        command: remove,
-      }]
+          + 'add it again with --create-in-clerk), then test again')
     case 'one_time_code':
-      return [{
-        text: 'The app asked for a one-time code Kovo cannot answer for this persona: in a lab running Clerk in test '
+      return removeEach(handles, projectId,
+        'The app asked for a one-time code Kovo cannot answer for this persona: in a lab running Clerk in test '
           + 'mode, remove the persona and add it again with --create-in-clerk (a +clerk_test address Kovo answers with '
-          + "Clerk's development code); otherwise turn the code step off for this test user in the app",
-        command: remove,
-      }]
+          + "Clerk's development code); otherwise turn the code step off for this test user in the app")
     case 'password':
     case 'completion':
       return null

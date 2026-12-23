@@ -12,6 +12,7 @@ import {
   duplicateFix, duplicateHandles, duplicateOf, duplicateSentence, repeatsSignInEmail, sentCredentialKey,
 } from './persona-duplicates.mjs'
 import { personaCoverage, personaViews, resolvePersonaRefs } from './persona-scan.mjs'
+import { personaTestReport, removeEach, subject } from './persona-test-output.mjs'
 import { RpcServerError, resolveConnection, resolveHome, rpcCall } from './rpc.mjs'
 import { resolveProject } from './project-resolve.mjs'
 import { agentCommand } from './runs.mjs'
@@ -541,15 +542,14 @@ function signInNextStep(outcome, persona) {
 /**
  * The remediation for a failed sign-in, matching {@link signInNextStep}: only a refusal of the credentials
  * (`rejected`) removes the persona to add it again; every other outcome fixes the cause, then tests again.
- * @param {string} outcome @param {PersonaView} persona @param {string} projectId @param {string} retry the same test again
+ * @param {string} outcome @param {PersonaView} persona @param {string[]} handles every persona the fix is for
+ * @param {string} projectId @param {string} retry the same test again
  */
-function signInRemediation(outcome, persona, projectId, retry) {
-  const project = `--project ${projectId}`
-  const again = `kovo persona test ${persona.handle} ${project}`
+function signInRemediation(outcome, persona, handles, projectId, retry) {
+  const again = `kovo persona test ${handles.join(' ')} --project ${projectId}`
   switch (outcome) {
     case 'rejected':
-      return [{ text: 'Remove the persona, then add it again with the right secret',
-        command: `kovo persona remove ${persona.handle} ${project}` }]
+      return removeEach(handles, projectId, 'Remove the persona, then add it again with the right secret')
     case 'expired':
       return [{ text: `Test again against a page only signed-in users can open: ${again} --verify-path /<path>`
         + (persona.authKind === 'login'
@@ -568,10 +568,11 @@ function signInRemediation(outcome, persona, projectId, retry) {
  *   retryAfterSec: number | null, signIn: import('./persona-sign-in-observed.mjs').SignInObservation | null }} SignInCheck
  *   `path` and `httpStatus`: the check page and its own status, null when it was never opened (a sign-in that failed first
  *   has its page and status in `signIn`); `retryAfterSec`: the wait the server asked for on a `rate_limited` outcome, null when it named none
- * @typedef {{ status: 'ok' | 'inconclusive' | 'error', message: string, check: SignInCheck,
- *   fixes: { text: string, command: string | null }[], facts: string | null }} SignInVerdict
+ * @typedef {import('./persona-test-output.mjs').Said & { facts: string | null }} SignInWords
  *   `facts`: what a repeated account's message says before its duplicate advice, when the message's own advice is about the
  *   secret, else null; never the words of an error the server threw, whose advice contradicts the duplicate's
+ * @typedef {{ status: import('./persona-test-output.mjs').TestStatus, check: SignInCheck,
+ *   say: (handles: string[]) => SignInWords }} SignInVerdict `say`: the words for every persona with this same verdict
  * @typedef {{ waitedSec: number, retried: true }} RateLimitWait the app rate limited the first check, Kovo waited as long as
  *   it asked and checked again (the verdict is the second check's)
  * @typedef {{ persona: PersonaView, verdict: SignInVerdict, rateLimit: RateLimitWait | null }} CheckedPersona
@@ -588,8 +589,11 @@ const unopenedCheck = outcome =>
  */
 function knownRepeat(personas, persona) {
   if (!repeatsSignInEmail(personas, persona)) return null
-  const facts = `Kovo did not sign ${persona.handle} in, because the project already has this account.`
-  return { status: 'error', message: facts, check: unopenedCheck('duplicate'), fixes: [], facts }
+  return { status: 'error', check: unopenedCheck('duplicate'), say: handles => {
+    const facts = `Kovo did not sign ${handles.join(', ')} in, because the project already has `
+      + (handles.length === 1 ? 'this account.' : 'these accounts.')
+    return { message: facts, fixes: [], facts }
+  } }
 }
 
 /**
@@ -600,9 +604,10 @@ function knownRepeat(personas, persona) {
  */
 async function checkSignIn(ctx, conn, flags, project, persona, words) {
   const path = flags['verify-path']
-  const again = `kovo persona test ${persona.handle} --project ${project.projectId}`
+  const testAgain = (/** @type {string[]} */ handles) => `kovo persona test ${handles.join(' ')} --project ${project.projectId}`
   // The same check once more; a page this test named is saved only when it passes.
-  const retry = path === undefined ? again : `${again} --verify-path ${userShellQuote(ctx, path)}`
+  const retry = (/** @type {string[]} */ handles) =>
+    (path === undefined ? testAgain(handles) : `${testAgain(handles)} --verify-path ${userShellQuote(ctx, path)}`)
   let result
   try {
     result = await rpcCall(ctx, conn, 'testPersonaAuthAction', {
@@ -613,11 +618,11 @@ async function checkSignIn(ctx, conn, flags, project, persona, words) {
     // The sign-in itself threw on the server: report its words (no internal RPC name) as a failed check.
     if (!(error instanceof RpcServerError)) throw error
     // The server's words are said once, in the message.
-    const message = `Persona ${persona.handle} did not sign in: ${error.message} ${signInNextStep('failed', persona)}`
-    return {
-      status: 'error', message, check: unopenedCheck('failed'),
-      fixes: signInRemediation('failed', persona, project.projectId, retry), facts: `Persona ${persona.handle} did not sign in.`,
-    }
+    return { status: 'error', check: unopenedCheck('failed'), say: handles => ({
+      message: `${subject(handles)} did not sign in: ${error.message} ${signInNextStep('failed', persona)}`,
+      fixes: signInRemediation('failed', persona, handles, project.projectId, retry(handles)),
+      facts: `${subject(handles)} did not sign in.`,
+    }) }
   }
   const check = {
     outcome: String(result?.outcome ?? 'failed'), origin: result?.origin ?? null, path: result?.path ?? null,
@@ -629,81 +634,95 @@ async function checkSignIn(ctx, conn, flags, project, persona, words) {
   const hint = typeof result?.authHint === 'string' && result.authHint ? result.authHint : null
   const where = `${check.origin ?? ''}${check.path ?? ''} (HTTP ${check.httpStatus ?? '?'})`
   if (check.outcome === 'ok') {
-    const message = `Persona ${persona.handle} signs in: ${where} differs from a signed-out request.`
-    return { status: 'ok', message, check, fixes: [], facts: null }
+    return { status: 'ok', check, say: handles => ({
+      message: `${subject(handles)} ${handles.length === 1 ? 'signs' : 'sign'} in: ${where} differs from a signed-out request.`,
+      fixes: [], facts: null,
+    }) }
   }
   if (check.outcome === 'inconclusive') {
-    const message = `Persona ${persona.handle} reached ${where}, but the page looks the same signed out, so Kovo cannot `
-      + 'tell whether the sign-in worked. Retry with a page only signed-in users can open (--verify-path /<path>).'
-      + (persona.authKind === 'login' ? " If the app's API does not read the browser session, a token account works." : '')
-    return { status: 'inconclusive', message, check, fixes: [
-      { text: `Retry with a page only signed-in users can open: ${again} --verify-path /<path>`, command: null },
-      ...(persona.authKind === 'login'
-        ? [{ text: `If the API takes only a token in a header, add a token account: ${TOKEN_ACCOUNTS}`, command: null }]
-        : []),
-    ], facts: null }
+    const login = persona.authKind === 'login'
+    return { status: 'inconclusive', check, say: handles => ({
+      message: `${subject(handles)} reached ${where}, but the page looks the same signed out, so Kovo cannot tell whether the `
+        + `sign-in worked.${login ? " If the app's API does not read the browser session, a token account works." : ''}`,
+      fixes: [{
+        text: `Retry with a page only signed-in users can open: ${testAgain(handles)} --verify-path /<path>`
+          + (login ? ` (if the API takes only a token in a header, see ${TOKEN_ACCOUNTS})` : ''),
+        command: null,
+      }],
+      facts: null,
+    }) }
   }
   if (check.outcome === 'refused') {
     // A policy refusal: Kovo never sent the secret, so the secret is not the problem.
-    const message = `Kovo refused to send persona ${persona.handle}'s credentials to ${check.origin ?? 'its origin'}; `
-      + `the secret was never sent and is not the problem. ${hint ?? ''}`.trimEnd()
-    return { status: 'error', message, check, fixes: [
-      { text: 'Sign in through the lab origin (http://<service>:<port> on a local-lab project) or an HTTPS origin, '
-        + `then retry: ${again}`, command: null },
-    ], facts: null }
+    return { status: 'error', check, say: handles => ({
+      message: `Kovo refused to send the credentials of ${handles.join(', ')} to ${check.origin ?? 'the origin'}; `
+        + `the secret was never sent and is not the problem. ${hint ?? ''}`.trimEnd(),
+      fixes: [{ text: 'Sign in through the lab origin (http://<service>:<port> on a local-lab project) or an HTTPS origin, '
+        + `then retry: ${testAgain(handles)}`, command: null }],
+      facts: null,
+    }) }
   }
   const observed = hint ? ` Kovo observed: ${hint}.`.replace(/\.\.$/, '.') : ''
   if (check.outcome === 'rate_limited') {
-    const message = `Persona ${persona.handle} was not checked (rate_limited).${observed} ${signInNextStep(check.outcome, persona)}`
     const wait = check.retryAfterSec === null ? 'Wait until the app accepts sign-ins again' : `Wait ${check.retryAfterSec} seconds`
-    return { status: 'error', message, check, fixes: [{ text: `${wait}, then test again`, command: retry }], facts: null }
+    return { status: 'error', check, say: handles => ({
+      message: `${subject(handles)} ${handles.length === 1 ? 'was' : 'were'} not checked (rate_limited).${observed} `
+        + signInNextStep(check.outcome, persona),
+      fixes: [{ text: `${wait}, then test again`, command: retry(handles) }], facts: null,
+    }) }
   }
   // A browser sign-in that stopped on a step says where, and its fix names that step's next move. An agent envelope
   // already carries the provider's own message in data.check.signIn, so only a human line quotes it.
   const signIn = check.signIn
-  const fix = signIn === null ? null : signInObservationFix(signIn, persona, project.projectId)
-  if (signIn !== null && fix !== null) {
-    const message = `Persona ${persona.handle} did not sign in (${check.outcome}).${observed} ${describeSignInObservation(signIn, words)}`
-    return { status: 'error', message, check, fixes: fix, facts: null }
-  }
   const saw = signIn === null ? '' : ` ${describeSignInObservation(signIn, words)}`
+  if (signIn !== null && signInObservationFix(signIn, [persona.handle], project.projectId) !== null) {
+    return { status: 'error', check, say: handles => ({
+      message: `${subject(handles)} did not sign in (${check.outcome}).${observed}${saw}`,
+      fixes: signInObservationFix(signIn, handles, project.projectId) ?? [], facts: null,
+    }) }
+  }
   if (signedInButPageRefused(check, persona)) {
-    const message = `Persona ${persona.handle} signed in, but ${where} refused the session (${check.outcome}).${observed}${saw} `
-      + 'The API may not read the browser session and take only a token in a header, so the sign-in page and the secret are '
-      + 'not the problem.'
-    return { status: 'error', message, check, fixes: [
-      { text: `If the app's code reads a token there, add a token account: ${TOKEN_ACCOUNTS}`, command: null },
-      { text: `Otherwise test a page the browser session opens: ${again} --verify-path /<path>`, command: null },
-    ], facts: null }
+    return { status: 'error', check, say: handles => ({
+      message: `${subject(handles)} signed in, but ${where} refused the session (${check.outcome}).${observed}${saw} `
+        + 'The API may not read the browser session and take only a token in a header, so the sign-in page and the secret are '
+        + 'not the problem.',
+      fixes: [
+        { text: `If the app's code reads a token there, add a token account: ${TOKEN_ACCOUNTS}`, command: null },
+        { text: `Otherwise test a page the browser session opens: ${testAgain(handles)} --verify-path /<path>`, command: null },
+      ],
+      facts: null,
+    }) }
   }
   // A check page that was never opened is not where the sign-in failed.
   const at = check.httpStatus === null ? '' : ` at ${where}`
-  const facts = `Persona ${persona.handle} did not sign in (${check.outcome})${at}.${observed}${saw}`
-  return {
-    status: 'error', message: `${facts} ${signInNextStep(check.outcome, persona)}`, check,
-    fixes: signInRemediation(check.outcome, persona, project.projectId, retry),
-    facts: check.outcome === 'rejected' || check.outcome === 'failed' ? facts : null,
-  }
+  return { status: 'error', check, say: handles => {
+    const facts = `${subject(handles)} did not sign in (${check.outcome})${at}.${observed}${saw}`
+    return {
+      message: `${facts} ${signInNextStep(check.outcome, persona)}`,
+      fixes: signInRemediation(check.outcome, persona, handles, project.projectId, retry(handles)),
+      facts: check.outcome === 'rejected' || check.outcome === 'failed' ? facts : null,
+    }
+  } }
 }
 
 /**
- * The verdict of a persona that is also another persona's account: it names that account, and for the one that repeats
- * it a different user replaces the advice on the secret.
- * @param {SignInVerdict} verdict @param {string} handle @param {import('./persona-duplicates.mjs').Duplicate} duplicate
- * @param {string} projectId @returns {SignInVerdict}
+ * The words of a verdict for a persona that may repeat another one: when it does, a different user replaces the advice on
+ * the secret, so only the facts stay.
+ * @param {SignInVerdict} verdict @param {import('./persona-duplicates.mjs').Duplicate} duplicate
+ * @returns {import('./persona-test-output.mjs').Say}
  */
-function withDuplicate(verdict, handle, duplicate, projectId) {
-  const sentence = duplicateSentence(handle, duplicate)
-  const fix = duplicateFix(handle, duplicate, projectId)
-  if (duplicate.kind === 'repeat' && verdict.facts !== null) return { ...verdict, message: `${verdict.facts}${sentence}`, fixes: fix }
-  return { ...verdict, message: `${verdict.message}${sentence}`, fixes: [...verdict.fixes, ...fix] }
+function wordsBesideDuplicate(verdict, duplicate) {
+  return handles => {
+    const { message, fixes, facts } = verdict.say(handles)
+    return duplicate.kind === 'repeat' && facts !== null ? { message: facts, fixes: [] } : { message, fixes }
+  }
 }
 
 /**
  * Which of the just-checked personas repeat an account, read from the checks the server has just recorded. A failed check
  * clears who the persona was, so a failed one keeps the identity its last good check proved.
  * @param {PersonaView[]} before @param {PersonaView[]} after @param {CheckedPersona[]} done
- * @param {string} projectId
+ * @param {string} projectId @returns {import('./persona-test-output.mjs').TestedPersona[]}
  */
 function markDuplicates(before, after, done, projectId) {
   const failed = new Set(done.filter(({ verdict }) => verdict.status !== 'ok').map(({ persona }) => persona.id))
@@ -711,8 +730,9 @@ function markDuplicates(before, after, done, projectId) {
     const known = after.map(p => (p.id === persona.id && failed.has(p.id) ? before.find(b => b.id === p.id) ?? p : p))
     const duplicate = duplicateOf(known, persona.id)
     return {
-      persona, rateLimit, duplicateOf: duplicateHandles(duplicate),
-      verdict: withDuplicate(verdict, persona.handle, duplicate, projectId),
+      persona, status: verdict.status, check: verdict.check, say: wordsBesideDuplicate(verdict, duplicate),
+      note: { message: duplicateSentence(persona.handle, duplicate), fixes: duplicateFix(persona.handle, duplicate, projectId) },
+      rateLimit, duplicateOf: duplicateHandles(duplicate),
     }
   })
 }
@@ -757,8 +777,9 @@ async function checkInTurn(ctx, personas, known, check) {
 
 /**
  * `kovo persona test <handle|id>... [--origin <url>] [--verify-path <path>]`: check that each named persona signs in.
- * One persona answers `data.check`; several answer `data.checks`, one entry each, with the wait of a rate-limited one in
- * `rateLimit`. A persona whose sign-in email another one has is reported as its duplicate without a sign-in.
+ * The answer groups the personas that share an outcome and its advice (persona-test-output.mjs), with the wait of a
+ * rate-limited one in its entry's `rateLimit`. A persona whose sign-in email another one has is reported as its duplicate
+ * without a sign-in.
  */
 export function cmdPersonaTest(ctx, flags, positionals) {
   return agentCommand(ctx, flags, 'persona test', async agentEmit => {
@@ -779,29 +800,7 @@ export function cmdPersonaTest(ctx, flags, positionals) {
       : await checkInTurn(ctx, personas, known, check)
     const after = personaViews(await rpcCall(ctx, conn, 'projectData', { projectId: project.projectId }))
     const done = markDuplicates(before, after, checked, project.projectId)
-    if (done.length === 1) {
-      const [{ persona, verdict, duplicateOf: repeats }] = done
-      const data = { projectId: project.projectId, persona, check: verdict.check, duplicateOf: repeats }
-      return emit(verdict.status, verdict.message, data, verdict.fixes)
-    }
-    const failed = done.filter(({ verdict }) => verdict.status !== 'ok')
-    const status = failed.length === 0 ? 'ok' : failed.some(({ verdict }) => verdict.status === 'error') ? 'error' : 'inconclusive'
-    const repeated = done.filter(entry => entry.duplicateOf.length > 0)
-    const noted = done.filter(entry => entry.verdict.status !== 'ok' || entry.duplicateOf.length > 0)
-    const same = repeated.length === 0
-      ? ''
-      : ` Same account as another persona: ${repeated.map(({ persona }) => persona.handle).join(', ')}.`
-    const summary = (failed.length === 0
-      ? `All ${done.length} personas sign in.`
-      : `${done.length - failed.length} of ${done.length} personas sign in; `
-        + `not ${failed.map(({ persona }) => persona.handle).join(', ')}.`) + same
-    // An envelope says each persona's own message in its data.checks entry; a terminal prints them under the summary.
-    const message = agentEmit === null
-      ? [summary, ...noted.map(({ verdict }) => verdict.message)].join('\n')
-      : noted.length === 0 ? summary : `${summary} Read each message in data.checks.`
-    const checks = done.map(({ persona, verdict, rateLimit, duplicateOf: repeats }) => (
-      { persona, status: verdict.status, message: verdict.message, check: verdict.check, rateLimit, duplicateOf: repeats }))
-    return emit(status, message, { projectId: project.projectId, checks }, noted.flatMap(({ persona, verdict }) =>
-      verdict.fixes.map(fix => ({ ...fix, text: `${persona.handle}: ${fix.text}` }))))
+    const report = personaTestReport(done, project.projectId, agentEmit === null ? 'terminal' : 'envelope')
+    return emit(report.status, report.message, report.data, report.fixes)
   })
 }

@@ -143,7 +143,7 @@ test('a request Kovo refused owns the fix, unless the app answered an error', ()
   const observation = parseSignInObservation(refused)
   assert.deepEqual(observation, refused)
   assert.match(describeSignInObservation(observation, 'refer'), /stopped opening the sign-in page/)
-  const [fix] = signInObservationFix(observation, { handle: 'ada' }, PROJECT)
+  const [fix] = signInObservationFix(observation, ['ada'], PROJECT)
   assert.match(fix.text, /^Kovo itself refused .*do not change --login-url or the secret/)
   assert.equal(fix.command, 'kovo upgrade')
   const answered = parseSignInObservation({
@@ -153,12 +153,12 @@ test('a request Kovo refused owns the fix, unless the app answered an error', ()
     ],
   })
   assert.match(
-    signInObservationFix(answered, { handle: 'ada' }, PROJECT)[0].text,
+    signInObservationFix(answered, ['ada'], PROJECT)[0].text,
     /HTTP 401 is the app's/,
   )
   const image = { ...refused.blockedRequests[0], resourceType: 'image', needed: false }
   const cosmetic = parseSignInObservation({ ...refused, blockedRequests: [image] })
-  assert.match(signInObservationFix(cosmetic, { handle: 'ada' }, PROJECT)[0].text, /--login-url/)
+  assert.match(signInObservationFix(cosmetic, ['ada'], PROJECT)[0].text, /--login-url/)
   // A server that predates the field sends none.
   const { blockedRequests: _old, ...older } = refused
   assert.deepEqual(parseSignInObservation(older).blockedRequests, [])
