@@ -202,7 +202,7 @@ async function settleDeclared(
     settlementTacticTableOf(
       settlementBrokersOf(
         state,
-        liveSettlementBrokerPorts(core, state, round.roundPlaintexts, called.mode),
+        liveSettlementBrokerPorts(core, state, round.roundPlaintexts, called),
       ),
       plan,
     )

@@ -168,7 +168,7 @@ async function openRound(t: TestContext, route: (req: FixtureRequest) => Fixture
   const input = { oracle: 'cross_tenant_write', mode: 'write', args: {} }
   const { state } = openRoundSandbox(core, 1, 1, input, used, new Map(), [], PROOF_ROUND_IO, null)
   const send = (who: string, req: ProveHttpRequest) => dispatchExchange(core, state, who, req)
-  const ports = liveSettlementBrokerPorts(core, state, used, 'write')
+  const ports = liveSettlementBrokerPorts(core, state, used, input)
   const mint = () =>
     String(roundMintApi(core, state, used, 'write')('mutationCanary', { format: 'slug' }))
   const tags = () => state.exchanges.map(e => e.roleTag ?? '-')

@@ -81,7 +81,7 @@ export function liveSettlementBrokerPorts(
   core: ProveHostCore,
   state: RoundState,
   usedPlaintexts: Set<string>,
-  mode: ProofScriptInput['mode'],
+  call: Pick<ProofScriptInput, 'oracle' | 'mode'>,
 ): SettlementBrokerPorts {
   return {
     sendHop: (persona, req) => dispatchExchange(core, state, persona, req),
@@ -90,7 +90,7 @@ export function liveSettlementBrokerPorts(
         core,
         state,
         usedPlaintexts,
-        mode,
+        call.mode,
       )('mutationCanary', {
         format: 'slug',
       })
@@ -98,7 +98,7 @@ export function liveSettlementBrokerPorts(
       return handle
     },
     roleWitnesses: core.roleWitnesses,
-    anonControl: probe => sendCustodiedAnonControl(core, state, probe),
+    anonControl: probe => sendCustodiedAnonControl(core, state, call, probe),
     peerReplay: foreignPeerReplayPort(core, state),
     onCounter: name => core.onCounter?.(name),
   }

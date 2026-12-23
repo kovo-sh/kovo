@@ -1,6 +1,6 @@
 /**
  * Strict custody of the `NeedAnonControl` discharger (`layer: verify`; host sends only, never a verdict input). The
- * send itself is the host's one isolated anonymous control (`ensureAnonControl`: the credential-free `control` jar, the
+ * send itself is the host's one isolated anonymous control (through the negative-control planner: the credential-free `control` jar, the
  * `V !== M` write-canary leaf swap, the credential-free redirect closure). A settlement's own planned control may still
  * send a shape whose refusal the kernel then reads narrowly; a tactic re-opens a claim on this one hop, so it sends only
  * when a refusal can be nothing but a missing principal:
@@ -16,9 +16,10 @@ import { canonicalMethod, isReplaySafeReadMethod } from '../../../core/http/meth
 import { isAnonExchange } from '../../../kernel/support/tenant-identity.ts'
 import { presentsForeignAntiForgery, writeCanaryToSwap } from '../auto-armer/anon-control.ts'
 import { acquireSurfaceCsrfForControl } from '../auto-armer/csrf-surface.ts'
+import type { AnonControlCall } from '../auto-armer/plan.ts'
 import type { AnonControlPlan } from '../prove-arm-plan.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
-import { ensureAnonControl } from '../prove-host-dispatch.ts'
+import { armPlannedAnonReplay } from '../prove-neg-control-planner.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import { decodedRequestOf } from '../prove-request-targets.ts'
 import type { RoundState } from '../prove-round-state.ts'
@@ -29,7 +30,7 @@ export type AnonControlRefusal =
   | 'destructive_probe_never_replayed'
   | 'anti_forgery_unarmed'
   | 'write_canary_unswappable'
-  /** The round already holds this control, or its one send failed (counted by the control itself). */
+  /** The call's gate plans none, the round already holds this control, or its one send failed (counted by the control). */
   | 'anon_control_not_sent'
 
 export type AnonControlOutcome =
@@ -71,10 +72,11 @@ async function unsafeReplayMiss(
     : null
 }
 
-/** Send the anonymous control of the round's `probe` after it, under the custody above. */
+/** Send the anonymous control of the round's `probe` after it for `call`, under the custody above. */
 export async function sendCustodiedAnonControl(
   core: ProveHostCore,
   state: RoundState,
+  call: AnonControlCall,
   probe: RecordedProveExchange,
 ): Promise<AnonControlOutcome> {
   if (isAnonExchange(probe)) return refused('probe_is_anonymous')
@@ -84,7 +86,7 @@ export async function sendCustodiedAnonControl(
     if (miss !== null) return refused(miss)
   }
   const before = new Set(state.exchanges)
-  await ensureAnonControl(core, state, probe, plan)
+  await armPlannedAnonReplay(core, state, call, probe, plan)
   return state.exchanges.some(e => !before.has(e) && e.roleTag === 'anon')
     ? { kind: 'sent' }
     : refused('anon_control_not_sent')
