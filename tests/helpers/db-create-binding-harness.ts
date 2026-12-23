@@ -5,21 +5,31 @@
  * engine executor stands in for `docker exec <db> sqlite3`). The KIS tap (a host port) hands back each sealed tenancy
  * input; `spanVerdictOf` names the kernel's own `attestDbOwnerCreate` verdict on its ONE sealed span. Used by
  * `dj-db-create-binding-e2e-sqlite.test.ts` (`kovo.diff` probes) and `dj-db-create-binding-activation-smoke.test.ts`
- * (`kovo.http` + `kovo.bind({ probe })`). Synthetic names only (`notes`, `items`, `alice` / `bob` / `carol` / `dave`).
+ * ( * (`kovo.http` + `kovo.bind({ probe })`), and by `ceil-s1-db-create-and-playwright-tap.test.ts` (`browser: 'chromium'`:
+ * real live pages over the same broker). Synthetic names only names only (`notes`, `items`, `alice` / `bob` / `carol` / `dave`).
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { DatabaseSync } from 'node:sqlite'
 import { after, type TestContext } from 'node:test'
 import type { HttpMethod } from '../../src/domain.ts'
+import { withBrowserQuiesce } from '../../src/server/boundary/browser/scoped-browser-grant.ts'
+import { ScopedBrowser } from '../../src/server/boundary/browser/scoped-browser.ts'
 import type { ResolvedPersona } from '../../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest, Grant } from '../../src/server/boundary/transport/broker.ts'
-import { responseWireRequestAttestationOf } from '../../src/server/boundary/transport/broker-response-custody.ts'
+import {
+  responseCredentialAttestationOf,
+  responseWireRequestAttestationOf,
+} from '../../src/server/boundary/transport/broker-response-custody.ts'
 import { hostWireAuthCustodyOf } from '../../src/server/boundary/transport/wire-auth-atoms.ts'
+import { createBrowserVisitRecorder } from '../../src/server/engine/live-browser-visit-recorder.ts'
+import { bindLiveSeamBrowser } from '../../src/server/engine/live-seam-browser.ts'
+import { LiveRoleDenialLedger } from '../../src/server/engine/live-role-denial-ledger.ts'
 import { HostFactLog } from '../../src/server/host-fact-log.ts'
 import { attestDbOwnerCreate } from '../../src/server/kernel/causal/db-row-create-binding.ts'
 import { sealLiveEvidenceView } from '../../src/server/kernel/evidence-view/seal.ts'
@@ -31,6 +41,7 @@ import type { DbPlantExecutor } from '../../src/server/runtime/lab/db-plant.ts'
 import { bindLabDbSnapshotPort } from '../../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { assertSandboxRuleArgv } from '../../src/server/runtime/lab/sandbox-rule.ts'
 import type { ProveKernelSnapshotPort } from '../../src/server/verify/coding-prove/prove-host-core.ts'
+import type { ProveBrowserBinding } from '../../src/server/verify/coding-prove/prove-host-port-seams.ts'
 import type { ProveDbSnapshotPort } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import { createCodingProveHost } from '../../src/server/verify/coding-prove/prove-host.ts'
 import { bindProberIdentityPort } from '../../src/server/verify/fact-log-prober-identity.ts'
@@ -117,10 +128,11 @@ function seedDb(extraSql = ''): string {
 }
 
 /** The lab engine executor: the sandbox-ruled `exec <db> sqlite3 ... <file> <sql>` argv, answered by `node:sqlite`. */
-function sqliteExecutor(): DbPlantExecutor {
+function sqliteExecutor(latencyMs = 0): DbPlantExecutor {
   return {
     async run(argv) {
       assertSandboxRuleArgv(argv, 'lab')
+      if (latencyMs > 0) await delay(latencyMs)
       return runFakeSqlite3Cli(argv, dir, (db, sql) => {
         const row = db.prepare(sql).get() as Record<string, unknown> | undefined
         return row === undefined ? '' : String(Object.values(row)[0] ?? '')
@@ -228,6 +240,11 @@ async function startApp(t: Pick<TestContext, 'after'>, file: string, twin: Twin)
           )
           return send(302, undefined, { location: '/notes' })
         }
+        // The browser create form (urlencoded submit; its redirect names no id).
+        if (url.pathname === '/notes/new' && req.method === 'GET')
+          return html(
+            '<form method="post" action="/notes"><label>Title <input name="title"></label><button>Save</button></form>',
+          )
         // The owner's list pages: titles only, never an id (no link names a row).
         if (base !== null && table !== undefined && req.method === 'GET') {
           const rows = (
@@ -329,6 +346,10 @@ export interface Scenario {
   readonly labDb?: boolean
   /** A persona the prober identity port attests no identity for (its handle names no live identity row). */
   readonly unattested?: PersonaId
+  /** Bind a real Chromium over the run's broker (`user.newPage()` live pages); absent: the browser is unavailable. */
+  readonly browser?: 'chromium'
+  /** Latency of every lab DB engine call (a real `docker exec` is never instant); absent: none. */
+  readonly dbLatencyMs?: number
   /** Extra seed SQL run after the shared rows (a scenario's own side rows). */
   readonly seedSql?: string
 }
@@ -353,6 +374,48 @@ function tenancyTap(): { port: ProveKernelSnapshotPort; tapped: Tapped[] } {
       onCausalProofEvaluated: () => undefined,
       onScenarioOracleEvaluated: () => assert.fail('unexpected scenario KIS tap'),
     },
+  }
+}
+
+/** The run's real Chromium over its broker, every page hop recorded by the production browser visit recorder. */
+function chromiumPort(
+  t: Pick<TestContext, 'after'>,
+  run: {
+    readonly broker: RequestBroker
+    readonly grant: Grant
+    readonly origin: string
+    readonly factLog: HostFactLog
+    readonly recordedIds: Set<string>
+  },
+): ProveBrowserBinding {
+  const scoped = new ScopedBrowser(run.broker)
+  t.after(() => scoped.close())
+  let seq = 0
+  const recorder = createBrowserVisitRecorder({
+    grant: run.grant,
+    factLog: run.factLog,
+    persist: () => {
+      const id = `dj-dbc:page${++seq}`
+      run.recordedIds.add(id)
+      return id
+    },
+    roleDenialLedger: new LiveRoleDenialLedger({ custodyOf: () => [] }),
+    pageExclusive: () => false,
+    count: () => undefined,
+  })
+  const runtime = bindLiveSeamBrowser(scoped, run.grant, [run.origin], x => recorder.record(x))
+  assert.ok(runtime !== null)
+  const unavailable = { kind: 'unavailable', reason: 'test_no_cross_site' } as const
+  return {
+    kind: 'bound',
+    // The round's lease lives on the test barrier, not on the broker: a page hop enters per hop (as the host's `send` does).
+    forRound: quiesceOf =>
+      withBrowserQuiesce(runtime, async origin => ({
+        kind: 'hop_lease',
+        hopCustody: (await quiesceOf(origin)).hopCustody,
+      })),
+    crossOriginRead: unavailable,
+    crossSite: unavailable,
   }
 }
 
@@ -381,13 +444,16 @@ export async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
     s.labDb === false
       ? { kind: 'unavailable', reason: 'test_no_lab_db' }
       : bindLabDbSnapshotPort({
-          exec: sqliteExecutor(),
+          exec: sqliteExecutor(s.dbLatencyMs),
           connections: async () => [{ engine: 'sqlite', container: 'lab-db', file }],
         })
   const tap = tenancyTap()
   let seq = 0
   const host = createCodingProveHost({
     ...proveHostTestPorts({ kind: 'recorded', factLog, recordedIds }),
+    ...(s.browser === 'chromium'
+      ? { browserPort: chromiumPort(t, { broker, grant, origin, factLog, recordedIds }) }
+      : {}),
     dbSnapshots,
     kernelSnapshots: tap.port,
     runId: 'run-dj-dbc-e2e',
@@ -423,6 +489,8 @@ export async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
         headers: { ...ex.respHeaders, 'x-kovo-exchange-id': exchangeId },
         body: ex.body,
         ...responseWireRequestAttestationOf(req.headers, brokerReq, ex),
+        // As the live egress: page and `kovo.http` hops of one persona attest the same broker fingerprint.
+        ...responseCredentialAttestationOf(ex),
       }
     },
     personas: attestedPersonas(
