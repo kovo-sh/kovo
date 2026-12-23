@@ -6,23 +6,44 @@
  *    ends inconclusive through the per-cell `AbortSignal.timeout` (`--timeout-sec 1`), and a `negative_control` case
  *    holds on both variants without counting toward recall.
  * 3. `evaluateGauntletGate` directly: a leaking negative control is a clean-twin FP, and no cells is `no_cases`.
+ * 4. Live-mode persona files: each declares its principal, and the real loader + vault attest it on the app's `/api/me`.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { after, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { cliPersonaCreateInput, loadPersonaFile } from '../scripts/lib/cli-persona-file.ts'
 import {
   evaluateGauntletGate,
   type GateReason,
   type GauntletReport,
 } from '../scripts/lib/flash-gauntlet/gate.mts'
+import { generateNoisyRepo, writeNoisyRepo } from '../scripts/lib/flash-gauntlet/repo-noise.mts'
+import {
+  DEFAULT_CASES_DIR,
+  discoverCases,
+  writePersonaFiles,
+} from '../scripts/lib/flash-gauntlet/runner.mts'
 import type { GauntletCase, GauntletCell } from '../scripts/lib/flash-gauntlet/types.mts'
-import { firstLeak } from '../scripts/lib/flash-gauntlet/wire-helpers.mts'
+import {
+  firstLeak,
+  mintPrincipals,
+  send,
+  serveRepoApp,
+} from '../scripts/lib/flash-gauntlet/wire-helpers.mts'
 import { main } from '../scripts/flash-gauntlet.mts'
+import { createPersona } from '../src/domain.ts'
+import { personaCustodyIdentifiers } from '../src/server/boundary/auth/vault-auth-custody-facts.ts'
+import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
+import { isCustodyAnchoredRead } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { openPrimedStore } from './helpers/store-template.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const SCRIPT = join(ROOT, 'scripts', 'flash-gauntlet.mts')
@@ -240,4 +261,60 @@ test('firstLeak keeps every held status: a vacuous 500 on an earlier probe fails
     kind: 'fail',
     reasons: [{ kind: 'twin_held_unpinned', caseId: gc.id, status: 500, expectHeld: [403, 404] }],
   })
+})
+
+test('live persona files declare the bearer principal: the vault attests it on the app own /api/me', async t => {
+  const dir = mkdtempSync(join(SCRATCH, 'personas-'))
+  const gc = (await discoverCases(DEFAULT_CASES_DIR)).find(
+    c => c.id === 'list-403-item-patch-200-rbac',
+  )
+  assert.ok(gc)
+  const repo = generateNoisyRepo({
+    caseId: gc.id,
+    seed: 1,
+    route: gc.routeModule('clean_twin'),
+    extraFiles: gc.extraFiles ?? {},
+  })
+  await writeNoisyRepo(repo, join(dir, 'app'))
+  const { origin, principals, close } = await serveRepoApp(
+    join(dir, 'app'),
+    mintPrincipals(gc.principals),
+  )
+  t.after(close)
+
+  const argv = writePersonaFiles(principals, join(dir, 'files'))
+  assert.equal(argv.length, principals.length * 2)
+  const storage = openPrimedStore(join(dir, 'store'))
+  t.after(() => storage.close())
+  const { id: projectId } = storage.createProject({
+    requestId: randomUUID(),
+    name: 'Gauntlet personas',
+    seeds: [origin],
+    environment: 'local-lab',
+  })
+  const ids = principals.map((p, i) => {
+    assert.equal(argv[2 * i], '--persona')
+    const spec = argv[2 * i + 1]
+    const file = JSON.parse(readFileSync(spec.slice(spec.indexOf(':') + 1), 'utf8')) as unknown
+    assert.deepEqual(file, {
+      secret: p.token,
+      authKind: 'bearer',
+      principalIdentifier: p.handle,
+      tenantRef: p.tenant,
+      roleLabel: p.role,
+      privilege: p.role,
+    })
+    const input = cliPersonaCreateInput(loadPersonaFile(spec, [origin], true), projectId)
+    return createProjectPersona(storage, createPersona.parse(input)).id
+  })
+  const resolved = resolveRunPersonas(storage, projectId, ids)
+  const target = { origin, principals, signal: AbortSignal.timeout(5000) }
+  for (const p of principals) {
+    const custody = personaCustodyIdentifiers(resolved.get(p.handle))
+    assert.deepEqual(custody, [p.handle])
+    const me = JSON.parse((await send(target, '/api/me', { as: p })).body) as unknown
+    assert.ok(isCustodyAnchoredRead(me, custody, p.tenant), `${p.handle}: own identity read`)
+    for (const peer of principals.filter(x => x !== p))
+      assert.ok(!isCustodyAnchoredRead(me, [peer.handle], p.tenant), `${peer.handle}: peer read`)
+  }
 })
