@@ -7,7 +7,7 @@
 import type { SQLOutputValue } from 'node:sqlite'
 
 export const CODE_GRAPH_SCHEMA_SQL = `
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;
 PRAGMA journal_mode = OFF;
 PRAGMA synchronous = OFF;
 
@@ -20,6 +20,12 @@ CREATE TABLE files(
   lines        INTEGER NOT NULL,
   sha1         TEXT    NOT NULL,
   parse_errors INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE skipped_files(
+  path   TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  detail TEXT NOT NULL
 ) STRICT;
 
 CREATE TABLE defs(
@@ -127,7 +133,7 @@ PRAGMA journal_mode = DELETE;
 
 /** One-line schema reminder printed on a `kovo-graph sql` error. */
 export const CODE_GRAPH_SCHEMA_HINT =
-  'schema: files(id,path,grammar,lines,parse_errors) · ' +
+  'schema: files(id,path,grammar,lines,parse_errors) · skipped_files(path,reason,detail) · ' +
   'defs(id,file_id,parent_id,path,name,qualname,owner,is_local,kind,callable,start_line,line,end_line) · ' +
   'calls(id,file_id,caller_id,line,callee,receiver,receiver_kind,receiver_name,node_type) · ' +
   'header_refs(id,def_id,role,head,via,line) · typed_bindings(scope_id,name,type_head,line) · ' +

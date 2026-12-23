@@ -3,13 +3,15 @@
  * and answers the nine POSIX subcommands with `path:line: <verbatim source line>  # <facts>` text (or JSONL):
  *   overview · symbols · file · callers · callees · subclasses · decorated · path · sql
  * Closures (`--depth all`, `path`, `subclasses`) are breadth-first walks with a visited set, so they terminate on
- * cycles without any hop ceiling. Ambiguous (unresolved) call names are reported on stderr as a frontier.
+ * cycles without any hop ceiling. Ambiguous (unresolved) call names are reported on stderr as a frontier, and an empty
+ * or `--without` answer from a partial graph names the graph's gaps (`coverage.ts`).
  */
 import { existsSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { constants, DatabaseSync } from 'node:sqlite'
 import { resolveCodeGraphSqlBudgets } from '../../core/budgets/run-safety-budgets-code-graph.ts'
+import { codeGraphGaps, codeGraphSkipOf } from './coverage.ts'
 import { tierToRank } from './grammar-fields.ts'
 import { renderOverview } from './overview.ts'
 import {
@@ -61,12 +63,18 @@ const symbols: Cmd = (s, [target]) => {
 
 const file: Cmd = (s, [rel]) => {
   if (!rel) return usage(s, 'file requires <relPath>')
-  const fRow = s.db.prepare('SELECT id, path FROM files WHERE path = ?').get(rel)
+  const fRow = s.db.prepare('SELECT id, path, parse_errors FROM files WHERE path = ?').get(rel)
   if (!fRow) {
-    s.err.push(`kovo-graph: file not indexed: ${rel}`)
+    const skip = codeGraphSkipOf(s.db, rel)
+    s.err.push(`kovo-graph: file not indexed: ${rel}${skip === null ? '' : ` (${skip})`}`)
     return 1
   }
-  const f = rowOf(fRow, { id: 'int', path: 'str' })
+  const f = rowOf(fRow, { id: 'int', path: 'str', parse_errors: 'int' })
+  if (f.parse_errors > 0) {
+    s.err.push(
+      `kovo-graph: ${f.parse_errors} syntax-error region(s) in ${rel} were not extracted; the outline may miss defs`,
+    )
+  }
   const defStmt = s.db.prepare(
     `SELECT id, qualname, kind, callable, start_line, line AS name_line, end_line FROM defs
      WHERE file_id = ? ORDER BY start_line, id`,
@@ -478,6 +486,24 @@ function commandFor(name: string, dbPath: string): Cmd | null {
   }
 }
 
+/**
+ * Whether the answer rests on absence: nothing printed, or a `--without` complement. A usage error or a failed `sql`
+ * says nothing about the repository.
+ */
+function restsOnAbsence(name: string, s: QuerySession, code: QueryOutput['code']): boolean {
+  if (code === 2 || (name === 'sql' && code !== 0)) return false
+  return s.out.length === 0 || (name === 'decorated' && s.opts.without !== null)
+}
+
+function reportGaps(s: QuerySession): void {
+  const gaps = codeGraphGaps(s.db)
+  if (gaps === null) return
+  s.err.push(
+    `kovo-graph: PARTIAL graph, so this is not proof of absence: ${gaps}. Confirm with rg; list the gaps: ` +
+      'kovo-graph sql "SELECT path, reason, detail FROM skipped_files"',
+  )
+}
+
 /** Run one read-only `kovo-graph` subcommand (`argv[0]`) against the graph at `dbPath`. */
 export function runCodeGraphQuery(
   dbPath: string,
@@ -500,6 +526,7 @@ export function runCodeGraphQuery(
     )
     const s = new QuerySession(db, opts)
     const code = cmd(s, args)
+    if (restsOnAbsence(name, s, code)) reportGaps(s)
     return { code, stdout: s.out, stderr: s.err }
   } finally {
     db.close()

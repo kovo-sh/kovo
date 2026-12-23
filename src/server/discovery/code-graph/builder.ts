@@ -2,7 +2,8 @@
  * Code-graph builder: shared bounded repo walk (`buildRepoSourceIndex`: gitignore-aware, symlink-free, secret paths
  * dropped) -> parallel `worker_threads` Tree-sitter extraction -> one SQLite transaction (files, defs, calls,
  * header refs, typed bindings, imports, `name_counts`, resolved `call_edges`) -> indexes / views ->
- * `journal_mode=DELETE` -> atomic rename onto `dbPath`. Walk truncation is recorded in `meta`, never silent.
+ * `journal_mode=DELETE` -> atomic rename onto `dbPath`. Every path the walk or the parser left out is a `skipped_files` row, never silent:
+ * one bad file costs that file, not the graph.
  */
 import { mkdirSync, renameSync, rmSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
@@ -11,42 +12,112 @@ import { performance } from 'node:perf_hooks'
 import { DatabaseSync } from 'node:sqlite'
 import { Worker } from 'node:worker_threads'
 import { resolveDataAccessObligationScanBudgets } from '../../core/budgets/run-safety-budgets-whitebox.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { buildRepoSourceIndex } from '../repo-walk.ts'
+import { codeGraphFailureReason } from './failure-reason.ts'
 import { grammarForExt, GrammarExtSet } from './grammar-fields.ts'
 import { CallResolver, ImportPathResolver, type IndexedCall } from './resolve.ts'
 import { CODE_GRAPH_INDEX_SQL, CODE_GRAPH_SCHEMA_SQL } from './schema.ts'
-import type { BuildStats, ExtractedFile, ShardItem, ShardResult } from './types.ts'
+import type {
+  BuildStats,
+  ExtractedFile,
+  ShardItem,
+  ShardMessage,
+  SkippedPath,
+  SkipReason,
+} from './types.ts'
 
 const WORKER_ENTRY = new URL('./worker-entry.ts', import.meta.url)
 
-function runShard(shard: readonly ShardItem[]): Promise<readonly ExtractedFile[]> {
+/** Shared state of one parallel parse: results, per-file failures, and the live threads (terminated on a fatal error). */
+interface ParsePool {
+  readonly files: ExtractedFile[]
+  readonly skipped: SkippedPath[]
+  readonly live: Set<Worker>
+  stopped: boolean
+}
+
+/**
+ * Parse a prefix of `shard` in one worker and resolve with how many files it settled (always >= 1). A file that throws,
+ * or that was in flight when the thread died (memory limit, WASM abort), settles as a `parse_failed` skip. Only a worker
+ * that dies before `ready` rejects: that is the parser install, not the repository.
+ */
+function runWorker(shard: readonly ShardItem[], pool: ParsePool): Promise<number> {
   return new Promise((res, rej) => {
     const w = new Worker(WORKER_ENTRY, { workerData: { shard } })
-    let settled = false
-    w.once('message', (msg: ShardResult) => {
-      settled = true
-      if (msg.kind === 'ok') res(msg.files)
-      else rej(new Error(`code-graph parser worker failed: ${msg.message}`))
+    pool.live.add(w)
+    let phase: 'starting' | 'parsing' | 'file_failed' = 'starting'
+    let settled = 0
+    let fatal: Error | null = null
+    let crash: string | null = null
+    const skipInFlight = (detail: string): void => {
+      pool.skipped.push({ path: shard[settled]!.rel, reason: 'parse_failed', detail })
+      settled++
+    }
+    w.on('message', (msg: ShardMessage) => {
+      switch (msg.kind) {
+        case 'ready':
+          phase = 'parsing'
+          return
+        case 'file':
+          pool.files.push(msg.file)
+          settled++
+          return
+        case 'file_failed':
+          phase = 'file_failed'
+          skipInFlight(msg.reason)
+          return
+        case 'worker_failed':
+          fatal = new Error(`code-graph parser worker failed: ${msg.reason}`, { cause: msg.stack })
+          return
+        default:
+          assertNever(msg, 'code-graph shard message')
+      }
     })
     w.once('error', err => {
-      settled = true
-      rej(err)
+      crash = codeGraphFailureReason(err)
     })
+    // `exit` follows every message and the `error` event, so the shard is accounted for once, here.
     w.once('exit', code => {
-      if (!settled)
-        rej(new Error(`code-graph parser worker exited with code ${code} before replying`))
+      pool.live.delete(w)
+      const cause = crash ?? `parser worker exited with code ${code}`
+      if (pool.stopped) rej(new Error('code-graph parse stopped'))
+      else if (fatal) rej(fatal)
+      else if (phase === 'starting') rej(new Error(`code-graph parser worker failed: ${cause}`))
+      else {
+        if (phase === 'parsing' && settled < shard.length) skipInFlight(cause)
+        res(settled)
+      }
     })
   })
 }
 
+async function runShard(shard: readonly ShardItem[], pool: ParsePool): Promise<void> {
+  for (let rest = shard; rest.length > 0;) rest = rest.slice(await runWorker(rest, pool))
+}
+
 /** Round-robin shards, one per available core (never more shards than files). */
-async function parseAll(items: readonly ShardItem[]): Promise<ExtractedFile[]> {
+async function parseAll(
+  items: readonly ShardItem[],
+): Promise<Pick<ParsePool, 'files' | 'skipped'>> {
   const k = Math.min(availableParallelism(), items.length)
-  if (k === 0) return []
   const shards: ShardItem[][] = Array.from({ length: k }, () => [])
   items.forEach((f, i) => shards[i % k]!.push(f))
-  const chunks = await Promise.all(shards.map(runShard))
-  return chunks.flat().sort((a, b) => (a.relPath < b.relPath ? -1 : a.relPath > b.relPath ? 1 : 0))
+  const pool: ParsePool = { files: [], skipped: [], live: new Set(), stopped: false }
+  try {
+    await Promise.all(shards.map(s => runShard(s, pool)))
+  } catch (err) {
+    pool.stopped = true
+    await Promise.all([...pool.live].map(w => w.terminate()))
+    throw err
+  }
+  const [first] = pool.skipped
+  if (first && pool.files.length === 0)
+    throw new Error(
+      `none of ${items.length} source file(s) could be parsed (${first.path}: ${first.detail})`,
+    )
+  pool.files.sort((a, b) => (a.relPath < b.relPath ? -1 : a.relPath > b.relPath ? 1 : 0))
+  return pool
 }
 
 interface InsertCounts {
@@ -193,7 +264,14 @@ export async function buildCodeGraph(repoRoot: string, dbPath: string): Promise<
     if (grammar) items.push({ rel: f.rel, grammar, text: f.text })
   }
   const tWalk = performance.now()
-  const parsed = await parseAll(items)
+  const parse = await parseAll(items)
+  const parsed = parse.files
+  const skipped: SkippedPath[] = [
+    ...index.skipped.map(({ rel, reason, detail }) => ({ path: rel, reason, detail })),
+    ...parse.skipped,
+  ].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+  const skipCounts: Partial<Record<SkipReason, number>> = {}
+  for (const s of skipped) skipCounts[s.reason] = (skipCounts[s.reason] ?? 0) + 1
   const tParse = performance.now()
 
   const absDb = resolve(dbPath)
@@ -208,8 +286,8 @@ export async function buildCodeGraph(repoRoot: string, dbPath: string): Promise<
     const insMeta = db.prepare('INSERT INTO meta (key, value) VALUES (?, ?)')
     insMeta.run('root', absRoot)
     insMeta.run('built_at', new Date().toISOString())
-    insMeta.run('walk_truncated', String(index.truncated))
-    insMeta.run('oversize_skipped', String(index.oversizeSkipped))
+    const insSkip = db.prepare('INSERT INTO skipped_files (path, reason, detail) VALUES (?, ?, ?)')
+    for (const s of skipped) insSkip.run(s.path, s.reason, s.detail)
     insertAll(db, parsed, counts)
     db.exec('COMMIT')
     db.exec(CODE_GRAPH_INDEX_SQL)
@@ -226,6 +304,8 @@ export async function buildCodeGraph(repoRoot: string, dbPath: string): Promise<
     ...counts,
     walkTruncated: index.truncated,
     oversizeSkipped: index.oversizeSkipped,
+    skipped: skipCounts,
+    parseErrorFiles: parsed.filter(f => f.parseErrors > 0).length,
     walkMs: Math.round(tWalk - t0),
     parseMs: Math.round(tParse - tWalk),
     insertMs: Math.round(tEnd - tParse),
