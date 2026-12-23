@@ -15,6 +15,9 @@ import {
   SQLITE_JOURNAL_SIZE_LIMIT_BYTES,
   openSqliteDatabase,
 } from '../store-session.ts'
+import {
+  decodeCount, decodeOptionalRow, decodeRow, decodeRows, sqlNullable, sqlNumber, sqlText, type RowCodec,
+} from './decode-row.ts'
 
 export interface OobSubscriptionRow {
   id: string
@@ -107,11 +110,50 @@ export interface OobStatusCounts {
   lastCallbackAt: number | null
 }
 
-type CountRow = { n: number | bigint } | undefined
 type RunResult = { changes?: number | bigint }
 
 const changes = (result: RunResult | undefined): number => Number(result?.changes ?? 0)
-const countOf = (row: CountRow): number => Number(row?.n ?? 0)
+
+const subscriptionCodec: RowCodec<OobSubscriptionRow> = {
+  source: 'pending_oob',
+  columns: {
+    id: sqlText, run_id: sqlText, assignment_id: sqlText, canary_id: sqlText, token: sqlText, artifact: sqlText,
+    protocol: sqlText, created_at: sqlNumber, immediate_ms: sqlNumber, window_ms: sqlNumber, expires_at: sqlNumber,
+    status: sqlText, callback_id: sqlNullable(sqlText), promoted_at: sqlNullable(sqlNumber),
+    allowlist: sqlNullable(sqlText),
+  },
+}
+
+const callbackCodec: RowCodec<OobCallbackRow> = {
+  source: 'oob_callbacks',
+  columns: {
+    callback_id: sqlText, token: sqlText, protocol: sqlText, source_ip: sqlText, remote_ip: sqlText, method: sqlText,
+    path: sqlText, query: sqlNullable(sqlText), artifact: sqlNullable(sqlText), run_id: sqlNullable(sqlText),
+    assignment_id: sqlNullable(sqlText), canary_id: sqlNullable(sqlText), received_at: sqlNumber,
+    claimed_by: sqlNullable(sqlText), detail: sqlNullable(sqlText),
+  },
+}
+
+const bindingCodec: RowCodec<OobBindingRow> = {
+  source: 'oob_bindings',
+  columns: { token: sqlText, canary_id: sqlText, run_id: sqlText, assignment_id: sqlText, created_at: sqlNumber },
+}
+
+const rejectionCodec: RowCodec<OobRejectionRow> = {
+  source: 'oob_rejections',
+  columns: {
+    callback_id: sqlText, token: sqlNullable(sqlText), reason: sqlText, detail: sqlNullable(sqlText),
+    created_at: sqlNumber,
+  },
+}
+
+const statusCountsCodec: RowCodec<OobStatusCounts> = {
+  source: 'oob status counts',
+  columns: {
+    pending: sqlNumber, delivered: sqlNumber, promoted: sqlNumber, expired: sqlNumber, rejected: sqlNumber,
+    bindings: sqlNumber, lastCallbackAt: sqlNullable(sqlNumber),
+  },
+}
 
 /** Thrown inside `claimCallback`'s write to roll back a half-applied claim. */
 class ClaimRaceRollback extends Error {}
@@ -217,13 +259,17 @@ export class OobRelayRepo {
   }
 
   bindingForToken(token: string): OobBindingRow | undefined {
-    return this.ctx.read(({ client }) => client.prepare('SELECT * FROM oob_bindings WHERE token = ?')
-      .get(token) as unknown as OobBindingRow | undefined)
+    return this.ctx.read(({ client }) => decodeOptionalRow(
+      bindingCodec,
+      client.prepare('SELECT * FROM oob_bindings WHERE token = ?').get(token),
+    ))
   }
 
   bindingForCanary(canaryId: string): OobBindingRow | undefined {
-    return this.ctx.read(({ client }) => client.prepare('SELECT * FROM oob_bindings WHERE canary_id = ?')
-      .get(canaryId) as unknown as OobBindingRow | undefined)
+    return this.ctx.read(({ client }) => decodeOptionalRow(
+      bindingCodec,
+      client.prepare('SELECT * FROM oob_bindings WHERE canary_id = ?').get(canaryId),
+    ))
   }
 
   deleteRunBindings(runId: string): number {
@@ -233,20 +279,22 @@ export class OobRelayRepo {
   // --- pending_oob subscriptions ---------------------------------------------------------------
 
   subscriptionById(id: string): OobSubscriptionRow | undefined {
-    return this.ctx.read(({ client }) => client.prepare('SELECT * FROM pending_oob WHERE id = ?')
-      .get(id) as unknown as OobSubscriptionRow | undefined)
+    return this.ctx.read(({ client }) => decodeOptionalRow(
+      subscriptionCodec,
+      client.prepare('SELECT * FROM pending_oob WHERE id = ?').get(id),
+    ))
   }
 
   subscriptionForBinding(runId: string, canaryId: string, artifact: string): OobSubscriptionRow | undefined {
-    return this.ctx.read(({ client }) => client.prepare(
+    return this.ctx.read(({ client }) => decodeOptionalRow(subscriptionCodec, client.prepare(
       'SELECT * FROM pending_oob WHERE run_id = ? AND canary_id = ? AND artifact = ?',
-    ).get(runId, canaryId, artifact) as unknown as OobSubscriptionRow | undefined)
+    ).get(runId, canaryId, artifact)))
   }
 
   subscriptionsForToken(token: string): OobSubscriptionRow[] {
-    return this.ctx.read(({ client }) => client.prepare(
+    return this.ctx.read(({ client }) => decodeRows(subscriptionCodec, client.prepare(
       'SELECT * FROM pending_oob WHERE token = ? ORDER BY created_at ASC',
-    ).all(token) as unknown as OobSubscriptionRow[])
+    ).all(token)))
   }
 
   /** True when `token` has at least one `pending` subscription. */
@@ -258,13 +306,13 @@ export class OobRelayRepo {
 
   /** `pending` subscriptions (optionally scoped to one run), oldest first. */
   pendingSubscriptions(runId?: string): OobSubscriptionRow[] {
-    return this.ctx.read(({ client }) => (runId
+    return this.ctx.read(({ client }) => decodeRows(subscriptionCodec, runId
       ? client.prepare(
           "SELECT * FROM pending_oob WHERE status = 'pending' AND run_id = ? ORDER BY created_at ASC",
         ).all(runId)
       : client.prepare(
           "SELECT * FROM pending_oob WHERE status = 'pending' ORDER BY created_at ASC",
-        ).all()) as unknown as OobSubscriptionRow[])
+        ).all()))
   }
 
   insertSubscription(row: OobNewSubscriptionRow): void {
@@ -316,32 +364,34 @@ export class OobRelayRepo {
   }
 
   callbackById(callbackId: string): OobCallbackRow | undefined {
-    return this.ctx.read(({ client }) => client.prepare('SELECT * FROM oob_callbacks WHERE callback_id = ?')
-      .get(callbackId) as unknown as OobCallbackRow | undefined)
+    return this.ctx.read(({ client }) => decodeOptionalRow(
+      callbackCodec,
+      client.prepare('SELECT * FROM oob_callbacks WHERE callback_id = ?').get(callbackId),
+    ))
   }
 
   callbacksForToken(token: string, limit: number): OobCallbackRow[] {
-    return this.ctx.read(({ client }) => client.prepare(
+    return this.ctx.read(({ client }) => decodeRows(callbackCodec, client.prepare(
       'SELECT * FROM oob_callbacks WHERE token = ? ORDER BY received_at ASC LIMIT ?',
-    ).all(token, limit) as unknown as OobCallbackRow[])
+    ).all(token, limit)))
   }
 
   unclaimedCallbacksForToken(token: string, limit: number): OobCallbackRow[] {
-    return this.ctx.read(({ client }) => client.prepare(
+    return this.ctx.read(({ client }) => decodeRows(callbackCodec, client.prepare(
       'SELECT * FROM oob_callbacks WHERE token = ? AND claimed_by IS NULL ORDER BY received_at ASC LIMIT ?',
-    ).all(token, limit) as unknown as OobCallbackRow[])
+    ).all(token, limit)))
   }
 
   callbacksForCanary(canaryId: string, limit: number): OobCallbackRow[] {
-    return this.ctx.read(({ client }) => client.prepare(
+    return this.ctx.read(({ client }) => decodeRows(callbackCodec, client.prepare(
       'SELECT * FROM oob_callbacks WHERE canary_id = ? ORDER BY received_at ASC LIMIT ?',
-    ).all(canaryId, limit) as unknown as OobCallbackRow[])
+    ).all(canaryId, limit)))
   }
 
   callbacksForRun(runId: string, limit: number): OobCallbackRow[] {
-    return this.ctx.read(({ client }) => client.prepare(
+    return this.ctx.read(({ client }) => decodeRows(callbackCodec, client.prepare(
       'SELECT * FROM oob_callbacks WHERE run_id = ? ORDER BY received_at ASC LIMIT ?',
-    ).all(runId, limit) as unknown as OobCallbackRow[])
+    ).all(runId, limit)))
   }
 
   /**
@@ -369,27 +419,27 @@ export class OobRelayRepo {
   }
 
   countCallbacksForToken(token: string): number {
-    return countOf(this.ctx.read(({ client }) => client.prepare(
+    return decodeCount(this.ctx.read(({ client }) => client.prepare(
       'SELECT COUNT(*) AS n FROM oob_callbacks WHERE token = ?',
-    ).get(token) as unknown as CountRow))
+    ).get(token)))
   }
 
   countCallbacksForRun(runId: string): number {
-    return countOf(this.ctx.read(({ client }) => client.prepare(
+    return decodeCount(this.ctx.read(({ client }) => client.prepare(
       'SELECT COUNT(*) AS n FROM oob_callbacks WHERE run_id = ?',
-    ).get(runId) as unknown as CountRow))
+    ).get(runId)))
   }
 
   /** Unclaimed callbacks whose token has an active `pending` subscription. */
   countProtectedCallbacks(): number {
-    return countOf(this.ctx.read(({ client }) => client.prepare(`
+    return decodeCount(this.ctx.read(({ client }) => client.prepare(`
       SELECT COUNT(*) AS n FROM oob_callbacks c
       WHERE c.claimed_by IS NULL
         AND EXISTS (
           SELECT 1 FROM pending_oob p
           WHERE p.token = c.token AND p.status = 'pending'
         )
-    `).get() as unknown as CountRow))
+    `).get()))
   }
 
   /**
@@ -411,9 +461,9 @@ export class OobRelayRepo {
             AND (? IS NULL OR callback_id != ?)
         `).run(policy.now - policy.claimedTtlMs, protectedId, protectedId) as RunResult)
       }
-      const claimedTotal = countOf(client.prepare(
+      const claimedTotal = decodeCount(client.prepare(
         'SELECT COUNT(*) AS n FROM oob_callbacks WHERE claimed_by IS NOT NULL',
-      ).get() as unknown as CountRow)
+      ).get())
       if (claimedTotal > policy.maxClaimed) {
         totalDeleted += changes(client.prepare(`
           DELETE FROM oob_callbacks
@@ -441,14 +491,14 @@ export class OobRelayRepo {
             )
         `).run(policy.now - policy.unclaimedTtlMs, protectedId, protectedId) as RunResult)
       }
-      const unprotectedTotal = countOf(client.prepare(`
+      const unprotectedTotal = decodeCount(client.prepare(`
         SELECT COUNT(*) AS n FROM oob_callbacks c
         WHERE c.claimed_by IS NULL
           AND NOT EXISTS (
             SELECT 1 FROM pending_oob p
             WHERE p.token = c.token AND p.status = 'pending'
           )
-      `).get() as unknown as CountRow)
+      `).get())
       if (unprotectedTotal > policy.maxUnclaimed) {
         totalDeleted += changes(client.prepare(`
           DELETE FROM oob_callbacks
@@ -491,9 +541,9 @@ export class OobRelayRepo {
   }
 
   recentRejections(limit: number): OobRejectionRow[] {
-    return this.ctx.read(({ client }) => client.prepare(
+    return this.ctx.read(({ client }) => decodeRows(rejectionCodec, client.prepare(
       'SELECT * FROM oob_rejections ORDER BY id DESC LIMIT ?',
-    ).all(limit) as unknown as OobRejectionRow[])
+    ).all(limit)))
   }
 
   // --- status ----------------------------------------------------------------------------------
@@ -508,17 +558,9 @@ export class OobRelayRepo {
           (SELECT COUNT(*) FROM pending_oob WHERE status = 'expired') AS expired,
           (SELECT COUNT(*) FROM oob_rejections) AS rejected,
           (SELECT COUNT(*) FROM oob_bindings) AS bindings,
-          (SELECT MAX(received_at) FROM oob_callbacks) AS last_callback_at
-      `).get() as unknown as Record<string, number | bigint | null> | undefined
-      return {
-        pending: Number(row?.pending ?? 0),
-        delivered: Number(row?.delivered ?? 0),
-        promoted: Number(row?.promoted ?? 0),
-        expired: Number(row?.expired ?? 0),
-        rejected: Number(row?.rejected ?? 0),
-        bindings: Number(row?.bindings ?? 0),
-        lastCallbackAt: row?.last_callback_at == null ? null : Number(row.last_callback_at),
-      }
+          (SELECT MAX(received_at) FROM oob_callbacks) AS "lastCallbackAt"
+      `).get()
+      return { ...decodeRow(statusCountsCodec, row) }
     })
   }
 }

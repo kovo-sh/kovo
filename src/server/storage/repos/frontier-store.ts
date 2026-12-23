@@ -8,6 +8,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { DbContext } from '../db-context.ts'
 import { FRONTIER_ITEMS_TABLE, frontierItemsDdl } from '../schema.ts'
+import { decodeCount, decodeOptionalRow, decodeRows, sqlNumber, sqlText, type RowCodec } from './decode-row.ts'
 
 export type FrontierFeatureValue = string | number | boolean
 export interface FrontierItem<P = unknown> {
@@ -47,6 +48,15 @@ const matches = (it: Pick<FrontierItem, 'lane' | 'status' | 'classSig'>, f: Fron
 interface FrontierRow {
   id: number; item_key: string; lane: string; protocol: string; origin: string; class_sig: string; status: string
   score: number; tie_key: string; features_json: string; payload_json: string; attempts: number
+}
+
+const frontierCodec: RowCodec<FrontierRow> = {
+  source: FRONTIER_ITEMS_TABLE,
+  columns: {
+    id: sqlNumber, item_key: sqlText, lane: sqlText, protocol: sqlText, origin: sqlText, class_sig: sqlText,
+    status: sqlText, score: sqlNumber, tie_key: sqlText, features_json: sqlText, payload_json: sqlText,
+    attempts: sqlNumber,
+  },
 }
 
 export interface FrontierStoreOptions {
@@ -101,15 +111,15 @@ export class FrontierStore<P = unknown> implements FrontierBacking<P> {
   }
 
   get(itemKey: string): FrontierItem<P> | undefined {
-    const row = this.stmts.get.get(this.runId, itemKey) as FrontierRow | undefined
+    const row = decodeOptionalRow(frontierCodec, this.stmts.get.get(this.runId, itemKey))
     return row ? this.fromRow(row) : undefined
   }
 
   *scan(filter?: FrontierFilter): Generator<FrontierItem<P>> {
     for (let cursor = 0; ;) {
-      const rows = this.stmts.scan.all(this.runId, cursor, KEYSET_PAGE_ROWS) as unknown as FrontierRow[]
+      const rows = decodeRows(frontierCodec, this.stmts.scan.all(this.runId, cursor, KEYSET_PAGE_ROWS))
       for (const row of rows) {
-        cursor = Number(row.id)
+        cursor = row.id
         if (matches({ lane: row.lane, status: row.status, classSig: row.class_sig }, filter)) yield this.fromRow(row)
       }
       if (rows.length < KEYSET_PAGE_ROWS) return
@@ -121,8 +131,8 @@ export class FrontierStore<P = unknown> implements FrontierBacking<P> {
     if (filter?.lane !== undefined) { where.push('lane = ?'); args.push(filter.lane) }
     if (filter?.status !== undefined) { where.push('status = ?'); args.push(filter.status) }
     if (filter?.classSig !== undefined) { where.push('class_sig = ?'); args.push(filter.classSig) }
-    const row = this.db.prepare(`SELECT COUNT(*) AS n FROM ${FRONTIER_ITEMS_TABLE} WHERE ${where.join(' AND ')}`).get(...args) as { n: number }
-    return Number(row.n)
+    const sql = `SELECT COUNT(*) AS n FROM ${FRONTIER_ITEMS_TABLE} WHERE ${where.join(' AND ')}`
+    return decodeCount(this.db.prepare(sql).get(...args))
   }
 
   /** Atomic write through the shared `DbContext`: outermost call = `BEGIN IMMEDIATE` with the bounded busy budget, nested calls = savepoints. */
@@ -137,8 +147,8 @@ export class FrontierStore<P = unknown> implements FrontierBacking<P> {
   private fromRow(row: FrontierRow): FrontierItem<P> {
     return {
       itemKey: row.item_key, lane: row.lane, protocol: row.protocol, origin: row.origin, classSig: row.class_sig, status: row.status,
-      score: Number(row.score), tieKey: row.tie_key, features: JSON.parse(row.features_json) as Record<string, FrontierFeatureValue>,
-      payload: JSON.parse(row.payload_json) as P, attempts: Number(row.attempts),
+      score: row.score, tieKey: row.tie_key, features: JSON.parse(row.features_json) as Record<string, FrontierFeatureValue>,
+      payload: JSON.parse(row.payload_json) as P, attempts: row.attempts,
     }
   }
 }

@@ -63,6 +63,21 @@ export function isConfirmedFloorFinding(
   return status === 'confirmed'
 }
 
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+/** True when a stored proof receipt (single or composite) carries its body and a `confirmed: true` verification. */
+function proofReceiptConfirms(stored: unknown): boolean {
+  if (!isObject(stored)) return false
+  const confirms = (receipt: unknown, verification: unknown): boolean =>
+    isObject(receipt) && isObject(verification) && verification.confirmed === true
+  return (
+    confirms(stored.receipt, stored.verification) ||
+    confirms(stored.compositeReceipt, stored.compositeVerification)
+  )
+}
+
 export abstract class FindingsMutationsRepository extends FindingsRetentionRepository {
   protected abstract preserveMergedSecondaryReceipts(
     runId: string,
@@ -73,19 +88,7 @@ export abstract class FindingsMutationsRepository extends FindingsRetentionRepos
   // --- Replay Specs, Retests, Coverage, Findings ---
 
   private hasConfirmedProofReceipt(proof: AgentScriptProofRecord | null | undefined): boolean {
-    const raw = proof?.receipt as unknown as Record<string, unknown> | null | undefined
-    if (!raw || typeof raw !== 'object') return false
-    const single = Boolean(
-      raw.receipt &&
-      typeof raw.receipt === 'object' &&
-      (raw.verification as { confirmed?: unknown } | undefined)?.confirmed === true,
-    )
-    const composite = Boolean(
-      raw.compositeReceipt &&
-      typeof raw.compositeReceipt === 'object' &&
-      (raw.compositeVerification as { confirmed?: unknown } | undefined)?.confirmed === true,
-    )
-    return single || composite
+    return proofReceiptConfirms(proof?.receipt)
   }
 
   protected isAuthorizedHostBackingKind(kind: ConfirmationBackingKind | undefined): boolean {
@@ -283,25 +286,6 @@ export abstract class FindingsMutationsRepository extends FindingsRetentionRepos
       return { backed: false, contradicted: true, kind: 'spec', verdict, replaySpecId }
     }
 
-    const rawProofReceipt = spec?.proofReceipt as unknown as
-      | Record<string, unknown>
-      | null
-      | undefined
-    const singleReceiptConfirmed = Boolean(
-      rawProofReceipt &&
-      typeof rawProofReceipt === 'object' &&
-      rawProofReceipt.receipt &&
-      typeof rawProofReceipt.receipt === 'object' &&
-      (rawProofReceipt.verification as { confirmed?: unknown } | undefined)?.confirmed === true,
-    )
-    const compositeReceiptConfirmed = Boolean(
-      rawProofReceipt &&
-      typeof rawProofReceipt === 'object' &&
-      rawProofReceipt.compositeReceipt &&
-      typeof rawProofReceipt.compositeReceipt === 'object' &&
-      (rawProofReceipt.compositeVerification as { confirmed?: unknown } | undefined)?.confirmed ===
-        true,
-    )
     const oobReceiptConfirmed = Boolean(
       this.session.db
         .select({ id: tables.events.id })
@@ -315,7 +299,7 @@ export abstract class FindingsMutationsRepository extends FindingsRetentionRepos
         )
         .get(),
     )
-    if (singleReceiptConfirmed || compositeReceiptConfirmed || oobReceiptConfirmed) {
+    if (proofReceiptConfirms(spec?.proofReceipt) || oobReceiptConfirmed) {
       return { backed: true, contradicted: false, kind: 'receipt', verdict, replaySpecId }
     }
     // Legacy floor confirmations predate persisted spec diffs: their deterministic-engine event (or
