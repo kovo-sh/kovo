@@ -13,6 +13,7 @@
  *
  * Contract (G1 / G4): `Entitled || AmbiguousWire || RefusedProbe  =>  confirmed === false` on EVERY evaluator. A
  * confirming cell is auto-shrunk (greedy coordinate reset to the seed baseline, to a fixpoint) to a minimal witness.
+ * Tier B (`clean-twin-tierb-axioms.mts`, re-exported here) re-checks every refused one-axis cell under the kernel axioms.
  */
 import {
   CLEAN_TWIN_MUTATORS,
@@ -36,6 +37,8 @@ import {
   type MutationResult,
   type Rec,
 } from './clean-twin-subject.mts'
+
+export { runTierBShards, tierBCheck, type TierBReport } from './clean-twin-tierb-axioms.mts'
 
 export const MODEL_AXES = {
   tenant: ['cross_tenant', 'same_tenant'],

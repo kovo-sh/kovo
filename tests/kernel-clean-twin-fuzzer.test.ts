@@ -843,7 +843,7 @@ describe('cleanTwinFuzzPrecheck (dispatcher pre-R3-05 hook, real spawn)', () => 
     const pass = lines.find(l => l.includes('KERNEL_CLEAN_TWIN_FUZZ_PASS job=fuzz-stream '))
     assert.match(
       pass ?? lines.join('\n'),
-      /OK fixtures=\d+ applied=\d+ skipped=\d+ fp=0 model_seeds=\d+ model_cells=1024 model_checked=\d+ .*db_frame_cells=48 db_frame_realized=\d+ known_live_p0=0 .*lifecycle_checked=\d+/,
+      /OK fixtures=\d+ applied=\d+ skipped=\d+ fp=0 model_seeds=\d+ model_cells=1024 model_checked=\d+ model_unrealized=\d+ tierb_anchors=[1-9]\d* tierb_checked=[1-9]\d* tierb_recall_flips=\d+ db_frame_cells=48 db_frame_realized=\d+ known_live_p0=0 .*lifecycle_checked=\d+/,
     )
     assert.match(
       pass ?? '',

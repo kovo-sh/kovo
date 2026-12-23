@@ -1,7 +1,7 @@
 /**
  * `worker_threads` body of the clean-twin fuzzer's pool (`clean-twin-worker-pool.mts`): answers every `PoolJob`
  * message with exactly one `PoolReply` — a world chunk's `PropertyShard` over the job's precomputed tables, the
- * relational model check's report over the job's seed, or a fuzz shard's report. It reads no disk and recomputes no other job's inputs; a
+ * relational model check's (or its Tier-B axiom check's) report over the job's seed, or a fuzz shard's report. It reads no disk and recomputes no other job's inputs; a
  * job that throws replies `threw` (a deterministic fault), so only a dead worker is an infra fault. The pool's `close`
  * message ends the thread with `process.exit(0)`: its `process` `exit` hooks run (the gate unit tracer's exit
  * handshake), but a natural exit's `beforeExit` work does not. A worker inherits its parent's `--import` preloads, so a
@@ -15,6 +15,7 @@ import { evaluateFuzzSubject } from './clean-twin-fuzz-shards.mts'
 import { modelCheck } from './clean-twin-model-checker.mts'
 import { fuzzCleanTwins } from './clean-twin-mutator.mts'
 import { runWorldRange } from './clean-twin-property-fuzzer.mts'
+import { tierBCheck } from './clean-twin-tierb-axioms.mts'
 import type { PoolJob, PoolMessage, PoolReplies, PoolReply } from './clean-twin-worker-pool.mts'
 import { assertNever } from '../../src/shared/run-status.ts'
 
@@ -24,6 +25,8 @@ function runJob(job: PoolJob): PoolReplies[PoolJob['kind']] {
       return runWorldRange(job)
     case 'model':
       return modelCheck(job.seeds, MODEL_EVALUATORS)
+    case 'tierb':
+      return tierBCheck(job.seeds, MODEL_EVALUATORS)
     case 'fuzz':
       return fuzzCleanTwins(job.fixtures, evaluateFuzzSubject)
     default:

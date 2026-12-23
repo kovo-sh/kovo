@@ -83,6 +83,7 @@ const clean: FuzzerRun = {
     { fixture: CORPUS, mutator: 'swap403To401', rejectedBy: 'x' },
   ]),
   model,
+  tierB: null,
   dbFrame,
   lifecycle,
   dbCreate,
