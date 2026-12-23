@@ -11,7 +11,8 @@
  *  - `KOVO_POOL_REMOTE=1`: the job already runs on a placed pool node (kovo-paths `remotePrelude` exports it),
  *  - `KOVO_ALLOW_LOCAL_HEAVY=1`: operator break-glass only (no daemon sets it),
  *  - under `node --test` (`NODE_TEST_CONTEXT`),
- *  - the invocation only introspects: `--help` / `-h` / `--list` / `--dry-run` / any `--print-*`.
+ *  - the invocation only introspects: `--help` / `-h` / `--list` / `--dry-run` / any `--print-*`, or
+ *    `--check-only` (run-fast-tests.sh validates the selection / tests/QUARANTINE.json and spawns no test child).
  * A malformed registry throws (pool-registry `PoolConfigError`): that is a refusal too, never a silent local run.
  *
  *   node scripts/lib/forbid-local-heavy.mts <scriptName> [script args...]   # exit 0 allowed, 75 refused
@@ -30,6 +31,7 @@ const introspectOnly = (argv: readonly string[]): boolean =>
       a === '-h' ||
       a === '--list' ||
       a === '--dry-run' ||
+      a === '--check-only' ||
       a.startsWith('--print-'),
   )
 
