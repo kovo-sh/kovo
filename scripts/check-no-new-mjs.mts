@@ -95,7 +95,9 @@ function loadBaseline(path: string): string[] {
 /**
  * Baseline entries the candidate lists but the base ref's baseline does not (the base-relative ratchet). A
  * ledger-recorded move (`scripts/path-moves.d`) is not new: its historical source is in the base baseline and has
- * left the candidate, so the entry count is conserved.
+ * left the candidate, so the entry count is conserved. Each departed source pays for exactly ONE new entry (1:1,
+ * via a maximum bipartite matching so candidate order never matters): a 1->N split admits one target and the other
+ * N-1 count as new `.mjs` entries.
  */
 export function addedMjsBaselineEntries(
   base: readonly string[],
@@ -104,11 +106,30 @@ export function addedMjsBaselineEntries(
 ): string[] {
   const known = new Set(base)
   const listed = new Set(candidate)
-  const moved = (f: string): boolean =>
-    resolveHistoricalSources(f, ledger).some(src => known.has(src) && !listed.has(src))
-  return candidate
-    .filter(f => !known.has(f) && !moved(f))
-    .map(f => `${f} added to the legacy .mjs baseline`)
+  const fresh = candidate.filter(f => !known.has(f))
+  const sourcesOf = new Map(
+    fresh.map(f => [
+      f,
+      resolveHistoricalSources(f, ledger).filter(src => known.has(src) && !listed.has(src)),
+    ]),
+  )
+  const owner = new Map<string, string>()
+  const claim = (f: string, seen: Set<string>): boolean => {
+    for (const src of sourcesOf.get(f) ?? []) {
+      if (seen.has(src)) continue
+      seen.add(src)
+      const holder = owner.get(src)
+      if (holder === undefined || claim(holder, seen)) {
+        owner.set(src, f)
+        return true
+      }
+    }
+    return false
+  }
+  const conserved = new Set<string>()
+  for (const f of fresh) if (claim(f, new Set())) conserved.add(f)
+  // Augmenting paths only ever re-route an already matched entry, so `conserved` stays exactly the matched set.
+  return fresh.filter(f => !conserved.has(f)).map(f => `${f} added to the legacy .mjs baseline`)
 }
 
 export function buildMjsBaseline(files: readonly string[]): MjsBaseline {

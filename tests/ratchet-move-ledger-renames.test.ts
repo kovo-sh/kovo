@@ -34,6 +34,36 @@ test('addedMjsBaselineEntries: a recorded move is conserved; unrecorded or dupli
   )
 })
 
+test('addedMjsBaselineEntries: a 1->N split consumes its source once; the extra targets are new', () => {
+  const base = ['scripts/old-loop.mjs']
+  const split = (to: string) => ({ ...MOVE, to, kind: 'split' })
+  const ledger = parseMoveLedger({
+    version: 1,
+    moves: [split('scripts/loop-a.mjs'), split('scripts/loop-b.mjs'), split('scripts/loop-c.mjs')],
+  })
+  const added = addedMjsBaselineEntries(
+    base,
+    ['scripts/loop-a.mjs', 'scripts/loop-b.mjs', 'scripts/loop-c.mjs'],
+    ledger,
+  )
+  assert.equal(added.length, 2)
+  assert.deepEqual(addedMjsBaselineEntries(base, ['scripts/loop-b.mjs'], ledger), [])
+})
+
+test('addedMjsBaselineEntries: two departed sources pay for two targets regardless of order', () => {
+  const base = ['scripts/old-a.mjs', 'scripts/old-b.mjs']
+  const ledger = parseMoveLedger({
+    version: 1,
+    moves: [
+      { ...MOVE, from: 'scripts/old-a.mjs', to: 'scripts/x.mjs', kind: 'split' },
+      { ...MOVE, from: 'scripts/old-a.mjs', to: 'scripts/y.mjs', kind: 'split' },
+      { ...MOVE, from: 'scripts/old-b.mjs', to: 'scripts/x.mjs', kind: 'move' },
+    ],
+  })
+  assert.deepEqual(addedMjsBaselineEntries(base, ['scripts/x.mjs', 'scripts/y.mjs'], ledger), [])
+  assert.deepEqual(addedMjsBaselineEntries(base, ['scripts/y.mjs', 'scripts/x.mjs'], ledger), [])
+})
+
 test('compareBaselineToBase: a recorded move carries its per-rule allowance, never more', () => {
   const doc = (file: string, n: number) => ({
     version: 1 as const,
