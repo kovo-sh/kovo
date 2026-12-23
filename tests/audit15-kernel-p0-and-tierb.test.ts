@@ -391,7 +391,12 @@ describe('clean-twin subject credential plane reuses the shared credential-heade
   test('an X-Api-Key-only exchange carries a non-empty identity', () => {
     assert.deepEqual(credentialOf(owner), { 'X-Api-Key': 'owner-key' })
     assert.notEqual(identityOf({ ...owner, actorPersona: undefined }), JSON.stringify([null, {}]))
-    assert.ok(sameActor({ ...owner, exchangeId: 'o2', actorPersona: undefined }, { ...owner, actorPersona: undefined }))
+    assert.ok(
+      sameActor(
+        { ...owner, exchangeId: 'o2', actorPersona: undefined },
+        { ...owner, actorPersona: undefined },
+      ),
+    )
   })
 
   test('reissueAs drops the owner X-Api-Key and keeps non-credential headers', () => {
@@ -419,5 +424,26 @@ describe('clean-twin subject credential plane reuses the shared credential-heade
       'X-Api-Key': 'owner-key',
     })
     assert.equal('attestedAuthHeaders' in next, false)
+  })
+
+  test('reissueAs re-keys the host-sealed custody with the header values, never keeps the old atoms', () => {
+    const custody = (who: string) => ({ kind: 'projected', custody: { personaHandle: who } })
+    const ex = { ...owner, attestedAuthHeaders: ['x-api-key'], wireAuthCustody: custody('owner') }
+    const as = {
+      exchangeId: 'b',
+      status: 200,
+      actorPersona: 'bob',
+      attestedAuthHeaders: ['x-custom-session'],
+      wireAuthCustody: custody('bob'),
+      requestHeaders: { 'x-custom-session': '[persona:bob:secret]' },
+    }
+    const next = reissueAs(ex, as)
+    assert.deepEqual(next.requestHeaders, {
+      Accept: 'application/json',
+      'x-custom-session': '[persona:bob:secret]',
+    })
+    assert.deepEqual(next.wireAuthCustody, custody('bob'))
+    assert.deepEqual(next.attestedAuthHeaders, ['x-custom-session'])
+    assert.equal('wireAuthCustody' in reissueAs(ex, outsider), false)
   })
 })

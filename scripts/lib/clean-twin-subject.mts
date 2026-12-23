@@ -235,7 +235,11 @@ export function credentialOf(ex: Rec | undefined): Rec {
 }
 export const hasCredential = (ex: Rec | undefined): boolean =>
   Object.keys(credentialOf(ex)).length > 0
-/** `ex`'s request headers with the credential plane replaced by `cred` (`{}` drops it). */
+/**
+ * `ex`'s request headers with the credential plane replaced by synthetic `cred` (`{}` drops it). A changed plane drops
+ * the host-sealed `wireAuthCustody` too: its atoms seal the OLD values, and the kernel reads identity from them, so a
+ * kept custody would silently re-attest the old principal under the new header text.
+ */
 export function withCredential(ex: Rec, cred: Rec): Rec {
   const h = isRec(ex.requestHeaders) ? ex.requestHeaders : {}
   const attested = attestedOf(ex)
@@ -243,7 +247,20 @@ export function withCredential(ex: Rec, cred: Rec): Rec {
   const kept = Object.entries(h).filter(
     ([k]) => !isPrincipalCredentialHeader(k, attested) && !replaced.has(k.trim().toLowerCase()),
   )
-  return { ...ex, requestHeaders: { ...Object.fromEntries(kept), ...cred } }
+  const next: Rec = { ...ex, requestHeaders: { ...Object.fromEntries(kept), ...cred } }
+  if (JSON.stringify(credentialOf(ex)) !== JSON.stringify(cred)) delete next.wireAuthCustody
+  return next
+}
+/** The host custody plane that rides with the wire credential: attested auth header names and sealed custody atoms. */
+const CUSTODY_KEYS = ['attestedAuthHeaders', 'wireAuthCustody'] as const
+/** `ex` re-keyed onto `donor`'s whole credential plane: its credential headers plus its host custody plane. */
+export function withCredentialOf(ex: Rec, donor: Rec): Rec {
+  const next = withCredential(ex, credentialOf(donor))
+  for (const k of CUSTODY_KEYS) {
+    if (k in donor) next[k] = donor[k]
+    else delete next[k]
+  }
+  return next
 }
 
 /** One principal identity: the host persona label plus the wire credential plane (either may be absent). */
@@ -257,10 +274,10 @@ export function sameActor(ex: Rec, probe: Rec): boolean {
   return hasCredential(probe) && JSON.stringify(credentialOf(ex)) === c
 }
 
-/** Re-issue `ex` under `as`'s identity (persona, tenant, role labels, attested auth names and credential plane). */
+/** Re-issue `ex` under `as`'s identity (persona, tenant, role labels and whole credential plane). */
 export function reissueAs(ex: Rec, as: Rec): Rec {
-  const next: Rec = withCredential(ex, credentialOf(as))
-  for (const k of ['actorPersona', 'actorTenant', 'actorRole', 'attestedAuthHeaders'] as const) {
+  const next: Rec = withCredentialOf(ex, as)
+  for (const k of ['actorPersona', 'actorTenant', 'actorRole'] as const) {
     if (k in as) next[k] = as[k]
     else delete next[k]
   }
