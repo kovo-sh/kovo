@@ -239,6 +239,13 @@ export interface KisCausalSnapshotV3 extends KisSnapshotEnvelope<typeof KIS_CAUS
 /** Every persisted capsule family (`schemaVersion: 1`, plus the `schemaVersion: 3` causal capsule). */
 export type KernelInputSnapshotV1 = KisScenarioSnapshotV1 | NoScenario<
   KisExchangeSnapshotV1 | KisHeaderContractSnapshotV1 | KisCausalSnapshotV3>
+/**
+ * The oracle identity a capsule's gates, refutation, confirmation and lead speak for: a causal capsule's causal family
+ * (every causal family persists under the one `causal_authz` tag), else the persisted oracle. The one reader: an
+ * oracle-scoped check keyed on the raw `oracle` tag silently skips every causal capsule of that family.
+ */
+export const kisOracleIdentityOf = (s: KernelInputSnapshotV1): string =>
+  s.causal !== undefined ? s.causal.family : s.oracle
 /** C103-W0-D: every non-scenario family carries no `scenario` capsule (`kis-extended-capsules.ts`). */
 type NoScenario<T> = T extends unknown ? T & { readonly scenario?: never } : never
 export interface KisCaptureMeta {

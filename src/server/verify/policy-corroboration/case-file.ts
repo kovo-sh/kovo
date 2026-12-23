@@ -42,11 +42,12 @@ import {
 import { erasedRoute } from '../../core/url/route-shape.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import { ORACLE_SPEC_REGISTRY } from '../coding-prove/oracle-spec-registry.ts'
-import type {
-  KernelInputSnapshotV1,
-  KisClaims,
-  KisFact,
-  KisPersona,
+import {
+  kisOracleIdentityOf,
+  type KernelInputSnapshotV1,
+  type KisClaims,
+  type KisFact,
+  type KisPersona,
 } from '../replay/kernel-input-snapshot.ts'
 import { redactKeepingCanaries } from '../replay/kis-wire-fidelity.ts'
 import { shuffled, type HostDraw } from './host-draw.ts'
@@ -300,9 +301,9 @@ function claimFactsOf(snapshot: KernelInputSnapshotV1): readonly KisFact[] {
   return snapshot.facts.filter(f => !runWideOnly.has(f.exchangeId))
 }
 
-/** `<canonicalName>/<mode>`: the registry spec whose name or alias is the snapshot's oracle, else the oracle as is. */
+/** `<canonicalName>/<mode>`: the registry spec whose name or alias is the capsule's oracle identity, else it as is. */
 function contractOf(snapshot: KernelInputSnapshotV1): string {
-  const oracle = snapshot.oracle
+  const oracle = kisOracleIdentityOf(snapshot)
   const spec = ORACLE_SPEC_REGISTRY.find(
     s => s.canonicalName === oracle || ('aliases' in s && (s.aliases ?? []).includes(oracle)),
   )
