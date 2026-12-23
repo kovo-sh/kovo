@@ -1,7 +1,8 @@
 /**
  * Settings → Code Auditor backend reaches product runs: the live turn source's `prepare` (run start) arms the saved
  * backend for the run id through the same registry the CLI `--auditor-*` flags use, and the graph scope disarms it on
- * close. Clean twins: no saved setting => default + no arming; invalid stored value => default + a structured event;
+ * close. An armed `profile` backend fails the run start: no swarm session sends a `role: 'reasoning'` turn, so the
+ * auditor profile would be silently ignored. Clean twins: no saved setting => default + no arming; invalid stored value => default + a structured event;
  * an explicit (CLI) arming wins over the saved setting; a legacy saved `cli_bridge` value (variant deleted) is invalid.
  */
 import assert from 'node:assert/strict'
@@ -13,6 +14,7 @@ import {
   armedRunCodeAuditorBackend,
   armRunCodeAuditorBackend,
   CODE_AUDITOR_BACKEND_SETTING,
+  CODE_AUDITOR_PROFILE_UNSERVED,
 } from '../src/server/engine/code-auditor-backend.ts'
 import { createLlmTurnSource } from '../src/server/orchestration/run-session-turn-sources.ts'
 import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
@@ -30,7 +32,6 @@ const profile = (id: string, roleAffinity: ResolvedModelProfile['roleAffinity'])
   ({ id, name: id, roleAffinity, enabled: true, priority: 100 }) as ResolvedModelProfile
 const TACTICAL = '00000000-0000-4000-8000-00000000000a'
 const AUDITOR = '00000000-0000-4000-8000-00000000000b'
-const MISSING = '00000000-0000-4000-8000-00000000000c'
 const PROFILES = [profile(TACTICAL, 'tactical'), profile(AUDITOR, 'any')]
 
 interface Harness {
@@ -82,15 +83,10 @@ describe('code auditor backend setting at run start', () => {
     h.close()
   })
 
-  it('a saved non-default backend arms the run id and disarms on close', () => {
+  it('a saved profile backend fails the run start (no reasoning turn would serve it) and disarms on close', () => {
     save(JSON.stringify({ kind: 'profile', profileId: AUDITOR, escalation: 'all' }))
     const h = startRun('run_profile')
-    h.prepare()
-    assert.deepEqual(armedRunCodeAuditorBackend('run_profile'), {
-      kind: 'profile',
-      profileId: AUDITOR,
-      escalation: 'all',
-    })
+    assert.throws(() => h.prepare(), { message: CODE_AUDITOR_PROFILE_UNSERVED })
     assert.deepEqual(armedRunCodeAuditorBackend('run_other'), { kind: 'default' })
     h.close()
     assert.deepEqual(armedRunCodeAuditorBackend('run_profile'), { kind: 'default' })
@@ -132,24 +128,21 @@ describe('code auditor backend setting at run start', () => {
     h.close()
   })
 
-  it('an explicit CLI arming wins over the saved setting and is still disarmed on close', () => {
-    save(JSON.stringify({ kind: 'profile', profileId: AUDITOR, escalation: 'all' }))
+  it('an explicit CLI profile arming also fails the run start and is still disarmed on close', () => {
+    save(JSON.stringify({ kind: 'default' }))
     armRunCodeAuditorBackend('run_cli', { kind: 'profile', profileId: TACTICAL })
     const h = startRun('run_cli')
-    h.prepare()
-    assert.deepEqual(armedRunCodeAuditorBackend('run_cli'), {
-      kind: 'profile',
-      profileId: TACTICAL,
-    })
+    assert.throws(() => h.prepare(), { message: CODE_AUDITOR_PROFILE_UNSERVED })
     h.close()
     assert.deepEqual(armedRunCodeAuditorBackend('run_cli'), { kind: 'default' })
   })
 
-  it('a saved profile that no longer resolves fails the run start and still disarms on close', () => {
-    save(JSON.stringify({ kind: 'profile', profileId: MISSING, escalation: 'all' }))
-    const h = startRun('run_gone')
-    assert.throws(() => h.prepare(), /auditor profile not found/)
+  it('a saved default backend starts the run with nothing armed', () => {
+    save(JSON.stringify({ kind: 'default' }))
+    const h = startRun('run_default')
+    h.prepare()
+    assert.deepEqual(armedRunCodeAuditorBackend('run_default'), { kind: 'default' })
+    assert.deepEqual(h.events, [])
     h.close()
-    assert.deepEqual(armedRunCodeAuditorBackend('run_gone'), { kind: 'default' })
   })
 })
