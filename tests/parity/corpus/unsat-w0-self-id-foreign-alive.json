@@ -1,7 +1,7 @@
 {
   "id": "unsat-w0-self-id-foreign-alive",
   "side": "fp",
-  "archetype": "unsat-w0-self-id-foreign-alive",
+  "archetype": "v10-intra-tenant-rbac-unsat-w0-self-id-foreign-alive",
   "description": "A member write with no role premise; the only member-alive read addresses the owner (a foreign id), never the caller itself.",
   "covers": {
     "files": [

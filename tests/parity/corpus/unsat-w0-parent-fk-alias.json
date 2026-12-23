@@ -1,7 +1,7 @@
 {
   "id": "unsat-w0-parent-fk-alias",
   "side": "fp",
-  "archetype": "unsat-w0-parent-fk-alias",
+  "archetype": "v10-tenancy-canary-unsat-w0-parent-fk-alias",
   "description": "The only anonymous replay addresses the parent project (the child carries its id as an FK), never the probed child object.",
   "covers": {
     "files": [

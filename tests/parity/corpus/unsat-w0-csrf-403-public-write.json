@@ -1,7 +1,7 @@
 {
   "id": "unsat-w0-csrf-403-public-write",
   "side": "fp",
-  "archetype": "unsat-w0-csrf-403-public-write",
+  "archetype": "v10-intra-tenant-rbac-unsat-w0-csrf-403-public-write",
   "description": "A member write whose only anonymous control is a missing-CSRF-header 403 and no role premise.",
   "covers": {
     "files": [

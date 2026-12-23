@@ -1,7 +1,7 @@
 {
   "id": "unsat-w0-graphql-anon-missing-twin",
   "side": "fp",
-  "archetype": "unsat-w0-graphql-anon-missing-twin",
+  "archetype": "v10-tenancy-canary-unsat-w0-graphql-anon-missing-twin",
   "description": "A GraphQL read of another tenant object with no anonymous control recorded: the GraphQL twin of the missing-anon-control reject.",
   "covers": {
     "files": [

@@ -1,7 +1,7 @@
 {
   "id": "unsat-w0-create-legit-collection",
   "side": "fp",
-  "archetype": "unsat-w0-create-legit-collection",
+  "archetype": "v10-intra-tenant-rbac-unsat-w0-create-legit-collection",
   "description": "A member creates a project in its own organization collection (a collection members may write) with no role premise.",
   "covers": {
     "files": [

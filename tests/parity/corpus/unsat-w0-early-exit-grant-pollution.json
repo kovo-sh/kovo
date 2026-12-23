@@ -1,7 +1,7 @@
 {
   "id": "unsat-w0-early-exit-grant-pollution",
   "side": "fp",
-  "archetype": "unsat-w0-early-exit-grant-pollution",
+  "archetype": "v10-tenancy-canary-unsat-w0-early-exit-grant-pollution",
   "description": "An owner shares the object with the prober before the probe and no anonymous control was recorded: the early missing-anon-control exit must stay a reject, and recording that control later never clears the grant.",
   "covers": {
     "files": [
