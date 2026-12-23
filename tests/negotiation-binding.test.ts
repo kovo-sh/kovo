@@ -3,13 +3,14 @@
  * control alignment that lets a control bind it (`withRecordedNegotiation` / `probeAnonReplayHeaders`).
  *
  * Kernel rule: raw header-name repeats first (`Accept` + `accept` never binds), then an exact per-name match where an
- * absent `Accept` reads as the any-media range and an absent `Accept-Language` as `*`; a one-sided vendor or
- * `application/json` `Accept` never binds. Host rule: every host control carries the probe's recorded wire
- * negotiation lines in place of its own.
+ * absent line binds only an absent one (never a wildcard); a one-sided vendor, `application/json` or wildcard `Accept`
+ * never binds. Host rule: the broker puts no default `Accept` behind an omitted line (the recorded negotiation plane is
+ * the wire one), and every host control carries the probe's recorded wire negotiation lines in place of its own.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
+import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import { withRecordedNegotiation } from '../src/server/boundary/transport/broker-request-send.ts'
 import type { WireCredentialProvenance } from '../src/server/core/ports/kernel-host-ports.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
@@ -20,11 +21,14 @@ import {
 } from '../src/server/kernel/support/negotiation-binding.ts'
 import { KERNEL_SUPPORT_REJECT_CODES } from '../src/server/verify/leads/reject-codes/kernel-support.ts'
 import { probeAnonReplayHeaders } from '../src/server/verify/coding-prove/prove-anon-replay-headers.ts'
+import { listenDisposable } from './helpers/disposable.ts'
 import { testProveHostCore, testProvePersona } from './helpers/prove-host-test-ports.ts'
 
 const ANY_MEDIA = '*/*'
 const BROWSER_ACCEPT = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
 const VENDOR = 'application/vnd.org-b+json'
+/** The default `Accept` the broker transport used to put behind an omitted line (pre c60-54db0bb06b). */
+const LEGACY_TRANSPORT_ACCEPT = 'text/html, application/json;q=0.9, */*;q=0.1'
 const lines = (record: Readonly<Record<string, string>>): readonly WireHeaderLine[] =>
   Object.entries(record)
 const bind = (a: Readonly<Record<string, string>>, b: Readonly<Record<string, string>>) =>
@@ -60,12 +64,20 @@ describe('negotiationPlanesBind', () => {
     )
   })
 
-  it('reads an absent Accept as */* and an absent Accept-Language as * (nothing else)', () => {
-    assert.deepEqual(bind({}, { Accept: ANY_MEDIA }), { ok: true })
-    assert.deepEqual(bind({ 'Accept-Language': ' * ' }, {}), { ok: true })
+  it('binds an absent Accept / Accept-Language only to an absent one, never to an explicit wildcard', () => {
+    // c60-54db0bb06b: an omitted Accept rides the wire as the transport default, never as `*/*`.
+    assert.deepEqual(bind({}, { Accept: ANY_MEDIA }), DIFFERS)
+    assert.deepEqual(bind({ accept: ANY_MEDIA }, {}), DIFFERS)
+    assert.deepEqual(bind({}, { accept: LEGACY_TRANSPORT_ACCEPT }), DIFFERS)
+    assert.deepEqual(bind({ 'Accept-Language': ' * ' }, {}), DIFFERS)
     assert.deepEqual(bind({}, { accept: '*/*;q=1' }), DIFFERS)
-    assert.deepEqual(bind({}, { accept: '*' }), DIFFERS)
-    assert.deepEqual(bind({}, { 'accept-language': ANY_MEDIA }), DIFFERS)
+    assert.deepEqual(bind({ 'x-org-id': 'org-a' }, { 'x-org-id': 'org-a' }), { ok: true })
+    // The exact recorded wire Accept on both arms binds; a transport default beside an explicit `*/*` never does.
+    assert.deepEqual(
+      bind({ accept: LEGACY_TRANSPORT_ACCEPT }, { Accept: ` ${LEGACY_TRANSPORT_ACCEPT} ` }),
+      { ok: true },
+    )
+    assert.deepEqual(bind({ accept: LEGACY_TRANSPORT_ACCEPT }, { accept: ANY_MEDIA }), DIFFERS)
   })
 
   it('binds exactly matching negotiation (trimmed values, any name casing) and ignores other headers', () => {
@@ -171,6 +183,51 @@ describe('host control negotiation alignment', () => {
     assert.deepEqual(
       counters.filter(c => c.startsWith('coding_prove.control.')),
       ['coding_prove.control.negotiation_aligned'],
+    )
+  })
+})
+
+describe('broker wire Accept parity (c60-54db0bb06b)', () => {
+  it('sends exactly the recorded Accept: none behind an omitted line, the caller value otherwise', async t => {
+    const seen: (string | undefined)[] = []
+    const server = await listenDisposable(t, (req, res) => {
+      seen.push(req.headers.accept)
+      res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}')
+    })
+    const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
+    t.after(() => broker.closeTransport())
+    const grant: Grant = {
+      origin: server.origin,
+      tier: 3,
+      allowLocalLab: true,
+      maxRpsPerOrigin: 1000,
+      canRead: o => new URL(o).origin === server.origin,
+      audit: () => undefined,
+      personas: new Map(),
+      secrets: [],
+    }
+    const send = (headers: Record<string, string>) =>
+      broker.executeHttp(
+        { origin: server.origin, method: 'GET', pathAndQuery: '/api/notes/1', headers },
+        grant,
+        new AbortController().signal,
+      )
+    const omitted = await send({ 'x-org-id': 'org-a' })
+    const wildcard = await send({ 'x-org-id': 'org-a', Accept: ANY_MEDIA })
+    const omittedAgain = await send({ 'x-org-id': 'org-a' })
+    assert.deepEqual(seen, [undefined, ANY_MEDIA, undefined])
+    const recordedAccept = (h: Record<string, string>) =>
+      Object.entries(h).filter(([n]) => n.toLowerCase() === 'accept').map(([, v]) => v)
+    assert.deepEqual(recordedAccept(omitted.reqHeaders), [])
+    assert.deepEqual(recordedAccept(wildcard.reqHeaders), [ANY_MEDIA])
+    // The recorded planes bind exactly as the wire did: omitted vs `*/*` never, omitted vs omitted always.
+    assert.deepEqual(
+      negotiationPlanesBind(lines(omitted.reqHeaders), lines(wildcard.reqHeaders)),
+      DIFFERS,
+    )
+    assert.deepEqual(
+      negotiationPlanesBind(lines(omitted.reqHeaders), lines(omittedAgain.reqHeaders)),
+      { ok: true },
     )
   })
 })

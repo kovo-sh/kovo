@@ -8,9 +8,10 @@
  *  1. Raw repeats first: an arm whose header lines repeat a name once trimmed and lowercased (`Accept` + `accept`) has
  *     two readings a first-wins server may pick between; it never binds (`duplicate_header_key`), before any value is
  *     inspected.
- *  2. Exact match per proactive negotiation name: the trimmed field values are byte-identical, where an absent header
- *     reads as its RFC 9110 wildcard and nothing else (§12.5.1: an absent `Accept` is the any-media range; §12.5.4: an
- *     absent `Accept-Language` is `*`). A one-sided `Accept: application/json` or vendor type never binds (`negotiation_differs`).
+ *  2. Exact match per proactive negotiation name: both arms carry it with byte-identical trimmed field values, or both
+ *     omit it. An absent line never reads as the RFC 9110 wildcard (c60-54db0bb06b): a transport fills an absent
+ *     `Accept` with its own default on the wire, so absent and an explicit any-media range (or any one-sided `Accept`, vendor type
+ *     or `application/json`) never bind (`negotiation_differs`). The broker records the effective wire `Accept`.
  *
  * Host-dispatched controls copy the probe's recorded wire negotiation lines (`withRecordedNegotiation`), so an aligned
  * control binds here without any kernel exemption.
@@ -26,24 +27,9 @@ export type NegotiationBinding =
   | { readonly ok: true }
   | { readonly ok: false; readonly reason: NegotiationRejectCode }
 
-/**
- * The field value an absent proactive negotiation header reads as (RFC 9110 §12.5.1 / §12.5.4), keyed by the trimmed
- * lowercase name; `null` = not a proactive negotiation header (`Content-Type` frames a body and binds elsewhere).
- */
-function absentNegotiationValue(lower: string): string | null {
-  switch (lower) {
-    case 'accept':
-      return '*/*'
-    case 'accept-language':
-      return '*'
-    default:
-      return null
-  }
-}
-
 /** True when `lower` (a trimmed lowercase wire name) is a proactive negotiation request header. */
 export const isProactiveNegotiationHeader = (lower: string): boolean =>
-  absentNegotiationValue(lower) !== null
+  lower === 'accept' || lower === 'accept-language'
 
 /** The arm's trimmed proactive negotiation values by lowercase name; `null` when any header name repeats. */
 function negotiationPlane(lines: readonly WireHeaderLine[]): ReadonlyMap<string, string> | null {
@@ -60,7 +46,7 @@ function negotiationPlane(lines: readonly WireHeaderLine[]): ReadonlyMap<string,
 
 /**
  * Whether arms `a` and `b` (each its raw request header lines in wire order) carry the same proactive negotiation:
- * raw repeats first, then an exact per-name match with absent ≡ the RFC 9110 wildcard (module doc).
+ * raw repeats first, then an exact per-name match where absent binds only absent (module doc).
  */
 export function negotiationPlanesBind(
   a: readonly WireHeaderLine[],
@@ -69,10 +55,7 @@ export function negotiationPlanesBind(
   const pa = negotiationPlane(a)
   const pb = negotiationPlane(b)
   if (pa === null || pb === null) return { ok: false, reason: 'duplicate_header_key' }
-  for (const name of new Set([...pa.keys(), ...pb.keys()])) {
-    const absent = absentNegotiationValue(name)
-    if ((pa.get(name) ?? absent) !== (pb.get(name) ?? absent))
-      return { ok: false, reason: 'negotiation_differs' }
-  }
+  for (const name of new Set([...pa.keys(), ...pb.keys()]))
+    if (pa.get(name) !== pb.get(name)) return { ok: false, reason: 'negotiation_differs' }
   return { ok: true }
 }
