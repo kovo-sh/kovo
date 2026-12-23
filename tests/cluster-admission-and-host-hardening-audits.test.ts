@@ -7,6 +7,7 @@
  * Each former file lives in its own `describe` block with its original cases and assertions unchanged.
  */
 
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import {
@@ -622,7 +623,7 @@ describe('admission, broker, and transport audit fixes', () => {
     for (const address of ['2001:db8::1', '2001:0db8:0000:0000:0000:0000:0000:0001']) {
       const transport = createHttpTransport(config, async () => {
         throw new Error('direct fallback must not run')
-      })
+      }, liveHostRuntime)
       try {
         const response: RawHttpResponse = await transport(
           new URL('http://[2001:db8::1]/'),

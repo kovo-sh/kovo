@@ -7,6 +7,7 @@
  *    `coding_prove.timing_dose.unit_rescaled`; a non-fitting one still sends no trial;
  *  - `ProveRoundCancelledError` keeps the upstream `cancel.reason` (standard `cause` + message).
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { TIMING_DOSE_DEADLINE_CEILING_RATIO } from '../src/server/run-safety-budgets.ts'
@@ -183,7 +184,7 @@ describe('ProveRoundCancelledError keeps cancel.reason', () => {
   async function cancelledBy(reason: unknown, already: boolean): Promise<unknown> {
     const cancel = new AbortController()
     if (already) cancel.abort(reason)
-    const clock = new ProveRoundClock()
+    const clock = new ProveRoundClock(liveHostRuntime)
     const { realm } = openProveRealm(clock)
     const run = runRoundScriptWithTimeout({
       round: 1,

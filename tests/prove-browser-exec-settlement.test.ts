@@ -11,6 +11,7 @@
  * The loopback "browser" arms the C-8 binding exactly like the scoped browser: a navigation attests only when the
  * rendered markup executes `__kovoAttestExecution(<armed nonce>)` (here: an unescaped inline script carrying it).
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -100,7 +101,7 @@ function newState(cliArgs: Readonly<Record<string, unknown>> = {}): RoundState {
     oobMints: [],
     seq: 0,
     signal: new AbortController().signal,
-    clock: new ProveRoundClock(),
+    clock: new ProveRoundClock(liveHostRuntime),
     notes: new Map(),
     console: new ProveConsoleBuffer(t => t),
     session: 'r1:1',

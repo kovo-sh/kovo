@@ -8,6 +8,7 @@
  *  - H-14: Broker wireCredentialProvenance (names & sources only, zero secret leakage).
  *  - H-2: EgressGateway global & per-tenant GlobalKillSwitch enforcement.
  */
+import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import assert from 'node:assert/strict'
 import { createServer as createHttpServer } from 'node:http'
 import { createServer as createH2Server } from 'node:http2'
@@ -573,7 +574,7 @@ test('R2-H-19: hung transport respects withAbort(deadline) and releases the per-
   const hungTransportEntered = Promise.withResolvers<void>()
 
   const broker = new RequestBroker({
-    now: () => fakeNow,
+    runtime: liveRuntimeAtWall(() => fakeNow),
     resolve: async () => [PUBLIC_ADDR],
     transport: async () => {
       callIndex += 1

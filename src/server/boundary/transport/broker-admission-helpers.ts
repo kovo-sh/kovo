@@ -77,7 +77,7 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
    * The run's ONE origin quiesce seam shared by every broker wire lane (H1/H2 hops, race, batch, WS); `RequestBroker`
    * disposes it in `disposeRun`.
    */
-  protected readonly originQuiesce = new BrokerOriginQuiesce()
+  protected readonly originQuiesce = new BrokerOriginQuiesce(this.runtime)
   /** Live `EXCLUSIVE_PROVE` burst holds per origin; each entry is deleted when its last hold releases. */
   private readonly exclusiveOriginHolds = new Map<string, number>()
   /** Live exclusive-lease holder hops per run + origin (`trackExclusiveHolderHop`); deleted when the last releases. */

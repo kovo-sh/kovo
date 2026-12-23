@@ -5,6 +5,7 @@
  * never. A script-supplied value that would need script code to read fails closed as `sandbox_api_misuse`; plain
  * strings / headers / JSON bodies / bytes snapshot into host-owned data unchanged.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
@@ -425,7 +426,7 @@ describe('prove realm membrane snapshot: realm built-ins and Blob / FormData nev
   const realm = buildProveSandboxGlobals(
     { capture: (v: unknown) => void captured.push(v) },
     {},
-    new ProveRoundClock(),
+    new ProveRoundClock(liveHostRuntime),
     INERT_PROVE_SCRIPT_GLOBALS,
   )
   realm['hits'] = 0
@@ -519,7 +520,12 @@ describe('prove realm membrane snapshot: kovo.browser steps are snapshotted befo
     personas: ['alice'],
     custody: testBrowserCustody(),
   })
-  const realm = buildProveSandboxGlobals({}, {}, new ProveRoundClock(), INERT_PROVE_SCRIPT_GLOBALS)
+  const realm = buildProveSandboxGlobals(
+    {},
+    {},
+    new ProveRoundClock(liveHostRuntime),
+    INERT_PROVE_SCRIPT_GLOBALS,
+  )
   realm['hits'] = 0
   const realmSteps = (source: string): unknown =>
     new Script(source, { filename: 'browser-steps.js' }).runInContext(realm)

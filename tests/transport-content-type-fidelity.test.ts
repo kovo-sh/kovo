@@ -4,6 +4,7 @@
  * content-type none is invented; when the caller supplies one it is passed through verbatim.
  * Observed on 127.0.0.1 loopback servers (h2c prior-knowledge + plain HTTP proxy, pinned-IP absolute-form).
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer as createHttpServer } from 'node:http'
@@ -109,7 +110,7 @@ for (const c of cases) {
   test(`HTTP/2 transport sends body bytes faithfully: ${c.name}`, async t => {
     const lb = await h2Loopback()
     const config: TransportConfig = { http2: true, http2MaxSessions: 2 }
-    const transport = createHttpTransport(config, unusedFallback)
+    const transport = createHttpTransport(config, unusedFallback, liveHostRuntime)
     t.after(async () => {
       transport.close()
       await lb.close()
@@ -133,7 +134,7 @@ for (const c of cases) {
       http2: false,
       proxy: { protocol: 'http:', host: '127.0.0.1', port: lb.port },
     }
-    const transport = createHttpTransport(config, unusedFallback)
+    const transport = createHttpTransport(config, unusedFallback, liveHostRuntime)
     t.after(async () => {
       transport.close()
       await lb.close()

@@ -17,6 +17,7 @@
  *        symlink refusal.
  *   5. R4-H-3 / R3-08 security-primitive production reachability, pinned to the live coding-prove path.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import {
@@ -1873,7 +1874,7 @@ test('Check 21: the browser_exec recipe and the binding_not_invoked hint name th
   const state: RoundState = {
     round: 1, explore: false, oracle: new HostMintedOracle(), mints: new Map(), canaries: [], mathChallenges: [],
     booleanPairs: [], booleanOperands: [], exchanges: [], deferred: [], oobMints: [], seq: 0,
-    signal: new AbortController().signal, clock: new ProveRoundClock(), notes: new Map(),
+    signal: new AbortController().signal, clock: new ProveRoundClock(liveHostRuntime), notes: new Map(),
     console: new ProveConsoleBuffer(t => t), session: 'r1:1', bindings: newProveRoundBindings({}),
     personaSessionOf: () => 'r1:1',
     caller: { kind: 'run_session' }, ...newRoundExecLedgers(),
@@ -1906,7 +1907,7 @@ test('Check 22: adoptRecordedValue refuses a derived slug embedding a mint and n
   const state: RoundState = {
     round: 1, explore: false, oracle: new HostMintedOracle(), mints: new Map(), canaries: [], mathChallenges: [],
     booleanPairs: [], booleanOperands: [], exchanges: [], deferred: [], oobMints: [], seq: 0,
-    signal: new AbortController().signal, clock: new ProveRoundClock(), notes: new Map(),
+    signal: new AbortController().signal, clock: new ProveRoundClock(liveHostRuntime), notes: new Map(),
     console: new ProveConsoleBuffer(t => t), session: 'r1:1', bindings: newProveRoundBindings({}),
     personaSessionOf: () => 'r1:1',
     caller: { kind: 'run_session' }, ...newRoundExecLedgers(),

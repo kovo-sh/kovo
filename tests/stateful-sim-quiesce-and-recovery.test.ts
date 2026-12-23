@@ -9,7 +9,7 @@
  *    `inv:parked_siblings_never_poison`, `inv:admitted_foreign_always_counted`, `inv:unadmitted_recorded_fail_closed`,
  *    `inv:exclusive_window_quiesced`. The window oracle is computed from the model's own ground truth (who was
  *    admitted when, who recorded / settled at which seq), never read back from the ledger.
- * 2. Single-flight half-open origin breaker (real `RequestBroker`, fake `transport`, injected `now`) under concurrent
+ * 2. Single-flight half-open origin breaker (real `RequestBroker`, fake `transport`, injected wall clock) under concurrent
  *    workers sending through the real seam `sendThroughOriginRecovery`, an origin toggling healthy / `ECONNREFUSED` /
  *    `ECONNRESET` / `502` (answered at once or held in flight), the clock jumping across backoff boundaries, and a real
  *    `OriginLivenessMonitor` (sim-controlled recovery probe) driving the run's `OriginRecoveryGate`.
@@ -20,6 +20,8 @@
  *
  * Defensive QA verification only: in-process fakes, no target app, no network.
  */
+import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
@@ -447,7 +449,7 @@ function quiesceModel(
       },
     })),
     setup: () => {
-      const [log, registry] = [new HostFactLog(), new OriginQuiesceBarrierRegistry()]
+      const [log, registry] = [new HostFactLog(), new OriginQuiesceBarrierRegistry(liveHostRuntime)]
       return {
         ...{
           plant,
@@ -797,7 +799,10 @@ function breakerModel(
           circuit5xxThreshold: BREAKER_THRESHOLD,
           circuitBackoffBaseMs: 1_000,
         },
-        ...{ now: () => world!.clock, transport: breakerTransport(() => world!) },
+        ...{
+          runtime: liveRuntimeAtWall(() => world!.clock),
+          transport: breakerTransport(() => world!),
+        },
       })
       const monitor = new OriginLivenessMonitor({
         target: LAB_ORIGIN,

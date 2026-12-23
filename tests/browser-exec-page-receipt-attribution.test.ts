@@ -8,6 +8,7 @@
  *   - P1: a handle-collision veto (`handle_prior_appearance`) from the real seam -> prove host -> untouched kernel spine
  *     names the masked handle shape, its planes and issuer / redeemer personas, never the handle plaintext.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, it } from 'node:test'
@@ -63,7 +64,7 @@ function newState(): RoundState {
     oobMints: [],
     seq: 0,
     signal: new AbortController().signal,
-    clock: new ProveRoundClock(),
+    clock: new ProveRoundClock(liveHostRuntime),
     notes: new Map(),
     console: new ProveConsoleBuffer(t => t),
     session: 'r2:1',

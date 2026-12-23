@@ -6,6 +6,7 @@
  *   2. a realm `FormData` / `Blob` `kovo.http` body rides the existing multipart / byte carrier (never a silent `{}`),
  *      text and byte transports alike, and a second carrier beside it is `sandbox_api_misuse`.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { Script } from 'node:vm'
@@ -39,7 +40,7 @@ function realm() {
   return buildProveSandboxGlobals(
     kovo,
     Object.freeze({ log: () => undefined }),
-    new ProveRoundClock(),
+    new ProveRoundClock(liveHostRuntime),
     INERT_PROVE_SCRIPT_GLOBALS,
   )
 }

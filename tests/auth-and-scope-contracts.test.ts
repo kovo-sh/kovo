@@ -6,6 +6,7 @@
  * its own `describe` block with its original cases and assertions unchanged.
  */
 
+import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import assert from 'node:assert/strict'
 import test, { describe } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
@@ -248,7 +249,7 @@ describe('fail-closed approval judge, breaker, and admission', () => {
       let clock = 2_000_000
       const origin = `https://origin-${tc.status}.r2-01.example`
       const broker = new RequestBroker({
-        now: () => clock,
+        runtime: liveRuntimeAtWall(() => clock),
         circuit5xxThreshold: 2,
         circuitBackoffBaseMs: 100,
         resolve: async () => [PUBLIC_ADDR],
@@ -286,7 +287,7 @@ describe('fail-closed approval judge, breaker, and admission', () => {
     let statusToReturn = 500
     const origin = 'https://bounded500.r2-01.example'
     const broker = new RequestBroker({
-      now: () => clock,
+      runtime: liveRuntimeAtWall(() => clock),
       circuit5xxThreshold: 2,
       circuitWindowMs: 30_000,
       circuitBackoffBaseMs: 250,

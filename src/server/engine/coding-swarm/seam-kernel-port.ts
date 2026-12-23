@@ -353,6 +353,7 @@ export function createSeamKernelPort(
   let draining = false
   const proveHost = createCodingProveHost({
     runId: st.runId,
+    runtime: rounds.runtime,
     targetOrigin: allowedOrigins[0]!,
     allowedOrigins,
     // A live read: a stall-credited horizon's deadline moves (`horizonEngineBounds`).

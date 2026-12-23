@@ -9,6 +9,7 @@
  *  - Matrix 4: Real loopback network-edge fixtures (`308 apex -> www.`, uniform `401` edge walls,
  *              Cloudflare `525` SSL errors) exercising `RequestBroker` + `EgressGateway`.
  */
+import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
@@ -1202,7 +1203,7 @@ describe('Matrix 4: Real loopback network-edge fixtures (308 apex->www, uniform 
     let clock = 2_000_000
     const broker = new RequestBroker({
       transportConfig: { http2: false },
-      now: () => clock,
+      runtime: liveRuntimeAtWall(() => clock),
       circuit5xxThreshold: 2,
       circuitWindowMs: 30_000,
       circuitBackoffBaseMs: 250,

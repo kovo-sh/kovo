@@ -9,6 +9,7 @@
  *   earns the real-HTTP replay; its kernel results are never a verdict (the end-to-end vuln / clean twin pins over the
  *   real kernel live in `prove-origin-quiesce-quiet-window.test.ts`).
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
@@ -60,7 +61,9 @@ function hostOver(barrier: OriginQuiesceBarrier) {
 
 describe('SC-1 lazy hop-1 quiesce lease', () => {
   it('a line-2 crash acquires 0 leases and never waits on a sibling exclusive hold', async () => {
-    const barrier = new OriginQuiesceBarrierRegistry({ waitMaxMs: 5_000 }).forRun('sc1-crash')
+    const barrier = new OriginQuiesceBarrierRegistry(liveHostRuntime, { waitMaxMs: 5_000 }).forRun(
+      'sc1-crash',
+    )
     const sibling = await barrier.acquireExclusiveLease({
       ...{ origin: ORIGIN, workerId: 'sibling', signal: null },
     })
@@ -93,7 +96,7 @@ describe('SC-1 lazy hop-1 quiesce lease', () => {
   })
 
   it('the first target hop takes the quiet-window lease before reaching the wire (one lease per round)', async () => {
-    const barrier = new OriginQuiesceBarrierRegistry().forRun('sc1-hop')
+    const barrier = new OriginQuiesceBarrierRegistry(liveHostRuntime).forRun('sc1-hop')
     const { host, counters, sent } = hostOver(barrier)
     const out = await host.runProofScript({
       oracle: 'tenancy_canary',
@@ -123,7 +126,7 @@ describe('SC-1 lazy hop-1 quiesce lease', () => {
 
 describe('SC-2 crash guard on the refused-then-done scan', () => {
   it('a timed-out script skips the refused-then-done scan', async () => {
-    const barrier = new OriginQuiesceBarrierRegistry().forRun('sc2-timeout')
+    const barrier = new OriginQuiesceBarrierRegistry(liveHostRuntime).forRun('sc2-timeout')
     const { host, counters } = hostOver(barrier)
     const out = await host.runProofScript({
       oracle: 'tenancy_canary',

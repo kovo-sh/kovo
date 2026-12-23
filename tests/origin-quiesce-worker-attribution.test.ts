@@ -12,6 +12,7 @@
  *
  * Defensive QA verification only: benign in-process transport fixtures.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
@@ -182,7 +183,7 @@ describe('C93 M1 per-worker assignment identity', () => {
   })
 
   test('the prove host threads a round caller into its lease acquisition and every round hop', async () => {
-    const barrier = new OriginQuiesceBarrierRegistry().forRun('prove-host-caller')
+    const barrier = new OriginQuiesceBarrierRegistry(liveHostRuntime).forRun('prove-host-caller')
     const port = barrierQuiescePort(barrier, SESSION)
     if (port.kind !== 'bound') throw new Error('bound port expected')
     const acquired: RuntimeRoundCaller[] = []

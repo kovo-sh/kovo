@@ -12,6 +12,7 @@
  *      `kernel.intra_tenant_rbac.dynamic_premise_evaluated > 0`, `rbac.cam_guard_anchor.host_verified > 0`) fire
  *      through real production entrypoints.
  */
+import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -76,6 +77,7 @@ async function startLoopbackApp(
 /** Real loopback HTTP broker forwarding persona bearer tokens without mocking wire I/O. */
 function loopbackBroker(tokens: Readonly<Record<string, string>>) {
   return {
+    runtime: liveHostRuntime,
     ...brokerQuiesceLeaseMethods(), // Plane-1 verify windows hold origins on the run quiesce seam
     executeHttp: async (req: BrokerHttpRequest) => {
       const headers: Record<string, string> = { ...(req.headers ?? {}) }

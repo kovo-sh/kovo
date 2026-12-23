@@ -41,6 +41,7 @@ import {
   setCookieLinesOf,
   syncObservedJarCsrf,
 } from './broker-exchange-cookie-stage.ts'
+import type { ExchangeWireDeadline } from './broker-wire-deadline.ts'
 import { BrokerWsBase } from './broker-ws.ts'
 import type { Grant, JarKeyScope, RequestBroker } from './broker.ts'
 import type { PersonaRoundLease } from './persona-round-lease.ts'
@@ -73,6 +74,7 @@ export interface ExchangeHopState {
   ks: GlobalKillSwitch
   started: number
   deadline: AbortSignal
+  readonly wireDeadline: ExchangeWireDeadline
   signal?: AbortSignal // caller-bound exchange signal (captured at slot lease); bounds persona re-auth
   effectivePersona: Awaited<ReturnType<RequestBroker['resolveEffectivePersonaHeaders']>>
   personaHeaders: PreparedHttp['resolvedPersonaHeaders']

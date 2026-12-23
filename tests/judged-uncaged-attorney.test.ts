@@ -8,6 +8,7 @@
  *      `HEAD` moved mid-call never verify; comment / Markdown lines are rejected; code, YAML and annotations verify;
  *   4. a Judged verdict is persisted only to `policy_corroborated_assessments` with `ciExitPolicy === 0`.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -233,7 +234,10 @@ describe('1. pre-teardown ordering', () => {
     const graph = composeRun(
       {
         storage,
-        broker: { executeHttp: async () => Promise.reject(new Error('no network')) } as never,
+        broker: {
+          runtime: liveHostRuntime,
+          executeHttp: async () => Promise.reject(new Error('no network')),
+        } as never,
         personaAuth,
         canaryBroker: new CanaryBroker({ storage }),
         profiles: [],

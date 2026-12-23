@@ -182,6 +182,7 @@ describe('only recorded exchange ids become terminal evidence', () => {
     const host = createCodingProveHost({
       runHorizon: { kind: 'unbounded', reason: 'test_round_timeout_only' },
       runId: 'evidence-binding',
+      runtime: proveHostTestPorts().runtime,
       targetOrigin: ORIGIN,
       personas: attestedPersonas([...PERSONAS]),
       send: recording.send,

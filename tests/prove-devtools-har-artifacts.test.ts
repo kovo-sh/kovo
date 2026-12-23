@@ -10,6 +10,7 @@
  *
  * Defensive QA verification only: every exchange is a benign loopback GET against a test-owned fixture.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -138,7 +139,7 @@ function openRound(opts: { readonly hostRecorded?: boolean } = {}) {
     const vmContext = createContext({ kovo: { http } })
     return {
       vmContext,
-      clock: new ProveRoundClock(),
+      clock: new ProveRoundClock(liveHostRuntime),
       scope: openVmRejectionScope(vmContext),
       roundAbort: new AbortController(),
       deferred: opts.hostRecorded ? [() => record('alice', '/host-control', '')] : [],

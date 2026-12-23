@@ -9,6 +9,7 @@
  * - Explore hops carry no lease token (the transport admits them on its own per-hop lease).
  * - `src/` holds no `route-family-lock` module or reference.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -81,7 +82,7 @@ const WRITE_SCRIPT = (tag: string) => `
 
 describe('W1-S3a prove rounds hold origin quiesce barrier leases', () => {
   test('concurrent proof rounds on one origin serialize behind exclusive leases', async () => {
-    const barrier = new OriginQuiesceBarrierRegistry().forRun('serialize')
+    const barrier = new OriginQuiesceBarrierRegistry(liveHostRuntime).forRun('serialize')
     const tags: string[] = []
     const tokens = new Map<string, string>()
     const { host, counters } = hostOver(barrier, async req => {
@@ -119,7 +120,9 @@ describe('W1-S3a prove rounds hold origin quiesce barrier leases', () => {
   })
 
   test('a timed-out round retires its in-flight write as an uncertain epoch on release', async () => {
-    const barrier = new OriginQuiesceBarrierRegistry({ waitMaxMs: 2_000 }).forRun('timeout')
+    const barrier = new OriginQuiesceBarrierRegistry(liveHostRuntime, { waitMaxMs: 2_000 }).forRun(
+      'timeout',
+    )
     const hung = Promise.withResolvers<void>()
     const { host, counters } = hostOver(barrier, async req => {
       // The wire write ignores the round abort: it outlives the round's drain grace.
@@ -154,14 +157,14 @@ describe('W1-S3a prove rounds hold origin quiesce barrier leases', () => {
   })
 
   test('retireUncertainEpoch is a no-op for a drained lease', () => {
-    const barrier = new OriginQuiesceBarrierRegistry().forRun('clean')
+    const barrier = new OriginQuiesceBarrierRegistry(liveHostRuntime).forRun('clean')
     const token = barrier.openLease({ origin: ORIGIN, workerId: WORKER })
     assert.equal(barrier.retireUncertainEpoch(token), 0)
     assert.equal(barrier.releaseLease(token).uncertainEpoch, false)
   })
 
   test('explore hops carry no lease token and acquire nothing', async () => {
-    const barrier = new OriginQuiesceBarrierRegistry().forRun('explore')
+    const barrier = new OriginQuiesceBarrierRegistry(liveHostRuntime).forRun('explore')
     const leases: Array<string | undefined> = []
     const { host, counters } = hostOver(barrier, async req => void leases.push(req.leaseToken))
     await host.runExploreScript({

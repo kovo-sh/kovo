@@ -96,6 +96,7 @@ test('R3-C-1: raw HTTP/1 server emitting reserved prototype-accessor header neve
       egressFetchStream,
       egressRawHttp1,
     } from './src/server/boundary/egress/gateway.ts';
+    import { liveHostRuntime } from './src/server/core/fx/host-runtime.ts';
     import { createHttpTransport } from './src/server/boundary/transport/transport.ts';
     import { RequestBroker } from './src/server/boundary/transport/broker.ts';
 
@@ -223,6 +224,7 @@ test('R3-C-1: raw HTTP/1 server emitting reserved prototype-accessor header neve
         async () => {
           throw new Error('unused fallback')
         },
+        liveHostRuntime,
       );
       const tNoBody = await transport(url, { address: '127.0.0.1', family: 4 }, new AbortController().signal, {
         method: 'GET',

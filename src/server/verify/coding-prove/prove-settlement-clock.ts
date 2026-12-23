@@ -13,6 +13,7 @@
  * a zero budget: settlement never runs and the round rejects (fail closed), never settling an unquiesced window.
  */
 import type { OriginQuiesceHoldDeadline } from '../../boundary/transport/origin-quiesce-barrier.ts'
+import type { HostRuntime, HostTimer } from '../../core/fx/host-runtime.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 
 type Counter = ((name: string, delta?: number) => void) | undefined
@@ -67,8 +68,11 @@ export class ProveSettlementPhaseEndedError extends Error {
   }
 }
 
-/** Armed settlement-phase signals -> their budget deadline on `performance.now()` (weak: dies with the phase). */
-const phaseDeadlines = new WeakMap<AbortSignal, number>()
+/** Armed settlement-phase signals -> their budget deadline on their runtime's monotonic clock (weak: dies with the phase). */
+const phaseDeadlines = new WeakMap<
+  AbortSignal,
+  { readonly runtime: HostRuntime; readonly atMs: number }
+>()
 
 /**
  * Remaining settlement-phase budget (ms) of `signal` (inside settlement: `effectiveRoundSignal(state.signal)`). A
@@ -77,7 +81,7 @@ const phaseDeadlines = new WeakMap<AbortSignal, number>()
 export function settlementPhaseRemainingMs(signal: AbortSignal): number {
   const deadline = phaseDeadlines.get(signal)
   if (deadline === undefined || signal.aborted) return 0
-  return Math.max(0, deadline - performance.now())
+  return Math.max(0, deadline.atMs - deadline.runtime.monotonicNow())
 }
 
 /** An armed settlement clock: its budget, the linked signal settlement sends run under, and its expiry. */
@@ -91,7 +95,7 @@ export interface SettlementClock {
   disarm(): void
 }
 
-/** `min(timeoutMs, barrierHoldRemainingMs)` over the round's held leases (`nowMs` on `performance.now()`). */
+/** `min(timeoutMs, barrierHoldRemainingMs)` over the round's held leases (`nowMs` on the barrier's monotonic clock). */
 export function settlementPhaseBudget(
   timeoutMs: number,
   holds: readonly SettlementHoldRead[],
@@ -122,27 +126,31 @@ export function settlementPhaseBudget(
  * arms an already-ended clock (settlement never starts).
  */
 export function armSettlementClock(opts: {
+  /** The runtime the held leases' deadlines were read on. */
+  readonly runtime: HostRuntime
   readonly timeoutMs: number
   readonly holds: readonly SettlementHoldRead[]
   readonly cancel: AbortSignal | null
   readonly onCounter: Counter
 }): SettlementClock {
-  const armedAt = performance.now()
+  const { runtime } = opts
+  const armedAt = runtime.monotonicNow()
   const budget = settlementPhaseBudget(opts.timeoutMs, opts.holds, armedAt)
   const { cancel, onCounter } = opts
   onCounter?.('coding_prove.settlement_clock.armed')
   onCounter?.(`coding_prove.settlement_clock.budget.${budget.kind}`)
   const settleAbort = new AbortController()
   const signal = cancel ? AbortSignal.any([settleAbort.signal, cancel]) : settleAbort.signal
-  if (budget.kind !== 'hold_lost') phaseDeadlines.set(signal, armedAt + budget.budgetMs)
-  let timer: ReturnType<typeof setTimeout> | undefined
+  if (budget.kind !== 'hold_lost')
+    phaseDeadlines.set(signal, { runtime, atMs: armedAt + budget.budgetMs })
+  let timer: HostTimer | undefined
   let disarmed = false
   let endWith: (end: SettlementPhaseEnd) => void = () => undefined
   const ended = new Promise<never>((_resolve, reject) => {
     endWith = end => {
       if (disarmed) return
       disarmed = true
-      clearTimeout(timer)
+      timer?.dispose()
       cancel?.removeEventListener('abort', onCancel)
       onCounter?.(`coding_prove.settlement_clock.${end}`)
       // Rejected BEFORE the abort: the phase's race observes the typed end, never a straggler's abort error.
@@ -157,7 +165,7 @@ export function armSettlementClock(opts: {
   else if (budget.kind === 'hold_lost') endWith('hold_lost')
   else {
     cancel?.addEventListener('abort', onCancel, { once: true })
-    timer = setTimeout(() => endWith('deadline'), budget.budgetMs)
+    timer = runtime.schedule(budget.budgetMs, () => endWith('deadline'), 'ref')
   }
   return {
     budget,
@@ -166,7 +174,7 @@ export function armSettlementClock(opts: {
     disarm: () => {
       if (!disarmed) {
         disarmed = true
-        clearTimeout(timer)
+        timer?.dispose()
         cancel?.removeEventListener('abort', onCancel)
       }
       if (!settleAbort.signal.aborted) settleAbort.abort(new Error('host settlement phase ended'))

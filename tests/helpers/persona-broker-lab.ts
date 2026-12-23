@@ -4,6 +4,7 @@
  * wire answers), and an injectable clock offset for cooldown control. Custody, the session sentinel, liveness
  * probes, death attribution and quarantine all run their production code through `executeHttp`.
  */
+import { liveRuntimeAtWall } from './virtual-host-runtime.ts'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -91,7 +92,7 @@ export function personaBrokerLab(
   const broker = new RequestBroker({
     storage,
     resolve: async () => [PUBLIC_ADDR],
-    now: () => Date.now() + offsetMs,
+    runtime: liveRuntimeAtWall(() => Date.now() + offsetMs),
     ...(opts.reauth ? { reauth: opts.reauth } : {}),
     ...(opts.mintIsolatedSession ? { mintIsolatedSession: opts.mintIsolatedSession } : {}),
     transport: async (url, _address, _signal, options) => {

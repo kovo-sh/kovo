@@ -7,6 +7,7 @@
  * - the round's exclusive origin quiesce lease spans the parallel AND the serial twin: a rival worker's exclusive
  *   acquisition on the same origin (requested mid-burst) is granted only after the round released its lease.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -77,7 +78,9 @@ interface SendSeen {
 async function harness(t: TestContext) {
   const completed: string[] = []
   const origin = await startServer(t, completed)
-  const barrier = new OriginQuiesceBarrierRegistry().forRun(`burst-mix-${randomUUID()}`)
+  const barrier = new OriginQuiesceBarrierRegistry(liveHostRuntime).forRun(
+    `burst-mix-${randomUUID()}`,
+  )
   const inner = barrierQuiescePort(barrier, 'burst-worker')
   assert.equal(inner.kind, 'bound')
   const held = new Set<string>()

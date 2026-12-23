@@ -4,6 +4,7 @@
  * document-load hops. The page's own current URL (`page.url()`) is page-writable (`history.replaceState`), so a page
  * that rewrites its address bar with a nonce it read from persisted state never makes its navigation "carry" it.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type {
@@ -51,7 +52,7 @@ function newState(): RoundState {
     oobMints: [],
     seq: 0,
     signal: new AbortController().signal,
-    clock: new ProveRoundClock(),
+    clock: new ProveRoundClock(liveHostRuntime),
     notes: new Map(),
     console: new ProveConsoleBuffer(t => t),
     session: 'pg:1',

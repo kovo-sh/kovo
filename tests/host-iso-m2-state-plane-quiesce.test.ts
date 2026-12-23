@@ -8,6 +8,7 @@
  *   - the tenancy window end is the LAST verdict control after the anchor: never the opening, never an earlier control.
  * Real loopback HTTP server, real barrier, real fact log + dispatch ledger, untouched kernel reject.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { request, createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -190,7 +191,7 @@ describe('round lease: the plane domain is held as one key', () => {
   it('parks a sibling-origin foreign write until round end; the window holds at 0 FP', async () => {
     rows = []
     const log = new HostFactLog()
-    const barrier = new OriginQuiesceBarrierRegistry().forRun('m2b-plane')
+    const barrier = new OriginQuiesceBarrierRegistry(liveHostRuntime).forRun('m2b-plane')
     const counters: string[] = []
     const core = {
       evidence: recorded(log),

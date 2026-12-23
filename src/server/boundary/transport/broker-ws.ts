@@ -798,6 +798,6 @@ export abstract class BrokerWsBase extends BrokerHttpBase {
         }
       },
     }
-    return { stages, onWireError: null, onHopLimit: null }
+    return { stages, onWireError: null, onHopLimit: null, onSettled: null }
   }
 }
