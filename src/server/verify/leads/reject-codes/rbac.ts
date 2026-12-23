@@ -137,6 +137,15 @@ export const RBAC_REJECT_CODES: OracleRejectCodes = {
     wire_dominance_window_mutated: 'flash_suppliable',
     wire_dominance_anon_control_missing: 'flash_suppliable',
     wire_dominance_readback_unbound: 'flash_suppliable',
+    // CRP D2 write_field_mask: a probe / field the premise cannot bind, an open or unexposed field, a non-field-level
+    // projection or a self target is a premise gap (never a refutation); a missing read arm or readback is resuppliable.
+    field_mask_probe_unsupported: 'premise_gap',
+    field_mask_witness_unresolved: 'flash_suppliable',
+    field_mask_privileged_unexposed: 'premise_gap',
+    field_mask_actor_exposed: 'premise_gap',
+    field_mask_not_field_level: 'premise_gap',
+    field_mask_self_target: 'premise_gap',
+    field_mask_readback_unbound: 'flash_suppliable',
   },
   host: {
     // intra_tenant_rbac settlement (`prove-rbac-settlement.ts`): no member-role probe exchange; never judged.
