@@ -1,164 +1,12 @@
 /**
  * The Kovo compatibility layer's fake Stripe Billing (`packages/cli/assets/emulate-compat/stripe/`), driven through the
- * real proxy and the real `services/stripe.mjs` fixes in front of a loopback stand-in for Emulate's Stripe
- * (`helpers/fake-emulate-stripe.mjs`), with a loopback webhook receiver that checks every delivery's Stripe signature
- * the way `stripe.webhooks.constructEvent` does. Requests are form-encoded as stripe-node sends them. No Docker, real
+ * real proxy and the real `services/stripe.mjs` fixes in front of a loopback stand-in for Emulate's Stripe, with a
+ * loopback webhook receiver that checks every delivery's Stripe signature (`helpers/stripe-lab.mjs`). No Docker, real
  * Emulate, real Stripe or network.
  */
 import assert from 'node:assert/strict'
-import { createHmac, timingSafeEqual } from 'node:crypto'
-import http from 'node:http'
-import { join, resolve } from 'node:path'
 import test from 'node:test'
-import { pathToFileURL } from 'node:url'
-import { fakeEmulateStripe } from './helpers/fake-emulate-stripe.mjs'
-
-const LAYER_DIR = resolve(import.meta.dirname, '..', 'packages', 'cli', 'assets', 'emulate-compat')
-const { createProxy } = await import(pathToFileURL(join(LAYER_DIR, 'proxy.mjs')).href)
-const { emulateSeeds, loadFixes } = await import(pathToFileURL(join(LAYER_DIR, 'layer.mjs')).href)
-
-const KEY = 'sk_test_billing_seeded'
-const SECRET = 'whsec_billing_lab_secret'
-const DAY = 86_400
-
-/** Verify a delivery as stripe-node's `constructEvent` does (v1 HMAC over `<t>.<body>`, 300 s tolerance). */
-function constructEvent(body, header, secret) {
-  const parts = Object.fromEntries(header.split(',').map(kv => kv.split('=')))
-  const want = createHmac('sha256', secret).update(`${parts.t}.${body}`).digest()
-  const got = Buffer.from(parts.v1 ?? '', 'hex')
-  if (got.length !== want.length || !timingSafeEqual(got, want))
-    throw new Error('No signatures found matching the expected signature for payload')
-  if (Math.abs(Date.now() / 1000 - Number(parts.t)) > 300)
-    throw new Error('Timestamp outside the tolerance zone')
-  return JSON.parse(body)
-}
-
-/** Form-encode params the way stripe-node does (`items[0][price]`, `metadata[k]`, `expand[0]`). */
-function form(params, prefix = '', out = new URLSearchParams()) {
-  for (const [key, value] of Object.entries(params)) {
-    const name = prefix === '' ? key : `${prefix}[${key}]`
-    if (value === null) out.append(name, '')
-    else if (Array.isArray(value))
-      value.forEach((v, i) =>
-        typeof v === 'object'
-          ? form(v, `${name}[${i}]`, out)
-          : out.append(`${name}[${i}]`, String(v)),
-      )
-    else if (typeof value === 'object') form(value, name, out)
-    else out.append(name, String(value))
-  }
-  return out
-}
-
-/** The layer's Stripe proxy in front of the stand-in, a webhook receiver, and a stripe-node-like client. */
-async function lab(
-  t,
-  {
-    prices = [],
-    customers = [
-      { email: 'a@example.com', name: 'Customer A' },
-      { email: 'b@example.com', name: 'Customer B' },
-    ],
-  } = {},
-) {
-  const events = []
-  const receiver = http.createServer(async (req, res) => {
-    const chunks = []
-    for await (const c of req) chunks.push(c)
-    events.push(
-      constructEvent(
-        Buffer.concat(chunks).toString('utf8'),
-        req.headers['stripe-signature'],
-        SECRET,
-      ),
-    )
-    res.writeHead(200).end('{}')
-  })
-  await new Promise(r => receiver.listen(0, '127.0.0.1', r))
-  const seed = {
-    stripe: {
-      port: 4009,
-      baseUrl: 'http://emulate:4009',
-      strict_scopes: true,
-      api_keys: [KEY],
-      customers,
-      products: [{ name: 'Pro Plan' }, { name: 'Lifetime' }],
-      prices: [
-        {
-          product_name: 'Pro Plan',
-          currency: 'usd',
-          unit_amount: 2000,
-          recurring: { interval: 'month' },
-        },
-        { product_name: 'Lifetime', currency: 'usd', unit_amount: 9900 },
-        ...prices,
-      ],
-      webhooks: [
-        {
-          url: `http://127.0.0.1:${receiver.address().port}/stripe`,
-          secret_env: 'STRIPE_WEBHOOK_SECRET',
-        },
-      ],
-    },
-  }
-  const emulate = await fakeEmulateStripe((await emulateSeeds(['stripe'], seed)).get('stripe'))
-  const logs = []
-  const fixes = (
-    await loadFixes(['stripe'], seed, {
-      env: { STRIPE_WEBHOOK_SECRET: SECRET },
-      log: l => logs.push(l),
-    })
-  ).get('stripe')
-  const proxy = createProxy({
-    service: 'stripe',
-    upstreamPort: emulate.port,
-    fixes,
-    log: l => logs.push(l),
-  })
-  await new Promise(r => proxy.listen(0, '127.0.0.1', r))
-  const origin = `http://127.0.0.1:${proxy.address().port}`
-  t.after(async () => {
-    await new Promise(r => proxy.close(r))
-    proxy.closeAllConnections()
-    await emulate.close()
-    await new Promise(r => receiver.close(r))
-    receiver.closeAllConnections()
-  })
-  /** One API call: `[status, json]`. */
-  const api = async (method, path, params = {}, key = KEY) => {
-    const query = method === 'GET' || method === 'DELETE' ? form(params).toString() : ''
-    const res = await fetch(`${origin}${path}${query ? `?${query}` : ''}`, {
-      method,
-      headers: {
-        ...(key === null ? {} : { authorization: `Bearer ${key}` }),
-        ...(query ? {} : { 'content-type': 'application/x-www-form-urlencoded' }),
-      },
-      body: method === 'GET' || method === 'DELETE' ? undefined : form(params).toString(),
-    })
-    return [res.status, await res.json()]
-  }
-  const ok = async (method, path, params) => {
-    const [status, body] = await api(method, path, params)
-    assert.equal(status, 200, `${method} ${path}: ${JSON.stringify(body)}`)
-    return body
-  }
-  const page = (path, init = {}) => fetch(`${origin}${path}`, { redirect: 'manual', ...init })
-  /** Wait until the receiver has every event of `types` (deliveries are asynchronous). */
-  const delivered = async (...types) => {
-    for (let i = 0; i < 200; i++) {
-      if (types.every(type => events.some(e => e.type === type))) return events
-      await new Promise(r => setTimeout(r, 10))
-    }
-    assert.fail(
-      `no ${types.filter(type => !events.some(e => e.type === type)).join(', ')} delivered; got ${events.map(e => e.type).join(', ')}`,
-    )
-  }
-  const prices_ = (await ok('GET', '/v1/prices', { limit: 10 })).data
-  const monthly = prices_.find(p => p.unit_amount === 2000)
-  const once = prices_.find(p => p.unit_amount === 9900)
-  const someCustomer = (await ok('GET', '/v1/customers', { limit: 1 })).data[0]
-  return { api, ok, page, events, delivered, logs, emulate, monthly, once, customer: someCustomer }
-}
+import { DAY, KEY, emulateSeeds, lab, loadFixes } from './helpers/stripe-lab.mjs'
 
 test('stripe billing: a seeded recurring price keeps its interval, and prices.create recurring keeps it too', async t => {
   const { ok, monthly, once } = await lab(t)
@@ -601,7 +449,7 @@ test('stripe billing: the seed Emulate reads has no webhooks and every price an 
   assert.equal('webhooks' in own, false)
   assert.equal(own.prices[0].id, 'price_seed0')
   await assert.rejects(
-    loadFixes(['stripe'], seed, { env: {}, log: () => {} }),
+    loadFixes(['stripe'], seed, { env: {}, log: () => {}, fronted: [] }),
     /secret_env names STRIPE_WEBHOOK_SECRET, which is not set/,
   )
 })

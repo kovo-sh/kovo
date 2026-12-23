@@ -39,6 +39,16 @@ import {
   MODEL_EVALUATORS,
 } from '../scripts/lib/clean-twin-corpus-seeds.mts'
 import { R305_MINT_PREFIX as P } from '../scripts/lib/clean-twin-mutators-r305-a.mts'
+import type { DbRowMutatorName } from '../scripts/lib/clean-twin-mutators-dbrow.mts'
+
+/**
+ * Families A–L, the synthetic-shape meta-tests' scope. Family M (the 12 DB-plane owner-create arms) needs a sealed
+ * `db_create_span`, so it runs on its corpus seed in `tests/kernel-clean-twin-dbrow-mutators.test.ts`.
+ */
+type ShapeMutatorName = Exclude<R305MutatorName, DbRowMutatorName>
+const SHAPE_POINTS = PARAMETERIZED_MUTATOR_VARIANTS.filter(
+  v => mutatorCategoryOf(v.name) !== 'r305_m_db_create_binding',
+)
 
 const CANARY = 'kovo_tc_r305_victim_0123456789abcdef'
 
@@ -441,7 +451,7 @@ const probeOf = (s: FuzzSubject): Ex[] => byId(s, 'probe')
 const bodyOf = (x: Ex | undefined): string => String(x?.responseBody ?? '')
 
 /** The FP signal each R3-05 mutator plants at every parameter point (pairwise distinct; baselines carry none). */
-const SIGNALS: Readonly<Record<R305MutatorName, (s: FuzzSubject) => boolean>> = {
+const SIGNALS: Readonly<Record<ShapeMutatorName, (s: FuzzSubject) => boolean>> = {
   injectInertRoleShellNamingProber: s => has(s, 'role-shell'),
   injectPreWindowOwnerWriteWithOpaqueToken: s => has(s, 'opaque-token'),
   injectOwnerInPlaceReassignToProber: s => has(s, 'reassign'),
@@ -528,7 +538,7 @@ const mockKernel =
   (blindTo: ReadonlySet<MutatorName>) =>
   (s: FuzzSubject): FuzzVerdict => {
     for (const [name, seen] of Object.entries(SIGNALS) as [
-      R305MutatorName,
+      ShapeMutatorName,
       (x: FuzzSubject) => boolean,
     ][])
       if (!blindTo.has(name) && seen(s)) return { confirmed: false, rejectedBy: name }
@@ -536,16 +546,16 @@ const mockKernel =
   }
 const NONE: ReadonlySet<MutatorName> = new Set()
 const R305 = CLEAN_TWIN_MUTATORS.filter(m => Object.hasOwn(SIGNALS, m.name))
-const signalOf = (name: MutatorName) => SIGNALS[name as R305MutatorName]
+const signalOf = (name: MutatorName) => SIGNALS[name as ShapeMutatorName]
 const appliesTo = (mutate: (s: FuzzSubject) => { applied: boolean }) =>
   fixtures.filter(f => mutate(f.subject).applied).map(f => f.fixture)
 
 describe('R3-05 P0 mutators (meta-test against mock kernels)', () => {
-  test('22 parameterized mutators register (27 -> 49) across Families A–L with distinct names', () => {
+  test('22 Family A–L shape mutators register (27 -> 49, + 12 Family M -> 61) with distinct names', () => {
     assert.equal(R305.length, 22)
-    assert.equal(CLEAN_TWIN_MUTATORS.length, 27 + 22 + 4)
+    assert.equal(CLEAN_TWIN_MUTATORS.length, 27 + 22 + 12 + 4)
     assert.deepEqual(
-      [...new Set(PARAMETERIZED_MUTATOR_VARIANTS.map(v => v.name))].sort(),
+      [...new Set(SHAPE_POINTS.map(v => v.name))].sort(),
       Object.keys(SIGNALS).sort(),
     )
     const families = new Set(R305.map(m => mutatorCategoryOf(m.name)))
@@ -576,8 +586,8 @@ describe('R3-05 P0 mutators (meta-test against mock kernels)', () => {
       }
     }
   })
-  test('every PARAMETERIZED_MUTATOR_VARIANTS point applies somewhere and plants its mutator signal', () => {
-    for (const v of PARAMETERIZED_MUTATOR_VARIANTS) {
+  test('every Family A–L parameter point applies somewhere and plants its mutator signal', () => {
+    for (const v of SHAPE_POINTS) {
       const label = `${v.name}(${v.variant})`
       assert.ok(appliesTo(v.mutate).length > 0, `${label} applies to no fixture`)
       for (const f of fixtures) {
@@ -587,8 +597,7 @@ describe('R3-05 P0 mutators (meta-test against mock kernels)', () => {
       }
     }
     const perName = new Map<string, number>()
-    for (const v of PARAMETERIZED_MUTATOR_VARIANTS)
-      perName.set(v.name, (perName.get(v.name) ?? 0) + 1)
+    for (const v of SHAPE_POINTS) perName.set(v.name, (perName.get(v.name) ?? 0) + 1)
     assert.ok(
       [...perName.values()].some(n => n > 1),
       'no mutator is parameterized',
@@ -607,7 +616,7 @@ describe('R3-05 P0 mutators (meta-test against mock kernels)', () => {
   test('mutation never edits its input and keeps every copy of an exchange consistent', () => {
     for (const { fixture, subject } of fixtures) {
       const frozen = JSON.stringify(subject)
-      for (const v of PARAMETERIZED_MUTATOR_VARIANTS) {
+      for (const v of SHAPE_POINTS) {
         const r = v.mutate(subject)
         assert.equal(JSON.stringify(subject), frozen, `${v.name}(${v.variant}) mutated ${fixture}`)
         if (!r.applied) continue
@@ -631,7 +640,7 @@ const r305Points = (): MonotonicityPoint[] =>
 describe('TP-to-clean-twin monotonicity sweep', () => {
   test('mock kernel: single and stacked (depth-2) R3-05 chains stay rejected over every shape fixture', () => {
     const points = r305Points()
-    assert.equal(points.length, PARAMETERIZED_MUTATOR_VARIANTS.length)
+    assert.equal(points.length, SHAPE_POINTS.length)
     for (const depth of [1, 2]) {
       const report = monotonicitySweep(fixtures, mockKernel(NONE), chainsOf(points, depth))
       assert.ok(report.checked > 0, `vacuous depth-${depth} sweep`)

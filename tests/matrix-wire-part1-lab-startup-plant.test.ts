@@ -424,6 +424,8 @@ function containerEngine(
         }
       }
       if ((cmd === 'mariadb' || cmd === 'mysql' || cmd === 'psql') && c.server !== null) {
+        // The MySQL-family client ladder's presence probe (`lab-db-mysql-client.ts`): no login needed.
+        if (rest.length === 1 && rest[0] === '--version') return `${cmd} Ver 15.1\n`
         if (env.get(c.server.pwEnv) !== c.server.password) throw new Error('access denied')
         return serverCatalog(argv.at(-1)!)
       }
@@ -501,7 +503,15 @@ describe('lab DB detection over the image env contract (`<KEY>_FILE` secrets, ba
       assert.deepEqual(execsOf(argvLog, 'cat'), [
         ['exec', 'ctr-db', 'cat', '--', '/run/kovo-secrets/db_password'],
       ])
-      const client = execsOf(argvLog, engine === 'postgres' ? 'psql' : engine)
+      const client = execsOf(argvLog, engine === 'postgres' ? 'psql' : engine).filter(
+        a => a.at(-1) !== '--version',
+      )
+      // MySQL / MariaDB first resolve the client binary once (`--version`, no login).
+      if (engine !== 'postgres')
+        assert.deepEqual(
+          argvLog.filter(a => a.at(-1) === '--version'),
+          [['exec', 'ctr-db', engine, '--version']],
+        )
       // Catalog reads (columns, primary / foreign / unique keys; postgres also reads row policies) + the key-counter
       // catalog read (no counters, so no key-max read or raise) + postgres's other-database enumeration (0 planted).
       assert.equal(client.length, engine === 'postgres' ? 7 : 5)

@@ -598,7 +598,9 @@ describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
     assert.equal(first.sqlStatus, 'armed_now')
     assert.equal(first.lines.length, 1)
     assert.match(first.lines[0]!, /SELECT \* FROM acct_ledger WHERE id = 42 AND email = \?$/)
-    const clients = calls.filter(c => c.includes('mysql'))
+    // The client ladder's `--version` presence probe carries no login; every SQL client exec runs as root.
+    const clients = calls.filter(c => c.includes('mysql') && c.at(-1) !== '--version')
+    assert.ok(calls.some(c => c.join(' ').endsWith('mysql --version')))
     for (const c of clients) {
       assert.ok(c.includes('--user=root') && c.includes(`MYSQL_PWD=${MYSQL_ROOT_PASSWORD}`))
       assert.ok(c.at(-1)!.startsWith('--execute=SET SESSION sql_log_off = 1; '))

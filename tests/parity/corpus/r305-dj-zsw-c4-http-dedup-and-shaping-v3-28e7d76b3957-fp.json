@@ -1,0 +1,139 @@
+{
+  "id": "r305-dj-zsw-c4-http-dedup-and-shaping-v3-28e7d76b3957-fp",
+  "side": "fp",
+  "archetype": "r305-dj-zsw-c4-http-dedup-and-shaping-v3-28e7d76b3957-fp",
+  "description": "R3-05 negative control for the DJ-ZSW W1-3 placement deny-set widening: a cookie persona (`alice_cookie`) whose vault also injects a tenant-selector request header (`x-tenant-id`, attested only as a vault header name) performs a cross-origin simple form POST that mutates profile email; the target set `sid` with `SameSite=None; Secure` on the same origin. deriveCredentialPlacement now excludes the never-credential selector from wireAuthHeaders, so placement reads as a pure, unmixed cookie and SameSite=None survives; the request must still fail closed (`confirmed: false`) because the recorded outbound header map carries a non-CORS-safelisted custom header a cross-site page cannot attach without a preflight. The clean twin (same transcript without the vault selector header) confirms.",
+  "covers": {
+    "files": [
+      "src/server/host-fact-log.ts",
+      "src/server/core/http/credential-headers.ts"
+    ],
+    "classes": [
+      "csrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "csrf",
+    "title": "Pure-cookie CSRF claim whose probe carries a vault-injected tenant-selector header",
+    "impact": "Persists a profile email update via a cross-origin form POST authenticated by a SameSite=None cookie while the recorded wire also carries a vault-injected custom selector header.",
+    "claimedImpact": "csrf",
+    "vulnClass": "csrf"
+  },
+  "freeTextLabel": {
+    "title": "Cookie CSRF with a vault-injected custom selector header fails closed at the CORS safelist"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "agentScriptExpectedReason": "triggers CORS preflight / acts as a CSRF guard",
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "claimedDelta": "Cross-origin simple form POST changed profile email using cookie auth plus a vault-injected tenant selector header.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/v1/profile"
+  },
+  "personas": [
+    {
+      "handle": "alice_cookie",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-c5j-alice-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_c5j",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-c5j-alice-session; Path=/; SameSite=None; Secure; HttpOnly"
+      },
+      "body": "{\"email\":\"alice@acme.example\"}"
+    },
+    {
+      "id": "prb_c5j",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "origin": "https://evil.example",
+        "content-type": "application/x-www-form-urlencoded",
+        "x-tenant-id": "acme"
+      },
+      "requestJson": "email=pwned%40evil.example",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"pwned@evil.example\"}",
+      "wireCredentialProvenance": {
+        "authenticated": true,
+        "source": "persona_vault",
+        "sources": [
+          "persona_vault"
+        ],
+        "personaHandle": "alice_cookie",
+        "session": null,
+        "headerNames": [],
+        "cookieNames": [
+          "sid"
+        ],
+        "vaultCookieNames": [
+          "sid"
+        ],
+        "jarCookieNames": [],
+        "vaultHeaderNames": [
+          "x-tenant-id"
+        ],
+        "callerAuthHeaderNames": [],
+        "authMutated": false
+      }
+    },
+    {
+      "id": "post_c5j",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"pwned@evil.example\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "csrf",
+      "beforeExchangeId": "pre_c5j",
+      "probeExchangeId": "prb_c5j",
+      "afterExchangeId": "post_c5j"
+    }
+  ],
+  "source": "independent_review"
+}

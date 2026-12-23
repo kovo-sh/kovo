@@ -12,6 +12,7 @@
  */
 
 import { ALGEBRAIC_MUTATORS, type AlgebraicMutatorName } from './clean-twin-mutators-algebraic.mts'
+import { DBROW_CLEAN_TWIN_MUTATORS, type DbRowMutatorName } from './clean-twin-mutators-dbrow.mts'
 import {
   EVAL_FRAME_MUTATORS,
   type EvalFrameMutatorName,
@@ -82,6 +83,7 @@ export type R305MutatorName =
   | R305CCodecMutatorName
   | R305KMutatorName
   | R305LMutatorName
+  | DbRowMutatorName
 type BaseMutatorName =
   | 'swap403To401'
   | 'makeAnonControl200'
@@ -316,13 +318,14 @@ function variantsOf<N extends R305MutatorName>(
     })),
   )
 }
-/** Every variant of the 22 parameterized R3-05 P0 mutators (Families A–L), in registry order. */
+/** Every variant of the 34 parameterized R3-05 mutators (Families A–M), in registry order. */
 export const PARAMETERIZED_MUTATOR_VARIANTS: readonly MutatorVariant[] = [
   ...variantsOf(R305_A_VARIANTS, R305_A_FACTORIES),
   ...variantsOf(R305_B_VARIANTS, R305_B_FACTORIES),
   ...variantsOf(R305_C_CODEC_VARIANTS, R305_C_CODEC_FACTORIES),
   ...variantsOf(R305_K_VARIANTS, R305_K_FACTORIES),
   ...variantsOf(R305_L_VARIANTS, R305_L_FACTORIES),
+  ...variantsOf(DBROW_CLEAN_TWIN_MUTATORS.variants, DBROW_CLEAN_TWIN_MUTATORS.factories),
 ]
 
 /** The registry face of a parameterized mutator: its first applicable variant (every skip reason, else). */
@@ -358,7 +361,7 @@ export const CLEAN_TWIN_MUTATORS: readonly CleanTwinMutator[] = [
   ...OWNER_SENT_MUTATORS,
 ]
 
-/** Which library a mutator comes from; an R3-05 P0 mutator names its protocol-algebraic family (A–K). */
+/** Which library a mutator comes from; an R3-05 mutator names its protocol-algebraic family (A–M). */
 export type MutatorCategory =
   | 'base'
   | 'algebraic'
@@ -379,6 +382,7 @@ export type R305Family =
   | 'r305_j_probe_capability_plane'
   | 'r305_k_lattice_veto_polarity'
   | 'r305_l_proto_key_reading'
+  | 'r305_m_db_create_binding'
 const R305_FAMILY: { readonly [N in R305MutatorName]: R305Family } = {
   injectInertRoleShellNamingProber: 'r305_a_prior_grant',
   injectPreWindowOwnerWriteWithOpaqueToken: 'r305_a_prior_grant',
@@ -402,6 +406,18 @@ const R305_FAMILY: { readonly [N in R305MutatorName]: R305Family } = {
   injectRequiredRoleHolderBelowActor: 'r305_k_lattice_veto_polarity',
   hideSiblingMintDiscriminatorInProtoKey: 'r305_l_proto_key_reading',
   refuseRedemptionInCodecEnvelope: 'r305_c_wire_envelope',
+  dbRowShareOutOfScope: 'r305_m_db_create_binding',
+  dbRowOwnerToActorTenant: 'r305_m_db_create_binding',
+  dbRowPreexistingRevive: 'r305_m_db_create_binding',
+  dbRowConcurrentDelta: 'r305_m_db_create_binding',
+  dbRowInterveningNonNamingWrite: 'r305_m_db_create_binding',
+  dbRowEpochSubstitution: 'r305_m_db_create_binding',
+  dbRowCanaryTo31Hex: 'r305_m_db_create_binding',
+  dbRowCanaryIntoThirdTenantRow: 'r305_m_db_create_binding',
+  dbRowCanaryDupIntoAudit: 'r305_m_db_create_binding',
+  splitCanaryAcrossPriorResponses: 'r305_m_db_create_binding',
+  dbRowSideTableSameKey: 'r305_m_db_create_binding',
+  attachDbCreateSpanToWireRejectedPin: 'r305_m_db_create_binding',
 }
 const BASE_NAMES: ReadonlySet<string> = new Set(CLEAN_TWIN_MUTATORS.slice(0, 6).map(m => m.name))
 const ALGEBRAIC_NAMES: ReadonlySet<string> = new Set(ALGEBRAIC_MUTATORS.map(m => m.name))

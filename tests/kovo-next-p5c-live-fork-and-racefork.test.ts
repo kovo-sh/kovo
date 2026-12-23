@@ -194,7 +194,7 @@ function couponForkPort(t: Pick<TestContext, 'after'>, twin: Twin, canonicalHost
     logs: new Map<string, string[]>(),
   }
   const port: LabForkPort = {
-    prewarm: async () => {},
+    prewarm: async () => ({ kind: 'ready' }),
     fork: async () => {
       const forkId = `kovo_fork_${randomBytes(8).toString('hex')}`
       const log: string[] = []
@@ -319,7 +319,7 @@ function chainHarness(act: ActMode, forkUniverse: 'bound' | 'unavailable' = 'bou
   const forks = { checkouts: [] as string[], disposed: [] as string[] }
   let issues = 0
   const port: LabForkPort = {
-    prewarm: async () => {},
+    prewarm: async () => ({ kind: 'ready' }),
     fork: async () => {
       const forkId = `kovo_fork_${randomBytes(8).toString('hex')}`
       universes.set(forkId, { issued: [], hits: [] })

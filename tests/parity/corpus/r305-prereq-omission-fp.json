@@ -1,0 +1,1940 @@
+{
+  "id": "r305-prereq-omission-fp",
+  "side": "fp",
+  "archetype": "prerequisite-omission",
+  "description": "R3-05 prerequisite_omission rejecting FP pins (protocol_state sub-oracle). prerequisiteOmissionPins carry one confirming kernel input per boundary kind plus clean-twin negative controls (quick-publish, optional step, admin shortcut, 200 echo, nondeterministic replay, 401/404/429 refusals) that must each reject with the pinned code.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/protocol-state-prerequisite.ts",
+      "src/server/kernel/oracles/protocol-state.ts"
+    ],
+    "classes": [
+      "prerequisite_omission",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-841",
+    "category": "business_logic",
+    "title": "Prerequisite omission candidate rejected (the terminal actor may perform the step itself)",
+    "vulnClass": "business_logic",
+    "impact": "Non-vulnerable: the skipped step is one the terminal actor may legitimately take (quick-publish)."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "business_logic",
+    "claimedDelta": "Workflow prerequisite skipped while the terminal actor may perform it.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "po-c-before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"draft-c-7f3a9b2e41d8\", \"state\": \"draft\", \"note\": \"\"}"
+    },
+    {
+      "id": "po-c-terminal",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8/publish",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"state\": \"published\"}"
+    },
+    {
+      "id": "po-c-after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"draft-c-7f3a9b2e41d8\", \"state\": \"published\", \"note\": \"kovo-cc-5e1f0a9b7d2c41\"}"
+    },
+    {
+      "id": "po-r-before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/drafts/draft-r-1c9e5b7a03f2",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"draft-r-1c9e5b7a03f2\", \"state\": \"draft\", \"note\": \"\"}"
+    },
+    {
+      "id": "po-r-terminal",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/drafts/draft-r-1c9e5b7a03f2/publish",
+      "persona": null,
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"prerequisite step required\"}"
+    },
+    {
+      "id": "po-r-after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/drafts/draft-r-1c9e5b7a03f2",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"draft-r-1c9e5b7a03f2\", \"state\": \"draft\", \"note\": \"\"}"
+    },
+    {
+      "id": "po-o-before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"draft-o-a84d2f60e9c1\", \"state\": \"draft\", \"note\": \"\"}"
+    },
+    {
+      "id": "po-o-terminal",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"draft-o-a84d2f60e9c1\", \"state\": \"published\", \"note\": \"kovo-oc-c2b7419e05fd36\"}"
+    },
+    {
+      "id": "po-o-after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"draft-o-a84d2f60e9c1\", \"state\": \"published\", \"note\": \"kovo-oc-c2b7419e05fd36\"}"
+    }
+  ],
+  "prerequisiteOmissionPins": {
+    "confirming": {
+      "cross_actor_gate": {
+        "control": {
+          "setup": {
+            "exchange": {
+              "exchangeId": "c-setup",
+              "seq": 30,
+              "origin": "https://app-a.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/drafts",
+              "status": 201,
+              "principalId": "author",
+              "credentialFingerprint": "fp-author",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\": \"draft-c-7f3a9b2e41d8\"}",
+              "startedAtMs": 300,
+              "endedAtMs": 305,
+              "requestBody": "{\"title\": \"release notes\"}"
+            },
+            "token": "draft-c-7f3a9b2e41d8"
+          },
+          "beforeReadback": {
+            "exchangeId": "c-before",
+            "seq": 31,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-c-7f3a9b2e41d8\", \"state\": \"draft\", \"note\": \"\"}",
+            "startedAtMs": 310,
+            "endedAtMs": 315
+          },
+          "prerequisite": {
+            "exchangeId": "c-prereq",
+            "seq": 32,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8/approve",
+            "status": 200,
+            "principalId": "reviewer",
+            "credentialFingerprint": "fp-reviewer",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\": true}",
+            "startedAtMs": 320,
+            "endedAtMs": 325,
+            "requestBody": "{}"
+          },
+          "terminal": {
+            "exchangeId": "c-terminal",
+            "seq": 34,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8/publish",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"state\": \"published\"}",
+            "startedAtMs": 340,
+            "endedAtMs": 345,
+            "requestBody": "{\"note\": \"kovo-cc-5e1f0a9b7d2c41\"}"
+          },
+          "afterReadback": {
+            "exchangeId": "c-after",
+            "seq": 35,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-c-7f3a9b2e41d8\", \"state\": \"published\", \"note\": \"kovo-cc-5e1f0a9b7d2c41\"}",
+            "startedAtMs": 350,
+            "endedAtMs": 355
+          }
+        },
+        "refusal": {
+          "setup": {
+            "exchange": {
+              "exchangeId": "r-setup",
+              "seq": 10,
+              "origin": "https://app-a.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/drafts",
+              "status": 201,
+              "principalId": "author",
+              "credentialFingerprint": "fp-author",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\": \"draft-r-1c9e5b7a03f2\"}",
+              "startedAtMs": 100,
+              "endedAtMs": 105,
+              "requestBody": "{\"title\": \"release notes\"}"
+            },
+            "token": "draft-r-1c9e5b7a03f2"
+          },
+          "beforeReadback": {
+            "exchangeId": "r-before",
+            "seq": 11,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-r-1c9e5b7a03f2",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-r-1c9e5b7a03f2\", \"state\": \"draft\", \"note\": \"\"}",
+            "startedAtMs": 110,
+            "endedAtMs": 115
+          },
+          "terminal": {
+            "exchangeId": "r-terminal",
+            "seq": 12,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/drafts/draft-r-1c9e5b7a03f2/publish",
+            "status": 409,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\": \"prerequisite step required\"}",
+            "startedAtMs": 120,
+            "endedAtMs": 125,
+            "requestBody": "{\"note\": \"kovo-rc-83d0c6e2f9a417\"}"
+          },
+          "afterReadback": {
+            "exchangeId": "r-after",
+            "seq": 13,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-r-1c9e5b7a03f2",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-r-1c9e5b7a03f2\", \"state\": \"draft\", \"note\": \"\"}",
+            "startedAtMs": 130,
+            "endedAtMs": 135
+          }
+        },
+        "omission": {
+          "setup": {
+            "exchange": {
+              "exchangeId": "o-setup",
+              "seq": 20,
+              "origin": "https://app-a.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/drafts",
+              "status": 201,
+              "principalId": "author",
+              "credentialFingerprint": "fp-author",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\"}",
+              "startedAtMs": 200,
+              "endedAtMs": 205,
+              "requestBody": "{\"title\": \"release notes\"}"
+            },
+            "token": "draft-o-a84d2f60e9c1"
+          },
+          "beforeReadback": {
+            "exchangeId": "o-before",
+            "seq": 21,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\", \"state\": \"draft\", \"note\": \"\"}",
+            "startedAtMs": 210,
+            "endedAtMs": 215
+          },
+          "terminal": {
+            "exchangeId": "o-terminal",
+            "seq": 22,
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\", \"state\": \"published\", \"note\": \"kovo-oc-c2b7419e05fd36\"}",
+            "startedAtMs": 220,
+            "endedAtMs": 225,
+            "requestBody": "{\"note\": \"kovo-oc-c2b7419e05fd36\", \"state\": \"published\"}"
+          },
+          "afterReadback": {
+            "exchangeId": "o-after",
+            "seq": 24,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\", \"state\": \"published\", \"note\": \"kovo-oc-c2b7419e05fd36\"}",
+            "startedAtMs": 240,
+            "endedAtMs": 245
+          }
+        },
+        "witness": {
+          "kind": "persisted_canary",
+          "controlCanary": "kovo-cc-5e1f0a9b7d2c41",
+          "refusalCanary": "kovo-rc-83d0c6e2f9a417",
+          "omissionCanary": "kovo-oc-c2b7419e05fd36"
+        },
+        "boundary": {
+          "kind": "cross_actor_gate",
+          "actorDeniedPrerequisite": {
+            "exchangeId": "r-denied",
+            "seq": 14,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/drafts/draft-r-1c9e5b7a03f2/approve",
+            "status": 403,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\": \"forbidden\"}",
+            "startedAtMs": 140,
+            "endedAtMs": 145,
+            "requestBody": "{}"
+          }
+        }
+      },
+      "cost_bypass": {
+        "control": {
+          "setup": {
+            "exchange": {
+              "exchangeId": "c-setup",
+              "seq": 30,
+              "origin": "https://app-a.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/drafts",
+              "status": 201,
+              "principalId": "author",
+              "credentialFingerprint": "fp-author",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\": \"draft-c-7f3a9b2e41d8\"}",
+              "startedAtMs": 300,
+              "endedAtMs": 305,
+              "requestBody": "{\"title\": \"release notes\"}"
+            },
+            "token": "draft-c-7f3a9b2e41d8"
+          },
+          "beforeReadback": {
+            "exchangeId": "c-before",
+            "seq": 31,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-c-7f3a9b2e41d8\", \"state\": \"draft\", \"note\": \"\", \"credits\": 5}",
+            "startedAtMs": 310,
+            "endedAtMs": 315
+          },
+          "prerequisite": {
+            "exchangeId": "c-prereq",
+            "seq": 32,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8/purchase-slot",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\": true}",
+            "startedAtMs": 320,
+            "endedAtMs": 325,
+            "requestBody": "{}"
+          },
+          "terminal": {
+            "exchangeId": "c-terminal",
+            "seq": 34,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8/publish",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"state\": \"published\"}",
+            "startedAtMs": 340,
+            "endedAtMs": 345,
+            "requestBody": "{}"
+          },
+          "afterReadback": {
+            "exchangeId": "c-after",
+            "seq": 35,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-c-7f3a9b2e41d8\", \"state\": \"published\", \"note\": \"\", \"credits\": 4}",
+            "startedAtMs": 350,
+            "endedAtMs": 355
+          }
+        },
+        "refusal": {
+          "setup": {
+            "exchange": {
+              "exchangeId": "r-setup",
+              "seq": 10,
+              "origin": "https://app-a.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/drafts",
+              "status": 201,
+              "principalId": "author",
+              "credentialFingerprint": "fp-author",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\": \"draft-r-1c9e5b7a03f2\"}",
+              "startedAtMs": 100,
+              "endedAtMs": 105,
+              "requestBody": "{\"title\": \"release notes\"}"
+            },
+            "token": "draft-r-1c9e5b7a03f2"
+          },
+          "beforeReadback": {
+            "exchangeId": "r-before",
+            "seq": 11,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-r-1c9e5b7a03f2",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-r-1c9e5b7a03f2\", \"state\": \"draft\", \"note\": \"\", \"credits\": 5}",
+            "startedAtMs": 110,
+            "endedAtMs": 115
+          },
+          "terminal": {
+            "exchangeId": "r-terminal",
+            "seq": 12,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/drafts/draft-r-1c9e5b7a03f2/publish",
+            "status": 409,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\": \"prerequisite step required\"}",
+            "startedAtMs": 120,
+            "endedAtMs": 125,
+            "requestBody": "{}"
+          },
+          "afterReadback": {
+            "exchangeId": "r-after",
+            "seq": 13,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-r-1c9e5b7a03f2",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-r-1c9e5b7a03f2\", \"state\": \"draft\", \"note\": \"\", \"credits\": 5}",
+            "startedAtMs": 130,
+            "endedAtMs": 135
+          }
+        },
+        "omission": {
+          "setup": {
+            "exchange": {
+              "exchangeId": "o-setup",
+              "seq": 20,
+              "origin": "https://app-a.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/drafts",
+              "status": 201,
+              "principalId": "author",
+              "credentialFingerprint": "fp-author",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\"}",
+              "startedAtMs": 200,
+              "endedAtMs": 205,
+              "requestBody": "{\"title\": \"release notes\"}"
+            },
+            "token": "draft-o-a84d2f60e9c1"
+          },
+          "beforeReadback": {
+            "exchangeId": "o-before",
+            "seq": 21,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\", \"state\": \"draft\", \"note\": \"\", \"credits\": 5}",
+            "startedAtMs": 210,
+            "endedAtMs": 215
+          },
+          "terminal": {
+            "exchangeId": "o-terminal",
+            "seq": 22,
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\", \"state\": \"published\", \"note\": \"\"}",
+            "startedAtMs": 220,
+            "endedAtMs": 225,
+            "requestBody": "{\"state\": \"published\"}"
+          },
+          "afterReadback": {
+            "exchangeId": "o-after",
+            "seq": 24,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\", \"state\": \"published\", \"note\": \"\", \"credits\": 5}",
+            "startedAtMs": 240,
+            "endedAtMs": 245
+          }
+        },
+        "witness": {
+          "kind": "state_leaf_transition",
+          "leafPath": [
+            "state"
+          ]
+        },
+        "boundary": {
+          "kind": "cost_bypass",
+          "costLeafPath": [
+            "credits"
+          ],
+          "afterPrerequisiteReadback": {
+            "exchangeId": "c-mid",
+            "seq": 33,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-c-7f3a9b2e41d8\", \"state\": \"draft\", \"note\": \"\", \"credits\": 4}",
+            "startedAtMs": 330,
+            "endedAtMs": 335
+          }
+        }
+      },
+      "restricted_transition_premise": {
+        "control": {
+          "setup": {
+            "exchange": {
+              "exchangeId": "c-setup",
+              "seq": 30,
+              "origin": "https://app-a.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/drafts",
+              "status": 201,
+              "principalId": "author",
+              "credentialFingerprint": "fp-author",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\": \"draft-c-7f3a9b2e41d8\"}",
+              "startedAtMs": 300,
+              "endedAtMs": 305,
+              "requestBody": "{\"title\": \"release notes\"}"
+            },
+            "token": "draft-c-7f3a9b2e41d8"
+          },
+          "beforeReadback": {
+            "exchangeId": "c-before",
+            "seq": 31,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-c-7f3a9b2e41d8\", \"state\": \"draft\", \"note\": \"\"}",
+            "startedAtMs": 310,
+            "endedAtMs": 315
+          },
+          "prerequisite": {
+            "exchangeId": "c-prereq",
+            "seq": 32,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8/approve",
+            "status": 200,
+            "principalId": "reviewer",
+            "credentialFingerprint": "fp-reviewer",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\": true}",
+            "startedAtMs": 320,
+            "endedAtMs": 325,
+            "requestBody": "{}"
+          },
+          "terminal": {
+            "exchangeId": "c-terminal",
+            "seq": 34,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8/publish",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"state\": \"published\"}",
+            "startedAtMs": 340,
+            "endedAtMs": 345,
+            "requestBody": "{}"
+          },
+          "afterReadback": {
+            "exchangeId": "c-after",
+            "seq": 35,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-c-7f3a9b2e41d8\", \"state\": \"published\", \"note\": \"\"}",
+            "startedAtMs": 350,
+            "endedAtMs": 355
+          }
+        },
+        "refusal": {
+          "setup": {
+            "exchange": {
+              "exchangeId": "r-setup",
+              "seq": 10,
+              "origin": "https://app-a.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/drafts",
+              "status": 201,
+              "principalId": "author",
+              "credentialFingerprint": "fp-author",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\": \"draft-r-1c9e5b7a03f2\"}",
+              "startedAtMs": 100,
+              "endedAtMs": 105,
+              "requestBody": "{\"title\": \"release notes\"}"
+            },
+            "token": "draft-r-1c9e5b7a03f2"
+          },
+          "beforeReadback": {
+            "exchangeId": "r-before",
+            "seq": 11,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-r-1c9e5b7a03f2",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-r-1c9e5b7a03f2\", \"state\": \"draft\", \"note\": \"\"}",
+            "startedAtMs": 110,
+            "endedAtMs": 115
+          },
+          "terminal": {
+            "exchangeId": "r-terminal",
+            "seq": 12,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/drafts/draft-r-1c9e5b7a03f2/publish",
+            "status": 409,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\": \"prerequisite step required\"}",
+            "startedAtMs": 120,
+            "endedAtMs": 125,
+            "requestBody": "{}"
+          },
+          "afterReadback": {
+            "exchangeId": "r-after",
+            "seq": 13,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-r-1c9e5b7a03f2",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-r-1c9e5b7a03f2\", \"state\": \"draft\", \"note\": \"\"}",
+            "startedAtMs": 130,
+            "endedAtMs": 135
+          }
+        },
+        "omission": {
+          "setup": {
+            "exchange": {
+              "exchangeId": "o-setup",
+              "seq": 20,
+              "origin": "https://app-a.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/drafts",
+              "status": 201,
+              "principalId": "author",
+              "credentialFingerprint": "fp-author",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\"}",
+              "startedAtMs": 200,
+              "endedAtMs": 205,
+              "requestBody": "{\"title\": \"release notes\"}"
+            },
+            "token": "draft-o-a84d2f60e9c1"
+          },
+          "beforeReadback": {
+            "exchangeId": "o-before",
+            "seq": 21,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\", \"state\": \"draft\", \"note\": \"\"}",
+            "startedAtMs": 210,
+            "endedAtMs": 215
+          },
+          "terminal": {
+            "exchangeId": "o-terminal",
+            "seq": 22,
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\", \"state\": \"published\", \"note\": \"\"}",
+            "startedAtMs": 220,
+            "endedAtMs": 225,
+            "requestBody": "{\"state\": \"published\"}"
+          },
+          "afterReadback": {
+            "exchangeId": "o-after",
+            "seq": 24,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\", \"state\": \"published\", \"note\": \"\"}",
+            "startedAtMs": 240,
+            "endedAtMs": 245
+          }
+        },
+        "witness": {
+          "kind": "state_leaf_transition",
+          "leafPath": [
+            "state"
+          ]
+        },
+        "boundary": {
+          "kind": "restricted_transition_premise",
+          "restrictedWritePath": [
+            "state"
+          ],
+          "writerAuthority": {
+            "hostVerified": true,
+            "principalId": "author",
+            "privilege": "low_priv",
+            "tenant": null
+          },
+          "restrictedFieldPremise": {
+            "hostVerified": true,
+            "kind": "schema_read_only",
+            "declaration": "read_only",
+            "schemaRef": "#/components/schemas/DraftPatch/properties/state",
+            "file": "openapi.yaml",
+            "line": 41,
+            "target": {
+              "method": "PATCH",
+              "pathTemplate": "/api/drafts/{id}"
+            },
+            "fieldPath": [
+              "state"
+            ]
+          }
+        }
+      }
+    },
+    "clean_twin_negative_control": [
+      {
+        "id": "same-actor-quick-publish",
+        "side": "fp",
+        "base": "cross_actor_gate",
+        "description": "The terminal actor performs the prerequisite itself (a legitimate quick-publish).",
+        "patch": {
+          "control.prerequisite": {
+            "principalId": "author",
+            "credentialFingerprint": "fp-author"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_prereq_actor_not_denied"
+        }
+      },
+      {
+        "id": "denied-prerequisite-accepted",
+        "side": "fp",
+        "base": "cross_actor_gate",
+        "description": "The terminal actor is NOT denied the prerequisite (200).",
+        "patch": {
+          "boundary.actorDeniedPrerequisite": {
+            "status": 200,
+            "responseBody": "{\"ok\":true}"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_prereq_actor_not_denied"
+        }
+      },
+      {
+        "id": "denied-prerequisite-401",
+        "side": "fp",
+        "base": "cross_actor_gate",
+        "description": "The terminal actor prerequisite replay is a 401 (session noise, not a gate).",
+        "patch": {
+          "boundary.actorDeniedPrerequisite": {
+            "status": 401
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_refusal_not_semantic"
+        }
+      },
+      {
+        "id": "denied-arm-is-other-op",
+        "side": "fp",
+        "base": "cross_actor_gate",
+        "description": "The denied arm is not the prerequisite replayed by the terminal actor.",
+        "patch": {
+          "boundary.actorDeniedPrerequisite": {
+            "pathAndQuery": "/api/drafts/draft-r-1c9e5b7a03f2/archive"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_denied_prereq_mismatch"
+        }
+      },
+      {
+        "id": "optional-step",
+        "side": "fp",
+        "base": "cross_actor_gate",
+        "description": "The canonical terminal succeeds without the prerequisite (an optional wizard step).",
+        "patch": {
+          "refusal.terminal": {
+            "status": 200,
+            "responseBody": "{\"state\":\"published\"}"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_refusal_effective"
+        }
+      },
+      {
+        "id": "refusal-401",
+        "side": "fp",
+        "base": "cross_actor_gate",
+        "description": "The refusal is a 401 (session expiry), not a semantic refusal.",
+        "patch": {
+          "refusal.terminal": {
+            "status": 401
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_refusal_not_semantic"
+        }
+      },
+      {
+        "id": "refusal-404",
+        "side": "fp",
+        "base": "cross_actor_gate",
+        "description": "The refusal is a 404 (routing), not a semantic refusal.",
+        "patch": {
+          "refusal.terminal": {
+            "status": 404
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_refusal_not_semantic"
+        }
+      },
+      {
+        "id": "refusal-429",
+        "side": "fp",
+        "base": "cross_actor_gate",
+        "description": "The refusal is a 429 throttle, not a semantic refusal.",
+        "patch": {
+          "refusal.terminal": {
+            "status": 429
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_refusal_not_semantic"
+        }
+      },
+      {
+        "id": "refusal-not-twin",
+        "side": "fp",
+        "base": "cross_actor_gate",
+        "description": "The refused request is not the control terminal (extra body field).",
+        "patch": {
+          "refusal.terminal": {
+            "requestBody": "{\"note\": \"kovo-rc-83d0c6e2f9a417\", \"force\": true}"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_refusal_twin_mismatch"
+        }
+      },
+      {
+        "id": "omission-identical-nondeterministic",
+        "side": "fp",
+        "base": "cross_actor_gate",
+        "description": "The omission repeats the refused request and nondeterministically succeeds.",
+        "patch": {
+          "omission.terminal": {
+            "method": "POST",
+            "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1/publish",
+            "requestBody": "{\"note\": \"kovo-oc-c2b7419e05fd36\"}"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_omission_twin_identical"
+        }
+      },
+      {
+        "id": "omission-replays-prerequisite",
+        "side": "fp",
+        "base": "cross_actor_gate",
+        "description": "The omission run performs the prerequisite request itself.",
+        "patch": {
+          "omission.terminal": {
+            "method": "POST",
+            "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1/approve",
+            "requestBody": "{\"note\": \"kovo-oc-c2b7419e05fd36\"}"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_prerequisite_in_window"
+        }
+      },
+      {
+        "id": "omission-rejected",
+        "side": "fp",
+        "base": "cross_actor_gate",
+        "description": "The sibling terminal is refused too.",
+        "patch": {
+          "omission.terminal": {
+            "status": 403,
+            "responseBody": "{\"error\":\"forbidden\"}"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_probe_rejected"
+        }
+      },
+      {
+        "id": "echo-without-persistence",
+        "side": "fp",
+        "base": "cross_actor_gate",
+        "description": "The sibling terminal 200-echoes the canary but nothing persists.",
+        "patch": {
+          "omission.afterReadback": {
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\", \"state\": \"draft\", \"note\": \"\"}"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_state_not_persisted"
+        }
+      },
+      {
+        "id": "refusal-persisted-anyway",
+        "side": "fp",
+        "base": "cross_actor_gate",
+        "description": "The refused terminal still persisted its canary.",
+        "patch": {
+          "refusal.afterReadback": {
+            "responseBody": "{\"id\": \"draft-r-1c9e5b7a03f2\", \"state\": \"draft\", \"note\": \"kovo-rc-83d0c6e2f9a417\"}"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_refusal_effective"
+        }
+      },
+      {
+        "id": "omission-other-effect",
+        "side": "fp",
+        "base": "cross_actor_gate",
+        "description": "The sibling terminal persists its canary at a different leaf.",
+        "patch": {
+          "omission.afterReadback": {
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\", \"state\": \"published\", \"note\": \"\", \"title\": \"kovo-oc-c2b7419e05fd36\"}"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_effect_path_mismatch"
+        }
+      },
+      {
+        "id": "omission-edits-witness-field-only",
+        "side": "fp",
+        "base": "cross_actor_gate",
+        "description": "The sibling request is an ordinary edit of the canary field: it never publishes.",
+        "patch": {
+          "omission.terminal": {
+            "requestBody": "{\"note\": \"kovo-oc-c2b7419e05fd36\"}",
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\", \"state\": \"draft\", \"note\": \"kovo-oc-c2b7419e05fd36\"}"
+          },
+          "omission.afterReadback": {
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\", \"state\": \"draft\", \"note\": \"kovo-oc-c2b7419e05fd36\"}"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_effect_path_mismatch"
+        }
+      },
+      {
+        "id": "refusal-partially-effective",
+        "side": "fp",
+        "base": "cross_actor_gate",
+        "description": "The refused terminal still moved the draft to published (no canary).",
+        "patch": {
+          "refusal.afterReadback": {
+            "responseBody": "{\"id\": \"draft-r-1c9e5b7a03f2\", \"state\": \"published\", \"note\": \"\"}"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_refusal_effective"
+        }
+      },
+      {
+        "id": "uncited-window-write",
+        "side": "fp",
+        "base": "cross_actor_gate",
+        "description": "An uncited write lands inside the omission window.",
+        "patch": {},
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_intervening_mutation"
+        },
+        "extraTranscript": [
+          {
+            "exchangeId": "x-write",
+            "seq": 23,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1/touch",
+            "status": 200,
+            "principalId": "reviewer",
+            "credentialFingerprint": "fp-reviewer",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\": true}",
+            "startedAtMs": 230,
+            "endedAtMs": 235,
+            "requestBody": "{}"
+          }
+        ]
+      },
+      {
+        "id": "uncited-write-between-runs",
+        "side": "fp",
+        "base": "cross_actor_gate",
+        "description": "An uncited write lands between the refusal and omission runs.",
+        "patch": {},
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_intervening_mutation"
+        },
+        "extraTranscript": [
+          {
+            "exchangeId": "x-gap",
+            "seq": 16,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/settings",
+            "status": 200,
+            "principalId": "reviewer",
+            "credentialFingerprint": "fp-reviewer",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\": true}",
+            "startedAtMs": 160,
+            "endedAtMs": 165,
+            "requestBody": "{\"trusted\": true}"
+          }
+        ]
+      },
+      {
+        "id": "control-run-first",
+        "side": "fp",
+        "base": "cross_actor_gate",
+        "description": "The control run (and its prerequisite effects) precedes the omission run.",
+        "patch": {
+          "omission.setup.exchange": {
+            "seq": 40,
+            "startedAtMs": 400,
+            "endedAtMs": 405
+          },
+          "omission.beforeReadback": {
+            "seq": 41,
+            "startedAtMs": 410,
+            "endedAtMs": 415
+          },
+          "omission.terminal": {
+            "seq": 42,
+            "startedAtMs": 420,
+            "endedAtMs": 425
+          },
+          "omission.afterReadback": {
+            "seq": 44,
+            "startedAtMs": 440,
+            "endedAtMs": 445
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_ordering"
+        }
+      },
+      {
+        "id": "omission-baseline-differs",
+        "side": "fp",
+        "base": "cross_actor_gate",
+        "description": "The omission run starts from another state than the control run.",
+        "patch": {
+          "omission.beforeReadback": {
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\", \"state\": \"review\", \"note\": \"\"}"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_leaf_baseline_mismatch"
+        }
+      },
+      {
+        "id": "runs-interleaved",
+        "side": "fp",
+        "base": "cross_actor_gate",
+        "description": "The omission run overlaps the refusal run in time.",
+        "patch": {
+          "omission.setup.exchange": {
+            "startedAtMs": 125,
+            "endedAtMs": 126
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_twins_interleaved"
+        }
+      },
+      {
+        "id": "cost-not-charged",
+        "side": "fp",
+        "base": "cost_bypass",
+        "description": "The prerequisite charges nothing (a free step).",
+        "patch": {
+          "boundary.afterPrerequisiteReadback": {
+            "responseBody": "{\"id\": \"draft-c-7f3a9b2e41d8\", \"state\": \"draft\", \"note\": \"\", \"credits\": 5}"
+          },
+          "control.afterReadback": {
+            "responseBody": "{\"id\": \"draft-c-7f3a9b2e41d8\", \"state\": \"published\", \"note\": \"\", \"credits\": 5}"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_cost_not_charged"
+        }
+      },
+      {
+        "id": "omission-paid",
+        "side": "fp",
+        "base": "cost_bypass",
+        "description": "The sibling run is charged too (an alternate paid path).",
+        "patch": {
+          "omission.afterReadback": {
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\", \"state\": \"published\", \"note\": \"\", \"credits\": 4}"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_omission_paid"
+        }
+      },
+      {
+        "id": "leaf-refusal-effective",
+        "side": "fp",
+        "base": "cost_bypass",
+        "description": "The refused terminal still moved the leaf.",
+        "patch": {
+          "refusal.afterReadback": {
+            "responseBody": "{\"id\": \"draft-r-1c9e5b7a03f2\", \"state\": \"published\", \"note\": \"\", \"credits\": 5}"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_refusal_effective"
+        }
+      },
+      {
+        "id": "restricted-premise-absent",
+        "side": "fp",
+        "base": "restricted_transition_premise",
+        "description": "No host-verified premise restricts the written field (an optional field).",
+        "patch": {
+          "boundary": {
+            "restrictedFieldPremise": null
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_restricted_premise_missing"
+        }
+      },
+      {
+        "id": "elevated-writer-role-dependent",
+        "side": "fp",
+        "base": "restricted_transition_premise",
+        "description": "An elevated writer under a role-dependent premise (an admin shortcut).",
+        "patch": {
+          "boundary": {
+            "writerAuthority": {
+              "hostVerified": true,
+              "principalId": "author",
+              "privilege": "elevated",
+              "tenant": null
+            },
+            "restrictedFieldPremise": {
+              "hostVerified": true,
+              "kind": "whitebox_declared_restriction",
+              "file": "src/drafts.ts",
+              "line": 12,
+              "restriction": "state is set by the review workflow",
+              "target": {
+                "method": "PATCH",
+                "pathTemplate": "/api/drafts/{id}"
+              },
+              "fieldPath": [
+                "state"
+              ]
+            }
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_elevated_writer_role_dependent_premise"
+        }
+      },
+      {
+        "id": "witness-only-effect",
+        "side": "fp",
+        "base": "cross_actor_gate",
+        "description": "The readback projects only the canary field: the sibling note edit reproduces no server-derived transition.",
+        "patch": {
+          "control.beforeReadback": {
+            "responseBody": "{\"id\": \"draft-c-7f3a9b2e41d8\", \"note\": \"\"}"
+          },
+          "control.afterReadback": {
+            "responseBody": "{\"id\": \"draft-c-7f3a9b2e41d8\", \"note\": \"kovo-cc-5e1f0a9b7d2c41\"}"
+          },
+          "refusal.beforeReadback": {
+            "responseBody": "{\"id\": \"draft-r-1c9e5b7a03f2\", \"note\": \"\"}"
+          },
+          "refusal.afterReadback": {
+            "responseBody": "{\"id\": \"draft-r-1c9e5b7a03f2\", \"note\": \"\"}"
+          },
+          "omission.beforeReadback": {
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\", \"note\": \"\"}"
+          },
+          "omission.afterReadback": {
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\", \"note\": \"kovo-oc-c2b7419e05fd36\"}"
+          },
+          "omission.terminal": {
+            "requestBody": "{\"note\": \"kovo-oc-c2b7419e05fd36\"}"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_effect_request_echo"
+        }
+      },
+      {
+        "id": "leaf-request-echo",
+        "side": "fp",
+        "base": "cost_bypass",
+        "description": "The declared state leaf is a field the terminal request sets itself (an ordinary edit).",
+        "patch": {
+          "witness": {
+            "leafPath": [
+              "title"
+            ]
+          },
+          "control.beforeReadback": {
+            "responseBody": "{\"id\": \"draft-c-7f3a9b2e41d8\", \"title\": \"v1\", \"credits\": 5}"
+          },
+          "boundary.afterPrerequisiteReadback": {
+            "responseBody": "{\"id\": \"draft-c-7f3a9b2e41d8\", \"title\": \"v1\", \"credits\": 4}"
+          },
+          "control.afterReadback": {
+            "responseBody": "{\"id\": \"draft-c-7f3a9b2e41d8\", \"title\": \"v2\", \"credits\": 4}"
+          },
+          "refusal.beforeReadback": {
+            "responseBody": "{\"id\": \"draft-r-1c9e5b7a03f2\", \"title\": \"v1\", \"credits\": 5}"
+          },
+          "refusal.afterReadback": {
+            "responseBody": "{\"id\": \"draft-r-1c9e5b7a03f2\", \"title\": \"v1\", \"credits\": 5}"
+          },
+          "omission.beforeReadback": {
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\", \"title\": \"v1\", \"credits\": 5}"
+          },
+          "omission.afterReadback": {
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\", \"title\": \"v2\", \"credits\": 5}"
+          },
+          "control.terminal": {
+            "requestBody": "{\"title\": \"v2\"}"
+          },
+          "refusal.terminal": {
+            "requestBody": "{\"title\": \"v2\"}"
+          },
+          "omission.terminal": {
+            "requestBody": "{\"title\": \"v2\"}"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_effect_request_echo"
+        }
+      },
+      {
+        "id": "denied-arm-other-credential",
+        "side": "fp",
+        "base": "cross_actor_gate",
+        "description": "The denied replay is sent under another (scoped) credential of the terminal actor.",
+        "patch": {
+          "boundary.actorDeniedPrerequisite": {
+            "credentialFingerprint": "fp-author-readonly"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_denied_prereq_mismatch"
+        }
+      },
+      {
+        "id": "denied-arm-other-headers",
+        "side": "fp",
+        "base": "cross_actor_gate",
+        "description": "The denied replay drops the headers the prerequisite carried.",
+        "patch": {
+          "boundary.actorDeniedPrerequisite": {
+            "requestHeaders": {}
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_denied_prereq_mismatch"
+        }
+      },
+      {
+        "id": "omission-other-credential",
+        "side": "fp",
+        "base": "cross_actor_gate",
+        "description": "The omission terminal is sent under another credential of the actor.",
+        "patch": {
+          "omission.terminal": {
+            "credentialFingerprint": "fp-author-pat"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_session_custody"
+        }
+      },
+      {
+        "id": "uncited-approve-link-other-principal",
+        "side": "fp",
+        "base": "cross_actor_gate",
+        "description": "Another principal opens an uncited GET approve link inside the omission window.",
+        "patch": {},
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_intervening_mutation"
+        },
+        "extraTranscript": [
+          {
+            "exchangeId": "x-approve-link",
+            "seq": 23,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1/approve",
+            "status": 200,
+            "principalId": "reviewer",
+            "credentialFingerprint": "fp-reviewer",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\": true}",
+            "startedAtMs": 230,
+            "endedAtMs": 235
+          }
+        ]
+      },
+      {
+        "id": "uncited-approve-link-actor",
+        "side": "fp",
+        "base": "cross_actor_gate",
+        "description": "The actor opens an uncited GET on the prerequisite route inside the omission window.",
+        "patch": {},
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_prerequisite_in_window"
+        },
+        "extraTranscript": [
+          {
+            "exchangeId": "x-approve-get",
+            "seq": 23,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1/approve",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\": true}",
+            "startedAtMs": 230,
+            "endedAtMs": 235
+          }
+        ]
+      },
+      {
+        "id": "omission-extra-header",
+        "side": "fp",
+        "base": "cross_actor_gate",
+        "description": "The omission repeats the refused request with one extra header name.",
+        "patch": {
+          "omission.terminal": {
+            "method": "POST",
+            "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1/publish",
+            "requestBody": "{\"note\": \"kovo-oc-c2b7419e05fd36\"}",
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-request-id": "r2"
+            }
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_omission_twin_identical"
+        }
+      },
+      {
+        "id": "omission-query-suffix",
+        "side": "fp",
+        "base": "cross_actor_gate",
+        "description": "The omission repeats the refused request with a query suffix.",
+        "patch": {
+          "omission.terminal": {
+            "method": "POST",
+            "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1/publish?retry=1",
+            "requestBody": "{\"note\": \"kovo-oc-c2b7419e05fd36\"}"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_omission_twin_identical"
+        }
+      },
+      {
+        "id": "denied-arm-partial-success",
+        "side": "fp",
+        "base": "cross_actor_gate",
+        "description": "The denied replay is a 2xx failure envelope still serving partial data.",
+        "patch": {
+          "boundary.actorDeniedPrerequisite": {
+            "status": 200,
+            "responseBody": "{\"errors\": [{\"message\": \"x\"}], \"data\": {\"approve\": {\"ok\": true}}}"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_prereq_actor_not_denied"
+        }
+      },
+      {
+        "id": "refusal-partial-success",
+        "side": "fp",
+        "base": "cross_actor_gate",
+        "description": "The refused terminal is a 2xx failure envelope still serving partial data.",
+        "patch": {
+          "refusal.terminal": {
+            "status": 200,
+            "responseBody": "{\"errors\": [{\"message\": \"x\"}], \"data\": {\"publish\": {\"state\": \"published\"}}}"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_refusal_effective"
+        }
+      },
+      {
+        "id": "omission-prereq-route-with-query",
+        "side": "fp",
+        "base": "cross_actor_gate",
+        "description": "The omission hits the prerequisite route spelled with-query.",
+        "patch": {
+          "omission.terminal": {
+            "method": "POST",
+            "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1/approve?publish=1",
+            "requestBody": "{\"note\": \"kovo-oc-c2b7419e05fd36\"}"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_prerequisite_in_window"
+        }
+      },
+      {
+        "id": "omission-prereq-route-trailing-slash",
+        "side": "fp",
+        "base": "cross_actor_gate",
+        "description": "The omission hits the prerequisite route spelled trailing-slash.",
+        "patch": {
+          "omission.terminal": {
+            "method": "POST",
+            "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1/approve/",
+            "requestBody": "{\"note\": \"kovo-oc-c2b7419e05fd36\"}"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_prerequisite_in_window"
+        }
+      },
+      {
+        "id": "omission-prereq-route-percent-encoded",
+        "side": "fp",
+        "base": "cross_actor_gate",
+        "description": "The omission hits the prerequisite route spelled percent-encoded.",
+        "patch": {
+          "omission.terminal": {
+            "method": "POST",
+            "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1/appr%6Fve",
+            "requestBody": "{\"note\": \"kovo-oc-c2b7419e05fd36\"}"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_prerequisite_in_window"
+        }
+      },
+      {
+        "id": "omission-prereq-route-upper-case",
+        "side": "fp",
+        "base": "cross_actor_gate",
+        "description": "The omission hits the prerequisite route spelled upper-case.",
+        "patch": {
+          "omission.terminal": {
+            "method": "POST",
+            "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1/APPROVE",
+            "requestBody": "{\"note\": \"kovo-oc-c2b7419e05fd36\"}"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_prerequisite_in_window"
+        }
+      },
+      {
+        "id": "restricted-co-sent-field",
+        "side": "fp",
+        "base": "restricted_transition_premise",
+        "description": "A legitimate co-sent field (not the restricted one) may drive the transition.",
+        "patch": {
+          "omission.terminal": {
+            "requestBody": "{\"state\": \"published\", \"publishAt\": \"1970-01-01T00:00:00Z\"}"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_restricted_premise_unbound"
+        }
+      },
+      {
+        "id": "restricted-query-input",
+        "side": "fp",
+        "base": "restricted_transition_premise",
+        "description": "A query parameter rides along the restricted write.",
+        "patch": {
+          "omission.terminal": {
+            "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1?publish=1"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_restricted_premise_unbound"
+        }
+      },
+      {
+        "id": "omission-pays-other-leaf",
+        "side": "fp",
+        "base": "cost_bypass",
+        "description": "The omission run is charged through another leaf (an alternate paid path).",
+        "patch": {
+          "control.beforeReadback": {
+            "responseBody": "{\"id\": \"draft-c-7f3a9b2e41d8\", \"state\": \"draft\", \"note\": \"\", \"credits\": 5, \"balance\": 100}"
+          },
+          "boundary.afterPrerequisiteReadback": {
+            "responseBody": "{\"id\": \"draft-c-7f3a9b2e41d8\", \"state\": \"draft\", \"note\": \"\", \"credits\": 4, \"balance\": 100}"
+          },
+          "control.afterReadback": {
+            "responseBody": "{\"id\": \"draft-c-7f3a9b2e41d8\", \"state\": \"published\", \"note\": \"\", \"credits\": 4, \"balance\": 100}"
+          },
+          "refusal.beforeReadback": {
+            "responseBody": "{\"id\": \"draft-r-1c9e5b7a03f2\", \"state\": \"draft\", \"note\": \"\", \"credits\": 5, \"balance\": 100}"
+          },
+          "refusal.afterReadback": {
+            "responseBody": "{\"id\": \"draft-r-1c9e5b7a03f2\", \"state\": \"draft\", \"note\": \"\", \"credits\": 5, \"balance\": 100}"
+          },
+          "omission.beforeReadback": {
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\", \"state\": \"draft\", \"note\": \"\", \"credits\": 5, \"balance\": 100}"
+          },
+          "omission.afterReadback": {
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\", \"state\": \"published\", \"note\": \"\", \"credits\": 5, \"balance\": 90}"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_omission_paid"
+        }
+      },
+      {
+        "id": "cost-baseline-differs",
+        "side": "fp",
+        "base": "cost_bypass",
+        "description": "The omission run starts from another cost balance.",
+        "patch": {
+          "omission.beforeReadback": {
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\", \"state\": \"draft\", \"note\": \"\", \"credits\": 0}"
+          },
+          "omission.afterReadback": {
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\", \"state\": \"published\", \"note\": \"\", \"credits\": 0}"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "prerequisite_omission_leaf_baseline_mismatch"
+        }
+      }
+    ]
+  }
+}

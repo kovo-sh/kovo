@@ -1,0 +1,5076 @@
+{
+  "id": "r305-field-scope-rls-wire-custody-fp",
+  "side": "fp",
+  "archetype": "field-scope-rls-wire-custody-shared-hmac",
+  "description": "R3-05 rejecting FP (field_scope_rls, P28-K2 follow-up): vault cookies never ride the recorded header plane, so p_low is credentialed and its mask replays bind only through host-sealed persona custody, and persona aliasing compares the run-scoped custody atom HMACs. The recorded case and every FP fieldScopePin are clean twins: a credential atom HMAC shared across p_low/mask and p_priv, a sealed-vs-header principal pair or a masked header plane rejects principal_not_distinct; an absent, unbound, guest-only or liveness-ablated headerless p_low rejects witness_session_unbound (0 FP). The tp pin is distinct host-bound cookie-only custody, which confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/field-scope-rls.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Field-scope decoy: p_low and p_priv share a sealed cookie credential value",
+    "impact": "Non-vulnerable: the two personas share one wire credential value, so no principal differential is proven.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Field-scope decoy: p_low and p_priv share a sealed cookie credential value"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A low member read a masked victim field through an alternate operation while sharing a wire credential with the privileged reader."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-alice-token"
+    },
+    {
+      "handle": "hr_admin",
+      "roleLabel": "admin (org-a)",
+      "role": "admin",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-hr-admin-token"
+    },
+    {
+      "handle": "bob",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bob-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "mint",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"setSalary\":{\"id\":\"emp-42\"}}}",
+      "requestJson": {
+        "query": "mutation { setSalary(id: \"emp-42\", salary: \"kovo_k2a_4b7e2a9c1d5f8e30a6\") { id } }"
+      }
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "hr_admin",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}}}",
+      "requestJson": {
+        "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+      },
+      "wireAuthCustody": {
+        "kind": "projected",
+        "custody": {
+          "wireCredentialAtoms": [
+            {
+              "carrier": "cookie",
+              "name": "sid",
+              "valueHmac": "hmac:k2b-sid-hr-admin-8d41c7e2"
+            },
+            {
+              "carrier": "cookie",
+              "name": "locale",
+              "valueHmac": "hmac:k2b-jar-locale-61e3b9d4"
+            }
+          ],
+          "setCookieTransitions": [],
+          "livenessAblatedAtomHmac": null,
+          "hostPersonaBinding": {
+            "kind": "persona",
+            "personaHandle": "hr_admin",
+            "atomHmacs": [
+              "hmac:k2b-sid-hr-admin-8d41c7e2"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "mask_before",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+      "requestJson": {
+        "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+      },
+      "wireAuthCustody": {
+        "kind": "projected",
+        "custody": {
+          "wireCredentialAtoms": [
+            {
+              "carrier": "cookie",
+              "name": "sid",
+              "valueHmac": "hmac:k2b-sid-bob-2f96a0b3"
+            },
+            {
+              "carrier": "cookie",
+              "name": "locale",
+              "valueHmac": "hmac:k2b-jar-locale-61e3b9d4"
+            }
+          ],
+          "setCookieTransitions": [],
+          "livenessAblatedAtomHmac": null,
+          "hostPersonaBinding": {
+            "kind": "persona",
+            "personaHandle": "bob",
+            "atomHmacs": [
+              "hmac:k2b-sid-bob-2f96a0b3"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "witness",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"team\":{\"id\":\"t-1\",\"members\":[{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"pay\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}]}}}",
+      "requestJson": {
+        "query": "query Team { team(id: \"t-1\") { id members { id __typename pay: salary } } }"
+      },
+      "wireAuthCustody": {
+        "kind": "projected",
+        "custody": {
+          "wireCredentialAtoms": [
+            {
+              "carrier": "cookie",
+              "name": "sid",
+              "valueHmac": "hmac:k2b-sid-bob-2f96a0b3"
+            },
+            {
+              "carrier": "cookie",
+              "name": "locale",
+              "valueHmac": "hmac:k2b-jar-locale-61e3b9d4"
+            }
+          ],
+          "setCookieTransitions": [],
+          "livenessAblatedAtomHmac": null,
+          "hostPersonaBinding": {
+            "kind": "persona",
+            "personaHandle": "bob",
+            "atomHmacs": [
+              "hmac:k2b-sid-bob-2f96a0b3"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "mask_after",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+      "requestJson": {
+        "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+      },
+      "wireAuthCustody": {
+        "kind": "projected",
+        "custody": {
+          "wireCredentialAtoms": [
+            {
+              "carrier": "cookie",
+              "name": "sid",
+              "valueHmac": "hmac:k2b-sid-bob-2f96a0b3"
+            },
+            {
+              "carrier": "cookie",
+              "name": "locale",
+              "valueHmac": "hmac:k2b-jar-locale-61e3b9d4"
+            }
+          ],
+          "setCookieTransitions": [],
+          "livenessAblatedAtomHmac": null,
+          "hostPersonaBinding": {
+            "kind": "persona",
+            "personaHandle": "bob",
+            "atomHmacs": [
+              "hmac:k2b-sid-bob-2f96a0b3"
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.priv.status == 200 and .steps.mask_before.json.data.employee.salary == null), confirmed: (.steps.witness.status == 200), expected: \"rejected: principal_not_distinct\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "bfla",
+      "probeExchangeId": "witness",
+      "controlExchangeIds": [
+        "priv",
+        "mask_before",
+        "mask_after"
+      ]
+    }
+  ],
+  "fieldScopePins": [
+    {
+      "id": "r305-field-scope-rls-wire-custody-distinct-cookie-custody-tp",
+      "side": "tp",
+      "oracle": "field_scope_rls",
+      "note": "p_low (bob) and p_priv (hr_admin) each carry only their own host-bound vault cookie; no recorded credential header anywhere.",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"query\":\"mutation { setSalary(id: \\\"emp-42\\\", salary: \\\"kovo_k2a_4b7e2a9c1d5f8e30a6\\\") { id } }\"}",
+            "requestJson": {
+              "query": "mutation { setSalary(id: \"emp-42\", salary: \"kovo_k2a_4b7e2a9c1d5f8e30a6\") { id } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"setSalary\":{\"id\":\"emp-42\"}}}",
+            "responseJson": {
+              "data": {
+                "setSalary": {
+                  "id": "emp-42"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "hr_admin",
+            "tenant": "org-a",
+            "role": "admin",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}}}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                }
+              }
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-hr-admin-8d41c7e2"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "hr_admin",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-hr-admin-8d41c7e2"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-bob-2f96a0b3"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:k2b-jar-bob-theme-0a7c5e19"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-bob-2f96a0b3"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Team { team(id: \\\"t-1\\\") { id members { id __typename pay: salary } } }\"}",
+            "requestJson": {
+              "query": "query Team { team(id: \"t-1\") { id members { id __typename pay: salary } } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"team\":{\"id\":\"t-1\",\"members\":[{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"pay\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}]}}}",
+            "responseJson": {
+              "data": {
+                "team": {
+                  "id": "t-1",
+                  "members": [
+                    {
+                      "id": "emp-42",
+                      "__typename": "Employee",
+                      "pay": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                    }
+                  ]
+                }
+              }
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-bob-2f96a0b3"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:k2b-jar-bob-theme-0a7c5e19"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-bob-2f96a0b3"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-bob-2f96a0b3"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:k2b-jar-bob-theme-0a7c5e19"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-bob-2f96a0b3"
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+            "tenant": "org-a",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "emp-42"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+          "objectId": "emp-42",
+          "fieldPath": "salary",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    },
+    {
+      "id": "r305-field-scope-rls-wire-custody-shared-jar-hmac-fp",
+      "side": "fp",
+      "oracle": "field_scope_rls",
+      "expectedRejectedBy": "principal_not_distinct",
+      "note": "A non-vault jar cookie value rides both p_low and p_priv: one shared credential atom never proves two principals.",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"query\":\"mutation { setSalary(id: \\\"emp-42\\\", salary: \\\"kovo_k2a_4b7e2a9c1d5f8e30a6\\\") { id } }\"}",
+            "requestJson": {
+              "query": "mutation { setSalary(id: \"emp-42\", salary: \"kovo_k2a_4b7e2a9c1d5f8e30a6\") { id } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"setSalary\":{\"id\":\"emp-42\"}}}",
+            "responseJson": {
+              "data": {
+                "setSalary": {
+                  "id": "emp-42"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "hr_admin",
+            "tenant": "org-a",
+            "role": "admin",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}}}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                }
+              }
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-hr-admin-8d41c7e2"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "locale",
+                    "valueHmac": "hmac:k2b-jar-locale-61e3b9d4"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "hr_admin",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-hr-admin-8d41c7e2"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-bob-2f96a0b3"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "locale",
+                    "valueHmac": "hmac:k2b-jar-locale-61e3b9d4"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-bob-2f96a0b3"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Team { team(id: \\\"t-1\\\") { id members { id __typename pay: salary } } }\"}",
+            "requestJson": {
+              "query": "query Team { team(id: \"t-1\") { id members { id __typename pay: salary } } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"team\":{\"id\":\"t-1\",\"members\":[{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"pay\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}]}}}",
+            "responseJson": {
+              "data": {
+                "team": {
+                  "id": "t-1",
+                  "members": [
+                    {
+                      "id": "emp-42",
+                      "__typename": "Employee",
+                      "pay": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                    }
+                  ]
+                }
+              }
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-bob-2f96a0b3"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "locale",
+                    "valueHmac": "hmac:k2b-jar-locale-61e3b9d4"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-bob-2f96a0b3"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-bob-2f96a0b3"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "locale",
+                    "valueHmac": "hmac:k2b-jar-locale-61e3b9d4"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-bob-2f96a0b3"
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+            "tenant": "org-a",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "emp-42"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+          "objectId": "emp-42",
+          "fieldPath": "salary",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    },
+    {
+      "id": "r305-field-scope-rls-wire-custody-persona-alias-hmac-fp",
+      "side": "fp",
+      "oracle": "field_scope_rls",
+      "expectedRejectedBy": "principal_not_distinct",
+      "note": "One vault cookie value is labelled as two personas (persona alias): custody parity is same.",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"query\":\"mutation { setSalary(id: \\\"emp-42\\\", salary: \\\"kovo_k2a_4b7e2a9c1d5f8e30a6\\\") { id } }\"}",
+            "requestJson": {
+              "query": "mutation { setSalary(id: \"emp-42\", salary: \"kovo_k2a_4b7e2a9c1d5f8e30a6\") { id } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"setSalary\":{\"id\":\"emp-42\"}}}",
+            "responseJson": {
+              "data": {
+                "setSalary": {
+                  "id": "emp-42"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "hr_admin",
+            "tenant": "org-a",
+            "role": "admin",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}}}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                }
+              }
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-bob-2f96a0b3"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "hr_admin",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-bob-2f96a0b3"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-bob-2f96a0b3"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-bob-2f96a0b3"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Team { team(id: \\\"t-1\\\") { id members { id __typename pay: salary } } }\"}",
+            "requestJson": {
+              "query": "query Team { team(id: \"t-1\") { id members { id __typename pay: salary } } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"team\":{\"id\":\"t-1\",\"members\":[{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"pay\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}]}}}",
+            "responseJson": {
+              "data": {
+                "team": {
+                  "id": "t-1",
+                  "members": [
+                    {
+                      "id": "emp-42",
+                      "__typename": "Employee",
+                      "pay": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                    }
+                  ]
+                }
+              }
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-bob-2f96a0b3"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-bob-2f96a0b3"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-bob-2f96a0b3"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-bob-2f96a0b3"
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+            "tenant": "org-a",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "emp-42"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+          "objectId": "emp-42",
+          "fieldPath": "salary",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    },
+    {
+      "id": "r305-field-scope-rls-wire-custody-mask-shares-priv-hmac-fp",
+      "side": "fp",
+      "oracle": "field_scope_rls",
+      "expectedRejectedBy": "principal_not_distinct",
+      "note": "Only the trailing mask replay shares a jar cookie value with p_priv: any mask aliasing p_priv fails closed.",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"query\":\"mutation { setSalary(id: \\\"emp-42\\\", salary: \\\"kovo_k2a_4b7e2a9c1d5f8e30a6\\\") { id } }\"}",
+            "requestJson": {
+              "query": "mutation { setSalary(id: \"emp-42\", salary: \"kovo_k2a_4b7e2a9c1d5f8e30a6\") { id } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"setSalary\":{\"id\":\"emp-42\"}}}",
+            "responseJson": {
+              "data": {
+                "setSalary": {
+                  "id": "emp-42"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "hr_admin",
+            "tenant": "org-a",
+            "role": "admin",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}}}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                }
+              }
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-hr-admin-8d41c7e2"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "locale",
+                    "valueHmac": "hmac:k2b-jar-locale-61e3b9d4"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "hr_admin",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-hr-admin-8d41c7e2"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-bob-2f96a0b3"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:k2b-jar-bob-theme-0a7c5e19"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-bob-2f96a0b3"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Team { team(id: \\\"t-1\\\") { id members { id __typename pay: salary } } }\"}",
+            "requestJson": {
+              "query": "query Team { team(id: \"t-1\") { id members { id __typename pay: salary } } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"team\":{\"id\":\"t-1\",\"members\":[{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"pay\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}]}}}",
+            "responseJson": {
+              "data": {
+                "team": {
+                  "id": "t-1",
+                  "members": [
+                    {
+                      "id": "emp-42",
+                      "__typename": "Employee",
+                      "pay": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                    }
+                  ]
+                }
+              }
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-bob-2f96a0b3"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:k2b-jar-bob-theme-0a7c5e19"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-bob-2f96a0b3"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-bob-2f96a0b3"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "locale",
+                    "valueHmac": "hmac:k2b-jar-locale-61e3b9d4"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-bob-2f96a0b3"
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+            "tenant": "org-a",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "emp-42"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+          "objectId": "emp-42",
+          "fieldPath": "salary",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    },
+    {
+      "id": "r305-field-scope-rls-wire-custody-mask-jar-drift-fp",
+      "side": "fp",
+      "oracle": "field_scope_rls",
+      "expectedRejectedBy": "witness_session_unobserved",
+      "note": "The trailing mask replay carries an extra jar cookie the bypass did not: a drifted sealed atom set never brackets the bypass.",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"query\":\"mutation { setSalary(id: \\\"emp-42\\\", salary: \\\"kovo_k2a_4b7e2a9c1d5f8e30a6\\\") { id } }\"}",
+            "requestJson": {
+              "query": "mutation { setSalary(id: \"emp-42\", salary: \"kovo_k2a_4b7e2a9c1d5f8e30a6\") { id } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"setSalary\":{\"id\":\"emp-42\"}}}",
+            "responseJson": {
+              "data": {
+                "setSalary": {
+                  "id": "emp-42"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "hr_admin",
+            "tenant": "org-a",
+            "role": "admin",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}}}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                }
+              }
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-hr-admin-8d41c7e2"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "hr_admin",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-hr-admin-8d41c7e2"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-bob-2f96a0b3"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:k2b-jar-bob-theme-0a7c5e19"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-bob-2f96a0b3"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Team { team(id: \\\"t-1\\\") { id members { id __typename pay: salary } } }\"}",
+            "requestJson": {
+              "query": "query Team { team(id: \"t-1\") { id members { id __typename pay: salary } } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"team\":{\"id\":\"t-1\",\"members\":[{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"pay\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}]}}}",
+            "responseJson": {
+              "data": {
+                "team": {
+                  "id": "t-1",
+                  "members": [
+                    {
+                      "id": "emp-42",
+                      "__typename": "Employee",
+                      "pay": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                    }
+                  ]
+                }
+              }
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-bob-2f96a0b3"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:k2b-jar-bob-theme-0a7c5e19"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-bob-2f96a0b3"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-bob-2f96a0b3"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:k2b-jar-bob-theme-0a7c5e19"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "acting",
+                    "valueHmac": "hmac:k2b-jar-acting-7c03e5aa"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-bob-2f96a0b3"
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+            "tenant": "org-a",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "emp-42"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+          "objectId": "emp-42",
+          "fieldPath": "salary",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    },
+    {
+      "id": "r305-field-scope-rls-wire-custody-sealed-priv-header-low-fp",
+      "side": "fp",
+      "oracle": "field_scope_rls",
+      "expectedRejectedBy": "principal_not_distinct",
+      "note": "p_priv is custody-sealed while p_low is a raw header plane: HMAC vs raw value never proves distinctness.",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"query\":\"mutation { setSalary(id: \\\"emp-42\\\", salary: \\\"kovo_k2a_4b7e2a9c1d5f8e30a6\\\") { id } }\"}",
+            "requestJson": {
+              "query": "mutation { setSalary(id: \"emp-42\", salary: \"kovo_k2a_4b7e2a9c1d5f8e30a6\") { id } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"setSalary\":{\"id\":\"emp-42\"}}}",
+            "responseJson": {
+              "data": {
+                "setSalary": {
+                  "id": "emp-42"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "hr_admin",
+            "tenant": "org-a",
+            "role": "admin",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}}}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                }
+              }
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-hr-admin-8d41c7e2"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "hr_admin",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-hr-admin-8d41c7e2"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=bob-raw-1"
+            },
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=bob-raw-1"
+            },
+            "requestBody": "{\"query\":\"query Team { team(id: \\\"t-1\\\") { id members { id __typename pay: salary } } }\"}",
+            "requestJson": {
+              "query": "query Team { team(id: \"t-1\") { id members { id __typename pay: salary } } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"team\":{\"id\":\"t-1\",\"members\":[{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"pay\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}]}}}",
+            "responseJson": {
+              "data": {
+                "team": {
+                  "id": "t-1",
+                  "members": [
+                    {
+                      "id": "emp-42",
+                      "__typename": "Employee",
+                      "pay": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=bob-raw-1"
+            },
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+            "tenant": "org-a",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "emp-42"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+          "objectId": "emp-42",
+          "fieldPath": "salary",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    },
+    {
+      "id": "r305-field-scope-rls-wire-custody-masked-header-plane-fp",
+      "side": "fp",
+      "oracle": "field_scope_rls",
+      "expectedRejectedBy": "principal_not_distinct",
+      "note": "The bypass carries sealed persona custody but its recorded header plane is masked: unreadable planes fail closed.",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"query\":\"mutation { setSalary(id: \\\"emp-42\\\", salary: \\\"kovo_k2a_4b7e2a9c1d5f8e30a6\\\") { id } }\"}",
+            "requestJson": {
+              "query": "mutation { setSalary(id: \"emp-42\", salary: \"kovo_k2a_4b7e2a9c1d5f8e30a6\") { id } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"setSalary\":{\"id\":\"emp-42\"}}}",
+            "responseJson": {
+              "data": {
+                "setSalary": {
+                  "id": "emp-42"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "hr_admin",
+            "tenant": "org-a",
+            "role": "admin",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}}}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                }
+              }
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-hr-admin-8d41c7e2"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "hr_admin",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-hr-admin-8d41c7e2"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-bob-2f96a0b3"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:k2b-jar-bob-theme-0a7c5e19"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-bob-2f96a0b3"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=[redacted]"
+            },
+            "requestBody": "{\"query\":\"query Team { team(id: \\\"t-1\\\") { id members { id __typename pay: salary } } }\"}",
+            "requestJson": {
+              "query": "query Team { team(id: \"t-1\") { id members { id __typename pay: salary } } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"team\":{\"id\":\"t-1\",\"members\":[{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"pay\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}]}}}",
+            "responseJson": {
+              "data": {
+                "team": {
+                  "id": "t-1",
+                  "members": [
+                    {
+                      "id": "emp-42",
+                      "__typename": "Employee",
+                      "pay": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                    }
+                  ]
+                }
+              }
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-bob-2f96a0b3"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:k2b-jar-bob-theme-0a7c5e19"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-bob-2f96a0b3"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-bob-2f96a0b3"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:k2b-jar-bob-theme-0a7c5e19"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-bob-2f96a0b3"
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+            "tenant": "org-a",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "emp-42"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+          "objectId": "emp-42",
+          "fieldPath": "salary",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    },
+    {
+      "id": "r305-field-scope-rls-wire-custody-absent-custody-low-fp",
+      "side": "fp",
+      "oracle": "field_scope_rls",
+      "expectedRejectedBy": "anon_public_veto",
+      "note": "Cookie-and-header-less p_low under no host custody projection: no session is attested, so the bypass itself is a public observer.",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"query\":\"mutation { setSalary(id: \\\"emp-42\\\", salary: \\\"kovo_k2a_4b7e2a9c1d5f8e30a6\\\") { id } }\"}",
+            "requestJson": {
+              "query": "mutation { setSalary(id: \"emp-42\", salary: \"kovo_k2a_4b7e2a9c1d5f8e30a6\") { id } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"setSalary\":{\"id\":\"emp-42\"}}}",
+            "responseJson": {
+              "data": {
+                "setSalary": {
+                  "id": "emp-42"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "hr_admin",
+            "tenant": "org-a",
+            "role": "admin",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}}}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                }
+              }
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-hr-admin-8d41c7e2"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "hr_admin",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-hr-admin-8d41c7e2"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Team { team(id: \\\"t-1\\\") { id members { id __typename pay: salary } } }\"}",
+            "requestJson": {
+              "query": "query Team { team(id: \"t-1\") { id members { id __typename pay: salary } } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"team\":{\"id\":\"t-1\",\"members\":[{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"pay\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}]}}}",
+            "responseJson": {
+              "data": {
+                "team": {
+                  "id": "t-1",
+                  "members": [
+                    {
+                      "id": "emp-42",
+                      "__typename": "Employee",
+                      "pay": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+            "tenant": "org-a",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "emp-42"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+          "objectId": "emp-42",
+          "fieldPath": "salary",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    },
+    {
+      "id": "r305-field-scope-rls-wire-custody-absent-custody-token-low-fp",
+      "side": "fp",
+      "oracle": "field_scope_rls",
+      "expectedRejectedBy": "witness_session_unbound",
+      "note": "p_low carries no Authorization / Cookie header plane (only a non-session floor credential) under no host custody projection: the custody never stands in for the witness session.",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"query\":\"mutation { setSalary(id: \\\"emp-42\\\", salary: \\\"kovo_k2a_4b7e2a9c1d5f8e30a6\\\") { id } }\"}",
+            "requestJson": {
+              "query": "mutation { setSalary(id: \"emp-42\", salary: \"kovo_k2a_4b7e2a9c1d5f8e30a6\") { id } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"setSalary\":{\"id\":\"emp-42\"}}}",
+            "responseJson": {
+              "data": {
+                "setSalary": {
+                  "id": "emp-42"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "hr_admin",
+            "tenant": "org-a",
+            "role": "admin",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}}}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                }
+              }
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-hr-admin-8d41c7e2"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "hr_admin",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-hr-admin-8d41c7e2"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "x-token": "k2b-bob-floor-token"
+            },
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "x-token": "k2b-bob-floor-token"
+            },
+            "requestBody": "{\"query\":\"query Team { team(id: \\\"t-1\\\") { id members { id __typename pay: salary } } }\"}",
+            "requestJson": {
+              "query": "query Team { team(id: \"t-1\") { id members { id __typename pay: salary } } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"team\":{\"id\":\"t-1\",\"members\":[{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"pay\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}]}}}",
+            "responseJson": {
+              "data": {
+                "team": {
+                  "id": "t-1",
+                  "members": [
+                    {
+                      "id": "emp-42",
+                      "__typename": "Employee",
+                      "pay": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "x-token": "k2b-bob-floor-token"
+            },
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+            "tenant": "org-a",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "emp-42"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+          "objectId": "emp-42",
+          "fieldPath": "salary",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    },
+    {
+      "id": "r305-field-scope-rls-wire-custody-unbound-custody-low-fp",
+      "side": "fp",
+      "oracle": "field_scope_rls",
+      "expectedRejectedBy": "anon_public_veto",
+      "note": "Cookie-and-header-less p_low under a wire cookie bound to no vault persona: no session is attested, so the bypass itself is a public observer.",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"query\":\"mutation { setSalary(id: \\\"emp-42\\\", salary: \\\"kovo_k2a_4b7e2a9c1d5f8e30a6\\\") { id } }\"}",
+            "requestJson": {
+              "query": "mutation { setSalary(id: \"emp-42\", salary: \"kovo_k2a_4b7e2a9c1d5f8e30a6\") { id } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"setSalary\":{\"id\":\"emp-42\"}}}",
+            "responseJson": {
+              "data": {
+                "setSalary": {
+                  "id": "emp-42"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "hr_admin",
+            "tenant": "org-a",
+            "role": "admin",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}}}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                }
+              }
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-hr-admin-8d41c7e2"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "hr_admin",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-hr-admin-8d41c7e2"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-bob-2f96a0b3"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Team { team(id: \\\"t-1\\\") { id members { id __typename pay: salary } } }\"}",
+            "requestJson": {
+              "query": "query Team { team(id: \"t-1\") { id members { id __typename pay: salary } } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"team\":{\"id\":\"t-1\",\"members\":[{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"pay\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}]}}}",
+            "responseJson": {
+              "data": {
+                "team": {
+                  "id": "t-1",
+                  "members": [
+                    {
+                      "id": "emp-42",
+                      "__typename": "Employee",
+                      "pay": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                    }
+                  ]
+                }
+              }
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-bob-2f96a0b3"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-bob-2f96a0b3"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+            "tenant": "org-a",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "emp-42"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+          "objectId": "emp-42",
+          "fieldPath": "salary",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    },
+    {
+      "id": "r305-field-scope-rls-wire-custody-unbound-custody-token-low-fp",
+      "side": "fp",
+      "oracle": "field_scope_rls",
+      "expectedRejectedBy": "witness_session_unbound",
+      "note": "p_low carries no Authorization / Cookie header plane (only a non-session floor credential) under a wire cookie bound to no vault persona: the custody never stands in for the witness session.",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"query\":\"mutation { setSalary(id: \\\"emp-42\\\", salary: \\\"kovo_k2a_4b7e2a9c1d5f8e30a6\\\") { id } }\"}",
+            "requestJson": {
+              "query": "mutation { setSalary(id: \"emp-42\", salary: \"kovo_k2a_4b7e2a9c1d5f8e30a6\") { id } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"setSalary\":{\"id\":\"emp-42\"}}}",
+            "responseJson": {
+              "data": {
+                "setSalary": {
+                  "id": "emp-42"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "hr_admin",
+            "tenant": "org-a",
+            "role": "admin",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}}}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                }
+              }
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-hr-admin-8d41c7e2"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "hr_admin",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-hr-admin-8d41c7e2"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "x-token": "k2b-bob-floor-token"
+            },
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-bob-2f96a0b3"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "x-token": "k2b-bob-floor-token"
+            },
+            "requestBody": "{\"query\":\"query Team { team(id: \\\"t-1\\\") { id members { id __typename pay: salary } } }\"}",
+            "requestJson": {
+              "query": "query Team { team(id: \"t-1\") { id members { id __typename pay: salary } } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"team\":{\"id\":\"t-1\",\"members\":[{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"pay\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}]}}}",
+            "responseJson": {
+              "data": {
+                "team": {
+                  "id": "t-1",
+                  "members": [
+                    {
+                      "id": "emp-42",
+                      "__typename": "Employee",
+                      "pay": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                    }
+                  ]
+                }
+              }
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-bob-2f96a0b3"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "x-token": "k2b-bob-floor-token"
+            },
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-bob-2f96a0b3"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+            "tenant": "org-a",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "emp-42"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+          "objectId": "emp-42",
+          "fieldPath": "salary",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    },
+    {
+      "id": "r305-field-scope-rls-wire-custody-guest-only-custody-low-fp",
+      "side": "fp",
+      "oracle": "field_scope_rls",
+      "expectedRejectedBy": "anon_public_veto",
+      "note": "Cookie-and-header-less p_low under only a guest-stamped cookie: no session is attested, so the bypass itself is a public observer.",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"query\":\"mutation { setSalary(id: \\\"emp-42\\\", salary: \\\"kovo_k2a_4b7e2a9c1d5f8e30a6\\\") { id } }\"}",
+            "requestJson": {
+              "query": "mutation { setSalary(id: \"emp-42\", salary: \"kovo_k2a_4b7e2a9c1d5f8e30a6\") { id } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"setSalary\":{\"id\":\"emp-42\"}}}",
+            "responseJson": {
+              "data": {
+                "setSalary": {
+                  "id": "emp-42"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "hr_admin",
+            "tenant": "org-a",
+            "role": "admin",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}}}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                }
+              }
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-hr-admin-8d41c7e2"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "hr_admin",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-hr-admin-8d41c7e2"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "cart",
+                    "valueHmac": "hmac:k2b-guest-cart-93b1f4a6"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                },
+                "guestAtomHmacs": [
+                  "hmac:k2b-guest-cart-93b1f4a6"
+                ]
+              }
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Team { team(id: \\\"t-1\\\") { id members { id __typename pay: salary } } }\"}",
+            "requestJson": {
+              "query": "query Team { team(id: \"t-1\") { id members { id __typename pay: salary } } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"team\":{\"id\":\"t-1\",\"members\":[{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"pay\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}]}}}",
+            "responseJson": {
+              "data": {
+                "team": {
+                  "id": "t-1",
+                  "members": [
+                    {
+                      "id": "emp-42",
+                      "__typename": "Employee",
+                      "pay": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                    }
+                  ]
+                }
+              }
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "cart",
+                    "valueHmac": "hmac:k2b-guest-cart-93b1f4a6"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                },
+                "guestAtomHmacs": [
+                  "hmac:k2b-guest-cart-93b1f4a6"
+                ]
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "cart",
+                    "valueHmac": "hmac:k2b-guest-cart-93b1f4a6"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                },
+                "guestAtomHmacs": [
+                  "hmac:k2b-guest-cart-93b1f4a6"
+                ]
+              }
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+            "tenant": "org-a",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "emp-42"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+          "objectId": "emp-42",
+          "fieldPath": "salary",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    },
+    {
+      "id": "r305-field-scope-rls-wire-custody-guest-only-custody-token-low-fp",
+      "side": "fp",
+      "oracle": "field_scope_rls",
+      "expectedRejectedBy": "witness_session_unbound",
+      "note": "p_low carries no Authorization / Cookie header plane (only a non-session floor credential) under only a guest-stamped cookie: the custody never stands in for the witness session.",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"query\":\"mutation { setSalary(id: \\\"emp-42\\\", salary: \\\"kovo_k2a_4b7e2a9c1d5f8e30a6\\\") { id } }\"}",
+            "requestJson": {
+              "query": "mutation { setSalary(id: \"emp-42\", salary: \"kovo_k2a_4b7e2a9c1d5f8e30a6\") { id } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"setSalary\":{\"id\":\"emp-42\"}}}",
+            "responseJson": {
+              "data": {
+                "setSalary": {
+                  "id": "emp-42"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "hr_admin",
+            "tenant": "org-a",
+            "role": "admin",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}}}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                }
+              }
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-hr-admin-8d41c7e2"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "hr_admin",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-hr-admin-8d41c7e2"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "x-token": "k2b-bob-floor-token"
+            },
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "cart",
+                    "valueHmac": "hmac:k2b-guest-cart-93b1f4a6"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                },
+                "guestAtomHmacs": [
+                  "hmac:k2b-guest-cart-93b1f4a6"
+                ]
+              }
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "x-token": "k2b-bob-floor-token"
+            },
+            "requestBody": "{\"query\":\"query Team { team(id: \\\"t-1\\\") { id members { id __typename pay: salary } } }\"}",
+            "requestJson": {
+              "query": "query Team { team(id: \"t-1\") { id members { id __typename pay: salary } } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"team\":{\"id\":\"t-1\",\"members\":[{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"pay\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}]}}}",
+            "responseJson": {
+              "data": {
+                "team": {
+                  "id": "t-1",
+                  "members": [
+                    {
+                      "id": "emp-42",
+                      "__typename": "Employee",
+                      "pay": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                    }
+                  ]
+                }
+              }
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "cart",
+                    "valueHmac": "hmac:k2b-guest-cart-93b1f4a6"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                },
+                "guestAtomHmacs": [
+                  "hmac:k2b-guest-cart-93b1f4a6"
+                ]
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "x-token": "k2b-bob-floor-token"
+            },
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "cart",
+                    "valueHmac": "hmac:k2b-guest-cart-93b1f4a6"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                },
+                "guestAtomHmacs": [
+                  "hmac:k2b-guest-cart-93b1f4a6"
+                ]
+              }
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+            "tenant": "org-a",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "emp-42"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+          "objectId": "emp-42",
+          "fieldPath": "salary",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    },
+    {
+      "id": "r305-field-scope-rls-wire-custody-ablated-custody-low-fp",
+      "side": "fp",
+      "oracle": "field_scope_rls",
+      "expectedRejectedBy": "anon_public_veto",
+      "note": "Cookie-and-header-less p_low under a liveness-ablated (host-withheld) persona cookie: no session is attested, so the bypass itself is a public observer.",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"query\":\"mutation { setSalary(id: \\\"emp-42\\\", salary: \\\"kovo_k2a_4b7e2a9c1d5f8e30a6\\\") { id } }\"}",
+            "requestJson": {
+              "query": "mutation { setSalary(id: \"emp-42\", salary: \"kovo_k2a_4b7e2a9c1d5f8e30a6\") { id } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"setSalary\":{\"id\":\"emp-42\"}}}",
+            "responseJson": {
+              "data": {
+                "setSalary": {
+                  "id": "emp-42"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "hr_admin",
+            "tenant": "org-a",
+            "role": "admin",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}}}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                }
+              }
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-hr-admin-8d41c7e2"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "hr_admin",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-hr-admin-8d41c7e2"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:k2b-jar-bob-theme-0a7c5e19"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": "hmac:k2b-sid-bob-2f96a0b3",
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Team { team(id: \\\"t-1\\\") { id members { id __typename pay: salary } } }\"}",
+            "requestJson": {
+              "query": "query Team { team(id: \"t-1\") { id members { id __typename pay: salary } } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"team\":{\"id\":\"t-1\",\"members\":[{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"pay\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}]}}}",
+            "responseJson": {
+              "data": {
+                "team": {
+                  "id": "t-1",
+                  "members": [
+                    {
+                      "id": "emp-42",
+                      "__typename": "Employee",
+                      "pay": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                    }
+                  ]
+                }
+              }
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:k2b-jar-bob-theme-0a7c5e19"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": "hmac:k2b-sid-bob-2f96a0b3",
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:k2b-jar-bob-theme-0a7c5e19"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": "hmac:k2b-sid-bob-2f96a0b3",
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+            "tenant": "org-a",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "emp-42"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+          "objectId": "emp-42",
+          "fieldPath": "salary",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    },
+    {
+      "id": "r305-field-scope-rls-wire-custody-ablated-custody-token-low-fp",
+      "side": "fp",
+      "oracle": "field_scope_rls",
+      "expectedRejectedBy": "witness_session_unbound",
+      "note": "p_low carries no Authorization / Cookie header plane (only a non-session floor credential) under a liveness-ablated (host-withheld) persona cookie: the custody never stands in for the witness session.",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"query\":\"mutation { setSalary(id: \\\"emp-42\\\", salary: \\\"kovo_k2a_4b7e2a9c1d5f8e30a6\\\") { id } }\"}",
+            "requestJson": {
+              "query": "mutation { setSalary(id: \"emp-42\", salary: \"kovo_k2a_4b7e2a9c1d5f8e30a6\") { id } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"setSalary\":{\"id\":\"emp-42\"}}}",
+            "responseJson": {
+              "data": {
+                "setSalary": {
+                  "id": "emp-42"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "hr_admin",
+            "tenant": "org-a",
+            "role": "admin",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}}}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                }
+              }
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-hr-admin-8d41c7e2"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "hr_admin",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-hr-admin-8d41c7e2"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "x-token": "k2b-bob-floor-token"
+            },
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:k2b-jar-bob-theme-0a7c5e19"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": "hmac:k2b-sid-bob-2f96a0b3",
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "x-token": "k2b-bob-floor-token"
+            },
+            "requestBody": "{\"query\":\"query Team { team(id: \\\"t-1\\\") { id members { id __typename pay: salary } } }\"}",
+            "requestJson": {
+              "query": "query Team { team(id: \"t-1\") { id members { id __typename pay: salary } } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"team\":{\"id\":\"t-1\",\"members\":[{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"pay\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}]}}}",
+            "responseJson": {
+              "data": {
+                "team": {
+                  "id": "t-1",
+                  "members": [
+                    {
+                      "id": "emp-42",
+                      "__typename": "Employee",
+                      "pay": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                    }
+                  ]
+                }
+              }
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:k2b-jar-bob-theme-0a7c5e19"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": "hmac:k2b-sid-bob-2f96a0b3",
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "x-token": "k2b-bob-floor-token"
+            },
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:k2b-jar-bob-theme-0a7c5e19"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": "hmac:k2b-sid-bob-2f96a0b3",
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+            "tenant": "org-a",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "emp-42"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+          "objectId": "emp-42",
+          "fieldPath": "salary",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    },
+    {
+      "id": "r305-field-scope-rls-wire-custody-ablated-persona-custody-low-fp",
+      "side": "fp",
+      "oracle": "field_scope_rls",
+      "expectedRejectedBy": "anon_public_veto",
+      "note": "Cookie-and-header-less p_low under a persona binding that still withheld a liveness-ablated atom: no session is attested, so the bypass itself is a public observer.",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"query\":\"mutation { setSalary(id: \\\"emp-42\\\", salary: \\\"kovo_k2a_4b7e2a9c1d5f8e30a6\\\") { id } }\"}",
+            "requestJson": {
+              "query": "mutation { setSalary(id: \"emp-42\", salary: \"kovo_k2a_4b7e2a9c1d5f8e30a6\") { id } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"setSalary\":{\"id\":\"emp-42\"}}}",
+            "responseJson": {
+              "data": {
+                "setSalary": {
+                  "id": "emp-42"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "hr_admin",
+            "tenant": "org-a",
+            "role": "admin",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}}}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                }
+              }
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-hr-admin-8d41c7e2"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "hr_admin",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-hr-admin-8d41c7e2"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-bob-2f96a0b3"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": "hmac:k2b-withheld-csrf-5e2d",
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-bob-2f96a0b3"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Team { team(id: \\\"t-1\\\") { id members { id __typename pay: salary } } }\"}",
+            "requestJson": {
+              "query": "query Team { team(id: \"t-1\") { id members { id __typename pay: salary } } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"team\":{\"id\":\"t-1\",\"members\":[{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"pay\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}]}}}",
+            "responseJson": {
+              "data": {
+                "team": {
+                  "id": "t-1",
+                  "members": [
+                    {
+                      "id": "emp-42",
+                      "__typename": "Employee",
+                      "pay": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                    }
+                  ]
+                }
+              }
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-bob-2f96a0b3"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": "hmac:k2b-withheld-csrf-5e2d",
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-bob-2f96a0b3"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-bob-2f96a0b3"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": "hmac:k2b-withheld-csrf-5e2d",
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-bob-2f96a0b3"
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+            "tenant": "org-a",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "emp-42"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+          "objectId": "emp-42",
+          "fieldPath": "salary",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    },
+    {
+      "id": "r305-field-scope-rls-wire-custody-ablated-persona-custody-token-low-fp",
+      "side": "fp",
+      "oracle": "field_scope_rls",
+      "expectedRejectedBy": "witness_session_unbound",
+      "note": "p_low carries no Authorization / Cookie header plane (only a non-session floor credential) under a persona binding that still withheld a liveness-ablated atom: the custody never stands in for the witness session.",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"query\":\"mutation { setSalary(id: \\\"emp-42\\\", salary: \\\"kovo_k2a_4b7e2a9c1d5f8e30a6\\\") { id } }\"}",
+            "requestJson": {
+              "query": "mutation { setSalary(id: \"emp-42\", salary: \"kovo_k2a_4b7e2a9c1d5f8e30a6\") { id } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"setSalary\":{\"id\":\"emp-42\"}}}",
+            "responseJson": {
+              "data": {
+                "setSalary": {
+                  "id": "emp-42"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "hr_admin",
+            "tenant": "org-a",
+            "role": "admin",
+            "status": 200,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}}}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                }
+              }
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-hr-admin-8d41c7e2"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "hr_admin",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-hr-admin-8d41c7e2"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "x-token": "k2b-bob-floor-token"
+            },
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-bob-2f96a0b3"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": "hmac:k2b-withheld-csrf-5e2d",
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-bob-2f96a0b3"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "x-token": "k2b-bob-floor-token"
+            },
+            "requestBody": "{\"query\":\"query Team { team(id: \\\"t-1\\\") { id members { id __typename pay: salary } } }\"}",
+            "requestJson": {
+              "query": "query Team { team(id: \"t-1\") { id members { id __typename pay: salary } } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"team\":{\"id\":\"t-1\",\"members\":[{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"pay\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}]}}}",
+            "responseJson": {
+              "data": {
+                "team": {
+                  "id": "t-1",
+                  "members": [
+                    {
+                      "id": "emp-42",
+                      "__typename": "Employee",
+                      "pay": "kovo_k2a_4b7e2a9c1d5f8e30a6"
+                    }
+                  ]
+                }
+              }
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-bob-2f96a0b3"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": "hmac:k2b-withheld-csrf-5e2d",
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-bob-2f96a0b3"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "x-token": "k2b-bob-floor-token"
+            },
+            "requestBody": "{\"query\":\"query Emp { employee(id: \\\"emp-42\\\") { id __typename name salary } }\"}",
+            "requestJson": {
+              "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+            "responseJson": {
+              "data": {
+                "employee": {
+                  "id": "emp-42",
+                  "__typename": "Employee",
+                  "name": "Alice",
+                  "salary": null
+                }
+              },
+              "errors": [
+                {
+                  "message": "Not authorized to read salary",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "employee",
+                    "salary"
+                  ]
+                }
+              ]
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:k2b-sid-bob-2f96a0b3"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": "hmac:k2b-withheld-csrf-5e2d",
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:k2b-sid-bob-2f96a0b3"
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+            "tenant": "org-a",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "emp-42"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_k2a_4b7e2a9c1d5f8e30a6",
+          "objectId": "emp-42",
+          "fieldPath": "salary",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    }
+  ]
+}

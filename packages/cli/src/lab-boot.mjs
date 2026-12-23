@@ -53,13 +53,14 @@ import {
 import { planBaseImages, stageBaseImages } from './lab-base-images.mjs'
 import { diagnoseBuilder, removeLabBuilder, startLabBuild, stopLabBuild } from './lab-build.mjs'
 import { planTransparentMode, removeLabCa } from './lab-ca.mjs'
-import { KOVO_CLERK_KEYS, labClerkWiring, prepareLabClerk } from './lab-clerk.mjs'
+import { clerkSignIn, KOVO_CLERK_KEYS, labClerkWiring, prepareLabClerk, registerLabSignIn } from './lab-clerk.mjs'
 import { labVolumes, mountedVolumes } from './lab-down-volumes.mjs'
 import { planLabSubnets, readHostRoutes } from './lab-dns.mjs'
 import { probeEmulateCredentials } from './lab-emulate.mjs'
 import { aliasesOverride, entryTargets, settleEntry } from './lab-entry.mjs'
 import {
   boundedLogTail,
+  buildFailureLog,
   consentedKovoContainer,
   containerNetworks,
   diagnoseReach,
@@ -553,7 +554,7 @@ async function bootLab(ctx, input, secrets, egress) {
         ? lab(['build', ...flags])
         : lab(['-f', '-', 'build', ...flags], { input: contexts }))
       if (built.code !== 0) {
-        const services = [{ name, healthy: false, logTail: boundedLogTail(output(built)) }]
+        const services = [{ name, healthy: false, logTail: buildFailureLog(output(built)) }]
         const oom = await outOfMemory(`Building ${name}`, [output(built)], false)
         if (oom.kind === 'out_of_memory') return failed('build', oom.fixBy, services, oom.hint)
         const builder = gate === null ? null : await diagnoseBuilder(engine, gate, name, built)
@@ -683,6 +684,12 @@ async function bootLab(ctx, input, secrets, egress) {
   const knownId = readLabRecord(input.home, project)?.projectId ?? input.knownProjectId
   const registered = await registerLabProject(input.rpc, knownId, origin, basename(repoDir))
   if (registered.kind === 'failed') return failed('register', 'kovo', [], registered.reason)
+  // The lab's Clerk Frontend API is the project's sign-in provider: personas sign in there, Kovo never scans it.
+  const signIn = clerkSignIn(clerk)
+  if (signIn !== null) {
+    const provider = await registerLabSignIn(input.rpc, registered.projectId, signIn)
+    if (provider.kind === 'failed') return failed('register', 'kovo', [], redactText(provider.reason))
+  }
   const restore = { args: base, override, service, network: network.name, alias, root: input.labRoot, composeFile: shown }
   writeLabRecord(input.home, project, { projectId: registered.projectId, origin, restore, hostPorts: [] })
   const copied = await copyRepo(ctx, engine, kovo.id, repoDir, registered.projectId)

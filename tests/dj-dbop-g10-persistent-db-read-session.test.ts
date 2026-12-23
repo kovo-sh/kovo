@@ -154,14 +154,16 @@ describe('G10 persistent read session', () => {
       },
       { engine: 'sqlite', container: 'app-c', file: '/data/app.db' },
     ]
+    const bin = (conn: DbConnection): string =>
+      conn.engine === 'postgres' ? 'psql' : conn.engine === 'sqlite' ? 'sqlite3' : conn.engine
     for (const conn of conns) {
-      const argv = persistentReadArgv(conn)
+      const argv = persistentReadArgv(conn, bin(conn))
       assert.equal(assertSandboxRuleArgv(argv, 'lab'), 'exec')
       assert.deepEqual(argv.slice(0, 2), ['exec', '-i'])
     }
-    assert.ok(persistentReadArgv(conns[4]!).includes('-readonly'))
-    assert.ok(persistentReadArgv(conns[0]!).includes('PGPASSWORD=pw'))
-    assert.ok(persistentReadArgv(conns[2]!).includes('MYSQL_PWD=p'))
+    assert.ok(persistentReadArgv(conns[4]!, bin(conns[4]!)).includes('-readonly'))
+    assert.ok(persistentReadArgv(conns[0]!, bin(conns[0]!)).includes('PGPASSWORD=pw'))
+    assert.ok(persistentReadArgv(conns[2]!, bin(conns[2]!)).includes('MYSQL_PWD=p'))
     assert.equal(persistentReadFrame('postgres', 'SELECT 1;  ', 'S'), 'SELECT 1\n;\n\\echo S\n')
     assert.equal(
       persistentReadFrame('mysql', 'SELECT 1 -- c', 'S'),

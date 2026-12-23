@@ -58,6 +58,30 @@ export function boundedLogTail(text) {
   return lines.slice(-LAB_BOOT_LOG_TAIL_LINES).map(line => redactText(line))
 }
 
+/**
+ * A failed `compose build` log: the first {@link LAB_BOOT_LOG_TAIL_LINES} lines of the failing BuildKit step (plain
+ * progress numbers every line of a step `#<n> `, and the step that failed prints `#<n> ERROR: `), where the app's first
+ * build error usually is, then the last {@link LAB_BOOT_LOG_TAIL_LINES} lines, with a line saying how many were left
+ * out between them. Without a failing step (or when the tail already holds its first lines) it is the plain tail.
+ * @param {unknown} text @returns {string[]}
+ */
+export function buildFailureLog(text) {
+  const lines = String(text ?? '')
+    .replace(ANSI_ESCAPES, '')
+    .split(/\r?\n|\r/)
+    .filter(line => line.trim() !== '')
+  const tailStart = Math.max(0, lines.length - LAB_BOOT_LOG_TAIL_LINES)
+  const failed = lines.map(line => /^#(\d+) ERROR: /.exec(line)?.[1]).find(step => step !== undefined)
+  const head = failed === undefined
+    ? []
+    : lines.flatMap((line, i) => (line.startsWith(`#${failed} `) && i < tailStart ? [i] : [])).slice(0, LAB_BOOT_LOG_TAIL_LINES)
+  const tail = lines.slice(tailStart).map(line => redactText(line))
+  if (head.length === 0) return tail
+  const skipped = tailStart - head.length
+  const gap = skipped > 0 ? [`[... ${skipped} more build log line(s) before the last ${tail.length} ...]`] : []
+  return [...head.map(i => redactText(lines[i])), ...gap, ...tail]
+}
+
 /** @param {RunResult} res */
 export const output = res => `${res.stdout ?? ''}\n${res.stderr ?? ''}`
 /** @param {RunResult} res */

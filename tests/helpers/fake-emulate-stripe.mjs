@@ -5,7 +5,14 @@
 import http from 'node:http'
 import { randomBytes } from 'node:crypto'
 
-const id = prefix => `${prefix}_${randomBytes(8).toString('hex')}`
+/**
+ * An id as Emulate 0.15.0 mints one (`<prefix>_` + 12 random bytes as base64url, 16 characters), always with a `-` in
+ * it, so every test meets the shape the layer has to translate (`cus_m5mErUkv-u4-UqMs`).
+ */
+const id = prefix => {
+  const random = randomBytes(12).toString('base64url')
+  return `${prefix}_${random.slice(0, 7)}-${random.slice(8)}`
+}
 const nowS = () => Math.floor(Date.now() / 1000)
 
 /** Emulate's own form decoding of the fields its routes read (flat keys, `metadata[...]`, `line_items[N][...]`). */

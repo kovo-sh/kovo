@@ -24,6 +24,7 @@ import {
   providerRemoveInput,
   providerRotateKeyInput,
   providerSaveInput,
+  registerLabSignInProviderSchema,
   runCommand,
   shortText,
   updatePersona as updatePersonaSchema,
@@ -238,6 +239,10 @@ export const updatePersona = createServerFn({ method: 'POST' }).validator(update
 
 export const removePersona = createServerFn({ method: 'POST' }).validator(deletePersona)
   .handler(({ data }) => personasRpc.removePersona(actionContext(), data))
+
+/** `kovo lab boot`: the lab's sign-in identity provider, derived by the server from the vendor's publishable key. */
+export const registerLabSignInProvider = createServerFn({ method: 'POST' }).validator(registerLabSignInProviderSchema)
+  .handler(({ data }) => personasRpc.registerLabSignInProvider(actionContext(), data))
 
 export const testPersonaAuthAction = createServerFn({ method: 'POST' })
   .validator(z.object({

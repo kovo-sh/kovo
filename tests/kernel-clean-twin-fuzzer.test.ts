@@ -235,8 +235,8 @@ describe('clean-twin mutators (meta-test against mock kernels)', () => {
     ['KIS snapshot', KIS_SUBJECT],
   ] as const) {
     test(`${label}: all 16 core mutators apply and a signal-aware kernel rejects every mutant`, () => {
-      assert.equal(CLEAN_TWIN_MUTATORS.length, 16 + 11 + 22 + 4)
-      assert.equal(new Set(CLEAN_TWIN_MUTATORS.map(m => m.name)).size, 16 + 11 + 22 + 4)
+      assert.equal(CLEAN_TWIN_MUTATORS.length, 16 + 11 + 22 + 12 + 4)
+      assert.equal(new Set(CLEAN_TWIN_MUTATORS.map(m => m.name)).size, 16 + 11 + 22 + 12 + 4)
       assert.equal(CORE.length, 16)
       for (const m of CORE) {
         const r = m.mutate(subject)
@@ -840,7 +840,11 @@ describe('cleanTwinFuzzPrecheck (dispatcher pre-R3-05 hook, real spawn)', () => 
     const pass = lines.find(l => l.includes('KERNEL_CLEAN_TWIN_FUZZ_PASS job=fuzz-stream '))
     assert.match(
       pass ?? lines.join('\n'),
-      /OK fixtures=\d+ applied=\d+ skipped=\d+ fp=0 model_seeds=\d+ model_cells=1024 model_checked=\d+ .*db_frame_cells=48 db_frame_realized=\d+ known_live_p0=0 lifecycle_checked=\d+/,
+      /OK fixtures=\d+ applied=\d+ skipped=\d+ fp=0 model_seeds=\d+ model_cells=1024 model_checked=\d+ .*db_frame_cells=48 db_frame_realized=\d+ known_live_p0=0 .*lifecycle_checked=\d+/,
+    )
+    assert.match(
+      pass ?? '',
+      / db_create_seeds=[1-9]\d* db_create_arms=12 db_create_points=\d+ db_create_cells=\d+ db_create_realized=[1-9]/,
     )
     assert.doesNotMatch(pass ?? '', /property_worlds=/)
     assert.doesNotMatch(stderr, /CLEAN_TWIN_FP/)

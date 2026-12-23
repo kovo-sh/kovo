@@ -145,7 +145,7 @@ function run(twin: Twin, explorer: 'forkable' | 'unforkable' = 'forkable') {
   const universes = new Map<string, Universe>([['live', s0Clone()]])
   const forks = { checkedOut: [] as string[], disposed: [] as string[] }
   const port: LabForkPort = {
-    prewarm: async () => {},
+    prewarm: async () => ({ kind: 'ready' }),
     fork: async () => {
       const forkId = `kovo_fork_${String(forks.checkedOut.length + 1).padStart(16, '0')}`
       universes.set(forkId, s0Clone())

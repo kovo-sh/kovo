@@ -48,7 +48,11 @@ test('a vendor whose used features all work through the fake is faked silently a
       decidedBy: 'kovo',
       untested: [],
       note: 'Stripe: using Kovo fake; ask to use your test account instead',
-      routes: ['api.stripe.com -> Kovo fake Stripe'],
+      routes: [
+        'api.stripe.com -> Kovo fake Stripe',
+        'checkout.stripe.com -> Kovo fake Stripe',
+        'billing.stripe.com -> Kovo fake Stripe',
+      ],
     },
   ])
   assert.deepEqual(readManifest(repo).vendors.stripe, {
@@ -139,6 +143,8 @@ test('--use test refuses a live key and records nothing; a test key is saved to 
   })
   assert.deepEqual(manifest.externalServices, [
     { name: 'Stripe', host: 'api.stripe.com', mode: 'test' },
+    { name: 'Stripe', host: 'checkout.stripe.com', mode: 'test' },
+    { name: 'Stripe', host: 'billing.stripe.com', mode: 'test' },
   ])
 
   // Switching back to the fake closes the host again.
@@ -522,5 +528,37 @@ test('install guide: the agent fills vendors uses, relays vendor questions and n
   assert.doesNotMatch(
     guide.slice(guide.indexOf('## Build-time vendor calls')).split('\n## ')[0],
     /next build/,
+  )
+})
+
+test('a vendor question recommends test mode when the app signs in through a feature the fake lacks, from the catalog data alone', async t => {
+  const catalog = await vendors.vendorCatalog()
+  const signInGap = catalog.get('clerk').features.find(f => f.fake === 'lacks' && f.signIn).id
+  const apiGap = catalog.get('clerk').features.find(f => f.fake === 'lacks' && !f.signIn).id
+
+  const signIn = await vendors.settleLabVendors(
+    repoWith(t, { vendors: { clerk: { uses: ['users', signInGap] } } }),
+  )
+  assert.equal(signIn.kind, 'ask')
+  assert.equal(signIn.questions[0].recommended, 'test')
+  assert.match(
+    signIn.questions[0].question,
+    /Recommended: Clerk test mode \(no Clerk account or user setup needed now/,
+  )
+  assert.ok(
+    signIn.questions[0].options.some(
+      o => o.use === 'test' && o.command === 'kovo lab vendor clerk --use test',
+    ),
+  )
+
+  // A gap outside the sign-in keeps the fake recommended.
+  const api = await vendors.settleLabVendors(
+    repoWith(t, { vendors: { clerk: { uses: ['users', apiGap] } } }),
+  )
+  assert.equal(api.kind, 'ask')
+  assert.equal(api.questions[0].recommended, 'fake')
+  assert.match(
+    api.questions[0].question,
+    /Recommended: the fake, which makes no real Clerk calls\.$/,
   )
 })

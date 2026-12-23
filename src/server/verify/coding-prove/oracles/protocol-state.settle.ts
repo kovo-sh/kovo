@@ -57,6 +57,7 @@ import { variant as csrfBypass } from './protocol-state/csrf-contract.variant.ts
 import { variant as forcedSessionInvalidation } from './protocol-state/forced-session-invalidation.variant.ts'
 import { variant as jwtOauthBypass } from './protocol-state/jwt-oauth-contract.variant.ts'
 import { variant as mixedOpRace } from './protocol-state/mixed-op-race.variant.ts'
+import { variant as prerequisiteOmission } from './protocol-state/prerequisite-omission.variant.ts'
 import { variant as serialTwinRace } from './protocol-state/serial-twin-race.variant.ts'
 import { variant as stepUpBypass } from './protocol-state/step-up-contract.variant.ts'
 
@@ -70,6 +71,7 @@ const VARIANTS: Readonly<Record<ProtocolSubOracle, ProtocolVariant>> = {
   step_up_bypass: stepUpBypass,
   forced_session_invalidation: forcedSessionInvalidation,
   credential_redemption: credentialRedemption,
+  prerequisite_omission: prerequisiteOmission,
 }
 
 /** The sub-oracle's arm choreography, rendered from its registry contract (roles in order, mints, params). */

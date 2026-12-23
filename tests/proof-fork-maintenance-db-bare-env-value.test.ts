@@ -25,7 +25,7 @@ import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
-import { expandPostgresSiblingDatabases } from '../src/server/runtime/lab/lab-db-postgres-siblings.ts'
+import { expandServerSiblingDatabases } from '../src/server/runtime/lab/lab-db-server-siblings.ts'
 import {
   LabForkRouter,
   selectForkDbConnections,
@@ -152,7 +152,7 @@ async function bootedRun(
     docker,
     exec,
     discover: async (_runId, signal) => {
-      const expanded = await expandPostgresSiblingDatabases([appConn(input.user)], exec, signal)
+      const expanded = await expandServerSiblingDatabases([appConn(input.user)], exec, signal)
       assert.deepEqual(expanded.gaps, [])
       return { kind: 'discovered', conns: expanded.conns }
     },

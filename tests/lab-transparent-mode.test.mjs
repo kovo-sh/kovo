@@ -60,6 +60,8 @@ const STRIPE_ROUTE = {
   label: 'Stripe',
   composeService: 'emulate',
 }
+/** Every host the Stripe fake serves: the API, and the hosted Checkout and portal pages a session's `url` opens. */
+const STRIPE_HOSTS = ['api.stripe.com', 'checkout.stripe.com', 'billing.stripe.com']
 const GITHUB_ROUTE = {
   host: 'api.github.com',
   vendor: 'github',
@@ -519,7 +521,10 @@ test('boot: the faked vendor host resolves to the gate and reaches the fake over
   const result = await boot(f, engine)
   assert.equal(result.kind, 'ready', JSON.stringify(result))
   const stripe = result.vendors.find(v => v.vendor === 'stripe')
-  assert.deepEqual(stripe.routes, ['api.stripe.com -> Kovo fake Stripe'])
+  assert.deepEqual(
+    stripe.routes,
+    STRIPE_HOSTS.map(host => `${host} -> Kovo fake Stripe`),
+  )
   assert.deepEqual(result.vendors.find(v => v.vendor === 'github').routes, [])
   assert.deepEqual(
     result.externalServices.map(s => s.host),
@@ -529,7 +534,10 @@ test('boot: the faked vendor host resolves to the gate and reaches the fake over
 
   const override = parseOverride(overrides.at(-1))
   const config = JSON.parse(override.services['kovo-egress'].environment.KOVO_EGRESS_GATE)
-  assert.deepEqual(config.fakes, [{ name: 'api.stripe.com', host: 'emulate', port: 9443 }])
+  assert.deepEqual(
+    config.fakes,
+    STRIPE_HOSTS.map(name => ({ name, host: 'emulate', port: 9443 })),
+  )
   assert.ok(config.resolve.includes('api.stripe.com') && config.resolve.includes('api.github.com'))
   assert.ok(
     !config.allow.includes('api.stripe.com'),
@@ -585,7 +593,7 @@ test('boot: the faked vendor host resolves to the gate and reaches the fake over
   assert.equal(gateSvc.environment.NODE_EXTRA_CA_CERTS, undefined)
   const caPem = override.configs['kovo-lab-ca'].content
   const tlsFile = JSON.parse(override.configs['kovo-fake-tls-emulate'].content)
-  assert.deepEqual([tlsFile.port, tlsFile.hosts], [9443, ['api.stripe.com']])
+  assert.deepEqual([tlsFile.port, tlsFile.hosts], [9443, [...STRIPE_HOSTS].sort()])
 
   // The real gate (on loopback) with this config, and the real HTTPS front with the sidecar's TLS file.
   const layer = await layerFront(t, { ...tlsFile, port: 0 })
@@ -628,7 +636,13 @@ test('boot: the faked vendor host resolves to the gate and reaches the fake over
       body: 'stripe /v1/charges',
     },
   )
-  assert.deepEqual(layer.stripe.hits, ['/v1/customers', '/v1/charges'])
+  // A browser following a Checkout session's `url` (https://checkout.stripe.com/...) reaches the same fake.
+  assert.deepEqual(await askDns(dnsPort, 'checkout.stripe.com'), { rcode: 0, address: '127.0.0.1' })
+  assert.deepEqual(await httpsGet(tlsPort, 'checkout.stripe.com', caPem, '/checkout/cs_1'), {
+    status: 200,
+    body: 'stripe /checkout/cs_1',
+  })
+  assert.deepEqual(layer.stripe.hits, ['/v1/customers', '/v1/charges', '/checkout/cs_1'])
   // Only TLS on 443 is the fake's route: a CONNECT to another port of a faked host is refused and reported.
   assert.equal(await connectStatus(proxyPort, 'api.stripe.com:80'), 'HTTP/1.1 403 Forbidden')
   assert.deepEqual(lines.filter(l => l.kovoEgress === 'blocked').at(-1), {
@@ -710,7 +724,10 @@ test('a vendor faked by a sidecar becomes one route per host in its service file
       { service: 'github', composeService: 'emulate' },
     ],
   )
-  assert.deepEqual(routes, [STRIPE_ROUTE])
+  assert.deepEqual(
+    routes,
+    STRIPE_HOSTS.map(host => ({ ...STRIPE_ROUTE, host })),
+  )
   await assert.rejects(
     vendors.fakeVendorRoutes([report('stripe', 'fake')], []),
     /no Emulate sidecar serves/,

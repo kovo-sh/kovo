@@ -47,10 +47,14 @@ Clerk with no secret from anyone: add `--create-in-clerk` instead of a secret so
 an existing one a new password) through Clerk's Backend API with a password it makes up and keeps:
 
 ```sh
-kovo persona add --handle ada --tenant org-a --privilege admin --kind login --email ada@app-a.test --create-in-clerk --json
+kovo persona add --handle ada --tenant org-a --privilege admin --kind login --email ada@example.com --create-in-clerk --json
 ```
 
-Kovo's sign-in browser may then reach the app's Clerk Frontend API, where the Clerk widget signs in.
+Use a real-looking domain such as `example.com`: Clerk refuses `.test` addresses. Kovo signs the user up as a Clerk test
+address (`ada+clerk_test@example.com`), so when Clerk asks a new device for an email code after the password, Kovo's
+sign-in answers with Clerk's fixed development code and no email is sent. Kovo's sign-in browser may reach the app's
+Clerk Frontend API (registered by `kovo lab boot` as the persona's sign-in provider) only to sign in; it is never
+scanned and never receives other credentials.
 
 Other sign-in through a third-party provider that is not OIDC (such as GitHub OAuth) goes through Emulate (see
 https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-services.md), seeded with the same

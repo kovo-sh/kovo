@@ -24,6 +24,10 @@ import {
   type MassPremiseFields,
 } from './protocol-state-mass-premise.ts'
 import { bindEvidence, operationBindingSuffix } from '../support/evidence-binding.ts'
+import {
+  evaluatePrerequisiteOmission,
+  type PrerequisiteOmissionInput,
+} from '../support/protocol-state-prerequisite.ts'
 import { CSRF_REJECTS, csrfBrowserGate } from '../support/csrf-browser-delivery.ts'
 import {
   evaluateMixedOpRace,
@@ -65,6 +69,7 @@ export type * from './protocol-state-reauth.ts'
 export { evaluateCredentialRotation } from './protocol-state-reauth.ts'
 export { evaluateMixedOpRace, evaluateSerialTwinRace } from './protocol-state-mixed-race.ts'
 export type * from './protocol-state-mixed-race.ts'
+export type * from '../support/protocol-state-prerequisite.ts'
 
 /** C-BIND-2: controls share the probe's route; their decoded operation is bound through `bindEvidence`. */
 const controlOp = (cs: readonly ProtocolReadArm[], p: ProtocolReadArm) =>
@@ -667,6 +672,17 @@ export type ProtocolStateOracleRequest =
       readonly input: ForcedSessionInvalidationInput
     }
   | { readonly oracle: 'credential_redemption'; readonly input: CredentialRedemptionInput }
+  | { readonly oracle: 'prerequisite_omission'; readonly input: PrerequisiteInput }
+
+type PrerequisiteInput = PrerequisiteOmissionInput<ProtocolReadArm, MassPremiseFields>
+/** `prerequisite_omission` (`../support/protocol-state-prerequisite.ts`) reads this family through its typed deps. */
+const PREREQ_DEPS = {
+  H,
+  sealArms,
+  canaryReadbackDelta,
+  assessMassPremise,
+  premiseRejects: MASS_PREMISE_REJECTS,
+}
 
 const UNKNOWN_ORACLE = {
   unknown_oracle: ['declared_protocol_state_oracle', 'Unknown sub-oracle.'],
@@ -690,6 +706,8 @@ export function evaluateProtocolStateOracle(
       return evaluateForcedSessionInvalidation(req.input)
     case 'credential_redemption':
       return evaluateCredentialRedemption(req.input)
+    case 'prerequisite_omission':
+      return evaluatePrerequisiteOmission(req.input, PREREQ_DEPS)
     default:
       return H.makeFail('protocol_state', UNKNOWN_ORACLE)('unknown_oracle')
   }

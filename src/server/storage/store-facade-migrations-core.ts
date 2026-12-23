@@ -43,6 +43,7 @@ const CORE_SCHEMA_DDL = `
           default_scope TEXT NOT NULL,
           lab_config TEXT,
           sandbox_write_allowlist TEXT NOT NULL DEFAULT '[]',
+          lab_sign_in_providers TEXT NOT NULL DEFAULT '[]',
           created_at INTEGER NOT NULL
         );
 

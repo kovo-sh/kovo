@@ -128,6 +128,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S4-06 [core] Read the lab-file page before writing the lab file. «**Before writing the lab file, read** https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/lab-file.md»
 - S4-07 [core] Read the external-services page before pointing the app at any third-party service. «https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-services.md»
 - S4-08 [ref:lab-file] Read the repo's own build files to write the lab file. «Read the repo's README, Dockerfile and existing compose files to write it.»
+- S4-22 [ref:lab-file] List every env var the app reads first; placeholders for vendors set to off, in one pass. «list every environment variable the app reads» «a made-up placeholder (such as `lab-placeholder`) for every variable of a vendor set to `off`»
 - S4-09 [ref:lab-file] Relative paths are relative to `.kovo/`. «Relative paths in it are relative to `<repo>/.kovo/` (so the repo root is `..`).»
 - S4-10 [ref:lab-file] Seed with a one-shot service the app waits for; make it re-runnable. «`condition: service_completed_successfully`» «Make the seed safe to run again»
 - S4-11 [ref:lab-file] A seed that waits for the app carries the one-shot label. «`sh.kovo.one-shot: 'true'`»

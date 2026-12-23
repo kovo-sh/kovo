@@ -293,8 +293,8 @@ async function bootedHarness(t: TestContext, engineKind: Engine) {
     reaped,
     discoveries: () => discoveries,
     frozen: () => execCalls.filter(a => VACUUM_FILE(a) === live.file).length,
-    swap: (env: Record<string, string>) => {
-      template = { ...template, runArgs: { ...template.runArgs, env } }
+    swap: (patch: Partial<LabForkTemplate['runArgs']>) => {
+      template = { ...template, runArgs: { ...template.runArgs, ...patch } }
     },
   }
 }
@@ -310,7 +310,7 @@ test('booted SQLite: prewarm and fork share one S_0; the warming standby is clai
   const standby = new AbortController()
   const prewarmed = h.port.prewarm(standby.signal)
   const first = forkedOf(await h.port.fork(SIGNAL()))
-  await prewarmed
+  assert.deepEqual(await prewarmed, { kind: 'ready' }, 'the standby went to a live claimant')
   assert.equal(h.discoveries(), 1, 'one discovery for prewarm + fork')
   assert.equal(h.frozen(), 1, 'one S_0 VACUUM INTO from the live file')
   assert.equal(h.launched()[0], first.containerName, 'the fork claimed the warming standby launch')
@@ -377,7 +377,7 @@ test('booted SQLite: a template swap discards the stale standby; fork without pr
   await h.port.prewarm(new AbortController().signal)
   const [, stale] = h.launched()
   assert.ok(stale)
-  h.swap({ ...env, FEATURE: 'b' })
+  h.swap({ env: { ...env, FEATURE: 'b' } })
   const swapped = forkedOf(await h.port.fork(SIGNAL()))
   assert.notEqual(swapped.containerName, stale, 'the stale standby is never handed out')
   const run = h.calls.find(a => a[0] === 'run' && nameOf(a) === swapped.containerName)
@@ -394,9 +394,12 @@ test('booted SQLite: disposeRun mid standby launch leaks nothing and the same ru
   await until(() => h.gate.parked === 1, 'the standby launch parked')
   const disposed = h.router.disposeRun(RUN)
   assert.deepEqual(await h.port.fork(SIGNAL()), { kind: 'unavailable', reason: 'run_disposed' })
-  await h.port.prewarm(new AbortController().signal) // returns at once while disposing
+  assert.deepEqual(
+    await h.port.prewarm(new AbortController().signal), // returns at once while disposing
+    { kind: 'unavailable', reason: 'run_disposed' },
+  )
   await disposed
-  await prewarmed
+  assert.deepEqual(await prewarmed, { kind: 'unavailable', reason: 'run_disposed' })
   assert.equal(h.gate.parked, 1, 'nothing launched while disposing')
   for (const name of h.launched()) assert.ok(h.reaped(name), `${name} reaped`)
   assert.deepEqual(leftovers(h.dataDir), [], 'S_0, standby and pool forks dropped')
@@ -416,7 +419,7 @@ test('booted SQLite: disposeRun mid standby launch leaks nothing and the same ru
 
 test('booted Postgres: prewarm and fork share one server freeze; the standby is a cloned_server fork', async t => {
   const h = await bootedHarness(t, 'postgres')
-  await h.port.prewarm(new AbortController().signal)
+  assert.deepEqual(await h.port.prewarm(new AbortController().signal), { kind: 'ready' })
   assert.equal(h.pg.dumps.length, 1)
   const [standby] = h.launched()
   const fork = forkedOf(await h.port.fork(SIGNAL()))
@@ -432,6 +435,29 @@ test('booted Postgres: prewarm and fork share one server freeze; the standby is 
     [...h.pg.volumes].sort(),
     'clones + S_0 removed',
   )
+})
+
+test('booted Postgres: an unavailable standby launch resolves prewarm unavailable, never ready, and never refills', async t => {
+  const h = await bootedHarness(t, 'postgres')
+  // The live launch names the run's sinkhole but the fork bridge has none: every fork is `fork_peers_unreachable`.
+  h.swap({
+    resolver: {
+      kind: 'lab_sinkhole',
+      ip: '10.220.63.14',
+    } as LabForkTemplate['runArgs']['resolver'],
+  })
+  const unreachable = { kind: 'unavailable', reason: 'fork_peers_unreachable' } as const
+  assert.deepEqual(await h.port.prewarm(new AbortController().signal), unreachable)
+  assert.equal(h.pg.dumps.length, 1, 'S_0 froze: the standby launch itself was unavailable')
+  assert.deepEqual(h.launched(), [], 'no standby fork armed')
+  // No refill spin loop: refill stays disabled, and a re-armed prewarm answers the recorded reason with no engine call.
+  const settled = h.calls.length
+  await new Promise(resolve => setTimeout(resolve, 50))
+  assert.deepEqual(await h.port.prewarm(new AbortController().signal), unreachable)
+  assert.equal(h.calls.length, settled, 'no further engine call after the unavailable standby')
+  assert.equal(h.discoveries(), 1)
+  await h.router.disposeRun(RUN)
+  assert.deepEqual([...h.pg.removedVolumes].sort(), [...h.pg.volumes].sort(), 'S_0 removed')
 })
 
 test('pool: teardown racing an in-flight S_0 VACUUM INTO waits for it, then removes S_0', async t => {

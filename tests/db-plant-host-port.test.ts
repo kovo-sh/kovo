@@ -257,6 +257,11 @@ function scriptedServerExecutor(
   return {
     async run(argv) {
       assertSandboxRuleArgv(argv, 'lab')
+      // The MySQL-family client ladder's presence probe: this container ships its engine's own client.
+      if (argv.at(-1) === '--version') {
+        if (argv.at(-2) !== engine) throw new Error(`${argv.at(-2)}: not found`)
+        return `${engine} Ver 15.1\n`
+      }
       argvLog.push([...argv])
       const sql = argv.at(-1)!.replace(/^--(command|execute)=/, '')
       if (/pg_policies/.test(sql)) return JSON.stringify(CATALOG.rowPolicies)
