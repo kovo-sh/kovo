@@ -294,9 +294,11 @@ export function startTier2JudgedPass(
   if (session.repoDir === null) return skip('no_mounted_repo')
   if (intake.kind !== 'pinned') return skip('repo_unpinned')
   const budget = resolveTier2JudgedBudget({ runWorkload: session.routes.length })
-  const open = session.graph.storage.listVerificationLeadsForRun(session.run.id, {
-    disposition: 'open',
-  })
+  // Every lead the operator has not dismissed: an operator Re-verify (`reverify_requested`) asks for MORE scrutiny, so
+  // it must never starve the lead out of Defense-Attorney corroboration (repeat upserts keep the disposition).
+  const open = session.graph.storage
+    .listVerificationLeadsForRun(session.run.id)
+    .filter(l => l.operatorDisposition !== 'dismissed')
   // Sealed-capsule leads first; an `explore_unproved` lead (no capsule) is argued over its cited raw wire rows
   // (`judged-lead-snapshots.ts`) and must still pass the host wire gate before any attorney call.
   const judgeable = [
