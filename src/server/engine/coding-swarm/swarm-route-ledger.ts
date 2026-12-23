@@ -52,7 +52,7 @@ import {
   type MountPrefixEvidence,
 } from './route-mount-prefix.ts'
 import { RoundRepeats } from './route-ledger-repeats.ts'
-import { type RouteHop, RoutePriorIndex } from './swarm-hop-tap.ts'
+import { hopFactsOf, type RouteHop, RoutePriorIndex } from './swarm-hop-tap.ts'
 import { isLiveWriteFoothold, wireRetiresRoute } from './route-write-siblings.ts'
 import { methodClassFamilyOf, observedReadOnlyIdRoutesOf } from './route-write-siblings.ts'
 import { unsentWriteSiblingsOf } from './route-write-siblings.ts'
@@ -729,13 +729,6 @@ export class SwarmRouteLedger {
     return { kind, method: entry.method, pathTemplate: entry.pathTemplate, sightings }
   }
 }
-
-/** A ledger line's tapped hop facts (all `null`: the exchange crossed no tapped broker send). */
-const hopFactsOf = (hop: RouteHop | undefined) => ({
-  origin: hop?.origin ?? null,
-  fork: hop === undefined ? null : hop.fork.kind === 'fork' ? hop.fork.forkId : 'canonical',
-  opId: hop?.opId ?? null,
-})
 
 /** `persona:auth|unauth status worker:round ex=<id>`: one sighting with its attested auth tag. */
 function renderSighting(s: RouteSighting): string {

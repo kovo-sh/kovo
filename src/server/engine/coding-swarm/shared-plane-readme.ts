@@ -125,7 +125,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
   {
     path: S('route-ledger.jsonl'),
     writer: 'every explore round of every worker, one appended line per exchange',
-    schema: '{workerId, roundId, method, pathTemplate, persona, status, bytes, bodyDigest, origin, fork, opId}',
+    schema:
+      '{workerId, roundId, method, pathTemplate, persona, status, bytes, bodyDigest, origin, fork, opId}',
     oneLiner: `jq -r '[.method, .pathTemplate, .persona, .status] | @tsv' ${S('route-ledger.jsonl')} | sort -u`,
   },
   {

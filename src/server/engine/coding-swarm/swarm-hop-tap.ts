@@ -189,6 +189,13 @@ function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | n
   }
 }
 
+/** A ledger line's tapped hop facts (all `null`: the exchange crossed no tapped broker send). */
+export const hopFactsOf = (hop: RouteHop | undefined) => ({
+  origin: hop?.origin ?? null,
+  fork: hop === undefined ? null : hop.fork.kind === 'fork' ? hop.fork.forkId : 'canonical',
+  opId: hop?.opId ?? null,
+})
+
 /** What one explore round's claimed hops say: each exchange's hop, and what the run drew on those operations before. */
 export interface RoundHops {
   readonly byExchange: ReadonlyMap<string, RouteHop>

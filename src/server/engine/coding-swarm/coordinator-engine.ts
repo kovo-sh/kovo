@@ -307,9 +307,8 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
           const rejected = rejectedProveOf(input, outcome, disposition, workerId)
           if (rejected !== null) ctx.receiptCapsules.recordReject(rejected)
         })
-        projections.run('route_ledger', undefined, () => {
-          routeLedger.settleProve(disposition) // run-wide `settledOps`
-        })
+        // Run-wide `settledOps`; the round's hops were sighted off the wire by the hop tap.
+        projections.run('route_ledger', undefined, () => routeLedger.settleProve(disposition))
         projections.run('refused_writes', undefined, () => ctx.refusedWrites.settleProveHops(hops))
         projections.run('reject_tally', undefined, () => {
           thrash.settle(disposition)
@@ -703,7 +702,14 @@ async function runCodingSwarmCoordinator(
     else if (!gate.open()) counter('agentic.skipped_stopped')
     else {
       const shared = { srt, cfg, llm, board, ledger, gate, failures, floorSummary, counter, now }
-      const live = { routeLedger, liveness: liveness.monitor, factMirror, receiptCapsules, seed, refusedWrites }
+      const live = {
+        routeLedger,
+        liveness: liveness.monitor,
+        factMirror,
+        receiptCapsules,
+        seed,
+        refusedWrites,
+      }
       agentic = await runAgentic({ ...shared, ...live, provesRun, coverageFacts, settlement })
     }
     await seed

@@ -133,7 +133,11 @@ describe('(a) pre-ledger scrub and host-probe filter', () => {
       null,
     )
     assert.deepEqual(counted, ['route_ledger.unaligned_hop_route'])
-    assert.equal(tapHop({ ...spanning, round: 0 })?.wireRoute, '/:id', 'explore: never the raw path')
+    assert.equal(
+      tapHop({ ...spanning, round: 0 })?.wireRoute,
+      '/:id',
+      'explore: never the raw path',
+    )
     // No stamp: a handshake / warm-up / decoy leg. No agent caller: a round the host itself started.
     assert.equal(tapHop({ ...base, req: { routeStamp: undefined } as never }), null)
     assert.equal(tapHop({ ...base, req: { caller: { kind: 'run_session' } } }), null)
