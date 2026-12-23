@@ -251,6 +251,12 @@ const CAP_CARRIER_WIRE = {
   callerAuthHeaderNames: ['authorization'],
   vaultHeaderNames: [],
 } as unknown as NonNullable<HostTranscriptEntry['wireCredentialProvenance']>
+/**
+ * P0 340b0e03a0: only a header carrying a value the host recorded injecting sheds as the capability carrier
+ * (`injected`); the broker's caller-auth name alone (`caller_set`) attests who set the header, never what it carries.
+ */
+const CAP_CARRIER_DIGEST = sha256Hex('member-a')
+type CarrierAttestation = 'injected' | 'caller_set'
 /** c60-81a80963da: per-exchange recorded request headers (`null` = unrecorded header plane). */
 type HeaderOverrides = Readonly<Record<string, Readonly<Record<string, string>> | null>>
 /** `capability`: the terminal probe and its Mode-A replay are persona-less, principal = the consumed capability. */
@@ -258,9 +264,10 @@ function modeB(
   replayCode: string,
   headers: HeaderOverrides = {},
   principal: 'persona' | 'capability' = 'persona',
+  carrier: CarrierAttestation = 'injected',
 ) {
-  // Route-keyed P1: a capability probe's pre-chain control is persona-less too; the probe's sealed wire provenance
-  // attests its `authorization` capability carrier (the one credential its control may shed).
+  // Route-keyed P1: a capability probe's pre-chain control is persona-less too; the host's injection record attests its
+  // `authorization` capability carrier (the one credential its control may shed; P0 340b0e03a0).
   const capabilityPrincipal = (e: HostTranscriptEntry): HostTranscriptEntry =>
     principal !== 'capability'
       ? e
@@ -270,6 +277,7 @@ function modeB(
             actorPersona: undefined,
             consumedCapabilities: [CAP],
             wireCredentialProvenance: CAP_CARRIER_WIRE,
+            ...(carrier === 'injected' ? { injectedRequestDigests: [CAP_CARRIER_DIGEST] } : {}),
           }
         : e.exchangeId === 'pre_ctl'
           ? { ...e, actorPersona: undefined }
@@ -486,6 +494,30 @@ test('pre-chain principal: a capability probe is denied without only its atteste
   )
   assert.doesNotMatch(bare.res.reason ?? '', /pre-chain 401\/403 control/)
   assert.notEqual(bare.res.failedStage, 'replay_mode', bare.res.reason)
+})
+
+test('pre-chain principal FP (P0 340b0e03a0): a caller-set credential header never sheds as the capability carrier', () => {
+  // Same twins, but the probe's `authorization` is attested only by the broker's caller-auth name (no host-injected
+  // digest): the caller's own bearer session, so a control dropping it is denied for missing authentication alone.
+  const { authorization: _carrier, ...session } = ORG_A
+  const shed = modeB(
+    'inv-7f3a91c2',
+    allOrgA({ pre_ctl: session, vault_ctl: session }),
+    'capability',
+    'caller_set',
+  )
+  assert.equal(shed.res.confirmed, false, shed.res.reason)
+  assert.match(shed.res.reason, /pre-chain 401\/403 control on the terminal target/)
+  const carrierOnly = { authorization: ORG_A.authorization, 'x-org-id': 'org-a' }
+  const anon = { 'x-org-id': 'org-a' }
+  const bare = modeB(
+    'inv-7f3a91c2',
+    allOrgA({ ex_2: carrierOnly, mode_a: carrierOnly, pre_ctl: anon, vault_ctl: anon }),
+    'capability',
+    'caller_set',
+  )
+  assert.equal(bare.res.confirmed, false, bare.res.reason)
+  assert.match(bare.res.reason, /pre-chain 401\/403 control on the terminal target/)
 })
 
 // --- 4. host-order window: derived-crypto terminal-hop control straddling the upstream mint -------------------------
