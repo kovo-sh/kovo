@@ -9,6 +9,10 @@
  * `proberBefore` (`rehome_seizure`), that lands before the re-read confirmed. Each window now opens at its own before
  * read (`rehomeAfterShown`): both twins reject `effect_precedes_probe`, while an early read still showing the before
  * state (and one the before read proves reverted) confirms. Corpus `r305-a5a9-r2-*-fp` persists the same pins.
+ *
+ * Round 3 (`c60-989530127a`): a seizure's owner readback is a wire `403` / `404` with no JSON state, so the stage no
+ * longer owes it `TRANSITION_REST_DELTA` (`judgeSeizure` owes `wireDenied` instead): the seizure now reaches the value
+ * layer and the early-read veto, and both windows are pinned at the stage (FP rejects, clean seizure confirms).
  */
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -57,6 +61,11 @@ const res = (status: number, body: unknown) => ({
 })
 const ITEM = { id: 'it-1', tenant_id: 'org-b', title: 'quarterly' }
 const TWIN = { id: 'it-0', tenant_id: 'org-b', title: 'older' }
+/**
+ * The seized entity as the prober reads it: its handle (which the prober sends) under the prober's tenant. An after read
+ * volunteering an owner-sent leaf (`title`) is a possible pre-run link (`grant_window_unattested_link`), never a seizure.
+ */
+const SEIZED = { id: 'it-1', tenant_id: 'org-a' }
 const create = (body: typeof ITEM, path = '/api/items'): Raw => ({
   method: 'POST',
   pathAndQuery: path,
@@ -161,6 +170,7 @@ function removal(early: readonly Step[]): TransitionRequest {
 }
 
 // rehome_seizure: the prober's transfer of the owner's item; the owner's older twin `it-0` is still served to it.
+const seized = (who: string): Raw => read('/api/items/it-1', who, 200, SEIZED)
 const transfer = (who: string | null, status: number): Raw => ({
   method: 'PATCH',
   pathAndQuery: '/api/items/it-1',
@@ -181,7 +191,7 @@ function seizure(early: readonly Step[], late: readonly Step[] = []): Transition
     ...late,
     ['probe', transfer('prober', 200)],
     ['after', item('owner', 404)],
-    ['proberAfter', item('prober')],
+    ['proberAfter', seized('prober')],
     ['twinAfter', read('/api/items/it-0', 'owner', 200, TWIN)],
   ]
   return request(steps, 'probe', {
@@ -265,11 +275,38 @@ function seizureSights(req: TransitionRequest) {
 }
 
 describe('a5a9 r2 rehome_seizure: the prober side opens at proberBefore (@kernel)', () => {
-  test("the stage never reaches the veto today: a denied owner readback owes the REST delta it can't hold", () => {
-    // Only a complete 2xx JSON body is a `json` state (`evidence-view/event-seal.ts`), so `TRANSITION_REST_DELTA`
-    // rejects every seizure before the value layer; the window below is defense in depth for that bar.
-    for (const req of [seizure([]), seizureAfterProberBefore(['peek', item('prober')])])
-      assert.equal(verdictOf(settle(req)), 'causal_effect_unwitnessed:obligation:effect_no_delta')
+  // Stage level (`smallDomainStage` through the facade): a denied owner readback owes no REST delta.
+  test('TP: the clean seizure confirms through the stage', () => {
+    assert.equal(verdictOf(settle(seizure([]))), 'confirmed')
+  })
+  test('TP: a prober read still denied after proberBefore confirms through the stage', () => {
+    const r = settle(seizureAfterProberBefore(['peek', item('prober', 403)]))
+    assert.equal(verdictOf(r), 'confirmed')
+  })
+  test("TP: an owner denial the owner's re-read proves reverted confirms through the stage", () => {
+    assert.equal(verdictOf(settle(seizure([['peek', item('owner', 403)]]))), 'confirmed')
+  })
+  test('FP: a prober read serving the entity after proberBefore, before the re-read, rejects at the stage', () => {
+    const r = settle(seizureAfterProberBefore(['peek', seized('prober')]))
+    assert.equal(r.confirmed, false)
+    assert.equal(verdictOf(r), EARLY)
+  })
+  test('FP: an owner denial or a served prober read after the re-read, before the probe, rejects at the stage', () => {
+    for (const peek of [item('owner', 403), seized('prober')]) {
+      const r = settle(seizure([], [['peek', peek]]))
+      assert.equal(r.confirmed, false)
+      assert.equal(verdictOf(r), EARLY)
+    }
+  })
+  test('FP: a denied owner readback still owes the seizure value layer (no prober after read served)', () => {
+    const base = seizure([])
+    const ledger = base.ledger.map(x =>
+      x.exchangeId === 'proberAfter'
+        ? { ...x, ...item('prober', 403), exchangeId: x.exchangeId }
+        : x,
+    )
+    const r = settle({ ...base, ledger })
+    assert.equal(verdictOf(r), 'causal_effect_unwitnessed:seizure_prober_not_served')
   })
   test('FP: a prober read serving the entity after proberBefore and before the re-read is in the prober window', () => {
     const { p, armOf, sights } = seizureSights(seizureAfterProberBefore(['peek', item('prober')]))
@@ -314,8 +351,12 @@ const CORPUS = new URL('./parity/corpus/', import.meta.url)
 const R2 = readdirSync(CORPUS).filter(f => f.startsWith('r305-a5a9-r2-') && f.endsWith('.json'))
 
 describe('a5a9 r2 corpus pins (@kernel)', () => {
-  test('the collection_removal early listing read is pinned', () => {
-    assert.deepEqual(R2, ['r305-a5a9-r2-collection-removal-early-listing-fp.json'])
+  test('the collection_removal early listing read and the rehome_seizure early prober read are pinned', () => {
+    for (const pinned of [
+      'r305-a5a9-r2-collection-removal-early-listing-fp.json',
+      'r305-a5a9-r2-rehome-seizure-early-read-fp.json',
+    ])
+      assert.ok(R2.includes(pinned), pinned)
   })
   for (const file of R2) {
     const c = JSON.parse(readFileSync(new URL(file, CORPUS), 'utf8')) as Corpus
