@@ -299,7 +299,12 @@ export function computeHeadroom(node, inflight = {}) {
   const cpuLoad = dualHorizonCpuLoad(node, busyCores)
   const leasedCores = inflight?.leasedCores ?? 0
   const measuredCores = Math.max(cpuLoad, heavyBurstCores)
-  const cpu = leaseCpuDemand({ measuredCores, launchCores: inflightCores, untrackedHeavyCores: heavyBurstCores, leasedCores })
+  const cpu = leaseCpuDemand({
+    measuredCores,
+    launchCores: inflightCores,
+    untrackedHeavyCores: heavyBurstCores,
+    leasedCores,
+  })
   const freeCores = usableCores - cpu.demandCores
   const usableRamGb = node.memTotalKb / KB_PER_GB - reserve.ramGb
   const freeRamGb = node.memAvailKb / KB_PER_GB - reserve.ramGb - inflightRamGb

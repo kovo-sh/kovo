@@ -127,7 +127,13 @@ function foldReserved(live: LivePool) {
     const { cores, ramGb } = scheduler.resolveProfile(demand.jobKind)
     const lease = { node: decision.node, jobKind: demand.jobKind, cores, ramGb, startedAt: now }
     const add = leaseInflight([lease], now)[decision.node]
-    const acc = (inflight[decision.node] ??= { cores: 0, ramGb: 0, jobs: 0, gates: 0, leasedCores: 0 })
+    const acc = (inflight[decision.node] ??= {
+      cores: 0,
+      ramGb: 0,
+      jobs: 0,
+      gates: 0,
+      leasedCores: 0,
+    })
     const keys = ['cores', 'ramGb', 'jobs', 'gates', 'leasedCores'] as const
     if (add) for (const key of keys) acc[key] += add[key]
     lastPlacedAt[decision.node] = now

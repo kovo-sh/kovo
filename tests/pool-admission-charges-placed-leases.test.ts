@@ -17,16 +17,14 @@ import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { createAdmissionBoard, admitPending } from '../scripts/lib/run-batch-admission.mjs'
-import { createInflightLedger } from '../scripts/lib/run-batch-leases.mjs'
-import { createMemoryLeaseStore } from '../scripts/lib/pool-leases.mjs'
-import {
-  LAUNCH_CPU_DECAY_MS,
-  STANDARD_ADMISSION_RATIO,
-  computeHeadroom,
-  leaseInflight,
-  resolveProfile,
-} from '../scripts/pool-scheduler.mjs'
+
+// The pool libs ship no typings (tsconfig has no allowJs): load them through URL dynamic imports.
+const lib = (f: string) => new URL(`../scripts/${f}`, import.meta.url).href
+const { createAdmissionBoard, admitPending } = await import(lib('lib/run-batch-admission.mjs'))
+const { createInflightLedger } = await import(lib('lib/run-batch-leases.mjs'))
+const { createMemoryLeaseStore } = await import(lib('lib/pool-leases.mjs'))
+const { LAUNCH_CPU_DECAY_MS, STANDARD_ADMISSION_RATIO, computeHeadroom, leaseInflight, resolveProfile } =
+  await import(lib('pool-scheduler.mjs'))
 
 const STATE = mkdtempSync(`${tmpdir()}/kovo-admission-charges-`)
 const priorState = process.env.KOVO_STATE_DIR
@@ -77,7 +75,8 @@ function harness(start = 10_000_000) {
   const store = createMemoryLeaseStore()
   const ledger = createInflightLedger({ store, now: () => t, stderr: quiet })
   const board = createAdmissionBoard({ dir: null, env: {}, now: () => t, stderr: quiet })
-  const admit = (job: Job, view: Row[]) => admitPending(ledger, job, view, board).decision as Decision
+  const admit = (job: Job, view: Row[]) =>
+    admitPending(ledger, job, view, board).decision as Decision
   const release = () => {
     for (const j of ledger.entries()) ledger.remove(j)
     board.close?.()
@@ -101,9 +100,15 @@ describe('admission charges placed leases until the probe sees them', () => {
       }
       for (let i = 1; i < seen.length; i++)
         assert.ok(seen[i] < seen[i - 1], `headroom fell at pick ${i}: ${seen.join(', ')}`)
-      assert.ok(firstWait, `the charged headroom ran out before 20 placements (${seen.length} placed)`)
+      assert.ok(
+        firstWait,
+        `the charged headroom ran out before 20 placements (${seen.length} placed)`,
+      )
       assert.ok(seen.length >= 2, `${seen.length} placed`)
-      assert.ok(Math.min(...seen) >= STANDARD_ADMISSION_RATIO, `admitted down to ${Math.min(...seen)}`)
+      assert.ok(
+        Math.min(...seen) >= STANDARD_ADMISSION_RATIO,
+        `admitted down to ${Math.min(...seen)}`,
+      )
       // The node is still probed idle: only the ledger's charge keeps it from reading as free.
       const fold = leaseInflight(h.store.ledger.leases, h.now())['kovo-worker-0']
       const billed = resolveProfile('coding-worker').cores
@@ -115,7 +120,10 @@ describe('admission charges placed leases until the probe sees them', () => {
   it('(1) with a sibling node, the burst spreads once the first node is charged', t => {
     const h = harness()
     t.after(h.release)
-    const fleet = [node('kovo-worker-0', { nproc: 16 }), node('kovo-worker-1', { nproc: 32, load1: 16 })]
+    const fleet = [
+      node('kovo-worker-0', { nproc: 16 }),
+      node('kovo-worker-1', { nproc: 32, load1: 16 }),
+    ]
     const placed: Record<string, number> = {}
     for (let i = 0; i < 20; i++) {
       const d = h.admit({ name: `w${i}`, kind: 'coding-worker' }, fleet)
@@ -129,7 +137,13 @@ describe('admission charges placed leases until the probe sees them', () => {
 
   it('(2) a lease the probe already sees is not charged twice', () => {
     const now = 50_000_000
-    const lease = { node: 'kovo-worker-0', jobKind: 'tsc', cores: 2, ramGb: 4, startedAt: now - 10 * 60_000 }
+    const lease = {
+      node: 'kovo-worker-0',
+      jobKind: 'tsc',
+      cores: 2,
+      ramGb: 4,
+      startedAt: now - 10 * 60_000,
+    }
     const fold = leaseInflight([lease], now)['kovo-worker-0']
     assert.equal(fold.cores, 0, 'launch charge decayed')
     assert.equal(fold.leasedCores, 2)
@@ -141,9 +155,16 @@ describe('admission charges placed leases until the probe sees them', () => {
     const busyOnly = computeHeadroom(visible)
     const tracked = computeHeadroom(visible, fold)
     assert.equal(tracked.leaseFloorCores, 0, 'measured load already covers the lease')
-    assert.equal(tracked.freeCores, busyOnly.freeCores, 'not deducted on top of its own visible load')
+    assert.equal(
+      tracked.freeCores,
+      busyOnly.freeCores,
+      'not deducted on top of its own visible load',
+    )
     // Probe busier than the lease's billed cost: the probe wins, the lease adds nothing.
-    const hot = node('kovo-worker-0', { pressure: { cpuBusyRatio: 5 / 8 }, heavyProcs: visible.heavyProcs })
+    const hot = node('kovo-worker-0', {
+      pressure: { cpuBusyRatio: 5 / 8 },
+      heavyProcs: visible.heavyProcs,
+    })
     assert.equal(computeHeadroom(hot, fold).freeCores, computeHeadroom(hot).freeCores)
     // Probe idle (the job is between bursts): the lease's cores stay charged, once.
     const idle = computeHeadroom(node('kovo-worker-0'), fold)
