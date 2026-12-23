@@ -310,10 +310,13 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
   const setVerdict = row('violation')
   const set = (name, status, ...rest) =>
     (['MERGED', 'WOULD_MERGE', 'NOOP'].includes(status) ? row('pass') : setVerdict)(name, status, ...rest)
-  /** Infra fault of `group` at `site`: one MERGE_INFRA_FAULT line, retry status rows (GATE_UNAVAILABLE / FF_FAILED). */
-  const fault = (group, site, f, detail, { status = 'GATE_UNAVAILABLE', note = detail, logPath = '', mainRed = null } = {}) => {
+  /** Infra fault of `group` at `site`: one MERGE_INFRA_FAULT line, retry status rows (GATE_UNAVAILABLE / FF_FAILED).
+   *  `namesHead: false` (a fault of other heads, e.g. earlier batch siblings): the row names no head, so settleRow
+   *  re-queues it without charging this head's infra budget. */
+  const fault = (group, site, f, detail, { status = 'GATE_UNAVAILABLE', note = detail, logPath = '', mainRed = null,
+    namesHead = true } = {}) => {
     say(infraFaultLine({ site, branches: group.map((b) => b.name), fault: f, detail }))
-    for (const b of group) row('infra_fault', f)(b.name, status, b.sha, note, logPath, mainRed)
+    for (const b of group) row('infra_fault', f)(b.name, status, namesHead ? b.sha : '', note, logPath, mainRed)
   }
   /** Merge-train run: the members still claimed at their pinned SHA (null: the queue re-read faulted, nothing lands). */
   const liveTickets = (tickets) => {
@@ -416,7 +419,12 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
             case 'violation': { // terminal only if it reproduces solo on startBase (`pre` carries earlier siblings)
               const d = await settlePreflightViolation({ repo, worktree: wt, startBase, pre, member: b, env: idEnv,
                 note: review.note, kernelReview })
-              if (d.kind === 'requeue') fault([b], 'preflight_review', d.fault, d.note); else set(b.name, d.status, b.sha, d.note)
+              switch (d.kind) {
+                case 'requeue': fault([b], 'preflight_review', d.fault, d.note); break
+                case 'sibling_requeue': fault([b], 'preflight_review', 'no_verdict', d.note, { namesHead: false }); break
+                case 'blocked': set(b.name, d.status, b.sha, d.note); break
+                default: assertNever(d)
+              }
               continue
             }
             default: assertNever(review)

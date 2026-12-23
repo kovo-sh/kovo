@@ -2,7 +2,7 @@
  * merge-batch preflight R3-05 `violation` settlement. Preflight merges batch members one after another into ONE
  * worktree, so member N's review base `pre` already carries the merges of earlier siblings that passed (their
  * `Closes-post-review` / `Reviewed-by` closures, ledger rows). A refusal seen on top of siblings is blamed on the
- * member only when it reproduces solo on `startBase`: a sibling-induced refusal re-queues (GATE_UNAVAILABLE), since
+ * member only when it reproduces solo on `startBase`: a sibling-induced refusal re-queues (GATE_UNAVAILABLE, uncharged), since
  * the siblings may still fail their gate and never land. A member reviewed directly on `startBase` (the first one, or
  * any member once every earlier sibling was reset away) needs no re-check: its refusal is already solo.
  */
@@ -19,10 +19,15 @@ import { resolveManifestConflict } from './merge-train-manifest-conflict.mts'
 
 type Member = { readonly name: string; readonly sha: string }
 
-/** Terminal block of the member, or a re-queue (never blamed) with the fault kind its MERGE_INFRA_FAULT line carries. */
+/**
+ * Terminal block of the member; a re-queue (never blamed) charged to the member's head with the fault kind its
+ * MERGE_INFRA_FAULT line carries (the solo re-check itself faulted); or a `sibling_requeue`: the refusal came from the
+ * earlier batch siblings (solo conflict / solo pass), so the row names no head and settleRow re-queues it uncharged.
+ */
 export type PreflightViolationDecision =
   | { readonly kind: 'blocked'; readonly status: 'BLOCKED_KERNEL_REVIEW'; readonly note: string }
   | { readonly kind: 'requeue'; readonly fault: InfraFault; readonly note: string }
+  | { readonly kind: 'sibling_requeue'; readonly note: string }
 
 /**
  * Settle a preflight review `violation` (`note`) of `member`, reviewed on `pre` in `worktree` (HEAD = `pre` on entry
@@ -49,6 +54,10 @@ export async function settlePreflightViolation(o: {
     fault,
     note: `preflight R3-05 review ${why}`,
   })
+  const siblingRequeue = (why: string): PreflightViolationDecision => ({
+    kind: 'sibling_requeue',
+    note: `preflight R3-05 review ${why}`,
+  })
   const { worktree, startBase, member } = o
   try {
     git(worktree, ['reset', '--hard', '-q', startBase])
@@ -64,8 +73,7 @@ export async function settlePreflightViolation(o: {
       case 'fault':
         return requeue(pm.fault, `solo re-merge faulted: ${pm.detail}`)
       case 'conflict': // merges only on top of siblings: its refusal is theirs too
-        return requeue(
-          'no_verdict',
+        return siblingRequeue(
           `refused on top of earlier batch siblings (${o.note}); solo merge conflicts`,
         )
       case 'merged':
@@ -80,8 +88,7 @@ export async function settlePreflightViolation(o: {
       case 'violation':
         return { kind: 'blocked', ...preflightReviewStatus({ note: solo.note }) }
       case 'pass':
-        return requeue(
-          'no_verdict',
+        return siblingRequeue(
           `refused only on top of earlier batch siblings (${o.note}); solo review passes`,
         )
       case 'infra_fault':
