@@ -7,7 +7,13 @@
 import { authWireGrammarSink } from './auth-sink-custody.ts'
 import { bareNavigationDirective } from './flight-row-classify.ts'
 import { resolveFlightRefs, readFlightRows } from './flight-framing.ts'
-import { type HeaderBag, hasMediaType, headerCI, isVolatileTransportHeader } from './header-read.ts'
+import {
+  type HeaderBag,
+  hasMediaType,
+  headerCI,
+  isContentNegotiationHeader,
+  isVolatileTransportHeader,
+} from './header-read.ts'
 import {
   AUTH_DENIAL_CODE_KINDS,
   type AuthDenialKind,
@@ -660,7 +666,7 @@ function comparableRequestHeadersMap(
   const out = new Map<string, string>()
   for (const [k, v] of Object.entries(headers ?? {})) {
     const lk = k.trim().toLowerCase()
-    if (!lk || isVolatileTransportHeader(lk)) continue
+    if (!lk || isVolatileTransportHeader(lk) || isContentNegotiationHeader(lk)) continue
     const val = lk === 'host' ? v.trim().toLowerCase() : v.trim()
     out.set(lk, out.has(lk) ? `${out.get(lk)}\0${val}` : val)
   }

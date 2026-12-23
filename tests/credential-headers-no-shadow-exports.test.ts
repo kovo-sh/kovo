@@ -20,7 +20,7 @@ const MODULES: ReadonlyArray<readonly [string, Readonly<Record<string, unknown>>
   ['kernel/support/request-credentials.ts', requestCredentials],
 ]
 
-test('credential-headers exports no volatile-transport vocabulary (kernel owns its own predicate)', () => {
+test('credential-headers exports no volatile-transport vocabulary (kernel imports header-read directly)', () => {
   assert.equal('isVolatileTransportHeader' in credentialHeaders, false)
   assert.equal('VOLATILE_TRANSPORT_REQUEST_HEADERS' in credentialHeaders, false)
 })
@@ -36,12 +36,6 @@ test('a name exported by two header-vocabulary modules is one shared binding, ne
       }
     }
   }
-  // The kernel's narrower predicate and header-read's wider one stay distinct; only credential-headers re-exporting
-  // header-read's predicate made them collide on one import surface.
-  assert.deepEqual(
-    shadows.filter(
-      s => !s.includes('core/http/header-read.ts vs kernel/support/request-credentials.ts'),
-    ),
-    [],
-  )
+  // pmr-dbfe3479d8e8: the kernel re-exports header-read's one volatile predicate, so no pair is exempt.
+  assert.deepEqual(shadows, [])
 })
