@@ -7,6 +7,9 @@
  * refutation is not absence over an open stream: every hop's capture reached its end (`complete_eof`: a `kovo.ws`
  * conversation the server closed or completed, an untruncated `kovo.http` body) OR the unpatched baseline's differential
  * positive control reproduced (`RetestPositiveControl`). Otherwise the refutation is `retest_stream_horizon_open`.
+ * The refutation also needs same-persona liveness: every credentialed persona that rode a hop got a `2xx` (an
+ * accepted WebSocket upgrade) of its own and no hop was throttled (`429`); else `retest_persona_unanswered` /
+ * `retest_rate_limited` (a dead session or a rate limiter is never a fix).
  * A script / transport / timeout error, a Round-2 divergence after a confirmed Round 1, a premise-gap, glue-class (a
  * non-2xx owner setup included) or unclassified rejection, an unroutable oracle, an invalid artifact, a
  * `redacted_display_only` artifact (custody changed a replay input), persona-binding drift, or a vault disposable pool the
@@ -101,12 +104,56 @@ function wsStreamExtent(res: BrokerWebsocketResult): StreamCaptureExtent {
   return serverEnded ? COMPLETE : cutBy('duration_window')
 }
 
-/** Taps every retest hop's stream extent (the recorded send + `kovo.ws` port the retest host dispatches through). */
+/** HTTP `429 Too Many Requests`: the target throttled the hop, so it never judged the probe. */
+const RATE_LIMITED_STATUS = 429
+
+/**
+ * Same-persona liveness of one retest (`live` = a refutation may be `fixed`): every credentialed persona that rode a
+ * hop got at least one `2xx` answer (a WebSocket: an accepted upgrade) of its own, and no hop was throttled. A
+ * persona whose every answer was a `401` / `403` / `404` may simply hold a dead session on the patched lab, and a
+ * `429` refusal is the target's rate limiter: absence observed through either is not a fix.
+ */
+type RetestPersonaLiveness =
+  | { readonly kind: 'live' }
+  | { readonly kind: 'rate_limited'; readonly persona: string }
+  | { readonly kind: 'persona_unanswered'; readonly persona: string }
+
+/** One retest hop's liveness facts: who rode it, whether it was answered `2xx`, whether it was throttled. */
+interface RetestHopAnswer {
+  readonly persona: string
+  readonly credentialed: boolean
+  readonly ok: boolean
+  readonly rateLimited: boolean
+}
+
+const isCredentialedPersona = (persona: string | null): persona is string =>
+  persona !== null && canonicalPersonaId(persona) !== ANONYMOUS_PERSONA
+
+/** The retest's {@link RetestPersonaLiveness} over every hop it sent (host order). */
+function personaLivenessOf(hops: readonly RetestHopAnswer[]): RetestPersonaLiveness {
+  const throttled = hops.find(h => h.rateLimited)
+  if (throttled) return { kind: 'rate_limited', persona: throttled.persona }
+  const live = new Set(hops.filter(h => h.credentialed && h.ok).map(h => h.persona))
+  const dead = hops.find(h => h.credentialed && !live.has(h.persona))
+  return dead ? { kind: 'persona_unanswered', persona: dead.persona } : { kind: 'live' }
+}
+
+/**
+ * Taps every retest hop's stream extent and liveness answer (the recorded send + `kovo.ws` port the retest host
+ * dispatches through).
+ */
 function streamHorizonTap(send: CodingProveHostOptions['send'], ws: ProveWebsocketPort) {
   const open: CutExtent[] = []
+  const hops: RetestHopAnswer[] = []
+  const answered = (persona: string | null, status: number | null, ok: boolean): void => {
+    const credentialed = isCredentialedPersona(persona)
+    const who = credentialed ? canonicalPersonaId(persona) : ANONYMOUS_PERSONA
+    hops.push({ persona: who, credentialed, ok, rateLimited: status === RATE_LIMITED_STATUS })
+  }
   const tapped: CodingProveHostOptions['send'] = async (persona, req, signal, custody) => {
     const res = await send(persona, req, signal, custody)
     if (carriesBrokerCutMark(res.headers)) open.push(cutBy('broker_cut_mark'))
+    answered(persona, res.status, res.status >= 200 && res.status <= 299)
     return res
   }
   const websocket = ((): ProveWebsocketPort => {
@@ -117,6 +164,7 @@ function streamHorizonTap(send: CodingProveHostOptions['send'], ws: ProveWebsock
           const res = await inner(persona, req, quiesce, eventId)
           const extent = wsStreamExtent(res)
           if (extent.kind === 'cut') open.push(extent)
+          answered(persona, res.upgradeStatus, res.connected)
           return res
         }
         return { kind: 'bound', send: tap }
@@ -131,6 +179,29 @@ function streamHorizonTap(send: CodingProveHostOptions['send'], ws: ProveWebsock
     send: send.byteBodies === true ? Object.assign(tapped, { byteBodies: true }) : tapped,
     websocket,
     openHorizons: (): readonly CutExtent[] => open,
+    liveness: (): RetestPersonaLiveness => personaLivenessOf(hops),
+  }
+}
+
+/**
+ * A kernel refutation is `fixed` only over a live retest ({@link RetestPersonaLiveness}): a throttled hop or a
+ * credentialed persona the patched target never answered `2xx` is `inconclusive`, whatever the kernel refuted.
+ */
+function admitLiveRefutation(
+  refuted: { verdict: ProveScriptRetestVerdict; reasonCode: string },
+  liveness: RetestPersonaLiveness,
+  onCounter: ((name: string, delta?: number) => void) | undefined,
+): { verdict: ProveScriptRetestVerdict; reasonCode: string } {
+  if (refuted.verdict !== 'fixed') return refuted
+  switch (liveness.kind) {
+    case 'live':
+      return refuted
+    case 'rate_limited':
+    case 'persona_unanswered':
+      onCounter?.(`retest.prove_script.liveness.${liveness.kind}`)
+      return { verdict: 'inconclusive', reasonCode: `retest_${liveness.kind}` }
+    default:
+      return assertNever(liveness, 'RetestPersonaLiveness')
   }
 }
 
@@ -373,7 +444,7 @@ export async function retestProveScript(
     })
   }
   const verdict = admitRefutation(
-    classifySettled(outcome),
+    admitLiveRefutation(classifySettled(outcome), horizon.liveness(), deps.onCounter),
     horizon.openHorizons(),
     deps.positiveControl,
     deps.onCounter,
