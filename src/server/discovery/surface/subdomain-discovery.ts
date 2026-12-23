@@ -359,11 +359,6 @@ function reuseRecentSubdomainDiscovery(
   const seedHosts = seedHostsOf(origins)
   const skippedOrigins: string[] = []
   const apexToParent = new Map<string, string>()
-  // `for <anchor>:` marks the anchor unclean so `rememberSubdomainDiscovery` never reuses a fail-closed scope.
-  const warnUnresolved = (anchor: string, reason: string): void => {
-    const msg = `Wildcard DNS probe for ${anchor}: ${reason}; discovery stays anchored at the seed host.`
-    if (!warnings.includes(msg)) warnings.push(msg)
-  }
   for (const origin of origins) {
     let host: string
     try { host = normalizeHostname(new URL(origin).hostname) } catch { skippedOrigins.push(origin); continue }
