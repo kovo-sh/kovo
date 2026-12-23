@@ -13,7 +13,10 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
-import type { BrokerHttpRequest, RawHttpResponse } from '../src/server/boundary/transport/broker-types.ts'
+import type {
+  BrokerHttpRequest,
+  RawHttpResponse,
+} from '../src/server/boundary/transport/broker-types.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { captureCustodyManifest } from '../src/server/boundary/auth/observed-custody-manifest.ts'
 import type { CapturedExchange } from '../src/server/boundary/auth/credential-provenance.ts'
@@ -32,7 +35,10 @@ const GEN1 = 'sid=gen1-session-token-aaaa1111'
 const GEN2 = 'sid=gen2-session-token-bbbb2222'
 
 describe('read-only privileged guard: no URL session-end wordlist', () => {
-  const guard = (pathAndQuery: string, routes: { origin: string; method: string; path: string }[]) =>
+  const guard = (
+    pathAndQuery: string,
+    routes: { origin: string; method: string; path: string }[],
+  ) =>
     evaluateReadOnlyPrivilegedGuard({
       method: 'GET',
       origin: APP,
@@ -81,8 +87,12 @@ describe('session-end wire grammar', () => {
       { origin: 'https://idp-a.test', method: 'POST', path: '/oauth2/revoke' },
     ])
     // No `issuer`, a duplicate key, or a non-JSON body advertises nothing.
-    assert.deepEqual(advertisedSessionEndRoutes('{"end_session_endpoint":"https://idp-a.test/x"}'), [])
-    const duplicate = '{"issuer":"https://idp-a.test","issuer":"https://idp-a.test","revocation_endpoint":"https://idp-a.test/r"}'
+    assert.deepEqual(
+      advertisedSessionEndRoutes('{"end_session_endpoint":"https://idp-a.test/x"}'),
+      [],
+    )
+    const duplicate =
+      '{"issuer":"https://idp-a.test","issuer":"https://idp-a.test","revocation_endpoint":"https://idp-a.test/r"}'
     assert.deepEqual(advertisedSessionEndRoutes(duplicate), [])
     assert.deepEqual(advertisedSessionEndRoutes('<html></html>'), [])
   })
@@ -130,17 +140,29 @@ function tripwireBroker(persona: ResolvedPersona, ending: Record<string, string>
       return { kind: 'refreshed' }
     },
     transport: async (url, _addr, _signal, options): Promise<RawHttpResponse> => {
-      const cookie = Object.entries(options?.headers ?? {}).find(([k]) => k.toLowerCase() === 'cookie')?.[1] ?? ''
-      wire.push(`${url.pathname}:${cookie.includes(GEN2) ? 'gen2' : cookie.includes(GEN1) ? 'gen1' : 'none'}`)
+      const cookie =
+        Object.entries(options?.headers ?? {}).find(([k]) => k.toLowerCase() === 'cookie')?.[1] ??
+        ''
+      wire.push(
+        `${url.pathname}:${cookie.includes(GEN2) ? 'gen2' : cookie.includes(GEN1) ? 'gen1' : 'none'}`,
+      )
       const headers = url.pathname === '/account/sign-out' ? ending : {}
       const body = '{"ok":true}'
-      return { status: 200, headers: { 'content-type': 'application/json', ...headers }, body, bodyBytes: body.length }
+      return {
+        status: 200,
+        headers: { 'content-type': 'application/json', ...headers },
+        body,
+        bodyBytes: body.length,
+      }
     },
   })
   return { broker, wire, reauths: () => reauths }
 }
 
-const request = (pathAndQuery: string, extra: Partial<BrokerHttpRequest> = {}): BrokerHttpRequest => ({
+const request = (
+  pathAndQuery: string,
+  extra: Partial<BrokerHttpRequest> = {},
+): BrokerHttpRequest => ({
   hopCustody: 'host_choreography',
   origin: APP,
   method: 'GET',
@@ -161,9 +183,17 @@ describe('broker session-end tripwire', () => {
       t.after(() => broker.closeTransport())
       assert.deepEqual(broker.sessionEndRoutes(undefined, grant), [])
 
-      const signOut = await broker.executeHttp(request('/account/sign-out'), grant, AbortSignal.timeout(5_000))
+      const signOut = await broker.executeHttp(
+        request('/account/sign-out'),
+        grant,
+        AbortSignal.timeout(5_000),
+      )
       assert.equal(signOut.status, 200)
-      assert.equal(signOut.evidenceInvalid, 'stale_generation', 'the killing response is never evidence')
+      assert.equal(
+        signOut.evidenceInvalid,
+        'stale_generation',
+        'the killing response is never evidence',
+      )
       assert.equal(reauths(), 0, 'the session-ending hop is never re-authed + replayed')
       assert.deepEqual(broker.sessionEndRoutes(undefined, grant), [
         { origin: APP, method: 'GET', path: '/account/sign-out' },
@@ -177,7 +207,12 @@ describe('broker session-end tripwire', () => {
       const after = await broker.executeHttp(request('/api/me'), grant, AbortSignal.timeout(5_000))
       assert.equal(after.evidenceInvalid, undefined)
       assert.equal(reauths(), 1, 'a healed generation never re-auths again')
-      assert.deepEqual(wire, ['/account/sign-out:gen1', '/api/me:gen1', '/api/me:gen2', '/api/me:gen2'])
+      assert.deepEqual(wire, [
+        '/account/sign-out:gen1',
+        '/api/me:gen1',
+        '/api/me:gen2',
+        '/api/me:gen2',
+      ])
 
       broker.disposeRun('default')
       assert.deepEqual(broker.sessionEndRoutes(undefined, grant), [])
@@ -187,11 +222,21 @@ describe('broker session-end tripwire', () => {
   test('clean twin: a declared revocation and a response touching no session cookie never trip', async t => {
     const persona = loginPersona()
     const grant = grantOf(persona)
-    const { broker, wire, reauths } = tripwireBroker(persona, { 'set-cookie': 'sid=; Path=/; Max-Age=0' })
+    const { broker, wire, reauths } = tripwireBroker(persona, {
+      'set-cookie': 'sid=; Path=/; Max-Age=0',
+    })
     t.after(() => broker.closeTransport())
-    const declared = await broker.executeHttp(request('/account/sign-out', { allowSessionDestructive: true }), grant, AbortSignal.timeout(5_000))
+    const declared = await broker.executeHttp(
+      request('/account/sign-out', { allowSessionDestructive: true }),
+      grant,
+      AbortSignal.timeout(5_000),
+    )
     assert.equal(declared.evidenceInvalid, undefined)
-    const other = await broker.executeHttp(request('/api/catalog/logoff-codes'), grant, AbortSignal.timeout(5_000))
+    const other = await broker.executeHttp(
+      request('/api/catalog/logoff-codes'),
+      grant,
+      AbortSignal.timeout(5_000),
+    )
     assert.equal(other.evidenceInvalid, undefined)
     assert.deepEqual(broker.sessionEndRoutes(undefined, grant), [])
     assert.equal(reauths(), 0)
@@ -200,7 +245,9 @@ describe('broker session-end tripwire', () => {
 })
 
 describe('login-capture custody manifest: wire-attested session lifecycle routes', () => {
-  const exchange = (over: Partial<CapturedExchange> & Pick<CapturedExchange, 'method' | 'url'>): CapturedExchange => ({
+  const exchange = (
+    over: Partial<CapturedExchange> & Pick<CapturedExchange, 'method' | 'url'>,
+  ): CapturedExchange => ({
     requestHeaders: {},
     status: 200,
     responseHeaders: {},
@@ -211,7 +258,10 @@ describe('login-capture custody manifest: wire-attested session lifecycle routes
       method: 'GET',
       url: `${APP}/sign-in`,
       requestHeaders: { cookie: 'sid=stale-before-login' },
-      responseHeaders: { 'content-type': 'text/html; charset=utf-8', 'set-cookie': 'sid=; Max-Age=0' },
+      responseHeaders: {
+        'content-type': 'text/html; charset=utf-8',
+        'set-cookie': 'sid=; Max-Age=0',
+      },
     }),
     exchange({
       method: 'POST',
@@ -219,7 +269,11 @@ describe('login-capture custody manifest: wire-attested session lifecycle routes
       requestHeaders: { referer: `${APP}/sign-in` },
       responseHeaders: { 'set-cookie': 'sid=fresh-session-value-123; Path=/; HttpOnly' },
     }),
-    exchange({ method: 'GET', url: `${APP}/api/me`, requestHeaders: { cookie: 'sid=fresh-session-value-123' } }),
+    exchange({
+      method: 'GET',
+      url: `${APP}/api/me`,
+      requestHeaders: { cookie: 'sid=fresh-session-value-123' },
+    }),
     exchange({
       method: 'GET',
       url: `${APP}/konto/abmelden`,
@@ -234,13 +288,22 @@ describe('login-capture custody manifest: wire-attested session lifecycle routes
     exchange({
       method: 'GET',
       url: 'https://idp-a.test/.well-known/openid-configuration',
-      responseBody: JSON.stringify({ issuer: 'https://idp-a.test', revocation_endpoint: 'https://idp-a.test/revoke' }),
+      responseBody: JSON.stringify({
+        issuer: 'https://idp-a.test',
+        revocation_endpoint: 'https://idp-a.test/revoke',
+      }),
     }),
   ]
 
   test('records the sign-in entry page and wire-attested session ends; the sign-in reset is login, not an end', () => {
-    const manifest = captureCustodyManifest({ exchanges: capture, nowMs: 1_700_000_000_000, onEvent: () => {} })
-    assert.deepEqual(manifest.refreshTuples, [{ origin: APP, method: 'POST', path: '/api/session' }])
+    const manifest = captureCustodyManifest({
+      exchanges: capture,
+      nowMs: 1_700_000_000_000,
+      onEvent: () => {},
+    })
+    assert.deepEqual(manifest.refreshTuples, [
+      { origin: APP, method: 'POST', path: '/api/session' },
+    ])
     assert.deepEqual(manifest.loginEntryRoutes, [{ origin: APP, method: 'GET', path: '/sign-in' }])
     assert.deepEqual(manifest.sessionEndRoutes, [
       { origin: APP, method: 'GET', path: '/konto/abmelden' },
@@ -254,7 +317,12 @@ describe('login-capture custody manifest: wire-attested session lifecycle routes
   })
 
   test('a manifest persisted before session-lifecycle capture parses with empty route lists', () => {
-    const parsed = CUSTODY_MANIFEST.parse({ v: 1, capturedAt: 1, refreshTuples: [], truncated: false })
+    const parsed = CUSTODY_MANIFEST.parse({
+      v: 1,
+      capturedAt: 1,
+      refreshTuples: [],
+      truncated: false,
+    })
     assert.deepEqual([parsed.loginEntryRoutes, parsed.sessionEndRoutes], [[], []])
   })
 })

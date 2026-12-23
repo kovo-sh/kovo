@@ -409,7 +409,8 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
               urlOrigin: s.url.origin,
             })
             // A re-login minted the next jar generation: a session end's dead generation is healed from now on.
-            if (settled.kind === 'recovered') this.sessionEnds.heal(runKey, exchange.personaKey, Date.now())
+            if (settled.kind === 'recovered')
+              this.sessionEnds.heal(runKey, exchange.personaKey, Date.now())
             return settled
           },
       initialOrigin: s.initialOrigin,

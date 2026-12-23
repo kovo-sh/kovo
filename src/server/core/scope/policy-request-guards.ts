@@ -69,7 +69,8 @@ export function evaluateReadOnlyPrivilegedGuard(input: {
   ) {
     return { allowed: false, reason: 'privileged_mutation' }
   }
-  const path = input.pathAndQuery.split(/[?#]/, 1)[0]!
+  const cut = [input.pathAndQuery.indexOf('?'), input.pathAndQuery.indexOf('#')].filter(i => i >= 0)
+  const path = cut.length === 0 ? input.pathAndQuery : input.pathAndQuery.slice(0, Math.min(...cut))
   const route = { origin: input.origin, method: override.effectiveMethod, path }
   if (hitsSessionEndRoute(input.sessionEndRoutes, route))
     return { allowed: false, reason: 'privileged_side_effect_get' }

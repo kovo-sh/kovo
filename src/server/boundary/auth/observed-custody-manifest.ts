@@ -27,7 +27,6 @@ import {
   sameSessionRoute,
   sessionEndWireOf,
 } from '../../core/http/session-end-wire.ts'
-import { parseCookieHeaderPairs } from '../transport/broker-jar-cookies.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { credentialShape, traceCredentialProvenance } from './credential-provenance.ts'
@@ -294,8 +293,8 @@ function sessionEndRoutesOf(
     if (at === null) continue
     if (exchange.responseBody !== undefined)
       for (const advertised of advertisedSessionEndRoutes(exchange.responseBody)) add(advertised)
-    const sent = parseCookieHeaderPairs(headerCI(exchange.requestHeaders, 'cookie'))
-    const carried = new Set([...sent.keys()].filter(name => authCookies.has(name)))
+    const sent = cookieCodec.parseCookieHeader(headerCI(exchange.requestHeaders, 'cookie'), at.url.origin)
+    const carried = new Set(sent.flatMap(c => (authCookies.has(c.name) ? [c.name] : [])))
     if (carried.size === 0) continue
     const deleted = deletesCarriedAuthCookie(exchange, at.url, carried, nowMs)
     if (sessionEndWireOf(responseHeaderBag(exchange), deleted) !== null) add(at.route)

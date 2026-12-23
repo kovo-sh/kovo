@@ -22,7 +22,11 @@ const guard = (
     sessionEndRoutes,
     readOperation: false,
   }).reason
-const attested = (path: string, method = 'GET'): AuthCustodyRoute => ({ origin: ORIGIN, method, path })
+const attested = (path: string, method = 'GET'): AuthCustodyRoute => ({
+  origin: ORIGIN,
+  method,
+  path,
+})
 
 const SIDE_EFFECT_GETS = [
   '/api/keys/regenerate',
@@ -83,7 +87,12 @@ describe('readOnlyPrivileged side-effect GET guard', () => {
     })
   }
   test('session-end spellings no longer refuse an unattested read (no URL wordlist)', () => {
-    for (const path of ['/api/catalog/logoff-codes', '/logout', '/account/signOut', '/api/users/doLogout'])
+    for (const path of [
+      '/api/catalog/logoff-codes',
+      '/logout',
+      '/account/signOut',
+      '/api/users/doLogout',
+    ])
       assert.equal(guard(path), null, path)
   })
   test('an attested session-end route never refuses a sibling path or a non-session-end read', () => {

@@ -258,7 +258,10 @@ describe('boundary WireTap -> Operation Ledger', () => {
   test('readOnlyPrivileged guard: reads pass, mutations / overrides / session-destroying GETs are denied', () => {
     const sessionEndRoutes = ['/logout', '/account/signOut'].map(path => ({ origin: APP, method: 'GET', path }))
     const guard = (method: string, pathAndQuery: string, extra: { body?: string; headers?: Record<string, string>; readOperation?: boolean } = {}) =>
-      evaluateReadOnlyPrivilegedGuard({ method, origin: APP, pathAndQuery, sessionEndRoutes, readOperation: extra.readOperation ?? false, ...(extra.body ? { body: extra.body } : {}), ...(extra.headers ? { headers: extra.headers } : {}) }).reason
+      evaluateReadOnlyPrivilegedGuard({
+        method, origin: APP, pathAndQuery, sessionEndRoutes, readOperation: extra.readOperation ?? false,
+        ...(extra.body ? { body: extra.body } : {}), ...(extra.headers ? { headers: extra.headers } : {}),
+      }).reason
     assert.equal(guard('GET', '/api/users?sort=name'), null)
     assert.equal(guard('GET', '/assets/reset.css'), null)
     assert.equal(guard('POST', '/graphql', { body: '{"query":"query { me { id } }"}', readOperation: true }), null)
@@ -271,7 +274,7 @@ describe('boundary WireTap -> Operation Ledger', () => {
     assert.equal(guard('GET', '/api/users', { headers: { 'X-HTTP-Method-Override': 'DELETE' } }), 'privileged_mutation')
   })
 
-  test('readOnlyPrivileged WireTap: a wire-attested persona SPA logout XHR is denied + recorded; the explicitly requested navigation is exempt', async () => {
+  test('readOnlyPrivileged WireTap: wire-attested persona logout XHR is denied + recorded; requested navigation exempt', async () => {
     const runId = `run-${randomUUID()}`
     const { broker, calls } = wireBroker()
     const primaryHref = `${APP}/account/delete-confirm`
