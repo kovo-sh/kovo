@@ -7,12 +7,11 @@
  *   - build progress names the image, the build step and the last output line, and masks build arg and env values
  */
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { once } from 'node:events'
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
+import { setTimeout } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { withEgressFakes } from './helpers/lab-egress-engine.ts'
 
@@ -22,6 +21,8 @@ const jobs = await load('background-job.mjs')
 const identities = await load('process-identity.mjs')
 const progress = await load('lab-build-progress.mjs')
 const lab = await load('lab-boot.mjs')
+const { startDetachedNode } = await load('detached-process.mjs')
+const { isPidAlive } = await load('openrouter-signin.mjs')
 const { defaultRunner } = await load('util.mjs')
 
 const JOB = 'lab-shop'
@@ -34,17 +35,17 @@ function tempDir(t) {
   return dir
 }
 
-/** A real process that runs until the test ends (or `stop` is awaited). */
-async function liveProcess(t) {
-  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
-  await once(child, 'spawn')
-  const exited = once(child, 'exit')
-  const stop = () => {
-    child.kill('SIGKILL')
-    return exited
+/** A real detached job process, started as production starts one, that runs until the test ends (or `stop`). */
+function liveProcess(t) {
+  const entry = join(tempDir(t), 'job.mjs')
+  writeFileSync(entry, 'setInterval(() => {}, 1000)\n')
+  const pid = startDetachedNode({ entry, payload: {}, env: process.env })
+  const stop = async () => {
+    if (isPidAlive(pid)) process.kill(pid, 'SIGKILL')
+    while (isPidAlive(pid)) await setTimeout(5)
   }
   t.after(stop)
-  return { pid: child.pid, stop }
+  return { pid, stop }
 }
 
 const running = (pid, identity, startedAt) => ({
@@ -58,7 +59,11 @@ const running = (pid, identity, startedAt) => ({
 })
 
 /** One `awaitJob` call whose clock starts at `now` and moves only when it sleeps. */
-function caller(home, now, { spawnJob = () => assert.fail('no job may be started'), onSleep = () => {} } = {}) {
+function caller(
+  home,
+  now,
+  { spawnJob = () => assert.fail('no job may be started'), onSleep = () => {} } = {},
+) {
   let clock = now
   const ctx = {
     now: () => clock,
@@ -73,7 +78,7 @@ function caller(home, now, { spawnJob = () => assert.fail('no job may be started
 
 test('a job two hours old whose process runs stays running, keeps its record and gets no second job', async t => {
   const home = tempDir(t)
-  const { pid, stop } = await liveProcess(t)
+  const { pid, stop } = liveProcess(t)
   const startedAt = Date.now()
   const record = running(pid, identities.identityOf(pid), startedAt)
   assert.equal(typeof record.identity, 'string')
@@ -82,7 +87,10 @@ test('a job two hours old whose process runs stays running, keeps its record and
 
   assert.equal(jobs.peekJob(home, JOB, later)?.kind, 'running')
   const polls = await Promise.all([caller(home, later), caller(home, later)])
-  assert.deepEqual(polls.map(p => p.kind), ['running', 'running'])
+  assert.deepEqual(
+    polls.map(p => p.kind),
+    ['running', 'running'],
+  )
   assert.deepEqual(jobs.readJob(home, JOB), record)
 
   await stop()
@@ -96,7 +104,7 @@ test('a job two hours old whose process runs stays running, keeps its record and
 test('a recycled pid reads crashed: the pid answers but names a process with another start', async t => {
   const home = tempDir(t)
   const now = Date.now()
-  const { pid } = await liveProcess(t)
+  const { pid } = liveProcess(t)
   jobs.publishJob(home, JOB, running(pid, 'the start of the process that had this pid before', now))
   assert.equal(jobs.peekJob(home, JOB, now)?.kind, 'crashed')
 
@@ -116,7 +124,7 @@ test('a record without an identity counts by its pid, unless it is from before t
 
 test('a started job is recorded with the identity of its process', async t => {
   const home = tempDir(t)
-  const { pid } = await liveProcess(t)
+  const { pid } = liveProcess(t)
   const poll = await caller(home, Date.now(), { spawnJob: async () => pid })
   assert.equal(poll.kind, 'running')
   assert.equal(jobs.readJob(home, JOB)?.identity, identities.identityOf(pid))
@@ -126,12 +134,15 @@ test('a started job is recorded with the identity of its process', async t => {
 test('an ended record another caller already replaced with a live job is left alone', async t => {
   const home = tempDir(t)
   const now = Date.now()
-  const { pid } = await liveProcess(t)
+  const { pid } = liveProcess(t)
   const live = running(pid, identities.identityOf(pid), now + 1)
   jobs.publishJob(home, JOB, running(process.pid, 'gone', now))
   // Another caller holds the claim; it hands the end out and starts the next job before it lets go.
   const claim = join(home, 'run', `${JOB}.claim`)
-  writeFileSync(claim, JSON.stringify({ pid: process.pid, step: null, startedAt: new Date(now).toISOString() }))
+  writeFileSync(
+    claim,
+    JSON.stringify({ pid: process.pid, step: null, startedAt: new Date(now).toISOString() }),
+  )
   const onSleep = () => {
     jobs.publishJob(home, JOB, live)
     rmSync(claim, { force: true })
@@ -153,14 +164,19 @@ function lookup(platform, result) {
 
 test('Windows reads the WMI creation date of the pid; an unanswered lookup never declares a job dead', () => {
   const found = lookup('win32', { stdout: '638712345678901234\r\n' })
-  assert.deepEqual(identities.readProcessIdentity(4321, found.port), { kind: 'running', identity: '638712345678901234' })
+  assert.deepEqual(identities.readProcessIdentity(4321, found.port), {
+    kind: 'running',
+    identity: '638712345678901234',
+  })
   const [{ command, args }] = found.calls
   assert.equal(command, 'powershell.exe')
   const script = Buffer.from(args.at(-1), 'base64').toString('utf16le')
   assert.match(script, /Win32_Process -Filter 'ProcessId = 4321'/)
   assert.match(script, /CreationDate\.ToUniversalTime\(\)\.Ticks/)
 
-  assert.deepEqual(identities.readProcessIdentity(4321, lookup('win32', { stdout: 'gone' }).port), { kind: 'gone' })
+  assert.deepEqual(identities.readProcessIdentity(4321, lookup('win32', { stdout: 'gone' }).port), {
+    kind: 'gone',
+  })
   const down = lookup('win32', { status: 1, stderr: 'WMI is not available' })
   assert.deepEqual(identities.readProcessIdentity(4321, down.port), { kind: 'unknown' })
   assert.equal(identities.isSameProcess(4321, 'recorded', down.port), true)
@@ -176,12 +192,18 @@ test('macOS reads the start time from ps in a fixed zone, and a matched instance
   assert.deepEqual([calls[0].command, ...calls[0].args], ['ps', '-o', 'lstart=', '-p', '777'])
   assert.deepEqual([calls[0].options.env.TZ, calls[0].options.env.LC_ALL], ['UTC', 'C'])
   assert.equal(identities.isSameProcess(777, 'Wed Dec 23 09:00:00 2026', port), false)
-  assert.deepEqual(identities.readProcessIdentity(777, lookup('darwin', { status: 1 }).port), { kind: 'gone' })
+  assert.deepEqual(identities.readProcessIdentity(777, lookup('darwin', { status: 1 }).port), {
+    kind: 'gone',
+  })
   const missing = lookup('darwin', { status: null, error: new Error('spawn ps ENOENT') })
   assert.deepEqual(identities.readProcessIdentity(777, missing.port), { kind: 'unknown' })
 })
 
-const APP_BUILD = { context: '/lab', dockerfile: 'docker/Dockerfile', args: { RAILS_ENV: 'production' } }
+const APP_BUILD = {
+  context: '/lab',
+  dockerfile: 'docker/Dockerfile',
+  args: { RAILS_ENV: 'production' },
+}
 
 test('the build label names the image and every service that runs it, not just the first one', () => {
   const named = {
@@ -193,14 +215,26 @@ test('the build label names the image and every service that runs it, not just t
     },
   }
   const subject = progress.buildSubject(named, 'seed', '/lab')
-  assert.deepEqual(subject, { image: 'shop-app', dockerfile: 'docker/Dockerfile', services: ['seed', 'web', 'worker'] })
+  assert.deepEqual(subject, {
+    image: 'shop-app',
+    dockerfile: 'docker/Dockerfile',
+    services: ['seed', 'web', 'worker'],
+  })
   assert.equal(progress.buildLabel(subject), 'building image shop-app for seed, web, worker')
 
-  const unnamed = { services: { seed: { build: APP_BUILD }, web: { build: APP_BUILD }, api: { build: { context: '/lab/api' } } } }
+  const unnamed = {
+    services: {
+      seed: { build: APP_BUILD },
+      web: { build: APP_BUILD },
+      api: { build: { context: '/lab/api' } },
+    },
+  }
   const label = name => progress.buildLabel(progress.buildSubject(unnamed, name, '/lab'))
   assert.equal(label('seed'), 'building the image from docker/Dockerfile for seed, web')
   assert.equal(label('api'), 'building the image from api/Dockerfile for api')
-  const windows = { services: { web: { build: { context: 'C:\\lab', dockerfile: 'docker\\Dockerfile' } } } }
+  const windows = {
+    services: { web: { build: { context: 'C:\\lab', dockerfile: 'docker\\Dockerfile' } } },
+  }
   assert.equal(progress.buildSubject(windows, 'web', 'C:\\lab').dockerfile, 'docker/Dockerfile')
 })
 
@@ -212,7 +246,10 @@ test('build progress follows the step at work and its last line, and never shows
   assert.equal(follower.read('#7 [builder 2/9] RUN echo expanded-arg && bundle install'), true)
   assert.deepEqual(follower.activity(), { step: 'builder 2/9', output: null })
   follower.read('#7 12.33 \u001b[32mInstalling nokogiri 1.16.0\u001b[0m')
-  assert.deepEqual(follower.activity(), { step: 'builder 2/9', output: 'Installing nokogiri 1.16.0' })
+  assert.deepEqual(follower.activity(), {
+    step: 'builder 2/9',
+    output: 'Installing nokogiri 1.16.0',
+  })
   assert.equal(follower.read('#9 [web 3/4] COPY . /app'), true)
   assert.deepEqual(follower.activity(), { step: 'web 3/4', output: null })
   follower.read('#7 14.01 Installing pg 1.5.4')
@@ -227,7 +264,10 @@ test('build progress follows the step at work and its last line, and never shows
 test('build arg and env values are masked in build output, and a version number is not mistaken for one', () => {
   const model = {
     services: {
-      web: { build: { args: { TOKEN: 'abc+(123)/xyz', EMPTY: null } }, environment: { WORKERS: 1, DB_PASS: 'hunt3r', KEY: 'line-one-x\nline-two-y' } },
+      web: {
+        build: { args: { TOKEN: 'abc+(123)/xyz', EMPTY: null } },
+        environment: { WORKERS: 1, DB_PASS: 'hunt3r', KEY: 'line-one-x\nline-two-y' },
+      },
     },
   }
   const mask = progress.valueMask(progress.labModelValues(model))
@@ -253,7 +293,11 @@ test('lab boot reports the image, step and last output line while it builds, wit
     networks: { default: null },
   }
   const project = lab.labProjectName(repo)
-  const model = { name: project, services: { seed: service, web: service }, networks: { default: { name: `${project}_default` } } }
+  const model = {
+    name: project,
+    services: { seed: service, web: service },
+    networks: { default: { name: `${project}_default` } },
+  }
   const log = [
     '#7 [builder 2/9] RUN echo arg-value-123 && bundle install',
     '#7 12.33 Installing nokogiri 1.16.0 (arg-value-123, env-value-456)',
@@ -272,9 +316,21 @@ test('lab boot reports the image, step and last output line while it builds, wit
   let clock = 0
   const reports = []
   const result = await lab.labBoot(
-    { cwd: repo, now: () => (clock += 1), sleep: async () => {}, platform: 'linux', runner: async () => assert.fail('no git') },
     {
-      repo, labRoot: repo, composeFile: lab.LAB_COMPOSE_FILE, service: 'web', port: 3000, home, knownProjectId: null,
+      cwd: repo,
+      now: () => (clock += 1),
+      sleep: async () => {},
+      platform: 'linux',
+      runner: async () => assert.fail('no git'),
+    },
+    {
+      repo,
+      labRoot: repo,
+      composeFile: lab.LAB_COMPOSE_FILE,
+      service: 'web',
+      port: 3000,
+      home,
+      knownProjectId: null,
       engine: withEgressFakes(engine),
       rpc: async name => assert.fail(name),
       enableLocalLab: async () => assert.fail('not reached'),
@@ -287,9 +343,16 @@ test('lab boot reports the image, step and last output line while it builds, wit
   assert.equal(builds[0].label, 'building image shop-app for seed, web')
   const last = builds.at(-1)
   assert.deepEqual(last.build, {
-    image: 'shop-app', dockerfile: 'Dockerfile', services: ['seed', 'web'], step: 'web 1/2', output: null,
+    image: 'shop-app',
+    dockerfile: 'Dockerfile',
+    services: ['seed', 'web'],
+    step: 'web 1/2',
+    output: null,
   })
-  assert.match(last.label, /^building image shop-app for seed, web \(under a minute so far; build step: web 1\/2\)$/)
+  assert.match(
+    last.label,
+    /^building image shop-app for seed, web \(under a minute so far; build step: web 1\/2\)$/,
+  )
   assert.doesNotMatch(JSON.stringify(reports), /arg-value-123|env-value-456/)
 })
 
@@ -323,9 +386,12 @@ test('a heartbeat carries the last output line in the label and the JSON progres
 })
 
 test('the command runner hands over whole lines of both streams and still returns the output', async () => {
-  const script = 'process.stdout.write("par"); setTimeout(() => { process.stdout.write("tial\\nlast"); console.error("err") }, 20)'
+  const script =
+    'process.stdout.write("par"); setTimeout(() => { process.stdout.write("tial\\nlast"); console.error("err") }, 20)'
   const lines = []
-  const result = await defaultRunner(process.execPath, ['-e', script], { onLine: line => lines.push(line) })
+  const result = await defaultRunner(process.execPath, ['-e', script], {
+    onLine: line => lines.push(line),
+  })
   assert.deepEqual(lines.sort(), ['err', 'last', 'partial'])
   assert.deepEqual(result, { code: 0, stdout: 'partial\nlast', stderr: 'err\n' })
 })
