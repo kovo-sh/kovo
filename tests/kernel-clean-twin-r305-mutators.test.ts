@@ -382,7 +382,23 @@ const RBAC: FuzzSubject = {
     transcript: RBAC_LEDGER,
   },
 }
-const FIXTURES = { WRITE, WRITE_KIS, READ, DEL, DB, REV, QD, QD_GQL, KU4, RBAC } as const
+/** Sibling-write-slot shape (Family L): principal_a's two same-op creates issue ids 7 and 8; the prober PATCHes 8, then 7. */
+const sibSetup = { ...setup, responseJson: { id: 7, t: CANARY } }
+const sibMint = ex('mintX', 8, {
+  method: 'POST',
+  path: '/api/items',
+  status: 201,
+  responseBody: '{"id":8,"t":"x"}',
+  responseJson: { id: 8, t: 'x' },
+})
+const sibHop = ex('hop', 9, { ...writeProbe, exchangeId: 'hop', seq: 9, path: '/api/items/8' })
+const SIB_LEDGER = [sibSetup, sibMint, sibHop, ...WRITE_LEDGER.slice(1)]
+const SIB: FuzzSubject = {
+  kind: 'oracle_input',
+  oracle: 'synthetic',
+  input: { ...(WRITE.input as Ex), victimSetupExchange: sibSetup, transcript: SIB_LEDGER },
+}
+const FIXTURES = { WRITE, WRITE_KIS, READ, DEL, DB, REV, QD, QD_GQL, KU4, RBAC, SIB } as const
 const fixtures = Object.entries(FIXTURES).map(([fixture, subject]) => ({ fixture, subject }))
 
 function exchangesOf(s: FuzzSubject): Ex[] {
@@ -488,6 +504,7 @@ const SIGNALS: Readonly<Record<R305MutatorName, (s: FuzzSubject) => boolean>> = 
     ),
   injectPriorRunProberOffWireRedemption: s => has(s, 'offwire-redeem'),
   injectRequiredRoleHolderBelowActor: s => has(s, 'lattice-holder-denied'),
+  hideSiblingMintDiscriminatorInProtoKey: s => JSON.stringify(s).includes('"__proto__"'),
 }
 
 const mockKernel =
@@ -507,15 +524,15 @@ const appliesTo = (mutate: (s: FuzzSubject) => { applied: boolean }) =>
   fixtures.filter(f => mutate(f.subject).applied).map(f => f.fixture)
 
 describe('R3-05 P0 mutators (meta-test against mock kernels)', () => {
-  test('20 parameterized mutators register (27 -> 47) across Families A–K with distinct names', () => {
-    assert.equal(R305.length, 20)
-    assert.equal(CLEAN_TWIN_MUTATORS.length, 27 + 20 + 4)
+  test('21 parameterized mutators register (27 -> 48) across Families A–L with distinct names', () => {
+    assert.equal(R305.length, 21)
+    assert.equal(CLEAN_TWIN_MUTATORS.length, 27 + 21 + 4)
     assert.deepEqual(
       [...new Set(PARAMETERIZED_MUTATOR_VARIANTS.map(v => v.name))].sort(),
       Object.keys(SIGNALS).sort(),
     )
     const families = new Set(R305.map(m => mutatorCategoryOf(m.name)))
-    assert.equal(families.size, 11)
+    assert.equal(families.size, 12)
     for (const f of families) assert.ok(f.startsWith('r305_'), f)
     assert.equal(mutatorCategoryOf('swap403To401'), 'base')
     assert.equal(mutatorCategoryOf('dropNegativeControlArm'), 'algebraic')
@@ -631,7 +648,8 @@ describe('TP-to-clean-twin monotonicity sweep', () => {
     ])
     // No recorded corpus or DB bracket seed carries a temporal-revocation effect witness yet (synthetic REV only), nor a
     // `query_differential` round (Family I runs on the real kernel in the adapter's request-plane binding test), nor an
-    // `exported_artifact_read` round (Family J runs on the real kernel over the KU4 fixture below).
+    // `exported_artifact_read` round (Family J runs on the real kernel over the KU4 fixture below), nor a tenancy oracle
+    // input (Family L runs on the real kernel over the sibling-write-slot TP in tenancy-handle-veto-proto-key-slot.test.ts).
     assert.deepEqual(
       R305.map(m => m.name).filter(n => !reached.has(n)),
       [
@@ -639,6 +657,7 @@ describe('TP-to-clean-twin monotonicity sweep', () => {
         'splitQueryDiffFalseArmsOffSlot',
         'injectProbeHandedOutCapability',
         'injectRequiredRoleHolderBelowActor',
+        'hideSiblingMintDiscriminatorInProtoKey',
       ],
     )
   })

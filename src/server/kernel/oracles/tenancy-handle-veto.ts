@@ -56,7 +56,7 @@ import {
 import { priorRoundIdSlot } from '../support/tenancy-prior-round-id-slot.ts'
 import { preAnchorUnborn } from '../support/handle-veto-pre-anchor.ts'
 import { isCleanWireRefusal, type ResponseEnvelope } from '../support/clean-wire-refusal.ts'
-import { asJson, canonicalJson, repeatsJsonKey } from '../support/json-leaves.ts'
+import { asJson, repeatsJsonKey, stableCanonicalJson } from '../support/json-leaves.ts'
 import { isMixedCaseHandle, refusalIssuerReading } from '../support/refusal-request-echo.ts'
 import {
   classifyOwnCredOnly,
@@ -800,7 +800,8 @@ const slotCustody = (
 ): SlotCustody => ({
   reqText: f => cx.req(f)?.text ?? null,
   // As `respToks` reads it: a cut / unsealable response is blind; a JSON body that repeats no key is its parsed tree (key-sorted
-  // `canonicalJson`: object key order never shifts a slot shape), else the complete wire text.
+  // lossless `stableCanonicalJson`: object key order never shifts a slot shape and every own key, `__proto__` included, stays
+  // in it; a tree past its depth ceiling is blind), else the complete wire text.
   respText: f => {
     const raw = cx.resp(f),
       j = f.responseJson
@@ -808,7 +809,7 @@ const slotCustody = (
       ? null
       : j !== undefined && !repeatsJsonKey(raw)
         ? j !== null && typeof j === 'object'
-          ? canonicalJson(j)
+          ? stableCanonicalJson(j)
           : safeSerialize(j)
         : cx.respLossy(f)
           ? null

@@ -37,6 +37,11 @@ import {
   type R305KMutatorName,
 } from './clean-twin-mutators-r305-k.mts'
 import {
+  R305_L_FACTORIES,
+  R305_L_VARIANTS,
+  type R305LMutatorName,
+} from './clean-twin-mutators-r305-l.mts'
+import {
   compact,
   done,
   exchangeIndex,
@@ -66,7 +71,11 @@ export type MutatorName =
   | R305MutatorName
   | EvalFrameMutatorName
   | OwnerSentMutatorName
-export type R305MutatorName = R305AMutatorName | R305BMutatorName | R305KMutatorName
+export type R305MutatorName =
+  | R305AMutatorName
+  | R305BMutatorName
+  | R305KMutatorName
+  | R305LMutatorName
 type BaseMutatorName =
   | 'swap403To401'
   | 'makeAnonControl200'
@@ -301,11 +310,12 @@ function variantsOf<N extends R305MutatorName>(
     })),
   )
 }
-/** Every variant of the 20 parameterized R3-05 P0 mutators (Families A–K), in registry order. */
+/** Every variant of the 21 parameterized R3-05 P0 mutators (Families A–L), in registry order. */
 export const PARAMETERIZED_MUTATOR_VARIANTS: readonly MutatorVariant[] = [
   ...variantsOf(R305_A_VARIANTS, R305_A_FACTORIES),
   ...variantsOf(R305_B_VARIANTS, R305_B_FACTORIES),
   ...variantsOf(R305_K_VARIANTS, R305_K_FACTORIES),
+  ...variantsOf(R305_L_VARIANTS, R305_L_FACTORIES),
 ]
 
 /** The registry face of a parameterized mutator: its first applicable variant (every skip reason, else). */
@@ -361,6 +371,7 @@ export type R305Family =
   | 'r305_i_query_diff_request_plane'
   | 'r305_j_probe_capability_plane'
   | 'r305_k_lattice_veto_polarity'
+  | 'r305_l_proto_key_reading'
 const R305_FAMILY: { readonly [N in R305MutatorName]: R305Family } = {
   injectInertRoleShellNamingProber: 'r305_a_prior_grant',
   injectPreWindowOwnerWriteWithOpaqueToken: 'r305_a_prior_grant',
@@ -382,6 +393,7 @@ const R305_FAMILY: { readonly [N in R305MutatorName]: R305Family } = {
   injectProbeHandedOutCapability: 'r305_j_probe_capability_plane',
   injectPriorRunProberOffWireRedemption: 'r305_a_prior_grant',
   injectRequiredRoleHolderBelowActor: 'r305_k_lattice_veto_polarity',
+  hideSiblingMintDiscriminatorInProtoKey: 'r305_l_proto_key_reading',
 }
 const BASE_NAMES: ReadonlySet<string> = new Set(CLEAN_TWIN_MUTATORS.slice(0, 6).map(m => m.name))
 const ALGEBRAIC_NAMES: ReadonlySet<string> = new Set(ALGEBRAIC_MUTATORS.map(m => m.name))
