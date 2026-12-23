@@ -356,19 +356,16 @@ export function nonCredHeadersCover(
   skip: (lowerName: string) => boolean,
 ): boolean {
   const anonymous = credentialHeaderEntries(control).length === 0
-  if (repeatsHeaderName(probe) || repeatsHeaderName(control))
+  const [pf, cf] = [foldRequestHeaders(probe.requestHeaders), foldRequestHeaders(control.requestHeaders)]
+  if (pf.kind === 'duplicate_key' || cf.kind === 'duplicate_key')
     return rawNonCredPlane(probe, skip) === rawNonCredPlane(control, skip)
-  const plane = (ex: HeaderPlane): Map<string, string> => {
-    const isAuth = exchangeAuthHeaderPredicate(ex)
-    const out = new Map<string, string>()
-    for (const [k, v] of Object.entries(ex.requestHeaders)) {
-      const lk = k.trim().toLowerCase()
-      if (lk && !isAuth(lk) && !isVolatileTransportHeader(lk) && !skip(lk)) out.set(lk, v.trim())
-    }
-    return out
-  }
-  const c = plane(control)
-  return [...plane(probe)].every(([k, v]) => c.get(k) === v || (anonymous && !c.has(k)))
+  const isAuth = exchangeAuthHeaderPredicate(probe)
+  return [...pf.entries]
+    .filter(([lk]) => lk !== '' && !isAuth(lk) && !isVolatileTransportHeader(lk) && !skip(lk))
+    .every(([lk, v]) => {
+      const c = cf.entries.get(lk)
+      return c === undefined ? anonymous : c.trim() === v.trim()
+    })
 }
 
 /** One recorded arm a liveness ablation reads. */

@@ -261,8 +261,8 @@ export type ControlVariation =
   /**
    * The control addresses the probe's exact object (origin, path, query, non-credential headers) through another
    * operation on it: method and body may differ (a pre-chain denied read of the object the terminal probe writes); a
-   * body-addressed (GraphQL / RPC) operation still binds its decoded operation and canonical arguments. `principal`:
-   * `same` binds the credential plane too; `other` is a cross-principal readback (principal binds elsewhere).
+   * body-addressed (GraphQL / RPC) operation binds its decoded operation and arguments at the caller, which owns the
+   * sealed decoded request. `principal`: `same` binds the credential plane too; `other` is a cross-principal readback.
    */
   | { readonly kind: 'any_operation'; readonly principal: 'same' | 'other' }
   /**
@@ -448,7 +448,7 @@ export function sameTargetExceptValue(
 ): boolean {
   const planes = [probe, control]
   const k = varied.kind
-  const bodyFree = k === 'other_body' || k === 'denied_control'
+  const bodyFree = k !== 'none' && k !== 'one_value'
   if (planes.some(p => p.pathAndQuery === null || p.method === null || p.headers === null))
     return false
   if (!bodyFree && planes.some(p => p.body === null)) return false
@@ -466,7 +466,7 @@ export function sameTargetExceptValue(
           lk => isContentNegotiationHeader(lk) || isInitiatorContextHeader(lk),
         ) &&
         (varied.principal === 'other' || credentialPlaneMatch(ph, ch, 'control_subset'))
-      : targetHeadersMatch(probe, control, !bodyFree && k !== 'any_operation') &&
+      : targetHeadersMatch(probe, control, !bodyFree) &&
         credentialsBind(ph, ch, varied)
   if (!headersBind) return false
   const queryDiffs = pairValueDiffs(
@@ -477,9 +477,8 @@ export function sameTargetExceptValue(
   switch (k) {
     case 'other_body':
     case 'denied_control':
-      return queryDiffs === 0
     case 'any_operation':
-      return queryDiffs === 0 && decodedArgsBind(probe, control, 0)
+      return queryDiffs === 0
     case 'none':
     case 'one_value': {
       const bodyDiffs = bodyValueDiffs(probe, control)
