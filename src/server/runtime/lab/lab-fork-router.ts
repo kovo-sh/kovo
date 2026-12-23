@@ -29,7 +29,8 @@
  *     a clone of every other writable mount (`lab-fork-app-mounts.ts`) and a private FS-sentinel write dir (in place of
  *     the run's shared one, `lab-fork-shared-mounts.ts`) are its own.
  *   - Re-admission: the live stack can change while a fork builds or a standby idles, so the same admission runs again
- *     right before `docker run` and before a standby is handed over (`readmitIsolatedFork`).
+ *     right before `docker run` and, once the fork is healthy, before any fork (cold or standby) is handed over
+ *     (`readmitIsolatedFork`, `lab-fork-run-state.ts`).
  *   - Routing: the host writes `fork-<forkId>.target` (`<container>:<port>`: the fork's one-way ingress relay on the
  *     live network) into the run's proxy dir and binds a loopback forwarder that prefixes every
  *     connection with `FORK <forkId>\n`; the proxy's `fork.sock` resolves the id only from that file. N forks run
@@ -156,6 +157,8 @@ export type LabForkUnavailableReason =
   | 'sqlite_root_owned'
   /** A fork's bridge can never carry a live peer, or the live launch's sinkhole is not re-armable. */
   | 'fork_peers_unreachable'
+  /** The engine could not clone a volume or mount the fork must own (e.g. content its user may not read). */
+  | 'fork_volume_clone_failed'
 
 /** How a fork's DB was forked: a warm-pool checkout (SQLite), or whole cloned PostgreSQL servers on its own bridge. */
 export type LabForkBackend = LabUniverseForkBackend | 'cloned_server'
@@ -627,7 +630,6 @@ export class LabForkRouter {
         runId,
         writable: primaryMounts.filter(m => !m.readOnly),
         forkUser: template.runArgs.user,
-        imageName: template.runArgs.imageName,
         bindImage: relayImageOf(this.#deps.relayImage),
       }
       const own = await cloneForkAppMounts(this.#io, app, clones, signal)

@@ -2,6 +2,7 @@
  * Rung 1 (real engine) for the mounts a fork app launches with (`lab-fork-app-mounts.ts`): a container DOES connect to a
  * live unix socket through a `readonly` bind (why no writable mount is ever shared), while in the fork's own clone of
  * that bind, or of a volume, the copied socket refuses, files are the fork's to write and the live source never changes.
+ * A root-seeded volume clones for an unprivileged fork user, who owns and writes the copy.
  *
  * Gate: with `KOVO_REQUIRE_DOCKER_TESTS=1` a missing daemon or image FAILS the case; unset, it is a named skip. Every
  * container runs non-root, `--cap-drop ALL`, `no-new-privileges`, on `--network none` (SANDBOX-RULE); every volume
@@ -130,6 +131,16 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
     ...{ kind: 'volume', name: liveVolume, target: '/home/node', readOnly: false },
   }
 
+  // A root primary's volume: the engine seeds it from the image's root-owned dir, whoever the first container runs as.
+  const rootVolume = `kovo-lab-rootvol-${runId}`
+  await docker(['volume', 'create', '--label', label, rootVolume], signal)
+  const rootMount = `type=volume,source=${rootVolume},target=/etc/apt`
+  const ownerOf = "console.log(require('fs').statSync(process.argv[1]).uid)"
+  assert.equal(await node(rootMount, ownerOf, '/etc/apt/apt.conf.d'), '0', 'the live tree is root-owned')
+  const rooted: AttachMount = {
+    ...{ kind: 'volume', name: rootVolume, target: '/etc/apt', readOnly: false },
+  }
+
   const stateDir = scratchDir(t, 'kfmm-state-')
   const io = {
     docker,
@@ -139,13 +150,13 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
   const own = await cloneForkAppMounts(
     io,
     {
-      ...{ runId, writable: [bind, file, volume], forkUser: '1000:1000' },
-      ...{ imageName: image, bindImage: image },
+      ...{ runId, writable: [bind, file, volume, rooted], forkUser: '1000:1000' },
+      bindImage: image,
     },
     clones,
     signal,
   )
-  const [dirClone = '', fileClone = '', volumeClone = ''] = own.map(o => o.value)
+  const [dirClone = '', fileClone = '', volumeClone = '', rootClone = ''] = own.map(o => o.value)
   assert.equal(await node(dirClone, CONNECT_JS, '/srv/run/app.sock'), 'ECONNREFUSED')
   assert.equal(await node(volumeClone, CONNECT_JS, '/home/node/v.sock'), 'ECONNREFUSED')
   const edit =
@@ -154,10 +165,12 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
   assert.equal(await node(dirClone, edit, '/srv/run/app.conf'), 'live+fork')
   assert.equal(await node(fileClone, edit, '/etc/app.conf'), 'live+fork')
   assert.equal(readFileSync(conf, 'utf8'), 'live', 'the live file never changes')
+  assert.equal(await node(rootClone, ownerOf, '/etc/apt/apt.conf.d'), '1000', 'the fork owns it')
+  assert.equal(await node(rootClone, edit, '/etc/apt/apt.conf.d/new'), '+fork')
 
   await reapForkClones(io, runId, clones, run => run(), signal)
   const left = await raw(['volume', 'ls', '--format', '{{.Name}}', '--filter', `label=${label}`])
-  assert.deepEqual(left.split('\n').filter(Boolean), [liveVolume], 'every clone is reaped')
+  assert.deepEqual(left.split('\n').filter(Boolean).sort(), [liveVolume, rootVolume].sort(), 'every clone is reaped')
 }
 
 const gap = await gapOf(LAB_PROXY_IMAGE_DEFAULT)
