@@ -118,7 +118,10 @@ describe('subdomain shared-tenant classification uses one PSL-backed predicate',
   test('non-PSL vendor tenants carry no wordlist verdict and anchor strictly at the tenant host', () => {
     // Widening refusal for these is the RFC 4592 wildcard probe of the apex (discovery-time DNS fact).
     assert.equal(isMultiTenantSaasHost('acme.example-saas.test'), false)
-    assert.equal(autoAdmitAnchorForOrigin('https://acme.example-saas.example'), 'acme.example-saas.example')
+    assert.equal(
+      autoAdmitAnchorForOrigin('https://acme.example-saas.example'),
+      'acme.example-saas.example',
+    )
     const crossApex = classifyThirdPartyCname(['acme.example-saas.test'], 'help.acme.co.uk')
     assert.equal(crossApex.thirdParty, true)
     assert.equal(crossApex.matchedVendor, 'example-saas.test')

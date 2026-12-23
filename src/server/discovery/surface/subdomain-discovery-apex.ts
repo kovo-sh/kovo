@@ -401,7 +401,11 @@ export async function discoverApexSubdomains(
   if (wildcard && !pass.wildcardApexes.includes(apex)) pass.wildcardApexes.push(apex)
   if (isLocalSuffixHost(apex) || pass.options.signal?.aborted) return
 
-  await Promise.all([runCrtSource(state), runCertspotterSource(state), runHackerTargetSource(state)])
+  await Promise.all([
+    runCrtSource(state),
+    runCertspotterSource(state),
+    runHackerTargetSource(state),
+  ])
 
   if (state.apexErrors.length > 0) {
     pass.warnings.push(

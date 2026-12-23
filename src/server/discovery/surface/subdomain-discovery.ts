@@ -551,7 +551,9 @@ export async function discoverSubdomainsForOrigins(
     }
   }
 
-  if (apexToParent.size === 0 || options.signal?.aborted) return { discovered: [], queriedApexes: [], skippedOrigins, warnings: [], wildcardApexes }
+  if (apexToParent.size === 0 || options.signal?.aborted) {
+    return { discovered: [], queriedApexes: [], skippedOrigins, warnings: [], wildcardApexes }
+  }
 
   const queriedApexes = [...apexToParent.keys()]
   for (const anchor of queriedApexes) {
