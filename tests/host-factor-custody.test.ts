@@ -9,18 +9,18 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { test, type TestContext } from 'node:test'
-import { dispatchFactorCode } from '../src/server/boundary/auth/factor-custody.ts'
+import { disposeRunFactorSteps, dispatchFactorCode } from '../src/server/boundary/auth/factor-custody.ts'
 import { generateTotp } from '../src/server/boundary/auth/persona-auth.ts'
 import { personaVaultSlotValue } from '../src/server/boundary/custody/vault-persona-slots.ts'
 import { createSecretNeedleBuilder } from '../src/server/boundary/custody/vault-secret-needles.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import { runAllRunDisposers } from '../src/server/run-disposers.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 const SEED = 'JBSWY3DPEHPK3PXP'
 const ALICE_SESSION = 'alice-session-5b1f09c2'
 
 const STEP_MS = 30_000
+const WAITED = 'coding_prove.step_up.factor_step_spent.waited'
 /** Freeze the wall clock `intoStepMs` into a time step: no assertion depends on when the suite runs. */
 function freezeClock(t: TestContext, intoStepMs = 0): void {
   const now = Math.floor(Date.now() / STEP_MS) * STEP_MS + intoStepMs
@@ -283,8 +283,14 @@ test('a second code in one time step sends nothing when the next step is past th
 test('a second code in one time step waits for the next step when the round has time for it', async t => {
   freezeClock(t, STEP_MS - 50)
   const app = await stepUpApp(t, true, () => {
-    // The frozen clock enters the next step while the host is waiting for it.
-    if (app.codes.length === 1) setTimeout(() => t.mock.timers.setTime(Date.now() + 50), 10)
+    if (app.codes.length !== 1) return
+    // The frozen clock enters the next step only once the host is waiting for it.
+    const poll = setInterval(() => {
+      if (!app.rt.counters()[WAITED]) return
+      clearInterval(poll)
+      t.mock.timers.setTime(Date.now() + 50)
+    }, 5)
+    t.after(() => clearInterval(poll))
   })
   const out = await app.explore(`
     const alice = kovo.user('alice')
@@ -292,9 +298,10 @@ test('a second code in one time step waits for the next step when the round has 
     for (let i = 0; i < 2; i += 1)
       console.log('SENT ' + (await alice.fetch('/api/notes', { method: 'POST', json: { otp } })).status)`)
   assert.deepEqual(out.consoleLines, ['SENT 200', 'SENT 200'], JSON.stringify(out))
-  const [first, second] = [Date.now() - STEP_MS, Date.now()].map(atMs => generateTotp(SEED, { atMs }))
+  const [first, second] = [Date.now() - STEP_MS, Date.now()].map(atMs =>
+    generateTotp(SEED, { atMs }),
+  )
   assert.deepEqual(app.codes, [first, second])
-  assert.ok((app.rt.counters()['coding_prove.step_up.factor_step_spent.waited'] ?? 0) >= 1)
 })
 
 test('dispatchFactorCode: derived is the RFC 6238 code; a decoy misses every nearby step; no seed is no factor', () => {
@@ -329,7 +336,7 @@ test('dispatchFactorCode: a time step is spent once per run and persona, across 
   assert.equal(ask('run-b', 'alice', step + 12_000)?.kind, 'code')
   assert.equal(ask('run-a', 'alice', step + STEP_MS)?.kind, 'code')
   assert.equal(ask('run-a', 'alice', step + STEP_MS + 1)?.kind, 'step_spent')
-  runAllRunDisposers('run-a')
+  disposeRunFactorSteps('run-a')
   assert.equal(ask('run-a', 'alice', step + STEP_MS + 1)?.kind, 'code')
 })
 

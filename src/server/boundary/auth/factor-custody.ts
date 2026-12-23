@@ -14,7 +14,6 @@
  * that refuses replayed codes would answer it with a denial that says nothing about the factor.
  */
 import { randomInt } from 'node:crypto'
-import { registerRunDisposer } from '../../run-disposers.ts'
 import { personaTotpSeed } from '../custody/vault-persona-slots.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
 import { generateTotp, normalizeTotpSeed } from './persona-auth-login.ts'
@@ -34,12 +33,14 @@ export type FactorCode =
 
 /**
  * Run -> persona -> the last time step whose derived code was handed out. Run-wide, as every worker of a run holds its own
- * clone of the persona record; released with the run.
+ * clone of the persona record; released with the run (`disposeRunFactorSteps`).
  */
 const spentStepsByRun = new Map<string, Map<string, number>>()
-registerRunDisposer('factor-custody:spent-steps', runId => {
+
+/** Release a finished run's spent steps (registered in the composition root). */
+export function disposeRunFactorSteps(runId: string): void {
   spentStepsByRun.delete(runId)
-})
+}
 
 /** Spend `step` of a run's persona; false when that step (or a later one) is already spent. */
 function spendStep(runId: string, personaId: string, step: number): boolean {
