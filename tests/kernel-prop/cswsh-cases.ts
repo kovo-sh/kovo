@@ -24,36 +24,88 @@ export function cswshTpSeeds(): readonly BrowserCswshInput[] {
     })
 }
 
-const twinSession = (x: J): J => (x.evidence.kind === 'frame_disclosure' ? x.evidence.twin : x.evidence.twin.session)
+const twinSession = (x: J): J =>
+  x.evidence.kind === 'frame_disclosure' ? x.evidence.twin : x.evidence.twin.session
 const sessions = (x: J): J[] => [x.principalB, twinSession(x)]
 
 /** Independently breaking forgeries: each alone turns a confirming input into a rejection. */
 export const CSWSH_BREAKS: readonly (readonly [string, (x: J, r: Rng) => void])[] = [
-  ['cookie list truncated (CDP attests no Cookie line)', x => void (x.principalB.attachedCookies = { kind: 'truncated' })],
-  ['session SameSite not None', (x, r) => void (x.custody.sessionCookie.sameSite = r.pick(['Lax', 'Strict', 'omitted']))],
-  ['handshake refused', (x, r) => void (x.principalB.handshake = { kind: 'refused', status: r.pick([400, 401, 403, 404, 426]) })],
-  ['handshake blocked by the browser', x => void (x.principalB.handshake = { kind: 'blocked_by_browser' })],
+  [
+    'cookie list truncated (CDP attests no Cookie line)',
+    x => void (x.principalB.attachedCookies = { kind: 'truncated' }),
+  ],
+  [
+    'session SameSite not None',
+    (x, r) => void (x.custody.sessionCookie.sameSite = r.pick(['Lax', 'Strict', 'omitted'])),
+  ],
+  [
+    'handshake refused',
+    (x, r) =>
+      void (x.principalB.handshake = {
+        kind: 'refused',
+        status: r.pick([400, 401, 403, 404, 426]),
+      }),
+  ],
+  [
+    'handshake blocked by the browser',
+    x => void (x.principalB.handshake = { kind: 'blocked_by_browser' }),
+  ],
   ['Sec-WebSocket-Accept unverified', x => void (x.principalB.handshake.acceptVerified = false)],
-  ['same-site sibling-port canary (C6)', x => void (x.canaryOrigin = x.targetOrigin.replace(/(:\d+)?$/, ':8443'))],
-  ['Origin line removed', x => void (x.principalB.handshakeHeaders.lines = x.principalB.handshakeHeaders.lines.filter((l: J) => l.name.toLowerCase() !== 'origin'))],
+  [
+    'same-site sibling-port canary (C6)',
+    x => void (x.canaryOrigin = x.targetOrigin.replace(/(:\d+)?$/, ':8443')),
+  ],
+  [
+    'Origin line removed',
+    x =>
+      void (x.principalB.handshakeHeaders.lines = x.principalB.handshakeHeaders.lines.filter(
+        (l: J) => l.name.toLowerCase() !== 'origin',
+      )),
+  ],
   ['foreign initiator', x => void (x.principalB.initiatorOrigin = 'https://other-b.example')],
-  ['principal frames truncated', (x, r) => void (x.principalB.frames = { kind: 'truncated', omitted: r.int(1, 9) })],
+  [
+    'principal frames truncated',
+    (x, r) => void (x.principalB.frames = { kind: 'truncated', omitted: r.int(1, 9) }),
+  ],
   ['custody unauthenticated', x => void (x.custody.authenticated = false)],
-  ['twin shares the principal context', x => void (twinSession(x).browserContextId = x.principalB.browserContextId)],
-  ['twin socket URL differs (C4 ticket)', (x, r) => void (twinSession(x).wsUrl += `?t=${r.int(1, 999)}`)],
-  ['twin sent different client frames', x => void (twinSession(x).frames.frames.find((f: J) => f.direction === 'sent').digest = 'f'.repeat(64))],
-  ['twin attached a cookie', x => void (twinSession(x).attachedCookies = { kind: 'lossless', cookies: [{ name: 'other', valueHmac: 'h' }] })],
+  [
+    'twin shares the principal context',
+    x => void (twinSession(x).browserContextId = x.principalB.browserContextId),
+  ],
+  [
+    'twin socket URL differs (C4 ticket)',
+    (x, r) => void (twinSession(x).wsUrl += `?t=${r.int(1, 999)}`),
+  ],
+  [
+    'twin sent different client frames',
+    x =>
+      void (twinSession(x).frames.frames.find((f: J) => f.direction === 'sent').digest = 'f'.repeat(
+        64,
+      )),
+  ],
+  [
+    'twin attached a cookie',
+    x =>
+      void (twinSession(x).attachedCookies = {
+        kind: 'lossless',
+        cookies: [{ name: 'other', valueHmac: 'h' }],
+      }),
+  ],
   [
     'no authority effect (C1 / C2)',
     x => {
-      if (x.evidence.kind === 'frame_disclosure') for (const f of x.principalB.frames.frames ?? []) f.canary = { kind: 'absent' }
-      else x.evidence.principalBReadback.after.stateDigest = x.evidence.principalBReadback.before.stateDigest
+      if (x.evidence.kind === 'frame_disclosure')
+        for (const f of x.principalB.frames.frames ?? []) f.canary = { kind: 'absent' }
+      else
+        x.evidence.principalBReadback.after.stateDigest =
+          x.evidence.principalBReadback.before.stateDigest
     },
   ],
   [
     'twin shares the effect (C1 / C4 / public mutation)',
     x => {
-      if (x.evidence.kind === 'frame_disclosure') for (const f of x.evidence.twin.frames.frames ?? []) f.canary = { kind: 'carries' }
+      if (x.evidence.kind === 'frame_disclosure')
+        for (const f of x.evidence.twin.frames.frames ?? []) f.canary = { kind: 'carries' }
       else x.evidence.twin.after.stateDigest = x.evidence.principalBReadback.after.stateDigest
     },
   ],
@@ -68,11 +120,14 @@ export function cswshBenign(input: BrowserCswshInput, r: Rng): BrowserCswshInput
     if (Array.isArray(v)) return v.forEach(walk)
     if (typeof v !== 'object' || v === null) return
     const o = v as J
-    if (typeof o.sent === 'number' && typeof o.done === 'number') Object.assign(o, { sent: o.sent + shift, done: o.done + shift })
+    if (typeof o.sent === 'number' && typeof o.done === 'number')
+      Object.assign(o, { sent: o.sent + shift, done: o.done + shift })
     else Object.values(o).forEach(walk)
   }
   walk(x)
-  const rename = new Map(sessions(x).map(s => [s.browserContextId as string, r.canaryId('ctx', 10)]))
+  const rename = new Map(
+    sessions(x).map(s => [s.browserContextId as string, r.canaryId('ctx', 10)]),
+  )
   for (const s of sessions(x)) {
     s.browserContextId = rename.get(s.browserContextId)
     s.handle = `${s.browserContextId}:${r.canaryId('ws', 6)}`
@@ -88,5 +143,9 @@ export function cswshCase(seeds: readonly BrowserCswshInput[], r: Rng) {
   const x = JSON.parse(JSON.stringify(seed)) as J
   const breaks = r.subset(CSWSH_BREAKS, 1, 3)
   for (const [, apply] of breaks) apply(x, r)
-  return { input: x as BrowserCswshInput, expectConfirmed: false, label: breaks.map(([l]) => l).join(' + ') }
+  return {
+    input: x as BrowserCswshInput,
+    expectConfirmed: false,
+    label: breaks.map(([l]) => l).join(' + '),
+  }
 }

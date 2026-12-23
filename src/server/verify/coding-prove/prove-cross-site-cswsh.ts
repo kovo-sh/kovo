@@ -96,9 +96,12 @@ function custodiesOf(
   page: CrossSitePageRecord,
   capture: CrossSiteWsCapture,
 ): SealedBrowserStackCustody[] {
-  const attached = capture.attachedCookies.kind === 'lossless' ? capture.attachedCookies.cookies : []
+  const attached =
+    capture.attachedCookies.kind === 'lossless' ? capture.attachedCookies.cookies : []
   const cookies: readonly CrossSiteSessionCookie[] = page.session.sessionCookies
-  const rode = cookies.filter(c => attached.some(a => a.name === c.name && a.valueHmac === c.valueHmac))
+  const rode = cookies.filter(c =>
+    attached.some(a => a.name === c.name && a.valueHmac === c.valueHmac),
+  )
   const fallback = cookies[0] ?? { name: '', valueHmac: '', sameSite: 'omitted' as const }
   return (rode.length > 0 ? rode : [fallback]).map(sessionCookie => ({
     sealed: true,
@@ -114,7 +117,12 @@ export function judgeCrossSiteCswsh(
   canaries: readonly string[],
   deps: CrossSiteCswshDeps,
 ): CrossSiteCswshOutcome {
-  const readbackExchangeIds = [input.twinBefore, input.twinAfter, input.victimBefore, input.victimAfter]
+  const readbackExchangeIds = [
+    input.twinBefore,
+    input.twinAfter,
+    input.victimBefore,
+    input.victimAfter,
+  ]
     .filter((e): e is RecordedProveExchange => e !== null)
     .map(e => e.exchangeId)
   const gap = (reasonCode: string, reason: string): CrossSiteCswshOutcome => ({
@@ -125,12 +133,21 @@ export function judgeCrossSiteCswsh(
   })
   const [ownerPage, ...extraOwners] = input.ownerPages
   if (ownerPage === undefined || extraOwners.length > 0)
-    return gap('cross_site_page_count', `probe arm opened ${input.ownerPages.length} cross-site page(s) (expected 1)`)
+    return gap(
+      'cross_site_page_count',
+      `probe arm opened ${input.ownerPages.length} cross-site page(s) (expected 1)`,
+    )
   if (input.twinPages.length > 1)
-    return gap('cross_site_page_count', `control arm opened ${input.twinPages.length} cross-site page(s) (expected 1)`)
+    return gap(
+      'cross_site_page_count',
+      `control arm opened ${input.twinPages.length} cross-site page(s) (expected 1)`,
+    )
   const twinPage = input.twinPages[0] ?? null
   if (twinPage !== null && twinPage.origin !== ownerPage.origin)
-    return gap('cross_site_origin_mismatch', 'control and probe must open pages from the same kovo.crossSite() origin')
+    return gap(
+      'cross_site_origin_mismatch',
+      'control and probe must open pages from the same kovo.crossSite() origin',
+    )
   const owner = targetSocketOf(ownerPage, 'probe')
   if (owner.kind === 'gap') return gap(owner.reasonCode, owner.reason)
   const twin = twinPage === null ? null : targetSocketOf(twinPage, 'control')
@@ -138,8 +155,12 @@ export function judgeCrossSiteCswsh(
   const twinCapture = twin === null ? null : twin.capture
 
   // Evidence candidates (each socket sealed per canary: the host scan is the only canary fact the kernel sees).
-  const evidence: { readonly kind: CswshEvidence['kind']; readonly build: () => readonly [CswshEvidence, string | null] }[] = []
-  if (twinCapture === null) evidence.push({ kind: 'missing_twin', build: () => [{ kind: 'missing_twin' }, null] })
+  const evidence: {
+    readonly kind: CswshEvidence['kind']
+    readonly build: () => readonly [CswshEvidence, string | null]
+  }[] = []
+  if (twinCapture === null)
+    evidence.push({ kind: 'missing_twin', build: () => [{ kind: 'missing_twin' }, null] })
   else {
     for (const canary of canaries)
       evidence.push({
@@ -154,7 +175,12 @@ export function judgeCrossSiteCswsh(
         ],
       })
     const rb = (ex: RecordedProveExchange | null) => (ex === null ? null : deps.readbackOf(ex))
-    const [vb, va, tb, ta] = [rb(input.victimBefore), rb(input.victimAfter), rb(input.twinBefore), rb(input.twinAfter)]
+    const [vb, va, tb, ta] = [
+      rb(input.victimBefore),
+      rb(input.victimAfter),
+      rb(input.twinBefore),
+      rb(input.twinAfter),
+    ]
     if (vb !== null && va !== null && tb !== null && ta !== null) {
       const breach = deps.windowBreach(input)
       if (breach !== null && evidence.length === 0) return gap(breach.reasonCode, breach.reason)

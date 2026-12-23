@@ -110,7 +110,12 @@ function diff(opts: {
   const twinAfter = r.commit(m, '{"email":"a"}')
   const victimBefore = r.commit(m, '{"email":"a"}')
   const ownerPage = page('ctx-victim', true, r.now())
-  r.commit('POST', '', CROSS_SITE_CDP_TAG, crossSiteContextActor(opts.probeCdpContext ?? 'ctx-victim'))
+  r.commit(
+    'POST',
+    '',
+    CROSS_SITE_CDP_TAG,
+    crossSiteContextActor(opts.probeCdpContext ?? 'ctx-victim'),
+  )
   opts.inProbe?.(r)
   const victimAfter = r.commit(m, '{"email":"b"}')
   const input = {

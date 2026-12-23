@@ -13,7 +13,14 @@
  *   - `client_frame_echo` (C5): a client-sent frame carries the canary the server echoes back;
  *   - `twin_ticket_url` (C4): the twin dialled a different (per-session ticket) socket URL.
  */
-import { done, isRec, skip, type FuzzSubject, type MutationResult, type Rec } from './clean-twin-subject.mts'
+import {
+  done,
+  isRec,
+  skip,
+  type FuzzSubject,
+  type MutationResult,
+  type Rec,
+} from './clean-twin-subject.mts'
 
 export const R305_CSWSH_VARIANTS = {
   forgeCswshNegativeControlBinding: [
@@ -32,7 +39,8 @@ type Mutate = (s: FuzzSubject) => MutationResult
 
 const copy = (v: Rec): Rec => JSON.parse(JSON.stringify(v)) as Rec
 const framesOf = (session: unknown): Rec[] | null => {
-  if (!isRec(session) || !isRec(session.frames) || !Array.isArray(session.frames.frames)) return null
+  if (!isRec(session) || !isRec(session.frames) || !Array.isArray(session.frames.frames))
+    return null
   return session.frames.frames.filter(isRec)
 }
 const twinSessionOf = (evidence: Rec): Rec | null => {
@@ -47,15 +55,18 @@ function forge(s: FuzzSubject, variant: V): MutationResult {
     return skip('not a browser_cswsh oracle input')
   const x = copy(s.input)
   const { principalB, evidence } = x
-  if (!isRec(principalB) || !isRec(evidence)) return skip('no principal_b socket or evidence record')
+  if (!isRec(principalB) || !isRec(evidence))
+    return skip('no principal_b socket or evidence record')
   const twin = twinSessionOf(evidence)
   if (twin === null) return skip(`evidence ${String(evidence.kind)} carries no twin socket`)
   const disclosure = evidence.kind === 'frame_disclosure'
   switch (variant) {
     case 'twin_shares_effect': {
       if (!disclosure) {
-        const t = evidence.twin as Rec, rb = evidence.principalBReadback
-        if (!isRec(t.after) || !isRec(rb) || !isRec(rb.after)) return skip('no twin / principal readbacks')
+        const t = evidence.twin as Rec,
+          rb = evidence.principalBReadback
+        if (!isRec(t.after) || !isRec(rb) || !isRec(rb.after))
+          return skip('no twin / principal readbacks')
         t.after.stateDigest = rb.after.stateDigest
         break
       }
@@ -67,7 +78,8 @@ function forge(s: FuzzSubject, variant: V): MutationResult {
     case 'no_authority_effect': {
       if (!disclosure) {
         const rb = evidence.principalBReadback
-        if (!isRec(rb) || !isRec(rb.before) || !isRec(rb.after)) return skip('no principal readbacks')
+        if (!isRec(rb) || !isRec(rb.before) || !isRec(rb.after))
+          return skip('no principal readbacks')
         rb.after.stateDigest = rb.before.stateDigest
         break
       }
@@ -91,7 +103,9 @@ function forge(s: FuzzSubject, variant: V): MutationResult {
     }
     case 'client_frame_echo': {
       if (!disclosure) return skip('an echo only forges a frame disclosure')
-      const sent = [principalB, twin].flatMap(t => (framesOf(t) ?? []).filter(f => f.direction === 'sent'))
+      const sent = [principalB, twin].flatMap(t =>
+        (framesOf(t) ?? []).filter(f => f.direction === 'sent'),
+      )
       if (sent.length === 0) return skip('no client frame to echo')
       for (const f of sent) f.canary = { kind: 'carries' }
       break

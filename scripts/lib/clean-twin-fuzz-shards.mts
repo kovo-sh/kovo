@@ -56,10 +56,10 @@ export function evaluateFuzzSubject(subject: FuzzSubject): FuzzVerdict {
       return { confirmed: v.confirmed, rejectedBy: v.confirmed ? null : v.rejectedBy }
     }
     case 'browser_cswsh': {
-    const v = evaluateBrowserCswsh(subject.input as BrowserCswshInput)
-    return { confirmed: v.confirmed, rejectedBy: v.confirmed ? null : v.reasonCode }
-  }
-  case 'signed_url_mint': {
+      const v = evaluateBrowserCswsh(subject.input as BrowserCswshInput)
+      return { confirmed: v.confirmed, rejectedBy: v.confirmed ? null : v.reasonCode }
+    }
+    case 'signed_url_mint': {
       const input = subject.input as Parameters<typeof assessSignedUrlMintDifferential>[0]
       const v = assessSignedUrlMintDifferential(input)
       return { confirmed: v.confirmed, rejectedBy: v.rejectedBy }

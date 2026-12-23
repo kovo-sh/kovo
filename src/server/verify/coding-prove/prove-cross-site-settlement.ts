@@ -282,7 +282,8 @@ interface CrossSiteDiffWindowInput {
 /** Each arm's readback bracket (an arm without both readbacks is already an incomplete record). */
 function armWindows(input: CrossSiteDiffWindowInput): CrossSiteArmWindow[] {
   const windows: CrossSiteArmWindow[] = []
-  const contextsOf = (pages: readonly CrossSitePageRecord[]) => pages.map(p => p.session.browserContextId)
+  const contextsOf = (pages: readonly CrossSitePageRecord[]) =>
+    pages.map(p => p.session.browserContextId)
   if (input.twinBefore !== null && input.twinAfter !== null)
     windows.push({
       label: 'control',
@@ -496,9 +497,15 @@ type CrossSiteSettler = (
 ) => RoundExecutionResult | Promise<RoundExecutionResult>
 
 /** Canonical cross-site route -> its round handler (the one dispatch table; a route absent here never settles here). */
-const CROSS_SITE_SETTLERS: ReadonlyMap<string, CrossSiteSettler> = new Map<string, CrossSiteSettler>([
+const CROSS_SITE_SETTLERS: ReadonlyMap<string, CrossSiteSettler> = new Map<
+  string,
+  CrossSiteSettler
+>([
   [BROWSER_CSRF_ORACLE, (core, state, input) => settleCsrfRound(core, state, input)],
-  [BROWSER_CLICKJACKING_ORACLE, (core, state, input) => settleClickjackingRound(core, state, input)],
+  [
+    BROWSER_CLICKJACKING_ORACLE,
+    (core, state, input) => settleClickjackingRound(core, state, input),
+  ],
   [BROWSER_SSO_ORACLE, (core, state, input) => settleSsoRound(core, state, input)],
   [BROWSER_CSWSH_ORACLE, (core, state, input) => settleCswshRound(core, state, input)],
 ])
@@ -533,7 +540,12 @@ function settleCswshRound(
   if (diffs.length !== 1) {
     count('rejected.cross_site_recording_count')
     const why = `${diffs.length} cross-site diff recording(s) in the round`
-    return rejectedSettlement(fallbackPath(), 'cross_site_recording_count', `${CSWSH_HINT} (${why})`, stage)
+    return rejectedSettlement(
+      fallbackPath(),
+      'cross_site_recording_count',
+      `${CSWSH_HINT} (${why})`,
+      stage,
+    )
   }
   const judged = judgeCrossSiteCswsh(diffs[0]!, hostCanariesOf(core, state), {
     readbackOf,
@@ -541,7 +553,12 @@ function settleCswshRound(
   })
   if (judged.kind === 'incomplete') {
     count(`rejected.${judged.reasonCode}`)
-    return rejectedSettlement(fallbackPath(), judged.reasonCode, `${judged.reason}. ${CSWSH_HINT}`, stage)
+    return rejectedSettlement(
+      fallbackPath(),
+      judged.reasonCode,
+      `${judged.reason}. ${CSWSH_HINT}`,
+      stage,
+    )
   }
   const path = URL.parse(judged.wsUrl)?.pathname ?? fallbackPath()
   const verdict = judged.judgement
@@ -640,7 +657,9 @@ function settleClickjackingRound(
 ): RoundExecutionResult {
   const stage = BROWSER_CLICKJACKING_ORACLE
   const count = (name: string) => core.onCounter?.(`coding_prove.browser_clickjacking.${name}`)
-  const recorded = (roundDiffInputs.get(state) ?? []).map(d => buildCrossSiteClickjackingRecord(d, state))
+  const recorded = (roundDiffInputs.get(state) ?? []).map(d =>
+    buildCrossSiteClickjackingRecord(d, state),
+  )
   const entry = recorded.length === 1 ? recorded[0]! : null
   if (entry === null) {
     count('rejected.cross_site_recording_count')

@@ -4,7 +4,10 @@
  * its closed-world authority evidence with the credential-free twin socket), so every field is sealed host custody.
  * Settled by the untouched kernel and returned verbatim (no KIS codec captures this family yet). Data only.
  */
-import { evaluateBrowserCswsh, type BrowserCswshInput } from '../../../kernel/oracles/browser-cswsh.ts'
+import {
+  evaluateBrowserCswsh,
+  type BrowserCswshInput,
+} from '../../../kernel/oracles/browser-cswsh.ts'
 import { defineGraphProjector } from '../projector/exchange-id-projector.ts'
 
 export const projector = defineGraphProjector<'browser_cswsh', BrowserCswshInput>({

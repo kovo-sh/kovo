@@ -19,7 +19,7 @@ export const spec: RouteRow = {
   note:
     'Open one `kovo.crossSite(routes?)` virtual origin whose page opens ONE `new WebSocket(...)` to the target and drive ' +
     'it inside `kovo.diff({ observe, control, probe })`: `control` opens `xs.newPage(anon)` (cookie-less twin), ' +
-    '`probe` opens `xs.newPage(owner)`, both sending identical frames. Seed a `kovo.mint(\'victimCanary\')` into the ' +
+    "`probe` opens `xs.newPage(owner)`, both sending identical frames. Seed a `kovo.mint('victimCanary')` into the " +
     "victim's data first (the socket must deliver it) or let `observe()` read the victim state the socket changes.",
   modes: [
     {

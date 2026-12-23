@@ -15,9 +15,11 @@ export const CSWSH_PIN_KEY = '"browserCswshPins"'
 
 /** The confirming TP pin inputs of one parsed corpus case (pin order). */
 export function cswshSeedsOf(file: string, parsed: unknown): FuzzFixture[] {
-  const pins = isRec(parsed) && Array.isArray(parsed.browserCswshPins) ? parsed.browserCswshPins : []
+  const pins =
+    isRec(parsed) && Array.isArray(parsed.browserCswshPins) ? parsed.browserCswshPins : []
   return pins.flatMap(pin => {
-    if (!isRec(pin) || pin.side !== 'tp' || typeof pin.id !== 'string' || !isRec(pin.input)) return []
+    if (!isRec(pin) || pin.side !== 'tp' || typeof pin.id !== 'string' || !isRec(pin.input))
+      return []
     const input = structuredClone(pin.input)
     try {
       if (!evaluateBrowserCswsh(input as unknown as BrowserCswshInput).confirmed) return []

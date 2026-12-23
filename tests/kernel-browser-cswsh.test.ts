@@ -105,19 +105,34 @@ describe('browser_cswsh confirming twins fail closed under single-field forgery 
     ['canary equals target', x => void (x.canaryOrigin = x.targetOrigin)],
     ['session kind forged', x => void (x.principalB.kind = 'ws_session')],
     ['session handle unset', x => void (x.principalB.handle = '')],
-    ['handshake headers truncated', x => void (x.principalB.handshakeHeaders = { kind: 'truncated' })],
+    [
+      'handshake headers truncated',
+      x => void (x.principalB.handshakeHeaders = { kind: 'truncated' }),
+    ],
     ['Origin line missing', x => void (x.principalB.handshakeHeaders.lines = [])],
-    ['handshake refused 401', x => void (x.principalB.handshake = { kind: 'refused', status: 401 })],
+    [
+      'handshake refused 401',
+      x => void (x.principalB.handshake = { kind: 'refused', status: 401 }),
+    ],
     ['handshake status forged', x => void (x.principalB.handshake.status = '101')],
     ['handshake span unstamped', x => void delete x.principalB.handshakeSpan.sent],
     ['frame canary unknown kind', x => void (x.principalB.frames.frames[0].canary.kind = 'maybe')],
     ['frame digest unset', x => void (x.principalB.frames.frames[0].digest = '')],
-    ['socket URL is http', x => void (x.principalB.wsUrl = x.principalB.wsUrl.replace('wss:', 'https:'))],
-    ['socket URL carries credentials', x => void (x.principalB.wsUrl = 'wss://u:p@app-a.example/live')],
+    [
+      'socket URL is http',
+      x => void (x.principalB.wsUrl = x.principalB.wsUrl.replace('wss:', 'https:')),
+    ],
+    [
+      'socket URL carries credentials',
+      x => void (x.principalB.wsUrl = 'wss://u:p@app-a.example/live'),
+    ],
     ['twin URL differs', x => void (twinOf(x).wsUrl += '?other=1')],
     ['twin frames truncated', x => void (twinOf(x).frames = { kind: 'truncated', omitted: 1 })],
     ['twin initiator foreign', x => void (twinOf(x).initiatorOrigin = 'https://other-b.example')],
-    ['twin extra sent frame', x => void twinOf(x).frames.frames.unshift({ ...twinOf(x).frames.frames[0] })],
+    [
+      'twin extra sent frame',
+      x => void twinOf(x).frames.frames.unshift({ ...twinOf(x).frames.frames[0] }),
+    ],
     ['evidence kind unknown', x => void (x.evidence.kind = 'connected')],
     [
       'duplicate session cookie attached',
@@ -142,7 +157,8 @@ describe('browser_cswsh confirming twins fail closed under single-field forgery 
   })
 
   it('is deterministic over repeated evaluation', () => {
-    for (const p of pins) assert.deepEqual(evaluateBrowserCswsh(p.input), evaluateBrowserCswsh(p.input))
+    for (const p of pins)
+      assert.deepEqual(evaluateBrowserCswsh(p.input), evaluateBrowserCswsh(p.input))
   })
 
   it('wsHttpOrigin maps only credential-free ws(s) URLs to their http(s) origin', () => {
@@ -152,6 +168,17 @@ describe('browser_cswsh confirming twins fail closed under single-field forgery 
       assert.equal(wsHttpOrigin(bad), null)
   })
 })
+
+/** Family Q variant -> the exact kernel rejection on a [frame_disclosure, state_mutation] seed. */
+const FAMILY_Q_REJECTIONS: Readonly<Record<string, readonly [string, string]>> = {
+  twin_shares_effect: ['cswsh_unauth_twin_disclosed', 'cswsh_unauth_twin_changed_state'],
+  no_authority_effect: ['cswsh_no_disclosure', 'cswsh_no_state_change'],
+  cookie_unattested: ['cswsh_ambient_cookie_unattested', 'cswsh_ambient_cookie_unattested'],
+  handshake_refused: ['cswsh_not_upgraded', 'cswsh_not_upgraded'],
+  same_site_canary: ['cswsh_canary_not_cross_site', 'cswsh_canary_not_cross_site'],
+  client_frame_echo: ['cswsh_canary_echo', 'cswsh_canary_echo'],
+  twin_ticket_url: ['cswsh_unauth_twin_invalid', 'cswsh_unauth_twin_invalid'],
+}
 
 describe('clean-twin Family Q: browser_cswsh negative-control forgeries (@kernel)', () => {
   const seeds = loadAllCorpusSeeds().cswsh
@@ -175,7 +202,10 @@ describe('clean-twin Family Q: browser_cswsh negative-control forgeries (@kernel
         if (!r.applied) continue
         applied += 1
         const verdict = evaluateFuzzSubject(r.mutated)
+        const kind = (seed.subject as { input: { evidence: { kind: string } } }).input.evidence.kind
+        const want = FAMILY_Q_REJECTIONS[v.variant][kind === 'frame_disclosure' ? 0 : 1]
         assert.equal(verdict.confirmed, false, `${seed.fixture} ${v.variant}`)
+        assert.equal(verdict.rejectedBy, want, `${seed.fixture} ${v.variant}`)
       }
       assert.ok(applied > 0, `${v.variant} applies to no seed`)
     })

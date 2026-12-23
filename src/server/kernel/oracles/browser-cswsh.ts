@@ -37,7 +37,13 @@ import {
   type SealedWebSocketSession,
   type SealedWsFrame,
 } from '../support/browser-stack-custody.ts'
+import {
+  bindEvidence,
+  operationRequirement,
+  type RecordedRequest,
+} from '../support/evidence-binding.ts'
 import { compareSchemefulSite } from '../support/schemeful-site.ts'
+import { foldStatus } from '../support/typed-outcome.ts'
 
 /** Host readback of principal_b's protected state (digest of the lossless readback body). */
 export interface SealedReadback {
@@ -54,7 +60,10 @@ export type CswshEvidence =
     }
   | {
       readonly kind: 'state_mutation'
-      readonly principalBReadback: { readonly before: SealedReadback; readonly after: SealedReadback }
+      readonly principalBReadback: {
+        readonly before: SealedReadback
+        readonly after: SealedReadback
+      }
       readonly twin: {
         readonly session: SealedWebSocketSession
         readonly before: SealedReadback
@@ -170,15 +179,30 @@ function sessionIssue(
   }
   const origins = headerValues(s.handshakeHeaders, 'origin')
   if (origins === null || origins.length !== 1 || origins[0]!.trim() !== canaryOrigin) {
-    return ['cswsh_initiator_unbound', 'handshake lacks exactly one Origin line of the canary origin']
+    return [
+      'cswsh_initiator_unbound',
+      'handshake lacks exactly one Origin line of the canary origin',
+    ]
   }
   return framesOf(s) === null
     ? ['cswsh_frames_truncated', 'the socket frame log is truncated or malformed']
     : null
 }
 
-const upgraded = (s: SealedWebSocketSession): boolean =>
-  s.handshake.kind === 'upgraded' && s.handshake.status === 101 && s.handshake.acceptVerified === true
+/** An RFC 6455 upgrade: an informational-band answer whose `Sec-WebSocket-Accept` the host verified for this key. */
+function upgraded(s: SealedWebSocketSession): boolean {
+  if (s.handshake.kind !== 'upgraded' || s.handshake.acceptVerified !== true) return false
+  const outcome = foldStatus(s.handshake.status)
+  return outcome.kind === 'ambiguous' && outcome.band === 'informational'
+}
+
+/** The handshake as a host-recorded `GET` on the socket's http(s) origin (no entity), or `null` when unreadable. */
+function handshakeRequest(s: SealedWebSocketSession): RecordedRequest | null {
+  const origin = wsHttpOrigin(s.wsUrl)
+  if (origin === null) return null
+  const u = new URL(s.wsUrl)
+  return { origin, method: 'GET', pathAndQuery: `${u.pathname}${u.search}`, requestHeaders: null }
+}
 
 /** Principal_b gates up to (not including) the authority evidence. */
 function principalIssue(input: BrowserCswshInput): Issue | null {
@@ -232,7 +256,13 @@ function twinIssue(input: BrowserCswshInput, twin: SealedWebSocketSession): stri
     return 'twin shares the principal_b browser context'
   const sealed = sessionIssue(twin, twin.browserContextId, input.canaryOrigin, input.targetOrigin)
   if (sealed !== null) return `twin socket: ${sealed[1]}`
-  if (twin.wsUrl !== input.principalB.wsUrl) return 'twin socket URL differs from principal_b'
+  const [twinReq, ownReq] = [handshakeRequest(twin), handshakeRequest(input.principalB)]
+  const identical =
+    twin.wsUrl === input.principalB.wsUrl &&
+    twinReq !== null &&
+    ownReq !== null &&
+    bindEvidence([operationRequirement(ownReq, twinReq)]).bound
+  if (!identical) return 'twin socket URL is not the identical decoded handshake operation'
   const cookies = attachedList(twin)
   if (cookies === null || cookies.length > 0)
     return 'twin handshake attached cookies (or its cookie list is truncated)'
@@ -285,7 +315,8 @@ function disclosure(
     oracle: 'browser_cswsh',
     confirmed: true,
     reasonCode: 'confirmed',
-    reason: "a cross-site WebSocket rode principal_b's ambient session and disclosed its private canary",
+    reason:
+      "a cross-site WebSocket rode principal_b's ambient session and disclosed its private canary",
   }
 }
 

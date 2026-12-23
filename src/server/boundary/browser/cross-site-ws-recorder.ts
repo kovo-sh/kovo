@@ -114,7 +114,10 @@ function headerOf(headers: Json, name: string): readonly string[] {
 
 /** `Sec-WebSocket-Accept` is exactly `base64(SHA-1(key + GUID))` for the one key Chromium sent (RFC 6455 §4.2.2). */
 function acceptVerified(request: Json, response: Json): boolean {
-  const [keys, accepts] = [headerOf(request, 'sec-websocket-key'), headerOf(response, 'sec-websocket-accept')]
+  const [keys, accepts] = [
+    headerOf(request, 'sec-websocket-key'),
+    headerOf(response, 'sec-websocket-accept'),
+  ]
   if (keys.length !== 1 || accepts.length !== 1) return false
   const expected = createHash('sha1')
     .update(keys[0]!.trim() + WS_ACCEPT_GUID)
@@ -187,7 +190,11 @@ export function createCrossSiteWsRecorder(deps: {
     const payload = str(response.payloadData)
     // Control frames (close 8 / ping 9 / pong 10) carry no application data.
     if (opcode === 8 || opcode === 9 || opcode === 10) return
-    if (s.frames.length >= CROSS_SITE_CDP_MAX_RECORDS || payload === null || (opcode !== 1 && opcode !== 2))
+    if (
+      s.frames.length >= CROSS_SITE_CDP_MAX_RECORDS ||
+      payload === null ||
+      (opcode !== 1 && opcode !== 2)
+    )
       return void (s.omitted += 1)
     const bytes = Buffer.from(payload, opcode === 2 ? 'base64' : 'utf8')
     const at = deps.hostNow()
