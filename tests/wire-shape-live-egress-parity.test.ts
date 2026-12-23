@@ -660,7 +660,10 @@ describe('case 4: control-first Tier-B IMDS on the live wire clock', () => {
       doneAt(control) < sentAt(probe),
       'live egress serialized the control strictly before the probe',
     )
-    const v = oobRound(arms, [httpCallback(doneAt(probe))], imdsCustody(sentAt(probe)))
+    // The kernel extends the control's IMDS watch by the probe's callback latency from `control.sent`, so a hit
+    // stamped at `probe.sent` overlaps whenever the live probe is slower than the control->probe gap (gate load).
+    // `probe.done` is strictly past every arm of that watch close since `control.sent < probe.sent`.
+    const v = oobRound(arms, [httpCallback(doneAt(probe))], imdsCustody(doneAt(probe)))
     assert.equal(v, 'confirmed:internal_imds_boundary')
   })
 
