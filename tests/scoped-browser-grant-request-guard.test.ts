@@ -35,12 +35,13 @@ import {
   type BrowserRequestGuard,
 } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import { STATE_CHANGE_APPROVED } from '../src/server/boundary/transport/request-admission.ts'
 import type { RuntimeBrowserVisitResult } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
   createProveBrowserApi,
   type ProveBrowserPort,
 } from '../src/server/verify/coding-prove/prove-browser.ts'
-import { openTestWriteSeal, testBrowserCustody } from './helpers/prove-browser-custody.ts'
+import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
 import {
   unexpectedHandleLivePage,
   unexpectedRuntimeLivePage,
@@ -147,9 +148,9 @@ describe('scoped browser request guard is a required seam member', () => {
     }
     const seals: BrowserRequestGuard[] = []
     const openWriteSeal = () => {
-      const seal = openTestWriteSeal()
-      seals.push(seal.requestGuard)
-      return seal
+      const requestGuard: BrowserRequestGuard = { kind: 'admitted', admit: async () => undefined }
+      seals.push(requestGuard)
+      return { requestGuard, refused: () => null }
     }
     const api = createProveBrowserApi({
       browserPort: port,
@@ -205,7 +206,8 @@ describe('an admitted guard at the WireTap', () => {
       ...{ broker, tier: 2, allowLocalLab: false, assetScope: undefined, pageOrigin: LAB },
       grant: {
         ...{ canRead: (o: string) => o === LAB, audit: () => undefined },
-        ...{ tier: 2, personas: new Map() },
+        isStateChangeApproved: () => STATE_CHANGE_APPROVED,
+        ...{ tier: 3, personas: new Map() },
       } as unknown as Grant,
       persona: undefined,
       brokerScope: { runId: 'run-admitted-guard' },

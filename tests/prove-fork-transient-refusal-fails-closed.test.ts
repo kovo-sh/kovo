@@ -76,7 +76,9 @@ async function serveLive(t: TestContext) {
       if (req.method !== 'GET') writes.push(`${req.method} ${req.url}`)
       const html = req.url?.startsWith('/login') === true
       res.setHeader('content-type', html ? 'text/html' : 'application/json')
-      res.end(html ? '<!doctype html><script src="/app.js"></script>' : JSON.stringify({ id: BOB_ID }))
+      res.end(
+        html ? '<!doctype html><script src="/app.js"></script>' : JSON.stringify({ id: BOB_ID }),
+      )
     })
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -413,6 +415,9 @@ describe('a read-only cross-site session admits reads alone', () => {
       assert.equal(await sendVia(proxy, method, `${live.origin}${NOTE}`), null, method)
     for (const method of ['GET', 'HEAD'])
       assert.equal(await sendVia(proxy, method, `${live.origin}${NOTE}`), 200, method)
-    assert.deepEqual(live.writes.filter(w => !w.startsWith('HEAD')), [])
+    assert.deepEqual(
+      live.writes.filter(w => !w.startsWith('HEAD')),
+      [],
+    )
   })
 })

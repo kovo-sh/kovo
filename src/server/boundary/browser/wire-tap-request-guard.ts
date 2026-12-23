@@ -92,7 +92,9 @@ export async function admitProxiedHop(
 ): Promise<void> {
   switch (hop.kind) {
     case 'request':
-      if (await wireGuardRefuses(guard, { method: hop.method, url: hop.url.href, setCookie: false }))
+      if (
+        await wireGuardRefuses(guard, { method: hop.method, url: hop.url.href, setCookie: false })
+      )
         throw new Error('request_guard_refused: the visit guard refused a proxied request')
       return
     case 'tunnel':

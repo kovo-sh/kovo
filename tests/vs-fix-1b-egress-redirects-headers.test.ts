@@ -124,7 +124,10 @@ describe('granted loopback egress (exact origin, fail-closed siblings)', () => {
   })
 
   test('CONNECT tunnel (ws:// over proxy) honours the exact http: loopback grant only', async () => {
-    const proxy = await createLoopbackProxy({ admitForward: admitAnyForward, allowLoopbackOrigin: o => o === origin })
+    const proxy = await createLoopbackProxy({
+      admitForward: admitAnyForward,
+      allowLoopbackOrigin: o => o === origin,
+    })
     try {
       const connectStatus = (targetPort: number): Promise<string> =>
         new Promise((resolve, reject) => {

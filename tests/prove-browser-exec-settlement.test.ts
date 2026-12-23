@@ -613,7 +613,12 @@ describe('browser_exec binding_not_invoked CDP initiator split (measurement only
   const noSinkHint = (probeFacts: RuntimeBrowserSubresources) => {
     const state = newState()
     const mint = mintBrowserExecNonce(state, RUN_ID, Date.now())
-    const custody = roundBrowserCustody(state, 'https://app.fixture.test', unboundBrowserTraces(), openTestWriteSeal)
+    const custody = roundBrowserCustody(
+      state,
+      'https://app.fixture.test',
+      unboundBrowserTraces(),
+      openTestWriteSeal,
+    )
     for (const [roleTag, subresources] of [
       ['probe', probeFacts],
       ['control', { documentBytes: 64, denied: [], pinned: [] }],
