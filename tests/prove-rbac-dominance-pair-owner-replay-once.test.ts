@@ -2,14 +2,19 @@
  * Rung-1 (<5s, $0, no network) pin: ONE owner-replay capability per run. The dominance pairing and the
  * `collection_read_gate` owner replay share {@link replayReadAsOwner}'s once-per-run set, so a write probe whose round
  * carries the member's parent-collection `403` sends the owner `GET` of that collection exactly once, even when the
- * owner is refused (`denied`) and the round stays unresolved.
+ * owner is refused (`denied`) and the round stays unresolved. The one re-send is P31: a served listing is refreshed once
+ * per probed item it omits.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import { replayCollectionGateOwner } from '../src/server/verify/coding-prove/prove-rbac-collection-gate-replay.ts'
 import type { RbacMemberAlivePort } from '../src/server/verify/coding-prove/prove-rbac-cutover-wiring.ts'
-import { brokerDominancePair } from '../src/server/verify/coding-prove/prove-rbac-dominance-pair.ts'
+import {
+  brokerDominancePair,
+  replayReadAsOwner,
+  type ReplayPurpose,
+} from '../src/server/verify/coding-prove/prove-rbac-dominance-pair.ts'
 import type { AliveProbeRequest } from '../src/server/verify/coding-prove/prove-rbac-witness-plumbing.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 
@@ -209,3 +214,40 @@ for (const [label, dominanceRead, gateCollection, gateRead] of [
     )
   })
 }
+
+test('a served listing is refreshed once per item it omits; a carried item and a bare outcome never re-send', async () => {
+  const sent: AliveProbeRequest[] = []
+  const rows = [{ id: 'it_1' }]
+  const port: Extract<RbacMemberAlivePort, { readonly kind: 'bound' }> = {
+    ...ownerPort([]),
+    send: async req => {
+      sent.push(req)
+      return {
+        exchangeId: `owner-${sent.length}`,
+        origin: ORIGIN,
+        method: 'GET',
+        pathAndQuery: req.pathAndQuery,
+        persona: req.credKey,
+        status: 200,
+        responseHeaders: { 'content-type': 'application/json' },
+        responseBody: JSON.stringify({ items: rows }),
+        timestampMs: sent.length,
+      } satisfies RecordedRequestExchange
+    },
+  }
+  const runScope = {}
+  const replay = async (purpose: ReplayPurpose) => {
+    const base = { runScope, port, origin: ORIGIN, owner: 'owner', pathAndQuery: COLLECTION }
+    return (await replayReadAsOwner({ ...base, purpose })).kind
+  }
+  const lists = (itemId: string): ReplayPurpose => ({ kind: 'lists_item', itemId })
+  assert.equal(await replay(lists('it_1')), 'sent')
+  assert.equal(await replay({ kind: 'outcome' }), 'already_replayed')
+  assert.equal(await replay(lists('it_1')), 'already_replayed')
+  rows.push({ id: 'it_7' })
+  assert.equal(await replay(lists('it_7')), 'sent', 'minted since the first listing')
+  assert.equal(await replay(lists('it_7')), 'already_replayed')
+  assert.equal(await replay(lists('it_9')), 'sent', 'one send is spent on an item never listed')
+  assert.equal(await replay(lists('it_9')), 'already_replayed')
+  assert.equal(sent.length, 3)
+})

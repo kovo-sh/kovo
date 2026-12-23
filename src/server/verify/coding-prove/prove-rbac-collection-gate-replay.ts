@@ -8,22 +8,35 @@
  * read (e.g. `GET /api/items?size=5 -> 403` beside a probe on `/api/items/7`) and no owner `200` pairs it (neither in
  * the ledger, the round nor the transcript), the host replays that exact recorded `pathAndQuery` at most ONCE per run
  * per peer (the shared owner-replay seam `replayReadAsOwner`, so a read the dominance pairing already replayed is
- * never sent again) under the ordered replay peers (`dominanceReplayPeersOf`: witnessed outranking, declared above,
+ * not sent again) under the ordered replay peers (`dominanceReplayPeersOf`: witnessed outranking, declared above,
  * flat-elevated / opaque, platform scope), stopping on the first served read. The ledger pairs the two (or not: a peer
  * refused too is no denial witness, so the kernel rejects). The resolver admits only witnesses sealed BEFORE a probe,
  * so the pair arms the NEXT round's premise (the re-prove), never this one. No path, key or value is guessed: the
  * request is the recorded one.
+ *
+ * An owner answer that is no listing (an entity read) pairs the denial as is. An owner listing pairs it only when it
+ * CARRIES the probed item (the gate binds on that id). One sealed before the item was minted is stale: the host refreshes
+ * it once per item and, once the fresh listing carries the item, re-reads the member's denial after it, because the
+ * ledger appends a re-witness only when the EARLIER of its two reads is newer. A refreshed listing that still omits the
+ * item arms nothing and is never re-sent for that item.
  */
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import {
   norm,
-  pathSegs,
   type LiveDynamicDenialWitness,
 } from '../inline/live-dynamic-role-premises-helpers.ts'
 import type { RbacMemberAlivePort } from './prove-rbac-cutover-wiring.ts'
 import { readOutcomeOf, type CalibrationRead } from './galois-rbac-calibration.ts'
-import { recordedReadOf, replayReadAsOwner } from './prove-rbac-dominance-pair.ts'
+import {
+  isParentCollection,
+  listedIdsOf,
+  recordedReadOf,
+  replayPurposeOf,
+  replayReadAsOwner,
+  replayRequestOf,
+} from './prove-rbac-dominance-pair.ts'
 import { dominanceReplayPeersOf, type ReplayPeerPersona } from './prove-rbac-replay-peers.ts'
+import { sendWithinBudget } from './prove-rbac-witness-plumbing.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 
 /** Outcome of the owner replay of an unpaired same-actor prefix-collection denial. */
@@ -38,13 +51,6 @@ export type CollectionGateOwnerReplay =
 export const collectionGateReplayLabel = (r: CollectionGateOwnerReplay): string =>
   r.kind === 'skipped' ? r.reason : r.kind
 
-/** `collection` names the probe's parent collection: exactly one path segment above the probe's own path. */
-function isParentCollection(collection: string, probe: string): boolean {
-  const c = pathSegs(collection)
-  const p = pathSegs(probe)
-  return c.length > 0 && p.length === c.length + 1 && c.every((s, i) => s === p[i])
-}
-
 /** What the replay reads of the probe. */
 type GateProbe = Pick<RecordedProveExchange, 'exchangeId' | 'origin' | 'path' | 'actorPersona'>
 
@@ -52,28 +58,47 @@ type GateProbe = Pick<RecordedProveExchange, 'exchangeId' | 'origin' | 'path' | 
 interface CollectionRead extends CalibrationRead {
   readonly exchangeId: string
   readonly origin: string
+  /** The primary ids the answer lists (`null`: it is no listing). */
+  readonly listed: ReadonlySet<string> | null
+}
+
+/** An unpaired collection denial; `stale`: an owner was served the same request, on a listing without the probed item. */
+interface UnpairedDenial {
+  readonly read: CollectionRead
+  readonly stale: boolean
 }
 
 /**
  * The latest authz denial of the probe persona on a `GET` of the probe's parent collection (the round's own exchanges
- * first, then the ledger's complete same-origin transcript) that no outranking persona was served on (ledger witness,
- * round exchange or transcript hop), else `undefined`.
+ * first, then the ledger's complete same-origin transcript) that no outranking persona was served on with a listing
+ * carrying the probed item (ledger witness, round exchange or transcript hop), else `undefined`.
  */
 function unpairedCollectionDenialOf(
   probe: GateProbe,
   reads: readonly CollectionRead[],
   witnesses: readonly LiveDynamicDenialWitness[],
   outranksProbe: (persona: string) => boolean,
-): CollectionRead | undefined {
+): UnpairedDenial | undefined {
   const member = norm(probe.actorPersona)
-  const served = (pathAndQuery: string): boolean =>
-    witnesses.some(
-      w => norm(w.memberExchange.persona) === member && w.pathAndQuery === pathAndQuery,
-    ) ||
-    reads.some(
-      e => e.pathAndQuery === pathAndQuery && e.outcome === 'served' && outranksProbe(e.persona),
-    )
-  return reads.findLast(
+  const ownerAnswers = (pathAndQuery: string): readonly (ReadonlySet<string> | null)[] => [
+    ...witnesses
+      .filter(w => norm(w.memberExchange.persona) === member && w.pathAndQuery === pathAndQuery)
+      .map(w => listedIdsOf(w.ownerExchange)),
+    ...reads
+      .filter(
+        e => e.pathAndQuery === pathAndQuery && e.outcome === 'served' && outranksProbe(e.persona),
+      )
+      .map(e => e.listed),
+  ]
+  const served = (pathAndQuery: string): boolean => {
+    const purpose = replayPurposeOf(pathAndQuery, probe.path)
+    const answers = ownerAnswers(pathAndQuery)
+    const listings = answers.filter(ids => ids !== null)
+    // Only a listing goes stale: an entity read never lists the item, so no refresh could ever bind it.
+    if (purpose.kind === 'outcome' || listings.length === 0) return answers.length > 0
+    return listings.some(ids => ids.has(purpose.itemId))
+  }
+  const read = reads.findLast(
     e =>
       e.exchangeId !== probe.exchangeId &&
       norm(e.persona) === member &&
@@ -81,11 +106,12 @@ function unpairedCollectionDenialOf(
       isParentCollection(e.pathAndQuery, probe.path) &&
       !served(e.pathAndQuery),
   )
+  return read && { read, stale: ownerAnswers(read.pathAndQuery).length > 0 }
 }
 
 /**
  * Replay the unpaired prefix-collection denial's exact request as each nominated same-tenant replay peer
- * (`dominanceReplayPeersOf`) in order, until one is served (each exact request at most once per run).
+ * (`dominanceReplayPeersOf`) in order, until one is served (each exact request at most once per run and probed item).
  */
 export async function replayCollectionGateOwner(input: {
   /** The run-scoped object shared with every other owner replay (the once-per-run key of {@link replayReadAsOwner}). */
@@ -109,7 +135,7 @@ export async function replayCollectionGateOwner(input: {
     ...input.exchanges.map(e => recordedReadOf(e)),
   ]
     .filter(e => norm(e.origin) === norm(probe.origin) && e.method.toUpperCase() === 'GET')
-    .map(e => ({ ...e, outcome: readOutcomeOf(e) }))
+    .map(e => ({ ...e, outcome: readOutcomeOf(e), listed: listedIdsOf(e) }))
   const denial = unpairedCollectionDenialOf(probe, reads, input.witnesses, input.outranksProbe)
   if (denial === undefined) return { kind: 'skipped', reason: 'no_unpaired_collection_denial' }
   const peers = dominanceReplayPeersOf({
@@ -119,19 +145,30 @@ export async function replayCollectionGateOwner(input: {
     outranksProbe: input.outranksProbe,
   })
   if (peers.length === 0) return { kind: 'skipped', reason: 'no_outranking_owner' }
+  const { origin, pathAndQuery } = denial.read
+  const purpose = replayPurposeOf(pathAndQuery, probe.path)
   let last: CollectionGateOwnerReplay = { kind: 'skipped', reason: 'already_replayed' }
   for (const peer of peers) {
     const out = await replayReadAsOwner({
       runScope: input.runScope,
       port,
-      origin: denial.origin,
+      origin,
       owner: peer.id,
-      pathAndQuery: denial.pathAndQuery,
+      pathAndQuery,
+      purpose,
     })
     if (out.kind === 'already_replayed') continue
     if (out.kind === 'budget_exhausted') return out
     last = out
-    if (readOutcomeOf(out.exchange) === 'served') return out
+    if (readOutcomeOf(out.exchange) !== 'served') continue
+    const carries =
+      purpose.kind === 'lists_item' && listedIdsOf(out.exchange)?.has(purpose.itemId) === true
+    if (!denial.stale || !carries) return out
+    const reDenial = await sendWithinBudget(
+      port.send,
+      replayRequestOf(port, origin, probe.actorPersona, pathAndQuery),
+    )
+    return reDenial.kind === 'budget_exhausted' ? reDenial : out
   }
   return last
 }
