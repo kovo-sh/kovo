@@ -2,7 +2,8 @@
  * DJBLH W0-D `intra_tenant_rbac` projector (auto-discovered by `scripts/gen-oracle-module-index.mts`): the kernel's
  * `IntraTenantRbacInput` slot table for the universal fact projector, settled through the untouched kernel and
  * captured by the existing RBAC (`access_control`) KIS codec. The host supplies its live premise ledger:
- * the probe operation's premise and the tenant it is claimed over are resolved by the pure fact sealer.
+ * the probe operation's premise and the tenant it is claimed over are resolved by the pure fact sealer. The live
+ * settlement (`prove-rbac-settlement.ts`) assembles its kernel input here over the WHOLE recorded round, probe included.
  */
 import type {
   IntraTenantRbacExchange,
@@ -26,7 +27,7 @@ export const projector = defineSlotProjector<
 >({
   family: 'intra_tenant_rbac',
   slots: {
-    probeExchange: { kind: 'one', required: true, transcript: 'exclude' },
+    probeExchange: { kind: 'one', required: true, transcript: 'keep' },
     privilegedControlExchange: { kind: 'one', required: false, transcript: 'keep' },
     beforeReadExchange: { kind: 'one', required: false, transcript: 'keep' },
     afterReadExchange: { kind: 'one', required: false, transcript: 'keep' },

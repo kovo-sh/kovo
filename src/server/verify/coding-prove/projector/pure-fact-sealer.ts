@@ -4,8 +4,9 @@
  * makes, as a pure synchronous function of recorded facts: no `send` port, no `core`, no promise, so evaluating one
  * universal candidate can never grow or reorder the transcript the next candidate reads.
  *
- *   - `sealCanaryCustody`: owner-anchor attribution (the owner canary is the mint the placed anchor's own principal
- *     owns) and the probe principal's mutation canary. A same-tenant peer claim is never inferred here: it widens what
+ *   - `sealCanaryCustody`: the canary claims the live settlement already bound, verbatim (`bound`), else owner-anchor
+ *     attribution (`attribute`: the owner canary is the mint the placed anchor's own principal owns) and the probe
+ *     principal's mutation canary. A same-tenant peer claim is never inferred here: it widens what
  *     the kernel may confirm, so it stays an explicit host input;
  *   - `sealPremiseCustody`: the role premise of the probe's operation, resolved from the round's live premise ledger,
  *     and the tenant it is claimed over;
@@ -55,11 +56,19 @@ export type SealableExchange = Pick<
   | 'actorTenant'
 >
 
-/** The canary claims the sealer derives; the host supplies only its mint ledger. */
+/** The canary values a kernel input claims custody of. */
 export interface CanaryClaims {
   readonly victimCanary: string
   readonly mutationCanary?: string
 }
+
+/**
+ * Where the canary claims come from: the mints the live settlement bound to their exchanges (`bound`, never re-inferred:
+ * a round whose owner minted twice still names the one it bound), or the ledger alone (`attribute`).
+ */
+export type CanaryClaimSource =
+  | ({ readonly kind: 'bound' } & CanaryClaims)
+  | { readonly kind: 'attribute' }
 
 const missingSlot = (slot: string) =>
   ({ kind: 'refused', refusal: { code: 'missing_slot', slot } }) as const
@@ -93,14 +102,22 @@ function soleCanary(
   return null
 }
 
-/** Attribute the round's mint ledger to its owner anchor and probe. */
+/** Seal the round's canary claims: the ones the settlement bound, else the mint ledger's attribution. */
 export function sealCanaryCustody<
-  H extends { readonly hostMintLedger: readonly HostCanaryMintRecord[] },
+  H extends {
+    readonly hostMintLedger: readonly HostCanaryMintRecord[]
+    readonly canaryClaims: CanaryClaimSource
+  },
 >(
-  host: H,
+  { canaryClaims, ...host }: H,
   anchor: { readonly slot: string; readonly exchange: SealableExchange | undefined },
   probe: SealableExchange | undefined,
-): Sealed<H & CanaryClaims> {
+): Sealed<Omit<H, 'canaryClaims'> & CanaryClaims> {
+  if (canaryClaims.kind === 'bound') {
+    const { victimCanary, mutationCanary } = canaryClaims
+    const claims = { victimCanary, ...(mutationCanary === undefined ? {} : { mutationCanary }) }
+    return { kind: 'sealed', custody: { ...host, ...claims } }
+  }
   if (probe === undefined) return missingSlot('probeExchange')
   const owner = anchor.exchange
   if (owner === undefined) return missingSlot(anchor.slot)

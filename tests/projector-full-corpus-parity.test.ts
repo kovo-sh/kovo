@@ -239,14 +239,8 @@ function tenancyPair(c: Case): ParityPair {
   const ownIds = cfg.ownFkWitness
     ? [...cfg.ownFkWitness.ownWrites.map(w => w.exchange), cfg.ownFkWitness.controlAfterRead]
     : []
-  const excluded = new Set([
-    anchor.exchangeId,
-    probe.exchangeId,
-    ...(beforeRaw ? [beforeRaw.exchangeId] : []),
-    ...(afterRaw ? [afterRaw.exchangeId] : []),
-    ...priorIds,
-    ...ownIds,
-  ])
+  // The transcript is the whole recorded round, as `prove-tenancy-kernel-input.ts` hands it to the kernel live.
+  const excluded = new Set([...priorIds, ...ownIds])
   const victimCanary =
     cfg.victimCanary ??
     TENANCY_CANARY_RE.exec(anchor.responseBody ?? '')?.[0] ??
@@ -338,7 +332,6 @@ function tenancyPair(c: Case): ParityPair {
     const tag = (key: string, ordinal = 0): void => void arms.push({ key, ordinal })
     if (ex === probe) tag('probe')
     if (ex === anchor && !(beforeRaw && !seedAnchored)) tag(seedAnchored ? 'setup' : 'before')
-    if (ex === anchor && beforeRaw && !seedAnchored && beforeRaw !== anchor) tag(HOST_CUSTODY_ARM)
     if (ex === beforeRaw) tag('before')
     if (ex === afterRaw) tag('after')
     if (ex === attackerBaseline) tag('attackerBaselineExchange')
@@ -359,7 +352,7 @@ function tenancyPair(c: Case): ParityPair {
     request: {
       oracle: 'tenancy_canary',
       facts,
-      custody,
+      custody: { ...custody, canaryClaims: { kind: 'attribute' } },
       anonControls: { kind: cfg.anon ? 'explicit' : 'unauthenticated_facts' },
       meta: META(c),
       kernel,
@@ -422,9 +415,7 @@ function rbacPair(c: Case): ParityPair {
     ...(after ? { afterReadExchange: after } : {}),
     ...(controls ? { controlExchanges: controls } : {}),
     anonExchanges: anon,
-    transcript: exchanges.filter(
-      ex => ex.exchangeId !== probe.exchangeId && !priorIds.has(ex.exchangeId),
-    ),
+    transcript: exchanges.filter(ex => !priorIds.has(ex.exchangeId)),
   }
   const facts = exchanges.map((ex): ProveFact<IntraTenantRbacExchange> => {
     const arms: ProveArm[] = []

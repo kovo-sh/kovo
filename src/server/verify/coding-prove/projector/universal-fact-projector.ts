@@ -119,6 +119,27 @@ export interface UniversalProjectorModule<
   project(input: UniversalProjectionInput<E, C>): ProjectionOutcome
 }
 
+/** A slot projector's kernel input, assembled and sealed, or why it refused (no kernel call either way). */
+export type AssembledInput<I> =
+  | { readonly kind: 'assembled'; readonly input: I }
+  | { readonly kind: 'refused'; readonly refusal: ProjectionRefusal }
+
+/**
+ * A slot-table projector. `assemble` is its pure half (placement + custody seal): the live settlement evaluates the kernel
+ * on that exact input itself, keeping the family's own verdict type and the run's one KIS tap; `project` is `assemble`
+ * followed by the family's `settle`.
+ */
+export interface SlotProjectorModule<
+  F extends string,
+  E extends ProjectableExchange,
+  C,
+  I,
+> extends UniversalProjectorModule<F, E, C> {
+  assemble(
+    input: Pick<UniversalProjectionInput<E, C>, 'facts' | 'custody' | 'anonControls'>,
+  ): AssembledInput<I>
+}
+
 /** Stamp the module's family on a kernel settlement (the one place it gets its family). */
 export function projected(family: string, settled: KernelSettlement): ProjectionOutcome {
   return { kind: 'projected', result: { ...settled, family } }
@@ -325,7 +346,7 @@ export function defineSlotProjector<
   I,
   E extends ProjectableExchange,
   H = CustodyOf<I, E>,
->(spec: SlotProjectorSpec<F, I, E, H>): UniversalProjectorModule<F, E, H> {
+>(spec: SlotProjectorSpec<F, I, E, H>): SlotProjectorModule<F, E, H, I> {
   const rules = new Map<string, SlotRule>(Object.entries(spec.slots) as [string, SlotRule][])
   const count = (kind: SlotRule['kind']): number =>
     [...rules.values()].filter(r => r.kind === kind).length
@@ -336,22 +357,27 @@ export function defineSlotProjector<
       `${spec.family}.projector: slot table needs at most one derived_transcript slot, and at most one required ` +
         `single slot beside an anon_controls slot (found ${transcripts} and ${requiredSingles})`,
     )
+  const assemble: SlotProjectorModule<F, E, H, I>['assemble'] = input => {
+    const placed = placeSlots(rules, input)
+    if (placed.kind === 'refused') return placed
+    // The slot table is exact over `IntentKeysOf<I, E>` and the sealed custody is `Omit<I, IntentKeysOf<I, E>>`: they
+    // are `I` (a required slot left empty already refused above); TypeScript cannot see through the key split.
+    const slots = Object.fromEntries(placed.fields) as PlacedSlots<I, E>
+    const sealed = spec.seal(input.custody, slots)
+    if (sealed.kind === 'refused') return sealed
+    return { kind: 'assembled', input: { ...sealed.custody, ...slots } as I }
+  }
   return Object.freeze({
     family: spec.family,
     intentKeys: Object.freeze(
       [...rules].filter(([, r]) => r.kind !== 'derived_transcript').map(([key]) => key),
     ),
     sdkAliases: Object.freeze({ ...spec.sdkAliases }),
+    assemble,
     project(input: UniversalProjectionInput<E, H>): ProjectionOutcome {
-      const placed = placeSlots(rules, input)
-      if (placed.kind === 'refused') return placed
-      // The slot table is exact over `IntentKeysOf<I, E>` and the sealed custody is `Omit<I, IntentKeysOf<I, E>>`: they
-      // are `I` (a required slot left empty already refused above); TypeScript cannot see through the key split.
-      const slots = Object.fromEntries(placed.fields) as PlacedSlots<I, E>
-      const sealed = spec.seal(input.custody, slots)
-      if (sealed.kind === 'refused') return sealed
-      const kernelInput = { ...sealed.custody, ...slots } as I
-      return projected(spec.family, spec.settle(kernelInput, input.kernel, input.meta))
+      const out = assemble(input)
+      if (out.kind === 'refused') return out
+      return projected(spec.family, spec.settle(out.input, input.kernel, input.meta))
     },
   })
 }

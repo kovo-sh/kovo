@@ -5,6 +5,10 @@
  * the generator's builder list is exactly the builders' exports. Synthetic kernel input shapes; < 1s.
  */
 import assert from 'node:assert/strict'
+import {
+  liveInputOf,
+  slotFactsOf,
+} from '../src/server/verify/coding-prove/projector/live-slot-facts.ts'
 import { describe, test } from 'node:test'
 import { PROJECTOR_BUILDERS } from '../scripts/gen-oracle-module-index.mts'
 import type { BoundKernel } from '../src/server/kernel/index.ts'
@@ -326,7 +330,7 @@ describe('pure fact sealer', () => {
     prober = probe,
   ) => {
     const out = sealCanaryCustody(
-      { hostMintLedger },
+      { hostMintLedger, canaryClaims: { kind: 'attribute' } },
       { slot: 'victimSetupExchange', exchange: owner },
       prober,
     )
@@ -334,6 +338,22 @@ describe('pure fact sealer', () => {
     const { hostMintLedger: _, ...claimed } = out.custody
     return claimed
   }
+
+  test('a claim the live settlement bound is sealed verbatim, even when the owner minted twice', () => {
+    const hostMintLedger = [mint('first', 't1-ann'), mint('second', 't1-ann')]
+    const anchor = { slot: 'beforeReadExchange', exchange: hop('list', 't1-ann') }
+    const bound = { kind: 'bound', victimCanary: 'first' } as const
+    assert.deepEqual(sealCanaryCustody({ hostMintLedger, canaryClaims: bound }, anchor, probe), {
+      kind: 'sealed',
+      custody: { hostMintLedger, victimCanary: 'first' },
+    })
+    const attributed = sealCanaryCustody(
+      { hostMintLedger, canaryClaims: { kind: 'attribute' } },
+      anchor,
+      probe,
+    )
+    assert.equal(attributed.kind === 'refused' && attributed.refusal.code, 'ambiguous_canary')
+  })
 
   test('the owner canary is the one the anchor principal owns, never another persona or a grant seed', () => {
     const ledger = [
@@ -443,5 +463,32 @@ describe('auto-discovered builder projectors through the minimal SDK', () => {
       .filter(k => k.startsWith('define') && k.endsWith('Projector'))
       .sort()
     assert.deepEqual([...PROJECTOR_BUILDERS].sort(), exported)
+  })
+})
+
+describe('live slot hand-off', () => {
+  const [a, b, grant] = ['a', 'b', 'grant'].map(exchangeId => ({ exchangeId }))
+
+  test('tags the transcript in order and appends a placed exchange it does not hold', () => {
+    const placed = { setup: a, before: a, probe: null, grants: [grant!, b!] }
+    assert.deepEqual(slotFactsOf(['setup', 'before', 'probe', 'grants'], placed, [a!, b!]), [
+      {
+        exchange: a,
+        arms: [
+          { key: 'setup', ordinal: 0 },
+          { key: 'before', ordinal: 0 },
+        ],
+      },
+      { exchange: b, arms: [{ key: 'grants', ordinal: 1 }] },
+      { exchange: grant, arms: [{ key: 'grants', ordinal: 0 }] },
+    ])
+  })
+
+  test('a refused live round fails closed instead of reaching the kernel', () => {
+    const refusal = { code: 'missing_slot', slot: 'probeExchange' } as const
+    assert.throws(
+      () => liveInputOf('fixture', { kind: 'refused', refusal }),
+      /fixture projector refused.*missing_slot/,
+    )
   })
 })
