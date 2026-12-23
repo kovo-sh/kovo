@@ -279,9 +279,8 @@
     "wordlistSets": {
       "core/graphql/lexer.ts": 2, "core/http/auth-custody-facts.ts": 2,
       "core/http/credential-headers.ts": 4, "core/http/method-semantics.ts": 3,
-      "core/http/next-flight.ts": 2,
-      "evidence-provenance.ts": 3, "host-fact-log.ts": 2,
-      "kernel/causal/adapters/observational-quotient-adapter.ts": 1,
+      "core/http/next-flight.ts": 2, "evidence-provenance.ts": 3,
+      "host-fact-log.ts": 2, "kernel/causal/adapters/observational-quotient-adapter.ts": 1,
       "kernel/causal/adapters/temporal-revocation-adapter.ts": 1, "kernel/index.ts": 1,
       "kernel/invariants/baseline-disclosure.ts": 4, "kernel/invariants/credential-provenance.ts": 2,
       "kernel/invariants/oracle-invariants-1.ts": 1, "kernel/invariants/victim-setup-idor.ts": 1,
