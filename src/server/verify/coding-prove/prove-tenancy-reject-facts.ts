@@ -198,8 +198,8 @@ function isStrictDenialRedirect(d: RecordedProveExchange, id: string): boolean {
 const isIdShaped = (seg: string): boolean =>
   normalizePathTemplate(`/${encodeURIComponent(seg)}`) === '/:id'
 
-/** The prefix key of a path's non-empty segments through slot `i` (that slot included). */
-const prefixKeyOf = (segs: readonly string[], i: number): string =>
+/** The prefix key of a path's non-empty (decoded) segments through slot `i` (that slot included). */
+export const prefixKeyOf = (segs: readonly string[], i: number): string =>
   JSON.stringify(segs.slice(0, i + 1))
 
 /**
@@ -209,9 +209,12 @@ const prefixKeyOf = (segs: readonly string[], i: number): string =>
  * `/1/users/me`: `1` roots both trees). A collection's object ids vary in that slot across the round's objects, so an
  * id the round addresses beside another id of its collection is never a prefix. Recorded host paths only (no route
  * vocabulary): with one recorded tree the slot stays a candidate. One object's sibling sub-collections recorded with no
- * other object of its collection fold away too: a missed witness line only, never a kernel input.
+ * other object of its collection fold away too: a missed witness line only, never a kernel input. The ONE shared
+ * mount-prefix helper: the denied-read witness and the advisory `literal id` lint (`literalIdLintOf`) both read it.
  */
-function sharedNumericPrefixesOf(exchanges: readonly RecordedProveExchange[]): ReadonlySet<string> {
+export function sharedNumericPrefixesOf(
+  exchanges: readonly RecordedProveExchange[],
+): ReadonlySet<string> {
   const slotValues = new Map<string, Set<string>>()
   const children = new Map<string, { readonly parent: string; readonly next: Set<string> }>()
   for (const e of exchanges) {

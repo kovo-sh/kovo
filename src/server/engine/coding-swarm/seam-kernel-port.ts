@@ -103,6 +103,7 @@ import { publishHostConfirmedProof, type HostReceiptRef } from './shared-plane-r
 import { roundCancelOf } from './seam-worker-identity.ts'
 import { createSeamRoundCustody } from './seam-round-custody.ts'
 import { seamLogsPort } from './seam-logs-port.ts'
+import { recordingForkUniverse } from './refused-write-lead.ts'
 
 export { createSeamRoundCustody, type SeamRoundCustody } from './seam-round-custody.ts'
 
@@ -373,7 +374,8 @@ export function createSeamKernelPort(
     targetLogs: seamLogsPort(st.seam, name => st.bump(name)),
     dbSnapshots: seamDbSnapshotPort(st.seam, name => st.bump(name)),
     planeCaptures: seamPlaneCapturePort(st.seam, name => st.bump(name)),
-    forkUniverse: seamForkUniversePort(st.seam, name => st.bump(name)),
+    // Every checkout outcome is recorded against the universe: a refused explore write's lead reads it (`forkFactOf`).
+    forkUniverse: recordingForkUniverse(seamForkUniversePort(st.seam, name => st.bump(name))),
     getRoleDenialWitnesses: createRoleWitnessPort(
       st.seam.swarmRuntime?.liveRoleDenialLedger ?? null,
     ),

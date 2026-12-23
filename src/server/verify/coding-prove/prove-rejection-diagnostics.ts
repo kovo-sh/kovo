@@ -48,6 +48,8 @@ import {
   wireRouteOf,
 } from './prove-wire-diff.ts'
 import { rejectionFactsOf } from './prove-rejection-facts.ts'
+import { pathSegmentsOf } from './prove-request-targets.ts'
+import { prefixKeyOf, sharedNumericPrefixesOf } from './prove-tenancy-reject-facts.ts'
 import { diagTextSanitizerOf, rejectionSpanOf } from './unsat-diagnostic-ir.ts'
 import {
   navigationsTaggedOf,
@@ -374,7 +376,9 @@ function scriptHasPathSegment(script: string, segment: string): boolean {
 
 /**
  * Id-like request path segments the script writes literally that no earlier response of the round returned (mint
- * handles excluded). Advisory only: a navigated id is legitimate, so it is never a `fix:` line.
+ * handles excluded). A shared numeric mount / version prefix the round's recorded paths root unrelated trees under
+ * (`/en/123/items/42` beside `/en/123/users/me`: `123`; {@link sharedNumericPrefixesOf}) is a static route segment,
+ * never an object id. Advisory only: a navigated id is legitimate, so it is never a `fix:` line.
  */
 export function literalIdLintOf(
   script: string,
@@ -382,11 +386,16 @@ export function literalIdLintOf(
 ): ProofScriptLiteralIdLint[] {
   const out: ProofScriptLiteralIdLint[] = []
   const reported = new Set<string>()
+  const mountPrefixes = sharedNumericPrefixesOf(exchanges)
   exchanges.forEach((ex, i) => {
     const rawPath = scriptPathOf(ex)
-    // Raw (still percent-encoded) segments: an id literal is compared exactly as the script wrote it.
-    for (const segment of rawPath.split('/')) {
+    // Raw (still percent-encoded) segments: an id literal is compared exactly as the script wrote it; the prefix key
+    // reads the same non-empty segments decoded (decoding never adds or drops a segment, so slots stay aligned).
+    const segments = rawPath.split('/').filter(g => g !== '')
+    const decoded = pathSegmentsOf(rawPath).filter(g => g !== '')
+    for (const [slot, segment] of segments.entries()) {
       if (!isIdLikeSegment(segment) || segment.startsWith('__KOVO_MINT_')) continue
+      if (mountPrefixes.has(prefixKeyOf(decoded, slot))) continue
       if (reported.has(segment) || !scriptHasPathSegment(script, segment)) continue
       if (exchanges.slice(0, i).some(prev => prev.responseBody.includes(segment))) continue
       reported.add(segment)
