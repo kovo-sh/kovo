@@ -22,7 +22,13 @@ import {
 } from '../../core/http/decoded-param-plane.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
-import { isHttp2xx, isHttpAuthDenied, servedBesideRefusal } from '../fact-graph/predicates.ts'
+import { errorObjMatchesTypedCode } from '../fact-graph/builder.ts'
+import {
+  isAuthDenied,
+  isHttp2xx,
+  isHttpAuthDenied,
+  servedBesideRefusal,
+} from '../fact-graph/predicates.ts'
 import type { FactExchange, FactPredicateOutcome } from '../fact-graph/types.ts'
 import { extractWireLeafSet } from '../wire-leaves.ts'
 import { collectLeaves, type LeafWalk } from './json-leaves.ts'
@@ -93,7 +99,6 @@ const MAX_SHAPE_DEPTH = 6,
   MAX_SHAPE_ITEMS = 16,
   MAX_GQL_ERRORS = 32,
   MAX_VALUE_DEPTH = 16
-const GQL_AUTHZ_CODES: ReadonlySet<string> = new Set(['FORBIDDEN', 'UNAUTHENTICATED'])
 const SEP = '\u0000'
 
 const norm = (v: string | null | undefined): string =>
@@ -122,10 +127,7 @@ function isGraphqlAuthzDenial(json: unknown): boolean {
     !(isRec(data) && Object.values(data).every(v => v === null))
   )
     return false
-  return errs.every(e => {
-    const code = isRec(e) && isRec(e.extensions) ? e.extensions.code : undefined
-    return typeof code === 'string' && GQL_AUTHZ_CODES.has(code.trim().toUpperCase())
-  })
+  return errs.every(e => errorObjMatchesTypedCode(e, 'denied'))
 }
 
 /**
@@ -165,7 +167,8 @@ export function classifyCapabilityOutcome(f: CapabilityFact): CapabilityOutcome 
   if (f.transport === 'graphql') {
     const sole = soleResponseReading(f)
     if (sole.kind === 'ambiguous') return 'unstable'
-    if (isGraphqlAuthzDenial(sole.json)) return 'denied'
+    // A typed refusal envelope is `denied` only when the fact's typed denial reading agrees; otherwise it may be either.
+    if (isGraphqlAuthzDenial(sole.json)) return isAuthDenied(f) ? 'denied' : 'unstable'
   }
   // QA-CF0E-A: data served beside a refusal (any transport, sealed reading or batch member) may be a served capability.
   if (servedBesideRefusal(f)) return 'unstable'

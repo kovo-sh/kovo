@@ -11,6 +11,7 @@
  * must never import from `src/server/runtime/**`.
  */
 import { isHttp2xx, isHttpAuthDenied } from './kernel/fact-graph/predicates.ts'
+import { MUTATING_METHODS } from './kernel/support/missing-authentication-anon-carriers.ts'
 
 /**
  * Typed non-confirmation / remediation failure codes emitted by proof oracles and consumed
@@ -49,8 +50,6 @@ export function deriveBooleanRemediationCode(
   const noDelta = Array.isArray(evidence.changedPaths) && evidence.changedPaths.length === 0
   return noDelta ? 'remediation_boolean_no_delta' : 'oracle_disagreement'
 }
-
-const MUTATING_HTTP_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 
 function isJobStubBody(json: unknown): boolean {
   if (!json || typeof json !== 'object' || Array.isArray(json)) return false
@@ -155,7 +154,7 @@ export function deriveImpactRemediationCode(
     const mutProbeIdx = steps.findIndex(
       s =>
         s.arm === 'probe' &&
-        MUTATING_HTTP_METHODS.has(s.method.toUpperCase()) &&
+        MUTATING_METHODS.has(s.method.toUpperCase()) &&
         isHttp2xx(s.status) &&
         s.status !== 202 &&
         !isJobStubBody(s.json),
