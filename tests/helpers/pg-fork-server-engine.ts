@@ -10,7 +10,8 @@
  * answers its endpoint inspect at the next bridge IPv4. `network inspect` of the live network lists, by engine id, every
  * server the fork inspected (the discovered universe), every front and every extra `peers` member (a compose sibling, a
  * run infra container with its labels) and every `uninspectable` member (listed, but its `inspect` answers nothing).
- * `info` names this host (a local engine) unless `engineHost` says otherwise. `ps --all --quiet --no-trunc` lists every server, front, peer and `others` container (running on no live network), and
+ * `info` names this host (a local engine) unless `engineHost` says otherwise. `ps --all --quiet --no-trunc` lists every
+ * server, front, peer, `others` (running on no live network) and `stopped` container, and
  * `inspect --type container <ids...>` answers them as one array.
  *
  * `answer(argv)` returns the engine's stdout for those argvs and `undefined` for anything else, so a test's own

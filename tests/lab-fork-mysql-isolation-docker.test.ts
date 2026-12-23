@@ -32,7 +32,6 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { createServer } from 'node:net'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -41,6 +40,7 @@ import { promisify } from 'node:util'
 import { LAB_PROXY_IMAGE_DEFAULT } from '../src/server/lab-proxy.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
+import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import type {
   AttachForkVolumeClone,
   AttachMount,
@@ -67,6 +67,7 @@ import {
   unattestedHostMount,
 } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { fromTest } from './helpers/disposable.ts'
 
 const execFileAsync = promisify(execFile)
 const REQUIRE_DOCKER = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
@@ -397,9 +398,7 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
   writeFileSync(conf, 'live')
   chmodSync(conf, 0o644)
   const sock = join(dir, 'app.sock')
-  const server = createServer(socket => socket.end())
-  await new Promise<void>(resolve => server.listen(sock, resolve))
-  t.after(() => server.close())
+  await listenDisposableStream(fromTest(t), socket => socket.end(), { socketPath: sock })
   chmodSync(sock, 0o777)
   const image = LAB_PROXY_IMAGE_DEFAULT
   const node = async (mount: string, script: string, arg: string): Promise<string> =>

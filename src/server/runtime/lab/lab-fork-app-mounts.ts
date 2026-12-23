@@ -5,18 +5,22 @@
  *
  *   - {@link cloneForkAppMounts}: a named or anonymous volume is copied into a fresh volume at the same target; a host
  *     bind (a directory or one file) is copied under a subpath of a fresh volume (`lab-fork-volume-clone.ts`).
- *   - {@link ownMountFor}: the ONE lookup both launch paths resolve a writable live mount through; a writable mount with
- *     no replacement throws.
+ *   - Both launch paths resolve a writable live mount through `ownMountFor` (`lab-attach-fork-launch.ts`): one with no
+ *     replacement throws.
  *   - Every clone volume is named in the run's write-ahead record before it exists; {@link reapForkClones} drops them.
  */
 import { randomBytes } from 'node:crypto'
 import { posix } from 'node:path'
-import { cloneAttachForkVolume, createForkCloneVolume } from './lab-attach-fork-launch.ts'
-import { forgetAttachForkArtifact } from './lab-attach-fork-launch.ts'
+import {
+  cloneAttachForkVolume,
+  createForkCloneVolume,
+  forgetAttachForkArtifact,
+} from './lab-attach-fork-launch.ts'
 import type {
   AttachForkVolumeClone,
   AttachForkVolumeIo,
   AttachMount,
+  ForkOwnMount,
 } from './lab-attach-fork-launch.ts'
 import {
   bindCloneMount,
@@ -25,27 +29,6 @@ import {
 } from './lab-fork-volume-clone.ts'
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
 import type { LabPrimaryVolume } from './lab-runner-base.ts'
-
-/** One writable live mount and the `--mount` value a fork launches with instead. */
-export interface ForkOwnMount {
-  readonly live: AttachMount
-  readonly value: string
-}
-
-/** Whether two mounts are the same source at the same (normalized) target, whatever their access. */
-export function isSameMount(a: AttachMount, b: AttachMount): boolean {
-  if (posix.normalize(a.target) !== posix.normalize(b.target)) return false
-  if (a.kind === 'volume') return b.kind === 'volume' && a.name === b.name
-  return b.kind === 'bind' && a.source === b.source
-}
-
-/** The fork's own `--mount` value for writable live mount `live` (throws when nothing replaces it: never shared). */
-export function ownMountFor(own: readonly ForkOwnMount[], live: AttachMount): string {
-  const found = own.find(o => isSameMount(o.live, live))
-  if (found !== undefined) return found.value
-  const source = live.kind === 'volume' ? `volume ${live.name}` : `bind ${live.source}`
-  throw new Error(`lab fork: writable ${source} at ${live.target} has no per-fork clone`)
-}
 
 /** Clones every mount of `writable` for one fork running as `forkUser`, appending each clone volume to `clones`. */
 export async function cloneForkAppMounts(

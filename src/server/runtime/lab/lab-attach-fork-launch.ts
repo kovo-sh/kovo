@@ -8,8 +8,9 @@
  *   - Run argv: the volume clone replaces the live volume's `--mount` exactly once ({@link forkVolumeMountArgs}),
  *     so the fork never mounts the live data volume; every other writable mount of the primary (its private cache /
  *     session / var volumes, anonymous image `VOLUME`s, host binds) is the fork's own writable clone
- *     (`lab-fork-app-mounts.ts`); only a mount the primary itself holds read-only is shared, `readonly`; every primary tmpfs is the fork's own fresh `--tmpfs` ({@link attachTmpfsMounts}, `nosuid,nodev`); a
- *     Postgres fork joins only its own bridge, unpublished.
+ *     (`lab-fork-app-mounts.ts`); only a mount the primary itself holds read-only is shared, `readonly`; every primary
+ *     tmpfs is the fork's own fresh `--tmpfs` ({@link attachTmpfsMounts}, `nosuid,nodev`); a Postgres fork joins
+ *     only its own bridge, unpublished.
  *     The fork runs under the same bounded memory / CPU / PIDs limits as a lab primary
  *     ({@link resolveLabServiceResourceLimits}, clamped by the operator ceilings).
  *   - Ledger: every fork container and cloned volume is named in the run's write-ahead record before it is created
@@ -31,8 +32,6 @@ import type { ContainerSupervisor } from '../sandbox/container-supervisor.ts'
 import type { DbConnection } from './db-plant.ts'
 import { ATTACH_SQLITE_FORK_MOUNT } from './lab-attach-sqlite-stage.ts'
 import type { LabForkDbEnvLaunch } from './lab-fork-router.ts'
-import { ownMountFor } from './lab-fork-app-mounts.ts'
-import type { ForkOwnMount } from './lab-fork-app-mounts.ts'
 import { withLabContainerExitDiagnostics } from './lab-container-exit-diagnostics.ts'
 import {
   copyIntoLabVolumeClone,
@@ -59,6 +58,27 @@ export type AttachMount =
       readonly target: string
       readonly readOnly: boolean
     }
+
+/** One writable live mount and the `--mount` value a fork launches with instead. */
+export interface ForkOwnMount {
+  readonly live: AttachMount
+  readonly value: string
+}
+
+/** Whether two mounts are the same source at the same (normalized) target, whatever their access. */
+export function isSameMount(a: AttachMount, b: AttachMount): boolean {
+  if (posix.normalize(a.target) !== posix.normalize(b.target)) return false
+  if (a.kind === 'volume') return b.kind === 'volume' && a.name === b.name
+  return b.kind === 'bind' && a.source === b.source
+}
+
+/** The fork's own `--mount` value for writable live mount `live` (throws when nothing replaces it: never shared). */
+export function ownMountFor(own: readonly ForkOwnMount[], live: AttachMount): string {
+  const found = own.find(o => isSameMount(o.live, live))
+  if (found !== undefined) return found.value
+  const source = live.kind === 'volume' ? `volume ${live.name}` : `bind ${live.source}`
+  throw new Error(`lab fork: writable ${source} at ${live.target} has no per-fork clone`)
+}
 
 /** A primary tmpfs the fork gets its own fresh copy of: its target and the safe subset of its mount options. */
 export interface AttachTmpfsMount {
@@ -217,7 +237,8 @@ export function isClonedLiveVolume(m: AttachMount, volume: AttachForkVolumeMount
 /**
  * The fork's hardened `docker run` argv (every value from the inspected primary rides as one argv element): bounded
  * cgroup limits, every writable mount swapped for the fork's own (the SQLite data volume's clone, or one of `ownMounts`:
- * a writable live mount with neither throws), every read-only mount shared `readonly`, and each primary tmpfs as the fork's own `--tmpfs` (one colliding with any other fork mount target throws).
+ * a writable live mount with neither throws), every read-only mount shared `readonly`, and each primary tmpfs as the
+ * fork's own `--tmpfs` (one colliding with any other fork mount target throws).
  */
 export function buildAttachForkRunArgs(input: {
   readonly runId: string

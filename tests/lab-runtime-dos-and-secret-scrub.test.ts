@@ -14,8 +14,10 @@ import { describe, it } from 'node:test'
 import type { TestContext } from 'node:test'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import { buildAttachForkRunArgs } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
-import type { AttachForkTemplate } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
-import type { ForkOwnMount } from '../src/server/runtime/lab/lab-fork-app-mounts.ts'
+import type {
+  AttachForkTemplate,
+  ForkOwnMount,
+} from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import { withLabContainerExitDiagnostics } from '../src/server/runtime/lab/lab-container-exit-diagnostics.ts'
 import {
   DEFAULT_LAB_CPUS,

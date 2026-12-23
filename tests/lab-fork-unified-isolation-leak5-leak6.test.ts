@@ -25,7 +25,6 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { createServer } from 'node:net'
 import type { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -106,14 +105,9 @@ function hostDir(t: TestContext): string {
   return dir
 }
 
-/** A live unix socket listening at `path` until the test ends (or `close` runs). */
-async function liveSocket(t: TestContext, path: string): Promise<() => Promise<void>> {
-  const server = createServer()
-  await new Promise<void>(resolve => server.listen(path, resolve))
-  const close = (): Promise<void> => new Promise(resolve => server.close(() => resolve()))
-  t.after(close)
-  return close
-}
+/** A live unix socket listening at `socketPath` until the test ends (or `close` runs). */
+const liveSocket = (t: TestContext, socketPath: string) =>
+  listenDisposableStream(fromTest(t), socket => socket.end(), { socketPath })
 
 /** Every checked-out (or standby) pool fork file was dropped again: nothing the run minted leaks. */
 function assertPoolDropped(calls: readonly string[][]): void {
@@ -159,7 +153,7 @@ async function booted(
     return engine.answer(args) ?? ''
   }
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
-  supervisor.registerActiveRun(RUN, activeState())
+  supervisor.registerActiveRun(RUN, await activeState(t))
   const now = Date.now()
   writeLabRunRecord(stateDir, {
     ...{ version: 1, runId: RUN, networkName: NETWORK, containerNames: [PRIMARY.name] },
@@ -232,7 +226,10 @@ async function booted(
 }
 
 /** The booted run as the supervisor tracks it: the primary service the data volume clone is named after. */
-function activeState(): Parameters<ContainerSupervisor['registerActiveRun']>[1] {
+async function activeState(
+  t: TestContext,
+): Promise<Parameters<ContainerSupervisor['registerActiveRun']>[1]> {
+  const { server: forwarder } = await listenDisposable(t, (_req, res) => res.end())
   return {
     handle: {
       ...{ targetId: 'target', runId: RUN, networkName: NETWORK, containerName: PRIMARY.name },
@@ -243,7 +240,7 @@ function activeState(): Parameters<ContainerSupervisor['registerActiveRun']>[1] 
     labConfig: {},
     primaryService: { name: 'app' },
     ...{ builtImages: [], containerNames: [PRIMARY.name], containerIds: [PRIMARY.id], volumes: [] },
-    forwarder: createServer(),
+    forwarder,
     proxyContainerName: '',
     proxyDir: '',
   }
@@ -543,14 +540,14 @@ test('a read-only mount the primary itself can write elsewhere is refused on bot
 
 test('a host bind holding a live socket is refused on both paths, read-only or not, until it is gone', async t => {
   const dir = hostDir(t)
-  const close = await liveSocket(t, join(dir, 'sub', 'pooler.sock'))
+  const pooler = await liveSocket(t, join(dir, 'sub', 'pooler.sock'))
   for (const RW of [true, false]) {
     const bind = { Type: 'bind', Source: dir, Destination: '/tmp/host', RW }
     await assertRefused(await attached(t, { mounts: [bind] }), REFUSED, `attached RW=${RW}`)
     const argv = `type=bind,source=${dir},target=/tmp/host${RW ? '' : ',readonly'}`
     await assertRefused(await booted(t, { mountArgs: ['--mount', argv] }), REFUSED, `RW=${RW}`)
   }
-  await close()
+  await pooler.close()
   const clean = await attached(t, {
     mounts: [{ Type: 'bind', Source: dir, Destination: '/tmp/host', RW: false }],
   })
