@@ -11,6 +11,11 @@
  *    high-entropy key (no second high-entropy key slot or incidental key, a batch), it appears nowhere else in the
  *    request target or body (under the fold), and every other high-entropy query / body value leaf is a value the
  *    addressed key's own direct child cells carry (a high-entropy path segment is the parent route; F1) (`products[<pk>][<col>]`, `/products/<pk>/<col>`): the write names one object.
+ *  - Cycle2 L3 PR-4 Rule E `body_value` (the WRITE stage only, `bodyValueAddressSlot`): the key is ONE whole scalar
+ *    JSON / form body value leaf (`{"id":"<pk>","title":"<canary>"}`) and the request names no other object at all:
+ *    no target leaf, map key or other carried leaf is a decimal integer or a canary-free high-entropy id
+ *    (`{"ticketId":<pk>,"columnId":<id>}` names two). The stage credits it only as a delete or a fresh mutation canary
+ *    the discharging peer's body-swapped twin repeats on its own row alone (`db-row-diff-stage.ts`).
  * Small decimal keys never address (`isValidBaselineObjectId`).
  */
 import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
@@ -23,7 +28,7 @@ import {
 } from '../support/object-address-planes.ts'
 import type { CustodyArm } from '../support/typed-outcome.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
-import { foldedId } from './db-row-diff-parties.ts'
+import { canaryTokensOf, foldedId } from './db-row-diff-parties.ts'
 import { exchangeValuePlanes, type WirePlaneValue } from './wire-value-planes.ts'
 
 /** The probe's whole decoded request: its path, query and body value leaves (`null`: the request side is not whole). */
@@ -53,6 +58,15 @@ export type ProbeAddressSlot =
       readonly carrier: KeyAddressCarrier
       readonly childKeys: readonly string[]
     }
+
+/** Rule E (module doc): the ONE whole body value leaf at `at` (`json:<RFC 6901 pointer>`, `form:<name>`) spells the key. */
+export interface BodyValueSlot {
+  readonly kind: 'body_value'
+  readonly at: string
+}
+
+/** Where a WRITE probe addresses its row: a probe address slot, or (Rule E) one body value leaf. */
+export type WriteAddressSlot = ProbeAddressSlot | BodyValueSlot
 
 /** The request-target slot (the small-integer judge's one slot kind too). */
 export const REQUEST_TARGET_SLOT: ProbeAddressSlot = Object.freeze({ kind: 'target' })
@@ -183,3 +197,45 @@ export function probeAddressSlot(values: ProbeRequestValues, pk: string): ProbeA
 export const keyNamesRow = (values: ProbeRequestValues, pk: string): boolean =>
   keyPlaneNames(values).some(k => foldedId(k).includes(foldedId(pk))) ||
   coordsNaming(values.targetAt, foldedId(pk)).length > 1
+
+const isDecimal = (v: string): boolean => v !== '' && [...v].every(c => c >= '0' && c <= '9')
+
+/** A leaf that may name a second object: a decimal integer, or a high-entropy id carrying no >= 127-bit canary draw. */
+const objectLike = (v: string): boolean =>
+  isDecimal(v) || (isValidBaselineObjectId(v) && canaryTokensOf(v).length === 0)
+
+/** A whole scalar body coordinate: a flat form name, or a JSON pointer through object members only (no array index). */
+function scalarCoord(at: string): boolean {
+  if (at.startsWith('form:')) return !at.includes('[') && !at.includes(']')
+  if (!at.startsWith('json:/')) return false
+  return at
+    .slice('json:/'.length)
+    .split('/')
+    .every(t => t !== '' && !isDecimal(t))
+}
+
+/**
+ * Rule E (module doc): the write's ONE whole body value leaf spelling the high-entropy key `pk`, or `null`: a map-key
+ * gap, the key on any target leaf, map key or second leaf (under the fold), an array or nested-form coordinate, or any
+ * other decimal / canary-free high-entropy leaf beside it (a second object the write may be authorized on).
+ */
+export function bodyValueAddressSlot(values: ProbeRequestValues, pk: string): BodyValueSlot | null {
+  if (!isValidBaselineObjectId(pk) || values.keys.gap !== null) return null
+  const folded = foldedId(pk)
+  const names = (v: string): boolean => foldedId(v).includes(folded)
+  if ([...values.target, ...keyPlaneNames(values)].some(v => names(v) || objectLike(v)))
+    return null
+  // The slot is a wire coordinate; the decoded operation args (`args:`) only mirror it, spelling the key whole.
+  const wireAt = (c: string): boolean => !c.startsWith('args:')
+  const hits = [...values.body].filter(([c, vs]) => wireAt(c) && [...vs].some(names))
+  const [hit] = hits
+  if (hit === undefined || hits.length !== 1) return null
+  const [at, spelled] = hit
+  if (spelled.size !== 1 || !spelled.has(pk) || !scalarCoord(at)) return null
+  const others = [...values.body].flatMap(([c, vs]) =>
+    c === at ? [] : [...vs].filter(v => wireAt(c) || v !== pk),
+  )
+  return others.some(v => names(v) || objectLike(v))
+    ? null
+    : Object.freeze({ kind: 'body_value', at })
+}

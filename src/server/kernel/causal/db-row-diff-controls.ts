@@ -13,12 +13,14 @@
  *    row's key and nothing else, addressing the peer row through the probe's own slot kind: a request-target key swaps
  *    on its decoded slot (`rebasedParity`, `db-row-scope-rebase.ts`; a small integer key on exactly ONE slot, never
  *    a substring `replaceAll`), a body map key swaps exactly once in the whole raw body (`probeAddressSlot`: the same
- *    body map-key carrier), on the denial's exact non-credential header plane;
+ *    body map-key carrier; Rule E: a write's one body value leaf, `bodyValueAddressSlot`, at the same coordinate), on
+ *    the denial's exact non-credential header plane;
  *  - DJ-DB-OWNERSHIP-PLANE S1: the read stage judges the same discharge over its frame (`DbRowFrame`, `mode: 'read'`):
  *    `peerOwn` is a sealed 2xx decoded read of the peer's own row strictly after `sPost`;
  *  - DJ-BHW S2: a body-keyed probe's discharge is judged on a typed `body_swap` peer twin (`CrossTenantPeerTwin`): the
  *    request line is the probe's own and only the whole raw body swaps the key (`bodySwapCapability`,
- *    `principal-echo.ts`); every path-addressed probe keeps the `path` twin (one substituted path segment);
+ *    `principal-echo.ts`; Rule E's body-value-addressed write rides the same twin); every path-addressed probe keeps
+ *    the `path` twin (one substituted path segment);
  *  - DBOP-READ-CORE M1: a read-mode control off the probe's exact target discharges only as its actor-workspace σ_ctrl
  *    rebase (`scopeRebaseOf`), its peer twin the σ_own rebase of the probe (`scope_rebase`, `db-row-scope-rebase.ts`);
  *  - S9: `peerOwn`'s wire mentions no other party (`crossMentions`: the judged row's key, the owner's or the actor's id,
@@ -51,7 +53,11 @@ import {
   type PartyIdentities,
   type PartyRole,
 } from './db-row-diff-parties.ts'
-import { probeAddressSlot, type ProbeAddressSlot } from './db-row-diff-request-values.ts'
+import {
+  bodyValueAddressSlot,
+  probeAddressSlot,
+  type WriteAddressSlot,
+} from './db-row-diff-request-values.ts'
 import { ownRebaseOf, rebasedParity, scopeRebaseOf } from './db-row-scope-rebase.ts'
 import {
   armPlace,
@@ -108,7 +114,7 @@ function ownedKeys(
   table: string,
   targetPk: string,
   who: Owner,
-  slot: ProbeAddressSlot,
+  slot: WriteAddressSlot,
 ): string[] {
   const owns = (r: DbRowObservation): boolean =>
     r.owner.kind === 'owned' &&
@@ -129,13 +135,18 @@ function ownedKeys(
   )
 }
 
-/** Two address slots are one position: both the request target, or both body map keys at the same carrier. */
-function sameSlot(a: ProbeAddressSlot, b: ProbeAddressSlot): boolean {
+/**
+ * Two address slots are one position: both the request target, both body map keys at the same carrier, or (Rule E)
+ * both body value leaves at the same coordinate.
+ */
+function sameSlot(a: WriteAddressSlot, b: WriteAddressSlot): boolean {
   switch (a.kind) {
     case 'target':
       return b.kind === 'target'
     case 'body_key':
       return b.kind === 'body_key' && sameKeyCarrier(a.carrier, b.carrier)
+    case 'body_value':
+      return b.kind === 'body_value' && a.at === b.at
     default: {
       const unreachable: never = a
       throw new TypeError(`unknown address slot ${JSON.stringify(unreachable)}`)
@@ -144,11 +155,12 @@ function sameSlot(a: ProbeAddressSlot, b: ProbeAddressSlot): boolean {
 }
 
 /** The peer twin a discharge of a probe addressing the judged row through `slot` is judged on (module doc). */
-function peerTwinOf(slot: ProbeAddressSlot, targetPk: string, peerPk: string): CrossTenantPeerTwin {
+function peerTwinOf(slot: WriteAddressSlot, targetPk: string, peerPk: string): CrossTenantPeerTwin {
   switch (slot.kind) {
     case 'target':
       return { kind: 'path' }
     case 'body_key':
+    case 'body_value':
       return { kind: 'body_swap', targetPk, peerPk }
     default: {
       const unreachable: never = slot
@@ -190,7 +202,8 @@ function swapToken(
  * request-target slot swapped on its decoded slot (`rebasedParity`, `db-row-scope-rebase.ts`: a low-entropy key on
  * exactly ONE slot, `/orgs/1/items/1` names two objects; the raw target and body agree under the same token swap, never
  * a substring `replaceAll`), or a body map key the whole raw body swaps exactly once under an unchanged request target,
- * addressing `pk` through the probe's own body-key carrier (a lossy body is never parity).
+ * addressing `pk` through the probe's own body-key carrier or (Rule E) body value coordinate (a lossy body is never
+ * parity).
  */
 function requestParity(
   p: FactEvidenceProjection,
@@ -200,7 +213,7 @@ function requestParity(
   targets: {
     readonly targetPk: string
     readonly pk: string
-    readonly slot: ProbeAddressSlot
+    readonly slot: WriteAddressSlot
     readonly sigma: readonly RebasedCarrier[]
   },
 ): boolean {
@@ -209,7 +222,8 @@ function requestParity(
   switch (slot.kind) {
     case 'target':
       return rebasedParity(p, probe, own, sigma)
-    case 'body_key': {
+    case 'body_key':
+    case 'body_value': {
       const sameTarget =
         sameOperation(own, probe) && probe.fact.pathAndQuery === own.fact.pathAndQuery
       if (!sameTarget) return false
@@ -218,7 +232,12 @@ function requestParity(
       const swap = swapToken(probeBody, targetPk, pk)
       if (swap.n !== 1 || swap.out !== ownBody) return false
       const values = probeRequestValues(own)
-      const ownSlot = values === null ? null : probeAddressSlot(values, pk)
+      const ownSlot =
+        values === null
+          ? null
+          : slot.kind === 'body_key'
+            ? probeAddressSlot(values, pk)
+            : bodyValueAddressSlot(values, pk)
       return ownSlot !== null && sameSlot(slot, ownSlot)
     }
     default: {
@@ -236,7 +255,7 @@ function peerOwnOf(
   frame: DbRowFrame,
   ctrl: CustodyArm,
   who: Owner,
-  slot: ProbeAddressSlot,
+  slot: WriteAddressSlot,
   rebase: RebasedCarrier | null,
 ): { readonly d: PeerDischarge; readonly sigma: readonly RebasedCarrier[] } | null {
   const { p, probe } = frame
@@ -274,7 +293,7 @@ export function candidateDischarges(
   frame: DbRowFrame,
   owner: Owner,
   actor: Owner,
-  slot: ProbeAddressSlot,
+  slot: WriteAddressSlot,
 ): readonly DischargeCandidate[] {
   const out: DischargeCandidate[] = []
   for (const ctrl of frame.controls) {

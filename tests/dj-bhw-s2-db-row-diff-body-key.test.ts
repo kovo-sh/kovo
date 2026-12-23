@@ -5,7 +5,8 @@
  * (`causal-request-sealer.ts` -> `evaluateDbRowDiffStage` -> `db-row-diff-controls.ts` -> `cross-tenant-control.ts`
  * -> `principal-echo.ts`). Paired TPs (form and JSON map keys; a typed high-entropy re-link and a delete) confirm on a
  * typed `body_swap` peer twin; every red-team clean twin rejects with its exact reason:
- *  1. a body VALUE naming the row (an FK link) never addresses it (`db_row_diff_target_unobserved`);
+ *  1. a body VALUE naming the row (an FK link) beside a second object never addresses it (`db_row_diff_target_unobserved`;
+ *     a lone whole body value is Cycle2 L3 PR-4 Rule E's write-only slot, `tests/cycle2-l3-pr4-rule-e-body-value.test.ts`);
  *  2. a batch keying two objects, or the key again at a value or beside another high-entropy object, is ambiguous;
  *  3. a peer twin changing only a comment, or swapping in a wrong id, never discharges (`control_forgery_plane_unproven`);
  *  4. a peer twin drifting on a non-credential header, a non-whole twin body, or an omitted `body_swap` twin never
@@ -35,6 +36,7 @@ import {
   type CrossTenantPeerTwin,
 } from '../src/server/kernel/causal/cross-tenant-control.ts'
 import {
+  bodyValueAddressSlot,
   probeAddressSlot,
   probeRequestValues,
 } from '../src/server/kernel/causal/db-row-diff-request-values.ts'
@@ -536,6 +538,20 @@ describe('DJ-BHW S2 addressing: only a unique high-entropy body map key addresse
     assert.equal(reasonOf(stage(beside)), 'db_row_diff_target_ambiguous')
     const linked = relinked(post(form(`product_id=${PK}&assignee_id=${ASSIGNEE_1}`), '/api/orders'))
     assert.equal(reasonOf(stage(linked)), 'db_row_diff_target_unobserved')
+  })
+
+  test('Rule E: a lone whole body value addresses (bodyValueAddressSlot) yet a canary-less relink never credits', () => {
+    const lone = post(form(`product_id=${PK}`), '/api/orders')
+    const { arm } = sealed({ probe: lone })
+    const values = probeRequestValues(arm('probe'))
+    assert.ok(values !== null)
+    assert.equal(probeAddressSlot(values, PK), null)
+    assert.deepEqual(bodyValueAddressSlot(values, PK), { kind: 'body_value', at: 'form:product_id' })
+    assert.equal(reasonOf(stage(relinked(lone))), 'db_row_diff_unattributed_change')
+    const linked = post(form(`product_id=${PK}&assignee_id=${ASSIGNEE_1}`), '/api/orders')
+    const beside = probeRequestValues(sealed({ probe: linked }).arm('probe'))
+    assert.ok(beside !== null)
+    assert.equal(bodyValueAddressSlot(beside, PK), null)
   })
 
   test('clean twin: a child cell naming another tenant row in s0 is ambiguous (subtree scan)', () => {
