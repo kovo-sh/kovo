@@ -308,7 +308,7 @@ export function idpChecks(provider) {
  * command line), sends each check through the lab gate as Kovo's browsers do, and prints each status, or 0 for no answer.
  */
 export const IDP_PROBE_SCRIPT = [
-  "const http=require('node:http'),tls=require('node:tls');",
+  "const http=process.getBuiltinModule('node:http'),tls=process.getBuiltinModule('node:tls');",
   "let raw='';process.stdin.on('data',d=>raw+=d).on('end',async()=>{",
   'const{proxy,ca,timeoutMs,checks}=JSON.parse(raw);',
   'const ask=c=>new Promise(done=>{',
