@@ -57,6 +57,13 @@
  * raced claim that also took non-critical tickets rides the wave only when expected value allows it, else it is
  * released for the next cycle: `SPECULATIVE_DISCARD reason=critical_wave_raced:<branches>`.
  *
+ * Rest before kernel head (REST-BEFORE-KERNEL-HEAD): a speculative claim tells the queue the pass-rate lane of the head
+ * it stacks on (`role: stacked on=<lane>`, claim line ` stacked_on=<lane>`). Inside one priority class a head claim
+ * keeps the non-kernel fast lane (a rest batch heads), and the candidate stacked on a rest head is the kernel class
+ * whenever a kernel ticket is ready (merge-train-priority.mts `kernelLeads`): the fast, likely-green rest head lands
+ * first and the slow, likely-red kernel batch gates beside it, so rest work is not discarded behind a red kernel head.
+ * Priority classes, the critical lane and P0 waves are unchanged (a critical claim ignores the role).
+ *
  * Placement guard: a speculation waits while an in-flight sharded gate of this process (`observeShardedGate`) is still
  * resolving its lane or placing its start shard nodes (`SPECULATIVE_DEFER reason=gate_lane_resolving|gate_placing
  * gate=<k> on=<sha>`): the gate in flight takes its nodes first, and a speculation's synchronous tip build never stalls
@@ -66,7 +73,7 @@
 import { existsSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { passRateLane, type PassRate, type PassRateLane } from './merge-train-batch-size.mts'
-import { entryPriority } from './merge-train-priority.mts'
+import { entryPriority, type ClaimRole } from './merge-train-priority.mts'
 import type { CriticalScope } from './merge-train-critical-scope.mts'
 import type { ClaimWindow } from './merge-batch-landing-timing.mts'
 import { gitVerdict, trainGit } from './merge-infra-git.mts'
@@ -243,6 +250,20 @@ type CriticalWaveDecision = { readonly kind: 'critical_wave' }
 type SpeculationDecision = CriticalWaveDecision | ExpectedValueDecision
 const CRITICAL_WAVE: CriticalWaveDecision = { kind: 'critical_wave' }
 
+/**
+ * The claim role of a candidate stacked on `head` (REST-BEFORE-KERNEL-HEAD): its pass-rate lane is `critical` when it
+ * holds a critical ticket, else the class of its homogeneous claim (merge-train-priority.mts `composeClaim`).
+ */
+function stackedOn(head: readonly QueueClaim[]): ClaimRole {
+  const lanes = head.map(passRateLane)
+  const on: PassRateLane = lanes.includes('critical')
+    ? 'critical'
+    : lanes.includes('kernel')
+      ? 'kernel'
+      : 'rest'
+  return { kind: 'stacked', on }
+}
+
 function decideSpeculation(
   head: readonly QueueClaim[],
   passRate: (lane: PassRateLane) => PassRate,
@@ -277,6 +298,8 @@ export interface QueueOpts {
   /** Critical lane claim: only `critical` tickets of this scope (merge-train-critical-scope.mts), at most `max`. */
   readonly criticalOnly?: CriticalScope
   readonly max?: number
+  /** A speculative candidate's claim: stacked on the head batch's pass-rate lane (head claims omit it). */
+  readonly role?: ClaimRole
 }
 export interface GateRequest {
   readonly baseSha: string
@@ -529,7 +552,7 @@ export async function runSpeculativeBatches(
         default:
           return assertNever(decision)
       }
-      const claims = io.queue.dequeueReadyBatch(queueOpts)
+      const claims = io.queue.dequeueReadyBatch({ ...queueOpts, role: stackedOn(head) })
       if (!claims.length) continue
       if (decision.kind === 'critical_wave') {
         // Fail closed on a raced claim: a non-critical ticket rides the wave only when expected value allows it.
