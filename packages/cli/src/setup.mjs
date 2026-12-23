@@ -555,8 +555,10 @@ function emitLabRevival(emit, state, lab) {
   if (lab.kind === 'running') return emitRunning(emit, state, 'lab_boot', lab.poll)
   if (lab.kind !== 'failed') throw new CliError('Unexpected lab revival result.')
   const data = { ...statusData(state), ...labData(lab.result), restored: false }
-  if (lab.result.kind === 'lab_file_missing')
-    return emit('lab_file_needed', `The lab stopped, and its lab file ${lab.result.path} is gone. Write it again.`, data, labBootFixes(lab.result))
+  if (lab.result.kind === 'lab_file_missing') {
+    const gone = `The lab stopped, and its lab file ${lab.result.path} is gone. Write it again.`
+    return emit('lab_file_needed', gone, data, labBootFixes(lab.result))
+  }
   const hint = lab.result.kind === 'failed' ? lab.result.hint : 'reason' in lab.result ? lab.result.reason : ''
   return emit('lab_boot_failed', `The lab stopped (for example after a restart) and Kovo could not restore it. ${hint}`, data, [
     remediation('Boot the lab again', LAB_BOOT),

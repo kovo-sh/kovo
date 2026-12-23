@@ -132,8 +132,8 @@ case not listed here.
   on this computer must run it once. Relay the numbered list of changes in `data.message` (also in
   `data.sandboxScript.changes`, each with its `undo`), so they know what it does. Copy the `remediation[].message`
   text, with its full `sudo sh …/enable-sandbox.sh` (or `pkexec sh …`) line, into your reply word for word. Never run
-  that line yourself, and never ask for the admin password. Wait until the user says it is done, then run `kovo setup --json`. If the text also offers the `kvm` group
-  route, the user picks one; details: "The one-time sandbox script (Linux)" in
+  that line yourself, and never ask for the admin password. Wait until the user says it is done, then run
+  `kovo setup --json`. If the text also offers the `kvm` group route, the user picks one; details: "The one-time sandbox script (Linux)" in
   https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/troubleshooting.md.
 - **Reused sandbox.** If `data.runtimeNotice` is set (an earlier macOS install left its VM in `~/.colima`), tell the
   user that sentence.

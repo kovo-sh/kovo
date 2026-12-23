@@ -94,7 +94,11 @@ test('a lab file nobody wrote yet gives lab_file_needed from setup and lab boot,
   assert.equal(first.envelope?.status, 'lab_file_needed', first.stdout)
   assert.equal(first.code, 10)
   assert.deepEqual(first.data.labFile, { kind: 'missing' })
-  assert.deepEqual(first.data.next, { kind: 'run', step: 'lab_boot', command: 'kovo lab boot --json' })
+  assert.deepEqual(first.data.next, {
+    kind: 'run',
+    step: 'lab_boot',
+    command: 'kovo lab boot --json',
+  })
   const [fix] = first.envelope.remediation
   assert.match(fix.message, /docs\/llms-install\/lab-file\.md/)
   assert.equal(fix.command, 'kovo lab boot --json')
@@ -140,7 +144,9 @@ function bareHost(t) {
     },
     exec: async (cmd, args) => {
       if (cmd === 'id') return ok(args[0] === '-u' ? '1000\n' : 'ana\n')
-      return args.at(-1) === 'apt-get' ? ok('/usr/bin/apt-get\n') : { code: 1, stdout: '', stderr: '' }
+      return args.at(-1) === 'apt-get'
+        ? ok('/usr/bin/apt-get\n')
+        : { code: 1, stdout: '', stderr: '' }
     },
   }
   return { ctx, written }
@@ -163,7 +169,10 @@ test('the sandbox script message and data list every change of the steps that wr
     // The script is exactly these steps, each under its own plain words.
     assert.ok(script.includes([`# ${step.change}`, ...step.lines].join('\n')), step.change)
   }
-  assert.match(result.reason, /adds a subuid range \(65536 ids\) for your user ana to \/etc\/subuid/)
+  assert.match(
+    result.reason,
+    /adds a subuid range \(65536 ids\) for your user ana to \/etc\/subuid/,
+  )
   assert.match(result.reason, /makes only the changes Kovo's sandbox needs/)
   assert.equal(spawnSync('sh', ['-n'], { input: script }).status, 0, 'the script parses')
 
@@ -181,12 +190,21 @@ test('a vendor whose every use is `other` is recommended test mode when it has o
   }
   const [stripe, github] = await ask({ stripe: { uses: ['other'] }, github: { uses: ['other'] } })
   assert.equal(stripe.recommended, 'test')
-  assert.match(stripe.question, /Recommended: Stripe test mode, because .* the fake checks nothing the app uses\.$/)
+  assert.match(
+    stripe.question,
+    /Recommended: Stripe test mode, because .* the fake checks nothing the app uses\.$/,
+  )
   assert.equal(github.recommended, 'off')
-  assert.match(github.question, /Recommended: off, because .* the fake checks nothing the app uses, and GitHub has no test mode\.$/)
+  assert.match(
+    github.question,
+    /Recommended: off, because .* the fake checks nothing the app uses, and GitHub has no test mode\.$/,
+  )
   for (const q of [stripe, github]) {
     assert.doesNotMatch(JSON.stringify(q), /other not tested|\(other\)/)
-    assert.match(q.question, /calls Kovo has no feature id for, which the fake may not answer correctly/)
+    assert.match(
+      q.question,
+      /calls Kovo has no feature id for, which the fake may not answer correctly/,
+    )
     assert.match(q.question, / Fake: [^.]+\..* Off: [^.]+\./)
   }
   // A named feature beside `other` keeps the fake: it checks that feature.

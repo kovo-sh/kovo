@@ -79,7 +79,10 @@ test('a used feature the fake lacks becomes one question per vendor, with a comm
   assert.equal(stripe.vendor, 'stripe')
   assert.deepEqual(stripe.lacks, ['other'])
   assert.equal(stripe.recommended, 'fake')
-  assert.match(stripe.question, /does not cover calls Kovo has no feature id for, which the fake may not answer correctly/)
+  assert.match(
+    stripe.question,
+    /does not cover calls Kovo has no feature id for, which the fake may not answer correctly/,
+  )
   assert.deepEqual(
     stripe.options.map(o => o.command),
     [
@@ -105,7 +108,10 @@ test('the user decision is reused on the next boot and the ready report names th
   assert.equal(chosen.kind, 'recorded')
   const settled = await vendors.settleLabVendors(repo)
   assert.equal(settled.kind, 'settled')
-  assert.equal(settled.vendors[0].note, 'Stripe faked; calls Kovo has no feature id for may get wrong answers')
+  assert.equal(
+    settled.vendors[0].note,
+    'Stripe faked; calls Kovo has no feature id for may get wrong answers',
+  )
   assert.deepEqual(settled.vendors[0].untested, ['other'])
   assert.equal(readManifest(repo).vendors.stripe.decidedBy, 'user')
 })

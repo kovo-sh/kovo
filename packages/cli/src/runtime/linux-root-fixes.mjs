@@ -18,7 +18,8 @@ import { kvmGroupRoute } from './linux-session.mjs'
 const SYSCTL_FIXES = Object.freeze([
   ['/proc/sys/kernel/unprivileged_userns_clone', 'kernel.unprivileged_userns_clone', '1',
     'lets every program on this computer create user namespaces (a system setting)'],
-  ['/proc/sys/user/max_user_namespaces', 'user.max_user_namespaces', '28633', 'raises the user namespace limit of this computer from 0 to 28633'],
+  ['/proc/sys/user/max_user_namespaces', 'user.max_user_namespaces', '28633',
+    'raises the user namespace limit of this computer from 0 to 28633'],
 ])
 const SUBID_COUNT = 65_536
 const SUBID_FLOOR = 100_000

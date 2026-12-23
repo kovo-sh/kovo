@@ -440,7 +440,10 @@ export function pollTask(ctx, home, task, deps, deadline) {
  * @typedef {'agent' | 'window'} LabJobReader
  */
 
-/** The window leaves every end the agent must read; a ready lab or a lab file not written yet is none. @param {Exclude<JobPoll, { kind: 'running' }>} end */
+/**
+ * The window leaves every end the agent must read; a ready lab or a lab file not written yet is none.
+ * @param {Exclude<JobPoll, { kind: 'running' }>} end
+ */
 const leftForAgent = end => end.kind === 'crashed' || !['ready', 'lab_file_missing'].includes(end.result?.kind)
 
 /**
