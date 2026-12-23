@@ -324,6 +324,8 @@ for (const id of [
   'r305-ku4-owner-jar-credential-capability-fp',
   // pmr-6db68aebfada: the minted Set-Cookie custody pins in the production (run-scoped HMAC) shape.
   'r305-ku4-minted-custody-hmac-6db68aebfada-fp',
+  // Independent review: a minted value re-sent under another cookie name, and a projected custody missing the atom.
+  'r305-ku4-minted-custody-cross-name-6db68aebfada-fp',
 ]) {
   const CORPUS = corpus(id)
   describe(`${id} corpus pins (@kernel)`, () => {
