@@ -6,6 +6,7 @@
  * host callback, seeded chain-step settlement, threat-model entries, Wave-2 round telemetry).
  */
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
+import { projectLabVendorRoutes } from '../boundary/custody/lab-vendor-routes.ts'
 import { authorizeStateChange, type StateChangeApprovalContext } from '../boundary/transport/approval-judge.ts'
 import type { BrokerAuditMeta, Grant } from '../boundary/transport/broker.ts'
 import {
@@ -166,9 +167,7 @@ export function buildV9Grant(
     allowLocalLab, personas, secrets,
     // The lab's faked vendor pages (`lab-vendor-route.ts`): browser-navigable through the lab gate, never a target. Read
     // live, so routes a mid-run `kovo lab boot` re-registers (a new gate address or CA) apply to the next visit.
-    get labVendorRoutes(): LabVendorRoutes {
-      return allowLocalLab ? host.storage.boundaryRows.projectLabVendorRoutes(project.id) : { kind: 'none' }
-    },
+    get labVendorRoutes(): LabVendorRoutes { return projectLabVendorRoutes(host.storage, project.id) },
     ...(project.sandboxWriteAllowlist?.length ? { sandboxWriteAllowlist: project.sandboxWriteAllowlist } : {}),
     storage: host.storage, canaryBroker: host.canaryBroker, scopeRevision: run.scopeRevision,
     scopePolicy: host.storage.scopePolicy(run), approvalPolicy: run.approvalPolicy,
