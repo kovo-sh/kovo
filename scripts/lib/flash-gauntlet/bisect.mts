@@ -180,9 +180,10 @@ function regressionOf(base: Pick<Score, 'cases' | 'confirmed'>, s: Score): strin
   const shared = base.cases.filter(c => s.cases.includes(c))
   const was = shared.filter(c => base.confirmed.includes(c))
   const now = shared.filter(c => s.confirmed.includes(c))
-  if (now.length >= was.length) return null
-  const lost = was.filter(c => !now.includes(c)).join(', ')
-  return `recall ${was.length} -> ${now.length} of ${shared.length} shared case(s); lost ${lost}`
+  // A set comparison: a case gained elsewhere never hides one lost.
+  const lost = was.filter(c => !now.includes(c))
+  if (lost.length === 0) return null
+  return `recall ${was.length} -> ${now.length} of ${shared.length} shared case(s); lost ${lost.join(', ')}`
 }
 
 function parseReport(stdout: string): ProbeReport | null {
