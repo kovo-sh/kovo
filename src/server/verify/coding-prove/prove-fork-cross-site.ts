@@ -46,7 +46,7 @@ async function assertLiveHopAdmitted(
         'cross_site',
       )
     case 'tunnel':
-      return assertNoOpaqueLiveTunnel(core, state)
+      return assertNoOpaqueLiveTunnel(core, state, hop.url, 'cross_site')
     default:
       return assertNever(hop, 'LoopbackForwardHop')
   }

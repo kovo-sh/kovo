@@ -395,7 +395,7 @@ test("attach fork (Postgres) refuses a stack whose network holds another Kovo ru
   const h = harness(t, engine, LIVE_PG)
   assert.deepEqual(await h.router.portFor('run-peer', ORIGIN).fork(AbortSignal.timeout(2_000)), {
     kind: 'unavailable',
-    reason: 'fork_peers_unreachable',
+    reason: 'fork_peers_unattested',
   })
   assert.equal(forkRunOf(engine.calls), undefined, 'nothing launched')
   assert.deepEqual(engine.pg.networks, [], 'no fork bridge')

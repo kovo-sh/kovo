@@ -41,6 +41,7 @@ import {
   createProveBrowserApi,
   type ProveBrowserPort,
 } from '../src/server/verify/coding-prove/prove-browser.ts'
+import type { LivePageWriteSeal } from '../src/server/verify/coding-prove/prove-live-page-write-seal.ts'
 import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
 import {
   unexpectedHandleLivePage,
@@ -148,7 +149,11 @@ describe('scoped browser request guard is a required seam member', () => {
     }
     const seals: BrowserRequestGuard[] = []
     const openWriteSeal = () => {
-      const requestGuard: BrowserRequestGuard = { kind: 'admitted', admit: async () => undefined }
+      const requestGuard: LivePageWriteSeal['requestGuard'] = {
+        kind: 'admitted',
+        admit: async () => undefined,
+        admitTunnel: async () => undefined,
+      }
       seals.push(requestGuard)
       return { requestGuard, refused: () => null }
     }
@@ -174,15 +179,21 @@ describe('an admitted guard at the WireTap', () => {
   const publicAddr = { address: '93.184.216.34', family: 4 as const }
 
   /** One page request through the real WireTap and broker; the transport is the scripted outer edge. */
-  async function tapped(method: string, url: string, redirectTo: string | null) {
+  async function tapped(
+    method: string,
+    url: string,
+    redirect: { readonly to: string; readonly status: 307 | 308 } | null,
+    resourceType: 'document' | 'fetch' = 'document',
+  ) {
     const wire: string[] = []
     const broker = new RequestBroker({
       resolve: async () => [publicAddr],
       transport: async (at, _addr, _signal, options) => {
         wire.push(`${options?.method ?? 'GET'} ${at.pathname}`)
+        const moved = redirect !== null && at.href === url ? redirect : null
         return {
-          status: redirectTo === null ? 200 : 307,
-          headers: redirectTo === null ? {} : { location: redirectTo },
+          status: moved?.status ?? 200,
+          headers: moved === null ? {} : { location: moved.to },
           body: '',
           bodyBytes: 0,
         }
@@ -195,8 +206,8 @@ describe('an admitted guard at the WireTap', () => {
         method: () => method,
         headers: () => ({ 'content-type': 'text/plain' }),
         postData: () => 'x',
-        resourceType: () => 'document',
-        isNavigationRequest: () => true,
+        resourceType: () => resourceType,
+        isNavigationRequest: () => resourceType === 'document',
         frame: () => ({ parentFrame: () => null }),
       }),
       abort: async () => void (out.aborted = true),
@@ -217,6 +228,7 @@ describe('an admitted guard at the WireTap', () => {
         admit: async hop => {
           if (hop.method !== 'GET' && hop.url === PRINCIPAL) throw new Error('refused')
         },
+        admitTunnel: async () => undefined,
       },
       ...{ secrets: [], timeoutMs: 2_000, signal: AbortSignal.timeout(2_000) },
       xhrBodyBudget: { chars: 0 },
@@ -241,10 +253,24 @@ describe('an admitted guard at the WireTap', () => {
   })
 
   test('a 307 that would repeat the write at a refused target is never handed to Chromium', async () => {
-    const refused = await tapped('POST', `${LAB}/notes`, PRINCIPAL)
+    const refused = await tapped('POST', `${LAB}/notes`, { to: PRINCIPAL, status: 307 })
     assert.deepEqual([refused.wire, refused.fulfilled], [['POST /notes'], false])
     assert.deepEqual(refused.denied, ['request_guard'])
-    const admitted = await tapped('POST', `${LAB}/notes`, `${LAB}/other`)
+    const admitted = await tapped('POST', `${LAB}/notes`, {
+      to: `${LAB}/other`,
+      status: 307,
+    })
     assert.equal(admitted.fulfilled, true)
   })
+
+  for (const status of [307, 308] as const)
+    test(`a fetch the broker follows never repeats its write through a ${status} at a refused target`, async () => {
+      const refused = await tapped('POST', `${LAB}/notes`, { to: PRINCIPAL, status }, 'fetch')
+      assert.deepEqual(refused.wire, ['POST /notes'], 'nothing is sent to the redirect target')
+      assert.deepEqual([refused.aborted, refused.fulfilled], [true, false])
+      const other = { to: `${LAB}/other`, status }
+      const admitted = await tapped('POST', `${LAB}/notes`, other, 'fetch')
+      assert.deepEqual(admitted.wire, ['POST /notes', 'POST /other'])
+      assert.equal(admitted.fulfilled, true)
+    })
 })

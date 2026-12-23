@@ -65,6 +65,7 @@ import {
 import type { PreProbeHop } from './prove-pre-probe-arms.ts'
 import { roundPersonasOf } from './prove-host-persona-sessions.ts'
 import { roundBrowserQuiesceOf } from './prove-round-quiesce.ts'
+import { openLivePageWriteSeal } from './prove-live-page-write-seal.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import {
   capturePrewriteTwins,
@@ -525,6 +526,8 @@ export type BrowserExecRenderSweep =
       /** A persona's host credential identity (`credentialFingerprintOf`): principal distinctness rides on it. */
       readonly credentialOf: BrowserExecHost['credentialOf']
       readonly budget: RenderSweepBudget
+      /** The round's live-write seal for one page the settlement itself opens (the reflected inert control). */
+      readonly openWriteSeal: ProveBrowserCustody['openWriteSeal']
       readonly emitCounter: (name: string) => void
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
@@ -544,6 +547,7 @@ export function roundRenderSweepOf(core: ProveHostCore, state: RoundState): Brow
         personas: roundPersonasOf(core, state).map(p => p.id),
         credentialOf: persona => credentialFingerprintOf(core, persona),
         budget: { remainingMs: () => state.clock.drainTimeoutMs() ?? null },
+        openWriteSeal: () => openLivePageWriteSeal(core, state),
         emitCounter,
       }
     }

@@ -96,7 +96,7 @@ function fakePort(
         ...(s.wire ?? []),
       ]
       for (const event of wire) {
-        if (guard(event) === 'abort')
+        if (guard.kind === 'consult' && guard.consult(event) === 'abort')
           return { kind: 'aborted', event, startedAtMs, endedAtMs: (clock.now += 1) }
       }
       return {

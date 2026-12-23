@@ -14,7 +14,7 @@
  *     an `S_0` volume and every fork runs ONLY on its own `--internal` bridge with a clone of each server answering its
  *     names (`lab-fork-pg-route.ts`: env verbatim; a primary sharing a socket dir or mount source with a live server is
  *     `db_env_unrewritable`; the bridge carries only this run's host-stamped relays, so any live compose sibling the
- *     primary could dial, or another run's container, is `fork_peers_unreachable`). SQLite
+ *     primary could dial is `fork_peers_unreachable`; one of another run is `fork_peers_unattested`). SQLite
  *     freezes into the shared universe pool (`LabUniversePort`, `VACUUM INTO` a sibling file). A SQLite file
  *     on a writable named volume of the primary (at any depth beneath its target) forks into a per-fork clone of that volume with `S_0` moved over the live file
  *     path (`lab-fork-volume-clone.ts`; the env rides verbatim); a tmpfs / bind / rootfs data dir of the primary
@@ -26,7 +26,8 @@
  *   - Isolation, ONE path for every engine (`admitIsolatedFork`; a SQLite / pool fork clones no server): a primary
  *     sharing a socket dir (by target or host source) or a writable mount source with a live server or any other
  *     container is `db_env_unrewritable`, a live peer on any of its networks its bridge can never carry
- *     `fork_peers_unreachable`; asked again right before `docker run` and before a standby is handed over.
+ *     `fork_peers_unreachable` and one the engine could not attest `fork_peers_unattested`; asked again right before
+ *     `docker run` and before a standby is handed over (a changed peer set is `fork_peers_unattested`).
  *   - Container: `--cap-drop ALL`, `no-new-privileges`, a non-root numeric `--user`, ONLY its own `--internal` bridge
  *     (never the stack's network or `host`; no live alias) behind a one-way ingress relay on the stack's network that
  *     publishes `127.0.0.1:0:<port>` (`[::1]` for an `[::1]` origin; an ephemeral loopback host port), every primary mount (named or

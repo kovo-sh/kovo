@@ -668,7 +668,8 @@ export async function handleLoopbackConnect(
     return
   }
 
-  if (!(await forwardAdmitted(state, { kind: 'tunnel' }, validated, clientSocket))) return
+  const hop = { kind: 'tunnel', url: validated.url } as const
+  if (!(await forwardAdmitted(state, hop, validated, clientSocket))) return
   const tap = state.tapConnectTunnel?.(parsed.hostHeader) ?? null
   openLoopbackConnectTunnel(tunnel, validated, parsed.port, tap)
 }

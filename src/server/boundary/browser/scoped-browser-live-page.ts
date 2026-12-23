@@ -389,6 +389,7 @@ export async function openIsolatedLivePage(
       grant,
       allowLocalLab,
       assetScope: () => assetScope,
+      requestGuard: req.requestGuard,
       wsTap,
     })
     signal.throwIfAborted()

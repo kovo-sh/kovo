@@ -16,7 +16,7 @@
  *     (`db_env_unrewritable`), as is one whose engine cannot attest every container's mounts, one whose read-only
  *     mount the primary itself can write through another mount, and one whose primary no longer is the inspected
  *     container with those mounts; and so is one with a live peer, on any network of the primary, the fork bridge can never carry
- *     (`fork_peers_unreachable`, `lab-fork-pg-peers.ts`); otherwise the fork is admitted with the live peers its bridge
+ *     (`fork_peers_unreachable`) or could not attest (`fork_peers_unattested`, `lab-fork-pg-peers.ts`); otherwise the fork is admitted with the live peers its bridge
  *     carries. {@link readmitIsolatedFork} asks the same again right before a fork runs and before a standby is handed over.
  *   - {@link pgForkConnections}: the fork's DB connections, each live member's own database on its server's clone.
  */
@@ -43,7 +43,7 @@ import {
   otherContainerMounts,
   primaryMountDrift,
 } from './lab-fork-pg-mounts.ts'
-import { attestPgForkPeers, unreachableOtherNetworkPeers } from './lab-fork-pg-peers.ts'
+import { attestPgForkPeers, refusedOtherNetworkPeers } from './lab-fork-pg-peers.ts'
 import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
 import { MARIADB_ADAPTER, MYSQL_ADAPTER } from './lab-fork-mysql-server.ts'
 import { PG_ADAPTER } from './lab-fork-pg-server.ts'
@@ -144,7 +144,7 @@ export type IsolatedForkAdmission =
   | { readonly kind: 'admitted'; readonly peers: readonly PgForkBridgePeer[] }
   | {
       readonly kind: 'unavailable'
-      readonly reason: 'db_env_unrewritable' | 'fork_peers_unreachable'
+      readonly reason: 'db_env_unrewritable' | 'fork_peers_unreachable' | 'fork_peers_unattested'
     }
 
 /** Everything one fork admission reads; a re-admission asks the engine the same again. */
@@ -171,7 +171,8 @@ export interface IsolatedForkInput {
  * Admit an isolated fork of `primary` over the frozen `servers` (`[]` for a SQLite / pool universe: the same admission,
  * engine-blind): refused when a mount could reach a live process ({@link forkReachesLiveMount}), or
  * when any network of the primary holds a peer the fork bridge can never carry; else admitted with every bridgeable
- * peer of `networkName`. Every fork, whatever its engine, then runs only on its own `--internal` bridge.
+ * peer of `networkName`. Peers this admission could not settle (`unattested`) outrank the ones no bridge carries: the
+ * refusal then says nothing standing about the target. Every fork, whatever its engine, then runs only on its own `--internal` bridge.
  */
 export async function admitIsolatedFork(
   io: ForkIo,
@@ -182,12 +183,15 @@ export async function admitIsolatedFork(
     console.warn(`[lab] fork of ${input.primary.name} refused: ${reach}`)
     return { kind: 'unavailable', reason: 'db_env_unrewritable' }
   }
-  const { bridgeable, unreachable } = await attestPgForkPeers(io.exec, input)
-  const elsewhere = await unreachableOtherNetworkPeers(io.exec, input)
-  if (unreachable.length + elsewhere.length === 0) return { kind: 'admitted', peers: bridgeable }
-  const lost = [...unreachable, ...elsewhere].join(', ')
-  console.warn(`[lab] fork of ${input.primary.name} refused: its bridge cannot carry ${lost}`)
-  return { kind: 'unavailable', reason: 'fork_peers_unreachable' }
+  const here = await attestPgForkPeers(io.exec, input)
+  const elsewhere = await refusedOtherNetworkPeers(io.exec, input)
+  const unattested = [...here.unattested, ...elsewhere.unattested]
+  const lost = [...unattested, ...here.unreachable, ...elsewhere.unreachable]
+  if (lost.length === 0) return { kind: 'admitted', peers: here.bridgeable }
+  const why = `its bridge cannot carry ${lost.join(', ')}`
+  console.warn(`[lab] fork of ${input.primary.name} refused: ${why}`)
+  const reason = unattested.length > 0 ? 'fork_peers_unattested' : 'fork_peers_unreachable'
+  return { kind: 'unavailable', reason }
 }
 
 /** Whether an admitted fork still holds: the same admission, with exactly the peers its bridge already carries. */
@@ -195,17 +199,19 @@ export type ForkReadmission =
   | { readonly kind: 'admitted' }
   | Extract<IsolatedForkAdmission, { readonly kind: 'unavailable' }>
 
-/** Re-run {@link admitIsolatedFork} for a fork admitted with `peers`; a changed peer set refuses it. */
+/**
+ * Re-run {@link admitIsolatedFork} for a fork admitted with `peers`. Any peer it now refuses arrived after that
+ * admission, so a changed peer set is always `fork_peers_unattested`: the topology moved, it did not answer.
+ */
 export async function readmitIsolatedFork(
   io: ForkIo,
   input: IsolatedForkInput,
   peers: readonly PgForkBridgePeer[],
 ): Promise<ForkReadmission> {
   const again = await admitIsolatedFork(io, input)
-  if (again.kind === 'unavailable') return again
-  return isDeepStrictEqual(again.peers, peers)
-    ? { kind: 'admitted' }
-    : { kind: 'unavailable', reason: 'fork_peers_unreachable' }
+  const drifted = { kind: 'unavailable', reason: 'fork_peers_unattested' } as const
+  if (again.kind === 'unavailable') return again.reason === 'db_env_unrewritable' ? again : drifted
+  return isDeepStrictEqual(again.peers, peers) ? { kind: 'admitted' } : drifted
 }
 
 /** Every registered engine's packaged socket dirs: a fork of ANY universe refuses a mount at or from one of them. */

@@ -42,6 +42,7 @@ import { assertNever } from '../../run-status.ts'
 import { roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { livePageDialOf, type HopDialSource } from './prove-fork-universe.ts'
+import { admitPageHop } from './prove-live-page-write-seal.ts'
 import { assertNoLivePrincipalWrite } from './prove-live-principal-seal.ts'
 import { acquireSurfaceCsrfPreWindow } from './auto-armer/csrf-surface.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
@@ -146,7 +147,9 @@ async function beforeProbePageHop(
 ): Promise<void> {
   // A page always dials the live target: captured first, so a fork entry never races the hop (nor its arms below).
   const dial = livePageDialOf(state)
-  await assertNoLivePrincipalWrite(core, state, { dial, method: hop.method, url: hop.url })
+  await admitPageHop(state, () =>
+    assertNoLivePrincipalWrite(core, state, { dial, method: hop.method, url: hop.url }),
+  )
   const inherit: HopDialSource = { kind: 'inherit', dial }
   // Every page hop, a safe read included, waits for the page create it follows to land its DB reads.
   await drainPageCreateLanding(state)

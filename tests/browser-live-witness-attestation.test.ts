@@ -60,6 +60,7 @@ import { bindLiveSeamBrowser } from '../src/server/engine/live-seam-browser.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
 import { LIVE_PAGE_SEAL_DEADLINE_MS } from '../src/server/core/budgets/run-safety-budgets-witness.ts'
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
+import { openTestWriteSeal } from './helpers/prove-browser-custody.ts'
 
 const RUN_ID = 'run-live-witness'
 const ORIGIN = 'http://127.0.0.1:9'
@@ -188,6 +189,7 @@ function silentSweep(
     personas,
     credentialOf,
     budget: { remainingMs: () => 30_000 },
+    openWriteSeal: openTestWriteSeal,
     emitCounter: () => undefined,
   }
   return { sweep, visits }

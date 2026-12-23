@@ -453,21 +453,21 @@ test('booted Postgres: prewarm and fork share one server freeze; the standby is 
 
 test('booted Postgres: an unavailable standby launch resolves prewarm unavailable, never ready, and never refills', async t => {
   const h = await bootedHarness(t, 'postgres')
-  // The live launch names the run's sinkhole but the fork bridge has none: every fork is `fork_peers_unreachable`.
+  // The live launch names the run's sinkhole but the fork bridge has none: every fork is `fork_peers_unattested`.
   h.swap({
     resolver: {
       kind: 'lab_sinkhole',
       ip: '10.220.63.14',
     } as LabForkTemplate['runArgs']['resolver'],
   })
-  const unreachable = { kind: 'unavailable', reason: 'fork_peers_unreachable' } as const
-  assert.deepEqual(await h.port.prewarm(new AbortController().signal), unreachable)
+  const unattested = { kind: 'unavailable', reason: 'fork_peers_unattested' } as const
+  assert.deepEqual(await h.port.prewarm(new AbortController().signal), unattested)
   assert.equal(h.pg.dumps.length, 1, 'S_0 froze: the standby launch itself was unavailable')
   assert.deepEqual(h.launched(), [], 'no standby fork armed')
   // No refill spin loop: refill stays disabled, and a re-armed prewarm answers the recorded reason with no engine call.
   const settled = h.calls.length
   await new Promise(resolve => setTimeout(resolve, 50))
-  assert.deepEqual(await h.port.prewarm(new AbortController().signal), unreachable)
+  assert.deepEqual(await h.port.prewarm(new AbortController().signal), unattested)
   assert.equal(h.calls.length, settled, 'no further engine call after the unavailable standby')
   assert.equal(h.discoveries(), 1)
   await h.router.disposeRun(RUN)

@@ -413,6 +413,7 @@ export type ProveForkRefusal =
   | 'attach_network_ambiguous'
   | 'sqlite_root_owned'
   | 'fork_peers_unreachable'
+  | 'fork_peers_unattested'
   | 'fork_volume_clone_failed'
 
 /** A run's fork source (`LabRunner.forkPortFor`, structurally): every call checks out one fresh fork of `S_0`. */

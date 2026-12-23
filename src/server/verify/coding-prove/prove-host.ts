@@ -101,6 +101,7 @@ import {
   type ProveRoundRunner,
 } from './prove-round-runner.ts'
 import { quietWindowRefusalOf } from './prove-quiet-window.ts'
+import { withheldPageWriteOf } from './prove-live-page-write-seal.ts'
 import type { Context } from 'node:vm'
 import { proveSandboxMisuseOf } from '../leads/reject-lattice.ts'
 import {
@@ -190,7 +191,7 @@ function readRoundFailureInRealm(
 
 /**
  * Run the round's script to completion, then halt it (`roundAbort`); returns a rejecting result on script failure (or
- * a refused quiet window), else null. The failure reason is script-controlled (getters, `toString`, Proxy traps), so it is classified only by
+ * a refused quiet window or page request), else null. The failure reason is script-controlled (getters, `toString`, Proxy traps), so it is classified only by
  * {@link readRoundFailureInRealm}, after the halt: never on the host stack, and a getter it reaches cannot send.
  */
 /**
@@ -264,8 +265,9 @@ async function runRoundScriptPhase(
     const err = postProbeMutationError(laundered)
     read = () => scriptFailureOf(err)
   }
-  // C96 SC-1: a refused quiet window rejects the round whatever the script did with its failed hop.
-  const refusal = quietWindowRefusalOf(core, state.session)
+  // C96 SC-1: a refused quiet window rejects the round whatever the script did with its failed hop. So does a page
+  // request the host withheld: every later read of the round would show a target that write never reached.
+  const refusal = quietWindowRefusalOf(core, state.session) ?? withheldPageWriteOf(state)
   if (refusal !== null) read = () => scriptFailureOf(refusal)
   if (read === null) return null
   const failure = await readRoundFailureInRealm(

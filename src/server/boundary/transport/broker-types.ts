@@ -184,6 +184,11 @@ export interface BrokerHttpRequest {
   assignmentId?: string
   scopeRevision?: number
   followRedirects?: boolean
+  /**
+   * Host-only (a browser page's live-write seal): asked before a followed 307 / 308 repeats this request's method and body
+   * at `url`; a rejection denies the exchange and nothing is sent there. Absent: the redirect's own scope admission alone.
+   */
+  admitRepeatedWrite?: (hop: { readonly method: string; readonly url: string }) => Promise<void>
   /** Host-only local-lab opt-in to preserve un-normalized path segments on the HTTP wire (`prove.fileBoundary`). */
   rawWirePath?: boolean
   /** v6: explicit staging setup/cleanup hook context (scope-policy). */

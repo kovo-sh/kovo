@@ -788,7 +788,7 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
     }
     await installScopedBrowserEgressGuards(
       ctx,
-      () => ({ grant, allowLocalLab: false, assetScope: undefined }),
+      () => ({ grant, allowLocalLab: false, assetScope: undefined, requestGuard: UNGUARDED_REQUESTS }),
       { kind: 'auto_forward', reason: 'test: socket admission only' },
     )
     assert.ok(initScripts.some(script => script.includes('RTCPeerConnection')), 'canonical WebRTC guard is installed')

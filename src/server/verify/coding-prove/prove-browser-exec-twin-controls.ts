@@ -9,7 +9,7 @@
  *   is replayed by the host, as the same persona with the same nonce armed, with every nonce occurrence swapped for a
  *   fresh same-length inert mint the binding never accepts. Any verified callback of the armed nonce on that control
  *   means the page attests regardless of the probe's input, so the round fails closed. The control runs on the round's
- *   own guarded browser port and is never recorded as a round navigation, so it can never occupy (or make ambiguous)
+ *   own browser port behind the round's live-write seal (a refused request leaves the control unrun) and is never recorded as a round navigation, so it can never occupy (or make ambiguous)
  *   the script's `probe` / `control` role slots.
  */
 import { randomBytes } from 'node:crypto'
@@ -17,11 +17,8 @@ import { parseDecodedQueryPlane } from '../../core/http/decoded-param-plane.ts'
 import { pageRoute } from '../../kernel/support/browser-page-route.ts'
 import { assertNever } from '../../run-status.ts'
 import type { BrowserAttestationRecord } from './prove-round-state.ts'
-import type {
-  RenderSweepBrowserPort,
-  RenderSweepBudget,
-  RenderSweepWireVerdict,
-} from './prove-browser-render-sweep.ts'
+import type { RenderSweepBrowserPort, RenderSweepBudget } from './prove-browser-render-sweep.ts'
+import type { LivePageWriteSeal } from './prove-live-page-write-seal.ts'
 
 /** `null` for an unparsable URL: the kernel then rejects the navigation as malformed. */
 const originOf = (url: string): string | null => (URL.canParse(url) ? new URL(url).origin : null)
@@ -146,6 +143,8 @@ export type InertControlUnrun =
   | 'budget_exhausted'
   | 'visit_failed'
   | 'visit_aborted'
+  /** The live-write seal refused a request of the control page: a page the host withheld one from proves nothing. */
+  | 'live_write_refused'
   | 'document_off_page'
   /** The control page was never observed settled (hydration budget closed / settle cycle unreadable) while silent. */
   | 'hydration_unsettled'
@@ -167,15 +166,11 @@ export type InertControlBrowser =
       readonly kind: 'bound'
       readonly port: RenderSweepBrowserPort
       readonly budget: RenderSweepBudget
+      /** The round's live-write seal for the control page about to open. */
+      readonly openWriteSeal: () => LivePageWriteSeal
       readonly emitCounter: (name: string) => void
     }
   | { readonly kind: 'unavailable' }
-
-/**
- * The control replays the probe's own request under the probe's persona with only the variant swapped, so it issues
- * the requests the probe visit already issued; the wire guard admits them.
- */
-const REPLAY_GUARD = (): RenderSweepWireVerdict => 'proceed'
 
 async function runInertControl(
   probe: BrowserAttestationRecord,
@@ -186,13 +181,16 @@ async function runInertControl(
   const remaining = browser.budget.remainingMs()
   if (remaining === null) return { kind: 'unrun', reason: 'round_clock_unarmed' }
   if (remaining <= 0) return { kind: 'unrun', reason: 'budget_exhausted' }
+  // The control page runs the target's own scripts live, exactly as the probe's visit did: behind the same seal.
+  const seal = browser.openWriteSeal()
   const visit = await browser.port.visit({
     persona: probe.persona,
     url: probe.navigatedUrls[0].split(nonce).join(inertMintOf(nonce)),
     timeoutMs: remaining,
     attestationNonce: nonce,
-    guard: REPLAY_GUARD,
+    guard: { kind: 'write_seal', requestGuard: seal.requestGuard },
   })
+  if (seal.refused() !== null) return { kind: 'unrun', reason: 'live_write_refused' }
   switch (visit.kind) {
     case 'failed':
       return { kind: 'unrun', reason: 'visit_failed' }
