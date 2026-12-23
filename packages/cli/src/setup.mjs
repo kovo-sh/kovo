@@ -6,6 +6,7 @@ import { JOB_STARTING } from './background-job.mjs'
 import { gitTopLevel, listCandidates, resolveChoice } from './app-pick.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labDown, labProjectName, LAB_COMPOSE_FILE } from './lab-boot.mjs'
+import { purgeLabClerk } from './lab-clerk.mjs'
 import { labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
 import { askLabVendors, scopeVendorQuestions } from './lab-vendors.mjs'
 import { connectOpenRouter, prepareOpenRouter, promptOpenRouterKey, saveOpenRouter } from './openrouter-auth.mjs'
@@ -768,14 +769,20 @@ export async function cmdLabDown(ctx, flags, overrides = {}) {
     const lab = await resolveLabRepo(ctx, flags, deps, loadSetupState(home, ctx.now()))
     const { repo } = lab
     const emit = labScopedEmit(plainEmit, lab)
-    const result = await deps.labDown(deps.labEngine(ctx, home), home, labProjectName(repo))
+    const project = labProjectName(repo)
+    const result = await deps.labDown(deps.labEngine(ctx, home), home, project)
     if (result.kind === 'failed')
       return emit('error', redactText(result.reason), result, [
-        remediation('Retry removing the lab', 'kovo lab down --json'),
+        remediation('Retry removing the lab', flags.purge ? 'kovo lab down --purge --json' : 'kovo lab down --json'),
       ])
     const message = result.removed.length
       ? `Removed the lab (${result.removed.join(', ')}).`
       : 'No lab was running for this app.'
-    return emit('ok', message, result)
+    if (!flags.purge) return emit('ok', message, result)
+    // The keys of the Clerk development app Kovo created for the lab (`lab-clerk.mjs`); a plain down keeps them for reuse.
+    const purged = purgeLabClerk(home, project)
+      ? ' Deleted the keys of the Clerk development app Kovo created for this lab (the unclaimed app stays at Clerk, unused).'
+      : ''
+    return emit('ok', `${message}${purged}`, result)
   })
 }

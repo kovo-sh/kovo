@@ -182,6 +182,38 @@ pick test mode for the user, and never ask for a key in chat: `--use test` asks 
 prompt in their own terminal (it refuses live keys), saves it to `.kovo/.env` and lists the vendor hosts under
 `externalServices`, so the user runs that command themselves.
 
+## Clerk test mode: a development app with no Clerk account
+
+Kovo's Clerk fake has no Frontend API, so the app's Clerk sign-in widgets cannot work through it. When the app signs
+users in with Clerk, its question offers Clerk test mode with no Clerk account: `kovo lab vendor clerk --use test`
+needs no key, so you may run it yourself once the user picks it. At the next boot Kovo creates one Clerk development
+app for this lab (Clerk's accountless app, as `clerk init --accountless` makes; nobody signs in to Clerk) and reuses it
+on every later boot. The keys stay in `~/.kovo/labs/<project>.clerk/` (mode 600): Kovo never prints them and never
+writes them into the repo or its `.env` files. Compose receives them as `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and
+`CLERK_SECRET_KEY`, so pass both to the app in the lab file, the publishable key also as a build arg because
+`NEXT_PUBLIC_*` values are inlined at build time:
+
+```yaml
+services:
+  app:
+    build:
+      {
+        context: ..,
+        args: { NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: '${NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY}' },
+      }
+    environment:
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY}
+      CLERK_SECRET_KEY: ${CLERK_SECRET_KEY}
+```
+
+Map them to other names the same way (`VITE_CLERK_PUBLISHABLE_KEY: ${NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY}`). The lab may
+reach `api.clerk.com` and the app's Frontend API host, which Kovo reads from the publishable key; list neither yourself.
+Kovo turns on organizations when `uses` lists `organizations`. The ready message's Clerk line says what Kovo created,
+where the keys live, and what needs the app claimed (Clerk changes sign-in methods such as email + password only on a
+claimed app). Clerk cannot deliver webhooks into the lab, so a Clerk webhook handler is not tested. A user who has their
+own Clerk development keys runs `kovo lab vendor clerk --use test` in their own terminal and types both keys at the
+hidden prompts: their keys win. `kovo lab down --purge` deletes the keys Kovo kept.
+
 ## Faked vendor hosts (transparent mode)
 
 For every vendor whose decision is `"use": "fake"`, the lab's name server answers the vendor's API host

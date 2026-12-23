@@ -28,7 +28,9 @@ import {
 } from './lab-boot.mjs'
 import { validateLabCompose } from './lab-compose-validate.mjs'
 import { checkLabNetworksSealed, groupBlockedHosts, runtimeEgressReport } from './lab-egress.mjs'
+import { KOVO_CLERK_KEYS, labClerkWiring, storedLabClerk } from './lab-clerk.mjs'
 import { readLabManifest, readLabSecrets, scrubLabSecrets } from './lab-repo-config.mjs'
+import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { settleLabVendors } from './lab-vendors.mjs'
 
 /**
@@ -113,16 +115,20 @@ export async function labRestore(ctx, input) {
   if (vendors.kind === 'invalid')
     return refused(vendors.reason)
   if (vendors.kind === 'ask') return { kind: 'vendor_choice', reason: vendors.reason, questions: vendors.questions }
-  const result = await restoreLab(ctx, input, manifest.externalServices, vendors.vendors)
-  return scrubLabSecrets(result, readLabSecrets(input.repo))
+  // `compose up` re-reads the lab file: the keys of the Clerk app Kovo created for the boot again (never a new app).
+  const clerk = storedLabClerk({ home: input.home, project: labProjectName(input.repo), repo: input.repo, vendors: vendors.vendors })
+  if (clerk.kind === 'failed') return refused(clerk.reason)
+  const clerked = labClerkWiring(clerk, vendors.vendors, manifest.externalServices)
+  const result = await restoreLab(ctx, input, clerked)
+  return scrubLabSecrets(scrubLabSecrets(result, readLabSecrets(input.repo), LAB_ENV_FILE), clerked.secrets, KOVO_CLERK_KEYS)
 }
 
 /**
  * @param {Clock} ctx @param {LabRestoreInput} input
- * @param {import('./lab-repo-config.mjs').ExternalService[]} externalServices
- * @param {import('./lab-vendors.mjs').VendorReport[]} vendors @returns {Promise<LabBootResult>}
+ * @param {ReturnType<typeof labClerkWiring>} clerked the lab's external services and vendors, with the compose env
+ * @returns {Promise<LabBootResult>}
  */
-async function restoreLab(ctx, input, externalServices, vendors) {
+async function restoreLab(ctx, input, { externalServices, vendors, env }) {
   const { engine } = input
   const project = labProjectName(input.repo)
   const record = readLabRecord(input.home, project)
@@ -131,7 +137,7 @@ async function restoreLab(ctx, input, externalServices, vendors) {
   if (record === null || record.restore === null)
     return fail('start', 'kovo', [], `Kovo has no record of how this lab was started. ${REBOOT}.`)
   const spec = record.restore
-  const lab = (args, options) => engine.compose([...spec.args, ...args], options)
+  const lab = (args, options) => engine.compose([...spec.args, ...args], { ...options, env })
   const total = 3
   input.onProgress({ label: 'restarting the lab', step: 1, total })
   const deadline = ctx.now() + LAB_BOOT_WAIT_MS

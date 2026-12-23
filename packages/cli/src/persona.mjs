@@ -1,8 +1,10 @@
 // `kovo persona add|list|remove|test`: the project's test accounts ("personas") over the dashboard's server functions.
 // Secrets come only from stdin (`--secret-stdin`) or a hidden TTY prompt (`--secret-prompt`): never argv, never echoed.
 import { randomUUID } from 'node:crypto'
-import { isAbsolute, resolve } from 'node:path'
+import { dirname, isAbsolute, resolve } from 'node:path'
 import { AGENT_EXIT_CODES } from './agent-envelope.mjs'
+import { labProjectName, readLabRecord } from './lab-boot.mjs'
+import { createClerkUser, personaClerk } from './lab-clerk.mjs'
 import { normalizeOrigin } from './live-target.mjs'
 import { readHiddenLine, readProcessStdin } from './openrouter-auth.mjs'
 import { personaCoverage, personaViews, resolvePersonaRefs } from './persona-scan.mjs'
@@ -15,7 +17,8 @@ import { CliError, table } from './util.mjs'
  * @typedef {import('./persona-scan.mjs').PersonaView} PersonaView
  * @typedef {{ kind: 'text', text: string } | { kind: 'tty' }} StdinRead
  * @typedef {{ kind: 'line', text: string } | { kind: 'too_long' } | { kind: 'cancelled' } | { kind: 'no_tty' }} PromptRead
- * @typedef {{ readStdin: () => Promise<StdinRead>, prompt: (label: string) => Promise<PromptRead> }} SecretIo
+ * @typedef {{ readStdin: () => Promise<StdinRead>, prompt: (label: string) => Promise<PromptRead>,
+ *   fetch: import('./lab-clerk.mjs').ClerkFetch }} SecretIo `fetch`: Clerk's Backend API for `--create-in-clerk`
  * @typedef {{ kind: 'secret', value: string } | { kind: 'missing', reason: string }} SecretRead
  * @typedef {{ projectId: string, source: 'flag' | 'lab' }} PersonaProject
  */
@@ -39,6 +42,7 @@ const PROCESS_IO = {
     process.stdin.isTTY && typeof process.stdin.setRawMode === 'function'
       ? readHiddenLine({ input: process.stdin, output: process.stderr, prompt: label, maxBytes: SECRET_PROMPT_BYTES })
       : Promise.resolve({ kind: 'no_tty' }),
+  fetch: (url, init) => fetch(url, init),
 }
 
 const usage = (message, hint) => new CliError(message, { exitCode: 8, hint })
@@ -181,6 +185,9 @@ function checkAddFlags(flags) {
     throw usage(`--privilege must be one of ${PRIVILEGES.join('|')}.`, example)
   }
   if (flags['secret-stdin'] && flags['secret-prompt']) throw usage('Use either --secret-stdin or --secret-prompt.', example)
+  if (flags['create-in-clerk'] && (flags.kind !== 'login' || !flags.email || flags['secret-stdin'] || flags['secret-prompt']))
+    throw usage('--create-in-clerk creates the user with a password Kovo makes up: use it with --kind login --email '
+      + '<email> and without --secret-stdin/--secret-prompt.', `${example.replace(' --secret-prompt', '')} --create-in-clerk`)
   if (flags['storage-state'] !== undefined) {
     if (flags.kind !== undefined) throw usage('--storage-state is its own kind of persona: drop --kind.', example)
     if (flags['secret-stdin'] || flags['secret-prompt']) {
@@ -234,6 +241,22 @@ function checkLoginUrlOrigin(loginUrl, origins) {
     + `Use the lab origin from data.origin of kovo lab boot --json: ${fixed}`, `kovo persona add … ${fixed}`)
 }
 
+/**
+ * The lab's Clerk (`lab-clerk.mjs`) when the persona's project is the lab booted from the repo holding the cwd: its
+ * Frontend API origin joins the persona's origins (the Clerk widgets sign in there), and `--create-in-clerk` creates the
+ * user with the lab's secret key.
+ * @param {string} home @param {string} cwd @param {PersonaProject} project
+ * @returns {import('./lab-clerk.mjs').PersonaClerk}
+ */
+function labClerk(home, cwd, project) {
+  for (let dir = resolve(cwd); ; dir = dirname(dir)) {
+    const name = labProjectName(dir)
+    const record = readLabRecord(home, name)
+    if (record !== null) return record.projectId === project.projectId ? personaClerk(home, name, dir) : { kind: 'none' }
+    if (dirname(dir) === dir) return { kind: 'none' }
+  }
+}
+
 /** A Playwright `storageState.json` export, sent as-is; its contents never reach an error message. */
 function readStorageState(ctx, path) {
   const file = isAbsolute(path) ? path : resolve(ctx.cwd, path)
@@ -257,6 +280,16 @@ function readStorageState(ctx, path) {
   return text.trim()
 }
 
+/**
+ * `--create-in-clerk`: create the user in the lab's Clerk app with a password Kovo makes up and never shows.
+ * @param {SecretIo} io @param {string} secretKey @param {string} email @returns {Promise<SecretRead>}
+ */
+async function clerkUserSecret(io, secretKey, email) {
+  const user = await createClerkUser(io.fetch, secretKey, email)
+  if (user.kind === 'failed') throw new CliError(`${user.reason}.`, { hint: 'kovo persona add --help' })
+  return { kind: 'secret', value: user.password }
+}
+
 /** Replace every occurrence of the secret in a server message before it is shown. */
 const scrub = (text, secret) => (secret ? String(text).split(secret).join('[redacted]') : String(text))
 
@@ -278,6 +311,13 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
       : (detail?.assets ?? []).filter(a => !a?.thirdParty && typeof a?.origin === 'string').map(a => a.origin)
     if (!origins.length) throw usage(`Project ${project.projectId} has no origins yet: pass --origin <url>.`, 'kovo persona add --help')
     checkLoginUrlOrigin(flags['login-url'], origins)
+    const clerk = labClerk(resolveHome(ctx, flags.dir), ctx.cwd, project)
+    if (clerk.kind === 'clerk' && clerk.frontendOrigin !== null && !origins.includes(clerk.frontendOrigin))
+      origins.push(clerk.frontendOrigin)
+    if (flags['create-in-clerk'] && clerk.kind === 'none') {
+      throw usage('--create-in-clerk needs a lab that runs Clerk in test mode (`kovo lab vendor clerk --use test`, then '
+        + '`kovo lab boot --json`): run it in that lab\'s repo.', 'kovo lab boot --json')
+    }
     const base = {
       requestId: randomUUID(), projectId: project.projectId, handle: flags.handle, roleLabel: flags.role ?? flags.handle,
       tenantRef: flags.tenant ?? null, privilege: flags.privilege ?? null, originAllowlist: origins, canaryMarkers: [],
@@ -288,7 +328,9 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
       const storageState = readStorageState(ctx, flags['storage-state'])
       created = await rpcCall(ctx, conn, 'registerBrowserSessionPersona', { ...base, storageState, ...verifyPath })
     } else {
-      const secret = await readSecret(flags, io)
+      const secret = clerk.kind === 'clerk' && flags['create-in-clerk']
+        ? await clerkUserSecret(io, clerk.secretKey, flags.email)
+        : await readSecret(flags, io)
       if (secret.kind === 'missing') {
         const command = userPromptCommand(ctx, flags, project)
         // The line itself is said once, as the remediation command (a terminal prints it under the message).
