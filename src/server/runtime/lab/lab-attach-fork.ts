@@ -108,6 +108,7 @@ import {
 } from './lab-attach-sqlite-stage.ts'
 import type { AttachDbPlacement } from './lab-attach-sqlite-stage.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
+import { resolveAttachForkNetwork } from './lab-attach-fork-network.ts'
 import { isAttachableOrigin, resolveAttachContainersByOrigin } from './target-log-reader.ts'
 
 /**
@@ -337,7 +338,8 @@ export class LabAttachForkRouter {
     const selected = selectForkDbConnections(discovery.conns)
     if (selected.kind === 'unavailable') return selected
     const { live } = selected
-    const network = await this.#forkNetwork(template, live, signal)
+    const bridgePeerIds = this.#bridgePeers.get(runId) ?? new Set<string>()
+    const network = await resolveAttachForkNetwork(exec, { template, live, bridgePeerIds, signal })
     if (network === null) return { kind: 'unavailable', reason: 'attach_network_ambiguous' }
     // Several selected DBs are all server engines (`selectForkDbConnections`): only a lone SQLite DB has primary data.
     const primaryData = attachPrimaryData(template, live[0])
@@ -432,31 +434,6 @@ export class LabAttachForkRouter {
     return ids.uid === 0 || ids.gid === 0
       ? { kind: 'root' }
       : { kind: 'non_root', user: `${ids.uid}:${ids.gid}` }
-  }
-
-  /**
-   * The primary's one network, else the ONE network it shares with every live DB container (each DB container shares
-   * exactly one network with the primary, and it is the same one for all); null when still ambiguous.
-   */
-  async #forkNetwork(
-    t: AttachForkTemplate,
-    live: LabUniverseMembers,
-    signal: AbortSignal,
-  ): Promise<string | null> {
-    if (t.networks.length === 1) return t.networks[0]!
-    let network: string | null = null
-    for (const container of new Set(live.map(conn => conn.container))) {
-      if (container === t.primaryContainer.id || container === t.primaryContainer.name) return null
-      const raw = await this.#run(
-        ['inspect', '--format', '{{json .NetworkSettings.Networks}}', container],
-        signal,
-      )
-      const dbNetworks = new Set(Object.keys(asRecord(JSON.parse(raw.trim()) as unknown)))
-      const shared = t.networks.filter(n => dbNetworks.has(n))
-      if (shared.length !== 1 || (network !== null && network !== shared[0])) return null
-      network = shared[0]!
-    }
-    return network
   }
 
   async #forkIn(runId: string, started: AttachReady, signal: AbortSignal): Promise<LabForkOutcome> {
