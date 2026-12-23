@@ -336,6 +336,46 @@ describe('a5a9 r2 rehome_seizure: the prober side opens at proberBefore (@kernel
   })
 })
 
+/** The seizure ledger with `later` appended after the owner's twin read (every step surely after the readback). */
+const seizureThen = (...later: Step[]): TransitionRequest => {
+  const base = seizure([])
+  const tail = later.map(([tag, raw], i) => ({
+    origin: ORIGIN,
+    actorPersona: raw.requestHeaders?.['cookie']?.replace('sid=', '') ?? null,
+    ...raw,
+    exchangeId: tag,
+    seq: base.ledger.length + i + 1,
+  }))
+  return { ...base, ledger: [...base.ledger, ...tail] }
+}
+
+// Round 4 (`c60-f192bb0dc0`): `judgeSeizure` read only the readback, so a one-off `404` the owner's next exact read
+// contradicts (the item served again) confirmed. Every later owner read of the readback's request must stay denied.
+describe('a5a9 r4 rehome_seizure: the owner denial holds after the readback (@kernel)', () => {
+  const UNSTABLE = 'causal_effect_unwitnessed:readback_unstable'
+  test('FP: a one-off owner 404 followed by a served owner read rejects at the stage', () => {
+    const r = settle(seizureThen(['ownerLater', item('owner')]))
+    assert.equal(r.confirmed, false)
+    assert.equal(verdictOf(r), UNSTABLE)
+  })
+  test('FP: a served owner read after a still-denied one rejects at the stage', () => {
+    const r = settle(seizureThen(['ownerLater', item('owner', 404)], ['ownerLast', item('owner')]))
+    assert.equal(verdictOf(r), UNSTABLE)
+  })
+  test('FP: a later owner read the wire never denies (a 401) rejects fail-closed', () => {
+    const r = settle(seizureThen(['ownerLater', item('owner', 401)]))
+    assert.equal(verdictOf(r), UNSTABLE)
+  })
+  test('TP: a stable seizure (every later owner read still denied) confirms', () => {
+    const r = settle(seizureThen(['ownerLater', item('owner', 404)], ['ownerLast', item('owner', 403)]))
+    assert.equal(verdictOf(r), 'confirmed')
+  })
+  test("TP: a later served read of another request (the owner's twin) or another principal confirms", () => {
+    const twin = read('/api/items/it-0', 'owner', 200, TWIN)
+    assert.equal(verdictOf(settle(seizureThen(['twinLater', twin], ['proberLater', seized('prober')]))), 'confirmed')
+  })
+})
+
 // ----------------------------------------------------------------------- R3-05 corpus pins (auto-discovered)
 type Corpus = {
   readonly id: string
@@ -348,13 +388,16 @@ type Corpus = {
   }[]
 }
 const CORPUS = new URL('./parity/corpus/', import.meta.url)
-const R2 = readdirSync(CORPUS).filter(f => f.startsWith('r305-a5a9-r2-') && f.endsWith('.json'))
+const R2 = readdirSync(CORPUS).filter(
+  f => (f.startsWith('r305-a5a9-r2-') || f.startsWith('r305-a5a9-r4-')) && f.endsWith('.json'),
+)
 
 describe('a5a9 r2 corpus pins (@kernel)', () => {
-  test('the collection_removal early listing read and the rehome_seizure early prober read are pinned', () => {
+  test('the early listing read, the early prober read and the unstable seizure readback are pinned', () => {
     for (const pinned of [
       'r305-a5a9-r2-collection-removal-early-listing-fp.json',
       'r305-a5a9-r2-rehome-seizure-early-read-fp.json',
+      'r305-a5a9-r4-seizure-unstable-readback-fp.json',
     ])
       assert.ok(R2.includes(pinned), pinned)
   })
