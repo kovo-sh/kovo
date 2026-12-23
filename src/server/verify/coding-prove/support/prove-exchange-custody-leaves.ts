@@ -20,7 +20,11 @@ import type { PersonaTenancy } from '../../../kernel/causal/neg-control.ts'
 import type { HostCanaryMintRecord } from '../../../kernel/index.ts'
 import type { MintRecordDraw } from '../../../kernel/support/formatted-canary-custody.ts'
 import { isNamedTenant, norm } from '../../inline/live-tenancy-baseline-helpers.ts'
-import { ANONYMOUS_PERSONA, canonicalPersonaId, toAuthenticatedPersona } from '../persona-aliases.ts'
+import {
+  ANONYMOUS_PERSONA,
+  canonicalPersonaId,
+  toAuthenticatedPersona,
+} from '../persona-aliases.ts'
 import type { PlantedRowRef } from '../prove-db-plant-binding.ts'
 import type { CodingProvePersonaInfo } from '../prove-host-core.ts'
 import { formattedDrawOf, type ProveCanaryFormat } from '../prove-mint-formats.ts'

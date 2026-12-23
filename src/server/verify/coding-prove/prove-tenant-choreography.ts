@@ -21,7 +21,10 @@
  */
 import type { AuthenticatedPersona } from '../../core/ports/surface-types.ts'
 import { isSeedVictimMint } from './prove-mint-formats.ts'
-import { formattedCanaryFormatOf, type MintRecordDraw } from '../../kernel/support/formatted-canary-custody.ts'
+import {
+  formattedCanaryFormatOf,
+  type MintRecordDraw,
+} from '../../kernel/support/formatted-canary-custody.ts'
 import { assessPeerTier } from '../../kernel/oracles/tenancy-peer-unauth.ts'
 import {
   assessTenantBoundaryRelation,
@@ -56,7 +59,10 @@ import {
   stepOf,
 } from './prove-request-targets.ts'
 
-import type { OwnerBaselineBinding, ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts'
+import type {
+  OwnerBaselineBinding,
+  ProveCanaryMint,
+} from './support/prove-exchange-custody-leaves.ts'
 
 /** The exchange-custody leaves this module's remaining importers still read through it. */
 export {

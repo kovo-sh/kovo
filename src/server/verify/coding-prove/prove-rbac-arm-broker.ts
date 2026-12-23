@@ -79,7 +79,10 @@ import {
 import { dominanceReplayPeersOf } from './prove-rbac-replay-peers.ts'
 import { toRbacExchange } from './prove-exchange-views.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { proveOperationKeyOf, sessionSecretValuesOf } from './support/prove-exchange-custody-leaves.ts'
+import {
+  proveOperationKeyOf,
+  sessionSecretValuesOf,
+} from './support/prove-exchange-custody-leaves.ts'
 
 /** Configured persona metadata the RBAC settlement reads (ids, tenants, declared roles; never credentials). */
 export interface ProveRbacPersona extends TypedPersonaPrivilege {

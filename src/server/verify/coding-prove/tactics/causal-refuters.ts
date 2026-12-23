@@ -5,7 +5,12 @@
  * always. It can never be a lazy {@link DischargerTactic}: the tactic loop halts at the first confirmation, so a veto
  * left to it would never be asked for and a clean twin would confirm.
  */
-import type { ArmDemandCode, CausalArm, CounterSink, RoundSettlementIntent } from '../prove-arm-plan.ts'
+import type {
+  ArmDemandCode,
+  CausalArm,
+  CounterSink,
+  RoundSettlementIntent,
+} from '../prove-arm-plan.ts'
 import {
   type ArmDispatch,
   type ArmRoundTranscript,
@@ -14,6 +19,7 @@ import {
 } from '../prove-arm-sandwich.ts'
 import type { DischargerTactic } from '../opengoal-tactic-engine.ts'
 import { isBodilessReadMethod } from '../../../core/http/method-semantics.ts'
+import { parseWireJsonText } from '../../../core/json/wire-json.ts'
 import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
 import type { TenancyCanaryMode } from '../../../kernel/index.ts'
 import { ANONYMOUS_PERSONA } from '../persona-aliases.ts'
@@ -115,7 +121,10 @@ export function postProbeArm<C extends ArmDemandCode>(
   return { kind: 'arm', arm: { code, placement: 'post_probe', persona, role, request, demandKey } }
 }
 
-export const isOwnerPersonaExchange = (e: RecordedRoundExchange, owner: RecordedRoundExchange): boolean =>
+export const isOwnerPersonaExchange = (
+  e: RecordedRoundExchange,
+  owner: RecordedRoundExchange,
+): boolean =>
   e.actorPersona !== ANONYMOUS_PERSONA &&
   e.actorPersona === owner.actorPersona &&
   e.actorTenant === owner.actorTenant
@@ -184,6 +193,9 @@ function victimSideValues(
     for (const v of requestStringLeaves(e)) out.add(v)
     for (const [, v] of scalarLeaves(e.responseJson ?? tryParseJson(e.responseBody)))
       out.add(String(v))
+    // An id past the double range decodes rounded: its wire spelling is the value a path segment carries.
+    const wire = parseWireJsonText(e.responseBody)
+    if (wire.kind === 'unique') for (const id of wire.exactNumerals.values()) out.add(id)
   }
   return out
 }
