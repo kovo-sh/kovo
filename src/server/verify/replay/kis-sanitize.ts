@@ -83,9 +83,8 @@ function sanitizeValue(v: unknown, canaries: readonly string[], depth = 0): unkn
   if (v instanceof Set) return new Set([...v].map(x => sanitizeValue(x, canaries, depth + 1)))
   // Bytes are never rewritten (a redacted archive / PDF breaks its CRCs): secret-free bytes stay verbatim, else withheld.
   if (v instanceof Uint8Array) return kisBytesSecretFree(v, canaries) ? v : new Uint8Array(0)
-  const out: Record<string, unknown> = {}
-  for (const [k, x] of Object.entries(v as Record<string, unknown>)) out[k] = field(k, x)
-  return out
+  // `fromEntries` defines own properties: `out[k] = x` would run the `__proto__` setter and drop a recorded key.
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, field(k, x)]))
 }
 /**
  * The kernel's own masked-credential predicate (`credKey` yields no principal key, e.g. for a redaction placeholder).
@@ -138,19 +137,16 @@ function sanitizeHeaders(
   credentialValues: ReadonlySet<string>,
 ): Record<string, string> | undefined {
   if (!h) return h
-  const out: Record<string, string> = {}
-  for (const [k, raw] of Object.entries(h)) {
-    const v = String(raw)
-    const credential = isCredentialHeader(k, isPrincipalCredential) || credentialValues.has(v)
-    out[k] = !credential
+  const one = (k: string, v: string): string =>
+    !isCredentialHeader(k, isPrincipalCredential) && !credentialValues.has(v)
       ? redactKeepingCanaries(v, canaries)
       : kernelMaskedCredential(v)
         ? v
         : k.toLowerCase() === 'cookie'
           ? v.split(';').map(wireCookiePair).join(';')
           : fingerprint(v)
-  }
-  return out
+  // Own-property copy, like `sanitizeValue`: a header named `__proto__` survives.
+  return Object.fromEntries(Object.entries(h).map(([k, raw]) => [k, one(k, String(raw))]))
 }
 
 /**

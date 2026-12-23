@@ -308,3 +308,30 @@ test('DB-BINDING: db_create_span host-signed reads ride verbatim; every other le
   assert.ok(!JSON.stringify(l.refusals[1]).includes('opaque-beta'), 'other refusals still scrub')
   assert.deepStrictEqual(sanitizeKernelInputSnapshot(out), out, 'idempotent')
 })
+
+test('own `__proto__` keys survive sanitization as own properties, with their values still scrubbed', () => {
+  // `JSON.parse` defines `__proto__` as an own key, exactly as a recorded wire body or header record carries it.
+  const own = (json: string) => JSON.parse(json)
+  const input = snapshot([
+    fact({
+      exchangeId: 'p1',
+      requestHeaders: own('{"__proto__":"plain","accept":"application/json"}'),
+      requestBody: own(
+        '{"__proto__":{"id":"n-1","password":"hunter2-plain"},"list":[{"__proto__":"x"}]}',
+      ),
+    }),
+  ])
+  const out = sanitizeKernelInputSnapshot(input).facts[0]!
+  const headers = out.requestHeaders!
+  const body = out.requestBody as Record<string, unknown>
+  assert.deepEqual(Object.entries(headers), [
+    ['__proto__', 'plain'],
+    ['accept', 'application/json'],
+  ])
+  assert.deepEqual(Object.keys(body), ['__proto__', 'list'])
+  assert.equal(Object.getPrototypeOf(body), Object.prototype, 'the prototype is never rewritten')
+  const nested = Object.getOwnPropertyDescriptor(body, '__proto__')!.value
+  assert.equal(nested.id, 'n-1')
+  assert.match(nested.password, /^kis-fp:[0-9a-f]{16}$/)
+  assert.equal(JSON.stringify(body.list), '[{"__proto__":"x"}]')
+})
