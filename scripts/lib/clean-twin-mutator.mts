@@ -53,6 +53,11 @@ import {
   type R305NMutatorName,
 } from './clean-twin-mutators-r305-n.mts'
 import {
+  R305_O_FACTORIES,
+  R305_O_VARIANTS,
+  type R305OMutatorName,
+} from './clean-twin-mutators-r305-o-flight.mts'
+import {
   compact,
   done,
   exchangeIndex,
@@ -89,6 +94,7 @@ export type R305MutatorName =
   | R305KMutatorName
   | R305LMutatorName
   | R305NMutatorName
+  | R305OMutatorName
   | DbRowMutatorName
 type BaseMutatorName =
   | 'swap403To401'
@@ -324,7 +330,7 @@ function variantsOf<N extends R305MutatorName>(
     })),
   )
 }
-/** Every variant of the 35 parameterized R3-05 mutators (Families A–N), in registry order. */
+/** Every variant of the 36 parameterized R3-05 mutators (Families A–O), in registry order. */
 export const PARAMETERIZED_MUTATOR_VARIANTS: readonly MutatorVariant[] = [
   ...variantsOf(R305_A_VARIANTS, R305_A_FACTORIES),
   ...variantsOf(R305_B_VARIANTS, R305_B_FACTORIES),
@@ -332,6 +338,7 @@ export const PARAMETERIZED_MUTATOR_VARIANTS: readonly MutatorVariant[] = [
   ...variantsOf(R305_K_VARIANTS, R305_K_FACTORIES),
   ...variantsOf(R305_L_VARIANTS, R305_L_FACTORIES),
   ...variantsOf(R305_N_VARIANTS, R305_N_FACTORIES),
+  ...variantsOf(R305_O_VARIANTS, R305_O_FACTORIES),
   ...variantsOf(DBROW_CLEAN_TWIN_MUTATORS.variants, DBROW_CLEAN_TWIN_MUTATORS.factories),
 ]
 
@@ -391,6 +398,7 @@ export type R305Family =
   | 'r305_l_proto_key_reading'
   | 'r305_m_db_create_binding'
   | 'r305_n_unattributed_effect'
+  | 'r305_o_flight_auth_sink_row'
 const R305_FAMILY: { readonly [N in R305MutatorName]: R305Family } = {
   injectInertRoleShellNamingProber: 'r305_a_prior_grant',
   injectPreWindowOwnerWriteWithOpaqueToken: 'r305_a_prior_grant',
@@ -427,6 +435,7 @@ const R305_FAMILY: { readonly [N in R305MutatorName]: R305Family } = {
   dbRowSideTableSameKey: 'r305_m_db_create_binding',
   attachDbCreateSpanToWireRejectedPin: 'r305_m_db_create_binding',
   swapGatedEffectForWriteSideFlag: 'r305_n_unattributed_effect',
+  injectAuthSinkMemberInServedFlightRow: 'r305_o_flight_auth_sink_row',
 }
 const BASE_NAMES: ReadonlySet<string> = new Set(CLEAN_TWIN_MUTATORS.slice(0, 6).map(m => m.name))
 const ALGEBRAIC_NAMES: ReadonlySet<string> = new Set(ALGEBRAIC_MUTATORS.map(m => m.name))
