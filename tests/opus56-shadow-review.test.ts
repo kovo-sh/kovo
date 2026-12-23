@@ -11,6 +11,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import {
   chmodSync,
   existsSync,
@@ -445,6 +446,37 @@ test('R3-05 lane: the trigger starts a detached pool-placed read-only claude-opu
   assert.match(readFileSync(join(f.dir, 'pool.jsonl'), 'utf8'), /"remote-exec"/)
   assert.equal(KERNEL_REVIEW_MODEL, 'claude-opus-5-5')
   assert.deepEqual(readdirSync(f.state).sort(), ['merge-logs', SHADOW_LEDGER_FILE])
+})
+
+test('R3-05 lane: a landed diff far over MAX_ARG_STRLEN still reaches the node (the command rides a file)', async t => {
+  const f = fixture(t, { verdict: 'PASS', findings: [] })
+  const s = standIn(f, { verdict: 'APPROVED', fpPin: 'fp case', findings: [] }, 0)
+  // Incompressible: its gzip+base64 stays far above the 128 KiB per-argument execve limit.
+  const big = randomBytes(256 << 10).toString('hex')
+  writeFileSync(join(f.repo, 'big.txt'), `${big}\n`)
+  f.git('add', '.')
+  f.git('commit', '-qm', 'large landing')
+  const head = f.git('rev-parse', 'HEAD')
+  const approved = {
+    kind: 'approved',
+    branch: 'b',
+    source: { kind: 'reviewer', startedAt: 0 },
+  } as const
+  const o = { reviewId: 'kernel-big', repoDir: f.repo, stateDir: f.state, base: f.base, head }
+  const env = { ...f.env, KOVO_REDBLUE_DISPATCH_BIN: s.file }
+  startR305Shadow({ ...o, authModel: KERNEL_REVIEW_MODEL, result: approved }, env, () => {})
+  const deadline = Date.now() + 20_000
+  while (!existsSync(shadowLedgerPath(f.state)) && Date.now() < deadline)
+    await new Promise(done => setTimeout(done, 25))
+  const rec = readShadowRecords(f.state).records[0]
+  assert.equal(rec?.shadowVerdict, 'R305_APPROVED', JSON.stringify(rec))
+  assert.ok(s.seen().prompt.includes(big), 'the whole landed diff is inline')
+  const exec = readFileSync(join(f.dir, 'pool.jsonl'), 'utf8')
+    .split('\n')
+    .filter(l => l.startsWith('["remote-exec"'))
+    .map(l => JSON.parse(l) as string[])
+  assert.equal(exec.length, 1)
+  assert.ok(exec[0]!.includes('--cmd-file') && !exec[0]!.includes('--cmd'), exec[0]!.join(' '))
 })
 
 test('R3-05 lane: a session safety stop (exit 42) is a refused record, a missing verdict line an error', t => {

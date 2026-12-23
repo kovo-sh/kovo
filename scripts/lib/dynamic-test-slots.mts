@@ -46,7 +46,7 @@ import { availableParallelism, cpus, homedir, loadavg } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isShardChild } from './flake-ledger-sink.mts'
-import { readPidLockHolder } from './pid-claim.mts'
+import { readLivePidLockHolder } from './pid-claim.mts'
 import { procTreeTicks } from './proc-tree-cpu.mts'
 
 /** pool-profiles.mjs's typed surface (pool-profiles.d.mts) omits the job table: read the one field this needs. */
@@ -307,7 +307,10 @@ export interface OutsideLoadProbe extends LoadProbe {
 
 const SLOT_FILE_RE = /^slot-\d+$/
 
-/** The pid of every slot claim in `dir`, one entry per slot; a missing dir holds none. */
+/**
+ * The pid of every LIVE slot claim in `dir`, one entry per slot; a missing dir holds none. A dead or pid-reused claim
+ * (a runner killed before release) holds no slot: its stale file must not discount `load1` or hide outside load.
+ */
 function slotHolders(dir: string): number[] {
   let names: string[]
   try {
@@ -318,8 +321,8 @@ function slotHolders(dir: string): number[] {
   }
   return names
     .filter(n => SLOT_FILE_RE.test(n))
-    .map(n => readPidLockHolder(join(dir, n)))
-    .filter(pid => Number.isInteger(pid))
+    .map(n => readLivePidLockHolder(join(dir, n)))
+    .filter((pid): pid is number => pid !== null)
 }
 
 /**

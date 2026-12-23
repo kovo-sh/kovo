@@ -17,6 +17,7 @@ import { main as semanticRegexMain } from '../scripts/check-no-semantic-regex.ts
 import { scanSemanticSource } from '../scripts/lib/semantic-regex-scan.ts'
 import { blDebtRaised, UNTRACKED_BL_DEBT } from '../scripts/lib/bl-debt-totals.mts'
 import type { BlDebtAllowance } from '../scripts/lib/bl-debt-totals.mts'
+import { decodeBlHeuristicBaseline } from '../scripts/lib/bl-baseline-format.mts'
 import { collectSyntacticTags, parseSyntacticTag } from '../scripts/lib/syntactic-tag.mts'
 
 // Hermetic fixtures: no base-ref comparison, no shared findings store.
@@ -315,6 +316,16 @@ test('gate main: a baseline without the debt section bootstraps once; V2..V5 / l
   // A malformed debt section is corrupt input, never read as untracked.
   writeFileSync(baselinePath, JSON.stringify({ ...legacy, debt: { rejectedSyntacticTags: -1 } }))
   assert.equal(runBl(dir).status, 2)
+})
+
+test('the committed repo baseline tracks the debt totals, so the shrink-only debt caps actually fire', () => {
+  const path = join(
+    dirname(new URL(import.meta.url).pathname),
+    '../scripts/bl-heuristic-baseline.json',
+  )
+  const decoded = decodeBlHeuristicBaseline(readFileSync(path, 'utf8'), path)
+  assert.equal(decoded.kind, 'ok', JSON.stringify(decoded))
+  assert.equal(decoded.kind === 'ok' && decoded.baseline.debt.kind, 'tracked')
 })
 
 test('base-ref debt compare: an untracked base bootstraps, a dropped or raised tracked total is a raise', () => {
