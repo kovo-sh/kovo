@@ -38,6 +38,7 @@ import {
   opaqueRequest,
   percentDecode,
   proberOwnOf,
+  requestJsonOf,
   type ScopeCtx,
   segsOf,
   type ScopeCustody,
@@ -638,8 +639,9 @@ function nestedReadLinked(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx)
  * `GET` / `HEAD` whose complete, uniquely-keyed JSON response is byte-identical (wire text and parsed reading) to an
  * owner-tenant read of the same target (the probe and every earlier round's read of a victim record). A body
  * personalized to its reader differs, so it carries. `/roles/1/permissions` beside that record is a coincidental
- * collision. Any request plane (the probe's own path included), any response header, any other response, a blind
- * request, a cut response / header plane or a cut owner side keeps the id linked (fail closed: an empty set).
+ * collision. Any request plane (the probe's own path included; raw text and every parsed JSON / query / form scalar,
+ * as `sideOf` reads it), any response header, any other response, a blind request, a cut response / header plane, an
+ * undecodable query / form or a cut owner side keeps the id linked (fail closed: an empty set).
  */
 function victimRecordEcho(g: OracleExchangeLike, ctx: ScopeCtx): ReadonlySet<string> {
   const owner = normStr(ctx.owner),
@@ -662,20 +664,26 @@ function victimRecordEcho(g: OracleExchangeLike, ctx: ScopeCtx): ReadonlySet<str
   for (const y of all) {
     if (victimHop(y)) continue
     const fy = ctx.cv.fact(y),
-      req = ctx.cv.request(y),
+      req = requestJsonOf(y, ctx.cv),
+      query = ctx.cv.query(y),
       response = ctx.cv.response(y)
     const sent = identityHeaders(fy.requestHeaders),
       got = identityHeaders(fy.responseHeaders)
-    if (sent === null || got === null || response === null || opaqueRequest(req)) return new Set()
-    const texts = [y.path, fy.pathAndQuery, req.kind === 'wire' ? req.text : '', ...sent, ...got]
+    if (sent === null || got === null || response === null || req === null || query === null)
+      return new Set()
+    const texts = [y.path, fy.pathAndQuery, req.text, ...sent, ...got]
+    // R3-05 P0 5c0bea370186: the request plane is read like `sideOf` reads it (the prober-side sighting): every parsed
+    // JSON / query / form scalar too, so a numeral spelled off canon (`1e0`, `10e-1`) that parses to the short id links.
     const leaves: Leaves = { vals: new Set(), truncated: false }
+    addLeaves(req.json, leaves)
+    for (const [, v] of [...query, ...(req.form ?? [])]) addLeaves(v, leaves)
     const key = recordOf(y)
     if (key === null || !ownerServed.has(key)) {
       texts.push(response)
       addLeaves(y.responseJson, leaves)
       addLeaves(fy.responseJson, leaves)
-      if (leaves.truncated) return new Set()
     }
+    if (leaves.truncated) return new Set()
     const runs = identityRuns(texts),
       lower = texts.flatMap(t => [t.toLowerCase(), percentDecode(t).toLowerCase()])
     for (const s of ids)
