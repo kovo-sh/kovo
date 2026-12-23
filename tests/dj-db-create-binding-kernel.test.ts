@@ -559,6 +559,41 @@ describe('DB-BINDING S1 clean twin (c): the canary and the row owner', () => {
     assert.equal(verdict(r), MISSING)
   })
 
+  it('TP: ONE fresh row carrying the canary in two of its cells still locates that row', () => {
+    const both = row('notes', '4821', owned(OWNER), { title: CANARY, body: `re: ${CANARY}` })
+    const r = withEx(edit(TP1, { post: [OLD, both], preProbe: [OLD, both] }), 'setup', {
+      body: `title=${CANARY}&body=re%3A+${CANARY}`,
+    })
+    const a = attest(r)
+    assert.ok(typeof a !== 'string', String(a))
+    assert.deepEqual([a.table, a.id], ['notes', '4821'])
+    assert.equal(verdict(r), 'confirmed')
+  })
+
+  it('clean twin: a multi-cell row beside a second row carrying the canary locates no ONE row', () => {
+    const both = row('notes', '4821', owned(OWNER), { title: CANARY, body: `re: ${CANARY}` })
+    for (const second of [
+      row('items', '2', owned(OWNER), { name: CANARY }),
+      row('audit_log', 'a-9', { kind: 'no_owner_fk' }, { detail: `created ${CANARY}` }),
+    ]) {
+      const r = edit(TP1, {
+        pre: [...TP1.pre, row(second.table, second.pk, 'absent')],
+        post: [OLD, both, second],
+        preProbe: [OLD, both, second],
+      })
+      assert.equal(attest(r), 'db_row_diff_canary_unlocated', second.table)
+      assert.equal(verdict(r), MISSING)
+    }
+  })
+
+  it('clean twin: a frontier row carrying the canary locates no ONE row', () => {
+    const both = row('notes', '4821', owned(OWNER), { title: CANARY, body: `re: ${CANARY}` })
+    const link = row('users', '77', owned(OWNER), { bio: CANARY })
+    const r = edit(TP1, { post: [OLD, both], preProbe: [OLD, both], preLinks: [], links: [link] })
+    assert.equal(attest(r), 'db_row_diff_canary_unlocated')
+    assert.equal(verdict(r), MISSING)
+  })
+
   it('a probe reflecting a 64-bit span of the canary echoes it', () => {
     const r = withEx(TP1, 'prb', { path: `/notes/4821?q=${DRAW.slice(8, 24)}` })
     assert.equal(attest(r), 'db_row_diff_probe_echoes_canary')
