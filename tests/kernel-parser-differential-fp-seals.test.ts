@@ -257,7 +257,10 @@ describe('cache_primed clean control exposure reads number leaves (@kernel)', ()
         entries: [
           signed(read('cp-ctrl', 'control', ATT, ctrlBody), 1),
           signed(read('cp-prime', 'control', VIC, primeBody), 2),
-          signed({ ...read('cp-probe', 'probe', ATT, primeBody), responseHeaders: { age: '12' } }, 3),
+          signed(
+            { ...read('cp-probe', 'probe', ATT, primeBody), responseHeaders: { age: '12' } },
+            3,
+          ),
         ],
       }),
       {
@@ -273,7 +276,12 @@ describe('cache_primed clean control exposure reads number leaves (@kernel)', ()
       },
       { signingKey: KEY },
     )
-  function read(id: string, arm: ImpactStep['arm'], who: ImpactStep['actor'], body: unknown): ImpactStep {
+  function read(
+    id: string,
+    arm: ImpactStep['arm'],
+    who: ImpactStep['actor'],
+    body: unknown,
+  ): ImpactStep {
     return {
       id,
       arm,
@@ -307,10 +315,7 @@ describe('cache_primed clean control exposure reads number leaves (@kernel)', ()
   })
 
   it('FP: a type-changed value at one path still feeds the recurs-anywhere veto', () => {
-    const res = evaluate(
-      { id: 7, title: 'Your view', code: 5, alias: '5' },
-      { ...POST, code: '5' },
-    )
+    const res = evaluate({ id: 7, title: 'Your view', code: 5, alias: '5' }, { ...POST, code: '5' })
     assert.equal(res.confirmed, false, res.reason)
   })
 

@@ -148,7 +148,8 @@ function headerLeaves(headers: WireHeadersLike | null | undefined, sink: Sink): 
       for (const segments of entries) {
         const cookie = setCookieAttributes(segments.join(','))
         if (!cookie || segments.length > 1) sink.truncated = true
-        if (cookie) push(sink, stringLeaf(`cookie:${cookie.name}`, 'cookie', cookie.name, cookie.value))
+        if (cookie)
+          push(sink, stringLeaf(`cookie:${cookie.name}`, 'cookie', cookie.name, cookie.value))
       }
     }
   }

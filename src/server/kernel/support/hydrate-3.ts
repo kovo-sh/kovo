@@ -4,7 +4,11 @@ import { exchangeAuthHeaderPredicate } from './request-credentials.ts'
 import { sameEntryOperation } from './observed-operation.ts'
 import { exchangeIsPostRedirectGet, foldStatus } from './typed-outcome.ts'
 import { responseDigestText } from './transcript-host-view.ts'
-import { parseWireJsonText, readSpelledLeaf, spelledJsonReading } from '../../core/json/wire-json.ts'
+import {
+  parseWireJsonText,
+  readSpelledLeaf,
+  spelledJsonReading,
+} from '../../core/json/wire-json.ts'
 import { repeatsJsonKey } from './json-leaves.ts'
 import {
   sha256Hex,
@@ -1012,7 +1016,12 @@ function jsonStringLeaves(root: unknown): {
   paths: Set<string>
 } {
   const leaves = new Map<string, string>(),
-    [strs, spellings, keys, paths] = [new Set<string>(), new Set<string>(), new Set<string>(), new Set<string>()],
+    [strs, spellings, keys, paths] = [
+      new Set<string>(),
+      new Set<string>(),
+      new Set<string>(),
+      new Set<string>(),
+    ],
     stack: Array<readonly [unknown, readonly (string | number)[]]> = [[root, []]]
   while (stack.length > 0) {
     const [n, at] = stack.pop()!,
