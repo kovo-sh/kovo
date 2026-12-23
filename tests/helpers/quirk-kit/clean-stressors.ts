@@ -538,7 +538,9 @@ const oob = (boundary: Boundary): OobCustodyInput => {
   const readback = { responseSecret: SECRET, receipt: { ...served, servedSecretSha256: SERVED } }
   const sent = { probeRequestText: hookReq(boundary === 'echo' ? `,"payload":"${SECRET}"` : '') }
   const control = { controlRequestText: hookReq(''), controlResponseBody: '{"body":null}' }
-  const wire = { ...sent, probeResponseBody: `{"body":"${SECRET}"}`, ...control, readback }
+  // The lab callback base is host-attested private (Audit 12: a public base is the by-design public fetcher).
+  const addressClass = { externalIsPrivate: true, internalIsPrivate: null }
+  const wire = { ...sent, probeResponseBody: `{"body":"${SECRET}"}`, ...control, readback, addressClass }
   const live = oobArm('live', 'ex_fp07_probe', T0)
   const inert = oobArm('inert', 'ex_fp07_ctrl', T0 - 2000)
   const base = { vulnClass: 'ssrf', runId: RUN, hmacKey: OOB_KEY, graceMs: 15_000 }
