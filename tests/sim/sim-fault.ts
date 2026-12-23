@@ -178,11 +178,14 @@ function applyTargetFault(fault: TargetFault, runtime: SimRuntime): EdgeReply | 
   }
 }
 
-/** The faults of one plane, each landing at most once; `landed` receives them in order. */
+/**
+ * The faults of one plane, each landing at most once; `landed` receives them in order. Once all have landed nothing is
+ * drawn: such a choice decides nothing, but the tape would record it and shrinking would run whole scans to drop it.
+ */
 const onceEach = <F extends Fault>(faults: readonly F[], landed: Fault[]) => {
   const used = new Set<F>()
   return (pick: ChoicePick): F | undefined => {
-    if (faults.length === 0) return undefined
+    if (used.size === faults.length) return undefined
     const fault = faults[pick(faults.length + 1) - 1]
     if (fault === undefined || used.has(fault)) return undefined
     used.add(fault)

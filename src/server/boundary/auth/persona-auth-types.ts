@@ -22,6 +22,7 @@ import type {
 } from '../custody/vault.ts'
 import type { PersonaLoginAdapter } from '../../../domain.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
+import { hasModuleCopyBrand } from '../../core/js/module-copy-brand.ts'
 import type { SignInObservation } from './sign-in-observation.ts'
 
 export type PersonaAuthErrorCode =
@@ -35,7 +36,22 @@ export type PersonaAuthErrorCode =
   | 'RATE_LIMITED'
   | 'AUTH_FAILED'
 
+const PERSONA_AUTH_ERROR: unique symbol = Symbol.for('kovo.PersonaAuthError')
+const PERSONA_RATE_LIMITED_ERROR: unique symbol = Symbol.for('kovo.PersonaRateLimitedError')
+
+/**
+ * A typed sign-in failure. The auth manager that throws it and the RPC handler that reads it live in different module
+ * copies of one server process, so `instanceof` answers from a process-wide brand (`module-copy-brand.ts`).
+ */
 export class PersonaAuthError extends Error {
+  static override [Symbol.hasInstance](value: unknown): value is PersonaAuthError {
+    return hasModuleCopyBrand(value, PERSONA_AUTH_ERROR)
+  }
+
+  get [PERSONA_AUTH_ERROR](): true {
+    return true
+  }
+
   readonly code: PersonaAuthErrorCode
   /** What a browser sign-in saw when it failed (`sign-in-observation.ts`); null for every other sign-in. */
   readonly observation: SignInObservation | null
@@ -54,6 +70,14 @@ export class PersonaAuthError extends Error {
 
 /** A throttled sign-in: nothing was learned about the credentials; `retryAfterSec` is the wait the server asked for. */
 export class PersonaRateLimitedError extends PersonaAuthError {
+  static override [Symbol.hasInstance](value: unknown): value is PersonaRateLimitedError {
+    return hasModuleCopyBrand(value, PERSONA_RATE_LIMITED_ERROR)
+  }
+
+  get [PERSONA_RATE_LIMITED_ERROR](): true {
+    return true
+  }
+
   /** Seconds the server asked to wait; null when it named no wait. */
   readonly retryAfterSec: number | null
 

@@ -3,6 +3,7 @@
  * scope-normalization primitives shared by the in-memory switch and its external snapshots.
  */
 import type { DatabaseSync } from 'node:sqlite'
+import { hasModuleCopyBrand } from '../js/module-copy-brand.ts'
 
 export interface KillSwitchState {
   active: boolean
@@ -41,7 +42,17 @@ export interface KillSwitchOptions {
   now?: () => number
 }
 
+const KILL_SWITCH_TRIPPED: unique symbol = Symbol.for('kovo.KillSwitchTrippedError')
+
 export class KillSwitchTrippedError extends Error {
+  static override [Symbol.hasInstance](value: unknown): value is KillSwitchTrippedError {
+    return hasModuleCopyBrand(value, KILL_SWITCH_TRIPPED)
+  }
+
+  get [KILL_SWITCH_TRIPPED](): true {
+    return true
+  }
+
   readonly code = 'KILL_SWITCH_TRIPPED'
   readonly trippedAt: number
   readonly reason: string
