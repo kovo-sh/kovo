@@ -664,7 +664,10 @@ test('a vendor hop is refused before connecting when a secret hides behind a for
   assert.equal(code(await hop(`/pay?${form}`, null, [spaced])), 'persona_secret_in_request')
   const malformed = `note=100%zz&pw=${encodeURIComponent(PERSONA_PASSWORD).replace('-', '%2D')}`
   assert.equal(code(await hop('/pay', malformed, [PERSONA_PASSWORD])), 'request_undecodable')
-  assert.equal(code(await hop(`/pay?${malformed}`, null, [PERSONA_PASSWORD])), 'request_undecodable')
+  assert.equal(
+    code(await hop(`/pay?${malformed}`, null, [PERSONA_PASSWORD])),
+    'request_undecodable',
+  )
   // A clean request (and any request when the context holds no secret) still goes to the gate.
   assert.equal(code(await hop('/pay', 'note=fine', [PERSONA_PASSWORD])), 'gate_unreachable')
   assert.equal(code(await hop('/pay', malformed, [])), 'gate_unreachable')
