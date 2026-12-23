@@ -367,12 +367,17 @@ describe('a5a9 r4 rehome_seizure: the owner denial holds after the readback (@ke
     assert.equal(verdictOf(r), UNSTABLE)
   })
   test('TP: a stable seizure (every later owner read still denied) confirms', () => {
-    const r = settle(seizureThen(['ownerLater', item('owner', 404)], ['ownerLast', item('owner', 403)]))
+    const r = settle(
+      seizureThen(['ownerLater', item('owner', 404)], ['ownerLast', item('owner', 403)]),
+    )
     assert.equal(verdictOf(r), 'confirmed')
   })
   test("TP: a later served read of another request (the owner's twin) or another principal confirms", () => {
     const twin = read('/api/items/it-0', 'owner', 200, TWIN)
-    assert.equal(verdictOf(settle(seizureThen(['twinLater', twin], ['proberLater', seized('prober')]))), 'confirmed')
+    assert.equal(
+      verdictOf(settle(seizureThen(['twinLater', twin], ['proberLater', seized('prober')]))),
+      'confirmed',
+    )
   })
 })
 
