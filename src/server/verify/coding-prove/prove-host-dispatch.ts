@@ -309,10 +309,7 @@ async function prepareHop(
     ...(rawBody === undefined ? [] : [rawBody]),
     ...(wireBody ? [proveWireBodyHandleCarrier(wireBody)] : []),
   ]
-  if (
-    secretPlane.kind === 'factors_only' &&
-    carriesRoundSecretPlaceholder(state, carriers)
-  ) {
+  if (secretPlane.kind === 'factors_only' && carriesRoundSecretPlaceholder(state, carriers)) {
     core.onCounter?.(UNSUBSTITUTED_PLACEHOLDER_COUNTER)
     throw new ProveSandboxApiMisuseError(
       'kovo.http: the request carries a user.secret() / kovo.users.disposable() placeholder, which kovo.http never ' +
@@ -691,7 +688,15 @@ async function sendHostControl(
   return sendWithOriginDownResend(
     async () =>
       dispatchPreparedExchange(core, state, {
-        ...(await prepareHop(core, state, persona, req, false, factorsOnlyPlaneOf(state), dialSource)),
+        ...(await prepareHop(
+          core,
+          state,
+          persona,
+          req,
+          false,
+          factorsOnlyPlaneOf(state),
+          dialSource,
+        )),
         sessionKey,
       }),
     e => classifyTargetLoadStatus(e.status) === 'origin_down',

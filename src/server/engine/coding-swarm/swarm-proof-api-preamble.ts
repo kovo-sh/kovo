@@ -54,8 +54,7 @@ export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* scrip
 - Mints: kovo.mint(${mintKinds(false)}); with a second options argument: ${mintKinds(true)}.
   Send kovo.mint values verbatim in the target slot (never wrap or invent them);
   keep other bytes identical across arms.
-- One-time codes (TOTP step-up): json: { otp: kovo.mint('stepUpFactor', { persona: alice.id }) } sends alice's valid
-  code; { persona: alice.id, decoy: true } a wrong code of the same format. Never compute or guess a code.
+- Step-up OTP: kovo.mint('stepUpFactor', { persona: alice.id }) is alice's valid code; add decoy: true for a wrong one.
 - Recipes: const b = await kovo.solveBaseline(id, url, init) repairs 400/422 to a baseline;
   kovo.proveSlot({ actor, request: b.request, slot: 'body.<f>', oracle }); multi-hop: kovo.chain(), kovo.hop(res).
 Source-to-live discovery: resolve ids the advisory surface index lacks in an explore round (credentialed

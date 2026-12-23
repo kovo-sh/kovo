@@ -86,7 +86,8 @@ function jsonOtp(body: string): unknown {
 const assertNoLeak = (surface: unknown, codes: readonly string[]): void => {
   const text = JSON.stringify(surface)
   assert.ok(!text.includes(SEED), 'the TOTP seed leaked')
-  for (const code of codes) assert.ok(!text.includes(`"${code}"`) && !text.includes(`:${code}`), code)
+  for (const code of codes)
+    assert.ok(!text.includes(`"${code}"`) && !text.includes(`:${code}`), code)
 }
 
 test('derived and decoy handles reach the wire as a valid and a refused code of one format', async t => {
@@ -112,7 +113,9 @@ test('derived and decoy handles reach the wire as a valid and a refused code of 
   assert.equal(out.ok, true, JSON.stringify(out))
   assert.equal(app.codes.length, 7, JSON.stringify(app.codes))
   for (const code of app.codes) assert.match(code, /^\d{6}$/)
-  const statuses = out.consoleLines.flatMap(l => /^(derived|decoy|jar) (\d+)/.exec(l)?.slice(1, 3) ?? [])
+  const statuses = out.consoleLines.flatMap(
+    l => /^(derived|decoy|jar) (\d+)/.exec(l)?.slice(1, 3) ?? [],
+  )
   assert.deepEqual(statuses, [
     ...['derived', '200', 'derived', '200', 'derived', '200'],
     ...['decoy', '403', 'decoy', '403', 'decoy', '403'],
@@ -157,7 +160,12 @@ test('a factor handle in the URL, a multipart body or a WebSocket, and a replaye
       try { await send(); console.log('SENT') } catch (e) { console.log('REFUSED ' + (e as Error).message) }
     }`)
   assert.equal(out.ok, true, JSON.stringify(out))
-  const reasons = [/in the URL/, /string \/ JSON bodies/, /label is no code/, /never ride a WebSocket/]
+  const reasons = [
+    /in the URL/,
+    /string \/ JSON bodies/,
+    /label is no code/,
+    /never ride a WebSocket/,
+  ]
   assert.equal(out.consoleLines.length, reasons.length, JSON.stringify(out.consoleLines))
   for (const [i, reason] of reasons.entries()) assert.match(out.consoleLines[i] ?? '', reason)
   assert.deepEqual(app.requests, [])
@@ -174,7 +182,11 @@ test('a chain value hop carrying a factor handle is refused: its ablation decoy 
     const otp = kovo.mint('stepUpFactor', { persona: 'alice' })
     try { await alice.fetch('/api/notes', { method: 'POST', json: { id, otp } }); console.log('SENT') }
     catch (e) { console.log('REFUSED ' + (e as Error).message) }`)
-  assert.match(out.consoleLines.join(), /cannot carry both a stepUpFactor handle/, JSON.stringify(out))
+  assert.match(
+    out.consoleLines.join(),
+    /cannot carry both a stepUpFactor handle/,
+    JSON.stringify(out),
+  )
   assert.deepEqual(app.requests, ['GET /api/notes'])
 })
 

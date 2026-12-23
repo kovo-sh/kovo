@@ -2,8 +2,8 @@
  * Host-custodied `user.secret(slot)` substitution on a `kovo.jar()` hop (`layer: verify`).
  *
  * A raw `kovo.http` hop substitutes `kovo.mint('stepUpFactor')` handles only (`factors_only`): any credential
- * placeholder refuses it with zero hops. A `kovo.jar()` hop
- * (`substitute_vault`) replays a login that needs the persona's vault value: every placeholder in its header / string
+ * placeholder refuses it with zero hops. A `kovo.jar()` hop (`substitute_vault`) replays a login that
+ * needs the persona's vault value: every placeholder in its header / string
  * body carriers resolves (through `substituteVaultPlaceholders`) at the hop's resolved origin into the WIRE form only,
  * while the round records the LABELED form (`[redacted:kovo.secret:<persona>:<slot>]`), so no plaintext reaches the
  * round ledger, the script, snapshots or HARs. A placeholder in the URL (it would ride the recorded path / query) or in
@@ -110,7 +110,7 @@ export function substituteHopVaultSecrets(
     const out = substituteVaultPlaceholders(custody, text, hop.origin)
     if (out.kind === 'refused') {
       throw hopSecretMisuse(
-      kind,
+        kind,
         out.reason === 'secret_not_vault'
           ? 'fetch refuses kovo.users.disposable() placeholders; they resolve in loginAs steps only'
           : `fetch refused a user.secret() / stepUpFactor value (${out.reason}) at ${hop.origin}`,

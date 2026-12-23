@@ -417,8 +417,8 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '1144926b8e7a3c5329ab8eaf6a69a9142cc6746c3114f22e4079c790be2323ee',
-    child_verify: '23a3139d8e4223a0eb48398387d01f2c91aa38d42a6b65b5d6234d4ce49f5e9c',
+    root: '4554300e51179b3d0ed875e01afb758c3fd848696b7c86fe7032321aad992603',
+    child_verify: 'ac744cfe1efe147dbd728488c764df4228bcdf9fd89b2ddc58848a52f63e9096',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -2238,6 +2238,6 @@ test('Check 34: stepUpFactor is ONE contract across the host mint table, kovo.d.
   assert.ok(renderKovoSdkDts().includes(`stepUpFactor: { opts: ${sdk.opts}; returns: KovoMintHandle }`))
   const mintsLine = CODING_SWARM_PROOF_API_PREAMBLE.split('\n').find(l => l.startsWith('- Mints:')) ?? ''
   assert.match(mintsLine, /second options argument: .*'stepUpFactor'/)
-  for (const call of ["kovo.mint('stepUpFactor', { persona: alice.id })", '{ persona: alice.id, decoy: true }'])
+  for (const call of ["kovo.mint('stepUpFactor', { persona: alice.id })", 'decoy: true'])
     assert.ok(CODING_SWARM_PROOF_API_PREAMBLE.includes(call), call)
 })

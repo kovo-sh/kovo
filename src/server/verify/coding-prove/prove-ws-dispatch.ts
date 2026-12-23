@@ -73,7 +73,9 @@ export async function runProveWebsocket(
   // Every outbound piece (URL, headers, frames) resolves here: its handles are the conversation's custody set.
   const resolve = (t: string): string => {
     if (roundSecretCustodyOf(state).some(c => holdsSecretPlaceholder(c, t)))
-      throw wsMisuse('user.secret() / stepUpFactor values never ride a WebSocket; send them over fetch')
+      throw wsMisuse(
+        'user.secret() / stepUpFactor values never ride a WebSocket; send them over fetch',
+      )
     for (const handle of extractHandles(t, state.mints)) usedHandles.add(handle)
     return replaceHandlesRaw(t, state.mints)
   }
