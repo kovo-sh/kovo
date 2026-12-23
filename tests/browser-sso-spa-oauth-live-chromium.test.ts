@@ -226,7 +226,9 @@ function browserGrantFor(origin: string): Grant {
 }
 
 /** The run broker's local-lab trace id (`applyLabTraceIdHeader` puts it on every hop as `x-kovo-trace-id`). */
-type TraceIdMode = { readonly kind: 'none' } | { readonly kind: 'lab_trace_id'; readonly traceId: string }
+type TraceIdMode =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'lab_trace_id'; readonly traceId: string }
 
 /** What the real broker put on the wire per hop: outbound header names and the projected wire attestation. */
 interface WireLog {
@@ -469,7 +471,7 @@ describe('browser_sso SPA OAuth live settlement (real Chromium, real broker)', (
     })
   }
 
-  test('(a) the real broker\'s local-lab x-kovo-trace-id on every hop keeps the request plane lossless and confirms', async t => {
+  test("(a) the real broker's local-lab x-kovo-trace-id on every hop keeps the request plane lossless and confirms", async t => {
     if (chromiumGap) return t.skip(chromiumGap)
     const trace: TraceIdMode = { kind: 'lab_trace_id', traceId: 'spa-oauth-trace-0123456789' }
     const { app, result, wire } = await run(
@@ -480,7 +482,8 @@ describe('browser_sso SPA OAuth live settlement (real Chromium, real broker)', (
     )
     const dump = JSON.stringify(result, null, 2)
     assert.ok(wire.outboundHeaderNames.length > 0)
-    for (const names of wire.outboundHeaderNames) assert.ok(names.includes('x-kovo-trace-id'), String(names))
+    for (const names of wire.outboundHeaderNames)
+      assert.ok(names.includes('x-kovo-trace-id'), String(names))
     assert.ok(
       wire.hostAddedHeaders.some(h => h.length === 1 && h[0] === 'x-kovo-trace-id'),
       'the anonymous redeem hop attests exactly the host trace id',
