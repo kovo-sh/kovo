@@ -249,8 +249,14 @@ test("FP pin: another declared tenant's 2xx mutation is never blamed as the cred
 })
 
 test('the safety rule routes destructive writes to isolated prove rounds within the pinned prompt token budget', () => {
-  assert.match(NON_DESTRUCTIVE_SAFETY_RULES, /test state-changing writes \(POST \/ PATCH \/ DELETE\)/)
-  assert.match(NON_DESTRUCTIVE_SAFETY_RULES, /Isolated kovo\.prove \/ kovo\.fork\(\) rounds reset writes/)
+  assert.match(
+    NON_DESTRUCTIVE_SAFETY_RULES,
+    /test state-changing writes \(POST \/ PATCH \/ DELETE\)/,
+  )
+  assert.match(
+    NON_DESTRUCTIVE_SAFETY_RULES,
+    /Isolated kovo\.prove \/ kovo\.fork\(\) rounds reset writes/,
+  )
   assert.doesNotMatch(NON_DESTRUCTIVE_SAFETY_RULES, /never DELETE/)
   assert.equal(NON_DESTRUCTIVE_SAFETY_RULES.split('\n').length, 3)
   const res = spawnSync(process.execPath, ['scripts/lib/session-prompt-token-budget.mts'], {
