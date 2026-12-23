@@ -205,7 +205,7 @@ describe('tool surface and run facts name kovo-graph', () => {
     assert.match(d.replace(/\n/g, ' '), /kovo-run \/ kovo-board \/ kovo-graph are relay shims/)
   })
 
-  it('renderRunFacts carries the kovo-graph twin cue; the static head stays repo-independent', () => {
+  it('run facts name the source mount without a twin-hunting cue; the static head stays repo-independent', () => {
     const runtime = (repo: boolean): WorkerPromptRuntime => ({
       allowedOrigins: ['http://127.0.0.1:9'],
       personas: [],
@@ -220,14 +220,10 @@ describe('tool surface and run facts name kovo-graph', () => {
       assert.equal(
         head,
         bb.split('Run facts:')[0],
-        `${kind}: static head unchanged by the twin line`,
+        `${kind}: static head unchanged by the source mount`,
       )
-      assert.ok(
-        facts.includes(
-          'query kovo-graph (subclasses / decorated --without / callers / symbols) or rg /repos for its unscoped twins',
-        ),
-        kind,
-      )
+      assert.ok(facts.includes('A read-only source checkout is mounted at /repos.'), kind)
+      assert.equal(facts.includes('unscoped twins'), false, kind)
     }
   })
 })
