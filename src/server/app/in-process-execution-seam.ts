@@ -619,7 +619,9 @@ export async function createInProcessExecutionSeam(
       // P5C: an in-process cell holds no LabRunner, so no fork universe (`kovo.fork` / `kovo.prove({ twins })` fail closed as
       // `fork_unavailable`) and its target attests that it has none; a live session checks out the run's LabRunner forks.
       v9ForkUniverse: {
-        kind: 'no_lab', reason: 'in_process_cell_no_lab_fork', forkability: noLabForkPort().forkability,
+        kind: 'no_lab',
+        reason: 'in_process_cell_no_lab_fork',
+        forkability: noLabForkPort().forkability,
       },
       ...(seedRoutes.length > 0 ? { routes: [...(live.routes ?? []), ...seedRoutes] } : {}),
     }

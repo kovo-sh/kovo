@@ -66,6 +66,8 @@ export function composeServicesAmong(
   found: readonly SurveyedContainer[],
 ): AttestedStandingContainer[] {
   return [
-    ...new Map(found.flatMap(c => (c.service ? [[c.containerId, c.service] as const] : []))).values(),
+    ...new Map(
+      found.flatMap(c => (c.service ? [[c.containerId, c.service] as const] : [])),
+    ).values(),
   ]
 }

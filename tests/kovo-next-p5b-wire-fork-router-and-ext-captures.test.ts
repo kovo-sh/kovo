@@ -654,10 +654,7 @@ test('LabForkRouter forks a sinkhole-armed booted Postgres lab: own sinkhole, br
 })
 
 test('LabForkRouter still refuses a fork whose bridge can never carry a peer or the live sinkhole', async t => {
-  const check = async (
-    label: string,
-    h: Awaited<ReturnType<typeof routerHarness>>,
-  ) => {
+  const check = async (label: string, h: Awaited<ReturnType<typeof routerHarness>>) => {
     assert.deepEqual(
       await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(2_000)),
       { kind: 'unavailable', reason: 'fork_peers_unattested' },

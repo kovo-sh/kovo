@@ -312,10 +312,7 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
     })
     const plainSharer = surveyed(t, webBeside(plain('sidecar', { mounts: [bind] })))
     plainSharer.shim.setEngineHost('some-other-host')
-    assert.equal(
-      faultOf(await plainSharer.port.forkability(t.signal)),
-      'fork_mounts_unattested',
-    )
+    assert.equal(faultOf(await plainSharer.port.forkability(t.signal)), 'fork_mounts_unattested')
     const alone = stack(['web'])
     const own = { ...serviceOf(alone, 'web'), mounts: [bind] }
     const primary = surveyed(t, { ...alone, containers: [own] })

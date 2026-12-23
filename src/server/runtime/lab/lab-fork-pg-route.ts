@@ -228,7 +228,8 @@ export async function admitIsolatedFork(
   const survey = await surveyForkIsolation(io, input)
   if (survey.kind === 'admitted') return survey
   console.warn(`[lab] fork of ${input.primary.name} refused: ${survey.detail}`)
-  const finding = survey.kind === 'refused' ? await settleRefusal(io, input, survey.refusal) : survey
+  const finding =
+    survey.kind === 'refused' ? await settleRefusal(io, input, survey.refusal) : survey
   const reason = finding.kind === 'standing' ? finding.reason : finding.fault
   return { kind: 'unavailable', reason }
 }
@@ -423,7 +424,10 @@ export function primaryMountsOfArgs(mountArgs: readonly string[]): BootedMounts 
           ? mountOfVolume(value)
           : null
     if (mount === null)
-      return { kind: 'unreadable', detail: `unreadable mount argv ${flag} ${JSON.stringify(value)}` }
+      return {
+        kind: 'unreadable',
+        detail: `unreadable mount argv ${flag} ${JSON.stringify(value)}`,
+      }
     if (mount !== 'none') mounts.push(mount)
   }
   return { kind: 'read', mounts }

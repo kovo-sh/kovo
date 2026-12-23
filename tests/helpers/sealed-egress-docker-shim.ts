@@ -298,8 +298,7 @@ function answer(argv: readonly string[], state: ShimState): void {
         containers.flatMap(c => c.mounts.flatMap(m => (m.kind === 'volume' ? [m.name] : []))),
       )
       const find = (name: string): Doc | undefined => {
-        if (verb === 'network')
-          return networkDoc(name, topology)
+        if (verb === 'network') return networkDoc(name, topology)
         const Mountpoint = `/var/lib/docker/volumes/${name}/_data`
         const doc = { Name: name, Driver: 'local', Mountpoint, Options: null, Scope: 'local' }
         return volumes.has(name) ? doc : undefined

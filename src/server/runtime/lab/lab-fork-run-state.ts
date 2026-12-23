@@ -96,11 +96,7 @@ export interface LabForkRunEngine<S extends LabForkStarted, K extends LabForkSta
   /** Monotonic milliseconds: times each fork boot, which sets the run's standby depth. */
   now(): number
   /** Start the run's universe; every container it launches goes through `meter`. */
-  start(
-    runId: string,
-    signal: AbortSignal,
-    meter: ContainerSpawnMeter,
-  ): Promise<S | RefusedFinding>
+  start(runId: string, signal: AbortSignal, meter: ContainerSpawnMeter): Promise<S | RefusedFinding>
   /** The frozen `S_0` readings, shared with every other router of the runner. */
   readonly s0: S0Ledger
   /** The executor the `S_0` survey reads the engine through. */

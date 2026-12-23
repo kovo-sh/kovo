@@ -58,9 +58,7 @@ async function refusedCheckout(
   signal: AbortSignal,
 ): Promise<ForkCheckout> {
   const witness = await unforkableWitnessOf(universe, signal)
-  return witness === null
-    ? { kind: 'failed', reason }
-    : { kind: 'unforkable', witness, reason }
+  return witness === null ? { kind: 'failed', reason } : { kind: 'unforkable', witness, reason }
 }
 
 /**

@@ -154,7 +154,10 @@ test('a one-off compose container is never standing topology', () => {
   const primaryOnly: Peers = { kind: 'primary', primary: standing }
 
   // @ts-expect-error a peer no compose project and service name is not standing
-  const unlabelled: AttestedStandingContainer = { containerId: 'c'.repeat(64), composeOneOff: false }
+  const unlabelled: AttestedStandingContainer = {
+    containerId: 'c'.repeat(64),
+    composeOneOff: false,
+  }
   const { composeService: _service, ...projectOnly } = standing
   // @ts-expect-error a project without a service is not enough
   const noService: AttestedStandingContainer = projectOnly

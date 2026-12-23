@@ -937,7 +937,10 @@ test('admitIsolatedFork refuses a writable volume shared with ANY running contai
     )
   // A read-only primary mount refuses too while the sidecar can write there.
   const readOnly = { ...SOCKETS, readOnly: true }
-  assert.deepEqual((await admit(t, [readOnly], { others: [sockSidecar(true)] })).admission, UNATTESTED)
+  assert.deepEqual(
+    (await admit(t, [readOnly], { others: [sockSidecar(true)] })).admission,
+    UNATTESTED,
+  )
 })
 
 test("admitIsolatedFork admits a mutually read-only share, the live primary itself and this run's own forks", async t => {
