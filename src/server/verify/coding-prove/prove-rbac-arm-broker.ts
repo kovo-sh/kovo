@@ -86,9 +86,66 @@ export interface ProveRbacPersona extends TypedPersonaPrivilege {
   readonly tenant: string | null
 }
 
+/** A `control` arm the round's own persona order shows is no privileged control of the probe (the arms are swapped). */
+export interface MisorderedControl<E> {
+  readonly control: E
+  readonly fault: 'same_persona' | 'outranked_by_probe'
+}
+
+type Outranks = (persona: string, than: string, tenant: string | null) => boolean
+
+/**
+ * Why `control` cannot be the probe's privileged control: the probe's own persona sent it, or the order ranks the probe
+ * above it. An order that ranks neither side is no fault: the broker may still mint the pair and the kernel judges it.
+ */
+function controlFaultOf(
+  control: RecordedProveExchange,
+  probe: RecordedProveExchange,
+  outranks: Outranks,
+): MisorderedControl<never>['fault'] | null {
+  if (norm(control.actorPersona) === norm(probe.actorPersona)) return 'same_persona'
+  return outranks(probe.actorPersona, control.actorPersona, probe.actorTenant)
+    ? 'outranked_by_probe'
+    : null
+}
+
+/**
+ * The round's first `control` arm when every one is misordered and no `privilegedControl` slot is bound, else `null`.
+ * Tenant-wide only: a `resource_scoped_rbac` control is an equal-rank peer and never reads this order.
+ */
+export function misorderedControlOf<E extends RecordedProveExchange>(
+  exchanges: readonly E[],
+  probe: E,
+  outranks: Outranks,
+): MisorderedControl<E> | null {
+  if (exchanges.some(e => e.roleTag === 'privilegedControl')) return null
+  const faults = exchanges
+    .filter(e => e.roleTag === 'control')
+    .map(control => ({ control, fault: controlFaultOf(control, probe, outranks) }))
+  const [first] = faults
+  if (!first || first.fault === null || faults.some(f => f.fault === null)) return null
+  return { control: first.control, fault: first.fault }
+}
+
+/** The misordered `control` arm as raw round facts plus the arm order that settles it (advisory text only). */
+export function misorderedControlHint(
+  m: MisorderedControl<RecordedProveExchange>,
+  probe: RecordedProveExchange,
+): string {
+  const why =
+    m.fault === 'same_persona'
+      ? 'control and probe were sent by the same persona'
+      : "the recorded role order ranks the probe's persona above the control's (the arms are inverted)"
+  return (
+    `control_fault=${m.fault} control=${m.control.actorPersona}@${m.control.exchangeId} ` +
+    `probe=${probe.actorPersona}@${probe.exchangeId}: ${why}; send control as the higher-role same-tenant persona ` +
+    'and probe as the lower-role persona, both on the same operation, control first'
+  )
+}
+
 /**
  * The privileged control: the bound `privilegedControl` slot (it always wins over a `control` tag, wherever either
- * sits), else the `control` slot, else the LATEST other exchange of the round the kernel's own K3 verifier
+ * sits), else the first `control` slot that is not misordered ({@link misorderedControlOf}), else the LATEST other exchange of the round the kernel's own K3 verifier
  * ({@link verifyPrivilegedControl}) admits over the round's sealed fact graph: a distinct same-tenant principal the
  * declared role order ranks above the probe's (`outranks`), on the probe's own protocol operation and path (never an
  * outranking persona's unrelated setup call), sealed strictly before the probe (and the tagged `beforeRead`), not
@@ -99,11 +156,11 @@ export interface ProveRbacPersona extends TypedPersonaPrivilege {
 export function selectPrivilegedControl<E extends RecordedProveExchange>(
   exchanges: readonly E[],
   probe: E,
-  outranks: (persona: string, than: string, tenant: string | null) => boolean,
+  outranks: Outranks,
 ): E | undefined {
   const slot =
     exchanges.find(e => e.roleTag === 'privilegedControl') ??
-    exchanges.find(e => e.roleTag === 'control')
+    exchanges.find(e => e.roleTag === 'control' && controlFaultOf(e, probe, outranks) === null)
   if (slot) return slot
   const kernelOf = new Map(exchanges.map(e => [e.exchangeId, toRbacExchange(e)] as const))
   const graph = buildOracleFactGraph([...kernelOf.values()])
