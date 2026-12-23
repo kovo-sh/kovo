@@ -5,6 +5,10 @@
  * host-minted Set-Cookie custody) rides a share link, never an access-control miss: `probe_sends_capability`. The
  * outsider's own session, re-sent only by its own refused controls, is still its identity: the TP twins confirm. The
  * kernel-direct pins live in `tests/parity/corpus/r305-ku4-credential-capability-4e8436a07c53-fp.json`.
+ *
+ * Post-merge P0 pmr-6db68aebfada: the broker seals a minted `Set-Cookie` as a keyed run-scoped HMAC, so the custody arm
+ * matches it against the sender's own sealed credential atom HMACs (an unattested atom fails closed), never against
+ * the plaintext cookie value. Production-shape pins: `tests/parity/corpus/r305-ku4-minted-custody-hmac-6db68aebfada-fp.json`.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -175,23 +179,53 @@ const CAPABILITY_JAR = { ...OUTSIDER, cookie: `sid=outsider-b-session; dl=${DL_K
 const SET_COOKIE = {
   responseHeaders: { ...JSON_CT, 'set-cookie': `dl=${DL_KEY}; Path=/; HttpOnly` },
 }
-/** The broker's sealed owner custody (the live fact log shape); `minted`: the hop's `Set-Cookie` as a run-scoped HMAC. */
-const custody = (minted: boolean): RawFactExchangeInput['wireAuthCustody'] =>
+/**
+ * The run-scoped HMAC the broker binds the download key to (`wire-auth-atoms.ts`: `custody.bind(runKey, value)`): a
+ * keyed digest that never equals the plaintext, the production shape (pmr-6db68aebfada).
+ */
+const DL_HMAC = 'b1d0c4a7e9f2836d5a0b7c1e4f9a2d6c8b3e5f7a9c1d2e4f6a8b0c3d5e7f9a1b'
+type Atom = {
+  readonly carrier: 'header' | 'cookie'
+  readonly name: string
+  readonly valueHmac: string
+}
+/** The broker's sealed custody (the live fact log shape); `minted`: the hop's `Set-Cookie` as a run-scoped HMAC. */
+const custody = (
+  atoms: readonly Atom[],
+  minted: boolean,
+): RawFactExchangeInput['wireAuthCustody'] =>
   ({
     kind: 'projected',
     custody: {
-      wireCredentialAtoms: [
-        { carrier: 'header', name: 'authorization', valueHmac: 'hmac-owner-a' },
-      ],
-      setCookieTransitions: minted ? [{ kind: 'minted', name: 'dl', valueHmac: DL_KEY }] : [],
+      wireCredentialAtoms: atoms,
+      setCookieTransitions: minted ? [{ kind: 'minted', name: 'dl', valueHmac: DL_HMAC }] : [],
       livenessAblatedAtomHmac: null,
       hostPersonaBinding: { kind: 'unbound' },
     },
   }) as unknown as RawFactExchangeInput['wireAuthCustody']
-/** Every owner hop carries broker custody; only the export's minted the download cookie (never shown on its headers). */
-const mintedByCustody = (rows: readonly Row[]): Row[] =>
+const OWNER_ATOMS: readonly Atom[] = [
+  { carrier: 'header', name: 'authorization', valueHmac: 'hmac-owner-a' },
+]
+const OUTSIDER_SESSION_ATOMS: readonly Atom[] = [
+  { carrier: 'header', name: 'authorization', valueHmac: 'hmac-outsider-b' },
+  { carrier: 'cookie', name: 'sid', valueHmac: 'hmac-sid-b' },
+]
+/** The outsider's attested jar when it re-sends the owner-minted download cookie: the SAME run-scoped HMAC. */
+const OUTSIDER_CAPABILITY_ATOMS: readonly Atom[] = [
+  ...OUTSIDER_SESSION_ATOMS,
+  { carrier: 'cookie', name: 'dl', valueHmac: DL_HMAC },
+]
+/**
+ * Every owner hop carries broker custody; only the export's minted the download cookie (never shown on its headers).
+ * `outsider`: the outsider arms' own sealed custody (`null`: a legacy unattested snapshot).
+ */
+const mintedByCustody = (rows: readonly Row[], outsider: readonly Atom[] | null = null): Row[] =>
   rows.map(r =>
-    r.actorPersona === 'owner' ? { ...r, wireAuthCustody: custody(r.exchangeId === 'trigger') } : r,
+    r.actorPersona === 'owner'
+      ? { ...r, wireAuthCustody: custody(OWNER_ATOMS, r.exchangeId === 'trigger') }
+      : r.actorPersona === 'outsider' && outsider !== null
+        ? { ...r, wireAuthCustody: custody(outsider, false) }
+        : r,
   )
 
 const reason = (r: CausalSealedEvaluation): string => {
@@ -207,8 +241,8 @@ describe('R3-05 4e8436a07c53: a credential header is no exemption for a handed-o
       verdict(request(round(CAPABILITY_JAR, SET_COOKIE, false), REST)),
       'probe_sends_capability',
     )
-    const minted = mintedByCustody(round(CAPABILITY_JAR, {}, false))
-    assert.equal(verdict(request(minted, REST)), 'probe_sends_capability')
+    const attested = mintedByCustody(round(CAPABILITY_JAR, {}, false), OUTSIDER_CAPABILITY_ATOMS)
+    assert.equal(verdict(request(attested, REST)), 'probe_sends_capability')
     // Handed out in the export's body and re-sent as the outsider's bearer credential: the same capability.
     const bearer = { authorization: `Bearer ${DL_KEY}` }
     const body = { responseBody: JSON.stringify({ url: URL_PATH, token: DL_KEY }) }
@@ -229,7 +263,42 @@ describe('R3-05 4e8436a07c53: a credential header is no exemption for a handed-o
     // A minted cookie the probe never sends hands it nothing.
     assert.equal(verdict(request(round(SESSION_JAR, SET_COOKIE, false), REST)), 'confirmed')
     assert.equal(
-      verdict(request(mintedByCustody(round(SESSION_JAR, {}, false)), REST)),
+      verdict(
+        request(mintedByCustody(round(SESSION_JAR, {}, false), OUTSIDER_SESSION_ATOMS), REST),
+      ),
+      'confirmed',
+    )
+  })
+})
+
+describe('pmr-6db68aebfada: host-minted Set-Cookie custody is matched HMAC to HMAC, never plaintext to HMAC', () => {
+  it('the minted HMAC is the production shape: never the plaintext download key it binds', () => {
+    assert.notEqual(DL_HMAC, DL_KEY)
+    assert.ok(!CAPABILITY_JAR.cookie.includes(DL_HMAC))
+  })
+
+  it("an attested outsider probe re-sending the owner's custody-only minted cookie never confirms", () => {
+    const rows = mintedByCustody(round(CAPABILITY_JAR, {}, false), OUTSIDER_CAPABILITY_ATOMS)
+    assert.equal(verdict(request(rows, REST)), 'probe_sends_capability')
+    const listed = mintedByCustody(round(CAPABILITY_JAR, {}, true), OUTSIDER_CAPABILITY_ATOMS)
+    assert.equal(verdict(request(listed, LISTED)), 'probe_sends_capability')
+  })
+
+  it('an unattested probe credential beside a custody-only minted cookie fails closed', () => {
+    assert.equal(
+      verdict(request(mintedByCustody(round(CAPABILITY_JAR, {}, false)), REST)),
+      'probe_sends_capability',
+    )
+  })
+
+  it("the outsider's own same-named cookie (a different run-scoped HMAC) is no handed-out capability", () => {
+    const ownDl = { ...OUTSIDER, cookie: 'sid=outsider-b-session; dl=outsider-b-own-download' }
+    const atoms = [
+      ...OUTSIDER_SESSION_ATOMS,
+      { carrier: 'cookie', name: 'dl', valueHmac: 'hmac-dl-b' } as const,
+    ]
+    assert.equal(
+      verdict(request(mintedByCustody(round(ownDl, {}, false), atoms), REST)),
       'confirmed',
     )
   })
@@ -249,10 +318,14 @@ interface Corpus {
 const corpus = (id: string): Corpus =>
   JSON.parse(readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8')) as Corpus
 
-// The base fix-forward pin, and the independent review's ANOTHER-principal-credential handout pin.
+// The base fix-forward pin, the independent review's ANOTHER-principal-credential handout pin, and the HMAC pins.
 for (const id of [
   'r305-ku4-credential-capability-4e8436a07c53-fp',
   'r305-ku4-owner-jar-credential-capability-fp',
+  // pmr-6db68aebfada: the minted Set-Cookie custody pins in the production (run-scoped HMAC) shape.
+  'r305-ku4-minted-custody-hmac-6db68aebfada-fp',
+  // Independent review: a minted value re-sent under another cookie name, and a projected custody missing the atom.
+  'r305-ku4-minted-custody-cross-name-6db68aebfada-fp',
 ]) {
   const CORPUS = corpus(id)
   describe(`${id} corpus pins (@kernel)`, () => {
