@@ -321,7 +321,10 @@ function relayDbRowDiff(
     exchangeIds,
   }
   const { verdict: witness } = verdict
-  return { kind: 'settled', result: confirmedSettlement(witness, pathTemplate, witness.reason, receipt) }
+  return {
+    kind: 'settled',
+    result: confirmedSettlement(witness, pathTemplate, witness.reason, receipt),
+  }
 }
 
 /**
