@@ -714,12 +714,12 @@ function sealedOf(
       const partial = transport !== null && envelopeCarriesErrors(transport, json)
       // Audit 11 #3: a `207 Multi-Status` (RFC 4918) answers per item; its 2xx never attests any one item's success.
       const payload: OkPayload = !outcomeIsWholeOk(o)
-          ? 'partial'
-          : !o.substantive
-            ? 'empty'
-            : partial
-              ? 'partial'
-              : 'substantive'
+        ? 'partial'
+        : !o.substantive
+          ? 'empty'
+          : partial
+            ? 'partial'
+            : 'substantive'
       return Object.freeze({ kind: 'ok', ref, outcome: o, payload })
     }
     case 'unauthenticated':
