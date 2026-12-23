@@ -171,6 +171,10 @@ export interface ProofDecisiveProbe {
   /** The host-sent route (`ProofScriptTimelineExchange.wireRoute`); `null`: no sound wire route exists. */
   readonly wireRoute: string | null
   readonly probeAnchor: 'tagged' | 'adjudicated' | 'none'
+  /** The probe's host-attested actor persona. */
+  readonly persona: string
+  /** The protocol operation the probe's recorded request decodes to (`gql:query:x`); `null`: a plain REST request. */
+  readonly protocolOp: string | null
 }
 
 export interface ProofScriptOutcome {
@@ -180,6 +184,8 @@ export interface ProofScriptOutcome {
   readonly pathTemplate?: string
   /** Confirmed only: the decisive receipt probe's method (`null`: none cited), the method-exact board subject. */
   readonly probeMethod?: string | null
+  /** Confirmed only: the decisive receipt probe's decoded protocol operation (`null`: none cited, or plain REST). */
+  readonly probeProtocolOp?: string | null
   /** Rejection of a settled round only: the rejecting round's decisive probe (`null`: it recorded no exchange). */
   readonly decisive?: { readonly probe: ProofDecisiveProbe | null }
   readonly failedStage?: string

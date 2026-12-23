@@ -45,6 +45,7 @@ function adopter() {
   const bindings = newProveRoundBindings()
   const ports = {
     maskMinted: (t: string) => t.split(PLAINTEXT).join('__KOVO_MINT_0000000000000001__'),
+    carriesMint: (t: string) => t.includes(PLAINTEXT),
     onCounter: () => {},
   }
   return {

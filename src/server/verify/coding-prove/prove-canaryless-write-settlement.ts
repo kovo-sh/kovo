@@ -222,7 +222,7 @@ export async function settleCanarylessCausalWrite(
         ],
       }
       const result = confirmedSettlement(
-        verdict.verdict.confirmed,
+        verdict.verdict,
         pathTemplate,
         verdict.verdict.reason,
         receipt,
@@ -320,8 +320,11 @@ function relayDbRowDiff(
     plane: 'db_row_diff',
     exchangeIds,
   }
-  const { confirmed, reason } = verdict.verdict
-  return { kind: 'settled', result: confirmedSettlement(confirmed, pathTemplate, reason, receipt) }
+  const { verdict: witness } = verdict
+  return {
+    kind: 'settled',
+    result: confirmedSettlement(witness, pathTemplate, witness.reason, receipt),
+  }
 }
 
 /**

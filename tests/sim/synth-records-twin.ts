@@ -47,6 +47,21 @@ export interface RecordsReply {
   readonly json: unknown
 }
 
+/** One universe of the records app: answers requests over its own state. */
+export interface RecordsApp {
+  (req: RecordsRequest): RecordsReply
+  /** An independent app over a copy of this one's current state (records and the next id). */
+  clone(): RecordsApp
+}
+
+interface RecordsState {
+  readonly records: ReadonlyMap<
+    string,
+    { readonly id: string; readonly tenant: string; readonly note: string }
+  >
+  readonly nextId: number
+}
+
 /**
  * The records app itself, transport-free and deterministic in `tokens`: the vulnerable build serves any tenant's
  * record to any authenticated caller, the hardened build scopes reads to the caller's tenant. Every path of
@@ -56,40 +71,44 @@ export function createRecordsApp(
   mode: 'vulnerable' | 'hardened',
   tokens: { readonly a: string; readonly b: string },
   collections: readonly string[] = [RECORDS],
-): (req: RecordsRequest) => RecordsReply {
+): RecordsApp {
   const tenantOf = new Map([
     [tokens.a, 'tenant-a'],
     [tokens.b, 'tenant-b'],
   ])
-  const records = new Map<string, { id: string; tenant: string; note: string }>()
-  let nextId = 100
   const reply = (status: number, json: unknown): RecordsReply => ({ status, json })
-  return ({ method, target, authorization, body }) => {
-    const tenant = tenantOf.get(authorization.replace(/^Bearer\s+/i, ''))
-    const path = target.split('?')[0]!
-    if (!tenant) return reply(401, { error: 'unauthenticated' })
-    const collection = collections.find(c => path === c || path.startsWith(`${c}/`))
-    if (path === collection && method === 'GET')
-      return reply(200, { records: [...records.values()].filter(r => r.tenant === tenant) })
-    if (path === collection && method === 'POST') {
-      let note = ''
-      try {
-        note = String((JSON.parse(body) as { note?: unknown }).note ?? '')
-      } catch {
-        return reply(400, { error: 'invalid json' })
+  const over = (from: RecordsState): RecordsApp => {
+    const records = new Map(from.records)
+    let { nextId } = from
+    const answer = ({ method, target, authorization, body }: RecordsRequest): RecordsReply => {
+      const tenant = tenantOf.get(authorization.replace(/^Bearer\s+/i, ''))
+      const path = target.split('?')[0]!
+      if (!tenant) return reply(401, { error: 'unauthenticated' })
+      const collection = collections.find(c => path === c || path.startsWith(`${c}/`))
+      if (path === collection && method === 'GET')
+        return reply(200, { records: [...records.values()].filter(r => r.tenant === tenant) })
+      if (path === collection && method === 'POST') {
+        let note = ''
+        try {
+          note = String((JSON.parse(body) as { note?: unknown }).note ?? '')
+        } catch {
+          return reply(400, { error: 'invalid json' })
+        }
+        const rec = { id: String(++nextId), tenant, note }
+        records.set(rec.id, rec)
+        return reply(201, rec)
       }
-      const rec = { id: String(++nextId), tenant, note }
-      records.set(rec.id, rec)
-      return reply(201, rec)
+      if (method === 'GET' && collection !== undefined) {
+        const byId = records.get(path.slice(collection.length + 1))
+        if (!byId) return reply(404, { error: 'not_found' })
+        if (mode === 'hardened' && byId.tenant !== tenant) return reply(403, { error: 'forbidden' })
+        return reply(200, byId)
+      }
+      return reply(404, { error: 'not_found' })
     }
-    if (method === 'GET' && collection !== undefined) {
-      const byId = records.get(path.slice(collection.length + 1))
-      if (!byId) return reply(404, { error: 'not_found' })
-      if (mode === 'hardened' && byId.tenant !== tenant) return reply(403, { error: 'forbidden' })
-      return reply(200, byId)
-    }
-    return reply(404, { error: 'not_found' })
+    return Object.assign(answer, { clone: () => over({ records, nextId }) })
   }
+  return over({ records: new Map(), nextId: 100 })
 }
 
 /**

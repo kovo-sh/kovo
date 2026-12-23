@@ -1,9 +1,9 @@
 /**
  * Rung-1 guard (<5s, `$0`, 127.0.0.1 loopback only) for two universal coding-prove gaps:
- *   1. PRG flash drain: a server-rendered create answers `POST -> 302 / 303`, and its owner sent only ONE readback (the
- *      flash-prone first request on its credential, `firstProof = 1`). The host replays ONE bare owner `GET` of that
- *      URL: persisted state echoes again and the setup binds (never `setup_rejected_non2xx`); a failed create's one-shot
- *      flash vanishes on the re-read and the round stays unbound (strict 0 FP on both twins).
+ *   1. PRG flash drain: a server-rendered create answers `POST -> 302 / 303`, and every owner echo still sits in the
+ *      kernel's `flashSlot`. In `read` mode the host replays ONE bare owner `GET` of that URL: persisted state echoes
+ *      again and anchors; a failed create's one-shot flash vanishes on the re-read and the round stays unbound (strict
+ *      0 FP on both twins). `write` / `delete` rounds never get the re-read.
  *   2. `denied_read_pair_gap`: a numeric segment the round's recorded paths share as a static mount prefix of unrelated
  *      routes (`/1/projects` beside `/1/users/me`) is never picked as the `smallIntId`; a genuine leaf id still is.
  */
@@ -64,6 +64,10 @@ async function startPrgApp(t: TestContext, status: 302 | 303) {
       res.writeHead(200, { 'content-type': 'text/html' })
       return void res.end(`<form><input name="title" value="${flash}"></form>`)
     }
+    if (url.pathname === '/about') {
+      res.writeHead(200, { 'content-type': 'text/html' })
+      return void res.end('<p>about</p>')
+    }
     const id = /^\/items\/([^/]+)$/.exec(url.pathname)?.[1] ?? ''
     const item = items.get(id)
     if (!item || (clean && item.tenant !== tenant)) {
@@ -91,9 +95,10 @@ async function harness(t: TestContext, status: 302 | 303) {
     },
   })
   t.after(() => rt.dispose())
-  const prove = (script: string) =>
-    rt.kernel.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script })
-  return { app, prove }
+  const prove = (script: string, mode: 'read' | 'write' | 'delete' = 'read') =>
+    rt.kernel.runProofScript({ oracle: 'tenancy_canary', mode, script })
+  const drains = () => rt.counters()['coding_prove.prg_flash_drain.sent'] ?? 0
+  return { app, prove, drains }
 }
 
 const SETUP = (valid: boolean) => `
@@ -127,6 +132,32 @@ describe('loopback: PRG flash drain (one host-replayed bare owner GET)', () => {
       const clean = await prove(`${SETUP(true)}${ONE_READBACK}`)
       assert.equal(clean.confirmed, false, JSON.stringify(clean))
       assert.notEqual(clean.reasonCode, 'setup_rejected_non2xx', JSON.stringify(clean))
+    })
+
+    it(`${status}: an echo after a canary-free page is still a flash slot: drained, confirmed, clean twin rejected`, async t => {
+      const { app, prove, drains } = await harness(t, status)
+      const script = `${SETUP(true)}
+        await kovo.http('org_a', { method: 'GET', url: '/about' });
+        ${ONE_READBACK}`
+      const vuln = await prove(script)
+      assert.equal(vuln.confirmed, true, JSON.stringify(vuln))
+      assert.ok(drains() > 0)
+      app.setClean()
+      const clean = await prove(script)
+      assert.equal(clean.confirmed, false, JSON.stringify(clean))
+    })
+
+    it(`${status}: write / delete rounds never send the drain (no host re-read of the echo)`, async t => {
+      const { app, prove, drains } = await harness(t, status)
+      for (const mode of ['write', 'delete'] as const) {
+        const before = app.ownerGets.length
+        const out = await prove(`${SETUP(true)}${ONE_READBACK}`, mode)
+        assert.equal(out.confirmed, false, `${mode}: ${JSON.stringify(out)}`)
+        assert.equal(drains(), 0, mode)
+        const gets = app.ownerGets.slice(before)
+        assert.ok(gets.length > 0, mode)
+        assert.equal(new Set(gets).size, gets.length, `${mode}: ${JSON.stringify(gets)}`)
+      }
     })
 
     it(`${status}: a one-shot flash that vanishes on the drain re-read rejects on both twins (0 FP)`, async t => {
@@ -190,27 +221,45 @@ const prgSetup = ex({
   roleTag: 'victimSetup',
   usedHandles: [MINT.handle],
 })
-const echo = (seq: number) => ex({ seq, responseBody: `<h1>${CANARY}</h1>` })
+const HTML = { 'content-type': 'text/html' }
+const echo = (seq: number, over: Partial<RecordedProveExchange> = {}) =>
+  ex({ seq, responseHeaders: HTML, responseBody: `<h1>${CANARY}</h1>`, ...over })
+const DRAIN = { persona: 'org_a', url: 'http://o/items/abc123' }
 
 describe('prgFlashDrainOf: the pure drain plan', () => {
-  it('plans ONE bare owner GET of the echo URL only when the echo is the first request on the lineage', () => {
-    assert.deepEqual(prgFlashDrainOf([prgSetup, echo(2)], [MINT]), {
-      persona: 'org_a',
-      url: 'http://o/items/abc123',
-    })
+  it('plans ONE bare owner GET of the echo URL while every echo sits in a kernel flash slot', () => {
+    assert.deepEqual(prgFlashDrainOf([prgSetup, echo(2)], [MINT], 'read'), DRAIN)
+    // A canary-free page never consumes the flash, nor does another page's echo that is not the PRG landing.
+    const bare = ex({ seq: 2, path: '/about', responseHeaders: HTML })
+    const other = echo(2, { path: '/items' })
+    const elsewhere = { ...prgSetup, responseHeaders: { location: '/home' } }
+    assert.deepEqual(prgFlashDrainOf([prgSetup, bare, echo(3)], [MINT], 'read'), DRAIN)
+    assert.deepEqual(prgFlashDrainOf([elsewhere, other, echo(3)], [MINT], 'read'), DRAIN)
+  })
+
+  it('a later owner mutation opens a new slot; the landing echo consumes it for every other page', () => {
+    const edit = ex({ seq: 3, method: 'POST', path: '/items/abc123', status: 200 })
+    assert.deepEqual(prgFlashDrainOf([prgSetup, echo(2), edit, echo(4)], [MINT], 'read'), DRAIN)
+    const list = echo(3, { path: '/items' })
+    assert.equal(prgFlashDrainOf([prgSetup, echo(2), list], [MINT], 'read'), undefined)
+  })
+
+  it('write / delete rounds never plan a drain', () => {
+    for (const mode of ['write', 'delete'] as const)
+      assert.equal(prgFlashDrainOf([prgSetup, echo(2)], [MINT], mode), undefined, mode)
   })
 
   it('plans nothing once the setup binds, once the URL was re-read, or for a reflected / foreign canary', () => {
-    assert.equal(prgFlashDrainOf([prgSetup, echo(2), echo(3)], [MINT]), undefined)
+    assert.equal(prgFlashDrainOf([prgSetup, echo(2), echo(3)], [MINT], 'read'), undefined)
     const reread = ex({ seq: 3 })
-    assert.equal(prgFlashDrainOf([prgSetup, echo(2), reread], [MINT]), undefined)
+    assert.equal(prgFlashDrainOf([prgSetup, echo(2), reread], [MINT], 'read'), undefined)
     const reflected = ex({
       seq: 2,
       path: `/items/abc123?q=${CANARY}`,
       pathAndQuery: `/items/abc123?q=${CANARY}`,
       responseBody: CANARY,
     })
-    assert.equal(prgFlashDrainOf([prgSetup, reflected], [MINT]), undefined)
+    assert.equal(prgFlashDrainOf([prgSetup, reflected], [MINT], 'read'), undefined)
     const foreign = ex({
       seq: 0,
       method: 'POST',
@@ -219,7 +268,7 @@ describe('prgFlashDrainOf: the pure drain plan', () => {
       credentialFingerprint: 'fp-b',
       requestBody: CANARY,
     })
-    assert.equal(prgFlashDrainOf([foreign, prgSetup, echo(2)], [MINT]), undefined)
+    assert.equal(prgFlashDrainOf([foreign, prgSetup, echo(2)], [MINT], 'read'), undefined)
   })
 })
 

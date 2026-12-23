@@ -300,7 +300,7 @@ export function settleTemporalRevocationCausal(
   const verdict = evaluateCausalProofWithKis(core, arming.request)
   if (verdict.ok) {
     core.onCounter?.('coding_prove.causal_temporal.confirmed')
-    return confirmedSettlement(verdict.confirmed, pathTemplate, 'confirmed', receipt)
+    return confirmedSettlement(verdict.verdict, pathTemplate, 'confirmed', receipt)
   }
   core.onCounter?.(`coding_prove.causal_temporal.rejected.${verdict.rejectCode}`)
   return causalMissRejection(pathTemplate, verdict, 'temporal_revocation')

@@ -95,20 +95,18 @@ function patchDbSnapshots(root: unknown, patch: (fact: Rec) => Rec | null): unkn
   return walk(root)
 }
 
-/** `fact` with its complete capture rewritten (`links: undefined` drops the frontier) and the digest re-bound. */
+/** `fact` with its complete capture rewritten and the digest re-bound. */
 function withCapture(
   fact: Rec,
   rows: readonly DbRowObservation[],
-  links: readonly DbRowObservation[] | undefined,
+  links: readonly DbRowObservation[],
 ): Rec {
-  const capture = fact.capture as Rec
-  const { links: _old, ...rest } = capture
   return {
     ...fact,
     capture: {
-      ...rest,
+      ...(fact.capture as Rec),
       rows,
-      ...(links === undefined ? {} : { links }),
+      links,
       rowCount: rows.length,
       digest: computeDbSnapshotDigest(rows, links),
     },
@@ -125,34 +123,6 @@ const linksOf = (fact: Rec): DbRowObservation[] | undefined => {
     : undefined
 }
 
-/** Every DB snapshot read of the bracket carries `ownershipDigest: value` (`undefined`: the member is dropped). */
-export function setOwnershipDigest(s: FuzzSubject, value: string | undefined): MutationResult {
-  const snaps = dbSnapshotsOf(subjectRoot(s))
-  if (snaps.length === 0) return skip('no DB row snapshot fact')
-  if (snaps.every(f => f.ownershipDigest === value))
-    return skip(`every DB row snapshot already carries ownershipDigest=${String(value)}`)
-  return done(
-    s,
-    patchDbSnapshots(subjectRoot(s), f => {
-      const { ownershipDigest: _d, ...rest } = f
-      return value === undefined ? rest : { ...rest, ownershipDigest: value }
-    }),
-  )
-}
-
-/** Every DB snapshot read drops its grant frontier (`capture.links`), its capture digest re-bound to the rows alone. */
-export function dropFrontierLinks(s: FuzzSubject): MutationResult {
-  const snaps = dbSnapshotsOf(subjectRoot(s))
-  if (!snaps.some(f => linksOf(f) !== undefined))
-    return skip('no DB row snapshot walked a frontier')
-  return done(
-    s,
-    patchDbSnapshots(subjectRoot(s), f =>
-      linksOf(f) === undefined ? null : withCapture(f, rowsOf(f), undefined),
-    ),
-  )
-}
-
 /**
  * P0-02: every DB row snapshot read loses its `ownershipDigest` (the live owner / membership plane the read resolved
  * custody against), so no read pins which ownership plane it judged against.
@@ -160,7 +130,10 @@ export function dropFrontierLinks(s: FuzzSubject): MutationResult {
 const dropOwnershipDigest = (s: FuzzSubject): MutationResult => {
   if (!dbSnapshotsOf(subjectRoot(s)).some(f => typeof f.ownershipDigest === 'string'))
     return skip('no DB row snapshot carries an ownershipDigest')
-  return setOwnershipDigest(s, undefined)
+  return done(
+    s,
+    patchDbSnapshots(subjectRoot(s), ({ ownershipDigest: _d, ...rest }) => rest),
+  )
 }
 
 // ---------------------------------------------------------------------------------------------------------------

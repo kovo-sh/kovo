@@ -311,6 +311,8 @@ export const headerRedirectCorsBmcFamily: BmcFamilySpec<HeaderCell, HeaderRedire
     'cors_acao_not_canary_origin',
     'cors_credentials_not_allowed',
     'cors_anon_control_not_anonymous',
+    'cors_no_private_leaf_beyond_anonymous_control',
+    'anon_control_inconclusive',
     'cors_browser_witness_missing',
   ],
   enumerate: headerCells,

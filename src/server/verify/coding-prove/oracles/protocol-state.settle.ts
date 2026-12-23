@@ -152,7 +152,7 @@ function relayCausal(
   const resolvedPath = probe ? normalizePathTemplate(probe.path) : pathTemplate
   const v = shaped.causal
   if (!v.ok) return causalMissRejection(resolvedPath, v, 'protocol_state')
-  return confirmedSettlement(v.verdict.confirmed, resolvedPath, oracle, {
+  return confirmedSettlement(v.verdict, resolvedPath, oracle, {
     oracle,
     mode: oracle,
     vulnClass: shaped.vulnClass,

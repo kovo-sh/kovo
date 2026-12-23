@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { z } from 'zod'
 import { modelOnProviderInput, modelRotatingProviderInput, providerSettings, providerSettingsInput } from '../../../domain.ts'
 import type { ModelSaveInput, ProviderSettings, PublicModelProfile, RoleAffinity } from '../../../domain.ts'
+import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { preserveExistingContextWindow, resolveProfilePricing } from '../../provider-runtime-policy.ts'
 import { classifyProviderFailure, ProviderFailureError, QuotaExhaustedError, testProvider } from './provider.ts'
 import { discoverContextWindow } from './discover-context-window.ts'
@@ -64,8 +65,7 @@ const hash = (settings: Pick<ProviderSettings, 'endpoint' | 'model' | 'protocol'
     key: settings.key,
   })).digest('hex')
 
-function toPublicProfile(row: ModelProfileRow, provider: ModelProviderRow): PublicModelProfile {
-  const now = Date.now()
+function toPublicProfile(row: ModelProfileRow, provider: ModelProviderRow, now: number): PublicModelProfile {
   const healthState: PublicModelProfile['healthState'] =
     row.healthState === 'open' && row.cooldownUntil !== null && row.cooldownUntil <= now
       ? 'half_open'
@@ -97,12 +97,16 @@ function providersById(storage: Store): Map<string, ModelProviderRow> {
   return new Map(storage.modelProviderRows.list().map(provider => [provider.id, provider]))
 }
 
-export function listModelProfiles(storage: Store = defaultStore()): PublicModelProfile[] {
+export function listModelProfiles(
+  storage: Store = defaultStore(),
+  now: () => number = liveHostRuntime.wallNow,
+): PublicModelProfile[] {
+  const nowMs = now()
   const providers = providersById(storage)
   return storage.modelProfileRows.list().flatMap(row => {
     // The `provider_id` foreign key keeps every row's provider present.
     const provider = providers.get(row.providerId)
-    return provider ? [toPublicProfile(row, provider)] : []
+    return provider ? [toPublicProfile(row, provider, nowMs)] : []
   })
 }
 
@@ -114,8 +118,11 @@ export interface ModelProfileLoadResult {
 
 type ProviderKeyLoad = { readonly kind: 'key'; readonly key: string } | { readonly kind: 'error'; readonly message: string }
 
-export function inspectModelProfileLoad(storage: Store = defaultStore()): ModelProfileLoadResult {
-  const now = Date.now()
+export function inspectModelProfileLoad(
+  storage: Store = defaultStore(),
+  now: () => number = liveHostRuntime.wallNow,
+): ModelProfileLoadResult {
+  const nowMs = now()
   const rows = storage.modelProfileRows.list({ enabledOnly: true })
   let reader: ProviderKeyReader
   try {
@@ -156,7 +163,7 @@ export function inspectModelProfileLoad(storage: Store = defaultStore()): ModelP
     }
     let healthState = row.healthState
     let cooldownUntil = row.cooldownUntil
-    if (healthState === 'open' && cooldownUntil !== null && cooldownUntil <= now) {
+    if (healthState === 'open' && cooldownUntil !== null && cooldownUntil <= nowMs) {
       healthState = 'half_open'
       cooldownUntil = null
       storage.modelProfileRows.setHealth(row.id, { healthState: 'half_open', cooldownUntil: null })
@@ -195,24 +202,28 @@ export function inspectModelProfileLoad(storage: Store = defaultStore()): ModelP
   return { profiles: resolved, enabledRows: rows.length, errors }
 }
 
-export function privateModelProfiles(storage: Store = defaultStore()): ResolvedModelProfile[] {
-  return inspectModelProfileLoad(storage).profiles
+export function privateModelProfiles(
+  storage: Store = defaultStore(),
+  now: () => number = liveHostRuntime.wallNow,
+): ResolvedModelProfile[] {
+  return inspectModelProfileLoad(storage, now).profiles
 }
 
 export function modelReady(storage: Store = defaultStore()): boolean {
   return privateModelProfiles(storage).length > 0
 }
 
-export function isProfileHealthy(p: ResolvedModelProfile, now = Date.now()): boolean {
+export function isProfileHealthy(p: ResolvedModelProfile, now = liveHostRuntime.wallNow()): boolean {
   return !(p.healthState === 'open' && p.cooldownUntil !== null && p.cooldownUntil > now)
 }
 
 export function resolveProfilePoolForRole(
   role: RoleAffinity,
   source: readonly ResolvedModelProfile[] | Store = defaultStore(),
+  now: () => number = liveHostRuntime.wallNow,
 ): ResolvedModelProfile[] {
   const all = 'db' in source
-    ? privateModelProfiles(source)
+    ? privateModelProfiles(source, now)
     : source.filter(p => p.enabled)
   if (!all.length) return []
 
@@ -227,8 +238,8 @@ export function resolveProfilePoolForRole(
     return sortedAll
   }
 
-  const now = Date.now()
-  const isHealthy = (p: ResolvedModelProfile) => isProfileHealthy(p, now)
+  const nowMs = now()
+  const isHealthy = (p: ResolvedModelProfile) => isProfileHealthy(p, nowMs)
 
   if (!primaryPool.some(isHealthy)) {
     const restHealthy = sortedAll.filter(
@@ -280,12 +291,13 @@ export function recordProfileFailure(
     cooldownUntilMs?: number | null
     burstExhausted?: boolean
   },
+  now: () => number = liveHostRuntime.wallNow,
 ): void {
   const rawMessage = err instanceof Error ? err.message : String(err)
   const safeError = redact(rawMessage).slice(0, 300)
-  const now = Date.now()
-  const handedOff = consumeLatestProviderFailureForProfile(profileId, now)
-  const handedOffCooldown = consumeProfileCooldownHandoff(profileId, now)
+  const nowMs = now()
+  const handedOff = consumeLatestProviderFailureForProfile(profileId, nowMs)
+  const handedOffCooldown = consumeProfileCooldownHandoff(profileId, nowMs)
   const errKind = typeof err === 'object' && err !== null && 'kind' in err
     ? (err as { kind?: unknown; status?: unknown; retryAfterMs?: unknown })
     : null
@@ -322,7 +334,7 @@ export function recordProfileFailure(
   if (hard) transientFailures.delete(profileId)
   else transientFailures.set(profileId, streak)
   const { healthState, cooldownUntil } = decideProfileCooldown({
-    now,
+    now: nowMs,
     hard,
     kind: resolvedKind,
     burstExhausted: isBurstExhausted,
@@ -341,7 +353,7 @@ export function recordProfileFailure(
           status: resolvedStatus,
           retryAfterMs: resolvedRetryAfterMs,
           cooldownUntilMs: cooldownUntil,
-          recordedAt: now,
+          recordedAt: nowMs,
         }
       : null,
   )
@@ -423,7 +435,7 @@ function prepareModelSave(
   return { plan, normalizedInput, settings: providerSettings.parse(normalizedInput) }
 }
 
-async function runConnectionTest(storage: Store, prepared: PreparedModelSave): Promise<void> {
+async function runConnectionTest(storage: Store, prepared: PreparedModelSave, now: () => number): Promise<void> {
   const { settings, plan } = prepared
   const digest = hash(settings)
   const attempt = ++latestTestAttempt
@@ -436,7 +448,7 @@ async function runConnectionTest(storage: Store, prepared: PreparedModelSave): P
       recordProviderKeyFailureOn(storage, plan.provider.id, error.kind, error.message)
     throw error
   }
-  if (attempt === latestTestAttempt) lastTest = { digest, expires: Date.now() + 5 * 60_000 }
+  if (attempt === latestTestAttempt) lastTest = { digest, expires: now() + 5 * 60_000 }
 }
 
 /** The model already runs on this provider with its stored key: nothing about its connection changes. */
@@ -451,10 +463,11 @@ const sameConnection = (existing: ModelProfileRow | undefined, prepared: Prepare
 export async function checkModelConnection(
   input: ModelSaveInput,
   storage: Store = defaultStore(),
+  now: () => number = liveHostRuntime.wallNow,
 ): Promise<{ ok: true }> {
   const existing = typeof input.id === 'string' ? storage.modelProfileRows.find(input.id) : undefined
   const prepared = prepareModelSave(storage, input, existing, undefined)
-  await runConnectionTest(storage, prepared)
+  await runConnectionTest(storage, prepared, now)
   if (sameConnection(existing, prepared)) recordProfileSuccess(existing.id, storage)
   return { ok: true as const }
 }
@@ -475,6 +488,7 @@ export async function saveModelProfile(
   input: ModelSaveInput,
   storage: Store = defaultStore(),
   options: { skipConnectionCheck?: boolean; requireExplicitPricing?: boolean } = {},
+  now: () => number = liveHostRuntime.wallNow,
 ): Promise<ModelSaveResult> {
   const existing = typeof input.id === 'string' ? storage.modelProfileRows.find(input.id) : undefined
   const prepared = prepareModelSave(storage, input, existing, options.requireExplicitPricing)
@@ -483,10 +497,10 @@ export async function saveModelProfile(
   if (
     !options.skipConnectionCheck &&
     !sameConnection(existing, prepared) &&
-    (!lastTest || lastTest.expires < Date.now() || lastTest.digest !== hash(settings))
+    (!lastTest || lastTest.expires < now() || lastTest.digest !== hash(settings))
   ) {
     try {
-      await runConnectionTest(storage, prepared)
+      await runConnectionTest(storage, prepared, now)
     } catch (error) {
       // HTTP 402: the provider accepted the credential but the account or key has no credit. Keep the key so the
       // user adds credit instead of signing in again; the run's own quota failure still stops any scan.
@@ -531,7 +545,7 @@ export async function saveModelProfile(
       healthState: 'closed' as const,
       cooldownUntil: null,
       lastError: null,
-      updatedAt: Date.now(),
+      updatedAt: now(),
     }
     if (existing) storage.modelProfileRows.update(existing.id, values)
     else storage.modelProfileRows.insert(profileId, values)
@@ -547,13 +561,14 @@ export function setModelProfileEnabled(
   profileId: string,
   enabled: boolean,
   storage: Store = defaultStore(),
+  now: () => number = liveHostRuntime.wallNow,
 ): { ok: true; id: string; enabled: boolean } {
   const row = storage.modelProfileRows.find(profileId)
   if (!row) throw new Error('Model profile not found.')
   storage.modelProfileRows.update(row.id, {
     enabled,
     ...(enabled ? { healthState: 'closed' as const, cooldownUntil: null } : {}),
-    updatedAt: Date.now(),
+    updatedAt: now(),
   })
   if (enabled) transientFailures.delete(row.id)
   return { ok: true as const, id: row.id, enabled }

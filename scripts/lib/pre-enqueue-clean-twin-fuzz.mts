@@ -1,28 +1,30 @@
 /**
  * Pre-enqueue clean-twin fuzz gate: a branch touching any kernel-lane path (`kernelLaneOf`) has its merged tree's `src`
- * fuzzed by the BASE (main) commit's `scripts/kernel-clean-twin-fuzzer.mts --fast --worlds 10000` (base-pinned-grader.mts:
- * the fuzzer, its mutators, its test helpers and the parity corpus all come from `base`; only `src` — the kernel under
- * test — comes from the candidate). Every `CLEAN_TWIN_MUTATORS` mutator over the corpus seeds, the 1,024-cell model
- * checker and 10,000 seeded property worlds of 1–3 stacked mutators run in `~4s`, `$0`, offline, so a clean-twin FP is
- * refused before enqueue instead of at the R3-05 review, and a branch that rewrites the fuzzer to exit 0 is still
- * graded by main's copy.
+ * fuzzed by the BASE (main) commit's `scripts/kernel-clean-twin-fuzzer.mts --fast` (base-pinned-grader.mts: the fuzzer,
+ * its mutators, its test helpers and the parity corpus all come from `base`; only `src` — the kernel under test — comes
+ * from the candidate). Every `CLEAN_TWIN_MUTATORS` mutator over the corpus seeds, every constructive BMC family and the
+ * Tier-B axiom check run in `~4s`, `$0`, offline, so a clean-twin FP is refused before enqueue instead of at the R3-05
+ * review, and a branch that rewrites the fuzzer to exit 0 is still graded by main's copy.
  *
  * - non-kernel diff: nothing runs, no line.
- * - exit 0 passes; exit 1 (a confirming mutant / model cell / property world: `CLEAN_TWIN_FP` lines) and exit 2 (a
+ * - exit 0 passes; exit 1 (a confirming mutant / BMC cell / axiom edit: `CLEAN_TWIN_FP` lines) and exit 2 (a
  *   vacuous lane or an unloadable seed) fail closed `reason: 'static'`; any other end (spawn error, signal, timeout,
- *   a base grader that cannot be materialized, exit 75 = a property worker that crashed or never reported) is
+ *   a base grader that cannot be materialized, exit 75 = a pool worker that crashed or never reported) is
  *   `inconclusive`, never a blame.
  * - R3-05 closed loop (`ENCODE-R305-CLOSED-LOOP`): a kernel P0 fix — a branch commit carrying a `Fixes-kernel-review:`
  *   trailer or a `Fixes-post-merge:` line naming a kernel review P0 id (post-merge-p0-id.mts `kind: 'kernel'`) — must
- *   teach the fuzzer the FP class it fixes: its diff edits `scripts/lib/clean-twin-mutator*.mts`, or a commit carries
- *   `Mutator-family: <name>` naming a registered `CLEAN_TWIN_MUTATORS` mutator. Neither (or only unknown names) fails
+ *   teach the fuzzer the FP class it fixes, by any of: its diff edits `scripts/lib/clean-twin-mutator*.mts` or a BMC
+ *   family (`scripts/lib/clean-twin-bmc-family-*.mts`), or a commit carries `Mutator-family: <name>` naming a registered
+ *   `CLEAN_TWIN_MUTATORS` mutator or `Bmc-family: <id>` naming a `BMC_FAMILY_IDS` family. A single-case corpus pin is no
+ *   link: it replays one witness, never the class. None (or any unknown name) fails
  *   closed `reason: 'static'`. The fix is identified from commit content only (trailers in `main..HEAD`), never from
  *   host branch refs: a pool node holds only the transfer refs, so a ref lookup would make the verdict placement-bound.
  * Every kernel-lane run emits one `PRE_ENQUEUE_CLEAN_TWIN_FUZZ elapsed_ms=<ms> status=<status>` telemetry line.
  */
 import type { SpawnSyncReturns } from 'node:child_process'
 import { runBasePinnedGrader } from './base-pinned-grader.mts'
-import { cleanTwinFuzzGrader, GATE_WORLDS } from './clean-twin-fuzz-grader.mts'
+import { BMC_FAMILY_IDS } from './clean-twin-bmc-ids.mts'
+import { cleanTwinFuzzGrader } from './clean-twin-fuzz-grader.mts'
 import { CLEAN_TWIN_MUTATORS } from './clean-twin-mutator.mts'
 import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
 import {
@@ -55,6 +57,8 @@ const FIX_TRAILER = 'Fixes-kernel-review:'
 const MUTATOR_TRAILER = 'Mutator-family:'
 const FIXES_POST_MERGE = 'Fixes-post-merge:'
 const MUTATOR_LIB_PREFIX = 'scripts/lib/clean-twin-mutator'
+const BMC_FAMILY_TRAILER = 'Bmc-family:'
+const BMC_FAMILY_LIB_PREFIX = 'scripts/lib/clean-twin-bmc-family-'
 
 type FuzzStatus = 'pass' | 'fail' | 'inconclusive' | 'mutator_link_missing'
 interface FuzzDeps {
@@ -84,7 +88,7 @@ const trailerValues = (text: string, key: string): string[] =>
 
 /**
  * The R3-05 closed-loop verdict of the merged tree `wt` (HEAD = the merged commit, `main` = its base): conclusive null
- * = not an R3-05 kernel P0 fix, or its fix is linked to a mutator; a failure names what is missing.
+ * = not an R3-05 kernel P0 fix, or its fix is linked to a mutator or a BMC family; a failure names what is missing.
  */
 function mutatorLinkFailure(
   wt: string,
@@ -101,17 +105,24 @@ function mutatorLinkFailure(
       .map(id => `${FIXES_POST_MERGE} ${id}`),
   ]
   if (fixes.length === 0) return conclusive(null)
-  if (prep.changedFiles.some(f => f.startsWith(MUTATOR_LIB_PREFIX) && f.endsWith('.mts')))
-    return conclusive(null)
-  const known = new Set<string>(CLEAN_TWIN_MUTATORS.map(m => m.name))
-  const named = trailerValues(log.stdout, MUTATOR_TRAILER)
-  const unknown = named.filter(n => !known.has(n))
+  const teaches = (f: string): boolean =>
+    f.endsWith('.mts') && (f.startsWith(MUTATOR_LIB_PREFIX) || f.startsWith(BMC_FAMILY_LIB_PREFIX))
+  if (prep.changedFiles.some(teaches)) return conclusive(null)
+  const links: readonly { readonly trailer: string; readonly known: ReadonlySet<string> }[] = [
+    { trailer: MUTATOR_TRAILER, known: new Set(CLEAN_TWIN_MUTATORS.map(m => m.name)) },
+    { trailer: BMC_FAMILY_TRAILER, known: new Set(BMC_FAMILY_IDS) },
+  ]
+  const named = links.flatMap(({ trailer, known }) =>
+    trailerValues(log.stdout, trailer).map(name => ({ name, known: known.has(name) })),
+  )
+  const unknown = named.filter(n => !n.known).map(n => n.name)
   if (named.length > 0 && unknown.length === 0) return conclusive(null)
   const why = fixes[0]
   const first =
-    `${CLEAN_TWIN_FUZZ_TAG} R3-05 closed loop: kernel P0 fix (${why}) adds no clean-twin mutator — edit ` +
-    `${MUTATOR_LIB_PREFIX}*.mts or add a \`${MUTATOR_TRAILER} <name>\` commit trailer naming a registered ` +
-    `CLEAN_TWIN_MUTATORS mutator` +
+    `${CLEAN_TWIN_FUZZ_TAG} R3-05 closed loop: kernel P0 fix (${why}) adds no clean-twin mutator or BMC family — edit ` +
+    `${MUTATOR_LIB_PREFIX}*.mts or ${BMC_FAMILY_LIB_PREFIX}*.mts, or add a commit trailer: ` +
+    `\`${MUTATOR_TRAILER} <name>\` naming a registered CLEAN_TWIN_MUTATORS mutator, or ` +
+    `\`${BMC_FAMILY_TRAILER} <id>\` naming one of ${BMC_FAMILY_IDS.join(', ')}` +
     (unknown.length > 0 ? ` (unknown: ${unknown.join(', ')})` : ' (none given)')
   return conclusive({ reason: 'static', detail: first, failedFiles: [], firstError: first })
 }
@@ -140,7 +151,7 @@ export function cleanTwinFuzzFailure(
     emit('mutator_link_missing')
     return link
   }
-  const grader = cleanTwinFuzzGrader(prep.main, GATE_WORLDS)
+  const grader = cleanTwinFuzzGrader(prep.main)
   const r = runBasePinnedGrader(grader, {
     cwd: wt,
     env: deps.env,

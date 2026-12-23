@@ -6,8 +6,8 @@
  *   - a host-recorded same-tenant denial witness (bound `roleWitnesses` ledger: A's request 2xx where B was denied) shows
  *     it and the declared roles do not order them the other way.
  * The probe is the `probe` slot (`role:` tag / `kovo.bind`), else the first same-tenant authenticated exchange some
- * configured persona outranks; the privileged control is the bound `privilegedControl` slot, else `control`, else the
- * latest earlier same-tenant 2xx call of the probe's own operation + path whose persona outranks the probe's. The
+ * configured persona outranks; the privileged control is the bound `privilegedControl` slot, else a `control` the
+ * probe's persona neither sent nor outranks, else the latest earlier same-tenant 2xx call of the probe's own operation + path whose persona outranks the probe's. The
  * host-verified premise is the live-ledger wire denial witness. The static source guard verifier is retired: a
  * script-named `kovo.bind({ guardAnchor })` never binds and falls through (`RETIRED_GUARD_ANCHOR`, kept as telemetry).
  * The untouched kernel judges premise, control and probe.
@@ -46,6 +46,8 @@ import {
 } from './prove-rbac-subreason-hints.ts'
 import {
   completeRbacCausalArms,
+  misorderedControlHint,
+  misorderedControlOf,
   selectPrivilegedControl,
   type ProveRbacPersona,
   type RbacArmBrokerDeps,
@@ -66,10 +68,11 @@ import {
   type RbacRefusedThenDone,
 } from './prove-rbac-refused-then-done.ts'
 import { ambiguousProbeTagRejection } from './prove-probe-tag.ts'
-import type {
-  RbacAliveProbeFact,
-  TenancyTopologyGapFacts,
-  TopologyPivot,
+import {
+  withRejectFacts,
+  type RbacAliveProbeFact,
+  type RoundRejectFacts,
+  type TopologyPivot,
 } from './prove-reject-facts-types.ts'
 import { tenancyTopologyGapOf } from './prove-tenancy-reject-facts.ts'
 import type {
@@ -83,7 +86,7 @@ import {
   selectSettlementProbe,
   type ProveCanaryMint,
 } from './prove-tenant-choreography.ts'
-import { machineCode } from './prove-terminal-evidence.ts'
+import { machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
 
 export type { ProveRbacPersona }
 
@@ -126,9 +129,9 @@ export interface ProveRbacSettlementResult {
   readonly hint?: string | undefined
   /**
    * Typed facts carried as the rejection witness: the premise gap a `missing_role_restriction_premise` hint renders,
-   * or the tenancy pivot of a `cross_tenant_denial_not_role_premise` reject.
+   * the tenancy pivot of a `cross_tenant_denial_not_role_premise` reject, or a misordered control's missing leg.
    */
-  readonly facts?: RolePremiseGapFacts | TenancyTopologyGapFacts | undefined
+  readonly facts?: RoundRejectFacts | undefined
   readonly citations?: RoundExecutionResult['citations']
   readonly receipt?: Readonly<Record<string, unknown>> | undefined
   /** c88 W0-C: a premise gap's observed allow as an `inconclusive` access review cell (never a finding). */
@@ -475,6 +478,34 @@ export function rbacMarkerLedgerOf(
   ]
 }
 
+/**
+ * A round whose only control is misordered (`misorderedControlOf`) settles before any premise arm is brokered: the kernel
+ * confirms no RBAC claim without a privileged control. Two routes need no such control and still run: a refused-then-done
+ * choreography beside the probe, and a round an equal-rank peer took part in (its premise gap carries the tenancy pivot).
+ */
+function misorderedControlRejection(
+  deps: ProveRbacSettlementDeps,
+  exchanges: readonly RecordedProveExchange[],
+  probe: RecordedProveExchange,
+  mutationMarker: string | undefined,
+  hint: string,
+): ProveRbacSettlementResult | null {
+  const { isReadOperation } = decodedRequestOf(probe)
+  const senders = exchanges.map(e => e.actorPersona)
+  if (
+    peerWritePivotOf({ ...probe, isReadOperation }, senders, probe.actorTenant, deps.personaInfoOf)
+  )
+    return null
+  const rtd = refusedBesideProbe(deps, exchanges, probe, mutationMarker)
+  if (rtd.kind === 'confirmed') return refusedThenDoneConfirmed(rtd)
+  deps.onCounter('coding_prove.rbac.misordered_control_refused')
+  const template = normalizePathTemplate(probe.path)
+  return withRejectFacts(
+    rejectedSettlement(template, 'missing_privileged_control', hint + refusedThenDoneNote(rtd)),
+    { kind: 'control_or_budget_gap', gap: { gap: 'missing_leg', leg: 'control' } },
+  )
+}
+
 /** The tenant-wide RBAC verdict (`retargetPeerTenancy` closes it into the settlement outcome ADT). */
 export async function settleProveIntraTenantRbac(
   deps: ProveRbacSettlementDeps,
@@ -524,6 +555,12 @@ export async function settleProveIntraTenantRbac(
   const afterRead = exchanges.find(e => e.roleTag === 'afterRead')
   const k6 = await smallDomainK6Verdict(deps, exchanges, probe, beforeRead, afterRead)
   if (k6 !== null) return k6
+  const misordered = privControl ? null : misorderedControlOf(exchanges, probe, order.outranks)
+  const controlHint = misordered ? misorderedControlHint(misordered, probe) : null
+  if (controlHint !== null) {
+    const refused = misorderedControlRejection(deps, exchanges, probe, mutationMarker, controlHint)
+    if (refused !== null) return refused
+  }
   const anonExchanges = exchanges.filter(e => e.actorPersona === 'anonymous')
   const controlExchanges = exchanges.filter(
     e => e.roleTag === 'control' || e.exchangeId === privControl?.exchangeId,
@@ -702,6 +739,7 @@ export async function settleProveIntraTenantRbac(
           ? readbackless204Hint(code, probe, beforeRead !== undefined || afterRead !== undefined)
           : '') +
         (advisory ? anchorFallthroughNote() : '') +
+        (controlHint !== null ? ` ${controlHint}` : '') +
         (rtd ? refusedRerouteNote(rtd) : '') +
         (probeRtd ? refusedThenDoneNote(probeRtd) : ''),
     }

@@ -392,6 +392,10 @@ const JWT_POSITIVES = (): readonly BoundedTrace<JwtAuthWireFacts>[] =>
 export const jwtAuthBmcFamily: BmcFamilySpec<JwtCell, JwtAuthWireFacts> = {
   id: 'jwt_auth',
   expectedRejectGuards: [
+    'control_not_anonymous',
+    'control_not_denied:not_denied',
+    'baseline_not_host_issued',
+    'private_leaf_unwitnessed',
     'alg_none_baseline_uncited',
     'alg_none_baseline_unsigned',
     'alg_none_baseline_unwitnessed',

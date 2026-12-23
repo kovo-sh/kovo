@@ -298,7 +298,7 @@ function relayHeaderContract(
     )
     return withObligationUnsat(rejected, v.obligation)
   }
-  return confirmedSettlement(v.confirmed, pathTemplate, 'confirmed', {
+  return confirmedSettlement(v, pathTemplate, 'confirmed', {
     oracle: v.oracleId,
     mode: v.subRule,
     vulnClass,

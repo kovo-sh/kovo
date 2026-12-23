@@ -32,10 +32,16 @@ import type { HostAttestedTier } from '../src/server/kernel/ir/oracle-invariants
 import { flattenJson, flattenJsonPathExact } from '../src/server/proof-kernel/reflection.ts'
 import {
   corpusCausalSeeds,
+  evaluateEither,
   MODEL_EVALUATORS,
   modelSeedsOf,
 } from '../scripts/lib/clean-twin-corpus-seeds.mts'
-import { tierBCheck, type ModelEvaluator } from '../scripts/lib/clean-twin-model-checker.mts'
+import {
+  baselineCellOf,
+  type ModelEvaluator,
+  realizeCell,
+} from '../scripts/lib/clean-twin-model-cells.mts'
+import { tierBCheck } from '../scripts/lib/clean-twin-tierb-axioms.mts'
 import {
   credentialOf,
   exchangeIndex,
@@ -260,6 +266,42 @@ describe('Audit 15 finding 7: a tenant name is never a role word (A2) @kernel', 
 
 describe('Tier-B small-scope axiom check over the untouched kernel', () => {
   const seeds = modelSeedsOf(corpusCausalSeeds())
+
+  test('a causal capsule confirms when either kernel entrypoint confirms, in either order', () => {
+    const ok: ModelEvaluator = {
+      name: 'ok',
+      evaluate: () => ({ confirmed: true, rejectedBy: null }),
+    }
+    const no: ModelEvaluator = {
+      name: 'no',
+      evaluate: () => ({ confirmed: false, rejectedBy: 'r' }),
+    }
+    const s = seeds[0]!.subject
+    assert.deepEqual(evaluateEither(s, [ok, no]), { confirmed: true, rejectedBy: null })
+    assert.deepEqual(evaluateEither(s, [no, ok]), { confirmed: true, rejectedBy: null })
+    assert.deepEqual(evaluateEither(s, [no, no]), { confirmed: false, rejectedBy: 'no:r,no:r' })
+  })
+
+  test('a role move no sealed rank carries is an unrealized anchor, never the seed itself', () => {
+    const stripPeerRole = (v: unknown): unknown =>
+      Array.isArray(v)
+        ? v.map(stripPeerRole)
+        : typeof v === 'object' && v !== null
+          ? Object.fromEntries(
+              Object.entries(v)
+                .filter(([k]) => k !== 'peerRole')
+                .map(([k, x]) => [k, stripPeerRole(x)]),
+            )
+          : v
+    assert.ok(seeds.length > 0)
+    for (const { seed, subject } of seeds) {
+      const base = baselineCellOf(subject)
+      assert.equal(realizeCell(subject, base, { ...base, role: 'editor' }).kind, 'unrealized', seed)
+      const bare = stripPeerRole(subject) as FuzzSubject
+      const cross = { ...base, tenant: 'cross_tenant' as const }
+      assert.equal(realizeCell(bare, cross, { ...cross, role: 'admin' }).kind, 'unrealized', seed)
+    }
+  })
 
   test('every refused one-axis cell stays refused under A1-A4 on both entrypoints (< 5s)', () => {
     const started = performance.now()

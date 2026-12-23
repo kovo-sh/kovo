@@ -293,7 +293,7 @@ export class OobRelayRepo {
 
   subscriptionsForToken(token: string): OobSubscriptionRow[] {
     return this.ctx.read(({ client }) => decodeRows(subscriptionCodec, client.prepare(
-      'SELECT * FROM pending_oob WHERE token = ? ORDER BY created_at ASC',
+      'SELECT * FROM pending_oob WHERE token = ? ORDER BY created_at ASC, rowid ASC',
     ).all(token)))
   }
 
@@ -308,10 +308,10 @@ export class OobRelayRepo {
   pendingSubscriptions(runId?: string): OobSubscriptionRow[] {
     return this.ctx.read(({ client }) => decodeRows(subscriptionCodec, runId
       ? client.prepare(
-          "SELECT * FROM pending_oob WHERE status = 'pending' AND run_id = ? ORDER BY created_at ASC",
+          "SELECT * FROM pending_oob WHERE status = 'pending' AND run_id = ? ORDER BY created_at ASC, rowid ASC",
         ).all(runId)
       : client.prepare(
-          "SELECT * FROM pending_oob WHERE status = 'pending' ORDER BY created_at ASC",
+          "SELECT * FROM pending_oob WHERE status = 'pending' ORDER BY created_at ASC, rowid ASC",
         ).all()))
   }
 
@@ -372,25 +372,25 @@ export class OobRelayRepo {
 
   callbacksForToken(token: string, limit: number): OobCallbackRow[] {
     return this.ctx.read(({ client }) => decodeRows(callbackCodec, client.prepare(
-      'SELECT * FROM oob_callbacks WHERE token = ? ORDER BY received_at ASC LIMIT ?',
+      'SELECT * FROM oob_callbacks WHERE token = ? ORDER BY received_at ASC, rowid ASC LIMIT ?',
     ).all(token, limit)))
   }
 
   unclaimedCallbacksForToken(token: string, limit: number): OobCallbackRow[] {
     return this.ctx.read(({ client }) => decodeRows(callbackCodec, client.prepare(
-      'SELECT * FROM oob_callbacks WHERE token = ? AND claimed_by IS NULL ORDER BY received_at ASC LIMIT ?',
+      'SELECT * FROM oob_callbacks WHERE token = ? AND claimed_by IS NULL ORDER BY received_at ASC, rowid ASC LIMIT ?',
     ).all(token, limit)))
   }
 
   callbacksForCanary(canaryId: string, limit: number): OobCallbackRow[] {
     return this.ctx.read(({ client }) => decodeRows(callbackCodec, client.prepare(
-      'SELECT * FROM oob_callbacks WHERE canary_id = ? ORDER BY received_at ASC LIMIT ?',
+      'SELECT * FROM oob_callbacks WHERE canary_id = ? ORDER BY received_at ASC, rowid ASC LIMIT ?',
     ).all(canaryId, limit)))
   }
 
   callbacksForRun(runId: string, limit: number): OobCallbackRow[] {
     return this.ctx.read(({ client }) => decodeRows(callbackCodec, client.prepare(
-      'SELECT * FROM oob_callbacks WHERE run_id = ? ORDER BY received_at ASC LIMIT ?',
+      'SELECT * FROM oob_callbacks WHERE run_id = ? ORDER BY received_at ASC, rowid ASC LIMIT ?',
     ).all(runId, limit)))
   }
 

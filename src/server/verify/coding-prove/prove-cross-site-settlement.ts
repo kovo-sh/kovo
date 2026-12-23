@@ -53,6 +53,7 @@ import {
   type RoundState,
 } from './prove-round-state.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
+import type { KernelWitnessRelay } from '../inline/kernel-witness-relay.ts'
 import { evaluateBrowserCsrf } from '../../kernel/index.ts'
 
 /** The canonical route `kovo-run --prove browser_csrf` settles through this handler. */
@@ -162,9 +163,8 @@ export type CrossSiteClickjackingRoundRecord =
     }
 
 /** The host's judgement of one recording (the kernel's oracle / code / reason, relayed unchanged). */
-export interface CrossSiteJudgement {
+export type CrossSiteJudgement = KernelWitnessRelay & {
   readonly oracle: 'browser_csrf'
-  readonly confirmed: boolean
   readonly reasonCode: string
   readonly reason: string
 }
@@ -507,7 +507,9 @@ export function judgeCrossSiteCsrf(record: CrossSiteCsrfRecord): CrossSiteJudgem
   const verdict = verdicts.find(v => v.confirmed) ?? verdicts[0]!
   return {
     oracle: verdict.oracle,
-    confirmed: verdict.confirmed,
+    ...(verdict.confirmed
+      ? { confirmed: verdict.confirmed, witness: verdict }
+      : { confirmed: verdict.confirmed }),
     reasonCode: verdict.reasonCode,
     reason: verdict.reason,
   }
@@ -598,7 +600,8 @@ function settleCswshRound(
     return rejectedSettlement(path, code, `${verdict.reason}. ${CSWSH_HINT}`, stage)
   }
   count(`confirmed.${judged.mode}`)
-  return confirmedSettlement(true, path, verdict.reasonCode, {
+  const { socketHandle } = judged
+  return confirmedSettlement(verdict.witness, path, verdict.reasonCode, {
     oracle: stage,
     mode: judged.mode,
     vulnClass: 'cswsh',
@@ -609,6 +612,8 @@ function settleCswshRound(
       reason: verdict.reason,
     },
     exchangeIds: judged.readbackExchangeIds,
+    socketHandles: [socketHandle],
+    websocketEndpoint: { socketHandle, origin: judged.targetOrigin, path, wsUrl: judged.wsUrl },
   })
 }
 
@@ -666,7 +671,7 @@ async function settleSsoRound(
     )
   }
   count(`confirmed.${vulnClass}`)
-  return confirmedSettlement(true, path, judgement.reasonCode, {
+  return confirmedSettlement(judgement.witness, path, judgement.reasonCode, {
     oracle: stage,
     mode: vulnClass,
     vulnClass,
@@ -722,7 +727,7 @@ function settleClickjackingRound(
   }
   count('confirmed')
   const { record } = entry
-  return confirmedSettlement(judged.confirmed, path, judged.reasonCode, {
+  return confirmedSettlement(judged.witness, path, judged.reasonCode, {
     oracle: stage,
     mode: 'browser_clickjacking_framed',
     vulnClass: 'clickjacking',
@@ -767,7 +772,7 @@ function settleCsrfRound(
   }
   count('confirmed')
   const { record } = entry
-  return confirmedSettlement(judged.confirmed, path, judged.reasonCode, {
+  return confirmedSettlement(judged.witness, path, judged.reasonCode, {
     oracle: STAGE,
     mode: record.victim.crossSiteRequest.method === 'GET' ? 'top_level_get' : 'mutating',
     vulnClass: 'csrf',

@@ -117,7 +117,7 @@ export function settleAuthStateMachine(
       readbackShapeRejectFactsOf(code, state.exchanges, baseline, readback),
     )
   }
-  return confirmedSettlement(verdict.confirmed, resolvedPath, 'confirmed', {
+  return confirmedSettlement(verdict, resolvedPath, 'confirmed', {
     oracle: verdict.oracleId,
     mechanism: verdict.mechanism,
     vulnClass: 'auth_bypass',

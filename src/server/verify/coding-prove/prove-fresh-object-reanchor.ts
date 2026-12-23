@@ -32,7 +32,7 @@ import { queryPairsOfPathAndQuery } from './prove-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { isPathSafeSegment } from './prove-causal-arm-broker.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
-import { wireSwapMint } from './prove-handle-subst.ts'
+import { wireCarriesMint, wireSwapMint } from './prove-handle-subst.ts'
 import { roundMintApi } from './prove-host-mints.ts'
 import type { ProveCanaryFormat } from './prove-mint-formats.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
@@ -314,7 +314,8 @@ function adoptOn(
   const plaintexts = [...state.mints.values()].map(m => m.plaintext).filter(p => p.length > 0)
   const maskMinted = (t: string): string =>
     plaintexts.reduce((acc, p) => acc.split(p).join('\u0000'), t)
-  const ports = { maskMinted, onCounter: () => {} }
+  const carriesMint = (t: string): boolean => plaintexts.some(p => wireCarriesMint(t, p))
+  const ports = { maskMinted, carriesMint, onCounter: () => {} }
   try {
     return adoptRecordedValue(into, exchanges, ex.exchangeId, source.pointer, source.from, ports)
   } catch (err) {

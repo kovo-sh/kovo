@@ -41,6 +41,7 @@ import { CROSS_SITE_CDP_TAG } from './prove-explicit-binding-keys.ts'
 import type { CrossSitePageRecord, CrossSiteStateReadback } from './prove-cross-site-settlement.ts'
 import type { CrossSiteWindowBreach } from './prove-cross-site-window.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import type { KernelWitnessRelay } from '../inline/kernel-witness-relay.ts'
 import { evaluateBrowserCswsh } from '../../kernel/index.ts'
 
 /** The settlement's host-order readers, passed in (this module never imports the settlement at runtime). */
@@ -88,9 +89,8 @@ export function cswshRoundTraffic(
 }
 
 /** The kernel's oracle / code / reason for one recording, relayed unchanged. */
-export interface CrossSiteCswshJudgement {
+export type CrossSiteCswshJudgement = KernelWitnessRelay & {
   readonly oracle: 'browser_cswsh'
-  readonly confirmed: boolean
   readonly reasonCode: string
   readonly reason: string
 }
@@ -107,6 +107,8 @@ export type CrossSiteCswshOutcome =
       readonly judgement: CrossSiteCswshJudgement
       readonly mode: CswshEvidence['kind']
       readonly wsUrl: string
+      /** principal_b's judged socket (`SealedWebSocketSession.handle`): the host-attested identity of the endpoint. */
+      readonly socketHandle: SealedWsHandle
       readonly targetOrigin: string
       readonly canaryOrigin: string
       readonly readbackExchangeIds: readonly string[]
@@ -119,6 +121,14 @@ export function sealedCswshSession(
 ): SealedWebSocketSession {
   const sealed = sealCrossSiteWsSession(capture, canary)
   return { ...sealed, handle: sealed.handle as SealedWsHandle }
+}
+
+/** The http(s) origin (the kernel's own `wsHttpOrigin` reading) and path a `ws(s)` URL's handshake reaches, else `null`. */
+export function wsEndpointOf(
+  wsUrl: string,
+): { readonly origin: string; readonly path: string } | null {
+  const origin = wsHttpOrigin(wsUrl)
+  return origin === null ? null : { origin, path: new URL(wsUrl).pathname }
 }
 
 type Socket =
@@ -280,9 +290,17 @@ export function judgeCrossSiteCswsh(
         evidence: ev,
         roundTraffic,
       })
-      const { oracle, confirmed, reasonCode, reason } = verdict
-      const judged = { judgement: { oracle, confirmed, reasonCode, reason }, mode: candidate.kind }
-      if (confirmed) {
+      const { oracle, reasonCode, reason } = verdict
+      const judgement = {
+        oracle,
+        ...(verdict.confirmed
+          ? { confirmed: verdict.confirmed, witness: verdict }
+          : { confirmed: verdict.confirmed }),
+        reasonCode,
+        reason,
+      }
+      const judged = { judgement, mode: candidate.kind }
+      if (judgement.confirmed) {
         first = judged
         break
       }
@@ -295,6 +313,7 @@ export function judgeCrossSiteCswsh(
     judgement: first!.judgement,
     mode: first!.mode,
     wsUrl: owner.capture.wsUrl,
+    socketHandle: sealedCswshSession(owner.capture, null).handle,
     targetOrigin: ownerPage.targetOrigin,
     canaryOrigin: ownerPage.origin,
     readbackExchangeIds,

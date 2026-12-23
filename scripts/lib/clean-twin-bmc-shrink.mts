@@ -9,8 +9,9 @@
  *  - the kernel still confirms it.
  * Minimality is therefore relative to that one guard. Every candidate is deep-frozen before the family reads it, so
  * neither `isCleanTwin` nor `evaluate` can write to a trace that later candidates share structure with.
- * The measure strictly decreases, so the passes reach a fixed point. The final witness is replayed twice from fresh
- * kernels; two different verdicts throw.
+ * The measure strictly decreases, so the passes reach a fixed point: a pass resumes where its last drop landed instead of
+ * restarting, and the rounds repeat until one whole round drops nothing, so no early candidate is missed. The final
+ * witness is replayed twice from fresh kernels; two different verdicts throw.
  */
 import type { RawFactExchangeInput } from '../../src/server/kernel/fact-graph/types.ts'
 import type {
@@ -66,16 +67,36 @@ const canonicalId = (index: number): string => `x${index + 1}`
  * depth ceiling (`stableCanonicalJson`), and a trace is the harness's own finite plain data. Same bytes where both apply.
  */
 export function canonicalJsonOf(value: unknown): string {
+  return canonicalJson(value, canonicalJsonOf)
+}
+/** One level of the canonical JSON of `value`, each member rendered by `member`. */
+function canonicalJson(value: unknown, member: (v: unknown) => string): string {
   if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null'
-  if (Array.isArray(value)) return `[${value.map(canonicalJsonOf).join(',')}]`
+  if (Array.isArray(value)) return `[${value.map(member).join(',')}]`
   const members = Object.entries(value)
     .filter(([, v]) => v !== undefined)
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-  return `{${members.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJsonOf(v)}`).join(',')}}`
+  return `{${members.map(([k, v]) => `${JSON.stringify(k)}:${member(v)}`).join(',')}}`
+}
+/**
+ * `canonicalJsonOf` remembering every object it rendered. Sound over one shrink only: its candidates are never written to
+ * and share every part a pass did not rebuild, so a candidate costs its changed parts alone.
+ */
+function cachedCanonicalJson(): (value: unknown) => string {
+  const seen = new WeakMap<object, string>()
+  const render = (value: unknown): string => {
+    if (value === null || typeof value !== 'object') return canonicalJson(value, render)
+    const known = seen.get(value)
+    if (known !== undefined) return known
+    const text = canonicalJson(value, render)
+    seen.set(value, text)
+    return text
+  }
+  return render
 }
 
-/** `[exchanges, arms, headers + cookies, non-canonical ids, non-canonical statuses, body bytes, canonical JSON]`. */
-type Measure = readonly [...(readonly number[]), string]
+/** `[exchanges, arms, headers + cookies, non-canonical ids, non-canonical statuses, body bytes]`; ties: canonical JSON. */
+type Measure = readonly number[]
 function measureOf(t: BoundedTrace): Measure {
   let [headers, ids, statuses, bytes] = [0, 0, 0, 0]
   for (const [i, ex] of t.exchanges.entries()) {
@@ -86,15 +107,7 @@ function measureOf(t: BoundedTrace): Measure {
     statuses += Math.max(0, statusFamily(ex.status).indexOf(ex.status ?? 0))
     for (const plane of BODY_PLANES) bytes += Buffer.byteLength(ex[plane] ?? '')
   }
-  const arms = Object.keys(t.arms).length
-  return [t.exchanges.length, arms, headers, ids, statuses, bytes, canonicalJsonOf(t)]
-}
-function smaller(a: Measure, b: Measure): boolean {
-  for (const [i, x] of a.entries()) {
-    const y = b[i]!
-    if (x !== y) return x < y
-  }
-  return false
+  return [t.exchanges.length, Object.keys(t.arms).length, headers, ids, statuses, bytes]
 }
 
 const withExchange = <F extends BmcFamilyFact>(
@@ -246,9 +259,10 @@ export function shrinkBmcWitness<TFact extends BmcFamilyFact>(
 ): BmcShrunkWitness<TFact> {
   const owed = spec.isCleanTwin(deepFreeze(initial))
   if (!owed.mustReject) throw new Error(`bmc shrink: ${spec.id}: not a confirming clean twin`)
+  const jsonOf = cachedCanonicalJson()
   const memo = new Map<string, boolean>()
   const holds = (t: BoundedTrace<TFact>): boolean => {
-    const key = canonicalJsonOf(t)
+    const key = jsonOf(t)
     const known = memo.get(key)
     if (known !== undefined) return known
     const e = spec.isCleanTwin(deepFreeze(t))
@@ -258,19 +272,27 @@ export function shrinkBmcWitness<TFact extends BmcFamilyFact>(
   }
   if (!holds(initial)) throw new Error(`bmc shrink: ${spec.id}: not a confirming clean twin`)
   let cur = initial
-  /** The first smaller candidate of `pass` that still holds, or `null` at the pass's fixed point. */
-  const step = (pass: Pass): BoundedTrace<TFact> | null => {
-    const size = measureOf(cur)
-    for (const cand of pass(cur)) if (smaller(measureOf(cand), size) && holds(cand)) return cand
+  let size = measureOf(cur)
+  const smaller = (cand: BoundedTrace<TFact>, measure: Measure): boolean => {
+    for (const [i, x] of measure.entries()) if (x !== size[i]) return x < size[i]!
+    return jsonOf(cand) < jsonOf(cur)
+  }
+  /** Take the first candidate of `pass`, from index `from` on, that is smaller and still holds; its index (else `null`). */
+  const step = (pass: Pass, from: number): number | null => {
+    let index = -1
+    for (const cand of pass(cur)) {
+      if (++index < from) continue
+      const measure = measureOf(cand)
+      if (!smaller(cand, measure) || !holds(cand)) continue
+      ;[cur, size] = [cand, measure]
+      return index
+    }
     return null
   }
   for (let progress = true; progress;) {
     progress = false
     for (const pass of PASSES)
-      for (let next = step(pass); next !== null; next = step(pass)) {
-        cur = next
-        progress = true
-      }
+      for (let at = step(pass, 0); at !== null; at = step(pass, at)) progress = true
   }
   const expectedCleanTwin = spec.isCleanTwin(cur)
   const [verdict, replay] = [spec.evaluate(cur), spec.evaluate(cur)]

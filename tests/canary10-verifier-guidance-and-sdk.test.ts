@@ -68,6 +68,7 @@ describe('adoptRecordedValue on a server-rendered response', () => {
       () =>
         adoptRecordedValue(newProveRoundBindings(), [page], page.exchangeId, '/id', undefined, {
           maskMinted: t => t,
+          carriesMint: () => false,
           onCounter: () => {},
         }),
       (e: Error) => ((message = e.message), true),

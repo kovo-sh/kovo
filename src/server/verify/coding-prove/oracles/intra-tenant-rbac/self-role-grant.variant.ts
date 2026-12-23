@@ -715,7 +715,7 @@ async function settleSelfGrantSlots(
     const code = machineCode('self_role_grant_rejected', settled.rejectedBy)
     return rejectedSettlement(pathTemplate, code, settled.reason, code)
   }
-  return confirmedSettlement(settled.confirmed, pathTemplate, settled.reason, {
+  return confirmedSettlement(settled.witness, pathTemplate, settled.reason, {
     oracle: 'self_role_grant',
     principal: probe.actorPersona,
     gate: deniedBefore.path,

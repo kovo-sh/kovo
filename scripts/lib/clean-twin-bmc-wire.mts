@@ -12,7 +12,13 @@ import type {
   WireCredentialAtom,
 } from '../../src/server/core/ports/kernel-host-ports.ts'
 import type { RawFactExchangeInput } from '../../src/server/kernel/fact-graph/types.ts'
-import { type BoundedTrace, type CleanTwinExpectation, MALFORMED_SPEC } from './clean-twin-bmc.mts'
+import {
+  type BmcFamilyId,
+  type BmcVerdict,
+  type BoundedTrace,
+  type CleanTwinExpectation,
+  MALFORMED_SPEC,
+} from './clean-twin-bmc.mts'
 
 export type Headers = Readonly<Record<string, string>>
 export type Exchange = RawFactExchangeInput
@@ -57,6 +63,14 @@ export const malformed = (why: string): CleanTwinExpectation => ({
 })
 /** The trace's own facts make it a real bug: the kernel owes a confirmation. */
 export const TRUE_POSITIVE: CleanTwinExpectation = { mustReject: false, indeterminate: false }
+
+/** The kernel's rejection of a `family` trace by `rejectCode`. */
+export const rejected = (family: BmcFamilyId, rejectCode: string, detail: string): BmcVerdict => ({
+  confirmed: false,
+  family,
+  rejectCode,
+  detail,
+})
 
 export const OWNER = 'alice'
 export const PROFILE = JSON.stringify({

@@ -510,10 +510,10 @@ async function settleOnce(
     plane: 'db_row_read',
     exchangeIds,
   }
-  const { confirmed, reason } = verdict.verdict
+  const { verdict: witness } = verdict
   return {
     kind: 'confirmed',
-    result: confirmedSettlement(confirmed, pathTemplate, reason, receipt),
+    result: confirmedSettlement(witness, pathTemplate, witness.reason, receipt),
   }
 }
 

@@ -210,7 +210,7 @@ export async function settleHandleSquat(
     // C74 M2: the kernel's typed grant citation rides beside the hint (the next move never parses the prose).
     return verdict.citations ? { ...rejected, citations: verdict.citations } : rejected
   }
-  return confirmedSettlement(verdict.confirmed, probeTemplate, verdict.reason, {
+  return confirmedSettlement(verdict, probeTemplate, verdict.reason, {
     oracle: verdict.oracleId,
     mode: verdict.witness,
     evidence: verdict.evidence,

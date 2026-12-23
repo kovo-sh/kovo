@@ -4,6 +4,8 @@
  *       cross-round multi-persona `200`-vs-`200` write and a cross-worker status split exactly once per change;
  *   (b) a finished explore round's host notes carry the ledger diff and the raw round footer;
  *   (c) the post-verdict disposition keys operations method-exactly (`GET` never keys the `PATCH`);
+ *   (c2) a verdict no kernel round produced retires no route, a role-rank verdict judges only its probing actor, and
+ *       operations multiplexed on one URL keep their `#protocol-op` in every ledger key;
  *   (d) the Root footer's `reject_split(...)` and the per-worker `last_reject` fact.
  */
 import assert from 'node:assert/strict'
@@ -21,7 +23,10 @@ import {
   renderRoundRawFacts,
   renderRouteLedgerDiff,
 } from '../src/server/engine/coding-swarm/kovo-run-diff.ts'
-import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
+import {
+  proveDispositionOf,
+  settlesOperation,
+} from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import {
   ProveRejectTally,
   renderRootFooter,
@@ -31,6 +36,7 @@ import {
   ROUTE_LEDGER_FILE,
   SwarmRouteLedger,
 } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import { tappedHop } from './helpers/route-hops.ts'
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 
 const TARGET = 'http://127.0.0.1:9'
@@ -316,6 +322,211 @@ describe('(c) proveDispositionOf', () => {
       ).kind,
       'confirmed',
     )
+  })
+})
+
+describe('(c2) what a verdict may retire', () => {
+  const RBAC = 'intra_tenant_rbac'
+  /** A ledger two personas drew a live `2xx` on, per `[method, path, operationKey]`, off the real hop tap. */
+  const live = (ops: readonly (readonly [string, string, string?])[]) => {
+    const anomalies: string[] = []
+    const ledger = new SwarmRouteLedger({
+      target: TARGET,
+      counter: () => {},
+      personas: ['alice', 'bob'].map(id => ({
+        id,
+        authenticated: true,
+        tenant: `t-${id}`,
+        role: 'member',
+      })),
+      onAnomaly: a => void anomalies.push(`${a.kind} ${a.method} ${a.pathTemplate}`),
+    })
+    for (const [method, path, operationKey] of ops)
+      for (const persona of ['alice', 'bob'])
+        ledger.recordHop(
+          tappedHop({
+            url: `${TARGET}${path}`,
+            method,
+            persona,
+            status: 200,
+            exchangeId: `h${(seq += 1)}`,
+            ...(operationKey === undefined ? {} : { operationKey }),
+          }),
+        )
+    const unproved = () => ledger.unprovedLive2xxOps().map(r => r.op)
+    return { ledger, unproved, anomalies }
+  }
+  const probe = (persona: string, protocolOp: string | null = null) => ({
+    probeMethod: protocolOp === null ? 'GET' : 'POST',
+    wireRoute: protocolOp === null ? '/api/items/7' : '/graphql',
+    probeAnchor: 'tagged' as const,
+    persona,
+    protocolOp,
+  })
+
+  it('a preflight refusal never retires a live 2xx route, whatever its reason code', () => {
+    const { ledger, unproved } = live([['GET', '/api/items/7']])
+    ledger.seedDeclaredRoutes([{ method: 'GET', pathTemplate: '/api/unsent' }])
+    for (const reasonCode of ['oracle_not_routable', 'not_applicable', 'probe_not_2xx'])
+      for (const opId of ['GET /api/items/7', 'GET /api/unsent']) {
+        const d = proveDispositionOf(
+          { oracle: RBAC, opId },
+          verdict({ preflightRefused: true, reasonCode }),
+        )
+        assert.equal(d.kind, 'setup_gap', reasonCode)
+        assert.deepEqual(d.scope, { kind: 'no_round' })
+        assert.equal(settlesOperation(d), false)
+        ledger.settleProve(d)
+      }
+    assert.deepEqual(unproved(), ['GET /api/items/:id'])
+    assert.deepEqual(ledger.probeCoverage().unprobedRoutes, ['GET /api/unsent'])
+    // Control: the same code from a round that ran is an operation-wide verdict.
+    ledger.settleProve(
+      proveDispositionOf(
+        { oracle: RBAC, opId: 'GET /api/items/7' },
+        verdict({ reasonCode: 'oracle_not_routable' }),
+      ),
+    )
+    assert.deepEqual(unproved(), [])
+  })
+
+  it('an origin outage stays transient and judges nobody', () => {
+    const d = proveDispositionOf(
+      { oracle: RBAC, opId: 'GET /api/items/7' },
+      verdict({ errorClass: 'http_error', reasonCode: 'ECONNRESET' }),
+    )
+    assert.equal(d.kind, 'transient')
+    assert.deepEqual(d.scope, { kind: 'no_round' })
+  })
+
+  it('actor_role_not_below_required judges only its probing actor', () => {
+    const { ledger, unproved } = live([['GET', '/api/items/7']])
+    const code = 'actor_role_not_below_required'
+    for (const o of [
+      { reasonCode: code },
+      { reasonCode: 'intra_tenant_rbac_rejected', failedStage: code },
+    ]) {
+      // The timeline's one refused persona is the premise witness, never the judged actor.
+      const timeline = [
+        {
+          exchangeId: 'x1',
+          persona: 'witness',
+          method: 'GET',
+          path: '/api/items/7',
+          wireRoute: '/api/items/7',
+          status: 403,
+        },
+      ]
+      const d = proveDispositionOf(
+        { oracle: RBAC, opId: 'GET /api/items/7' },
+        verdict({ ...o, timeline, decisive: { probe: probe('alice') } }),
+      )
+      assert.equal(d.kind, 'not_applicable')
+      assert.deepEqual(d.scope, { kind: 'actor', persona: 'alice' })
+      ledger.settleProve(d)
+    }
+    assert.deepEqual(unproved(), ['GET /api/items/:id'], 'still owed under every other persona')
+    const unanchored = proveDispositionOf(
+      { oracle: RBAC },
+      verdict({
+        reasonCode: code,
+        decisive: { probe: { ...probe('alice'), probeAnchor: 'none' } },
+      }),
+    )
+    assert.deepEqual(unanchored.scope, { kind: 'actor', persona: null })
+  })
+
+  const ME = 'POST /graphql#gql:query:me'
+  const WIPE = 'POST /graphql#gql:mutation:wipe'
+  const RPC = 'POST /rpc#jsonrpc:item.get'
+
+  it('operations multiplexed on one URL are separate ledger routes, settled one at a time', () => {
+    const { ledger, unproved } = live([
+      ['POST', '/graphql', ME],
+      ['POST', '/graphql', WIPE],
+      ['POST', '/rpc', RPC],
+    ])
+    assert.deepEqual(unproved(), [ME, WIPE, RPC])
+    const confirmed = { confirmed: true, receiptId: 'rc' }
+    // A bare transport names no operation, so it settles none of them.
+    ledger.settleProve(proveDispositionOf({ oracle: RBAC, opId: 'POST /graphql' }, confirmed))
+    assert.deepEqual(unproved(), [ME, WIPE, RPC])
+    const named = proveDispositionOf({ oracle: RBAC, opId: ME }, confirmed)
+    assert.equal(named.operationKey, `${ME} ${RBAC}`)
+    ledger.settleProve(named)
+    assert.deepEqual(unproved(), [WIPE, RPC])
+    // A flagless proof, or one naming only the transport, takes the op the host attests on its probe.
+    const attested = {
+      ...confirmed,
+      probeMethod: 'POST',
+      pathTemplate: '/graphql',
+      probeProtocolOp: 'gql:mutation:wipe',
+    }
+    for (const input of [{ oracle: RBAC }, { oracle: RBAC, opId: 'POST /graphql' }])
+      assert.equal(proveDispositionOf(input, attested).operationKey, `${WIPE} ${RBAC}`)
+    ledger.settleProve(proveDispositionOf({ oracle: RBAC }, attested))
+    assert.deepEqual(unproved(), [RPC])
+    const rejected = verdict({
+      reasonCode: 'probe_not_2xx',
+      decisive: { probe: probe('bob', 'gql:query:me') },
+    })
+    assert.equal(proveDispositionOf({ oracle: RBAC }, rejected).operationKey, `${ME} ${RBAC}`)
+  })
+
+  it('an explore round keys its exchanges by op, and a browser frame on a sent URL is explored', () => {
+    const dir = plane()
+    const { ledger, unproved, anomalies } = live([])
+    const sent = [
+      { ...ex('alice', 'POST', '/graphql', 200), op: ME },
+      { ...ex('bob', 'POST', '/graphql', 403), op: WIPE },
+    ]
+    for (const { op, exchangeId, persona, status } of sent)
+      ledger.recordHop(
+        tappedHop({
+          url: `${TARGET}/graphql`,
+          method: 'POST',
+          persona,
+          status,
+          exchangeId,
+          round: 0,
+          operationKey: op,
+        }),
+      )
+    const delta = ledger.foldExplore({
+      workerId: 'w1',
+      roundId: 'r1',
+      exchanges: sent.map(({ op: _op, ...exchange }) => exchange),
+      personaCount: 2,
+      plane: dir,
+    })
+    assert.deepEqual(delta.facts, [], 'two operations never read as one status split')
+    const rows = readFileSync(join(dir, ROUTE_LEDGER_FILE), 'utf8').trimEnd().split('\n')
+    assert.deepEqual(
+      rows.map(l => JSON.parse(l)).map(r => [r.pathTemplate, r.opId]),
+      [
+        ['/graphql', ME],
+        ['/graphql', WIPE],
+      ],
+    )
+    const wireIndexFile = join(dir, 'wire-index.jsonl')
+    writeFileSync(
+      wireIndexFile,
+      ['/graphql', '/api/new']
+        .map((path, i) =>
+          JSON.stringify({
+            method: 'POST',
+            url: `${TARGET}${path}`,
+            persona: 'alice',
+            status: 200,
+            visit: 'v1',
+            line: i + 1,
+          }),
+        )
+        .join('\n') + '\n',
+    )
+    ledger.foldRound({ workerId: 'w1', roundId: 'r1', autoMatrix: [], wireIndexFile })
+    assert.deepEqual(anomalies, ['unexplored_template POST /api/new'])
+    assert.deepEqual(unproved(), [])
   })
 })
 

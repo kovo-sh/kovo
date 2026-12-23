@@ -449,7 +449,7 @@ export abstract class ProjectsRepositoryCore {
     }
     const rows = this.session.client
       .prepare(
-        'SELECT id FROM projects WHERE workspace_id = ? AND tenant_id = ? ORDER BY created_at DESC',
+        'SELECT id FROM projects WHERE workspace_id = ? AND tenant_id = ? ORDER BY created_at DESC, rowid DESC',
       )
       .all(this.session.workspace.id, normalized) as Array<{ id: string }>
     return rows.map(r => this.project(r.id))

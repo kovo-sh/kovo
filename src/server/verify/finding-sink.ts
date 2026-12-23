@@ -23,6 +23,7 @@ import {
 } from '../../domain.ts'
 import type { DeclarativeReplaySpec } from '../../replay-spec.ts'
 import { normalizeEndpointTemplate, normalizeOrigin } from '../core/dedup/finding-fingerprint.ts'
+import type { HostRuntime } from '../core/fx/host-runtime.ts'
 import { canonicalMethod } from '../core/http/method-semantics.ts'
 import {
   mintOperationKey,
@@ -160,6 +161,8 @@ export interface FindingSinkObservers {
 }
 
 interface FindingSinkDeps {
+  /** The run's wall clock: stamps the confirm's durable records. */
+  readonly runtime: Pick<HostRuntime, 'wallNow'>
   readonly storage: FindingSinkStorage
   readonly run: Run
   readonly assignment: Assignment
@@ -449,7 +452,7 @@ function acyclicParentFindingIds(
 
 /** Build the run-bound sink every confirmer persists through (one per live seam / `--no-llm` sweep). */
 export function createFindingSink(deps: FindingSinkDeps): FindingSink {
-  const { storage, run, assignment, secrets, observers } = deps
+  const { runtime, storage, run, assignment, secrets, observers } = deps
   let confirmedPersisted = 0
   const count = (ref: ConfirmedFindingRef): void => {
     if (!ref.created) return
@@ -516,7 +519,7 @@ export function createFindingSink(deps: FindingSinkDeps): FindingSink {
       secrets,
     )
     const receiptSha256 = sha256Hex(JSON.stringify(outcome.receipt))
-    const confirmedAt = Date.now()
+    const confirmedAt = runtime.wallNow()
     const proof: AgentScriptProofRecord = {
       replaySpecId: '',
       findingId,

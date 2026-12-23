@@ -51,7 +51,11 @@ const ex = (over: Partial<RecordedProveExchange>): RecordedProveExchange => ({
 const jsonEx = (json: unknown): RecordedProveExchange =>
   ex({ responseBody: JSON.stringify(json), responseJson: json })
 
-const ports: ProveAdoptPorts = { maskMinted: mask, onCounter: () => {} }
+const ports: ProveAdoptPorts = {
+  maskMinted: mask,
+  carriesMint: t => t.includes(MINTED),
+  onCounter: () => {},
+}
 
 /** The `adopt_unusable_response` message a read raises (fails the test when it adopts instead). */
 function missOf(source: RecordedProveExchange, pointer: string, options?: unknown): string {

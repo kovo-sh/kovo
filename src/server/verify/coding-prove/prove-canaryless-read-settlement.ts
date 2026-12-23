@@ -240,7 +240,7 @@ async function settleReadSpec(
     exchangeIds: citedArmsOf(request),
   }
   const confirmed = confirmedSettlement(
-    result.verdict.confirmed,
+    result.verdict,
     pathTemplate,
     result.verdict.reason,
     receipt,

@@ -18,6 +18,7 @@ import {
   extractSelectorValues,
   type ProtocolRequestInput,
 } from '../../protocol/operation-ir.ts'
+import { splitOperationSuffix } from '../../protocol/operation-key.ts'
 import {
   baselineIdIneligibility,
   baselineIdKeyKind,
@@ -50,6 +51,10 @@ const protocolRequestOf = (ex: DecodableRequest): ProtocolRequestInput => ({
 /** The shared protocol decoder's view of a recorded exchange (`next-action` / GraphQL / tRPC / REST). */
 export const decodedRequestOf = (ex: DecodableRequest) =>
   decodeProtocolRequest(protocolRequestOf(ex))
+
+/** The protocol operation a recorded exchange decodes to (`gql:query:x`), `null` for a plain REST request. */
+export const protocolOpOf = (ex: DecodableRequest): string | null =>
+  splitOperationSuffix(decodedRequestOf(ex).operationKey).opId || null
 
 /** URI-decoded path segments (a malformed escape keeps its raw segment). */
 export const pathSegmentsOf = (path: string): string[] =>

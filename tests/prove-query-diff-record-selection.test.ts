@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
+import type { AlgebraicEvalRound } from '../src/server/kernel/causal/adapters/algebraic-eval-adapter.ts'
 import type { BooleanOperandsMintRecord } from '../src/server/verify/coding-prove/prove-byte-parity.ts'
 import { resolveQueryDifferentialArms } from '../src/server/verify/coding-prove/prove-query-diff-arms.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -14,6 +15,8 @@ import {
   rejectedSettlement,
   relayCustodyOutcome,
 } from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
+import { dispatchNonAuthzCustody } from '../src/server/verify/inline/non-authz-dispatch.ts'
+import { buildAlgebraicRound } from './helpers/algebraic-eval-round-kit.ts'
 
 const ex = (over: Partial<RecordedProveExchange>): RecordedProveExchange => ({
   exchangeId: 'x',
@@ -179,16 +182,21 @@ describe('coding-prove settlement relay primitive', () => {
     )
     assert.equal(prose.reasonCode, 'custody_oracle_rejected')
     assert.equal(prose.confirmed === false && prose.hint, 'fix')
-    const ok = relayCustodyOutcome({ ...out, confirmed: true }, '/p', { vulnClass: 'ssti' })
+    const confirmed = dispatchNonAuthzCustody({
+      family: 'compute_expr',
+      input: buildAlgebraicRound().round as AlgebraicEvalRound,
+    })
+    assert.ok(confirmed.confirmed, confirmed.reason)
+    const ok = relayCustodyOutcome(confirmed, '/p', { vulnClass: 'ssti' })
     assert.deepEqual(
       ok,
-      confirmedSettlement(true, '/p', 'no_eval_delta', {
-        oracle: 'compute_expr',
+      confirmedSettlement(confirmed.witness, '/p', 'confirmed', {
+        oracle: 'algebraic_eval',
         vulnClass: 'ssti',
       }),
     )
     assert.equal(
-      confirmedSettlement(true, undefined, 'Prose reason.', {}).reasonCode,
+      confirmedSettlement(confirmed.witness, undefined, 'Prose reason.', {}).reasonCode,
       'kernel_confirmed',
     )
   })

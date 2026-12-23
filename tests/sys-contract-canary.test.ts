@@ -416,8 +416,8 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '120ad6b9ea7ad0e14e9d1768e3dcf2dd1558fbfb61adc1715c0b6ae10fa5524f',
-    child_verify: '915440389af98c25214ac65afac9a592d6695ef71dfec02886ff38320cec28d2',
+    root: 'a4e9bb0705bd91c2ffdf358814aae1cabae9b0f21d38fad2fb49af5a7e58f50f',
+    child_verify: '3d40dd799055fe4083511a29b1bdfe5c9d869821eb03c5c8acac518a3d0d22d1',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -1921,6 +1921,7 @@ test('Check 22: adoptRecordedValue refuses a derived slug embedding a mint and n
   const adopt = (pointer: string) =>
     adoptRecordedValue(state.bindings, [created], 'create', pointer, undefined, {
       maskMinted: t => scrubMintedSecretsFromBody(t, state),
+      carriesMint: t => t.includes(plaintext),
       onCounter: () => {},
     })
   assert.throws(

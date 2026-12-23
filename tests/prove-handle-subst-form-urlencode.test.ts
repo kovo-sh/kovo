@@ -3,6 +3,7 @@
  * handle: a tab- or space-delimited template plaintext stays one form field value, so the body decodes as `form:*`
  * leaves (never `opaque`) and challenge rounds share the control's slot path. JSON bodies keep JSON escaping.
  */
+import { asRawCallerHeaders } from '../src/server/core/http/header-planes.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
@@ -55,7 +56,7 @@ test('resolveProveWire threads the hop content-type into body substitution', () 
   const mints = new Map([[h, { handle: h, kind: 'chainValue' as const, plaintext: 'p q' }]])
   const resolved = resolveProveWire('http://127.0.0.1', mints, {
     url: '/submit',
-    headers: { 'content-type': FORM },
+    headers: asRawCallerHeaders({ 'content-type': FORM }),
     wireBody: undefined,
     body: `q=${h}`,
   })

@@ -92,6 +92,7 @@ import {
 } from './preflight-target-health.ts'
 import {
   disposeRunForksThenDrain,
+  runForkSourceOf,
   runForkUniverseBinding,
   startRunForkPrewarm,
 } from './run-fork-prewarm.ts'
@@ -329,7 +330,8 @@ export function openRunSession(
     labRunner?.oobPeerTopologyFor(run.id) !== undefined,
     primaryOrigin,
   )
-  const forkUniverse = runForkUniverseBinding(labRunner, run.id, forkScope)
+  const forkSource = runForkSourceOf(graph.config.forkSource, labRunner ?? null)
+  const forkUniverse = runForkUniverseBinding(forkSource, run.id, forkScope)
   // W0-C: the run's signing key + lab physical sensors (lab / attach + a bound ext host only; else typed absence).
   const labSensors = bindRunLabSensors(graph, labRunner, {
     runId: run.id,
@@ -521,7 +523,7 @@ export function openRunSession(
         adjudicator: { kind: 'unavailable', reason: 'session_disposed' },
       })
       if (closing !== null) await closing
-      return disposeRunForksThenDrain(labRunner, run.id, () => graph.scope.drainAndDispose())
+      return disposeRunForksThenDrain(forkSource, run.id, () => graph.scope.drainAndDispose())
     },
   }
   return session
@@ -601,6 +603,7 @@ export async function runRunSession<R>(
       forkUniverse: session.forkUniverse,
       sourceKind: source.kind,
       runSignal: AbortSignal.any([graph.signal, session.prewarmSignal]),
+      now: graph.runtime.monotonicNow,
       event: (kind, message, detail) => graph.storage.event(run.id, kind, message, detail),
     })
     return await source.drive(session)
