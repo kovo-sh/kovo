@@ -82,7 +82,10 @@ export function recordingForkUniverse(universe: ProveForkUniversePort): ProveFor
           else record({ kind: 'fork_unavailable', reason: out.reason })
           return out
         } catch (err) {
-          record({ kind: 'fork_unavailable', reason: `checkout failed: ${err instanceof Error ? err.message : String(err)}` })
+          record({
+            kind: 'fork_unavailable',
+            reason: `checkout failed: ${err instanceof Error ? err.message : String(err)}`,
+          })
           throw err
         }
       },
@@ -96,7 +99,8 @@ export function recordingForkUniverse(universe: ProveForkUniversePort): ProveFor
  * (`engine_unforkable`, a failed launch, ...) and is `fork_available` until a checkout answers otherwise.
  */
 export function forkFactOf(universe: ProveForkUniversePort | undefined): RefusedWriteForkFact {
-  if (universe === undefined) return { kind: 'fork_unavailable', reason: 'seam_fork_universe_undeclared' }
+  if (universe === undefined)
+    return { kind: 'fork_unavailable', reason: 'seam_fork_universe_undeclared' }
   if (universe.kind === 'unavailable') return { kind: 'fork_unavailable', reason: universe.reason }
   return latestCheckout.get(universe) ?? { kind: 'fork_available' }
 }
