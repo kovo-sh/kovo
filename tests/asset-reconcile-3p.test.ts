@@ -143,7 +143,7 @@ test('reconcileAssetClassification reports changed:true with prev/next and is id
   assert.deepEqual(missing, { changed: false, reason: 'not_found' })
 }))
 
-test('discovery-classified asset flipping true -> false (mis-flagged hosting proxy) becomes first-party and can be auto-admitted', withStore(store => {
+test('discovery-classified asset flipping true -> false (CNAME moved back onto the apex) becomes first-party and can be auto-admitted', withStore(store => {
   const { projectId, runId } = setup(store, true)
   const origin = `https://app.${APEX}`
   // Approve the seed so it anchors Phase-0 auto-admission of `*.acme.example`.
@@ -154,14 +154,14 @@ test('discovery-classified asset flipping true -> false (mis-flagged hosting pro
     consent: true, saveProject: false, capabilityTier: 1, approvalPolicy: 'auto_review', approvedPersonaIds: [],
     budgetUsd: 5, budgetRequests: 0, maxRpsPerOrigin: 3,
   })
-  // Stale verdict: an older classifier treated a PaaS hosting CNAME as third-party.
-  store.suggestCandidateHost(store.run(runId), origin, 'phase0_ct_discovery', true, thirdPartyDns('cname.vercel-dns-016.com'))
+  // Stale verdict: an earlier resolution saw a cross-apex CNAME (fails closed as third-party).
+  store.suggestCandidateHost(store.run(runId), origin, 'phase0_ct_discovery', true, thirdPartyDns('cname.hosting-saas.example.net'))
   assert.equal(assetRow(store, projectId, origin).thirdParty, true)
   assert.equal(store.run(runId).candidates.find(c => c.origin === origin)?.thirdParty, true)
 
   const approvedOrigins = new Set([SEED])
   const applied = applyDiscoveredSubdomainsToRun(store, runId, {
-    discovered: [discovered(`app.${APEX}`, false, 'cname.vercel-dns-016.com')],
+    discovered: [discovered(`app.${APEX}`, false, `edge.${APEX}`)],
     queriedApexes: [APEX], skippedOrigins: [], warnings: [],
   }, approvedOrigins)
 

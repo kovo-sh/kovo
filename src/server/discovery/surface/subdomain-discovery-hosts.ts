@@ -7,49 +7,6 @@ import {
 } from '../../public-suffix.ts'
 import type { ThirdPartyCnameClassification } from './subdomain-discovery-types.ts'
 
-/**
- * Pure CDN / edge proxy and first-party PaaS hosting apexes where organizations host
- * their own first-party application code behind a custom subdomain CNAME.
- * Any OTHER external CNAME apex (known or unknown/unlisted SaaS) is automatically
- * flagged as third-party via PSL apex ownership comparison.
- */
-const FIRST_PARTY_HOSTING_PROXY_APEXES: Readonly<Record<string, true>> = {
-  // Pure CDN / edge / DNS traffic managers
-  'cloudfront.net': true,
-  'cloudflare.net': true,
-  'fastly.net': true,
-  'fastlylb.net': true,
-  'akamai.net': true,
-  'akamaiedge.net': true,
-  'akamaized.net': true,
-  'edgekey.net': true,
-  'edgesuite.net': true,
-  'azureedge.net': true,
-  'azurefd.net': true,
-  'trafficmanager.net': true,
-  'b-cdn.net': true,
-  // First-party PaaS / cloud compute hosting endpoints
-  'vercel-dns.com': true,
-  'vercel.app': true,
-  'netlify.app': true,
-  'netlify.com': true,
-  'onrender.com': true,
-  'fly.dev': true,
-  'amazonaws.com': true,
-  'azurewebsites.net': true,
-  'azurestaticapps.net': true,
-  'run.app': true,
-  'appspot.com': true,
-  'web.app': true,
-  'firebaseapp.com': true,
-  'herokuapp.com': true,
-  'herokudns.com': true,
-  'pages.dev': true,
-  'workers.dev': true,
-  'railway.app': true,
-  'deno.dev': true,
-}
-
 const SKIPPED_LOCAL_SUFFIXES = [
   '.localhost',
   '.local',
@@ -220,49 +177,14 @@ export function isPublicDiscoverableOrigin(origin: string): boolean {
 }
 
 /**
- * First-party PaaS hosting apexes that the provider shards into numbered sibling apexes
- * (Vercel issues per-project CNAMEs such as `<hash>.vercel-dns-016.com`). Matched against
- * the CNAME's registrable apex in addition to the exact `FIRST_PARTY_HOSTING_PROXY_APEXES` table.
- */
-const NUMBERED_FIRST_PARTY_HOSTING_APEX_RE = /^vercel-dns(?:-\d+)?\.com$/i
-
-function isFirstPartyHostingApex(apex: string | null): boolean {
-  if (!apex) return false
-  return (
-    Object.hasOwn(FIRST_PARTY_HOSTING_PROXY_APEXES, apex) ||
-    NUMBERED_FIRST_PARTY_HOSTING_APEX_RE.test(apex)
-  )
-}
-
-function isFirstPartyHostingProxy(cnameHost: string, cnameIcannApex: string | null): boolean {
-  return (
-    isFirstPartyHostingApex(cnameIcannApex) || isFirstPartyHostingApex(registrableDomain(cnameHost))
-  )
-}
-
-/**
- * Clerk Frontend API proxy convention: Clerk production instances are served from exactly
- * `clerk.<registrable-apex>`. The record is frequently Cloudflare-proxied (flattened, so the
- * resolver sees no CNAME), so the hostname label is the only reliable DNS-layer signal.
- * Deliberately narrow: only the literal `clerk` label directly under the registrable apex
- * matches — generic auth labels (`login.`, `auth.`, `accounts.`) are never inferred.
- */
-function isClerkFrontendApiHost(host: string): boolean {
-  if (!host.startsWith('clerk.')) return false
-  const apex = registrableDomain(host)
-  return apex !== null && host === `clerk.${apex}`
-}
-
-/**
  * Universal CNAME Apex Ownership Check:
  * Walks the resolved CNAME chain and compares each CNAME target's PSL registrable apex
  * against `targetHost`'s PSL registrable apex. Whenever a CNAME points to a different
- * apex (outside pure CDN / edge / first-party PaaS hosting proxies), it is automatically
- * classified as external/third-party (`thirdParty: true`, `externalCname: true`) with
- * `matchedVendor` and `cnameApex` set to the resolved external apex.
+ * apex it is classified as external/third-party (`thirdParty: true`, `externalCname: true`)
+ * with `matchedVendor` and `cnameApex` set to the resolved external apex. There is no vendor
+ * allowlist: DNS alone cannot tell a customer app on a PaaS/CDN from a multi-tenant SaaS, so
+ * every cross-apex CNAME fails closed as third-party pending operator approval.
  */
-/** Vendor label surfaced for `clerk.<apex>` Frontend API proxies (third-party auth). */
-export const CLERK_FRONTEND_API_VENDOR = 'Clerk'
 
 export function classifyThirdPartyCname(
   cnames: readonly string[],
@@ -304,11 +226,6 @@ export function classifyThirdPartyCname(
       continue
     }
 
-    // Pure CDN / edge / first-party PaaS hosting proxy stays first-party.
-    if (isFirstPartyHostingProxy(target, cnameIcannApex)) {
-      continue
-    }
-
     // External CNAME apex mismatch -> classify as third-party with the resolved apex.
     return {
       thirdParty: true,
@@ -316,16 +233,6 @@ export function classifyThirdPartyCname(
       matchedVendor: effectiveApex,
       cnameApex: effectiveApex,
       cnameTarget: target,
-    }
-  }
-
-  if (normalizedTarget && isClerkFrontendApiHost(normalizedTarget)) {
-    return {
-      thirdParty: true,
-      externalCname: false,
-      matchedVendor: CLERK_FRONTEND_API_VENDOR,
-      cnameApex: firstCnameApex,
-      cnameTarget: firstCname,
     }
   }
 

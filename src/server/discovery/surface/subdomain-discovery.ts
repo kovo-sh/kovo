@@ -42,7 +42,6 @@ export { collapseSprawlCandidates } from './subdomain-discovery-candidates.ts'
 export {
   apexDomainOfHost,
   autoAdmitAnchorForOrigin,
-  CLERK_FRONTEND_API_VENDOR,
   classifyThirdPartyCname,
   extractDiscoverableApex,
   formatSubdomainOrigin,

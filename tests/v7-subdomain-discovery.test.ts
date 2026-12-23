@@ -10,7 +10,6 @@ import {
   apexDomainOfHost,
   applyDiscoveredSubdomainsToRun,
   classifyThirdPartyCname,
-  CLERK_FRONTEND_API_VENDOR,
   discoverSubdomainsForOrigins,
   extractDiscoverableApex,
   autoAdmitAnchorForOrigin,
@@ -93,18 +92,23 @@ test('crt.sh candidate pipeline normalizes wildcards, dedupes, filters invalid/f
   assert.equal(candidates.includes('acme.example'), false)
 })
 
-test('classifyThirdPartyCname flags cross-apex CNAMEs by apex mismatch while keeping first-party hosting/CDN CNAMEs first-party', () => {
+test('classifyThirdPartyCname fails closed: every cross-apex CNAME (PaaS/CDN included) is third-party', () => {
   // No vendor wordlist: any CNAME into a foreign registrable apex is third-party via apex ownership.
   const crossApex = classifyThirdPartyCname(['acme.example-saas.test'], 'help.acme.co.uk')
   assert.equal(crossApex.thirdParty, true)
   assert.equal(crossApex.externalCname, true)
   assert.equal(crossApex.matchedVendor, 'example-saas.test')
   assert.equal(crossApex.cnameTarget, 'acme.example-saas.test')
+  // Same-apex hops stay first-party.
   assert.equal(classifyThirdPartyCname(['lb.acme.co.uk'], 'help.acme.co.uk').thirdParty, false)
+  assert.equal(classifyThirdPartyCname([], 'api.acme.example').thirdParty, false)
+  assert.equal(classifyThirdPartyCname([]).thirdParty, false)
 
-  // First-party PaaS / CDN hosting CNAMEs must remain thirdParty: false
-  const firstPartyCnames = [
+  // PaaS / CDN hosting CNAMEs are no longer allowlisted: DNS cannot tell a customer app from a
+  // multi-tenant SaaS, so each one fails closed as third-party pending operator approval.
+  const hostingCnames = [
     'cname.vercel-dns.com',
+    '05a3dddf27bd1086.vercel-dns-016.com',
     'my-app.vercel.app',
     'd111111abcdef8.cloudfront.net',
     'acme-api.onrender.com',
@@ -116,72 +120,52 @@ test('classifyThirdPartyCname flags cross-apex CNAMEs by apex mismatch while kee
     'acme-portal.azurewebsites.net',
     'acme-svc-abc-uc.a.run.app',
   ]
-  for (const cname of firstPartyCnames) {
-    const res = classifyThirdPartyCname([cname])
-    assert.equal(res.thirdParty, false, `expected first-party PaaS/CDN ${cname} to stay thirdParty: false`)
-    assert.equal(res.matchedVendor, null)
-    assert.equal(res.cnameTarget, cname)
+  for (const cname of hostingCnames) {
+    const res = classifyThirdPartyCname([cname], 'api.acme.example')
+    assert.equal(res.thirdParty, true, `expected cross-apex ${cname} to fail closed as third-party`)
+    assert.equal(res.externalCname, true)
+    assert.equal(res.cnameTarget, cname.replace(/\.$/, ''))
   }
 })
 
-test('numbered Vercel per-project DNS apexes (*.vercel-dns-NNN.com) stay first-party; look-alike apexes do not', () => {
-  for (const cname of ['05a3dddf27bd1086.vercel-dns-016.com', 'cname.vercel-dns-017.com.', 'abc.vercel-dns.com']) {
-    const res = classifyThirdPartyCname([cname], 'api.dyad-like.example')
-    assert.equal(res.thirdParty, false, `expected Vercel ${cname} to stay first-party`)
-    assert.equal(res.matchedVendor, null)
-  }
-  for (const cname of ['x.vercel-dns-evil.com', 'x.myvercel-dns-016.com', 'x.vercel-dns-016.net']) {
-    assert.equal(classifyThirdPartyCname([cname], 'api.dyad-like.example').thirdParty, true, `${cname} is not Vercel`)
-  }
-})
-
-test('Clerk auth proxies classify third-party: *.clerk.services CNAMEs and Cloudflare-flattened clerk.<apex>', () => {
-  const services = classifyThirdPartyCname(['accounts.clerk.services'], 'accounts.dyad-like.example')
+test('auth-vendor hosts carry no label inference: cross-apex CNAMEs are third-party, CNAME-less clerk.<apex> is same-apex', () => {
+  const services = classifyThirdPartyCname(['accounts.clerk.services'], 'accounts.app-a.example')
   assert.equal(services.thirdParty, true)
   assert.equal(services.matchedVendor, 'clerk.services')
-  assert.equal(classifyThirdPartyCname(['frontend-api.clerk.services.'], 'clerk.dyad-like.example').thirdParty, true)
-  assert.equal(classifyThirdPartyCname(['x.clerk.accounts.dev'], 'auth.dyad-like.example').thirdParty, true)
-
-  // Proxied FAPI host: resolver sees no CNAME, the `clerk.<registrable apex>` label is the signal.
-  for (const host of ['clerk.dyad-like.example', 'clerk.acme.co.uk']) {
-    const res = classifyThirdPartyCname([], host)
-    assert.equal(res.thirdParty, true, `${host} is a Clerk Frontend API proxy`)
-    assert.equal(res.matchedVendor, CLERK_FRONTEND_API_VENDOR)
-    assert.equal(res.externalCname, false)
+  assert.equal(classifyThirdPartyCname(['frontend-api.clerk.services.'], 'clerk.app-a.example').thirdParty, true)
+  assert.equal(classifyThirdPartyCname(['x.clerk.accounts.dev'], 'auth.app-a.example').thirdParty, true)
+  // No hostname-label vendor heuristic: a flattened (CNAME-less) host is judged on DNS alone.
+  for (const host of ['clerk.app-a.example', 'login.app-a.example', 'clerk.api.app-a.example']) {
+    assert.equal(classifyThirdPartyCname([], host).thirdParty, false, `${host} has no cross-apex CNAME`)
   }
-
-  // Conservative: generic auth labels and nested `clerk.` labels are never inferred third-party.
-  for (const host of ['login.dyad-like.example', 'accounts.dyad-like.example', 'clerk.api.dyad-like.example', 'myclerk.dyad-like.example']) {
-    assert.equal(classifyThirdPartyCname([], host).thirdParty, false, `${host} must stay first-party`)
-  }
-  assert.equal(classifyThirdPartyCname([]).thirdParty, false)
 })
 
-test('discoverSubdomainsForOrigins tags numbered-Vercel apps first-party and Clerk proxies third-party', async () => {
-  const ctHosts = ['api', 'hub', 'clerk', 'accounts'].map(label => `${label}.dyad-like.example`)
+test('discoverSubdomainsForOrigins tags cross-apex PaaS and auth CNAMEs third-party and same-apex hosts first-party', async () => {
+  const ctHosts = ['api', 'hub', 'core', 'accounts'].map(label => `${label}.app-a.example`)
   const stubFetch: typeof fetch = async input =>
     String(input).includes('crt.sh')
       ? new Response(JSON.stringify([{ name_value: ctHosts.join('\n') }]), { status: 200 })
       : new Response('[]', { status: 200 })
   const dnsTable: Record<string, { cnames: string[]; addresses: string[] }> = {
-    'api.dyad-like.example': { cnames: ['05a3dddf27bd1086.vercel-dns-016.com'], addresses: ['216.198.79.1'] },
-    'hub.dyad-like.example': { cnames: ['9f1c2d3e4b5a6978.vercel-dns-017.com'], addresses: ['216.198.79.65'] },
-    'clerk.dyad-like.example': { cnames: [], addresses: ['104.18.1.1'] },
-    'accounts.dyad-like.example': { cnames: ['accounts.clerk.services'], addresses: ['104.18.2.2'] },
+    'api.app-a.example': { cnames: ['05a3dddf27bd1086.vercel-dns-016.com'], addresses: ['216.198.79.1'] },
+    'hub.app-a.example': { cnames: ['d111111abcdef8.cloudfront.net'], addresses: ['216.198.79.65'] },
+    'core.app-a.example': { cnames: ['lb.app-a.example'], addresses: ['104.18.1.1'] },
+    'accounts.app-a.example': { cnames: ['accounts.clerk.services'], addresses: ['104.18.2.2'] },
   }
   const stubDns: SubdomainDnsResolver = async host => dnsTable[host] ?? { cnames: [], addresses: [] }
-  const res = await discoverSubdomainsForOrigins(['https://dyad-like.example'], {
+  const res = await discoverSubdomainsForOrigins(['https://app-a.example'], {
     fetchImpl: stubFetch,
     dnsResolver: stubDns,
     retryDelayMs: 0,
   })
   const byHost = new Map(res.discovered.map(d => [d.hostname, d]))
-  assert.equal(byHost.get('api.dyad-like.example')?.thirdParty, false)
-  assert.equal(byHost.get('hub.dyad-like.example')?.thirdParty, false)
-  assert.equal(byHost.get('clerk.dyad-like.example')?.thirdParty, true)
-  assert.equal(byHost.get('clerk.dyad-like.example')?.thirdPartyVendor, CLERK_FRONTEND_API_VENDOR)
-  assert.equal(byHost.get('accounts.dyad-like.example')?.thirdParty, true)
-  assert.equal(byHost.get('accounts.dyad-like.example')?.thirdPartyVendor, 'clerk.services')
+  assert.equal(byHost.get('api.app-a.example')?.thirdParty, true)
+  assert.equal(byHost.get('api.app-a.example')?.thirdPartyVendor, 'vercel-dns-016.com')
+  assert.equal(byHost.get('hub.app-a.example')?.thirdParty, true)
+  assert.equal(byHost.get('hub.app-a.example')?.thirdPartyVendor, 'cloudfront.net')
+  assert.equal(byHost.get('core.app-a.example')?.thirdParty, false)
+  assert.equal(byHost.get('accounts.app-a.example')?.thirdParty, true)
+  assert.equal(byHost.get('accounts.app-a.example')?.thirdPartyVendor, 'clerk.services')
 })
 
 test('discoverSubdomainsForOrigins degrades gracefully on crt.sh 429/5xx and resolves live DNS with CNAME classification', async () => {
@@ -191,7 +175,7 @@ test('discoverSubdomainsForOrigins degrades gracefully on crt.sh 429/5xx and res
       ? new Response(JSON.stringify([{ dns_names: ['www.acme.example'] }]), { status: 200 })
       : new Response('Rate limited', { status: 429 })
   const stubDns: SubdomainDnsResolver = async host => {
-    if (host === 'www.acme.example') return { cnames: ['cname.vercel-dns.com'], addresses: ['76.76.21.21'] }
+    if (host === 'www.acme.example') return { cnames: ['edge.acme.example'], addresses: ['76.76.21.21'] }
     return { cnames: [], addresses: [] }
   }
 
@@ -264,7 +248,7 @@ test('wildcard *.domain opt-in auto-admits first-party subdomains while keeping 
     })
     const stubDns: SubdomainDnsResolver = async host => {
       switch (host) {
-        case 'api.acme.example': return { cnames: ['acme-api.onrender.com'], addresses: ['216.24.57.1'] }
+        case 'api.acme.example': return { cnames: ['lb.acme.example'], addresses: ['216.24.57.1'] }
         case 'app.acme.example': return { cnames: ['cname.vercel-dns.com'], addresses: ['76.76.21.21'] }
         case 'www.acme.example': return { cnames: [], addresses: ['93.184.216.34'] }
         case 'docs.acme.example': return { cnames: ['hosting.gitbook.io'], addresses: ['104.18.0.1'] }
@@ -280,18 +264,18 @@ test('wildcard *.domain opt-in auto-admits first-party subdomains while keeping 
     })
     const applied = applyDiscoveredSubdomainsToRun(store, created.id, discovered, approvedOrigins)
 
-    // First-party live subdomains (including PaaS/CDN CNAMEs) are auto-admitted
+    // Same-apex live subdomains are auto-admitted; a cross-apex PaaS CNAME is never auto-admitted.
     assert.deepEqual([...applied.admittedOrigins].sort(), [
       'https://api.acme.example',
-      'https://app.acme.example',
       'https://www.acme.example',
     ])
     for (const origin of applied.admittedOrigins) {
       assert.equal(approvedOrigins.has(origin), true)
     }
 
-    // Third-party SaaS CNAMEs stay UNAPPROVED candidates with externalAliases recorded
+    // Every cross-apex CNAME (PaaS or SaaS) stays an UNAPPROVED candidate with externalAliases recorded
     assert.deepEqual([...applied.thirdPartyOrigins].sort(), [
+      'https://app.acme.example',
       'https://docs.acme.example',
       'https://shop.acme.example',
     ])
@@ -303,7 +287,7 @@ test('wildcard *.domain opt-in auto-admits first-party subdomains while keeping 
       updatedRun.candidates.filter(c => updatedRun.approved.includes(c.id)).map(c => c.origin),
     )
     assert.equal(approvedOriginSet.has('https://api.acme.example'), true)
-    assert.equal(approvedOriginSet.has('https://app.acme.example'), true)
+    assert.equal(approvedOriginSet.has('https://app.acme.example'), false)
     assert.equal(approvedOriginSet.has('https://docs.acme.example'), false)
     assert.equal(approvedOriginSet.has('https://shop.acme.example'), false)
 
@@ -335,8 +319,8 @@ test('wildcard *.domain opt-in auto-admits first-party subdomains while keeping 
       .get(created.id, 'phase0.subdomains_discovered') as { kind: string; detail: string | null } | undefined
     assert.ok(subEvent)
     const data = JSON.parse(subEvent.detail ?? '{}') as Record<string, unknown>
-    assert.equal(data.admittedCount, 3)
-    assert.equal(data.thirdPartyCount, 2)
+    assert.equal(data.admittedCount, 2)
+    assert.equal(data.thirdPartyCount, 3)
   } finally {
     store.close()
     rmSync(dir, { recursive: true, force: true })
