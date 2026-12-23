@@ -120,8 +120,10 @@ function applyKnownSchemaDriftRepairs(
     ctx.ensureColumn('approval_leases', 'max_uses', 'INTEGER')
     ctx.ensureColumn('approval_leases', 'cross_persona', 'INTEGER NOT NULL DEFAULT 0')
   }
-  if (ctx.tableExists('projects'))
+  if (ctx.tableExists('projects')) {
     ctx.ensureColumn('projects', 'lab_sign_in_providers', "TEXT NOT NULL DEFAULT '[]'")
+    ctx.ensureColumn('projects', 'lab_vendor_routes', `TEXT NOT NULL DEFAULT '{"kind":"none"}'`)
+  }
   if (ctx.tableExists('personas')) {
     ctx.ensureColumn('personas', 'tenant_ref', 'TEXT')
     ctx.ensureColumn('personas', 'parent_tenant_ref', 'TEXT')

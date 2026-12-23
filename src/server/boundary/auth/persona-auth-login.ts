@@ -21,6 +21,7 @@ import { refreshIntervalSecOf, resolveRefreshCadence } from './persona-refresh-f
 import type { EgressLoopbackProxy } from '../egress/gateway.ts'
 import type { MintedPersonaSession, ResolvedPersona } from '../custody/vault.ts'
 import type { PersonaSignIn } from '../custody/lab-sign-in-providers.ts'
+import { LabVendorSession } from '../egress/lab-vendor-route.ts'
 import type { PersonaLoginConfig } from '../../../domain.ts'
 import { firstPresentLocator, LOGIN_AFFORDANCES } from './login-affordances.ts'
 import {
@@ -226,7 +227,14 @@ export async function browserLoginStrategy(
       proxy: loopbackProxy.proxyConfig,
     })
     await installFormContextEgressGuards(deps, context, policy)
-    await installFormLoginRouteGuard(deps, context, { policy, pinnedHosts, observer })
+    // Faked vendor pages carry no persona credential: the typed password, TOTP seed and configured headers never leave.
+    const vendorSecrets = [password, totpSeed, ...Object.values(ext.headers ?? {})]
+    await installFormLoginRouteGuard(deps, context, {
+      policy,
+      pinnedHosts,
+      observer,
+      vendor: { routes: labSignIn.vendorRoutes, session: new LabVendorSession(), secrets: vendorSecrets },
+    })
 
     page = await context.newPage()
     observer.attach(page)

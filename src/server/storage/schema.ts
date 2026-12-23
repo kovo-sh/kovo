@@ -4,7 +4,7 @@ import type {
   ApprovalLeaseScope, ApprovalPolicy, ApprovedEndpointPattern, AssessmentCheckId, BenchmarkFunnel, BoardAuthorRole, BoardMemberRole, BoardMemberState,
   BoardMessageKind, CallerCompatibility, Candidate, CapabilityTier, CheckCoverage,
   CodeLocation, DnsSource, DynamicRetestVerdict, EndpointSource, EvidenceSummary, FailureTaxonomyBucket, Finding, InlineVerifyFeedback, LabConfig,
-  LabSignInProvider, OwaspCategory, ParamLocation, PatchProposalStatus, PersonaAuthKind, PersonaLoginConfig, PersonaPrivilege, Phase,
+  LabSignInProvider, LabVendorRoutes, OwaspCategory, ParamLocation, PatchProposalStatus, PersonaAuthKind, PersonaLoginConfig, PersonaPrivilege, Phase,
   PreparedObservation, ProviderProtocol, ReportBody, ReviewPlan, RoleAffinity, RunStatus, SecondOrderCanaryStatus, SpecialistProfile, ThinkingLevel, ThreatModelSummary,
   VerificationTier, WorkerPhase, WorkerStatus,
 } from '../../domain.ts'
@@ -79,6 +79,8 @@ export const projects = sqliteTable('projects', {
   sandboxWriteAllowlist: text('sandbox_write_allowlist', { mode: 'json' }).$type<ApprovedEndpointPattern[]>().default([]).notNull(),
   /** Lab sign-in identity providers `kovo lab boot` registered (`domain/lab-sign-in.ts`). */
   labSignInProviders: text('lab_sign_in_providers', { mode: 'json' }).$type<LabSignInProvider[]>().default([]).notNull(),
+  /** Faked vendor routes `kovo lab boot` registered (`domain/lab-vendor-routes.ts`); `{kind:'none'}` until then. */
+  labVendorRoutes: text('lab_vendor_routes', { mode: 'json' }).$type<LabVendorRoutes>().default({ kind: 'none' }).notNull(),
   createdAt: integer('created_at').notNull(),
 }, table => [index('projects_tenant').on(table.tenantId)])
 

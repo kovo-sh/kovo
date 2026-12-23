@@ -1,0 +1,365 @@
+/**
+ * Lab vendor routes: how Kovo's browsers reach a local-lab project's faked vendor pages (`domain/lab-vendor-routes.ts`).
+ * An app in a lab redirects a signed-in persona to `https://checkout.stripe.com`; inside the lab that name is Kovo's
+ * Emulate fake, served over HTTPS with a per-lab CA certificate, and the lab's egress gate is the one routing source.
+ * Kovo's browsers follow the same route the app's containers take:
+ *
+ *   match    only an exact registered host, `https:` on port 443, of the project's own registered routes. Anything
+ *            else is not a vendor hop and keeps its ordinary scope verdict (a non-declared host stays refused).
+ *   dial     a proxy `CONNECT <host>:443` to the lab gate on the lab network the Kovo server joined; the gate sends it
+ *            to the Emulate sidecar's HTTPS front, never out. A refused CONNECT (any non-200) fails closed: the name is
+ *            never resolved through ordinary DNS, so real vendor hosts are never reached from a lab context.
+ *   trust    TLS verifies the vendor host name against the lab CA alone (`ca` replaces the public roots for this one
+ *            connection). Nothing is installed in the browser or the process: other contexts, other projects and
+ *            other hosts never trust it.
+ *   custody  a vendor hop is credentialless. No Authorization, Cookie or Kovo placeholder header is forwarded, a hop
+ *            whose URL, headers or body hold a persona secret is refused before it is sent, and the only cookies a
+ *            vendor host ever gets back are the ones it set itself in this session (kept host-side, per host).
+ *
+ * A vendor hop is navigation only: it never enters the broker, the exchange recorder or the evidence log, so a vendor
+ * page is never a scan target and never yields a finding.
+ */
+import http from 'node:http'
+import net from 'node:net'
+import tls from 'node:tls'
+import type { LabVendorRoutes } from '../../../domain.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../../run-safety-budgets.ts'
+
+/** The registered routes of a project's lab (the `gate` variant). */
+export type LabGateRoutes = Extract<LabVendorRoutes, { kind: 'gate' }>
+
+export type LabVendorMatch =
+  | { readonly kind: 'vendor'; readonly host: string; readonly routes: LabGateRoutes }
+  | { readonly kind: 'not_vendor' }
+
+const NOT_VENDOR: LabVendorMatch = Object.freeze({ kind: 'not_vendor' })
+/** A grant or sign-in with no lab routes. */
+export const NO_LAB_VENDOR_ROUTES: LabVendorRoutes = Object.freeze({ kind: 'none' })
+const HTTPS_PORT = 443
+
+/** A host as the gate holds it: lowercase, no trailing dot. */
+function bareHost(hostname: string): string {
+  let host = hostname.toLowerCase()
+  while (host.endsWith('.')) host = host.slice(0, -1)
+  return host
+}
+
+/** Whether `url` is a vendor hop of `routes`: an exact registered host over `https:` on port 443. */
+export function matchLabVendorHost(routes: LabVendorRoutes, url: URL): LabVendorMatch {
+  switch (routes.kind) {
+    case 'none':
+      return NOT_VENDOR
+    case 'gate': {
+      if (url.protocol !== 'https:' || url.port !== '' || url.username !== '' || url.password !== '') return NOT_VENDOR
+      const host = bareHost(url.hostname)
+      return routes.hosts.some(h => h.host === host) ? { kind: 'vendor', host, routes } : NOT_VENDOR
+    }
+    default:
+      return assertNever(routes, 'LabVendorRoutes')
+  }
+}
+
+export interface LabVendorRequest {
+  readonly method: string
+  readonly url: URL
+  /** The browser's request headers (lowercase or not); credential and hop-by-hop headers are dropped here. */
+  readonly headers: Readonly<Record<string, string>>
+  readonly body: Buffer | null
+}
+
+export interface LabVendorResponse {
+  readonly status: number
+  /** Response headers for the page, without hop-by-hop headers, `Set-Cookie` (kept host-side) or encodings. */
+  readonly headers: Readonly<Record<string, string>>
+  readonly body: Buffer
+}
+
+export type LabVendorOutcome =
+  | { readonly kind: 'answered'; readonly response: LabVendorResponse }
+  | { readonly kind: 'refused'; readonly code: LabVendorRefusal; readonly reason: string }
+
+export type LabVendorRefusal =
+  | 'persona_secret_in_request'
+  | 'gate_refused'
+  | 'gate_unreachable'
+  | 'tls_untrusted'
+  | 'vendor_unreachable'
+  | 'response_too_large'
+  | 'aborted'
+
+/**
+ * Request headers never forwarded to a vendor host: credentials (`authorization`, `proxy-authorization`, `cookie`;
+ * the session's own vendor cookies are added back), and the RFC 9110 hop-by-hop / framing headers Node recomputes.
+ * `accept-encoding` is replaced by `identity`, so the page body needs no decoding before the browser gets it.
+ */
+const DROPPED_REQUEST_HEADERS: ReadonlySet<string> = new Set([
+  'authorization',
+  'proxy-authorization',
+  'cookie',
+  'host',
+  'connection',
+  'keep-alive',
+  'proxy-connection',
+  'transfer-encoding',
+  'te',
+  'trailer',
+  'upgrade',
+  'content-length',
+  'accept-encoding',
+])
+/** Response headers the page never sees from a vendor hop (framing Node already decoded, and `set-cookie`). */
+const DROPPED_RESPONSE_HEADERS: ReadonlySet<string> = new Set([
+  'set-cookie',
+  'connection',
+  'keep-alive',
+  'transfer-encoding',
+  'content-length',
+  'content-encoding',
+  'trailer',
+  'upgrade',
+])
+/** Host placeholders the wire vault mints (`scoped-browser-wire-vault.ts` `BROWSER_PLACEHOLDER_MARKER`). */
+const PLACEHOLDER_MARKER = 'kovo_ph_'
+
+/**
+ * One browser context's vendor hops: the cookies each vendor host set, sent back only to that host. Create one per
+ * browser context; it holds nothing else.
+ */
+export class LabVendorSession {
+  readonly #jar = new Map<string, Map<string, string>>()
+
+  /**
+   * Send one browser request to its vendor host through the lab gate (`match` from {@link matchLabVendorHost}),
+   * refusing it when its URL, headers or body hold any of the context's persona `secrets`.
+   */
+  async exchange(
+    match: Extract<LabVendorMatch, { kind: 'vendor' }>,
+    req: LabVendorRequest,
+    secrets: readonly string[],
+    signal: AbortSignal,
+  ): Promise<LabVendorOutcome> {
+    const headers: Record<string, string> = {}
+    for (const [name, value] of Object.entries(req.headers)) {
+      const lower = name.toLowerCase()
+      if (DROPPED_REQUEST_HEADERS.has(lower) || lower.startsWith(':') || value.includes(PLACEHOLDER_MARKER)) continue
+      headers[lower] = value
+    }
+    if (carriesSecret(req, headers, secrets)) {
+      return {
+        kind: 'refused',
+        code: 'persona_secret_in_request',
+        reason: `Kovo refused to send a persona credential to the faked vendor host ${match.host}.`,
+      }
+    }
+    headers['accept-encoding'] = 'identity'
+    const cookies = this.#jar.get(match.host)
+    if (cookies !== undefined && cookies.size > 0)
+      headers.cookie = [...cookies].map(([name, value]) => `${name}=${value}`).join('; ')
+    if (req.body !== null) headers['content-length'] = String(req.body.length)
+    headers.host = match.host
+    const outcome = await exchangeThroughGate(match, req, headers, signal)
+    if (outcome.kind === 'answered') this.#remember(match.host, outcome.setCookies)
+    return outcome.kind === 'answered' ? { kind: 'answered', response: outcome.response } : outcome
+  }
+
+  #remember(host: string, setCookies: readonly string[]): void {
+    for (const line of setCookies) {
+      const pair = line.split(';', 1)[0] ?? ''
+      const eq = pair.indexOf('=')
+      if (eq <= 0) continue
+      const name = pair.slice(0, eq).trim()
+      const value = pair.slice(eq + 1).trim()
+      const attrs = line.slice(pair.length).toLowerCase()
+      const jar = this.#jar.get(host) ?? new Map<string, string>()
+      // A cookie the vendor expires (`Max-Age=0`) or empties is removed; every other attribute keeps host scope.
+      if (value === '' || attrs.includes('max-age=0')) jar.delete(name)
+      else jar.set(name, value)
+      this.#jar.set(host, jar)
+    }
+  }
+}
+
+/** Whether a persona secret appears in the request's URL (raw or percent-decoded), forwarded headers or body. */
+function carriesSecret(req: LabVendorRequest, headers: Record<string, string>, secrets: readonly string[]): boolean {
+  const body = req.body === null ? '' : req.body.toString('utf8')
+  const texts = [req.url.href, decodeURIComponentSafe(req.url.href), body, decodeURIComponentSafe(body), ...Object.values(headers)]
+  return secrets.some(secret => secret.length > 0 && texts.some(text => text.includes(secret)))
+}
+
+function decodeURIComponentSafe(text: string): string {
+  try {
+    return decodeURIComponent(text)
+  } catch {
+    return text
+  }
+}
+
+type GateExchange =
+  | { readonly kind: 'answered'; readonly response: LabVendorResponse; readonly setCookies: readonly string[] }
+  | Extract<LabVendorOutcome, { kind: 'refused' }>
+
+const refused = (code: LabVendorRefusal, reason: string): Extract<LabVendorOutcome, { kind: 'refused' }> => ({
+  kind: 'refused',
+  code,
+  reason,
+})
+
+/** Open the CONNECT tunnel through the lab gate: the raw socket once the gate answered 200, else a refusal. */
+function connectThroughGate(
+  routes: LabGateRoutes,
+  host: string,
+  signal: AbortSignal,
+): Promise<{ kind: 'tunnel'; socket: net.Socket } | Extract<LabVendorOutcome, { kind: 'refused' }>> {
+  return new Promise(resolve => {
+    const socket = net.connect({ host: routes.proxy.host, port: routes.proxy.port })
+    let head = Buffer.alloc(0)
+    const done = (value: { kind: 'tunnel'; socket: net.Socket } | Extract<LabVendorOutcome, { kind: 'refused' }>) => {
+      socket.off('data', onData)
+      signal.removeEventListener('abort', onAbort)
+      if (value.kind !== 'tunnel') socket.destroy()
+      resolve(value)
+    }
+    const onAbort = () => done(refused('aborted', `The request to ${host} was cancelled.`))
+    const onData = (chunk: Buffer) => {
+      head = Buffer.concat([head, chunk])
+      const end = head.indexOf('\r\n\r\n')
+      if (end < 0) return
+      const statusLine = head.subarray(0, head.indexOf('\r\n')).toString('latin1')
+      const status = statusLine.split(' ')[1]
+      // The tunnel carries TLS next; a gate never sends bytes after its 200 before the client speaks.
+      if (status === '200' && end + 4 === head.length) return done({ kind: 'tunnel', socket })
+      done(refused('gate_refused', `The lab egress gate refused ${host}: ${statusLine}.`))
+    }
+    if (signal.aborted) return onAbort()
+    signal.addEventListener('abort', onAbort, { once: true })
+    socket.on('data', onData)
+    socket.once('error', error =>
+      done(refused('gate_unreachable', `The lab egress gate is unreachable (${errorCode(error)}); is the lab running?`)),
+    )
+    socket.once('connect', () =>
+      socket.write(`CONNECT ${host}:${HTTPS_PORT} HTTP/1.1\r\nhost: ${host}:${HTTPS_PORT}\r\n\r\n`),
+    )
+  })
+}
+
+function errorCode(error: unknown): string {
+  if (error instanceof Error) return (error as NodeJS.ErrnoException).code ?? error.message
+  return String(error)
+}
+
+async function exchangeThroughGate(
+  match: Extract<LabVendorMatch, { kind: 'vendor' }>,
+  req: LabVendorRequest,
+  headers: Record<string, string>,
+  signal: AbortSignal,
+): Promise<GateExchange> {
+  const tunnel = await connectThroughGate(match.routes, match.host, signal)
+  if (tunnel.kind !== 'tunnel') return tunnel
+  return new Promise<GateExchange>(resolve => {
+    let settled = false
+    const finish = (value: GateExchange) => {
+      if (settled) return
+      settled = true
+      signal.removeEventListener('abort', onAbort)
+      if (value.kind !== 'answered') secure.destroy()
+      resolve(value)
+    }
+    const secure = tls.connect({
+      socket: tunnel.socket,
+      servername: match.host,
+      ca: [match.routes.caPem],
+      rejectUnauthorized: true,
+      ALPNProtocols: ['http/1.1'],
+    })
+    const onAbort = () => finish(refused('aborted', `The request to ${match.host} was cancelled.`))
+    signal.addEventListener('abort', onAbort, { once: true })
+    // Inside the gate's tunnel, an error before the handshake completed is the handshake refusing the certificate.
+    let handshaken = false
+    secure.once('error', error => {
+      const code = errorCode(error)
+      finish(
+        handshaken
+          ? refused('vendor_unreachable', `The faked vendor host ${match.host} did not answer (${code}).`)
+          : refused('tls_untrusted', `${match.host} did not present a lab-CA certificate for its name (${code}).`),
+      )
+    })
+    secure.once('secureConnect', () => {
+      handshaken = true
+      const request = http.request({
+        createConnection: () => secure,
+        method: req.method,
+        path: req.url.pathname + req.url.search,
+        headers,
+      })
+      request.once('error', error =>
+        finish(refused('vendor_unreachable', `The faked vendor host ${match.host} did not answer (${errorCode(error)}).`)),
+      )
+      request.once('response', res => {
+        const chunks: Buffer[] = []
+        let size = 0
+        res.on('data', (chunk: Buffer) => {
+          size += chunk.length
+          if (size > BROKER_RESPONSE_BODY_HARD_MAX_BYTES) {
+            res.destroy()
+            finish(
+              refused(
+                'response_too_large',
+                `The faked vendor page at ${match.host} exceeded ${BROKER_RESPONSE_BODY_HARD_MAX_BYTES} bytes.`,
+              ),
+            )
+            return
+          }
+          chunks.push(chunk)
+        })
+        res.once('error', error =>
+          finish(refused('vendor_unreachable', `The faked vendor host ${match.host} broke off (${errorCode(error)}).`)),
+        )
+        res.once('end', () => {
+          const out: Record<string, string> = {}
+          for (const [name, value] of Object.entries(res.headers)) {
+            if (value === undefined || DROPPED_RESPONSE_HEADERS.has(name)) continue
+            out[name] = Array.isArray(value) ? value.join(', ') : value
+          }
+          const raw = res.headers['set-cookie']
+          finish({
+            kind: 'answered',
+            response: { status: res.statusCode ?? 502, headers: out, body: Buffer.concat(chunks) },
+            setCookies: raw === undefined ? [] : raw,
+          })
+          secure.end()
+        })
+      })
+      if (req.body !== null) request.end(req.body)
+      else request.end()
+    })
+  })
+}
+
+/** The Playwright `Route` surface a vendor hop is answered through (both browsers' `context.route` handlers). */
+export interface LabVendorRouteHandle {
+  fulfill(options: { status: number; headers: Record<string, string>; body: Buffer }): Promise<void>
+  abort(errorCode: string): Promise<void>
+}
+
+/**
+ * Answer one routed browser request with its vendor host's page through the lab gate, or abort it when the hop was
+ * refused (never `continue()`: the browser's own network would resolve the real vendor host).
+ */
+export async function answerLabVendorHop(
+  route: LabVendorRouteHandle,
+  session: LabVendorSession,
+  match: Extract<LabVendorMatch, { kind: 'vendor' }>,
+  req: LabVendorRequest,
+  secrets: readonly string[],
+  signal: AbortSignal,
+): Promise<LabVendorOutcome> {
+  const outcome = await session.exchange(match, req, secrets, signal)
+  if (outcome.kind === 'answered') {
+    const { status, headers, body } = outcome.response
+    await route.fulfill({ status, headers, body }).catch(() => undefined)
+  } else {
+    await route.abort('blockedbyclient').catch(() => undefined)
+  }
+  return outcome
+}

@@ -115,6 +115,8 @@ function boot(
       rpc: async (name: string) =>
         name === 'createProject'
           ? { id: PROJECT_ID }
+        : name === 'registerLabVendorRoutes'
+          ? { hosts: [] }
           : name === 'workspaceData'
             ? { projects: [] }
             : assert.fail(name),

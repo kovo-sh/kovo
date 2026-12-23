@@ -163,6 +163,8 @@ export function buildV9Grant(
     tier: run.capabilityTier, tenantId: project.tenantId, ...(allowedPorts.length > 0 ? { allowedPorts } : {}),
     get maxRpsPerOrigin() { return readMaxRps() }, getMaxRpsPerOrigin: readMaxRps,
     allowLocalLab, personas, secrets,
+    // The lab's faked vendor pages (`lab-vendor-route.ts`): browser-navigable through the lab gate, never a target.
+    labVendorRoutes: allowLocalLab ? host.storage.boundaryRows.projectLabVendorRoutes(project.id) : { kind: 'none' },
     ...(project.sandboxWriteAllowlist?.length ? { sandboxWriteAllowlist: project.sandboxWriteAllowlist } : {}),
     storage: host.storage, canaryBroker: host.canaryBroker, scopeRevision: run.scopeRevision,
     scopePolicy: host.storage.scopePolicy(run), approvalPolicy: run.approvalPolicy,

@@ -1,0 +1,53 @@
+/**
+ * A local-lab project's faked vendor routes (`domain/lab-vendor-routes.ts`), registered by `kovo lab boot` on every
+ * boot and read by the browsers that visit the project's lab (`boundary/egress/lab-vendor-route.ts`).
+ *
+ * - Registration: only a local-lab project has routes; the CA must parse as one CA certificate (never a key). A boot
+ *   registers `none` when its lab fakes no vendor, so a previous boot's routes never outlive it.
+ * - Reading: a project that is not local-lab never has routes, whatever its row holds.
+ */
+import { X509Certificate } from 'node:crypto'
+import type { z } from 'zod'
+import type { LabVendorRoutes, registerLabVendorRoutesSchema } from '../../../domain.ts'
+import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
+
+const NO_ROUTES: LabVendorRoutes = Object.freeze({ kind: 'none' })
+
+/** The CA certificate as one parsed CA, else a refusal naming why. */
+function assertLabCa(caPem: string): void {
+  let cert: X509Certificate
+  try {
+    cert = new X509Certificate(caPem)
+  } catch {
+    throw new Error('The lab CA certificate does not parse as an X.509 certificate.')
+  }
+  if (!cert.ca) throw new Error('The lab CA certificate is not a CA certificate.')
+}
+
+/** `kovo lab boot`: replace the project's faked vendor routes. Returns the routed host names. */
+export function registerLabVendorRoutes(
+  storage: Store,
+  input: z.output<typeof registerLabVendorRoutesSchema>,
+): { id: string; hosts: string[] } {
+  return storage.operate(input, () => {
+    const project = storage.project(input.projectId)
+    if (project.environment !== 'local-lab') {
+      throw new Error('Only a local-lab project (the project kovo lab boot registers) has faked vendor routes.')
+    }
+    const routes: LabVendorRoutes = input.routes
+    if (routes.kind === 'gate') assertLabCa(routes.caPem)
+    storage.boundaryRows.setProjectLabVendorRoutes(project.id, routes)
+    const hosts = routes.kind === 'gate' ? routes.hosts.map(h => h.host) : []
+    storage.event(null, 'project.lab_vendor_routes_registered', 'Lab faked vendor routes registered.', {
+      projectId: project.id,
+      hosts,
+    })
+    return { id: project.id, hosts }
+  })
+}
+
+/** The project's routes: its registered ones for a local-lab project, `none` for any other project. */
+export function projectLabVendorRoutes(storage: Pick<Store, 'project' | 'boundaryRows'>, projectId: string): LabVendorRoutes {
+  if (storage.project(projectId).environment !== 'local-lab') return NO_ROUTES
+  return storage.boundaryRows.projectLabVendorRoutes(projectId)
+}

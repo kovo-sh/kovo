@@ -12,7 +12,7 @@ import type {
   PersonaRowInsert,
   RunWriteExchangeColumns,
 } from '../../core/ports/storage-boundary-ports.ts'
-import type { LabSignInProvider } from '../../../domain.ts'
+import type { LabSignInProvider, LabVendorRoutes } from '../../../domain.ts'
 import { isTerminalRunStatus } from '../../../shared/run-status.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import {
@@ -96,6 +96,23 @@ export class BoundaryRowsRepository implements BoundaryRowsPort {
     this.db
       .update(projects)
       .set({ labSignInProviders: [...providers] })
+      .where(and(eq(projects.id, projectId), eq(projects.workspaceId, this.workspaceId)))
+      .run()
+  }
+
+  projectLabVendorRoutes(projectId: string): LabVendorRoutes {
+    const row = this.db
+      .select({ routes: projects.labVendorRoutes })
+      .from(projects)
+      .where(and(eq(projects.id, projectId), eq(projects.workspaceId, this.workspaceId)))
+      .get()
+    return row?.routes ?? { kind: 'none' }
+  }
+
+  setProjectLabVendorRoutes(projectId: string, routes: LabVendorRoutes): void {
+    this.db
+      .update(projects)
+      .set({ labVendorRoutes: routes })
       .where(and(eq(projects.id, projectId), eq(projects.workspaceId, this.workspaceId)))
       .run()
   }

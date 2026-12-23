@@ -144,6 +144,8 @@ function boot(f: ReturnType<typeof fixture>, engine: unknown, now: () => number 
       rpc: async (name: string) =>
         name === 'createProject'
           ? { id: PROJECT_ID }
+        : name === 'registerLabVendorRoutes'
+          ? { hosts: [] }
           : name === 'workspaceData'
             ? { projects: [] }
             : assert.fail(name),

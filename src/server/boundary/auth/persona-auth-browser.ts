@@ -32,6 +32,9 @@ import {
 } from '../browser/launch.ts'
 import type { ChromiumPlaywrightLauncher } from '../browser/launch.ts'
 import { isLoopbackLiteral } from '../egress/gateway.ts'
+import { answerLabVendorHop, matchLabVendorHost } from '../egress/lab-vendor-route.ts'
+import type { LabVendorSession } from '../egress/lab-vendor-route.ts'
+import type { LabVendorRoutes } from '../../../domain.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { isLocalLabEnvEnabled } from '../../../domain.ts'
 import { SessionLivenessError } from './session-liveness.ts'
@@ -126,6 +129,12 @@ export interface FormLoginRouteGuard {
   readonly policy: AuthOriginPolicy
   readonly pinnedHosts: ReadonlyMap<string, readonly string[]>
   readonly observer: AuthWireObserver
+  /** The project's faked vendor routes and this context's credentialless vendor session (`lab-vendor-route.ts`). */
+  readonly vendor: {
+    readonly routes: LabVendorRoutes
+    readonly session: LabVendorSession
+    readonly secrets: readonly string[]
+  }
 }
 
 /**
@@ -161,6 +170,31 @@ export async function installFormLoginRouteGuard(
       } else {
         await route.abort('blockedbyclient')
       }
+      return
+    }
+    // A faked vendor page of this project's lab: answered through the lab's egress gate (credentialless, lab-CA
+    // TLS), never through the browser's own network and never a credential origin.
+    const vendor = matchLabVendorHost(guard.vendor.routes, parsed)
+    if (vendor.kind === 'vendor') {
+      const fulfill = route.fulfill?.bind(route)
+      if (fulfill === undefined) {
+        await route.abort('blockedbyclient')
+        return
+      }
+      const request = route.request()
+      await answerLabVendorHop(
+        { fulfill, abort: code => route.abort(code) },
+        guard.vendor.session,
+        vendor,
+        {
+          method: (request.method?.() ?? 'GET').toUpperCase(),
+          url: parsed,
+          headers: request.headers?.() ?? {},
+          body: request.postDataBuffer?.() ?? null,
+        },
+        guard.vendor.secrets,
+        AbortSignal.timeout(deps.timeoutMs),
+      )
       return
     }
     try {
