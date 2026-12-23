@@ -7,15 +7,17 @@
  *   - {@link freezePgForkServers}: once per run, before any DB fork is minted, each live server of the universe is
  *     inspected on the live network (its host-known fronts folded in) and frozen into its `S_0` volume;
  *     {@link dropPgForkServers} removes them when the run is disposed.
- *   - {@link admitPgFork}: a primary mounting a PostgreSQL socket dir or a live server's mount source (as the host
- *     stores it: canonical paths, inspected volumes; `lab-fork-pg-mounts.ts`) is refused (`db_env_unrewritable`), and
+ *   - {@link admitPgFork}: a primary mounting a PostgreSQL socket dir, or a writable mount source (as the host stores
+ *     it: canonical paths, inspected volumes; `lab-fork-pg-mounts.ts`) of a live server or of ANY other running
+ *     container (whatever its env or network; this run's own forks aside), is refused (`db_env_unrewritable`), as is
+ *     one whose engine cannot attest every running container's mounts; and
  *     so is one whose live network holds a peer the fork bridge can never carry (`fork_peers_unreachable`,
  *     `lab-fork-pg-peers.ts`); otherwise the fork is admitted with the live peers its bridge carries.
  *   - {@link pgForkConnections}: the fork's DB connections, each live member's own database on its server's clone.
  */
 import { LAB_PROXY_IMAGE_ENV } from './lab-proxy-spec.ts'
 import type { AttachMount } from './lab-attach-fork-launch.ts'
-import { hasSharedPgMount } from './lab-fork-pg-mounts.ts'
+import { hasSharedPgMount, otherContainerMounts } from './lab-fork-pg-mounts.ts'
 import { attestPgForkPeers } from './lab-fork-pg-peers.ts'
 import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
 import { dropPgServerS0, freezePgServerS0, inspectPgServerSpec } from './lab-fork-pg-server.ts'
@@ -106,8 +108,9 @@ export type PgForkAdmission =
 
 /**
  * Admit an isolated fork of `primary` (mounting `primaryMounts`) over the frozen `servers`: refused when the primary
- * shares a live server's mount source or socket dir, or when its live network `networkName` holds any peer the fork
- * bridge can never carry; else admitted with every bridgeable peer.
+ * shares a socket dir or a writable mount source with a live server or any other running container (or the engine
+ * cannot attest their mounts), or when its live network `networkName` holds any peer the fork bridge can never carry;
+ * else admitted with every bridgeable peer.
  */
 export async function admitPgFork(
   io: PgForkIo,
@@ -120,7 +123,7 @@ export async function admitPgFork(
     readonly signal: AbortSignal
   },
 ): Promise<PgForkAdmission> {
-  if (await pgForkSharesLiveMount(io, input.primaryMounts, input.servers, input.signal))
+  if (await pgForkSharesLiveMount(io, input))
     return { kind: 'unavailable', reason: 'db_env_unrewritable' }
   const { bridgeable, unreachable } = await attestPgForkPeers(io.exec, input)
   return unreachable.length > 0
@@ -128,17 +131,30 @@ export async function admitPgFork(
     : { kind: 'admitted', peers: bridgeable }
 }
 
-/** Whether a fork primary with `primaryMounts` could reach any frozen live server over a shared mount or socket dir. */
-function pgForkSharesLiveMount(
+/**
+ * Whether a fork primary could reach a live server over a shared mount or socket dir: the frozen servers' mounts and
+ * socket dirs unioned with every other running container's mounts; an unattestable container shares everything.
+ */
+async function pgForkSharesLiveMount(
   io: PgForkIo,
-  primaryMounts: readonly AttachMount[],
-  servers: readonly PgServerS0[],
-  signal: AbortSignal,
+  input: {
+    readonly runId: string
+    readonly primary: { readonly name: string; readonly id: string }
+    readonly primaryMounts: readonly AttachMount[]
+    readonly servers: readonly PgServerS0[]
+    readonly signal: AbortSignal
+  },
 ): Promise<boolean> {
-  const live = servers.map(s0 => s0.spec)
+  const { primaryMounts, signal } = input
+  const others = await otherContainerMounts(io.exec, input)
+  if (others.kind === 'unattested') {
+    console.warn(`[lab] pg fork of ${input.primary.name} refused: ${others.detail}`)
+    return true
+  }
+  const live = input.servers.map(s0 => s0.spec)
   return hasSharedPgMount(io.exec, {
     primaryMounts,
-    livePgMounts: live.flatMap(spec => spec.mounts),
+    livePgMounts: [...live.flatMap(spec => spec.mounts), ...others.mounts],
     unixSocketDirs: live.flatMap(spec => spec.socketDirs),
     signal,
   })

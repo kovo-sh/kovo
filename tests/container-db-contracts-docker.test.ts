@@ -11,6 +11,8 @@
  *   4. `hasSharedPgMount` against real `volume inspect`: a mutually `readOnly` shared volume is not shared, while a
  *      writable side, a bind path overlapping a bind-backed volume's device (also through a symlink), a socket dir
  *      target, or an unattestable volume is.
+ *   5. `admitPgFork` against real `ps` / `inspect`: an unlabelled-role live container with zero `POSTGRES_*` env on
+ *      `--network none`, sharing a writable `/sockets` volume with the primary, refuses the fork (`db_env_unrewritable`).
  *
  * Gate: when `KOVO_REQUIRE_DOCKER_TESTS=1` (CI docker-smoke) a missing engine or image FAILS every case; unset, the
  * suite skips cleanly on hosts without them. Never pulls. Every container runs non-root, `--cap-drop ALL`,
@@ -29,7 +31,11 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import type { AttachMount } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
-import { hasSharedPgMount } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
+import {
+  hasSharedPgMount,
+  otherContainerMounts,
+} from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
+import { admitPgFork } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
 import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
@@ -602,5 +608,78 @@ test(
       /exited/,
       'unattestable fails closed',
     )
+  },
+)
+
+test(
+  'admitPgFork: a live container with no POSTGRES_* env on --network none sharing a writable /sockets volume refuses',
+  { skip, timeout: 120_000 },
+  async t => {
+    const run = engineRun(t)
+    const sockets = `${run.runId}-sockets`
+    await run.must(['volume', 'create', ...run.labels, sockets])
+    const sidecar = `${run.runId}-sockrelay`
+    // A plain sidecar (this run's labels, no fork role): no POSTGRES_* env, on no network, writing into /sockets.
+    await run.docker(
+      [
+        'run',
+        '-d',
+        '--name',
+        sidecar,
+        ...HARDENED,
+        ...run.labels,
+        '--mount',
+        `type=volume,source=${sockets},target=/sockets`,
+        '--entrypoint',
+        '/bin/sh',
+        '--',
+        PG_IMAGE,
+        '-c',
+        'while :; do sleep 1; done',
+      ],
+      AbortSignal.timeout(30_000),
+    )
+    const fact = async (format: string): Promise<string> =>
+      (await run.must(['container', 'inspect', '--format', format, sidecar])).trim()
+    const env = JSON.parse(await fact('{{json .Config.Env}}')) as string[]
+    assert.ok(!env.some(e => e.startsWith('POSTGRES_')), 'the sidecar carries no POSTGRES_* env')
+    assert.equal(await fact('{{.HostConfig.NetworkMode}}'), 'none')
+    const id = await fact('{{.Id}}')
+
+    const primary = { name: `${run.runId}-primary`, id: '' }
+    const signal = AbortSignal.timeout(30_000)
+    const others = await otherContainerMounts(run.exec, { runId: run.runId, primary, signal })
+    // `ps` lists every running container on the host: an unrelated one that exits mid-call is unattested (refused).
+    if (others.kind === 'attested')
+      assert.ok(
+        others.mounts.some(
+          m => m.kind === 'volume' && m.name === sockets && m.target === '/sockets' && !m.readOnly,
+        ),
+        `the sidecar ${id} mount is attested writable`,
+      )
+    else t.diagnostic(`engine churn left running containers unattested: ${others.detail}`)
+
+    const stateDir = scratchDir(t, 'kcdc-admit-')
+    const supervisor = new ContainerSupervisor({ docker: run.docker, stateDir, ownerPid: process.pid })
+    const before = run.calls.length
+    const admission = await admitPgFork(
+      { docker: run.docker, exec: run.exec, supervisor },
+      {
+        runId: run.runId,
+        networkName: `${run.runId}-unused`,
+        primary,
+        primaryMounts: [{ kind: 'volume', name: sockets, target: '/sockets', readOnly: false }],
+        servers: [],
+        signal,
+      },
+    )
+    assert.deepEqual(admission, { kind: 'unavailable', reason: 'db_env_unrewritable' })
+    const calls = run.calls.slice(before)
+    assert.deepEqual(calls[0], ['ps', '--quiet', '--no-trunc'])
+    assert.ok(
+      calls.some(a => a[0] === 'inspect' && a.includes(id)),
+      'the sidecar was inspected by its engine id',
+    )
+    assert.ok(!calls.some(a => a[0] === 'network'), 'refused before any live-network attestation')
   },
 )

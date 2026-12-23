@@ -20,6 +20,9 @@
  * - `hasSharedPgMount`: socket dirs and shared mount sources refuse, compared as the host stores them (symlinked
  *   bind paths, bind-driver volume devices, volume mountpoints; non-local drivers fail closed); unrelated app mounts
  *   pass.
+ * - `admitPgFork`: a writable mount the primary shares with ANY other running container (no `POSTGRES_*` env, on no
+ *   live network) refuses `db_env_unrewritable`, as does an engine that cannot attest every running container's mounts;
+ *   a mutually read-only share, the live primary itself and this run's own forks admit.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from 'node:fs'
@@ -31,6 +34,7 @@ import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, readLabRunRecord } from '../src/server/lab-runner.ts'
 import type { AttachMount } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import { hasSharedPgMount } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
+import { admitPgFork } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
 import {
   freezePgServerS0,
   inspectPgServerSpec,
@@ -51,8 +55,10 @@ import {
   PG_FORK_ENGINE_HBA,
   PG_FORK_ENGINE_IMAGE,
   flagValues,
+  idOf,
   pgForkEngine,
 } from './helpers/pg-fork-server-engine.ts'
+import type { PgForkEngineHost } from './helpers/pg-fork-server-engine.ts'
 
 /** An isolated fork on the engine resolver (no run sinkhole: an attached stack). */
 const ENGINE = { kind: 'engine_internal' } as const
@@ -74,6 +80,7 @@ function harness(
     readonly answer?: (argv: readonly string[]) => string | undefined
     readonly authid?: 't' | 'f'
     readonly hba?: string
+    readonly others?: readonly PgForkEngineHost[]
   } = {},
 ) {
   const stateDir = mkdtempSync(join(tmpdir(), 'kfps-'))
@@ -84,6 +91,7 @@ function harness(
     fronts: [{ container: 'kovo-lab-dbtap-0011', aliases: ['db', 'pg-primary'] }],
     authid: opts.authid,
     hba: opts.hba,
+    others: opts.others,
   })
   const calls: string[][] = []
   const docker: DockerRunner = async args => {
@@ -816,4 +824,110 @@ test('hasSharedPgMount allows only mutually read-only shared mounts; a writable 
       true,
       target,
     )
+})
+
+/** The live app primary a fork clones (`docker ps` lists it too when a test runs it). */
+const PRIMARY = { name: 'app-a-web-1', id: idOf('app-a-web-1') }
+const SOCKETS: AttachMount = {
+  kind: 'volume',
+  name: 'app-a_sockets',
+  target: '/sockets',
+  readOnly: false,
+}
+/** A running container with no `POSTGRES_*` env on no live network, mounting `app-a_sockets` at `/sockets`. */
+const sockSidecar = (rw: boolean, labels?: Record<string, string>): PgForkEngineHost => ({
+  container: 'app-a-sockrelay-1',
+  aliases: [],
+  labels,
+  mounts: [{ Type: 'volume', Name: 'app-a_sockets', Destination: '/sockets', RW: rw }],
+})
+
+async function admit(
+  t: TestContext,
+  primaryMounts: readonly AttachMount[],
+  opts: Parameters<typeof harness>[1] = {},
+) {
+  const h = harness(t, opts)
+  const servers = [await frozen(h)]
+  const input = { runId: 'run-iso', networkName: LIVE_NET, primary: PRIMARY, primaryMounts }
+  const admission = await admitPgFork(h.io, { ...input, servers, signal: signal() })
+  for (const argv of h.calls) assertSandboxRuleArgv(argv, 'lab')
+  return { admission, calls: h.calls }
+}
+
+const REFUSED = { kind: 'unavailable', reason: 'db_env_unrewritable' } as const
+
+test('admitPgFork refuses a writable volume shared with ANY running container, env- and network-blind', async t => {
+  const unrelated = { kind: 'volume', name: 'app-a_uploads', target: '/srv/uploads', readOnly: false } as const
+  const clean = await admit(t, [unrelated], { others: [sockSidecar(true)] })
+  assert.deepEqual(clean.admission, { kind: 'admitted', peers: [] })
+  // The sidecar was listed and inspected by engine id, whatever its network.
+  assert.ok(clean.calls.some(a => a[0] === 'ps' && a.includes('--no-trunc')))
+  assert.ok(clean.calls.some(a => a[0] === 'inspect' && a.includes(idOf('app-a-sockrelay-1'))))
+  for (const rw of [true, false])
+    assert.deepEqual(
+      (await admit(t, [SOCKETS], { others: [sockSidecar(rw)] })).admission,
+      REFUSED,
+      `sidecar RW=${rw}`,
+    )
+  // A read-only primary mount refuses too while the sidecar can write there.
+  const readOnly = { ...SOCKETS, readOnly: true }
+  assert.deepEqual((await admit(t, [readOnly], { others: [sockSidecar(true)] })).admission, REFUSED)
+})
+
+test('admitPgFork admits a mutually read-only share, the live primary itself and this run\'s own forks', async t => {
+  const readOnly = { ...SOCKETS, readOnly: true }
+  assert.deepEqual((await admit(t, [readOnly], { others: [sockSidecar(false)] })).admission, {
+    kind: 'admitted',
+    peers: [],
+  })
+  // The live primary (every fork shares its mounts) is skipped by id and by name.
+  const primary: PgForkEngineHost = { ...sockSidecar(true), container: PRIMARY.name }
+  assert.deepEqual((await admit(t, [SOCKETS], { others: [primary] })).admission, {
+    kind: 'admitted',
+    peers: [],
+  })
+  const fork = (run: string) =>
+    sockSidecar(true, { 'dev.kovo.lab': '1', 'dev.kovo.run': run, 'dev.kovo.role': 'fork' })
+  assert.deepEqual((await admit(t, [SOCKETS], { others: [fork('run-iso')] })).admission, {
+    kind: 'admitted',
+    peers: [],
+  })
+  // Another run's fork (or a non-fork container of this run) is not attested isolated: refused.
+  assert.deepEqual((await admit(t, [SOCKETS], { others: [fork('run-other')] })).admission, REFUSED)
+  const ownProxy = sockSidecar(true, { 'dev.kovo.lab': '1', 'dev.kovo.run': 'run-iso' })
+  assert.deepEqual((await admit(t, [SOCKETS], { others: [ownProxy] })).admission, REFUSED)
+})
+
+test('admitPgFork fails closed when the engine cannot attest every running container\'s mounts', async t => {
+  const unrelated = { kind: 'volume', name: 'app-a_uploads', target: '/srv/uploads', readOnly: false } as const
+  const fail = (verb: string) => (argv: readonly string[]) => {
+    if (argv[0] === verb && (verb !== 'inspect' || argv[1] === '--type'))
+      throw new Error(`engine: ${verb} failed`)
+    return undefined
+  }
+  const others = [sockSidecar(true)]
+  for (const verb of ['ps', 'inspect'])
+    assert.deepEqual((await admit(t, [unrelated], { others, answer: fail(verb) })).admission, REFUSED, verb)
+  const sidecar = idOf('app-a-sockrelay-1')
+  /** Every listed container answered as `doc` of its id: only the sidecar's differs. */
+  const inspected = (doc: (id: string) => Record<string, unknown>) => (argv: readonly string[]) =>
+    argv[1] === '--type'
+      ? JSON.stringify(argv.slice(3).map(id => (id === sidecar ? doc(id) : { Id: id, Mounts: [] })))
+      : undefined
+  const answers: readonly (readonly [RegExp, (argv: readonly string[]) => string | undefined])[] = [
+    [/answered id/, inspected(() => ({ Id: idOf('elsewhere'), Mounts: [] }))],
+    [/ps listed/, argv => (argv[0] === 'ps' ? `${sidecar.slice(0, 12)}\n` : undefined)],
+    [/no attested source/, inspected(Id => ({ Id, Mounts: [{ Type: 'npipe', Destination: '/x' }] }))],
+    [/no attested source/, inspected(Id => ({ Id, Mounts: [{ Type: 'bind', Destination: '/x' }] }))],
+    [/answered \d+ containers otherwise/, argv => (argv[1] === '--type' ? '[]' : undefined)],
+  ]
+  for (const [detail, answer] of answers) {
+    const warned: string[] = []
+    t.mock.method(console, 'warn', (line: string) => warned.push(line))
+    assert.deepEqual((await admit(t, [unrelated], { others, answer })).admission, REFUSED, String(detail))
+    t.mock.restoreAll()
+    assert.equal(warned.length, 1, String(detail))
+    assert.match(warned[0] ?? '', detail)
+  }
 })
