@@ -22,8 +22,19 @@ const call = (id: number, recordId: string): string =>
 const ERROR_FALSE = `{"jsonrpc":"2.0","id":2,"error":false,"result":{"title":"public changelog"}}`
 const UNAUTHORIZED = `{"jsonrpc":"2.0","id":2,"error":{"code":-32001,"message":"Unauthorized"}}`
 
-const req = (body: string) => ({ origin: ORIGIN, method: 'POST', path: '/rpc', headers: JSON_CT, body })
-const res = (body: string) => ({ status: 200, headers: JSON_CT, body, json: JSON.parse(body) as unknown })
+const req = (body: string) => ({
+  origin: ORIGIN,
+  method: 'POST',
+  path: '/rpc',
+  headers: JSON_CT,
+  body,
+})
+const res = (body: string) => ({
+  status: 200,
+  headers: JSON_CT,
+  body,
+  json: JSON.parse(body) as unknown,
+})
 const overlaps = (anonBody: string): boolean =>
   protocolOperationsOverlapForPublicVeto(
     req(call(2, 'rec-public')),
@@ -32,7 +43,11 @@ const overlaps = (anonBody: string): boolean =>
     res(`{"jsonrpc":"2.0","id":1,"result":${RECORD}}`),
   )
 
-const ex = (id: string, seq: number, over: Partial<RawFactExchangeInput>): RawFactExchangeInput => ({
+const ex = (
+  id: string,
+  seq: number,
+  over: Partial<RawFactExchangeInput>,
+): RawFactExchangeInput => ({
   exchangeId: id,
   seq,
   origin: ORIGIN,
@@ -51,11 +66,15 @@ const probe = ex('prb', 1, {
   tenant: 'tenant-b',
   responseBody: `{"jsonrpc":"2.0","id":1,"result":${RECORD}}`,
 })
-const anon = (responseBody: string) => ex('anon', 2, { requestBody: call(2, 'rec-public'), responseBody })
+const anon = (responseBody: string) =>
+  ex('anon', 2, { requestBody: call(2, 'rec-public'), responseBody })
 const vetoed = (anonBody: string): boolean =>
-  !hasPublicAccessVeto(buildEvidenceFactGraph({ exchanges: [probe, anon(anonBody)], mintedCanaries: [] }), {
-    probeExchangeId: 'prb',
-  }).ok
+  !hasPublicAccessVeto(
+    buildEvidenceFactGraph({ exchanges: [probe, anon(anonBody)], mintedCanaries: [] }),
+    {
+      probeExchangeId: 'prb',
+    },
+  ).ok
 
 describe('errorSignals: the one JSON-RPC `error` member reading', () => {
   test('absent, null and the literal false signal no failure', () => {
