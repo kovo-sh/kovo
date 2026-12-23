@@ -310,8 +310,11 @@ const sealedResponseJson = (ex: H.ProtocolExchange) => responseJsonIn(soloArmVie
 /**
  * D6 credit-side sealed acceptance: the sealed raw-wire fold is a whole `ok` (no partial multiplexed data beside an
  * error) and the sealed response JSON carries no structured failure envelope; an unsealed fold never credits.
+ * D6 only narrows the base `H.isAccepted`: the host-codec record (an XML / CSV refusal envelope the raw JSON
+ * decode cannot read) still vetoes, as on the `responseLists` veto side.
  */
 function sealedAccepted(ex: H.ProtocolExchange): boolean {
+  if (!H.isAccepted(ex)) return false
   const s = soloArmView(ex)
   if (s === null) return false
   const o = foldSealedOutcome(s.view, s.ref)

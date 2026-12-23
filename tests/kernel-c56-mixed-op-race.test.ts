@@ -464,6 +464,7 @@ const CORPORA = [
   'r305-c56-mixed-race-out-of-state-forged-control-fp.json',
   'r305-qa-00a3229a9-mixed-race-cut-readback-fp.json',
   'r305-c60-f7ec2c3c26-mixed-race-shadowed-key-readback-fp.json',
+  'r305-dj-cw-s1a-mixed-race-serial-control-credit-fp.json',
 ].map(f => join(import.meta.dirname, 'parity', 'corpus', f))
 describe('mixed_op_race R3-05 corpus pins (@kernel)', () => {
   it('every FP pin rejects with its pinned rejectedBy and every clean twin confirms', () => {

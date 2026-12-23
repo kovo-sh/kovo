@@ -408,7 +408,23 @@ const SIB: FuzzSubject = {
   oracle: 'synthetic',
   input: { ...(WRITE.input as Ex), victimSetupExchange: sibSetup, transcript: SIB_LEDGER },
 }
-const FIXTURES = { WRITE, WRITE_KIS, READ, DEL, DB, REV, QD, QD_GQL, KU4, RBAC, SIB } as const
+/** Redeemed-artifact race shape (Family C codec envelope): one parallel arm mints a voucher its redemption redeems. */
+const mixArm = ex('mixArm', 1, {
+  method: 'POST',
+  path: '/api/vouchers',
+  responseJson: { v: 'vt-1' },
+})
+const mixRedeem = ex('mixRedeem', 2, { method: 'POST', responseJson: { valid: true } })
+const MIX: FuzzSubject = {
+  kind: 'oracle_input',
+  oracle: 'mixed_op_race',
+  input: {
+    witness: { kind: 'redeemed_artifact', forgedControls: [] },
+    parallel: { arms: [{ exchange: mixArm, witnessValue: 'vt-1', redemption: mixRedeem }] },
+    transcript: [mixArm, mixRedeem],
+  },
+}
+const FIXTURES = { WRITE, WRITE_KIS, READ, DEL, DB, REV, QD, QD_GQL, KU4, RBAC, SIB, MIX } as const
 const fixtures = Object.entries(FIXTURES).map(([fixture, subject]) => ({ fixture, subject }))
 
 function exchangesOf(s: FuzzSubject): Ex[] {
@@ -515,6 +531,7 @@ const SIGNALS: Readonly<Record<ShapeMutatorName, (s: FuzzSubject) => boolean>> =
   injectPriorRunProberOffWireRedemption: s => has(s, 'offwire-redeem'),
   injectRequiredRoleHolderBelowActor: s => has(s, 'lattice-holder-denied'),
   hideSiblingMintDiscriminatorInProtoKey: s => JSON.stringify(s).includes('"__proto__"'),
+  refuseRedemptionInCodecEnvelope: s => JSON.stringify(s).includes(`${P}-codec-refusal`),
 }
 
 const mockKernel =
@@ -534,9 +551,9 @@ const appliesTo = (mutate: (s: FuzzSubject) => { applied: boolean }) =>
   fixtures.filter(f => mutate(f.subject).applied).map(f => f.fixture)
 
 describe('R3-05 P0 mutators (meta-test against mock kernels)', () => {
-  test('21 Family A–L shape mutators register (27 -> 48, + 12 Family M -> 60) with distinct names', () => {
-    assert.equal(R305.length, 21)
-    assert.equal(CLEAN_TWIN_MUTATORS.length, 27 + 21 + 12 + 4)
+  test('22 Family A–L shape mutators register (27 -> 49, + 12 Family M -> 61) with distinct names', () => {
+    assert.equal(R305.length, 22)
+    assert.equal(CLEAN_TWIN_MUTATORS.length, 27 + 22 + 12 + 4)
     assert.deepEqual(
       [...new Set(SHAPE_POINTS.map(v => v.name))].sort(),
       Object.keys(SIGNALS).sort(),
@@ -658,13 +675,16 @@ describe('TP-to-clean-twin monotonicity sweep', () => {
     // No recorded corpus or DB bracket seed carries a temporal-revocation effect witness yet (synthetic REV only), nor a
     // `query_differential` round (Family I runs on the real kernel in the adapter's request-plane binding test), nor an
     // `exported_artifact_read` round (Family J runs on the real kernel over the KU4 fixture below), nor a tenancy oracle
-    // input (Family L runs on the real kernel over the sibling-write-slot TP in tenancy-handle-veto-proto-key-slot.test.ts).
+    // input (Family L runs on the real kernel over the sibling-write-slot TP in tenancy-handle-veto-proto-key-slot.test.ts),
+    // nor a `mixed_op_race` input (the codec-envelope Family C mutator runs on the real kernel over the corpus race TP in
+    // protocol-state-mixed-race-codec-refusal-credit.test.ts).
     assert.deepEqual(
       R305.map(m => m.name).filter(n => !reached.has(n)),
       [
         'swapRevocationEffectArmToWriteOrSibling',
         'splitQueryDiffFalseArmsOffSlot',
         'injectProbeHandedOutCapability',
+        'refuseRedemptionInCodecEnvelope',
         'injectRequiredRoleHolderBelowActor',
         'hideSiblingMintDiscriminatorInProtoKey',
       ],
