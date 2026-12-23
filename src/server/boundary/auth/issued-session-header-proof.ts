@@ -8,8 +8,9 @@
  *   3. solo-sufficiency: the necessary ones without the other candidates are not refused as signed out;
  *   4. tenant context: a value two accounts were both issued identifies neither (`issued-header-peers.ts`), so its header
  *      is never admitted, even when the app answers `401` without it;
- *   5. identity switch: of several headers left, one is admitted only when another account's value in its place does not
- *      leave this account signed in ({@link switchesIdentity}).
+ *   5. identity switch: each header left, even a lone one, is admitted only when another account's value in its place
+ *      signs that account in ({@link switchesIdentity}). A project selector is refused under another account's value just
+ *      as a token is, so without another account, or with every swap refused, nothing is admitted.
  * A witness that fails, or decides nothing, hands over to the next one. Without a deciding witness nothing is admitted.
  */
 import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
@@ -69,9 +70,9 @@ function signedInAs(answer: Answer, own: string, peer: string): 'own' | 'peer' |
 }
 
 /**
- * What another account's value of `name` does to this account's request. `credential`: it signs the other account in, or
- * is refused as signed out (one part of a credential whose parts belong together). `context`: this account stays signed
- * in. `unread`: someone is signed in, but the answer does not say who.
+ * What another account's value of `name` does to this account's request. `credential`: it signs the other account in.
+ * `context`: this account stays signed in. `unread`: no swap showed either, because no other account was issued the
+ * header, every swap was refused, or no answer says who is signed in.
  */
 async function switchesIdentity(input: {
   readonly name: string
@@ -82,7 +83,6 @@ async function switchesIdentity(input: {
   readonly replay: (sent: readonly Entry[]) => Promise<Answer>
 }): Promise<'credential' | 'context' | 'unread'> {
   const { name, entries, account, peers, own, replay } = input
-  let unread = false
   for (const peer of peers) {
     const value = peer.headers.get(name)
     if (peer.account === account || value === undefined) continue
@@ -94,9 +94,8 @@ async function switchesIdentity(input: {
         : 'unread'
     if (now === 'own') return 'context'
     if (now === 'peer') return 'credential'
-    unread = true
   }
-  return unread ? 'unread' : 'credential'
+  return 'unread'
 }
 
 /** Prove one origin's candidates (see the module doc). The first witness that admits a header decides. */
@@ -153,7 +152,6 @@ export async function proveSessionHeaders(input: {
       return 'not_sufficient_alone'
     const left = necessary.filter(([name]) => !context.has(name))
     if (left.length === 0) return 'tenant_context'
-    if (left.length === 1) return new Map(left)
     const admitted: Entry[] = []
     for (const entry of left) {
       const [name] = entry

@@ -21,12 +21,14 @@ import { createProjectPersona, listProjectPersonas } from '../src/server/boundar
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { Store } from '../src/server/store.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { PEER_EMAIL, signInPeer } from './helpers/peer-sign-in.ts'
 import { scriptedSignInBrowser, type PageScript } from './helpers/scripted-sign-in-browser.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const EMAIL = 'ada@app-a.test'
 const PASSWORD = 'witness-pass-51c9'
 const TOKEN = 'Tk7qVx7Lm2Rz9Wb4Yc'
+const PEER_TOKEN = 'Pq3nHs8Pd3Kf6Gj1Qa'
 
 interface Answer {
   readonly status: number
@@ -46,11 +48,14 @@ async function spa(
   const asked: string[] = []
   let signIns = 0
   const { origin } = await listenDisposable(t, async (req, res) => {
-    for await (const chunk of req) void chunk
+    let raw = ''
+    for await (const chunk of req) raw += String(chunk)
     const path = req.url!
     if (req.method === 'POST') {
-      signIns += 1
-      res.writeHead(200, { 'content-type': 'application/json', 'x-session-token': TOKEN }).end('{}')
+      const peer = raw.includes(PEER_EMAIL)
+      if (!peer) signIns += 1
+      const issued = { 'x-session-token': peer ? PEER_TOKEN : TOKEN }
+      res.writeHead(200, { 'content-type': 'application/json', ...issued }).end('{}')
       return
     }
     asked.push(path)
@@ -83,6 +88,9 @@ async function spa(
       ...(app.verifyPath === undefined ? {} : { verifyPath: app.verifyPath }),
     },
   })
+  const peerPage = page({ 'x-session-token': PEER_TOKEN }, ['/api/profile'])
+  await signInPeer({ storage, projectId, origin, password: PASSWORD, ...peerPage })
+  asked.length = 0
   const manager = new PersonaAuthManager({
     launchBrowser: scriptedSignInBrowser(origin, app.page),
     timeoutMs: 2_000,
@@ -121,11 +129,16 @@ const page = (
 })
 
 test('a single-page app with a token-header API tests ok without a verify path, and the path is saved', async t => {
+  const accounts = new Map([
+    [TOKEN, EMAIL],
+    [PEER_TOKEN, PEER_EMAIL],
+  ])
   const app = await spa(t, {
-    api: (path, headers) =>
-      path === '/api/config' || headers['x-session-token'] === TOKEN
-        ? { status: 200, body: { id: 4 } }
-        : { status: 401 },
+    api: (path, headers) => {
+      const email = accounts.get(String(headers['x-session-token']))
+      if (path === '/api/config') return { status: 200, body: { id: 4 } }
+      return email === undefined ? { status: 401 } : { status: 200, body: { id: 4, email } }
+    },
     page: page(TOKEN_HEADER, ['/api/config', '/api/profile', '/api/later']),
   })
   const first = await app.check()
