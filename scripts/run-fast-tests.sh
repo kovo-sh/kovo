@@ -1003,7 +1003,8 @@ if (
             for (const d of agg.ledgerDrift) console.error(`  - ${d}`)
           }
         }
-        process.exit(agg.ok ? 0 : 1)
+        if (agg.exitCode === 75) console.error('[run-fast-tests --pool] a shard hit a transport fault with no failing test: no verdict (exit 75)')
+        process.exit(agg.exitCode)
       } finally {
         rmSync(shardDir, { recursive: true, force: true })
       }
