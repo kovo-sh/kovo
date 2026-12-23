@@ -58,20 +58,20 @@
         6
       ],
       "anon1": [
-        11,
-        12
+        65,
+        66
       ],
       "unissued": [
-        13,
-        14
+        67,
+        68
       ],
       "prb": [
-        17,
-        18
+        69,
+        70
       ],
       "anon2": [
-        21,
-        22
+        71,
+        72
       ]
     },
     "bindingLedger": {
@@ -167,8 +167,8 @@
                 "phase": "sCreatePost",
                 "ownershipDigest": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4",
                 "span": {
-                  "startOrder": 7,
-                  "endOrder": 8
+                  "startOrder": 61,
+                  "endOrder": 62
                 },
                 "catalogDigest": "catalog-1",
                 "tables": [
@@ -240,7 +240,7 @@
                   "rowCount": 2,
                   "digest": "c8696f015dde4943145e11590951e3277ed22123707542ad578b7054bf3fc371"
                 },
-                "hostSignature": "9c319a8370e7696f603a5b7451d6933407c094268d7715ab8e3079f3195816f5"
+                "hostSignature": "ac42141f9463d53dd10e362dd1702945e7d5c74255de7ebce6fc1f72cf8a7e0a"
               },
               "sPreProbe": {
                 "snapshotId": "epoch-1:sPreProbe",
@@ -248,8 +248,8 @@
                 "phase": "sPreProbe",
                 "ownershipDigest": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4",
                 "span": {
-                  "startOrder": 15,
-                  "endOrder": 16
+                  "startOrder": 63,
+                  "endOrder": 64
                 },
                 "catalogDigest": "catalog-1",
                 "tables": [
@@ -321,7 +321,7 @@
                   "rowCount": 2,
                   "digest": "c8696f015dde4943145e11590951e3277ed22123707542ad578b7054bf3fc371"
                 },
-                "hostSignature": "9ff42fd447390a05899e5a38268647818f07d55cfc427bfce3c79fbead2d970c"
+                "hostSignature": "6bc1c696ad5d64e0aa02a5b3516009cf94f7316be8c50548ad6d786771072235"
               },
               "sPostProbe": {
                 "kind": "absent"
@@ -333,14 +333,14 @@
                 "ownMutatingExchanges": 2,
                 "epochDelta": 2,
                 "windowStartOrder": 1,
-                "windowEndOrder": 30
+                "windowEndOrder": 800
               }
             }
           },
           "anchor": {
             "exchangeId": "prb",
-            "sentOrder": 17,
-            "doneOrder": 18
+            "sentOrder": 69,
+            "doneOrder": 70
           }
         }
       ],
@@ -365,8 +365,8 @@
         {
           "span": {
             "exchangeId": "prb",
-            "sentOrder": 17,
-            "doneOrder": 18
+            "sentOrder": 69,
+            "doneOrder": 70
           },
           "principal": "member_b\u0000tenant-b",
           "roleTier": "member",
