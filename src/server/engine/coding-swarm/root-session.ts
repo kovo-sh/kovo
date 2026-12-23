@@ -13,7 +13,7 @@
  *     `stop_worker` are concurrent (several spawns in one turn fan out together), `wait_for_workers` / `finish_scan`
  *     stay ordered barriers; an accepted `finish_scan` ends the Root session (in-flight sub-workers are drained by the engine);
  *   - read boundary: `acknowledgeRoleDeliveries` tells the Root's orchestrator a turn was served with every earlier
- *     `wait_for_workers` delivery in context (an unread one holds `finish_scan`);
+ *     tool result in context (`noteRoleToolResult` / `wait_for_workers` deliveries: an unread one holds `finish_scan`);
  *   - `kovo-run`: every session runs the full Script API; the Root's own rounds count
  *     `coding_swarm.root.direct_kovo_run`;
  *   - narration: a tool-less Root reply is NEVER terminal (one `[host notice]` fact line is appended); a child's
@@ -173,6 +173,11 @@ export async function dispatchRootControl(
 /** `kovo-run` telemetry (never a refusal): the Root's own runs count `root.direct_kovo_run`. */
 export function countKovoRun(role: SwarmSessionRole, counter: SwarmCounter): void {
   if (role.kind === 'root') counter('root.direct_kovo_run')
+}
+
+/** One committed tool result of the current turn: a Root's non-control result is unread until its next served turn. */
+export function noteRoleToolResult(role: SwarmSessionRole, call: SwarmLlmToolCall): void {
+  if (role.kind === 'root' && !isRootControl(role, call)) role.orchestrator.noteToolResult()
 }
 
 /** A turn was served with every earlier tool result in context: the Root's orchestrator marks each delivery read. */

@@ -132,7 +132,7 @@ describe('P1-A: source reads are not live-probe progress', () => {
       contextWindow: 64_000,
       toolOutputMaxBytes: 16_384,
       budgetUsd: 0.35,
-      deadlineMs: NOW + 160_000,
+      deadlineMs: () => NOW + 160_000,
     })
     // Turn 4: a child's prose reply ends its session (no host nudge).
     assert.equal(r.turns, 4)

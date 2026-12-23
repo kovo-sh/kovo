@@ -421,6 +421,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         counter,
       },
     })
+    orchestrator.bindRouteLedger(() => routeLedger.tally())
     const { maxChildren, source } = orchestrator.topology
     counter(`root.topology.${source}`)
     counter('root.max_children', maxChildren)
@@ -463,7 +464,6 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       ws: SwarmWorkspace | undefined,
       dir: string,
     ) => {
-      const rootDeadline = deadlineMs() // the Root session's progress line (the stop gate enforces the live one)
       const refused = refusedWriteLeadSink(ctx.board, ctx.refusedWrites, workerId, counter)
       const root = await runMinimalCodingWorker({
         rt: withRootIdentity(art, workerId, refused),
@@ -487,7 +487,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         signal: gate.signal,
         admitTurn,
         budgetUsd: cfg.budgetUsd,
-        ...(rootDeadline !== null ? { deadlineMs: rootDeadline } : {}),
+        deadlineMs,
         contextWindow,
         toolOutputMaxBytes,
       })

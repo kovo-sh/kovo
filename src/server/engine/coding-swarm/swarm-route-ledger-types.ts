@@ -53,6 +53,14 @@ export type RouteStrataGap =
     }
   | ObservedReadOnlyIdRouteGap
 
+/** Raw operation counts of the run's route ledger (the footer's `route_ledger=<discovered>d/<wire_sent>s`). */
+export interface RouteLedgerTally {
+  /** Distinct operations a declared spec, served spec or browser wire index named. */
+  readonly discovered: number
+  /** Distinct operations a brokered hop or folded explore round sent. */
+  readonly wireSent: number
+}
+
 /** The ledger's raw route-coverage queries (complete, unclipped; never a gate). */
 export interface RouteLedgerCoverage extends RouteLedgerProbeCoverage {
   readonly unprovedLive2xxOps: readonly UnprovedLive2xxOp[]

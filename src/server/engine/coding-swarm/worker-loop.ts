@@ -182,9 +182,9 @@ export interface MinimalWorkerOptions {
   readonly toolOutputMaxBytes: number
   /** Root (control tools, non-terminal narration) or a Root-spawned child with its brief. */
   readonly role: role.SwarmSessionRole
-  /** Run USD budget + absolute deadline (epoch ms): when either is bound, each turn appends a host progress line. */
+  /** Run USD budget + live deadline read (epoch ms): when either is bound, each turn appends a host progress line. */
   readonly budgetUsd?: number
-  readonly deadlineMs?: number
+  readonly deadlineMs?: () => number | null
 }
 
 /** `empty_response`: the provider kept returning empty turns (0 tool calls, 0 text) past the glitch retries. */
@@ -253,7 +253,7 @@ class MinimalCodingWorker {
       toolOutputMaxBytes: o.toolOutputMaxBytes,
       health: new WorkerShellHealth(o.ledger.shell, o.workerId),
       signal: o.signal,
-      deadlineMs: settleDeadlineMs(o.deadlineMs, this.now()), // a relayed proof round may still be settling
+      deadlineMs: settleDeadlineMs(o.deadlineMs?.() ?? undefined, this.now()), // a relayed proof round may still be settling
       now: this.now,
       counter: name => this.counter(name),
     })
@@ -484,6 +484,7 @@ class MinimalCodingWorker {
       const content = await this.shellExec.shape(out)
       const msg = { role: 'tool', tool_call_id: call.id, content } as const
       await this.session.append(msg, { toolName: call.function.name })
+      role.noteRoleToolResult(this.o.role, call)
       if (!this.o.signal.aborted) this.usage.noteActive(this.now())
     },
     stopped: () => this.finished || this.o.signal.aborted, // an abort mid-batch skips every later call

@@ -31,7 +31,11 @@ import {
   writeSiblingShapesOf,
   templateOf,
 } from './route-write-siblings.ts'
-import type { RouteLedgerCoverage, RouteStrataGap } from './swarm-route-ledger.ts'
+import type {
+  RouteLedgerCoverage,
+  RouteLedgerTally,
+  RouteStrataGap,
+} from './swarm-route-ledger.ts'
 import type { SwarmBoardEvent } from './swarm-board.ts'
 import type { ThrashRoute } from './root-route-probe-coverage.ts'
 
@@ -177,6 +181,8 @@ export interface RootFooterFacts {
   readonly boardLeads: number
   readonly tier0Open: number
   readonly sourceModules: SourceModulesProgress
+  /** Raw route-ledger operation counts, shown even at zero (`route_ledger`; `null`: no ledger bound). */
+  readonly routeLedger: RouteLedgerTally | null
   /** Route families observed on the wire that no settled prove named (`SwarmRouteLedger.unprobedRouteFamilies`). */
   readonly unprobedRouteFamilies: number
   /** `RouteCoverageFacts.unprovedLive2xxOps` rows (`unproved_2xx_ops`). */
@@ -204,6 +210,10 @@ function renderRunway(f: RootFooterFacts): string {
   const left = Math.max(0, f.budgetUsd - f.spendUsd)
   return `left=$${left.toFixed(2)} (${Math.round((left / f.budgetUsd) * 100)}%) / ${time}`
 }
+
+/** `route_ledger=<discovered>d/<wire_sent>s`, never elided: `0d/0s` (nothing known yet) is not a covered surface. */
+const renderRouteLedger = (t: RouteLedgerTally | null): string =>
+  t === null ? 'route_ledger=unbound' : `route_ledger=${t.discovered}d/${t.wireSent}s`
 
 /** Any `route-coverage.json` list the footer counts is non-empty (its `route_coverage` pointer is worth reading). */
 const routeCoverageOpen = (f: RootFooterFacts): boolean =>
@@ -310,6 +320,7 @@ function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
     ...(dirsTotal === 0
       ? []
       : [{ key: 'dirs_touched' as const, text: `dirs_touched=${dirsTouched}/${dirsTotal}` }]),
+    { key: 'route_ledger', text: renderRouteLedger(f.routeLedger) },
     ...counted('unprobed_route_families', f.unprobedRouteFamilies),
     ...counted('unproved_2xx_ops', f.unproved2xxOps),
     ...counted('untested_strata_ops', f.untestedStrataOps),

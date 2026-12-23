@@ -20,8 +20,8 @@
  *   - `finish_scan({ disposition, summary })` (C87 M2): accepted on the first valid call. The holds are structural
  *     (`FCJ-DISPATCH-3`): while runway remains, sub-workers still running (the live `active_children=N`) or settled
  *     reports `wait_for_workers` has not delivered (`uncollected_reports`) return one raw `[host facts]` line, and so
- *     does a `finish_scan` paired with a `wait_for_workers` that delivered new reports / open leads earlier in the SAME
- *     Root turn (the model has not read them yet; `acknowledgeDeliveries` clears it once a turn was served with them
+ *     does a `finish_scan` paired with a `wait_for_workers` that delivered new reports / open leads, or with any
+ *     non-control tool result (`noteToolResult`), earlier in the SAME Root turn (the model has not read them yet; `acknowledgeDeliveries` clears it once a turn was served with them
  *     in context, so a checkpoint reset in between keeps the hold); a spent budget or window
  *     accepts at once (the host drains any sub-worker). No reflection, tier-0, runway or label gate: the disposition
  *     is the model's advisory
@@ -97,6 +97,7 @@ import {
   type SpawnFocus,
 } from './root-spawn-focus.ts'
 import type { SwarmLlmToolCall } from './swarm-llm-types.ts'
+import type { RouteLedgerTally } from './swarm-route-ledger.ts'
 import { targetSurfaceCollapseFact } from './target-collapse-watchdog.ts'
 import { renderTopThrash } from './root-route-probe-coverage.ts'
 import { AgentBurnMeter } from './root-burn-meter.ts'
@@ -175,13 +176,14 @@ export interface RootWaitDelivery {
   readonly openLeads: number
 }
 
-/** New results `wait_for_workers` delivered that no served Root turn has read yet. */
+/** New `wait_for_workers` deliveries and non-control tool results that no served Root turn has read yet. */
 interface UnreadDelivery {
   readonly reports: number
   readonly openLeads: number
+  readonly toolResults: number
 }
 
-const NOTHING_UNREAD: UnreadDelivery = { reports: 0, openLeads: 0 }
+const NOTHING_UNREAD: UnreadDelivery = { reports: 0, openLeads: 0, toolResults: 0 }
 
 /** `stopWorker` result: the abort was raised now, was already raised earlier, or the worker is not running. */
 export type RootStopWorkerOutcome = 'stop_requested' | 'already_stopping' | 'not_running'
@@ -273,10 +275,12 @@ export class RootOrchestrator {
   private readonly burnMeter: AgentBurnMeter
   private spawned = 0
   private finished: TerminalDisposition | null = null
-  /** Results `wait_for_workers` delivered since the last served turn that read them (`acknowledgeDeliveries`). */
+  /** Results appended since the last served turn that read them (`acknowledgeDeliveries`). */
   private unread: UnreadDelivery = NOTHING_UNREAD
   /** The run-shared plane `finish-facts.json` is spilled into (`null` until `bindSharedPlane`). */
   private plane: RunSharedPlane | null = null
+  /** Live route-ledger counts (`null` until `bindRouteLedger`). */
+  private routeLedger: (() => RouteLedgerTally) | null = null
   /** Path of the latest `route-coverage.json` spill (`null` until the first one). */
   private routeCoverageFile: string | null = null
 
@@ -315,6 +319,16 @@ export class RootOrchestrator {
   /** Bind the run-shared plane (known once the Root's workspace opens) every later `finish_scan` spills into. */
   bindSharedPlane(plane: RunSharedPlane): void {
     this.plane = plane
+  }
+
+  /** Bind the run's route ledger: the footer's `route_ledger` reads it live every turn. */
+  bindRouteLedger(tally: () => RouteLedgerTally): void {
+    this.routeLedger = tally
+  }
+
+  /** One non-control tool result (`bash`) was appended to the Root's current turn: unread until its next turn. */
+  noteToolResult(): void {
+    this.unread = { ...this.unread, toolResults: this.unread.toolResults + 1 }
   }
 
   /** (Re)write `/kovo-shared/route-coverage.json` (each round fold and `finish_scan`); counted while unbound. */
@@ -402,6 +416,7 @@ export class RootOrchestrator {
       boardLeads: boardLeadRows(events).length,
       tier0Open: host.openFrontier().tier0Open.length,
       sourceModules: host.sourceModulesProgress(),
+      routeLedger: this.routeLedger === null ? null : this.routeLedger(),
       unprobedRouteFamilies: host.unprobedRouteFamilies().length,
       unproved2xxOps: routes.unprovedLive2xxOps.length,
       untestedStrataOps: untestedStrataOpCount(routes),
@@ -504,6 +519,7 @@ export class RootOrchestrator {
     const delivery = await this.o.host.waitForWorkers(waitSec, () => this.idleSurface())
     const { reports, openLeads } = this.unread
     this.unread = {
+      ...this.unread,
       reports: reports + delivery.reports,
       openLeads: openLeads + delivery.openLeads,
     }
@@ -651,16 +667,26 @@ export class RootOrchestrator {
   }
 
   /**
-   * `wait_for_workers` delivered new reports / open leads no served turn has read yet (paired with `finish_scan` in one
+   * `wait_for_workers` deliveries or other tool results no served turn has read yet (paired with `finish_scan` in one
    * turn, or archived by a checkpoint reset first): one raw fact line, applied by a call in a later turn.
    */
   private unreadDelivery(): string | null {
-    const { reports, openLeads } = this.unread
-    if (reports === 0 && openLeads === 0) return null
-    this.o.host.counter('root.finish.held_same_turn_delivery')
+    const { reports, openLeads, toolResults } = this.unread
+    const facts: string[] = []
+    if (reports > 0 || openLeads > 0) {
+      this.o.host.counter('root.finish.held_same_turn_delivery')
+      facts.push(
+        `${WAIT_FOR_WORKERS_PI_TOOL.name} delivered reports=${reports} open_leads=${openLeads}`,
+      )
+    }
+    if (toolResults > 0) {
+      this.o.host.counter('root.finish.held_same_turn_tool_results')
+      facts.push(`tool calls returned tool_results=${toolResults}`)
+    }
+    if (facts.length === 0) return null
     return (
-      `[host facts] finish_scan not applied: ${WAIT_FOR_WORKERS_PI_TOOL.name} delivered reports=${reports} ` +
-      `open_leads=${openLeads} that no earlier turn has read yet; a finish_scan in a later turn applies`
+      `[host facts] finish_scan not applied: ${facts.join(' and ')} ` +
+      'that no earlier turn has read yet; a finish_scan in a later turn applies'
     )
   }
 
