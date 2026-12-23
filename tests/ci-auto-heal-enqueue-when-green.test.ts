@@ -48,7 +48,18 @@ function sandbox(t: TestContext, enqueueBody: string) {
   )
   writeFileSync(
     join(root, 'scripts', 'lib', 'merge-train-queue.mjs'),
-    `import { createRequire } from 'node:module'\nconst require = createRequire(import.meta.url)\n${logArgv(logs.enqueue)}\n${enqueueBody}\n`,
+    [
+      "import { createRequire } from 'node:module'",
+      'const require = createRequire(import.meta.url)',
+      logArgv(logs.enqueue),
+      // `status` reads the train ticket back: the queue holds the enqueued heal head, still queued.
+      "if (process.argv[2] === 'status') {",
+      `  const sha = require('node:child_process').execFileSync('git', ['-C', ${JSON.stringify(root)}, 'rev-parse', ${JSON.stringify(HEAL_BRANCH)}], { encoding: 'utf8' }).trim()`,
+      `  process.stdout.write(JSON.stringify({ schema: 1, entries: [{ branch: ${JSON.stringify(HEAL_BRANCH)}, sha, state: 'queued' }] }) + '\\n')`,
+      '  process.exit(0)',
+      '}',
+      enqueueBody,
+    ].join('\n'),
   )
   writeFileSync(join(root, 'scripts', 'kernel-manifest.json'), JSON.stringify({ files: [] }))
   writeFileSync(
@@ -183,11 +194,12 @@ it('green main: the heal branch is enqueued on the train (no merge-stream, no pu
     rec.map(a => [a.n, a.outcome, a.sha, (a.ticket as { state?: string }).state]),
     [[1, 'enqueued', sb.head, 'queued']],
   )
-  // The next tick sees the handed-off heal: no second dispatch while the train holds the ticket.
+  // The next tick reads the train ticket back: no second dispatch while the train holds it queued.
   const again = sb.heal()
-  assert.equal(again.json.status, 'NOOP_HEAL_LANDED', JSON.stringify(again.json))
+  assert.equal(again.json.status, 'NOOP_HEAL_ENQUEUED', JSON.stringify(again.json))
+  assert.deepEqual([again.json.ticket.state, again.json.ticket.sha], ['queued', sb.head])
   assert.equal(sb.dispatches().length, 1)
-  assert.equal(sb.enqueues().length, 1)
+  assert.deepEqual(sb.enqueues().slice(1), ['status'])
 })
 
 it('a refused enqueue settles the attempt enqueue_failed with its output, never silently', t => {
