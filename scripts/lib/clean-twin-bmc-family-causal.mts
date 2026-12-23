@@ -11,6 +11,7 @@
  *  - an event whose meaning the wire does not show (an unnamed policy write, a revoked grant, a role round with no
  *    owner re-read after its unsafe denials, an actor already served the object) leaves the cell undecided.
  */
+import type { CitedBridgeControl } from '../../src/server/kernel/causal/adapters/intra-tenant-causal-sealer.ts'
 import { createKernel, type CausalProofRequest } from '../../src/server/kernel/index.ts'
 import {
   type AnyBmcFamily,
@@ -100,10 +101,7 @@ function requestOf(t: CausalTrace): CausalProofRequest {
       runWide: { priorRunExchanges: [], freshTenant: { kind: 'unattested' } },
       ...(b.entityTenant === null ? {} : { entityTenant: b.entityTenant }),
     }
-  const control = (): Extract<
-    CausalProofRequest,
-    { readonly family: 'intra_tenant_rbac' }
-  >['control'] => {
+  const control = (): CitedBridgeControl => {
     if ('sibling_op_denied' in t.arms)
       return { kind: 'sibling_op_denied', ctrl: id('sibling_op_denied') }
     if ('dominance_denied' in t.arms)

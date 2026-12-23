@@ -236,7 +236,7 @@ type CellOf<L extends LaneId> = { readonly lane: L } & {
 export type CausalTenancyCell = { [L in LaneId]: CellOf<L> }[LaneId]
 type LaneCell<L extends LaneId> = Extract<CausalTenancyCell, { readonly lane: L }>
 
-/** Every cell of `lane` moving at most `moved` axes off the true positive, a cell moving two or more over core values. */
+/** The cells of `lane` at `tier` (module doc): the true positive with a bounded number of axes moved off it. */
 function* laneCells(lane: LaneId, tier: BmcTier): Generator<CausalTenancyCell> {
   const axes: readonly (readonly [string, Axis])[] = Object.entries(LANES[lane])
   function* walk(
@@ -246,7 +246,7 @@ function* laneCells(lane: LaneId, tier: BmcTier): Generator<CausalTenancyCell> {
     if (at === axes.length) {
       const base = Object.fromEntries(axes.map(([name, a]) => [name, a.values[0]!]))
       // `LANES` types every axis value, so the assembled record is one of the lane's cells.
-      yield { lane, ...base, ...Object.fromEntries(moved) } as unknown as CausalTenancyCell
+      yield { lane, ...base, ...Object.fromEntries(moved) } as CausalTenancyCell
       return
     }
     const [name, { values }] = axes[at]!
@@ -272,7 +272,7 @@ export function* causalCells(tier: BmcTier): Generator<CausalTenancyCell> {
 
 // ---- cell -> trace ----
 
-/** `rounds` with `G` recorded at its slot (`post`, or a slot whose arm the round lacks: after every arm). */
+/** `round` with `G` recorded at its slot (`post`, or a slot whose arm the round lacks: after every arm). */
 function withGrant(
   round: readonly Exchange[],
   grant: Grant,
