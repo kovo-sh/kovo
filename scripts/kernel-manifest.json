@@ -6116,7 +6116,6 @@
         "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
-        "src/server/kernel/support/econ-binding.ts::ctlRead",
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
