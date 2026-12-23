@@ -1288,10 +1288,7 @@ const sha256Of = (s: string | null): string =>
 class CustodyRefusal {
   readonly rejectedBy: 'host_fact_log_json_duplicate_key'
   readonly detail: Readonly<Record<string, unknown>>
-  constructor(
-    rejectedBy: CustodyRefusal['rejectedBy'],
-    detail: Readonly<Record<string, unknown>>,
-  ) {
+  constructor(rejectedBy: CustodyRefusal['rejectedBy'], detail: Readonly<Record<string, unknown>>) {
     this.rejectedBy = rejectedBy
     this.detail = detail
   }
