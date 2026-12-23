@@ -43,7 +43,12 @@ const { withMergeTrainPressure } = (await import(
 )) as {
   withMergeTrainPressure: (
     e: Executor,
-    ctx: { env: Record<string, string>; say: (l: string) => void; abortExitCode: number },
+    ctx: {
+      env: Record<string, string>
+      say: (l: string) => void
+      abortExitCode: number
+      replan: (opts: unknown) => unknown
+    },
   ) => Executor
 }
 
@@ -121,19 +126,22 @@ const job = (stream: string, extra: Row = {}) => ({
   ...extra,
 })
 
-function harness(s: Sandbox) {
+function harness(s: Sandbox, signals = new EventEmitter()) {
   const executed: string[][] = []
+  const plans: unknown[] = []
   const lines: string[] = []
-  const execute: Executor = async (_plan, opts) => {
+  let replans = 0
+  const execute: Executor = async (plan, opts) => {
     executed.push((opts as { jobs: { stream: string }[] }).jobs.map(j => j.stream))
+    plans.push(plan)
     return { exitCode: 0, rows: [] }
   }
   const run = withMergeTrainPressure(execute, {
     env: s.env,
     say: l => lines.push(l),
     abortExitCode: 130,
+    replan: () => ({ jobs: [], baseSha: `post-park-${++replans}` }), // stands in for planFor at the current HEAD
   })
-  const signals = new EventEmitter()
   const dispatch = (jobs: Row[], extra: Row = {}, leases: Record<string, string[]> = {}) =>
     run(
       { jobs: jobs.map(j => ({ stream: j.stream, lease: leases[j.stream] })) },
@@ -142,7 +150,7 @@ function harness(s: Sandbox) {
         signalTarget: signals,
       },
     )
-  return { executed, lines, signals, dispatch }
+  return { executed, plans, lines, signals, dispatch }
 }
 
 async function until(what: string, cond: () => boolean): Promise<void> {
@@ -182,6 +190,49 @@ describe('kovo-dispatch merge-train pressure handshake', { concurrency: true }, 
     await h.dispatch([job('a')]) // an escalation tier / timeout resume of the admitted stream never re-parks
     assert.deepEqual(h.executed, [['a'], ['a']])
     assert.equal(s.ledger().length, 3)
+  })
+
+  test('a parked run re-cuts its plan after admission; an unparked run keeps its own plan', async t => {
+    const s = sandbox(t)
+    overTarget(s)
+    const h = harness(s)
+    const pending = h.dispatch([job('rp')])
+    await until('park', parkedIn(s, 'rp'))
+    s.landing('agents/x', Date.now() + 1)
+    assert.equal((await pending).exitCode, 0)
+    assert.deepEqual(
+      h.plans,
+      [{ jobs: [], baseSha: 'post-park-1' }],
+      'the worker branches from the post-park tip',
+    )
+    const calm = harness(sandbox(t))
+    await calm.dispatch([job('np')])
+    assert.deepEqual(
+      calm.plans,
+      [{ jobs: [{ stream: 'np', lease: undefined }] }],
+      'no park: no re-plan',
+    )
+  })
+
+  test('a SIGINT during an in-flight admit that answers admit aborts (no worker, no release banked)', async t => {
+    const s = sandbox(t) // under target: the very first admit answers `admit`
+    const signals = new EventEmitter()
+    signals.on('newListener', (name: string) => {
+      if (name === 'SIGINT') queueMicrotask(() => signals.emit('SIGINT')) // lands while admit is in flight
+    })
+    const h = harness(s, signals)
+    const res = await h.dispatch([job('late')])
+    assert.deepEqual([res.exitCode, res.rows[0]!.detail], [130, 'pressure-park-aborted'])
+    assert.deepEqual(h.executed, [], 'an aborted handshake never spawns a worker')
+    assert.deepEqual(
+      s.ledger().map(r => [r.kind, r.stream]),
+      [['admit', 'late']],
+    )
+    assert.equal(
+      h.lines.at(-1),
+      '[kovo-dispatch] PRESSURE_PARK_END stream=late reason=aborted park=admission_unspent',
+    )
+    assert.equal(signals.listenerCount('SIGINT'), 0, 'handshake listeners are removed')
   })
 
   test('an operator release admits the parked run once and never bypasses a later dispatch', async t => {
