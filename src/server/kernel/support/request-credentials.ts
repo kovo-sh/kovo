@@ -437,7 +437,8 @@ function cookiePlanesBind(
  * caller's anti-forgery carrier and request-initiator context), the control carries exactly the probe's non-credential,
  * non-volatile headers with the same values. It never adds one (an extra selector or mode header may be what refused
  * it) nor swaps one; only an anonymous control (no credential header) may drop one (it sheds every custody carrier).
- * A repeated header name, or a masked / redacted value, fails closed.
+ * A repeated header name binds only a raw-identical repeat (an anonymous control may drop the whole name); a masked /
+ * redacted value fails closed.
  */
 export function nonCredHeadersCover(
   probe: HeaderPlane,
@@ -445,8 +446,12 @@ export function nonCredHeadersCover(
   skip: (lowerName: string) => boolean,
 ): boolean {
   const anonymous = credentialHeaderEntries(control).length === 0
-  if (repeatsHeaderName(probe) || repeatsHeaderName(control))
-    return rawNonCredPlane(probe, skip) === rawNonCredPlane(control, skip)
+  if (repeatsHeaderName(probe) || repeatsHeaderName(control)) {
+    // rk2: an anonymous control may drop a whole header name (every repeat of it), never fold or swap one it carries.
+    const carried = new Set(Object.keys(control.requestHeaders).map(k => k.trim().toLowerCase()))
+    const dropped = (lk: string): boolean => anonymous && !carried.has(lk)
+    return rawNonCredPlane(probe, lk => skip(lk) || dropped(lk)) === rawNonCredPlane(control, skip)
+  }
   const [p, c] = [nonCredPlane(probe, skip), nonCredPlane(control, skip)]
   if (p === null || c === null) return false
   if (![...c.keys()].every(k => p.has(k))) return false

@@ -24,7 +24,10 @@ import {
   sameTargetExceptValue,
   type SealedRequestPlanes,
 } from '../src/server/kernel/support/evidence-binding.ts'
-import { credentialPlaneMatch } from '../src/server/kernel/support/request-credentials.ts'
+import {
+  credentialPlaneMatch,
+  nonCredHeadersCover,
+} from '../src/server/kernel/support/request-credentials.ts'
 
 const ORIGIN = 'https://api.rkp1.example.test'
 const CROSS_SITE = 'https://elsewhere.rkp1.example.test'
@@ -613,5 +616,41 @@ describe('rk2 G9 content negotiation binds (c60-f5e7249f93)', () => {
       sameTargetExceptValue(a, planes({ accept: 'application/vnd.org-a+json' }, 'GET', ''), read),
       true,
     )
+  })
+})
+
+describe('rk2 repeated header names under a denied control', () => {
+  const plane = (h: Headers) => ({ requestHeaders: h, attestedAuthHeaders: [] })
+  const probe = plane({ cookie: 'sid=s1', accept: 'a', Accept: 'b', 'x-org-id': 'org-a' })
+  const noSkip = () => false
+  it('@kernel an anonymous control may drop a whole repeated name (clean twin)', () => {
+    assert.equal(nonCredHeadersCover(probe, plane({ 'x-org-id': 'org-a' }), noSkip), true)
+  })
+  it('@kernel FP: never one reading of a repeated name, never a swapped header, never a credentialed drop', () => {
+    assert.equal(nonCredHeadersCover(probe, plane({ accept: 'a', 'x-org-id': 'org-a' }), noSkip), false)
+    assert.equal(nonCredHeadersCover(probe, plane({ 'x-org-id': 'org-b' }), noSkip), false)
+    const credentialed = plane({ cookie: 'sid=s1', 'x-org-id': 'org-a' })
+    assert.equal(nonCredHeadersCover(probe, credentialed, noSkip), false)
+  })
+})
+
+describe('rk2 G9 read pairings: one-sided negotiation binds, a differing value never does', () => {
+  const read = (h: Headers): SealedRequestPlanes => ({
+    origin: ORIGIN,
+    method: 'GET',
+    pathAndQuery: ROLES,
+    headers: { requestHeaders: h, attestedAuthHeaders: [] },
+    body: '',
+  })
+  const none = { kind: 'none' } as const
+  const readback = { kind: 'any_operation', principal: 'other', body: 'free' } as const
+  it('@kernel clean twins: a reader adding its own generic Accept binds (repeated read and readback)', () => {
+    assert.equal(sameTargetExceptValue(read({}), read({ accept: 'application/json' }), none), true)
+    assert.equal(sameTargetExceptValue(read({}), read({ accept: 'application/json' }), readback), true)
+  })
+  it('@kernel FP: a repeated read or readback negotiating another vendor media type never binds', () => {
+    const [a, b] = [read({ accept: 'application/vnd.org-a+json' }), read({ accept: 'application/vnd.org-b+json' })]
+    assert.equal(sameTargetExceptValue(a, b, none), false)
+    assert.equal(sameTargetExceptValue(a, b, readback), false)
   })
 })

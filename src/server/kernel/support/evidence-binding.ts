@@ -18,7 +18,7 @@
  */
 import { ANTI_FORGERY_HEADER_NAMES } from '../../core/http/credential-headers.ts'
 import { canonicalMethod, isSafeMethod } from '../../core/http/method-semantics.ts'
-import { hasMediaType } from '../../core/http/header-read.ts'
+import { hasMediaType, isContentNegotiationHeader } from '../../core/http/header-read.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { stepRequestBody } from './v8-family-evidence.ts'
 import { isBrowserAmbientHeader } from './viewer-planes.ts'
@@ -433,8 +433,10 @@ function bodyValueDiffs(probe: SealedRequestPlanes, control: SealedRequestPlanes
 /**
  * Target-selecting header parity: every non-credential, non-volatile header ({@link nonCredHeadersMatch}). rk2 G9: RFC
  * 9110 §12 proactive negotiation (`Accept`, `Accept-Language`) binds too: a vendor media type
- * (`application/vnd.org-b+json`) can select another tenant's representation behind one route. Only `content-type`, which
- * frames the request body, drops with a body-free variation (a compared body's `content-type` binds). A readback
+ * (`application/vnd.org-b+json`) can select another tenant's representation behind one route. A read pairing (`readPair`:
+ * a repeated read or a readback) may carry it on one side only (a generic `Accept` its own client adds), never a value
+ * differing from the other side's; every control pairing binds it exactly. Only `content-type`,
+ * which frames the request body, drops with a body-free variation (a compared body's `content-type` binds). A readback
  * (`initiatorFree`: `any_operation` / `body: 'free'`, the read of a cross-origin or CSRF-protected write) also drops
  * request-initiator context and the anti-forgery token carrier: a safe-method read never carries the write's token,
  * and neither plane selects a target. A control of the probe's write (`body: 'same_method'`) binds both.
@@ -444,19 +446,26 @@ function targetHeadersMatch(
   b: SealedRequestPlanes,
   bodyBound: boolean,
   initiator: InitiatorPlane,
+  readPair: boolean,
 ): boolean {
   const framed = bodyBound && (Boolean(a.body) || Boolean(b.body))
   const isInitiator = (lk: string): boolean =>
     isInitiatorContextHeader(lk) || isAntiForgeryCarrierHeader(lk)
-  const plane = ({ headers }: SealedRequestPlanes): HeaderPlane => {
+  const names = ({ headers }: SealedRequestPlanes): ReadonlySet<string> =>
+    new Set(Object.keys(headers!.requestHeaders).map(k => k.trim().toLowerCase()))
+  // A read pairing's proactive negotiation may be one-sided (a reader picks how it reads); carried on both, it binds.
+  const oneSidedNegotiation = (lk: string, other: ReadonlySet<string>): boolean =>
+    readPair && isContentNegotiationHeader(lk) && !isBodyFramingHeader(lk) && !other.has(lk)
+  const plane = ({ headers }: SealedRequestPlanes, other: ReadonlySet<string>): HeaderPlane => {
     const kept = Object.entries(headers!.requestHeaders).filter(([k]) => {
       const lk = k.trim().toLowerCase()
       if (initiator !== 'bound' && isInitiator(lk)) return false
+      if (oneSidedNegotiation(lk, other)) return false
       return framed || !isBodyFramingHeader(lk)
     })
     return { ...headers!, requestHeaders: Object.fromEntries(kept) }
   }
-  if (!nonCredHeadersMatch(plane(a), plane(b))) return false
+  if (!nonCredHeadersMatch(plane(a, names(b)), plane(b, names(a)))) return false
   if (initiator !== 'drop_only') return true
   // `drop_only`: every initiator / token-carrier header `b` carries, `a` carries with the same visible value.
   if (repeatsHeaderName(a.headers!) || repeatsHeaderName(b.headers!)) return false
@@ -611,7 +620,13 @@ export function sameTargetExceptValue(
             ch,
             lk => isBodyFramingHeader(lk) || isBrowserAmbientHeader(lk),
           ) && credentialPlaneMatch(ph, ch, 'control_subset')
-        : targetHeadersMatch(probe, control, !bodyFree, initiatorPlaneOf(varied, probe, control)) &&
+        : targetHeadersMatch(
+            probe,
+            control,
+            !bodyFree,
+            initiatorPlaneOf(varied, probe, control),
+            k === 'none' || isReadbackPairing(varied),
+          ) &&
           credentialsBind(ph, ch, varied)
   if (!headersBind) return false
   const queryDiffs = pairValueDiffs(
