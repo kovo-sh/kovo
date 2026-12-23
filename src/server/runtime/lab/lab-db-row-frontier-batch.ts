@@ -12,10 +12,18 @@
  * or ceiling breach in located order wins), so the rows, links, custody and owner proofs are identical.
  */
 import { DB_ROW_SNAPSHOT_MAX_ROWS } from '../../core/budgets/run-safety-budgets-lab.ts'
-import type { DbRowObservation, RowOwnerCustody } from '../../host-db-snapshot-log.ts'
+import type {
+  DbOmittedTable,
+  DbRowObservation,
+  RowOwnerCustody,
+} from '../../host-db-snapshot-log.ts'
 import type { DbPlant, DbRowSelect, DbRowSelectOutcome, DbSchemaGraph } from './db-plant.ts'
 import { singlePkOf } from './db-plant-reads.ts'
-import { classifyRowWithFrontier, type FrontierClassification } from './lab-db-row-frontier.ts'
+import {
+  canonicalOmitted,
+  classifyRowWithFrontier,
+  type FrontierClassification,
+} from './lab-db-row-frontier.ts'
 import type {
   LiveOwnershipProof,
   LiveOwnershipResolution,
@@ -37,6 +45,8 @@ export type Classified =
       readonly custody: readonly (RowOwnerCustody | null)[]
       readonly links: readonly DbRowObservation[]
       readonly ownerProofs: ReadonlyMap<string, LiveOwnershipProof>
+      /** Every walk's uncovered tables (`FrontierClassification.omitted`), deduplicated and sorted. */
+      readonly omitted: readonly DbOmittedTable[]
     }
   | { readonly kind: 'truncated'; readonly cause: 'row_ceiling' | 'cell_ceiling' }
 
@@ -187,12 +197,14 @@ export async function classifyLocated(
   const custody: (RowOwnerCustody | null)[] = located.map(() => null)
   const joins = new Map<string, LinkJoin>()
   const ownerProofs = new Map<string, LiveOwnershipProof>()
+  const omitted: DbOmittedTable[] = []
   for (const [at, s] of settled.entries()) {
     if (s.status === 'rejected') throw s.reason
     const c = s.value
     if (c === null) continue
     if (c.kind === 'truncated') return c
     custody[at] = c.custody.owner
+    omitted.push(...c.omitted)
     if (c.custody.kind === 'owned') ownerProofs.set(rowKey(located[at]!.target), c.custody.proof)
     for (const r of c.links) joins.set(rowKey(r), joinLink(joins.get(rowKey(r)), r))
   }
@@ -201,5 +213,11 @@ export async function classifyLocated(
   for (const l of located) links.delete(rowKey(l.target))
   if (links.size > DB_ROW_SNAPSHOT_MAX_ROWS) return { kind: 'truncated', cause: 'row_ceiling' }
   const sorted = [...links.values()].sort((a, b) => byText(a.table, b.table) || byText(a.pk, b.pk))
-  return { kind: 'classified', custody, links: sorted, ownerProofs }
+  return {
+    kind: 'classified',
+    custody,
+    links: sorted,
+    ownerProofs,
+    omitted: canonicalOmitted(omitted),
+  }
 }

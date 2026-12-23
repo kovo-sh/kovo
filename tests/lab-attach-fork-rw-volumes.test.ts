@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import type { TestContext } from 'node:test'
+import { LAB_PROXY_IMAGE_DEFAULT } from '../src/server/lab-proxy.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, readLabRunRecord } from '../src/server/lab-runner.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
@@ -151,16 +152,18 @@ const nameOf = (argv: readonly string[]): string | undefined =>
   argv.includes('--name') ? argv[argv.indexOf('--name') + 1] : undefined
 const forkRunOf = (calls: readonly string[][]): string[] | undefined =>
   calls.find(a => a[0] === 'run' && (nameOf(a) ?? '').startsWith('kovo-lab-fork-'))
-/** The `cp -a` helper that seeded the clone mounted at `target`, and that clone's name. */
-function appCloneOf(calls: readonly string[][], target: string) {
+/** The `cp -a` helper that copied live volume `source` read-only into a clone, and that clone's name. */
+function appCloneOf(calls: readonly string[][], source: string) {
   const helper = calls.find(
     a =>
       a[0] === 'run' &&
       a[a.indexOf('--entrypoint') + 1] === 'cp' &&
-      flagValues(a, '--mount').some(m => m.endsWith(`,target=${target}`)),
+      flagValues(a, '--mount').includes(
+        `type=volume,source=${source},target=/kovo-baseline,readonly`,
+      ),
   )
-  assert.ok(helper, `a clone helper seeded ${target}`)
-  const into = flagValues(helper, '--mount').find(m => m.endsWith(`,target=${target}`)) ?? ''
+  assert.ok(helper, `a clone helper copied ${source}`)
+  const [, into = ''] = flagValues(helper, '--mount')
   const name = into.split(',')[1]?.slice('source='.length) ?? ''
   return { helper, name }
 }
@@ -183,22 +186,17 @@ test('attach fork clones every writable app volume and bind RW, shares only read
   const run = forkRunOf(engine.calls)
   assert.ok(run)
   assertSandboxRuleArgv(run, 'lab')
-  const { helper, name: clone } = appCloneOf(engine.calls, '/app/var')
+  const { helper, name: clone } = appCloneOf(engine.calls, 'app-a_var')
   assertSandboxRuleArgv(helper, 'lab')
-  // The clone is seeded read-only from the live volume, as the fork's own user, on the primary's image, offline.
-  assert.ok(
-    flagValues(helper, '--mount').includes(
-      'type=volume,source=app-a_var,target=/kovo-baseline,readonly',
-    ),
-  )
+  // The clone is copied read-only from the live volume, as the fork's own user, on the relay image, offline.
   assert.deepEqual(flagValues(helper, '--user'), ['1000:1000'])
   assert.deepEqual(flagValues(helper, '--network'), ['none'])
-  assert.ok(helper.includes(IMAGE))
+  assert.ok(helper.includes(LAB_PROXY_IMAGE_DEFAULT) && !helper.includes(IMAGE))
   const create = engine.calls.find(
     a => a[0] === 'volume' && a[1] === 'create' && a.at(-1) === clone,
   )
   assert.ok(create?.includes('dev.kovo.role=fork'), 'the clone volume is labelled role=fork')
-  // The host bind is copied into its own volume by the relay image, which the fork mounts by subpath.
+  // The host bind is copied the same way; the fork mounts every clone by subpath.
   const bindHelper = engine.calls.find(a =>
     flagValues(a, '--mount').includes(
       `type=bind,source=${CONFIG_DIR},target=/kovo-baseline,readonly`,
@@ -210,7 +208,7 @@ test('attach fork clones every writable app volume and bind RW, shares only read
   const [, bindInto = ''] = flagValues(bindHelper, '--mount')
   const bindClone = bindInto.split(',')[1]?.slice('source='.length) ?? ''
   assert.deepEqual(flagValues(run, '--mount'), [
-    `type=volume,source=${clone},target=/app/var`,
+    `type=volume,source=${clone},target=/app/var,volume-subpath=kovo-clone`,
     'type=volume,source=app-a_assets,target=/app/public/assets,readonly',
     `type=volume,source=${bindClone},target=/app/config,volume-subpath=kovo-clone`,
   ])
@@ -267,7 +265,7 @@ test('a fork container that exits while booting fails fast (30s window) with its
     engine.calls.some(a => a[0] === 'container' && a[1] === 'rm' && a.includes(container)),
     'the exited fork is reaped through ContainerSupervisor',
   )
-  const { name: clone } = appCloneOf(engine.calls, '/app/var')
+  const { name: clone } = appCloneOf(engine.calls, 'app-a_var')
   assert.ok(engine.pg.removedVolumes.includes(clone), 'the failed launch removes the app clone')
   assert.ok(!readLabRunRecord(h.stateDir, 'run-exit')?.volumes.includes(clone))
   await h.router.disposeRun('run-exit')
@@ -286,7 +284,7 @@ test('a failed fork `docker run` reaps every cloned app volume', async t => {
     h.router.portFor('run-fail', ORIGIN).fork(AbortSignal.timeout(4_000)),
     /run failed/,
   )
-  const { name: clone } = appCloneOf(engine.calls, '/app/var')
+  const { name: clone } = appCloneOf(engine.calls, 'app-a_var')
   assert.ok(engine.pg.removedVolumes.includes(clone))
   await h.router.disposeRun('run-fail')
   assert.deepEqual(

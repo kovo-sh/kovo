@@ -52,6 +52,7 @@
 import { type SpawnOptions, spawn as nodeSpawn } from 'node:child_process'
 import { readFileSync, statSync } from 'node:fs'
 import { writeGeneratedBrief } from './log-redact.mts'
+import { generatedBriefRawTerms } from './generated-brief-raw-terms.mts'
 import { dirname, isAbsolute, join } from 'node:path'
 import { isAgentDocPath } from './agent-docs-dispatch.mts'
 import { bootIdentity } from './boot-safe-lock.mts'
@@ -92,9 +93,9 @@ import {
 import { parentPostReviewsProblem } from './kovo-dispatch-review-commit.mts'
 
 const sibling = (rel: string) => new URL(rel, import.meta.url).href
-const { lintWorkerBrief, ALLOW_RAW_SECURITY_TERMS_FLAG } = (await import(
-  sibling('../check-worker-brief.mjs')
-)) as { lintWorkerBrief(text: string): { ok: boolean }; ALLOW_RAW_SECURITY_TERMS_FLAG: string }
+const { lintWorkerBrief } = (await import(sibling('../check-worker-brief.mjs'))) as {
+  lintWorkerBrief(text: string): { ok: boolean }
+}
 /** The dispatcher's own lease matcher (the landing gate's `fileInLease`), so "already leased" agrees with it. */
 const { fileInLease } = (await import(sibling('./kovo-dispatch-greening.mjs'))) as {
   fileInLease(file: string, lease: readonly string[]): boolean
@@ -354,12 +355,12 @@ async function widenPlanFor(
   const dir = dirname(isAbsolute(firstDag) ? firstDag : join(repo, firstDag))
   const promptFile = join(dir, `${id}-w.prompt.md`)
   const dagFile = join(dir, `${id}-w.dag.json`)
-  writeGeneratedBrief(promptFile, brief.text)
+  const generated = generatedBriefRawTerms(brief.text, { stream: p0WidenedStream(id) })
+  writeGeneratedBrief(promptFile, generated.text)
   const stream = p0WidenedStream(id)
   writeP0DagManifest(dagFile, { stream, promptFile, lease: plan.lease, closesPostReviews })
   const kernel = argv.includes('--allow-kernel') || plan.kernel
-  const rawEvidence =
-    argv.includes(ALLOW_RAW_SECURITY_TERMS_FLAG) || !lintWorkerBrief(brief.text).ok
+  const rawEvidence = generated.allowRawSecurityTerms
   return { kind: 'widen', plan, argv: p0DispatchArgv(dagFile, { kernel, rawEvidence }), dagFile }
 }
 

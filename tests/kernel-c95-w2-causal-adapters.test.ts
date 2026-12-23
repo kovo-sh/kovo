@@ -467,6 +467,7 @@ describe('oob_custody: oob_callback leaf over a sealed canary-carrying probe', (
         },
       },
       addressClass: 'disjoint_public_external_private_internal',
+      externalBase: 'attested_private',
       listener: { hits, watchUntilMs: 600 },
       // P2-2B-Pre-5k4: a stored trigger confirms only on a kernel-derived tier (blind custody fails closed).
       boundary: imdsTierCustody(),
@@ -499,6 +500,7 @@ describe('oob_custody: oob_callback leaf over a sealed canary-carrying probe', (
           arms: { kind: 'direct_trigger', trigger: span(s.ids[0]!, 100, 110) },
         },
         addressClass: 'unattested',
+        externalBase: 'attested_private',
         listener: { hits, watchUntilMs: 400 },
         boundary: {
           kind: 'broker_custody',

@@ -419,6 +419,8 @@ describe('non-authz 10-class twins: timing / oob / browser (@kernel)', () => {
         probeResponseBody: p.res,
         controlRequestText: c.req,
         controlResponseBody: c.res,
+        // The loopback lab callback base is host-attested private (a public base is the by-design fetcher).
+        addressClass: { externalIsPrivate: true, internalIsPrivate: null },
       }
       const input = {
         vulnClass: 'ssrf',

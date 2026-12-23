@@ -27,6 +27,10 @@
  *    `r2` cell names the actor (an id, handle, low-entropy row key or mailbox: an assign-to-me, a self-enrollment),
  *    and a write moving the row out of the owner's custody never copies an actor row's cell (a re-parent into the
  *    actor's own group).
+ * AUDIT20 PR3: a composite-primary-key row is one more keyed row of every diff (its `compositeRowPk`); each of its key
+ * components is a key another row may share (`targetAmbiguous`). A read naming a table it could not cover (its
+ * host-signed `omittedTables`) leaves every absence claim above (no actor link, no drift, a sole mover) unproven, so a
+ * bracket with any such read fails closed (`db_row_diff_snapshot_truncated`).
  * Catalog `temporal` cells are excluded from every comparison by their engine type, never by name, and rows that only
  * appear (audit, session, metric inserts) are never read. Only two changes credit: the row deleted, or a typed non-text
  * cell the probe's own request binds (a query / body field named exactly the cell's column carrying its new spelling and
@@ -42,7 +46,12 @@
  * peer's byte re-send proves no counter tick (idempotent, a 2-cycle toggle, or a clean `400` / `409` / `422` conflict
  * with the row unmoved); the broker's quiescence covers `[s0, s6]` and no other exchange touches `[s3, s6]`.
  */
-import type { DbCellObservation, DbRowValueClass } from '../../host-db-snapshot-log.ts'
+import { compositePkComponents } from '../../core/ids/custody-ids.ts'
+import {
+  captureOmitsTables,
+  type DbCellObservation,
+  type DbRowValueClass,
+} from '../../host-db-snapshot-log.ts'
 import type { HostOrderArm } from '../support/host-order.ts'
 import { foldStatus, type CustodyArm } from '../support/typed-outcome.ts'
 import { isCleanClientRejection } from './adapters/authz-causal-bridge-helpers.ts'
@@ -159,15 +168,27 @@ function targetAmbiguous(
   const routed = new Set([...values.target].map(foldedId))
   for (const { row } of s0.rows.values()) {
     if (row.table === b.targetTable && row.pk === b.targetPk) continue
-    if (foldedId(row.pk) === target) return true
+    // AUDIT20 PR3: a composite key is addressed by any of its components (a join row keyed by the target's id too).
+    const keys = [row.pk, ...(compositePkComponents(row.pk)?.map(([, v]) => v) ?? [])].map(foldedId)
+    if (keys.includes(target)) return true
     // DJ-BHW F1: a body-keyed write's route naming ANY other target-table row (the owner's too) is a second object.
     const sameTable = slot.kind === 'body_key' && row.table === b.targetTable
-    if (sameTable && routed.has(foldedId(row.pk))) return true
+    if (sameTable && keys.some(k => routed.has(k))) return true
     const ownersRow = row.owner.kind === 'owned' && norm(row.owner.principal) === owner.principal
-    if (!ownersRow && addressed.has(foldedId(row.pk))) return true
+    if (!ownersRow && keys.some(k => addressed.has(k))) return true
   }
   return false
 }
+
+/** AUDIT20 PR3: some bracket read names a table it could not cover (`captureOmitsTables`, host-signed). */
+const omitsTables = (br: Bracketed): boolean =>
+  [
+    br.s0,
+    br.s1,
+    br.s2,
+    br.s3,
+    ...(br.window === null ? [] : [br.window.s4, br.window.s5, br.window.s6]),
+  ].some(s => captureOmitsTables(s.fact.capture))
 
 // ---- the stage ----
 
@@ -342,6 +363,7 @@ export function evaluateDbRowDiffStage(input: DbRowDiffStageInput): DbRowDiffSta
   if (b.calibration !== undefined) return reject('db_row_diff_calibration_unsound')
   const br = integrity(b, input.signingKey)
   if (typeof br === 'string') return reject(br)
+  if (omitsTables(br)) return reject('db_row_diff_snapshot_truncated')
   const roundIds = roundIdsOf(input)
   if (!ordered(input, roundIds)) return reject('db_row_diff_order_violation')
   if (!quiesced(b, null)) return reject('db_row_diff_origin_not_quiesced')

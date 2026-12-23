@@ -566,8 +566,9 @@ describe('P-2b-3: object-binding / error-envelope / handle-flow gates (tenancy-o
   test('an id sighted before the anchor, or served to a non-owner, breaks created-ID custody', () => {
     const draft = hop(PROBER, 'POST', '/api/drafts', 201, { code: 'it-7f3k' }, {})
     rejects(round({ mode: 'read', preAnchor: [draft] }).result, 'victim_object_binding_missing')
+    // Audit 11 #7: the third tenant's case-respelled copy of the id is also a relayed handle (the earlier veto).
     const listed = hop(THIRD, 'GET', '/api/catalog', 200, { items: [{ id: 'IT-7F3K' }] })
-    rejects(round({ mode: 'read', between: [listed] }).result, 'victim_object_binding_missing')
+    rejects(round({ mode: 'read', between: [listed] }).result, 'grant_window_token_relay')
   })
   test('an owner-issued handle redeemed by a served outsider, or an outsider handle the owner names, rejects', () => {
     const issued = hop(OWNER, 'GET', '/api/clients?ref=Kx9m2Q7pLr4', 403, {

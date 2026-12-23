@@ -74,7 +74,7 @@ function scenario(sentinelSends: number) {
       issuedAtMs: t0 + 100,
       sends: 1,
       observedUntilMs: t0 + 120,
-      hits: [{ protocol: 'http', receivedAtMs: t0 + 105 }],
+      hits: [{ protocol: 'http', echoScan: 'whole', receivedAtMs: t0 + 105 }],
     },
     [SENTINEL]: {
       role: 'live',

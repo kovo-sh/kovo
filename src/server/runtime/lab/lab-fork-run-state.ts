@@ -19,7 +19,12 @@
  *     launches cold: no cap on checked-out forks), and discards a standby launched for a stale template key. When the
  *     prewarm signal aborts, an unclaimed warming launch is cancelled and an idle ready one disposed. A standby launch
  *     that is `unavailable` or fails disables refill (never a spin loop): `prewarm` resolves that `unavailable` reason,
- *     or rejects with the failure; its claimant launches cold once, and the next fork launched cold re-enables refill. `prewarm` resolves `ready` only once a standby fork armed.
+ *     or rejects with the failure; its claimant launches cold once, and the next fork launched cold re-enables refill.
+ *     `prewarm` resolves `ready` only once a standby fork armed.
+ *   - A cold launch is re-admitted likewise once healthy, before its caller gets it: the stack may have changed while it
+ *     booted. A refused one is disposed and the refusal answered.
+ *   - A launch whose volume clone failed ({@link LabVolumeCloneError}, already torn down) is the typed `unavailable`
+ *     `fork_volume_clone_failed`, its engine error logged.
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import type {
@@ -30,6 +35,7 @@ import type {
 } from './lab-fork-router.ts'
 import type { ForkReadmission } from './lab-fork-pg-route.ts'
 import { untilAborted } from './lab-fork-universe-discovery.ts'
+import { LabVolumeCloneError } from './lab-fork-volume-clone.ts'
 
 export type LabForkUnavailable = Extract<LabForkOutcome, { readonly kind: 'unavailable' }>
 
@@ -127,6 +133,7 @@ const READY = { kind: 'ready' } as const
 const ABORTED = { kind: 'aborted' } as const
 const RUN_DISPOSED = { kind: 'unavailable', reason: 'run_disposed' } as const
 const NO_LAB_TARGET = { kind: 'unavailable', reason: 'no_lab_target' } as const
+const CLONE_FAILED = { kind: 'unavailable', reason: 'fork_volume_clone_failed' } as const
 
 /** How a caller's claim on the warming standby ended: its fork, a thrown launch, or no fork (none claimed / refused). */
 type ClaimedLaunch =
@@ -347,7 +354,10 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
         break
       case 'ready':
         run.standby = EMPTY
-        if (slot.key.id === key.id && (await this.#stillAdmitted(run, slot, signal))) {
+        if (
+          slot.key.id === key.id &&
+          (await this.#readmit(run, slot, signal)).kind === 'admitted'
+        ) {
           if (!this.#live(runId, run)) {
             await slot.fork.dispose()
             return RUN_DISPOSED
@@ -374,24 +384,27 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
         return assertNever(slot)
     }
     const launchSignal = AbortSignal.any([signal, run.lifetime.signal])
-    const outcome = await this.#engine
-      .launch(runId, started, key, launchSignal)
-      .catch((error: unknown) => {
+    const outcome = await this.#launch(runId, started, key, launchSignal).catch(
+      (error: unknown) => {
         if (claimed.kind !== 'failed' || launchSignal.aborted) throw error
         const message = `${this.#engine.label}: standby launch and its cold retry both failed`
         throw new AggregateError([claimed.error, error], message)
-      })
+      },
+    )
     if (outcome.kind === 'unavailable') {
-      // The retry only found the pool still refilling: the failed standby launch stays the cause the caller sees.
+      // The retry launched nothing (a pool still refilling): the standby's thrown failure stays the cause.
       if (claimed.kind === 'failed') throw claimed.error
       return outcome
     }
-    if (!this.#live(runId, run)) {
+    const verdict = this.#live(runId, run)
+      ? await this.#readmit(run, outcome, signal)
+      : RUN_DISPOSED
+    if (verdict.kind === 'unavailable' || !this.#live(runId, run)) {
       await outcome.fork.dispose()
-      return RUN_DISPOSED
+      return verdict.kind === 'unavailable' ? verdict : RUN_DISPOSED
     }
     const fork = this.#register(run, outcome.fork)
-    // A cold launch worked: an earlier standby failure no longer describes the engine.
+    // A cold launch worked: an earlier standby failure no longer describes the engine (one refill per fork, no spin).
     run.refill = REFILL_ENABLED
     this.#refill(runId, run, started)
     return { kind: 'forked', fork }
@@ -412,17 +425,32 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
     }
   }
 
-  /** Re-admit an idle standby before it is handed over; a failed check (or an aborted caller) disposes it and rejects. */
-  async #stillAdmitted(
-    run: LiveRun<S, K>,
-    standby: LaunchedFork,
+  /** Launch one fork; a failed volume clone (the launch already tore itself down) is a typed refusal, never a throw. */
+  async #launch(
+    runId: string,
+    started: S,
+    key: K,
     signal: AbortSignal,
-  ): Promise<boolean> {
+  ): Promise<LabForkLaunchOutcome> {
     try {
-      const bound = AbortSignal.any([signal, run.lifetime.signal])
-      return (await standby.readmit(bound)).kind === 'admitted'
+      return await this.#engine.launch(runId, started, key, signal)
     } catch (error) {
-      this.#track(run, standby.fork.dispose())
+      if (!(error instanceof LabVolumeCloneError)) throw error
+      console.warn(`[lab] ${this.#engine.label} of run ${runId} refused: ${error.message}`)
+      return CLONE_FAILED
+    }
+  }
+
+  /** Re-admit a launched fork before it is handed over; a failed check (or an aborted caller) disposes it and rejects. */
+  async #readmit(
+    run: LiveRun<S, K>,
+    launched: LaunchedFork,
+    signal: AbortSignal,
+  ): Promise<ForkReadmission> {
+    try {
+      return await launched.readmit(AbortSignal.any([signal, run.lifetime.signal]))
+    } catch (error) {
+      this.#track(run, launched.fork.dispose())
       throw error
     }
   }
@@ -487,7 +515,7 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
     if (key === undefined) return
     const cancel = new AbortController()
     const signal = AbortSignal.any([run.lifetime.signal, cancel.signal])
-    const promise = this.#engine.launch(runId, started, key, signal).then(
+    const promise = this.#launch(runId, started, key, signal).then(
       outcome => this.#settleStandby(runId, run, started, slot, outcome),
       (error: unknown) => this.#failStandby(run, slot, error),
     )

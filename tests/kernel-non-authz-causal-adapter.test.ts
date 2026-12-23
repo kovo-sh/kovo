@@ -165,6 +165,7 @@ function direct(o: DirectOpts = {}) {
       arms: { kind: 'direct_trigger', trigger: span('ctrl', cs, ce) },
     },
     addressClass: 'unattested',
+    externalBase: 'attested_private',
     listener: { hits: o.hits ?? [hit(PROBE_TOKEN, 230)], watchUntilMs: o.watchUntilMs ?? 400 },
     boundary: {
       kind: 'broker_custody',
@@ -231,6 +232,7 @@ function stored(o: StoredOpts = {}) {
       },
     },
     addressClass: 'disjoint_public_external_private_internal',
+    externalBase: 'attested_private',
     listener: { hits: o.hits ?? [hit(PROBE_TOKEN, 350)], watchUntilMs: 600 },
     // P2-2B-Pre-5k4: a stored trigger confirms only on a kernel-derived tier (blind custody fails closed).
     boundary: imdsTierCustody(),

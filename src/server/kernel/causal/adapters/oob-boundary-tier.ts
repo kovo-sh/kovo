@@ -133,8 +133,23 @@ export interface OobTierClaim {
   /** Earliest external HTTP(S) probe-token callback after the trigger (`null`: only TCP connects). */
   readonly httpHitAtMs: number | null
   readonly addressClass: OobAddressClassAttestation
+  /** Closed attestation of the external callback base a Tier A `readback_served` full-read must reach. */
+  readonly externalBase: OobExternalBaseAttestation
   readonly boundary: OobBoundaryEvidence
 }
+
+/**
+ * Closed attestation of the external callback base: `attested_private` only when the host verified it private
+ * (loopback / RFC1918 / link-local / ULA). A target that fetched a publicly routable (or unattested) base and echoed
+ * its body is exactly a by-design link previewer that blocks private addresses, never internal boundary reach.
+ */
+export type OobExternalBaseAttestation = 'attested_private' | 'not_attested_private'
+export const attestOobExternalBase = (
+  a: { readonly externalIsPrivate: boolean | null } | null | undefined,
+): OobExternalBaseAttestation =>
+  typeof a === 'object' && a !== null && a.externalIsPrivate === true
+    ? 'attested_private'
+    : 'not_attested_private'
 
 export type OobTierReject =
   | 'oob_external_blind_webhook_only'
@@ -294,8 +309,12 @@ function readbackTier(x: TierCtx): Tier {
   const echoes = (s: SealedPlanes): boolean =>
     atOrBefore(at, s.done) && s.response.toLowerCase().includes(secret)
   if (![x.probe, ...x.afterRead].some(echoes)) return null
+  // Audit 12: an external `readback_served` full-read reaches internal space only from an attested-private base; a
+  // public / unattested one is the by-design public fetcher (the blind internal / IMDS / redirect tiers decide).
   if (rb.receipt.receiptKind !== 'internal_hit')
-    return { ok: true, tier: 'response_secret_readback' }
+    return x.c.externalBase === 'attested_private'
+      ? { ok: true, tier: 'response_secret_readback' }
+      : fail('oob_external_blind_webhook_only')
   const tier = x.gate([rb.receipt])
   return admittedTier(tier) ? { ok: true, tier: 'response_secret_readback' } : fail(tier)
 }
