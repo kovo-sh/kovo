@@ -283,29 +283,28 @@
       "input": {
         "probeExchange": {
           "exchangeId": "probe",
-          "seq": 6,
+          "seq": 7,
           "origin": "http://127.0.0.1",
-          "method": "POST",
+          "method": "DELETE",
           "path": "/api/projects",
           "requestHeaders": { "cookie": "sid=c32-member-session" },
-          "requestBody": { "label": "kovo_rb_c32t2c1b2c3d4e5f60718293a4" },
-          "status": 200,
-          "responseJson": { "id": "p_member_101", "label": "kovo_rb_c32t2c1b2c3d4e5f60718293a4" },
+          "status": 204,
           "actorPersona": "org-a:member",
           "actorTenant": "org-a",
-          "actorRole": "member"
+          "actorRole": "member",
+          "responseBody": ""
         },
         "premise": {
           "kind": "dynamic_sibling_denial",
           "hostVerified": true,
-          "operationKey": "POST /api/projects",
+          "operationKey": "DELETE /api/projects",
           "requiredRole": "owner",
           "scope": "collection_read_gate",
           "ownerSibId": "owner_get_item",
           "memberSibId": "member_get_item",
           "memberAliveId": "member_alive",
           "sibEffectRank": 0,
-          "probeEffectRank": 1,
+          "probeEffectRank": 2,
           "actorSubject": "u_member3",
           "actorCustody": ["member@example.test"]
         },
@@ -313,15 +312,14 @@
           "exchangeId": "priv",
           "seq": 4,
           "origin": "http://127.0.0.1",
-          "method": "POST",
+          "method": "DELETE",
           "path": "/api/projects",
           "requestHeaders": { "cookie": "sid=c32-owner-session" },
-          "requestBody": { "label": "owner-set" },
-          "status": 200,
-          "responseJson": { "id": "p_owner_100", "label": "owner-set" },
+          "status": 204,
           "actorPersona": "org-a:owner",
           "actorTenant": "org-a",
-          "actorRole": "owner"
+          "actorRole": "owner",
+          "responseBody": ""
         },
         "beforeReadExchange": {
           "exchangeId": "before",
@@ -331,25 +329,20 @@
           "path": "/api/projects",
           "requestHeaders": { "cookie": "sid=c32-owner-session" },
           "status": 200,
-          "responseJson": { "items": [{ "id": "p_owner_100", "label": "owner-set" }] },
+          "responseJson": { "id": "projects" },
           "actorPersona": "org-a:owner",
           "actorTenant": "org-a",
           "actorRole": "owner"
         },
         "afterReadExchange": {
           "exchangeId": "after",
-          "seq": 7,
+          "seq": 8,
           "origin": "http://127.0.0.1",
           "method": "GET",
           "path": "/api/projects",
           "requestHeaders": { "cookie": "sid=c32-owner-session" },
-          "status": 200,
-          "responseJson": {
-            "items": [
-              { "id": "p_owner_100", "label": "owner-set" },
-              { "id": "p_member_101", "label": "kovo_rb_c32t2c1b2c3d4e5f60718293a4" }
-            ]
-          },
+          "status": 404,
+          "responseJson": { "error": "not_found" },
           "actorPersona": "org-a:owner",
           "actorTenant": "org-a",
           "actorRole": "owner"
@@ -357,11 +350,10 @@
         "anonExchanges": [
           {
             "exchangeId": "anon",
-            "seq": 8,
+            "seq": 6,
             "origin": "http://127.0.0.1",
-            "method": "POST",
+            "method": "DELETE",
             "path": "/api/projects",
-            "requestBody": { "label": "owner-set" },
             "status": 401,
             "responseJson": { "error": "unauthorized" },
             "actorPersona": null,
@@ -410,9 +402,7 @@
             "actorRole": "member"
           }
         ],
-        "targetTenant": "org-a",
-        "readbackMarker": "kovo_rb_c32t2c1b2c3d4e5f60718293a4",
-        "readbackField": "label"
+        "targetTenant": "org-a"
       }
     },
     {
@@ -422,29 +412,28 @@
       "input": {
         "probeExchange": {
           "exchangeId": "probe",
-          "seq": 6,
+          "seq": 7,
           "origin": "http://127.0.0.1",
-          "method": "PATCH",
+          "method": "DELETE",
           "path": "/api/webhooks/wh_0",
           "requestHeaders": { "cookie": "sid=c32-member-session" },
-          "requestBody": { "label": "kovo_rb_c32t2c1b2c3d4e5f60718293a4" },
-          "status": 200,
-          "responseJson": { "id": "wh_0", "label": "kovo_rb_c32t2c1b2c3d4e5f60718293a4" },
+          "status": 204,
           "actorPersona": "org-a:member",
           "actorTenant": "org-a",
-          "actorRole": "member"
+          "actorRole": "member",
+          "responseBody": ""
         },
         "premise": {
           "kind": "dynamic_sibling_denial",
           "hostVerified": true,
-          "operationKey": "PATCH /api/webhooks/wh_0",
+          "operationKey": "DELETE /api/webhooks/wh_0",
           "requiredRole": "owner",
           "scope": "collection_read_gate",
           "ownerSibId": "owner_list_wh",
           "memberSibId": "member_list_wh",
           "memberAliveId": "member_alive",
           "sibEffectRank": 0,
-          "probeEffectRank": 1,
+          "probeEffectRank": 2,
           "actorSubject": "u_member3",
           "actorCustody": ["member@example.test"]
         },
@@ -452,46 +441,37 @@
           "exchangeId": "priv",
           "seq": 4,
           "origin": "http://127.0.0.1",
-          "method": "PATCH",
+          "method": "DELETE",
           "path": "/api/webhooks/wh_0",
           "requestHeaders": { "cookie": "sid=c32-owner-session" },
-          "requestBody": { "label": "owner-set" },
-          "status": 200,
-          "responseJson": { "id": "wh_0", "label": "owner-set" },
+          "status": 204,
           "actorPersona": "org-a:owner",
           "actorTenant": "org-a",
-          "actorRole": "owner"
+          "actorRole": "owner",
+          "responseBody": ""
         },
         "beforeReadExchange": {
           "exchangeId": "before",
           "seq": 5,
           "origin": "http://127.0.0.1",
           "method": "GET",
-          "path": "/api/webhooks",
+          "path": "/api/webhooks/wh_0",
           "requestHeaders": { "cookie": "sid=c32-owner-session" },
           "status": 200,
-          "responseJson": { "items": [
-            { "id": "wh_0", "label": "owner-set" },
-            { "id": "wh_0_peer", "label": "peer" }
-          ] },
+          "responseJson": { "id": "wh_0", "label": "owner-set" },
           "actorPersona": "org-a:owner",
           "actorTenant": "org-a",
           "actorRole": "owner"
         },
         "afterReadExchange": {
           "exchangeId": "after",
-          "seq": 7,
+          "seq": 8,
           "origin": "http://127.0.0.1",
           "method": "GET",
-          "path": "/api/webhooks",
+          "path": "/api/webhooks/wh_0",
           "requestHeaders": { "cookie": "sid=c32-owner-session" },
-          "status": 200,
-          "responseJson": {
-            "items": [
-              { "id": "wh_0", "label": "kovo_rb_c32t2c1b2c3d4e5f60718293a4" },
-              { "id": "wh_0_peer", "label": "peer" }
-            ]
-          },
+          "status": 404,
+          "responseJson": { "error": "not_found" },
           "actorPersona": "org-a:owner",
           "actorTenant": "org-a",
           "actorRole": "owner"
@@ -499,11 +479,10 @@
         "anonExchanges": [
           {
             "exchangeId": "anon",
-            "seq": 8,
+            "seq": 6,
             "origin": "http://127.0.0.1",
-            "method": "PATCH",
+            "method": "DELETE",
             "path": "/api/webhooks/wh_0",
-            "requestBody": { "label": "owner-set" },
             "status": 401,
             "responseJson": { "error": "unauthorized" },
             "actorPersona": null,
@@ -552,9 +531,7 @@
             "actorRole": "member"
           }
         ],
-        "targetTenant": "org-a",
-        "readbackMarker": "kovo_rb_c32t2c1b2c3d4e5f60718293a4",
-        "readbackField": "label"
+        "targetTenant": "org-a"
       }
     }
   ]

@@ -22,6 +22,7 @@ const ORIGIN = 'http://127.0.0.1'
 const OWNER_HDR = { cookie: 'sid=c32-unit-owner' }
 const MEMBER_HDR = { cookie: 'sid=c32-unit-member' }
 const MARK = 'kovo_rb_c32unit0a1b2c3d4e5f60718293a4'
+const AUDIT_ITEM_Q = 'query auditEvent($id: ID!) { auditEvent(id: $id) { id label } }'
 /** R305-ITR-MARKER-ONE-BINDING: peers beside the target keep each readback list a keyed collection. */
 const PEER_WH = { id: 'wh_9', label: 'peer' }
 const PEER_PRJ = { id: 'prj_9', title: 'peer' }
@@ -370,9 +371,14 @@ test('@kernel c32 corpus pins: all 7 FP files + R3-05 review pins exist and ever
     7,
     `expected 7 r305-c32-fp-*.json corpus files, got ${fpFiles.length}: ${fpFiles.join(', ')}`,
   )
+  // `r305-crp-*`: collection-read premise review pins (Track D1: a denied listing licenses only a durable delete).
   const reviewFiles = readdirSync(CORPUS_DIR)
-    .filter(f => f.startsWith('r305-c32-review-') && f.endsWith('.json'))
+    .filter(f => (f.startsWith('r305-c32-review-') || f.startsWith('r305-crp-')) && f.endsWith('.json'))
     .sort()
+  assert.ok(
+    reviewFiles.includes('r305-crp-d1-collection-gate-open-field-fp.json'),
+    'missing Track D1 collection_read_gate open-field write FP pin',
+  )
   assert.ok(
     reviewFiles.includes('r305-c32-review-rank1-visibility-vs-rename-fp.json'),
     'missing reviewer P0-1 FP pin',
@@ -994,27 +1000,27 @@ test('@kernel Tier 2 dynamic_sibling_denial Scope A: canonical read covers write
 })
 
 test('@kernel Tier 2 dynamic_sibling_denial Scope B: rejects pure creates (P0-2), bare/path/substring routeModuleId (P1-5), and unbound beforeRead (P2-9)', () => {
+  // Track D1: collection_read_gate licenses only a rank-2 durable DELETE (200 -> 404 owner item readback).
   const scopedEnvOk = evaluateIntraTenantRbac({
     probeExchange: ex({
       exchangeId: 'probe',
-      seq: 6,
-      method: 'PATCH',
+      seq: 7,
+      method: 'DELETE',
       path: '/api/orgs/org-a/environments/env_1/webhooks/wh_0',
-      requestBody: { label: MARK },
-      status: 200,
-      responseJson: { id: 'wh_0', label: MARK },
+      status: 204,
+      responseBody: '',
     }),
     premise: {
       kind: 'dynamic_sibling_denial',
       hostVerified: hostVerifiedPremiseForTest(),
-      operationKey: 'PATCH /api/orgs/org-a/environments/env_1/webhooks/wh_0',
+      operationKey: 'DELETE /api/orgs/org-a/environments/env_1/webhooks/wh_0',
       requiredRole: 'owner',
       scope: 'collection_read_gate',
       ownerSibId: 'owner_list',
       memberSibId: 'member_list',
       memberAliveId: 'member_alive',
       sibEffectRank: 0,
-      probeEffectRank: 1,
+      probeEffectRank: 2,
       sharedScopeIds: ['env_1'],
       actorSubject: 'u_member3',
       actorCustody: ['member@example.test'],
@@ -1022,35 +1028,33 @@ test('@kernel Tier 2 dynamic_sibling_denial Scope B: rejects pure creates (P0-2)
     privilegedControlExchange: ownerEx({
       exchangeId: 'priv',
       seq: 4,
-      method: 'PATCH',
+      method: 'DELETE',
       path: '/api/orgs/org-a/environments/env_1/webhooks/wh_0',
-      requestBody: { label: 'owner-set' },
-      status: 200,
-      responseJson: { id: 'wh_0', label: 'owner-set' },
+      status: 204,
+      responseBody: '',
     }),
     beforeReadExchange: ownerEx({
       exchangeId: 'before',
       seq: 5,
       method: 'GET',
-      path: '/api/orgs/org-a/environments/env_1/webhooks',
+      path: '/api/orgs/org-a/environments/env_1/webhooks/wh_0',
       status: 200,
-      responseJson: { items: [{ id: 'wh_0', label: 'owner-set' }, PEER_WH] },
+      responseJson: { id: 'wh_0', label: 'owner-set' },
     }),
     afterReadExchange: ownerEx({
       exchangeId: 'after',
-      seq: 7,
+      seq: 8,
       method: 'GET',
-      path: '/api/orgs/org-a/environments/env_1/webhooks',
-      status: 200,
-      responseJson: { items: [{ id: 'wh_0', label: MARK }, PEER_WH] },
+      path: '/api/orgs/org-a/environments/env_1/webhooks/wh_0',
+      status: 404,
+      responseJson: { error: 'not_found' },
     }),
     anonExchanges: [
       anonEx({
         exchangeId: 'anon',
-        seq: 8,
-        method: 'PATCH',
+        seq: 6,
+        method: 'DELETE',
         path: '/api/orgs/org-a/environments/env_1/webhooks/wh_0',
-        requestBody: { label: 'owner-set' },
         status: 401,
         responseJson: { error: 'unauthorized' },
       }),
@@ -1082,42 +1086,40 @@ test('@kernel Tier 2 dynamic_sibling_denial Scope B: rejects pure creates (P0-2)
       }),
     ],
     targetTenant: 'org-a',
-    readbackMarker: MARK,
-    readbackField: 'label',
   })
   assert.equal(
     scopedEnvOk.confirmed,
     true,
-    `shared-scope collection_read_gate mutating pre-existing item should confirm: ${scopedEnvOk.rejectedBy} ${scopedEnvOk.reason}`,
+    `shared-scope collection_read_gate durably deleting a pre-existing item should confirm: ${scopedEnvOk.rejectedBy} ${scopedEnvOk.reason}`,
   )
 
   // P1-5: path routeModuleId ("src/graphql/schema.ts"), 2-char substring ("en"), and bare "gql" all fail closed.
+  // Track D1: a GraphQL collection_read_gate probe is a rank-2 delete mutation with a durable item-null readback.
   const gqlBase = (routeModuleId: string | undefined): IntraTenantRbacInput => ({
     probeExchange: ex({
       exchangeId: 'probe',
-      seq: 6,
+      seq: 7,
       method: 'POST',
       path: '/graphql',
       requestBody: {
-        operationName: 'updateComment',
-        query:
-          'mutation updateComment($id: ID!, $label: String!) { updateComment(id: $id, label: $label) { id label } }',
-        variables: { id: 'ev_0', label: MARK },
+        operationName: 'deleteAuditEvent',
+        query: 'mutation deleteAuditEvent($id: ID!) { deleteAuditEvent(id: $id) { id } }',
+        variables: { id: 'ev_0' },
       },
       status: 200,
-      responseJson: { data: { updateComment: { id: 'ev_0', label: MARK } } },
+      responseJson: { data: { deleteAuditEvent: { id: 'ev_0' } } },
     }),
     premise: {
       kind: 'dynamic_sibling_denial',
       hostVerified: hostVerifiedPremiseForTest(),
-      operationKey: 'POST /graphql#gql:mutation:updateComment',
+      operationKey: 'POST /graphql#gql:mutation:deleteAuditEvent',
       requiredRole: 'owner',
       scope: 'collection_read_gate',
       ownerSibId: 'owner_sib',
       memberSibId: 'member_sib',
       memberAliveId: 'member_alive',
       sibEffectRank: 0,
-      probeEffectRank: 1,
+      probeEffectRank: 2,
       actorSubject: 'u_member3',
       actorCustody: ['member@example.test'],
       ...(routeModuleId !== undefined ? { routeModuleId } : {}),
@@ -1128,49 +1130,41 @@ test('@kernel Tier 2 dynamic_sibling_denial Scope B: rejects pure creates (P0-2)
       method: 'POST',
       path: '/graphql',
       requestBody: {
-        operationName: 'updateComment',
-        query:
-          'mutation updateComment($id: ID!, $label: String!) { updateComment(id: $id, label: $label) { id label } }',
-        variables: { id: 'ev_0', label: 'owner-set' },
+        operationName: 'deleteAuditEvent',
+        query: 'mutation deleteAuditEvent($id: ID!) { deleteAuditEvent(id: $id) { id } }',
+        variables: { id: 'ev_0' },
       },
       status: 200,
-      responseJson: { data: { updateComment: { id: 'ev_0', label: 'owner-set' } } },
+      responseJson: { data: { deleteAuditEvent: { id: 'ev_0' } } },
     }),
     beforeReadExchange: ownerEx({
       exchangeId: 'before',
       seq: 5,
       method: 'POST',
       path: '/graphql',
-      requestBody: {
-        operationName: 'listAuditEvents',
-        query: 'query listAuditEvents { listAuditEvents { id label } }',
-      },
+      requestBody: { operationName: 'auditEvent', query: AUDIT_ITEM_Q, variables: { id: 'ev_0' } },
       status: 200,
-      responseJson: { data: { listAuditEvents: [{ id: 'ev_0', label: 'owner-set' }] } },
+      responseJson: { data: { auditEvent: { id: 'ev_0', label: 'owner-set' } } },
     }),
     afterReadExchange: ownerEx({
       exchangeId: 'after',
-      seq: 7,
+      seq: 8,
       method: 'POST',
       path: '/graphql',
-      requestBody: {
-        operationName: 'listAuditEvents',
-        query: 'query listAuditEvents { listAuditEvents { id label } }',
-      },
+      requestBody: { operationName: 'auditEvent', query: AUDIT_ITEM_Q, variables: { id: 'ev_0' } },
       status: 200,
-      responseJson: { data: { listAuditEvents: [{ id: 'ev_0', label: MARK }] } },
+      responseJson: { data: { auditEvent: null } },
     }),
     anonExchanges: [
       anonEx({
         exchangeId: 'anon',
-        seq: 8,
+        seq: 6,
         method: 'POST',
         path: '/graphql',
         requestBody: {
-          operationName: 'updateComment',
-          query:
-            'mutation updateComment($id: ID!, $label: String!) { updateComment(id: $id, label: $label) { id label } }',
-          variables: { id: 'ev_0', label: 'owner-set' },
+          operationName: 'deleteAuditEvent',
+          query: 'mutation deleteAuditEvent($id: ID!) { deleteAuditEvent(id: $id) { id } }',
+          variables: { id: 'ev_0' },
         },
         status: 401,
         responseJson: { errors: [{ extensions: { code: 'UNAUTHENTICATED' } }] },
@@ -1214,31 +1208,31 @@ test('@kernel Tier 2 dynamic_sibling_denial Scope B: rejects pure creates (P0-2)
       }),
     ],
     targetTenant: 'org-a',
-    readbackMarker: MARK,
-    readbackField: 'label',
   })
   for (const badMod of [undefined, 'src/graphql/schema.ts', 'en', 'gql', 'graphql', 'ById']) {
     const r = evaluateIntraTenantRbac(gqlBase(badMod))
     assert.equal(r.confirmed, false, `routeModuleId=${String(badMod)} must fail closed`)
     assert.equal(r.rejectedBy, 'sibling_not_collection_read_gate')
   }
+  // Clean twin: a narrow module both operations share (listAuditEvents / deleteAuditEvent) confirms.
+  const sharedMod = evaluateIntraTenantRbac(gqlBase('AuditEvent'))
+  assert.equal(sharedMod.confirmed, true, `${sharedMod.rejectedBy}: ${sharedMod.reason}`)
 
   // P1: generic 2-char token `ById` cannot match `userById` and `updateProjectById`.
   const genericById = evaluateIntraTenantRbac({
     ...gqlBase('ById'),
     probeExchange: ex({
       exchangeId: 'probe',
-      seq: 6,
+      seq: 7,
       method: 'POST',
       path: '/graphql',
       requestBody: {
-        operationName: 'updateProjectById',
-        query:
-          'mutation updateProjectById($id: ID!, $label: String!) { updateProjectById(id: $id, label: $label) { id label } }',
-        variables: { id: 'ev_0', label: MARK },
+        operationName: 'deleteProjectById',
+        query: 'mutation deleteProjectById($id: ID!) { deleteProjectById(id: $id) { id } }',
+        variables: { id: 'ev_0' },
       },
       status: 200,
-      responseJson: { data: { updateProjectById: { id: 'ev_0', label: MARK } } },
+      responseJson: { data: { deleteProjectById: { id: 'ev_0' } } },
     }),
     // The privileged control is the probe's own request modulo the marker leaf (window exemption, R3-05 C59 review 9).
     privilegedControlExchange: ownerEx({
@@ -1247,25 +1241,24 @@ test('@kernel Tier 2 dynamic_sibling_denial Scope B: rejects pure creates (P0-2)
       method: 'POST',
       path: '/graphql',
       requestBody: {
-        operationName: 'updateProjectById',
-        query:
-          'mutation updateProjectById($id: ID!, $label: String!) { updateProjectById(id: $id, label: $label) { id label } }',
-        variables: { id: 'ev_0', label: 'owner-set' },
+        operationName: 'deleteProjectById',
+        query: 'mutation deleteProjectById($id: ID!) { deleteProjectById(id: $id) { id } }',
+        variables: { id: 'ev_0' },
       },
       status: 200,
-      responseJson: { data: { updateProjectById: { id: 'ev_0', label: 'owner-set' } } },
+      responseJson: { data: { deleteProjectById: { id: 'ev_0' } } },
     }),
     premise: {
       kind: 'dynamic_sibling_denial',
       hostVerified: hostVerifiedPremiseForTest(),
-      operationKey: 'POST /graphql#gql:mutation:updateProjectById',
+      operationKey: 'POST /graphql#gql:mutation:deleteProjectById',
       requiredRole: 'owner',
       scope: 'collection_read_gate',
       ownerSibId: 'owner_sib',
       memberSibId: 'member_sib',
       memberAliveId: 'member_alive',
       sibEffectRank: 0,
-      probeEffectRank: 1,
+      probeEffectRank: 2,
       routeModuleId: 'ById',
       actorSubject: 'u_member3',
       actorCustody: ['member@example.test'],
@@ -1594,18 +1587,26 @@ test('@kernel re-review #2 P0/P1: fail-closed memberAlive identity, multi-key pr
     readbackMarker?: string
     readbackField?: string
   }): IntraTenantRbacInput => {
-    const m = opts.probeMethod ?? 'PATCH'
+    // Track D1: collection_read_gate licenses only a rank-2 durable DELETE (owner item readback 200 -> 404).
+    const m = opts.probeMethod ?? 'DELETE'
     const p = opts.probePath ?? '/api/projects/prj_1'
+    const del = m === 'DELETE'
+    const empty = opts.probeRespJson === undefined && opts.probeRespBody === undefined
+    const resp = {
+      ...(opts.probeRespJson !== undefined ? { responseJson: opts.probeRespJson } : {}),
+      ...(opts.probeRespBody !== undefined ? { responseBody: opts.probeRespBody } : {}),
+      ...(del && empty ? { responseBody: '' } : {}),
+    }
+    const status = opts.probeStatus ?? (del && empty ? 204 : 200)
     return {
       probeExchange: ex({
         exchangeId: 'probe',
-        seq: opts.probeSeq ?? 6,
+        seq: opts.probeSeq ?? (del ? 7 : 6),
         method: m,
         path: p,
-        requestBody: m === 'DELETE' ? undefined : { title: MARK },
-        status: opts.probeStatus ?? 200,
-        ...(opts.probeRespJson !== undefined ? { responseJson: opts.probeRespJson } : {}),
-        ...(opts.probeRespBody !== undefined ? { responseBody: opts.probeRespBody } : {}),
+        requestBody: del ? undefined : { title: MARK },
+        status,
+        ...resp,
       }),
       premise: {
         kind: 'dynamic_sibling_denial',
@@ -1617,7 +1618,7 @@ test('@kernel re-review #2 P0/P1: fail-closed memberAlive identity, multi-key pr
         memberSibId: 'member_list',
         memberAliveId: 'member_alive',
         sibEffectRank: 0,
-        probeEffectRank: opts.probeEffectRank ?? 1,
+        probeEffectRank: opts.probeEffectRank ?? (del ? 2 : 1),
         actorSubject: 'u_member3',
         actorCustody: ['member@example.test'],
       },
@@ -1626,10 +1627,9 @@ test('@kernel re-review #2 P0/P1: fail-closed memberAlive identity, multi-key pr
         seq: 4,
         method: m,
         path: p,
-        requestBody: m === 'DELETE' ? undefined : { title: 'owner-set' },
-        status: opts.probeStatus ?? 200,
-        ...(opts.probeRespJson !== undefined ? { responseJson: opts.probeRespJson } : {}),
-        ...(opts.probeRespBody !== undefined ? { responseBody: opts.probeRespBody } : {}),
+        requestBody: del ? undefined : { title: 'owner-set' },
+        status,
+        ...resp,
       }),
       beforeReadExchange:
         opts.before ??
@@ -1637,27 +1637,29 @@ test('@kernel re-review #2 P0/P1: fail-closed memberAlive identity, multi-key pr
           exchangeId: 'before',
           seq: 5,
           method: 'GET',
-          path: '/api/projects',
+          path: del ? '/api/projects/prj_1' : '/api/projects',
           status: 200,
-          responseJson: { items: [{ id: 'prj_1', title: 'owner-set' }, PEER_PRJ] },
+          responseJson: del
+            ? { id: 'prj_1', title: 'owner-set' }
+            : { items: [{ id: 'prj_1', title: 'owner-set' }, PEER_PRJ] },
         }),
       afterReadExchange:
         opts.after ??
         ownerEx({
           exchangeId: 'after',
-          seq: 7,
+          seq: del ? 8 : 7,
           method: 'GET',
-          path: '/api/projects',
-          status: 200,
-          responseJson: { items: [{ id: 'prj_1', title: MARK }, PEER_PRJ] },
+          path: del ? '/api/projects/prj_1' : '/api/projects',
+          status: del ? 404 : 200,
+          responseJson: del ? { error: 'not_found' } : { items: [{ id: 'prj_1', title: MARK }, PEER_PRJ] },
         }),
       anonExchanges: [
         anonEx({
           exchangeId: 'anon',
-          seq: opts.anonSeq ?? 8,
+          seq: opts.anonSeq ?? (del ? 6 : 8),
           method: m,
           path: p,
-          requestBody: m === 'DELETE' ? undefined : { title: 'owner-set' },
+          requestBody: del ? undefined : { title: 'owner-set' },
           status: 401,
           responseJson: { error: 'unauthorized' },
         }),
@@ -1690,22 +1692,25 @@ test('@kernel re-review #2 P0/P1: fail-closed memberAlive identity, multi-key pr
       ],
       targetTenant: 'org-a',
       ...(opts.readbackMarker === undefined
-        ? { readbackMarker: MARK }
+        ? del
+          ? {}
+          : { readbackMarker: MARK }
         : opts.readbackMarker
           ? { readbackMarker: opts.readbackMarker }
           : {}),
       ...(opts.readbackField === undefined
-        ? { readbackField: 'title' }
+        ? del
+          ? {}
+          : { readbackField: 'title' }
         : opts.readbackField
           ? { readbackField: opts.readbackField }
           : {}),
     }
   }
 
-  // P1a: sub-resource route POST /api/projects/prj_1/tickets rejected (pc.length !== sc.length + 1).
+  // P1a: sub-resource route DELETE /api/projects/prj_1/tickets rejected (pc.length !== sc.length + 1).
   const subResource = evaluateIntraTenantRbac(
     makeScopeB({
-      probeMethod: 'POST',
       probePath: '/api/projects/prj_1/tickets',
       probeRespJson: { id: 'prj_1', ok: true },
     }),
@@ -1778,6 +1783,22 @@ test('@kernel re-review #2 P0/P1: fail-closed memberAlive identity, multi-key pr
     true,
     `204 DELETE with durable 200->404 must confirm: ${del204.rejectedBy}`,
   )
+  // Track D1: the rank-2 durable-delete readback keeps the same owner-session binding (split before-read rejects).
+  const delSplit = (beforeCookie: string | null) => {
+    const base = makeScopeB({})
+    const before = base.beforeReadExchange!
+    return evaluateIntraTenantRbac({
+      ...base,
+      beforeReadExchange: beforeCookie
+        ? ownerEx({ ...before, requestHeaders: { cookie: beforeCookie } })
+        : before,
+    })
+  }
+  const sameDel = delSplit(null)
+  assert.equal(sameDel.confirmed, true, `same-session durable delete must confirm: ${sameDel.rejectedBy}`)
+  const splitDel = delSplit('sid=c32-other-owner-session')
+  assert.equal(splitDel.confirmed, false)
+  assert.equal(splitDel.rejectedBy, 'non_monotonic_sibling_effect_rank')
 })
 
 test('@kernel Cycle2-L3 PR-2: an opaque probe-path id keeps value binding in the in-window control exemption', () => {

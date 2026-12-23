@@ -96,6 +96,7 @@ export type DynamicPremiseUnresolvedReason =
   | 'sibling_entity_id_ineligible'
   | 'sibling_response_lists_items'
   | 'sibling_collection_missing_probe_id'
+  | 'collection_gate_probe_not_delete'
 
 /** `{ premise, unresolved }`: a resolved premise (+ witness exchanges to inject), or the first failed check. */
 export type DynamicPremiseOutcome =
@@ -538,6 +539,11 @@ export function resolveLiveDynamicRolePremise(
   }
   for (const e of eligible) {
     const { w, ownerRole, aliveId, actorSubject, selfIds } = e
+    // R3-05 D1 (kernel parity): a denied ID-free listing gates only a rank-2 durable delete, never a rank-1 write.
+    if (probeEffectRank !== 2) {
+      miss('collection_gate_probe_not_delete', 0)
+      continue
+    }
     if (!strictAuthz(e, false)) {
       miss(authzMiss(e), 2)
       continue

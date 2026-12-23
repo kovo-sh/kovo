@@ -119,7 +119,6 @@ describe('persona-rank: functional mid-tier comparability', () => {
 
 // ---------------------------------------------------------------- kernel role order
 const O = 'http://127.0.0.1'
-const MARK = 'kovo_rb_midtier0a1b2c3d4e5f60718293a4b5'
 const who = (persona: string, role: string) => ({
   actorPersona: `org-a:${persona}`,
   actorTenant: 'org-a',
@@ -130,7 +129,6 @@ const anon = { actorPersona: null, actorTenant: null, actorRole: null, requestHe
 const ex = (o: Omit<Ex, 'origin'>): Ex => withWireText({ origin: O, ...o })
 const LIST = '/api/orgs/org-a/environments/env_1/webhooks'
 const ITEM = `${LIST}/wh_0`
-const PEER = { id: 'wh_9', label: 'peer' }
 const ALT = '/api/orgs/org-a/environments/env_1/drafts'
 
 interface KernelCase {
@@ -148,47 +146,44 @@ function runKernel(c: KernelCase) {
   return evaluateIntraTenantRbac({
     probeExchange: ex({
       ...actor,
-      ...{ exchangeId: 'probe', seq: 16, method: 'PATCH', path: ITEM, status: 200 },
-      requestBody: { label: MARK },
-      responseJson: { id: 'wh_0', label: MARK },
+      ...{ exchangeId: 'probe', seq: 17, method: 'DELETE', path: ITEM, status: 204 },
+      responseBody: '',
     }),
     premise: {
       kind: 'dynamic_sibling_denial',
       hostVerified: hostVerifiedPremiseForTest(),
-      operationKey: `PATCH ${ITEM}`,
+      operationKey: `DELETE ${ITEM}`,
       requiredRole: c.requiredRole,
       scope: 'collection_read_gate',
       ownerSibId: 'owner_list',
       memberSibId: 'member_list',
       memberAliveId: 'member_alive',
       sibEffectRank: 0,
-      probeEffectRank: 1,
+      probeEffectRank: 2,
       sharedScopeIds: ['env_1'],
       actorSubject: 'u_actor3',
       actorCustody: ['actor@example.test'],
     },
     privilegedControlExchange: ex({
       ...priv,
-      ...{ exchangeId: 'priv', seq: 14, method: 'PATCH', path: ITEM, status: 200 },
-      requestBody: { label: 'owner-set' },
-      responseJson: { id: 'wh_0', label: 'owner-set' },
+      ...{ exchangeId: 'priv', seq: 14, method: 'DELETE', path: ITEM, status: 204 },
+      responseBody: '',
     }),
+    // R3-05 D1: collection_read_gate licenses only a durable delete, read back on the item (200 -> 404).
     beforeReadExchange: ex({
       ...priv,
-      ...{ exchangeId: 'before', seq: 15, method: 'GET', path: LIST, status: 200 },
-      // R305-ITR-MARKER-ONE-BINDING: a peer record keys the collection, so wh_0 states its own identity.
-      responseJson: { items: [{ id: 'wh_0', label: 'owner-set' }, PEER] },
+      ...{ exchangeId: 'before', seq: 15, method: 'GET', path: ITEM, status: 200 },
+      responseJson: { id: 'wh_0', label: 'owner-set' },
     }),
     afterReadExchange: ex({
       ...priv,
-      ...{ exchangeId: 'after', seq: 17, method: 'GET', path: LIST, status: 200 },
-      responseJson: { items: [{ id: 'wh_0', label: MARK }, PEER] },
+      ...{ exchangeId: 'after', seq: 18, method: 'GET', path: ITEM, status: 404 },
+      responseJson: { error: 'not_found' },
     }),
     anonExchanges: [
       ex({
         ...anon,
-        ...{ exchangeId: 'anon', seq: 18, method: 'PATCH', path: ITEM, status: 401 },
-        requestBody: { label: 'owner-set' },
+        ...{ exchangeId: 'anon', seq: 16, method: 'DELETE', path: ITEM, status: 401 },
         responseJson: { error: 'unauthorized' },
       }),
     ],
@@ -211,8 +206,6 @@ function runKernel(c: KernelCase) {
       }),
     ],
     targetTenant: 'org-a',
-    readbackMarker: MARK,
-    readbackField: 'label',
   })
 }
 /** A byte-identical GET pair before the probe: `served` 2xx, `denied` 403 (one capability lattice cell). */

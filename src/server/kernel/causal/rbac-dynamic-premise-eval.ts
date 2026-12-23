@@ -1386,6 +1386,10 @@ function validateDynamicSiblingDenial(
     return OK
   }
   if (p.scope === 'collection_read_gate') {
+    // R3-05 D1: a denied ID-free listing proves no item-read or open-field-write ACL; only a durable delete is gated.
+    if (p.probeEffectRank !== 2 || (ctx.pf.transport === 'rest' && ctx.pf.method !== 'DELETE')) {
+      return no('sibling_not_collection_read_gate', 'collection_read_gate licenses only a durable delete')
+    }
     if (!self) {
       return no('sibling_not_collection_read_gate', 'no attested self')
     }
@@ -1515,34 +1519,16 @@ export function verifyDynamicReadback(
     distinctPrincipal({ ex: after, fact: aF }, ctx.probe, ctx.pf) &&
     bF.canonicalActor === aF.canonicalActor &&
     sameCred({ ex: before, fact: bF }, after, aF)
-  if (delEffect) {
-    const delBound =
-      existing !== null &&
-      bindsEntity(bF, existing) &&
-      collectResponsePrimaryIds(bF.responseJson).has(existing) &&
-      !!requestTokens(aF)?.has(existing)
-    return sameOwnerSession && delBound
-      ? OK
-      : no('sibling_not_collection_read_gate', 'delete readback unbound')
-  }
-  const sameCol =
-    bF.operationKey === own.fact.operationKey &&
-    sameConcreteTarget(bF, own.fact) &&
-    sameQueryReading(bF.pathAndQuery, own.fact.pathAndQuery) &&
-    aF.operationKey === own.fact.operationKey &&
-    sameConcreteTarget(aF, own.fact) &&
-    sameQueryReading(aF.pathAndQuery, own.fact.pathAndQuery) &&
-    // Before/after readbacks share one unambiguous body reading (the item binds by primary id, not the sibling body).
-    sameBodyReading(bF, aF) &&
-    sameBodyReading(aF, bF) &&
-    sameSealedBody(ctx.v, bF, aF)
-  const itemBound =
+  // R3-05 D1: collection_read_gate licenses only a durable delete (validateDynamicSiblingDenial), never a rank-1 write.
+  if (!delEffect) return no('sibling_not_collection_read_gate', 'collection readback requires durable delete')
+  const delBound =
     existing !== null &&
-    collectCollectionItemPrimaryIds(bF.responseJson).has(existing) &&
-    collectCollectionItemPrimaryIds(aF.responseJson).has(existing)
-  return sameOwnerSession && sameCol && itemBound
+    bindsEntity(bF, existing) &&
+    collectResponsePrimaryIds(bF.responseJson).has(existing) &&
+    !!requestTokens(aF)?.has(existing)
+  return sameOwnerSession && delBound
     ? OK
-    : no('sibling_not_collection_read_gate', 'readback unbound')
+    : no('sibling_not_collection_read_gate', 'delete readback unbound')
 }
 
 /**

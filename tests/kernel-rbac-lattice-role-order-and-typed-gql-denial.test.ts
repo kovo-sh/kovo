@@ -260,7 +260,6 @@ describe('GraphQL / tRPC 200 typed-denial read premise', () => {
 })
 
 // ---------------------------------------------------------------- behavioral role order
-const MARK = 'kovo_rb_g10w2a1b2c3d4e5f60718293a4b5c6'
 const LIST = '/api/orgs/org-a/environments/env_1/webhooks'
 const ITEM = `${LIST}/wh_0`
 const ALT = '/api/orgs/org-a/environments/env_1/drafts'
@@ -299,56 +298,44 @@ function roleKernel(actorRole: string, requiredRole: string, extra: readonly Ex[
   return evaluateIntraTenantRbac({
     probeExchange: rest({
       ...actor,
-      ...{ exchangeId: 'probe', seq: 16, method: 'PATCH', path: ITEM, status: 200 },
-      requestBody: { label: MARK },
-      responseJson: { id: 'wh_0', label: MARK },
+      ...{ exchangeId: 'probe', seq: 17, method: 'DELETE', path: ITEM, status: 204 },
+      responseBody: '',
     }),
     premise: {
       kind: 'dynamic_sibling_denial',
       hostVerified: hostVerifiedPremiseForTest(),
-      operationKey: `PATCH ${ITEM}`,
+      operationKey: `DELETE ${ITEM}`,
       requiredRole,
       scope: 'collection_read_gate',
       ownerSibId: 'owner_list',
       memberSibId: 'member_list',
       memberAliveId: 'member_alive',
       sibEffectRank: 0,
-      probeEffectRank: 1,
+      probeEffectRank: 2,
       sharedScopeIds: ['env_1'],
       actorSubject: 'u_actor3',
       actorCustody: ['actor@example.test'],
     },
     privilegedControlExchange: rest({
       ...priv,
-      ...{ exchangeId: 'priv', seq: 14, method: 'PATCH', path: ITEM, status: 200 },
-      requestBody: { label: 'owner-set' },
-      responseJson: { id: 'wh_0', label: 'owner-set' },
+      ...{ exchangeId: 'priv', seq: 14, method: 'DELETE', path: ITEM, status: 204 },
+      responseBody: '',
     }),
+    // R3-05 D1: collection_read_gate licenses only a durable delete, read back on the item (200 -> 404).
     beforeReadExchange: rest({
       ...priv,
-      ...{ exchangeId: 'before', seq: 15, method: 'GET', path: LIST, status: 200 },
-      responseJson: {
-        items: [
-          { id: 'wh_0', label: 'owner-set' },
-          { id: 'wh_9', label: 'peer' },
-        ],
-      },
+      ...{ exchangeId: 'before', seq: 15, method: 'GET', path: ITEM, status: 200 },
+      responseJson: { id: 'wh_0', label: 'owner-set' },
     }),
     afterReadExchange: rest({
       ...priv,
-      ...{ exchangeId: 'after', seq: 17, method: 'GET', path: LIST, status: 200 },
-      responseJson: {
-        items: [
-          { id: 'wh_0', label: MARK },
-          { id: 'wh_9', label: 'peer' },
-        ],
-      },
+      ...{ exchangeId: 'after', seq: 18, method: 'GET', path: ITEM, status: 404 },
+      responseJson: { error: 'not_found' },
     }),
     anonExchanges: [
       rest({
         ...{ actorPersona: null, actorTenant: null, actorRole: null, requestHeaders: {} },
-        ...{ exchangeId: 'anon', seq: 18, method: 'PATCH', path: ITEM, status: 401 },
-        requestBody: { label: 'owner-set' },
+        ...{ exchangeId: 'anon', seq: 16, method: 'DELETE', path: ITEM, status: 401 },
         responseJson: { error: 'unauthorized' },
       }),
     ],
@@ -371,8 +358,6 @@ function roleKernel(actorRole: string, requiredRole: string, extra: readonly Ex[
       }),
     ],
     targetTenant: 'org-a',
-    readbackMarker: MARK,
-    readbackField: 'label',
   })
 }
 

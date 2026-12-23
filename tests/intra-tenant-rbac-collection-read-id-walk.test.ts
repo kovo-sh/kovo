@@ -13,9 +13,6 @@ import {
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 
 const O = 'http://127.0.0.1'
-const MARK = 'kovo_rb_bh66walk0a1b2c3d4e5f60718293a4'
-/** R305-ITR-MARKER-ONE-BINDING: a peer beside the target keeps the readback list a keyed collection. */
-const PEER = { id: 'wh_9', label: 'peer' }
 const member = {
   actorPersona: 'org-a:member',
   actorTenant: 'org-a',
@@ -38,46 +35,44 @@ const run = (sibBody?: unknown) => {
   return evaluateIntraTenantRbac({
     probeExchange: ex({
       ...member,
-      ...{ exchangeId: 'probe', seq: 6, method: 'PATCH', path: ITEM, status: 200 },
-      requestBody: { label: MARK },
-      responseJson: { id: 'wh_0', label: MARK },
+      ...{ exchangeId: 'probe', seq: 7, method: 'DELETE', path: ITEM, status: 204 },
+      responseBody: '',
     }),
     premise: {
       kind: 'dynamic_sibling_denial',
       hostVerified: hostVerifiedPremiseForTest(),
-      operationKey: `PATCH ${ITEM}`,
+      operationKey: `DELETE ${ITEM}`,
       requiredRole: 'owner',
       scope: 'collection_read_gate',
       ownerSibId: 'owner_list',
       memberSibId: 'member_list',
       memberAliveId: 'member_alive',
       sibEffectRank: 0,
-      probeEffectRank: 1,
+      probeEffectRank: 2,
       sharedScopeIds: ['env_1'],
       actorSubject: 'u_member3',
       actorCustody: ['member@example.test'],
     },
     privilegedControlExchange: ex({
       ...owner,
-      ...{ exchangeId: 'priv', seq: 4, method: 'PATCH', path: ITEM, status: 200 },
-      requestBody: { label: 'owner-set' },
-      responseJson: { id: 'wh_0', label: 'owner-set' },
+      ...{ exchangeId: 'priv', seq: 4, method: 'DELETE', path: ITEM, status: 204 },
+      responseBody: '',
     }),
     beforeReadExchange: ex({
       ...owner,
-      ...{ exchangeId: 'before', seq: 5, method: 'GET', path: LIST, status: 200 },
-      responseJson: { items: [{ id: 'wh_0', label: 'owner-set' }, PEER] },
+      // Track D1: collection_read_gate licenses only a durable delete, read back on the item (200 -> 404).
+      ...{ exchangeId: 'before', seq: 5, method: 'GET', path: ITEM, status: 200 },
+      responseJson: { id: 'wh_0', label: 'owner-set' },
     }),
     afterReadExchange: ex({
       ...owner,
-      ...{ exchangeId: 'after', seq: 7, method: 'GET', path: LIST, status: 200 },
-      responseJson: { items: [{ id: 'wh_0', label: MARK }, PEER] },
+      ...{ exchangeId: 'after', seq: 8, method: 'GET', path: ITEM, status: 404 },
+      responseJson: { error: 'not_found' },
     }),
     anonExchanges: [
       ex({
         ...anon,
-        ...{ exchangeId: 'anon', seq: 8, method: 'PATCH', path: ITEM, status: 401 },
-        requestBody: { label: 'owner-set' },
+        ...{ exchangeId: 'anon', seq: 6, method: 'DELETE', path: ITEM, status: 401 },
         responseJson: { error: 'unauthorized' },
       }),
     ],
@@ -101,8 +96,6 @@ const run = (sibBody?: unknown) => {
       }),
     ],
     targetTenant: 'org-a',
-    readbackMarker: MARK,
-    readbackField: 'label',
   })
 }
 

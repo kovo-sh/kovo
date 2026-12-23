@@ -136,6 +136,7 @@ const ALL_UNRESOLVED: Readonly<Record<DynamicPremiseUnresolvedReason, true>> = {
   sibling_entity_id_ineligible: true,
   sibling_response_lists_items: true,
   sibling_collection_missing_probe_id: true,
+  collection_gate_probe_not_delete: true,
   read_premise_no_same_handler_denial: true,
   read_premise_no_specificity_control: true,
   read_premise_no_post_probe_denial: true,

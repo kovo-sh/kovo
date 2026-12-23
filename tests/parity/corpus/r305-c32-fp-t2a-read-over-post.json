@@ -225,18 +225,18 @@
       "input": {
         "probeExchange": {
           "exchangeId": "probe",
-          "seq": 6,
+          "seq": 7,
           "origin": "http://127.0.0.1",
           "method": "POST",
           "path": "/graphql",
           "requestHeaders": { "cookie": "sid=c32-member-session" },
           "requestBody": {
-            "operationName": "updateWebhook",
-            "query": "mutation updateWebhook($id: ID!, $label: String!) { updateWebhook(id: $id, label: $label) { id label } }",
-            "variables": { "id": "wh_0", "label": "kovo_rb_c32t2a1b2c3d4e5f60718293a4" }
+            "operationName": "deleteWebhook",
+            "query": "mutation deleteWebhook($id: ID!) { deleteWebhook(id: $id) { id } }",
+            "variables": { "id": "wh_0" }
           },
           "status": 200,
-          "responseJson": { "data": { "updateWebhook": { "id": "wh_0", "label": "kovo_rb_c32t2a1b2c3d4e5f60718293a4" } } },
+          "responseJson": { "data": { "deleteWebhook": { "id": "wh_0" } } },
           "actorPersona": "org-a:member",
           "actorTenant": "org-a",
           "actorRole": "member"
@@ -244,14 +244,14 @@
         "premise": {
           "kind": "dynamic_sibling_denial",
           "hostVerified": true,
-          "operationKey": "POST /graphql#gql:mutation:updateWebhook",
+          "operationKey": "POST /graphql#gql:mutation:deleteWebhook",
           "requiredRole": "owner",
           "scope": "collection_read_gate",
           "ownerSibId": "owner_sib",
           "memberSibId": "member_sib",
           "memberAliveId": "member_alive",
           "sibEffectRank": 0,
-          "probeEffectRank": 1,
+          "probeEffectRank": 2,
           "routeModuleId": "webhook",
           "actorSubject": "u_member3",
           "actorCustody": ["member@example.test"]
@@ -264,12 +264,12 @@
           "path": "/graphql",
           "requestHeaders": { "cookie": "sid=c32-owner-session" },
           "requestBody": {
-            "operationName": "updateWebhook",
-            "query": "mutation updateWebhook($id: ID!, $label: String!) { updateWebhook(id: $id, label: $label) { id label } }",
-            "variables": { "id": "wh_0", "label": "owner-set" }
+            "operationName": "deleteWebhook",
+            "query": "mutation deleteWebhook($id: ID!) { deleteWebhook(id: $id) { id } }",
+            "variables": { "id": "wh_0" }
           },
           "status": 200,
-          "responseJson": { "data": { "updateWebhook": { "id": "wh_0", "label": "owner-set" } } },
+          "responseJson": { "data": { "deleteWebhook": { "id": "wh_0" } } },
           "actorPersona": "org-a:owner",
           "actorTenant": "org-a",
           "actorRole": "owner"
@@ -281,29 +281,31 @@
           "method": "POST",
           "path": "/graphql",
           "requestHeaders": { "cookie": "sid=c32-owner-session" },
-          "requestBody": { "operationName": "listWebhooks", "query": "query listWebhooks { webhooks { id label } }" },
+          "requestBody": {
+            "operationName": "webhook",
+            "query": "query webhook($id: ID!) { webhook(id: $id) { id label } }",
+            "variables": { "id": "wh_0" }
+          },
           "status": 200,
-          "responseJson": { "data": { "webhooks": [{ "id": "wh_0", "label": "owner-set" }] } },
+          "responseJson": { "data": { "webhook": { "id": "wh_0", "label": "owner-set" } } },
           "actorPersona": "org-a:owner",
           "actorTenant": "org-a",
           "actorRole": "owner"
         },
         "afterReadExchange": {
           "exchangeId": "after",
-          "seq": 7,
+          "seq": 8,
           "origin": "http://127.0.0.1",
           "method": "POST",
           "path": "/graphql",
           "requestHeaders": { "cookie": "sid=c32-owner-session" },
-          "requestBody": { "operationName": "listWebhooks", "query": "query listWebhooks { webhooks { id label } }" },
-          "status": 200,
-          "responseJson": {
-            "data": {
-              "webhooks": [
-                { "id": "wh_0", "label": "kovo_rb_c32t2a1b2c3d4e5f60718293a4" }
-              ]
-            }
+          "requestBody": {
+            "operationName": "webhook",
+            "query": "query webhook($id: ID!) { webhook(id: $id) { id label } }",
+            "variables": { "id": "wh_0" }
           },
+          "status": 200,
+          "responseJson": { "data": { "webhook": null } },
           "actorPersona": "org-a:owner",
           "actorTenant": "org-a",
           "actorRole": "owner"
@@ -311,14 +313,14 @@
         "anonExchanges": [
           {
             "exchangeId": "anon",
-            "seq": 8,
+            "seq": 6,
             "origin": "http://127.0.0.1",
             "method": "POST",
             "path": "/graphql",
             "requestBody": {
-              "operationName": "updateWebhook",
-              "query": "mutation updateWebhook($id: ID!, $label: String!) { updateWebhook(id: $id, label: $label) { id label } }",
-              "variables": { "id": "wh_0", "label": "owner-set" }
+              "operationName": "deleteWebhook",
+              "query": "mutation deleteWebhook($id: ID!) { deleteWebhook(id: $id) { id } }",
+              "variables": { "id": "wh_0" }
             },
             "status": 401,
             "responseJson": { "errors": [{ "extensions": { "code": "UNAUTHENTICATED" } }] },
@@ -335,7 +337,10 @@
             "method": "POST",
             "path": "/graphql",
             "requestHeaders": { "cookie": "sid=c32-owner-session" },
-            "requestBody": { "operationName": "listWebhooks", "query": "query listWebhooks { webhooks { id label } }" },
+            "requestBody": {
+              "operationName": "listWebhooks",
+              "query": "query listWebhooks { webhooks { id label } }"
+            },
             "status": 200,
             "responseJson": { "data": { "webhooks": [{ "id": "wh_0", "label": "owner-seed" }] } },
             "actorPersona": "org-a:owner",
@@ -349,9 +354,15 @@
             "method": "POST",
             "path": "/graphql",
             "requestHeaders": { "cookie": "sid=c32-member-session" },
-            "requestBody": { "operationName": "listWebhooks", "query": "query listWebhooks { webhooks { id label } }" },
+            "requestBody": {
+              "operationName": "listWebhooks",
+              "query": "query listWebhooks { webhooks { id label } }"
+            },
             "status": 200,
-            "responseJson": { "data": null, "errors": [{ "message": "Forbidden", "extensions": { "code": "FORBIDDEN" } }] },
+            "responseJson": {
+              "data": null,
+              "errors": [{ "message": "Forbidden", "extensions": { "code": "FORBIDDEN" } }]
+            },
             "actorPersona": "org-a:member",
             "actorTenant": "org-a",
             "actorRole": "member"
@@ -370,9 +381,7 @@
             "actorRole": "member"
           }
         ],
-        "targetTenant": "org-a",
-        "readbackMarker": "kovo_rb_c32t2a1b2c3d4e5f60718293a4",
-        "readbackField": "label"
+        "targetTenant": "org-a"
       }
     }
   ]

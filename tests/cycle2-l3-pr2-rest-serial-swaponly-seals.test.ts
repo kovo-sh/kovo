@@ -109,7 +109,7 @@ test('@kernel PR-2 corpus pins: every r305-cycle2-l3-pr2 FP pin rejects and its 
 test('@kernel PR-2 REST collection gate: a one-digit serial path id confirms; an actor-custody serial id never does', () => {
   const base = pinInput(...REST_GATE)
   assert.equal(run(base).confirmed, true, 'recorded tkt_1 clean twin must confirm')
-  const serial = retarget(base, 'tkt_1', '3', 'PATCH /api/tickets/:id')
+  const serial = retarget(base, 'tkt_1', '3', 'DELETE /api/tickets/:id')
   const ok = run(serial)
   assert.equal(
     ok.confirmed,
@@ -124,7 +124,7 @@ test('@kernel PR-2 REST collection gate: a one-digit serial path id confirms; an
 test('@kernel PR-2 non-REST collection gate: a one-digit serial id stays refused (request-token binding only)', () => {
   const base = pinInput(...GQL_GATE)
   assert.equal(run(base).confirmed, true, 'recorded wh_0 GraphQL clean twin must confirm')
-  const serial = run(retarget(base, 'wh_0', '3', 'POST /graphql#gql:mutation:updateWebhook'))
+  const serial = run(retarget(base, 'wh_0', '3', 'POST /graphql#gql:mutation:deleteWebhook'))
   assert.equal(serial.confirmed, false)
   // No listed item names the one-digit id, so the repeated `id: 3` control leaf is unbound and the window rejects first.
   assert.ok(
