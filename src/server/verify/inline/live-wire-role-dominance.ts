@@ -14,9 +14,11 @@
  * kernel judges, the host only proposes): pairs rank by a safe-read served arm first (a superior write is itself a state
  * change), then a served arm the host orders after its denial (the tightest witness span), then the latest. The
  * dominance pair is the best-ranked pair; the separating pair is the lowest-effect best-ranked pair on the probe's
- * wire-minted object, else a safe read of the probe's exact target (a singleton), else the dominance pair itself. A
- * structurally complete arm set is always handed to the kernel, so a refuted premise surfaces its typed
- * `wire_dominance_*` reject, never a silent miss.
+ * wire-minted object (the kernel sealer's object reading: a create mint a served read merely echoes back to its
+ * requester still binds, CE-01), else a safe read of the probe's exact target (a singleton), else the dominance pair
+ * itself. A structurally complete arm set is always handed to the kernel, so a refuted premise surfaces its typed
+ * `wire_dominance_*` reject, never a silent miss (a singleton whose target addresses a wire object rejects
+ * `wire_dominance_object_mismatch`: its minter would go unchecked).
  */
 import { attestHostVerifiedPremise } from '../../core/host-verified-premise.ts'
 import { canonicalMethod, isSafeMethod } from '../../core/http/method-semantics.ts'

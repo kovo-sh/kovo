@@ -30,7 +30,9 @@ import { sealLiveEvidenceView } from '../../evidence-view/seal.ts'
 import { isHttp2xx } from '../../fact-graph/predicates.ts'
 import type { EvidenceView } from '../../evidence-view/types.ts'
 import { evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
-import { hostTenantHandle } from '../../support/entity-handle.ts'
+import { hostTenantHandle, victimPrivateObjectHandle } from '../../support/entity-handle.ts'
+import { firstCreateMint, shownAtExactSlot } from '../../support/first-sight.ts'
+import { extractRequestAddressSurface } from '../../support/object-address.ts'
 import {
   assessSealedViewSoftDenial,
   sealedViewTemplate,
@@ -64,6 +66,8 @@ const SAME_SURFACE = need(
 
 interface SealedRoleOrder {
   readonly view: EvidenceView
+  /** One first-sight ledger row per arm, in host order. */
+  readonly rows: readonly SubjectRow[]
   readonly port: RoleOrderPort<CustodyArm>
   /** Whether `arm` and `probe` are one handler on one surface (`arm`'s bound subject slots blanked in both). */
   readonly sameOperation: (arm: CustodyArm, probe: CustodyArm) => boolean
@@ -161,7 +165,7 @@ function sealPort(view: EvidenceView, arms: readonly CustodyArm[]): SealedRoleOr
     ledger: { kind: 'complete', arms },
     writes: arms.filter(a => isStateChangingMethod(a.fact.method)).map(a => a.fact.exchangeId),
   }
-  return { view, port, sameOperation, softBefore: soft.before }
+  return { view, rows, port, sameOperation, softBefore: soft.before }
 }
 
 /** The host-attested persona of an arm's sender (`null`: anonymous or unattested). */
@@ -510,7 +514,11 @@ export function sealWireRoleOrderDominance(
   return dominated ? 'dominated' : 'silent'
 }
 
-/** KU-2: the wire-minted object one sealed request addresses (`unbound`: no attested object, fail closed). */
+/**
+ * KU-2: the wire-minted object one sealed request addresses (`unbound`: no attested object, fail closed): the strict
+ * request subject, else (strict reading ambiguous) the CE-01 create mint of its one path value, whose served echoes to
+ * a requester that already named it never make the mint multi-principal.
+ */
 export type WireDominanceObject =
   | {
       readonly kind: 'bound'
@@ -545,9 +553,16 @@ export interface SealedWireDominance {
   /** Exact method, target and verbatim request body as one key (`null`: unreadable). */
   readonly requestBytes: (id: string) => string | null
   readonly object: (id: string) => WireDominanceObject
+  /**
+   * Whether some path value of `id`'s request sits at an exact response slot anywhere in the transcript (a wire object,
+   * never a singleton literal; an unknown id or an unreadable plane reads as shown: fail closed).
+   */
+  readonly pathObjectShown: (id: string) => boolean
   /** Host exchange ids of every recorded write. */
   readonly writes: readonly string[]
 }
+
+const UNBOUND: WireDominanceObject = Object.freeze({ kind: 'unbound' })
 
 /**
  * `operation` (the `[METHOD, address]` JSON key `request-subject-ids.ts` serializes) with the arm's own method prefix
@@ -583,15 +598,71 @@ export function sealWireDominanceTranscript(
       capabilityDominance(t, superior, t.actor, [t.probe], exact) === 'global_capability_dominance'
     )
   }
+  const { rows } = t
+  const pathSlots = (at: number) => {
+    const surface = extractRequestAddressSurface(rows[at]!.sight.request)
+    return surface.kind === 'undecidable'
+      ? null
+      : surface.slots.filter(x => x.carrier.plane === 'path' && x.valueType !== 'json_literal')
+  }
+  const bound = (a: CustodyArm, id: string, mint: CustodyArm, op: string | null) => {
+    const address = op === null ? null : methodFreeAddress(op, a.fact.method)
+    return address === null
+      ? UNBOUND
+      : ({
+          kind: 'bound',
+          id,
+          mint: mint.fact.exchangeId,
+          minter: personaOf(mint.fact),
+          address,
+        } as const)
+  }
+  // CE-01 create mint (the strict subject's fallback): the one path value a create minted, a requester's echo of it
+  // never a second principal (`firstCreateMint`); every other first sight or a second minted path value: unbound.
+  const createMint = (a: CustodyArm): WireDominanceObject => {
+    const at = t.ledger.indexOf(a)
+    const slots = pathSlots(at)
+    if (slots === null) return UNBOUND
+    const prior = rows.slice(0, at).map(r => r.sight)
+    const minted = new Map<string, CustodyArm>()
+    for (const value of new Set(slots.map(x => x.folded))) {
+      const p = firstCreateMint(
+        t.view,
+        value,
+        prior,
+        rows[at]!.sight.principal ?? `anonymous:${a.fact.exchangeId}`,
+      )
+      if (p.kind === 'value_collision') return UNBOUND
+      if (p.kind === 'unplaceable' && p.why !== 'unslotted') return UNBOUND
+      if (p.kind !== 'server_minted' && p.kind !== 'observer_owns_mint') continue
+      const mint = t.ledger.find(x => x.ref === p.at)
+      if (mint === undefined) return UNBOUND
+      minted.set(value, mint)
+    }
+    const [sole, ...more] = [...minted]
+    const handle = sole === undefined ? null : victimPrivateObjectHandle(sole[0])
+    if (sole === undefined || more.length > 0 || handle?.kind !== 'victim_private') return UNBOUND
+    const positions = slots.flatMap(x =>
+      x.carrier.plane === 'path' && x.folded === sole[0]
+        ? [JSON.stringify(['path', x.carrier.index])]
+        : [],
+    )
+    return bound(a, handle.id, sole[1], operationAt(rows[at]!, positions))
+  }
   const object = (id: string): WireDominanceObject => {
     const a = arm(id)
     const s = a === null ? null : port.objectId(a)
-    if (a === null || s === null || s.kind !== 'bound') return { kind: 'unbound' }
+    if (a === null || s === null) return UNBOUND
+    if (s.kind !== 'bound') return createMint(a)
     const op = port.operation(a)
-    const address = op.kind === 'key' ? methodFreeAddress(op.key, a.fact.method) : null
-    if (address === null) return { kind: 'unbound' }
-    const mint = s.minter.fact.exchangeId
-    return { kind: 'bound', id: s.id, mint, minter: personaOf(s.minter.fact), address }
+    return bound(a, s.id, s.minter, op.kind === 'key' ? op.key : null)
+  }
+  const pathObjectShown = (id: string): boolean => {
+    const a = arm(id)
+    const slots = a === null ? null : pathSlots(t.ledger.indexOf(a))
+    if (slots === null) return true
+    const ledger = rows.map(r => r.sight)
+    return slots.some(x => shownAtExactSlot(t.view, x.folded, ledger))
   }
   return {
     actor: t.actor,
@@ -614,6 +685,7 @@ export function sealWireDominanceTranscript(
       return k !== null && k.kind === 'bytes' ? k.key : null
     },
     object,
+    pathObjectShown,
     writes: port.writes,
   }
 }
