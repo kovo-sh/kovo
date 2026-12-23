@@ -34,24 +34,19 @@
  * `--repo-dir` defaults to the primary checkout of this script's tree (never an ephemeral worktree). `--check` plans
  * only and exits 1 on drift. Exit: 0 in sync / applied, 1 drift (--check) / refused / apply failure, 2 usage / manifest.
  */
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
-import { writeFileAtomic } from '../src/server/core/scratch/shared-plane-files.ts'
+import { applyPlan, HOOKS_FILE, PENDING_FILE } from './lib/host-control-plane-apply.mts'
+import type { ApplyReport, HostPaths } from './lib/host-control-plane-apply.mts'
+import { withHostSyncLock } from './lib/host-control-plane-apply.mts'
 import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
 import { parseMainLandingSubscriber, type MainLandingMatch } from './lib/main-landing-bus.mts'
-import { childVerdict, closeExit, foldInfraVerdict } from './lib/merge-infra-verdict.mts'
-import type { ChildExit, InfraVerdict } from './lib/merge-infra-verdict.mts'
 
 const HOST_CONTROL_PLANE_SCHEMA = 'kovo.host-control-plane/v1'
 const MANIFEST_REL = 'scripts/host-control-plane.json'
-const HOOKS_FILE = 'main-landing-hooks.json'
-const PENDING_FILE = 'host-control-plane-pending.json'
 const REPO_DIR_TOKEN = '@REPO_DIR@'
-/** Physical wall-clock ceiling for one `systemctl --user` call (a hung user bus reads as a timeout fault). */
-const SYSTEMCTL_TIMEOUT_MS = 30_000
 const UNIT_NAME_RE = /^kovo-[a-z0-9]+(?:-[a-z0-9]+)*$/
 const SLICE_NAME_RE = /^kovo-[a-z0-9]+(?:-[a-z0-9]+)*\.slice$/
 const PROTECTED_UNIT_RE = /^kovo-[a-z0-9]+(?:-[a-z0-9]+)*\.service$/
@@ -477,12 +472,6 @@ export function planHostControlPlaneSync(
   }
 }
 
-interface HostPaths {
-  readonly repoDir: string
-  readonly stateDir: string
-  readonly systemdDir: string
-}
-
 function readText(path: string): string | null {
   return existsSync(path) ? readFileSync(path, 'utf8') : null
 }
@@ -566,94 +555,6 @@ function readHostControlPlaneState(
     units,
     dropIns,
     pending: readPending(join(paths.stateDir, PENDING_FILE)),
-  }
-}
-
-/** One `systemctl --user` call; every exit goes through the merge-infra verdict primitive. */
-function runSystemctl(args: readonly string[]): {
-  readonly verdict: InfraVerdict<number>
-  readonly stderr: string
-} {
-  const r = spawnSync('systemctl', ['--user', ...args], {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-    timeout: SYSTEMCTL_TIMEOUT_MS,
-  })
-  const exit: ChildExit =
-    r.error === undefined
-      ? closeExit(r.status, r.signal, '')
-      : (r.error as NodeJS.ErrnoException).code === 'ETIMEDOUT'
-        ? { kind: 'timed_out', detail: `${SYSTEMCTL_TIMEOUT_MS}ms` }
-        : { kind: 'spawn_error', message: r.error.message }
-  const label = `systemctl --user ${args.join(' ')}`
-  return { verdict: childVerdict(exit, label, code => code), stderr: r.stderr ?? '' }
-}
-
-interface ApplyReport {
-  readonly hooksWritten: boolean
-  readonly unitFilesWritten: readonly string[]
-  readonly dropInsRemoved: readonly string[]
-  readonly systemctl: readonly {
-    readonly args: readonly string[]
-    readonly problem: string | null
-  }[]
-  readonly stillPending: readonly string[]
-}
-
-function systemctlStep(args: readonly string[]): string | null {
-  const { verdict, stderr } = runSystemctl(args)
-  return foldInfraVerdict(verdict, {
-    conclusive: code => (code === 0 ? null : `exited ${code}: ${stderr.trim()}`),
-    inconclusive: (fault, detail) => `${fault}: ${detail}`,
-  })
-}
-
-function applyPlan(
-  plan: Extract<HostControlPlanePlan, { kind: 'planned' }>,
-  paths: HostPaths,
-): ApplyReport {
-  const pendingPath = join(paths.stateDir, PENDING_FILE)
-  // Persist both operations before file changes can hide drift from a retry.
-  let pending: ActivationIntent = {
-    units: [...plan.activate, ...plan.reloadOnly],
-    restart: plan.restart,
-  }
-  const hasIntent = pending.units.length > 0 || pending.restart.length > 0
-  if (hasIntent) {
-    mkdirSync(paths.stateDir, { recursive: true, mode: 0o700 })
-    writeFileAtomic(pendingPath, `${JSON.stringify(pending)}\n`, 0o600)
-  } else if (plan.clearPending) rmSync(pendingPath, { force: true })
-  if (plan.hooksWrite !== null) {
-    mkdirSync(paths.stateDir, { recursive: true, mode: 0o700 })
-    writeFileAtomic(join(paths.stateDir, HOOKS_FILE), plan.hooksWrite, 0o600)
-  }
-  for (const w of plan.unitWrites) {
-    const target = join(paths.systemdDir, w.fileName)
-    mkdirSync(dirname(target), { recursive: true, mode: 0o700 })
-    writeFileAtomic(target, w.content, 0o644)
-  }
-  for (const rel of plan.dropInRemovals) rmSync(join(paths.systemdDir, rel), { force: true })
-  const calls: ApplyReport['systemctl'][number][] = []
-  const stepSucceeded = (args: readonly string[]): boolean => {
-    const problem = systemctlStep(args)
-    calls.push({ args, problem })
-    return problem === null
-  }
-  if (hasIntent && stepSucceeded(['daemon-reload'])) {
-    pending = {
-      units: plan.activate.filter(name => !stepSucceeded(['enable', '--now', `${name}.timer`])),
-      restart: plan.restart.filter(name => !stepSucceeded(['try-restart', `${name}.service`])),
-    }
-    if (pending.units.length === 0 && pending.restart.length === 0)
-      rmSync(pendingPath, { force: true })
-    else writeFileAtomic(pendingPath, `${JSON.stringify(pending)}\n`, 0o600)
-  }
-  return {
-    hooksWritten: plan.hooksWrite !== null,
-    unitFilesWritten: plan.unitWrites.map(w => w.fileName),
-    dropInsRemoved: plan.dropInRemovals,
-    systemctl: calls,
-    stillPending: [...new Set([...pending.units, ...pending.restart])],
   }
 }
 
@@ -746,15 +647,27 @@ function main(argv: readonly string[]): number {
     )
     return 2
   }
-  const plan = planHostControlPlaneSync(
-    manifest.value,
-    readHostControlPlaneState(manifest.value, paths),
-  )
   const mode = values.check ? 'check' : values['dry-run'] ? 'dry-run' : 'apply'
+  const run = () => reconcile(manifest.value, paths, mode, values.json)
+  if (mode !== 'apply') return run()
+  try {
+    // One run at a time owns read -> plan -> apply (pending-file lost update: scripts/lib/host-control-plane-apply.mts).
+    return withHostSyncLock(paths, manifest.value.guardianUnits.length, run)
+  } catch (err) {
+    process.stderr.write(`sync-host-control-plane: apply failed: ${(err as Error).message}\n`)
+    return 1
+  }
+}
+
+function reconcile(
+  manifest: HostControlPlaneManifest,
+  paths: HostPaths,
+  mode: 'check' | 'dry-run' | 'apply',
+  json: boolean,
+): number {
+  const plan = planHostControlPlaneSync(manifest, readHostControlPlaneState(manifest, paths))
   const emit = (report: Readonly<Record<string, unknown>>, text: string): void => {
-    process.stdout.write(
-      values.json ? `${JSON.stringify({ mode, paths, ...report }, null, 2)}\n` : text,
-    )
+    process.stdout.write(json ? `${JSON.stringify({ mode, paths, ...report }, null, 2)}\n` : text)
   }
   if (plan.kind === 'refused') {
     emit({ status: 'refused', reasons: plan.reasons }, '')
