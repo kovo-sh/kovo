@@ -134,6 +134,7 @@ function oobCase(v: OobVariant): CausalAdapterEvaluation {
         arms: { kind: 'direct_trigger', trigger: span(declared, 100) },
       },
       addressClass: 'unattested',
+      externalBase: 'attested_private',
       listener: {
         hits: [{ token: PROBE_TOKEN, protocol: 'https', peer: 'external', receivedAtMs: 205 }],
         watchUntilMs: 400,
@@ -579,6 +580,7 @@ function oobTwinBodyCase(lossy: boolean): CausalAdapterEvaluation {
         arms: { kind: 'direct_trigger', trigger: span('ctrl', 100) },
       },
       addressClass: 'unattested',
+      externalBase: 'attested_private',
       listener: {
         hits: [{ token: PROBE_TOKEN, protocol: 'https', peer: 'external', receivedAtMs: 205 }],
         watchUntilMs: 400,
@@ -682,6 +684,7 @@ function oobStoredTwinCase(v: StoredTwinVariant): CausalAdapterEvaluation {
         arms: { kind: 'stored_trigger', write: span('ctrl-w', 100), trigger: span('ctrl-t', 120) },
       },
       addressClass: 'disjoint_public_external_private_internal',
+      externalBase: 'attested_private',
       listener: {
         hits: [{ token: PROBE_TOKEN, protocol: 'https', peer: 'external', receivedAtMs: 350 }],
         watchUntilMs: 600,

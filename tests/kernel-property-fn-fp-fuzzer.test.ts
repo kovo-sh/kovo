@@ -269,6 +269,8 @@ const oobCustody = spec<OobBoundaryPinInput>('oob_custody', {
         ...{ probeRequestText: text('collector'), controlRequestText: text('inert') },
         probeResponseBody: `{"ok":true,"preview":"${secret}"}`,
         controlResponseBody: '{"ok":true,"preview":null}',
+        // The lab callback base is host-attested private: a full-read off it is internal reach (Audit 12).
+        addressClass: { externalIsPrivate: true, internalIsPrivate: null },
       },
     }
   },
@@ -276,6 +278,10 @@ const oobCustody = spec<OobBoundaryPinInput>('oob_custody', {
   solo: ['tp_extra_failed_dns_hit'],
   fp_static_webhook_no_boundary: set(() => ({ boundary: null })),
   fp_secret_not_echoed: set(() => ({ 'boundary.probeResponseBody': '{"ok":true}' })),
+  // Audit 12: a public (or unattested) external callback base echoed back is the by-design link previewer.
+  fp_public_external_readback: set((_p, r) => ({
+    'boundary.addressClass': r.pick([{ externalIsPrivate: false, internalIsPrivate: null }, null]),
+  })),
   fp_pre_probe_stale_callback: set((p, r) => ({ [AT]: p.probe.startedAtMs - r.int(1, 400) })),
   fp_late_callback_after_grace: set((p, r) => ({ [AT]: p.probe.endedAtMs + r.int(15_001, 2e4) })),
   fp_inert_control_fetched: set(p => {

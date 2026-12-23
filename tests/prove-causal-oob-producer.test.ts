@@ -177,6 +177,7 @@ function directRound(over: Partial<OobCausalHostRound> = {}): OobCausalHostRound
     callbacks: [attested(PROBE, 2100)],
     watchUntilMs: 2500,
     addressClass: 'disjoint_public_external_private_internal',
+    externalBase: 'attested_private',
     targetScope: OOB_DIRECT_TARGET,
     boundary: custody(),
     ...over,
@@ -235,6 +236,7 @@ function storedRound(
     callbacks: [attested(PROBE, 450)],
     watchUntilMs: 900,
     addressClass: 'disjoint_public_external_private_internal',
+    externalBase: 'attested_private',
     targetScope: OOB_DIRECT_TARGET,
     boundary: o.boundary ?? { kind: 'external_blind' },
   }
@@ -448,6 +450,7 @@ function tierRound(
     facts: factsOf(exs),
     boundary,
     addressClass: o.addressClass ?? 'disjoint_public_external_private_internal',
+    externalBase: 'attested_private',
   })
 }
 const echo = `{"preview":"${RB_SECRET}"}`

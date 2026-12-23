@@ -2,8 +2,8 @@
  * ABN-W1-OOB-TIER-A-GATE: a Tier A `response_secret_readback` whose echoed secret the per-probe internal sentinel
  * served (`internal_hit` receipt) clears the same closed `addressClassTier` address-class + carrier-writer gate as the
  * blind Tier B `internal_hit`, so a by-design public webhook / link preview that fetches a publicly routable,
- * co-hosted or unattested "internal" sentinel and echoes its body never confirms. An external `readback_served`
- * full-read is out of the gate's scope. Plus the registry's typed `receipt_unbuildable` schema / no-rule rejects.
+ * co-hosted or unattested "internal" sentinel and echoes its body never confirms. Audit 12: an external
+ * `readback_served` full-read confirms only off a host-attested private external base. Plus the registry's typed `receipt_unbuildable` schema / no-rule rejects.
  * Every pin replays on the causal kernel (the retired K4 oracle and gate files stay the corpus's `covers` entries).
  */
 import assert from 'node:assert/strict'
@@ -114,24 +114,40 @@ describe('oob_custody Tier A address-class gate: public-webhook decoy corpus pin
     for (const p of corpus.oobBoundaryPins) assert.deepEqual(strip(p.input), base, p.id)
   })
 
-  it('scope: an external readback_served Tier A full-read is not address-class gated', () => {
+  /** The twin's Tier A full-read re-cut as an external `readback_served` with the given raw external base class. */
+  const externalReadback = (externalIsPrivate: boolean | null): OobCustodyInput => {
     const input = controlFirst(twin())
     const rb = input.boundary!.readback!
-    const external: OobCustodyInput = {
+    return {
       ...input,
       probe: { ...input.probe, carrierWriterPrivilege: null },
       boundary: {
         ...input.boundary!,
-        addressClass: { externalIsPrivate: false, internalIsPrivate: false },
+        addressClass: { externalIsPrivate, internalIsPrivate: false },
         imdsReceipts: [],
         readback: { ...rb, receipt: { ...rb.receipt, receiptKind: 'readback_served' } },
       },
     }
-    assert.equal(
-      tierOf(external),
-      'response_secret_readback',
-      causalOobVerdict(external).reasonCode,
-    )
+  }
+
+  it('Audit 12 FP: an external readback_served full-read off a public / unattested base never confirms', () => {
+    // A link previewer that blocks private addresses, fetches a public URL and shows the body (by design).
+    for (const externalIsPrivate of [false, null]) {
+      const input = externalReadback(externalIsPrivate)
+      assert.equal(tierOf(input), null, String(externalIsPrivate))
+      assert.deepEqual(causalOobVerdict(input), {
+        confirmed: false,
+        reasonCode: 'oob_external_blind_webhook_only',
+      })
+    }
+    const { boundary, ...noClass } = externalReadback(false)
+    const { addressClass: _a, ...bare } = boundary!
+    assert.equal(causalOobVerdict({ ...noClass, boundary: bare }).confirmed, false)
+  })
+
+  it('Audit 12 TP: an external readback_served full-read off an attested-private base confirms', () => {
+    const input = externalReadback(true)
+    assert.equal(tierOf(input), 'response_secret_readback', causalOobVerdict(input).reasonCode)
   })
 
   it('a gated Tier A readback without the echo stays a soft miss (the blind tier decides)', () => {

@@ -193,6 +193,7 @@ function round(o: {
     callbacks: o.callbacks,
     watchUntilMs: WATCH_UNTIL,
     addressClass: 'disjoint_public_external_private_internal',
+    externalBase: 'attested_private',
     targetScope: OOB_DIRECT_TARGET,
     boundary: o.boundary,
     hostOrder: id => {

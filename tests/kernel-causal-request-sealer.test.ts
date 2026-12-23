@@ -446,6 +446,7 @@ const oobCustody = (hitAtMs: number | null = 350) =>
         },
       },
       addressClass: 'disjoint_public_external_private_internal',
+      externalBase: 'attested_private',
       listener: {
         hits:
           hitAtMs === null

@@ -226,6 +226,7 @@ function directRound(width: 'full' | 'truncated_96'): OobCausalHostRound {
     callbacks: [attested(probe, 2100)],
     watchUntilMs: 2500,
     addressClass: 'unattested',
+    externalBase: 'attested_private',
     targetScope: OOB_DIRECT_TARGET,
     // P2-2B-Pre-5k2: a direct-trigger callback confirms only on a K4 tier the kernel derives from sealed receipts
     // (here a run-shared IMDS sentinel hit after the control's listener watch closed).
@@ -283,6 +284,7 @@ function webhookRound(addressClass: OobCausalHostRound['addressClass']): OobCaus
     callbacks: [attested(probe, 450)],
     watchUntilMs: 900,
     addressClass,
+    externalBase: 'attested_private',
     targetScope: OOB_DIRECT_TARGET,
     // P2-2B-Pre-5k4: a stored trigger confirms only on a kernel-derived tier (blind custody fails closed).
     boundary: imdsTierCustody(RUN),
