@@ -3,7 +3,8 @@ trigger: glob
 globs:
   - 'src/server/engine/**'
   - 'src/server/orchestration/**'
-  - 'src/server/config/**'
+  - 'src/server/core/config/**'
+  - 'src/server/app/config/**'
   - 'docker-compose*'
 description: 'Live Public + UI Dogfood Gate for default-ON flips and zero pipeline feature flags on main.'
 ---
