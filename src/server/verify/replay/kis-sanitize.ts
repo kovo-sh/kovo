@@ -32,6 +32,11 @@ import {
 import { kisBytesSecretFree, sanitizeKisBinaryCustody } from './kis-binary-custody.ts'
 import { sealKeepingStandIns } from './kis-digest-stand-ins.ts'
 import type { SealedHostBindingLedger } from '../coding-prove/prove-binding-ledger.ts'
+import type {
+  BindingLedgerEntry,
+  BindingLedgerRefusal,
+  HostOrderSpan,
+} from '../../kernel/support/binding-ledger-types.ts'
 import { mintWireSpellings } from '../coding-prove/prove-handle-subst.ts'
 import { sanitizeCustodyPlane } from './kernel-input-custody-codec.ts'
 import type {
@@ -431,6 +436,32 @@ function forgedCredentialLine(c: KisCausalProofInput): string | null {
 }
 
 /**
+ * DB-BINDING: a `db_create_span` is host-signed DB reads (`capture.digest` and the host HMAC cover the exact cells), so
+ * it rides verbatim like `causal.dbRowDiff`: redacting a cell only breaks the host digest on replay
+ * (`db_row_diff_snapshot_digest_mismatch`). Every other ledger string scrubs as before.
+ */
+function sanitizeLedgerEntry(
+  e: BindingLedgerEntry,
+  canaries: readonly string[],
+): BindingLedgerEntry {
+  const o = e.observation
+  if (o.kind !== 'db_create_span') return sanitizeValue(e, canaries) as BindingLedgerEntry
+  const { span, ...rest } = o
+  return {
+    anchor: sanitizeValue(e.anchor, canaries) as HostOrderSpan,
+    observation: { ...(sanitizeValue(rest, canaries) as typeof rest), span },
+  }
+}
+
+function sanitizeLedgerRefusal(
+  r: BindingLedgerRefusal,
+  canaries: readonly string[],
+): BindingLedgerRefusal {
+  if (r.claim.kind !== 'db_create_span') return sanitizeValue(r, canaries) as BindingLedgerRefusal
+  return { code: r.code, detail: redactKeepingCanaries(r.detail, canaries), claim: r.claim }
+}
+
+/**
  * Secret-free copy: sensitive headers/fields -> stable fingerprints (equality-preserving), every other string through
  * `redact()` (bearer/JWT/known-credential/key=value shapes), canaries + markers preserved verbatim. Idempotent.
  */
@@ -520,8 +551,8 @@ export function sanitizeKernelInputSnapshotWith(
   const authOf = new Map(s.facts.map(f => [f.exchangeId, f.attestedAuthHeaders ?? []]))
   const ledger = s.bindingLedger
   const bindingLedger: SealedHostBindingLedger | undefined = ledger && {
-    entries: sanitizeValue(ledger.entries, canaries) as SealedHostBindingLedger['entries'],
-    refusals: sanitizeValue(ledger.refusals, canaries) as SealedHostBindingLedger['refusals'],
+    entries: ledger.entries.map(e => sanitizeLedgerEntry(e, canaries)),
+    refusals: ledger.refusals.map(r => sanitizeLedgerRefusal(r, canaries)),
     principals: ledger.principals.map(p => ({
       ...p,
       wireHeaders: p.wireHeaders.map(({ name, value }) => {
