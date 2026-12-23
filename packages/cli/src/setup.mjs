@@ -87,6 +87,7 @@ import {
   JOB_WAIT_MS,
   LAB_BOOT,
   labData,
+  labBootFixes,
   labOutcome,
   liveLabBoot,
   pollLabTask,
@@ -514,11 +515,13 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
     const status =
       outcome.kind === 'needs_human'
         ? 'needs_human'
-        : step === 'lab_boot'
-          ? 'lab_boot_failed'
-          : step === 'runtime' || step === 'preflight'
-            ? 'env_missing'
-            : 'error'
+        : outcome.kind === 'pending'
+          ? 'lab_file_needed'
+          : step === 'lab_boot'
+            ? 'lab_boot_failed'
+            : step === 'runtime' || step === 'preflight'
+              ? 'env_missing'
+              : 'error'
     return emit(
       status,
       outcome.reason,
@@ -552,6 +555,10 @@ function emitLabRevival(emit, state, lab) {
   if (lab.kind === 'running') return emitRunning(emit, state, 'lab_boot', lab.poll)
   if (lab.kind !== 'failed') throw new CliError('Unexpected lab revival result.')
   const data = { ...statusData(state), ...labData(lab.result), restored: false }
+  if (lab.result.kind === 'lab_file_missing') {
+    const gone = `The lab stopped, and its lab file ${lab.result.path} is gone. Write it again.`
+    return emit('lab_file_needed', gone, data, labBootFixes(lab.result))
+  }
   const hint = lab.result.kind === 'failed' ? lab.result.hint : 'reason' in lab.result ? lab.result.reason : ''
   return emit('lab_boot_failed', `The lab stopped (for example after a restart) and Kovo could not restore it. ${hint}`, data, [
     remediation('Boot the lab again', LAB_BOOT),
@@ -760,6 +767,7 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
       await runStep(home, 'lab_boot', () => outcome, ctx.now)
     if (result.kind === 'needs_human' || result.kind === 'vendor_choice')
       return emit('needs_human', result.reason, data, outcome.fixes)
+    if (result.kind === 'lab_file_missing') return emit('lab_file_needed', outcome.reason, data, outcome.fixes)
     if (result.kind === 'failed' || result.kind === 'error') {
       if (!flags.json)
         for (const entry of data.logs)

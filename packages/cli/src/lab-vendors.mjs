@@ -68,8 +68,9 @@ import { CliError } from './util.mjs'
  * @typedef {{ host: string, vendor: string, label: string, composeService: string }} FakeRoute one faked vendor host
  *   and the Emulate sidecar (compose service) whose compatibility layer serves it over HTTPS
  * @typedef {{ use: VendorUse, text: string, command: string }} VendorOption
- * @typedef {{ vendor: string, question: string, lacks: string[], recommended: 'fake' | 'test', options: VendorOption[] }}
- *   VendorQuestion `recommended`: `test` when the fake lacks a used sign-in feature and the vendor has a test mode
+ * @typedef {{ vendor: string, question: string, lacks: string[], recommended: VendorUse, options: VendorOption[] }}
+ *   VendorQuestion `recommended`: `test` when the fake lacks a used sign-in feature and the vendor has a test mode; when
+ *   every use is `other`, `test` if the vendor has a test mode, else `off`
  * @typedef {{ kind: 'settled', vendors: VendorReport[] } | { kind: 'ask', reason: string, questions: VendorQuestion[] }
  *   | { kind: 'invalid', reason: string }} VendorSettlement
  * @typedef {{ kind: 'recorded', message: string } | { kind: 'needs_human', reason: string } | { kind: 'refused',
@@ -81,6 +82,9 @@ import { CliError } from './util.mjs'
 const SERVICES_DIR = fileURLToPath(new URL('../assets/emulate-compat/services/', import.meta.url))
 const LAB_MANIFEST = join('.kovo', 'lab.json')
 const USES = /** @type {const} */ (['fake', 'test', 'off'])
+/** The feature id every vendor has for calls no other id names. */
+const OTHER = 'other'
+const UNNAMED_CALLS = 'calls Kovo has no feature id for'
 /** A test key after its prefix, as the live-key check in `lab-repo-config.mjs` reads key bodies. */
 const KEY_BODY = /^[A-Za-z0-9]{16,}$/
 /** An environment variable name, as `vendors.<name>.webhookSecretEnv` must give one. */
@@ -200,22 +204,43 @@ function parseLabVendors(manifest, catalog) {
 /** The used features the fake lacks. @param {VendorSpec} spec @param {string[]} uses */
 const lacking = (spec, uses) => uses.filter(id => spec.features.find(f => f.id === id)?.fake !== 'works')
 
+/** Used feature ids in words the user can read. @param {string[]} uses */
+const usesText = uses => uses.map(id => (id === OTHER ? UNNAMED_CALLS : id)).join(', ')
+
+/** What the scan misses on Kovo's fake. @param {string[]} lacks used features the fake lacks (at least one) */
+function fakeGapText(lacks) {
+  const named = lacks.filter(id => id !== OTHER)
+  return [
+    ...(named.length ? [`${named.join(', ')} not tested`] : []),
+    ...(lacks.includes(OTHER) ? [`${UNNAMED_CALLS} may get wrong answers`] : []),
+  ].join('; ')
+}
+
+/** No used feature is one the fake is known to answer or lack. @param {LabVendor} v */
+const onlyUnnamedCalls = v => v.uses.every(id => id === OTHER)
+
 /**
  * The option a vendor question recommends, from the fake's declared features alone: the vendor's test mode when the
  * fake lacks a used feature of the app's browser sign-in (Kovo's personas could not sign in through it), else the fake.
- * @param {LabVendor} v @returns {'fake' | 'test'}
+ * An app whose every use is `other` gets nothing checked from the fake: test mode when the vendor has one, else off.
+ * @param {LabVendor} v @returns {VendorUse}
  */
 function recommendedUse(v) {
+  if (onlyUnnamedCalls(v)) return v.spec.testKey === null ? 'off' : 'test'
   if (v.spec.testKey === null) return 'fake'
   const lacks = lacking(v.spec, v.uses)
   return v.spec.features.some(f => f.fake === 'lacks' && f.signIn && lacks.includes(f.id)) ? 'test' : 'fake'
 }
 
-/** The question's closing recommendation. @param {LabVendor} v @param {'fake' | 'test'} use */
+/** The question's closing recommendation. @param {LabVendor} v @param {VendorUse} use */
 function recommendation(v, use) {
   const { label } = v.spec
   if (use === 'fake') return `Recommended: the fake, which makes no real ${label} calls.`
   const setup = v.spec.accountless ? ` (no ${label} account or user setup needed now: the app's own development keys, else an app Kovo creates)` : ''
+  if (onlyUnnamedCalls(v)) {
+    const why = `because the app makes only ${label} ${UNNAMED_CALLS}, so the fake checks nothing the app uses`
+    return use === 'test' ? `Recommended: ${label} test mode${setup}, ${why}.` : `Recommended: off, ${why}, and ${label} has no test mode.`
+  }
   return `Recommended: ${label} test mode${setup}, because Kovo's test accounts sign in through ${label} and the fake ` +
     'has no browser sign-in.'
 }
@@ -229,7 +254,7 @@ function vendorReport(name, spec, uses, use, by) {
       const untested = lacking(spec, uses)
       const testMode = spec.accountless ? `${label} test mode` : 'your test account'
       const offer = by === 'kovo' && spec.testKey !== null ? `; ask to use ${testMode} instead` : ''
-      const note = untested.length ? `${label} faked; ${untested.join(', ')} not tested` : `${label}: using Kovo fake${offer}`
+      const note = untested.length ? `${label} faked; ${fakeGapText(untested)}` : `${label}: using Kovo fake${offer}`
       const routes = spec.hosts.map(host => `${host} -> Kovo fake ${label}`)
       return { vendor: name, use, decidedBy: by, untested, note, routes }
     }
@@ -241,7 +266,7 @@ function vendorReport(name, spec, uses, use, by) {
       return { vendor: name, use, decidedBy: by, untested: gaps.map(g => g.id), note: `${label}: using ${mode}${untested}`, routes: [] }
     }
     case 'off':
-      return { vendor: name, use, decidedBy: by, untested: uses, note: `${label} off; ${uses.join(', ')} not tested`, routes: [] }
+      return { vendor: name, use, decidedBy: by, untested: uses, note: `${label} off; not tested: ${usesText(uses)}`, routes: [] }
     default:
       throw new Error(`unexpected vendor use ${JSON.stringify(use)}`)
   }
@@ -268,8 +293,16 @@ function vendorOptions(v, fakeText) {
           'key in their own terminal',
       command: command('test'),
     })
-  options.push({ use: 'off', text: `No ${label}: ${v.uses.join(', ')} not tested`, command: command('off') })
+  options.push({ use: 'off', text: `No ${label}. Not tested: ${usesText(v.uses)}`, command: command('off') })
   return options
+}
+
+/** What each choice means for the scan, one short sentence each. @param {LabVendor} v */
+function choiceMeanings(v) {
+  const { label, testKey } = v.spec
+  const test = testKey === null ? '' : ` Test mode: the scan also covers real ${label} test-mode answers, over the internet.`
+  return `Fake: the scan runs offline, and app paths that need an answer the fake gets wrong may fail or be missed.${test} ` +
+    `Off: ${label} calls fail, so the scan skips the app features that need them.`
 }
 
 /**
@@ -281,10 +314,11 @@ function vendorQuestion(v, why) {
   const { label, testKey } = v.spec
   const lacks = lacking(v.spec, v.uses)
   const gaps = lacks.map(id => {
+    if (id === OTHER) return `${UNNAMED_CALLS}, which the fake may not answer correctly`
     const feature = v.spec.features.find(f => f.id === id)
     return feature?.fake === 'lacks' ? `${id} (${feature.gap})` : id
   })
-  const options = vendorOptions(v, `Kovo's ${label} fake: ${lacks.join(', ')} not tested`)
+  const options = vendorOptions(v, `Kovo's ${label} fake: ${fakeGapText(lacks)}`)
   const test = testKey === null
     ? ''
     : v.spec.accountless
@@ -292,8 +326,8 @@ function vendorQuestion(v, why) {
       : ` your ${label} test account,`
   const recommended = recommendedUse(v)
   const question =
-    `${why}The app uses ${label} (${v.uses.join(', ')}), and Kovo's ${label} fake lacks ${gaps.join('; ')}. Use the ` +
-    `fake (${lacks.join(', ')} not tested),${test} or turn ${label} off? ${recommendation(v, recommended)}`
+    `${why}The app uses ${label} (${usesText(v.uses)}), and Kovo's ${label} fake does not cover ${gaps.join('; ')}. Use ` +
+    `the fake,${test} or turn ${label} off? ${choiceMeanings(v)} ${recommendation(v, recommended)}`
   return { vendor: v.name, question, lacks, recommended, options }
 }
 
@@ -313,7 +347,7 @@ function settleVendor(v) {
     const unaccepted = decision.use === 'fake' ? lacks.filter(id => !decision.accepted.includes(id)) : []
     if (unaccepted.length === 0)
       return { kind: 'report', report: vendorReport(v.name, v.spec, v.uses, decision.use, 'user') }
-    const why = `The user picked Kovo's ${label} fake, but the app now also uses ${unaccepted.join(', ')}. `
+    const why = `The user picked Kovo's ${label} fake, but the app now also uses ${usesText(unaccepted)}. `
     return { kind: 'ask', question: vendorQuestion(v, why) }
   }
   if (lacks.length > 0) {
@@ -464,8 +498,8 @@ export async function checkVendorFakes(repo, reports, emulated) {
     const recommended = recommendedUse(v)
     const question =
       `The lab runs no Emulate ${v.name} service, so Kovo's ${label} fake is not there for the app's ${label} calls ` +
-      `(${v.uses.join(', ')}). Keep the fake (the agent will ${fix}),${test} or turn ${label} off? ` +
-      recommendation(v, recommended)
+      `(${usesText(v.uses)}). Keep the fake (the agent will ${fix}),${test} or turn ${label} off? ` +
+      `${choiceMeanings(v)} ${recommendation(v, recommended)}`
     const options = vendorOptions(v, `Kovo's ${label} fake: the agent will ${fix}`)
     return { vendor: v.name, question, lacks: lacking(v.spec, v.uses), recommended, options }
   })

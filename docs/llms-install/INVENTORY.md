@@ -75,6 +75,8 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S2-08 [core] Exit 3 `needs_human`. «Tell the user the one action in plain words.»
 - S2-09 [core] Exit 4 `env_missing`. «`env_missing` | Run `remediation[].command`.»
 - S2-10 [core] Exit 5 `lab_boot_failed`. «`lab_boot_failed` | Fix the lab file (step 4).»
+- S2-45 [core] Exit 10 `lab_file_needed`: the normal next step after the app is chosen. «Not a failure: the lab file is not written yet.»
+- S2-46 [core] Say what the sandbox script changes. «Relay the numbered list of changes in `data.message`»
 - S2-11 [core] Exit 8 `usage`. «You typed the command wrong.»
 - S2-12 [core] Exit 1 `error`: show, retry once, then stop. «Re-run once. If it fails again, stop.»
 - S2-13 [core] Work in progress: `ok` with a running job; do not ask the user; wait 30 seconds and re-run. «`data.job.kind` = `running`» «do not ask the user anything» «Wait about 30 seconds and run the same command again»

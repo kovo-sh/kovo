@@ -166,10 +166,12 @@ export const LAB_UP_ARGS = Object.freeze(['up', '-d', '--no-build', '--wait', '-
  *     baseImageRegistries: string[], vendors: import('./lab-vendors.mjs').VendorReport[] }
  *   | { kind: 'needs_human', reason: string, candidates: LabEntryCandidate[] }
  *   | { kind: 'vendor_choice', reason: string, questions: import('./lab-vendors.mjs').VendorQuestion[] }
+ *   | { kind: 'lab_file_missing', path: string }
  *   | { kind: 'failed', stage: LabBootStage, fixBy: LabBootFixBy, services: FailedLabService[], hint: string,
  *     blockedHosts: BlockedHost[], baseImageRegistries: string[] }
  * } LabBootResult `blockedHosts`: outside hosts the lab's egress gate refused (`lab-egress.mjs`); a block alone never
  *   fails a boot. `baseImageRegistries`: the registries the engine pulled the builds' base images from.
+ *   `lab_file_missing`: nobody wrote the lab compose file (`path`) yet, the normal state right after the app is chosen.
  *   `vendor_choice`: a vendor the lab uses needs the user's fake/test/off choice (`lab-vendors.mjs`)
  * @typedef {(name: string, data: unknown) => Promise<any>} LabRpc
  * @typedef {import('./lab-network.mjs').EnableLocalLab} EnableLocalLab writes the CLI's local-lab consent overlay
@@ -415,7 +417,7 @@ export async function labBoot(ctx, input) {
   /** @type {EgressSink} */
   const egress = { reports: [], runtime: null, registries: [] }
   const result = await bootLab(ctx, input, secrets, egress)
-  if (result.kind === 'needs_human' || result.kind === 'vendor_choice') return result
+  if (result.kind === 'needs_human' || result.kind === 'vendor_choice' || result.kind === 'lab_file_missing') return result
   if (egress.runtime !== null) egress.reports.push(await runtimeEgressReport(egress.runtime.lab, egress.runtime.override))
   const { attempts, warnings } = mergeEgressReports(egress.reports)
   const egressed = { blockedHosts: groupBlockedHosts(attempts, result.kind), baseImageRegistries: egress.registries }
@@ -448,12 +450,13 @@ async function bootLab(ctx, input, secrets, egress) {
       `${composePath} is outside ${join(repoDir, '.kovo')}. Write the lab compose file to ${join(repoDir, LAB_COMPOSE_FILE)}.`,
     )
   }
-  if (!existsSync(composePath) || !statSync(composePath).isFile()) {
+  if (!existsSync(composePath)) return { kind: 'lab_file_missing', path: composePath }
+  if (!statSync(composePath).isFile()) {
     return failed(
       'validate',
       'compose_file',
       [],
-      `${composePath} does not exist. Write the lab compose file there, then retry.`,
+      `${composePath} is not a file. Write the lab compose file there, then retry.`,
     )
   }
   const git = args => ctx.runner('git', args, {})

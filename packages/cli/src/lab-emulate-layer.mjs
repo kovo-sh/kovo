@@ -7,6 +7,9 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, wri
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+/** The build context Kovo writes, repo-relative POSIX. */
+export const EMULATE_CONTEXT = '.kovo/emulate'
+
 /** The layer's sources, shipped with the CLI (`package.json` `files` includes `assets/`). */
 const LAYER_ASSETS = fileURLToPath(new URL('../assets/emulate-compat/', import.meta.url))
 /** Where the layer goes inside the build context, and inside the image. */
@@ -49,6 +52,19 @@ function layerFiles(dir) {
     .filter(rel => statSync(join(dir, rel)).isFile())
 }
 
+/** Every file Kovo writes into the build context, by context-relative path. @returns {Map<string, Buffer>} */
+function buildContextFiles() {
+  /** @type {Map<string, Buffer>} */
+  const files = new Map([['Dockerfile', Buffer.from(EMULATE_DOCKERFILE)]])
+  for (const file of INSTALL_FILES) files.set(`${INSTALL_DIR}/${file}`, readFileSync(join(INSTALL_ASSETS, file)))
+  for (const rel of layerFiles(LAYER_ASSETS).filter(f => f.endsWith('.mjs')))
+    files.set(`${LAYER_DIR}/${rel}`, readFileSync(join(LAYER_ASSETS, rel)))
+  return files
+}
+
+/** Repo-relative POSIX paths of every file {@link writeEmulateBuildContext} writes. @returns {string[]} */
+export const generatedEmulateFiles = () => [...buildContextFiles().keys()].map(rel => `${EMULATE_CONTEXT}/${rel}`)
+
 /**
  * Write (or refresh) the Emulate build context in `dir`: the Dockerfile, Emulate's lockfile under `emulate-install/` and
  * the layer under `kovo-compat/`. Only files
@@ -60,11 +76,7 @@ function layerFiles(dir) {
  */
 export function writeEmulateBuildContext(dir) {
   try {
-    /** @type {Map<string, Buffer>} */
-    const want = new Map([['Dockerfile', Buffer.from(EMULATE_DOCKERFILE)]])
-    for (const file of INSTALL_FILES) want.set(`${INSTALL_DIR}/${file}`, readFileSync(join(INSTALL_ASSETS, file)))
-    for (const rel of layerFiles(LAYER_ASSETS).filter(f => f.endsWith('.mjs')))
-      want.set(`${LAYER_DIR}/${rel}`, readFileSync(join(LAYER_ASSETS, rel)))
+    const want = buildContextFiles()
     for (const rel of layerFiles(join(dir, LAYER_DIR)).map(f => `${LAYER_DIR}/${f}`)) {
       if (want.has(rel)) continue
       rmSync(join(dir, rel), { force: true })

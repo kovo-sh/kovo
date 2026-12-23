@@ -163,7 +163,7 @@ export function emitRuntimeIssue(emit, state, result) {
   return emit(
     issue.kind === 'failed' ? 'env_missing' : 'needs_human',
     issue.reason,
-    statusData(state),
+    { ...statusData(state), ...issue.data },
     issue.fixes ?? issue.remediation ?? [remediation(issue.action)],
   )
 }
@@ -181,6 +181,8 @@ export function runtimeOutcome(result) {
       return {
         ...needsHuman(result.reason, result.action),
         fixes: [remediation(result.action, result.resumeCommand)],
+        // Only the Linux runtime hands the user a root script.
+        ...('script' in result ? { data: { sandboxScript: result.script } } : {}),
       }
     case 'restart_required':
       return {

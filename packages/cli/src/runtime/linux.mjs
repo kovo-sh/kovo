@@ -12,7 +12,7 @@ import {
   exists, hasCommand, identity, linuxArch, linuxPaths, QUERY_TIMEOUT_MS, readOrNull, RESUME_COMMAND, run, runtimeDir,
   SERVICE_NAME,
 } from './linux-host.mjs'
-import { apparmorLines, chromiumFix, hostFixes, needsHuman, writeRootUninstall } from './linux-root-fixes.mjs'
+import { chromiumFix, hostFixes, needsHuman, rootlesskitStep, writeRootUninstall } from './linux-root-fixes.mjs'
 import { cgroupDriverArgs, kvmGroupRoute, stopDockerd, waitForUserManager } from './linux-session.mjs'
 
 export { APPARMOR_PROFILE_NAME, linuxPaths, RESUME_COMMAND, SERVICE_NAME, shQuote } from './linux-host.mjs'
@@ -48,7 +48,8 @@ export { apparmorProfile } from './linux-root-fixes.mjs'
  * @typedef {Ready | { kind: 'missing', plan: string } | { kind: 'blocked', reason: string, remediation: Remediation[] }}
  *   DetectResult
  * @typedef {Ready
- *   | { kind: 'needs_human', reason: string, action: string, resumeCommand: string }
+ *   | { kind: 'needs_human', reason: string, action: string, resumeCommand: string,
+ *     script: { changes: { change: string, undo: string }[] } }
  *   | { kind: 'restart_required', resumeCommand: string }
  *   | { kind: 'blocked', reason: string, remediation: Remediation[] }} InstallResult
  * @typedef {{ kind: 'none' }
@@ -230,7 +231,7 @@ async function describe(ctx, found) {
       const fixes = engineRuns ? await chromiumFix(ctx) : await hostFixes(ctx, await identity(ctx))
       if (fixes.kind === 'blocked') return fixes
       const plan = missingPlan(found)
-      if (fixes.lines.length === 0) return { kind: 'missing', plan }
+      if (fixes.steps.length === 0) return { kind: 'missing', plan }
       return { kind: 'missing', plan: `${plan} One-time root step first (one script, one password): ${fixes.reasons.join('; ')}.` }
     }
     default:
@@ -570,7 +571,7 @@ async function installWith(ctx, pinTable) {
   if (found.kind === 'blocked') return found
   if (found.kind === 'ready' || found.kind === 'needs_compose' || found.kind === 'needs_buildx') {
     const chromium = await chromiumFix(ctx)
-    if (chromium.lines.length > 0) return needsHuman(ctx, chromium.reasons, chromium.lines)
+    if (chromium.steps.length > 0) return needsHuman(ctx, chromium.reasons, chromium.steps)
     if (found.kind === 'ready') return found
   }
   const p = linuxPaths(ctx.homedir)
@@ -589,7 +590,7 @@ async function installWith(ctx, pinTable) {
   const ident = await identity(ctx)
   const fixes = await hostFixes(ctx, ident)
   if (fixes.kind === 'blocked') return fixes
-  if (fixes.lines.length > 0) return needsHuman(ctx, fixes.reasons, fixes.lines)
+  if (fixes.steps.length > 0) return needsHuman(ctx, fixes.reasons, fixes.steps)
 
   if (found.kind === 'absent') {
     await installBinaries(ctx, pins, { engine: true })
@@ -627,7 +628,7 @@ async function engineDidNotStart(ctx, ident, mode) {
   if (tail.includes(USERNS_DENIED)) {
     const chromium = await chromiumFix(ctx)
     const reasons = ['AppArmor blocks unprivileged user namespaces', ...chromium.reasons]
-    return needsHuman(ctx, reasons, [...apparmorLines(p.rootlesskit), ...chromium.lines])
+    return needsHuman(ctx, reasons, [rootlesskitStep(p.rootlesskit), ...chromium.steps])
   }
   const kvm = await kvmGroupRoute(ctx, ident.user)
   return {

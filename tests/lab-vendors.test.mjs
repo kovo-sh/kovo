@@ -79,7 +79,10 @@ test('a used feature the fake lacks becomes one question per vendor, with a comm
   assert.equal(stripe.vendor, 'stripe')
   assert.deepEqual(stripe.lacks, ['other'])
   assert.equal(stripe.recommended, 'fake')
-  assert.match(stripe.question, /lacks other \(not checked against the fake\)/)
+  assert.match(
+    stripe.question,
+    /does not cover calls Kovo has no feature id for, which the fake may not answer correctly/,
+  )
   assert.deepEqual(
     stripe.options.map(o => o.command),
     [
@@ -105,7 +108,10 @@ test('the user decision is reused on the next boot and the ready report names th
   assert.equal(chosen.kind, 'recorded')
   const settled = await vendors.settleLabVendors(repo)
   assert.equal(settled.kind, 'settled')
-  assert.equal(settled.vendors[0].note, 'Stripe faked; other not tested')
+  assert.equal(
+    settled.vendors[0].note,
+    'Stripe faked; calls Kovo has no feature id for may get wrong answers',
+  )
   assert.deepEqual(settled.vendors[0].untested, ['other'])
   assert.equal(readManifest(repo).vendors.stripe.decidedBy, 'user')
 })
@@ -281,7 +287,7 @@ test('kovo lab vendor and kovo lab boot --json speak kovo.agent/v1', async t => 
     use: 'fake',
     decidedBy: 'user',
     untested: ['other'],
-    note: 'Stripe faked; other not tested',
+    note: 'Stripe faked; calls Kovo has no feature id for may get wrong answers',
     routes: ['api.stripe.com -> Kovo fake Stripe'],
   }
   const ready = {
@@ -301,7 +307,7 @@ test('kovo lab vendor and kovo lab boot --json speak kovo.agent/v1', async t => 
   assert.equal(booted.envelope?.status, 'ok')
   assert.match(
     booted.data.message,
-    /Stripe faked; other not tested\. Routed inside the lab: api\.stripe\.com -> Kovo fake Stripe\. Lab folder: /,
+    /Stripe faked; calls Kovo has no feature id for may get wrong answers\. Routed inside the lab: api\.stripe\.com -> Kovo fake Stripe\. Lab folder: /,
   )
   assert.deepEqual(booted.data.vendors, [report])
 })
