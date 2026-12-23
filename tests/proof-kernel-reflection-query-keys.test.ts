@@ -13,7 +13,11 @@ import {
   type ActorIdentity,
   type ImpactStep,
 } from '../src/server/oracle-invariants.ts'
-import { swapsQueryObjectId } from '../src/server/proof-kernel/reflection.ts'
+import {
+  hasTraversalOrSeparatorDifferential,
+  normalizeRequestCarrier,
+  swapsQueryObjectId,
+} from '../src/server/proof-kernel/reflection.ts'
 
 const A: ActorIdentity = {
   handle: 'member_a',
@@ -108,5 +112,36 @@ describe('assessAuthorizationImpact: same-principal sibling swap is not a bounda
   })
   test('clean twin: control ?id=B denied, probe ?id=B served: boundary denial stands', () => {
     assert.equal(boundaryDenied('/api/keys?id=k_bbbb2222', '/api/keys?id=k_bbbb2222'), true)
+  })
+})
+
+// R3-05 `c60-bb7de2f812`: the carrier's `params` / `wireParams` have a null prototype. A plain `{}` lost a decoded
+// `__proto__` query name to the inherited setter (the traversal diff never saw it) and read an unsent `constructor` as
+// the inherited `Object` function (`.slice` threw on the absent arm).
+describe('normalizeRequestCarrier: Object.prototype-named query keys round-trip', () => {
+  const carrier = (pathAndQuery: string) => normalizeRequestCarrier({ pathAndQuery })
+  test('a __proto__ query name stays an own key of params and wireParams', () => {
+    const c = carrier('/files?__proto__=a.txt')
+    assert.deepEqual(Object.keys(c.wireParams), ['__proto__'])
+    assert.equal(Object.hasOwn(c.params, '__proto__'), true)
+    assert.equal(c.wireParams['__proto__'], 'a.txt')
+  })
+  test('a __proto__ traversal differential is seen (clean twin: same value is none)', () => {
+    const ctl = carrier('/files?__proto__=a.txt')
+    assert.equal(hasTraversalOrSeparatorDifferential(ctl, carrier('/files?__proto__=..%2F..%2Fx')), true)
+    assert.equal(hasTraversalOrSeparatorDifferential(ctl, carrier('/files?__proto__=a.txt')), false)
+  })
+  test('a constructor key sent on one arm only never throws and reads the absent arm as empty', () => {
+    assert.equal(Object.hasOwn(carrier('/files').wireParams, 'constructor'), false)
+    assert.equal(carrier('/files').wireParams['constructor'], undefined)
+    assert.equal(normalizeRequestCarrier('plain').wireParams['constructor'], undefined)
+    assert.equal(
+      hasTraversalOrSeparatorDifferential(carrier('/files?constructor=a.txt'), carrier('/files')),
+      false,
+    )
+    assert.equal(
+      hasTraversalOrSeparatorDifferential(carrier('/files'), carrier('/files?constructor=..%2Fx')),
+      true,
+    )
   })
 })

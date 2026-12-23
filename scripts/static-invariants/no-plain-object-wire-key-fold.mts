@@ -29,12 +29,10 @@ const RATCHET_BASELINE = 'scripts/plain-object-wire-keys-baseline.json'
 
 /**
  * Shrink-only fold counts of the confirmation-kernel files (`scripts/kernel-manifest.json`) whose fix needs a kernel
- * lease: `ingestAmpPairs` folds decoded query names into its caller's plain `params` / `wireParams`, and
- * `decodeRequestArgsMeta` folds GraphQL inline argument names into a spread copy; a `__proto__` name is lost in both.
+ * lease: `decodeRequestArgsMeta` folds GraphQL inline argument names into a spread copy, losing a `__proto__` name.
  * The count is exact: a new fold fails, and so does a fix that leaves its entry behind.
  */
 const PROTECTED_DEBT: ReadonlyMap<string, number> = new Map([
-  ['src/server/proof-kernel/reflection.ts', 2],
   ['src/server/protocol/operation-args.ts', 1],
 ])
 

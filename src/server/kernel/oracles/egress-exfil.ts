@@ -172,7 +172,7 @@ function parseWireRequest(wire: string, origin: string): RecordedRequest | null 
   if (!rest) return null
   const secondSpace = rest.indexOf(' ')
   const pathAndQuery = secondSpace < 0 ? rest : rest.slice(0, secondSpace)
-  const requestHeaders: Record<string, string> = {}
+  const requestHeaders = Object.create(null) as Record<string, string>
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i]!
     if (line === '') continue

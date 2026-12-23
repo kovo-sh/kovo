@@ -722,7 +722,7 @@ function sealedResponseHeaders(
   view: EvidenceView,
   ref: AttestedExchangeRef,
 ): Readonly<Record<string, string>> | UnsealedOutcomeGap {
-  const out: Record<string, string> = {}
+  const out = Object.create(null) as Record<string, string>
   for (const name of OUTCOME_RESPONSE_HEADERS) {
     const values = view.wireHeaders(ref, 'response', name)
     if ('kind' in values) return 'headers_unobserved'

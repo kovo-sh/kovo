@@ -93,20 +93,20 @@ export function createKernelEnv(input: KernelEnvInput = {}): Readonly<KernelEnv>
   if (input.metadata !== undefined && !isRecordObject(input.metadata)) {
     throw new TypeError('KernelEnv: metadata must be a plain record of strings (fail-closed).')
   }
-  const metadata: Record<string, string> = {}
+  const metadata: [string, string][] = []
   for (const key of Object.keys(input.metadata ?? {})) {
     if (PROTO_KEYS.has(key))
       throw new TypeError(`KernelEnv: forbidden metadata key "${key}" (fail-closed).`)
     const value = (input.metadata as Record<string, unknown>)[key]
     if (typeof value !== 'string')
       throw new TypeError(`KernelEnv: metadata "${key}" must be a string (fail-closed).`)
-    metadata[key] = value
+    metadata.push([key, value])
   }
   return Object.freeze({
     clock: input.clock ? freezeClock(input.clock) : fixedKernelClock(input.epochMs ?? 0),
     seed,
     mode,
-    metadata: Object.freeze(metadata),
+    metadata: Object.freeze(Object.fromEntries(metadata)),
   })
 }
 
