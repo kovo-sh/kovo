@@ -20,7 +20,6 @@
  * Otherwise the exact byte-canonical null step and row compare hold.
  */
 import { mutationMayHaveCommitted } from '../fact-graph/builder.ts'
-import { isHttp2xx } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import {
   boundedCanonicalJson,
@@ -29,6 +28,7 @@ import {
   walkJsonLeavesBounded,
 } from './bounded-json-walk.ts'
 import { readOwnPrimaryId } from './rbac-wire-premise-kit.ts'
+import { statusAdmitsOk, type OutcomePolarity } from './typed-outcome.ts'
 import { principalCredParity } from './request-credentials.ts'
 import { sealFactCustodyView, type FactCustodyView } from './scoped-capability-lattice.ts'
 import { normStr } from './tenant-identity.ts'
@@ -69,10 +69,19 @@ type Refuted = { readonly kind: 'refuted'; readonly code: SlotDeltaCode }
 const refuted = (code: SlotDeltaCode): Refuted => ({ kind: 'refuted', code })
 const SLOT_VERIFIED: SlotDelta = Object.freeze({ kind: 'verified' })
 
-/** A complete, lossless JSON 2xx read: its wire text, decode and wire-text identity. */
+/**
+ * A complete, lossless JSON 2xx read: its wire text, decode and wire-text identity. c60-94843e8634: `credit` (a bound
+ * before / after / calibration read) needs a whole-request `2xx`; `veto` (selecting the read a calibration must
+ * answer to) holds on a per-item `207` / `208` too, so a multi-status candidate is selected and then refuses credit.
+ */
 type WholeRead = { readonly text: string; readonly json: unknown; readonly canon: string }
-function wholeJsonRead(cv: FactCustodyView, f: FactExchange): WholeRead | null {
-  if (!f.isReadOperation || !isHttp2xx(f.status) || f.semanticOutcome !== 'ok') return null
+function wholeJsonRead(
+  cv: FactCustodyView,
+  f: FactExchange,
+  polarity: OutcomePolarity,
+): WholeRead | null {
+  if (!f.isReadOperation || !statusAdmitsOk(f.status, polarity) || f.semanticOutcome !== 'ok')
+    return null
   const ack = writeAck(f, cv.responseText(f))
   if (f.hasTypedDenialError || f.isMasked || ack.kind !== 'content' || ack.json.kind !== 'json')
     return null
@@ -275,7 +284,7 @@ function isolatedSlotWindow(
   | Refuted {
   const cv = sealFactCustodyView(facts)
   if (!cv) return refuted('slot_delta_readback_unbound')
-  const [bc, ac] = [wholeJsonRead(cv, before), wholeJsonRead(cv, after)]
+  const [bc, ac] = [wholeJsonRead(cv, before, 'credit'), wholeJsonRead(cv, after, 'credit')]
   const reader = (x: FactExchange) =>
     normStr(x.actorPersona) === normStr(before.actorPersona) &&
     !x.isAnonymous &&
@@ -300,8 +309,8 @@ function isolatedSlotWindow(
   const nulls = facts.filter(
     n => n !== before && reader(n) && ports.sameObject(n, before) && ports.before(n, before),
   )
-  const step = nulls.findLast(n => wholeJsonRead(cv, n) !== null && quiet(n, before, null))
-  const sc = step ? wholeJsonRead(cv, step) : null
+  const step = nulls.findLast(n => wholeJsonRead(cv, n, 'veto') !== null && quiet(n, before, null))
+  const sc = step ? wholeJsonRead(cv, step, 'credit') : null
   if (!step || !sc) return refuted('slot_delta_null_step_missing')
   // A quiet post-`after` read of the same object (no possibly-committed write between): calibration only.
   const later = facts.find(
@@ -310,15 +319,12 @@ function isolatedSlotWindow(
       reader(n) &&
       ports.sameObject(n, before) &&
       ports.before(after, n) &&
-      wholeJsonRead(cv, n) !== null &&
+      wholeJsonRead(cv, n, 'veto') !== null &&
       quiet(after, n, null),
   )
-  const keyed = calibrateKeyedSlot(
-    sc.json,
-    bc.json,
-    ac.json,
-    later ? wholeJsonRead(cv, later)?.json : undefined,
-  )
+  const lc = later ? wholeJsonRead(cv, later, 'credit') : undefined
+  if (lc === null) return refuted('slot_delta_readback_unbound')
+  const keyed = calibrateKeyedSlot(sc.json, bc.json, ac.json, lc?.json)
   if (keyed.kind === 'changed') return refuted('slot_delta_null_step_changed')
   if (keyed.kind === 'unkeyed' && sc.canon !== bc.canon)
     return refuted('slot_delta_null_step_changed')
