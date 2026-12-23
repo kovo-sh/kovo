@@ -5,7 +5,7 @@
  * round's one run-wide axis (the tenancy view's exchange stamps, `runAxisDbReadSpan`):
  *   `sCreatePre` < owner create < `sCreatePost` < `sPreProbe` < probe (< `sPostProbe`, a `write` round only).
  *  - pre-create (`bracketDbCreatePreWindow`, on an authenticated non-replay-safe untagged hop carrying a still-unplanted
- *    `victimCanary` mint, a bound DB port and a tenancy round): the lab databases' discovery (`discover`, under the
+ *    `victimCanary` mint, a bound DB port and a tenancy or universal round): the lab databases' discovery (`discover`, under the
  *    round's own signal), the broker's quiesce cursor, then ONE keyed pre read (`captureCreatePre`: the canary in no row
  *    of any database and, per database, the live owner plane and every single-key table's keys, host-side only);
  *  - post-create (`sealDbCreateBracketOnArrival`, the moment that create lands): ONE post read across the same databases
@@ -70,6 +70,7 @@ import type { PreProbeHop } from './prove-pre-probe-arms.ts'
 import type { HopPlantProvenance } from './prove-quiet-window.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
+import { recordedProbeIntentOf } from './prove-universal-intent.ts'
 
 type PreRead = Extract<DbCreatePreRead, { readonly kind: 'complete' }>
 
@@ -171,7 +172,8 @@ function openerOf(core: ProveHostCore, state: RoundState, hop: PreProbeHop) {
     return null
   }
   const open = state.dbRowSnapshots.createBracket
-  if (state.settlementIntent.kind !== 'tenancy') return skip('intent_not_tenancy')
+  const { kind } = state.settlementIntent
+  if (kind !== 'tenancy' && kind !== 'universal') return skip('intent_not_tenancy')
   if (state.explore) return skip('explore_round')
   if (open !== null && open.kind !== 'void') return skip(`span_${open.kind}`)
   if (hop.role !== undefined) return skip('hop_role_tagged')
@@ -434,7 +436,7 @@ async function sealOnProbe(
     return drop('actor_identity_unresolved')
   const port = boundSnapshotPort(core)
   if (port === null) return drop('port_unbound')
-  const intent = state.settlementIntent
+  const intent = recordedProbeIntentOf(state, probe)
   const write = intent.kind === 'tenancy' && intent.mode === 'write'
   const bound = boundedSpanRead(signal)
   const tail = write

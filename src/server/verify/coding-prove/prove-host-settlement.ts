@@ -33,6 +33,7 @@ import { resolveOracleRoute, settlementOracleName } from './prove-oracle-routing
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import { sealedRoundFactsOf } from './prove-sealed-round-facts.ts'
 import { burstReleasesOf } from './prove-burst.ts'
+import { recordedProbeModeOf } from './prove-universal-intent.ts'
 import {
   armRouteSettlements,
   settleUniversalSet,
@@ -82,7 +83,7 @@ export async function settleRound(
     const candidates = Object.entries(GENERATED_ROUTE_CAN_SETTLE)
       .filter(([, canSettle]) => canSettle(facts))
       .map(([oracle]) => {
-        const mode = called.mode ?? resolveOracleRoute(oracle)?.defaultMode
+        const mode = called.mode ?? candidateModeOf(state, oracle)
         const input = { ...called, oracle, ...(mode === undefined ? {} : { mode }) }
         const own = new Set(usedPlaintexts)
         plaintexts.set(oracle, own)
@@ -111,6 +112,18 @@ export async function settleRound(
   if (out.confirmed && out.witness?.kind === 'settled')
     for (const p of plaintexts.get(out.witness.oracle) ?? []) usedPlaintexts.add(p)
   return out
+}
+
+/**
+ * The claim mode a universal candidate settles under: its route's default, except a tenancy write whose ONE probe is an
+ * HTTP `DELETE`, which settles as the `delete` its pre-probe arms were sent for (`prove-universal-intent.ts`).
+ */
+function candidateModeOf(state: RoundState, oracle: string): string | undefined {
+  const route = resolveOracleRoute(oracle)
+  if (route?.settlement !== 'tenancy' || route.defaultMode !== 'write') return route?.defaultMode
+  const [probe, ...more] = state.exchanges.filter(e => e.roleTag === 'probe')
+  if (probe === undefined || more.length > 0) return route.defaultMode
+  return recordedProbeModeOf(probe) === 'delete' ? 'delete' : route.defaultMode
 }
 
 /**

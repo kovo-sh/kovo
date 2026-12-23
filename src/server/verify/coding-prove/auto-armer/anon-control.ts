@@ -296,7 +296,9 @@ export interface AntiForgeryReplayPlane {
  * anonymous principal's own pair, they are dropped so the broker binds that pair instead: the broker's anti-forgery
  * request headers, and every header value, url-encoded form field or top-level JSON key whose value is broker-attested
  * CSRF custody ({@link foreignCarrierOf}). No token name is ever classified. An unarmed jar keeps the replay plane as is
- * (a session-less token may still validate, and an absent one is never a cleaner control). Shared by the post-probe
+ * (a session-less token may still validate, and an absent one is never a cleaner control: stripping it there turns a
+ * public write's `200` into a token `403` that would pass as a boundary, `tests/link5-flagless-prove-universal-intent.test.ts`).
+ * A settling round, flagless included, always warms that jar before an unsafe control. Shared by the post-probe
  * isolated control and every pre-probe anonymous arm the host dispatches on the `control` jar
  * (`prove-host-dispatch.ts`).
  */

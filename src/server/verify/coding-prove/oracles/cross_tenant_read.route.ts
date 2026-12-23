@@ -12,8 +12,8 @@ export const spec: RouteRow = {
 }
 
 /**
- * Universal `kovo-run --prove` candidate (auto): a read probe (owner canary or host delta-mint foreign plant; the
- * kernel judges the tenancy).
+ * Universal `kovo-run --prove` candidate (auto): a read probe (owner canary or host delta-mint foreign plant) in a round
+ * with a foreign-tenant actor or an equal-rank same-tenant object owner; the kernel judges the tenancy.
  */
 export const canSettle: RouteCanSettle = f =>
   unwitnessed(f) && !singleTenantRound(f) && singleProbe(f)?.read === true
