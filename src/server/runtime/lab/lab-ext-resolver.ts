@@ -5,8 +5,6 @@
  * - Chromium: loopback-proxy virtual upstreams (`http://mock-idp:8080` -> `127.0.0.1:<idpPort>`), dialed by the proxy.
  * - Node host clients: {@link LabExtResolverMap.fetch} dials the registered loopback port directly (no host
  *   `/etc/hosts` or DNS change) while the request line and `Host` header keep the canonical `alias:port` bytes.
- * - Worker sandbox: `--add-host alias:127.0.0.1` entries; inside the container the canonical port is served by the lab
- *   relay on the container's own loopback, so the hostname mapping is byte-identical to the host-side one.
  *
  * Only the closed lab alias set below can ever be bound, each to exactly one service; any other hostname, a service
  * mismatch, a disabled loopback listener, or an unbound `alias:port` fails closed.
@@ -135,11 +133,6 @@ export class LabExtResolverMap implements LabHostTransport {
           { host: b.address, port: b.loopbackPort, allowConnect: false },
         ]),
     )
-  }
-
-  /** Docker `--add-host` arguments: the alias resolves to the sandbox's own loopback (lab relay). */
-  sandboxAddHostArgs(): string[] {
-    return this.#bindings.flatMap(b => ['--add-host', `${b.alias}:${b.address}`])
   }
 
   handles(url: URL): boolean {
