@@ -3,6 +3,8 @@
  * HTTP requests the way the app's script would; `tests/ui/session-token-headers-real-browser.test.ts` runs a real one):
  *   - headers whose values the sign-in issued become the persona's attested session, so the persona tests ok;
  *   - their values never reach an answer, an error or a log line, and never ride a cross-origin redirect;
+ *   - a header the app does not need to know who is signed in (a project or team selector beside a cookie or a token) is
+ *     never captured, and neither is one no replayed `GET` could prove;
  *   - a request-shaping header, or one a signed-out request already sent, is never captured;
  *   - a throttled sign-in is `rate_limited` with its wait even when the manager is another module copy (production loads
  *     the runtime natively and the RPC handlers from the SSR bundle);
@@ -88,18 +90,44 @@ async function tokenHeaderApp(t: TestContext, limited: { retryAfterSec: number |
   }
 }
 
-/** A sign-in page over real HTTP: submitting the password form runs the app's script (sign in, then one API call). */
-function tokenHeaderBrowser(origin: string): () => Promise<PlaywrightFormBrowserLike> {
+type Send = (
+  method: string,
+  path: string,
+  headers: Record<string, string>,
+  body?: string,
+) => Promise<{ res: Response; body: string }>
+
+/** What an app's own script does once its sign-in answered, and the cookies the browser then holds. */
+interface PageScript {
+  readonly signedIn: (send: Send, answer: { res: Response; body: string }) => Promise<unknown>
+  readonly cookies: ReadonlyArray<{ name: string; value: string }>
+}
+
+const TOKEN_PAGE: PageScript = {
+  signedIn: (send, { res, body }) => {
+    const { data } = JSON.parse(body) as { data: { workspace: string } }
+    return send('GET', '/api/profile', {
+      'access-token': res.headers.get('access-token')!,
+      client: res.headers.get('client')!,
+      uid: res.headers.get('uid')!,
+      'x-build': 'b-19Fk3Qz8Wm',
+      // Issued by the sign-in too, but a tenant selector is request shaping, never a credential.
+      'x-workspace-id': data.workspace,
+    })
+  },
+  cookies: [],
+}
+
+/** A sign-in page over real HTTP: submitting the password form runs the app's script (sign in, then its API calls). */
+function tokenHeaderBrowser(
+  origin: string,
+  script: PageScript,
+): () => Promise<PlaywrightFormBrowserLike> {
   return async () => {
     const listeners: Array<(value: unknown) => void> = []
     const filled = new Map<string, string>()
     let signedIn = false
-    const send = async (
-      method: string,
-      path: string,
-      headers: Record<string, string>,
-      body?: string,
-    ) => {
+    const send: Send = async (method, path, headers, body) => {
       const res = await fetch(origin + path, { method, headers, ...(body ? { body } : {}) })
       const text = await res.text()
       const request = {
@@ -125,15 +153,7 @@ function tokenHeaderBrowser(origin: string): () => Promise<PlaywrightFormBrowser
       )
       if (!res.ok) return
       signedIn = true
-      const { data } = JSON.parse(body) as { data: { workspace: string } }
-      await send('GET', '/api/profile', {
-        'access-token': res.headers.get('access-token')!,
-        client: res.headers.get('client')!,
-        uid: res.headers.get('uid')!,
-        'x-build': 'b-19Fk3Qz8Wm',
-        // Issued by the sign-in too, but a tenant selector is request shaping, never a credential.
-        'x-workspace-id': data.workspace,
-      })
+      await script.signedIn(send, { res, body })
     }
     const locator = (selector: string) => {
       const field = selector.includes('one-time-code')
@@ -169,9 +189,14 @@ function tokenHeaderBrowser(origin: string): () => Promise<PlaywrightFormBrowser
       evaluate: async () => [],
       close: async () => {},
     }
+    const cookies = script.cookies.map(cookie => ({
+      ...cookie,
+      ...{ domain: new URL(origin).hostname, path: '/', expires: -1 },
+      ...{ httpOnly: true, secure: false, sameSite: 'Lax' },
+    }))
     const context = {
       ...{ route: async () => {}, addInitScript: async () => {}, routeWebSocket: async () => {} },
-      ...{ newPage: async () => page, cookies: async () => [], close: async () => {} },
+      ...{ newPage: async () => page, cookies: async () => cookies, close: async () => {} },
     }
     return {
       newContext: async () => context,
@@ -180,7 +205,12 @@ function tokenHeaderBrowser(origin: string): () => Promise<PlaywrightFormBrowser
   }
 }
 
-function lab(t: TestContext, origins: string[], secret = PASSWORD) {
+function lab(
+  t: TestContext,
+  origins: string[],
+  secret = PASSWORD,
+  verify: { verifyPath?: string } = { verifyPath: '/api/profile' },
+) {
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   t.after(() => env[Symbol.dispose]())
   const dir = mkdtempSync(join(tmpdir(), 'kovo-token-headers-'))
@@ -194,10 +224,10 @@ function lab(t: TestContext, origins: string[], secret = PASSWORD) {
   const { id: personaId } = createProjectPersona(storage, {
     ...{ requestId: randomUUID(), projectId, handle: 'ada', roleLabel: 'Member' },
     ...{ originAllowlist: origins, authKind: 'login', secret, canaryMarkers: [] },
-    loginConfig: { adapter: 'browser_session', email: EMAIL, verifyPath: '/api/profile' },
+    loginConfig: { adapter: 'browser_session', email: EMAIL, ...verify },
   })
-  const options = (origin: string) => ({
-    ...{ launchBrowser: tokenHeaderBrowser(origin), timeoutMs: 2_000 },
+  const options = (origin: string, script = TOKEN_PAGE) => ({
+    ...{ launchBrowser: tokenHeaderBrowser(origin, script), timeoutMs: 2_000 },
     resolveHost: async () => ['127.0.0.1'],
   })
   const broker = new RequestBroker({ rejectUnauthorized: false })
@@ -275,6 +305,158 @@ test('captured headers are attested persona custody, redacted, and never reach a
   assert.equal(buildPersonaHeader(personas.get('ada')!, app.otherOrigin), null)
 })
 
+const SESSION = 'Sx7Lm2Rz9Wb4YcQv'
+const PROJECT = 'proj-9f8e7d6c5b4a3210'
+
+/** An app that answers sign-in with a session and a project id, and `GET /api/*` by `answer`; and its signed-in persona. */
+async function selectorApp(
+  t: TestContext,
+  app: {
+    readonly answer: (headers: IncomingMessage['headers'], path: string) => number
+    readonly page: PageScript
+    readonly verifyPath?: string
+  },
+) {
+  const replays: IncomingMessage['headers'][] = []
+  const { origin } = await listenDisposable(t, async (req, res) => {
+    for await (const chunk of req) void chunk
+    const signIn = req.method === 'POST' && req.url === '/auth/sign_in'
+    if (!signIn) replays.push(req.headers)
+    const status = signIn ? 200 : app.answer(req.headers, req.url!)
+    res.writeHead(status, {
+      'content-type': 'application/json',
+      ...(status === 302 ? { location: req.headers['x-session-token'] ? '/teams' : '/login' } : {}),
+    })
+    res.end(JSON.stringify(signIn ? { token: SESSION, projectId: PROJECT } : {}))
+  })
+  const { verifyPath } = app
+  const made = lab(t, [origin], PASSWORD, verifyPath === undefined ? {} : { verifyPath })
+  const manager = new PersonaAuthManager(made.options(origin, app.page))
+  const signIn = () => manager.authenticatePersona(made.storage, made.projectId, made.personaId)
+  /** The credential headers of the persona, and the ones the broker attests on a request of its own. */
+  const custody = async () => {
+    const personas = resolveRunPersonas(made.storage, made.projectId, [made.personaId])
+    const sent = await made.broker.executeHttp(
+      {
+        ...{ origin, method: 'GET', pathAndQuery: '/api/me', followRedirects: false },
+        ...{ hopCustody: 'shared_explore', persona: 'ada' },
+      },
+      {
+        ...{ origin, tier: 2 as const, maxRpsPerOrigin: 50, allowLocalLab: true, personas },
+        ...{ secrets: personaSecrets(personas), canRead: () => true, audit: () => {} },
+      },
+      AbortSignal.timeout(5_000),
+    )
+    return {
+      header: buildPersonaHeader(personas.get('ada')!, origin),
+      attested: sent.wireCredentialProvenance?.vaultHeaderNames ?? [],
+      needles: personaSecrets(personas).map(secret => secret.value),
+    }
+  }
+  return { signIn, custody, replays }
+}
+
+const get =
+  (...requests: Array<Record<string, string>>): PageScript['signedIn'] =>
+  async send => {
+    for (const headers of requests) await send('GET', '/api/me', headers)
+  }
+
+test('a project id the sign-in returned beside a cookie session is never a persona credential', async t => {
+  const cookie = `sid=${SESSION}`
+  // Whether or not the app also insists on the selector, the cookie is what signs the persona in.
+  for (const missingSelector of [200, 400, 401]) {
+    const app = await selectorApp(t, {
+      answer: headers =>
+        headers.cookie !== cookie ? 401 : headers['x-project-id'] ? 200 : missingSelector,
+      page: {
+        signedIn: get({ cookie, 'x-project-id': PROJECT }),
+        cookies: [{ name: 'sid', value: SESSION }],
+      },
+    })
+    await app.signIn()
+    const { header, attested, needles } = await app.custody()
+    assert.deepEqual(header, { Cookie: cookie })
+    assert.ok(!attested.some(name => name.toLowerCase() === 'x-project-id'))
+    assert.ok(!needles.includes(PROJECT))
+    assert.equal(app.replays[1]?.cookie, undefined, 'the replay carries the candidate alone')
+    assert.equal(app.replays[1]?.['x-project-id'], PROJECT)
+  }
+})
+
+test('only the header whose absence signs the persona out is captured, not the selector beside it', async t => {
+  // 302: the app redirects to a team picker without the team, and to sign-in without the token.
+  for (const [missingTeam, missingToken] of [
+    [200, 401],
+    [400, 401],
+    [403, 401],
+    [302, 302],
+  ] as const) {
+    const app = await selectorApp(t, {
+      answer: headers =>
+        headers['x-session-token'] !== SESSION
+          ? missingToken
+          : headers['x-team-id'] === PROJECT
+            ? 200
+            : missingTeam,
+      page: {
+        signedIn: get({ 'x-session-token': SESSION, 'x-team-id': PROJECT }),
+        cookies: [],
+      },
+    })
+    await app.signIn()
+    const { header, attested, needles } = await app.custody()
+    assert.deepEqual(header, { 'x-session-token': SESSION }, `missing team: ${missingTeam}`)
+    assert.deepEqual(attested, ['x-session-token'])
+    assert.ok(!needles.includes(PROJECT))
+  }
+})
+
+test('a header-only session token is captured, past a public page and from the verify path alone', async t => {
+  const answer = (headers: IncomingMessage['headers'], path: string) =>
+    path === '/api/public' || headers['x-session-token'] === SESSION ? 200 : 401
+  const token = { 'x-session-token': SESSION }
+  const pages: Array<{ signedIn: PageScript['signedIn']; verifyPath?: string }> = [
+    { signedIn: get(token) },
+    {
+      signedIn: async send => {
+        await send('GET', '/api/public', token)
+        await send('GET', '/api/me', token)
+      },
+    },
+    { signedIn: send => send('POST', '/api/query', token, '{}'), verifyPath: '/api/me' },
+  ]
+  for (const { signedIn, ...verify } of pages) {
+    const app = await selectorApp(t, { answer, page: { signedIn, cookies: [] }, ...verify })
+    await app.signIn()
+    const { header, attested } = await app.custody()
+    assert.deepEqual(header, token)
+    assert.deepEqual(attested, ['x-session-token'])
+  }
+})
+
+test('without a GET that proves it, no issued header is captured', async t => {
+  const token = { 'x-session-token': SESSION }
+  const signedInOnly = (headers: IncomingMessage['headers']) =>
+    headers['x-session-token'] === SESSION ? 200 : 401
+  const pages: Array<[PageScript['signedIn'], (headers: IncomingMessage['headers']) => number]> = [
+    // Only a `POST`; only a refused `GET`; only a public `GET`.
+    [send => send('POST', '/api/query', token, '{}'), signedInOnly],
+    [get(token), () => 404],
+    [get(token), () => 200],
+  ]
+  for (const [signedIn, answer] of pages) {
+    const alone = await selectorApp(t, { answer, page: { signedIn, cookies: [] } })
+    await assert.rejects(alone.signIn(), /no replayed GET proved/)
+    const beside = await selectorApp(t, {
+      answer,
+      page: { signedIn, cookies: [{ name: 'locale', value: 'en' }] },
+    })
+    await beside.signIn()
+    assert.deepEqual((await beside.custody()).header, { Cookie: 'locale=en' })
+  }
+})
+
 /** A second copy of the source graph, as `scripts/serve.ts` and the SSR bundle are two copies in production. */
 async function otherCopy() {
   const hooks = registerHooks({
@@ -346,14 +528,16 @@ function exchange(
 
 const captured = (exchanges: CapturedExchange[], inScope = true) =>
   Object.fromEntries(
-    issuedSessionHeaders({
-      ...{ exchanges, typed: [EMAIL, PASSWORD] },
-      issuesSessions: origin => origin === APP,
-      receivesCredentials: () => inScope,
-    }),
+    [
+      ...issuedSessionHeaders({
+        ...{ exchanges, typed: [EMAIL, PASSWORD] },
+        issuesSessions: origin => origin === APP,
+        receivesCredentials: () => inScope,
+      }),
+    ].map(([origin, { headers }]) => [origin, Object.fromEntries(headers)]),
   )
 
-test('only a value the sign-in issued is captured: never a shaping, trace, signed-out or guessed header', () => {
+test('only a value the sign-in issued is a candidate: never a shaping, trace, signed-out or guessed header', () => {
   const token = 'Zk4vQ9sLw2Xn7Rb1'
   const signIn = (issued: Record<string, string>, body: unknown = {}) =>
     exchange(

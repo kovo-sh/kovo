@@ -36,6 +36,9 @@ const TOKENS = {
   uid: EMAIL,
 }
 
+/** Returned by the sign-in and sent on every call, but the API answers without it: a selector, not a credential. */
+const PROJECT = 'proj-9f8e7d6c5b4a3210'
+
 /** Why Playwright's Chromium cannot start with the production sign-in launch options here; null when it can. */
 const chromiumGap = await launchDefaultChromium(undefined, {
   launch: async options => (await chromium.launch(options)) as unknown as PlaywrightFormBrowserLike,
@@ -62,12 +65,14 @@ const SIGN_IN_PAGE = `<!doctype html><form id="f">
     if (!res.ok) return
     const kept = ['access-token', 'client', 'uid'].map(name => [name, res.headers.get(name)])
     localStorage.setItem('session', JSON.stringify(Object.fromEntries(kept)))
+    localStorage.setItem('project', (await res.json()).projectId)
     location.href = '/app'
   })
 </script>`
 const APP_PAGE = `<!doctype html><p id="who"></p><script>
   const session = JSON.parse(localStorage.getItem('session'))
-  fetch('/api/profile', { headers: { ...session, 'x-build': 'b-19Fk3Qz8Wm', 'x-csrf-token': session.client } })
+  const page = { 'x-build': 'b-19Fk3Qz8Wm', 'x-project-id': localStorage.getItem('project') }
+  fetch('/api/profile', { headers: { ...session, ...page, 'x-csrf-token': session.client } })
     .then(res => res.json()).then(user => { document.getElementById('who').textContent = user.name })
 </script>`
 
@@ -87,7 +92,11 @@ test('a persona of an app that reads only its own token headers tests ok, twice,
       signIns += 1
       const body = JSON.parse(raw) as Record<string, string>
       return body.email === EMAIL && body.password === PASSWORD
-        ? json(200, { data: { id: 4 } }, { ...TOKENS, 'set-cookie': 'theme=dark; Path=/' })
+        ? json(
+            200,
+            { data: { id: 4 }, projectId: PROJECT },
+            { ...TOKENS, 'set-cookie': 'theme=dark; Path=/' },
+          )
         : json(401, {})
     }
     if (req.url === '/api/config') return json(200, {})
@@ -127,6 +136,6 @@ test('a persona of an app that reads only its own token headers tests ok, twice,
     assert.equal(signIns, 1)
   }
   const persona = resolveRunPersonas(storage, projectId, [personaId]).get('ada')!
-  // The anti-forgery and build headers the page also sent are not part of the session.
+  // The anti-forgery, build and project headers the page also sent are not part of the session.
   assert.deepEqual(buildPersonaHeader(persona, origin), { ...TOKENS, Cookie: 'theme=dark' })
 })
