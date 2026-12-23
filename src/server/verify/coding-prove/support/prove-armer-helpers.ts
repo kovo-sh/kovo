@@ -116,10 +116,8 @@ export function thirdTenantPeerOf(
 /** The round's owner read anchor: its persona and latest replayable `beforeRead` (else why none is held). */
 export type OwnerReadAnchor =
   | { readonly kind: 'held'; readonly owner: string; readonly baseline: RecordedProveExchange }
-  | {
-      readonly kind: 'none'
-      readonly reason: 'owner_unattested' | 'owner_ambiguous' | 'baseline_missing'
-    }
+  | { readonly kind: 'none'; readonly reason: 'owner_unattested' | 'owner_ambiguous' }
+  | { readonly kind: 'none'; readonly reason: 'baseline_missing'; readonly owner: string }
 
 /**
  * The ONE non-prober, non-anonymous persona of the round's `victimSetup` / `beforeRead` tags and its latest bodiless
@@ -146,7 +144,7 @@ export function ownerReadAnchorOf(
       (e.requestBody === undefined || e.requestBody === ''),
   )
   return baseline === undefined
-    ? { kind: 'none', reason: 'baseline_missing' }
+    ? { kind: 'none', reason: 'baseline_missing', owner }
     : { kind: 'held', owner, baseline }
 }
 

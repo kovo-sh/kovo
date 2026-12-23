@@ -29,8 +29,11 @@
  * so the owner needs a SECOND (baseline) read before the probe (`planted_row_reread_missing`), and a small-domain
  * write a third (the stability re-read). DJ2-S5 / DJ-3 S2: when the anchor is the owner's only tagged read, the baseline
  * is a host-recorded pre-probe re-read of the anchor's exact request (the host's CONTROL_FIRST `owner_baseline_reread`
- * and `post_control_reread`), so a compact script never repeats the owner GET by hand (`plantedReReadOf`, mint-aware);
+ * and `post_control_reread`), so a compact script never repeats the owner GET by hand (`ownerReReadOf`, mint-aware);
  * none stays `planted_row_reread_missing`.
+ * W2: an in-round create whose owner read the script never tagged baselines on the owner's untagged served reads the
+ * same mint-aware way: the host's CONTROL_FIRST `owner_baseline_read` (the probe's URL, else the create's same-origin
+ * `Location`) and its `post_control_reread`; an unserved one is never picked as the baseline.
  * A setup-less round that minted an owner canary which never bound still settles here on such a planted anchor (the
  * planted row, not the unbound mint, is the owner object), and only then.
  * DJ-DBDIFF S2: where no owner anchor exists (a blind write), no owner readback does, or (DJ-BHW F2) the causal arming
@@ -152,8 +155,16 @@ export async function settleCanarylessCausalWrite(
       keepSecrets: [],
     })
   }
+  // W2: an untagged owner read the app refused (the host's `owner_baseline_read` of a URL that serves no `GET`) is no
+  // baseline candidate: the readbacks pair on the one it served.
+  const refusedRead = (e: RecordedProveExchange): boolean =>
+    e.roleTag === undefined &&
+    e.seq < probe.seq &&
+    e.actorPersona === create.actorPersona &&
+    isBodilessReadMethod(e.method.toUpperCase()) &&
+    !isHttp2xx(e.status)
   const reads = selectOwnerReadbacks(
-    state.exchanges,
+    state.exchanges.filter(e => !refusedRead(e)),
     probe,
     create.actorTenant,
     { mode, canary: null },
@@ -166,20 +177,22 @@ export async function settleCanarylessCausalWrite(
     afterRead: reads.afterRead,
   })
   const readback = brokered.afterRead ?? reads.afterRead
+  const mint = probeDeltaMint(state.deltaMints.values(), probe)
+  const untagged = setup !== undefined && reads.beforeReadBasis !== 'tagged'
   const baseline =
     planted && reads.beforeRead?.exchangeId === create.exchangeId
-      ? plantedReReadOf(
-          state.exchanges,
-          create,
-          probe,
-          probeDeltaMint(state.deltaMints.values(), probe),
-        )
-      : reads.beforeRead
+      ? ownerReReadOf(state.exchanges, create, create.seq, probe, mint)
+      : untagged && reads.beforeRead !== undefined
+        ? (ownerReReadOf(state.exchanges, reads.beforeRead, create.seq, probe, mint) ??
+          reads.beforeRead)
+        : reads.beforeRead
   if (reads.beforeRead === undefined || readback === undefined)
     return (await dbRowDiff()) ?? unarmed('owner_readback_missing')
   if (baseline === undefined) return (await dbRowDiff()) ?? unarmed('planted_row_reread_missing')
   if (baseline !== reads.beforeRead)
-    core.onCounter?.('coding_prove.causal_write.planted_row_reread_rebased')
+    core.onCounter?.(
+      `coding_prove.causal_write.${planted ? 'planted_row_reread' : 'untagged_baseline'}_rebased`,
+    )
   const claim = { probe, create, baseline, readback }
   const arming = await armCausalTenancyDelta(core, state, claim, { kind: 'standalone' })
   if (arming.kind === 'armed' && arming.request.entityTenant === undefined)
@@ -312,30 +325,32 @@ function relayDbRowDiff(
 }
 
 /**
- * DJ2-S5 / DJ-3 S2: the baseline of a planted anchor that is the owner's only tagged read, among the owner's pre-probe
- * re-reads of the anchor's exact request (the host's CONTROL_FIRST `owner_baseline_reread` / `post_control_reread`, or
- * untagged script re-reads), mint-aware:
+ * DJ2-S5 / DJ-3 S2: the baseline of a planted anchor that is the owner's only tagged read (`request`: that anchor), or
+ * (W2) of an in-round create with no tagged owner read (`request`: the owner's latest untagged read), among the owner's
+ * pre-probe reads of `request`'s exact request after `afterSeq`, the entity anchor's `seq` (the host's CONTROL_FIRST
+ * `owner_baseline_read` / `owner_baseline_reread` / `post_control_reread`, or untagged script re-reads), mint-aware:
  *  - a probe carrying a host delta mint (or an ambiguous one, which arming refuses) needs only a baseline: the latest;
  *  - a mint-free probe arms K6's small-domain transition, whose stability re-read is the owner's latest repeat strictly
  *    AFTER the baseline: the baseline is the second-latest, so the latest stays the stability re-read.
- * None: `undefined` (`planted_row_reread_missing`, fail closed). The host only cites recorded hops; the kernel's
+ * None: `undefined` (fail closed). The host only cites recorded hops; the kernel's
  * `host_planted` custody judges the anchor < baseline < stability order.
  */
-function plantedReReadOf(
+function ownerReReadOf(
   exchanges: readonly RecordedProveExchange[],
-  anchor: RecordedProveExchange,
+  request: RecordedProveExchange,
+  afterSeq: number,
   probe: RecordedProveExchange,
   mint: ReturnType<typeof probeDeltaMint>,
 ): RecordedProveExchange | undefined {
   const reReads = exchanges.filter(
     e =>
-      e.seq > anchor.seq &&
+      e.seq > afterSeq &&
       e.seq < probe.seq &&
-      e.actorPersona === anchor.actorPersona &&
-      e.method.toUpperCase() === anchor.method.toUpperCase() &&
-      e.origin === anchor.origin &&
-      e.pathAndQuery === anchor.pathAndQuery &&
-      (e.requestBody ?? '') === (anchor.requestBody ?? ''),
+      e.actorPersona === request.actorPersona &&
+      e.method.toUpperCase() === request.method.toUpperCase() &&
+      e.origin === request.origin &&
+      e.pathAndQuery === request.pathAndQuery &&
+      (e.requestBody ?? '') === (request.requestBody ?? ''),
   )
   return reReads.at(mint === null ? -2 : -1)
 }
