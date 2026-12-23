@@ -465,13 +465,15 @@ describe('classifyCapabilityOutcome: GraphQL 2xx typed denial rests on the canon
     const preDedup = [
       ...['UNAUTHENTICATED', 'UNAUTHORIZED', 'UNAUTHORISED', 'FORBIDDEN', 'ACCESS_DENIED'],
       ...['PERMISSION_DENIED', 'NOT_AUTHORIZED', 'NOT_AUTHENTICATED', 'AUTH_REQUIRED'],
-      ...['AUTHENTICATION_REQUIRED', 'LOGIN_REQUIRED', 'INSUFFICIENT_PERMISSIONS', 'SESSION_EXPIRED'],
+      ...[
+        'AUTHENTICATION_REQUIRED',
+        'LOGIN_REQUIRED',
+        'INSUFFICIENT_PERMISSIONS',
+        'SESSION_EXPIRED',
+      ],
     ]
     const widenedBy = ['INVALID_SESSION']
-    assert.deepEqual(
-      Object.keys(AUTH_DENIAL_CODE_KINDS).sort(),
-      [...preDedup, ...widenedBy].sort(),
-    )
+    assert.deepEqual(Object.keys(AUTH_DENIAL_CODE_KINDS).sort(), [...preDedup, ...widenedBy].sort())
     for (const code of preDedup) assert.ok(Object.hasOwn(AUTH_DENIAL_CODE_KINDS, code), code)
     assert.equal(AUTH_DENIAL_CODE_KINDS.INVALID_SESSION, 'unauthenticated')
   })

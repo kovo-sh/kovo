@@ -175,7 +175,10 @@ export const BOOLEAN_VOLATILE_HEADERS: ReadonlySet<string> = new Set([
   'date',
 ])
 /** Request auth carriers folded into the auth digest: the RFC request credential carriers plus `X-Api-Key`. */
-export const AUTH_HDRS: ReadonlySet<string> = new Set([...RFC_REQUEST_CREDENTIAL_HEADERS, 'x-api-key'])
+export const AUTH_HDRS: ReadonlySet<string> = new Set([
+  ...RFC_REQUEST_CREDENTIAL_HEADERS,
+  'x-api-key',
+])
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const MAX_PREDICATE_INPUT_LEN = 4096
 const NUM_PRED_RE =

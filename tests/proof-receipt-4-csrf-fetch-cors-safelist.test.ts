@@ -103,6 +103,10 @@ describe('CSRF sendability uses the shared Fetch CORS safelist', () => {
     const r = sendable({ accept: 'text/html"' })
     assert.equal(r.sendable, false)
     assert.match(r.reason ?? '', /accept/i)
-    assert.equal(sendable({ accept: 'text/html' }).sendable, true, 'clean twin: same Accept without the byte')
+    assert.equal(
+      sendable({ accept: 'text/html' }).sendable,
+      true,
+      'clean twin: same Accept without the byte',
+    )
   })
 })
