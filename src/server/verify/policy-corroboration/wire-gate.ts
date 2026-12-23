@@ -29,8 +29,8 @@
  *   - the probe actor was refused a sibling request naming the probed object (`ProbedObjectDenial`);
  *   - a restricting peer denial on the probe's own operation and object;
  *   - a host mint owned by another recorded principal, or a distinct-principal anchor, binds the object to it;
- *   - the capsule recorded NO anonymous arm on the operation (the authentication-only line was never measured) and a
- *     same-tenant control of a different provisioned role, not proven lower, was served beside a served probe.
+ *   - an RBAC capsule carries a host-verified role premise AND an anonymous 401/403 on the probed object (the same two
+ *     facts `reject-lattice.ts#readbacklessCeilingClass` admits on). An unmeasured anonymous arm is never a restriction.
  * A model claim of a same-entity restriction never substitutes for the missing fact.
  */
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
@@ -45,8 +45,8 @@ import {
 import { statePollutionOf } from './state-pollution.ts'
 import {
   decodedRequestOf,
-  hasServedRoleDifferential,
   isAnonymousKisFact,
+  isAuthDenial,
   isServedStatus,
   operationKeyOf,
   probedObjectServedAnonymously,
@@ -157,16 +157,17 @@ function restrictionFactGate(
   const sameOp = sameOperationFactsOf(snapshot, probe)
   const anonymous = sameOp.filter(f => isAnonymousKisFact(snapshot, f))
   if (
-    anonymous.length === 0 &&
-    isServedStatus(probe.status) &&
-    hasServedRoleDifferential(snapshot, probe)
+    isRbacOracle(kisOracleIdentityOf(snapshot)) &&
+    snapshot.policyPremise?.hostVerified === true &&
+    anonymous.some(f => f.path === probe.path && isAuthDenial(f.status))
   )
     return PASS
   return refuse(
     'wire_lacks_restriction_fact',
     `${probe.method} probe: ${sameOp.length - anonymous.length} authenticated and ${anonymous.length} anonymous ` +
       'same-operation fact(s), but no counterparty-owned canary, equal-or-higher-rank same-tenant 401/403 on the ' +
-      'probed object, distinct-principal anchor or probed-object refusal carries a restriction',
+      'probed object, distinct-principal anchor, probed-object refusal or host-verified role premise beside an ' +
+      'anonymous 401/403 carries a restriction',
   )
 }
 

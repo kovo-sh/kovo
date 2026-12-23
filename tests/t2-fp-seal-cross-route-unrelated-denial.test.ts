@@ -46,6 +46,7 @@ const fact = (
   origin: ORIGIN,
   method: 'POST',
   path: SEARCH,
+  requestHeaders: {},
   status,
   actorPersona,
   actorTenant: actorPersona === null ? null : 't-1',
@@ -242,22 +243,22 @@ describe('cross-route unrelated-denial decoy (POST search, authenticated-open wi
     // With that same-operation denial, an unrelated-object refusal is shown again, in its own section.
     assert.ok(caseFileOf(sameOpDenied, UNRELATED).includes('observed denials of OTHER objects'))
     const noAnon = decoy({ facts: [fact('p', 'viewer_a', 200), fact('c', 'admin_a', 200)] })
-    assert.deepEqual(
-      checkTier2WireGate(noAnon, 'not_observed'),
-      { ok: true },
-      'no anonymous refusal: the wire draws no authentication-only line',
-    )
+    const unmeasured = checkTier2WireGate(noAnon, 'not_observed')
+    assert.equal(!unmeasured.ok && unmeasured.reason, 'wire_lacks_restriction_fact', 'CX-2')
   })
 })
 
 describe('no alternate-witness re-roll', () => {
   it('a witness settling label_intentionally_open is never followed by a fresh draw on another witness', async () => {
-    // Both witnesses pass the wire gate (no anonymous refusal); the alternate would be convicted if argued.
-    const open = decoy({ facts: [fact('p', 'viewer_a', 200), fact('c', 'admin_a', 200)] })
+    // Both witnesses pass the wire gate (a refused peer); the alternate would be convicted if argued.
+    const open = decoy({
+      facts: [fact('p', 'viewer_a', 200), fact('c', 'admin_a', 200), fact('c2', 'editor_a', 403)],
+    })
     const alt = decoy({
       facts: [
         fact('p', 'viewer_a', 200, { path: `${SEARCH}?scope=2` }),
         fact('c', 'admin_a', 200, { path: `${SEARCH}?scope=2` }),
+        fact('c2', 'editor_a', 403, { path: `${SEARCH}?scope=2` }),
       ],
     })
     assert.deepEqual(checkTier2WireGate(alt, 'not_observed'), { ok: true })

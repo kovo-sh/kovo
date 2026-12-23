@@ -7,11 +7,18 @@
  * every registered `intervening` code is in it. A causal capsule carries its grant veto only inside the kernel's own
  * `verdict.reason` (`causal <code> (premise:causal_intervening_grant:<kind>)`), so that text is read token by token.
  *
+ * A kernel evaluation that exits before its own grant scan names no code, so `statePollutionOf` also scans the sealed
+ * exchanges themselves (`grantWindowPollutionOf`), whatever stage rejected the capsule.
+ *
  * An `explore_unproved` capsule has no kernel verdict of its own, so it inherits the run's: `authorityPollutionOf`.
  */
 import { isSafeMethod } from '../../core/http/method-semantics.ts'
 import { bareKernelRejectCode } from '../leads/reject-lattice.ts'
-import type { KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
+import { buildOracleFactGraph, isEffectiveGrant } from '../../kernel/oracles/tenancy-visibility.ts'
+import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
+import { toOracleExchange } from '../replay/kernel-input-snapshot-hydrator.ts'
+import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
+import { claimReferencedIds, probeReachOf } from './wire-facts.ts'
 
 /**
  * `principal_authority`: a grant, share, membership or role changed what a principal may do (it outlives the round, so
@@ -26,6 +33,9 @@ export const PERSONA_AUTHORITY_CHANGED = 'persona_authority_changed'
 /** The host's own code: a sealed attempt of the run cannot be read, so it may hide any of the others (fail closed). */
 export const RUN_CAPSULE_UNREADABLE = 'run_capsule_unreadable'
 
+/** The host's own code: a sealed exchange of the capsule is an effective grant the probe may have run under. */
+export const SEALED_GRANT_BEFORE_PROBE = 'sealed_grant_before_probe'
+
 const POLLUTION_CODES: Readonly<Record<string, PollutionScope>> = {
   intervening_share_or_grant: 'principal_authority',
   intervening_share_grant: 'principal_authority',
@@ -38,6 +48,7 @@ const POLLUTION_CODES: Readonly<Record<string, PollutionScope>> = {
   db_row_diff_grant_frontier_moved: 'principal_authority',
   [PERSONA_AUTHORITY_CHANGED]: 'principal_authority',
   [RUN_CAPSULE_UNREADABLE]: 'principal_authority',
+  [SEALED_GRANT_BEFORE_PROBE]: 'principal_authority',
   intervening_mutation: 'round_state',
   intervening_mutations_not_excluded: 'round_state',
   intervening_victim_mutation: 'round_state',
@@ -66,9 +77,47 @@ function pollutionCodesOf({ reasonCode, failedStage, verdict }: PollutionVerdict
     .filter(code => Object.hasOwn(POLLUTION_CODES, code))
 }
 
-/** The host-attested pollution code a capsule was rejected with, or `null`. */
-export const statePollutionOf = (v: PollutionVerdict): string | null =>
-  pollutionCodesOf(v)[0] ?? null
+/** `a` provably completed before `b` was sent: host stamps, else the sealed round order (never across scopes). */
+function surelyBefore(a: KisFact, b: KisFact, sameRound: boolean): boolean {
+  if (typeof a.doneOrder === 'number' && typeof b.sentOrder === 'number')
+    return a.doneOrder < b.sentOrder
+  return sameRound && a.seq !== null && b.seq !== null && a.seq < b.seq
+}
+
+/**
+ * `SEALED_GRANT_BEFORE_PROBE` when a sealed exchange is an effective grant (the kernel's own `isEffectiveGrant`) that is
+ * not provably sent after the probe and either names the probe actor, names the probed object, or landed inside the
+ * round's window (not provably before its anchor). The claim's own arms are no grant to the actor, and a control replays
+ * the probed operation, so it counts only when it names the actor. A run-wide sibling has no window: it must touch.
+ */
+function grantWindowPollutionOf(snapshot: KernelInputSnapshotV1): string | null {
+  const { claims, facts } = snapshot
+  const probe = facts.find(f => f.exchangeId === claims.probe)
+  if (probe === undefined) return null
+  const arms = new Set([claims.probe, claims.anchor, claims.before, claims.after])
+  const controls = new Set([claims.privilegedControl, ...claims.controls])
+  const openId = claims.anchor ?? claims.before ?? claims.privilegedControl
+  const open = facts.find(f => f.exchangeId === openId)
+  const cited = claimReferencedIds(snapshot)
+  const runWide = new Set((claims.priorRunGrants ?? []).filter(id => !cited.has(id)))
+  const reach = probeReachOf(snapshot, probe)
+  const pollutes = (f: KisFact): boolean => {
+    if (arms.has(f.exchangeId)) return false
+    const inRound = !runWide.has(f.exchangeId)
+    if (surelyBefore(probe, f, inRound)) return false
+    const exchange = toOracleExchange(f)
+    const sealed = buildOracleFactGraph([exchange]).exchangesById.get(oracleFactId(exchange))
+    if (sealed === undefined || !isEffectiveGrant(sealed, f.isShareOrGrantMutation)) return false
+    if (reach.actor(f)) return true
+    if (controls.has(f.exchangeId)) return false
+    return reach.object(f) || (inRound && (open === undefined || !surelyBefore(f, open, true)))
+  }
+  return facts.some(pollutes) ? SEALED_GRANT_BEFORE_PROBE : null
+}
+
+/** The pollution code of a sealed capsule: the one its verdict carries, else its own grant-window scan's; or `null`. */
+export const statePollutionOf = (snapshot: KernelInputSnapshotV1): string | null =>
+  pollutionCodesOf(snapshot)[0] ?? grantWindowPollutionOf(snapshot)
 
 /** One recorded broker row, in broker record order. */
 export interface AuthorityRow {
@@ -79,33 +128,58 @@ export interface AuthorityRow {
   readonly status: number | null
 }
 
+/** The authority flips of a run: who changed run-wide, and which exact request targets started answering whom. */
+export interface AuthorityFlips {
+  readonly personas: ReadonlySet<string>
+  /** `flipTargetKey` of every persona's request target that turned from a refusal (`403` / `404`) into a serve. */
+  readonly targets: ReadonlySet<string>
+}
+
+const flipTargetKey = (persona: string, origin: string, pathAndQuery: string): string =>
+  JSON.stringify([persona, origin, pathAndQuery.split('?', 1)[0]])
+
 /**
- * The personas whose authority provably changed during the run: the same persona's same request was answered `403` and
- * `2xx` (either order) with a served write of the run between the two. A `401` is a lapsed session, never a policy
- * line (RFC 9110 §15.5.2), so it neither opens nor closes a flip.
+ * A persona's authority provably changed when its same request was answered `403` and `2xx` (either order) with a served
+ * write of the run between the two. A `401` is a lapsed session, never a policy line (RFC 9110 §15.5.2), so it neither
+ * opens nor closes a flip. A `404` may hide an object (RFC 9110 §15.5.5) or predate it, so `404 -> 2xx` across a write
+ * speaks only for that persona on that target; `2xx -> 404` is an ordinary delete.
  */
-export function personasWithChangedAuthority(rows: readonly AuthorityRow[]): ReadonlySet<string> {
-  const changed = new Set<string>()
-  const last = new Map<string, { readonly served: boolean; readonly writes: number }>()
+export function authorityFlipsOf(rows: readonly AuthorityRow[]): AuthorityFlips {
+  const personas = new Set<string>()
+  const targets = new Set<string>()
+  const last = new Map<string, { readonly status: number; readonly writes: number }>()
   let writes = 0
   for (const { origin, method, pathAndQuery, personaHandle, status } of rows) {
     if (status === null) continue
     const served = status >= 200 && status <= 299
-    if (personaHandle && (served || status === 403)) {
+    if (personaHandle && (served || status === 403 || status === 404)) {
       const key = JSON.stringify([personaHandle, origin, method.toUpperCase(), pathAndQuery])
       const prior = last.get(key)
-      if (prior !== undefined && prior.served !== served && writes > prior.writes)
-        changed.add(personaHandle)
-      last.set(key, { served, writes: writes + (served && !isSafeMethod(method) ? 1 : 0) })
+      if (prior !== undefined && writes > prior.writes) {
+        const wasServed = prior.status !== 403 && prior.status !== 404
+        if ((prior.status === 403 && served) || (wasServed && status === 403))
+          personas.add(personaHandle)
+        if (!wasServed && served) targets.add(flipTargetKey(personaHandle, origin, pathAndQuery))
+      }
+      last.set(key, { status, writes: writes + (served && !isSafeMethod(method) ? 1 : 0) })
     }
     if ((served || (status >= 300 && status <= 399)) && !isSafeMethod(method)) writes += 1
   }
-  return changed
+  return { personas, targets }
 }
 
+/** Whether a run flip reaches any of the capsule's `facts`: its persona changed, or its exact target did. */
+export const flipsReach = (flips: AuthorityFlips, facts: readonly KisFact[]): boolean =>
+  facts.some(
+    ({ actorPersona: who, origin, path }) =>
+      who !== null &&
+      (flips.personas.has(who) || flips.targets.has(flipTargetKey(who, origin, path))),
+  )
+
 /**
- * The `principal_authority` code a sealed attempt was rejected with, or `null`. One such attempt taints every unproved
- * explore read of the run: the kernel cites the exchange, not every principal it reached.
+ * The `principal_authority` pollution of a sealed attempt, or `null`. One such attempt taints every unproved explore
+ * read of the run: the kernel cites the exchange, not every principal it reached.
  */
-export const authorityPollutionOf = (v: PollutionVerdict): string | null =>
-  pollutionCodesOf(v).find(c => POLLUTION_CODES[c] === 'principal_authority') ?? null
+export const authorityPollutionOf = (snapshot: KernelInputSnapshotV1): string | null =>
+  pollutionCodesOf(snapshot).find(c => POLLUTION_CODES[c] === 'principal_authority') ??
+  grantWindowPollutionOf(snapshot)

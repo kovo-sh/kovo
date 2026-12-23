@@ -7,7 +7,9 @@
  *   3. a `privilegedControl` on a different operation than the probe abstains `control_operation_mismatch`;
  *   4. a same-operation RBAC `DELETE` / `POST` and a `tenancy_canary` `GET` carrying its canary pass through, and the
  *      production pass argues them (the G4 truth control still settles `judged`);
- *   5. a host-attested mid-run grant / role / state change abstains `intervening_state_pollution`, whatever the wire shows.
+ *   5. a host-attested mid-run grant / role / state change abstains `intervening_state_pollution`, whatever the wire shows;
+ *   6. an early kernel exit never hides a grant or an authority flip (G4), an unmeasured anonymous arm is no restriction
+ *      (CX-2), a CSRF `403` is no peer denial (FC-9), and a wire wall renders `CEILING [tier15_queued]` without prose.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -16,6 +18,15 @@ import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
 import { ORACLE_REJECT_CODE_REGISTRIES } from '../src/server/verify/leads/reject-codes/registry.ts'
+import { leadSnapshotSource } from '../src/server/orchestration/judged-lead-snapshots.ts'
+import {
+  parseProveHeader,
+  renderProveRunPlainText,
+} from '../src/server/engine/coding-swarm/kovo-run-prove-text.ts'
+import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
+import { seamKernelSnapshotPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
+import { withWireWall } from '../src/server/engine/coding-swarm/wire-wall-offramp.ts'
+import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import {
   runTier2JudgedPass,
@@ -28,10 +39,11 @@ import {
   checkTier2WireGate,
   type Tier2WireGateResult,
 } from '../src/server/verify/policy-corroboration/wire-gate.ts'
-import type {
-  KernelInputSnapshotV1,
-  KisCanary,
-  KisFact,
+import {
+  hydrateIntraTenantRbacInput,
+  type KernelInputSnapshotV1,
+  type KisCanary,
+  type KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
   g4SnapshotOf,
@@ -56,6 +68,7 @@ const fact = (
   origin: ORIGIN,
   method,
   path,
+  requestHeaders: {},
   status,
   actorPersona,
   actorTenant: actorPersona === 'victim' ? 't-victim' : 't-actor',
@@ -98,6 +111,23 @@ const snapshotOf = (
   policyPremise: null,
   verdict: { confirmed: false, reasonCode: 'r', rejectedBy: 'r', reason: 'kernel rejected' },
 })
+
+/** The capsule with a host-verified role premise (the persisted shape `reject-lattice.ts` reads). */
+const premised = (s: KernelInputSnapshotV1): KernelInputSnapshotV1 =>
+  ({
+    ...s,
+    policyPremise: {
+      kind: 'whitebox_guard',
+      hostVerified: true,
+      operationKey: 'op',
+      requiredRole: 'admin',
+      file: 'src/a.ts',
+      line: 1,
+      symbol: 'requireAdmin',
+      guardPattern: 'requireAdmin',
+      scope: 'target',
+    },
+  }) as unknown as KernelInputSnapshotV1
 
 const refused = (r: Tier2WireGateResult, reason: string): void => {
   assert.equal(r.ok, false, JSON.stringify(r))
@@ -223,23 +253,30 @@ test('(3) privilegedControl on a different operation abstains control_operation_
 })
 
 test('(4) same-operation RBAC writes and a tenancy GET carrying its canary pass through', () => {
-  const del = snapshotOf(
-    'access_control',
-    [
-      fact('p', 'DELETE', '/api/v1/users/4', 'viewer', 204),
-      fact('c', 'DELETE', '/api/v1/users/9', 'admin', 204),
-      fact('anon', 'GET', '/login', 'anon', 302, undefined, { isAnonymous: true }),
-    ],
-    { privilegedControl: 'c', controls: ['c', 'anon'] },
+  const del = premised(
+    snapshotOf(
+      'access_control',
+      [
+        fact('p', 'DELETE', '/api/v1/users/4', 'viewer', 204),
+        fact('c', 'DELETE', '/api/v1/users/9', 'admin', 204),
+        fact('anon', 'DELETE', '/api/v1/users/4', 'anon', 401, undefined, { isAnonymous: true }),
+      ],
+      { privilegedControl: 'c', controls: ['c', 'anon'] },
+    ),
   )
   assert.deepEqual(checkTier2WireGate(del, 'not_observed'), { ok: true })
-  const post = snapshotOf(
-    'intra_tenant_rbac',
-    [
-      fact('p', 'POST', '/api/v1/query/advance', 'viewer', 200, { ok: true }),
-      fact('c', 'POST', '/api/v1/query/advance', 'admin', 200, { ok: true }),
-    ],
-    { privilegedControl: 'c', controls: ['c'] },
+  const post = premised(
+    snapshotOf(
+      'intra_tenant_rbac',
+      [
+        fact('p', 'POST', '/api/v1/query/advance', 'viewer', 200, { ok: true }),
+        fact('c', 'POST', '/api/v1/query/advance', 'admin', 200, { ok: true }),
+        fact('anon', 'POST', '/api/v1/query/advance', 'anon', 403, undefined, {
+          isAnonymous: true,
+        }),
+      ],
+      { privilegedControl: 'c', controls: ['c'] },
+    ),
   )
   assert.deepEqual(checkTier2WireGate(post, 'not_observed'), { ok: true })
   // A cross-tenant DELETE with a GET anchor: the anchor is never method-matched.
@@ -456,4 +493,234 @@ test('runner: one polluted alternate witness abstains the whole lead before any 
   assert.equal(calls, 0)
   assert.equal(summary.judged, 0)
   assert.equal(summary.abstentions[0]?.assessment.reason, 'intervening_state_pollution')
+})
+
+// ------------------------------------------------------------------------------------------------
+// (6) Early exits, unmeasured anonymous arms, CSRF refusals and the wire-wall ceiling.
+// ------------------------------------------------------------------------------------------------
+
+const ACCESS_DENIED = { error: 'denied' }
+const DOC = '/api/v1/docs/7'
+
+/** A cross-tenant edit the kernel left at its after-readback stage, before any grant scan, plus `extra` facts. */
+const earlyExit = (extra: readonly KisFact[], seqs: Readonly<Record<string, number>> = {}) => {
+  const base = snapshotOf(
+    'tenancy_canary',
+    [
+      fact('a', 'GET', DOC, 'victim', 200, { id: 7 }),
+      fact('p', 'PUT', DOC, 'attacker', 204),
+      ...extra,
+    ].map(f => ({ ...f, seq: seqs[f.exchangeId] ?? null })),
+    { mode: 'write', anchor: 'a', transcript: ['a', 'p', ...extra.map(f => f.exchangeId)] },
+  )
+  const code = 'missing_or_invalid_after_readback'
+  const verdict = { ...base.verdict, reasonCode: code, rejectedBy: code, reason: 'no afterRead' }
+  return { ...base, reasonCode: code, verdict } as KernelInputSnapshotV1
+}
+const share = (path: string): KisFact =>
+  fact('g', 'POST', path, 'victim', 201, { id: 's-1' }, { requestBody: { role: 'editor' } })
+
+test('(6a) G4: a share grant sealed before the probe abstains though the kernel exited before its scan', () => {
+  assert.deepEqual(checkTier2WireGate(earlyExit([]), 'not_observed'), { ok: true })
+  const polluted = (s: KernelInputSnapshotV1): void =>
+    refused(checkTier2WireGate(s, 'probed_object_refused'), 'intervening_state_pollution')
+  polluted(earlyExit([share(`${DOC}/shares`)], { a: 1, g: 2, p: 3 }))
+  polluted(earlyExit([share(`${DOC}/shares`)]))
+  // In the window it may reach the probe whatever it names; before the window only when it names the object or actor.
+  polluted(earlyExit([share('/api/v1/teams/3/shares')], { a: 1, g: 2, p: 3 }))
+  for (const [path, seqs] of [
+    ['/api/v1/teams/3/shares', { g: 1, a: 2, p: 3 }],
+    [`${DOC}/shares`, { a: 1, p: 2, g: 3 }],
+  ] as const)
+    assert.deepEqual(checkTier2WireGate(earlyExit([share(path)], seqs), 'not_observed'), {
+      ok: true,
+    })
+  // A refused share granted nothing.
+  const denied = { ...share(`${DOC}/shares`), status: 403 }
+  assert.deepEqual(checkTier2WireGate(earlyExit([denied]), 'not_observed'), { ok: true })
+})
+
+test('(6a) G4: early-exit share pollution reaches no attorney through the production pass', async () => {
+  const control = CASES.find(c => c.id === 'workspace-tenant-editor-cross-tenant-doc')
+  assert.ok(control)
+  const { summary, calls } = await passOf(
+    control,
+    () => conviction(control),
+    earlyExit([share(`${DOC}/shares`)], { a: 1, g: 2, p: 3 }),
+  )
+  assert.equal(calls, 0)
+  assert.equal(summary.abstentions[0]?.assessment.reason, 'intervening_state_pollution')
+})
+
+test('(6a) a sealed lead whose target turned 404 -> 2xx across a served write abstains', () => {
+  const sealed = earlyExit([])
+  type Row = readonly [who: string, method: string, path: string, status: number]
+  const judge = (hits: readonly Row[]): Tier2WireGateResult => {
+    const rows = hits.map(([personaHandle, method, pathAndQuery, status], i) => ({
+      id: `x${i}`,
+      origin: ORIGIN,
+      method,
+      pathAndQuery,
+      personaHandle,
+      status,
+    }))
+    const lead = { kisSnapshotId: 'kis-1', admitClass: 'premise_gap', evidence: {} }
+    const source = leadSnapshotSource({
+      runId: 'run-1',
+      leads: [lead],
+      personas: new Map(),
+      storage: {
+        findingsRepo: { listRunBrokerOriginRows: () => rows },
+        listKernelInputSnapshots: () => [{ id: 'kis-1', snapshotJson: JSON.stringify(sealed) }],
+        createKisExchangeReader: () => ({ read: () => null, dispose: () => undefined }),
+      },
+    } as unknown as Parameters<typeof leadSnapshotSource>[0])
+    const snapshot = source.snapshotOf(lead as unknown as Parameters<typeof source.snapshotOf>[0])
+    source.dispose()
+    assert.ok(snapshot)
+    return checkTier2WireGate(snapshot, 'not_observed')
+  }
+  const WRITE: Row = ['victim', 'POST', '/api/v1/anything', 200]
+  const flip = (from: number, path = DOC, who = 'attacker'): readonly Row[] => [
+    [who, 'GET', path, from],
+    WRITE,
+    [who, 'GET', path, 200],
+  ]
+  refused(judge(flip(404)), 'intervening_state_pollution')
+  refused(judge(flip(403)), 'intervening_state_pollution')
+  refused(judge(flip(403, '/api/v1/other')), 'intervening_state_pollution')
+  // Another object created mid-run, another principal, no write between, and an ordinary delete change no authority.
+  for (const rows of [
+    flip(404, '/api/v1/docs/8'),
+    flip(404, DOC, 'victim'),
+    flip(404).filter(r => r !== WRITE),
+    [...flip(404)].reverse(),
+  ])
+    assert.deepEqual(judge(rows), { ok: true })
+})
+
+test('(6b) CX-2: a role differential with no anonymous arm abstains, premise or not', () => {
+  const round = (anon: readonly KisFact[]): KernelInputSnapshotV1 =>
+    snapshotOf(
+      'intra_tenant_rbac',
+      [
+        fact('p', 'DELETE', '/api/v1/users/4', 'viewer', 204),
+        fact('c', 'DELETE', '/api/v1/users/4', 'admin', 204),
+        ...anon,
+      ],
+      { privilegedControl: 'c', controls: ['c'], anonControls: anon.map(f => f.exchangeId) },
+    )
+  const anon = (status: number, path = '/api/v1/users/4'): KisFact =>
+    fact('anon', 'DELETE', path, 'anon', status, undefined, { isAnonymous: true })
+  for (const s of [round([]), premised(round([])), round([anon(401)])])
+    refused(checkTier2WireGate(s, 'not_observed'), 'wire_lacks_restriction_fact')
+  for (const bad of [anon(302), anon(401, '/api/v1/users/5')])
+    refused(
+      checkTier2WireGate(premised(round([bad])), 'not_observed'),
+      'wire_lacks_restriction_fact',
+    )
+  assert.deepEqual(checkTier2WireGate(premised(round([anon(401)])), 'not_observed'), { ok: true })
+})
+
+test('(6c) FC-9: a peer write refused without the probe request custody is no authorization denial', () => {
+  const PATH = '/api/v1/docs/7/archive'
+  const token = (n: string) => `[redacted:csrf:s${n}:x-csrf-token#sha256-${n.repeat(64)}]`
+  type Request = Pick<Partial<KisFact>, 'requestHeaders' | 'requestBody'>
+  const judge = (probe: Request, peer: Request): Tier2WireGateResult =>
+    checkTier2WireGate(
+      snapshotOf(
+        'access_control',
+        [
+          fact('p', 'POST', PATH, 'viewer', 200, { ok: true }, probe),
+          fact('d', 'POST', PATH, 'admin', 403, ACCESS_DENIED, peer),
+        ],
+        { controls: ['d'] },
+      ),
+      'not_observed',
+    )
+  const own = { cookie: 'sid=1', 'x-csrf-token': token('1') }
+  const csrf = (peer: Request, probe: Request = { requestHeaders: own }): void =>
+    refused(judge(probe, peer), 'wire_lacks_restriction_fact')
+  csrf({ requestHeaders: { cookie: 'sid=2' } })
+  csrf({ requestHeaders: { cookie: 'sid=2', 'x-csrf-token': token('1') } })
+  csrf({ requestHeaders: undefined } as unknown as Request)
+  csrf({ requestHeaders: { cookie: 'sid=2' } }, { requestHeaders: { authorization: 'Bearer 1' } })
+  csrf(
+    { requestHeaders: {}, requestBody: { title: 'x' } },
+    { requestHeaders: {}, requestBody: { title: 'x', _csrf: token('1') } },
+  )
+  assert.deepEqual(
+    judge(
+      { requestHeaders: own },
+      { requestHeaders: { Cookie: 'sid=2', 'X-CSRF-Token': token('2') } },
+    ),
+    { ok: true },
+    'a peer refused with its own token is an authorization denial',
+  )
+})
+
+test('(6d) a wire wall renders CEILING [tier15_queued] and its raw fact, with no prose coaching', () => {
+  const sealed = premised(
+    snapshotOf(
+      'access_control',
+      [
+        fact('p', 'DELETE', '/api/v1/users/4', 'viewer', 204),
+        fact('anon', 'DELETE', '/api/v1/users/4', 'anon', 401, undefined, { isAnonymous: true }),
+      ],
+      { anonControls: ['anon'] },
+    ),
+  )
+  const code = 'missing_state_readback'
+  const input = hydrateIntraTenantRbacInput(sealed)
+  const seam = {
+    storage: {
+      insertKernelInputSnapshot: (row: object) => ({ ...row, id: 'kis_8a3f', attemptIndex: 0 }),
+      event: () => undefined,
+    },
+    swarmRuntime: { personas: new Map() },
+  } as unknown as Parameters<typeof seamKernelSnapshotPort>[0]
+  const kis = seamKernelSnapshotPort(seam, 'run-1', () => undefined, Number.MAX_SAFE_INTEGER)
+  assert.ok(kis.port.kind === 'bound')
+  kis.port.onRbacKernel(input, {
+    confirmed: false,
+    rejectedBy: code,
+    reason: code,
+    operationKey: null,
+  } as unknown as Parameters<typeof kis.port.onRbacKernel>[1])
+  const rejected: ProofScriptOutcome = {
+    confirmed: false,
+    oracle: 'intra_tenant_rbac',
+    round: 1,
+    failedStage: code,
+    reasonCode: code,
+    hint: 'add the missing control instead of re-running',
+  }
+  const bumps: string[] = []
+  const wall = kis.linkage.wallOf('p')
+  const render = (outcome: ProofScriptOutcome): string[] =>
+    renderProveRunPlainText({
+      disposition: proveDispositionOf({ oracle: outcome.oracle }, outcome),
+      outcome,
+      mode: null,
+      script: '',
+      exchanges: [],
+      savedSeq: 1,
+      recipe: 'recipe text',
+      repeatCount: null,
+    }).split('\n')
+  const [header, line, ...rest] = render(withWireWall(rejected, wall, n => bumps.push(n)))
+  assert.equal(header, `CEILING [tier15_queued] ${code} intra_tenant_rbac r1`)
+  assert.equal(
+    line,
+    'fact: wall=readbackless_204 anon=401 wire_gate=pass kis=kis_8a3f (re-running unchanged adds no wire fact)',
+  )
+  assert.ok(!rest.some(l => l.startsWith('hint:') || l.startsWith('recipe:')), rest.join('\n'))
+  assert.deepEqual(bumps, ['coding_prove.offramp.tier15_queued'])
+  const parsed = parseProveHeader(header!)
+  assert.equal(parsed?.kind, 'tier15_queued')
+  assert.equal(parseProveHeader(header!.replace('CEILING', 'REJECTED')), null)
+  // Another verdict than the sealed capsule's, or a round with no capsule, stays an ordinary rejection.
+  const other = { ...rejected, reasonCode: 'missing_member_probe' }
+  assert.ok(render(withWireWall(other, wall, () => undefined))[0]!.startsWith('REJECTED ['))
+  assert.equal(kis.linkage.wallOf('unseen'), null)
 })

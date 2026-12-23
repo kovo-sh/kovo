@@ -6,7 +6,9 @@
  * {@link renderProveRunPlainText} is a pure projection of that same document, so the two never drift.
  *   - line 1 is the single-line header grammar ({@link formatProveHeader} / {@link parseProveHeader}, exact round trip):
  *     `REJECTED [<ProveDispositionKind>] <reasonCode> <oracle>[/<mode>] r<round>` or `CONFIRMED <oracle>[/<mode>] r<round>`;
- *     the bracketed kind is the `proveDispositionOf` kind verbatim (never a second classifier);
+ *     the bracketed kind is the `proveDispositionOf` kind verbatim (never a second classifier). A rejection sealed at a
+ *     wire wall reads `CEILING [tier15_queued] <reasonCode> <oracle>[/<mode>] r<round>` and one `fact: wall=...` line in
+ *     place of its `hint:` / `recipe:` lines (the `--json` `disposition` stays the kernel's);
  *   - `why:` the stage / reason line, then the rejection's typed `RoundRejectFacts` projected verbatim as one
  *     `fact <kind> key=value ...` line (no per-family prose); `fix:` only the preflight's own compile fix lines; both
  *     front-loaded from line 2 (ahead of every evidence block) so a `head` preview carries the diagnosis;
@@ -29,6 +31,7 @@ import type {
   ProofScriptLiteralIdLint,
   ProofScriptOutcome,
   ProofScriptTimelineExchange,
+  ProofWireWall,
   ProveAutoMatrixReading,
   ProveCandidateRejectWire,
   ProveRejectionFactsWire,
@@ -73,7 +76,10 @@ const DISPOSITION_KINDS = [
 const isDispositionKind = (s: string): s is ProveDispositionKind =>
   (DISPOSITION_KINDS as readonly string[]).includes(s)
 
-/** The parsed single-line header; `kind` is the `proveDispositionOf` kind verbatim. */
+/** The header kind of a rejection sealed at a wire wall (`ProofScriptOutcome.wireWall`). */
+const CEILING_KIND = 'tier15_queued'
+
+/** The parsed single-line header; `kind` is the `proveDispositionOf` kind verbatim, or the wire-wall ceiling. */
 export type ProveHeader =
   | {
       readonly kind: 'confirmed'
@@ -82,7 +88,7 @@ export type ProveHeader =
       readonly round: 1 | 2
     }
   | {
-      readonly kind: Exclude<ProveDispositionKind, 'confirmed'>
+      readonly kind: Exclude<ProveDispositionKind, 'confirmed'> | typeof CEILING_KIND
       readonly reasonCode: string | null
       readonly oracle: string
       readonly mode: string | null
@@ -96,9 +102,9 @@ const isToken = (s: string): boolean => s !== '' && [...s].every(c => c.trim() !
 /** The header line, a pure function of the header grammar (total: callers validate with the round trip). */
 function headerLineOf(h: ProveHeader): string {
   const tail = `${routeOf(h)} r${h.round}`
-  return h.kind === 'confirmed'
-    ? `CONFIRMED ${tail}`
-    : `REJECTED [${h.kind}] ${proveReasonTokenOf(h.reasonCode)} ${tail}`
+  if (h.kind === 'confirmed') return `CONFIRMED ${tail}`
+  const verdict = h.kind === CEILING_KIND ? 'CEILING' : 'REJECTED'
+  return `${verdict} [${h.kind}] ${proveReasonTokenOf(h.reasonCode)} ${tail}`
 }
 
 /** Parse one header line; `null` for anything outside the grammar (fail closed, never a guessed field). */
@@ -115,11 +121,14 @@ export function parseProveHeader(line: string): ProveHeader | null {
   if (parts.length === 3 && parts[0] === 'CONFIRMED')
     return { kind: 'confirmed', oracle, mode, round }
   const [verdict, bracket, reason] = parts
-  if (parts.length !== 5 || verdict !== 'REJECTED' || bracket === undefined || reason === undefined)
-    return null
+  if (parts.length !== 5 || bracket === undefined || reason === undefined) return null
   const kind = bracket.startsWith('[') && bracket.endsWith(']') ? bracket.slice(1, -1) : ''
-  if (!isDispositionKind(kind) || kind === 'confirmed' || !isToken(reason)) return null
-  return { kind, reasonCode: reason === NO_REASON ? null : reason, oracle, mode, round }
+  if (!isToken(reason)) return null
+  const reasonCode = reason === NO_REASON ? null : reason
+  const rest = { reasonCode, oracle, mode, round } as const
+  if (verdict === 'CEILING') return kind === CEILING_KIND ? { kind, ...rest } : null
+  if (verdict !== 'REJECTED' || !isDispositionKind(kind) || kind === 'confirmed') return null
+  return { kind, ...rest }
 }
 
 /** Field-exact header equality (a rejected header's `reasonCode` included). */
@@ -246,6 +255,8 @@ export interface ProveJsonV2 {
   readonly codeFrame: readonly string[]
   readonly why: readonly string[]
   readonly fix: readonly string[]
+  /** The wire wall the rejection was sealed at (`null`: none). */
+  readonly ceiling: ProofWireWall | null
   readonly diagnostics: ProveDiagnostics
   /** `afterEach` cleanup failures of every round, one line each (`renderCleanupWarningLine`). */
   readonly cleanup: readonly string[]
@@ -374,10 +385,11 @@ export function buildProveJsonV2(view: ProveTextView): ProveJsonV2 {
   const o = view.outcome
   const s = diagTextSanitizerOf([], undefined)
   const route = { oracle: o.oracle, mode: view.mode, round: o.round }
+  const ceiling = d.kind === 'confirmed' ? null : (o.wireWall ?? null)
   const header: ProveHeader =
     d.kind === 'confirmed'
       ? { kind: d.kind, ...route }
-      : { kind: d.kind, reasonCode: d.reasonCode, ...route }
+      : { kind: ceiling === null ? d.kind : CEILING_KIND, reasonCode: d.reasonCode, ...route }
   const timeline = timelineOf(view, s)
   const codeFrame = codeFrameOf(view, s)
   return {
@@ -393,14 +405,18 @@ export function buildProveJsonV2(view: ProveTextView): ProveJsonV2 {
     codeFrame,
     why: whyOf(view, factLinesOf(o.rejectionFacts).map(s.text)),
     fix: d.kind === 'confirmed' ? [] : [...(o.typeError?.next ?? [])],
+    ceiling,
     diagnostics: proveDiagnosticsOf(o, s.text),
     cleanup: (o.cleanupWarnings ?? []).map(w => s.text(renderCleanupWarningLine(w))),
     // A type error's own headline / frame / next lines already are its preflight hint.
-    hint: o.hint === undefined || o.typeError !== undefined ? [] : o.hint.split('\n').map(s.text),
+    hint:
+      o.hint === undefined || o.typeError !== undefined || ceiling !== null
+        ? []
+        : o.hint.split('\n').map(s.text),
     console: consoleLinesOf(o).map(s.text),
     escalation: o.escalation ?? null,
     repeatCount: d.kind === 'confirmed' ? null : view.repeatCount,
-    recipe: view.recipe,
+    recipe: ceiling === null ? view.recipe : null,
     saved: `${MOUNTS.scratch.target}/exchanges/p${view.savedSeq}.{js,out,json}`,
     truncation: s.truncation(),
   }
@@ -428,6 +444,11 @@ function candidateLineOf(c: ProveCandidateRejectWire, text: (raw: string) => str
   ].join(' ')
 }
 
+/** `fact: wall=<kind> anon=<status> wire_gate=pass kis=<id> (...)`: the raw host facts of a wire-wall ceiling. */
+const ceilingLine = (c: ProofWireWall): string =>
+  `fact: wall=${c.wall} anon=${c.anonStatus} wire_gate=pass kis=${c.kisId} ` +
+  '(re-running unchanged adds no wire fact)'
+
 /** `repeat: sameRoute=<n|-> crossRoute=<n> distinctRoutes=<n>`: printed once a rejection repeats run-wide. */
 const repeatLine = (r: RejectRepeatCount): string =>
   `repeat: sameRoute=${r.sameRoute ?? '-'} crossRoute=${r.crossRoute} distinctRoutes=${r.distinctRoutes}`
@@ -438,6 +459,7 @@ export function renderProveRunPlainText(view: ProveTextView): string {
   const s = diagTextSanitizerOf([], undefined)
   return [
     doc.header,
+    ...(doc.ceiling === null ? [] : [ceilingLine(doc.ceiling)]),
     // Front-loaded diagnosis: `why:` / `fix:` start on line 2, ahead of every evidence block (`head` previews).
     ...doc.why.map(l => `why: ${l}`),
     ...doc.fix.map(l => `fix: ${l}`),

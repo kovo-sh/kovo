@@ -78,6 +78,7 @@ function fact(
     origin: ORIGIN,
     method,
     path,
+    requestHeaders: {},
     status,
     actorPersona: who,
     actorTenant: persona?.tenantRef ?? null,
@@ -435,7 +436,7 @@ test('F7: a GraphQL query over POST is a read and must show counterparty data', 
 
 const POLLUTED = 'intervening_state_pollution'
 
-test('F8: a kernel-cited grant abstains at $0; any other run-wide write is shown', () => {
+test('F8: a grant touching the probe abstains at $0 whether or not the kernel cited it; any other is shown', () => {
   const readLead: CaseLead = { method: 'GET', pathTemplate: '/api/projects/{id}' }
   const withGrant = (path: string, reasonCode: string): KernelInputSnapshotV1 =>
     capsule(
@@ -456,8 +457,8 @@ test('F8: a kernel-cited grant abstains at $0; any other run-wide write is shown
       .sort()
   const touching = withGrant('/api/projects/7/shares', 'other_reason')
   assert.deepEqual(slotsShown(touching), ['prior', 'probe'])
-  assert.equal(gate(touching), 'ok', 'the attorney can weigh the write it sees')
-  // A grant the kernel itself cited is never argued, shown or not.
+  // The kernel exited on another reason before its own grant scan: the host scan of the sealed facts still abstains.
+  assert.equal(gate(touching), POLLUTED)
   const cited = withGrant('/api/projects/7/shares', 'intervening_share_or_grant')
   assert.deepEqual(slotsShown(cited), ['prior', 'probe'])
   assert.equal(gate(cited), POLLUTED)

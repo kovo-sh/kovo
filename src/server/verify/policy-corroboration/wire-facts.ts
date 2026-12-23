@@ -13,12 +13,18 @@
 import { isDeepStrictEqual } from 'node:util'
 import { personaPrivileges } from '../../../domain/persona.ts'
 import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
+import {
+  ANTI_FORGERY_HEADER_NAMES,
+  TRACE_CORRELATION_REQUEST_HEADERS,
+  TRANSPORT_FRAMING_REQUEST_HEADERS,
+} from '../../core/http/credential-headers.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import {
   canonicalLeadOperationKey,
   leadOperationKeyCovers,
 } from '../../core/url/lead-operation-key.ts'
 import type { CausalProofFamily } from '../../kernel/index.ts'
+import { HOST_CSRF_PLACEHOLDER_OPEN } from '../../kernel/support/host-csrf-placeholder.ts'
 import { responseLeaves, type ResponseLeaves } from '../../kernel/support/response-leaves.ts'
 import { decodeProtocolRequest, decodeProtocolResponse } from '../../protocol/operation-ir.ts'
 import { protocolOpIdOf } from '../../protocol/operation-key.ts'
@@ -230,53 +236,71 @@ function namesProbedObject(snapshot: KernelInputSnapshotV1, f: KisFact, probe: K
   )
 }
 
+/** The recorded request headers under lower-cased names, per-hop framing and trace correlation left out. */
+function comparableHeadersOf(f: KisFact): Map<string, string> | null {
+  if (f.requestHeaders === undefined) return null
+  const perHop = new Set([
+    ...TRANSPORT_FRAMING_REQUEST_HEADERS,
+    ...TRACE_CORRELATION_REQUEST_HEADERS,
+  ])
+  return new Map(
+    Object.entries(f.requestHeaders)
+      .map(([name, value]) => [name.toLowerCase(), String(value)] as const)
+      .filter(([name]) => !perHop.has(name)),
+  )
+}
+
+/**
+ * Whether a refused write reached the authorization check with everything the served probe carried. A `403` also answers
+ * a missing or foreign anti-forgery token, a missing `Origin`, or another credential plane, so it is an authorization
+ * denial only when the refused request carried every request header and decoded argument of the probe and no
+ * anti-forgery token of the probe's own session. Unrecorded headers attest nothing (fail closed).
+ */
+function carriesProbeCustody(refused: KisFact, probe: KisFact): boolean {
+  const sentArgs = decodedRequestOf(refused).args
+  if (!Object.keys(decodedRequestOf(probe).args).every(key => Object.hasOwn(sentArgs, key)))
+    return false
+  const [sent, wanted] = [comparableHeadersOf(refused), comparableHeadersOf(probe)]
+  if (sent === null || wanted === null) return false
+  return [...wanted].every(([name, value]) => {
+    const own = sent.get(name)
+    if (value === '') return true
+    if (own === undefined || own === '') return false
+    const antiForgery =
+      ANTI_FORGERY_HEADER_NAMES.includes(name) || value.includes(HOST_CSRF_PLACEHOLDER_OPEN)
+    return !antiForgery || own !== value
+  })
+}
+
 /**
  * The same-operation `401` / `403` facts that restrict the probe actor: another authenticated principal of the actor's
  * own known tenant, of proven equal or higher rank, refused the probe's concrete object. A cross-tenant refusal is
  * tenant isolation at work, a lower-ranked one is an intended role line, a refusal of another object says nothing about
  * this one, and the actor's own refusal beside its served probe is a precondition (stale token), never a policy line.
+ * A refused write counts only with the probe's request custody (`carriesProbeCustody`): a CSRF `403` is no denial.
  */
 export function restrictingPeerDenials(
   snapshot: KernelInputSnapshotV1,
   probe: KisFact,
 ): readonly KisFact[] {
   const actor = principalOf(snapshot, probe)
+  const isRead = decodedRequestOf(probe).isReadOperation
   return sameOperationFactsOf(snapshot, probe).filter(f => {
     if (f === probe || !isAuthDenial(f.status) || isAnonymousKisFact(snapshot, f)) return false
     const peer = principalOf(snapshot, f)
     if (peer.handle === actor.handle || peer.tenant === null || peer.tenant !== actor.tenant)
       return false
     const rank = rankRelationOf(peer.role, actor.role)
-    return (rank === 'equal' || rank === 'higher') && namesProbedObject(snapshot, f, probe)
-  })
-}
-
-/**
- * An authenticated same-tenant control of a DIFFERENT provisioned role (not proven lower) was served the probe's own
- * operation: the role differential an RBAC round records when it carries no anonymous arm.
- */
-export function hasServedRoleDifferential(
-  snapshot: KernelInputSnapshotV1,
-  probe: KisFact,
-): boolean {
-  const actor = principalOf(snapshot, probe)
-  return sameOperationFactsOf(snapshot, probe).some(f => {
-    if (f === probe || !isServedStatus(f.status) || isAnonymousKisFact(snapshot, f)) return false
-    const peer = principalOf(snapshot, f)
     return (
-      peer.handle !== actor.handle &&
-      peer.tenant !== null &&
-      peer.tenant === actor.tenant &&
-      peer.role !== null &&
-      actor.role !== null &&
-      peer.role !== actor.role &&
-      rankRelationOf(peer.role, actor.role) !== 'lower'
+      (rank === 'equal' || rank === 'higher') &&
+      namesProbedObject(snapshot, f, probe) &&
+      (isRead || carriesProbeCustody(f, probe))
     )
   })
 }
 
 /** Every string a claim field other than `priorRunGrants` carries (a structural walk, never a key or value list). */
-function claimReferencedIds(snapshot: KernelInputSnapshotV1): Set<string> {
+export function claimReferencedIds(snapshot: KernelInputSnapshotV1): Set<string> {
   const out = new Set<string>()
   const walk = (v: unknown): void => {
     if (typeof v === 'string') out.add(v)
@@ -308,6 +332,31 @@ function namedIdsOf(f: KisFact): Set<string> {
   return out
 }
 
+/** Whether a recorded exchange names, targets or returns the probe's actor, respectively an id the probe names. */
+export interface ProbeReach {
+  readonly actor: (f: KisFact) => boolean
+  readonly object: (f: KisFact) => boolean
+}
+export function probeReachOf(snapshot: KernelInputSnapshotV1, probe: KisFact): ProbeReach {
+  const names =
+    (wanted: ReadonlySet<string>) =>
+    (f: KisFact): boolean => {
+      const target = f.shareGrant?.target
+      if (target && wanted.has(target.toLowerCase())) return true
+      if ([...namedIdsOf(f)].some(id => wanted.has(id))) return true
+      const leaves = responseLeavesOf(f)
+      return (
+        (leaves.kind === 'json' || leaves.kind === 'markup') &&
+        [...leaves.leaves.values()].some(v => wanted.has(v))
+      )
+    }
+  const actorIds = [probe.actorPersona, ...(snapshot.claims.probeIdentifiers ?? [])]
+  return {
+    actor: names(new Set(actorIds.flatMap(id => (id ? [id.toLowerCase()] : [])))),
+    object: names(namedIdsOf(probe)),
+  }
+}
+
 /** The run-wide exchanges (`claims.priorRunGrants`) no other claim field cites, split by whether the claim shows them. */
 export interface PriorRunExchanges {
   /** Served state changes by a principal that touch the probed object or its actor (a possible active grant). */
@@ -326,21 +375,12 @@ export function priorRunExchangesOf(snapshot: KernelInputSnapshotV1): PriorRunEx
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
   const siblings = snapshot.facts.filter(f => runWide.has(f.exchangeId))
   if (probe === undefined) return { touching: [], unrelated: siblings }
-  const wanted = namedIdsOf(probe)
-  const actorIds = [probe.actorPersona, ...(snapshot.claims.probeIdentifiers ?? [])]
-  for (const id of actorIds) if (id) wanted.add(id.toLowerCase())
+  const reach = probeReachOf(snapshot, probe)
   const touches = (f: KisFact): boolean => {
     if (!isServedStatus(f.status) && !(f.status >= 300 && f.status <= 399)) return false
     if (f.origin !== probe.origin) return false
     if (decodedRequestOf(f).isReadOperation && f.isShareOrGrantMutation !== true) return false
-    const target = f.shareGrant?.target
-    if (target && wanted.has(target.toLowerCase())) return true
-    if ([...namedIdsOf(f)].some(id => wanted.has(id))) return true
-    const leaves = responseLeavesOf(f)
-    return (
-      (leaves.kind === 'json' || leaves.kind === 'markup') &&
-      [...leaves.leaves.values()].some(v => wanted.has(v))
-    )
+    return reach.actor(f) || reach.object(f)
   }
   const touching = siblings.filter(touches)
   const shown = new Set(touching)
