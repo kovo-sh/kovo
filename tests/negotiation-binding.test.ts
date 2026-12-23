@@ -20,7 +20,7 @@ import {
 } from '../src/server/kernel/support/negotiation-binding.ts'
 import { KERNEL_SUPPORT_REJECT_CODES } from '../src/server/verify/leads/reject-codes/kernel-support.ts'
 import { probeAnonReplayHeaders } from '../src/server/verify/coding-prove/prove-anon-replay-headers.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import { testProveHostCore, testProvePersona } from './helpers/prove-host-test-ports.ts'
 
 const ANY_MEDIA = '*/*'
 const BROWSER_ACCEPT = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
@@ -35,7 +35,10 @@ const DUPLICATE = { ok: false, reason: 'duplicate_header_key' } as const
 describe('negotiationPlanesBind', () => {
   it('rejects a one-sided vendor or application/json Accept, either side', () => {
     for (const accept of [VENDOR, 'application/json']) {
-      assert.deepEqual(bind({ 'x-org-id': 'org-a' }, { 'x-org-id': 'org-a', Accept: accept }), DIFFERS)
+      assert.deepEqual(
+        bind({ 'x-org-id': 'org-a' }, { 'x-org-id': 'org-a', Accept: accept }),
+        DIFFERS,
+      )
       assert.deepEqual(bind({ accept }, {}), DIFFERS)
     }
     assert.deepEqual(bind({ 'accept-language': 'de' }, {}), DIFFERS)
@@ -46,9 +49,15 @@ describe('negotiationPlanesBind', () => {
     const repeated = { Accept: VENDOR, accept: ANY_MEDIA }
     assert.deepEqual(bind(repeated, repeated), DUPLICATE)
     assert.deepEqual(bind({}, repeated), DUPLICATE)
-    assert.deepEqual(bind({ ' Accept': ANY_MEDIA, ACCEPT: ANY_MEDIA }, { accept: ANY_MEDIA }), DUPLICATE)
+    assert.deepEqual(
+      bind({ ' Accept': ANY_MEDIA, ACCEPT: ANY_MEDIA }, { accept: ANY_MEDIA }),
+      DUPLICATE,
+    )
     // Any repeated name, negotiation or not, fails closed before the (matching) negotiation plane is read.
-    assert.deepEqual(bind({ 'X-Org': 'a', 'x-org': 'b', accept: VENDOR }, { accept: VENDOR }), DUPLICATE)
+    assert.deepEqual(
+      bind({ 'X-Org': 'a', 'x-org': 'b', accept: VENDOR }, { accept: VENDOR }),
+      DUPLICATE,
+    )
   })
 
   it('reads an absent Accept as */* and an absent Accept-Language as * (nothing else)', () => {
@@ -84,7 +93,11 @@ describe('host control negotiation alignment', () => {
   it('copies a browser probe recorded Accept / Accept-Language onto a fetch-shaped control', () => {
     const probe = { Accept: BROWSER_ACCEPT, 'Accept-Language': 'en-US', 'x-org-id': 'org-a' }
     const control = align({ accept: ANY_MEDIA, 'x-org-id': 'org-a' }, probe)
-    assert.deepEqual(control, { 'x-org-id': 'org-a', Accept: BROWSER_ACCEPT, 'Accept-Language': 'en-US' })
+    assert.deepEqual(control, {
+      'x-org-id': 'org-a',
+      Accept: BROWSER_ACCEPT,
+      'Accept-Language': 'en-US',
+    })
     assert.deepEqual(bind(control, probe), { ok: true })
   })
 
@@ -95,7 +108,10 @@ describe('host control negotiation alignment', () => {
   })
 
   it('keeps an already aligned control verbatim and never replays a vault-redacted value', () => {
-    assert.deepEqual(align({ Accept: ANY_MEDIA, b: '1' }, { accept: ANY_MEDIA }), { Accept: ANY_MEDIA, b: '1' })
+    assert.deepEqual(align({ Accept: ANY_MEDIA, b: '1' }, { accept: ANY_MEDIA }), {
+      Accept: ANY_MEDIA,
+      b: '1',
+    })
     const redacted = { accept: '[persona:owner_a:secret]' }
     const control = align({ accept: VENDOR }, redacted)
     assert.deepEqual(control, {})
@@ -136,11 +152,11 @@ describe('host control negotiation alignment', () => {
       wireCredentialProvenance: provenance,
     })
     const counters: string[] = []
-    const core = {
-      evidence: { kind: 'recorded', factLog },
-      personaMap: new Map(),
-      onCounter: (name: string) => counters.push(name),
-    } as unknown as ProveHostCore
+    const core = testProveHostCore({
+      personas: [testProvePersona('owner_a', 'tenant-a', 'owner')],
+      evidence: { kind: 'recorded', factLog, recordedIds: new Set(['gx-probe']) },
+      onCounter: name => counters.push(name),
+    })
     const out = probeAnonReplayHeaders(core, {
       exchangeId: 'gx-probe',
       actorPersona: 'owner_a',
@@ -152,6 +168,9 @@ describe('host control negotiation alignment', () => {
       accept: BROWSER_ACCEPT,
       'accept-language': 'en-US',
     })
-    assert.deepEqual(counters, ['coding_prove.control.negotiation_aligned'])
+    assert.deepEqual(
+      counters.filter(c => c.startsWith('coding_prove.control.')),
+      ['coding_prove.control.negotiation_aligned'],
+    )
   })
 })

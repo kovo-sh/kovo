@@ -207,7 +207,9 @@ export function withRecordedNegotiation(
   const negotiation = (bag: HeaderBag): [string, string][] =>
     Object.entries(bag ?? {}).filter(([name]) => isNegotiationName(name.trim().toLowerCase()))
   const folded = (lines: readonly [string, string][]): string =>
-    JSON.stringify(lines.map(([name, value]) => JSON.stringify([name.trim().toLowerCase(), value])).sort())
+    JSON.stringify(
+      lines.map(([name, value]) => JSON.stringify([name.trim().toLowerCase(), value])).sort(),
+    )
   const want = negotiation(recorded)
   if (folded(negotiation(control)) === folded(want)) return asRawCallerHeaders(control ?? {})
   const headers = new Map<string, string>()
