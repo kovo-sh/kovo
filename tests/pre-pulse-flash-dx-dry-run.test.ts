@@ -66,6 +66,16 @@ const GUARD_STUMBLES: readonly { readonly reply: string; readonly failureClass: 
     reply: ts(GUARD_PROVE_GOOD.replace("{ method: 'DELETE' }", "{ method: 'GET' }")),
     failureClass: 'no_write_verb_probe',
   },
+  // `kovo.http`'s persona argument is never the request line: a GET send stays no write probe.
+  {
+    reply: ts(
+      GUARD_PROVE_GOOD.replace(
+        "bob.fetch('/api/documents/' + doc.id, { method: 'DELETE' })",
+        "kovo.http('DELETE', '/api/documents/' + doc.id)",
+      ),
+    ),
+    failureClass: 'no_write_verb_probe',
+  },
   // A write verb that only appears in a log line, a comment or an unsent object is no write probe.
   {
     reply: ts(
@@ -107,6 +117,15 @@ const GUARD_WRITE_SENDS: readonly string[] = [
   GUARD_PROVE_GOOD.replace(
     "bob.fetch('/api/documents/' + doc.id, { method: 'DELETE' })",
     "bob.fetch(new Request('http://app-d.test/api/documents/' + doc.id, { method: 'DELETE' }))",
+  ),
+  // The host persona send: `kovo.http(persona, 'DELETE /path')` and `kovo.http(persona, { method, url })`.
+  GUARD_PROVE_GOOD.replace(
+    "bob.fetch('/api/documents/' + doc.id, { method: 'DELETE' })",
+    "kovo.http(bob.id, 'DELETE /api/documents/' + doc.id)",
+  ),
+  GUARD_PROVE_GOOD.replace(
+    "bob.fetch('/api/documents/' + doc.id, { method: 'DELETE' })",
+    "kovo.http(bob.id, { method: 'PATCH', url: '/api/documents/' + doc.id })",
   ),
 ]
 

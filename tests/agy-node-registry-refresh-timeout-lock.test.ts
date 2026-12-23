@@ -3,7 +3,15 @@
  * lock stays held until A actually settles. Clean twin: A finishing in time writes its own result.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
@@ -147,4 +155,26 @@ test('clean twin: a pool-configured agy.account still wins over the registry lab
   )
   const records = await refreshAgyNodes({ env, now: () => B_AT, execCmd: f.slowExec })
   assert.equal(records.find(r => r.node === 'w0')?.account, 'acct-pool')
+})
+
+test("a crashed holder's stale lock is reclaimed by an atomic move-aside and leaves no aside file", async () => {
+  const f = fixture()
+  f.release()
+  const lock = join(f.dir, AGY_REFRESH_LOCK_FILE)
+  writeFileSync(lock, `${JSON.stringify({ pid: 1, at: A_AT.toISOString(), token: 'crashed' })}\n`)
+  const b = await autoRefreshStaleAgyNodes({
+    env: f.env,
+    trigger: 'offline',
+    now: () => B_AT, // a day after the crashed holder's lock: stale for a 5s timeout
+    execCmd: f.slowExec,
+    timeoutMs: 5_000,
+  })
+  assert.equal(b.status, 'refreshed')
+  assert.equal(f.updatedAt(), B_AT.toISOString())
+  assert.equal(existsSync(lock), false, 'the reclaimer releases its own lock')
+  assert.deepEqual(
+    readdirSync(f.dir).filter(n => n.endsWith('.reclaim')),
+    [],
+    'the moved-aside stale lock is removed',
+  )
 })
