@@ -113,7 +113,10 @@ test('kovo lab down during a boot stops it first, says so, and the boot reports 
   })
   assert.deepEqual(order, ['stop', 'down'])
   assert.equal(out.envelope?.status, 'ok')
-  assert.match(out.data.message, /^Stopped the lab boot that was under way \(it was building emulate\)\. Removed the lab/)
+  assert.match(
+    out.data.message,
+    /^Stopped the lab boot that was under way \(it was building emulate\)\. Removed the lab/,
+  )
   assert.doesNotMatch(out.data.message, /No lab was running/)
   const poll = jobs.peekJob(h.home, setupJobs.labJobName(h.repo), Date.now())
   assert.match(poll.result.reason, /stopped by `kovo lab down`/)
@@ -124,12 +127,18 @@ test('the Emulate build context pins emulate@0.15.0 by lockfile integrity and in
   assert.deepEqual(layer.writeEmulateBuildContext(dir), { kind: 'written' })
   const pkg = JSON.parse(readFileSync(join(dir, 'emulate-install', 'package.json'), 'utf8'))
   assert.deepEqual(pkg.dependencies, { emulate: '0.15.0' })
-  const lockfile = JSON.parse(readFileSync(join(dir, 'emulate-install', 'package-lock.json'), 'utf8'))
+  const lockfile = JSON.parse(
+    readFileSync(join(dir, 'emulate-install', 'package-lock.json'), 'utf8'),
+  )
   const packages = Object.entries(lockfile.packages).filter(([path]) => path !== '')
   assert.ok(packages.length > 0)
   for (const [path, entry] of packages) {
     assert.match(entry.integrity, /^sha512-[A-Za-z0-9+/]+=*$/, `${path} has an integrity hash`)
-    assert.match(entry.resolved, /^https:\/\/registry\.npmjs\.org\//, `${path} resolves from the npm registry`)
+    assert.match(
+      entry.resolved,
+      /^https:\/\/registry\.npmjs\.org\//,
+      `${path} resolves from the npm registry`,
+    )
   }
   assert.equal(lockfile.packages['node_modules/emulate'].version, '0.15.0')
   const dockerfile = readFileSync(join(dir, 'Dockerfile'), 'utf8')
@@ -161,17 +170,27 @@ test('a running build step republishes its elapsed time, and an Emulate build sa
   assert.equal(stopped, true)
   assert.equal(reports.length, 1)
   assert.equal(reports[0].step, 3)
-  assert.match(reports[0].label, /^building emulate \(4 min so far; it installs emulate@0\.15\.0 from the npm registry/)
-  assert.equal(progress.buildProgress({ label: 'building web', step: 2, total: 5 }, 10_000, false).label,
-    'building web (under a minute so far)')
+  assert.match(
+    reports[0].label,
+    /^building emulate \(4 min so far; it installs emulate@0\.15\.0 from the npm registry/,
+  )
+  assert.equal(
+    progress.buildProgress({ label: 'building web', step: 2, total: 5 }, 10_000, false).label,
+    'building web (under a minute so far)',
+  )
 })
 
 test('an edited Emulate seed changes the sidecar seed label; an unchanged seed keeps it', t => {
   const repo = tempDir(t)
   mkdirSync(join(repo, '.kovo'))
   const seedFile = join(repo, '.kovo', 'emulate.config.json')
-  const aliases = JSON.stringify({ services: { web: { networks: { default: { aliases: ['web'] } } } } })
-  const label = () => JSON.parse(emulate.withSeedHash(aliases, repo, ['emulate'])).services.emulate.labels[emulate.SEED_HASH_LABEL]
+  const aliases = JSON.stringify({
+    services: { web: { networks: { default: { aliases: ['web'] } } } },
+  })
+  const label = () =>
+    JSON.parse(emulate.withSeedHash(aliases, repo, ['emulate'])).services.emulate.labels[
+      emulate.SEED_HASH_LABEL
+    ]
   writeFileSync(seedFile, JSON.stringify({ stripe: { port: 4009, prices: [] } }))
   const first = label()
   assert.match(first, /^sha256:[0-9a-f]{64}$/)
@@ -183,7 +202,7 @@ test('an edited Emulate seed changes the sidecar seed label; an unchanged seed k
   assert.equal(emulate.withSeedHash(aliases, repo, []), aliases)
 })
 
-test('a Stripe price seeded with `product` gets that product\'s product_name; an unknown product fails the seed', () => {
+test("a Stripe price seeded with `product` gets that product's product_name; an unknown product fails the seed", () => {
   const seed = {
     products: [{ id: 'prod_lab', name: 'Lab Widget' }],
     prices: [
@@ -192,10 +211,24 @@ test('a Stripe price seeded with `product` gets that product\'s product_name; an
     ],
   }
   const own = stripe.emulateSeed(seed)
-  assert.deepEqual(own.prices[0], { id: 'price_lab', product_name: 'Lab Widget', currency: 'usd', unit_amount: 1500 })
-  assert.deepEqual(own.prices[1], { id: 'price_seed1', product_name: 'Lab Widget', currency: 'usd', unit_amount: 100 })
+  assert.deepEqual(own.prices[0], {
+    id: 'price_lab',
+    product_name: 'Lab Widget',
+    currency: 'usd',
+    unit_amount: 1500,
+  })
+  assert.deepEqual(own.prices[1], {
+    id: 'price_seed1',
+    product_name: 'Lab Widget',
+    currency: 'usd',
+    unit_amount: 100,
+  })
   assert.throws(
-    () => stripe.emulateSeed({ ...seed, prices: [{ id: 'price_x', product: 'prod_missing', currency: 'usd', unit_amount: 1 }] }),
+    () =>
+      stripe.emulateSeed({
+        ...seed,
+        prices: [{ id: 'price_x', product: 'prod_missing', currency: 'usd', unit_amount: 1 }],
+      }),
     /stripe\.prices\[0\] \(price_x\) names product "prod_missing", which is not the id of a seeded product .*prod_lab/,
   )
 })
