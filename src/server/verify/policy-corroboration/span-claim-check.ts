@@ -1,12 +1,13 @@
 /**
  * The fresh-context span-claim check a would-be Tier 2 `judged` verdict passes before it settles: a SEPARATE model
  * conversation that sees ONLY the attorney's factual assertions (`violationCase`, `steelmanDefense` and its four
- * structured facts, `VerdictFacts`), the exact committed bytes of the spans it cited (resolved at the pinned intake
- * commit by `span-attestor.ts`), and the probe's recorded exchange as JSON with the host-recorded wire facts
- * the attorney's case file showed: its full `timeline`
+ * structured facts, `VerdictFacts`), the committed lines of the spans it cited (resolved at the pinned intake commit by
+ * `span-attestor.ts`, comments and docstrings masked), and the probe's recorded exchange as JSON with the
+ * host-recorded wire facts the attorney's case file showed: its full `timeline`
  * (every recorded step, slot, party, status and body) and its observed denials, split by object relation
- * (`probed_object` vs `unrelated_object`). It never sees the case file prose, the label, the system prompt or the
- * attorney's conversation.
+ * (`probed_object` vs `unrelated_object`). Requests the attorney itself sent after the scan are listed apart
+ * (`postRunExchanges`) and never support a probe-time restriction. It never sees the case file prose, the label, the
+ * system prompt or the attorney's conversation.
  *
  * The check answers one literal question through its one tool (`report_span_check`): does any factual assertion
  * contradict the cited bytes or the probe, or treat a refusal of a different object as a denial on the probed object?
@@ -18,16 +19,19 @@
  * deterministic function of the recorded reply).
  */
 import { assertNever } from '../../../shared/run-status.ts'
-import type {
-  CaseBodyPreview,
-  CaseObservedDenial,
-  CaseParty,
-  CaseSlot,
-  DefenseCaseDoc,
+import {
+  UNTRUSTED_DATA_RULE,
+  type CaseBodyPreview,
+  type CaseObservedDenial,
+  type CaseParty,
+  type CaseSlot,
+  type DefenseCaseDoc,
 } from './case-file.ts'
+import type { PostRunExchange } from './post-run-exchanges.ts'
+import { MASKED_SOURCE_MARK } from './span-attestor.ts'
 import type { VerdictFacts } from './submit-verdict.ts'
 
-/** One cited span as the check sees it: its location and the exact committed bytes. */
+/** One cited span as the check sees it: its location and its committed lines, non-executable text masked. */
 export interface SpanClaimSpan {
   readonly path: string
   readonly startLine: number
@@ -72,6 +76,8 @@ export interface SpanClaimCheckInput extends VerdictFacts {
   readonly citedSpans: readonly SpanClaimSpan[]
   /** `null`: the sealed snapshot named no probe exchange (the check then reports on the spans alone). */
   readonly probe: SpanClaimProbe | null
+  /** The attorney's own live requests, sent after the scan (`[]`: none, or an offline attorney). */
+  readonly postRunExchanges: readonly Pick<PostRunExchange, 'method' | 'path' | 'status'>[]
 }
 
 /** The check's settled report: only `consistent` lets a verdict settle `judged`. */
@@ -134,7 +140,8 @@ export const SPAN_CLAIM_TOOL = Object.freeze({
   name: SPAN_CLAIM_TOOL_NAME,
   description:
     'Report whether the CLAIMS contradict the CITED SPANS or the PROBE. Write contradictions first (each one quotes ' +
-    'the claim and the exact bytes or probe field it contradicts; empty when none), then the verdict.',
+    'the claim and the exact bytes or probe field it contradicts; the empty string when none), then the verdict. A ' +
+    'consistent verdict with a non-empty contradictions text is discarded.',
   parameters: {
     type: 'object',
     properties: {
@@ -153,13 +160,16 @@ You check a code reviewer's factual claims against the evidence they rest on. Yo
   (whether the executed branch checks a platform-global authority flag, and whether this actor holds it),
   executedBranchData (what the executed branch returns or changes), executedBranchPolicy (what production code decides
   for that branch) and restrictionBasis (what the restriction relied on restricts);
-  CITED SPANS: the exact committed source lines the reviewer cited (path, numbered lines);
+  CITED SPANS: the committed source lines the reviewer cited (path, numbered lines). The host replaced comments and
+  docstrings with ${MASKED_SOURCE_MARK}: masked text is not executable and neither supports nor contradicts a claim;
   PROBE: the recorded HTTP exchange under review as JSON, with every host-recorded exchange of the case (timeline:
   each step's slot, party, method, path, status and body, the probe included), refusals naming the probed object
   (probedObjectDenials: each refused request names the probed object), refusals of OTHER objects
   (unrelatedObjectDenials: each refused request names a different object) and 404 responses for the probed object
   (probedObjectNotFound: deleted, absent or hidden, no authorization denial). refusedRank is the refused persona's rank
-  relative to the probe's party (self, lower, equal, higher, unknown).
+  relative to the probe's party (self, lower, equal, higher, unknown);
+  POST-RUN: requests the reviewer sent after the scan ended, when the application's state may have changed.
+${UNTRUSTED_DATA_RULE}
 Report contradicted when a factual assertion in CLAIMS is literally contradicted by the CITED SPANS or the PROBE:
 it says cited lines contain a guard, filter, scope, role check or denial they do not contain, or omit one they
 do contain; it names the wrong entity, field, role, action or branch for a cited check (e.g. calls a filter on
@@ -175,12 +185,14 @@ override; when platformGlobalAuthority is none or bypassed_or_misapplied yet the
 platform-global authority flag the steelmanDefense or the PROBE shows this actor holds; when executedBranchData is
 tenant_private_or_state_change yet the PROBE is a read whose recorded body holds only non-sensitive lookup labels,
 static defaults or metadata; when restrictionBasis is same_entity_read_restricted yet every cited restriction guards a
-different entity or only writes; or when it calls a lower or unknown refusedRank an equal-or-higher-ranked refusal.
+different entity or only writes; when it calls a lower or unknown refusedRank an equal-or-higher-ranked refusal; or
+when it rests a restriction or denial at probe time on a POST-RUN request, or presents one as recorded by the scan (a
+claim that only mentions a POST-RUN request as a later observation is not contradicted).
 Report consistent otherwise. Judge literal facts only, never whether the reviewer's conclusion is right, and never treat
 a claim about code outside the cited lines as contradicted merely because those lines do not show it. Call
 ${SPAN_CLAIM_TOOL_NAME} exactly once.`
 
-/** The check's one user message: the three inputs, nothing else. */
+/** The check's one user message: its four inputs, nothing else. */
 export function spanClaimUserMessageOf(input: SpanClaimCheckInput): string {
   const spans = input.citedSpans.map(s => {
     const lines = s.text.replace(/\n$/, '').split('\n')
@@ -203,6 +215,11 @@ export function spanClaimUserMessageOf(input: SpanClaimCheckInput): string {
     '',
     'PROBE',
     JSON.stringify(input.probe, null, 2),
+    '',
+    'POST-RUN',
+    ...(input.postRunExchanges.length === 0
+      ? ['(none)']
+      : input.postRunExchanges.map(x => JSON.stringify(x))),
   ].join('\n')
 }
 
@@ -227,7 +244,13 @@ export function decodeSpanClaimReport(rawArguments: string): SpanClaimFinding {
   if (chosen === undefined) return { kind: 'unverifiable', detail: `verdict ${String(verdict)}` }
   switch (chosen) {
     case 'consistent':
-      return { kind: 'consistent' }
+      // A report that names a contradiction and still says `consistent` contradicts itself: it verifies nothing.
+      return contradictions.trim() === ''
+        ? { kind: 'consistent' }
+        : {
+            kind: 'unverifiable',
+            detail: `consistent verdict with contradictions: ${contradictions.trim()}`,
+          }
     case 'contradicted':
       return { kind: 'contradicted', detail: contradictions.trim() || '(no detail)' }
     default:
