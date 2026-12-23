@@ -60,7 +60,10 @@ export type CrossSiteCswshOutcome =
     }
 
 /** The boundary's sealed socket as the kernel's branded record (the host recorder minted its handle). */
-export function sealedCswshSession(capture: CrossSiteWsCapture, canary: string | null): SealedWebSocketSession {
+export function sealedCswshSession(
+  capture: CrossSiteWsCapture,
+  canary: string | null,
+): SealedWebSocketSession {
   const sealed = sealCrossSiteWsSession(capture, canary)
   return { ...sealed, handle: sealed.handle as SealedWsHandle }
 }
