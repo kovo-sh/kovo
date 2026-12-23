@@ -19,7 +19,7 @@ import { isMissingAuthenticationLabel } from '../causal/anon-create-entitlement.
 import { type ReplayGate, verifyFreshCleanReplay } from './composite-clean-replay.ts'
 import {
   isReadOnlyDirectoryOrMetadataImpact,
-  isReadbackBoundToTarget,
+  readbackRefsTargetEntity,
 } from '../invariants/index.ts'
 import {
   decodeEntryRequest,
@@ -74,11 +74,16 @@ import {
 } from './composite-receipt-1.ts'
 import type { ReceiptCtx } from './composite-receipt-3.ts'
 
-const ANY_OPERATION = Object.freeze({ kind: 'any_operation' } as const)
+/** A pre-chain denied control: the terminal probe's own principal and exact object, another operation on it. */
+const DENIED_PRE_CHAIN = Object.freeze({ kind: 'any_operation', principal: 'same' } as const)
+/** A post-chain readback: the terminal object read by any principal (the readback's reader binds elsewhere). */
+const READBACK = Object.freeze({ kind: 'any_operation', principal: 'other' } as const)
 
 /**
  * The sealed request planes of a transcript entry (its request-target, never the `route` template). An entry without
- * its own origin is the hop target's (the family's origin rule); `null` headers = unrecorded (fails closed).
+ * its own origin is the hop target's (the family's origin rule); `null` headers = unrecorded (fails closed). The body
+ * stays unread here (`any_operation` is body-free): a body-addressed GraphQL / RPC entry binds its decoded operation
+ * and arguments through {@link envelopeBinds}, over the codec's sealed decode (c60-fce987ea7f G4).
  */
 const entryRequestPlanes = (e: Ex, hopOrigin: string | null | undefined): SealedRequestPlanes => ({
   origin: e.origin?.trim() ? e.origin : (hopOrigin ?? null),
@@ -90,6 +95,23 @@ const entryRequestPlanes = (e: Ex, hopOrigin: string | null | undefined): Sealed
       : { requestHeaders: e.step.requestHeaders ?? {}, attestedAuthHeaders: [] },
   body: null,
 })
+
+/**
+ * c60-fce987ea7f G4: a structured-envelope (GraphQL / RPC) pair addresses one object only through its decoded
+ * operation and arguments (one shared endpoint path names every object); a REST pair binds on its planes alone.
+ */
+const isRestEntryPair = (a: Ex, b: Ex): boolean =>
+  [a, b].every(x => !isStructuredEnvelopeTransport(decodeEntryRequest(x).transport))
+
+function envelopeBinds(ctrl: Ex, term: Ex): boolean {
+  const [cReq, tReq] = [decodeEntryRequest(ctrl), decodeEntryRequest(term)]
+  if (
+    !isStructuredEnvelopeTransport(cReq.transport) &&
+    !isStructuredEnvelopeTransport(tReq.transport)
+  )
+    return true
+  return protocolControlArgsMatch(ctrl, term, cReq, tReq).matched
+}
 
 /** `later` causally follows `earlier`: sealed host order plus `host-order.ts` spans (a straddling pair never follows). */
 const hostSpanFollows =
@@ -127,7 +149,8 @@ export function verifyReplayMode(c: ReceiptCtx): ReplayGate {
     return no('Mode B requires a pre-chain denied control on the terminal target.')
   if (!c.rbIds.length) return no('Mode B requires a post-chain readback proving persisted impact.')
   const preSet = new Set(c.preIds),
-    modeBRefs = termProbes.length ? termProbes : [modeBAnchor]
+    modeBRefs = termProbes.length ? termProbes : [modeBAnchor],
+    planes = (x: Ex) => entryRequestPlanes(x, c.termHop.target.origin)
   const hasPre = c.preIds.some(id => {
     const e = c.exOf(id)!,
       eReq = decodeEntryRequest(e),
@@ -152,14 +175,24 @@ export function verifyReplayMode(c: ReceiptCtx): ReplayGate {
     )
       return false
     // c60-4198fac91a: the denied control addresses each terminal probe's exact object on every sealed request plane
-    // (path, query, selector headers), never a route family: another id or org selector behind one template is
-    // another object, so its denial proves nothing about the terminal target.
-    const planes = (x: Ex) => entryRequestPlanes(x, c.termHop.target.origin)
+    // (path, query, selector headers and cookies, decoded GraphQL / RPC arguments), never a route family: another id
+    // or org selector behind one template is another object, so its denial proves nothing about the terminal target.
     return modeBRefs.every(
-      p => p !== undefined && sameTargetExceptValue(planes(p), planes(e), ANY_OPERATION),
+      p =>
+        p !== undefined &&
+        sameTargetExceptValue(planes(p), planes(e), DENIED_PRE_CHAIN) &&
+        envelopeBinds(e, p),
     )
   })
   if (!hasPre) return no('Mode B requires a pre-chain 401/403 control on the terminal target.')
+  // c60-fce987ea7f G4: the readback reads the anchor's exact object on every sealed request plane (or cites one of
+  // its concrete entity ids), never a parent / child route family; a shared GraphQL / RPC endpoint path never
+  // addresses the object (BH50), so only a concrete entity id binds there.
+  const readsAnchor = (e: Ex): boolean =>
+    modeBAnchor !== undefined &&
+    ((isRestEntryPair(e, modeBAnchor) &&
+      sameTargetExceptValue(planes(modeBAnchor), planes(e), READBACK)) ||
+      readbackRefsTargetEntity(e, modeBAnchor))
   const hasRead = c.rbIds.some(id => {
     const e = preSet.has(id) ? undefined : c.exOf(id)
     if (
@@ -178,11 +211,7 @@ export function verifyReplayMode(c: ReceiptCtx): ReplayGate {
       )
     )
       return false
-    return (
-      hasEntryBody(e) &&
-      !isStubResp(e) &&
-      Boolean(modeBAnchor && isReadbackBoundToTarget(e, modeBAnchor))
-    )
+    return hasEntryBody(e) && !isStubResp(e) && readsAnchor(e)
   })
   return hasRead ? OK : no('Mode B requires a post-chain 2xx readback proving persisted impact.')
 }

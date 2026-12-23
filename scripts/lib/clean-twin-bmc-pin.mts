@@ -82,7 +82,10 @@ const FAMILY_CASE: {
   state_race: {
     cwe: 'CWE-362',
     vulnClass: 'race_condition',
-    files: ['src/server/kernel/causal/effects/event-plane-race-effect.ts'],
+    files: [
+      'src/server/kernel/causal/state-transition-stage.ts',
+      'src/server/kernel/causal/transition-value.ts',
+    ],
     outerSignature: 'proof_receipt/conserved_balance:oracle_disagreement',
   },
   db_bracket: {

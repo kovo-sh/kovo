@@ -42,6 +42,7 @@ import {
   type CrossSiteOrigin,
   type CrossSiteOriginOptions,
 } from './cross-site-proxy.ts'
+import { crossSiteCookieHmac } from './cross-site-wire-recorder.ts'
 import {
   buildCrossSitePlaywrightChromiumLaunchOptions,
   launchPlaywrightChromium,
@@ -426,7 +427,11 @@ export async function runCrossSiteRead(
       target,
       virtualHost: canary.hostname,
       seeds,
-      origin: { scheme: crossSiteVirtualScheme(target), extraUpstreams: new Map() },
+      origin: {
+        scheme: crossSiteVirtualScheme(target),
+        extraUpstreams: new Map(),
+        wsCookies: { kind: 'unobserved' },
+      },
       signal: req.signal,
     },
     launcher,
@@ -552,7 +557,11 @@ export async function openCrossSiteLiveOrigin(
         openCrossSiteOriginServer(
           target,
           mintCrossSiteVirtualHost(),
-          { scheme, extraUpstreams: req.upstreams },
+          {
+            scheme,
+            extraUpstreams: req.upstreams,
+            wsCookies: { kind: 'sealed', hmac: v => crossSiteCookieHmac(sessionKey, v) },
+          },
           req.signal,
         ),
       adopt: opened => {

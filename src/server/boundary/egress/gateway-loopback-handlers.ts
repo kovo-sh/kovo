@@ -692,7 +692,8 @@ export async function handleLoopbackConnect(
     return
   }
 
-  openLoopbackConnectTunnel(tunnel, validated, parsed.port)
+  const tap = state.tapConnectTunnel?.(parsed.hostHeader) ?? null
+  openLoopbackConnectTunnel(tunnel, validated, parsed.port, tap)
 }
 
 /** The authenticated CONNECT flow a tunnel is spliced for (client leg, policy, kill-switch scope). */
@@ -711,6 +712,7 @@ function openLoopbackConnectTunnel(
   flow: ConnectTunnelContext,
   validated: ValidatedDial,
   port: number,
+  tap: ((chunk: Buffer) => void) | null,
 ): void {
   const { runtime, state, ks, tenantId, policy, clientSocket, head } = flow
   const pinned = validated.addresses[0]!
@@ -751,6 +753,10 @@ function openLoopbackConnectTunnel(
       return
     }
     clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
+    if (tap !== null) {
+      tap(head)
+      clientSocket.on('data', tap)
+    }
     if (head && head.length > 0) upstream.write(head)
     upstream.pipe(clientSocket)
     clientSocket.pipe(upstream)
@@ -782,5 +788,6 @@ function openVirtualConnectTunnel(
     writeConnectError(flow.clientSocket, virtual.status, statusText, virtual.code)
     return
   }
-  openLoopbackConnectTunnel(flow, virtualDialTarget(url, virtual.upstream), virtual.upstream.port)
+  const { upstream } = virtual
+  openLoopbackConnectTunnel(flow, virtualDialTarget(url, upstream), upstream.port, null)
 }

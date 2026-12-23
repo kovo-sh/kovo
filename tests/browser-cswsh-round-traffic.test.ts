@@ -112,6 +112,7 @@ async function recorderOverFakeCdp(): Promise<{
     {} as unknown as PlaywrightLivePage,
     'ctx-1',
     Buffer.alloc(32, 1),
+    () => null,
   )
   return { recorder, emit: (event, params) => listeners.get(event)?.(params) }
 }
