@@ -219,6 +219,8 @@ describe('G7: locatedTargetsOf gated when_disclosed_by a replayed probe', () => 
       kind: 'bound',
       capture: () => Promise.reject(new Error('unused')),
       captureScope: () => Promise.reject(new Error('unused')),
+      captureCreatePre: () => Promise.reject(new Error('unused')),
+      scanKeys: () => Promise.reject(new Error('unused')),
       locate: async canaries => {
         located.push(canaries.map(c => c.plaintext))
         return canaries.map((c): CanaryLocation => {

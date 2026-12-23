@@ -37,7 +37,10 @@ import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-b
 import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { recordHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import {
+  newRoundExecLedgers,
+  type RoundState,
+} from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { tenancyBindingLedgerOf } from '../src/server/verify/coding-prove/prove-tenancy-kernel-input.ts'
 import type { AttestedExchangeRef, AttestedObjectId } from '../src/shared/brands.ts'
 import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
@@ -121,7 +124,7 @@ const HOST_L1: Hop = { id: 'l1', method: 'GET', target: '/items', response: L1_P
 
 function hostLedger(hops: readonly Hop[]) {
   const exchanges = hops.map(exchangeOf)
-  const state = { exchanges } as unknown as RoundState
+  const state = { exchanges, ...newRoundExecLedgers() } as unknown as RoundState
   exchanges.forEach((x, i) => recordHostOrder(state, x.exchangeId, 10 * i + 1, 10 * i + 2))
   const core = testProveHostCore({ personas: ['alice', 'bob'].map(personaOf) })
   return tenancyBindingLedgerOf(core, state, {
@@ -454,7 +457,7 @@ function liveLedgerOf(c: CorpusCase): SealedHostBindingLedger {
       credentialFingerprint: pin.fingerprints[e.id] ?? null,
     }
   })
-  const state = { exchanges } as unknown as RoundState
+  const state = { exchanges, ...newRoundExecLedgers() } as unknown as RoundState
   for (const x of exchanges) recordHostOrder(state, x.exchangeId, ...pin.hostOrder[x.exchangeId]!)
   const personas = c.personas.map(p => ({ ...personaOf(p.handle), tenant: p.tenant, role: p.role }))
   const core = testProveHostCore({ personas })

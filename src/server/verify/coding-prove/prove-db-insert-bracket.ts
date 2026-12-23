@@ -20,10 +20,7 @@
  * missing round role, an incomplete read or a failed send leaves the bracket unarmed (the caller keeps its own verdict).
  */
 import { ANONYMOUS_PERSONA } from '../../core/ports/kernel-host-ports.ts'
-import {
-  signHostDbRowSnapshotFact,
-  type HostDbRowSnapshotFact,
-} from '../../host-db-snapshot-log.ts'
+import type { HostDbRowSnapshotFact } from '../../host-db-snapshot-log.ts'
 import type { MissingAuthnCausalRequest } from '../../kernel/causal/adapters/missing-authn-causal-adapter.ts'
 import { isDirectSiblingRoute } from '../../kernel/causal/anon-create-entitlement.ts'
 import type { DbRowInsertBracket } from '../../kernel/causal/db-row-diff-types.ts'
@@ -37,12 +34,11 @@ import { evaluateCausalProofWithKis } from './prove-causal-authz-settlement.ts'
 import {
   boundSnapshotPort,
   openDbBracketCursor,
-  sealedCapture,
+  signRoundDbRead,
   sealedRoundLedgerOf,
 } from './prove-db-bracket-scope.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { hostPreProbeArmDispatch } from './prove-host-dispatch.ts'
-import { nextHostTick } from './prove-host-order.ts'
 import { UNPLANTED_HOP } from './prove-quiet-window.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
@@ -182,23 +178,18 @@ export async function settleDbInsertBracket(
   const facts = new Map<Slot, HostDbRowSnapshotFact>()
   /** One whole-scope read signed on the round's host counter with no bracket phase (`false`: not complete). */
   const read = async (slot: Slot): Promise<boolean> => {
-    const startOrder = nextHostTick(state)
-    const r = await port.captureScope(signal)
-    const endOrder = nextHostTick(state)
-    onCounter(`coding_prove.db_row_insert.read.${r.capture.kind}`)
-    if (r.capture.kind !== 'complete') return false
-    const fact = signHostDbRowSnapshotFact(
-      {
-        snapshotId: `${ledger.epochId}:insert:${slot}`,
-        epochId: ledger.epochId,
-        span: { startOrder, endOrder },
-        catalogDigest: r.catalogDigest,
-        tables: r.tables,
-        capture: sealedCapture(r.capture),
-      },
-      ledger.signingKey,
+    const snapshotId = `${ledger.epochId}:insert:${slot}`
+    const signed = await signRoundDbRead(
+      core,
+      state,
+      { kind: 'scope', snapshotId },
+      'round_tick',
+      () => port.captureScope(signal),
     )
-    facts.set(slot, fact)
+    const kind = signed?.plane.capture.kind ?? 'unplaced'
+    onCounter(`coding_prove.db_row_insert.read.${kind}`)
+    if (signed === null || signed.fact.capture.kind !== 'complete') return false
+    facts.set(slot, signed.fact)
     return true
   }
   const { control, readback, guard } = roles

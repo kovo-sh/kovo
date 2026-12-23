@@ -20,6 +20,7 @@ import {
   type BindingObservationClaim,
   type SealedHostBindingLedger,
 } from './prove-binding-ledger.ts'
+import { dbCreateSpanClaims } from './prove-db-create-bracket.ts'
 import { carriedPlantedRowOf, custodyRowOf, plantedRowSlotOf } from './prove-db-plant-binding.ts'
 import { roundKernelView } from './prove-derived-copy-plan.ts'
 import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
@@ -81,7 +82,8 @@ export interface TenancyBindingHops {
  * OB-W1C live capture: seal the round's host binding ledger over its recorded exchanges, host order stamps and personas.
  * Claims name settlement-bound hops (owner create, owner readbacks, the planted owner marker's custody), OB R4, the
  * owner create's container chain (`id_lineage` + `containment_edge`, `containmentChainClaims`) and, OB R6, its list
- * creation bracket (`bracket_span`, `bracketSpanClaims`); every one is re-checked against host custody and an
+ * creation bracket (`bracket_span`, `bracketSpanClaims`) and, DB-BINDING S2, its sealed DB span (`db_create_span`,
+ * `dbCreateSpanClaims`); every one is re-checked against host custody and an
  * unprovable claim is kept as a typed refusal, never dropped.
  */
 export function tenancyBindingLedgerOf(
@@ -101,6 +103,8 @@ export function tenancyBindingLedgerOf(
     claims.push(...containmentChainClaims(state.exchanges, victimSetup))
     // OB R6: the owner create's list creation bracket (the graph's `list_bracket_created` origin).
     claims.push(...bracketSpanClaims(state.exchanges, victimSetup, victimCanary))
+    // DB-BINDING S2: the host's sealed DB span of the owner create (after its `owner_create`, which it cites).
+    claims.push(...dbCreateSpanClaims(state))
   }
   const plantedReadback = victimSetup ?? beforeRead
   const planted = personas.some(p => (p.seedRows ?? []).some(r => r.plaintext === victimCanary))

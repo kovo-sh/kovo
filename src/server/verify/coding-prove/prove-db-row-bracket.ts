@@ -26,7 +26,6 @@
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import {
-  signHostDbRowSnapshotFact,
   verifyHostDbRowSnapshotFact,
   type DbSnapshotPhase,
   type HostDbRowSnapshotFact,
@@ -61,14 +60,14 @@ import {
   locatedTargetsOf,
   norm,
   openDbBracketCursor,
-  sealedCapture,
+  signRoundDbRead,
   sealedRoundLedgerOf,
   sealedRowsOf,
   swapTargetSlot,
 } from './prove-db-bracket-scope.ts'
 import { bracketDbRowReadPreWindow } from './prove-db-read-bracket.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
-import { nextHostTick, roundHostOrder } from './prove-host-order.ts'
+import { roundHostOrder } from './prove-host-order.ts'
 import { anonDeleteControlArm, type PreProbeHop } from './prove-pre-probe-arms.ts'
 import type { HopPlantProvenance } from './prove-quiet-window.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -304,28 +303,18 @@ export async function captureRoundDbSnapshot(
   const have = new Set(ledger.snapshots.map(s => s.phase))
   const prior = predecessorOf(phase)
   if (have.has(phase) || (prior !== null && !have.has(prior))) return null
-  const startOrder = nextHostTick(state)
-  const read = await bound.capture(scope.targets, scope.ownership, signal)
-  const endOrder = nextHostTick(state)
-  const capture = sealedCapture(read.capture)
+  const slot = { kind: 'phase', phase: kernelPhaseOf(phase) } as const
+  const signed = await signRoundDbRead(core, state, slot, 'round_tick', () =>
+    bound.capture(scope.targets, scope.ownership, signal),
+  )
+  // A `round_tick` read always places (only a `run_axis` read needs the run fact log).
+  if (signed === null) return null
+  const { fact, plane } = signed
+  const capture = fact.capture
   core.onCounter?.(`coding_prove.db_row_snapshot.${phase}.${capture.kind}`)
   if (capture.kind === 'truncated')
     core.onCounter?.(`coding_prove.db_row_snapshot.truncated.${capture.cause}`)
-  const slot = kernelPhaseOf(phase)
-  const fact = signHostDbRowSnapshotFact(
-    {
-      snapshotId: `${ledger.epochId}:${slot}`,
-      epochId: ledger.epochId,
-      phase: slot,
-      ownershipDigest: read.ownershipDigest,
-      span: { startOrder, endOrder },
-      catalogDigest: read.catalogDigest,
-      tables: read.tables,
-      capture,
-    },
-    ledger.signingKey,
-  )
-  ledger.snapshots.push({ phase, fact, plane: read })
+  ledger.snapshots.push({ phase, fact, plane })
   return fact
 }
 

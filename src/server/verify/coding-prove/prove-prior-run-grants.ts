@@ -108,7 +108,7 @@ function matchedFact(
 type RunAxisStamps = Pick<TenancyCanaryExchange, 'seq' | 'factLogSeq'> & HostOrderFields
 
 /**
- * C10V16-P0-3 run-wide coordinates of one host-recorded fact: `sent = 2*dispatchedAfter+1`, `done = 2*seq`, so `a`
+ * C10V16-P0-3 run-wide coordinates of one host-recorded fact: `sent = 4*dispatchedAfter+3`, `done = 4*seq` (`preRoundHostOrder`), so `a`
  * surely completed before `b` was sent iff `a.seq <= b.dispatchedAfter`; a hop straddling another's dispatch never
  * orders (fail closed). A fact the ledger never dispatched keeps serial completion order (the quiesce window's rule).
  */
