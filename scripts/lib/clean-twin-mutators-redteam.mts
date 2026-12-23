@@ -9,6 +9,7 @@
  * `served_then_denied`, `FieldScopeRlsClaim`), never by English route or field vocabulary. Causal-capsule ledgers
  * address exchanges by `exchangeId` or, when the recorded ledger seals none, by the sealer's positional `ex-<n>` ref.
  */
+import type { CategoriesOf, PlainMutatorFamily } from './clean-twin-mutator-registry.mts'
 import {
   computeDbSnapshotDigest,
   type DbRowObservation,
@@ -751,3 +752,14 @@ export const REDTEAM_MUTATORS: readonly {
   { name: 'queryDiffFalse400', mutate: queryDiffFalse400 },
   { name: 'revokeEffect401To403', mutate: revokeEffect401To403 },
 ]
+
+/** Registration, discovered by `clean-twin-mutator-registry.mts`. */
+export const MUTATOR_FAMILY_MODULE = {
+  kind: 'plain',
+  order: 2,
+  category: 'redteam',
+  mutators: REDTEAM_MUTATORS,
+} as const satisfies PlainMutatorFamily<RedTeamMutatorName>
+declare module './clean-twin-mutator-registry.mts' {
+  interface MutatorCategories extends CategoriesOf<typeof MUTATOR_FAMILY_MODULE> {}
+}

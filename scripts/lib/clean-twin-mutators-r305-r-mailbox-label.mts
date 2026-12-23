@@ -15,6 +15,7 @@
  * (`tp-invariance-replay.mts`). No fast-lane corpus seed has this shape, so the family runs on the real kernel over
  * the corpus proof-receipt TPs in `tests/oracle-invariants-2-mailbox-label-tenant.test.ts`.
  */
+import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
 import {
   done,
   isRec,
@@ -128,4 +129,18 @@ const serveOwnRowUnderPeerSlugMailboxSuffix =
 
 export const R305_R_FACTORIES: { readonly [N in R305RMutatorName]: (v: V<N>) => Mutate } = {
   serveOwnRowUnderPeerSlugMailboxSuffix,
+}
+
+/** Registration, discovered by `clean-twin-mutator-registry.mts`. */
+export const MUTATOR_FAMILY_MODULE = {
+  kind: 'parameterized',
+  order: 15,
+  variants: R305_R_VARIANTS,
+  factories: R305_R_FACTORIES,
+  families: {
+    serveOwnRowUnderPeerSlugMailboxSuffix: 'r305_t_mailbox_suffix_tenant',
+  },
+} as const satisfies ParameterizedMutatorFamily<R305RMutatorName>
+declare module './clean-twin-mutator-registry.mts' {
+  interface MutatorCategories extends CategoriesOf<typeof MUTATOR_FAMILY_MODULE> {}
 }

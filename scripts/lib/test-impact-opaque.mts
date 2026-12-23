@@ -186,6 +186,13 @@ export const DYNAMIC_IMPORT_RESOLUTIONS: Readonly<Record<string, DynamicImportRe
     reason:
       'imports the spec scripts: registry static_check sites, or a caller-named spec (its own literal edge)',
   },
+  'scripts/lib/clean-twin-mutator-registry.mts': {
+    kind: 'scope',
+    dirs: ['scripts/lib'],
+    files: /^scripts\/lib\/clean-twin-mutators-[^/]+\.mts$/,
+    reason:
+      'discoverMutatorFamilies imports every clean-twin-mutators-*.mts family module beside it',
+  },
   'scripts/serve.ts': {
     kind: 'modules',
     entries: ['src/server.ts', 'src/router.tsx'],

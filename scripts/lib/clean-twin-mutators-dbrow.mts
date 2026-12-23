@@ -15,6 +15,7 @@
  *   (e) the span never waives a wire veto: an owner share to the prober after the span still rejects.
  * Window arms first spread every host order stamp x10 (order-preserving) so the inserted exchange takes free stamps.
  */
+import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
 import {
   computeDbSnapshotDigest,
   signHostDbRowSnapshotFact,
@@ -546,8 +547,27 @@ const DBROW_FACTORIES: { readonly [N in DbRowMutatorName]: (v: V<N>) => Mutate }
   attachDbCreateSpanToWireRejectedPin,
 }
 
-/** Family M's 12 parameterized arms: each arm's variants and its factory (registered in `clean-twin-mutator.mts`). */
-export const DBROW_CLEAN_TWIN_MUTATORS = {
+/** Registration of Family M's 12 arms, discovered by `clean-twin-mutator-registry.mts`. */
+export const MUTATOR_FAMILY_MODULE = {
+  kind: 'parameterized',
+  order: 16,
   variants: DBROW_VARIANTS,
   factories: DBROW_FACTORIES,
-} as const
+  families: {
+    dbRowShareOutOfScope: 'r305_m_db_create_binding',
+    dbRowOwnerToActorTenant: 'r305_m_db_create_binding',
+    dbRowPreexistingRevive: 'r305_m_db_create_binding',
+    dbRowConcurrentDelta: 'r305_m_db_create_binding',
+    dbRowInterveningNonNamingWrite: 'r305_m_db_create_binding',
+    dbRowEpochSubstitution: 'r305_m_db_create_binding',
+    dbRowCanaryTo31Hex: 'r305_m_db_create_binding',
+    dbRowCanaryIntoThirdTenantRow: 'r305_m_db_create_binding',
+    dbRowCanaryDupIntoAudit: 'r305_m_db_create_binding',
+    splitCanaryAcrossPriorResponses: 'r305_m_db_create_binding',
+    dbRowSideTableSameKey: 'r305_m_db_create_binding',
+    attachDbCreateSpanToWireRejectedPin: 'r305_m_db_create_binding',
+  },
+} as const satisfies ParameterizedMutatorFamily<DbRowMutatorName>
+declare module './clean-twin-mutator-registry.mts' {
+  interface MutatorCategories extends CategoriesOf<typeof MUTATOR_FAMILY_MODULE> {}
+}

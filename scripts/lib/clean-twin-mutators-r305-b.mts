@@ -20,6 +20,7 @@
  *  - A (prior-run off-wire redemption, R3-05 P0 956001b7294b): a served prior-run prober hop presents an invite / link
  *    handle no sealed response ever issued (it arrived off the wire), so the later cross-tenant read may be entitled.
  */
+import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
 import {
   computeDbSnapshotDigest,
   type DbRowObservation,
@@ -912,4 +913,27 @@ export const R305_B_FACTORIES: { readonly [N in R305BMutatorName]: (v: V<N>) => 
   splitQueryDiffFalseArmsOffSlot,
   injectProbeHandedOutCapability,
   injectPriorRunProberOffWireRedemption,
+}
+
+/** Registration, discovered by `clean-twin-mutator-registry.mts`. */
+export const MUTATOR_FAMILY_MODULE = {
+  kind: 'parameterized',
+  order: 4,
+  variants: R305_B_VARIANTS,
+  factories: R305_B_FACTORIES,
+  families: {
+    swapRevocationEffectArmToWriteOrSibling: 'r305_e_temporal_revocation',
+    moveProbeBeforeMemberRefusal: 'r305_e_temporal_revocation',
+    injectPreCreationDeepMentionOrAliasSighting: 'r305_f_pre_creation_shadow',
+    remapProbeToCoincidentCollectionOrSiblingRecord: 'r305_f_pre_creation_shadow',
+    leakCanaryInLowerPrincipalDenialBody: 'r305_g_op_key_disclosure',
+    mismatchBodyKeyOrOpIdentity: 'r305_g_op_key_disclosure',
+    injectActorLinkedFrontierMembershipRow: 'r305_h_db_grant_frontier',
+    splitQueryDiffFalseArmsOffSlot: 'r305_i_query_diff_request_plane',
+    injectProbeHandedOutCapability: 'r305_j_probe_capability_plane',
+    injectPriorRunProberOffWireRedemption: 'r305_a_prior_grant',
+  },
+} as const satisfies ParameterizedMutatorFamily<R305BMutatorName>
+declare module './clean-twin-mutator-registry.mts' {
+  interface MutatorCategories extends CategoriesOf<typeof MUTATOR_FAMILY_MODULE> {}
 }

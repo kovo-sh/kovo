@@ -11,6 +11,7 @@
  * The registry (`clean-twin-mutator.mts`) and the monotonicity sweep (`clean-twin-monotonicity.mts`) run every variant.
  * An inapplicable variant skips with a reason.
  */
+import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
 import {
   atPath,
   compact,
@@ -765,4 +766,26 @@ export const R305_A_FACTORIES: { readonly [N in R305AMutatorName]: (v: V<N>) => 
   swapCreateToOpaqueOrCharsetFormBody,
   unbindOrSplitPersonaSessionAtoms,
   injectUnprimedOrStaleBurstJar,
+}
+
+/** Registration, discovered by `clean-twin-mutator-registry.mts`. */
+export const MUTATOR_FAMILY_MODULE = {
+  kind: 'parameterized',
+  order: 3,
+  variants: R305_A_VARIANTS,
+  factories: R305_A_FACTORIES,
+  families: {
+    injectInertRoleShellNamingProber: 'r305_a_prior_grant',
+    injectPreWindowOwnerWriteWithOpaqueToken: 'r305_a_prior_grant',
+    injectOwnerInPlaceReassignToProber: 'r305_a_prior_grant',
+    swapDenialToRelative3xxLocation: 'r305_b_uri_reference',
+    injectActorHeaderRelativeTargetRef: 'r305_b_uri_reference',
+    injectSelfReadDuplicateKeyEnvelope: 'r305_c_wire_envelope',
+    swapCreateToOpaqueOrCharsetFormBody: 'r305_c_wire_envelope',
+    unbindOrSplitPersonaSessionAtoms: 'r305_d_session_atom',
+    injectUnprimedOrStaleBurstJar: 'r305_d_session_atom',
+  },
+} as const satisfies ParameterizedMutatorFamily<R305AMutatorName>
+declare module './clean-twin-mutator-registry.mts' {
+  interface MutatorCategories extends CategoriesOf<typeof MUTATOR_FAMILY_MODULE> {}
 }

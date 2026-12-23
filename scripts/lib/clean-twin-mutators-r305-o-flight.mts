@@ -16,6 +16,7 @@
  * `replayCase` (`tp-invariance-replay.mts`). No fast-lane corpus seed has this shape, so the family runs on the real
  * kernel over the corpus composite TPs in `tests/clean-twin-flight-auth-sink-row-mutator.test.ts`.
  */
+import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
 import { isFlightMediaType } from '../../src/server/core/http/next-flight.ts'
 import {
   done,
@@ -103,4 +104,18 @@ const injectAuthSinkMemberInServedFlightRow =
 
 export const R305_O_FACTORIES: { readonly [N in R305OMutatorName]: (v: V<N>) => Mutate } = {
   injectAuthSinkMemberInServedFlightRow,
+}
+
+/** Registration, discovered by `clean-twin-mutator-registry.mts`. */
+export const MUTATOR_FAMILY_MODULE = {
+  kind: 'parameterized',
+  order: 10,
+  variants: R305_O_VARIANTS,
+  factories: R305_O_FACTORIES,
+  families: {
+    injectAuthSinkMemberInServedFlightRow: 'r305_o_flight_auth_sink_row',
+  },
+} as const satisfies ParameterizedMutatorFamily<R305OMutatorName>
+declare module './clean-twin-mutator-registry.mts' {
+  interface MutatorCategories extends CategoriesOf<typeof MUTATOR_FAMILY_MODULE> {}
 }

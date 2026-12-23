@@ -19,6 +19,7 @@ import type {
   RepoInvariant,
   RepoInvariantContext,
 } from '../check-repo-invariants.mts'
+import { dynamicImportResolution } from '../lib/test-impact-opaque.mts'
 
 const ROSTER = 'scripts/fast-tests-tooling-roster.json'
 const TIMINGS = 'scripts/fast-test-timings.json'
@@ -58,8 +59,17 @@ function readTimings(ctx: RepoInvariantContext): Readonly<Record<string, number>
   return files as Record<string, number>
 }
 
-const valueTargets = (ctx: RepoInvariantContext, file: string): string[] =>
-  ctx.imports(file).flatMap(e => (e.kind === 'value' && e.resolved !== null ? [e.resolved] : []))
+/** The modules `file` loads: its value imports, plus the reviewed directory scope of its non-literal `import(expr)`. */
+function valueTargets(ctx: RepoInvariantContext, file: string): string[] {
+  const targets = ctx
+    .imports(file)
+    .flatMap(e => (e.kind === 'value' && e.resolved !== null ? [e.resolved] : []))
+  const dynamic = dynamicImportResolution(file)
+  if (dynamic?.kind === 'scope')
+    for (const dir of dynamic.dirs)
+      targets.push(...ctx.files(dir).filter(f => dynamic.files.test(f)))
+  return targets
+}
 
 /** Closure facts shared across tests: files known to reach `src/**` / `worker/**`, and files whose closure never does. */
 interface ClosureMemo {
@@ -191,6 +201,14 @@ const CLEAN: FixtureFiles = {
   [testPath('product')]:
     `import { execFileSync } from 'node:child_process'\nimport { value } from '../src/server/value.ts'\n` +
     `${TOOL_TEST}execFileSync('git')\nvoid value\n`,
+  // Reaches product only through a registry's directory-discovered modules (its reviewed dynamic-import scope).
+  'scripts/lib/clean-twin-mutator-registry.mts':
+    'export const load = (url: string): Promise<unknown> => import(url)\n',
+  'scripts/lib/clean-twin-mutators-sample.mts':
+    "import { value } from '../../src/server/value.ts'\nexport const sample = value\n",
+  [testPath('discovered')]:
+    `import { execFileSync } from 'node:child_process'\n` +
+    `import { load } from '../scripts/lib/clean-twin-mutator-registry.mts'\nexecFileSync('git')\nvoid load\n`,
 }
 
 export const invariant: RepoInvariant = {

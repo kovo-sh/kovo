@@ -13,6 +13,7 @@
  *   - `ambiguous_bystander_cycle`: the same chain plus a bystander's two ambiguous reads beside the holder's served and
  *     refused GraphQL reads (the veto cycle that every decisive resolution cuts with a counter cell).
  */
+import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
 import { R305_MINT_PREFIX as P } from './clean-twin-mutators-r305-a.mts'
 import {
   credentialOf,
@@ -133,4 +134,18 @@ const injectRequiredRoleHolderBelowActor =
 
 export const R305_K_FACTORIES: { readonly [N in R305KMutatorName]: (v: V<N>) => Mutate } = {
   injectRequiredRoleHolderBelowActor,
+}
+
+/** Registration, discovered by `clean-twin-mutator-registry.mts`. */
+export const MUTATOR_FAMILY_MODULE = {
+  kind: 'parameterized',
+  order: 7,
+  variants: R305_K_VARIANTS,
+  factories: R305_K_FACTORIES,
+  families: {
+    injectRequiredRoleHolderBelowActor: 'r305_k_lattice_veto_polarity',
+  },
+} as const satisfies ParameterizedMutatorFamily<R305KMutatorName>
+declare module './clean-twin-mutator-registry.mts' {
+  interface MutatorCategories extends CategoriesOf<typeof MUTATOR_FAMILY_MODULE> {}
 }
