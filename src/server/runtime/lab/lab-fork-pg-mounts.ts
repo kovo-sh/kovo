@@ -10,11 +10,17 @@
  *     attest, fails closed (shared);
  *   - a mount targeting (inside, at or above) a packaged or attested socket dir refuses whatever its source;
  *   - a primary/live pair mounted `readOnly` in both containers never shares (neither side can write there).
+ *
+ * {@link otherContainerMounts} widens the live side to EVERY other running container on the engine (`docker ps` +
+ * `docker inspect`), whatever its env or network: a sidecar on `network_mode: none` serving a live server's socket in a
+ * writable volume the primary also mounts reaches that server as surely as the server itself.
  */
 import { realpathSync } from 'node:fs'
 import { posix } from 'node:path'
 import type { DbPlantExecutor } from './db-plant.ts'
 import type { AttachMount } from './lab-attach-fork-launch.ts'
+import { shortId } from './lab-db-anchor.ts'
+import { LAB_LABELS } from './lab-proxy-spec.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 /** PostgreSQL's packaged socket directories (Debian / Alpine images). */
@@ -133,4 +139,99 @@ export async function hasSharedPgMount(
       return true
   }
   return false
+}
+
+/** Every other running container's mounts, or why the engine could not attest them (the caller refuses the fork). */
+export type OtherContainerMounts =
+  | { readonly kind: 'attested'; readonly mounts: readonly AttachMount[] }
+  | { readonly kind: 'unattested'; readonly detail: string }
+
+const asRecord = (value: unknown): Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
+const asString = (value: unknown): string => (typeof value === 'string' ? value : '')
+
+/** One inspected container's mounts that own a shared source (a tmpfs owns none), or the first unattestable one. */
+function inspectedMounts(
+  doc: Record<string, unknown>,
+  label: string,
+): AttachMount[] | { readonly unattested: string } {
+  const mounts: AttachMount[] = []
+  for (const raw of Array.isArray(doc.Mounts) ? doc.Mounts : []) {
+    const m = asRecord(raw)
+    const target = asString(m.Destination)
+    // Writable unless the engine attests `RW: false` (a missing flag never makes a mount read-only).
+    const readOnly = m.RW === false
+    const name = asString(m.Name)
+    const source = asString(m.Source)
+    if (m.Type === 'volume' && name !== '') mounts.push({ kind: 'volume', name, target, readOnly })
+    else if (m.Type === 'bind' && source.startsWith('/'))
+      mounts.push({ kind: 'bind', source, target, readOnly })
+    else if (m.Type !== 'tmpfs')
+      return {
+        unattested: `${label} mount ${JSON.stringify(m.Type)} at ${target} has no attested source`,
+      }
+  }
+  return mounts
+}
+
+/**
+ * The mounts of every running container but the fork's live `primary` (which every fork already shares) and this run's
+ * own host-stamped forks (`dev.kovo.lab=1`, `dev.kovo.run=<runId>`, `dev.kovo.role=fork`: each sits on its own
+ * `--internal` bridge with clones, never a live server, and mounts the primary's mounts verbatim). Env and network
+ * never matter. A failed `ps` / `inspect`, an id the engine did not answer for (a truncated `ps` id answers its full
+ * `Id`), or a mount without an attested source is `unattested` (an abort still rejects).
+ */
+export async function otherContainerMounts(
+  exec: DbPlantExecutor,
+  input: {
+    readonly runId: string
+    readonly primary: { readonly name: string; readonly id: string }
+    readonly signal: AbortSignal
+  },
+): Promise<OtherContainerMounts> {
+  const { primary, runId, signal } = input
+  try {
+    const ps = ['ps', '--quiet', '--no-trunc']
+    assertSandboxRuleArgv(ps, 'lab')
+    const ids = (await exec.run(ps, signal)).split('\n').map(line => line.trim())
+    const running = ids.filter(id => id !== '')
+    const others = running.filter(id => id !== primary.id && shortId(id) !== primary.id)
+    if (others.length === 0) return { kind: 'attested', mounts: [] }
+    const inspect = ['inspect', '--type', 'container', ...others]
+    assertSandboxRuleArgv(inspect, 'lab')
+    const docs = JSON.parse((await exec.run(inspect, signal)).trim()) as unknown
+    if (!Array.isArray(docs) || docs.length !== others.length)
+      return {
+        kind: 'unattested',
+        detail: `inspect answered ${others.length} containers otherwise`,
+      }
+    const mounts: AttachMount[] = []
+    for (const [at, raw] of docs.entries()) {
+      const doc = asRecord(raw)
+      const id = others[at]
+      if (asString(doc.Id) !== id)
+        return {
+          kind: 'unattested',
+          detail: `inspect of ${id} answered id ${JSON.stringify(doc.Id)}`,
+        }
+      const rawName = asString(doc.Name)
+      const name = rawName.startsWith('/') ? rawName.slice(1) : rawName
+      if (name === primary.name) continue
+      const labels = asRecord(asRecord(doc.Config).Labels)
+      const ownFork =
+        labels[LAB_LABELS.lab] === '1' &&
+        labels[LAB_LABELS.run] === runId &&
+        labels[LAB_LABELS.role] === 'fork'
+      if (ownFork) continue
+      const own = inspectedMounts(doc, name === '' ? shortId(id) : name)
+      if ('unattested' in own) return { kind: 'unattested', detail: own.unattested }
+      mounts.push(...own)
+    }
+    return { kind: 'attested', mounts }
+  } catch (err) {
+    signal.throwIfAborted()
+    return { kind: 'unattested', detail: err instanceof Error ? err.message : String(err) }
+  }
 }
