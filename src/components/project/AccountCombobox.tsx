@@ -99,7 +99,7 @@ function PersonaPill({
         aria-label={`${persona.handle} selected for this run (click to remove)`}
         className="inline-flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 whitespace-nowrap border-0 bg-transparent py-0 pl-2 pr-1.5 text-[12px] font-medium text-inherit shadow-none transition-colors hover:bg-hover/60"
         onClick={onToggle}
-        title={`${persona.handle} · ${persona.roleLabel} (${formatPersonaAuthBadge(persona)})`}
+        title={`${[persona.handle, persona.roleLabel].filter(Boolean).join(' · ')} (${formatPersonaAuthBadge(persona)})`}
       >
         <span
           className={cn(

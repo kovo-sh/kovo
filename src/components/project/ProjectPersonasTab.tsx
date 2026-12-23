@@ -310,9 +310,11 @@ export function ProjectPersonasTab({ data, assets, personaTests, onTestPersona, 
                       <strong className="min-w-0 max-w-full truncate font-mono text-[12px] font-semibold" title={persona.handle}>
                         {persona.handle}
                       </strong>
-                      <Badge variant="accent" className="max-w-[min(40ch,100%)]" title={persona.roleLabel}>
-                        <span className="min-w-0 truncate">{persona.roleLabel}</span>
-                      </Badge>
+                      {persona.roleLabel && (
+                        <Badge variant="accent" className="max-w-[min(40ch,100%)]" title={persona.roleLabel}>
+                          <span className="min-w-0 truncate">{persona.roleLabel}</span>
+                        </Badge>
+                      )}
                       {access && (
                         <Badge
                           variant={access.typed ? 'neutral' : 'warn'}
@@ -540,9 +542,11 @@ export function ProjectPersonasTab({ data, assets, personaTests, onTestPersona, 
                   Remove <strong className="font-semibold text-fg">{personaToDelete.handle}</strong> and its saved credential from this project. This cannot be undone.
                 </DialogDescription>
                 <div className="flex flex-col gap-2 rounded-lg border border-line bg-sunk px-3 py-2.5">
-                  <div className="line-clamp-2 text-[13px] font-medium text-fg">
-                    {personaToDelete.roleLabel}
-                  </div>
+                  {personaToDelete.roleLabel && (
+                    <div className="line-clamp-2 text-[13px] font-medium text-fg">
+                      {personaToDelete.roleLabel}
+                    </div>
+                  )}
                   <div className="flex flex-wrap items-center gap-1.5 tabular-nums">
                     <Badge variant="neutral" className="bg-panel">
                       {formatPersonaAuthBadge(personaToDelete)}

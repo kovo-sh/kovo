@@ -102,6 +102,8 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S2-35 [core] Use `data.message` for unlisted cases. «Use `data.message` for any case not listed here.»
 - S2-36 [core] What the user will see during setup. «at most one admin dialog (Windows only)»
 - S2-37 [core] Relay the reused-sandbox notice. «`data.runtimeNotice`» «`~/.colima`»
+- S2-43 [core] The one-time sandbox script on Linux: relay it verbatim, never run it, then continue setup. «One-time sandbox script (Linux without KVM access).» «Never run that line yourself»
+- S2-44 [ref:troubleshooting] Who runs the sandbox script, and what to do after. «they pass the line on to someone who is» «run `kovo setup --json` as the same account as before (never with `sudo`)»
 - S2-38 [ref:troubleshooting] What each setup step does. «`preflight`: checks the OS, disk space and virtualization support.» «boots a Colima VM (profile `kovo`)»
 - S2-39 [ref:troubleshooting] Linux without KVM falls back to Docker; switch runtimes on purpose. «`kovo setup --runtime native --json`» «`kovo setup --runtime vm --json`»
 - S2-40 [ref:troubleshooting] The default model. «`deepseek/deepseek-v4.1-flash-1017`»
@@ -142,7 +144,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S4-19 [ref:lab-file] Seed the test data and accounts in the lab. «so seed the test data and test accounts there»
 - S4-20 [core] Relay vendor questions; never pick test mode. «`data.vendorQuestions`» «Never pick test mode for the user»
 - S4-21 [core] When the app has sign-in, read the test-accounts page before writing the seed. «When the app has sign-in, also read the test-accounts page»
-- S4-23 [ref:lab-file] The app's own public URL: a stand-in for the first boot, then `data.origin`. «replace it in the lab file with `data.origin` and boot once more»
+- S4-23 [ref:lab-file] The app's own public URL: ask for the lab origin before the first boot and set it in one pass. «kovo lab boot --plan --service web --port 3000 --json» «Set every such variable to its `data.origin`»
 
 ## External services (reference)
 

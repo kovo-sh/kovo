@@ -561,7 +561,7 @@ export function ScopeCard({
                   checked={draft.approvedPersonaIds.includes(p.id)}
                   onChange={e => togglePersona(p.id, e.target.checked)}
                 />
-                <b className="font-medium text-fg">{p.handle}</b> · {p.roleLabel}
+                <b className="font-medium text-fg">{p.handle}</b>{p.roleLabel && ` · ${p.roleLabel}`}
               </label>
             ))}
           </div>

@@ -143,7 +143,7 @@ With --json, the envelope holds only what comes next; add --full for every step'
   lab: {
     subcommands: {
       boot: {
-        options: { json: bool, repo: str, 'compose-file': str, service: str, port: str },
+        options: { json: bool, repo: str, 'compose-file': str, service: str, port: str, plan: bool },
         run: (ctx, flags, _positionals, overrides) => cmdLabBoot(ctx, flags, overrides.setup),
       },
       down: {
@@ -157,6 +157,7 @@ With --json, the envelope holds only what comes next; add --full for every step'
     },
     help: `Usage:
   kovo lab boot [--json] [--repo <path>] [--compose-file <path>] [--service <name> --port <n>]
+  kovo lab boot --plan --service <name> --port <n> [--json] [--repo <path>]
   kovo lab down [--purge] [--json] [--repo <path>]
   kovo lab vendor <name> --use fake|test|off [--json] [--repo <path>]
 
@@ -165,6 +166,8 @@ privileged/host-namespace services, added capabilities, devices, the Docker sock
 the repo and ports published beyond 127.0.0.1; then start it in Kovo's sandbox, connect Kovo to it and
 copy the code to Kovo. --service/--port choose the entry when several services publish ports.
 Reports which line to change, or lab health and log tails when a service fails.
+--plan starts nothing: it prints the address Kovo will open the app at (data.origin), known before the first boot and
+before the lab file exists, so the app's own public URL variables can be set in one pass.
 down: stop the lab and remove its containers, network and volumes. --purge also deletes the keys of the Clerk
 development app Kovo created for the lab (a plain down keeps them for the next boot).
 vendor: record the user's choice for a vendor in .kovo/lab.json vendors: Kovo's fake, the vendor's test mode
@@ -301,7 +304,7 @@ Common options: --url <url>, --token <hex>, --dir <path>`,
         run: (ctx, flags, positionals, overrides) => cmdPersonaAdd(ctx, flags, positionals, overrides.personaIo),
       },
       remove: { options: { ...DIR, ...CONN, project: str, json: bool }, run: cmdPersonaRemove },
-      test: { options: { ...DIR, ...CONN, project: str, origin: str, 'verify-path': str, json: bool }, run: cmdPersonaTest },
+      test: { options: { ...DIR, ...CONN, project: str, origin: str, 'verify-path': str, json: bool }, run: cmdPersonaTest, positionals: Infinity },
       subscribe: {
         options: {
           ...DIR, ...CONN, project: str, price: str, 'checkout-path': str, 'trial-days': str, email: str, json: bool,
@@ -317,7 +320,7 @@ Common options: --url <url>, --token <hex>, --dir <path>`,
   kovo persona add --handle <h> --kind cookie|bearer (--secret-prompt | --secret-stdin) [options]
   kovo persona add --handle <h> --kind header --header-name <name> (--secret-prompt | --secret-stdin) [options]
   kovo persona add --handle <h> --storage-state <file> [options]
-  kovo persona test <handle|id> [--verify-path <path>] [--origin <url>] [--json]
+  kovo persona test <handle|id>... [--verify-path <path>] [--origin <url>] [--json]
   kovo persona remove <handle|id> [--json]
   kovo persona subscribe <handle|id> --price <price id> [--customer-metadata k=v] [--subscription-metadata k=v]
       [--trial-days <n>] [--json]
@@ -344,7 +347,7 @@ Options:
   --adapter <a>         browser_session (fill the sign-in form, default) or json (POST a JSON login API)
   --header-name <name>  Header that carries the secret (--kind header)
   --tenant <ref>        Tenant, organization or workspace the account belongs to
-  --role <label>        Role label (default: the handle)
+  --role <label>        Role label (default: the --privilege value, else empty)
   --privilege <p>       viewer|member|editor|admin|owner
   --origin <url>        Origins the account may sign in to (add: repeatable, default every project origin; test: one)
   --verify-path <path>  A page only signed-in users can open (add: checked by every later test; test: this time)

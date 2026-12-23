@@ -401,8 +401,9 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
     }
     // A Clerk test address: Kovo's sign-in answers its email-code step with Clerk's fixed development code.
     const email = flags['create-in-clerk'] ? clerkTestAddress(flags.email) : flags.email
+    const roleLabel = flags.role ?? flags.privilege ?? ''
     const base = {
-      requestId: randomUUID(), projectId: project.projectId, handle: flags.handle, roleLabel: flags.role ?? flags.handle,
+      requestId: randomUUID(), projectId: project.projectId, handle: flags.handle, roleLabel,
       tenantRef: flags.tenant ?? null, privilege: flags.privilege ?? null, originAllowlist: origins, canaryMarkers: [],
     }
     const verifyPath = flags['verify-path'] === undefined ? {} : { verifyPath: flags['verify-path'] }
@@ -447,7 +448,8 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
     const persona = await findPersona(ctx, conn, project, created.id)
     const test = `kovo persona test ${persona.handle} --project ${project.projectId}`
     const clerkUser = clerk.kind === 'clerk' && flags['create-in-clerk'] ? clerkUserNote(clerk, email) : ''
-    return emit('ok', `Added persona ${describe(persona)} to project ${project.projectId}.${clerkUser} Check that it signs in: ${test}`,
+    const noRole = roleLabel.trim() === '' ? ' It has no role label: --privilege or --role sets one.' : ''
+    return emit('ok', `Added persona ${describe(persona)} to project ${project.projectId}.${noRole}${clerkUser} Check that it signs in: ${test}`,
       { projectId: project.projectId, persona }, [{ text: 'Check that the persona signs in', command: test }])
   })
 }

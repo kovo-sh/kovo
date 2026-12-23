@@ -12,10 +12,10 @@ import {
   personaCanaryMarkers,
   personaHandle,
   personaPrivilegeSchema,
+  personaRoleLabelSchema,
   personaPlatformScopeSchema,
   personaTenantRefSchema,
   scopedAssetOrigin,
-  shortText,
 } from './domain.ts'
 
 const MAX_STORAGE_STATE_JSON_CHARS = 2 * 1024 * 1024
@@ -57,7 +57,7 @@ export const createBrowserSessionPersonaSchema = z.object({
   requestId: id,
   projectId: id,
   handle: personaHandle,
-  roleLabel: shortText,
+  roleLabel: personaRoleLabelSchema,
   tenantRef: personaTenantRefSchema,
   parentTenantRef: personaTenantRefSchema,
   platformScope: personaPlatformScopeSchema,
@@ -85,7 +85,7 @@ export const updateBrowserSessionPersonaSchema = z.object({
   requestId: id,
   projectId: id,
   personaId: id,
-  roleLabel: shortText,
+  roleLabel: personaRoleLabelSchema,
   tenantRef: personaTenantRefSchema,
   parentTenantRef: personaTenantRefSchema,
   platformScope: personaPlatformScopeSchema,

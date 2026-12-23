@@ -70,6 +70,24 @@ the user says it is done, run `kovo setup --json` again.
 
 `kovo setup --json --full` (or `kovo status --json --full`) adds every step's record and details; you rarely need it.
 
+## The one-time sandbox script (Linux)
+
+When the account running Kovo cannot use KVM and Kovo has to install rootless Docker, some system settings may need
+admin rights. Kovo never uses `sudo` itself: it writes the changes to `~/.kovo/run/enable-sandbox.sh` and setup returns
+`needs_human`. `data.message` says what is missing, and `remediation[].message` holds the exact line to run.
+
+1. Relay both texts word for word, with the full path. Never run the script for the user, even if `sudo` would work
+   without a password, and do not edit it. They can read it first: `cat ~/.kovo/run/enable-sandbox.sh`.
+2. If the user is not an admin on this computer, they pass the line on to someone who is. That person runs it in their
+   own terminal on the same computer; the path in it is absolute, so it works from any admin account.
+3. When the user says it is done, run `kovo setup --json` as the same account as before (never with `sudo`). It picks up
+   at the `runtime` step. If it asks for the script again, something is still missing or the script failed: relay the
+   new text and ask what the script printed.
+
+When the text starts with "Quickest:", there is another way that skips the script: an admin gives the account access to
+KVM. After the steps in the text (they include a new login), run `kovo setup --runtime vm --json`. The user needs only
+one of the two; after the script, run plain `kovo setup --json`, not the `--runtime vm` command.
+
 ## After a restart
 
 After a restart, Kovo's sandbox engine, server and the app's lab are stopped even though earlier steps are done.
