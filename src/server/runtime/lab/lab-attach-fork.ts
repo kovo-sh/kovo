@@ -390,7 +390,10 @@ export class LabAttachForkRouter {
     origin: string,
     signal: AbortSignal,
   ): Promise<AttachForkTemplate> {
-    const raw = await this.#run(['inspect', '--type', 'container', '--format', '{{json .}}', id], signal)
+    const raw = await this.#run(
+      ['inspect', '--type', 'container', '--format', '{{json .}}', id],
+      signal,
+    )
     const doc = asRecord(JSON.parse(raw.trim()) as unknown)
     const config = asRecord(doc.Config)
     const settings = asRecord(doc.NetworkSettings)

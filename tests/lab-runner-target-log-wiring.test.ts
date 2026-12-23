@@ -118,7 +118,8 @@ describe('discoverTargetLogFacts + reader: a lab target registers its DB secrets
         calls.push([...argv])
         if (argv.join(' ') === 'inspect --type container --format {{json .Config.Env}} db')
           return JSON.stringify([`POSTGRES_PASSWORD=${PG_PASSWORD}`, `APP_SECRET=${ENV_SECRET}`])
-        if (argv.join(' ') === 'inspect --type container --format {{json .Config.Env}} web') return 'null'
+        if (argv.join(' ') === 'inspect --type container --format {{json .Config.Env}} web')
+          return 'null'
         throw new Error(`unexpected argv ${argv.join(' ')}`)
       },
     }

@@ -241,7 +241,11 @@ async function inspectDoc(
   container: string,
   signal: AbortSignal,
 ): Promise<Record<string, unknown>> {
-  const raw = await runAdmitted(exec, ['inspect', '--type', 'container', '--format', '{{json .}}', container], signal)
+  const raw = await runAdmitted(
+    exec,
+    ['inspect', '--type', 'container', '--format', '{{json .}}', container],
+    signal,
+  )
   return asRecord(JSON.parse(raw.trim()) as unknown)
 }
 
@@ -691,7 +695,14 @@ export async function startForkIngressRelay(
 ): Promise<{ readonly container: string }> {
   const { runId, signal, port } = input
   const raw = await io.docker(
-    ['inspect', '--type', 'container', '--format', '{{json .NetworkSettings.Networks}}', input.target],
+    [
+      'inspect',
+      '--type',
+      'container',
+      '--format',
+      '{{json .NetworkSettings.Networks}}',
+      input.target,
+    ],
     signal,
   )
   const ep = endpointOn(JSON.parse(raw.trim()) as unknown, input.forkNetwork, input.target)

@@ -99,7 +99,13 @@ async function inspectMember(
   | { readonly kind: 'uninspectable'; readonly detail: string }
 > {
   try {
-    const doc = asRecord(await inspectJson(exec, ['inspect', '--type', 'container', '--format', '{{json .}}', id], signal))
+    const doc = asRecord(
+      await inspectJson(
+        exec,
+        ['inspect', '--type', 'container', '--format', '{{json .}}', id],
+        signal,
+      ),
+    )
     return asString(doc.Id) === id
       ? { kind: 'inspected', doc }
       : { kind: 'uninspectable', detail: `inspect answered id ${JSON.stringify(doc.Id)}` }

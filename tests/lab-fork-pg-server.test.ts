@@ -996,7 +996,10 @@ test("admitIsolatedFork fails closed when the engine cannot attest every running
       /no attested source/,
       inspected(Id => ({ Id, Mounts: [{ Type: 'bind', Destination: '/x' }] })),
     ],
-    [/answered \d+ containers otherwise/, argv => (argv[0] === 'inspect' && !argv.includes('--format') ? '[]' : undefined)],
+    [
+      /answered \d+ containers otherwise/,
+      argv => (argv[0] === 'inspect' && !argv.includes('--format') ? '[]' : undefined),
+    ],
   ]
   for (const [detail, answer] of answers) {
     const warned: string[] = []

@@ -183,7 +183,11 @@ export async function dsnAliasAnchors(
   const format = '[{{json .Id}},{{json .NetworkSettings.Networks}}]'
   let neighbours: { readonly id: string; readonly endpoints: readonly NetworkEndpoint[] }[]
   try {
-    const out = await run(exec, ['inspect', '--type', 'container', '--format', format, ...ids], signal)
+    const out = await run(
+      exec,
+      ['inspect', '--type', 'container', '--format', format, ...ids],
+      signal,
+    )
     neighbours = out
       .split('\n')
       .filter(line => line.trim().length > 0)

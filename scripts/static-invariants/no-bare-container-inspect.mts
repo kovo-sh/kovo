@@ -13,7 +13,12 @@ import type { RepoInvariant } from '../check-repo-invariants.mts'
 const DIR = 'src/server/runtime/lab'
 /** The argv grammar itself: its rows map a verb to its grammar and launch nothing. */
 const GRAMMAR = `${DIR}/sandbox-rule.ts`
-const TYPED_GROUPS: ReadonlySet<string | null> = new Set(['network', 'volume', 'image', 'container'])
+const TYPED_GROUPS: ReadonlySet<string | null> = new Set([
+  'network',
+  'volume',
+  'image',
+  'container',
+])
 
 function isBareInspect(array: ts.ArrayLiteralExpression): boolean {
   const words = array.elements.map(e => (ts.isStringLiteralLike(e) ? e.text : null))

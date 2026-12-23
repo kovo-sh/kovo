@@ -31,7 +31,13 @@ const b64 = (text: string): string => Buffer.from(text).toString('base64')
 
 /** Docker fake: `app-a` is THIS test process (a real cgroup-v2 member), `stopped` has no init pid. */
 const docker: DockerRunner = async args => {
-  assert.deepEqual(args.slice(0, -1), ['inspect', '--type', 'container', '--format', '{{.State.Pid}}'])
+  assert.deepEqual(args.slice(0, -1), [
+    'inspect',
+    '--type',
+    'container',
+    '--format',
+    '{{.State.Pid}}',
+  ])
   return args.at(-1) === 'app-a' ? `${process.pid}\n` : '0\n'
 }
 

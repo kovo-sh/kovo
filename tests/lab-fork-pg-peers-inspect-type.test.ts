@@ -156,7 +156,9 @@ test('the database anchor reads container facts through a typed inspect', async 
 test('a vanished peer is skipped after one fresh listing without it', async t => {
   const s = await stack(t)
   const relist = relisting({ [idOf(LIVE.container)]: { Name: LIVE.container } })
-  const attested = await s.attest(argv => (inspects(RELAY_ID)(argv) ? noSuch(RELAY_ID) : relist(argv)))
+  const attested = await s.attest(argv =>
+    inspects(RELAY_ID)(argv) ? noSuch(RELAY_ID) : relist(argv),
+  )
   assert.deepEqual(attested, { bridgeable: [], unreachable: [] })
   assert.equal(s.calls.filter(listsLiveNet).length, 2)
 })

@@ -318,7 +318,14 @@ async function labProxyNetworks(
 ): Promise<{ kind: 'resolved'; networks: string[] } | { kind: 'failed'; detail: string }> {
   try {
     const raw = await docker(
-      ['inspect', '--type', 'container', '--format', '{{json .NetworkSettings.Networks}}', proxyContainer],
+      [
+        'inspect',
+        '--type',
+        'container',
+        '--format',
+        '{{json .NetworkSettings.Networks}}',
+        proxyContainer,
+      ],
       AbortSignal.timeout(LAB_EGRESS_ATTEST_TIMEOUT_MS),
     )
     const networks: unknown = JSON.parse(raw.trim() || 'null')
