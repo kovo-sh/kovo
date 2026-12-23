@@ -135,7 +135,12 @@ const PINS: readonly Pin[] = [
   {
     id: 'stored-read-sealed-after-view-carries-nonce-tp',
     side: 'tp',
-    request: stored([twinRow, writeRow, viewRow, ['asset-load', view('viewer', `/static/a.js?v=${SINK_NONCE}`)]]),
+    request: stored([
+      twinRow,
+      writeRow,
+      viewRow,
+      ['asset-load', view('viewer', `/static/a.js?v=${SINK_NONCE}`)],
+    ]),
     expected: { confirmed: true },
   },
   {
@@ -165,7 +170,12 @@ const PINS: readonly Pin[] = [
   {
     id: 'stored-prior-read-carries-nonce-fp',
     side: 'fp',
-    request: stored([twinRow, writeRow, ['pre-read', view('viewer', `${PAGE}?q=${SINK_NONCE}`)], viewRow]),
+    request: stored([
+      twinRow,
+      writeRow,
+      ['pre-read', view('viewer', `${PAGE}?q=${SINK_NONCE}`)],
+      viewRow,
+    ]),
     expected: OFF_PROBE,
   },
 ]
