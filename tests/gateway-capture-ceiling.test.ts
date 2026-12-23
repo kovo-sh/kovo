@@ -62,3 +62,22 @@ test('a response past 4 MiB still settles bodyTruncated at exactly the ceiling (
   assert.equal(res.bodyBytes, 4 * MIB)
   assert.equal(res.rawBytes.length, 4 * MIB)
 })
+
+test('a body past the ceiling is delivered whole beside its cut capture only when asked for and within the limit', async t => {
+  const size = 5 * MIB
+  const port = await servesBytes(t, size)
+  const read = (wholeBodyMaxBytes: number) =>
+    egressRawHttp1(new URL(`http://capture.local:${port}/blob`), LO, {
+      readBody: true,
+      wholeBodyMaxBytes,
+      signal: AbortSignal.timeout(10_000),
+    })
+  const whole = await read(6 * MIB)
+  assert.equal(whole.wholeBytes?.byteLength, size)
+  assert.deepEqual([whole.bodyTruncated, whole.rawBytes.length], [true, 4 * MIB])
+  // Past the limit too: no whole body, never a longer prefix passed off as one.
+  const past = await read(size - 1)
+  assert.equal(past.wholeBytes, undefined)
+  assert.deepEqual([past.bodyTruncated, past.rawBytes.length], [true, 4 * MIB])
+  assert.equal((await fetchDefaultCap(port)).wholeBytes, undefined)
+})

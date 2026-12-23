@@ -52,6 +52,7 @@ const persona = (handle, n, loginConfig) => ({
   loginConfig,
   canaryMarkers: [],
   createdAt: n,
+  signInCheck: { outcome: 'ok', path: '/', checkedAt: 1, accountKeys: [] },
 })
 
 /** The Kovo server: stores entitlements, and hands `payPersonaCheckout` to the test. */

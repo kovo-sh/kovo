@@ -195,6 +195,8 @@ export function createProjectPersona(
         platformScope: input.platformScope ?? false,
         privilege: input.privilege ?? null,
         entitlement: null,
+        verifyPath: input.verifyPath || null,
+        signInCheck: null,
         originAllowlist: dedupedAllowlist,
         authKind: input.authKind,
         headerName: input.authKind === 'header' ? (input.headerName ?? 'X-Api-Key') : null,
@@ -383,6 +385,8 @@ export function updateProjectPersona(storage: Store, input: z.output<typeof upda
         originAllowlist: dedupedAllowlist,
         authKind: input.authKind,
         headerName: input.authKind === 'header' ? (input.headerName ?? 'X-Api-Key') : null,
+        ...(input.authKind === 'login' ? { verifyPath: null } : {}),
+        signInCheck: null, // like the cached session below: an edited account has not signed in yet
         loginConfig: storedLoginConfig,
         credentialId: nextCredentialId,
         canaryMarkers,

@@ -8,20 +8,27 @@ import { createHash } from 'node:crypto'
  *   the Stripe price and subscription status, their ids, and whether the app accepted the webhooks about it
  * @typedef {{ id: string, handle: string, roleLabel: string, tenantRef: string | null, privilege: string | null,
  *   entitlement: PersonaEntitlement | null, authKind: string, adapter: string | null, originAllowlist: string[],
- *   accountKey: string | null }} PersonaView
+ *   accountKey: string | null, signIn: PersonaSignIn }} PersonaView
  *   `adapter` is the stored login adapter (`browser_session`, `json`, `imported`), null for cookie/bearer/header;
  *   `accountKey` is a SHA-256 digest of the account the persona signs in as (its stored sign-in email), null when the
  *   server holds no sign-in identity for it (cookie, bearer, header and captured-session personas)
- * @typedef {{ duplicates: string[][], unconfirmed: string[] }} PersonaAccounts `duplicates`: handles that sign in as
- *   one account (counted once); `unconfirmed`: handles Kovo cannot tell apart from the others (no sign-in identity)
+ * @typedef {{ state: 'untested' } | { state: 'working', path: string, accountKeys: string[] }
+ *   | { state: 'failing', outcome: string, path: string }} PersonaSignIn the last `kovo persona test` the server
+ *   recorded since the persona was added or edited; `accountKeys` are digests of who it signed in as
+ *   (`credential:…`: the credential sent, `user:…`: the user id the checked path answered)
+ * @typedef {{ handle: string, state: 'untested' | 'failing', outcome: string | null, command: string }} NotWorking
+ * @typedef {{ duplicates: string[][], unconfirmed: string[], notWorking: NotWorking[] }} PersonaAccounts `duplicates`:
+ *   handles that sign in as one account (counted once); `unconfirmed`: handles Kovo cannot tell apart from the others
+ *   (no sign-in identity); `notWorking`: handles not counted because their last sign-in check is missing or not `ok`,
+ *   each with the command that checks it
  * @typedef {{ kind: 'resolved', personas: PersonaView[] } | { kind: 'unknown', refs: string[] }} PersonaResolution
  * @typedef {'cross_tenant' | 'privilege' | 'entitlement'} PersonaPair
  * @typedef {{ kind: 'covered', pairs: PersonaPair[], notApplicable: PersonaPair[], accounts: PersonaAccounts,
  *     hint: string }
  *   | { kind: 'thin', pairs: PersonaPair[], missing: PersonaPair[], accounts: PersonaAccounts, hint: string }
  * } PersonaCoverage `covered`: `notApplicable` lists the pairs the set shows the app has no use for (`cross_tenant`
- *   when every account shares one tenant and roles cover `privilege`); `hint` says that and any duplicate or
- *   unconfirmed accounts ('' when there is nothing to say)
+ *   when every account shares one tenant and roles cover `privilege`); `hint` says that and any duplicate, unconfirmed
+ *   or not working accounts ('' when there is nothing to say)
  * @typedef {{ kind: 'planned', approvedIds: string[], tier: 0 | 1 | 2 | 3 | undefined,
  *     summary: { approved: string[], available: PersonaView[], coverage: PersonaCoverage } }
  *   | { kind: 'usage', message: string, hint: string }} ScanPersonaPlan
@@ -43,7 +50,16 @@ export function personaView(p) {
     adapter: typeof p?.loginConfig?.adapter === 'string' ? p.loginConfig.adapter : null,
     originAllowlist: Array.isArray(p?.originAllowlist) ? p.originAllowlist.map(String) : [],
     accountKey: accountKey(p),
+    signIn: signInOf(p?.signInCheck),
   }
+}
+
+/** The recorded sign-in check (`PersonaSignInCheck`), or `untested`. @param {any} check @returns {PersonaSignIn} */
+function signInOf(check) {
+  if (typeof check?.outcome !== 'string') return { state: 'untested' }
+  const path = String(check.path ?? '/')
+  if (check.outcome !== 'ok') return { state: 'failing', outcome: check.outcome, path }
+  return { state: 'working', path, accountKeys: Array.isArray(check.accountKeys) ? check.accountKeys.map(String) : [] }
 }
 
 /** Digest of the stored sign-in email of a login persona (exact, as the server stores it), else null. @param {any} p */
@@ -102,21 +118,12 @@ function billingOf({ entitlement }) {
 }
 
 /**
- * The comparison pairs a persona set covers, from the attested `tenantRef` and `privilege` fields (the topology
- * the lab seeding reports) and the recorded `entitlement` only: `cross_tenant` = two personas with different tenants;
- * `privilege` = two personas in one
- * tenant with different privileges. A persona without a tenant joins no pair, and one without a privilege joins no
- * privilege pair. `privilege` counts as missing only when the set itself shows roles (two different privileges) and
- * no tenant holds two of them. Two roles in one tenant with no second tenant is a single-tenant app with roles: it
- * covers `privilege`, and `cross_tenant` is not applicable. `entitlement` = one paid and one free account, in one tenant
- * (which, like two roles, makes a single-tenant set covered) or in two (an app that bills whole tenants has no other
- * pair); it counts as missing only when the set shows a paid account and no free one. Advisory: it never blocks a scan.
- * @param {PersonaView[]} personas @returns {PersonaCoverage}
+ * The pairs a set of distinct accounts forms, and the ones it shows are missing ({@link personaCoverage}).
+ * @param {PersonaView[]} accounts
+ * @returns {{ pairs: PersonaPair[], missing: PersonaPair[], singleTenant: boolean }}
  */
-export function personaCoverage(personas) {
-  const accounts = distinctAccounts(personas)
-  const counted = personas.filter(p => !accounts.repeats.has(p.id))
-  const attributed = counted.filter(p => p.tenantRef !== null)
+function pairsOf(accounts) {
+  const attributed = accounts.filter(p => p.tenantRef !== null)
   let crossTenant = false
   let privilege = false
   let plansInTenant = false
@@ -131,55 +138,125 @@ export function personaCoverage(personas) {
       if (plans.includes('paid') && plans.includes('free')) plansInTenant = true
     }
   })
-  const hasRoles = new Set(counted.map(p => p.privilege).filter(p => p !== null)).size > 1
-  const billing = new Set(counted.map(billingOf))
+  const hasRoles = new Set(accounts.map(p => p.privilege).filter(p => p !== null)).size > 1
+  const billing = new Set(accounts.map(billingOf))
   const hasPaid = billing.has('paid')
   const entitlement = hasPaid && billing.has('free')
-  /** @type {PersonaPair[]} */
-  const pairs = [
-    ...(crossTenant ? ['cross_tenant'] : []), ...(privilege ? ['privilege'] : []), ...(entitlement ? ['entitlement'] : []),
-  ]
-  /** @type {PersonaPair[]} */
-  const missing = [
-    ...(crossTenant || privilege || plansInTenant ? [] : ['cross_tenant']),
-    ...(hasRoles && !privilege ? ['privilege'] : []),
-    ...(hasPaid && !entitlement ? ['entitlement'] : []),
-  ]
-  const singleTenant = !crossTenant && (privilege || plansInTenant)
-  const { duplicates, unconfirmed, note } = accounts
-  const said = notes => notes.filter(Boolean).join(' ')
-  if (!missing.length) {
-    return { kind: 'covered', pairs, notApplicable: singleTenant ? ['cross_tenant'] : [], accounts: { duplicates, unconfirmed },
-      hint: said([singleTenant ? SINGLE_TENANT_NOTE : '', note]) }
+  return {
+    pairs: [
+      ...(crossTenant ? ['cross_tenant'] : []), ...(privilege ? ['privilege'] : []), ...(entitlement ? ['entitlement'] : []),
+    ],
+    missing: [
+      ...(crossTenant || privilege || plansInTenant ? [] : ['cross_tenant']),
+      ...(hasRoles && !privilege ? ['privilege'] : []),
+      ...(hasPaid && !entitlement ? ['entitlement'] : []),
+    ],
+    singleTenant: !crossTenant && (privilege || plansInTenant),
   }
-  const hint = personas.length ? said([...missing.map(m => COVERAGE_HINT[m]), note]) : COVERAGE_HINT.empty
-  return { kind: 'thin', pairs, missing, accounts: { duplicates, unconfirmed }, hint }
+}
+
+/** @type {PersonaPair[]} */
+const PAIR_ORDER = ['cross_tenant', 'privilege', 'entitlement']
+
+/**
+ * The comparison pairs a persona set covers, from the attested `tenantRef` and `privilege` fields (the topology
+ * the lab seeding reports) and the recorded `entitlement` only: `cross_tenant` = two personas with different tenants;
+ * `privilege` = two personas in one
+ * tenant with different privileges. A persona without a tenant joins no pair, and one without a privilege joins no
+ * privilege pair. `privilege` counts as missing only when the set itself shows roles (two different privileges) and
+ * no tenant holds two of them. Two roles in one tenant with no second tenant is a single-tenant app with roles: it
+ * covers `privilege`, and `cross_tenant` is not applicable. `entitlement` = one paid and one free account, in one tenant
+ * (which, like two roles, makes a single-tenant set covered) or in two (an app that bills whole tenants has no other
+ * pair); it counts as missing only when the set shows a paid account and no free one. Only accounts whose last sign-in
+ * check was `ok` count: a pair that needs an untested or failing account is missing until that account signs in.
+ * Advisory: it never blocks a scan.
+ * @param {PersonaView[]} personas @param {string | null} [projectId] the project the check commands name
+ * @returns {PersonaCoverage}
+ */
+export function personaCoverage(personas, projectId = null) {
+  const { duplicates, unconfirmed, distinct, note } = distinctAccounts(personas)
+  const notWorking = personas.flatMap(p => notWorkingOf(p, projectId))
+  const accounts = { duplicates, unconfirmed, notWorking }
+  const counted = pairsOf(distinct.filter(p => p.signIn.state === 'working'))
+  // What the set covers once every account signs in: the pairs only a sign-in check, not another account, can add.
+  const full = pairsOf(distinct)
+  const { pairs } = counted
+  const pending = full.pairs.filter(pair => !pairs.includes(pair))
+  const missing = PAIR_ORDER.filter(pair => pending.includes(pair) || full.missing.includes(pair))
+  const said = notes => notes.filter(Boolean).join(' ')
+  const signInNote = notWorking.length
+    ? `Not counted, because the last sign-in check is missing or not ok: ${notWorking.map(p => p.handle).join(', ')}. Run each `
+      + "one's command in accounts.notWorking."
+    : ''
+  if (!missing.length) {
+    return { kind: 'covered', pairs, notApplicable: counted.singleTenant ? ['cross_tenant'] : [], accounts,
+      hint: said([counted.singleTenant ? SINGLE_TENANT_NOTE : '', signInNote, note]) }
+  }
+  const toAdd = missing.filter(pair => full.missing.includes(pair)).map(pair => COVERAGE_HINT[pair])
+  const hint = personas.length ? said([signInNote, ...toAdd, note]) : COVERAGE_HINT.empty
+  return { kind: 'thin', pairs, missing, accounts, hint }
 }
 
 /**
- * Which personas are one account: the same {@link PersonaView} `accountKey` (exact sign-in identity, never a name)
- * is one account however many handles or tenants it is added under; only its first persona counts. A persona with no
- * sign-in identity cannot be told apart, so a set holding one says so instead of claiming distinct accounts.
+ * The entry of a persona coverage does not count (empty when it signs in).
+ * @param {PersonaView} p @param {string | null} projectId @returns {NotWorking[]}
+ */
+function notWorkingOf(p, projectId) {
+  const command = `kovo persona test ${p.handle}${projectId === null ? '' : ` --project ${projectId}`}`
+  switch (p.signIn.state) {
+    case 'working':
+      return []
+    case 'untested':
+      return [{ handle: p.handle, state: 'untested', outcome: null, command }]
+    case 'failing':
+      return [{ handle: p.handle, state: 'failing', outcome: p.signIn.outcome, command }]
+    default:
+      throw new Error(`unexpected sign-in state ${JSON.stringify(p.signIn)}`)
+  }
+}
+
+/** What makes two personas one account, by the key they share. @param {string} key */
+function sharedIdentity(key) {
+  if (key.startsWith('credential:')) return 'the same credential'
+  return key.startsWith('user:') ? 'the same user id on the checked page' : 'one sign-in email'
+}
+
+/**
+ * Which personas are one account: two that share an identity key (the exact sign-in email, the credential Kovo sent or
+ * the user id the checked page answered, never a name) are one account however many handles or tenants it is added
+ * under; only one of them counts, a working one first. A persona with neither a sign-in email nor an attested user id
+ * cannot be told apart, so a set holding one says so instead of claiming distinct accounts.
  * @param {PersonaView[]} personas
- * @returns {{ duplicates: string[][], unconfirmed: string[], repeats: Set<string>, note: string }}
+ * @returns {{ duplicates: string[][], unconfirmed: string[], distinct: PersonaView[], note: string }}
  */
 function distinctAccounts(personas) {
-  const byAccount = new Map()
+  const keysOf = (/** @type {PersonaView} */ p) => [
+    ...(p.accountKey === null ? [] : [`email:${p.accountKey}`]),
+    ...(p.signIn.state === 'working' ? p.signIn.accountKeys : []),
+  ]
+  /** @type {{ members: PersonaView[], keys: Set<string>, shared: Set<string> }[]} */
+  let groups = []
   for (const p of personas) {
-    if (typeof p.accountKey !== 'string') continue
-    byAccount.set(p.accountKey, [...(byAccount.get(p.accountKey) ?? []), p])
+    const keys = keysOf(p)
+    const same = groups.filter(g => keys.some(key => g.keys.has(key)))
+    groups = [...groups.filter(g => !same.includes(g)), {
+      members: [...same.flatMap(g => g.members), p],
+      keys: new Set([...same.flatMap(g => [...g.keys]), ...keys]),
+      shared: new Set([...same.flatMap(g => [...g.shared]), ...keys.filter(key => same.some(g => g.keys.has(key)))]),
+    }]
   }
-  const groups = [...byAccount.values()].filter(group => group.length > 1)
-  const duplicates = groups.map(group => group.map(p => p.handle))
-  const repeats = new Set(groups.flatMap(group => group.slice(1).map(p => p.id)))
-  const unconfirmed = personas.length > 1 ? personas.filter(p => typeof p.accountKey !== 'string').map(p => p.handle) : []
-  const notes = duplicates.map(handles => `${handles.join(' and ')} sign in as the same account (one sign-in email), `
-    + 'so coverage counts them once: add a different user instead.')
+  const repeated = groups.filter(g => g.members.length > 1)
+  const handles = (/** @type {{ members: PersonaView[] }} */ g) => g.members.map(p => p.handle)
+  const counted = new Set(groups.map(g => (g.members.find(p => p.signIn.state === 'working') ?? g.members[0]).id))
+  const identified = (/** @type {PersonaView} */ p) => keysOf(p).some(key => !key.startsWith('credential:'))
+  const unconfirmed = personas.length > 1 ? personas.filter(p => !identified(p)).map(p => p.handle) : []
+  const notes = repeated.map(g => `${handles(g).join(' and ')} sign in as the same account `
+    + `(${[...new Set([...g.shared].map(sharedIdentity))].join(', ')}), so coverage counts them once: add a different user instead.`)
   if (unconfirmed.length) {
     notes.push(`Coverage could not confirm that ${unconfirmed.join(', ')} ${unconfirmed.length > 1 ? 'are' : 'is a'} `
-      + `distinct account${unconfirmed.length > 1 ? 's' : ''} (no sign-in email): make sure each persona is a different user.`)
+      + `distinct account${unconfirmed.length > 1 ? 's' : ''} (no sign-in email or user id): make sure each persona is a different user.`)
   }
-  return { duplicates, unconfirmed, repeats, note: notes.join(' ') }
+  return { duplicates: repeated.map(handles), unconfirmed, distinct: personas.filter(p => counted.has(p.id)), note: notes.join(' ') }
 }
 
 /**
@@ -193,7 +270,7 @@ export function planScanPersonas({ projectId, detail, refs, tier }) {
   const available = personaViews(detail)
   const asTier = /** @type {0 | 1 | 2 | 3 | undefined} */ (tier)
   if (!refs.length) {
-    return { kind: 'planned', approvedIds: [], tier: asTier, summary: { approved: [], available, coverage: personaCoverage([]) } }
+    return { kind: 'planned', approvedIds: [], tier: asTier, summary: { approved: [], available, coverage: personaCoverage([], projectId) } }
   }
   if (projectId === null) {
     return {
@@ -223,6 +300,6 @@ export function planScanPersonas({ projectId, detail, refs, tier }) {
     kind: 'planned',
     approvedIds: resolved.personas.map(p => p.id),
     tier: asTier ?? 2,
-    summary: { approved: resolved.personas.map(p => p.handle), available, coverage: personaCoverage(resolved.personas) },
+    summary: { approved: resolved.personas.map(p => p.handle), available, coverage: personaCoverage(resolved.personas, projectId) },
   }
 }

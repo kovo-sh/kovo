@@ -57,6 +57,7 @@ import { droppedSecureCookieReason } from './lab-secure-cookie.ts'
 import { createAuthWireObserver } from './auth-wire-observer.ts'
 import { captureCustodyManifest } from './observed-custody-manifest.ts'
 import { deriveSignInOperation } from './observed-sign-in-operation.ts'
+import { blockedSignInReason, createSignInBlockRecorder } from './sign-in-blocked-requests.ts'
 import { navigationStatus, observeSignInPage, type SignInStep } from './sign-in-observation.ts'
 
 /** One-time-code input by its HTML autofill token / OTP field name (never by label copy). */
@@ -201,6 +202,7 @@ export async function browserLoginStrategy(
     recordCustody: true,
     onNavigationOrigin: undefined,
   })
+  const blocks = createSignInBlockRecorder()
 
   const otpVisible = async (p: PlaywrightFormPage): Promise<boolean> =>
     (await p.locator(OTP_INPUT).first().count()) > 0
@@ -261,6 +263,7 @@ export async function browserLoginStrategy(
       policy,
       pinnedHosts,
       labVendorUpstreams: vendorRelay.upstreams,
+      onDenied: blocks.onDenied,
     })
     browser = await deps.launchBrowser(pinnedHosts)
     context = await newHardenedBrowserContext(browser, {
@@ -284,6 +287,7 @@ export async function browserLoginStrategy(
 
     page = await context.newPage()
     observer.attach(page)
+    blocks.attach(page)
     const navRes = await page.goto(validatedLoginUrl, {
       waitUntil: 'domcontentloaded',
       timeout: deps.timeoutMs,
@@ -511,8 +515,9 @@ export async function browserLoginStrategy(
       exchanges,
       typed,
       responderOf,
-      secrets: [password, totpSeed, ...Object.values(ext.headers ?? {})],
+      secrets: vendorSecrets,
     })
+    const blockedRequests = blocks.blockedRequests(vendorSecrets)
     const observation = await observeSignInPage(
       page,
       step,
@@ -524,14 +529,19 @@ export async function browserLoginStrategy(
         ssoLink: SSO_HANDOFF_LINK,
       },
       errorResponses,
+      blockedRequests,
     )
+    // A request Kovo itself refused is said first, and never reads as a refusal of the credentials.
+    const blocked = blockedSignInReason(blockedRequests, errorResponses)
+    const lead = blocked === null ? '' : `${blocked} `
     if (error instanceof PersonaAuthError) {
-      throw new PersonaAuthError(error.code, error.message, observation)
+      const code = blocked !== null && error.code === 'INVALID_CREDENTIALS' ? 'AUTH_FAILED' : error.code
+      throw new PersonaAuthError(code, `${lead}${error.message}`, observation)
     }
     const reason = error instanceof Error ? error.message : String(error)
     throw new PersonaAuthError(
       'AUTH_FAILED',
-      `The sign-in browser failed at step ${step} on ${validatedLoginUrl}: ${reason}`,
+      `${lead}The sign-in browser failed at step ${step} on ${validatedLoginUrl}: ${reason}`,
       observation,
     )
   } finally {

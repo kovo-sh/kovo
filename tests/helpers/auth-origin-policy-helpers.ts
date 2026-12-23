@@ -77,6 +77,7 @@ export async function refreshProxy(
       timeoutMs: 20_000,
       resolveHost: p.resolveHost,
       labVendorUpstreams: new Map(),
+      onDenied: undefined,
     },
   )
 }

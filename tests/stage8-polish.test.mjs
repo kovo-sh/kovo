@@ -35,6 +35,7 @@ const stored = (
     authKind,
     loginConfig: authKind === 'login' ? { adapter: 'browser_session', email } : null,
     originAllowlist: ['http://app-a-web:3000'],
+    signInCheck: { outcome: 'ok', path: '/account', checkedAt: 1, accountKeys: [] },
   })
 
 test('roles but no tenants: an admin and a member in one tenant cover privilege, cross-tenant not applicable', () => {
@@ -45,7 +46,7 @@ test('roles but no tenants: an admin and a member in one tenant cover privilege,
   assert.equal(coverage.kind, 'covered')
   assert.deepEqual(coverage.pairs, ['privilege'])
   assert.deepEqual(coverage.notApplicable, ['cross_tenant'])
-  assert.deepEqual(coverage.accounts, { duplicates: [], unconfirmed: [] })
+  assert.deepEqual(coverage.accounts, { duplicates: [], unconfirmed: [], notWorking: [] })
   assert.match(coverage.hint, /not applicable: every account is in one tenant/)
   assert.doesNotMatch(coverage.hint, /its own --tenant/, 'never the opposite of the guide')
 })
@@ -69,7 +70,7 @@ test('one sign-in account under two handles or tenants is a duplicate and counts
   const coverage = personaCoverage(twice)
   assert.equal(coverage.kind, 'thin', 'the second handle adds no tenant')
   assert.deepEqual(coverage.missing, ['cross_tenant'])
-  assert.deepEqual(coverage.accounts, { duplicates: [['alice', 'alice2']], unconfirmed: [] })
+  assert.deepEqual(coverage.accounts, { duplicates: [['alice', 'alice2']], unconfirmed: [], notWorking: [] })
   assert.match(coverage.hint, /alice and alice2 sign in as the same account/)
   const sameRole = personaCoverage([
     stored('ada', 'app', 'admin'),
@@ -82,7 +83,7 @@ test('one sign-in account under two handles or tenants is a duplicate and counts
     stored('bob', 'org-b', 'member'),
   ])
   assert.equal(distinct.kind, 'covered')
-  assert.deepEqual(distinct.accounts, { duplicates: [], unconfirmed: [] })
+  assert.deepEqual(distinct.accounts, { duplicates: [], unconfirmed: [], notWorking: [] })
   assert.equal(distinct.hint, '')
 })
 
@@ -93,7 +94,7 @@ test('accounts without a sign-in identity are reported unconfirmed, never assume
     stored('carol', 'org-c', 'member', { authKind: 'bearer' }),
   ])
   assert.equal(coverage.kind, 'covered')
-  assert.deepEqual(coverage.accounts, { duplicates: [], unconfirmed: ['bob', 'carol'] })
+  assert.deepEqual(coverage.accounts, { duplicates: [], unconfirmed: ['bob', 'carol'], notWorking: [] })
   assert.match(coverage.hint, /could not confirm that bob, carol are distinct accounts/)
   assert.equal(
     personaCoverage([stored('bob', 'org-b', null, { authKind: 'cookie' })]).accounts.unconfirmed

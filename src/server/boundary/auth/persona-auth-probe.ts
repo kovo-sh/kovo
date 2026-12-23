@@ -1,11 +1,16 @@
 /**
  * Persona sign-in probe (`testPersonaAuth`): replays one persona's custody against an allowlisted origin through the
  * request broker, follows at most one same-origin non-login redirect, and diffs the authenticated response against an
- * anonymous one so identical public shells are reported `inconclusive` instead of a false-green sign-in.
+ * anonymous one so identical public shells are reported `inconclusive` instead of a false-green sign-in. Every verdict is
+ * recorded on the persona (`PersonaSignInCheck`): account coverage counts only accounts whose last check was `ok`.
  */
+import { createHash } from 'node:crypto'
 import { isLocalLabEnvEnabled } from '../../../domain.ts'
 import type { PersonaAuthTestOutcome } from '../../../domain.ts'
-import type { RequestBroker } from '../transport/broker.ts'
+import type { BrokerExchangeResult, RequestBroker } from '../transport/broker.ts'
+import { readCompleteBrokerBody } from '../transport/broker-captured-body.ts'
+import { readRecord } from '../transport/persona-self-principal.ts'
+import { recordPersonaSignInCheck, storedVerifyPathOf } from '../custody/persona-sign-in-check.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import {
   describeLoginAdapter,
@@ -62,12 +67,14 @@ function recordedLoginUrl(
   return recorded.size === 1 ? [...recorded][0] : undefined
 }
 
-export async function testPersonaAuth(
-  storage: Store,
-  broker: RequestBroker,
-  input: { projectId: string; personaId: string; origin?: string; path?: string },
-  personaAuth?: PersonaAuthManager,
-): Promise<{
+interface PersonaAuthTestInput {
+  projectId: string
+  personaId: string
+  origin?: string
+  path?: string
+}
+
+interface PersonaAuthTestResult {
   ok: boolean
   outcome: PersonaAuthTestOutcome
   origin: string
@@ -77,7 +84,67 @@ export async function testPersonaAuth(
   authHint: string
   /** What the browser sign-in saw when it failed (step, page, status, rendered inputs); null otherwise. */
   signIn: SignInObservation | null
-}> {
+}
+
+/** Any pre-redaction capture of the broker (`BrokerHttpRequest.onRawResponse`), as far as identity reading needs it. */
+type RawCheckBody = { readonly body: string; readonly bodyTruncated: boolean }
+
+/**
+ * Digests of who a check signed in as: the credential the broker sent, and the top-level `id` of the JSON record the
+ * checked path answered (read pre-redaction, so a scrubbed value never makes two users look alike). The id only
+ * compares between accounts checked on the same address, where one id is one user.
+ */
+function accountKeysOf(
+  address: string,
+  exchange: BrokerExchangeResult,
+  raw: RawCheckBody | null,
+): string[] {
+  const credential = exchange.principalCredentialFingerprint
+  const body = raw === null ? null : readCompleteBrokerBody(raw)
+  const record = body?.kind === 'complete' ? readRecord(body.text, exchange.mediaType) : null
+  return [
+    ...(credential !== undefined && credential !== 'anon' ? [`credential:${credential}`] : []),
+    ...(record !== null
+      ? [`user:${createHash('sha256').update(`${address}\0${record.id}`).digest('hex')}`]
+      : []),
+  ]
+}
+
+/** Check that a persona signs in (on its stored verify path unless `input.path` names one) and record the verdict. */
+export async function testPersonaAuth(
+  storage: Store,
+  broker: RequestBroker,
+  input: PersonaAuthTestInput,
+  personaAuth?: PersonaAuthManager,
+): Promise<PersonaAuthTestResult> {
+  const stored = storedVerifyPathOf(storage, input.projectId, input.personaId)
+  const path = normalizeVerifyPath(input.path ?? stored)
+  const accountKeys: string[] = []
+  const record = (outcome: PersonaAuthTestOutcome, checkedPath: string) =>
+    recordPersonaSignInCheck(storage, input.projectId, input.personaId, {
+      outcome,
+      path: checkedPath,
+      checkedAt: Date.now(),
+      accountKeys: outcome === 'ok' ? accountKeys : [],
+    })
+  try {
+    const result = await probePersonaAuth(storage, broker, { ...input, path }, accountKeys, personaAuth)
+    record(result.outcome, result.path)
+    return result
+  } catch (err) {
+    // A tripped kill switch says nothing about the account; any other error is a sign-in that did not work.
+    if (!(err instanceof KillSwitchTrippedError)) record('failed', path)
+    throw err
+  }
+}
+
+async function probePersonaAuth(
+  storage: Store,
+  broker: RequestBroker,
+  input: PersonaAuthTestInput & { path: string },
+  accountKeys: string[],
+  personaAuth: PersonaAuthManager | undefined,
+): Promise<PersonaAuthTestResult> {
   const project = storage.project(input.projectId)
   const tenantId = project.tenantId ?? null
   // The broker's injected kill switch (`BrokerOptions.killSwitch`, else the process-wide one) gates every probe request.
@@ -94,7 +161,7 @@ export async function testPersonaAuth(
       : persona.originAllowlist[0]
   if (!origin) throw new Error('Persona has no allowlisted origin configured.')
 
-  const initialPath = normalizeVerifyPath(input.path)
+  const initialPath = input.path
 
   // Playwright / browser-form logins need more than 20 s for launch, hydration, and redirect.
   const timeoutMs = persona.authKind === 'login' ? 60_000 : 20_000
@@ -188,6 +255,10 @@ export async function testPersonaAuth(
       },
     }
 
+    const raw: { body: RawCheckBody | null } = { body: null }
+    const onRawResponse = (capture: RawCheckBody) => {
+      raw.body = capture
+    }
     const loginUrl = recordedLoginUrl(storage, project.id, persona.loginConfig?.loginUrl, origin)
     const firstAuthRes = await broker.executeHttp(
       {
@@ -197,6 +268,7 @@ export async function testPersonaAuth(
         persona: persona.handle,
         followRedirects: false,
         hopCustody: 'shared_explore',
+        onRawResponse,
       },
       grant,
       ksBound.signal,
@@ -239,6 +311,7 @@ export async function testPersonaAuth(
             persona: persona.handle,
             followRedirects: false,
             hopCustody: 'shared_explore',
+            onRawResponse,
           },
           grant,
           ksBound.signal,
@@ -248,6 +321,8 @@ export async function testPersonaAuth(
         headersLower = lowercaseHeaders(res.respHeaders)
       }
     }
+
+    accountKeys.push(...accountKeysOf(`${origin}${effectivePath}`, res, raw.body))
 
     const finalExpiry =
       res === firstAuthRes

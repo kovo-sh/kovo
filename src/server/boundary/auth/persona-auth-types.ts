@@ -10,7 +10,7 @@ import type {
   BrowserSessionChromiumLaunchOptions,
   PlaywrightBrowserLike,
 } from './browser-session-auth.ts'
-import type { EgressLoopbackProxy } from '../egress/gateway.ts'
+import type { EgressLoopbackProxy, EgressPolicy } from '../egress/gateway.ts'
 import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
 import type { IsolatedPersonaTarget } from '../../broker-session-isolation.ts'
@@ -336,6 +336,8 @@ export interface PersonaAuthStrategyDeps {
     pinnedHosts: ReadonlyMap<string, readonly string[]>
     /** The lab vendor relay's upstreams (`browser/lab-vendor-relay.ts`); empty outside a lab sign-in. */
     labVendorUpstreams: VirtualUpstreamMap
+    /** Every request the proxy refused during this sign-in (`sign-in-blocked-requests.ts`). */
+    onDenied: NonNullable<EgressPolicy['onDenied']>
   }): Promise<EgressLoopbackProxy>
   resolveBrowserRefresherHostInputs(
     storage: PersonaAuthStore,

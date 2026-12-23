@@ -1,0 +1,83 @@
+/**
+ * The requests of a sign-in browser that Kovo's own egress proxy refused. A sign-in page whose script Kovo refused
+ * renders no form, which looks exactly like a wrong sign-in URL: naming the refused request tells the two apart.
+ * Secret-free: `origin + pathname` only, and every vault secret is redacted out of the proxy's reason.
+ */
+import type { EgressDenyCode } from '../egress/gateway.ts'
+import type { SignInErrorResponse } from './login-observation.ts'
+import type { PlaywrightPageLike } from './browser-session-auth-types.ts'
+import { sanitizedOriginPath } from './session-liveness-refusal.ts'
+
+export interface SignInBlockedRequest {
+  /** Chromium's resource type of the request (`script`, `fetch`, …); null when the page never announced it. */
+  readonly resourceType: string | null
+  /** `origin + pathname` of the refused request; null when it was not an http(s) URL. */
+  readonly url: string | null
+  readonly code: EgressDenyCode
+  readonly reason: string
+}
+
+interface ProxyDenial {
+  readonly url: string
+  readonly code: EgressDenyCode
+  readonly reason: string
+}
+
+/** One sign-in's refused requests: the proxy reports each denial, the page tells what kind of resource it was. */
+export interface SignInBlockRecorder {
+  attach(page: PlaywrightPageLike): void
+  onDenied(denial: ProxyDenial): void
+  blockedRequests(secrets: readonly string[]): SignInBlockedRequest[]
+}
+
+export function createSignInBlockRecorder(): SignInBlockRecorder {
+  const resourceTypes = new Map<string, string>()
+  const denials = new Map<string, ProxyDenial>()
+  return {
+    attach(page) {
+      page.on?.('request', (raw: unknown) => {
+        const req = raw as { url?: () => string; resourceType?: () => string } | null
+        const url = req?.url?.()
+        const type = req?.resourceType?.()
+        if (url !== undefined && type !== undefined) resourceTypes.set(url, type)
+      })
+    },
+    // The proxy's credential challenge is the start of every connection (Chromium answers it and sends the request
+    // again), never a refusal. A page that retries a refused request is one refusal.
+    onDenied({ url, code, reason }) {
+      if (code === 'proxy_auth_required') return
+      denials.set(`${code} ${url}`, { url, code, reason })
+    },
+    blockedRequests(secrets) {
+      const present = secrets.filter(secret => secret.length > 0)
+      return [...denials.values()].map(({ url, code, reason }) => ({
+        resourceType: resourceTypes.get(url) ?? null,
+        url: sanitizedOriginPath(url),
+        code,
+        reason: present.reduce((out, secret) => out.replaceAll(secret, '[redacted]'), reason),
+      }))
+    },
+  }
+}
+
+/** Resource types whose loss changes how a page looks, never whether its sign-in works. */
+const COSMETIC_RESOURCES: ReadonlySet<string> = new Set(['image', 'font', 'media', 'stylesheet'])
+
+/**
+ * Why the sign-in failed when Kovo itself refused a request the page needs, or null when it did not. An error answer
+ * from the app or its identity provider is the cause instead: the sign-in got that far.
+ */
+export function blockedSignInReason(
+  blocked: readonly SignInBlockedRequest[],
+  errorResponses: readonly SignInErrorResponse[],
+): string | null {
+  if (errorResponses.length > 0) return null
+  const needed = blocked.filter(b => b.resourceType === null || !COSMETIC_RESOURCES.has(b.resourceType))
+  const [first] = needed
+  if (first === undefined) return null
+  const what = first.resourceType === 'script' ? 'a script' : 'a request'
+  const path = first.url === null ? 'unknown address' : new URL(first.url).pathname
+  const more = needed.length > 1 ? `, and ${needed.length - 1} more` : ''
+  const reason = first.reason.replace(/\.$/, '')
+  return `Kovo blocked ${what} the sign-in page needs (${path}: ${reason}${more}): this is a Kovo problem, not your URL.`
+}

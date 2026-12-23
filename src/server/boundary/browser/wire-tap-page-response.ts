@@ -4,11 +4,14 @@
  */
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { NamedSecret } from '../../redact.ts'
+import { BROWSER_FULFILL_BODY_MAX_BYTES } from '../../run-safety-budgets.ts'
 import type { BrokerExchangeResult } from '../transport/broker.ts'
 
 /** The broker's host-only, in-process pre-redaction capture of one exchange (`BrokerHttpRequest.onRawResponse`). */
 export interface RawUpstreamResponse {
   readonly body: string
+  /** The whole decoded body when `body` is a cut capture: only the page reads it, never a record or a fact. */
+  readonly wholeBytes?: Buffer
   /** Read-only upstream header plane; an absent plane falls back to the exchange's redacted `respHeaders`. */
   readonly headers: HeaderBag
   readonly redactionSecrets: readonly NamedSecret[]
@@ -52,6 +55,7 @@ export function admitVisitSecrets(collector: NamedSecret[], secrets: readonly Na
  * capture and clean binary from its exact custody bytes. The page response is never recorded: every LLM-facing browser
  * output (records, frames, chunks, XHR previews) reads the redacted `exchange`, and DOM reads re-redact at egress.
  * A broker that delivers no capture (`onRawResponse` is optional on the port) is served its redacted projection.
+ * A body past the capture ceiling is served from `wholeBytes`; the wire tap refuses a cut capture that has none.
  */
 export function pageResponseOf(
   exchange: BrokerExchangeResult,
@@ -61,8 +65,47 @@ export function pageResponseOf(
     ...(raw?.headers ?? exchange.respHeaders),
   }) as PageResponseHeaders
   const secrets = raw?.redactionSecrets ?? []
+  if (raw?.wholeBytes !== undefined) return { headers, body: raw.wholeBytes, secrets }
   if (exchange.rawResponseBodyBase64 !== undefined) {
     return { headers, body: Buffer.from(exchange.rawResponseBodyBase64, 'base64'), secrets }
   }
   return { headers, body: raw?.body ?? exchange.body, secrets }
+}
+
+/**
+ * A browser response with no whole body to give the page (past {@link BROWSER_FULFILL_BODY_MAX_BYTES}, or a stream cut
+ * at its capture budget): never fulfilled in part (half a JS bundle or document silently breaks hydration / socket
+ * bootstrap), always aborted with structured telemetry.
+ */
+export class BrowserResponseTruncated extends Error {
+  readonly code = 'KOVO_BROWSER_RESPONSE_TRUNCATED'
+  constructor(resourceType: string, origin: string, recordedBytes: number) {
+    super(
+      `browser ${resourceType} response from ${origin} has no whole body within the ` +
+        `${BROWSER_FULFILL_BODY_MAX_BYTES}-byte page limit (${recordedBytes} bytes recorded); aborted, never fulfilled in part`,
+    )
+    this.name = 'BrowserResponseTruncated'
+  }
+}
+
+/**
+ * Admit a capture cut at the broker ceiling: the page still loads the whole body (`wholeBytes`), while the exchange
+ * stays `bodyTruncated`, which the fact log seals as a cut capture (never evidence). Throws when there is no whole body.
+ */
+export function admitCutResponse(
+  resourceType: string,
+  origin: string,
+  exchange: BrokerExchangeResult,
+  raw: RawUpstreamResponse | null,
+): void {
+  if (raw?.wholeBytes === undefined) {
+    const err = new BrowserResponseTruncated(resourceType, origin, exchange.bodyBytes)
+    process.emitWarning(err.message, { code: err.code })
+    throw err
+  }
+  process.emitWarning(
+    `browser ${resourceType} response from ${origin} is ${raw.wholeBytes.byteLength} bytes: the page got all of it, ` +
+      `Kovo recorded the first ${exchange.bodyBytes} as a truncated capture (never usable as proof)`,
+    { code: 'KOVO_BROWSER_CAPTURE_TRUNCATED' },
+  )
 }

@@ -305,6 +305,7 @@ describe('response trailers (H1 chunked trailer section / H2 trailing HEADERS)',
           wire: res,
           headers: res.headers,
           cap: 1024,
+          wholeBodyMaxBytes: null,
           label: 'loopback H1',
           isDone: () => done,
           wireComplete: () => res.complete,
@@ -326,14 +327,14 @@ describe('response trailers (H1 chunked trailer section / H2 trailing HEADERS)',
 
   test('collectH2Body settles the trailing HEADERS frame; a cut body never claims trailers', async () => {
     const stream = Object.assign(new PassThrough(), { close: () => {} })
-    const pending = collectH2Body(stream as unknown as ClientHttp2Stream, {}, 1024)
+    const pending = collectH2Body(stream as unknown as ClientHttp2Stream, {}, 1024, null)
     stream.emit('trailers', { 'grpc-status': '0' })
     stream.end('payload')
     const read = await pending
     assert.equal(read.body, 'payload')
     assert.deepEqual({ ...read.trailers }, { 'grpc-status': '0' })
     const cut = Object.assign(new PassThrough(), { close: () => {} })
-    const cutRead = collectH2Body(cut as unknown as ClientHttp2Stream, {}, 4)
+    const cutRead = collectH2Body(cut as unknown as ClientHttp2Stream, {}, 4, null)
     cut.emit('trailers', { 'grpc-status': '0' })
     cut.write('payload')
     const truncated = await cutRead

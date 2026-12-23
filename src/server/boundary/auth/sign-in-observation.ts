@@ -1,11 +1,13 @@
 /**
  * What a failed browser sign-in saw, for the operator (`kovo persona test`): the step it was on, the page it was on,
- * the sign-in page's HTTP status, which sign-in inputs the page rendered and the error answers the app or its identity
- * provider gave to what the browser typed (`login-observation.ts`). Secret-free by construction: `origin + pathname`
+ * the sign-in page's HTTP status, which sign-in inputs the page rendered, the error answers the app or its identity
+ * provider gave to what the browser typed (`login-observation.ts`) and every request Kovo's own egress proxy refused
+ * (`sign-in-blocked-requests.ts`). Secret-free by construction: `origin + pathname`
  * only (never query, fragment, userinfo, headers, body or any typed value).
  */
 import type { SignInErrorResponse } from './login-observation.ts'
 import type { PlaywrightFormPage } from './persona-auth-types.ts'
+import type { SignInBlockedRequest } from './sign-in-blocked-requests.ts'
 import { sanitizedOriginPath } from './session-liveness-refusal.ts'
 
 /**
@@ -33,6 +35,8 @@ export interface SignInObservation {
   readonly inputs: SignInInputs | null
   /** HTTP error answers to requests that carried a typed sign-in value, in wire order (empty when there were none). */
   readonly errorResponses: readonly SignInErrorResponse[]
+  /** Requests of the sign-in browser that Kovo's egress proxy refused, in order (empty when there were none). */
+  readonly blockedRequests: readonly SignInBlockedRequest[]
 }
 
 /** The selectors the sign-in strategy looks for, so the observation reports exactly what the strategy searched. */
@@ -58,6 +62,7 @@ export async function observeSignInPage(
   httpStatus: number | null,
   selectors: SignInSelectors,
   errorResponses: readonly SignInErrorResponse[],
+  blockedRequests: readonly SignInBlockedRequest[],
 ): Promise<SignInObservation> {
   const present = async (selector: string): Promise<boolean> =>
     (await page.locator(selector).first().count()) > 0
@@ -77,5 +82,5 @@ export async function observeSignInPage(
     )
     return null
   })
-  return { step, url: sanitizedOriginPath(page.url()), httpStatus, inputs, errorResponses }
+  return { step, url: sanitizedOriginPath(page.url()), httpStatus, inputs, errorResponses, blockedRequests }
 }

@@ -9,8 +9,10 @@
  * @typedef {{ identifier: boolean, password: boolean, oneTimeCode: boolean, ssoLink: boolean }} SignInInputs
  * @typedef {{ responder: 'app' | 'identity_provider', method: string, url: string | null, status: number,
  *   codes: string[], message: string | null }} SignInErrorResponse
+ * @typedef {{ resourceType: string | null, url: string | null, code: string, reason: string }} SignInBlockedRequest a
+ *   request of the sign-in browser that Kovo's own proxy refused; the server's message leads with it
  * @typedef {{ step: SignInStep, url: string | null, httpStatus: number | null, inputs: SignInInputs | null,
- *   errorResponses: SignInErrorResponse[] }} SignInObservation `inputs`: null when the page could no longer be read
+ *   errorResponses: SignInErrorResponse[], blockedRequests: SignInBlockedRequest[] }} SignInObservation `inputs`: null when the page could no longer be read
  * @typedef {{ text: string, command: string | null }} Fix
  */
 
@@ -38,6 +40,17 @@ function parseErrorResponse(raw) {
   }
 }
 
+/** One refused request off the wire, or null when this CLI cannot read it. @param {unknown} raw */
+function parseBlockedRequest(raw) {
+  if (typeof raw !== 'object' || raw === null) return null
+  const r = /** @type {Record<string, unknown>} */ (raw)
+  if (typeof r.code !== 'string' || typeof r.reason !== 'string') return null
+  return {
+    resourceType: typeof r.resourceType === 'string' ? r.resourceType : null,
+    url: typeof r.url === 'string' ? r.url : null, code: r.code, reason: r.reason,
+  }
+}
+
 /**
  * The server's observation, or null when the result carries none (or one this CLI cannot read).
  * @param {unknown} raw @returns {SignInObservation | null}
@@ -61,7 +74,10 @@ export function parseSignInObservation(raw) {
   const errorResponses = (Array.isArray(o.errorResponses) ? o.errorResponses : [])
     .map(parseErrorResponse)
     .filter(/** @returns {r is SignInErrorResponse} */ r => r !== null)
-  return { step: /** @type {SignInStep} */ (o.step), url, httpStatus, inputs, errorResponses }
+  const blockedRequests = (Array.isArray(o.blockedRequests) ? o.blockedRequests : [])
+    .map(parseBlockedRequest)
+    .filter(/** @returns {r is SignInBlockedRequest} */ r => r !== null)
+  return { step: /** @type {SignInStep} */ (o.step), url, httpStatus, inputs, errorResponses, blockedRequests }
 }
 
 /** @param {SignInInputs | null} inputs */
@@ -151,6 +167,14 @@ export function signInObservationFix(o, persona, projectId) {
   // The last error answer is the one the sign-in stopped on; it names its owner's fix at any step.
   const answer = o.errorResponses.at(-1)
   if (answer !== undefined) return errorResponseFix(answer, `kovo persona test ${persona.handle} --project ${projectId}`)
+  // Kovo's own proxy refused a request of the page, and the app answered no error: nothing in the persona can fix that.
+  if (o.blockedRequests.length > 0) {
+    return [{
+      text: 'Kovo itself refused what data.check.signIn.blockedRequests lists, so do not change --login-url or the secret: '
+        + 'update Kovo and test again. Until it signs in, add the account with --storage-state <file> or --kind cookie',
+      command: 'kovo upgrade',
+    }]
+  }
   switch (o.step) {
     case 'open_sign_in': {
       if (o.inputs === null) return [{ text: 'The sign-in browser closed before Kovo could read the page: check the Kovo server', command: 'kovo doctor' }]

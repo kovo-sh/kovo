@@ -197,7 +197,7 @@ test('H2: the shared reader bounds an h2c event stream the same way', async t =>
   const [rawHeaders] = (await once(stream, 'response')) as [
     Parameters<typeof normalizeH2ResponseHeaders>[0],
   ]
-  const body = await collectH2Body(stream, normalizeH2ResponseHeaders(rawHeaders), 1 << 20)
+  const body = await collectH2Body(stream, normalizeH2ResponseHeaders(rawHeaders), 1 << 20, null)
   assert.equal(body.sseCapture?.horizon.kind, 'event_budget')
   assert.equal(body.sseCapture?.events.length, SSE.maxEvents)
   assert.equal(body.sseCapture?.horizon.trailingFragment, false)

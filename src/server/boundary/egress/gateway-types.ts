@@ -82,6 +82,8 @@ export interface ResponseHeaderCustody {
 export interface ResponseWireCustody extends ResponseHeaderCustody {
   /** Exact capped post-decompression body bytes (never round-tripped through UTF-8). */
   rawBytes: Buffer
+  /** The whole decoded body of a capture cut at its cap, when the caller asked for it (`wholeBodyMaxBytes`). */
+  wholeBytes?: Buffer
 }
 
 /** Broker-attested egress IP: the real local address of the target-facing socket (IPv4-mapped prefix stripped); never a fallback. */

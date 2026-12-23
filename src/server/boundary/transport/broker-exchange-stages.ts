@@ -581,6 +581,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
         req.onRawResponse({
           body: rawBody,
           bodyTruncated: response.bodyTruncated === true,
+          ...(response.wholeBytes !== undefined ? { wholeBytes: response.wholeBytes } : {}),
           headers: { ...rawResponseHeaders },
           redactionSecrets: [...effectiveSecrets],
           ...rawCookieField(s, req),

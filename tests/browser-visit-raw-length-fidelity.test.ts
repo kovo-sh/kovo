@@ -46,6 +46,7 @@ import { bindScopedBrowserGrant } from '../src/server/boundary/browser/scoped-br
 import type { PlaywrightBrowserLike } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import { takeVisitRawCustody } from '../src/server/boundary/browser/wire-tap-raw-custody.ts'
 import { redact } from '../src/server/redact.ts'
+import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../src/server/run-safety-budgets.ts'
 import { createBrowserVisitRecorder } from '../src/server/engine/live-browser-visit-recorder.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { assessEnvelopeCompleteness } from '../src/server/kernel/evidence-view/wire-completeness.ts'
@@ -79,7 +80,11 @@ function envelopeOf(body: string, headers: Readonly<Record<string, string>>) {
   })
 }
 
-async function visitHarness(t: TestContext, page: string) {
+async function visitHarness(
+  t: TestContext,
+  page: string,
+  onPageBody: (body: string | Buffer | undefined) => void = () => undefined,
+) {
   const server = createServer((req, res) => {
     req.resume()
     res.writeHead(200, {
@@ -147,7 +152,7 @@ async function visitHarness(t: TestContext, page: string) {
       frame: () => ({ parentFrame: () => null }),
     }),
     abort: async code => assert.fail(`page resource aborted: ${code ?? 'aborted'}`),
-    fulfill: async () => undefined,
+    fulfill: async response => onPageBody(response.body),
   }
   await interceptBrowserRequest(
     route,
@@ -206,6 +211,19 @@ describe('rendered-visit host facts keep the wire body length', () => {
     again.record(persisted[0]!)
     assert.ok(!factLog.getExchange('ex_again')?.rawResponseBody?.includes(TOKEN))
     assert.equal(recorder.dropped, 0)
+  })
+
+  it('a page past the capture ceiling reaches Chromium whole and its fact is sealed as a cut capture', async t => {
+    const page = `<html><!--${'a'.repeat(BROKER_RESPONSE_BODY_HARD_MAX_BYTES)}--><p>end</p></html>`
+    let delivered: string | Buffer | undefined
+    const { fact, persisted } = await visitHarness(t, page, body => {
+      delivered = body
+    })
+    assert.ok(Buffer.from(page).equals(Buffer.from(delivered ?? '')), 'the page loads every byte')
+    assert.equal(persisted[0]!.bodyTruncated, true)
+    assert.equal(persisted[0]!.bodyBytes, BROKER_RESPONSE_BODY_HARD_MAX_BYTES)
+    assert.ok(!fact.rawResponseBody?.includes('<p>end</p>'), 'the fact holds only the capture')
+    assert.equal(envelopeOf(fact.rawResponseBody ?? '', fact.responseHeaders).kind, 'truncated')
   })
 
   it('clean twin: a visit with no redacted secret stamps its body verbatim and complete', async t => {

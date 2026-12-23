@@ -23,6 +23,13 @@ gives (`.kovo/.env`, or the Clerk keys a boot names), and a made-up placeholder 
 variable of a vendor set to `off` and every other service the lab does not run. Pass the build-time ones as `build.args`
 too. One complete list saves a boot per missing variable.
 
+**The app's own public URL** (such as `APP_URL`, `FRONTEND_URL` or `NEXTAUTH_URL`) must be the address Kovo opens, or
+sign-in redirects, cookies and links lead away from the lab. Kovo makes that address up from the repo's folder, so you
+only learn it from the first boot: set `http://web:3000` (the app's service name and port) for now, run
+`kovo lab boot --json`, then replace it in the lab file with `data.origin` and boot once more. The address stays the same
+on later boots of this folder; another clone has its own, so whoever boots that one sets it again. Put it directly in the
+lab file, not in `.kovo/.env`: Kovo hides every value of that file in what it reports.
+
 ## Seed test data with a one-shot service
 
 When the app has its own seed or migration command, run it in a service that waits for a healthy database, runs once

@@ -69,6 +69,17 @@ const personaLoginUrl = z
     }
   })
 
+/** The app path a sign-in check opens: one only a signed-in user gets, so it tells the account from a signed-out one. */
+const personaVerifyPathSchema = z
+  .string()
+  .trim()
+  .max(512)
+  .refine(
+    value => !value || (value.startsWith('/') && !value.startsWith('//')),
+    'Verify path must start with "/".',
+  )
+  .optional()
+
 const personaLoginConfigFields = z.object({
   adapter: z.preprocess(
     raw => canonicalPersonaLoginAdapter(raw) ?? raw,
@@ -100,15 +111,7 @@ const personaLoginConfigFields = z.object({
   csrfPrefetchUrl: personaLoginUrl.optional(),
   // Optional browser_session verification & IdP allowlist hints (origins/paths only — never tokens).
   verifyOrigin: scopedAssetOrigin.optional(),
-  verifyPath: z
-    .string()
-    .trim()
-    .max(512)
-    .refine(
-      value => !value || (value.startsWith('/') && !value.startsWith('//')),
-      'Verify path must start with "/".',
-    )
-    .optional(),
+  verifyPath: personaVerifyPathSchema,
   idpOrigins: z.array(scopedAssetOrigin).max(32).optional(),
   // Optional non-secret JSON login body fields (e.g. tenant selector for multi-membership personas);
   // the email/password fields always win and can never be overridden by these.
@@ -160,6 +163,18 @@ export type PersonaAuthTestOutcome =
   | 'rejected'
   | 'failed'
   | 'refused'
+
+/**
+ * The last sign-in check of a persona (`testPersonaAuth`): only an account whose last check was `ok` counts as a
+ * working test account. `accountKeys` are digests of what the check attests about WHO signed in (the credential it
+ * sent, and the user id the checked path answered): two personas sharing one are the same account.
+ */
+export interface PersonaSignInCheck {
+  readonly outcome: PersonaAuthTestOutcome
+  readonly path: string
+  readonly checkedAt: number
+  readonly accountKeys: readonly string[]
+}
 
 /**
  * The retired per-persona canary marker count cap. Only sizes {@link PERSONA_CANARY_MARKERS_MAX_BYTES} so every
@@ -425,6 +440,8 @@ export const createPersona = z
     originAllowlist: z.array(scopedAssetOrigin).min(1).max(64),
     authKind: z.enum(personaAuthKinds),
     headerName: httpHeaderNameSchema.optional(),
+    /** The path a cookie, bearer or header persona is checked on (a login persona's is `loginConfig.verifyPath`). */
+    verifyPath: personaVerifyPathSchema,
     loginConfig: personaLoginConfigSchema.optional(),
     secret: z.string().min(1).max(4096),
     canaryMarkers: personaCanaryMarkers.default([]),
@@ -436,6 +453,13 @@ export const createPersona = z
         code: 'custom',
         path: ['principalIdentifier'],
         message: 'A declared principal identifier is only valid for a static cookie persona.',
+      })
+    }
+    if (val.authKind === 'login' && val.verifyPath !== undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['verifyPath'],
+        message: 'A login persona keeps its verify path in its login configuration.',
       })
     }
     if (val.authKind === 'login') {
@@ -550,6 +574,10 @@ export interface PublicPersona {
   privilege?: PersonaPrivilege | null
   /** What `kovo persona subscribe` recorded for a lab account; `null` / absent = a free account as far as Kovo knows. */
   entitlement?: PersonaEntitlement | null
+  /** The path a cookie, bearer or header persona is checked on; `null` / absent = the app root. */
+  verifyPath?: string | null
+  /** The last sign-in check; `null` / absent = never checked since the persona was added or edited. */
+  signInCheck?: PersonaSignInCheck | null
   originAllowlist: string[]
   authKind: PersonaAuthKind
   headerName: string | null

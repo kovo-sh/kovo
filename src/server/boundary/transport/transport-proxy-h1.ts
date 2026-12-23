@@ -92,6 +92,7 @@ export type ProxiedHttp1ResponseContext = {
   methodName: string
   readBody: boolean | undefined
   cap: number
+  wholeBodyMaxBytes: number | null
   tls: TlsMetadata | undefined
   egressIp: string | undefined
   isDone: () => boolean
@@ -132,6 +133,7 @@ export function readProxiedHttp1Response(
     wire: res,
     headers: parsedHeaders,
     cap,
+    wholeBodyMaxBytes: ctx.wholeBodyMaxBytes,
     label: 'Proxied HTTP/1.1 response',
     isDone: () => ctx.isDone(),
     wireComplete: () => res.complete,

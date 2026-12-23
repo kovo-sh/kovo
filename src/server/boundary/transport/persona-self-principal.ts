@@ -83,7 +83,7 @@ interface OwnPrincipal {
 }
 
 /** The top-level `id` + scalars of a JSON object body (`null` = no attested identifier). */
-function readRecord(body: string, mediaType: string): RecordRead | null {
+export function readRecord(body: string, mediaType: string): RecordRead | null {
   if (!/json/i.test(mediaType) || !body.trimStart().startsWith('{')) return null
   let parsed: unknown
   try {

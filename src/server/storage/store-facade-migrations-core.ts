@@ -83,6 +83,8 @@ const CORE_SCHEMA_DDL = `
           platform_scope INTEGER NOT NULL DEFAULT 0,
           privilege TEXT,
           entitlement TEXT,
+          verify_path TEXT,
+          sign_in_check TEXT,
           origin_allowlist TEXT NOT NULL,
           auth_kind TEXT NOT NULL,
           header_name TEXT,
