@@ -68,19 +68,12 @@ import type {
   LabForkUniverse,
 } from './lab-fork-router.ts'
 import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
-import { admitPgFork, dropPgForkServers, freezePgForkServers } from './lab-fork-pg-route.ts'
+import { admitPgFork, dropClonedForkServers, freezeClonedForkServers } from './lab-fork-pg-route.ts'
 import type { PgForkRunServers } from './lab-fork-pg-route.ts'
-import {
-  startForkIngressRelay,
-  startForkPgIsolation,
-  stopForkPgIsolation,
-} from './lab-fork-pg-server.ts'
-import type {
-  ForkPgIsolation,
-  ForkPgLedger,
-  LabForkRelayImage,
-  PgServerS0,
-} from './lab-fork-pg-server.ts'
+import { startForkPgIsolation, stopForkPgIsolation } from './lab-fork-pg-server.ts'
+import type { ForkPgIsolation, ForkPgLedger, LabForkRelayImage } from './lab-fork-pg-server.ts'
+import { startForkIngressRelay } from './lab-fork-cloned-server.ts'
+import type { ClonedServerS0 } from './lab-fork-cloned-server.ts'
 import { LabForkRunState, TEARDOWN_SIGNAL, throwAll } from './lab-fork-run-state.ts'
 import { discoverLabForkLiveDbs, forkDbPairs } from './lab-fork-universe-discovery.ts'
 import type { LabForkLiveDbDiscovery } from './lab-fork-universe-discovery.ts'
@@ -192,9 +185,9 @@ type AttachForkDb =
       readonly placement: AttachDbPlacement
     }
   | {
-      readonly kind: 'pg_cloned_server'
+      readonly kind: 'cloned_server'
       readonly forkId: string
-      readonly servers: readonly [PgServerS0, ...PgServerS0[]]
+      readonly servers: readonly [ClonedServerS0, ...ClonedServerS0[]]
       /** This run's own relays the fork bridge carries under their live names (`attestPgForkPeers`). */
       readonly peers: readonly PgForkBridgePeer[]
     }
@@ -301,7 +294,9 @@ export class LabAttachForkRouter {
     const failures: unknown[] = []
     await this.#deps.universe.disposeRun(runId).catch((e: unknown) => void failures.push(e))
     if (started !== null)
-      await dropPgForkServers(this.#io, runId, started.pg).catch((e: unknown) => failures.push(e))
+      await dropClonedForkServers(this.#io, runId, started.pg).catch((e: unknown) =>
+        failures.push(e),
+      )
     throwAll(failures, `lab attach fork drop of run ${runId} failed`)
   }
 
@@ -331,7 +326,7 @@ export class LabAttachForkRouter {
     // An attached stack runs no kovo-db-tap: its servers answer their own names.
     const freeze = { runId, live, networkName: network, fronts: () => [], signal }
     // ONE `S_0` per universe: the frozen Postgres servers, else the warm pool (never both).
-    const pg = await freezePgForkServers(this.#io, freeze)
+    const pg = await freezeClonedForkServers(this.#io, freeze)
     if (pg.kind === 'none') {
       const outcome = await universe.start(runId, live, exec, signal)
       if (outcome.kind !== 'warm') return { kind: 'unavailable', reason: outcome.reason }
@@ -454,7 +449,7 @@ export class LabAttachForkRouter {
       const admission = await admitPgFork(this.#io, admit)
       if (admission.kind === 'unavailable') return admission
       const forkId = `kovo-pgfork-${randomBytes(8).toString('hex')}`
-      const db = { kind: 'pg_cloned_server', forkId, servers, peers: admission.peers } as const
+      const db = { kind: 'cloned_server', forkId, servers, peers: admission.peers } as const
       return { kind: 'forked', fork: await this.#launch(runId, started, db, signal) }
     }
     const checkout = this.#deps.universe.checkout(runId)
@@ -501,7 +496,7 @@ export class LabAttachForkRouter {
       primaryContainer: template.primaryContainer,
     })
     // The pool never forks Postgres (a Postgres universe forks its cloned servers above): refuse it all the same.
-    if (rewrite.kind === 'refused' || rewrite.kind === 'pg_cloned_server') {
+    if (rewrite.kind === 'refused' || rewrite.kind === 'cloned_server') {
       await checkout.handle.dispose()
       const reason = rewrite.kind === 'refused' ? rewrite.reason : 'db_env_unrewritable'
       return { kind: 'unavailable', reason }
@@ -574,7 +569,7 @@ export class LabAttachForkRouter {
       let rewrite: LabForkDbEnvLaunch
       let isolation: ForkPgIsolation | null = null
       let connections: LabUniverseMembers | null = null
-      if (db.kind === 'pg_cloned_server') {
+      if (db.kind === 'cloned_server') {
         // An attached stack has no run sinkhole: the fork keeps the engine resolver, as its live primary does.
         const { servers, peers } = db
         const resolver = { kind: 'engine_internal' } as const
@@ -676,7 +671,7 @@ export class LabAttachForkRouter {
       )
       return {
         forkId,
-        backend: db.kind === 'pool' ? db.handle.backend : 'pg_cloned_server',
+        backend: db.kind === 'pool' ? db.handle.backend : 'cloned_server',
         origin,
         containerName,
         connections,

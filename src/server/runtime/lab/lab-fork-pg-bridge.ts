@@ -1,6 +1,6 @@
 /**
  * What an isolated PostgreSQL fork's own bridge carries beside its cloned servers (`layer: runtime`, the
- * `startForkPgIsolation` / `stopForkPgIsolation` steps of `lab-fork-pg-server.ts`):
+ * `startForkIsolation` / `stopForkIsolation` steps of `lab-fork-cloned-server.ts`):
  *
  *   - {@link connectForkBridgePeers}: every attested bridgeable live peer (`lab-fork-pg-peers.ts`: the lab proxy's
  *     `kovo-egress` sink, a `kovo-ext` pipe; never a live compose sibling) is dual-homed onto the fork bridge under
@@ -21,7 +21,7 @@ import { join } from 'node:path'
 import { startLabNetSinkhole } from './lab-net-sinkhole-sidecar.ts'
 import { writeAheadAttachFork } from './lab-attach-fork-launch.ts'
 import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
-import type { ForkPgLedger, PgForkIo } from './lab-fork-pg-server.ts'
+import type { ForkIo, ForkLedger } from './lab-fork-cloned-server.ts'
 import type { LabContainerResolver } from './lab-proxy-container-args.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
@@ -45,13 +45,13 @@ const asRecord = (value: unknown): Record<string, unknown> =>
 
 /** Dual-home every bridgeable peer onto `network` under its live names (each named in `ledger` before it connects). */
 export async function connectForkBridgePeers(
-  io: PgForkIo,
+  io: ForkIo,
   input: {
     readonly network: string
     readonly peers: readonly PgForkBridgePeer[]
     readonly signal: AbortSignal
   },
-  ledger: ForkPgLedger,
+  ledger: ForkLedger,
 ): Promise<void> {
   const { network } = input
   for (const { container, aliases } of input.peers) {
@@ -67,7 +67,7 @@ export async function connectForkBridgePeers(
  * on that bridge (a connect that never landed), else it rejects.
  */
 export async function disconnectForkBridgePeer(
-  io: PgForkIo,
+  io: ForkIo,
   network: string,
   container: string,
   signal: AbortSignal,
@@ -87,10 +87,10 @@ export async function disconnectForkBridgePeer(
 /**
  * Start the fork bridge's own sinkhole on `subnet` (before any other container claims an address there): a private
  * sensor dir under the run's, the sinkhole container named write-ahead and in `ledger`, its host stream closed by
- * `stopForkPgIsolation`. Resolves the fork primary's `--dns` resolver.
+ * `stopForkIsolation`. Resolves the fork primary's `--dns` resolver.
  */
 export async function startForkSinkhole(
-  io: PgForkIo,
+  io: ForkIo,
   input: {
     readonly runId: string
     readonly network: string
@@ -98,7 +98,7 @@ export async function startForkSinkhole(
     readonly spec: LabForkSinkholeSpec
     readonly signal: AbortSignal
   },
-  ledger: ForkPgLedger,
+  ledger: ForkLedger,
 ): Promise<Extract<LabContainerResolver, { readonly kind: 'lab_sinkhole' }>> {
   const { runId, spec } = input
   // Short on purpose (`sun_path`): `<proxyDir>/f<6>/sink.sock`.

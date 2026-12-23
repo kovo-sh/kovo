@@ -186,7 +186,7 @@ for (const user of ['postgres', 'app']) {
         const outcome = await h.router.portFor('run-pf').fork(AbortSignal.timeout(4_000))
         assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
         if (outcome.kind !== 'forked') return
-        assert.equal(outcome.fork.backend, 'pg_cloned_server')
+        assert.equal(outcome.fork.backend, 'cloned_server')
         assert.equal(h.engine.dumps.length, 1, 'ONE S_0: the server is frozen once, whole')
         const [forkNet] = h.engine.networks
         assert.match(forkNet ?? '', /^kovo-lab-forknet-[0-9a-f]{12}$/)

@@ -8,7 +8,7 @@
  *   - exempt (nothing to carry): the primary itself, a frozen server, a container every one of whose engine-attested
  *     names a clone answers (a server's `kovo-db-tap` front), or an alias-free container of this run (host-stamped
  *     `dev.kovo.lab` / `dev.kovo.run` labels: the run's relays, sinkhole and other forks; nothing dials them by a service
- *     name).
+ *     name; never a `db-tap`, which forwards to a live server).
  *   - {@link PgForkBridgePeer bridgeable}: ONLY this run's own host-stamped infrastructure answering service names: a
  *     container labelled `dev.kovo.lab=1`, `dev.kovo.run=<runId>` AND a relay role the host itself stamps at launch
  *     (`LAB_RELAY_ROLES`: the lab proxy's `kovo-egress` sink, the `kovo-ext` pipes), none of
@@ -20,12 +20,13 @@
  *     live application or compose sibling, labelled or not (a connection pooler, an API, a worker, a cache, a second
  *     database server no discovery named: any of them can forward a fork's application-layer writes into a live
  *     server, so none ever joins the fork bridge); a container of another Kovo run, an uninspectable member, a front
- *     answering some but not every name of a live server (a `kovo-db-tap` front is never bridged), or one answering a
+ *     answering some but not every name of a cloned server, or ANY host `db-tap` (`dev.kovo.role=db-tap`) not wholly
+ *     covered by clones (it fronts a live server no clone replaces; never bridged nor exempt), or one answering a
  *     name no `network connect --alias` can carry.
  */
 import type { DbPlantExecutor } from './db-plant.ts'
 import { shortId } from './lab-db-anchor.ts'
-import type { PgServerS0 } from './lab-fork-pg-server.ts'
+import type { ClonedServerS0 } from './lab-fork-cloned-server.ts'
 import { LAB_LABELS, LAB_RELAY_ROLES } from './lab-proxy-spec.ts'
 import { isPlainHostAlias } from './sandbox-rule-add-host.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
@@ -89,7 +90,7 @@ export async function attestPgForkPeers(
     readonly runId: string
     readonly networkName: string
     readonly primary: { readonly name: string; readonly id: string }
-    readonly servers: readonly PgServerS0[]
+    readonly servers: readonly ClonedServerS0[]
     readonly signal: AbortSignal
   },
 ): Promise<PgForkPeerAttestation> {
@@ -125,8 +126,14 @@ export async function attestPgForkPeers(
     const served = [
       ...new Set([...asStrings(ep.Aliases), ...asStrings(ep.DNSNames)].filter(n => !own.has(n))),
     ].sort()
-    if (ours && served.length === 0) continue
     if ([...served, name, shortId(id)].every(n => n === '' || cloned.has(n))) continue
+    // A host db tap forwards to a live server: one any of whose names no clone answers (a server no adapter froze)
+    // is never exempt, whatever names it serves.
+    if (kovo && labels[LAB_LABELS.role] === 'db-tap') {
+      unreachable.push(label)
+      continue
+    }
+    if (ours && served.length === 0) continue
     const frontsLive = known.some(n => cloned.has(n)) || served.some(n => cloned.has(n))
     // The absolute invariant: only this run's host-stamped bridge relays ever join a fork bridge, never a live sibling.
     const role = labels[LAB_LABELS.role]

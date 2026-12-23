@@ -4,7 +4,7 @@
  * - The REAL trusted proxy script (`LAB_PROXY_SCRIPT`, spawned on a scratch proxy dir) serves `fork.sock`: a host fork
  *   forwarder's `FORK <id>\n` preamble reaches only the host-written `fork-<id>.target` upstream (preamble stripped),
  *   an id with no target file is refused, and the live `target` file is never written.
- * - `rewriteForkDbEnv` keeps postgres env verbatim (`pg_cloned_server`), redirects named-volume sqlite env to the fork
+ * - `rewriteForkDbEnv` keeps postgres env verbatim (`cloned_server`), redirects named-volume sqlite env to the fork
  *   and fails closed (`db_env_unrewritable`, `sqlite_tmpfs_unshareable`) when redirection cannot be guaranteed.
  * - The fork primary argv passes `assertSandboxRuleArgv` (non-root, `--cap-drop ALL`, `no-new-privileges`,
  *   `--read-only`, no live alias, no published port, `dev.kovo.role=fork`, no `--add-host`); an isolated fork joins
@@ -191,7 +191,7 @@ test('rewriteForkDbEnv keeps postgres env verbatim (the fork is isolated, never 
     extraEnv: {},
   })
   assert.deepEqual(rewritten, {
-    kind: 'pg_cloned_server',
+    kind: 'cloned_server',
     env: {
       DATABASE_URL: 'postgres://app:pw@db:5432/appdb?sslmode=disable',
       PGDATABASE: 'appdb',
@@ -265,8 +265,8 @@ test('the fork primary argv is SANDBOX-RULE compliant, unaliased and labelled ro
     primaryData: { kind: 'none' },
     primaryContainer: PRIMARY,
   })
-  assert.equal(rewrite.kind, 'pg_cloned_server')
-  if (rewrite.kind !== 'pg_cloned_server') return
+  assert.equal(rewrite.kind, 'cloned_server')
+  if (rewrite.kind !== 'cloned_server') return
   const network = {
     kind: 'isolated',
     name: 'kovo-lab-forknet-001122aabbcc',
@@ -448,7 +448,7 @@ test('LabForkRouter launches an isolated fork behind fork.sock and tears every p
   assert.deepEqual(flagValues(run, '--network'), [forkNet])
   assert.ok(run.includes('DATABASE_URL=postgres://app:pw@db:5432/appdb'), 'env rides verbatim')
   assert.ok(!run.includes('--add-host') && !run.includes('--dns'))
-  assert.equal(fork.backend, 'pg_cloned_server')
+  assert.equal(fork.backend, 'cloned_server')
   // One-way ingress: the relay starts on the live network, then joins the bridge; the target file names it.
   const [relay] = h.engine.relays
   assert.ok(relay && h.engine.relays.length === 1)
@@ -553,7 +553,7 @@ test('LabForkRouter forks a sinkhole-armed booted Postgres lab: own sinkhole, br
   const outcome = await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000))
   assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
   if (outcome.kind !== 'forked') return
-  assert.equal(outcome.fork.backend, 'pg_cloned_server')
+  assert.equal(outcome.fork.backend, 'cloned_server')
   const [forkNet] = h.engine.networks
   assert.ok(forkNet && h.engine.networks.length === 1)
   // The fork bridge's own sinkhole: hardened, ONLY on the fork bridge, pinned inside its block.

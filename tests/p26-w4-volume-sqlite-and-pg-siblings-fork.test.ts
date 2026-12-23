@@ -116,7 +116,7 @@ test('rewriteForkDbEnv keeps the env verbatim for every (live_i -> fork_i) pair 
     ],
     env,
   })
-  assert.deepEqual(ok, { kind: 'pg_cloned_server', env, extraEnv: {} })
+  assert.deepEqual(ok, { kind: 'cloned_server', env, extraEnv: {} })
 })
 
 test('a booted volume SQLite primary is an exact volume clone with the env verbatim; anything else refuses', () => {
@@ -439,7 +439,7 @@ test('LabForkRouter forks every Postgres sibling of every server atomically onto
   assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
   if (outcome.kind !== 'forked') return
   assert.deepEqual(h.started, [], 'a Postgres universe never starts the warm DB pool')
-  assert.equal(outcome.fork.backend, 'pg_cloned_server')
+  assert.equal(outcome.fork.backend, 'cloned_server')
   // Each live server is frozen whole once: one dump and one `S_0` per server, every sibling DB inside it.
   assert.deepEqual(
     h.engine.dumps.map(argv => argv[argv.indexOf('pg_dumpall') - 1]),

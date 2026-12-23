@@ -34,19 +34,26 @@ import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, readLabRunRecord } from '../src/server/lab-runner.ts'
 import type { AttachMount } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import { hasSharedPgMount } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
+import { attestPgForkPeers } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
 import { admitPgFork } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
 import {
-  freezePgServerS0,
-  inspectPgServerSpec,
+  PG_ADAPTER,
   startForkIngressRelay,
   startForkPgIsolation,
   stopForkPgIsolation,
 } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import type {
+  PgServerSpec,
+  PgForkIo,
   ForkPgLedger,
   PgLiveConnection,
   PgServerS0,
 } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
+import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
+import {
+  freezeServerS0,
+  inspectClonedServerSpec,
+} from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { releaseLabNetworkSubnet } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import {
@@ -59,6 +66,26 @@ import {
   pgForkEngine,
 } from './helpers/pg-fork-server-engine.ts'
 import type { PgForkEngineHost } from './helpers/pg-fork-server-engine.ts'
+
+/** The PostgreSQL adapter's inspect / freeze (the route calls the generic core with its registered adapter). */
+const inspectPgServerSpec = (
+  exec: DbPlantExecutor,
+  input: {
+    readonly live: PgLiveConnection
+    readonly networkName: string
+    readonly fronts: (serverNames: readonly string[]) => readonly string[]
+    readonly signal: AbortSignal
+  },
+) => inspectClonedServerSpec(PG_ADAPTER, exec, input)
+const freezePgServerS0 = (
+  io: PgForkIo,
+  input: {
+    readonly runId: string
+    readonly spec: PgServerSpec
+    readonly identities: readonly PgLiveConnection[]
+    readonly signal: AbortSignal
+  },
+) => freezeServerS0(PG_ADAPTER, io, input)
 
 /** An isolated fork on the engine resolver (no run sinkhole: an attached stack). */
 const ENGINE = { kind: 'engine_internal' } as const
@@ -963,4 +990,45 @@ test("admitPgFork fails closed when the engine cannot attest every running conta
     assert.equal(warned.length, 1, String(detail))
     assert.match(warned[0] ?? '', detail)
   }
+})
+
+test('attestPgForkPeers never exempts a host db-tap no clone wholly covers, even an alias-free one of this run', async t => {
+  const s0 = await frozen(harness(t))
+  const tap = (container: string, aliases: readonly string[]): PgForkEngineHost => ({
+    container,
+    aliases,
+    labels: { 'dev.kovo.lab': '1', 'dev.kovo.run': 'run-iso', 'dev.kovo.role': 'db-tap' },
+  })
+  const attest = (peers: readonly PgForkEngineHost[]) => {
+    const engine = pgForkEngine({
+      network: LIVE_NET,
+      servers: [{ container: LIVE.container, aliases: [] }],
+      peers,
+    })
+    const exec = {
+      run: async (argv: readonly string[]) => engine.answer(argv) ?? assert.fail(argv.join(' ')),
+    }
+    const input = { runId: 'run-iso', networkName: LIVE_NET, primary: PRIMARY, servers: [s0] }
+    return attestPgForkPeers(exec, { ...input, signal: signal() })
+  }
+  // Control: the cloned server's own front (every name a clone answers) and an alias-free relay of this run are exempt.
+  const ownRelay: PgForkEngineHost = {
+    container: 'kovo-lab-forkrelay-0011',
+    aliases: [],
+    labels: { 'dev.kovo.lab': '1', 'dev.kovo.run': 'run-iso', 'dev.kovo.role': 'fork-relay' },
+  }
+  assert.deepEqual(await attest([tap('kovo-lab-dbtap-0011', ['db', 'pg-primary']), ownRelay]), {
+    bridgeable: [],
+    unreachable: [],
+  })
+  // A tap fronting a server no adapter froze (mixed stack): unreachable, alias-free or not.
+  for (const aliases of [[], ['mysql']])
+    assert.deepEqual(
+      await attest([tap('kovo-lab-dbtap-0022', aliases)]),
+      {
+        bridgeable: [],
+        unreachable: ['kovo-lab-dbtap-0022'],
+      },
+      JSON.stringify(aliases),
+    )
 })

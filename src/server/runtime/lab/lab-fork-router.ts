@@ -10,7 +10,7 @@
  *     an `S_0` volume (`lab-fork-pg-route.ts`) and never touches the warm DB pool; any other universe starts the pool
  *     over that tuple (`LabUniversePort.start`). No DB, a mixed candidate set, or an unforkable engine (`mysql` /
  *     `mariadb`) is a typed `unavailable` outcome.
- *   - DB redirection fails closed ({@link rewriteForkDbEnv}). Postgres (`pg_cloned_server`): the env stays verbatim
+ *   - DB redirection fails closed ({@link rewriteForkDbEnv}). Postgres (`cloned_server`): the env stays verbatim
  *     and every fork runs ONLY on its own `--internal` bridge, where a clone of each server answers every name the
  *     live server and its `kovo-db-tap` front answer; a primary sharing a PostgreSQL socket dir or mount source is
  *     `db_env_unrewritable`. The bridge also carries the fork's own `kovo-net-sinkhole` when the live launch names
@@ -49,23 +49,16 @@ import type { ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
 import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
 import {
   admitPgFork,
-  dropPgForkServers,
-  freezePgForkServers,
+  dropClonedForkServers,
+  freezeClonedForkServers,
   pgForkConnections,
   primaryMountsOfArgs,
 } from './lab-fork-pg-route.ts'
 import type { PgForkRunServers, PgServerFronts } from './lab-fork-pg-route.ts'
-import {
-  startForkIngressRelay,
-  startForkPgIsolation,
-  stopForkPgIsolation,
-} from './lab-fork-pg-server.ts'
-import type {
-  ForkPgIsolation,
-  ForkPgLedger,
-  LabForkRelayImage,
-  PgServerS0,
-} from './lab-fork-pg-server.ts'
+import { startForkPgIsolation, stopForkPgIsolation } from './lab-fork-pg-server.ts'
+import type { ForkPgIsolation, ForkPgLedger, LabForkRelayImage } from './lab-fork-pg-server.ts'
+import { startForkIngressRelay } from './lab-fork-cloned-server.ts'
+import type { ClonedServerS0 } from './lab-fork-cloned-server.ts'
 import { LabForkRunState, TEARDOWN_SIGNAL, throwAll } from './lab-fork-run-state.ts'
 import { forkDbPairs } from './lab-fork-universe-discovery.ts'
 import type { LabForkLiveDbDiscovery } from './lab-fork-universe-discovery.ts'
@@ -147,7 +140,7 @@ export type LabForkUnavailableReason =
   | 'fork_peers_unreachable'
 
 /** How a fork's DB was forked: a warm-pool checkout (SQLite), or whole cloned PostgreSQL servers on its own bridge. */
-export type LabForkBackend = LabUniverseForkBackend | 'pg_cloned_server'
+export type LabForkBackend = LabUniverseForkBackend | 'cloned_server'
 
 /** One live fork universe: its own primary container, DB fork and host loopback origin. */
 export interface LabForkUniverse {
@@ -208,7 +201,7 @@ export type LabForkDbEnvRewrite =
    * answers that server's names (`lab-fork-pg-route.ts`).
    */
   | {
-      readonly kind: 'pg_cloned_server'
+      readonly kind: 'cloned_server'
       readonly env: Record<string, string>
       readonly extraEnv: Record<string, string>
     }
@@ -275,7 +268,7 @@ type SqliteEnvValue =
 
 /**
  * Redirect the primary from every live DB to its fork, failing closed whenever any env value could still reach a live
- * DB. Postgres (every pair, both sides): the env stays verbatim (`pg_cloned_server`: the launch isolates the fork
+ * DB. Postgres (every pair, both sides): the env stays verbatim (`cloned_server`: the launch isolates the fork
  * on its own bridge with a clone of every live server). SQLite (exactly one pair): a
  * booted primary's volume-backed file is `exact_volume_clone` (env verbatim, per-fork volume); attach mode rewrites
  * into a named-volume data dir the fork mounts too, or a host-staged dir ({@link LabForkSqliteHostStaged}); every
@@ -300,7 +293,7 @@ export function rewriteForkDbEnv(input: {
         input.pairs.some(pair => pair.live.engine !== 'postgres' || pair.fork.engine !== 'postgres')
       )
         return REFUSED_UNREWRITABLE
-      return { kind: 'pg_cloned_server', env: { ...input.env }, extraEnv: { ...input.extraEnv } }
+      return { kind: 'cloned_server', env: { ...input.env }, extraEnv: { ...input.extraEnv } }
     }
     case 'sqlite': {
       if (input.pairs.length !== 1 || fork.engine !== 'sqlite') return REFUSED_UNREWRITABLE
@@ -413,7 +406,7 @@ export function pgClonedServerLaunch(input: {
   readonly live: LabUniverseMembers
   readonly isolation: ForkPgIsolation
 }): {
-  readonly rewrite: Extract<LabForkDbEnvLaunch, { kind: 'pg_cloned_server' }>
+  readonly rewrite: Extract<LabForkDbEnvLaunch, { kind: 'cloned_server' }>
   readonly connections: LabUniverseMembers
 } {
   const connections = pgForkConnections(input.live, input.isolation)
@@ -422,7 +415,7 @@ export function pgClonedServerLaunch(input: {
     pairs === null
       ? REFUSED_UNREWRITABLE
       : rewriteForkDbEnv({ ...input, pairs, primaryData: { kind: 'none' } })
-  if (rewrite.kind !== 'pg_cloned_server')
+  if (rewrite.kind !== 'cloned_server')
     throw new Error(`lab fork: a cloned-server fork's env rewrite is ${rewrite.kind}`)
   return { rewrite, connections }
 }
@@ -537,10 +530,10 @@ type ForkDb =
       readonly rewrite: PoolForkLaunch
     }
   | {
-      readonly kind: 'pg_cloned_server'
+      readonly kind: 'cloned_server'
       readonly forkId: string
       readonly live: LabUniverseMembers
-      readonly servers: readonly [PgServerS0, ...PgServerS0[]]
+      readonly servers: readonly [ClonedServerS0, ...ClonedServerS0[]]
       readonly peers: readonly PgForkBridgePeer[]
       readonly resolver: ForkPgResolverPlan
     }
@@ -612,7 +605,9 @@ export class LabForkRouter {
     const failures: unknown[] = []
     await this.#deps.universe.disposeRun(runId).catch((e: unknown) => void failures.push(e))
     if (started !== null)
-      await dropPgForkServers(this.#io, runId, started.pg).catch((e: unknown) => failures.push(e))
+      await dropClonedForkServers(this.#io, runId, started.pg).catch((e: unknown) =>
+        failures.push(e),
+      )
     throwAll(failures, `lab fork drop of run ${runId} failed`)
   }
 
@@ -639,7 +634,7 @@ export class LabForkRouter {
     const { live } = selected
     const networkName = template.runArgs.networkName
     const fronts = this.#deps.dbFronts(runId)
-    const pg = await freezePgForkServers(this.#io, { runId, live, networkName, fronts, signal })
+    const pg = await freezeClonedForkServers(this.#io, { runId, live, networkName, fronts, signal })
     if (pg.kind === 'frozen') return { kind: 'ready', live, pg }
     const outcome = await universe.start(runId, live, exec, signal)
     return outcome.kind === 'warm'
@@ -685,7 +680,7 @@ export class LabForkRouter {
       if (admission.kind === 'unavailable') return admission
       const forkId = `kovo-pgfork-${randomBytes(8).toString('hex')}`
       const { peers } = admission
-      return { kind: 'pg_cloned_server', forkId, live: started.live, servers, peers, resolver }
+      return { kind: 'cloned_server', forkId, live: started.live, servers, peers, resolver }
     }
     const checkout = this.#deps.universe.checkout(runId)
     if (checkout.kind === 'unsupported') return { kind: 'unavailable', reason: checkout.reason }
@@ -713,7 +708,7 @@ export class LabForkRouter {
         return { kind: 'unavailable', reason: rewrite.reason }
       // A booted lab primary is never host-staged, and the pool never forks Postgres: refuse them all the same.
       case 'exact_file_mount':
-      case 'pg_cloned_server':
+      case 'cloned_server':
         await handle.dispose()
         return { kind: 'unavailable', reason: 'db_env_unrewritable' }
       default:
@@ -835,7 +830,7 @@ export class LabForkRouter {
       })
       return {
         forkId,
-        backend: db.kind === 'pool' ? db.handle.backend : 'pg_cloned_server',
+        backend: db.kind === 'pool' ? db.handle.backend : 'cloned_server',
         origin,
         containerName,
         connections,

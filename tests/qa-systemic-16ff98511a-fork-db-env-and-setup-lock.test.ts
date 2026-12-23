@@ -86,7 +86,7 @@ test('postgres env (jdbc URLs, libpq conninfo, stock compose slots) rides verbat
     const out = pgRewrite({ ...env }, live)
     assert.deepEqual(
       out,
-      { kind: 'pg_cloned_server', env, extraEnv: {} },
+      { kind: 'cloned_server', env, extraEnv: {} },
       'never rewritten, never refused by key-name guessing',
     )
   }
@@ -237,7 +237,7 @@ test("one caller's abort never tears down the shared S_0 freeze for another call
   warm.resolve()
   const outcome = await secondFork
   assert.equal(outcome.kind, 'forked')
-  if (outcome.kind === 'forked') assert.equal(outcome.fork.backend, 'pg_cloned_server')
+  if (outcome.kind === 'forked') assert.equal(outcome.fork.backend, 'cloned_server')
   assert.equal(h.startSignals[0]?.aborted, false)
   await h.router.disposeRun('run-fork-a')
   assert.equal(h.startSignals[0]?.aborted, true, 'disposeRun ends the run lifetime')
