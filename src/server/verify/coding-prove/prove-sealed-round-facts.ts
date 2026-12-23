@@ -179,6 +179,8 @@ export interface SealedRoundFacts {
   readonly settleSeries: readonly SealedSettleSeries[]
   /** The twin custody of the round's ONE `kovo.prove` call (`none`: no twins call, or several calls). */
   readonly twinKind: ProveTwinKind | 'none'
+  /** Whether those twins are a {@link serialFirstLiveRace}. */
+  readonly serialFirstRace: boolean
   /** Host-attested `kovo.sync` barrier releases of the round (PGT-E4 `burstReleasesOf`). */
   readonly burstReleases: number
 }
@@ -242,6 +244,7 @@ export function sealedRoundFactsOf(
     tenancy: tenancyOf(state, probes, personas),
     settleSeries: state.settleSeries.map(series => sealedSeriesOf(series, state, personas)),
     twinKind: roundTwinsOf(state.proveCalls)?.of ?? 'none',
+    serialFirstRace: serialFirstLiveRace(roundTwinsOf(state.proveCalls)),
     burstReleases: releases.length,
   }
 }
@@ -253,6 +256,17 @@ export function roundTwinsOf(
   const [call, ...rest] = calls
   return call === undefined || rest.length > 0 || call.twins.kind === 'none' ? null : call.twins
 }
+
+/**
+ * Whether the twins are a race the host ran in place on the live target, serial twin first: the order in which a limit the
+ * twins share (an account-wide budget) can only starve the burst, never fake the serial twin's refusals.
+ */
+export const serialFirstLiveRace = (
+  twins: Extract<ProveCallTwins, { kind: 'twins' }> | null,
+): boolean =>
+  twins?.of === 'race' &&
+  twins.runs[0]?.role === 'serial' &&
+  twins.runs.every(r => r.universe.kind === 'live_fresh_state')
 
 /** {@link SealedSettleSeries} of one recorded series (a member the round did not record is never owned). */
 function sealedSeriesOf(

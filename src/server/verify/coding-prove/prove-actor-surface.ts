@@ -479,8 +479,35 @@ export type SyncTwinMode =
   | { readonly kind: 'barrier' }
   | { readonly kind: 'serial'; readonly order: 'forward' | 'reverse' }
 
-/** Round-scoped: the active twin's mode (absent outside a twin: a plain barrier). */
-const syncTwinModeByRound = new WeakMap<RoundState, SyncTwinMode>()
+/**
+ * What precedes a twin's first race arm on the wire: nothing, or the host's own `before` readback of the target that arm
+ * names (`prove-race-probe.ts`), sent once the arm is known and still unsent; `read` resolves to its exchange id.
+ */
+export type RaceFirstArm =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'host_read'; readonly read: (arm: ProveBurstArm) => Promise<string> }
+
+interface ActiveTwin {
+  readonly mode: SyncTwinMode
+  readonly firstArm: RaceFirstArm
+  /** `idle` until the twin's `kovo.sync` runs, `due` until its first arm is known, then the readback's exchange id. */
+  read:
+    | { readonly kind: 'idle' }
+    | { readonly kind: 'due' }
+    | { readonly kind: 'sent'; readonly id: string }
+}
+
+/** Round-scoped: the active twin (absent outside a twin: a plain barrier). */
+const activeTwinByRound = new WeakMap<RoundState, ActiveTwin>()
+
+/** The twin's host `before` readback, sent ahead of its first race arm (a no-op outside a twin's `kovo.sync`). */
+export async function readBeforeFirstArm(state: RoundState, arm: ProveBurstArm): Promise<void> {
+  const twin = activeTwinByRound.get(state)
+  if (twin === undefined || twin.firstArm.kind === 'none' || twin.read.kind !== 'due') return
+  // Spent before the send: the readback itself is never a race arm.
+  twin.read = { kind: 'idle' }
+  twin.read = { kind: 'sent', id: await twin.firstArm.read(arm) }
+}
 
 /**
  * Run one twin's `body` under `mode`. A twin dials its own fresh fork of `S_0` that no earlier barrier reached, so the
@@ -489,14 +516,15 @@ const syncTwinModeByRound = new WeakMap<RoundState, SyncTwinMode>()
 export async function withSyncTwinMode<T>(
   state: RoundState,
   mode: SyncTwinMode,
+  firstArm: RaceFirstArm,
   body: () => Promise<T>,
 ): Promise<T> {
   releasedArmsByRound.delete(state)
-  syncTwinModeByRound.set(state, mode)
+  activeTwinByRound.set(state, { mode, firstArm, read: { kind: 'idle' } })
   try {
     return await body()
   } finally {
-    syncTwinModeByRound.delete(state)
+    activeTwinByRound.delete(state)
     releasedArmsByRound.delete(state)
   }
 }
@@ -506,6 +534,7 @@ async function runSerialTwinSync(
   thunks: readonly unknown[],
   order: 'forward' | 'reverse',
   deps: KovoSyncDeps,
+  twin: ActiveTwin,
 ): Promise<readonly unknown[]> {
   const indexes = thunks.map((_t, i) => i)
   if (order === 'reverse') indexes.reverse()
@@ -513,7 +542,10 @@ async function runSerialTwinSync(
   for (const i of indexes) {
     const from = deps.state.exchanges.length
     out[i] = await deps.callScript(thunks[i] as (...a: unknown[]) => unknown, [])
-    const sent = deps.state.exchanges.length - from
+    const { read } = twin
+    const sent = deps.state.exchanges
+      .slice(from)
+      .filter(e => read.kind !== 'sent' || e.exchangeId !== read.id).length
     if (sent !== 1)
       throw syncMisuse(
         `serial twin arm ${i} recorded ${sent} requests; every arm issues exactly one request`,
@@ -554,8 +586,9 @@ export async function runKovoSync(
     if (typeof t !== 'function') throw syncMisuse(`arm ${i} must be a thunk () => user.fetch(...)`)
   })
   deps.onCounter?.('coding_prove.sync.called')
-  const mode = syncTwinModeByRound.get(deps.state)
-  if (mode?.kind === 'serial') return runSerialTwinSync(thunks, mode.order, deps)
+  const twin = activeTwinByRound.get(deps.state)
+  if (twin?.read.kind === 'idle') twin.read = { kind: 'due' }
+  if (twin?.mode.kind === 'serial') return runSerialTwinSync(thunks, twin.mode.order, deps, twin)
   const slots: SyncSlot[] = thunks.map((_t, index) => ({
     phase: 'capturing',
     index,
@@ -604,6 +637,7 @@ export async function runKovoSync(
   for (const s of slots) s.phase = 'released'
   let recorded: readonly RecordedProveExchange[]
   try {
+    await readBeforeFirstArm(deps.state, arms[0]!)
     recorded = await deps.release(arms)
   } catch (err) {
     voidSlots(err)

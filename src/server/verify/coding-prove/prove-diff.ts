@@ -203,6 +203,9 @@ export function diffArmJarForkRole(): DiffJarForkRole | null {
   return phase === 'control' || phase === 'probe' ? phase : null
 }
 
+/** Whether the calling async context runs a differential's `probe` phase (`prove-race-probe.ts` diverts a race there). */
+export const inDiffProbePhase = (): boolean => diffArmStore.getStore()?.phase === 'probe'
+
 /** A page opened inside a `kovo.diff` phase belongs to that phase and closes when it ends (returned unchanged). */
 export function enrolDiffArmPage(page: KovoPage): KovoPage {
   diffArmStore.getStore()?.pages.push(page)

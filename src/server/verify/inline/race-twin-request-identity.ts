@@ -206,6 +206,28 @@ function splitPathAndQuery(
   return { path, rawQuery: q >= 0 ? pathAndQuery.slice(q + 1) : '' }
 }
 
+/** {@link FRESH_STATE} as a request path spells it (a raw path never carries a NUL). */
+const FRESH_STATE_IN_PATH = encodeURIComponent(FRESH_STATE)
+
+/**
+ * The target of one race arm as the kernel's same-target guard compares twins: its recorded path + query with the twin's
+ * OWN fresh-state token replaced, in place, by one shared placeholder. The token's position stays bound (it is never
+ * dropped): `/coupons/<own>/redeem` twins `/coupons/<own>/redeem`, never `/coupons/redeem`, `/redeem/<own>` or a path
+ * naming any other object, the sibling twin's included. `null`: incomplete custody, or a path already spelling the
+ * placeholder.
+ */
+export function raceArmTargetOf(
+  transcript: RaceTranscript,
+  exchangeId: string,
+  freshToken: string | null,
+): string | null {
+  const req = transcript.get(exchangeId)?.request
+  if (!req || req.pathAndQuery.includes(FRESH_STATE_IN_PATH)) return null
+  const { path, rawQuery } = splitPathAndQuery(req.pathAndQuery, freshToken)
+  const target = path.join('/').replaceAll(FRESH_STATE, FRESH_STATE_IN_PATH)
+  return rawQuery === '' ? target : `${target}?${rawQuery}`
+}
+
 /**
  * Resource identity of one host-recorded readback (origin + method + path + request identity, the twin's own
  * fresh-state token abstracted in path segments, query and body), or `null` when its request custody is incomplete.

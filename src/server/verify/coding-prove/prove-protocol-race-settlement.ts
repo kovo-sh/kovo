@@ -32,7 +32,12 @@ import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rej
 import { servedFreshStateValue } from './prove-race-fresh-state.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { forkFreshStateOf, type ForkScopedExchange } from './prove-fork-universe.ts'
-import { roundTwinsOf, type ProveTwinKind } from './prove-sealed-round-facts.ts'
+import {
+  roundTwinsOf,
+  serialFirstLiveRace,
+  type ProveCallTwins,
+  type ProveTwinKind,
+} from './prove-sealed-round-facts.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 
 type MixedOpRaceInput = Extract<ProtocolStateOracleRequest, { oracle: 'mixed_op_race' }>['input']
@@ -267,6 +272,59 @@ const TWINS_RACE_FIX =
 const FRESH_STATE_FIX =
   `${TWINS_RACE_FIX}; setup's last request is each twin's fresh state (a fresh kovo.mint('mutationCanary') handle, or a ` +
   '2xx JSON response that serves ONE value every arm of the twin sends)'
+
+type RoundTwins = Extract<ProveCallTwins, { kind: 'twins' }>
+
+/**
+ * Whether `race` twins settle as `serial_twin_race`: the host ran them in place, serial first, and no arm carried an own
+ * `mutationCanary` effect witness (one its twin's setup did not mint), so only the conserved readback number can count
+ * their effects.
+ */
+export function liveSerialTwinRace(
+  twins: RoundTwins,
+  state: Pick<RoundState, 'exchanges' | 'canaries'>,
+): boolean {
+  const canaries = new Set(
+    state.canaries.filter(c => c.kind === 'mutationCanary').map(c => c.handle),
+  )
+  const handlesOf = (id: string): readonly string[] =>
+    state.exchanges.find(e => e.exchangeId === id)?.usedHandles ?? []
+  const carriesWitness = (run: RoundTwins['runs'][number]): boolean => {
+    const setup = new Set(handlesOf(run.fresh))
+    return run.arms.some(id => handlesOf(id).some(h => canaries.has(h) && !setup.has(h)))
+  }
+  return serialFirstLiveRace(twins) && !twins.runs.some(carriesWitness)
+}
+
+/** Every finite number of a JSON document by its member path. */
+function numbersByPath(json: unknown): ReadonlyMap<string, number> {
+  const out = new Map<string, number>()
+  const open: { readonly path: readonly string[]; readonly value: unknown }[] = [
+    { path: [], value: json },
+  ]
+  for (let node = open.pop(); node !== undefined; node = open.pop()) {
+    const { path, value } = node
+    if (typeof value === 'number' && Number.isFinite(value)) out.set(JSON.stringify(path), value)
+    else if (value !== null && typeof value === 'object')
+      for (const [k, v] of Object.entries(value)) open.push({ path: [...path, k], value: v })
+  }
+  return out
+}
+
+/**
+ * The conserved-state path of a host-run race that named none: the ONE number the serial twin's arms moved between its
+ * own readbacks. None or several read as no path (the host never picks among candidates), so the kernel refuses the
+ * round as `missing_state_readback`.
+ */
+export function movedStatePathOf(state: RoundState): readonly string[] {
+  const serial = roundTwinsOf(state.proveCalls)?.runs.find(r => r.role === 'serial')
+  if (serial === undefined) return []
+  const read = (id: string): ReadonlyMap<string, number> =>
+    numbersByPath(state.exchanges.find(e => e.exchangeId === id)?.responseJson)
+  const [before, after] = [read(serial.before), read(serial.after)]
+  const moved = [...before].filter(([path, n]) => after.has(path) && after.get(path) !== n)
+  return moved.length === 1 ? (JSON.parse(moved[0]![0]) as string[]) : []
+}
 
 /** Twin custody: each burst's bracketing readbacks and the fresh state its own setup minted (handle or adopt). */
 export function shapeSerialTwinRace(

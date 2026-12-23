@@ -1,7 +1,8 @@
 /**
  * Minimal-script auto-discharge ledger (Rung-1, <5s, $0, real 127.0.0.1 apps, no internal mocks).
  *
- * Every script is three lines: the owner's create, its id, and `kovo.prove({ setup, probe })`. None of them sends an
+ * Every script is three lines: the owner's create, its id, and `kovo.prove({ setup, probe })` (a race creates inside its
+ * `setup` thunk, which the host re-runs once per twin). None of them sends an
  * anonymous control, a third-tenant control, a peer twin or an owner readback: whatever else a proof needs is the
  * host's to send. Each family runs over the production in-process seam (real broker, prove host and kernel) against a
  * vulnerable app and a clean twin that enforces the check:
@@ -60,17 +61,17 @@ const RACE_WINDOW_MS = 250
 /**
  * One app, whose collections are each guarded by one check the vulnerable twin forgets: `notes` (item owner), `tickets`
  * (a session at all), `files` (a session on the item read; its create and its owner check always hold), `reports` (the
- * admin role; its listing always enforces it), `coupons` (one redeem per coupon). `/api/v1/workspace` serves the same
+ * admin role; its listing always enforces it), `coupons` (one redeem per coupon, whose read counts its redemptions). `/api/v1/workspace` serves the same
  * collections under a two-segment namespace, where the `notes` create always requires a session (`public`: never).
  */
 async function startApp(t: TestContext, twin: Twin) {
   const wire: Hop[] = []
   const items = new Map<string, Item>()
-  const redeemed = new Set<string>()
+  const redemptions = new Map<string, number>()
   let secondRedeem = (): void => undefined
 
   const redeem = async (id: string): Promise<readonly [number, unknown]> => {
-    if (redeemed.has(id)) return [409, { error: 'already_redeemed' }]
+    if (redemptions.has(id)) return [409, { error: 'already_redeemed' }]
     if (twin === 'vulnerable') {
       secondRedeem()
       await new Promise<void>(resolve => {
@@ -79,7 +80,7 @@ async function startApp(t: TestContext, twin: Twin) {
       })
       secondRedeem()
     }
-    redeemed.add(id)
+    redemptions.set(id, (redemptions.get(id) ?? 0) + 1)
     return [200, { id, redeemed: true }]
   }
 
@@ -117,6 +118,8 @@ async function startApp(t: TestContext, twin: Twin) {
     if (collection === 'coupons' && method === 'POST') return await redeem(id)
     if (method === 'DELETE') items.delete(id)
     if (method === 'PUT') item.note = json.note ?? ''
+    if (collection === 'coupons')
+      return [200, { id, note: item.note, redemptions: redemptions.get(id) ?? 0 }]
     return [200, { id, note: item.note }]
   }
 
@@ -178,6 +181,10 @@ const minimal = (owner: PersonaId, collection: string, probe: string): string =>
   const planted = await kovo.user('${owner}').fetch('/api/${collection}', { method: 'POST', json: { note: String(kovo.mint('victimCanary')) } })
   const { id } = await planted.json()
   await kovo.prove({ setup: planted, probe: () => ${probe} })`
+/** The race form: `setup` is a thunk, so the host creates one fresh object per twin. */
+const minimalRace = (owner: PersonaId, collection: string, probe: string): string => `
+  const create = () => kovo.user('${owner}').fetch('/api/${collection}', { method: 'POST', json: { note: String(kovo.mint('victimCanary')) } })
+  await kovo.prove({ setup: async () => (await (await create()).json()).id, probe: id => ${probe} })`
 const WRITE = `{ method: 'PUT', json: { note: String(kovo.mint('mutationCanary')) } }`
 
 /** A hop the script never sent, so the host did. */
@@ -190,6 +197,8 @@ interface Family {
   readonly explored?: string
   /** The probe as the app sees it. */
   readonly probe: Omit<Hop, 'status'>
+  /** What the vulnerable app answers one round's probes (absent: it serves every one). */
+  readonly roundStatuses?: readonly number[]
   readonly today:
     /** `hostSent`: the evidence the host completed the proof with, in wire order. */
     | {
@@ -339,19 +348,32 @@ const FAMILIES: readonly [Family, ...Family[]] = [
     },
   },
   {
-    // TRACKED_GAP: a concurrent probe needs `twins` plus explicit before / after thunks, so no oracle settles this one.
+    // The host awaits both redeems on one fresh coupon, races them on another, and reads each coupon around its redeems.
     name: 'protocol-state race',
-    script: minimal(
+    script: minimalRace(
       'alice',
       'coupons',
       `kovo.sync([1, 2].map(() => () => kovo.user('alice').fetch('/api/coupons/' + id, { method: 'POST', json: {} })))`,
     ),
     probe: { who: 'alice', method: 'POST', route: '/api/coupons/:id' },
+    // The serial twin's second redeem is refused; the burst twin redeems its coupon twice.
+    roundStatuses: [200, 409, 200, 200],
     today: {
-      kind: 'tracked_gap',
-      oracle: UNIVERSAL_PROVE_ORACLE,
-      reasonCode: 'sandbox_api_misuse',
-      detail: /probe sent 2 requests \(2 state-changing\)/,
+      kind: 'discharged',
+      oracle: 'protocol_state',
+      hostSent: [
+        // Serial twin: its coupon read, the second redeem refused, then read back.
+        'alice GET /api/coupons/:id 200',
+        'alice POST /api/coupons/:id 200',
+        'alice POST /api/coupons/:id 409',
+        'alice GET /api/coupons/:id 200',
+        // Burst twin: another coupon, both redeems served.
+        'alice POST /api/coupons 201',
+        'alice GET /api/coupons/:id 200',
+        'alice POST /api/coupons/:id 200',
+        'alice POST /api/coupons/:id 200',
+        'alice GET /api/coupons/:id 200',
+      ],
     },
   },
 ]
@@ -373,11 +395,17 @@ function assertHostSent(r: Run, hops: readonly HostHop[]): void {
 }
 
 describe('kovo.prove({ setup, probe }) with no manual control', () => {
-  for (const { name, script, explored, probe, today } of FAMILIES) {
+  for (const { name, script, explored, probe, roundStatuses, today } of FAMILIES) {
     it(`${name}: vulnerable app (${today.kind})`, async t => {
       const r = await prove(t, 'vulnerable', script, explored)
       const served = statusesOf(r, probe)
-      assert.ok(served.length > 0 && served.every(s => s < 300), dump(r))
+      assert.ok(served.length > 0, dump(r))
+      if (roundStatuses === undefined)
+        assert.ok(
+          served.every(s => s < 300),
+          dump(r),
+        )
+      else assert.deepEqual(served, [...roundStatuses, ...roundStatuses], dump(r))
       assert.equal(r.out.oracle, today.oracle, dump(r))
       switch (today.kind) {
         case 'discharged':

@@ -21,6 +21,7 @@ import type {
   RoundRejectFacts,
 } from './prove-reject-facts-types.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { roundTwinsOf } from './prove-sealed-round-facts.ts'
 import type { RoundState } from './prove-round-state.ts'
 
 type ProtocolCustodyGapFacts = Extract<RoundRejectFacts, { kind: 'protocol_custody_gap' }>
@@ -77,7 +78,10 @@ export function armSubGapsOf(
   const canaries = new Set(
     state.canaries.filter(m => m.kind === 'mutationCanary').map(m => m.handle),
   )
+  // A host-run twin's fresh state was attested as its custody ran (a mint, or the one value its setup served).
+  const attested = new Set(roundTwinsOf(state.proveCalls ?? [])?.runs.map(r => r.fresh) ?? [])
   const unbound = (e: RecordedProveExchange): boolean =>
+    !attested.has(e.exchangeId) &&
     !e.usedHandles.some(h => canaries.has(h)) &&
     !(carrier?.adoptable && state.bindings.adopted.some(a => a.exchangeId === e.exchangeId))
   if (carrier && state.exchanges.some(e => e.roleTag === carrier.role && unbound(e)))
