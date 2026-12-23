@@ -108,7 +108,7 @@ const extension = (id: string, critical: boolean, value: Buffer) =>
   seq(oid(id), ...(critical ? [derBool(true)] : []), octets(value))
 const ECDSA_SHA256 = seq(oid('1.2.840.10045.4.3.2'))
 
-interface MintedCert {
+export interface MintedCert {
   readonly der: Buffer
   readonly key: KeyObject
   readonly spki: Buffer
@@ -146,17 +146,19 @@ function tbsCertificate(p: {
 
 const keyId = (spki: Buffer) => createHash('sha1').update(spki).digest()
 
-/** Per-launch ephemeral CA (`cA:TRUE, pathlen:0`, `keyCertSign|cRLSign`) and one `serverAuth` leaf for `host`. */
-export function mintCrossSiteCertificates(
-  host: string,
-  now = Date.now(),
-): { ca: MintedCert; leaf: MintedCert } {
+/** An ephemeral CA: its certificate, private key (never leaves this process), SPKI and subject name. */
+export interface MintedCa extends MintedCert {
+  readonly name: string
+}
+
+/** An ephemeral CA (`cA:TRUE, pathlen:0`, `keyCertSign|cRLSign`) named `<label> <hex>`. */
+export function mintEphemeralCa(label: string, now = Date.now()): MintedCa {
   const caKeys = generateKeyPairSync('ec', { namedCurve: 'P-256' })
   const caSpki = spkiOf(caKeys.publicKey)
-  const caName = `kovo cross-site CA ${randomBytes(4).toString('hex')}`
+  const name = `${label} ${randomBytes(4).toString('hex')}`
   const caTbs = tbsCertificate({
-    subject: caName,
-    issuer: caName,
+    subject: name,
+    issuer: name,
     spki: caSpki,
     now,
     extensions: [
@@ -165,11 +167,16 @@ export function mintCrossSiteCertificates(
       extension('2.5.29.14', false, octets(keyId(caSpki))),
     ],
   })
+  return { der: signCertificate(caTbs, caKeys.privateKey), key: caKeys.privateKey, spki: caSpki, name }
+}
+
+/** One `serverAuth` leaf for `host` (a DNS name SAN), signed by `ca`. */
+export function mintEphemeralLeaf(ca: MintedCa, host: string, now = Date.now()): MintedCert {
   const leafKeys = generateKeyPairSync('ec', { namedCurve: 'P-256' })
   const leafSpki = spkiOf(leafKeys.publicKey)
   const leafTbs = tbsCertificate({
     subject: host,
-    issuer: caName,
+    issuer: ca.name,
     spki: leafSpki,
     now,
     extensions: [
@@ -177,21 +184,23 @@ export function mintCrossSiteCertificates(
       extension('2.5.29.15', true, bits(Buffer.from([0x80]), 7)),
       extension('2.5.29.37', false, seq(oid('1.3.6.1.5.5.7.3.1'))),
       extension('2.5.29.17', false, seq(tlv(0x82, Buffer.from(host, 'ascii')))),
-      extension('2.5.29.35', false, seq(tlv(0x80, keyId(caSpki)))),
+      extension('2.5.29.35', false, seq(tlv(0x80, keyId(ca.spki)))),
     ],
   })
-  return {
-    ca: { der: signCertificate(caTbs, caKeys.privateKey), key: caKeys.privateKey, spki: caSpki },
-    leaf: {
-      der: signCertificate(leafTbs, caKeys.privateKey),
-      key: leafKeys.privateKey,
-      spki: leafSpki,
-    },
-  }
+  return { der: signCertificate(leafTbs, ca.key), key: leafKeys.privateKey, spki: leafSpki }
+}
+
+/** Per-launch ephemeral CA (`cA:TRUE, pathlen:0`, `keyCertSign|cRLSign`) and one `serverAuth` leaf for `host`. */
+export function mintCrossSiteCertificates(
+  host: string,
+  now = Date.now(),
+): { ca: MintedCert; leaf: MintedCert } {
+  const ca = mintEphemeralCa('kovo cross-site CA', now)
+  return { ca, leaf: mintEphemeralLeaf(ca, host, now) }
 }
 
 /** PEM of a minted DER certificate (Node's own X.509 parser re-encodes it; a malformed DER throws here). */
-function certificatePem(der: Buffer): string {
+export function certificatePem(der: Buffer): string {
   return new X509Certificate(der).toString()
 }
 

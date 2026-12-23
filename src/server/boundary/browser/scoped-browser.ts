@@ -11,6 +11,9 @@ import {
 import { personaSecrets } from '../custody/vault.ts'
 import { EgressGateway } from '../egress/gateway.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway.ts'
+import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
+import { NO_LAB_VENDOR_ROUTES } from '../egress/lab-vendor-route.ts'
+import { openLabVendorRelay, withLabVendorRelay } from './lab-vendor-relay.ts'
 import { filterCookiesForOrigin, originLockInitScript } from './session-seed.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type {
@@ -225,8 +228,32 @@ export class ScopedBrowser {
   }
 
   private async createVisitLoopbackProxy(params: VisitLoopbackProxyParams): Promise<EgressLoopbackProxy> {
+    const { grant, getBlockedOrigins } = params
+    const denied = (origin: string) => {
+      if (origin) getBlockedOrigins().add(origin)
+      try { grant.audit('denied', origin) } catch { /* ignore */ }
+    }
+    // Every connection to a faked vendor host of the lab (redirect hops routing never sees) goes to the lab vendor
+    // relay, never DNS; the relay closes with the proxy.
+    const relay = await openLabVendorRelay(grant.labVendorRoutes ?? NO_LAB_VENDOR_ROUTES, {
+      custody: params.labVendor,
+      onRefused: url => denied(url.origin),
+    })
+    try {
+      return withLabVendorRelay(await this.openVisitProxy(params, relay.upstreams), relay)
+    } catch (err) {
+      await relay.close()
+      throw err
+    }
+  }
+
+  private async openVisitProxy(
+    params: VisitLoopbackProxyParams,
+    labVendorUpstreams: VirtualUpstreamMap,
+  ): Promise<EgressLoopbackProxy> {
     const { grant, tier, allowLocalLab, assetScope, wireVault, getBlockedOrigins } = params
     return await EgressGateway.createLoopbackProxy({
+      virtualUpstreams: labVendorUpstreams,
       allowLocalLab,
       // Same exact-origin loopback rule the WireTap classifier admits (no local-lab needed for a granted port).
       allowLoopbackOrigin: origin => isGrantedLoopbackOrigin(origin, o => grant.canRead(o)),

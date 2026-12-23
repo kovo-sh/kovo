@@ -92,6 +92,7 @@ export type LabVendorOutcome =
 export type LabVendorRefusal =
   | 'persona_secret_in_request'
   | 'request_undecodable'
+  | 'request_too_large'
   | 'gate_refused'
   | 'gate_unreachable'
   | 'tls_untrusted'
