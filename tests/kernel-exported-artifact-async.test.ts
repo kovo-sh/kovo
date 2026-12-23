@@ -209,6 +209,8 @@ function request(
     outsiderExportDenied: 'outExport',
     target: { kind: 'sub_capability' },
     otherWrites: [],
+    exportMint: { kind: 'sync' },
+    probeCustody: { kind: 'anonymous' },
     ...o,
   }
 }
@@ -277,7 +279,7 @@ describe('S1-C exported_artifact_read corpus pins (r305-async-export-fp, @kernel
 describe('S1-C async_poll: a queued 202 export polled to completion', () => {
   it('confirms; without the async custody the 202 names only the job, so nothing mints the file', () => {
     confirms(queued())
-    rejects(queued({}, { exportMint: undefined }), 'artifact_target_unminted')
+    rejects(queued({}, { exportMint: { kind: 'sync' } }), 'artifact_target_unminted')
     confirms(queued({ poll1: null }, { exportMint: { ...QUEUED, pollSeries: ['jobPoll'] } }))
   })
 
@@ -293,6 +295,11 @@ describe('S1-C async_poll: a queued 202 export polled to completion', () => {
     )
     const forged = JSON.parse('{"kind":"webhook"}') as Request['exportMint']
     rejects(queued({}, { exportMint: forged }), 'export_mint_custody_untagged')
+    // A pre-S1-C request without the mint / probe custody tags is never read as `sync` / `anonymous` (no default).
+    const { exportMint: _mint, ...untaggedMint } = sync()
+    rejects(untaggedMint as Request, 'export_mint_custody_untagged')
+    const { probeCustody: _custody, ...untaggedProbe } = sync()
+    rejects(untaggedProbe as Request, 'artifact_probe_custody_untagged')
     const uncited = { ...QUEUED, pollSeries: ['ghost', 'jobPoll'] }
     rejects(queued({}, { exportMint: uncited }), 'arm_uncited')
   })

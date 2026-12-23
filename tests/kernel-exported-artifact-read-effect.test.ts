@@ -155,6 +155,8 @@ function request(
     outsiderExportDenied: 'outExport',
     target: { kind: 'sub_capability' },
     otherWrites: [],
+    exportMint: { kind: 'sync' },
+    probeCustody: { kind: 'anonymous' },
     ...o,
   }
 }

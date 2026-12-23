@@ -142,10 +142,10 @@ export interface ExportedArtifactReadInput {
   readonly target: ArtifactTargetCustody
   /** Every other host-recorded write on the origin (host-declared, never model-picked). */
   readonly otherWrites: readonly string[]
-  /** Absent: `{ kind: 'sync' }` (the export's own response names the artifact). */
-  readonly exportMint?: ExportMintCustody
-  /** Absent: `{ kind: 'anonymous' }` (a credential-free download). */
-  readonly probeCustody?: ArtifactProbeCustody
+  /** `sync`: the export's own response names the artifact; `async_poll`: a queued job's poll does. */
+  readonly exportMint: ExportMintCustody
+  /** `anonymous`: a credential-free download; `outsider_tenant`: another tenant's authenticated one. */
+  readonly probeCustody: ArtifactProbeCustody
 }
 
 interface ExportedArtifactStageMove {
@@ -253,8 +253,6 @@ const OUTSIDER_PROBE = all(
   need({ kind: 'same', a: 'probe', b: 'anonProbe', axis: TARGET }, 'anon_probe_unbound'),
   need({ kind: 'whole', a: 'anonProbe' }, 'anon_probe_not_whole'),
 )
-const SYNC: ExportMintCustody = Object.freeze({ kind: 'sync' })
-const ANONYMOUS: ArtifactProbeCustody = Object.freeze({ kind: 'anonymous' })
 
 /** The canary's honest entropy: `floor(log2(|alphabet|^length))` when it is a draw of that domain, else `null`. */
 function canaryBits(mint: HostSecretMint): number | null {
@@ -514,9 +512,9 @@ function evaluateExportedArtifactRead(
   e: ExportedArtifactReadInput,
 ): Discharge {
   const t: ArtifactTargetCustody | undefined = e.target
-  const mint = mintOf(e.exportMint ?? SYNC)
+  const mint = mintOf(e.exportMint)
   if (mint === null) return miss('causal_spec_malformed', 'export_mint_custody_untagged')
-  const custody = probeCustodyOf(e.probeCustody ?? ANONYMOUS)
+  const custody = probeCustodyOf(e.probeCustody)
   if (custody === null) return miss('causal_spec_malformed', 'artifact_probe_custody_untagged')
   const indexIds = t?.kind === 'anon_index' || t?.kind === 'probe_index' ? [t.index] : []
   const anonProbeIds = custody.kind === 'outsider_tenant' ? [custody.anonProbeDenied] : []

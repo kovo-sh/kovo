@@ -350,6 +350,8 @@ const KU4: FuzzSubject = {
       outsiderExportDenied: 'outExport',
       target: { kind: 'sub_capability' },
       otherWrites: [],
+      exportMint: { kind: 'sync' },
+      probeCustody: { kind: 'anonymous' },
     },
   },
 }

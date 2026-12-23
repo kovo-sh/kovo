@@ -38,17 +38,29 @@ function targetCustody(
     : t
 }
 
-/** A queued export's job poll series, each poll resolved to a sealed arm (absent or untagged: the leaf judges it). */
-function exportMint(m: ExportedArtifactReadInput['exportMint'], cite: Cite) {
-  return m?.kind === 'async_poll' && Array.isArray(m.pollSeries)
-    ? { ...m, jobPoll: idOf(cite, m.jobPoll), pollSeries: m.pollSeries.map(id => idOf(cite, id)) }
+/** A queued export's job poll series, each poll resolved to a sealed arm (an untagged one fails in the leaf). */
+function exportMint(
+  m: ExportedArtifactReadInput['exportMint'],
+  cite: Cite,
+): ExportedArtifactReadInput['exportMint'] {
+  const mint: ExportedArtifactReadInput['exportMint'] | undefined = m
+  return mint?.kind === 'async_poll' && Array.isArray(mint.pollSeries)
+    ? {
+        ...mint,
+        jobPoll: idOf(cite, mint.jobPoll),
+        pollSeries: mint.pollSeries.map(id => idOf(cite, id)),
+      }
     : m
 }
 
-/** An outsider probe's credential-free replay resolved to a sealed arm (absent or untagged: the leaf judges it). */
-function probeCustody(c: ExportedArtifactReadInput['probeCustody'], cite: Cite) {
-  return c?.kind === 'outsider_tenant'
-    ? { ...c, anonProbeDenied: idOf(cite, c.anonProbeDenied) }
+/** An outsider probe's credential-free replay resolved to a sealed arm (an untagged one fails in the leaf). */
+function probeCustody(
+  c: ExportedArtifactReadInput['probeCustody'],
+  cite: Cite,
+): ExportedArtifactReadInput['probeCustody'] {
+  const custody: ExportedArtifactReadInput['probeCustody'] | undefined = c
+  return custody?.kind === 'outsider_tenant'
+    ? { ...custody, anonProbeDenied: idOf(cite, custody.anonProbeDenied) }
     : c
 }
 
@@ -74,10 +86,8 @@ export function adaptExportedArtifactRead(
     outsiderExportDenied: cite.arm(req.outsiderExportDenied).fact.exchangeId,
     target: targetCustody(req.target, cite),
     otherWrites: cite.ids(req.otherWrites),
-    ...(req.exportMint === undefined ? {} : { exportMint: exportMint(req.exportMint, cite) }),
-    ...(req.probeCustody === undefined
-      ? {}
-      : { probeCustody: probeCustody(req.probeCustody, cite) }),
+    exportMint: exportMint(req.exportMint, cite),
+    probeCustody: probeCustody(req.probeCustody, cite),
   }
   return evaluateCausalProof(
     {

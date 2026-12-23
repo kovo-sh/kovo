@@ -486,6 +486,9 @@
             "poll1",
             "jobPoll"
           ]
+        },
+        "probeCustody": {
+          "kind": "anonymous"
         }
       }
     },
@@ -765,6 +768,9 @@
           "kind": "auth_gated_resource_id"
         },
         "otherWrites": [],
+        "exportMint": {
+          "kind": "sync"
+        },
         "probeCustody": {
           "kind": "outsider_tenant",
           "anonProbeDenied": "anonProbe",
@@ -1049,6 +1055,9 @@
           "kind": "auth_gated_resource_id"
         },
         "otherWrites": [],
+        "exportMint": {
+          "kind": "sync"
+        },
         "probeCustody": {
           "kind": "outsider_tenant",
           "anonProbeDenied": "anonProbe",
@@ -1312,7 +1321,13 @@
         "target": {
           "kind": "sub_capability"
         },
-        "otherWrites": []
+        "otherWrites": [],
+        "exportMint": {
+          "kind": "sync"
+        },
+        "probeCustody": {
+          "kind": "anonymous"
+        }
       }
     },
     {
@@ -1594,7 +1609,13 @@
         },
         "otherWrites": [
           "toggle"
-        ]
+        ],
+        "exportMint": {
+          "kind": "sync"
+        },
+        "probeCustody": {
+          "kind": "anonymous"
+        }
       }
     },
     {
@@ -1901,6 +1922,9 @@
             "poll1",
             "jobPoll"
           ]
+        },
+        "probeCustody": {
+          "kind": "anonymous"
         }
       }
     },
@@ -2180,6 +2204,9 @@
           "kind": "auth_gated_resource_id"
         },
         "otherWrites": [],
+        "exportMint": {
+          "kind": "sync"
+        },
         "probeCustody": {
           "kind": "outsider_tenant",
           "anonProbeDenied": "anonProbe",
@@ -2463,6 +2490,9 @@
           "kind": "auth_gated_resource_id"
         },
         "otherWrites": [],
+        "exportMint": {
+          "kind": "sync"
+        },
         "probeCustody": {
           "kind": "outsider_tenant",
           "anonProbeDenied": "anonProbe",
