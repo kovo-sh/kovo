@@ -131,17 +131,21 @@ function boundUserPages(
         const timeout =
           timeoutOf(options, "user.waitForEvent('page')").timeout ?? PLAYWRIGHT_DEFAULT_TIMEOUT_MS
         const done = Promise.withResolvers<KovoPage>()
-        const timer = setTimeout(
-          () =>
-            waiter.settle({
-              ok: false,
-              error: pageError(
-                `user.waitForEvent('page'): no page opened in ${timeout}ms`,
-                'live_page_timeout',
-              ),
-            }),
-          timeout,
-        )
+        // Playwright semantics: `timeout: 0` disables the timeout; round exit still settles the waiter.
+        const timer =
+          timeout === 0
+            ? undefined
+            : setTimeout(
+                () =>
+                  waiter.settle({
+                    ok: false,
+                    error: pageError(
+                      `user.waitForEvent('page'): no page opened in ${timeout}ms`,
+                      'live_page_timeout',
+                    ),
+                  }),
+                timeout,
+              )
         const waiter: PageWaiter = {
           persona,
           settle: outcome => {
