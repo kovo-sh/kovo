@@ -30,6 +30,7 @@
 import { TARGET_LOG_READ_TIMEOUT_MS } from '../../core/budgets/run-safety-budgets-lab.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import {
+  captureOmitsTables,
   verifyHostDbRowSnapshotFact,
   type DbRowObservation,
   type HostDbRowSnapshotFact,
@@ -342,7 +343,8 @@ async function landCreate(
       kind: 'complete',
       rows: preRowsOf(prePlant, targets),
       links: prePlant.partyIdentityRows.filter(r => !taken.has(keyOf(r))),
-      // AUDIT20 PR3: the pre read spans the post read's targets, so it leaves the same tables uncovered.
+      // AUDIT20 PR3: the pre read spans the post read's targets, so it leaves the same tables uncovered (and a span
+      // naming any uncovered table is never cited: `createSpanCoversTables`).
       omittedTables: post.fact.capture.omittedTables ?? [],
     },
   })
@@ -522,7 +524,23 @@ export function dbCreateSpanClaims(
     core.onCounter?.(`${COUNTER}.snapshot_unsigned`)
     return []
   }
+  if (!createSpanCoversTables(span)) {
+    core.onCounter?.(`${COUNTER}.snapshot_omits_tables`)
+    return []
+  }
   return [{ kind: 'db_create_span', span }]
+}
+
+/**
+ * AUDIT20 PR3: the kernel's create credit rests on absence claims (the created row is the ONLY row that appeared, no
+ * other table's row shares its key, no actor link), and `attestDbOwnerCreate` never reads a read's host-signed
+ * `omittedTables`. So a span any whole read of which names a table it could not cover is never cited (fail closed).
+ * A row-free read is the kernel's to refuse by its typed capture, so only `complete` reads are checked here.
+ */
+export function createSpanCoversTables(span: DbOwnerCreateSpan): boolean {
+  const tail = span.sPostProbe.kind === 'read' ? [span.sPostProbe.fact] : []
+  const facts = [span.sCreatePre, span.sCreatePost, span.sPreProbe, ...tail]
+  return !facts.some(f => f.capture.kind === 'complete' && captureOmitsTables(f.capture))
 }
 
 /**
