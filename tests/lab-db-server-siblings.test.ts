@@ -6,6 +6,8 @@
  *   - sibling databases (`lab-db-server-siblings.ts`): `information_schema.SCHEMATA` listed through the admin login,
  *     system schemas excluded in the catalog query, sorted host-side, each sibling keeping the app login, and a
  *     failed query or refused admin `_FILE` secret is a gap (never silently fewer candidates);
+ *   - startup plant (`lab-db-plant-startup.ts`): a MySQL / MariaDB server whose `*_DATABASE` holds no table is planted
+ *     in its sibling database through the same expander (never a `no_tables` skip);
  *   - discovery gaps (`lab-db-anchor.ts` -> `lab-db-scope-kovo.ts` -> fork discovery): a MySQL server declaring a login
  *     but no `MYSQL_DATABASE` is a typed gap that refuses the fork instead of vanishing.
  * Synthetic names only.
@@ -21,6 +23,7 @@ import {
   sqlRunner,
 } from '../src/server/runtime/lab/db-plant.ts'
 import { resolveMysqlFamilyBin } from '../src/server/runtime/lab/lab-db-mysql-client.ts'
+import { runLabDbPlantStartup } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import { discoverKovoLabDbConnections } from '../src/server/runtime/lab/lab-db-scope-kovo.ts'
 import { expandServerSiblingDatabases } from '../src/server/runtime/lab/lab-db-server-siblings.ts'
 import { discoverLabForkLiveDbs } from '../src/server/runtime/lab/lab-fork-universe-discovery.ts'
@@ -221,5 +224,67 @@ describe('a MySQL server declaring a login but no MYSQL_DATABASE refuses the for
       signal,
     )
     assert.deepEqual(found, { conns: [], gaps: [] })
+  })
+})
+
+describe('startup plant expands a MySQL-family server to its sibling databases', () => {
+  /** One-table catalog (no FKs): a reached database yields a report without any planting SQL. */
+  const oneTable = (sql: string): string => {
+    if (sql.includes("'rt'") || sql.includes('information_schema.STATISTICS')) return '[]'
+    if (sql.includes("'cls'"))
+      return '[{"t":"accounts","c":"id","ty":"int","len":null,"cls":"other","fill":"engine_filled"}]'
+    if (sql.includes("'seq'")) return '[{"t":"accounts","c":"id","seq":1}]'
+    return '[]'
+  }
+  for (const [engine, prefix, bins] of [
+    ['mysql', 'MYSQL', ['mysql', 'mysqldump', 'mysqladmin']],
+    ['mariadb', 'MARIADB', MARIADB_11.bins],
+  ] as const) {
+    it(`${engine}: an empty ${prefix}_DATABASE plants the sibling holding the schema`, async () => {
+      const { exec, calls } = lab({
+        bins,
+        env: [`${prefix}_ROOT_PASSWORD=${ROOT_PW}`, `${prefix}_DATABASE=appdb`],
+        sql: (sql, argv) => {
+          if (sql.includes('information_schema.SCHEMATA')) return JSON.stringify([{ n: 'reports' }])
+          return argv.includes('--database=reports') ? oneTable(sql) : '[]'
+        },
+      })
+      const outcome = await runLabDbPlantStartup({
+        exec,
+        scope: { kind: 'compose_project', project: 'lab', runtime: 'docker' },
+        personas: [{ handle: 'alice', tenant: 'tenant-a', identities: ['alice@lab.test'] }],
+        signal,
+      })
+      assert.equal(outcome.kind, 'planted', JSON.stringify(outcome))
+      if (outcome.kind !== 'planted') return
+      assert.deepEqual(
+        outcome.databases.map(d => [d.engine, d.container, d.database]),
+        [[engine, CTR, 'reports']],
+      )
+      const schemata = calls.filter(a => a.at(-1)!.includes('information_schema.SCHEMATA'))
+      assert.equal(schemata.length, 1, 'the default database is expanded exactly once')
+    })
+  }
+
+  it('a failed sibling listing is a db_unreachable gap in the skip detail, never a silent no_tables', async () => {
+    const { exec } = lab({
+      ...MARIADB_11,
+      env: [`MYSQL_ROOT_PASSWORD=${ROOT_PW}`, 'MYSQL_DATABASE=appdb'],
+      sql: sql => {
+        if (sql.includes('information_schema.SCHEMATA'))
+          throw new Error('ERROR 1045 (28000): Access denied')
+        return '[]'
+      },
+    })
+    const outcome = await runLabDbPlantStartup({
+      exec,
+      scope: { kind: 'compose_project', project: 'lab', runtime: 'docker' },
+      personas: [{ handle: 'alice', tenant: 'tenant-a', identities: ['alice@lab.test'] }],
+      signal,
+    })
+    assert.equal(outcome.kind, 'skipped', JSON.stringify(outcome))
+    if (outcome.kind !== 'skipped') return
+    assert.match(outcome.detail, new RegExp(`mysql@${CTR} databases: .*Access denied`))
+    assert.ok(!outcome.detail.includes(ROOT_PW), 'value-free detail')
   })
 })

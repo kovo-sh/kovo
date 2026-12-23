@@ -4,6 +4,9 @@ import { connect as connectTcp, createServer as createTcpServer } from 'node:net
 import type { AddressInfo, Server as TcpServer } from 'node:net'
 import { basename, isAbsolute, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import type { DbPlantExecutor } from './db-plant.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+import { resolveMysqlFamilyBin } from './lab-db-mysql-client.ts'
 import type { LabDatabaseKind } from './lab-proxy-container-args.ts'
 import {
   LAB_PATHS,
@@ -193,17 +196,23 @@ function bindLoopbackForwarder(
 // Readiness probes
 // ===========================================================================
 
-function readinessProbeCommand(kind: LabDatabaseKind | null, port: number): string[] | null {
+type ReadinessProbe =
+  | { readonly kind: 'argv'; readonly argv: readonly string[] }
+  | { readonly kind: 'mysql_family'; readonly engine: 'mysql' | 'mariadb' }
+  | { readonly kind: 'tcp_connect' }
+
+function readinessProbeOf(kind: LabDatabaseKind | null, port: number): ReadinessProbe {
   switch (kind) {
     case 'postgres':
-      return ['pg_isready', '-h', '127.0.0.1', '-p', String(port)]
+      return { kind: 'argv', argv: ['pg_isready', '-h', '127.0.0.1', '-p', String(port)] }
     case 'mysql':
     case 'mariadb':
-      return ['mysqladmin', 'ping', '-h', '127.0.0.1', '--silent']
+      // Stock `mariadb:11.x` images ship only `mariadb-admin`, MySQL only `mysqladmin`: the binary is resolved.
+      return { kind: 'mysql_family', engine: kind }
     case 'redis':
-      return ['redis-cli', '-h', '127.0.0.1', '-p', String(port), 'ping']
+      return { kind: 'argv', argv: ['redis-cli', '-h', '127.0.0.1', '-p', String(port), 'ping'] }
     default:
-      return null
+      return { kind: 'tcp_connect' }
   }
 }
 
@@ -216,15 +225,34 @@ export async function waitForContainerPort(
   const timeoutMs = options.timeoutMs ?? 10_000
   const deadline = Date.now() + timeoutMs
   const probeJs = `const net=require('net');const s=net.connect(${port},'127.0.0.1',()=>{s.end();process.exit(0)});s.on('error',()=>process.exit(1));setTimeout(()=>process.exit(1),1000);`
-  const nativeProbe = readinessProbeCommand(options.kind ?? null, port)
+  const probe = readinessProbeOf(options.kind ?? null, port)
+  // One executor for the whole wait: a resolved admin binary is cached on it, a failed resolution retried.
+  const exec: DbPlantExecutor = { run: (argv, signal) => docker([...argv], signal) }
+  const probeArgv = async (signal: AbortSignal): Promise<readonly string[]> => {
+    switch (probe.kind) {
+      case 'argv':
+        return probe.argv
+      case 'mysql_family': {
+        const admin = await resolveMysqlFamilyBin(
+          exec,
+          containerName,
+          probe.engine,
+          'admin',
+          signal,
+        )
+        return [admin, 'ping', '-h', '127.0.0.1', '-P', String(port), '--silent']
+      }
+      case 'tcp_connect':
+        return ['node', '-e', probeJs]
+      default:
+        return assertNever(probe)
+    }
+  }
   while (Date.now() < deadline) {
     options.signal?.throwIfAborted()
     try {
-      if (nativeProbe) {
-        await docker(['exec', containerName, ...nativeProbe], AbortSignal.timeout(2_000))
-        return
-      }
-      await docker(['exec', containerName, 'node', '-e', probeJs], AbortSignal.timeout(2_000))
+      const signal = AbortSignal.timeout(2_000)
+      await docker(['exec', containerName, ...(await probeArgv(signal))], signal)
       return
     } catch {
       await delay(200, undefined, { signal: options.signal }).catch(() => undefined)

@@ -52,7 +52,7 @@ async function listNames(
  * The other connectable, non-template databases of a Postgres lab server (sorted), read through `conn` itself: an app
  * whose schema lives outside the image's `POSTGRES_DB` is planted there (the names come from the engine catalog).
  */
-export function listOtherPostgresDatabases(
+function listOtherPostgresDatabases(
   conn: ServerConn & { readonly engine: 'postgres' },
   exec: DbPlantExecutor,
   signal: AbortSignal,

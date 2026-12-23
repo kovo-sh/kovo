@@ -141,11 +141,12 @@ function assertNetworkIndependentMysqlAccounts(
       )
       continue
     }
-    if (user === 'root' && host === hostname) continue
+    // `root@localhost` first: a container whose `@@hostname` is `localhost` still keeps its bootstrap account.
     if (user === 'root' && host === 'localhost') {
       liveRoot = 'present'
       continue
     }
+    if (user === 'root' && host === hostname) continue
     assertNetworkIndependentHost(user, host)
     const entry: MysqlAccount = { kind: 'user', user, host }
     if (roleAccounts.has(accountOf(entry))) held.push(entry)
