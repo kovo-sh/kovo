@@ -1759,10 +1759,18 @@ function reveals(s: string, secret: string): boolean {
  * revealing neither a string `P` nor the marker, e.g. `****ab`), else `null`: the actor reads `F`.
  */
 type MaskForm = 'withheld' | 'redacted'
-function maskFormOf(rec: JsonRecord, field: string, prior: unknown, marker: string): MaskForm | null {
+function maskFormOf(
+  rec: JsonRecord,
+  field: string,
+  prior: unknown,
+  marker: string,
+): MaskForm | null {
   const v = rec[field]
   if (v === null || v === undefined) return 'withheld'
-  return typeof v === 'string' && typeof prior === 'string' && !reveals(v, prior) && !reveals(v, marker)
+  return typeof v === 'string' &&
+    typeof prior === 'string' &&
+    !reveals(v, prior) &&
+    !reveals(v, marker)
     ? 'redacted'
     : null
 }
@@ -1783,7 +1791,8 @@ function recordShowsField(json: unknown, field: string, id: string, opens: Opens
     leafVisitor(() => undefined, {
       onObjectEnd: obj => {
         if (readOwnPrimaryId(obj) !== id) return
-        for (const [k, v] of Object.entries(obj)) if (k.toLowerCase() === want && opens(v)) shown = true
+        for (const [k, v] of Object.entries(obj))
+          if (k.toLowerCase() === want && opens(v)) shown = true
       },
     }),
   )
@@ -1809,7 +1818,9 @@ function actorReads(ctx: Ctx): readonly FactExchange[] {
 function actorSeesField(ctx: Ctx, field: string, id: string, opens: OpensField): boolean {
   return actorReads(ctx).some(f => {
     const json = soleResponseJson(f)
-    return (readsTarget(f, ctx.pf) && !isJsonRecord(json)) || recordShowsField(json, field, id, opens)
+    return (
+      (readsTarget(f, ctx.pf) && !isJsonRecord(json)) || recordShowsField(json, field, id, opens)
+    )
   })
 }
 
@@ -1819,13 +1830,18 @@ function actorSeesField(ctx: Ctx, field: string, id: string, opens: OpensField):
  * disjoint summary projection sharing only the id binds nothing.
  */
 function sameRecord(pr: ResourceRecord, mr: ResourceRecord, field: string, id: string): boolean {
-  if (pr.envelope !== mr.envelope || readOwnPrimaryId(pr.rec) !== id || readOwnPrimaryId(mr.rec) !== id)
+  if (
+    pr.envelope !== mr.envelope ||
+    readOwnPrimaryId(pr.rec) !== id ||
+    readOwnPrimaryId(mr.rec) !== id
+  )
     return false
   const want = field.toLowerCase()
   return Object.keys(pr.rec).some(k => {
     const v = pr.rec[k]
     // A data member: a non-blank string or finite number that is neither a primary id key nor the record id itself.
-    const datum = (typeof v === 'string' && v.trim() !== '') || (typeof v === 'number' && Number.isFinite(v))
+    const datum =
+      (typeof v === 'string' && v.trim() !== '') || (typeof v === 'number' && Number.isFinite(v))
     return (
       datum &&
       k.toLowerCase() !== want &&
@@ -2003,7 +2019,10 @@ function verifyFieldMaskReadback(
   if (!mr) return unbound('actor read must serve the target record')
   const held = mr.rec[field]
   if (held !== null && held !== undefined && !actorHidesMarker(ctx, tx, field, leaf.id, marker))
-    return no('field_mask_actor_exposed', 'redacted F needs a post-probe actor read hiding the marker')
+    return no(
+      'field_mask_actor_exposed',
+      'redacted F needs a post-probe actor read hiding the marker',
+    )
   return OK
 }
 

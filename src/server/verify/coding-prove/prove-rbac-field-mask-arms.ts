@@ -293,7 +293,11 @@ async function ensureActorAfterRead(
   if (mine === undefined || id === null) return
   if (!redactsField(tryParseJson(mine.responseBody), premise.field, id)) return
   const actor = norm(probe.actorPersona)
-  if (exchanges.some(e => e.seq > probe.seq && norm(e.actorPersona) === actor && readsTarget(e, probe))) {
+  if (
+    exchanges.some(
+      e => e.seq > probe.seq && norm(e.actorPersona) === actor && readsTarget(e, probe),
+    )
+  ) {
     deps.onCounter(`${READBACK}.actor_after.recorded`)
     return
   }

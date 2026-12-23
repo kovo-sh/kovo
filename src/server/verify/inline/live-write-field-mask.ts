@@ -199,7 +199,9 @@ function fieldMaskOf(
   field: string,
   id: string,
   marker: string,
-): { readonly kind: 'miss'; readonly miss: FieldMaskMiss } | { readonly kind: 'masked'; readonly form: MaskForm; readonly prior: unknown } {
+):
+  | { readonly kind: 'miss'; readonly miss: FieldMaskMiss }
+  | { readonly kind: 'masked'; readonly form: MaskForm; readonly prior: unknown } {
   const priv = exposedRecordOf(privileged, field, id)
   if (priv === null) return { kind: 'miss', miss: 'privileged_unexposed' }
   const mine = resourceRecordOf(actor)
@@ -245,7 +247,8 @@ function showsField(json: unknown, field: string, id: string, opens: OpensField)
     leafVisitor(() => undefined, {
       onObjectEnd: obj => {
         if (readOwnPrimaryId(obj) !== id) return
-        for (const [k, v] of Object.entries(obj)) if (k.toLowerCase() === want && opens(v)) shown = true
+        for (const [k, v] of Object.entries(obj))
+          if (k.toLowerCase() === want && opens(v)) shown = true
       },
     }),
   )
@@ -293,7 +296,8 @@ function custodyBesideRedaction(
   for (const f of target.reads) {
     const read = resourceRecordOf(soleResponseJson(f))
     const v = read?.rec[target.field]
-    if (read && readOwnPrimaryId(read.rec) === target.id && typeof v === 'string') rendered.add(norm(v))
+    if (read && readOwnPrimaryId(read.rec) === target.id && typeof v === 'string')
+      rendered.add(norm(v))
   }
   return custody.filter(c => !rendered.has(norm(c)))
 }

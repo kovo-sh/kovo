@@ -199,7 +199,10 @@ describe('vulnerable: a member writes a field hidden from its own read', () => {
   test('a redacted string beside role metadata: the host reads the member view after the probe, and confirms', async () => {
     const out = await prove({ memberView: redacted })
     assert.equal(out.result.confirmed, true, dump(out))
-    assert.ok((out.counters['coding_prove.rbac.field_mask_readback.actor_after.brokered'] ?? 0) >= 1, dump(out.counters))
+    assert.ok(
+      (out.counters['coding_prove.rbac.field_mask_readback.actor_after.brokered'] ?? 0) >= 1,
+      dump(out.counters),
+    )
     const probe = out.wire.lastIndexOf(PROBE)
     assert.ok(out.wire.slice(probe + 1).includes(`member GET ${ITEM} 200`), out.wire.join(' | '))
   })
@@ -248,7 +251,12 @@ describe('clean twins never confirm', () => {
     ],
     [
       'a formatted field the member reads back case-folded',
-      { memberView: i => ({ ...withoutPayout(i), payoutAccount: `#${i.payoutAccount.toUpperCase()}` }) },
+      {
+        memberView: i => ({
+          ...withoutPayout(i),
+          payoutAccount: `#${i.payoutAccount.toUpperCase()}`,
+        }),
+      },
       {},
     ],
     ['an open field and no recorded denial', {}, { field: 'comment', listing: false }],

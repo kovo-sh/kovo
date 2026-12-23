@@ -353,26 +353,48 @@ test('@kernel D2 mask clean twins: open, per-viewer, formatted, write-only and s
   const m = MASKED.memberRec,
     a = MASKED.memberAfterRec!
   const cases: readonly (readonly [string, Partial<Shape>, string])[] = [
-    ['open verbatim', { memberRec: { ...m, internalNote: 'owner-set' } }, 'field_mask_actor_exposed'],
-    ['open substring', { memberRec: { ...m, internalNote: 'Note: OWNER-SET' } }, 'field_mask_actor_exposed'],
+    [
+      'open verbatim',
+      { memberRec: { ...m, internalNote: 'owner-set' } },
+      'field_mask_actor_exposed',
+    ],
+    [
+      'open substring',
+      { memberRec: { ...m, internalNote: 'Note: OWNER-SET' } },
+      'field_mask_actor_exposed',
+    ],
     [
       'per-viewer value, own marker read back',
-      { memberRec: { ...m, internalNote: 'member-own-note' }, memberAfterRec: { ...a, internalNote: MARK } },
+      {
+        memberRec: { ...m, internalNote: 'member-own-note' },
+        memberAfterRec: { ...a, internalNote: MARK },
+      },
       'field_mask_actor_exposed',
     ],
     [
       'formatted field, case-folded marker read back',
-      { memberRec: { ...m, internalNote: 'OWNER_SET' }, memberAfterRec: { ...a, internalNote: MARK.toUpperCase() } },
+      {
+        memberRec: { ...m, internalNote: 'OWNER_SET' },
+        memberAfterRec: { ...a, internalNote: MARK.toUpperCase() },
+      },
       'field_mask_actor_exposed',
     ],
-    ['marker in a sibling member', { memberAfterRec: { ...a, preview: MARK } }, 'field_mask_actor_exposed'],
+    [
+      'marker in a sibling member',
+      { memberAfterRec: { ...a, preview: MARK } },
+      'field_mask_actor_exposed',
+    ],
     ['no post-probe member read', { memberAfterRec: undefined }, 'field_mask_actor_exposed'],
     [
       'post-probe read of another record',
       { memberAfterRec: { ...a, id: 'tkt_2' } },
       'field_mask_actor_exposed',
     ],
-    ['write-only field', { ownerRec: { ...MASKED.ownerRec, internalNote: null } }, 'field_mask_privileged_unexposed'],
+    [
+      'write-only field',
+      { ownerRec: { ...MASKED.ownerRec, internalNote: null } },
+      'field_mask_privileged_unexposed',
+    ],
     [
       'summary sharing only the id',
       { memberRec: { id: 'tkt_1', editable: false, internalNote: '****ab' } },
@@ -413,7 +435,10 @@ test('@kernel D2 corpus: every r305-crp-d2-mask-*-fp pin rejects with its pinned
     const sig = JSON.parse(readFileSync(join(SIG_DIR, file), 'utf8')) as { signature: string }
     assert.equal(doc.side, 'fp')
     assert.equal(doc.expected.confirmed, false)
-    assert.ok(doc.c32Pins.some(p => p.side === 'tp'), `${file}: paired tp twin`)
+    assert.ok(
+      doc.c32Pins.some(p => p.side === 'tp'),
+      `${file}: paired tp twin`,
+    )
     for (const pin of doc.c32Pins) {
       const res = evaluateIntraTenantRbac(inputWithWireText(pin.input))
       if (pin.side === 'tp') {
