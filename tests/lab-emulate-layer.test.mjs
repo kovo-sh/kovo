@@ -102,6 +102,7 @@ test('the written layer is self-contained: it loads a fix list for every service
   const fixes = await layer.loadFixes(['clerk', 'github', 'slack', 'stripe'], SEED, {
     env: {},
     log: () => {},
+    fronted: [],
   })
   assert.deepEqual([...fixes.keys()], ['clerk', 'github', 'slack', 'stripe'])
   for (const [service, list] of fixes) assert.ok(list.length > 0, `${service} has fixes`)

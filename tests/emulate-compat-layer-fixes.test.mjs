@@ -59,7 +59,7 @@ async function withService(service, routes, fn, fixes = null) {
   const upstream = await fakeEmulate(routes)
   const logs = []
   const loaded =
-    fixes ?? (await loadFixes([service], SEED, { env: {}, log: () => {} })).get(service)
+    fixes ?? (await loadFixes([service], SEED, { env: {}, log: () => {}, fronted: [] })).get(service)
   const server = createProxy({
     service,
     upstreamPort: upstream.port,

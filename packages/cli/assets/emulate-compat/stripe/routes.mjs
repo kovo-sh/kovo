@@ -108,10 +108,11 @@ function matchClause(c, { negate, field, op, value }) {
 
 /**
  * @param {{ ledger: import('./ledger.mjs').Ledger, subs: import('./subscriptions.mjs').Subscriptions,
- *   webhooks: import('./webhooks.mjs').Webhooks, baseUrl: string, now: () => number }} deps
+ *   webhooks: import('./webhooks.mjs').Webhooks, portalOrigin: string, now: () => number }} deps `portalOrigin`: where
+ *   a browser opens the billing portal (`https://billing.stripe.com` when the lab routes that host to the layer)
  * @returns {{ routes: RouteEntry[], portals: Map<string, StripeObject> }} `portals`: billing portal sessions, by id
  */
-export function billingRoutes({ ledger, subs, webhooks, baseUrl, now }) {
+export function billingRoutes({ ledger, subs, webhooks, portalOrigin, now }) {
   /** @type {Map<string, StripeObject>} */
   const portals = new Map()
   const subscriptionOf = inv => inv.parent?.subscription_details?.subscription ?? null
@@ -389,7 +390,7 @@ export function billingRoutes({ ledger, subs, webhooks, baseUrl, now }) {
           locale: str(params.locale, 'locale'),
           on_behalf_of: null,
           return_url: str(params.return_url, 'return_url'),
-          url: `${baseUrl}/p/session/${id}`,
+          url: `${portalOrigin}/p/session/${id}`,
         }
         portals.set(id, session)
         return session

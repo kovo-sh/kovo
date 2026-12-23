@@ -81,15 +81,17 @@ async function serviceModule(name) {
 /**
  * Load each service's fixes.
  * @param {string[]} services @param {Record<string, any>} seed
- * @param {{ env: Record<string, string | undefined>, log: (line: string) => void }} host the layer's environment (a
- *   seed may name a secret by variable) and its log
+ * @param {{ env: Record<string, string | undefined>, log: (line: string) => void, fronted: readonly string[] }} host
+ *   the layer's environment (a seed may name a secret by variable), its log, and the vendor host names its HTTPS front
+ *   serves (transparent mode; none otherwise), so a service can hand out links a browser in the lab opens
  * @returns {Promise<Map<string, readonly Fix[]>>}
  */
 export async function loadFixes(services, seed, host) {
   const out = new Map()
   for (const name of services) {
     const mod = await serviceModule(name)
-    out.set(name, mod.fixes({ seed: seed[name] ?? {}, tokens: seed[SEED_TOKENS_KEY], env: host.env, log: host.log }))
+    const { env, log, fronted } = host
+    out.set(name, mod.fixes({ seed: seed[name] ?? {}, tokens: seed[SEED_TOKENS_KEY], env, log, fronted }))
   }
   return out
 }
@@ -161,7 +163,8 @@ export async function startLayer({ argv, emulateCommand, tlsFile, log }) {
   if (args.kind === 'usage') throw new Error(`usage: layer.mjs start --host <addr> --seed <file> --service <names>: ${args.message}`)
   const seed = JSON.parse(readFileSync(args.seedPath, 'utf8'))
   if (seed === null || typeof seed !== 'object' || Array.isArray(seed)) throw new Error(`${args.seedPath} is not a JSON object`)
-  const fixes = await loadFixes(args.services, seed, { env: process.env, log })
+  const front = tlsFile === null ? null : readFrontConfig(tlsFile)
+  const fixes = await loadFixes(args.services, seed, { env: process.env, log, fronted: front?.hosts ?? [] })
   const ownSeeds = await emulateSeeds(args.services, seed)
 
   /** @type {PortMapping[]} */
@@ -225,12 +228,11 @@ export async function startLayer({ argv, emulateCommand, tlsFile, log }) {
       await listen(server, publicPort, args.host)
       log(`kovo-compat service=${service} listening=${args.host}:${publicPort} emulate=127.0.0.1:${internalPort}`)
     }
-    if (tlsFile !== null) {
+    if (front !== null) {
       const proxies = new Map(ports.map(({ service }, i) => [service, servers[i]]))
       const owners = await serviceHosts(args.services)
       const seedPorts = ports.map(p => p.publicPort)
-      const config = readFrontConfig(tlsFile)
-      fronts.push(await startHttpsFront({ config, proxies, owners, seedPorts, host: args.host, log }))
+      fronts.push(await startHttpsFront({ config: front, proxies, owners, seedPorts, host: args.host, log }))
     }
   } catch (error) {
     await stop()

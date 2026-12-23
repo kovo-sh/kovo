@@ -218,6 +218,7 @@ export function createSchedules(ledger, core) {
       metadata: first.metadata,
       description: null,
       at,
+      created: 'settled',
     })
     sub.schedule = sched.id
     Object.assign(sched, { status: 'active', subscription: sub.id })

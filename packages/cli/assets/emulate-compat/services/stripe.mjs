@@ -19,7 +19,8 @@ import { billingPages } from '../stripe/pages.mjs'
 import { StripeError, bool, decodeParams, int, isParams, list, str } from '../stripe/params.mjs'
 import { MISSING_KEY, billingRoutes, matchRoute } from '../stripe/routes.mjs'
 import { createSubscriptions } from '../stripe/subscriptions.mjs'
-import { createWebhooks, seedEndpoints } from '../stripe/webhooks.mjs'
+import { createIdAliases, withStripeIds } from '../stripe/ids.mjs'
+import { DELIVERY, createWebhooks, seedEndpoints } from '../stripe/webhooks.mjs'
 
 export const service = 'stripe'
 
@@ -32,8 +33,9 @@ export const service = 'stripe'
 export const vendor = {
   label: 'Stripe',
   // API host names the app's SDK calls: with `use: 'fake'` the lab routes them to this fake over HTTPS (transparent
-  // mode); with `use: 'test'` the egress gate lets them out to the real vendor.
-  hosts: ['api.stripe.com'],
+  // mode); with `use: 'test'` the egress gate lets them out to the real vendor. `checkout.stripe.com` and
+  // `billing.stripe.com` serve the hosted Checkout and portal pages a session's `url` opens in the app's browser.
+  hosts: ['api.stripe.com', 'checkout.stripe.com', 'billing.stripe.com'],
   testKey: { env: 'STRIPE_SECRET_KEY', prefixes: ['sk_test_', 'rk_test_'] },
   accountless: false,
   webhookSecret: { prefix: 'whsec_' },
@@ -152,12 +154,20 @@ async function requestParams(req) {
 }
 
 /**
+ * The origin a browser opens a hosted page on: the vendor host when the layer's HTTPS front serves it (the lab
+ * resolves that name to the layer), else null.
+ * @param {readonly string[]} fronted @param {string} host
+ */
+const vendorOrigin = (fronted, host) => (fronted.includes(host) ? `https://${host}` : null)
+
+/**
  * @param {{ seed: Record<string, any>, tokens: unknown, env: Record<string, string | undefined>,
- *   log: (line: string) => void }} ctx the `stripe` seed entry, the seed's top-level tokens, the layer's environment
- *   (webhook secrets named by `secret_env`) and its log
+ *   log: (line: string) => void, fronted: readonly string[] }} ctx the `stripe` seed entry, the seed's top-level
+ *   tokens, the layer's environment (webhook secrets named by `secret_env`), its log, and the vendor host names the
+ *   layer's HTTPS front serves (transparent mode; none otherwise)
  * @returns {import('../proxy.mjs').Fix[]}
  */
-export function fixes({ seed, tokens, env, log }) {
+export function fixes({ seed, tokens, env, log, fronted }) {
   const apiKeys = Array.isArray(seed.api_keys) ? seed.api_keys : []
   const seededKeys = [...apiKeys, ...seedTokenKeys(tokens)]
   const now = () => Math.floor(Date.now() / 1000)
@@ -165,7 +175,12 @@ export function fixes({ seed, tokens, env, log }) {
     typeof seed.baseUrl === 'string'
       ? seed.baseUrl.replace(/\/+$/, '')
       : `http://localhost:${seed.port}`
-  const ledger = createLedger({ now, checkoutTtl: CHECKOUT_DEFAULT_TTL_S })
+  const ledger = createLedger({
+    now,
+    checkoutTtl: CHECKOUT_DEFAULT_TTL_S,
+    checkoutOrigin: vendorOrigin(fronted, 'checkout.stripe.com'),
+  })
+  const ids = createIdAliases(seed)
   for (const price of withPriceIds(seed).prices ?? []) {
     const r = price?.recurring
     if (!isObject(r)) continue
@@ -179,9 +194,21 @@ export function fixes({ seed, tokens, env, log }) {
       nickname: price.nickname ?? null,
     })
   }
-  const webhooks = createWebhooks({ seeded: seedEndpoints(seed.webhooks, env), now, log })
+  const webhooks = createWebhooks({
+    seeded: seedEndpoints(seed.webhooks, env),
+    now,
+    log,
+    outward: ids.outward,
+    delivery: DELIVERY,
+  })
   const subs = createSubscriptions(ledger)
-  const { routes, portals } = billingRoutes({ ledger, subs, webhooks, baseUrl, now })
+  const { routes, portals } = billingRoutes({
+    ledger,
+    subs,
+    webhooks,
+    portalOrigin: vendorOrigin(fronted, 'billing.stripe.com') ?? baseUrl,
+    now,
+  })
   const pages = billingPages({ ledger, subs, portals, now })
   const flush = () => ledger.flush(e => webhooks.publish(e.type, e.object, e.previous))
 
@@ -502,7 +529,7 @@ export function fixes({ seed, tokens, env, log }) {
     }
   }
 
-  return [
+  return withStripeIds(ids, [
     credentialGate({
       id: 'stripe-credential-gate',
       probe: 'auth: made-up secret key refused',
@@ -627,5 +654,5 @@ export function fixes({ seed, tokens, env, log }) {
         return replaceJson(res, answer, 'inlined-expanded-objects')
       },
     },
-  ]
+  ])
 }

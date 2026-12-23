@@ -61,7 +61,7 @@ async function fakeUpstream(handler = null) {
 async function startProxy(service, upstreamPort, { seed = SEED, fixes = null } = {}) {
   const logs = []
   const loaded =
-    fixes ?? (await loadFixes([service], seed, { env: {}, log: () => {} })).get(service)
+    fixes ?? (await loadFixes([service], seed, { env: {}, log: () => {}, fronted: [] })).get(service)
   const server = createProxy({ service, upstreamPort, fixes: loaded, log: line => logs.push(line) })
   await new Promise(r => server.listen(0, '127.0.0.1', r))
   return {
@@ -646,11 +646,11 @@ test('start arguments mirror emulate start, and a service without a fix file is 
   )
   assert.equal(parseStartArgs(['start', '--seed', '/s.json']).kind, 'usage')
   await assert.rejects(
-    loadFixes(['vercel'], {}, { env: {}, log: () => {} }),
+    loadFixes(['vercel'], {}, { env: {}, log: () => {}, fronted: [] }),
     /no services\/vercel\.mjs/,
   )
   await assert.rejects(
-    loadFixes(['../layer'], {}, { env: {}, log: () => {} }),
+    loadFixes(['../layer'], {}, { env: {}, log: () => {}, fronted: [] }),
     /not a service name/,
   )
 })

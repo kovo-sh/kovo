@@ -5,7 +5,10 @@
 // request). Each step happens at its own instant, earliest first: a cancellation at `cancel_at`, a schedule phase
 // change, the end of `pause_collection`, `trial_will_end` three days before a trial ends, the trial end, and each
 // period's renewal invoice (charged with the default payment method; a declined charge makes the subscription
-// `past_due` and emits `invoice.payment_failed`).
+// `past_due` and emits `invoice.payment_failed`). Events go out in Stripe's order: a renewal or a trial's end sends the
+// invoice's events (`invoice.created`, `invoice.finalized`, then `invoice.paid` or `invoice.payment_failed`) before the
+// `customer.subscription.updated` the new period and status make, and Checkout creates the subscription `incomplete`
+// and makes it `active` once its first invoice is paid.
 import {
   StripeError,
   bool,
@@ -158,7 +161,9 @@ export function createSubscriptions(ledger) {
    * @param {EmulatePort} io
    * @param {{ customer: string, items: ItemInput[], trialEnd: number | null, paymentMethod: string | null,
    *   collection: string, daysUntilDue: number | null, behavior: string, metadata: Record<string, string>,
-   *   description: string | null, at: number }} p
+   *   description: string | null, at: number, created: 'settled' | 'incomplete_until_paid' }} p `created`: what
+   *   `customer.subscription.created` shows: the status once the first invoice is settled (the API, a schedule), or
+   *   `incomplete` followed by `customer.subscription.updated` once the first invoice is paid (Checkout)
    */
   async function createFrom(io, p) {
     if (p.items.length === 0)
@@ -219,6 +224,15 @@ export function createSubscriptions(ledger) {
       sub.status = (await ledger.collect(io, inv, ledger.chargeMethod(sub), p.at))
         ? 'active'
         : 'incomplete'
+    const settled = sub.status
+    if (p.created === 'incomplete_until_paid' && settled === 'active' && p.trialEnd === null) {
+      sub.status = 'incomplete'
+      ledger.emitAt(mark, 'customer.subscription.created', sub)
+      const before = structuredClone(sub)
+      sub.status = settled
+      ledger.emit('customer.subscription.updated', sub, changedFields(before, sub))
+      return sub
+    }
     ledger.emitAt(mark, 'customer.subscription.created', sub)
     return sub
   }
@@ -254,6 +268,7 @@ export function createSubscriptions(ledger) {
       metadata: mergeMetadata({}, p.metadata),
       description: str(p.description, 'description'),
       at,
+      created: 'settled',
     })
     const missing =
       isParams(p.trial_settings) && isParams(p.trial_settings.end_behavior)
@@ -633,23 +648,15 @@ export function createSubscriptions(ledger) {
       case 'trial_will_end':
         warned.add(target.id)
         return ledger.emit('customer.subscription.trial_will_end', target)
-      case 'trial_end': {
-        const mark = ledger.mark()
+      case 'trial_end':
         await endTrial(io, target, at)
         if (target.status !== 'canceled')
-          ledger.emitAt(
-            mark,
-            'customer.subscription.updated',
-            target,
-            changedFields(before, target),
-          )
+          ledger.emit('customer.subscription.updated', target, changedFields(before, target))
         return
-      }
       case 'renew': {
         const start = periodEnd(target)
         const to = addInterval(start, every(target), target.billing_cycle_anchor)
         setPeriod(target, start, to)
-        const mark = ledger.mark()
         const inv = await ledger.draft(
           io,
           target,
@@ -659,7 +666,7 @@ export function createSubscriptions(ledger) {
           at,
         )
         await settleCycleInvoice(io, target, inv, at)
-        ledger.emitAt(mark, 'customer.subscription.updated', target, changedFields(before, target))
+        ledger.emit('customer.subscription.updated', target, changedFields(before, target))
         return
       }
       default:
