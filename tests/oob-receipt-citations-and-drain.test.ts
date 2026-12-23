@@ -6,11 +6,13 @@
  *      single-hop AND the v8 family path; anchors over the `ProofReceipt` bound still reject with the typed
  *      `receipt_citations_over_cap` BEFORE the kernel (a control is never dropped); an over-long hypothesis is
  *      clamped in-band to 1200 chars;
- *   2. round-close OOB drain: a host-loopback callback base handed to a non-loopback target, or a lab target with no
- *      egress relay, fails fast with `oob_callback_base_unroutable` (no drain-window wait); an already-recorded
- *      callback overrides the loopback inference, the drained callbacks come back in host receipt order, and the
- *      drain owns the ONE in-window re-settle loop; `attestRoundOobCustody` fails fast the same way and every attest
- *      of a round settles inside its ONE drain window (never a fresh window per attest);
+ *   2. round-close OOB drain: a lab target with no egress relay fails fast with `oob_callback_base_unroutable` (no
+ *      drain-window wait); a host-loopback callback base handed to a non-loopback target origin settles
+ *      `oob_callback_base_unroutable` only after the WHOLE drain window recorded zero callbacks (a host-local target
+ *      addressed by LAN IP or `*.localhost` whose callback arrives asynchronously is always drained, never lost); the
+ *      drained callbacks come back in host receipt order, and the drain owns the ONE in-window re-settle loop;
+ *      `attestRoundOobCustody` settles the same way and every attest of a round settles inside its ONE drain window
+ *      (never a fresh window per attest);
  *   3. `peerAttestation`: a live `oob_custody` callback whose lab egress preamble is forged / foreign-run / attested
  *      to another run is never `hmacVerified`; on a `lab` target only a preamble attested to THIS run from a live
  *      target container admits (a missing preamble, no verdict, or a runner / proxy container fails closed); a
@@ -54,7 +56,6 @@ import {
   type HostOobPeerAttestation,
 } from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
 import { causalOobVerdict } from './helpers/oob-boundary-causal-replay.ts'
-import { checkPerfBudget } from './helpers/perf-budget.ts'
 
 // ---------------------------------------------------------------------------------------------------------------------
 // 1. Bounded terminal receipt citations
@@ -441,9 +442,9 @@ const labScope = (
 })
 
 describe('round-close OOB drain', () => {
-  it('a host-loopback callback base and a non-loopback target fail fast oob_callback_base_unroutable', async () => {
+  it('a host-loopback base and a non-loopback target with no callback over the whole window settle unroutable', async () => {
     const { port, drains } = fakePort(() => [])
-    const { out, watchClosed, elapsedMs } = await drainWith(
+    const { out, watchClosed } = await drainWith(
       port,
       LOOPBACK_ARMS,
       'http://app-a.lab.test:3000',
@@ -457,26 +458,23 @@ describe('round-close OOB drain', () => {
     const [code, hint] = oobRoundDrainReject(out)
     assert.equal(code, 'oob_callback_base_unroutable')
     assert.match(hint, /127\.0\.0\.1:7001.*app-a\.lab\.test:3000.*KOVO_CANARY_PUBLIC_URL/)
-    assert.deepEqual(
-      drains.map(d => d.deadlineMs),
-      [0],
-      'one zero-wait witness read, no drain-window wait',
-    )
-    assert.equal(watchClosed, 0)
-    checkPerfBudget({
-      file: import.meta.filename,
-      name: 'unroutable-fail-fast',
-      ms: elapsedMs,
-      budgetMs: 1_000,
-    })
+    assert.equal(drains.length, 2, 'the bounded arm drain, then the post-watch re-read')
+    assert.notEqual(drains[0]?.deadlineMs, 0, 'the whole registered window is waited out first')
+    assert.equal(watchClosed, 1)
   })
 
-  it('an already-recorded callback proves the base routable: the round drains normally', async () => {
-    const { port, drains } = fakePort(() => [cb('tok-p', 5)])
-    const { out, watchClosed } = await drainWith(port, LOOPBACK_ARMS, 'http://app-a.lab.test:3000')
-    assert.equal(out.kind, 'drained')
-    assert.equal(drains.length, 3, 'witness, bounded arm drain, post-watch re-read')
-    assert.equal(watchClosed, 1)
+  it('a host-local target by LAN IP or *.localhost with an async callback drains it (no zero-wait verdict)', async () => {
+    for (const origin of ['http://192.168.1.20:3000', 'http://app.localhost:3000']) {
+      // The callback lands only once the bounded drain waits: a zero-wait read would see nothing.
+      const { port, drains } = fakePort((tokens, bound) =>
+        bound.deadlineMs === 0 && drains.length === 1 ? [] : tokens.map(t => cb(t, 9)),
+      )
+      const { out, watchClosed } = await drainWith(port, LOOPBACK_ARMS, origin)
+      assert.equal(out.kind, 'drained', origin)
+      assert.ok(out.kind === 'drained' && out.callbacks.length >= 1, origin)
+      assert.notEqual(drains[0]?.deadlineMs, 0, `${origin}: the first read is the bounded drain`)
+      assert.equal(watchClosed, 1)
+    }
   })
 
   it('a loopback target or a non-loopback callback base never fails fast', async () => {
@@ -609,14 +607,13 @@ function attestArmsRound(
 }
 
 describe('attestRoundOobCustody: one round drain', () => {
-  it('a host-loopback callback base and a non-loopback target fail fast oob_callback_base_unroutable', async () => {
+  it('a host-loopback base and a non-loopback target with no callback over the window settle unroutable', async () => {
     const round = oobArmsRound(ATTESTED, true, {
       origin: 'http://app-a.lab.test:3000',
       liveBase: 'http://127.0.0.1:7001/c',
     })
-    const { port, drains } = fakePort(() => [])
-    using _narrowed = PROVE_OOB_DRAIN_WINDOW.narrowForTests(2_000)
-    const t0 = Date.now()
+    const { port, drains } = fakePort(() => [], round.collector)
+    using _narrowed = PROVE_OOB_DRAIN_WINDOW.narrowForTests(50)
     const out = await attestArmsRound(port, round, openOobDrainWindow(AbortSignal.timeout(5_000)))
     assert.ok(out.kind === 'drain_rejected', out.kind)
     assert.deepEqual(out.witness, {
@@ -625,17 +622,8 @@ describe('attestRoundOobCustody: one round drain', () => {
       probeOrigin: 'http://app-a.lab.test:3000',
     })
     assert.equal(oobRoundDrainReject(out.witness)[0], 'oob_callback_base_unroutable')
-    assert.deepEqual(
-      drains.map(d => d.deadlineMs),
-      [0],
-      'one zero-wait witness read, no drain-window wait',
-    )
-    checkPerfBudget({
-      file: import.meta.filename,
-      name: 'attest-unroutable-fail-fast',
-      ms: Date.now() - t0,
-      budgetMs: 1_000,
-    })
+    assert.equal(drains.length, 2, 'the bounded arm drain, then the post-watch re-read')
+    assert.notEqual(drains[0]?.deadlineMs, 0, 'the whole registered window is waited out first')
   })
 
   it('every attest of a round drains inside its ONE window (never a fresh window per attest)', async () => {
