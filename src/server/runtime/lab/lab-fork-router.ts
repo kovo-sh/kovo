@@ -4,13 +4,13 @@
  * origin, while the live run's primary, DB and proxy target stay untouched.
  *
  *   - Universe: the first `fork` of a run discovers the run's own lab DBs (`kovo_lab` scope, `dev.kovo.run` label,
- *     each Postgres server expanded to its sibling databases; any discovery / listing gap refuses the fork) and selects
- *     them ({@link selectForkDbConnections}: every Postgres database, or the one SQLite file), so `S_0` is frozen after
- *     boot AND after any seed adoption. ONE `S_0` per engine: a Postgres universe freezes each live server once into
- *     an `S_0` volume (`lab-fork-pg-route.ts`) and never touches the warm DB pool; any other universe starts the pool
- *     over that tuple (`LabUniversePort.start`). No DB, a mixed candidate set, or an unforkable engine (`mysql` /
- *     `mariadb`) is a typed `unavailable` outcome.
- *   - DB redirection fails closed ({@link rewriteForkDbEnv}). Postgres (`cloned_server`): the env stays verbatim
+ *     each server expanded to its sibling databases; any discovery / listing gap refuses the fork) and selects
+ *     them ({@link selectForkDbConnections}: every server database, or the one SQLite file), so `S_0` is frozen after
+ *     boot AND after any seed adoption. ONE `S_0` per engine: a server universe (Postgres, MySQL, MariaDB) freezes each
+ *     live server once into an `S_0` volume (`lab-fork-pg-route.ts`) and never touches the warm DB pool; a SQLite
+ *     universe starts the pool over that tuple (`LabUniversePort.start`). No DB or a mixed candidate set is a typed
+ *     `unavailable` outcome.
+ *   - DB redirection fails closed ({@link rewriteForkDbEnv}). Server engines (`cloned_server`): the env stays verbatim
  *     and every fork runs ONLY on its own `--internal` bridge, where a clone of each server answers every name the
  *     live server and its `kovo-db-tap` front answer; a primary sharing a PostgreSQL socket dir or mount source is
  *     `db_env_unrewritable`. The bridge also carries the fork's own `kovo-net-sinkhole` when the live launch names
@@ -57,7 +57,7 @@ import {
 import type { PgForkRunServers, PgServerFronts } from './lab-fork-pg-route.ts'
 import { startForkPgIsolation, stopForkPgIsolation } from './lab-fork-pg-server.ts'
 import type { ForkPgIsolation, ForkPgLedger, LabForkRelayImage } from './lab-fork-pg-server.ts'
-import { startForkIngressRelay } from './lab-fork-cloned-server.ts'
+import { isClonedServerEngine, startForkIngressRelay } from './lab-fork-cloned-server.ts'
 import type { ClonedServerS0 } from './lab-fork-cloned-server.ts'
 import { LabForkRunState, TEARDOWN_SIGNAL, throwAll } from './lab-fork-run-state.ts'
 import { forkDbPairs } from './lab-fork-universe-discovery.ts'
@@ -203,7 +203,7 @@ export type LabForkDbEnvRewrite =
       readonly forkFile: string
     }
   /**
-   * Postgres: the env stays verbatim; the fork runs on its own `--internal` bridge where a clone of each live server
+   * Server engines: the env stays verbatim; the fork runs on its own `--internal` bridge where a clone of each live server
    * answers that server's names (`lab-fork-pg-route.ts`).
    */
   | {
@@ -274,7 +274,7 @@ type SqliteEnvValue =
 
 /**
  * Redirect the primary from every live DB to its fork, failing closed whenever any env value could still reach a live
- * DB. Postgres (every pair, both sides): the env stays verbatim (`cloned_server`: the launch isolates the fork
+ * DB. Server engines (every pair, both sides one engine): the env stays verbatim (`cloned_server`: the launch isolates the fork
  * on its own bridge with a clone of every live server). SQLite (exactly one pair): a
  * booted primary's volume-backed file is `exact_volume_clone` (env verbatim, per-fork volume); attach mode rewrites
  * into a named-volume data dir the fork mounts too, or a host-staged dir ({@link LabForkSqliteHostStaged}); every
@@ -291,16 +291,12 @@ export function rewriteForkDbEnv(input: {
   const [{ live, fork }] = input.pairs
   let rewrite: (value: string) => SqliteEnvValue
   switch (live.engine) {
+    case 'postgres':
     case 'mysql':
     case 'mariadb':
-      return REFUSED_UNREWRITABLE
-    case 'postgres': {
-      if (
-        input.pairs.some(pair => pair.live.engine !== 'postgres' || pair.fork.engine !== 'postgres')
-      )
-        return REFUSED_UNREWRITABLE
-      return { kind: 'cloned_server', env: { ...input.env }, extraEnv: { ...input.extraEnv } }
-    }
+      return input.pairs.every(p => isClonedServerEngine(p.live) && p.live.engine === p.fork.engine)
+        ? { kind: 'cloned_server', env: { ...input.env }, extraEnv: { ...input.extraEnv } }
+        : REFUSED_UNREWRITABLE
     case 'sqlite': {
       if (input.pairs.length !== 1 || fork.engine !== 'sqlite') return REFUSED_UNREWRITABLE
       const { name, id } = input.primaryContainer
@@ -380,9 +376,9 @@ export type LabForkDbSelection =
   | { readonly kind: 'unavailable'; readonly reason: 'no_lab_db' | 'db_connections_ambiguous' }
 
 /**
- * The live DBs a fork redirects: a single discovered DB, else every discovered DB when all are Postgres (each server is
- * cloned whole, so whichever database a client names is the fork's own; no env value is ever read to choose). A
- * non-Postgres DB among several (a code-configured SQLite file is reachable without any env value) or a repeated
+ * The live DBs a fork redirects: a single discovered DB, else every discovered DB when all are server engines (each
+ * server is cloned whole, so whichever database a client names is the fork's own; no env value is ever read to choose).
+ * A SQLite DB among several (a code-configured SQLite file is reachable without any env value) or a repeated
  * `(server, database)` is ambiguous.
  */
 export function selectForkDbConnections(conns: readonly DbConnection[]): LabForkDbSelection {
@@ -391,7 +387,7 @@ export function selectForkDbConnections(conns: readonly DbConnection[]): LabFork
   if (rest.length === 0) return { kind: 'selected', live: [first] }
   const keys = new Set<string>()
   for (const conn of conns) {
-    if (conn.engine !== 'postgres')
+    if (!isClonedServerEngine(conn))
       return { kind: 'unavailable', reason: 'db_connections_ambiguous' }
     keys.add(JSON.stringify([conn.container, conn.database]))
   }
@@ -525,10 +521,10 @@ function templateKeyOf(template: LabForkTemplate): TemplateKey {
   return { id, template }
 }
 
-/** A launchable warm-pool rewrite (a booted lab primary is never host-staged; Postgres never forks in the pool). */
+/** A launchable warm-pool rewrite (a booted lab primary is never host-staged; a server never forks in the pool). */
 type PoolForkLaunch = Extract<LabForkDbEnvLaunch, { kind: 'rewritten' | 'exact_volume_clone' }>
 
-/** One fork's DB: a warm-pool checkout (SQLite), or whole clones of every frozen live Postgres server. */
+/** One fork's DB: a warm-pool checkout (SQLite), or whole clones of every frozen live server. */
 type ForkDb =
   | {
       readonly kind: 'pool'
@@ -554,7 +550,7 @@ export interface LabForkRouterDeps {
   readonly supervisor: ContainerSupervisor
   readonly universe: Pick<LabUniversePort, 'start' | 'checkout' | 'disposeRun'>
   readonly templateFor: (runId: string) => LabForkTemplate | undefined
-  /** The run's host-known fronts of a live Postgres server (its `kovo-db-tap`), by the server's attested names. */
+  /** The run's host-known fronts of a live server (its `kovo-db-tap`), by the server's attested names. */
   readonly dbFronts: (runId: string) => PgServerFronts
   /** The image of an isolated fork's one-way ingress relay. */
   readonly relayImage: LabForkRelayImage
@@ -604,7 +600,7 @@ export class LabForkRouter {
     return this.#state.disposeAll()
   }
 
-  /** The run's warm pool (`S_0` + standby) and frozen Postgres server `S_0`s; both are idempotent. */
+  /** The run's warm pool (`S_0` + standby) and frozen server `S_0`s; both are idempotent. */
   async #dropStarted(runId: string, started: ReadyStart | null): Promise<void> {
     const failures: unknown[] = []
     await this.#deps.universe.disposeRun(runId).catch((e: unknown) => void failures.push(e))
@@ -621,7 +617,7 @@ export class LabForkRouter {
   }
 
   /**
-   * Discover and select the live DBs, then freeze the universe's ONE `S_0`: every live Postgres server's volume, or
+   * Discover and select the live DBs, then freeze the universe's ONE `S_0`: every live server's volume, or
    * (any other engine) the warm DB pool.
    */
   async #startUniverse(runId: string, signal: AbortSignal): Promise<UniverseStart> {
@@ -657,7 +653,7 @@ export class LabForkRouter {
     return { kind: 'forked', fork: await this.#launch(runId, template, db, signal) }
   }
 
-  /** The fork's DB: clones of the frozen Postgres servers (no pool), else one warm-pool checkout and its env rewrite. */
+  /** The fork's DB: clones of the frozen servers (no pool), else one warm-pool checkout and its env rewrite. */
   async #forkDb(
     runId: string,
     started: ReadyStart,
@@ -710,7 +706,7 @@ export class LabForkRouter {
       case 'refused':
         await handle.dispose()
         return { kind: 'unavailable', reason: rewrite.reason }
-      // A booted lab primary is never host-staged, and the pool never forks Postgres: refuse them all the same.
+      // A booted lab primary is never host-staged, and the pool never forks a server: refuse them all the same.
       case 'exact_file_mount':
       case 'cloned_server':
         await handle.dispose()

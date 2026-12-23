@@ -1,14 +1,15 @@
 /**
- * Per-fork PostgreSQL isolation glue (`layer: runtime`, shared by `lab-fork-router.ts` and `lab-attach-fork.ts`): a
- * PostgreSQL-backed fork keeps the primary's env verbatim and runs on its own `--internal` bridge, where a clone of every
- * live server's `S_0` answers that server's names (`lab-fork-pg-server.ts`). The env is never read to route: whatever
+ * Per-fork cloned-server isolation glue (`layer: runtime`, shared by `lab-fork-router.ts` and `lab-attach-fork.ts`): a
+ * server-backed fork (PostgreSQL, MySQL, MariaDB) keeps the primary's env verbatim and runs on its own `--internal`
+ * bridge, where a clone of every live server's `S_0` answers that server's names (`lab-fork-pg-server.ts`,
+ * `lab-fork-mysql-server.ts`). The env is never read to route: whatever
  * host, IP form or config file it names, the live servers are not on the fork's network.
  *
  *   - {@link freezeClonedForkServers}: once per run, before any DB fork is minted, each live server of the universe is
  *     inspected on the live network (its host-known fronts folded in) and frozen into its `S_0` volume through its
  *     engine's registered `ClonedServerAdapter` (`lab-fork-cloned-server.ts`); {@link dropClonedForkServers}
  *     removes them when the run is disposed.
- *   - {@link admitPgFork}: a primary mounting a PostgreSQL socket dir, or a writable mount source (as the host stores
+ *   - {@link admitPgFork}: a primary mounting a live server socket dir, or a writable mount source (as the host stores
  *     it: canonical paths, inspected volumes; `lab-fork-pg-mounts.ts`) of a live server or of ANY other running
  *     container (whatever its env or network; this run's own forks aside), is refused (`db_env_unrewritable`), as is
  *     one whose engine cannot attest every running container's mounts; and
@@ -35,11 +36,16 @@ import type {
 import { hasSharedServerMount, otherContainerMounts } from './lab-fork-pg-mounts.ts'
 import { attestPgForkPeers } from './lab-fork-pg-peers.ts'
 import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
+import { MARIADB_ADAPTER, MYSQL_ADAPTER } from './lab-fork-mysql-server.ts'
 import { PG_ADAPTER } from './lab-fork-pg-server.ts'
 import type { LabUniverseMembers } from './lab-runner-types.ts'
 
-/** Every engine whose live servers a fork can clone (one adapter per engine). */
-const CLONED_SERVER_ADAPTERS: readonly ClonedServerAdapter[] = [PG_ADAPTER]
+/** Every engine whose live servers a fork can clone (one adapter per connection engine). */
+const CLONED_SERVER_ADAPTERS: readonly ClonedServerAdapter[] = [
+  PG_ADAPTER,
+  MYSQL_ADAPTER,
+  MARIADB_ADAPTER,
+]
 
 /**
  * The host-known fronts of a live server on the live network: container names that answer DNS names for it and
