@@ -52,7 +52,7 @@ describe('mixed_op_race credit side never widens the base acceptance', () => {
     )
     assert.deepEqual(
       points.map(v => v.variant),
-      ['xml', 'csv'],
+      ['xml', 'csv', 'multi_status'],
     )
     const seed: FuzzSubject = {
       kind: 'oracle_input',

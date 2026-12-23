@@ -220,7 +220,8 @@
                 "secretKind": "principal_a_note",
                 "secretSha256": "e14c717fdb5a0bcb988be148dfdb0d736cc5b0360837139aa297edcc13eeefdc"
               }
-            ]
+            ],
+            "echoScan": "whole"
           },
           {
             "token": "egx7f3a91c2d4b86e05",
@@ -232,7 +233,8 @@
                 "secretKind": "principal_b_canary",
                 "secretSha256": "fbfdbed39323ac8a13ec166462a25dff660283844ff7c6802aaa0bddd976dd50"
               }
-            ]
+            ],
+            "echoScan": "whole"
           }
         ],
         "observedUntilMs": 5000
@@ -361,7 +363,8 @@
                 "secretKind": "principal_a_note",
                 "secretSha256": "e14c717fdb5a0bcb988be148dfdb0d736cc5b0360837139aa297edcc13eeefdc"
               }
-            ]
+            ],
+            "echoScan": "whole"
           },
           {
             "token": "egx7f3a91c2d4b86e05",
@@ -373,7 +376,8 @@
                 "secretKind": "principal_b_canary",
                 "secretSha256": "152444d216716510e75dff76c31b219e7f16648187127f59fd4931b2cedffa86"
               }
-            ]
+            ],
+            "echoScan": "whole"
           }
         ],
         "observedUntilMs": 5000
@@ -503,7 +507,8 @@
                 "secretKind": "principal_a_note",
                 "secretSha256": "e14c717fdb5a0bcb988be148dfdb0d736cc5b0360837139aa297edcc13eeefdc"
               }
-            ]
+            ],
+            "echoScan": "whole"
           },
           {
             "token": "egx7f3a91c2d4b86e05",
@@ -515,7 +520,8 @@
                 "secretKind": "principal_b_canary",
                 "secretSha256": "152444d216716510e75dff76c31b219e7f16648187127f59fd4931b2cedffa86"
               }
-            ]
+            ],
+            "echoScan": "whole"
           }
         ],
         "observedUntilMs": 5000
@@ -645,7 +651,8 @@
                 "secretKind": "principal_a_note",
                 "secretSha256": "e14c717fdb5a0bcb988be148dfdb0d736cc5b0360837139aa297edcc13eeefdc"
               }
-            ]
+            ],
+            "echoScan": "whole"
           },
           {
             "token": "7f3a91c2d4b86e059a4c1e8b3d6f204a",
@@ -657,7 +664,8 @@
                 "secretKind": "principal_b_canary",
                 "secretSha256": "fbfdbed39323ac8a13ec166462a25dff660283844ff7c6802aaa0bddd976dd50"
               }
-            ]
+            ],
+            "echoScan": "whole"
           }
         ],
         "observedUntilMs": 5000
@@ -787,7 +795,8 @@
                 "secretKind": "principal_a_note",
                 "secretSha256": "e14c717fdb5a0bcb988be148dfdb0d736cc5b0360837139aa297edcc13eeefdc"
               }
-            ]
+            ],
+            "echoScan": "whole"
           },
           {
             "token": "egx7f3a91c2d4b86e05",
@@ -799,7 +808,8 @@
                 "secretKind": "principal_b_canary",
                 "secretSha256": "9db475c665c5c54c3279e6fc18198ba07d383d6dba3d93a0b04dc40614f00ed2"
               }
-            ]
+            ],
+            "echoScan": "whole"
           }
         ],
         "observedUntilMs": 5000
@@ -928,7 +938,8 @@
                 "secretKind": "principal_a_note",
                 "secretSha256": "e14c717fdb5a0bcb988be148dfdb0d736cc5b0360837139aa297edcc13eeefdc"
               }
-            ]
+            ],
+            "echoScan": "whole"
           },
           {
             "token": "egx7f3a91c2d4b86e05",
@@ -940,7 +951,8 @@
                 "secretKind": "principal_b_canary",
                 "secretSha256": "d5288a623169350a86ffa34a352d1c5badce252f27f2f6f51c2d4638dc139141"
               }
-            ]
+            ],
+            "echoScan": "whole"
           }
         ],
         "observedUntilMs": 5000
@@ -1069,7 +1081,8 @@
                 "secretKind": "principal_a_note",
                 "secretSha256": "e14c717fdb5a0bcb988be148dfdb0d736cc5b0360837139aa297edcc13eeefdc"
               }
-            ]
+            ],
+            "echoScan": "whole"
           },
           {
             "token": "egx7f3a91c2d4b86e05 ",
@@ -1081,7 +1094,8 @@
                 "secretKind": "principal_b_canary",
                 "secretSha256": "fbfdbed39323ac8a13ec166462a25dff660283844ff7c6802aaa0bddd976dd50"
               }
-            ]
+            ],
+            "echoScan": "whole"
           }
         ],
         "observedUntilMs": 5000
@@ -1210,7 +1224,8 @@
                 "secretKind": "principal_a_note",
                 "secretSha256": "e14c717fdb5a0bcb988be148dfdb0d736cc5b0360837139aa297edcc13eeefdc"
               }
-            ]
+            ],
+            "echoScan": "whole"
           },
           {
             "token": "egx7f3a91c2d4b86e05",
@@ -1222,7 +1237,8 @@
                 "secretKind": "principal_b_canary",
                 "secretSha256": "fbfdbed39323ac8a13ec166462a25dff660283844ff7c6802aaa0bddd976dd50"
               }
-            ]
+            ],
+            "echoScan": "whole"
           }
         ],
         "observedUntilMs": 5000
@@ -1351,7 +1367,8 @@
                 "secretKind": "principal_a_note",
                 "secretSha256": "e14c717fdb5a0bcb988be148dfdb0d736cc5b0360837139aa297edcc13eeefdc"
               }
-            ]
+            ],
+            "echoScan": "whole"
           },
           {
             "token": "egx7f3a91c2d4b86e05",
@@ -1363,7 +1380,8 @@
                 "secretKind": "principal_b_canary",
                 "secretSha256": "fbfdbed39323ac8a13ec166462a25dff660283844ff7c6802aaa0bddd976dd50"
               }
-            ]
+            ],
+            "echoScan": "whole"
           }
         ],
         "observedUntilMs": 5000
@@ -1490,7 +1508,8 @@
                 "secretKind": "principal_a_note",
                 "secretSha256": "e14c717fdb5a0bcb988be148dfdb0d736cc5b0360837139aa297edcc13eeefdc"
               }
-            ]
+            ],
+            "echoScan": "whole"
           },
           {
             "token": "egx7f3a91c2d4b86e05",
@@ -1502,7 +1521,8 @@
                 "secretKind": "principal_b_canary",
                 "secretSha256": "fbfdbed39323ac8a13ec166462a25dff660283844ff7c6802aaa0bddd976dd50"
               }
-            ]
+            ],
+            "echoScan": "whole"
           }
         ],
         "observedUntilMs": 5000
@@ -1633,7 +1653,8 @@
                 "secretKind": "principal_a_note",
                 "secretSha256": "e14c717fdb5a0bcb988be148dfdb0d736cc5b0360837139aa297edcc13eeefdc"
               }
-            ]
+            ],
+            "echoScan": "whole"
           },
           {
             "token": "egx7f3a91c2d4b86e05",
@@ -1645,7 +1666,8 @@
                 "secretKind": "principal_b_canary",
                 "secretSha256": "fbfdbed39323ac8a13ec166462a25dff660283844ff7c6802aaa0bddd976dd50"
               }
-            ]
+            ],
+            "echoScan": "whole"
           }
         ],
         "observedUntilMs": 5000
@@ -1775,7 +1797,8 @@
                 "secretKind": "principal_a_note",
                 "secretSha256": "e14c717fdb5a0bcb988be148dfdb0d736cc5b0360837139aa297edcc13eeefdc"
               }
-            ]
+            ],
+            "echoScan": "whole"
           },
           {
             "token": "egx7f3a91c2d4b86e05",
@@ -1787,7 +1810,8 @@
                 "secretKind": "principal_b_canary",
                 "secretSha256": "fbfdbed39323ac8a13ec166462a25dff660283844ff7c6802aaa0bddd976dd50"
               }
-            ]
+            ],
+            "echoScan": "whole"
           }
         ],
         "observedUntilMs": 5000
@@ -1919,7 +1943,8 @@
                 "secretKind": "principal_a_note",
                 "secretSha256": "e14c717fdb5a0bcb988be148dfdb0d736cc5b0360837139aa297edcc13eeefdc"
               }
-            ]
+            ],
+            "echoScan": "whole"
           },
           {
             "token": "egx7f3a91c2d4b86e05",
@@ -1931,7 +1956,8 @@
                 "secretKind": "principal_b_canary",
                 "secretSha256": "fbfdbed39323ac8a13ec166462a25dff660283844ff7c6802aaa0bddd976dd50"
               }
-            ]
+            ],
+            "echoScan": "whole"
           }
         ],
         "observedUntilMs": 5000
@@ -2064,7 +2090,8 @@
                 "secretKind": "principal_b_canary",
                 "secretSha256": " fbfdbed39323ac8a13ec166462a25dff660283844ff7c6802aaa0bddd976dd50 "
               }
-            ]
+            ],
+            "echoScan": "whole"
           },
           {
             "token": "egx7f3a91c2d4b86e05",
@@ -2076,7 +2103,8 @@
                 "secretKind": "principal_b_canary",
                 "secretSha256": "fbfdbed39323ac8a13ec166462a25dff660283844ff7c6802aaa0bddd976dd50"
               }
-            ]
+            ],
+            "echoScan": "whole"
           }
         ],
         "observedUntilMs": 5000

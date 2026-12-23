@@ -223,6 +223,8 @@ export interface ProveOobCallback {
   readonly watchedSecretEchoes?: readonly HostOobSecretEcho[]
   /** Broker `CanaryHit.peerAttestation`; absent: no preamble verdict, which never counts as attested. */
   readonly peerAttestation?: HostOobPeerAttestation
+  /** Whether a broker capture bound cut the hit's echo scan (`callbackEchoScanCut`): `cut` echoes may sit unscanned. */
+  readonly echoScan: 'whole' | 'cut'
 }
 
 /**

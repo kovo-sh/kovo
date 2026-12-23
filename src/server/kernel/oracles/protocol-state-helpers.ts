@@ -298,9 +298,9 @@ export function isStructuredFailure(json: unknown): boolean {
   return Array.isArray(o.errors) && o.errors.length > 0
 }
 
-/** Accepted write/read: folded `ok` outcome and no structured failure envelope. */
+/** Accepted write/read: folded `ok` outcome (never a per-item `207 Multi-Status`) and no structured failure envelope. */
 export const isAccepted = (ex: ProtocolExchange): boolean =>
-  isOk(ex.status) && !isStructuredFailure(ex.responseJson)
+  isOk(ex.status) && ex.status !== 207 && !isStructuredFailure(ex.responseJson)
 
 /** Semantic refusal (2xx failure envelope, conflict/validation, denial, gone): never throttle / 5xx / auth noise. */
 export const isSemanticRefusal = (ex: ProtocolExchange): boolean =>

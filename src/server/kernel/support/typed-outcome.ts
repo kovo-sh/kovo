@@ -616,7 +616,8 @@ export type OutcomePolarity = 'credit' | 'veto'
 export type OutcomeClaim = 'ok' | 'denied' | 'not_found' | 'refused' | 'redirect'
 /**
  * What a sealed `ok` carries: substantive data, none, or data beside protocol-envelope errors (`partial`: a GraphQL
- * result with a non-empty `errors[]` next to `data`, or a tRPC / JSON-RPC batch mixing `error` items with results).
+ * result with a non-empty `errors[]` next to `data`, a tRPC / JSON-RPC batch mixing `error` items with results, or
+ * any `207 Multi-Status`).
  * A partial result never credits `ok`: the errored field may be exactly the one a claim reads.
  */
 export type OkPayload = 'substantive' | 'empty' | 'partial'
@@ -695,6 +696,8 @@ function sealedResponseHeaders(
 const denialBasisOf = (o: DenialOutcome): DenialBasis =>
   o.kind === 'redirect' ? 'auth_redirect' : o.source === 'wire' ? 'wire_status' : 'envelope'
 
+const HTTP_MULTI_STATUS = 207
+
 function sealedOf(
   ref: AttestedExchangeRef,
   o: TypedOutcome,
@@ -704,7 +707,15 @@ function sealedOf(
   switch (o.kind) {
     case 'ok': {
       const partial = transport !== null && envelopeCarriesErrors(transport, json)
-      const payload: OkPayload = !o.substantive ? 'empty' : partial ? 'partial' : 'substantive'
+      // Audit 11 #3: a `207 Multi-Status` (RFC 4918) answers per item; its 2xx never attests any one item's success.
+      const payload: OkPayload =
+        o.status === HTTP_MULTI_STATUS
+          ? 'partial'
+          : !o.substantive
+            ? 'empty'
+            : partial
+              ? 'partial'
+              : 'substantive'
       return Object.freeze({ kind: 'ok', ref, outcome: o, payload })
     }
     case 'unauthenticated':

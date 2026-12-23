@@ -652,6 +652,7 @@ const doneAt = (f: HostExchangeFact): number =>
 const httpCallback = (receivedAtMs: number): ProveOobCallback => ({
   token: PROBE_TOKEN,
   protocol: 'http',
+  echoScan: 'whole',
   receivedAtMs,
 })
 

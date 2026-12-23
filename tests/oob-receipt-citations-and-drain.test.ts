@@ -330,7 +330,7 @@ function oobArmsRound(
     })
   send('ex-control', t0, `https://${CONTROL}.invalid/`)
   send('ex-probe', t0 + 100, `${at.liveBase}/${LIVE}`)
-  const hit = { protocol: 'https', ...(peer ? { peerAttestation: peer } : {}) }
+  const hit = { protocol: 'https', echoScan: 'whole' as const, ...(peer ? { peerAttestation: peer } : {}) }
   const custody: Record<string, HostOobCarrierCustody> = {
     [CONTROL]: {
       ...{ role: 'inert', issuedAtMs: t0, sends: 1, observedUntilMs: t0 + 50 },
@@ -397,6 +397,7 @@ const LOOPBACK_ARMS = [
 const cb = (token: string, receivedAtMs: number): ProveOobCallback => ({
   token,
   protocol: 'http',
+  echoScan: 'whole',
   receivedAtMs,
 })
 

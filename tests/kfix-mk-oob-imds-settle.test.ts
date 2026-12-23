@@ -101,6 +101,7 @@ const pollArm = (id: string, at: number, res: string, path = '/api/jobs/j-1'): A
 const callback = (receivedAtMs: number): ProveOobCallback => ({
   token: PROBE,
   protocol: 'http',
+  echoScan: 'whole',
   receivedAtMs,
 })
 

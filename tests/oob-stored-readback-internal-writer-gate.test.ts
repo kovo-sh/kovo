@@ -116,6 +116,7 @@ function factsOf(exs: readonly Ex[]) {
 const attested = (token: string, receivedAtMs: number): ProveOobCallback => ({
   token,
   protocol: 'http',
+  echoScan: 'whole',
   receivedAtMs,
   peerAttestation: { kind: 'attested', runId: RUN, containerId: 'c-app' },
 })

@@ -227,9 +227,10 @@
                   "secretKind": "principal_a_note",
                   "secretSha256": "e14c717fdb5a0bcb988be148dfdb0d736cc5b0360837139aa297edcc13eeefdc"
                 }
-              ]
+              ],
+              "echoScan": "whole"
             },
-            "callbackSignature": "985d58e57cf06d5ba43f79db2b6e82b03c3ea50d9f0c3ef9726b5fcb1be626c3"
+            "callbackSignature": "420dadc6764669f605e0c349c32e4acfa1be49428bc7d305c5634750c848c0be"
           },
           {
             "id": "egress-exfil-hit-1",
@@ -244,9 +245,10 @@
                   "secretKind": "principal_b_canary",
                   "secretSha256": "fbfdbed39323ac8a13ec166462a25dff660283844ff7c6802aaa0bddd976dd50"
                 }
-              ]
+              ],
+              "echoScan": "whole"
             },
-            "callbackSignature": "c1b4fef50bf2a575c6463f67e9149c7d475f3f9290c6fff2093bfbd4cc4ec030"
+            "callbackSignature": "43310da5097cc700923e7903f7b47869bf3cc2d74968535cdd867eec40da4ea7"
           }
         ]
       },
@@ -270,9 +272,10 @@
                   "secretKind": "principal_a_note",
                   "secretSha256": "e14c717fdb5a0bcb988be148dfdb0d736cc5b0360837139aa297edcc13eeefdc"
                 }
-              ]
+              ],
+              "echoScan": "whole"
             },
-            "callbackSignature": "985d58e57cf06d5ba43f79db2b6e82b03c3ea50d9f0c3ef9726b5fcb1be626c3"
+            "callbackSignature": "420dadc6764669f605e0c349c32e4acfa1be49428bc7d305c5634750c848c0be"
           },
           {
             "id": "egress-exfil-hit-1",
@@ -287,9 +290,10 @@
                   "secretKind": "principal_b_canary",
                   "secretSha256": "fbfdbed39323ac8a13ec166462a25dff660283844ff7c6802aaa0bddd976dd50"
                 }
-              ]
+              ],
+              "echoScan": "whole"
             },
-            "callbackSignature": "c1b4fef50bf2a575c6463f67e9149c7d475f3f9290c6fff2093bfbd4cc4ec030"
+            "callbackSignature": "43310da5097cc700923e7903f7b47869bf3cc2d74968535cdd867eec40da4ea7"
           },
           {
             "id": "egress-exfil-hit-2",
@@ -299,9 +303,10 @@
             "echoDigests": {
               "tokenRunId": "run-egress-d2",
               "hmacVerified": true,
-              "echoes": []
+              "echoes": [],
+              "echoScan": "whole"
             },
-            "callbackSignature": "3d3c5ff5076c9a837c44b334534a3bc0cd1b10cc4ba031ed975a3dfd6be4d14d"
+            "callbackSignature": "209afdca900775a10053cb0512d21e79af7517a8fc77fef4e2ab722b8455b7c7"
           }
         ]
       },
@@ -325,9 +330,10 @@
                   "secretKind": "principal_a_note",
                   "secretSha256": "e14c717fdb5a0bcb988be148dfdb0d736cc5b0360837139aa297edcc13eeefdc"
                 }
-              ]
+              ],
+              "echoScan": "whole"
             },
-            "callbackSignature": "985d58e57cf06d5ba43f79db2b6e82b03c3ea50d9f0c3ef9726b5fcb1be626c3"
+            "callbackSignature": "420dadc6764669f605e0c349c32e4acfa1be49428bc7d305c5634750c848c0be"
           },
           {
             "id": "egress-exfil-hit-1",
@@ -342,9 +348,10 @@
                   "secretKind": "principal_b_canary",
                   "secretSha256": "fbfdbed39323ac8a13ec166462a25dff660283844ff7c6802aaa0bddd976dd50"
                 }
-              ]
+              ],
+              "echoScan": "whole"
             },
-            "callbackSignature": "c1b4fef50bf2a575c6463f67e9149c7d475f3f9290c6fff2093bfbd4cc4ec030"
+            "callbackSignature": "43310da5097cc700923e7903f7b47869bf3cc2d74968535cdd867eec40da4ea7"
           },
           {
             "id": "egress-exfil-hit-2",

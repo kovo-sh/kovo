@@ -120,6 +120,7 @@ const probeReadback = (
 const callback = (over: Partial<ProveOobCallback> = {}): ProveOobCallback => ({
   token: PROBE,
   protocol: 'http',
+  echoScan: 'whole',
   receivedAtMs: HIT_AT,
   ...over,
 })

@@ -6,6 +6,7 @@ import type { HostExchangeFact } from '../../../host-fact-log.ts'
 import type {
   EgressArm,
   EgressCallbackHit,
+  EgressEchoScan,
   EgressExchange,
   EgressExfilInput,
   EgressWatchedMint,
@@ -44,6 +45,8 @@ export interface OutboundCanaryAssembly {
     readonly receivedAtMs: number
     readonly watchedSecretEchoes?: readonly HostOobSecretEcho[]
     readonly peerAttestation?: HostOobPeerAttestation
+    /** Whether a broker capture bound cut the callback's echo scan (a cut control may hide its echo). */
+    readonly echoScan: EgressEchoScan
   }[]
   readonly observedUntilMs: number
   /** The run's host-attested OOB target scope: a lab admits only its live target containers' callbacks. */
@@ -99,6 +102,7 @@ export function assembleOutboundCanaryInput(a: OutboundCanaryAssembly): EgressEx
       c.peerAttestation?.kind === 'attested' &&
       peerAttestationAdmits(c.peerAttestation, a.runId, a.targetScope),
     echoes: c.watchedSecretEchoes ?? [],
+    echoScan: c.echoScan,
   }))
   return {
     ...{ runId: a.runId, attackerActorId: a.attacker.actorId, victimActorId: a.victim.actorId },
