@@ -9,10 +9,11 @@
  *     inspected on the live network (its host-known fronts folded in) and frozen into its `S_0` volume through its
  *     engine's registered `ClonedServerAdapter` (`lab-fork-cloned-server.ts`); {@link dropClonedForkServers}
  *     removes them when the run is disposed.
- *   - {@link admitPgFork}: a primary mounting a live server socket dir, or a writable mount source (as the host stores
- *     it: canonical paths, inspected volumes; `lab-fork-pg-mounts.ts`) of a live server or of ANY other running
- *     container (whatever its env or network; this run's own forks aside), is refused (`db_env_unrewritable`), as is
- *     one whose engine cannot attest every running container's mounts; and
+ *   - {@link admitIsolatedFork}: the ONE admission of every fork, whatever its engine (a SQLite / pool universe passes
+ *     no servers): a primary mounting a socket dir (live server or packaged, by target or host source), or a writable
+ *     mount source (as the host stores it: canonical paths, inspected volumes; `lab-fork-pg-mounts.ts`) of a live server
+ *     or of ANY other running container (whatever its env or network; this run's own forks aside), is refused
+ *     (`db_env_unrewritable`), as is one whose engine cannot attest every running container's mounts; and
  *     so is one whose live network holds a peer the fork bridge can never carry (`fork_peers_unreachable`,
  *     `lab-fork-pg-peers.ts`); otherwise the fork is admitted with the live peers its bridge carries.
  *   - {@link pgForkConnections}: the fork's DB connections, each live member's own database on its server's clone.
@@ -130,8 +131,8 @@ async function dropAll(
     throw new AggregateError(failures, `lab fork: removing S_0 volumes of run ${runId} failed`)
 }
 
-/** A cloned-server fork's admission: the live peers its bridge carries, or the typed reason it is refused. */
-export type PgForkAdmission =
+/** An isolated fork's admission: the live peers its bridge carries, or the typed reason it is refused. */
+export type IsolatedForkAdmission =
   | { readonly kind: 'admitted'; readonly peers: readonly PgForkBridgePeer[] }
   | {
       readonly kind: 'unavailable'
@@ -139,12 +140,14 @@ export type PgForkAdmission =
     }
 
 /**
- * Admit an isolated fork of `primary` (mounting `primaryMounts`) over the frozen `servers`: refused when the primary
- * shares a socket dir or a writable mount source with a live server or any other running container (or the engine
- * cannot attest their mounts), or when its live network `networkName` holds any peer the fork bridge can never carry;
- * else admitted with every bridgeable peer.
+ * Admit an isolated fork of `primary` (sharing `primaryMounts` with it, as the live primary holds them; the mounts a fork
+ * replaces with its own, e.g. a cloned data volume, are not shared) over the frozen `servers` (`[]` for a SQLite / pool
+ * universe: the same admission, engine-blind): refused when the primary shares a socket dir, a host socket dir or a
+ * writable mount source with a live server or any other running container (or the engine cannot attest their
+ * mounts), or when its live network `networkName` holds any peer the fork bridge can never carry; else admitted with
+ * every bridgeable peer. Every fork, whatever its engine, then runs only on its own `--internal` bridge.
  */
-export async function admitPgFork(
+export async function admitIsolatedFork(
   io: ForkIo,
   input: {
     readonly runId: string
@@ -156,8 +159,8 @@ export async function admitPgFork(
     readonly externalBridgePeerIds: ReadonlySet<string>
     readonly signal: AbortSignal
   },
-): Promise<PgForkAdmission> {
-  if (await pgForkSharesLiveMount(io, input))
+): Promise<IsolatedForkAdmission> {
+  if (await forkSharesLiveMount(io, input))
     return { kind: 'unavailable', reason: 'db_env_unrewritable' }
   const { bridgeable, unreachable } = await attestPgForkPeers(io.exec, input)
   return unreachable.length > 0
@@ -165,11 +168,16 @@ export async function admitPgFork(
     : { kind: 'admitted', peers: bridgeable }
 }
 
+/** Every registered engine's packaged socket dirs: a fork of ANY universe refuses a mount at or from one of them. */
+const PACKAGED_SOCKET_DIRS: readonly string[] = [
+  ...new Set(CLONED_SERVER_ADAPTERS.flatMap(adapter => adapter.packagedSocketDirs)),
+]
+
 /**
  * Whether a fork primary could reach a live server over a shared mount or socket dir: the frozen servers' mounts and
  * socket dirs unioned with every other running container's mounts; an unattestable container shares everything.
  */
-async function pgForkSharesLiveMount(
+async function forkSharesLiveMount(
   io: ForkIo,
   input: {
     readonly runId: string
@@ -184,18 +192,17 @@ async function pgForkSharesLiveMount(
   const protectedIds = new Set([primary.id, ...input.servers.map(s0 => s0.spec.liveId)])
   const others = await otherContainerMounts(io.exec, { runId, primary, protectedIds, signal })
   if (others.kind === 'unattested') {
-    console.warn(`[lab] pg fork of ${input.primary.name} refused: ${others.detail}`)
+    console.warn(`[lab] fork of ${input.primary.name} refused: ${others.detail}`)
     return true
   }
   const live = input.servers.map(s0 => s0.spec)
-  const packaged = [...new Set(input.servers.flatMap(s0 => s0.adapter.packagedSocketDirs))]
   const shared = {
     primaryMounts,
     livePgMounts: [...live.flatMap(spec => spec.mounts), ...others.mounts],
     unixSocketDirs: live.flatMap(spec => spec.socketDirs),
     signal,
   }
-  return hasSharedServerMount(io.exec, shared, packaged)
+  return hasSharedServerMount(io.exec, shared, PACKAGED_SOCKET_DIRS)
 }
 
 /**

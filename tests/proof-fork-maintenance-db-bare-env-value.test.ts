@@ -28,8 +28,8 @@ import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
 import { expandServerSiblingDatabases } from '../src/server/runtime/lab/lab-db-server-siblings.ts'
 import {
   LabForkRouter,
-  selectForkDbConnections,
 } from '../src/server/runtime/lab/lab-fork-router.ts'
+import { selectForkDbConnections } from '../src/server/runtime/lab/lab-fork-db-env.ts'
 import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-router.ts'
 import { LAB_FORK_SOCKET_FILE } from '../src/server/runtime/lab/lab-proxy-relay.ts'
 import type { LabUniversePort } from '../src/server/runtime/lab/lab-runner-types.ts'
@@ -163,6 +163,7 @@ async function bootedRun(
     dbFronts: () => () => [],
     relayImage: { kind: 'lab_proxy_default' },
     forkResolverFor: () => ({ kind: 'engine_internal' }),
+    fsSentinelFor: () => undefined,
   })
   t.after(() => router.disposeAll())
   return { router, engine, calls }

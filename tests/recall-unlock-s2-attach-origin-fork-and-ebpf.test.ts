@@ -113,6 +113,8 @@ function fakeEngine(primary: PrimaryShape, forkHostPort: number, opts: EngineOpt
   const pg = mysql ?? pgForkEngine(servers)
   const docker: DockerRunner = async args => {
     calls.push([...args])
+    if (args[0] === 'run' && opts.failRun && args.includes('dev.kovo.role=fork'))
+      throw new Error('engine: run failed')
     const answered = pg.answer(args)
     if (answered !== undefined) return answered
     const [verb] = args
@@ -120,7 +122,6 @@ function fakeEngine(primary: PrimaryShape, forkHostPort: number, opts: EngineOpt
       const b64 = (opts.snapshot ?? Buffer.alloc(0)).toString('base64')
       return `${b64.match(/.{1,76}/g)?.join('\n') ?? ''}\n`
     }
-    if (verb === 'run' && opts.failRun) throw new Error('engine: run failed')
     if (verb === 'ps') return `${PRIMARY_ID}\n${DB_ID}\n`
     if (verb === 'inspect' && args[2]?.startsWith('[{{json .Id}}')) {
       const ports = { '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: '18080' }] }
@@ -237,19 +238,15 @@ function sqliteForkOf(
   return { file, id: posix.basename(file, '.sqlite'), name }
 }
 
-/** `published`: the fork publishes its own loopback port; `isolated`: only its bridge (its relay publishes). */
-function assertHardened(
-  run: readonly string[],
-  ingress: 'published' | 'isolated' = 'published',
-): void {
+/** Every fork, any engine, runs only on its own `kovo-lab-forknet-*` bridge and publishes nothing (its relay does). */
+function assertHardened(run: readonly string[]): void {
   assertSandboxRuleArgv(run, 'lab')
   const at = (flag: string): string | undefined => run[run.indexOf(flag) + 1]
   assert.equal(at('--cap-drop'), 'ALL')
   assert.equal(at('--security-opt'), 'no-new-privileges:true')
-  if (ingress === 'published') assert.match(at('--publish') ?? '', /^127\.0\.0\.1:0:3000$/)
-  else assert.ok(!run.includes('--publish'), 'an isolated fork publishes nothing itself')
+  assert.ok(!run.includes('--publish'), 'an isolated fork publishes nothing itself')
+  assert.match(at('--network') ?? '', /^kovo-lab-forknet-[0-9a-f]+$/, 'only its own bridge')
   assert.ok(!run.includes('--add-host'))
-  assert.notEqual(at('--network'), 'host')
   assert.ok(!run.some(a => a.includes('docker.sock')), 'no docker.sock mount')
   assert.ok(!run.includes('--network=host'))
   assert.ok(run.includes('dev.kovo.role=fork'))
@@ -274,7 +271,7 @@ test('attach fork (Postgres): hardened loopback-published fork against the forke
   assert.match(fork.origin, /^http:\/\/127\.0\.0\.1:\d+$/)
   const run = forkRunOf(engine.calls)
   assert.ok(run)
-  assertHardened(run, 'isolated')
+  assertHardened(run)
   // A root primary (`id -u` = 0) forks as the unprivileged lab user, ONLY on its own `--internal` bridge.
   assert.equal(run[run.indexOf('--user') + 1], '65534:65534')
   const [forkNet] = engine.pg.networks
@@ -442,7 +439,7 @@ test('attach fork (Postgres sibling cluster): every sibling forks atomically ont
   ])
   const run = forkRunOf(engine.calls)
   assert.ok(run)
-  assertHardened(run, 'isolated')
+  assertHardened(run)
   // The relay sits on the one network the primary shares with the (single) DB server.
   assert.deepEqual(flagValues(engine.pg.relays[0] ?? [], '--network'), ['app-a_backend'])
   for (const entry of SIBLING_ENV) assert.ok(run.includes(entry), `${entry} rides verbatim`)
@@ -649,7 +646,7 @@ test('attach fork (MySQL / MariaDB): each attached server forks onto its own clo
     assert.equal(outcome.fork.backend, 'cloned_server')
     const run = forkRunOf(engine.calls)
     assert.ok(run)
-    assertHardened(run, 'isolated')
+    assertHardened(run)
     assert.ok(run.includes('DATABASE_URL=mysql://app:pw@db:3306/appdb'), 'the env rides verbatim')
     const clones = engine.mysql?.mysqlClones ?? []
     const [clone] = clones
