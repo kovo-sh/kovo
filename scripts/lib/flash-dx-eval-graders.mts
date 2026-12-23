@@ -17,9 +17,21 @@ import { preflightProofTypeScript } from '../../src/server/verify/coding-prove/p
 import {
   type CheckSpec,
   type CustomGrader,
+  type GraderFailure,
   type GraderInput,
   isRecord,
+  type ReplyFormat,
 } from './flash-dx-eval-spec.mts'
+
+/** Every channel one completion answered on. */
+export interface ReplyChannels {
+  /** The visible answer (`message.content`). */
+  readonly text: string
+  readonly finishReason: string | null
+  /** The hidden reasoning the provider returned beside the answer (`''`: none). */
+  readonly reasoning: string
+  readonly toolCalls: readonly { readonly name: string; readonly arguments: string }[]
+}
 
 export type OutputShape =
   | { readonly kind: 'ok'; readonly code: string }
@@ -101,22 +113,54 @@ export function proofScriptsOf(text: string): { scripts: string[]; unterminated:
   }
 }
 
-/** Classify one reply BEFORE grading: truncated / abnormal finish / unclosed fence or heredoc / empty fail closed. */
-export function outputShapeOf(text: string, finishReason: string | null): OutputShape {
+function isJsonObject(text: string): boolean {
+  try {
+    return isRecord(JSON.parse(text))
+  } catch (err) {
+    if (err instanceof SyntaxError) return false
+    throw err
+  }
+}
+
+/** A reply with no visible answer, by the channel that carried something instead. */
+function answerlessShapeOf({ reasoning, toolCalls }: ReplyChannels): OutputShape {
+  if (toolCalls.length > 0)
+    return {
+      kind: 'malformed',
+      failureClass: 'tool_call_only',
+      detail: `no visible answer, only tool calls: ${toolCalls.map(c => c.name).join(', ')}`,
+    }
+  if (reasoning.trim() !== '')
+    return {
+      kind: 'malformed',
+      failureClass: 'answer_in_reasoning_channel',
+      detail: `no visible answer, only ${reasoning.length} characters of reasoning`,
+    }
+  return { kind: 'malformed', failureClass: 'empty_output', detail: 'empty reply' }
+}
+
+/**
+ * Classify one reply BEFORE grading: truncated / no visible answer / abnormal finish / unclosed fence or heredoc / no
+ * JSON object (`json_object`) fail closed.
+ */
+export function outputShapeOf(reply: ReplyChannels, format: ReplyFormat): OutputShape {
+  const { text, finishReason } = reply
   if (finishReason === 'length')
     return {
       kind: 'malformed',
       failureClass: 'truncated',
-      detail: 'finish_reason=length (hit --max-output-tokens)',
+      detail:
+        'finish_reason=length (hit the output token limit' +
+        (text.trim() === '' ? ' before any visible answer)' : ')'),
     }
+  if (finishReason === 'tool_calls' && text.trim() === '') return answerlessShapeOf(reply)
   if (finishReason !== 'stop')
     return {
       kind: 'malformed',
       failureClass: 'abnormal_finish',
       detail: `finish_reason=${String(finishReason)}`,
     }
-  if (text.trim() === '')
-    return { kind: 'malformed', failureClass: 'empty_output', detail: 'empty reply' }
+  if (text.trim() === '') return answerlessShapeOf(reply)
   const { blocks, unclosed } = fencedBlocks(text)
   if (unclosed)
     return {
@@ -124,6 +168,26 @@ export function outputShapeOf(text: string, finishReason: string | null): Output
       failureClass: 'unclosed_fence',
       detail: 'a code fence is never closed',
     }
+  switch (format) {
+    case 'json_object': {
+      const bodies = blocks.length === 0 ? [text.trim()] : blocks.map(b => b.body)
+      const code = bodies.findLast(isJsonObject)
+      return code === undefined
+        ? {
+            kind: 'malformed',
+            failureClass: 'reply_not_json',
+            detail: `none of ${blocks.length} fenced blocks (or the bare reply) is a JSON object`,
+          }
+        : { kind: 'ok', code }
+    }
+    case 'proof_script':
+      return proofScriptShapeOf(text, blocks)
+    default:
+      return assertNever(format)
+  }
+}
+
+function proofScriptShapeOf(text: string, blocks: readonly { body: string }[]): OutputShape {
   const proof = proofScriptsOf(text)
   if (proof.unterminated)
     return {
@@ -141,10 +205,7 @@ export function outputShapeOf(text: string, finishReason: string | null): Output
 // Deterministic graders
 // ---------------------------------------------------------------------------------------------------------------
 
-export interface CheckFailure {
-  readonly failureClass: string
-  readonly detail: string
-}
+export type CheckFailure = GraderFailure
 
 /** The host's own routability decision (route table, registered kernel v8 family, or kernel single-hop class). */
 const PREFLIGHT_KERNEL = { kernel: createProveHostKernel() }
@@ -326,7 +387,7 @@ export function runChecks(
 }
 
 function assertNever(x: never): never {
-  throw new Error(`unhandled check: ${JSON.stringify(x)}`)
+  throw new Error(`unhandled variant: ${JSON.stringify(x)}`)
 }
 
 export async function customGraderFailures(
@@ -346,6 +407,15 @@ export async function customGraderFailures(
     return [
       { failureClass: `grader:${verdict.failureClass}`, detail: String(verdict.detail ?? '') },
     ]
+  if (isRecord(verdict) && verdict.pass === false && Array.isArray(verdict.failures)) {
+    const failures: readonly unknown[] = verdict.failures
+    const named = failures.flatMap(f =>
+      isRecord(f) && typeof f.failureClass === 'string'
+        ? [{ failureClass: `grader:${f.failureClass}`, detail: String(f.detail ?? '') }]
+        : [],
+    )
+    if (named.length > 0 && named.length === failures.length) return named
+  }
   return [
     { failureClass: 'grader_contract', detail: `grade() returned ${JSON.stringify(verdict)}` },
   ]

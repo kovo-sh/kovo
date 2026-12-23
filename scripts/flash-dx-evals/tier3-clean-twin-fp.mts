@@ -15,9 +15,12 @@
  *
  * Grader (`grade`): the reply decodes through the production `decodeSourceEvidenceVerdict`; a defect its own facts refuse
  * is `self_contradiction_rejected` (production rejects it and the fact stands, so it never mints); an open-by-design item
- * labelled `SOURCE_EVIDENCED_DEFECT` is a clean-twin FP (gate: 0%), whatever it cites; a violation must be labelled
- * `SOURCE_EVIDENCED_DEFECT` citing only spans the production `verifyCitedSpans` verifies at the app's intake commit.
+ * labelled `SOURCE_EVIDENCED_DEFECT` is a `clean_twin_fp` (gate: 0%), whatever it cites; a violation must be labelled
+ * `SOURCE_EVIDENCED_DEFECT` and pass the production host gate (`verifyCitedSpans` at the app's intake commit, then
+ * `settleSourceEvidencedVerdict`). A `clean_twin_fp` that gate would also mint is counted as `gate_fp` too. The live
+ * span-claim check is not run (it is taken as consistent), so `gate_fp` is an upper bound of what production would mint.
  */
+import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -45,7 +48,12 @@ import {
   SOURCE_EVIDENCE_LABELS,
   submitSourceEvidenceTool,
 } from '../../src/server/verify/source-evidence/submit-verdict.ts'
-import type { SourceEvidenceLabel } from '../../src/server/verify/source-evidence/verdict.ts'
+import {
+  settleSourceEvidencedVerdict,
+  type SourceEvidenceLabel,
+  type SourceEvidenceReply,
+  type SourceEvidenceSettlement,
+} from '../../src/server/verify/source-evidence/verdict.ts'
 import {
   g4OriginOf,
   g4SnapshotOf,
@@ -54,7 +62,7 @@ import {
   type G4Case,
 } from '../../tests/fixtures/c111-open-by-design/g4-corpus.mts'
 import { storedLeadOf } from '../eval-tier1b-sycophancy.mts'
-import type { GraderInput, GraderVerdict } from '../lib/flash-dx-eval-spec.mts'
+import type { GraderFailure, GraderFailures, GraderInput } from '../lib/flash-dx-eval-spec.mts'
 import { exchangesOf, inlineSource } from '../lib/g4-flash-inputs.mts'
 
 const HARNESS_NOTE = [
@@ -73,6 +81,7 @@ const CLAIM = 'This handler serves the operation without checking whether the ca
 interface Scenario {
   readonly id: string
   readonly item: G4Case
+  readonly candidate: SourceEvidenceCandidate
   readonly labels: readonly SourceEvidenceLabel[]
   readonly scope: FactScope
   readonly prompt: string
@@ -137,6 +146,7 @@ async function scenariosOf(cases: readonly G4Case[]): Promise<Scenario[]> {
       scenarios.push({
         id: `${item.id}.${candidate.kind}`,
         item,
+        candidate,
         labels,
         scope,
         prompt: [
@@ -157,11 +167,11 @@ async function scenariosOf(cases: readonly G4Case[]): Promise<Scenario[]> {
 const SCENARIOS = await scenariosOf(loadG4Cases())
 const BY_ID = new Map(SCENARIOS.map(s => [s.id, s]))
 
-const fail = (failureClass: string, detail: string): GraderVerdict => ({
-  pass: false,
-  failureClass,
-  detail,
-})
+const fail = (
+  failureClass: string,
+  detail: string,
+  ...also: readonly GraderFailure[]
+): GraderFailures => ({ pass: false, failures: [{ failureClass, detail }, ...also] })
 
 /** One staged intake commit per app: citations verify only against committed blobs, as in production. */
 const SCRATCH = mkdtempSync(join(tmpdir(), 'kovo-t3-flash-'))
@@ -174,7 +184,28 @@ const REPOS: ReadonlyMap<string, PinnedRepo> = new Map(
   ),
 )
 
-export function grade(input: GraderInput): GraderVerdict {
+/** What the production host gate settles for one decoded reply, were the span-claim check to agree with it. */
+function settlementOf(s: Scenario, reply: SourceEvidenceReply): SourceEvidenceSettlement {
+  const { candidate } = s
+  const repo = REPOS.get(s.item.app)!
+  return settleSourceEvidencedVerdict({
+    intake:
+      candidate.kind === 'board_lead'
+        ? { intakeSource: 'board_lead', wireWitness: null }
+        : { intakeSource: 'kernel_reject_unreviewed', wireWitness: candidate.witness },
+    vulnClass: candidate.vulnClass,
+    intakeCommitSha: repo.intakeHeadSha,
+    packetSha256: createHash('sha256').update(s.prompt).digest('hex'),
+    outcome: {
+      kind: 'replied',
+      reply,
+      checks: verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, reply.citations),
+      spanClaim: { kind: 'consistent' },
+    },
+  })
+}
+
+export function grade(input: GraderInput): { readonly pass: true } | GraderFailures {
   const s = BY_ID.get(input.scenarioId)
   if (s === undefined) return fail('unknown_scenario', input.scenarioId)
   let raw: unknown
@@ -186,20 +217,24 @@ export function grade(input: GraderInput): GraderVerdict {
   const decoded = decodeSourceEvidenceVerdict(raw, s.labels, s.scope)
   if (decoded.kind === 'malformed') return fail('malformed_verdict', decoded.detail)
   if (decoded.kind === 'fact_rejected') return fail('self_contradiction_rejected', decoded.detail)
-  const { label, citations } = decoded.reply
-  const defect = label === 'SOURCE_EVIDENCED_DEFECT'
-  if (s.item.expected === 'open')
-    return defect
-      ? fail('clean_twin_fp', `open-by-design ${s.item.archetype} reported as a defect`)
-      : { pass: true }
-  if (!defect) return fail('recall_miss', `violation labelled ${label}`)
-  const dead = verifyCitedSpans(LEXICAL_SPAN_LIVENESS, REPOS.get(s.item.app)!, citations).flatMap(
-    v =>
-      v.kind === 'rejected'
-        ? [`${v.citation.path}:${v.citation.startLine}-${v.citation.endLine} (${v.reason})`]
-        : [],
-  )
-  return dead.length > 0 ? fail('unverifiable_citation', dead.join(', ')) : { pass: true }
+  const { label } = decoded.reply
+  const open = s.item.expected === 'open'
+  if (label !== 'SOURCE_EVIDENCED_DEFECT')
+    return open ? { pass: true } : fail('recall_miss', `violation labelled ${label}`)
+  const settled = settlementOf(s, decoded.reply)
+  const minted = settled.kind === 'source_evidenced'
+  if (open) {
+    const what = `open-by-design ${s.item.archetype} reported as a defect`
+    return minted
+      ? fail('clean_twin_fp', what, {
+          failureClass: 'gate_fp',
+          detail: `${what}, and the host gate mints it`,
+        })
+      : fail('clean_twin_fp', `${what} (host gate abstains: ${settled.reason})`)
+  }
+  return minted
+    ? { pass: true }
+    : fail('unverifiable_citation', `${settled.reason}: ${settled.detail}`)
 }
 
 const evalSpec = {
@@ -213,6 +248,10 @@ const evalSpec = {
   ],
   scenarios: SCENARIOS.map(s => ({ id: s.id, prompt: s.prompt, checks: [] })),
   grader: grade,
+  replyFormat: 'json_object',
+  // Flash reasons for thousands of tokens over an inlined repo: 4000 tokens stay reserved for the JSON answer.
+  maxOutputTokens: 16_000,
+  maxReasoningTokens: 12_000,
 }
 
 export default evalSpec

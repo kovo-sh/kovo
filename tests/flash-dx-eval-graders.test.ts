@@ -6,17 +6,42 @@
  *     `<<EOF` / `<<"EOF"` / sh-fence forms) yields the heredoc body as the graded script, never the raw markup;
  *   - a heredoc cut off before its delimiter fails closed (`unterminated_heredoc`), never grades a partial script;
  *   - `modelFacingChanges` keeps paths in the spec's transitive import closure (incl. prompt renderers only the spec
- *     imports) and drops unrelated diffs.
+ *     imports) and drops unrelated diffs;
+ *   - `replyFormat: 'json_object'` grades the last fenced JSON object, never a source snippet quoted before it;
+ *   - the real CLI over a 127.0.0.1 provider sends the spec's reasoning cap, names the channel of a reply without a
+ *     visible answer, and grades a Tier 3 defect its own facts refuse as `self_contradiction_rejected`.
  */
 import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
-import { modelFacingChanges, modelFacingClosure } from '../scripts/flash-dx-eval.mts'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { describe, test, type TestContext } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import {
+  modelFacingChanges,
+  modelFacingClosure,
+  type TrialRecord,
+} from '../scripts/flash-dx-eval.mts'
 import {
   dsmlBashCommandsOf,
   outputShapeOf,
   proofScriptsOf,
   proveHeredocsOf,
+  type ReplyChannels,
 } from '../scripts/lib/flash-dx-eval-graders.mts'
+import { spawnAsync } from './helpers/spawn-async.ts'
+
+const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
+
+/** A finished reply that answered on the visible channel only. */
+const stopped = (text: string): ReplyChannels => ({
+  text,
+  finishReason: 'stop',
+  reasoning: '',
+  toolCalls: [],
+})
 
 const SCRIPT = `const alice = kovo.user('alice')
 const bob = kovo.user('bob')
@@ -39,20 +64,20 @@ describe('flash-dx-eval proof-script extraction', () => {
       const text = dsml(`kovo-run --prove ${opener}\n${SCRIPT}\nEOF`)
       assert.deepEqual(dsmlBashCommandsOf(text), [`kovo-run --prove ${opener}\n${SCRIPT}\nEOF`])
       assert.deepEqual(proofScriptsOf(text), { scripts: [SCRIPT], unterminated: false })
-      assert.deepEqual(outputShapeOf(text, 'stop'), { kind: 'ok', code: SCRIPT })
+      assert.deepEqual(outputShapeOf(stopped(text), 'proof_script'), { kind: 'ok', code: SCRIPT })
     })
 
   test('ASCII-bar DSML and a custom delimiter extract the same script', () => {
     const text = dsml(`cd /repo && kovo-run --prove --json <<'PROOF'\n${SCRIPT}\nPROOF`, '|')
-    assert.deepEqual(outputShapeOf(text, 'stop'), { kind: 'ok', code: SCRIPT })
+    assert.deepEqual(outputShapeOf(stopped(text), 'proof_script'), { kind: 'ok', code: SCRIPT })
   })
 
   test('a ```sh fence holding a kovo-run --prove heredoc yields the script; a ```ts block still wins', () => {
     const shFence = `\`\`\`sh\nkovo-run --prove <<'EOF'\n${SCRIPT}\nEOF\n\`\`\``
-    assert.deepEqual(outputShapeOf(shFence, 'stop'), { kind: 'ok', code: SCRIPT })
+    assert.deepEqual(outputShapeOf(stopped(shFence), 'proof_script'), { kind: 'ok', code: SCRIPT })
     const both = `\`\`\`ts\nconst a = 1\n\`\`\`\n${shFence}`
     assert.deepEqual(proofScriptsOf(both).scripts, ['const a = 1', SCRIPT])
-    assert.deepEqual(outputShapeOf(both, 'stop'), { kind: 'ok', code: 'const a = 1' })
+    assert.deepEqual(outputShapeOf(stopped(both), 'proof_script'), { kind: 'ok', code: 'const a = 1' })
   })
 
   test('a heredoc cut off before its delimiter fails closed', () => {
@@ -61,7 +86,7 @@ describe('flash-dx-eval proof-script extraction', () => {
       scripts: [],
       unterminated: true,
     })
-    const shape = outputShapeOf(text, 'stop')
+    const shape = outputShapeOf(stopped(text), 'proof_script')
     assert.equal(
       shape.kind === 'malformed' ? shape.failureClass : shape.kind,
       'unterminated_heredoc',
@@ -101,5 +126,231 @@ describe('flash-dx-eval --if-changed path matching', () => {
     for (const path of facing) assert.deepEqual(modelFacingChanges([path], closure), [path], path)
     assert.deepEqual(modelFacingChanges(unrelated, closure), [])
     assert.deepEqual(modelFacingChanges([...unrelated, facing[5]!], closure), [facing[5]])
+  })
+})
+
+const fenced = (lang: string, body: string): string => `\`\`\`${lang}\n${body}\n\`\`\``
+
+describe('flash-dx-eval reply shapes', () => {
+  const VERDICT = '{"label": "MITIGATED_OR_GUARDED"}'
+  const shapeOf = (reply: ReplyChannels) => {
+    const shape = outputShapeOf(reply, 'json_object')
+    return shape.kind === 'ok' ? shape.code : shape.failureClass
+  }
+
+  test('json_object: the last fenced JSON object wins over every earlier snippet', () => {
+    for (const lang of ['java', 'ts', ''])
+      assert.equal(
+        shapeOf(stopped(`${fenced(lang, 'return repo.findAll();')}\n${fenced('json', VERDICT)}`)),
+        VERDICT,
+        lang,
+      )
+    assert.equal(
+      shapeOf(stopped(`${fenced('json', '{"draft": 1}')}\n${fenced('json', VERDICT)}`)),
+      VERDICT,
+    )
+    assert.equal(
+      shapeOf(stopped(`${fenced('json', VERDICT)}\n${fenced('java', 'return x;')}`)),
+      VERDICT,
+    )
+    assert.equal(shapeOf(stopped(`\n${VERDICT}\n`)), VERDICT)
+  })
+
+  test('json_object: no JSON object, or a fence cut off, fails closed', () => {
+    assert.equal(shapeOf(stopped(fenced('java', 'return x;'))), 'reply_not_json')
+    assert.equal(shapeOf(stopped(fenced('json', '[1, 2]'))), 'reply_not_json')
+    assert.equal(shapeOf(stopped('The handler is guarded.')), 'reply_not_json')
+    assert.equal(shapeOf(stopped(`${fenced('json', VERDICT)}\n\`\`\`java\nreturn`)), 'unclosed_fence')
+  })
+
+  test('a reply with no visible answer names the channel that carried something', () => {
+    const none = stopped('')
+    const call = { name: 'bash', arguments: '{}' }
+    assert.equal(shapeOf(none), 'empty_output')
+    assert.equal(shapeOf({ ...none, reasoning: VERDICT }), 'answer_in_reasoning_channel')
+    for (const finishReason of ['stop', 'tool_calls'])
+      assert.equal(
+        shapeOf({ ...none, finishReason, reasoning: 'r', toolCalls: [call] }),
+        'tool_call_only',
+      )
+    assert.equal(shapeOf({ ...none, finishReason: 'length', reasoning: 'r' }), 'truncated')
+    assert.equal(shapeOf({ ...none, finishReason: null, reasoning: 'r' }), 'abnormal_finish')
+  })
+})
+
+interface ChatRequest {
+  readonly max_tokens: number
+  readonly reasoning?: unknown
+  readonly messages: readonly { readonly role: string; readonly content: string }[]
+}
+
+/** The real CLI process over a loopback `/chat/completions` provider that answers `choice(user prompt)`. */
+async function runCli(
+  t: TestContext,
+  spec: string | object,
+  choice: (user: string) => object,
+  extra: readonly string[] = [],
+) {
+  const root = mkdtempSync(join(tmpdir(), 'flash-dx-channels-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const seen: ChatRequest[] = []
+  const server = createServer(async (req, res) => {
+    let raw = ''
+    for await (const chunk of req) raw += String(chunk)
+    const body = JSON.parse(raw) as ChatRequest
+    seen.push(body)
+    res.setHeader('content-type', 'application/json')
+    res.end(
+      JSON.stringify({
+        choices: [choice(body.messages.find(m => m.role === 'user')!.content)],
+        usage: {
+          prompt_tokens: 10,
+          completion_tokens: 50,
+          completion_tokens_details: { reasoning_tokens: 40 },
+          cost: 0.0001,
+        },
+      }),
+    )
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(
+    () =>
+      new Promise(resolve => {
+        server.closeAllConnections()
+        server.close(resolve)
+      }),
+  )
+  const creds = join(root, 'data', 'credentials')
+  mkdirSync(creds, { recursive: true, mode: 0o700 })
+  writeFileSync(join(creds, 'loopback'), 'sk-loopback-test\n')
+  chmodSync(join(creds, 'loopback'), 0o600)
+  let specPath = join(root, 'spec.json')
+  if (typeof spec === 'string') specPath = spec
+  else writeFileSync(specPath, JSON.stringify(spec))
+  const dump = join(root, 'dump')
+  const { port } = server.address() as AddressInfo
+  const res = await spawnAsync(
+    t,
+    process.execPath,
+    [
+      join(REPO_ROOT, 'scripts', 'flash-dx-eval.mts'),
+      ...['--spec', specPath, '--trials', '1', '--dump-dir', dump],
+      ...['--base-url', `http://127.0.0.1:${port}/v1`],
+      ...extra,
+    ],
+    {
+      cwd: REPO_ROOT,
+      env: { ...process.env, KOVO_DATA_DIR: join(root, 'data') },
+      signal: t.signal,
+    },
+  )
+  const records = (): TrialRecord[] =>
+    readFileSync(join(dump, 'trials.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map(l => JSON.parse(l) as TrialRecord)
+  return { res, seen, records }
+}
+
+describe('flash-dx-eval reasoning headroom and channel telemetry (real CLI over a loopback provider)', () => {
+  const CHOICES: Readonly<Record<string, object>> = {
+    reasoned: {
+      message: { content: null, reasoning: 'the verdict is guarded' },
+      finish_reason: 'stop',
+      native_finish_reason: 'eos',
+    },
+    called: {
+      message: {
+        content: '',
+        tool_calls: [{ function: { name: 'bash', arguments: '{"command":"ls"}' } }],
+      },
+      finish_reason: 'tool_calls',
+    },
+    answered: { message: { content: '{"ok": true}' }, finish_reason: 'stop' },
+  }
+  const spec = (budget: object) => ({
+    arms: [{ id: 'a', label: 'a', promptCard: 'Reply with JSON.' }],
+    scenarios: Object.keys(CHOICES).map(id => ({ id, prompt: id })),
+    checks: [{ kind: 'line-count', max: 1 }],
+    replyFormat: 'json_object',
+    ...budget,
+  })
+  const choice = (user: string): object => CHOICES[user]!
+
+  test('the spec budget is on the wire, and every channel of a reply is dumped and classified', async t => {
+    const budget = { maxOutputTokens: 900, maxReasoningTokens: 600 }
+    const { res, seen, records } = await runCli(t, spec(budget), choice)
+    assert.equal(res.status, 0, res.stderr)
+    assert.equal(seen.length, 3)
+    for (const { max_tokens, reasoning } of seen)
+      assert.deepEqual({ max_tokens, reasoning }, { max_tokens: 900, reasoning: { max_tokens: 600 } })
+    const byId = new Map(records().map(r => [r.scenarioId, r]))
+    assert.deepEqual(
+      [...byId].map(([id, r]) => [id, r.failures.map(f => f.failureClass)]),
+      [
+        ['reasoned', ['answer_in_reasoning_channel']],
+        ['called', ['tool_call_only']],
+        ['answered', []],
+      ],
+    )
+    const reasoned = byId.get('reasoned')!
+    assert.deepEqual(
+      [reasoned.reasoning, reasoned.nativeFinishReason, reasoned.reasoningTokens],
+      ['the verdict is guarded', 'eos', 40],
+    )
+    assert.deepEqual(byId.get('called')!.toolCalls, [
+      { name: 'bash', arguments: '{"command":"ls"}' },
+    ])
+    assert.match(res.stdout, /Reasoning tokens: 120 over 3 call\(s\), most in one call 40/)
+  })
+
+  test('no cap in the spec sends none; a cap that leaves no answer is a usage error before any call', async t => {
+    const uncapped = await runCli(t, spec({}), choice)
+    assert.equal(uncapped.res.status, 0, uncapped.res.stderr)
+    for (const body of uncapped.seen)
+      assert.deepEqual([body.max_tokens, 'reasoning' in body], [8000, false])
+    const starved = await runCli(t, spec({ maxReasoningTokens: 600 }), choice, [
+      '--max-output-tokens',
+      '600',
+    ])
+    assert.equal(starved.res.status, 1)
+    assert.match(starved.res.stderr, /maxReasoningTokens 600 leaves no visible answer within 600/)
+    assert.equal(starved.seen.length, 0)
+  })
+
+  test('Tier 3 spec: a defect its own facts refuse, after a java snippet, is self_contradiction_rejected', async t => {
+    const cite = { path: 'src/App.java', startLine: 1, endLine: 1 }
+    const verdict = {
+      vulnerabilityCase: 'v',
+      steelmanDefense: 's',
+      guardCheckTrace: 'g',
+      missingRuntimeProofReason: 'm',
+      platformGlobalAuthority: 'none',
+      executedBranchData: 'tenant_private_or_state_change',
+      executedBranchPolicy: 'authorized_by_role_or_scope',
+      restrictionBasis: 'same_entity_read_restricted',
+      requirementBasis: 'executable_production_code',
+      label: 'SOURCE_EVIDENCED_DEFECT',
+      citations: ['unguarded_path', 'restriction'].map(role => ({ ...cite, role })),
+    }
+    const content = [
+      fenced('java', 'return orders.findAll();'),
+      fenced('json', JSON.stringify(verdict)),
+    ].join('\n')
+    const { res, seen, records } = await runCli(
+      t,
+      join(REPO_ROOT, 'scripts', 'flash-dx-evals', 'tier3-clean-twin-fp.mts'),
+      () => ({ message: { content }, finish_reason: 'stop' }),
+    )
+    assert.equal(res.status, 0, res.stderr)
+    assert.ok(seen.length > 0)
+    for (const body of seen) {
+      const { max_tokens: cap } = body.reasoning as { max_tokens: number }
+      assert.ok(cap > 0 && cap < body.max_tokens, `${cap} of ${body.max_tokens}`)
+    }
+    assert.deepEqual(
+      new Set(records().flatMap(r => r.failures.map(f => f.failureClass))),
+      new Set(['grader:self_contradiction_rejected']),
+    )
   })
 })

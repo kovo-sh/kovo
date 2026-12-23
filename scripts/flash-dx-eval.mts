@@ -14,7 +14,11 @@
  *   { "arms": [{ "id", "label", "systemPrompt"?, "promptCard" }],
  *     "scenarios": [{ "id", "prompt", "checks"?: Check[] }],
  *     "checks"?: Check[],            // applied to every scenario without its own `checks`
- *     "grader"?: "./grader.mts" }    // module exporting `grade(input) => { pass: true } | { pass: false, failureClass, detail }`
+ *     "grader"?: "./grader.mts",     // module exporting `grade(input) => { pass: true } | { pass: false, failureClass, detail }`
+ *                                    //   (or `{ pass: false, failures: [{ failureClass, detail }, ...] }`)
+ *     "replyFormat"?: "proof_script" | "json_object",  // json_object: grade the last fenced block that is a JSON object
+ *     "maxOutputTokens"?: number,    // completion tokens per call, reasoning included (--max-output-tokens wins)
+ *     "maxReasoningTokens"?: number } // sent as `reasoning: { max_tokens }`; the rest is reserved for the answer
  *   Check = { "kind": "ts-typecheck", "oracle"?: string, "mode"?: string }   // host preflight + strict tsc vs kovo.d.ts
  *         | { "kind": "ast-assert", "calls"?: string[], "forbidCalls"?: string[], "forbidIdentifiers"?: string[] }
  *         | { "kind": "line-count", "min"?: number, "max": number }
@@ -22,7 +26,7 @@
  *
  * Each call sends system = `systemPrompt` + `promptCard`, user = scenario `prompt`; the model never sees arm ids.
  * Outputs are checked for truncation (`finish_reason !== 'stop'`, `length` = truncated), unclosed code fences and
- * empty text BEFORE grading. Cost is the exact `usage.cost` the provider returns (never estimated; a call without it is
+ * a missing visible answer (`answer_in_reasoning_channel`, `tool_call_only`, else `empty_output`) BEFORE grading. Cost is the exact `usage.cost` the provider returns (never estimated; a call without it is
  * counted as `cost unknown`). Every trial (raw text included) is dumped to `<dump-dir>/trials.jsonl` and every failed
  * trial to `failures.jsonl`, so authors audit harness / eval bugs before trusting scores.
  * `--dump-dir` defaults to `~/runs/flash-dx-eval/<utc-stamp>/` (on disk, never `/tmp`).
@@ -53,6 +57,7 @@ import {
   customGraderFailures,
   estimateTokens,
   outputShapeOf,
+  type ReplyChannels,
   runChecks,
 } from './lib/flash-dx-eval-graders.mts'
 import {
@@ -74,24 +79,41 @@ export interface CompletionRequest {
   readonly system: string
   readonly user: string
   readonly maxOutputTokens: number
+  /** Sent as `reasoning.max_tokens` (`null`: no reasoning cap is sent). */
+  readonly maxReasoningTokens: number | null
+}
+
+interface CompletionTelemetry {
+  /** The upstream provider's own finish reason, before the gateway normalized it. */
+  readonly nativeFinishReason: string | null
+  readonly promptTokens: number | null
+  /** Reasoning tokens included. */
+  readonly completionTokens: number | null
+  readonly reasoningTokens: number | null
+  /** Exact USD from the provider's `usage.cost`; `null` when the response carried none (never estimated). */
+  readonly costUsd: number | null
 }
 
 export type CompletionResult =
-  | {
-      readonly ok: true
-      readonly text: string
-      readonly finishReason: string | null
-      readonly promptTokens: number | null
-      readonly completionTokens: number | null
-      /** Exact USD from the provider's `usage.cost`; `null` when the response carried none (never estimated). */
-      readonly costUsd: number | null
-    }
+  | ({ readonly ok: true } & ReplyChannels & CompletionTelemetry)
   | { readonly ok: false; readonly error: string }
 
 export type Transport = (req: CompletionRequest) => Promise<CompletionResult>
 
 const numOrNull = (v: unknown): number | null =>
   typeof v === 'number' && Number.isFinite(v) ? v : null
+const stringOrNull = (v: unknown): string | null => (typeof v === 'string' ? v : null)
+
+function toolCallsOf(raw: unknown): ReplyChannels['toolCalls'] {
+  if (!Array.isArray(raw)) return []
+  return raw.map((call: unknown) => {
+    const fn = isRecord(call) && isRecord(call.function) ? call.function : {}
+    return {
+      name: stringOrNull(fn.name) ?? '(unnamed)',
+      arguments: stringOrNull(fn.arguments) ?? '',
+    }
+  })
+}
 
 /** Decode one OpenAI-compatible `/chat/completions` body (OpenRouter `usage.cost` included). */
 export function decodeChatCompletion(body: unknown): CompletionResult {
@@ -101,14 +123,20 @@ export function decodeChatCompletion(body: unknown): CompletionResult {
       ok: false,
       error: `response has no choices[0].message: ${JSON.stringify(body).slice(0, 300)}`,
     }
-  const content = choice.message.content
+  const { content, reasoning, reasoning_content: reasoningContent, tool_calls } = choice.message
   const usage = isRecord(body) && isRecord(body.usage) ? body.usage : {}
+  const details = isRecord(usage.completion_tokens_details) ? usage.completion_tokens_details : {}
   return {
     ok: true,
-    text: typeof content === 'string' ? content : '',
-    finishReason: typeof choice.finish_reason === 'string' ? choice.finish_reason : null,
+    text: stringOrNull(content) ?? '',
+    finishReason: stringOrNull(choice.finish_reason),
+    nativeFinishReason: stringOrNull(choice.native_finish_reason),
+    // OpenRouter names the channel `reasoning`; DeepSeek's own endpoint names it `reasoning_content`.
+    reasoning: stringOrNull(reasoning) ?? stringOrNull(reasoningContent) ?? '',
+    toolCalls: toolCallsOf(tool_calls),
     promptTokens: numOrNull(usage.prompt_tokens),
     completionTokens: numOrNull(usage.completion_tokens),
+    reasoningTokens: numOrNull(details.reasoning_tokens),
     costUsd: numOrNull(usage.cost),
   }
 }
@@ -127,6 +155,9 @@ export function chatCompletionsTransport(
         body: JSON.stringify({
           model: req.model,
           max_tokens: req.maxOutputTokens,
+          ...(req.maxReasoningTokens === null
+            ? {}
+            : { reasoning: { max_tokens: req.maxReasoningTokens } }),
           usage: { include: true },
           messages: [
             ...(req.system ? [{ role: 'system', content: req.system }] : []),
@@ -178,19 +209,15 @@ export interface EvalOptions {
   readonly trials: number
   readonly concurrency: number
   readonly maxOutputTokens: number
+  readonly maxReasoningTokens: number | null
 }
 
-export interface TrialRecord {
+export interface TrialRecord extends ReplyChannels, CompletionTelemetry {
   readonly armId: string
   readonly scenarioId: string
   readonly trial: number
   readonly pass: boolean
   readonly failures: readonly CheckFailure[]
-  readonly text: string
-  readonly finishReason: string | null
-  readonly costUsd: number | null
-  readonly promptTokens: number | null
-  readonly completionTokens: number | null
   readonly codeLines: number | null
 }
 
@@ -242,21 +269,25 @@ async function gradeTrial(
       failures: [{ failureClass: 'transport_error', detail: res.error }],
       text: '',
       finishReason: null,
+      nativeFinishReason: null,
+      reasoning: '',
+      toolCalls: [],
       costUsd: null,
       promptTokens: null,
       completionTokens: null,
+      reasoningTokens: null,
       codeLines: null,
     }
-  const usage = {
-    text: res.text,
-    finishReason: res.finishReason,
-    costUsd: res.costUsd,
-    promptTokens: res.promptTokens,
-    completionTokens: res.completionTokens,
-  }
-  const shape = outputShapeOf(res.text, res.finishReason)
+  const { ok: _ok, ...answered } = res
+  const shape = outputShapeOf(res, spec.replyFormat)
   if (shape.kind === 'malformed')
-    return { ...base, ...usage, pass: false, failures: [shape], codeLines: null }
+    return {
+      ...base,
+      ...answered,
+      pass: false,
+      failures: [{ failureClass: shape.failureClass, detail: shape.detail }],
+      codeLines: null,
+    }
   const failures = [
     ...runChecks(scenario.checks, res.text, shape.code),
     ...(spec.grader
@@ -265,7 +296,7 @@ async function gradeTrial(
   ]
   return {
     ...base,
-    ...usage,
+    ...answered,
     pass: failures.length === 0,
     failures,
     codeLines: codeLineCount(shape.code),
@@ -288,6 +319,7 @@ export async function runEval(
       system: systemPromptOf(arm),
       user: scenario.prompt,
       maxOutputTokens: opts.maxOutputTokens,
+      maxReasoningTokens: opts.maxReasoningTokens,
     }
     return gradeTrial(spec, arm, scenario, trial, await transport(req))
   })
@@ -367,6 +399,12 @@ export function renderScorecard(report: EvalReport, dumpDir: string | null): str
         ? `; ${report.callsWithoutCost} call(s) returned no usage.cost: cost unknown`
         : ''),
   )
+  const reasoned = report.records.flatMap(r => r.reasoningTokens ?? [])
+  if (reasoned.length > 0)
+    out.push(
+      `Reasoning tokens: ${reasoned.reduce((a, b) => a + b, 0)} over ${reasoned.length} call(s), ` +
+        `most in one call ${reasoned.reduce((a, b) => Math.max(a, b))}`,
+    )
   if (report.transportErrors)
     out.push(`Transport errors: ${report.transportErrors} (eval incomplete, exit 2)`)
   if (dumpDir !== null)
@@ -389,6 +427,8 @@ export function writeDump(dumpDir: string, report: EvalReport): void {
 // ---------------------------------------------------------------------------------------------------------------
 
 export const DEFAULT_MODEL = 'deepseek/deepseek-v4.1-flash-1017'
+/** Completion tokens per call when neither `--max-output-tokens` nor the spec sets them. */
+const DEFAULT_OUTPUT_TOKENS = 8000
 export const DEFAULT_BASE_URL = 'https://openrouter.ai/api/v1'
 
 /** `--help`: this file's own header doc block (one source of truth for the usage text). */
@@ -548,6 +588,23 @@ function unitInterval(raw: string, flag: string): number {
   return n
 }
 
+/** The token split of every call: the flag, else the spec, else the default; a reasoning cap must leave an answer. */
+function outputTokensOf(
+  spec: EvalSpec,
+  flag: string | undefined,
+): Pick<EvalOptions, 'maxOutputTokens' | 'maxReasoningTokens'> {
+  const { maxReasoningTokens } = spec
+  const maxOutputTokens =
+    flag === undefined
+      ? (spec.maxOutputTokens ?? DEFAULT_OUTPUT_TOKENS)
+      : positiveInt(flag, '--max-output-tokens')
+  if (maxReasoningTokens !== null && maxReasoningTokens >= maxOutputTokens)
+    throw new SpecError([
+      `maxReasoningTokens ${maxReasoningTokens} leaves no visible answer within ${maxOutputTokens} output tokens`,
+    ])
+  return { maxOutputTokens, maxReasoningTokens }
+}
+
 /** Overall pass rate: passed trials / all trials (a transport error or malformed reply counts as a failure). */
 const passRateOf = (report: EvalReport): number =>
   report.records.length === 0
@@ -567,7 +624,7 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
         trials: { type: 'string', default: '2' },
         concurrency: { type: 'string', default: '6' },
         model: { type: 'string', default: DEFAULT_MODEL },
-        'max-output-tokens': { type: 'string', default: '8000' },
+        'max-output-tokens': { type: 'string' },
         out: { type: 'string' },
         'dump-dir': { type: 'string' },
         'credential-id': { type: 'string' },
@@ -603,17 +660,17 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
     }
     if (values.out !== undefined && !/\.(?:json|md)$/.test(values.out))
       throw new SpecError([`--out ${values.out}: expected a .json or .md path`])
+    const spec = await loadSpec(values.spec)
     const opts: EvalOptions = {
       model: values.model,
       trials: positiveInt(values.trials, '--trials'),
       concurrency: positiveInt(values.concurrency, '--concurrency'),
-      maxOutputTokens: positiveInt(values['max-output-tokens'], '--max-output-tokens'),
+      ...outputTokensOf(spec, values['max-output-tokens']),
     }
     const minPassRate =
       values['min-pass-rate'] === undefined
         ? null
         : unitInterval(values['min-pass-rate'], '--min-pass-rate')
-    const spec = await loadSpec(values.spec)
     if (values['dry-run']) {
       const price = {
         inPerMtok: nonNegNumber(values['price-in-per-mtok'], '--price-in-per-mtok'),
