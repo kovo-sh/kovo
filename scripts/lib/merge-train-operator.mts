@@ -48,8 +48,13 @@ export function settledAfter(t: HoldViewTicket, holdAt: string): boolean {
 }
 
 /** Does `h`'s target have a ticket that landed strictly after the hold was set (an older round never counts)? */
-export function targetLandedSince(entries: ReadonlyArray<HoldViewTicket>, h: OperatorHold): boolean {
-  return entries.some(e => e.branch === h.untilLanded && e.state === 'landed' && settledAfter(e, h.at))
+export function targetLandedSince(
+  entries: ReadonlyArray<HoldViewTicket>,
+  h: OperatorHold,
+): boolean {
+  return entries.some(
+    e => e.branch === h.untilLanded && e.state === 'landed' && settledAfter(e, h.at),
+  )
 }
 
 /** The live hold on `branch`, or null (none, or its target has a ticket landed after the hold was set). */
