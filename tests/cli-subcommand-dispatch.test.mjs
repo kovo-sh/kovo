@@ -273,7 +273,7 @@ test('a failed persona test reports the observation and blames the secret only o
     outcome: 'rejected',
     origin: ORIGIN,
     path: '/',
-    status: 401,
+    status: 403,
     authHint: 'www-authenticate: Basic',
   }
   const rejected = JSON.parse((await run()).stdout)

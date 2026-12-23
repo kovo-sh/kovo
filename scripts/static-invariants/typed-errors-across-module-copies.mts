@@ -8,8 +8,8 @@
  * another module the bundle reaches without going through a service, unless the class carries a process-wide tag
  * (`brandAcrossModuleCopies(this, '<ClassName>')` in its static block, `src/server/core/js/module-copy-brand.ts`). The services
  * are read from the composition roots: what they construct, and the member types of `ExecutionServices`. Only classes
- * declared under `src/server/` are judged: `src/domain/` is shared with the browser and imports no server module, and its
- * one error class (seed recipe drift) is thrown and matched inside one `runtime/lab/` call.
+ * declared under `src/server/` are judged: `src/domain/` is shared with the browser and imports no server module, and the
+ * one error class matched there (seed recipe drift) is thrown and matched inside one `runtime/lab/` call.
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
