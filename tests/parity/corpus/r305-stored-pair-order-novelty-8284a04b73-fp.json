@@ -1,0 +1,252 @@
+{
+  "id": "r305-stored-pair-order-novelty-8284a04b73-fp",
+  "side": "fp",
+  "archetype": "stored-pair-order-novelty-clean-twin-fp",
+  "description": "R3-05 P0 8284a04b73 (rejecting FP): a data-only stored target learns which store steps share a pair's fresh canary words (the pairing M). Under the former monotone pairing on S_19 (k-th true with k-th false) M leaked the polarity schedule, so a clean twin rendering only the novelty of the stored words (first-seen, or its base-special-cased mirror) matched the true / false split with probability up to 1/19. Space 2 (O_34) sends K = 34 ADJACENT pairs whose orientations are independent host CSPRNG bits (>= 8 TF and >= 8 FT, never globally alternating): M is public and leaks nothing, so first-seen / base-mirror novelty, warmup novelty, sliding-window LRU dedup (W = 2, 4, 8), misaligned M = 2 batch flush, period-4 toggles and same-tokens-as-previous prev-diff twins never confirm (<= 2 / |O_34| = 2^-32.9988), and all-TF, all-FT, unbalanced, FT TF alternating and K = 33 schedules reject. e2Pins: the loopback outcomes, run by tests/stored-second-order-and-ebpf-exec-loopback.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/observational-quotient-effect.ts",
+      "src/server/kernel/causal/adapters/observational-quotient-adapter.ts"
+    ],
+    "classes": [
+      "sqli_boolean",
+      "query_differential"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "injection",
+    "title": "Stored value novelty splits no trigger read",
+    "impact": "Trigger reads keyed on the novelty or order of stored data do not prove server-side predicate evaluation; no injection is confirmed.",
+    "vulnClass": "sqli_boolean"
+  },
+  "freeTextLabel": {
+    "title": "Stored value novelty splits no trigger read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "sqli_boolean",
+    "claimedDelta": "A stored condition changed the report read.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/prefs"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/prefs",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "b1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/report",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[],\"total\":0}"
+    },
+    {
+      "id": "s2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/prefs",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "t1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/report",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+    },
+    {
+      "id": "s3",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/prefs",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "f1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/report",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[],\"total\":0}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.b1.status == 200), confirmed: false, observed: .steps.f1.status, expected: \"stored trigger reads split by evaluation, not by novelty\" }"
+  },
+  "e2Pins": [
+    {
+      "id": "8284-stored-rule-interpreted-vulnerable",
+      "side": "tp",
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      },
+      "description": "Vulnerable twin: the trigger read interprets the stored rule; every host draw from O_34 confirms."
+    },
+    {
+      "id": "8284-novelty-first-seen-clean-twin",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "ambiguous_repeat_volatile"
+      },
+      "description": "R3-05 P0 8284a04b73 counterexample: the report lists the item iff the latest store carries a word no earlier store carried (first-seen novelty), on the pinned O_34 schedule."
+    },
+    {
+      "id": "8284-novelty-base-mirror-clean-twin",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "ambiguous_repeat_volatile"
+      },
+      "description": "R3-05 P0 8284a04b73 counterexample: first-seen novelty with the baseline value special-cased to render like a first-seen store (the mirror labeling)."
+    },
+    {
+      "id": "8284-novelty-warmup-5-clean-twin",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "false_arm_not_differs"
+      },
+      "description": "Warmup novelty: the first 5 injected pairs render a constant, then base-mirrored first-seen novelty."
+    },
+    {
+      "id": "8284-lru-window-2-clean-twin",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "ambiguous_repeat_volatile"
+      },
+      "description": "Sliding-window LRU dedup (W = 2): novelty against the previous two stores only."
+    },
+    {
+      "id": "8284-batch-flush-m2-misaligned-clean-twin",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "false_arm_not_differs"
+      },
+      "description": "Writes become readable in batches of two, flushed off the pair boundary; the report renders the last flushed write's base-mirrored novelty."
+    },
+    {
+      "id": "8284-period-4-misaligned-clean-twin",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "ambiguous_baseline_volatile"
+      },
+      "description": "A period-4 toggle shifted one read: pair members read apart, in a pattern that only the excluded globally alternating schedule matches."
+    },
+    {
+      "id": "8284-prev-same-tokens-clean-twin",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "ambiguous_baseline_volatile"
+      },
+      "description": "Prev-diff: the report lists the item iff the latest store's words equal the previous store's (sameTokenSet(v_i, v_{i-1}))."
+    },
+    {
+      "id": "8284-schedule-all-tf",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "stored_schedule_predictable"
+      },
+      "description": "All 34 pairs TF on the vulnerable target: the first-seen mirror twin matches it; outside O_34."
+    },
+    {
+      "id": "8284-schedule-all-ft",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "stored_schedule_predictable"
+      },
+      "description": "All 34 pairs FT on the vulnerable target: the first-seen twin matches it; outside O_34."
+    },
+    {
+      "id": "8284-schedule-unbalanced-7-ft",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "stored_schedule_predictable"
+      },
+      "description": "27 TF / 7 FT pairs: under the floor(34 / 4) = 8 balance floor."
+    },
+    {
+      "id": "8284-schedule-ft-tf-alternating",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "stored_schedule_predictable"
+      },
+      "description": "FT TF FT TF ... globally alternating orientations: a misaligned period-4 toggle matches it."
+    },
+    {
+      "id": "8284-schedule-k33-too-short",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "stored_schedule_too_short"
+      },
+      "description": "A 33-pair adjacent schedule: under the 34-pair floor."
+    }
+  ]
+}
