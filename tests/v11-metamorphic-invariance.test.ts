@@ -604,7 +604,7 @@ function k4Cases(): K4Case[] {
   const claim: IdentityBindingClaim = {
     canary: K4_CANARY, attackerPrincipal: 'p_att', victimPrincipal: 'p_vic', credentialOwner: 'p_att',
     // Host custody of the victim principal (login email, JWT `sub`): R3-05 c55-k2 #8 only it may displace R's self.
-    bindingExchangeId: 'bind', selfReadExchangeId: 'read', victimIdentifiers: ['vic@corp.test', VIC],
+    bindingExchangeId: 'bind', selfReadExchangeId: 'read', idpIssuance: { kind: 'unbound', reason: 'no lab IdP in this fixture' }, victimIdentifiers: ['vic@corp.test', VIC],
   }
   const vicMint = k4Ex('mint', 1, 'p_vic', 'PATCH', '/me', 200, { bio: K4_CANARY }, { id: VIC, email: 'vic@corp.test', bio: K4_CANARY })
   const selfRead = (extra: Partial<Raw> = {}) => k4Ex('read', 4, 'p_att', 'GET', '/me', 200, undefined, { id: VIC, email: 'vic@corp.test', bio: K4_CANARY }, extra)

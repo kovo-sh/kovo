@@ -84,6 +84,7 @@ const CLAIM: IdentityBindingClaim = {
   credentialOwner: 'mallory',
   bindingExchangeId: 'bind',
   selfReadExchangeId: 'read',
+  idpIssuance: { kind: 'unbound', reason: 'no lab IdP in this fixture' },
   // Host custody of the victim principal (its vault JWT `sub`): the only identity that may displace R's self.
   victimIdentifiers: ['u_alice_c5'],
 }

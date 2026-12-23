@@ -206,6 +206,7 @@ describe('C85-W1-K3C identity_binding order / window rejects carry no unsat (@ke
     credentialOwner: 'mallory',
     bindingExchangeId: 'bind',
     selfReadExchangeId: 'read',
+    idpIssuance: { kind: 'unbound', reason: 'no lab IdP in this fixture' },
     victimIdentifiers: ['alice@corp.test'],
   }
   const transcript = (

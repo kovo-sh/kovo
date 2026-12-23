@@ -20,6 +20,7 @@ import { hasReflectionInRequest, isHttp2xx } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { evaluateObligationTree, need, quiet } from '../primitives/index.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
+import { readIdpBinding, type IdpIssuanceEvidence } from '../support/identity-binding-idp-issuance.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import { repeatsJsonKey } from '../support/json-leaves.ts'
 import { requestHeaderIdentity } from '../support/resource-identity.ts'
@@ -46,6 +47,8 @@ export interface IdentityBindingClaim {
   readonly victimIdentifiers?: readonly string[]
   /** Host auth-custody principal digests (`attestPrincipalValue` of vault login identifiers / observed JWT `sub`). */
   readonly attestedPrincipalDigests?: readonly string[]
+  /** OPUS56 E1b: the host-verified capture of the run's signed mock IdP issuance ledger (`unbound`: no lab IdP). */
+  readonly idpIssuance: IdpIssuanceEvidence
 }
 export interface IdentityBindingInput {
   readonly graph: EvidenceFactGraph
@@ -916,6 +919,26 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
       (!ex.isReadOperation || onFlow(ex)),
   )
   if (granted) return consent(granted)
+  // OPUS56 E1b: an IdP artifact an attacker act sends from the control through R is read off the host-signed issuance
+  // ledger: issued under the attacker's own consent ticket, asserting (unverified) a victim identity that no attacker
+  // exchange showed before F, or the binding fails closed (a verified claim is the target's legitimate auto-link).
+  const sentText = (x: FactExchange): string => `${x.pathAndQuery}\n${bodyText(k, x)}`
+  const shownByAttacker = (v: string): boolean =>
+    graph.exchanges.some(
+      x =>
+        x.canonicalActor === attacker &&
+        (x === f ? sentText(x) : k.before(f, x) ? '' : `${sentText(x)}\n${resText(k, x)}`).includes(v),
+    )
+  const idp = readIdpBinding(claim.idpIssuance, {
+    attacker,
+    origin: f.origin,
+    submitted: graph.exchanges
+      .filter(x => x.canonicalActor === attacker && (x === f || k.mayLieIn(x, ctl, r)))
+      .flatMap(x => [x.pathAndQuery, k.wire(x).req ?? '', ...Object.values(x.requestHeaders)]),
+    victimIdentities: [...idents].filter(v => attested(v) && !shownByAttacker(v)),
+    victimIdentifiers: idents,
+  })
+  if (idp.kind === 'refused') return reject(idp.code, 'IdP issuance ledger refutes the binding', ctx)
   // Structural post-setup binding (C55-K2, replaces the binding-route wordlist): F mints the rotated C', or submits an
   // out-of-band artifact its actor was never issued on the wire (`untracedArtifact`) AND R's identity is displaced from
   // the attacker's own to the victim's (`identityDisplaced`). An argument-free F binds nothing; an untraced value alone
@@ -923,8 +946,9 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
   // victim's content (R3-05 c55-k2 reviews #1, #2). R3-05 c55-k2 review #6: a rotated C' stands in for the untraced
   // argument only, never for the displacement witness; a rolling session re-issued on a follow / refresh mints C' too.
   // Last, so every consent / hand-off veto keeps its code.
+  // OPUS56 E1b: a ledger-witnessed unverified-claim artifact is a host-attested binding argument (never the displacement).
   if (
-    !(rotated || untracedIn(k, graph, f)) ||
+    !(rotated || untracedIn(k, graph, f) || idp.kind === 'unverified_claim') ||
     !identityDisplaced(k, graph, ctl, r, mintEx, idents, attested, c, attacker)
   )
     return reject(

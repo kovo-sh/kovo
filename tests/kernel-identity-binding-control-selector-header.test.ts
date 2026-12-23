@@ -58,6 +58,7 @@ const CLAIM: IdentityBindingClaim = {
   credentialOwner: 'mallory',
   bindingExchangeId: 'bind',
   selfReadExchangeId: 'read',
+  idpIssuance: { kind: 'unbound', reason: 'no lab IdP in this fixture' },
   victimIdentifiers: ['u_alice_n7'],
 }
 const run = (ctlHeaders: Record<string, string>, readHeaders: Record<string, string>) => {

@@ -59,6 +59,7 @@ const run = (exs: readonly Ex[]) =>
       credentialOwner: 'mallory',
       bindingExchangeId: 'bind',
       selfReadExchangeId: 'read',
+      idpIssuance: { kind: 'unbound', reason: 'no lab IdP in this fixture' },
       // Host custody of the victim principal (JWT `sub`): R3-05 c55-k2 #8 only it may displace R's self.
       victimIdentifiers: [VIC_ID],
     },

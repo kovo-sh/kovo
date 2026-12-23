@@ -260,6 +260,7 @@ const ibRun = (exchanges: readonly Ex[]) =>
       credentialOwner: 'mallory',
       bindingExchangeId: 'bind',
       selfReadExchangeId: 'read',
+      idpIssuance: { kind: 'unbound', reason: 'no lab IdP in this fixture' },
       victimIdentifiers: ['alice@corp.test'],
     },
   })
