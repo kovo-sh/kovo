@@ -9,6 +9,7 @@ import {
   inferObservedLiveMountPrefixes,
   type MountPrefixEvidence,
 } from '../../core/url/mount-prefix.ts'
+import { isStateChangingOp } from './route-write-siblings.ts'
 
 // The observed live mount-prefix primitive lives in `core` (shared with Phase-0 runtime spec discovery).
 export {
@@ -141,21 +142,44 @@ function declaredMountProjection(
 }
 
 /**
- * Discovered routes (declared-spec, browser wire-index, served-spec spellings) no explore round sent and no prove named, one
+ * Whether a path template's own shape carries a discovered state-changing route: spelled the same, or a declared-spec
+ * one the template covers once its mount prefix is stripped.
+ */
+export function discoveredWriteShapeMatcher(
+  discovered: Iterable<string>,
+  mapShapes: ReadonlySet<string>,
+): (pathTemplate: string) => boolean {
+  const writes = new Set([...discovered].filter(isStateChangingOp).map(routeShapeKeyOf))
+  const methods = [...new Set([...writes].map(key => key.slice(0, key.indexOf(' '))))]
+  const mapPrefixes = mapSpelledPrefixesOf(mapShapes, false)
+  return pathTemplate =>
+    methods.some(method => {
+      const key = routeShapeKeyOf(`${method} ${pathTemplate}`)
+      return (
+        writes.has(key) || mountSplitsOf(key, mapPrefixes).some(({ suffix }) => mapShapes.has(suffix))
+      )
+    })
+}
+
+/**
+ * Discovered routes (declared-spec, browser wire-index, served-spec spellings) the run's probes have not retired
+ * (`coveredShapes`; `wireShapes` is every shape sent or proved, the live mount evidence, retired or not), one
  * row per `METHOD /shape` in first-seen order. Shape-keyed (`normalizeRouteShape`): a declared `/x/{xId}` and a wire
  * `/x/:id` name one operation. A mounted app / servlet context path the declared spec omits: a probed `/ctx/api/x/{id}`
  * also covers the spec's `/api/x/{id}`, and an unprobed declared route is listed under the dominant inferred live mount
  * (`declaredMountProjection`), deduplicated against the mounted wire / served-spec spelling of the same operation.
  */
-export function unprobedRoutesOf(
-  discovered: readonly string[],
-  coveredShapes: readonly string[],
-  mapShapes: ReadonlySet<string>,
-  counter: (name: string) => void,
-): string[] {
+export function unprobedRoutesOf(o: {
+  readonly discovered: readonly string[]
+  readonly coveredShapes: readonly string[]
+  readonly wireShapes: readonly string[]
+  readonly mapShapes: ReadonlySet<string>
+  readonly counter: (name: string) => void
+}): string[] {
+  const { discovered, coveredShapes, wireShapes, mapShapes, counter } = o
   const covered = new Set(coveredShapes)
   const mounted = mountStrippedShapesOf(coveredShapes, mapShapes)
-  const project = declaredMountProjection(discovered, coveredShapes, mapShapes)
+  const project = declaredMountProjection(discovered, wireShapes, mapShapes)
   return discovered.map(project).filter(op => {
     const key = routeShapeKeyOf(op)
     if (covered.has(key)) return false

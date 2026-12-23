@@ -170,17 +170,17 @@ describe('typed Root footer legend + delta footer', () => {
     assert.equal(new Set(ROOT_FOOTER_KEYS).size, ROOT_FOOTER_KEYS.length)
   })
 
-  test('first footer full, then left plus only changed segments, a dropped segment reads none', () => {
+  test('first footer full, then left, the standing segments and only changed ones, a dropped segment reads none', () => {
     const footer = renderRootFooter(fullFacts)
     const left = footer.slice(0, footer.indexOf(' active_children='))
     const first = renderRootFooterDelta(footer, FRESH_ROOT_FOOTER)
     assert.equal(first.text, footer)
     assert.equal(first.state.prev.size, ROOT_FOOTER_KEYS.length - 1)
-    // Spend moved (left only) and nothing else: the delta is the runway alone.
+    // Spend moved (left only) and nothing else: the delta is the runway and the standing facts.
     const spent = renderRootFooter({ ...fullFacts, spendUsd: 4 })
     assert.equal(
       renderRootFooterDelta(spent, first.state).text,
-      spent.slice(0, spent.indexOf(' active_children=')),
+      `${spent.slice(0, spent.indexOf(' active_children='))} idle_worker_slots=2 unprobed_write_routes=2`,
     )
     const changed = renderRootFooterDelta(
       renderRootFooter({ ...fullFacts, activeChildren: 2, unproved2xxOps: 0 }),
@@ -188,7 +188,7 @@ describe('typed Root footer legend + delta footer', () => {
     )
     assert.equal(
       changed.text,
-      `${left} active_children=2 idle_worker_slots=1 unproved_2xx_ops=none`,
+      `${left} active_children=2 idle_worker_slots=1 unprobed_write_routes=2 unproved_2xx_ops=none`,
     )
     // A fresh baseline (checkpoint reset) renders every segment again.
     assert.equal(renderRootFooterDelta(footer, FRESH_ROOT_FOOTER).text, first.text)

@@ -107,7 +107,13 @@ describe('SwarmRouteLedger.probeCoverage: unprobed and 404-only (route x persona
       ],
     })
     ledger.foldRound({ workerId: 'w1', roundId: 'r1', autoMatrix: [], wireIndexFile })
-    ledger.settleProve(gap('POST /api/gamma')) // any prove names the route: probed, whatever its verdict
+    ledger.settleProve(gap('POST /api/gamma'))
+    assert.deepEqual(
+      ledger.probeCoverage().unprobedRoutes,
+      ['GET /api/alpha/:id', 'POST /api/gamma'],
+      'a setup gap never retires a write route',
+    )
+    ledger.settleProve(confirm('POST /api/gamma'))
 
     const cov = ledger.probeCoverage()
     assert.deepEqual(cov.unprobedRoutes, ['GET /api/alpha/:id'])

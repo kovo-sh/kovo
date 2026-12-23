@@ -128,10 +128,12 @@ describe('(b) wire-observed read-only id routes (spec-less)', () => {
     assert.deepEqual(observedReadOnlyIdRoutesOf(ledger.coverage()), [])
   })
 
-  test('a discovered (declared) write route keeps the spec-less fact off', () => {
+  test('a discovered (declared) write keeps the spec-less fact off its own shape only', () => {
     const ledger = ledgerOver([ex('GET', '/api/notes/7', 200), ex('POST', '/api/tags', 201)])
     ledger.seedDeclaredRoutes([{ method: 'POST', pathTemplate: '/api/tags' }])
     assert.deepEqual(ledger.coverage().unprobedRoutes, [])
+    assert.deepEqual(observedReadOnlyIdRoutesOf(ledger.coverage()), ['GET /api/notes/:id'])
+    ledger.seedDeclaredRoutes([{ method: 'PATCH', pathTemplate: '/api/notes/{noteId}' }])
     assert.deepEqual(observedReadOnlyIdRoutesOf(ledger.coverage()), [])
   })
 })

@@ -339,11 +339,17 @@ export interface RootFooterDeltaState {
 /** A fresh session's baseline: its first `[host progress]` footer carries every segment. */
 export const FRESH_ROOT_FOOTER: RootFooterDeltaState = { prev: new Map() }
 
+/** Segments repeated on every delta while present: the open capacity and owed writes the Root weighs each turn. */
+const STANDING_FOOTER_KEYS: ReadonlySet<RootFooterKey> = new Set([
+  'idle_worker_slots',
+  'unprobed_write_routes',
+])
+
 /**
  * The per-turn footer delta (Law 3 raw facts on the append-only tail, never a prefix rewrite): every segment whose
  * text changed since `state`, then each previously shown segment now elided as `<key>=none` (zero / cleared). The
- * `left` runway (remaining budget % and wall) rides EVERY delta, changed or not: the one raw runway fact the Root
- * weighs each turn is never elided into an older turn's footer.
+ * `left` runway (remaining budget % and wall) and the {@link STANDING_FOOTER_KEYS} ride EVERY delta, changed or not:
+ * the raw facts the Root weighs each turn are never elided into an older turn's footer.
  */
 export function renderRootFooterDelta(
   footer: string,
@@ -357,7 +363,8 @@ export function renderRootFooterDelta(
       continue
     }
     next.set(seg.key, seg.text)
-    if (state.prev.get(seg.key) !== seg.text) out.push(seg.text)
+    if (STANDING_FOOTER_KEYS.has(seg.key) || state.prev.get(seg.key) !== seg.text)
+      out.push(seg.text)
   }
   for (const key of state.prev.keys()) if (!next.has(key)) out.push(`${key}=none`)
   return { text: out.join(' '), state: { prev: next } }

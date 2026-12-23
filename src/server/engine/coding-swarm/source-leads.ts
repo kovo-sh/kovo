@@ -13,7 +13,12 @@
  *                      (`SwarmRouteLedger.onAnomaly` -> `postWireFactLead`), anchored to its exact route.
  */
 import type { MinimalSwarmRuntime } from './worker-loop.ts'
-import { leadRouteOf, UNANCHORED_LEAD, type SwarmBoard } from './swarm-board.ts'
+import {
+  leadRouteOf,
+  ROOT_ONLY_LEAD_AREA,
+  UNANCHORED_LEAD,
+  type SwarmBoard,
+} from './swarm-board.ts'
 import { renderWireAnomaly, type WireAnomaly } from './swarm-route-ledger.ts'
 import type { SwarmSessionRole } from './root-session.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -103,18 +108,20 @@ export interface WireFactLeadSink {
 
 /**
  * One bound wire anomaly -> a host-authored board lead (anchored to its exact route, so only a confirmation of that
- * operation settles it) plus its durable `wire_fact` source lead. The ledger hands each anomaly over exactly once.
+ * operation settles it) plus its durable `wire_fact` source lead. The ledger hands each anomaly over exactly once. A
+ * browser `unexplored_template` is a coverage fact, not a wire differential: only the Root reads it, and dispatches it.
  */
 export function postWireFactLead(sink: WireFactLeadSink, a: WireAnomaly): void {
   const { rt, board, workerId, area } = sink
   const text = renderWireAnomaly(a)
   const anchor = { route: leadRouteOf(`${a.method} ${a.pathTemplate}`), oracle: null }
-  if (board.postLead(workerId, area, text, anchor).kind === 'duplicate') return
+  const targetArea = a.kind === 'unexplored_template' ? ROOT_ONLY_LEAD_AREA : area
+  if (board.postLead(workerId, targetArea, text, anchor).kind === 'duplicate') return
   rt.kernel.postSourceLead({
     workerId,
     mode: 'host',
     area,
-    targetArea: area,
+    targetArea,
     text,
     source: 'wire_fact',
   })

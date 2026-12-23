@@ -77,6 +77,7 @@ describe('swarm floor: shouldStop() mid-operation breaks the outer ops loop', ()
         sends403: 0,
         sendsByPersona: new Map(),
         ok2xxOps: new Set(),
+        floorSightings: [],
         confirmedByOracle: {},
       },
       shouldStop: () => stop,

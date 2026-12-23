@@ -177,11 +177,16 @@ describe('SwarmRouteLedger route-coverage queries', () => {
       ],
       'the sent DELETE covers /api/tags; /api/about and /api/notes/:id have no discovered write sibling',
     )
+    assert.deepEqual(
+      gaps.filter(g => g.kind === 'observed_read_only_id_route'),
+      [{ kind: 'observed_read_only_id_route', op: 'GET /api/notes/:id' }],
+      'a write discovered on another shape never silences the id route nobody wrote to',
+    )
     fold([ex('lower', 'GET', '/api/notes/1', 403), ex('mid', 'GET', '/api/notes/1', 404)])
     fold([ex('owner', 'POST', '/api/notes', 201)])
     const after = ledger.routeStrataGaps()
     assert.equal(
-      after.some(g => g.op === 'GET /api/notes/:id'),
+      after.some(g => g.kind === 'missing_strata' && g.op === 'GET /api/notes/:id'),
       false,
       'every configured stratum tested',
     )

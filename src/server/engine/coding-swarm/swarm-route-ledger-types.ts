@@ -40,7 +40,8 @@ export interface UnprovedLive2xxOp {
 /**
  * One untested boundary on an observed operation: configured authenticated strata no sighting came from, a live-`2xx`
  * `GET` whose discovered state-changing siblings on its shape were never sent, one per method (`unsentWriteSiblingsOf`),
- * or, with no discovered write route at all, a live-`2xx` id `GET` no write was sent on (`observedReadOnlyIdRoutesOf`).
+ * or, with no write route discovered on its shape, a live-`2xx` id `GET` no write was sent on
+ * (`observedReadOnlyIdRoutesOf`).
  */
 export type RouteStrataGap =
   | { readonly kind: 'missing_strata'; readonly op: string; readonly missing: readonly string[] }
@@ -101,10 +102,17 @@ export interface RouteLedgerFact {
   readonly sightings: readonly RouteSighting[]
 }
 
-/** The differentials one fold newly opened (`[]`: nothing changed across rounds). */
+/** One `METHOD /template` a round sent again: each `(persona, status)` an earlier round drew, as first sighted. */
+export interface RouteLedgerRepeat {
+  readonly op: string
+  readonly firstSightings: readonly RouteSighting[]
+}
+
+/** The differentials one fold newly opened (`[]`: nothing changed across rounds) and the sightings it repeated. */
 export interface RouteLedgerDelta {
   readonly roundId: string
   readonly facts: readonly RouteLedgerFact[]
+  readonly seenBefore: readonly RouteLedgerRepeat[]
 }
 
 /** One explore round to fold: its exchanges, the run's configured persona count, and the run plane host dir. */

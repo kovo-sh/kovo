@@ -2,7 +2,7 @@
  * `spawn_worker` focus arguments (`lens`, `lead`, `attempt`) as one parsed host value, split out of
  * `root-orchestration.ts`: the composite verify lease lane (`(area, lens, attempt slot)`, `SwarmBoard.claimLease`) and
  * the focus lines that open the worker brief (`renderWorkerFocusLines`, never the system prompt: KV prefix). A malformed
- * argument is a usage string, a lead that is not a board lead or does not overlap the area a raw `[host facts]` line.
+ * argument is a usage string; a lead that is not a board lead, or a route-less one off the area, a raw `[host facts]` line.
  */
 import { renderWorkerFocusLines } from './coordinator-prompts.ts'
 import { SWARM_LENSES, type SwarmLens } from './coordinator-tool-surface.ts'
@@ -48,7 +48,8 @@ export function parseSpawnFocus(
   if (lead != null && !(typeof lead === 'number' && Number.isInteger(lead))) return USAGE
   const leadEvent = lead == null ? null : boardLeadAt(board, lead)
   if (typeof leadEvent === 'string') return leadEvent
-  if (leadEvent !== null && !leaseAreasOverlap(leadEvent.targetArea, area))
+  // A lead's exact route already scopes the follow-up; a route-less lead is only located by its area.
+  if (leadEvent?.route === null && !leaseAreasOverlap(leadEvent.targetArea, area))
     return `[host facts] spawn_worker refused: area '${area}' does not overlap lead #${leadEvent.seq} area '${leadEvent.targetArea}'`
   return { lens: lens ?? null, attempt: parsedAttempt, lead: leadEvent }
 }

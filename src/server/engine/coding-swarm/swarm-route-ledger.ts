@@ -41,14 +41,19 @@ import {
   settlesOperation,
   type ProveDisposition,
 } from './prove-rejection-disposition.ts'
-import { routeShapeKeyOf, unprobedRoutesOf } from './route-mount-prefix.ts'
+import {
+  discoveredWriteShapeMatcher,
+  routeShapeKeyOf,
+  unprobedRoutesOf,
+} from './route-mount-prefix.ts'
 import { observedLivePrefixCoverageOf } from './route-mount-prefix.ts'
 import {
   bootMountPrefixesOf,
   expandMountPrefixAncestors,
   type MountPrefixEvidence,
 } from './route-mount-prefix.ts'
-import { isLiveWriteFoothold, isStateChangingOp } from './route-write-siblings.ts'
+import { RoundRepeats } from './route-ledger-repeats.ts'
+import { isLiveWriteFoothold, wireRetiresRoute } from './route-write-siblings.ts'
 import { methodClassFamilyOf, observedReadOnlyIdRoutesOf } from './route-write-siblings.ts'
 import { unsentWriteSiblingsOf } from './route-write-siblings.ts'
 import type { NotFoundOnlyRoute, RouteLedgerProbeCoverage } from './root-route-probe-coverage.ts'
@@ -158,9 +163,9 @@ export class SwarmRouteLedger {
    * family-keyed `probedFamilies`.
    */
   private readonly settledOps = new Map<string, Set<string>>()
-  /** Method-class families (`methodClassFamilyOf`) any settled prove named, whatever its disposition (`unprobedRouteFamilies`). */
+  /** Method-class families (`methodClassFamilyOf`) of `provedRoutes` (`unprobedRouteFamilies`). */
   private readonly probedFamilies = new Set<string>()
-  /** `METHOD /template` any settled prove named, whatever its disposition (`unprobedRoutes`). */
+  /** `METHOD /template` a prove named: a read whatever its disposition, a write only once settled (`settleProve`). */
   private readonly provedRoutes = new Set<string>()
   /** Every declared-spec, served-spec and browser wire-index `METHOD /template`, first-seen order (`unprobedRoutes`). */
   private readonly discovered = new Set<string>()
@@ -197,16 +202,20 @@ export class SwarmRouteLedger {
   /**
    * One settled prove's disposition: a `confirmed` / operation-scoped `not_applicable` verdict (`settlesOperation`) on a
    * method-exact operation joins the run-wide `settledOps` under its oracle and retires every handed-off anomaly on that
-   * operation whose `AnomalyRetirement` that oracle answers (`wire_lead.retired.<kind>`).
+   * operation whose `AnomalyRetirement` that oracle answers (`wire_lead.retired.<kind>`). A state-changing operation
+   * whose prove settled nothing (a refused actor, a setup gap, a transient failure) stays an unprobed route.
    */
   settleProve(d: ProveDisposition): void {
     if (d.operationKey === null) return
     // `METHOD /template oracle` (`proveDispositionOf`): the template carries no space.
     const [method, template, ...rest] = d.operationKey.split(' ') as [string, string, ...string[]]
     const oracle = rest.join(' ')
-    this.probedFamilies.add(methodClassFamilyOf(method, template)) // a prove opId is `METHOD /path`: no protocol opId
-    this.provedRoutes.add(`${method} ${template}`)
-    if (!settlesOperation(d)) return // an actor-scoped denial (one persona's `403`) settles no other persona
+    const settles = settlesOperation(d)
+    if (settles || !isStateChangingMethod(method)) {
+      this.probedFamilies.add(methodClassFamilyOf(method, template)) // a prove opId is `METHOD /path`: no protocol opId
+      this.provedRoutes.add(`${method} ${template}`)
+    }
+    if (!settles) return // an actor-scoped denial (one persona's `403`) settles no other persona
     const op = `${method} ${template}`
     const oracles = this.settledOps.get(op) ?? new Set<string>()
     if (oracles.has(oracle)) return
@@ -483,20 +492,22 @@ export class SwarmRouteLedger {
       if (unsentWriteSiblings.length > 0)
         out.push({ kind: 'no_write_sibling', op, unsentWriteSiblings })
     }
-    if ([...this.discovered].some(isStateChangingOp)) return out // a discovered write: the join above holds
-    return [...out, ...observedReadOnlyIdRoutesOf(this.routes.values(), this.provedRoutes)]
+    // Per shape: a write discovered on a GET's own shape is the join above; one on another shape says nothing about it.
+    const joined = discoveredWriteShapeMatcher(this.discovered, this.declaredShapes)
+    const specless = [...this.routes.values()].filter(e => !joined(e.pathTemplate))
+    return [...out, ...observedReadOnlyIdRoutesOf(specless, this.provedRoutes)]
   }
 
   /** Unprobed discovered routes, `404`-only explored routes (+ strata) and the live base prefix: never a gate. */
   probeCoverage(): RouteLedgerProbeCoverage {
-    const coveredShapes = [...this.routes.keys(), ...this.provedRoutes].map(routeShapeKeyOf)
-    const discovered = [...this.discovered]
-    const unprobedRoutes = unprobedRoutesOf(
-      discovered,
-      coveredShapes,
-      this.declaredShapes,
-      this.counter,
-    )
+    const retired = [...this.routes].filter(([, e]) => wireRetiresRoute(e)).map(([op]) => op)
+    const unprobedRoutes = unprobedRoutesOf({
+      discovered: [...this.discovered],
+      coveredShapes: [...retired, ...this.provedRoutes].map(routeShapeKeyOf),
+      wireShapes: [...this.routes.keys(), ...this.provedRoutes].map(routeShapeKeyOf),
+      mapShapes: this.declaredShapes,
+      counter: this.counter,
+    })
     const notFoundOnlyRoutes: NotFoundOnlyRoute[] = []
     for (const [op, entry] of this.routes) {
       const sightings = [...entry.sightings.values()]
@@ -522,6 +533,7 @@ export class SwarmRouteLedger {
     const targetOrigin = new URL(this.target).origin
     const lines: string[] = []
     const touched = new Set<string>()
+    const repeats = new RoundRepeats(fold)
     for (const ex of fold.exchanges) {
       let url: URL
       try {
@@ -548,8 +560,10 @@ export class SwarmRouteLedger {
         }),
       )
       this.openExchangeAnomalies(ex, method, pathTemplate, fold)
-      if (this.sight(method, pathTemplate, { persona, status, workerId, roundId, exchangeId }))
-        touched.add(`${method} ${pathTemplate}`)
+      const sighting = { persona, status, workerId, roundId, exchangeId }
+      const first = this.sight(method, pathTemplate, sighting)
+      if (first === null) touched.add(`${method} ${pathTemplate}`)
+      else repeats.note(`${method} ${pathTemplate}`, first)
     }
     if (lines.length > 0) {
       mkdirShared(fold.plane) // a workspace-less worker's host-only plane may not exist before its first round
@@ -580,17 +594,18 @@ export class SwarmRouteLedger {
     }
     if (facts.length > 0) this.counter('route_ledger.cross_round_diff', facts.length)
     for (const f of facts) if (f.kind !== 'status_split') openFact(f)
-    return { roundId: fold.roundId, facts }
+    return { roundId: fold.roundId, facts, seenBefore: repeats.rows() }
   }
 
   /**
    * One settled prove round's host-recorded hops (redirect-followed hops included) as plain sightings: they surface in
-   * `unprovedLive2xxOps` / coverage like explored routes and never settle an operation (only `settleProve` does).
+   * `unprovedLive2xxOps` / coverage like explored routes and never settle an operation (only `settleProve` does). The
+   * deterministic floor's GETs (`SwarmFloorLedger.floorSightings`) fold through here too.
    */
   foldProveSightings(
     workerId: string,
     roundId: string,
-    hops: readonly ProofScriptTimelineExchange[],
+    hops: readonly Omit<ProofScriptTimelineExchange, 'path'>[],
   ): void {
     // Keyed on the host-SENT route (`wireRoute`), never the script text: a mint handle in the script path would mint a
     // phantom per-round route that never crossed the wire.
@@ -605,19 +620,20 @@ export class SwarmRouteLedger {
     }
   }
 
-  /** Record one first-seen `(persona, status)` sighting of `METHOD template` (`false`: already seen). */
+  /** Record one `(persona, status)` sighting of `METHOD template`: `null` when new, else its first sighting. */
   private sight(
     method: string,
     template: string,
     s: Omit<RouteSighting, 'authenticated'>,
-  ): boolean {
+  ): RouteSighting | null {
     const key = `${method} ${template}`
     const entry = this.routes.get(key) ?? { method, pathTemplate: template, sightings: new Map() }
     this.routes.set(key, entry)
     const at = `${s.persona} ${s.status}`
-    if (entry.sightings.has(at)) return false
+    const first = entry.sightings.get(at)
+    if (first !== undefined) return first
     entry.sightings.set(at, { ...s, authenticated: this.authenticated.has(s.persona) })
-    return true
+    return null
   }
 
   /** One exchange's structural wire signals: a full-body foreign canary and a `3xx` to the minted redirect canary. */
