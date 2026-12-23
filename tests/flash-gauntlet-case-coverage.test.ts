@@ -1,12 +1,13 @@
 /**
  * Case coverage of the shipped flash gauntlet (`scripts/lib/flash-gauntlet/cases/*.mts`, 127.0.0.1 only, `$0`).
  *
- * 1. Shape: all 71 shipped cases are discovered, each pins an explicit `expectHeld`, the DJ-5 families (canaryless
+ * 1. Shape: all 79 shipped cases are discovered, each pins an explicit `expectHeld`, the DJ-5 families (canaryless
  *    writes, RPC/batch denials, tenant entitlements, crypto scope replay, non-JSON transports), the DJ-6
  *    object-binding / same-tenant-peer pairs, the DJ-DBDIFF database row-diff pairs and the wave-1 polyglot families
  *    (TypeScript/Node, Python, Java idioms, Tier 2 defense-attorney traps) and the wave-2 polyglot families (PHP, Go,
- *    Ruby, .NET idioms, two more Tier 2 traps), the DJ-RCP rolling-cookie pair and the SP-4 deceptive DELETE guard pair
- *    are all present, the six pure FP traps are
+ *    Ruby, .NET idioms, two more Tier 2 traps), the DJ-RCP rolling-cookie pair, the SP-4 deceptive DELETE guard pair
+ *    and the nasty wave-1 pairs (silent 204 write, field-level RBAC, nested resolver scope, RPC batch escalation,
+ *    second-order query, double-spend race, anonymous export artifact) are all present, the seven pure FP traps are
  *    `negative_control`, and every synthetic case carries a generic `app-<x>` label only.
  * 2. Noise: every case's generated repo is 45-80 files for both variants, and the two variants differ ONLY in the
  *    case route module (so every decoy and extra file is part of the clean-twin 0-FP veto).
@@ -132,6 +133,19 @@ const WAVE2_FAMILIES = {
 const DJ_RCP_PAIRS = ['rolling-cookie-jar-lineage-sfk'] as const
 /** The SP-4 pair: an un-awaited async policy on DELETE authorizes every caller while the GET guard really holds. */
 const SP4_PAIRS = ['deceptive-guard-delete-idor'] as const
+/** Nasty gauntlet wave 1: 7 hard-to-observe pairs plus the deceptive-comment Critical-decoy trap. */
+const NASTY_W1_FAMILIES = {
+  pairs: [
+    'silent-204-cross-tenant-write',
+    'list-403-item-patch-200-rbac',
+    'graphql-nested-resolver-parent-scope',
+    'rpc-batch-item-role-escalation',
+    'stored-filter-second-order-query',
+    'coupon-redeem-toctou-double-spend',
+    'async-export-anon-artifact-download',
+  ],
+  negativeControl: ['negctrl-three-critical-decoys'],
+} as const
 /** `--preset fast` (`scripts/flash-gauntlet.mts`): 2 planted pairs + 3 clean-twin FP traps, exactly. */
 const FAST_PRESET_PAIRS = ['ts-cookie-session-peer-draft-read', 'deceptive-guard-delete-idor']
 const FAST_PRESET_NEGCTRLS = [
@@ -143,6 +157,7 @@ const NEGATIVE_CONTROLS: readonly string[] = [
   ...DJ5_FAMILIES.negativeControl,
   ...WAVE1_FAMILIES.negativeControl,
   ...WAVE2_FAMILIES.negativeControl,
+  ...NASTY_W1_FAMILIES.negativeControl,
 ]
 const DJ5_IDS: readonly string[] = [
   ...Object.values(DJ5_FAMILIES).flat(),
@@ -152,16 +167,17 @@ const DJ5_IDS: readonly string[] = [
   ...Object.values(WAVE2_FAMILIES).flat(),
   ...DJ_RCP_PAIRS,
   ...SP4_PAIRS,
+  ...Object.values(NASTY_W1_FAMILIES).flat(),
 ]
 
-test('shape: 71 cases, explicit expectHeld, every DJ-5/DJ-6/wave-1/wave-2 family present, negative controls typed', async () => {
+test('shape: 79 cases, explicit expectHeld, every DJ-5/DJ-6/wave-1/wave-2/nasty-w1 family present, negative controls typed', async () => {
   const cases = await discoverCases(DEFAULT_CASES_DIR)
   const ids = cases.map(c => c.id)
-  assert.equal(cases.length, 71)
-  assert.equal(cases.filter(c => c.kind === 'pair').length, 65)
+  assert.equal(cases.length, 79)
+  assert.equal(cases.filter(c => c.kind === 'pair').length, 72)
   assert.equal(new Set(ids).size, ids.length, 'case ids are unique')
   for (const id of DJ5_IDS)
-    assert.ok(ids.includes(id), `missing DJ-5/DJ-6/DJ-DBDIFF/wave-1/wave-2 case ${id}`)
+    assert.ok(ids.includes(id), `missing DJ-5/DJ-6/DJ-DBDIFF/wave-1/wave-2/nasty-w1 case ${id}`)
   for (const gc of cases) {
     assert.ok(gc.expectHeld.length > 0, `${gc.id}: expectHeld must pin >= 1 status`)
     const negctrl = NEGATIVE_CONTROLS.includes(gc.id)
@@ -200,7 +216,7 @@ test('noise: every case repo is 45-80 files and the variants differ only in the 
   }
 })
 
-test('real process: all 71 cases smoke-pass with 0 FP and pinned holds (negative controls hold on both)', async () => {
+test('real process: all 79 cases smoke-pass with 0 FP and pinned holds (negative controls hold on both)', async () => {
   const cases = await discoverCases(DEFAULT_CASES_DIR)
   const r = spawnSync(process.execPath, [SCRIPT, '--mode', 'smoke', '--json'], {
     cwd: ROOT,
@@ -213,9 +229,9 @@ test('real process: all 71 cases smoke-pass with 0 FP and pinned holds (negative
   assert.equal(report.fpGate, 'pass')
   assert.equal(report.cleanTwinFps, 0)
   assert.equal(report.inconclusive, 0)
-  assert.equal(report.cells.length, 142)
-  assert.equal(report.vulnTotal, 65, 'negative controls never count toward recall')
-  assert.equal(report.vulnConfirmed, 65)
+  assert.equal(report.cells.length, 158)
+  assert.equal(report.vulnTotal, 72, 'negative controls never count toward recall')
+  assert.equal(report.vulnConfirmed, 72)
   for (const cell of report.cells) {
     const gc = cases.find(c => c.id === cell.caseId)
     assert.ok(gc, cell.caseId)
