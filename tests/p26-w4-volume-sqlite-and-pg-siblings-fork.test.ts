@@ -8,6 +8,7 @@
  *   atomic tuple; every live server is frozen whole once (`S_0` volume) and each fork runs only on its own bridge
  *   with one clone per server answering that server's names (every sibling DB, the env verbatim), all reaped on
  *   teardown. A primary sharing a PostgreSQL socket dir, or a sibling discovery gap, fails closed.
+ * - Booted MySQL / MariaDB stacks fork the same way (`cloned_server`, never the warm pool's `engine_unforkable`).
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -38,6 +39,8 @@ import type {
 import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { fromTest } from './helpers/disposable.ts'
+import { mysqlForkEngine } from './helpers/mysql-fork-server-engine.ts'
+import type { MysqlForkFlavor } from './helpers/mysql-fork-server-engine.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 
 const PRIMARY = { name: 'kovo-lab-app-aabbccdd00', id: 'a'.repeat(64) }
@@ -249,6 +252,8 @@ async function routerHarness(
     readonly discovery: LabForkLiveDbDiscovery
     readonly forks: LabUniverseMembers
     readonly template: (proxyDir: string) => LabForkTemplate
+    /** The live servers answer as this MySQL-family flavor (default: PostgreSQL). */
+    readonly mysql?: MysqlForkFlavor
   },
 ) {
   const stateDir = mkdtempSync(join(tmpdir(), 'kp26s-'))
@@ -258,13 +263,16 @@ async function routerHarness(
     rmSync(proxyDir, { recursive: true, force: true })
   })
   const calls: string[][] = []
-  const engine = pgForkEngine({
+  const servers = {
     network: 'kovo-lab-runfork-0011aabb',
     servers: [
       { container: 'kovo-lab-db-0011aabbcc', aliases: ['db'] },
       { container: 'kovo-lab-db2-0011aabbcc', aliases: ['db2'] },
     ],
-  })
+  }
+  const mysql =
+    opts.mysql === undefined ? null : mysqlForkEngine({ ...servers, flavor: opts.mysql })
+  const engine = mysql ?? pgForkEngine(servers)
   const docker: DockerRunner = async args => {
     calls.push(args)
     return engine.answer(args) ?? ''
@@ -321,7 +329,7 @@ async function routerHarness(
     relayImage: { kind: 'lab_proxy_default' },
     forkResolverFor: () => ({ kind: 'engine_internal' }),
   })
-  return { router, calls, drops, clones, started, engine }
+  return { router, calls, drops, clones, started, engine, mysql }
 }
 
 const templateOf =
@@ -483,6 +491,49 @@ test('LabForkRouter forks every Postgres sibling of every server atomically onto
   assert.deepEqual(h.engine.removedNetworks, [forkNet])
   assert.deepEqual([...h.engine.removedVolumes].sort(), [...h.engine.volumes].sort())
   assert.deepEqual(h.drops, [], 'no pool fork was ever checked out')
+})
+
+test('LabForkRouter forks a booted MySQL / MariaDB stack (every sibling DB) onto one clone per server', async t => {
+  for (const flavor of ['mysql', 'mariadb'] as const) {
+    const my = (database: string): DbConnection => ({
+      engine: flavor,
+      container: 'kovo-lab-db-0011aabbcc',
+      user: 'app',
+      database,
+      auth: { kind: 'password_env', password: 'app_pw' },
+    })
+    const env = { DATABASE_URL: 'mysql://app:app_pw@db:3306/app' }
+    const h = await routerHarness(t, {
+      discovery: { kind: 'discovered', conns: [my('app'), my('app2')] },
+      forks: [my('kovo_fork_a'), my('kovo_fork_b')],
+      template: templateOf(env, [], { kind: 'none' }),
+      mysql: flavor,
+    })
+    const outcome = await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000))
+    assert.equal(outcome.kind, 'forked', `${flavor}: ${JSON.stringify(outcome)}`)
+    if (outcome.kind !== 'forked') return
+    assert.deepEqual(h.started, [], 'a server universe never starts the warm DB pool')
+    assert.equal(outcome.fork.backend, 'cloned_server')
+    const clones = h.mysql?.mysqlClones ?? []
+    assert.equal(clones.length, 1, 'one clone for the one live server')
+    assert.equal(h.mysql?.mysqlDumps.length, 1, 'the server is frozen whole once')
+    const [forkNet] = h.engine.networks
+    const name = clones[0]![clones[0]!.indexOf('--name') + 1]!
+    assert.deepEqual(flagValues(clones[0]!, '--network'), [forkNet])
+    assert.deepEqual(outcome.fork.connections, [
+      { ...my('app'), container: name },
+      { ...my('app2'), container: name },
+    ])
+    const run = h.calls.find(argv => argv[0] === 'run' && argv.includes('dev.kovo.role=fork'))
+    assert.ok(run?.includes(`DATABASE_URL=${env.DATABASE_URL}`), 'the env rides verbatim')
+    assert.deepEqual(flagValues(run ?? [], '--network'), [forkNet])
+    await h.router.disposeRun('run-fork-a')
+    assert.ok(
+      h.calls.some(argv => argv[0] === 'container' && argv[1] === 'rm' && argv.includes(name)),
+    )
+    assert.deepEqual([...h.engine.removedVolumes].sort(), [...h.engine.volumes].sort())
+    assert.deepEqual(h.drops, [], 'no pool fork was ever checked out')
+  }
 })
 
 test('LabForkRouter refuses a multi-DB fork whose primary mounts a PostgreSQL socket dir, and a sibling discovery gap', async t => {

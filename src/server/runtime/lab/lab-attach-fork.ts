@@ -8,9 +8,9 @@
  *     volume / bind mounts, compose networks and the container port behind the origin. The primary's user is resolved
  *     to a numeric `uid:gid` (`Config.User`, else `exec id -u` / `id -g`); a root primary forks as the unprivileged
  *     lab user, which cannot share a root-owned SQLite file (`sqlite_root_owned`).
- *   - DB: the attached stack's live DBs (each Postgres server expanded to its sibling databases; a discovery gap is
- *     `db_discovery_incomplete`, a listing gap `db_sibling_discovery_gap`) are selected ({@link selectForkDbConnections}: every Postgres database, or the one
- *     SQLite file), with ONE `S_0` per engine. Postgres (never the pool): each live server is frozen once per run into
+ *   - DB: the attached stack's live DBs (each server expanded to its sibling databases; a discovery gap is
+ *     `db_discovery_incomplete`, a listing gap `db_sibling_discovery_gap`) are selected ({@link selectForkDbConnections}: every server database, or the one
+ *     SQLite file), with ONE `S_0` per engine. A server engine (never the pool): each live server is frozen once per run into
  *     an `S_0` volume and every fork runs ONLY on its own `--internal` bridge with a clone of each server answering its
  *     names (`lab-fork-pg-route.ts`: env verbatim; a primary sharing a socket dir or mount source with a live server is
  *     `db_env_unrewritable`; the bridge carries only this run's host-stamped relays, so any live compose sibling the
@@ -21,11 +21,11 @@
  *     itself streams its sibling snapshot out over `exec base64` into a private
  *     `<stateDir>/attach-sqlite-forks/<forkId>` host dir the fork bind-mounts at `/kovo-sqlite-fork`
  *     (`lab-attach-sqlite-stage.ts`); a foreign SQLite container stays `sqlite_tmpfs_unshareable`.
- *     MySQL / MariaDB are `engine_unforkable` (never a live-DB fallback). Only a SQLite DB env is
- *     rewritten ({@link rewriteForkDbEnv}), failing closed on any value that could still reach a live DB.
+ *     Only a SQLite DB env is rewritten ({@link rewriteForkDbEnv}), failing closed on any value that could still
+ *     reach a live DB.
  *   - Container: `--cap-drop ALL`, `no-new-privileges`, a non-root numeric `--user`, the stack's own compose network
  *     (never `host`; no live alias) with `--publish 127.0.0.1:0:<port>` (an ephemeral loopback host port), or for a
- *     Postgres fork its own bridge behind a one-way ingress relay that publishes that port instead, zero compose
+ *     server-DB fork its own bridge behind a one-way ingress relay that publishes that port instead, zero compose
  *     labels, every argv admitted by `assertSandboxRuleArgv` (a primary's `docker.sock` bind is refused, never copied).
  *     Each fork container is named in a supervisor write-ahead record (network `''`: the operator network is never
  *     removed) before `docker run`, so `ContainerSupervisor.recoverAll` reaps it after a crash.
@@ -176,7 +176,7 @@ function attachForkHealthPath(origin: string): string {
   return facts === null ? '/' : facts.healthPath
 }
 
-/** One attach fork's DB: a warm-pool checkout (SQLite), or whole clones of every frozen live Postgres server. */
+/** One attach fork's DB: a warm-pool checkout (SQLite), or whole clones of every frozen live server. */
 type AttachForkDb =
   | {
       readonly kind: 'pool'
@@ -193,7 +193,7 @@ type AttachForkDb =
     }
 
 /**
- * The attached stack's candidate live DBs (the DB snapshot's `attach_origin` discovery), each Postgres server expanded
+ * The attached stack's candidate live DBs (the DB snapshot's `attach_origin` discovery), each server expanded
  * to its sibling databases; any discovery or listing gap makes the candidate set unattestable (refuse the fork).
  */
 export function discoverAttachLiveDbs(
@@ -215,7 +215,7 @@ export interface LabAttachForkDeps {
   readonly universe: Pick<LabUniversePort, 'start' | 'checkout' | 'disposeRun'>
   /** Fork container health wait; the live binding is the cold-boot ceiling (`LAB_COLD_BOOT_DISCOVERY_MAX_MS`). */
   readonly healthTimeoutMs: number
-  /** The image of a Postgres fork's one-way ingress relay. */
+  /** The image of a server-DB fork's one-way ingress relay. */
   readonly relayImage: LabForkRelayImage
 }
 
@@ -303,7 +303,7 @@ export class LabAttachForkRouter {
     return runId
   }
 
-  /** The run's universe (`S_0` + standby) and frozen Postgres server `S_0`s; both are idempotent. */
+  /** The run's universe (`S_0` + standby) and frozen server `S_0`s; both are idempotent. */
   async #dropStarted(runId: string, started: AttachReady | null): Promise<void> {
     const failures: unknown[] = []
     await this.#deps.universe.disposeRun(runId).catch((e: unknown) => void failures.push(e))
@@ -333,13 +333,13 @@ export class LabAttachForkRouter {
     const { live } = selected
     const network = await this.#forkNetwork(template, live, signal)
     if (network === null) return { kind: 'unavailable', reason: 'attach_network_ambiguous' }
-    // Several selected DBs are all Postgres (`selectForkDbConnections`): only a lone SQLite DB has primary data.
+    // Several selected DBs are all server engines (`selectForkDbConnections`): only a lone SQLite DB has primary data.
     const primaryData = attachPrimaryData(template, live[0])
     if (live.some(conn => conn.engine === 'sqlite') && template.user.kind === 'root')
       return { kind: 'unavailable', reason: 'sqlite_root_owned' }
     // An attached stack runs no kovo-db-tap: its servers answer their own names.
     const freeze = { runId, live, networkName: network, fronts: () => [], signal }
-    // ONE `S_0` per universe: the frozen Postgres servers, else the warm pool (never both).
+    // ONE `S_0` per universe: the frozen servers, else the warm pool (never both).
     const pg = await freezeClonedForkServers(this.#io, freeze)
     if (pg.kind === 'none') {
       const outcome = await universe.start(runId, live, exec, signal)
@@ -510,7 +510,7 @@ export class LabAttachForkRouter {
           : primaryData,
       primaryContainer: template.primaryContainer,
     })
-    // The pool never forks Postgres (a Postgres universe forks its cloned servers above): refuse it all the same.
+    // The pool never forks a server (a server universe forks its cloned servers above): refuse it all the same.
     if (rewrite.kind === 'refused' || rewrite.kind === 'cloned_server') {
       await checkout.handle.dispose()
       const reason = rewrite.kind === 'refused' ? rewrite.reason : 'db_env_unrewritable'
