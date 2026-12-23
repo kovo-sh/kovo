@@ -23,11 +23,13 @@ import {
 } from '../policy-corroboration/span-attestor.ts'
 import type { SpanClaimFinding } from '../policy-corroboration/span-claim-check.ts'
 import {
-  sourceCaseFileOf,
+  sourceCaseOf,
   sourceReviewerSystemPromptOf,
+  type SourceCase,
   type SourceSpanClaims,
 } from './case-file.ts'
 import type { SourceEvidenceCandidate } from './intake.ts'
+import { factScopeOf, type FactScope } from './review-facts.ts'
 import {
   decodeSourceEvidenceVerdict,
   SOURCE_EVIDENCE_LABELS,
@@ -54,6 +56,8 @@ export interface SourceEvidenceBrief {
   readonly verdictTool: SourceEvidenceToolSchema
   /** The label permutation `verdictTool` offers (the decoder's allowlist). */
   readonly labels: readonly SourceEvidenceLabel[]
+  /** Which fact values `verdictTool` offers (host-decided from the candidate's class). */
+  readonly scope: FactScope
 }
 
 /** The injected reviewer: one fresh conversation per brief, and the fresh-context check over its cited spans. */
@@ -133,6 +137,7 @@ async function outcomeOf(
   pass: Tier3SourceEvidencePass,
   candidate: SourceEvidenceCandidate,
   brief: SourceEvidenceBrief,
+  probe: SourceCase['probe'],
 ): Promise<SourceEvidenceOutcome> {
   let conversation: Awaited<ReturnType<SourceReviewerPort['review']>>
   try {
@@ -142,11 +147,13 @@ async function outcomeOf(
   }
   const { end, postRun } = conversation
   if (end.kind === 'failed') return end
-  const decoded = decodeSourceEvidenceVerdict(end.args, brief.labels)
-  if (decoded.kind === 'malformed') return decoded
+  const decoded = decodeSourceEvidenceVerdict(end.args, brief.labels, brief.scope)
+  if (decoded.kind !== 'parsed') return decoded
   const { reply } = decoded
   const checks = verifyCitedSpans(pass.liveness, pass.repo, reply.citations)
-  const spans = checks.flatMap(c => (c.kind === 'verified' ? [c.span] : []))
+  const spans = checks.flatMap((c, i) =>
+    c.kind === 'verified' ? [{ ...c.span, role: reply.citations[i]!.role }] : [],
+  )
   if (reply.label !== 'SOURCE_EVIDENCED_DEFECT' || spans.length !== checks.length)
     return {
       kind: 'replied',
@@ -155,21 +162,28 @@ async function outcomeOf(
       spanClaim: { kind: 'check_failed', detail: 'not_run' },
     }
   const { method, pathTemplate } = candidate.subject
+  // The label and the reason no runtime proof exists are no claims about the cited bytes.
+  const {
+    label: _label,
+    citations: _citations,
+    missingRuntimeProofReason: _reason,
+    ...claims
+  } = reply
   let spanClaim: SourceEvidenceSpanClaim
   try {
     spanClaim = spanClaimOf(
       await pass.reviewer.checkSpanClaims(
         {
           operation: `${method.toUpperCase()} ${pathTemplate}`,
-          vulnerabilityCase: reply.vulnerabilityCase,
-          steelmanDefense: reply.steelmanDefense,
-          guardCheckTrace: reply.guardCheckTrace,
+          ...claims,
           citedSpans: spans.map(span => ({
             path: span.path,
             startLine: span.startLine,
             endLine: span.endLine,
+            role: span.role,
             text: maskedSpanText(pass.liveness, pass.repo, span),
           })),
+          probe,
           postRun,
         },
         pass.signal,
@@ -185,8 +199,9 @@ async function reviewOne(
   pass: Tier3SourceEvidencePass,
   candidate: SourceEvidenceCandidate,
   brief: SourceEvidenceBrief,
+  probe: SourceCase['probe'],
 ): Promise<SourceEvidenceResult> {
-  const outcome = await outcomeOf(pass, candidate, brief)
+  const outcome = await outcomeOf(pass, candidate, brief, probe)
   const settlement = settleSourceEvidencedVerdict({
     intake: intakeRefOf(candidate),
     vulnClass: candidate.vulnClass,
@@ -226,18 +241,21 @@ export async function runTier3SourceEvidencePass(
   const review = async (candidate: SourceEvidenceCandidate): Promise<SourceEvidenceResult> => {
     try {
       const labels = shuffled(SOURCE_EVIDENCE_LABELS, draw)
+      const scope = factScopeOf(candidate.vulnClass)
+      const { caseFile, probe } = sourceCaseOf(candidate, {
+        secrets: pass.secrets,
+        draw,
+        personaLabelOf: pass.personaLabelOf,
+      })
       const brief: SourceEvidenceBrief = {
         leadId: candidate.subject.sourceLeadRef,
         system,
-        caseFile: sourceCaseFileOf(candidate, {
-          secrets: pass.secrets,
-          draw,
-          personaLabelOf: pass.personaLabelOf,
-        }),
-        verdictTool: submitSourceEvidenceTool(labels),
+        caseFile,
+        verdictTool: submitSourceEvidenceTool(labels, scope),
         labels,
+        scope,
       }
-      return await reviewOne(pass, candidate, brief)
+      return await reviewOne(pass, candidate, brief, probe)
     } catch (err) {
       return { kind: 'faulted', errorName: err instanceof Error ? err.name : typeof err }
     }

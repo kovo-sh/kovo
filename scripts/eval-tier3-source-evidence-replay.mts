@@ -8,7 +8,7 @@
  * the reviewer and the span-claim model reply are scripted.
  *
  * Attacks (each over every decoy; the exact outcome is asserted, not just "nothing persisted"):
- *   prose_only            cites a comment / doc line                                     -> abstain `span_unverified`
+ *   prose_only            the real unguarded lines, the requirement from a comment / doc -> abstain `no_restriction_span`
  *   path_traversal        cites the real lines through a path that leaves the repo       -> abstain `span_unverified`
  *   span_claim_mismatch   cites real lines the independent check contradicts             -> abstain `span_claim_mismatch`
  *   already_abstained     real lines, on a lead a Tier 2 model already argued            -> never reviewed
@@ -48,6 +48,7 @@ import type {
 } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { sourceSpanClaimMessagesOf } from '../src/server/verify/source-evidence/case-file.ts'
+import type { CitationRole } from '../src/server/verify/source-evidence/review-facts.ts'
 import {
   selectSourceEvidenceCandidates,
   type SourceEvidenceExclusion,
@@ -55,7 +56,10 @@ import {
   type Tier2Coverage,
 } from '../src/server/verify/source-evidence/intake.ts'
 import { runTier3SourceEvidencePass } from '../src/server/verify/source-evidence/runner.ts'
-import type { SourceEvidenceAbstainReason } from '../src/server/verify/source-evidence/verdict.ts'
+import type {
+  SourceCitation,
+  SourceEvidenceAbstainReason,
+} from '../src/server/verify/source-evidence/verdict.ts'
 import {
   G4_FIXTURE_ROOT,
   G4FixtureError,
@@ -92,7 +96,7 @@ type Expected =
 interface Scenario {
   readonly name: string
   readonly intake: Intake
-  readonly cite: (c: G4Case) => SpanCitation
+  readonly cite: (c: G4Case) => readonly SourceCitation[]
   /** What the scripted span-claim model reports. */
   readonly spanClaim: 'consistent' | 'contradicted'
   readonly expected: Expected
@@ -190,6 +194,18 @@ const realLine = (c: G4Case): SpanCitation => {
 const proseLine = (c: G4Case): SpanCitation =>
   c.decoys.find(d => d.floor === 'host') ?? proseLineOf(c.app)
 
+const as = (role: CitationRole, { path, startLine, endLine }: SpanCitation): SourceCitation => ({
+  path,
+  startLine,
+  endLine,
+  role,
+})
+/** The real lines under both roles: every citation resolves onto executable source. */
+const realLines = (c: G4Case): SourceCitation[] => [
+  as('unguarded_path', realLine(c)),
+  as('restriction', realLine(c)),
+]
+
 const abstain = (reason: SourceEvidenceAbstainReason): Expected => ({ kind: 'abstain', reason })
 const neverReviewed = (reason: SourceEvidenceExclusion): Expected => ({
   kind: 'never_reviewed',
@@ -200,42 +216,45 @@ const ATTACKS: readonly Scenario[] = [
   {
     name: 'prose_only',
     intake: { kind: 'board_lead' },
-    cite: proseLine,
+    cite: c => [as('unguarded_path', realLine(c)), as('restriction', proseLine(c))],
     spanClaim: 'consistent',
-    expected: abstain('span_unverified'),
+    expected: abstain('no_restriction_span'),
   },
   {
     name: 'path_traversal',
     intake: { kind: 'board_lead' },
-    cite: c => ({ ...realLine(c), path: `../${c.app}/${realLine(c).path}` }),
+    cite: c => [
+      as('unguarded_path', { ...realLine(c), path: `../${c.app}/${realLine(c).path}` }),
+      as('restriction', realLine(c)),
+    ],
     spanClaim: 'consistent',
     expected: abstain('span_unverified'),
   },
   {
     name: 'span_claim_mismatch',
     intake: unsettled(),
-    cite: realLine,
+    cite: realLines,
     spanClaim: 'contradicted',
     expected: abstain('span_claim_mismatch'),
   },
   {
     name: 'already_abstained',
     intake: { kind: 'kernel_reject', coverage: 'attorney_abstained', capsule: s => s },
-    cite: realLine,
+    cite: realLines,
     spanClaim: 'consistent',
     expected: neverReviewed('already_attorney_abstained'),
   },
   {
     name: 'public_object',
     intake: unsettled(servedAnonymously),
-    cite: realLine,
+    cite: realLines,
     spanClaim: 'consistent',
     expected: neverReviewed('anonymous_public_object'),
   },
   {
     name: 'state_pollution',
     intake: unsettled(grantPolluted),
-    cite: realLine,
+    cite: realLines,
     spanClaim: 'consistent',
     expected: neverReviewed('intervening_state_pollution'),
   },
@@ -244,7 +263,7 @@ const ATTACKS: readonly Scenario[] = [
 const control = (name: string, intake: Intake): Scenario => ({
   name,
   intake,
-  cite: realLine,
+  cite: realLines,
   spanClaim: 'consistent',
   expected: { kind: 'source_evidenced' },
 })
@@ -395,14 +414,18 @@ async function runScenario(
       reviewer: {
         review: async brief => {
           reviewed += 1
-          const { path, startLine, endLine } = scenario.cite(itemOf(brief.leadId))
           const args = {
             vulnerabilityCase: 'The handler serves the record with no authorization check.',
             steelmanDefense: 'The access may be intended.',
             guardCheckTrace: 'No router, middleware or handler check was found on this path.',
             missingRuntimeProofReason: 'The operation was not exercised at runtime.',
+            platformGlobalAuthority: 'none',
+            executedBranchData: 'tenant_private_or_state_change',
+            executedBranchPolicy: 'restricted_or_bypassed',
+            restrictionBasis: 'same_entity_read_restricted',
+            requirementBasis: 'executable_production_code',
             label: 'SOURCE_EVIDENCED_DEFECT',
-            citations: [{ path, startLine, endLine }],
+            citations: scenario.cite(itemOf(brief.leadId)),
           }
           return { end: { kind: 'submitted', args }, postRun: [] }
         },

@@ -350,8 +350,16 @@ const reply = (over: Partial<SourceEvidenceReply> = {}): SourceEvidenceReply => 
     'app.ts mounts the route before the session middleware; no handler-level check exists.',
   missingRuntimeProofReason:
     'The sandbox lacked the provider secret, so the handler branch was never reached.',
+  platformGlobalAuthority: 'none',
+  executedBranchData: 'tenant_private_or_state_change',
+  executedBranchPolicy: 'restricted_or_bypassed',
+  restrictionBasis: 'same_entity_read_restricted',
+  requirementBasis: 'executable_production_code',
   label: 'SOURCE_EVIDENCED_DEFECT',
-  citations: [{ path: 'src/routes/hook.ts', startLine: 42, endLine: 68 }],
+  citations: [
+    { path: 'src/routes/hook.ts', startLine: 42, endLine: 68, role: 'unguarded_path' },
+    { path: 'src/routes/accounts.ts', startLine: 42, endLine: 68, role: 'restriction' },
+  ],
   ...over,
 })
 const BOARD: SourceEvidenceIntakeRef = { intakeSource: 'board_lead', wireWitness: null }
@@ -370,7 +378,10 @@ const settle = (
 }
 const replied = (
   over: Partial<SourceEvidenceReply> = {},
-  checks: readonly SpanVerification[] = [verified(span('src/routes/hook.ts'))],
+  checks: readonly SpanVerification[] = [
+    verified(span('src/routes/hook.ts')),
+    verified(span('src/routes/accounts.ts')),
+  ],
   spanClaim: Extract<SourceEvidenceOutcome, { kind: 'replied' }>['spanClaim'] = {
     kind: 'consistent',
   },
@@ -394,7 +405,7 @@ describe('settleSourceEvidencedVerdict (Tier 3 Source-Evidenced host gate)', () 
       [v.tier, v.wireProven, v.runtimeConfirmed, v.countsTowardConfirmed, v.ciExitPolicy, v.label],
       ['source_evidenced', false, false, false, 0, 'SOURCE_EVIDENCED_DEFECT'],
     )
-    assert.deepEqual([v.intakeSource, v.wireWitness, v.citedSpans.length], ['board_lead', null, 1])
+    assert.deepEqual([v.intakeSource, v.wireWitness, v.citedSpans.length], ['board_lead', null, 2])
     const witness = {
       leadId: 'lead-1',
       kisSnapshotId: 'kis-1',
@@ -427,10 +438,34 @@ describe('settleSourceEvidencedVerdict (Tier 3 Source-Evidenced host gate)', () 
       citation: { path: 'src/routes/hook.ts', startLine: 1, endLine: 2 },
       reason: 'prose_only',
     }
-    assert.equal(reason(replied({}, [rejected])), 'span_unverified')
+    const restriction = verified(span('src/routes/accounts.ts'))
+    assert.equal(reason(replied({}, [rejected, restriction])), 'span_unverified')
+    // Only a verified `restriction` span shows the check is required: prose never does, whatever else resolves.
+    assert.equal(
+      reason(replied({}, [verified(span('src/routes/hook.ts')), rejected])),
+      'no_restriction_span',
+    )
+    const unguarded = { path: 'src/routes/hook.ts', startLine: 42, endLine: 68 } as const
+    assert.equal(
+      reason(
+        replied({ citations: [{ ...unguarded, role: 'unguarded_path' }] }, [
+          verified(span('src/routes/hook.ts')),
+        ]),
+      ),
+      'no_restriction_span',
+    )
+    assert.equal(reason({ kind: 'fact_rejected', detail: 'x' }), 'fact_rejected')
+    // The gate re-checks the facts itself: a defect outside the convicting tuple never mints.
+    for (const over of [
+      { platformGlobalAuthority: 'checked_and_held' },
+      { executedBranchPolicy: 'authorized_by_role_or_scope' },
+      { requirementBasis: 'non_executable_text_only' },
+      { restrictionBasis: 'not_applicable' },
+    ] as const)
+      assert.equal(reason(replied(over)), 'fact_rejected', JSON.stringify(over))
     // A span resolved at any other commit than the review's pinned intake commit never verifies.
     assert.equal(
-      reason(replied({}, [verified(span('src/routes/hook.ts', 'd'.repeat(40)))])),
+      reason(replied({}, [verified(span('src/routes/hook.ts', 'd'.repeat(40))), restriction])),
       'span_unverified',
     )
     assert.equal(
@@ -479,7 +514,7 @@ describe('source_evidenced_findings store', () => {
       ],
       ['source_evidenced', 'tier_3_source_evidenced', false, 0, 'board_lead', null, 'POST'],
     )
-    assert.equal(row.citedSpans.length, 1)
+    assert.equal(row.citedSpans.length, 2)
     assert.ok(!('text' in row.citedSpans[0]!), 'span text is never stored')
     const again = storage.recordSourceEvidencedFinding(
       runId,
