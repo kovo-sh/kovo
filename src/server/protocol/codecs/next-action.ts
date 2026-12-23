@@ -7,6 +7,7 @@ import {
   decodeNextFlightPayload,
   extractNextActionHeader,
 } from '../../core/http/next-flight.ts'
+import { RESERVED_PROTO_KEYS } from '../../core/js/proto-keys.ts'
 import type {
   ArgSlot,
   CodecRequestMatch,
@@ -37,7 +38,6 @@ const NO_JS_ACTION_ID_RE = /^[0-9a-f]{8,128}$/i
 const NO_JS_ACTION_FIELD_RE = /^\$ACTION_ID_(.*)$/is
 const NESTED_ARG_MAX = 64
 const NESTED_ARG_DEPTH = 8
-const ARG_PROTO_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype'])
 
 function nestedArgSlots(v: unknown, p: string, out: ArgSlot[], d = 0): void {
   if (out.length >= NESTED_ARG_MAX || d >= NESTED_ARG_DEPTH) return
@@ -49,7 +49,7 @@ function nestedArgSlots(v: unknown, p: string, out: ArgSlot[], d = 0): void {
     for (let i = 0; i < Math.min(v.length, MAX_ACTION_ARGS); i += 1) push(v[i], `${p}[${i}]`)
   else if (isRecord(v))
     for (const [k, x] of Object.entries(v))
-      if (!ARG_PROTO_KEYS.has(k) && out.length < NESTED_ARG_MAX) push(x, `${p}.${k}`)
+      if (!RESERVED_PROTO_KEYS.has(k) && out.length < NESTED_ARG_MAX) push(x, `${p}.${k}`)
 }
 
 export function decodeNextActionRequest(req: ProtocolRequestView): CodecRequestMatch | null {
