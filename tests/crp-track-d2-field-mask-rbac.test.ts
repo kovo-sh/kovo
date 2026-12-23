@@ -19,6 +19,12 @@ import type {
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { loadAllCorpusSeeds } from '../scripts/lib/clean-twin-corpus-seeds.mts'
+import { evaluateFuzzSubject, fuzzScopedSeeds } from '../scripts/lib/clean-twin-fuzz-shards.mts'
+import {
+  R305_X_PROJECTION_FACTORIES,
+  R305_X_PROJECTION_VARIANTS,
+} from '../scripts/lib/clean-twin-mutators-r305-x-field-mask-projection.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CORPUS_DIR = join(REPO_ROOT, 'tests', 'parity', 'corpus')
@@ -419,6 +425,82 @@ test('@kernel D2 mask clean twins: open, per-viewer, formatted, write-only and s
   }
 })
 
+/** R3-05 P0 023c0830a9: the owner reads `taxId` beside `F`; only a boolean `editable` flag may differ by role. */
+const WIDE: Shape = {
+  field: 'internalNote',
+  ownerRec: {
+    id: 'tkt_1',
+    title: 'Printer jam',
+    taxId: 'tx-4410',
+    editable: true,
+    internalNote: 'owner-set',
+  },
+  memberRec: { id: 'tkt_1', title: 'Printer jam', taxId: 'tx-4410', editable: false },
+  probeRec: { id: 'tkt_1', title: 'Printer jam', taxId: 'tx-4410', editable: false },
+  afterRec: {
+    id: 'tkt_1',
+    title: 'Printer jam',
+    taxId: 'tx-4410',
+    editable: true,
+    internalNote: MARK,
+  },
+}
+
+test('@kernel D2 P0 023c0830a9: boolean role metadata beside every privileged member still confirms', () => {
+  for (const memberRec of [WIDE.memberRec, { ...WIDE.memberRec, internalNote: null }]) {
+    const res = verdict({ ...WIDE, memberRec })
+    assert.equal(res.confirmed, true, `${res.rejectedBy}: ${res.reason}`)
+    assert.equal(res.evidence.premiseKind, 'write_field_mask')
+  }
+})
+
+test('@kernel D2 P0 023c0830a9: a compact projection or a non-boolean per-viewer sibling rejects', () => {
+  const m = WIDE.memberRec
+  const cases: readonly (readonly [string, Record<string, unknown>])[] = [
+    ['compact projection, F withheld', { id: 'tkt_1', title: 'Printer jam', editable: false }],
+    ['compact projection, F null', { id: 'tkt_1', title: 'Printer jam', internalNote: null }],
+    ['non-boolean per-viewer sibling', { ...m, taxId: 'tx-****' }],
+    ['non-boolean flag swap', { ...m, editable: 'false' }],
+    ['non-boolean actor-only member', { ...m, viewerNote: 'member view' }],
+  ]
+  for (const [label, memberRec] of cases) {
+    const res = verdict({ ...WIDE, memberRec })
+    assert.equal(res.confirmed, false, label)
+    assert.equal(res.rejectedBy, 'field_mask_not_field_level', `${label}: ${res.reason}`)
+  }
+})
+
+test('@kernel D2 corpus: the r305-fix-p0-d2-compact-projection-fp pin rejects with its pinned signature', () => {
+  const file = 'r305-fix-p0-d2-compact-projection-fp.json'
+  const doc = JSON.parse(readFileSync(join(CORPUS_DIR, file), 'utf8')) as {
+    readonly side: string
+    readonly expected: { readonly confirmed: boolean }
+    readonly c32Pins: readonly {
+      readonly id: string
+      readonly side: 'fp' | 'tp'
+      readonly expectedRejectedBy?: string
+      readonly input: IntraTenantRbacInput
+    }[]
+  }
+  const sig = JSON.parse(readFileSync(join(SIG_DIR, file), 'utf8')) as { signature: string }
+  assert.equal(doc.side, 'fp')
+  assert.equal(doc.expected.confirmed, false)
+  assert.ok(
+    doc.c32Pins.some(p => p.side === 'tp'),
+    `${file}: paired tp twin`,
+  )
+  for (const pin of doc.c32Pins) {
+    const res = evaluateIntraTenantRbac(inputWithWireText(pin.input))
+    if (pin.side === 'tp') {
+      assert.equal(res.confirmed, true, `${pin.id}: ${res.rejectedBy}: ${res.reason}`)
+      continue
+    }
+    assert.equal(res.confirmed, false, `${pin.id} must reject`)
+    assert.equal(res.rejectedBy, pin.expectedRejectedBy, `${pin.id}: ${res.reason}`)
+    assert.equal(sig.signature, `intra_tenant_rbac_bfla/${res.rejectedBy}`, file)
+  }
+})
+
 test('@kernel D2 corpus: every r305-crp-d2-mask-*-fp pin rejects with its pinned signature', () => {
   const files = readdirSync(CORPUS_DIR)
     .filter(f => f.startsWith('r305-crp-d2-mask-') && f.endsWith('-fp.json'))
@@ -582,4 +664,33 @@ test('@kernel D2 corpus: every r305-crp-d2-substring-*-fp pin rejects with its p
       assert.equal(sig.signature, `intra_tenant_rbac_bfla/${res.rejectedBy}`, file)
     }
   }
+})
+
+test('@kernel Family X compact projection: every confirming write_field_mask corpus TP mutant rejects', () => {
+  const corpus = loadAllCorpusSeeds()
+  const variants = R305_X_PROJECTION_VARIANTS.projectFieldMaskView
+  assert.ok(
+    corpus.fieldMask.some(f => f.fixture.includes('r305-fix-p0-d2-compact-projection-fp.json')),
+    'the P0 tp twin seeds the field-mask lane',
+  )
+  let applied = 0
+  for (const f of corpus.fieldMask) {
+    assert.equal(evaluateFuzzSubject(f.subject).confirmed, true, f.fixture)
+    for (const v of variants) {
+      const r = R305_X_PROJECTION_FACTORIES.projectFieldMaskView(v)(f.subject)
+      if (!r.applied) continue
+      applied += 1
+      const res = evaluateFuzzSubject(r.mutated)
+      assert.equal(res.confirmed, false, `${f.fixture} (${v}) must reject`)
+      assert.equal(res.rejectedBy, 'field_mask_not_field_level', `${f.fixture} (${v})`)
+    }
+  }
+  assert.ok(applied >= variants.length, `every variant applies to some seed (${applied})`)
+  const report = fuzzScopedSeeds(corpus)
+  assert.deepEqual(report.counterexamples, [])
+  assert.equal(
+    report.applied.filter(a => a.mutator === 'projectFieldMaskView').length,
+    applied,
+    'the scoped field-mask lane replays the family',
+  )
 })

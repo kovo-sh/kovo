@@ -135,6 +135,7 @@ interface ScopedLane {
 const FIELD_MASK_CATEGORIES: ReadonlySet<string> = new Set([
   'r305_x_field_mask_one_record_state',
   'r305_x_field_mask_lossy_rendering',
+  'r305_x_field_mask_compact_projection',
 ])
 
 export function fuzzScopedSeeds(
