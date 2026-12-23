@@ -59,7 +59,7 @@ import {
   type PreProbeHop,
 } from './prove-pre-probe-arms.ts'
 import { blankSecretsExcept, type RoundState } from './prove-round-state.ts'
-import { proveOperationKeyOf } from './prove-tenant-choreography.ts'
+import { proveOperationKeyOf } from './support/prove-exchange-custody-leaves.ts'
 import { hopSettlementIntentOf } from './prove-universal-intent.ts'
 import {
   liveTenantOf,

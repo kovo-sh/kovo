@@ -23,7 +23,7 @@ import { planDerivedCopySettlement } from '../src/server/verify/coding-prove/pro
 import { toTenancyExchange } from '../src/server/verify/coding-prove/prove-exchange-views.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import type { ProveCanaryMint } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
+import type { ProveCanaryMint } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'

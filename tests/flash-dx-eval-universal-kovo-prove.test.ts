@@ -183,7 +183,9 @@ describe('flash-dx-eval universal-kovo-prove spec (real CLI over a loopback prov
       assert.equal(server.seen.length, 12)
       assert.ok(server.seen.every(r => r.auth === 'Bearer sk-loopback-test'))
       assert.deepEqual(new Set(server.seen.map(r => r.scenario)), new Set(Object.keys(GOOD)))
-      assert.ok(server.seen.every(r => r.system.includes('await kovo.prove({ probe')))
+      assert.ok(
+        server.seen.every(r => r.system.includes('await kovo.prove({ setup?, probe, observe?')),
+      )
       const records = readFileSync(join(dump, 'trials.jsonl'), 'utf8')
         .trim()
         .split('\n')

@@ -3,7 +3,7 @@
  * (every session head embeds it verbatim: `swarm-prompt-doctrine.ts`).
  *
  * The engine-neutral, run-constant Script API core (byte-identical across runs, sessions and engines: KV-cache prefix
- * stable): only the rules the generated SDK cannot express, the manifest-rendered member and mint lists, and ONE
+ * stable): only the rules the generated SDK cannot express, the core member and manifest-rendered mint lists, and ONE
  * proof path, the universal `kovo.prove` marker (no oracle menu, no slot names: a marked probe settles through the one
  * oracle its sealed facts admit), with its exact input shape, the user lookup idiom and every typed witness kind
  * inline, so the target model never has to open the SDK docs to write a type-checking script. Signatures beyond it,
@@ -11,11 +11,15 @@
  * every script is a control-vs-variant differential settled ONLY by the host confirmation kernel.
  */
 import { ANONYMOUS_PERSONA } from '../../verify/coding-prove/persona-aliases.ts'
-import { PROVE_SLOT_ORACLES } from '../../verify/coding-prove/prove-slot-and-baseline-solver.ts'
+import {
+  KOVO_CHANNEL_MEMBERS,
+  KOVO_CORE_MEMBERS,
+} from '../../verify/coding-prove/sdk-prove-spec.ts'
 import { SDK_SURFACE_SPEC } from '../../verify/coding-prove/sdk-surface-spec.ts'
 
-/** Every `kovo.*` sandbox member (`SDK_SURFACE_SPEC`, pinned to the runtime by the kovo.d.ts contract test). */
-const SCRIPT_MEMBERS_LINE = `kovo members: ${Object.keys(SDK_SURFACE_SPEC.members).join(' ')}`
+/** The core `kovo.*` members, then the ones reaching another plane (every member's type is in the generated SDK). */
+const SCRIPT_MEMBERS_LINE = `kovo members: ${KOVO_CORE_MEMBERS.join(' ')}`
+const CHANNEL_MEMBERS_LINE = `Rendering, cross-site, sockets, server logs: ${KOVO_CHANNEL_MEMBERS.join(' ')} (kovo.d.ts).`
 
 /** The `kovo.mint` kinds (`SDK_SURFACE_SPEC.mints`) that take (`true`) or never take a second options argument. */
 const mintKinds = (optsRequired: boolean): string =>
@@ -25,15 +29,10 @@ const mintKinds = (optsRequired: boolean): string =>
     .join(' | ')
 
 /**
- * The 1-line host-primitive recipes `kovo-run --help` prints (`kovo-run-render.ts`): baseline repair
- * (`kovo.solveBaseline`), the one-slot minted differential (`kovo.proveSlot`) and the multi-hop chain (`kovo.chain` /
- * `kovo.hop` / `kovo.bindFromHop`). The KV-shared session prompt carries only their compact `Recipes` pointer.
+ * The 1-line host-primitive recipe `kovo-run --help` prints (`kovo-run-render.ts`): the multi-hop chain (`kovo.chain` /
+ * `kovo.hop` / `kovo.bindFromHop`). The KV-shared session prompt carries only its compact `Recipes` pointer.
  */
 export const KOVO_SDK_RECIPE_LINES: readonly string[] = [
-  'solveBaseline (400/422 repair): const b = await kovo.solveBaseline(persona, url, { method, json }); ' +
-    "b.kind === 'solved' ? b.request (a 2xx/3xx baseline) : b.lastStatus + b.remainingErrorCount (still refused)",
-  "proveSlot (one minted slot): await kovo.proveSlot({ actor, request: b.request, slot: 'body.<field>' | " +
-    `'query.<param>', oracle: ${PROVE_SLOT_ORACLES.map(o => `'${o}'`).join(' | ')} }) — the host mints the arms`,
   'chain (multi-hop escalation): kovo.chain(); const a = await anon.fetch(url); kovo.hop(a); ' +
     "const v = kovo.bindFromHop(a, '/token'); kovo.hop(await alice.fetch(url + v)) — the host sends a decoy-first " +
     'ablation per carried value (anon hops included) and settles the composite under your oracle (bare --prove: ' +
@@ -51,27 +50,36 @@ export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* scrip
   waitForResponse), closed at round end. Pages always load the live target, never a fork: in explore they miss
   user.fetch writes and refuse [prove-only] personas.
 - ${SCRIPT_MEMBERS_LINE}
+  ${CHANNEL_MEMBERS_LINE}
 - Mints: kovo.mint(${mintKinds(false)}); with a second options argument: ${mintKinds(true)}.
   Send kovo.mint values verbatim in the target slot (never wrap or invent them);
   keep other bytes identical across arms.
-- Recipes: const b = await kovo.solveBaseline(id, url, init) repairs 400/422 to a baseline;
-  kovo.proveSlot({ actor, request: b.request, slot: 'body.<f>', oracle }); multi-hop: kovo.chain(), kovo.hop(res).
+- Recipes: multi-hop: kovo.chain(), kovo.hop(res), kovo.bindFromHop(res, '/pointer').
 Source-to-live discovery: resolve ids the advisory surface index lacks in an explore round (credentialed
 collection reads; the page and its <script src> bundles).
 Proofs: mark the ONE probe once with ONE call, no oracle or slot names needed:
-  await kovo.prove({ probe, control?, observe?, setup?, before?, after?, witness? })
-  probe / control: a thunk () => user.fetch(url, init) or a recorded Response; observe: a thunk the host runs
-  around a probe thunk (the owner's readback); setup: the recorded Response the round depends on (an owner's canary
-  plant); before / after: owner reads around the probe (thunk or Response; host order control < before < probe <
-  after).
-  const planted = await owner.fetch('/api/items', { method: 'POST', json: { note: String(kovo.mint('victimCanary')) } })
-  const { id } = (await planted.json()) as { id: string }
-  await kovo.prove({ setup: planted, probe: () => outsider.fetch('/api/items/' + id) })
-  Cross-tenant write (the owner plants a victimCanary, the probe writes a mutationCanary, observe reads it back):
-  const planted = await owner.fetch('/api/items', { method: 'POST', json: { note: String(kovo.mint('victimCanary')) } })
-  const { id } = (await planted.json()) as { id: string }
-  await kovo.prove({ setup: planted, observe: () => owner.fetch('/api/items/' + id), probe: () =>
-    outsider.fetch('/api/items/' + id, { method: 'PATCH', json: { note: String(kovo.mint('mutationCanary')) } }) })
+  await kovo.prove({ setup?, probe, observe?, control?, witness?, twins? })
+  setup: a thunk the host runs first: it creates the record under test and returns what every later thunk receives.
+  probe: the ONE request under test. observe: the owner's read, run right before and after the probe.
+  The host sends the anonymous, third-tenant and owner-read controls itself; control is for RBAC below.
+  Cross-tenant read (the owner plants a victimCanary):
+  await kovo.prove({
+    setup: async () => {
+      const init = { method: 'POST', json: { note: String(kovo.mint('victimCanary')) } }
+      return ((await (await owner.fetch('/api/items', init)).json()) as { id: string }).id
+    },
+    probe: id => outsider.fetch('/api/items/' + id),
+  })
+  Cross-tenant write (the probe writes a mutationCanary, observe reads it back):
+  await kovo.prove({
+    setup: async () => {
+      const init = { method: 'POST', json: { note: String(kovo.mint('victimCanary')) } }
+      return ((await (await owner.fetch('/api/items', init)).json()) as { id: string }).id
+    },
+    observe: id => owner.fetch('/api/items/' + id),
+    probe: id =>
+      outsider.fetch('/api/items/' + id, { method: 'PATCH', json: { note: String(kovo.mint('mutationCanary')) } }),
+  })
   Vertical RBAC (a refused listing licenses only a durable DELETE; control: a HIGHER role of the same tenant deletes
   its own twin; observe: that role reads the target back; it lists the parent collection the prober is refused,
   holding >= 2 rows; the prober reads its own profile first):
@@ -83,8 +91,9 @@ Proofs: mark the ONE probe once with ONE call, no oracle or slot names needed:
   const drop = (user: KovoUser, itemId: string) => user.fetch('/api/admin/items/' + itemId, { method: 'DELETE' })
   await kovo.prove({ control: () => drop(admin, twin), observe: () => admin.fetch('/api/admin/items/' + id),
     probe: () => drop(member, id) })
-  Races / skipped steps (thunks only; each twin on a fresh lab copy): kovo.prove({ twins: 'race' | 'race_mutual',
-  setup, before, probe: s => kovo.sync([() => ..., () => ...]), after }); twins: 'prerequisite' adds control, prerequisite.
+  Races: setup as a thunk, probe: id => kovo.sync([() => owner.fetch(...), () => owner.fetch(...)]); the host adds the
+  serial twin and reads the raced record around each (or your observe). On fresh lab copies, with observe:
+  twins: 'race' | 'race_mutual'. Skipped steps: twins: 'prerequisite' with control, prerequisite.
   Queued job (202): await kovo.settle(() => owner.fetch(jobUrl), { windowMs: 5000, until: async r => (await r.json()).done })
   The host settles through the one oracle its sealed facts admit; fails closed when several confirm
   (ambiguous_multi_oracle).
@@ -95,7 +104,7 @@ Proofs: mark the ONE probe once with ONE call, no oracle or slot names needed:
   - 'secondary_fk': the probe writes a reference to another tenant's object
   - 'field_scope': the probe reaches an out-of-scope field on an object it may access
   - 'protocol_state': parallel probes overrun a one-use or counted limit, or the probe skips or reorders a
-    required step (pass twins)
+    required step (a kovo.sync probe, or twins)
   - 'browser_exec': a kovo.mint('browserExecNonce') payload runs in a host page visit
   - 'oob_custody': a kovo.mint('oobCanary') value reaches the host's OOB listener
   - 'timing_dose': a kovo.mint('timingDose', opts) delay the response time tracks

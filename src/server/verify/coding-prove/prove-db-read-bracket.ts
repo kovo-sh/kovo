@@ -38,7 +38,7 @@ import type { DbRowTarget, DbSnapshotOwnershipContext } from '../../runtime/lab/
 import type { CausalArm, CounterSink } from './prove-arm-plan.ts'
 import { runArmSandwich, type ArmDispatch } from './prove-arm-sandwich.ts'
 import { evaluateCausalProofWithKis } from './prove-causal-authz-settlement.ts'
-import { derivePersonaTenancy } from './prove-causal-arm-broker.ts'
+import { derivePersonaTenancy } from './support/prove-exchange-custody-leaves.ts'
 import { causalMissRejection } from './prove-causal-veto.ts'
 import { peerControlArm } from './prove-control-first-arms.ts'
 import { probeAnonReplayHeaders, scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'

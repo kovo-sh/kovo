@@ -22,7 +22,7 @@ import {
   settleCanarylessCausalWrite,
   type CanarylessWriteSettlement,
 } from './prove-canaryless-write-settlement.ts'
-import { sameOperationOutsiderDenied } from './prove-cross-tenant-control-planner.ts'
+import { sameOperationOutsiderDenied } from './support/cross-tenant-controls.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
@@ -32,7 +32,8 @@ import {
   stepOf,
 } from './prove-request-targets.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
-import type { SettlementProbeSelection, OwnerBaselineBinding } from './prove-tenant-choreography.ts'
+import type { SettlementProbeSelection } from './support/settlement-probe.ts'
+import type { OwnerBaselineBinding } from './support/prove-exchange-custody-leaves.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
 import { norm } from '../inline/live-tenancy-baseline-helpers.ts'
 

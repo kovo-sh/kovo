@@ -5,6 +5,10 @@
  * the generator's builder list is exactly the builders' exports. Synthetic kernel input shapes; < 1s.
  */
 import assert from 'node:assert/strict'
+import {
+  liveInputOf,
+  slotFactsOf,
+} from '../src/server/verify/coding-prove/projector/live-slot-facts.ts'
 import { describe, test } from 'node:test'
 import { PROJECTOR_BUILDERS } from '../scripts/gen-oracle-module-index.mts'
 import type { BoundKernel } from '../src/server/kernel/index.ts'
@@ -21,6 +25,12 @@ import {
   defineGraphProjector,
   defineIdSlotProjector,
 } from '../src/server/verify/coding-prove/projector/exchange-id-projector.ts'
+import {
+  sealCanaryCustody,
+  sealPremiseCustody,
+  type SealableExchange,
+} from '../src/server/verify/coding-prove/projector/pure-fact-sealer.ts'
+import type { HostCanaryMintRecord, IntraTenantRolePremise } from '../src/server/kernel/index.ts'
 import {
   MINIMAL_KOVO_SDK,
   type MinimalProveRequest,
@@ -49,8 +59,10 @@ const refusal = (out: ProjectionOutcome): unknown =>
 const direct = (out: ProjectionOutcome): unknown => {
   assert.equal(out.kind, 'projected', JSON.stringify(out))
   assert.ok(out.kind === 'projected' && out.result.kind === 'direct')
-  return out.result.verdict
+  return (out.result.verdict as unknown as { readonly input: unknown }).input
 }
+/** A rejection echoing the projected kernel input (a fixture can never mint a confirmation). */
+const echo = (input: unknown) => ({ kind: 'direct', verdict: { confirmed: false, input } }) as const
 
 /** A burst-shaped kernel input: exchange slots, three required singles, no transcript (no anon controls). */
 interface BurstInput {
@@ -75,7 +87,8 @@ describe('defineSlotProjector without a derived transcript', () => {
       preControl: { kind: 'one', required: false, transcript: 'keep' },
     },
     sdkAliases: { probe: 'spoofed' },
-    settle: input => ({ kind: 'direct', verdict: input }),
+    seal: custody => ({ kind: 'sealed', custody }),
+    settle: echo,
   })
 
   test('places every slot; a nullable slot left empty is null, an optional one is omitted', () => {
@@ -139,7 +152,8 @@ describe('defineSlotProjector without a derived transcript', () => {
         family: 'fixture_bad',
         slots: slots as never,
         sdkAliases: {},
-        settle: () => ({ kind: 'direct', verdict: null }),
+        seal: () => ({ kind: 'sealed', custody: {} }),
+        settle: echo,
       })
     const one = { kind: 'one', required: true, transcript: 'keep' }
     const transcript = { kind: 'derived_transcript' }
@@ -178,7 +192,7 @@ describe('defineIdSlotProjector', () => {
     },
     transcript: 'transcript',
     sdkAliases: { probe: 'mutationId', before: 'beforeId' },
-    settle: input => ({ kind: 'direct', verdict: input }),
+    settle: echo,
   })
   const custody = { premise: 'p', vaultHandles: ['h1'] }
 
@@ -236,7 +250,9 @@ describe('defineGraphProjector', () => {
     pointers: { witnessId: { kind: 'one', required: true } },
     sdkAliases: { probe: 'witnessId' },
     settle: input =>
-      input.claim === 'kis' ? { kind: 'kis', snapshot } : { kind: 'direct', verdict: input },
+      input.claim === 'kis'
+        ? { kind: 'kis', snapshot, verdict: { confirmed: false } }
+        : echo(input),
   })
 
   test('settles host custody plus the witness pointer, as a direct verdict or a KIS', () => {
@@ -248,7 +264,10 @@ describe('defineGraphProjector', () => {
       witnessId: 'w',
     })
     const out = graph.project({ ...base, custody: { ...custody, claim: 'kis' }, facts })
-    assert.deepEqual(out, { kind: 'projected', result: { kind: 'kis', snapshot } })
+    assert.deepEqual(out, {
+      kind: 'projected',
+      result: { kind: 'kis', snapshot, verdict: { confirmed: false }, family: 'fixture_graph' },
+    })
   })
 
   test('a direct verdict carries the family the builder stamped', () => {
@@ -283,6 +302,138 @@ describe('defineGraphProjector', () => {
   })
 })
 
+describe('pure fact sealer', () => {
+  const hop = (exchangeId: string, persona: string, over: Partial<SealableExchange> = {}) => ({
+    exchangeId,
+    origin: 'http://127.0.0.1:4410',
+    method: 'GET',
+    path: '/api/settings',
+    actorPersona: persona,
+    actorTenant: persona.split('-')[0]!,
+    ...over,
+  })
+  const mint = (
+    canary: string,
+    ownerPersona: string,
+    over: Partial<HostCanaryMintRecord> = {},
+  ): HostCanaryMintRecord => ({
+    canary,
+    ownerPersona,
+    ownerTenant: ownerPersona.split('-')[0]!,
+    purpose: 'victim_seed',
+    ...over,
+  })
+  const probe = hop('probe', 't2-eve')
+  const claims = (
+    hostMintLedger: readonly HostCanaryMintRecord[],
+    owner = hop('create', 't1-ann'),
+    prober = probe,
+  ) => {
+    const out = sealCanaryCustody(
+      { hostMintLedger, canaryClaims: { kind: 'attribute' } },
+      { slot: 'victimSetupExchange', exchange: owner },
+      prober,
+    )
+    if (out.kind === 'refused') return out.refusal
+    const { hostMintLedger: _, ...claimed } = out.custody
+    return claimed
+  }
+
+  test('a claim the live settlement bound is sealed verbatim, even when the owner minted twice', () => {
+    const hostMintLedger = [mint('first', 't1-ann'), mint('second', 't1-ann')]
+    const anchor = { slot: 'beforeReadExchange', exchange: hop('list', 't1-ann') }
+    const bound = { kind: 'bound', victimCanary: 'first' } as const
+    assert.deepEqual(sealCanaryCustody({ hostMintLedger, canaryClaims: bound }, anchor, probe), {
+      kind: 'sealed',
+      custody: { hostMintLedger, victimCanary: 'first' },
+    })
+    const attributed = sealCanaryCustody(
+      { hostMintLedger, canaryClaims: { kind: 'attribute' } },
+      anchor,
+      probe,
+    )
+    assert.equal(attributed.kind === 'refused' && attributed.refusal.code, 'ambiguous_canary')
+  })
+
+  test('the owner canary is the one the anchor principal owns, never another persona or a grant seed', () => {
+    const ledger = [
+      mint('peer', 't1-bob'),
+      mint('grant', 't1-ann', { purpose: 'grant_seed' }),
+      mint('own', 't1-ann'),
+    ]
+    assert.deepEqual(claims(ledger), { victimCanary: 'own' })
+    assert.deepEqual(claims(ledger.slice(0, 2)), {
+      code: 'unattributed_canary',
+      anchorExchangeId: 'create',
+    })
+  })
+
+  test('several owned canaries are told apart by the minting exchange, then the anchor response, else refused', () => {
+    const minted = [
+      mint('a', 't1-ann', { mintedInExchangeId: 'create' }),
+      mint('b', 't1-ann', { mintedInExchangeId: 'earlier' }),
+    ]
+    assert.deepEqual(claims(minted), { victimCanary: 'a' })
+    const read = hop('read', 't1-ann', { responseBody: '{"title":"b"}' })
+    assert.deepEqual(claims(minted, read), { victimCanary: 'b' })
+    const silent = hop('read', 't1-ann', { responseBody: '{}' })
+    assert.deepEqual(claims(minted, silent), {
+      code: 'ambiguous_canary',
+      claim: 'victimCanary',
+      candidates: 2,
+    })
+  })
+
+  test("the mutation canary is the probe principal's own, told apart by the probe request, else refused", () => {
+    const mutation = (canary: string, persona = 't2-eve') =>
+      mint(canary, persona, { purpose: 'attacker_mutation' })
+    const own = mint('own', 't1-ann')
+    assert.deepEqual(claims([own, mutation('m1'), mutation('other', 't3-zed')]), {
+      victimCanary: 'own',
+      mutationCanary: 'm1',
+    })
+    const both = [own, mutation('m1'), mutation('m2')]
+    const write = hop('probe', 't2-eve', { method: 'PATCH', requestBody: { title: 'm2' } })
+    assert.deepEqual(claims(both, undefined, write), {
+      victimCanary: 'own',
+      mutationCanary: 'm2',
+    })
+    assert.deepEqual(claims(both), {
+      code: 'ambiguous_canary',
+      claim: 'mutationCanary',
+      candidates: 2,
+    })
+  })
+
+  test('a same-tenant pair never gains a peer claim the host did not make', () => {
+    const peer = hop('probe', 't1-bob')
+    assert.deepEqual(claims([mint('own', 't1-ann')], undefined, peer), { victimCanary: 'own' })
+  })
+
+  test('the premise ledger resolves by the probe operation; none or several matches are refused', () => {
+    const premise = (operationKey: string) =>
+      ({ operationKey }) as unknown as IntraTenantRolePremise
+    const resolve = (...keys: string[]) => {
+      const out = sealPremiseCustody({ premiseLedger: keys.map(premise) }, probe)
+      return out.kind === 'refused' ? out.refusal : out.custody
+    }
+    const own = 'GET /api/settings'
+    assert.deepEqual(resolve(), {})
+    assert.deepEqual(resolve('GET /other', own), { premise: premise(own), targetTenant: 't2' })
+    // A sole premise reaches the kernel, which judges (and rejects) its operation binding itself.
+    assert.deepEqual(resolve('GET /other'), { premise: premise('GET /other'), targetTenant: 't2' })
+    for (const [keys, candidates] of [
+      [[own, own], 2],
+      [['GET /other', 'GET /else'], 0],
+    ] as const)
+      assert.deepEqual(resolve(...keys), {
+        code: 'ambiguous_premise',
+        operationKey: own,
+        candidates,
+      })
+  })
+})
+
 describe('auto-discovered builder projectors through the minimal SDK', () => {
   test('a graph family without its host fact graph and an id family without its probe fail closed', () => {
     const graphRound = {
@@ -312,5 +463,32 @@ describe('auto-discovered builder projectors through the minimal SDK', () => {
       .filter(k => k.startsWith('define') && k.endsWith('Projector'))
       .sort()
     assert.deepEqual([...PROJECTOR_BUILDERS].sort(), exported)
+  })
+})
+
+describe('live slot hand-off', () => {
+  const [a, b, grant] = ['a', 'b', 'grant'].map(exchangeId => ({ exchangeId }))
+
+  test('tags the transcript in order and appends a placed exchange it does not hold', () => {
+    const placed = { setup: a, before: a, probe: null, grants: [grant!, b!] }
+    assert.deepEqual(slotFactsOf(['setup', 'before', 'probe', 'grants'], placed, [a!, b!]), [
+      {
+        exchange: a,
+        arms: [
+          { key: 'setup', ordinal: 0 },
+          { key: 'before', ordinal: 0 },
+        ],
+      },
+      { exchange: b, arms: [{ key: 'grants', ordinal: 1 }] },
+      { exchange: grant, arms: [{ key: 'grants', ordinal: 0 }] },
+    ])
+  })
+
+  test('a refused live round fails closed instead of reaching the kernel', () => {
+    const refusal = { code: 'missing_slot', slot: 'probeExchange' } as const
+    assert.throws(
+      () => liveInputOf('fixture', { kind: 'refused', refusal }),
+      /fixture projector refused.*missing_slot/,
+    )
   })
 })

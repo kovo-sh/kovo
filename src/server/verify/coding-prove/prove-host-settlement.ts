@@ -12,7 +12,7 @@
  * (`GENERATED_CANDIDATE_ROLE_SLOTS`, `prove-candidate-role-slots.ts`). Each candidate consumes its own copy of the
  * round's used canary plaintexts; only the one confirmed oracle's additions are merged back.
  *
- * Declared and universal rounds settle through the ONE `OpenGoal` tactic loop (`opengoal-tactic-engine.ts`): a pass
+ * Declared and universal rounds settle through the ONE `HostGoal` tactic loop (`opengoal-tactic-engine.ts`): a pass
  * confirming NOTHING discharges a candidate's open goal through its live broker (`opengoal-settlement-brokers.ts`, each
  * tactic at most once per round) and the whole pass settles again over the grown transcript (a universal re-run never
  * bypasses `ambiguous_multi_oracle`).

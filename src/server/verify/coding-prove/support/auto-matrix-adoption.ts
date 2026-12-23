@@ -20,7 +20,7 @@ import {
 } from '../prove-auto-matrix.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import type { RoundExecutionResult, RoundState } from '../prove-round-state.ts'
-import type { MissingOwnerCanaryCode } from '../prove-tenant-choreography.ts'
+import type { MissingOwnerCanaryCode } from '../prove-missing-owner-diagnostic.ts'
 import { rejectedSettlement } from '../prove-terminal-evidence.ts'
 
 /**

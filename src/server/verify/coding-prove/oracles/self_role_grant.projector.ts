@@ -40,7 +40,6 @@ export const projector = defineIdSlotProjector<
   sdkAliases: {
     probe: 'mutationId',
     control: 'superiorControlGId',
-    anonControl: 'anonGateId',
     before: 'deniedBeforeGId',
     after: 'grantedAfterGId',
   },

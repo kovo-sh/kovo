@@ -20,7 +20,11 @@ import { type ProtocolStateOracleRequest } from '../../kernel/oracles/protocol-s
 import { type QueryDiffRound } from '../../kernel/causal/adapters/observational-quotient-adapter.ts'
 import { type TimingDoseInput, type TimingDoseUnsat } from '../../kernel/oracles/timing-dose.ts'
 import { raceBatchStateOf, type RaceStateCustody } from './non-authz-custody-observations.ts'
-import { raceArmRequestIdentity, type RaceTranscript } from './race-twin-request-identity.ts'
+import {
+  raceArmRequestIdentity,
+  raceArmTargetOf,
+  type RaceTranscript,
+} from './race-twin-request-identity.ts'
 import type { KernelRelayInput, KernelWitnessRelay } from './kernel-witness-relay.ts'
 import {
   stepUpFactorFields,
@@ -146,7 +150,9 @@ export interface CustodyRaceArm {
 /**
  * Protocol-state exchange from the host transcript (monotonic window = record start + host duration). `requestJson`
  * carries the arm's full request identity (query + media type + decoded body) for the kernel twin guard; an arm whose
- * request custody is incomplete forwards no path (kernel `missing_arm`), never an identity-free twin.
+ * request custody is incomplete forwards no path (kernel `missing_arm`), never an identity-free twin. Its path keeps the
+ * twin's own fresh-state token as a placeholder in place (`raceArmTargetOf`), so two twins match only where each names
+ * its own object.
  */
 function protocolExchangeOf(
   transcript: RaceTranscript,
@@ -160,7 +166,7 @@ function protocolExchangeOf(
     seq: rec?.seq ?? Number.NaN,
     origin: rec?.request?.origin ?? '',
     method: rec?.request?.method ?? '',
-    pathAndQuery: identity ? (rec?.request?.pathAndQuery ?? '') : '',
+    pathAndQuery: identity ? (raceArmTargetOf(transcript, arm.exchangeId, freshToken) ?? '') : '',
     status: arm.status,
     requestJson: identity,
     responseJson: safeJsonParse<unknown>(transcript.body(arm.exchangeId) ?? '', undefined),

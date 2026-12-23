@@ -19,7 +19,7 @@ import { chainAblationStamper, proveExchangeStamper } from './prove-exchange-cus
 import { resolveProveWire, sendChainDecoyFirst } from './prove-chain-ablation.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { anonTargetRoutingHeaders } from './prove-anon-replay-headers.ts'
-import { attributeCanaryMints } from './prove-tenant-choreography.ts'
+import { attributeCanaryMints } from './support/prove-exchange-custody-leaves.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { nextHostTick, recordHostOrder } from './prove-host-order.ts'
@@ -84,7 +84,8 @@ import {
   roundEphemeralJarSessionKey,
   type RoundEphemeralJarClass,
 } from '../../boundary/transport/broker-jar-csrf-preflight.ts'
-import { runIsolatedAnonControl, withoutForeignAntiForgery } from './auto-armer/anon-control.ts'
+import { runIsolatedAnonControl } from './tactics/anon-control.tactic.ts'
+import { withoutForeignAntiForgery } from './tactics/anon-control.tactic.ts'
 import { acquireSurfaceCsrfPreWindow, anonControlJarOf } from './auto-armer/csrf-surface.ts'
 import { ANY_ANON_CONTROL, type AnonControlPlan, type CausalArm } from './prove-arm-plan.ts'
 import { custodyMintsOf, hostMintedExchangeId, type RoundState } from './prove-round-state.ts'

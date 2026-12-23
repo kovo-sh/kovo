@@ -1,5 +1,5 @@
 /**
- * `OpenGoal` LCF tactic engine (`layer: verify`; host steering only, never a verdict input). A settled candidate's kernel
+ * `HostGoal` LCF tactic engine (`layer: verify`; host steering only, never a verdict input). A settled candidate's kernel
  * verdict reads as a closed goal state: `qed` (the kernel confirmed), `refuted` (the kernel's reject stands: a control
  * contradicted the claim on its own dimension, or no host tactic can discharge the miss), or `open_goals`: the kernel's
  * typed obligation UNSAT names a re-witness move a host tactic can discharge, or its relayed causal primitive miss does,
@@ -22,6 +22,10 @@ import type { AutoArmerPlan } from './auto-armer/types.ts'
 import type { PersonaPairing } from './oracle-spec-persona-preamble.ts'
 import { dominancePairScopeOf } from './prove-rbac-dominance-pair.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
+import type { GuardWitnessRefusal } from './prove-missing-auth-witness.ts'
+import type { AnonControlRefusal } from './support/anon-control-custody.ts'
+import type { OwnerReadAnchor } from './support/prove-armer-helpers.ts'
+import type { ForeignPeerControlOutcome } from './tactics/third-tenant-control.tactic.ts'
 import type { RoundExecutionResult } from './prove-round-state.ts'
 
 /** Every lazy host tactic an open goal can dispatch to (closed). */
@@ -36,7 +40,7 @@ export type DischargerTactic =
   | 'NeedSiblingGuardWitness'
 
 /** One open goal: the host tactic that could discharge it and the arms the kernel asks to re-witness. */
-export interface OpenGoal {
+export interface HostGoal {
   readonly tactic: DischargerTactic
   readonly code: string
   readonly rewitness: readonly string[]
@@ -59,21 +63,49 @@ export type Refutation =
 export type GoalState =
   | { readonly kind: 'qed' }
   | { readonly kind: 'refuted'; readonly refutation: Refutation }
-  | { readonly kind: 'open_goals'; readonly goals: readonly [OpenGoal, ...OpenGoal[]] }
+  | { readonly kind: 'open_goals'; readonly goals: readonly [HostGoal, ...HostGoal[]] }
 
 /** A call's binding of one host tactic: a host broker that sends its arm, or why the host sends none (closed). */
 export type DischargerBinding =
-  | { readonly kind: 'broker'; readonly discharge: (goal: OpenGoal) => Promise<TacticDischarge> }
+  | { readonly kind: 'broker'; readonly discharge: (goal: HostGoal) => Promise<TacticDischarge> }
   | { readonly kind: 'declined'; readonly reason: TacticDeclineReason }
 export type TacticDeclineReason =
   /** The call's registry gate declines the control (e.g. its kernel consumes no anonymous control). */
   | 'gate_declined'
   /** No host broker exists for this tactic on the call's arm: the script must bind the arm. */
   | 'no_host_broker'
+/** Why a broker sent nothing, or undid what it sent (closed: a new refusal is a tsc error until it is named here). */
+export type TacticRefusalCode =
+  | 'probe_unbound'
+  | 'probe_already_resent'
+  | 'probe_not_served_write'
+  | 'delete_never_resent'
+  | 'write_probe_never_resent'
+  | 'write_pair_never_resent'
+  | 'victim_canary_round'
+  | 'role_witness_ledger_unbound'
+  | 'no_new_role_witness'
+  | 'owner_tenant_unattested'
+  | 'owner_reread_not_served'
+  | 'peer_control_already_recorded'
+  | 'control_unbound'
+  | 'control_ambiguous'
+  | 'control_not_reproduced'
+  | 'probe_not_reproduced'
+  | `owner_anchor_${Extract<OwnerReadAnchor, { readonly kind: 'none' }>['reason']}`
+  | Extract<ForeignPeerControlOutcome, { readonly ok: false }>['reason']
+  | AnonControlRefusal
+  | 'mint_free_write_replay_idempotent'
+  | 'delta_mint_ambiguous'
+  | 'mint_not_in_raw_request'
+  | `structured_body_mint_unswappable: ${string}`
+  | GuardWitnessRefusal
+  /** A thrown send, with its message. */
+  | `host_send_failed: ${string}`
 /** What one broker discharge did: sent its arm (re-judge), or found nothing to send. */
 export type TacticDischarge =
   | { readonly kind: 'sent' }
-  | { readonly kind: 'unavailable'; readonly reason: string }
+  | { readonly kind: 'unavailable'; readonly reason: TacticRefusalCode }
 export type DischargerTable = { readonly [T in DischargerTactic]: DischargerBinding }
 
 /**
@@ -82,21 +114,21 @@ export type DischargerTable = { readonly [T in DischargerTactic]: DischargerBind
  */
 export interface SettlementBrokers {
   /** The round's probe replayed credential-free after it, under strict anti-forgery and write-canary custody. */
-  readonly anonControl: () => (goal: OpenGoal) => Promise<TacticDischarge>
+  readonly anonControl: () => (goal: HostGoal) => Promise<TacticDischarge>
   /** The strict host-ordered fresh bracket around a fresh-minted re-send of the round's served write probe. */
-  readonly freshRebracket: () => (goal: OpenGoal) => Promise<TacticDischarge>
+  readonly freshRebracket: () => (goal: HostGoal) => Promise<TacticDischarge>
   /** A safe-read probe re-sent once a role-denial witness the settlement minted after it landed. */
-  readonly roleDominanceWitness: () => (goal: OpenGoal) => Promise<TacticDischarge>
+  readonly roleDominanceWitness: () => (goal: HostGoal) => Promise<TacticDischarge>
   /** The round's safe-read probe replayed as a third-tenant principal on its own credentials. */
-  readonly thirdTenantControl: () => (goal: OpenGoal) => Promise<TacticDischarge>
+  readonly thirdTenantControl: () => (goal: HostGoal) => Promise<TacticDischarge>
   /** The round's safe-read control and probe re-sent as one fresh pair that must reproduce the first. */
-  readonly secondMetamorphicPair: () => (goal: OpenGoal) => Promise<TacticDischarge>
+  readonly secondMetamorphicPair: () => (goal: HostGoal) => Promise<TacticDischarge>
   /** The owner's anchor read re-sent after a served write probe, as the round's one `afterRead`. */
-  readonly freshPersistenceRead: () => (goal: OpenGoal) => Promise<TacticDischarge>
+  readonly freshPersistenceRead: () => (goal: HostGoal) => Promise<TacticDischarge>
   /** A served anonymous read's foreign-tenant denial and the owner create's credential-free denial. */
-  readonly unauthPrivateWitness: () => (goal: OpenGoal) => Promise<TacticDischarge>
+  readonly unauthPrivateWitness: () => (goal: HostGoal) => Promise<TacticDischarge>
   /** A served anonymous create's guarded same-verb sibling, from the run's own observed creates. */
-  readonly siblingGuard: () => (goal: OpenGoal) => Promise<TacticDischarge>
+  readonly siblingGuard: () => (goal: HostGoal) => Promise<TacticDischarge>
 }
 
 type Unsat = NonNullable<RoundExecutionResult['obligationUnsat']>
@@ -262,7 +294,7 @@ const ROLE_PREMISE_GAP_CODE = 'missing_role_restriction_premise'
  * write's `control_first_anon_missing` transition gap re-witnesses a fresh bracket, and an RBAC premise gap whose
  * resolver miss is a dominance-pair miss re-witnesses the role-dominance pair.
  */
-function goalOfFacts(result: RoundExecutionResult): OpenGoal | null {
+function goalOfFacts(result: RoundExecutionResult): HostGoal | null {
   const facts = result.facts
   switch (facts?.kind) {
     case 'causal_transition_gap':
@@ -379,7 +411,11 @@ export type TacticLoopEnd =
       readonly tactic: DischargerTactic
       readonly reason: TacticDeclineReason
     }
-  | { readonly kind: 'unavailable'; readonly tactic: DischargerTactic; readonly reason: string }
+  | {
+      readonly kind: 'unavailable'
+      readonly tactic: DischargerTactic
+      readonly reason: TacticRefusalCode
+    }
   /** The re-settled round re-opened a tactic this round already discharged: no host progress is left. */
   | { readonly kind: 'no_progress'; readonly tactic: DischargerTactic }
 

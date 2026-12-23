@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { tenancyAnchorFactsNote } from '../src/server/verify/coding-prove/prove-request-targets.ts'
-import { selectOwnerReadbacks } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
+import { selectOwnerReadbacks } from '../src/server/verify/coding-prove/support/settlement-probe.ts'
 
 const CANARY = 'kovo_tc_DDDDDDDDDDDDDDDDDDDDDDDDDDDD'
 const CODE = 'probe_target_object_mismatch'

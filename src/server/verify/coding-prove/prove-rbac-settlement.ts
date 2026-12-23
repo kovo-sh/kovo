@@ -12,6 +12,8 @@
  * named guard anchor never binds and falls through (`RETIRED_GUARD_ANCHOR`, kept as telemetry).
  * The untouched kernel judges premise, control and probe.
  */
+import { GENERATED_ORACLE_PROJECTORS } from './oracles/generated-oracle-projectors.ts'
+import { liveInputOf, slotFactsOf } from './projector/live-slot-facts.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { isDenialWitness } from '../../core/auth/persona-rank.ts'
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
@@ -45,12 +47,14 @@ import {
 } from './prove-rbac-subreason-hints.ts'
 import {
   completeRbacCausalArms,
+  type ProveRbacPersona,
+  type RbacArmBrokerDeps,
+} from './tactics/role-dominance.tactic.ts'
+import {
   misorderedControlHint,
   misorderedControlOf,
   selectPrivilegedControl,
-  type ProveRbacPersona,
-  type RbacArmBrokerDeps,
-} from './prove-rbac-arm-broker.ts'
+} from './support/rbac-privileged-control.ts'
 import { controlExchangesFor, markerReadbackFieldOf } from './prove-rbac-cutover-wiring.ts'
 import type { ProveKernelSnapshotPort } from './prove-host-core.ts'
 import { RETIRED_GUARD_ANCHOR, settlementPersonaOrder } from './prove-rbac-premise-query.ts'
@@ -81,11 +85,10 @@ import type {
 } from './prove-round-state.ts'
 import {
   hostMintLedgerOf,
-  missingProbeTagHint,
   proveOperationKeyOf,
-  selectSettlementProbe,
   type ProveCanaryMint,
-} from './prove-tenant-choreography.ts'
+} from './support/prove-exchange-custody-leaves.ts'
+import { missingProbeTagHint, selectSettlementProbe } from './support/settlement-probe.ts'
 import { machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
 
 export type { ProveRbacPersona }
@@ -623,23 +626,31 @@ export async function settleProveIntraTenantRbac(
     mutationMarker && afterRead
       ? markerReadbackFieldOf(afterRead, beforeRead, mutationMarker)
       : null
-  const rbacInput: IntraTenantRbacInput = {
+  const { intra_tenant_rbac: projector } = GENERATED_ORACLE_PROJECTORS
+  const placed = {
     probeExchange: toKernel(probe),
-    premise,
-    ...(privControl ? { privilegedControlExchange: toKernel(privControl) } : {}),
-    ...(beforeRead ? { beforeReadExchange: toKernel(beforeRead) } : {}),
-    ...(afterRead ? { afterReadExchange: toKernel(afterRead) } : {}),
+    privilegedControlExchange: privControl && toKernel(privControl),
+    beforeReadExchange: beforeRead && toKernel(beforeRead),
+    afterReadExchange: afterRead && toKernel(afterRead),
     controlExchanges: controlExchangesFor(premise, controlExchanges).map(toKernel),
     anonExchanges: anonExchanges.map(toKernel),
-    transcript: [...injected, ...exchanges.map(toKernel)],
-    ...(tenant ? { targetTenant: tenant } : {}),
-    ...(mutationMarker ? { readbackMarker: mutationMarker } : {}),
-    ...(readbackField ? { readbackField } : {}),
-    hostMintLedger: [
-      ...rbacMarkerLedgerOf(markerMint, probe),
-      ...plantedOwnerLedgerOf(canaries, probe),
-    ],
   }
+  const transcript = [...injected, ...exchanges.map(toKernel)]
+  const assembled = projector.assemble({
+    facts: slotFactsOf(projector.intentKeys, placed, transcript),
+    custody: {
+      premiseLedger: premise ? [premise] : [],
+      ...(mutationMarker ? { readbackMarker: mutationMarker } : {}),
+      ...(readbackField ? { readbackField } : {}),
+      hostMintLedger: [
+        ...rbacMarkerLedgerOf(markerMint, probe),
+        ...plantedOwnerLedgerOf(canaries, probe),
+      ],
+    },
+    anonControls: { kind: 'explicit' },
+  })
+  const rbacInput: IntraTenantRbacInput = liveInputOf(projector.family, assembled)
+  deps.onCounter('coding_prove.projector.pure_settled.intra_tenant_rbac')
   // C93 M4: read vs write by the shared decoder's decoded operation (a POST-carried read is a read), never the verb.
   const probeOp = { ...probe, isReadOperation: decodedRequestOf(probe).isReadOperation }
   const quiesceMode = probeOp.isReadOperation ? 'read' : 'write'

@@ -32,11 +32,9 @@ import {
 } from '../src/server/verify/coding-prove/prove-artifact.ts'
 import { NO_ROLE_DENIAL_WITNESSES } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import {
-  missingOwnerCanaryDiagnostic,
-  type ProveCanaryMint,
-  type TenancyHintMode,
-} from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
+import { missingOwnerCanaryDiagnostic } from '../src/server/verify/coding-prove/prove-missing-owner-diagnostic.ts'
+import { type ProveCanaryMint } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
+import { type TenancyHintMode } from '../src/server/verify/coding-prove/support/settlement-probe.ts'
 import {
   ProveHttpTransportError,
   settlementTransportRejection,

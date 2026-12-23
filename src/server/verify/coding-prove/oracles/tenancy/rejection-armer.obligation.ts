@@ -23,7 +23,7 @@ import { assertNever } from '../../../../run-status.ts'
 import type {
   ForeignPeerControlInput,
   ForeignPeerControlOutcome,
-} from '../../prove-causal-arm-broker.ts'
+} from '../../tactics/third-tenant-control.tactic.ts'
 import type { FreshReanchorClaim, FreshReanchorPolicy } from '../../prove-fresh-object-reanchor.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
 import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'

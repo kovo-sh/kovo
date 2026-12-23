@@ -59,7 +59,7 @@ import {
   adoptGetFallbackBinding,
   bindOwnerCanary,
   readSeedOf,
-} from './prove-tenant-choreography.ts'
+} from './support/owner-canary-binding.ts'
 
 /** The response plane whose exact slot first showed the id. */
 export type FirstSightSourcePlane = 'json_leaf' | 'location' | 'html_attr'

@@ -31,7 +31,7 @@ import {
   type SettledRoundView,
 } from '../src/server/verify/coding-prove/prove-auto-infer.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import type { ProveCanaryMint } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
+import type { ProveCanaryMint } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'

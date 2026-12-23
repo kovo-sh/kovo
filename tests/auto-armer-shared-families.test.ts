@@ -12,7 +12,7 @@ import {
   type TenancyRejectionClaim,
 } from '../src/server/verify/coding-prove/oracles/tenancy/rejection-armer.obligation.ts'
 import { withSubRound } from '../src/server/verify/coding-prove/auto-armer/sub-round.ts'
-import { armForeignTenantPeerControl } from '../src/server/verify/coding-prove/prove-causal-arm-broker.ts'
+import { armForeignTenantPeerControl } from '../src/server/verify/coding-prove/tactics/third-tenant-control.tactic.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import {
   reanchorFreshTenancyObject,
@@ -24,7 +24,7 @@ import type {
   CodingProvePersonaInfo,
   ProveHostCore,
 } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import type { ProveCanaryMint } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
+import type { ProveCanaryMint } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type {
   RoundExecutionResult,

@@ -3,6 +3,8 @@ import { describe, it } from 'node:test'
 import type { TerminalOraclePointerRef } from '../src/server/terminal-oracle-registry.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { CODING_SWARM_PROOF_API_PREAMBLE } from '../src/server/engine/coding-swarm/swarm-floor.ts'
+import { KOVO_CORE_MEMBERS } from '../src/server/verify/coding-prove/sdk-prove-spec.ts'
+import { SDK_SURFACE_SPEC } from '../src/server/verify/coding-prove/sdk-surface-spec.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -211,7 +213,7 @@ describe('BH28 sandbox ergonomics', () => {
     assert.equal(lines.at(-1), 'loop {"i":49}')
   })
 
-  it('every runtime kovo.* sandbox member is documented in the LLM-facing proof-script API preamble', async () => {
+  it('the preamble lists the core kovo.* members, all live; every runtime member is in the SDK spec', async () => {
     const host = createCodingProveHost({
       ...proveHostTestPorts(),
       runId: 'bh28-note-contract',
@@ -229,9 +231,12 @@ describe('BH28 sandbox ergonomics', () => {
     const members = consoleNotesOf(out)['members']?.split(',') ?? []
     assert.ok(members.includes('http'), `runtime members: ${members.join(',')}`)
     assert.equal(members.includes('note'), false)
-    // Every runtime member is named on the Script API member line (rendered from SDK_SURFACE_SPEC).
+    // The Script API member line is the core surface; the rest of the runtime is typed in kovo.d.ts.
     const documented =
       /^- kovo members: (.+)$/m.exec(CODING_SWARM_PROOF_API_PREAMBLE)?.[1]?.split(' ') ?? []
-    for (const m of members) assert.ok(documented.includes(m), `preamble documents kovo.${m}`)
+    assert.deepEqual(documented, [...KOVO_CORE_MEMBERS])
+    for (const m of documented) assert.ok(members.includes(m), `kovo.${m} is live`)
+    for (const m of members)
+      assert.ok(Object.hasOwn(SDK_SURFACE_SPEC.members, m), `kovo.d.ts documents kovo.${m}`)
   })
 })

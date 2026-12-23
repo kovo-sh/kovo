@@ -25,7 +25,7 @@ import {
   retargetPeerTenancy,
 } from '../src/server/verify/coding-prove/prove-authz-peer-retarget.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { sessionSecretValuesOf } from '../src/server/verify/coding-prove/prove-rbac-arm-broker.ts'
+import { sessionSecretValuesOf } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
 import type { RbacMemberAlivePort } from '../src/server/verify/coding-prove/prove-rbac-cutover-wiring.ts'
 import {
   settleProveIntraTenantRbac,

@@ -25,6 +25,7 @@
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import { withSyncTwinMode, type SyncTwinMode } from './prove-actor-surface.ts'
+import { hostRaceBracket, type HostRaceBracket, type RaceReadPort } from './prove-race-probe.ts'
 import { burstReleasesOf } from './prove-burst.ts'
 import type { ChoreographyDeps, ScriptCallback } from './prove-exchange-scope.ts'
 import { runTwinForks, type TwinForkRole } from './prove-fork-universe.ts'
@@ -56,12 +57,23 @@ const misuse = (problem: string, code = 'sandbox_api_misuse'): ProveSandboxApiMi
 export interface TwinProveOptions {
   readonly kind: ProveTwinKind
   readonly setup: ScriptCallback
-  readonly before: ScriptCallback
-  readonly after: ScriptCallback
+  readonly readbacks: TwinReadbacks
   readonly probe: ScriptCallback
   /** `prerequisite` twins only: the terminal request (and its prerequisite step). */
   readonly terminal: { readonly kind: 'none' } | TerminalPhases
 }
+
+/** Each twin's owner readbacks: the script's thunks, or the host's own `GET` of the raced target. */
+export type TwinReadbacks =
+  | { readonly kind: 'script'; readonly before: ScriptCallback; readonly after: ScriptCallback }
+  | { readonly kind: 'host' }
+
+/**
+ * Where the twins run: the round's one fork scope (`fork_scope`, entered before its first request), or the universe the
+ * round already dials (`in_place`: a race the host met only while running the probe). In place, every twin must mint its
+ * own fresh state ({@link liveFreshStateRefusalOf}) and the serial twin runs before the burst.
+ */
+export type TwinEntry = 'fork_scope' | 'in_place'
 
 interface TerminalPhases {
   readonly kind: 'terminal'
@@ -103,7 +115,7 @@ export function twinProveOptionsOf(opts: Readonly<Record<string, unknown>>): Twi
     kind === 'prerequisite'
       ? terminalOf(control, prerequisite)
       : noTerminal(kind, control, prerequisite)
-  return { kind, setup, before, after, probe, terminal }
+  return { kind, setup, readbacks: { kind: 'script', before, after }, probe, terminal }
 }
 
 function terminalOf(
@@ -162,7 +174,14 @@ export interface TwinProveDeps extends Pick<ChoreographyDeps, 'gate' | 'callScri
   readonly state: RoundState
   /** The round's `kovo.bind` (the host stamps each twin's settlement roles through it). */
   readonly bind: (slots: Readonly<Record<string, unknown>>) => void
+  /** Sends one host readback of a raced target (`readbacks: { kind: 'host' }`). */
+  readonly read: RaceReadPort
 }
+
+const IN_PLACE: ProveTwinUniverse = Object.freeze({
+  kind: 'live_fresh_state',
+  forkUnavailable: 'the round already sent requests before its race',
+})
 
 /** What a twins call ran: its host twin custody, and the first twin's marked exchanges. */
 export interface TwinProveOutcome {
@@ -177,20 +196,38 @@ export interface TwinProveOutcome {
 export function runTwinProve(
   deps: TwinProveDeps,
   opts: TwinProveOptions,
+  entry: TwinEntry,
 ): Promise<TwinProveOutcome> {
   const plan = twinPlanOf(opts.kind)
   deps.core.onCounter?.(`coding_prove.prove.twins.${opts.kind}`)
-  return deps.gate(async () => {
-    const runs = await runTwinForks(
-      deps.core,
-      deps.state,
-      KOVO_PROVE_TWINS_USAGE,
-      plan.map(s => s.fork),
-      (i, universe) =>
-        withSyncTwinMode(deps.state, plan[i]!.sync, () =>
-          runOneTwin(deps, opts, plan[i]!, universe),
-        ),
+  const runTwin = (step: TwinStep, universe: ProveTwinUniverse): Promise<ProveTwinRun> => {
+    const bracket = opts.readbacks.kind === 'host' ? hostRaceBracket(deps.read) : null
+    return withSyncTwinMode(deps.state, step.sync, bracket?.firstArm ?? { kind: 'none' }, () =>
+      runOneTwin(deps, opts, step, universe, bracket),
     )
+  }
+  return deps.gate(async () => {
+    const runs: ProveTwinRun[] = []
+    switch (entry) {
+      case 'fork_scope':
+        runs.push(
+          ...(await runTwinForks(
+            deps.core,
+            deps.state,
+            KOVO_PROVE_TWINS_USAGE,
+            plan.map(s => s.fork),
+            (i, universe) => runTwin(plan[i]!, universe),
+          )),
+        )
+        break
+      case 'in_place':
+        // Serial first: twins sharing one live target also share any account-wide budget, which a burst would drain and
+        // so make a lawful serial twin look refused by the raced object's own limit.
+        for (const step of plan.toReversed()) runs.push(await runTwin(step, IN_PLACE))
+        break
+      default:
+        assertNever(entry, 'TwinEntry')
+    }
     const exOf = (id: string) => deps.state.exchanges.find(e => e.exchangeId === id)!
     const refusal = liveFreshStateRefusalOf(runs, exOf)
     if (refusal !== null) throw misuse(refusal, 'fork_unavailable')
@@ -211,6 +248,7 @@ async function runOneTwin(
   opts: TwinProveOptions,
   step: TwinStep,
   universe: ProveTwinUniverse,
+  bracket: HostRaceBracket | null,
 ): Promise<ProveTwinRun> {
   const xs = deps.state.exchanges
   let setupValue: unknown = undefined
@@ -232,11 +270,25 @@ async function runOneTwin(
   if (fresh === undefined)
     throw misuse(`setup sent no request in the ${step.role} twin: it creates the fresh state`)
   setupValue = setup.value
-  const before = await one('before', opts.before)
-  const arms = await twinArmsOf(deps, opts, step, phase, one)
-  const after = await one('after', opts.after)
+  const { readbacks } = opts
+  const marked = readbacks.kind === 'script' ? await one('before', readbacks.before) : null
+  // The host's `before` readback goes out inside the probe phase, ahead of its first arm: never one of its arms.
+  const probePhase = async (fn: ScriptCallback) => {
+    const { recorded } = await phase(fn)
+    const hostRead = bracket?.before()?.exchangeId
+    return { recorded: recorded.filter(e => e.exchangeId !== hostRead) }
+  }
+  const arms = await twinArmsOf(deps, opts, step, probePhase, one)
+  const before = marked ?? bracket?.before() ?? null
+  if (before === null)
+    throw misuse(
+      `the ${step.role} twin has no before readback: fire the race with kovo.sync([...])`,
+    )
+  const readAfter = (): Promise<RecordedProveExchange> =>
+    readbacks.kind === 'script' ? one('after', readbacks.after) : bracket!.readAfter(arms.arms[0]!)
+  const after = await readAfter()
   // A race twin re-reads its after surface once more: the settled tail a lagging replica or async commit must match.
-  const afterConfirm = opts.kind === 'race' ? await one('after', opts.after) : null
+  const afterConfirm = opts.kind === 'race' ? await readAfter() : null
   deps.bind({
     freshState: fresh.exchangeId,
     beforeRead: before.exchangeId,

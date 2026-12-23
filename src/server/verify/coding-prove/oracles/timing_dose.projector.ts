@@ -4,7 +4,8 @@
  * so every field is sealed host custody. Settled by the untouched kernel and returned verbatim (no KIS codec
  * captures this family yet). Data only.
  */
-import { evaluateTimingDose, type TimingDoseInput } from '../../../kernel/oracles/timing-dose.ts'
+import { evaluateTimingDose } from '../../../kernel/index.ts'
+import type { TimingDoseInput } from '../../../kernel/oracles/timing-dose.ts'
 import { defineGraphProjector } from '../projector/exchange-id-projector.ts'
 
 export const projector = defineGraphProjector<'timing_dose', TimingDoseInput>({

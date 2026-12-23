@@ -1,31 +1,17 @@
 /**
- * C105 W0 / C104b Change 2: the prove host's isolated anonymous control of one recorded HTTP probe.
- *
- * - Body parity: on a write probe, an earlier same-operation anonymous exchange stands in for the host control only
- *   when it sent the exact body the host would replay (every host-minted secret blanked except `keepSecrets`, so the
- *   probe's mutation canary stays byte-equal); a script's anon call of the same op with another body is no control.
- * - Isolation: the control rides the round's ephemeral `control` jar (credential-free; its anti-forgery pair warmed
- *   before the window by `acquireSurfaceCsrfPreWindow`, or right before the control by `acquireSurfaceCsrfForControl`
- *   when a `read` round's unsafe probe was bound outside `kovo.diff`), never the round's anonymous script jar. A
- *   warm-up that armed no pair leaves that jar to its collected cookies: the control rides the round's untouched
- *   `unarmed` jar instead (`anonControlJarOf`, resolved per send by the host dispatch).
- * - Credential-free redirect closure: a `3xx` control whose single attested `Location L` stays in scope is closed on a
- *   fresh `closure` jar: `GET L` (only the cookies `L` sets ride on), then the control request again. The kernel judges
- *   the recorded reprobe like any anonymous control: a substantive `2xx` is no denial (a consent / locale wall vetoes
- *   the boundary), a `401` / `403` or a leak-free bounce is one.
- * - Server-error anchor read: an unsafe control the target answered `500` (a crash may precede any auth check) is
- *   followed by the anonymous `GET` of the round owner's (`principal_b`) read anchor (`ownerReadAnchorOf`), with that
- *   read's own non-credential headers, on the same `control` jar; the kernel judges it like any anonymous exchange.
- * - Write-canary leaf swap (P1-1): a write probe's own mutation canary `M` (the plan's kept `mutationCanary` mint) is
- *   never echoed. The host mints a distinct same-shape value `V !== M` (`synthesizeChainDecoy`, registered as a round
- *   mint) and swaps exactly that one leaf (the one occurrence of `M` across target, headers and body; zero or several
- *   occurrences, or no mintable `V`, send no control: the kernel judges the missing control fail closed). The paired
- *   owner readback is the one existing post-probe arm (`after_read_replay`, sent after this control), so `V` there is
- *   a live anonymous write and `M` an inert one. Body parity never lets a script's `M`-bearing anon call stand in for
- *   the swapped post-probe control. Only a body that cannot address the object is swapped (none, or a JSON / form body
- *   whose one scalar leaf is `M`): any other body may carry the owner id, and the kernel's same-object parity
- *   (`sameConcreteObject`) then reads the control's body verbatim against the probe's, so the `M`-bearing control
- *   stays (GraphQL variables, tRPC input, Server Action arguments).
+ * The host's anonymous control of a recorded probe (`layer: verify`; the kernel judges the recorded exchange, no status
+ * here is a verdict). What the replay may carry: the write-canary leaf `M` is swapped for a distinct host mint `V`
+ * ({@link writeCanaryToSwap}, {@link mintWriteCanarySwap}), and another principal's anti-forgery carriers are dropped once
+ * the anonymous principal holds its own pair ({@link withoutForeignAntiForgery}). {@link runIsolatedAnonControl} sends it:
+ *   - body parity: a script's earlier anonymous call stands in only when it sent the exact body the host would replay, and
+ *     never for a post-probe control whose leaf is swapped;
+ *   - isolation: it rides the round's credential-free `control` jar, never the script's anonymous jar;
+ *   - redirect closure: a `3xx` with one attested in-scope `Location` is followed on a fresh `closure` jar and the control
+ *     re-requested, so a consent / locale wall reads as public and a login bounce as a denial;
+ *   - server-error anchor read: an unsafe control answered `500` is followed by an anonymous `GET` of the owner's read
+ *     anchor (a crash may precede any auth check);
+ *   - leaf swap: exactly one occurrence of `M` across target, headers and body becomes `V`; zero or several send no
+ *     control. A body that may carry the object id keeps `M`: the kernel's same-object parity reads it verbatim.
  */
 import {
   attestedCsrfDigestOf,
@@ -40,37 +26,31 @@ import { asRawCallerHeaders, type RawCallerHeaders } from '../../../core/http/he
 import { hasMediaType, headerCI } from '../../../core/http/header-read.ts'
 import { hasDuplicateJsonKey } from '../../../core/ports/recorded-exchange.ts'
 import { safeJsonParse } from '../../../core/ports/store-primitives.ts'
+import {
+  csrfSurfaceOutcomeOf,
+  acquireSurfaceCsrfForControl,
+  type CsrfSurfaceHop,
+} from '../auto-armer/csrf-surface.ts'
+import { type AnonControlPlan, anonControlPlacedFor } from '../prove-arm-plan.ts'
+import { synthesizeChainDecoy } from '../prove-chain-ablation.ts'
+import type { HopDial } from '../prove-fork-universe.ts'
+import { mintHandle } from '../prove-host-mints-nonauthz.ts'
+import type { RecordedProveExchange as RecordedRoundExchange } from '../prove-rejection-diagnostics.ts'
+import { type RoundState, blankSecretsExcept } from '../prove-round-state.ts'
 import { isReplaySafeReadMethod } from '../../../core/http/method-semantics.ts'
 import {
   csrfSurfaceStatus,
   type RoundEphemeralJarClass,
 } from '../../../boundary/transport/broker-jar-csrf-preflight.ts'
-import { anonControlPlacedFor, type AnonControlPlan } from '../prove-arm-plan.ts'
-import { synthesizeChainDecoy } from '../prove-chain-ablation.ts'
-import { mintHandle } from '../prove-host-mints-nonauthz.ts'
 import { probeAnonReplayHeaders } from '../prove-anon-replay-headers.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import { anonReplayBodyOf } from '../prove-pre-probe-arms.ts'
-import type { RecordedProveExchange as RecordedRoundExchange } from '../prove-rejection-diagnostics.ts'
-import { blankSecretsExcept, type RoundState } from '../prove-round-state.ts'
 import type { ProveHttpRequest } from '../prove-sandbox-api.ts'
-import { proveOperationKeyOf } from '../prove-tenant-choreography.ts'
 import { ProveHttpTransportError } from '../prove-transport-error.ts'
 import { replayProveWireBody } from '../prove-wire-body.ts'
 import { ownerReadAnchorOf } from '../support/prove-armer-helpers.ts'
-import type { HopDial } from '../prove-fork-universe.ts'
-import { attestedRedirectTarget } from './attested-redirect.ts'
-import {
-  acquireSurfaceCsrfForControl,
-  csrfSurfaceOutcomeOf,
-  type CsrfSurfaceHop,
-} from './csrf-surface.ts'
-
-/** The round's host control send of an anonymous request on one of its ephemeral jars (recorded on the round). */
-export type AnonControlSend = (
-  req: ProveHttpRequest,
-  jar: RoundEphemeralJarClass,
-) => Promise<RecordedRoundExchange>
+import { proveOperationKeyOf } from '../support/prove-exchange-custody-leaves.ts'
+import { attestedRedirectTarget } from '../auto-armer/attested-redirect.ts'
 
 /**
  * The write probe's own mutation canary `M` to swap (`none`: no leaf to swap; `body_addressed`: the body may carry an
@@ -111,6 +91,161 @@ function bodyCarriesOnly(probe: RecordedRoundExchange, m: string): boolean {
   }
   return true
 }
+
+/** `V`: a distinct same-shape value of `M`, registered as a round mint (blanked / scrubbed like every host mint). */
+export function mintWriteCanarySwap(
+  state: RoundState,
+  from: string,
+): { readonly from: string; readonly to: string } | null {
+  const to = synthesizeChainDecoy(from)
+  if (to === null || to === from) return null
+  const handle = mintHandle(to)
+  state.mints.set(handle, { handle, kind: 'mutationCanary', plaintext: to })
+  return { from, to }
+}
+
+/** The anti-forgery-bearing plane of an unsafe anonymous replay: its request headers and its text body. */
+export interface AntiForgeryReplayPlane {
+  readonly headers: RawCallerHeaders
+  readonly body: string | undefined
+}
+
+/**
+ * An unsafe replay's anti-forgery carriers are the persona's (foreign) ones. Once the round's control jar holds the
+ * anonymous principal's own pair, they are dropped so the broker binds that pair instead: the broker's anti-forgery
+ * request headers, and every header value, url-encoded form field or top-level JSON key whose value is broker-attested
+ * CSRF custody ({@link foreignCarrierOf}). No token name is ever classified. An unarmed jar keeps the replay plane as is
+ * (a session-less token may still validate, and an absent one is never a cleaner control: stripping it there turns a
+ * public write's `200` into a token `403` that would pass as a boundary, `tests/link5-flagless-prove-universal-intent.test.ts`).
+ * A settling round, flagless included, always warms that jar before an unsafe control. Shared by the post-probe
+ * isolated control and every pre-probe anonymous arm the host dispatches on the `control` jar
+ * (`prove-host-dispatch.ts`).
+ */
+export async function withoutForeignAntiForgery(
+  state: RoundState,
+  origin: string,
+  dial: HopDial,
+  plane: AntiForgeryReplayPlane,
+  count: (name: string) => void,
+): Promise<AntiForgeryReplayPlane> {
+  const surface = await csrfSurfaceOutcomeOf(state, origin, dial)
+  if (surface?.kind !== 'acquired') return plane
+  const foreign = foreignCarrierOf(state)
+  const kept = Object.entries(plane.headers).filter(
+    ([name, value]) =>
+      !CSRF_RESPONSE_HEADER_NAMES.includes(name.trim().toLowerCase()) && !foreign(value.trim()),
+  )
+  if (kept.length < Object.keys(plane.headers).length)
+    count('coding_prove.auto_armer.csrf_surface_foreign_carrier_stripped')
+  const body =
+    plane.body === undefined
+      ? undefined
+      : withoutForeignBodyCarriers(plane.headers, plane.body, foreign)
+  if (body !== plane.body) count('coding_prove.auto_armer.csrf_surface_foreign_body_field_stripped')
+  return { headers: asRawCallerHeaders(Object.fromEntries(kept)), body }
+}
+
+/** Whether `plane` carries anti-forgery custody of another principal ({@link foreignCarrierOf}), header or body. */
+export function presentsForeignAntiForgery(
+  state: RoundState,
+  plane: AntiForgeryReplayPlane,
+): boolean {
+  const foreign = foreignCarrierOf(state)
+  const inHeaders = Object.entries(plane.headers).some(
+    ([name, value]) =>
+      CSRF_RESPONSE_HEADER_NAMES.includes(name.trim().toLowerCase()) || foreign(value.trim()),
+  )
+  const { headers, body } = plane
+  return (
+    inHeaders || (body !== undefined && withoutForeignBodyCarriers(headers, body, foreign) !== body)
+  )
+}
+
+const CSRF_PLACEHOLDER_OPEN = '[redacted:csrf:'
+
+/**
+ * A value is broker-attested CSRF custody when it IS a custody placeholder (`attestedCsrfDigestOf`: a token the broker
+ * custodies, scrubbed), when a placeholder on the round's recorded exchanges attests its digest, or when the broker's own
+ * harvest extractors read it off a recorded response of the round (`extractCsrfFromBody`: the meta / hidden-input /
+ * JSON token and its form field; the anti-forgery response headers): a script that copied a rendered token into its
+ * write presents exactly such a value. Never a token-name match on the replay itself.
+ */
+function foreignCarrierOf(state: RoundState): (value: string) => boolean {
+  const digests = new Set<string>()
+  const harvested = new Set<string>()
+  for (const e of state.exchanges) {
+    const texts = [
+      e.responseBody,
+      e.requestBody ?? '',
+      ...Object.values(e.responseHeaders),
+      ...Object.values(e.requestHeaders),
+    ]
+    for (const text of texts) for (const d of attestedDigestsIn(text)) digests.add(d)
+    const token = extractCsrfFromBody(headerCI(e.responseHeaders, 'content-type'), e.responseBody)
+    for (const value of [token?.value, token?.formField?.value]) if (value) harvested.add(value)
+    for (const name of CSRF_RESPONSE_HEADER_NAMES) {
+      const value = headerCI(e.responseHeaders, name).trim()
+      if (value !== '') harvested.add(value)
+    }
+  }
+  return value =>
+    value !== '' &&
+    (harvested.has(value) ||
+      attestedCsrfDigestOf(value) !== null ||
+      digests.has(csrfTokenDigest(value)))
+}
+
+/** The digest of every custody placeholder embedded in `text`, in order. */
+function attestedDigestsIn(text: string): string[] {
+  const out: string[] = []
+  for (let at = text.indexOf(CSRF_PLACEHOLDER_OPEN); at >= 0;) {
+    const close = text.indexOf(']', at)
+    if (close < 0) break
+    const digest = attestedCsrfDigestOf(text.slice(at, close + 1))
+    if (digest !== null) out.push(digest)
+    at = text.indexOf(CSRF_PLACEHOLDER_OPEN, close + 1)
+  }
+  return out
+}
+
+/** `body` minus every url-encoded field / top-level JSON key whose value is `foreign` (else byte-identical). */
+function withoutForeignBodyCarriers(
+  headers: RawCallerHeaders,
+  body: string,
+  foreign: (value: string) => boolean,
+): string {
+  if (hasMediaType(headers, 'application/x-www-form-urlencoded'))
+    return withoutForeignFormFields(body, foreign)
+  if (hasMediaType(headers, 'application/json')) return withoutForeignJsonKeys(body, foreign)
+  return body
+}
+
+/** Raw `name=value` segments are dropped whole (every other byte verbatim); a malformed body is kept as is. */
+function withoutForeignFormFields(body: string, foreign: (value: string) => boolean): string {
+  if (parseDecodedFormUrlEncodedPlane(body).kind === 'malformed_percent_encoding') return body
+  const segments = body.split('&')
+  const kept = segments.filter(segment => {
+    const plane = parseDecodedFormUrlEncodedPlane(segment)
+    return plane.kind === 'malformed_percent_encoding' || !allDecodedValues(plane).some(foreign)
+  })
+  return kept.length === segments.length ? body : kept.join('&')
+}
+
+/** A JSON object body re-serialized without its foreign keys; repeated keys or non-objects are kept verbatim. */
+function withoutForeignJsonKeys(body: string, foreign: (value: string) => boolean): string {
+  if (hasDuplicateJsonKey(body)) return body
+  const parsed = safeJsonParse<unknown>(body, undefined)
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return body
+  const entries = Object.entries(parsed)
+  const kept = entries.filter(([, v]) => typeof v !== 'string' || !foreign(v))
+  return kept.length === entries.length ? body : JSON.stringify(Object.fromEntries(kept))
+}
+
+/** The round's host control send of an anonymous request on one of its ephemeral jars (recorded on the round). */
+export type AnonControlSend = (
+  req: ProveHttpRequest,
+  jar: RoundEphemeralJarClass,
+) => Promise<RecordedRoundExchange>
 
 const occurrencesOf = (text: string, needle: string): number =>
   needle === '' ? 0 : text.split(needle).length - 1
@@ -254,18 +389,6 @@ function controlWarmHopOf(probe: RecordedRoundExchange): Omit<CsrfSurfaceHop, 'd
   }
 }
 
-/** `V`: a distinct same-shape value of `M`, registered as a round mint (blanked / scrubbed like every host mint). */
-function mintWriteCanarySwap(
-  state: RoundState,
-  from: string,
-): { readonly from: string; readonly to: string } | null {
-  const to = synthesizeChainDecoy(from)
-  if (to === null || to === from) return null
-  const handle = mintHandle(to)
-  state.mints.set(handle, { handle, kind: 'mutationCanary', plaintext: to })
-  return { from, to }
-}
-
 /**
  * The anonymous `GET` of the round owner's read anchor after an unsafe control's `500` (see the module doc). Exactly
  * one counter: `server_error_anchor_read.sent`, `.unarmed.<reason>` (no single owner `beforeRead`), or the shared
@@ -291,143 +414,6 @@ async function sendServerErrorAnchorRead(
   }
   const sent = await sendCounted(core, () => send(req, 'control'))
   if (sent !== null) core.onCounter?.(`${counter}.sent`)
-}
-
-/** The anti-forgery-bearing plane of an unsafe anonymous replay: its request headers and its text body. */
-export interface AntiForgeryReplayPlane {
-  readonly headers: RawCallerHeaders
-  readonly body: string | undefined
-}
-
-/**
- * An unsafe replay's anti-forgery carriers are the persona's (foreign) ones. Once the round's control jar holds the
- * anonymous principal's own pair, they are dropped so the broker binds that pair instead: the broker's anti-forgery
- * request headers, and every header value, url-encoded form field or top-level JSON key whose value is broker-attested
- * CSRF custody ({@link foreignCarrierOf}). No token name is ever classified. An unarmed jar keeps the replay plane as is
- * (a session-less token may still validate, and an absent one is never a cleaner control: stripping it there turns a
- * public write's `200` into a token `403` that would pass as a boundary, `tests/link5-flagless-prove-universal-intent.test.ts`).
- * A settling round, flagless included, always warms that jar before an unsafe control. Shared by the post-probe
- * isolated control and every pre-probe anonymous arm the host dispatches on the `control` jar
- * (`prove-host-dispatch.ts`).
- */
-export async function withoutForeignAntiForgery(
-  state: RoundState,
-  origin: string,
-  dial: HopDial,
-  plane: AntiForgeryReplayPlane,
-  count: (name: string) => void,
-): Promise<AntiForgeryReplayPlane> {
-  const surface = await csrfSurfaceOutcomeOf(state, origin, dial)
-  if (surface?.kind !== 'acquired') return plane
-  const foreign = foreignCarrierOf(state)
-  const kept = Object.entries(plane.headers).filter(
-    ([name, value]) =>
-      !CSRF_RESPONSE_HEADER_NAMES.includes(name.trim().toLowerCase()) && !foreign(value.trim()),
-  )
-  if (kept.length < Object.keys(plane.headers).length)
-    count('coding_prove.auto_armer.csrf_surface_foreign_carrier_stripped')
-  const body =
-    plane.body === undefined
-      ? undefined
-      : withoutForeignBodyCarriers(plane.headers, plane.body, foreign)
-  if (body !== plane.body) count('coding_prove.auto_armer.csrf_surface_foreign_body_field_stripped')
-  return { headers: asRawCallerHeaders(Object.fromEntries(kept)), body }
-}
-
-/** Whether `plane` carries anti-forgery custody of another principal ({@link foreignCarrierOf}), header or body. */
-export function presentsForeignAntiForgery(
-  state: RoundState,
-  plane: AntiForgeryReplayPlane,
-): boolean {
-  const foreign = foreignCarrierOf(state)
-  const inHeaders = Object.entries(plane.headers).some(
-    ([name, value]) =>
-      CSRF_RESPONSE_HEADER_NAMES.includes(name.trim().toLowerCase()) || foreign(value.trim()),
-  )
-  const { headers, body } = plane
-  return (
-    inHeaders || (body !== undefined && withoutForeignBodyCarriers(headers, body, foreign) !== body)
-  )
-}
-
-const CSRF_PLACEHOLDER_OPEN = '[redacted:csrf:'
-
-/**
- * A value is broker-attested CSRF custody when it IS a custody placeholder (`attestedCsrfDigestOf`: a token the broker
- * custodies, scrubbed), when a placeholder on the round's recorded exchanges attests its digest, or when the broker's own
- * harvest extractors read it off a recorded response of the round (`extractCsrfFromBody`: the meta / hidden-input /
- * JSON token and its form field; the anti-forgery response headers): a script that copied a rendered token into its
- * write presents exactly such a value. Never a token-name match on the replay itself.
- */
-function foreignCarrierOf(state: RoundState): (value: string) => boolean {
-  const digests = new Set<string>()
-  const harvested = new Set<string>()
-  for (const e of state.exchanges) {
-    const texts = [
-      e.responseBody,
-      e.requestBody ?? '',
-      ...Object.values(e.responseHeaders),
-      ...Object.values(e.requestHeaders),
-    ]
-    for (const text of texts) for (const d of attestedDigestsIn(text)) digests.add(d)
-    const token = extractCsrfFromBody(headerCI(e.responseHeaders, 'content-type'), e.responseBody)
-    for (const value of [token?.value, token?.formField?.value]) if (value) harvested.add(value)
-    for (const name of CSRF_RESPONSE_HEADER_NAMES) {
-      const value = headerCI(e.responseHeaders, name).trim()
-      if (value !== '') harvested.add(value)
-    }
-  }
-  return value =>
-    value !== '' &&
-    (harvested.has(value) ||
-      attestedCsrfDigestOf(value) !== null ||
-      digests.has(csrfTokenDigest(value)))
-}
-
-/** The digest of every custody placeholder embedded in `text`, in order. */
-function attestedDigestsIn(text: string): string[] {
-  const out: string[] = []
-  for (let at = text.indexOf(CSRF_PLACEHOLDER_OPEN); at >= 0;) {
-    const close = text.indexOf(']', at)
-    if (close < 0) break
-    const digest = attestedCsrfDigestOf(text.slice(at, close + 1))
-    if (digest !== null) out.push(digest)
-    at = text.indexOf(CSRF_PLACEHOLDER_OPEN, close + 1)
-  }
-  return out
-}
-
-/** `body` minus every url-encoded field / top-level JSON key whose value is `foreign` (else byte-identical). */
-function withoutForeignBodyCarriers(
-  headers: RawCallerHeaders,
-  body: string,
-  foreign: (value: string) => boolean,
-): string {
-  if (hasMediaType(headers, 'application/x-www-form-urlencoded'))
-    return withoutForeignFormFields(body, foreign)
-  if (hasMediaType(headers, 'application/json')) return withoutForeignJsonKeys(body, foreign)
-  return body
-}
-
-/** Raw `name=value` segments are dropped whole (every other byte verbatim); a malformed body is kept as is. */
-function withoutForeignFormFields(body: string, foreign: (value: string) => boolean): string {
-  if (parseDecodedFormUrlEncodedPlane(body).kind === 'malformed_percent_encoding') return body
-  const segments = body.split('&')
-  const kept = segments.filter(segment => {
-    const plane = parseDecodedFormUrlEncodedPlane(segment)
-    return plane.kind === 'malformed_percent_encoding' || !allDecodedValues(plane).some(foreign)
-  })
-  return kept.length === segments.length ? body : kept.join('&')
-}
-
-/** A JSON object body re-serialized without its foreign keys; repeated keys or non-objects are kept verbatim. */
-function withoutForeignJsonKeys(body: string, foreign: (value: string) => boolean): string {
-  if (hasDuplicateJsonKey(body)) return body
-  const parsed = safeJsonParse<unknown>(body, undefined)
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return body
-  const entries = Object.entries(parsed)
-  const kept = entries.filter(([, v]) => typeof v !== 'string' || !foreign(v))
-  return kept.length === entries.length ? body : JSON.stringify(Object.fromEntries(kept))
 }
 
 /** A host control send: a failure is counted, never silent; settlement judges a missing control. */

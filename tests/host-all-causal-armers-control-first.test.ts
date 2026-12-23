@@ -17,7 +17,7 @@ import { withPeerSelfSuccess } from './helpers/peer-forgery-plane.ts'
 import {
   armForeignTenantPeerControl,
   type ForeignPeerReplayPort,
-} from '../src/server/verify/coding-prove/prove-causal-arm-broker.ts'
+} from '../src/server/verify/coding-prove/tactics/third-tenant-control.tactic.ts'
 import {
   armCausalTenancyDelta,
   evaluateCausalProofWithKis,

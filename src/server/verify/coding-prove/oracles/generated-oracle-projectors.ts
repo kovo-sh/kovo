@@ -81,3 +81,6 @@ const ORACLE_PROJECTORS = {
 
 /** The auto-discovered projectors `sdk-minimal-surface.ts` settles a `kovo.prove` round through. */
 export const GENERATED_ORACLE_PROJECTORS = Object.freeze(ORACLE_PROJECTORS)
+
+/** Every oracle family a projector settles (derived from the discovered files, never hand-edited). */
+export type OracleFamily = keyof typeof GENERATED_ORACLE_PROJECTORS

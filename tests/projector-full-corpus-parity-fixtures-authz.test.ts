@@ -18,20 +18,20 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { HostDeltaMint } from '../src/server/kernel/causal/delta-witness.ts'
 import type { CodecPath } from '../src/server/kernel/causal/entity-binding.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
-import type {
-  CausalProofRequest,
-  ResourceScopedRbacInput,
-  SelfRoleGrantInput,
+import {
+  evaluateTenancyHandleSquat,
+  type CausalProofRequest,
+  type ResourceScopedRbacInput,
+  type SelfRoleGrantInput,
 } from '../src/server/kernel/index.ts'
 import type {
   HostCanaryMintRecord,
   TenancyCanaryExchange,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import {
-  evaluateTenancyHandleSquat,
-  type PreRegistrationInput,
-  type SequentialPredictionInput,
-  type TenancyHandleSquatInput,
+import type {
+  PreRegistrationInput,
+  SequentialPredictionInput,
+  TenancyHandleSquatInput,
 } from '../src/server/kernel/oracles/tenancy-handle-squat.ts'
 import type {
   TerminalOraclePointerRef,

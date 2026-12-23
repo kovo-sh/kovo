@@ -29,11 +29,8 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundCredentialCustody } from './prove-round-credential-custody.ts'
 import type { RoundState } from './prove-round-state.ts'
 import type { SecondaryFkSettlementPlan } from './prove-secondary-fk-settlement.ts'
-import {
-  bindOwnerCanary,
-  hostMintLedgerOf,
-  type ProveCanaryMint,
-} from './prove-tenant-choreography.ts'
+import { bindOwnerCanary } from './support/owner-canary-binding.ts'
+import { hostMintLedgerOf, type ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts'
 
 /** EP-PROBE-ISO E5: a tenancy round kernel view bound for one settlement (`run-graph.ts` seam edge). */
 export const ROUND_VIEW_PROJECTED = 'ep_probe_iso.round_view.projected'

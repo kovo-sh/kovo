@@ -6,7 +6,7 @@
  * `missing_attacker_baseline_control`: the host's adopt-GET fallback (`adoptGetFallbackBinding`) read "the create body
  * never echoed the id" as "the create returned no bindable id" and shadowed the bound seed mint with a read-mode
  * baseline id, which the kernel only confirms beside an attacker collection baseline. The universal fix lives in the
- * prove host (`src/server/verify/coding-prove/prove-tenant-choreography.ts`): a custodied created `Location` naming the
+ * prove host (`src/server/verify/coding-prove/support/owner-canary-binding.ts`): a custodied created `Location` naming the
  * id counts as the create carrying it, so the seed mint keeps the baseline. This suite pins seed `08144ba0d6c0d439`
  * over the real seam pool -> broker -> prove host -> untouched kernel: every vuln twin confirms and every clean twin
  * stays rejected (0 clean-twin FP).

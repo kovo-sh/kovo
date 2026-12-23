@@ -168,6 +168,11 @@ export function assertKisParity(
   assert.equal(result.kind, 'kis', `${label}: settled a direct verdict, not a KIS`)
   assert.ok(result.kind === 'kis')
   assert.equal(kisBytes(result.snapshot), kisBytes(reference), `${label}: KIS bytes differ`)
+  assert.equal(
+    result.verdict.confirmed,
+    reference.verdict.confirmed,
+    `${label}: relayed verdict differs`,
+  )
   return result.snapshot
 }
 

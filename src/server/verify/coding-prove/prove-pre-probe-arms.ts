@@ -40,7 +40,7 @@ import { scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { rbacRunScopedDeps } from './prove-authz-peer-retarget.ts'
 import { memberAliveProbeOf } from './prove-rbac-alive-send.ts'
-import { brokerPreProbeRoleRestriction } from './prove-rbac-arm-broker.ts'
+import { brokerPreProbeRoleRestriction } from './tactics/role-dominance.tactic.ts'
 import {
   brokerPreProbeFieldMaskReads,
   lacksRoleDenial,

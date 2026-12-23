@@ -9,6 +9,7 @@ import {
   captureSyncArm,
   kovoUserApi,
   kovoUsersApi,
+  readBeforeFirstArm,
   runKovoSync,
 } from './prove-actor-surface.ts'
 import {
@@ -108,6 +109,7 @@ import {
 import { crossSiteHostNow } from '../../boundary/browser/cross-site-wire-recorder.ts'
 import { roundMintApi } from './prove-host-mints.ts'
 import { createProveLogsApi } from './prove-logs.ts'
+import { divertRaceProbe } from './prove-race-probe.ts'
 import {
   bindDiffPageResponse,
   kovoDiffApi,
@@ -116,11 +118,6 @@ import {
 } from './prove-diff.ts'
 import { resolveBindSetup } from './prove-bind-setup.ts'
 import { kovoProveApi } from './prove-prove-api.ts'
-import {
-  kovoProveSlotApi,
-  kovoSolveBaselineApi,
-  type SlotSolverDeps,
-} from './prove-slot-and-baseline-solver.ts'
 import { protocolStateDiffAfterControl } from './oracles/protocol-state.settle.ts'
 import { crossSiteDiffResponseView, kovoCrossSiteApi } from './prove-cross-site.ts'
 import { canonicalCrossSitePortOf } from './prove-fork-cross-site.ts'
@@ -381,6 +378,7 @@ export function openRoundSandbox(
     return callGate(async () => {
       const call = normalizeScoped(...args)
       assertNoPostSyncSerialTwin(state, call)
+      await readBeforeFirstArm(state, call)
       const on = cleanup ? (afterEachRound ??= postVerdictSubRound(state)) : state
       // 3A: a captured cross-site callback token may ride this anonymous dispatch as `Authorization: Bearer`.
       offerCrossSiteTokensBeforeDispatch(core, input.oracle, state, on, call.persona, call.req.url)
@@ -434,7 +432,8 @@ export function openRoundSandbox(
   const sync = function sync(thunks: unknown) {
     const framed = frameAt(captureScriptCall(sync, scriptFile, 'kovo.sync'))
     const cleanup = inAfterEachCleanup()
-    return callGate(() => {
+    return callGate(async () => {
+      divertRaceProbe()
       // An `afterEach` barrier rides the post-verdict sub-round (never the settled transcript), like `kovo.http`.
       const on = cleanup ? (afterEachRound ??= postVerdictSubRound(state)) : state
       return runKovoSync(thunks, {
@@ -601,19 +600,16 @@ export function openRoundSandbox(
     diff: diffDeps,
     exchanges: () => state.exchanges,
     record: call => state.proveCalls.push(call),
-    twins: { ...choreography, core, state, bind: bindRound },
+    twins: {
+      ...choreography,
+      core,
+      state,
+      bind: bindRound,
+      read: (persona, url) => dispatchExchange(sendCore, state, persona, { method: 'GET', url }),
+    },
   })
   const bind = (raw: unknown) =>
     bindRound(resolveBindSetup(raw, state.exchanges, diffDeps.isOwnerCanary))
-  const slotDeps: SlotSolverDeps = {
-    http,
-    exchanges: () => state.exchanges,
-    scrub,
-    mint,
-    bind,
-    prove,
-    onCounter: core.onCounter,
-  }
   const kovoApi = Object.freeze({
     round,
     args: Object.freeze({ ...(input.args ?? {}) }),
@@ -631,8 +627,6 @@ export function openRoundSandbox(
     user: kovoUserApi(users, reservedIds, name => core.onCounter?.(name)),
     diff: kovoDiffApi(diffDeps),
     prove,
-    solveBaseline: kovoSolveBaselineApi(slotDeps),
-    proveSlot: kovoProveSlotApi(slotDeps),
     crossSite: kovoCrossSiteApi({
       ...choreography,
       port: canonicalCrossSitePortOf(core, state),

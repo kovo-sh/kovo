@@ -4,6 +4,8 @@
  * hands every evaluation (confirmed AND rejected) to the run's KIS tap. Pure projection of recorded host facts: no
  * dispatch, no binding decisions (those stay in the settlement choreography).
  */
+import { GENERATED_ORACLE_PROJECTORS } from './oracles/generated-oracle-projectors.ts'
+import { liveInputOf, slotFactsOf } from './projector/live-slot-facts.ts'
 import type { HostCanaryMintRecord, TenancyCanaryInput } from '../../kernel/index.ts'
 import type { HostTenancySettlementInput } from '../../kernel/oracles/tenancy-canary.ts'
 import type { HostTenantProvisioning } from '../../kernel/support/tenancy-grant-provenance.ts'
@@ -39,7 +41,7 @@ import {
   hostMintLedgerOf,
   type ProveCanaryMint,
   type OwnerBaselineBinding,
-} from './prove-tenant-choreography.ts'
+} from './support/prove-exchange-custody-leaves.ts'
 
 /** The settlement's bound round facts (every member required: an absent fact is an explicit `undefined` / `null`). */
 export interface TenancyKernelRoundFacts {
@@ -242,14 +244,52 @@ export function evaluateTenancyCanaryWithKis(core: ProveHostCore, settled: Ledge
   const persona = settled.probeExchange.actorPersona ?? ''
   const runGrantCustody = runGrantIsolationCustodyOf(evidenceFactLog(core.evidence), persona)
   noteRunGrantIsolationCustody(runGrantCustody, (n, d) => core.onCounter?.(n, d))
+  const {
+    victimSetupExchange,
+    attackerBaselineExchange,
+    beforeReadExchange,
+    probeExchange,
+    afterReadExchange,
+    controlExchanges,
+    anonExchanges,
+    priorRunGrants,
+    transcript = [],
+    victimCanary,
+    mutationCanary,
+    ...sealed
+  } = settled
+  const placed = {
+    victimSetupExchange,
+    attackerBaselineExchange,
+    beforeReadExchange,
+    probeExchange,
+    afterReadExchange,
+    controlExchanges,
+    anonExchanges,
+    priorRunGrants,
+  }
+  const { tenancy_canary: projector } = GENERATED_ORACLE_PROJECTORS
   // The host's fresh-tenant premise, sealed tenant hierarchy and custody pair override any input key (never script-
   // or wire-borne).
-  const input: HostTenancySettlementInput = {
-    ...settled,
+  const attested = {
     freshTenantAttestation: HOST_TENANTS_UNATTESTED,
     tenantHierarchy: tenantHierarchyOf(core),
     runGrantCustody,
   }
+  const assembled = projector.assemble({
+    facts: slotFactsOf(projector.intentKeys, placed, transcript),
+    custody: {
+      ...sealed,
+      ...attested,
+      canaryClaims: { kind: 'bound', victimCanary, ...(mutationCanary ? { mutationCanary } : {}) },
+    },
+    anonControls: { kind: 'explicit' },
+  })
+  const input: HostTenancySettlementInput = {
+    ...liveInputOf(projector.family, assembled),
+    ...attested,
+  }
+  core.onCounter?.('coding_prove.projector.pure_settled.tenancy_canary')
   const verdict = core.kernel.evaluateTenancyCanary(input)
   if (core.kernelSnapshots.kind === 'bound')
     core.kernelSnapshots.onTenancyCanaryEvaluated(

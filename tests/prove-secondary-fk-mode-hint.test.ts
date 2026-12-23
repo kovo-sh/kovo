@@ -10,7 +10,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { after, describe, it } from 'node:test'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { strayMutationCanaryNote } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
+import { strayMutationCanaryNote } from '../src/server/verify/coding-prove/support/owner-canary-binding.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
 after(async () => {

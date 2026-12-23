@@ -122,6 +122,7 @@ export function admittedCandidates(v: Variant): readonly string[] {
       settleSeries: [],
       // No `kovo.prove({ twins })` call and no burst: the twin-routed candidates stay out of a replayed fixture.
       twinKind: 'none',
+      serialFirstRace: false,
       burstReleases: 0,
     }
     for (const [oracle, canSettle] of Object.entries(GENERATED_ROUTE_CAN_SETTLE))

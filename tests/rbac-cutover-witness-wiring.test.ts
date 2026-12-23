@@ -33,7 +33,7 @@ import {
   type RecordedProveExchange,
   withTenantPersonaHint,
 } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { selectOwnerReadbacks } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
+import { selectOwnerReadbacks } from '../src/server/verify/coding-prove/support/settlement-probe.ts'
 import {
   NO_SMALL_DOMAIN_K6,
   NO_WIRE_AUTH_CUSTODY,

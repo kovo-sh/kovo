@@ -51,7 +51,7 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { canonicalPersonaId } from './persona-aliases.ts'
 import type { CausalArm, CounterSink } from './prove-arm-plan.ts'
 import { runArmSandwich, type ArmDispatch } from './prove-arm-sandwich.ts'
-import { derivePersonaTenancy } from './prove-causal-arm-broker.ts'
+import { derivePersonaTenancy } from './support/prove-exchange-custody-leaves.ts'
 import { peerControlArm } from './prove-control-first-arms.ts'
 import { scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import {

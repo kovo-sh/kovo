@@ -13,7 +13,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
-import { adoptedOwnerBinding } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
+import { adoptedOwnerBinding } from '../src/server/verify/coding-prove/support/owner-canary-binding.ts'
 
 const ORIGIN = 'http://app.test'
 const TENANTS: Readonly<Record<string, string>> = { org_a: 'tenant-a', org_b: 'tenant-b' }

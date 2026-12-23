@@ -23,7 +23,7 @@ import { norm } from '../inline/live-tenancy-baseline-helpers.ts'
 import { toAuthenticatedPersona } from './persona-aliases.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { isHttp2xx, isTenantAttributedActor } from './prove-request-targets.ts'
-import type { ProveCanaryMint } from './prove-tenant-choreography.ts'
+import type { ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts'
 
 /** The `{ table, pk }` of the one DB row a lab `DbPlant` inserted a marker into (host custody, never the model). */
 export interface PlantedRowRef {

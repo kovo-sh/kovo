@@ -25,6 +25,7 @@ import {
   renderProveSdkDocs,
 } from './prove-sdk-docs.ts'
 import { KOVO_AUTH_JAR_DECLARATIONS } from './prove-auth-jar-transition.ts'
+import { KOVO_CORE_MEMBERS } from './sdk-prove-spec.ts'
 
 const docComment = (lines: readonly string[], indent = ''): string =>
   [
@@ -107,6 +108,8 @@ export function renderKovoSdkDts(): string {
       `  kovo-run ${renderKovoRunArgs()} <<'EOF' ... EOF`,
       'A script calling `kovo.prove(...)` is a proof (two fresh isolated rounds, no flag needed); `--oracle <o>`',
       '(o = `KovoOracleName`, `--mode` = `KovoProveMode`) names one oracle family; any other script explores once.',
+      'Write a proof as `kovo.prove({ setup, probe })` over `user.fetch`; `kovo.bind`, `kovo.diff` and `kovo.http` serve',
+      'the oracle modes whose example names them.',
       'Runnable proof scripts per OWASP Top 10 class / oracle: /kovo-sdk/examples/index.md.',
     ]),
     'export {}',
@@ -196,6 +199,7 @@ export function renderSlimKovoSdkDts(): string {
     `/// <reference path="${FULL_DTS_FROM_SHARED}" />`,
     docComment([
       'Kovo proof-script SDK index (generated at run start; read-only): the `kovo.*` members with their exact types.',
+      `Core (with \`user.fetch\` / \`user.newPage()\`): ${KOVO_CORE_MEMBERS.join(', ')}; the rest serve the oracles that name them.`,
       'Full declarations (every `Kovo*` type, `kovo.mint` overloads, member docs): /kovo-sdk/kovo.d.ts.',
       `Topic docs (/kovo-shared/${PROVE_SDK_DOCS_DIRNAME}/): ${docs.join(', ')}.`,
       `Oracle contracts: /kovo-sdk/${KOVO_SDK_ORACLE_DOCS_DIR}/<oracle>.md. Run every script with ONE command:`,

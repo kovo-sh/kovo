@@ -53,7 +53,7 @@ import {
   runPlantedReadRow,
   type PlantedMatrixCellStatus,
 } from './prove-planted-matrix.ts'
-import type { MissingOwnerCanaryCode } from './prove-tenant-choreography.ts'
+import type { MissingOwnerCanaryCode } from './prove-missing-owner-diagnostic.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
 import { parentCollectionOf } from './prove-request-targets.ts'

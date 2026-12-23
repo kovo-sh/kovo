@@ -3,7 +3,7 @@
  *
  * The engine-neutral Script API core (`CODING_SWARM_PROOF_API_PREAMBLE`) stays a small static pointer into the host
  * catalogs, never a hand-copied SDK: it fits the ~500-token budget, carries no hand-written skeleton scripts, lists
- * exactly the `SDK_SURFACE_SPEC` members, points at the generated SDK docs, names no verdict tool, and keeps the
+ * exactly the core `kovo.*` members, points at the generated SDK docs, names no verdict tool, and keeps the
  * no-module-syntax and source-to-live guidance. The bash schema carries the command grammar.
  * The documented read / write / RBAC recipes are executed, not pattern-matched: each is cut verbatim from the rendered
  * core and proved on a real 127.0.0.1 app (real broker, prove host and kernel), with clean twins that never confirm.
@@ -27,6 +27,10 @@ import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts
 import { describeOracles } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { compileProveScript } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
+import {
+  KOVO_CHANNEL_MEMBERS,
+  KOVO_CORE_MEMBERS,
+} from '../src/server/verify/coding-prove/sdk-prove-spec.ts'
 import { SDK_SURFACE_SPEC } from '../src/server/verify/coding-prove/sdk-surface-spec.ts'
 import {
   createSeamScanRuntimeOnHost,
@@ -39,10 +43,13 @@ describe('proof API preamble contract: a static pointer into the host catalogs',
     assert.doesNotMatch(CORE, /Skeleton|Template -|const c = kovo\.mint/)
   })
 
-  test('the member line lists exactly the SDK_SURFACE_SPEC kovo.* members', () => {
+  test('the member line lists exactly the core kovo.* members, each a live SDK_SURFACE_SPEC member', () => {
     const line = /^- kovo members: (.+)$/m.exec(CORE)
     assert.ok(line, 'member line present')
-    assert.deepEqual(line[1]!.split(' '), Object.keys(SDK_SURFACE_SPEC.members))
+    assert.deepEqual(line[1]!.split(' '), [...KOVO_CORE_MEMBERS])
+    for (const m of [...KOVO_CORE_MEMBERS, ...KOVO_CHANNEL_MEMBERS])
+      assert.ok(Object.hasOwn(SDK_SURFACE_SPEC.members, m), m)
+    for (const m of KOVO_CHANNEL_MEMBERS) assert.match(CORE, new RegExp(`logs: .*\\b${m}\\b`), m)
   })
 
   test('the bash discovery line (not the core) points at the generated SDK docs, which carry route notes and mint kinds', () => {
@@ -77,7 +84,7 @@ describe('proof API preamble contract: a static pointer into the host catalogs',
     assert.match(CORE, /^Proofs: mark the ONE probe once with ONE call/m)
     assert.match(
       CORE,
-      /await kovo\.prove\(\{ probe, control\?, observe\?, setup\?, before\?, after\?, witness\? \}\)/,
+      /await kovo\.prove\(\{ setup\?, probe, observe\?, control\?, witness\?, twins\? \}\)/,
     )
     assert.doesNotMatch(CORE, /kovo\.(?:diff|bind)\b/)
     // The user lookup idiom (never a kovo.personas.<id> map) and the anonymous user.
@@ -144,12 +151,9 @@ function recipeBetween(from: string, to: string): string {
   return CORE.slice(start + from.length, end)
 }
 const RECIPES = {
-  read: recipeBetween(
-    'host order control < before < probe <\n  after).\n',
-    '  Cross-tenant write (',
-  ),
+  read: recipeBetween('(the owner plants a victimCanary):\n', '  Cross-tenant write ('),
   write: recipeBetween('observe reads it back):\n', '  Vertical RBAC ('),
-  rbac: recipeBetween('reads its own profile first):\n', '  Races / skipped steps'),
+  rbac: recipeBetween('reads its own profile first):\n', '  Races: '),
 } as const
 
 const PERSONAS = {

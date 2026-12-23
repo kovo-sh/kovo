@@ -57,8 +57,8 @@ import type {
   PlantedCrossTenantSmallDomainRequest,
 } from '../../kernel/causal/adapters/intra-tenant-causal-sealer.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
-import { derivePersonaTenancy } from './prove-causal-arm-broker.ts'
-import type { ThirdTenantControlPlan } from './prove-cross-tenant-control-planner.ts'
+import { derivePersonaTenancy } from './support/prove-exchange-custody-leaves.ts'
+import type { ThirdTenantControlPlan } from './support/cross-tenant-controls.ts'
 import {
   selectMultiLeafJsonTarget,
   type CommandCalibrationOracle,

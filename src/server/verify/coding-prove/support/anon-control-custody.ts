@@ -14,7 +14,7 @@
 import { asRawCallerHeaders } from '../../../core/http/header-planes.ts'
 import { canonicalMethod, isReplaySafeReadMethod } from '../../../core/http/method-semantics.ts'
 import { isAnonExchange } from '../../../kernel/support/tenant-identity.ts'
-import { presentsForeignAntiForgery, writeCanaryToSwap } from '../auto-armer/anon-control.ts'
+import { presentsForeignAntiForgery, writeCanaryToSwap } from '../tactics/anon-control.tactic.ts'
 import { acquireSurfaceCsrfForControl } from '../auto-armer/csrf-surface.ts'
 import type { AnonControlCall } from '../auto-armer/plan.ts'
 import { ANONYMOUS_PERSONA } from '../persona-aliases.ts'

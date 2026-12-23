@@ -13,8 +13,8 @@ export const projector = defineGraphProjector<'header_contract', HeaderContractI
   inputs: { mode: 'required', canaryOrigin: 'required' },
   pointers: {},
   sdkAliases: {},
-  settle: (input, _kernel, meta) => ({
-    kind: 'kis',
-    snapshot: captureHeaderContractSnapshot(input, evaluateHeaderContract(input), meta),
-  }),
+  settle: (input, _kernel, meta) => {
+    const verdict = evaluateHeaderContract(input)
+    return { kind: 'kis', snapshot: captureHeaderContractSnapshot(input, verdict, meta), verdict }
+  },
 })

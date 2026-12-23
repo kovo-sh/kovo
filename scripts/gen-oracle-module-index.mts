@@ -17,8 +17,7 @@
  *   - `oracles/generated-oracle-projectors.ts`: `GENERATED_ORACLE_PROJECTORS`, every DJBLH universal fact projector
  *     `oracles/<family>.projector.ts` keyed by family (sorted); `sdk-minimal-surface.ts` settles `kovo.prove` through it,
  *   - and, for this checkout only (never under another `--root`), `projector/generated-kovo-minimal.d.ts`: the
- *     8-member minimal `kovo.d.ts` rendered by `sdk-minimal-surface.ts` from the freshly indexed projectors'
- *     kernel-generated intent keys (loaded only once the projector index is fresh, so a stale index never breaks its
+ *     7-member minimal `kovo.d.ts` rendered by `sdk-minimal-surface.ts` (loaded only once the projector index is fresh, so a stale index never breaks its
  *     own regeneration). `--check` and `checkGeneratedIndex` (the zero-contention kind contract) gate all four.
  * A new oracle is one new route row (+ its settlement) plus a regen; no settlement table or hub is hand-edited, so
  * parallel oracle lanes never contend (the merge train regenerates the outputs on a conflict).
@@ -514,6 +513,9 @@ export function renderProjectorsIndex({ projectors }: DiscoveredOracleIndex): st
     '',
     '/** The auto-discovered projectors `sdk-minimal-surface.ts` settles a `kovo.prove` round through. */',
     'export const GENERATED_ORACLE_PROJECTORS = Object.freeze(ORACLE_PROJECTORS)',
+    '',
+    '/** Every oracle family a projector settles (derived from the discovered files, never hand-edited). */',
+    'export type OracleFamily = keyof typeof GENERATED_ORACLE_PROJECTORS',
     '',
   ].join('\n')
 }
