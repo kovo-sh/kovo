@@ -4,10 +4,10 @@
  * `observational_quotient` window (`sixArmWindow`) and judged by the untouched kernel adapter
  * (`settleQueryDifferentialRound`) through the non-authz custody dispatcher. A first-order round the kernel rejects
  * whose recorded true / false stores were each followed by one identical handle-free read (`recordedTrigger`) is
- * re-judged as a two-step `store -> trigger` round: the host mints K fresh pairs, draws a uniformly random balanced
- * polarity schedule only after every pre-window exchange committed, and sends two baselines plus the K pairs in that
- * order, with the trigger read right after every store (`storedRandomizedWindow`). The script's own return value is
- * never consulted.
+ * re-judged as a two-step `store -> trigger` round: the host mints K fresh pairs, draws each pair's orientation (true
+ * first or false first) by CSPRNG only after every pre-window exchange committed, and sends two baselines plus the K
+ * pairs ADJACENTLY in pair order, with the trigger read right after every store (`storedRandomizedWindow`). The
+ * script's own return value is never consulted.
  */
 import { randomInt } from 'node:crypto'
 import type { OrderEpochId } from '../../core/ports/kernel-host-ports.ts'
@@ -250,36 +250,30 @@ function recordedTrigger(
 }
 
 /**
- * One uniform draw from `S_K` (`STORED_SCHEDULE_PAIR_FLOOR`): the tail `(T, F, T)` or `(F, T, F)` with probability 1/2
- * each (both classes hold `C(2K - 3, K - 2)` sequences), the remaining `K` / `K` polarities shuffled uniformly
- * (Fisher-Yates over `crypto.randomInt`), redrawn on the two global alternations (probability `2^-32.08`).
+ * One draw from `O_K` (`STORED_SCHEDULE_PAIR_FLOOR`, Space 2): `k` i.i.d. orientation bits over `crypto.randomInt`
+ * (`o_j`: pair `j` sends its true store first, `TF`, else `FT`), redrawn while either orientation holds fewer than
+ * `floor(k / 4)` pairs or `o` globally alternates (99.918% acceptance at `k = 34`), expanded to the flat injected
+ * polarities: pair `j` at steps `(2j, 2j + 1)`.
  */
-function drawStoredSchedule(k: number): readonly StoredPolarity[] {
+export function drawStoredSchedule(k: number = STORED_SCHEDULE_PAIR_FLOOR): readonly StoredPolarity[] {
   for (;;) {
-    const tail: StoredPolarity[] =
-      randomInt(2) === 0 ? ['true', 'false', 'true'] : ['false', 'true', 'false']
-    const count = (p: StoredPolarity) => k - tail.filter(x => x === p).length
-    const lead: StoredPolarity[] = [
-      ...Array.from({ length: count('true') }, () => 'true' as const),
-      ...Array.from({ length: count('false') }, () => 'false' as const),
-    ]
-    for (let j = lead.length - 1; j > 0; j -= 1) {
-      const r = randomInt(j + 1)
-      ;[lead[j], lead[r]] = [lead[r]!, lead[j]!]
-    }
-    const schedule = [...lead, ...tail]
-    if (schedule.some((x, j) => j > 0 && x === schedule[j - 1])) return schedule
+    const o = Array.from({ length: k }, () => randomInt(2) === 0)
+    const tf = o.filter(Boolean).length
+    if (Math.min(tf, k - tf) < Math.floor(k / 4)) continue
+    if (!o.some((x, j) => j > 0 && x === o[j - 1])) continue
+    return o.flatMap((x): StoredPolarity[] => (x ? ['true', 'false'] : ['false', 'true']))
   }
 }
 
 /**
- * A2 / A5#4 (R3-05 P0 9fe8c1d82c): the host-randomized two-step window. The host mints K = 19 fresh pairs with
- * pairwise-disjoint canary words (`mintDisjointFreshPairs`), then, only after every pre-window exchange committed,
- * draws the polarity schedule (`drawStoredSchedule`) and sends `base_1`, `base_2` (the baseline verbatim) and the 2K
- * injected stores in schedule order (pair `k` = the `k`-th true and the `k`-th false), the recorded trigger read
- * re-sent verbatim right after every store: `2 + 2K` store -> trigger steps, 80 exchanges, one strict chain on the
- * round counter. A clean twin reading a store late can never know the schedule it must match. Refuses
- * `operand_not_host_fresh` when the settled arms carry no host mint record; transport failures throw.
+ * A2 / A5#4 (R3-05 P0s 9fe8c1d82c, 8284a04b73): the host-randomized two-step window. The host mints K = 34 fresh
+ * pairs with pairwise-disjoint canary words (`mintDisjointFreshPairs`), then, only after every pre-window exchange
+ * committed, draws the orientation vector (`drawStoredSchedule`) and sends `base_1`, `base_2` (the baseline verbatim)
+ * and pair `j`'s two stores at steps `(2j, 2j + 1)` in orientation `o_j`, the recorded trigger read re-sent verbatim
+ * right after every store: `2 + 2K` store -> trigger steps, 140 exchanges, one strict chain on the round counter. The
+ * pairing is fixed and public, so a clean twin that learns it from the operands' shared words still never learns the
+ * orientations it must match. Refuses `operand_not_host_fresh` when the settled arms carry no host mint record;
+ * transport failures throw.
  */
 async function storedRandomizedWindow(
   ctx: QueryDiffReplayContext,
@@ -302,10 +296,9 @@ async function storedRandomizedWindow(
   }
   const base_1 = await step(baselineEx, [])
   const base_2 = await step(baselineEx, [])
-  const next: Record<StoredPolarity, number> = { true: 0, false: 0 }
   const injected: StoredInjectedStep<RecordedRoundExchange>[] = []
-  for (const polarity of polarities) {
-    const pair = pairs[next[polarity]++]!
+  for (const [i, polarity] of polarities.entries()) {
+    const pair = pairs[Math.floor(i / 2)]!
     const sent =
       polarity === 'true' ? await step(ctx.trueEx, pair.t) : await step(ctx.falseEx, pair.f)
     injected.push({ polarity, ...sent })
@@ -363,7 +356,8 @@ function sealSixArmRound(
 
 /**
  * Seals one host-randomized stored schedule: every store and trigger (`exchangeSealer`), the host's
- * `scheduleCustody`, and pair `k`'s canary from the mint record its `k`-th true and false stores carry.
+ * `scheduleCustody`, and pair `k`'s canary from the mint record its adjacent stores `injected[2k]` /
+ * `injected[2k + 1]` carry (the true one first to `roundCanaryOf`).
  */
 function sealStoredRound(
   core: ProveHostCore,
@@ -376,17 +370,20 @@ function sealStoredRound(
     store: seal(x.store),
     trigger: seal(x.trigger),
   })
-  const stores = (p: StoredPolarity) => s.injected.filter(x => x.polarity === p).map(x => x.store)
-  const [trues, falses] = [stores('true'), stores('false')]
+  const pairs = Array.from(
+    { length: Math.floor(s.injected.length / 2) },
+    (_, k) => [s.injected[2 * k]!, s.injected[2 * k + 1]!] as const,
+  )
   return {
     vulnClass,
     order: 'store_then_trigger',
     scheduleCustody: s.scheduleCustody,
     baselines: [step(s.baselines[0]), step(s.baselines[1])],
     injected: s.injected.map(x => ({ polarity: x.polarity, ...step(x) })),
-    pairCanaries: trues.map((t, k) => {
-      const f = falses[k]
-      return f === undefined ? MODEL_SUPPLIED : roundCanaryOf(state, t, f)
+    pairCanaries: pairs.map(([a, b]) => {
+      if (a.polarity === b.polarity) return MODEL_SUPPLIED
+      const [t, f] = a.polarity === 'true' ? [a, b] : [b, a]
+      return roundCanaryOf(state, t.store, f.store)
     }),
   }
 }
