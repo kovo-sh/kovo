@@ -596,6 +596,7 @@ async function replayOne(step, plan, exec, env, startLlm) {
     return fail('replay_llm_start_failed', String(error?.message ?? error))
   }
   try {
+    for (const s of ['', '-wal', '-shm']) rmSync(`${step.fallbackDb}${s}`, { force: true }) // reused --out-dir
     const r = await exec(step.argv[0], step.argv.slice(1), execOpts)
     if (r.timedOut) return fail('scan_timeout', r.stderr)
     if (r.code !== 0) return fail(`scan_exit_${Number(r.code) || 1}`, r.stderr)
