@@ -9,6 +9,7 @@ import { MAX_JSON_PARSE_CHARS as REGISTERED_JSON_PARSE_CHARS } from '../src/serv
 import * as framing from '../src/server/core/http/flight-framing.ts'
 import * as headerRead from '../src/server/core/http/header-read.ts'
 import * as nextFlight from '../src/server/core/http/next-flight.ts'
+import * as requestCredentials from '../src/server/kernel/support/request-credentials.ts'
 import {
   DENIAL_CODES,
   MAX_JSON_PARSE_CHARS,
@@ -367,6 +368,24 @@ describe('neutral header reads + Flight framing split', () => {
       assert.equal(headerRead.isVolatileTransportHeader(h), true, h)
     for (const h of ['host', 'cookie', 'authorization', 'x-tenant-id', 'next-action'])
       assert.equal(headerRead.isVolatileTransportHeader(h), false, h)
+  })
+
+  test('pmr-dbfe3479d8e8: the kernel reads the same volatile predicate; content negotiation stays request identity', () => {
+    // One implementation: the kernel export IS the core header-read binding, never a second set.
+    assert.equal(requestCredentials.isVolatileTransportHeader, headerRead.isVolatileTransportHeader)
+    // Content negotiation is a different request to the kernel's same-request identity checks: never volatile ...
+    for (const h of ['content-type', 'accept', 'accept-language']) {
+      assert.equal(headerRead.isVolatileTransportHeader(h), false, h)
+      assert.equal(headerRead.isContentNegotiationHeader(h), true, h)
+    }
+    // ... while the Server Action differential-existence check still skips it on top of the volatile set.
+    const base = { 'Next-Action': 'a'.repeat(40), cookie: 's=1' }
+    for (const h of ['content-type', 'accept', 'accept-language'])
+      assert.equal(
+        nextFlight.hasNextActionRequestDifferential('/a', base, '/a', { ...base, [h]: 'x' }),
+        false,
+        h,
+      )
   })
 })
 

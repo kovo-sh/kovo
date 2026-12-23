@@ -16,9 +16,8 @@
 import {
   isNonCredentialShapingHeader,
   isPrincipalCredentialHeader,
-  TRACE_CORRELATION_REQUEST_HEADERS,
-  TRANSPORT_FRAMING_REQUEST_HEADERS,
 } from '../../core/http/credential-headers.ts'
+import { isVolatileTransportHeader } from '../../core/http/header-read.ts'
 import type {
   WireBindingHmac,
   WireCredentialProvenance,
@@ -46,16 +45,8 @@ const HEADER_TOKEN_RE = /^[!#$%&'*+.^_`|~0-9a-z-]+$/
  */
 const KERNEL_CRED_FLOOR: ReadonlySet<string> = new Set(['api-key', 'private-token', 'x-token'])
 
-const VOLATILE_REQ_HDRS: ReadonlySet<string> = new Set([
-  ...TRACE_CORRELATION_REQUEST_HEADERS,
-  'x-kovo-trace-id',
-  'date',
-  ...TRANSPORT_FRAMING_REQUEST_HEADERS,
-  'user-agent',
-])
-
-/** Host-added volatile transport / trace header (lowercase wire name): never custody, never request identity. */
-export const isVolatileTransportHeader = (lower: string): boolean => VOLATILE_REQ_HDRS.has(lower)
+/** Host-added volatile transport / trace header (lowercase wire name): the one `core/http/header-read.ts` binding. */
+export { isVolatileTransportHeader }
 
 /** Header names that can never carry a principal credential: request-shaping or volatile transport (lowercase wire name). */
 const isKnownNonCredentialHeader = (lower: string): boolean =>
@@ -259,7 +250,7 @@ export function nonCredHeadersMatch(a: HeaderPlane, b: HeaderPlane): boolean {
     const out = new Map<string, string>()
     for (const [k, v] of Object.entries(ex.requestHeaders)) {
       const lk = k.trim().toLowerCase()
-      if (!lk || isAuth(lk) || VOLATILE_REQ_HDRS.has(lk)) continue
+      if (!lk || isAuth(lk) || isVolatileTransportHeader(lk)) continue
       out.set(lk, v.trim())
     }
     return out

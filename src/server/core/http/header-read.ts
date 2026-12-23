@@ -37,23 +37,38 @@ export const TRACE_CORRELATION_REQUEST_HEADERS: readonly string[] = Object.freez
 ])
 
 /**
- * Volatile per-exchange request headers the client stack or host rewrites on every send (trace / correlation ids,
- * transport framing, `date`, the user-agent string and content negotiation): never request identity, so a
- * control-vs-terminal differential on them alone is no differential. `host` is deliberately excluded (a different
- * target authority is a real differential). Lowercased wire names.
+ * The one volatile-transport request-header vocabulary (core codecs and the kernel's `request-credentials.ts` read this
+ * binding): headers the client stack or host rewrites on every send (trace / correlation ids, transport framing, `date`,
+ * the user-agent string). Never request identity, so a control-vs-terminal differential on them alone is no
+ * differential. Content negotiation (`isContentNegotiationHeader`) is deliberately NOT volatile: the kernel's
+ * same-request identity checks read a different `content-type` / `accept` as a different request. `host` is excluded
+ * too (a different target authority is a real differential). Lowercased wire names.
  */
 // @syntactic-regex: wire-grammar
 export const VOLATILE_TRANSPORT_REQUEST_HEADERS: ReadonlySet<string> = new Set([
   ...TRACE_CORRELATION_REQUEST_HEADERS,
   'x-kovo-trace-id',
-  ...TRANSPORT_FRAMING_REQUEST_HEADERS,
   'date',
+  ...TRANSPORT_FRAMING_REQUEST_HEADERS,
   'user-agent',
-  'content-type',
-  'accept',
-  'accept-language',
 ])
 
 /** True when `lower` (trimmed lowercase wire name) is a volatile transport / trace request header. */
 export const isVolatileTransportHeader = (lower: string): boolean =>
   VOLATILE_TRANSPORT_REQUEST_HEADERS.has(lower)
+
+/**
+ * RFC 9110 §12.5 / §8.3 content-negotiation and representation-format request headers. Request identity for the kernel
+ * (never volatile), but never a principal or target differential on their own: a differential-existence check (the
+ * Server Action control-vs-terminal differential) skips them on top of the volatile set. Lowercased wire names.
+ */
+// @syntactic-regex: wire-grammar
+const CONTENT_NEGOTIATION_REQUEST_HEADERS: ReadonlySet<string> = new Set([
+  'content-type',
+  'accept',
+  'accept-language',
+])
+
+/** True when `lower` (trimmed lowercase wire name) is a content-negotiation / representation-format request header. */
+export const isContentNegotiationHeader = (lower: string): boolean =>
+  CONTENT_NEGOTIATION_REQUEST_HEADERS.has(lower)
