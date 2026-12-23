@@ -63,7 +63,9 @@ function hydrate(finBody: string) {
 }
 
 const evalOut = (out: Record<string, unknown>) =>
-  evaluateLegacyEquationConservation(out as unknown as Parameters<typeof evaluateLegacyEquationConservation>[0])
+  evaluateLegacyEquationConservation(
+    out as unknown as Parameters<typeof evaluateLegacyEquationConservation>[0],
+  )
 
 const APPLIED = '"applied":{"code":"SAVE10","discount_amount":10,"min_order_amount":50}'
 

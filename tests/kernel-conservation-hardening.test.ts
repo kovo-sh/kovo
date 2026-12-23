@@ -24,10 +24,13 @@ import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 import { brandWitnessed, type UniversalImpactPin } from './helpers/parity-universal-impact-pin.ts'
 
 const CORPUS = join(import.meta.dirname, 'parity', 'corpus')
-const corpus = <T>(id: string): T => JSON.parse(readFileSync(join(CORPUS, `${id}.json`), 'utf8')) as T
+const corpus = <T>(id: string): T =>
+  JSON.parse(readFileSync(join(CORPUS, `${id}.json`), 'utf8')) as T
 
 type Json = Record<string, unknown>
-const CONS = corpus<{ side: string; c23Pins: UniversalImpactPin[] }>('r305-concurrency-conservation-fp')
+const CONS = corpus<{ side: string; c23Pins: UniversalImpactPin[] }>(
+  'r305-concurrency-conservation-fp',
+)
 const MIXED = corpus<{
   side: string
   c13Pins: { id: string; side: 'tp' | 'fp'; expectedRejectedBy?: string; input: Json }[]
@@ -66,7 +69,11 @@ describe('R305-CW-CRITICAL corpus pins (@kernel)', () => {
     assert.ok(CONS.c23Pins.some(p => p.side === 'tp'))
     for (const p of CONS.c23Pins) {
       const v = evaluateUniversalImpact(brandWitnessed(p.request) as never)
-      assert.deepEqual([v.confirmed, v.rejectedBy], [p.expected.confirmed, p.expected.rejectedBy], p.id)
+      assert.deepEqual(
+        [v.confirmed, v.rejectedBy],
+        [p.expected.confirmed, p.expected.rejectedBy],
+        p.id,
+      )
     }
   })
   it('mixed_op_race: every FP pin rejects with its code and the raw-wire twin confirms', () => {
@@ -93,7 +100,10 @@ describe('economic_conservation settled tail read (Trap A1, @kernel)', () => {
   })
   it('a tail read under another persona never confirms the after read', () => {
     const i = liveJson()
-    Object.assign(twin(i, 'concurrentBurst').afterConfirm, { principal: 'seller', credentialFingerprint: 'fp-seller' })
+    Object.assign(twin(i, 'concurrentBurst').afterConfirm, {
+      principal: 'seller',
+      credentialFingerprint: 'fp-seller',
+    })
     rejects(i, 'after_read_unsettled')
   })
   it('a tail read that closes after the other twin opens interleaves the windows', () => {
@@ -108,7 +118,10 @@ describe('economic_conservation sealed quiet window (Trap A2, @kernel)', () => {
     confirms(uncited(liveJson(), {}))
   })
   it('an uncited read with a query inside a window intrudes', () => {
-    rejects(uncited(liveJson(), { path: '/api/wallet?claim=1' }), 'intervening_mutations_not_excluded')
+    rejects(
+      uncited(liveJson(), { path: '/api/wallet?claim=1' }),
+      'intervening_mutations_not_excluded',
+    )
   })
   it('an uncited write wholly outside both windows is quiet', () => {
     const write = { method: 'POST', path: '/api/wallet/deposit', requestBody: '{"amount":10}' }
@@ -119,7 +132,11 @@ describe('economic_conservation sealed quiet window (Trap A2, @kernel)', () => {
     rejects(uncited(liveJson(), write, [17, 30]), 'intervening_mutations_not_excluded')
   })
   it('an unstamped uncited write is never placed outside a stamped window', () => {
-    const i = uncited(liveJson(), { method: 'POST', path: '/api/wallet/deposit', requestBody: '{}' })
+    const i = uncited(liveJson(), {
+      method: 'POST',
+      path: '/api/wallet/deposit',
+      requestBody: '{}',
+    })
     const x = (i.transcript as Arm[]).at(-1)! as Json
     delete x.sentOrder
     delete x.doneOrder
@@ -151,7 +168,10 @@ describe('economic_conservation measured burst overlap (@kernel)', () => {
 
 describe('economic_conservation live KIS capsule (@kernel)', () => {
   it('captures and replays transcript + settled tail reads to the live verdict', () => {
-    for (const id of ['live-overlapping-burst-settled-lost-update', 'live-lagging-replica-after-confirm-diverges']) {
+    for (const id of [
+      'live-overlapping-burst-settled-lost-update',
+      'live-lagging-replica-after-confirm-diverges',
+    ]) {
       const pin = CONS.c23Pins.find(p => p.id === id)!
       const input = brandWitnessed(pin.request.input) as LiveEconomicConservationInput
       const verdict = evaluateUniversalImpact({ oracle: 'economic_conservation', input })
@@ -159,26 +179,49 @@ describe('economic_conservation live KIS capsule (@kernel)', () => {
       const parsed = parseKernelInputSnapshot(JSON.stringify(snap))
       assert.notEqual(parsed, null, id)
       const replayed = evaluateSnapshot(parsed!)
-      assert.deepEqual([replayed?.confirmed, replayed?.reasonCode], [verdict.confirmed, verdict.rejectedBy], id)
+      assert.deepEqual(
+        [replayed?.confirmed, replayed?.reasonCode],
+        [verdict.confirmed, verdict.rejectedBy],
+        id,
+      )
     }
   })
 })
 
 describe('mixed_op_race uncited witness writer (Trap A4, @kernel)', () => {
   const tp = () => clone(MIXED.c13Pins.find(p => p.side === 'tp')!.input)
-  const run = (input: Json) => evaluateProtocolStateOracle({ oracle: 'mixed_op_race', input } as never)
+  const run = (input: Json) =>
+    evaluateProtocolStateOracle({ oracle: 'mixed_op_race', input } as never)
   it('an uncited GET carrying no witness value is not a writer', () => {
     const i = tp()
     const rp1 = (i.transcript as Json[]).find(x => x.exchangeId === 'rp1')!
-    const get = { ...rp1, exchangeId: 'x-get', seq: 9, method: 'GET', startedAtMs: 2300, endedAtMs: 2310 }
-    ;(i.transcript as Json[]).push({ ...get, pathAndQuery: '/api/v1/vouchers/validate', requestJson: undefined })
+    const get = {
+      ...rp1,
+      exchangeId: 'x-get',
+      seq: 9,
+      method: 'GET',
+      startedAtMs: 2300,
+      endedAtMs: 2310,
+    }
+    ;(i.transcript as Json[]).push({
+      ...get,
+      pathAndQuery: '/api/v1/vouchers/validate',
+      requestJson: undefined,
+    })
     const v = run(i)
     assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
   })
   it('an uncited HEAD carrying a forged artifact is a writer', () => {
     const i = tp()
     const rp1 = (i.transcript as Json[]).find(x => x.exchangeId === 'rp1')!
-    const head = { ...rp1, exchangeId: 'x-head', seq: 9, method: 'HEAD', startedAtMs: 2300, endedAtMs: 2310 }
+    const head = {
+      ...rp1,
+      exchangeId: 'x-head',
+      seq: 9,
+      method: 'HEAD',
+      startedAtMs: 2300,
+      endedAtMs: 2310,
+    }
     ;(i.transcript as Json[]).push({
       ...head,
       pathAndQuery: '/api/v1/vouchers/validate?token=vt-forged-0a1b2c3d4e',

@@ -297,7 +297,10 @@ test('state_delta_and_conservation (host-hydrated): $Q selector + serial-control
   assert.equal(verdict.satisfied, true, verdict.reason)
   assert.equal(verdict.primitive, 'state_delta_and_conservation')
   // Without a host-signed control pair there is no ceiling -> fail closed (no worker ceiling accepted)
-  const noCtl = evaluateLegacyEquationConservation(hydrateV8OracleInput('economic_conservation', { ...raw, controlBaselineReadback: undefined, controlFinalReadback: undefined }, idx, SIG) as never)
+  const noCtlRaw = { ...raw, controlBaselineReadback: undefined, controlFinalReadback: undefined }
+  const noCtl = evaluateLegacyEquationConservation(
+    hydrateV8OracleInput('economic_conservation', noCtlRaw, idx, SIG) as never,
+  )
   assert.equal(noCtl.satisfied, false)
   assert.equal(noCtl.reason, 'missing_authorized_delta_or_benign_control')
   // Probe-arm "control" readbacks cannot calibrate the ceiling

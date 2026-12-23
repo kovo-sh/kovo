@@ -315,8 +315,7 @@ export function scenarioCapsuleParses(v: Readonly<Record<string, unknown>>): boo
     return (
       isTwin(i.serialTwin) &&
       isTwin(i.concurrentBurst) &&
-      (i.transcript === undefined ||
-        (Array.isArray(i.transcript) && i.transcript.every(isWireArm)))
+      (i.transcript === undefined || (Array.isArray(i.transcript) && i.transcript.every(isWireArm)))
     )
   return (
     Array.isArray(i.transcript) &&

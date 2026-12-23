@@ -251,7 +251,7 @@ const FORGED_EPOCH: TimelineEpoch = Object.freeze({ id: 'protocol-state-forged-c
  * protocol-state arm (raw wire bodies win over pre-parsed records); the race view orders arms and carries no bodies.
  */
 function sealedBodyRefusal(ex: H.ProtocolExchange): boolean {
-  const s = sealAlone(ex)
+  const s = soloArmView(ex)
   if (s === null) return false
   const { view, ref } = s
   const sealed = foldSealedOutcome(view, ref)
@@ -272,7 +272,7 @@ function sealedBodyRefusal(ex: H.ProtocolExchange): boolean {
 }
 
 /** One exchange sealed on its own as a protocol-state arm (`null` = unsealable: fail closed). */
-function sealAlone(
+function soloArmView(
   ex: H.ProtocolExchange,
 ): { readonly view: EvidenceView; readonly ref: AttestedExchangeRef } | null {
   let view: EvidenceView
@@ -291,12 +291,12 @@ function sealAlone(
   return 'kind' in ref ? null : { view, ref }
 }
 
+type SoloArm = NonNullable<ReturnType<typeof soloArmView>>
 /**
  * D6: the sealed raw-wire response JSON of one exchange (`json: undefined` = a recorded non-JSON or empty body);
  * `null` when unobserved (unsealable, cut, lossy, or a repeated JSON key). Never the host's pre-parsed `responseJson`.
  */
-function sealedResponseJson(ex: H.ProtocolExchange): { readonly json: unknown } | null {
-  const s = sealAlone(ex)
+function responseJsonIn(s: SoloArm | null): { readonly json: unknown } | null {
   if (s === null) return null
   const raw = s.view.rawBodyText(s.ref, 'response')
   if ('kind' in raw) return raw.suffix === 'envelope_absent' ? { json: undefined } : null
@@ -305,17 +305,18 @@ function sealedResponseJson(ex: H.ProtocolExchange): { readonly json: unknown } 
   const json = s.view.responseJson(s.ref)
   return { json: 'kind' in json ? undefined : s.view.read(json) }
 }
+const sealedResponseJson = (ex: H.ProtocolExchange) => responseJsonIn(soloArmView(ex))
 
 /**
  * D6 credit-side sealed acceptance: the sealed raw-wire fold is a whole `ok` (no partial multiplexed data beside an
  * error) and the sealed response JSON carries no structured failure envelope; an unsealed fold never credits.
  */
 function sealedAccepted(ex: H.ProtocolExchange): boolean {
-  const s = sealAlone(ex)
+  const s = soloArmView(ex)
   if (s === null) return false
   const o = foldSealedOutcome(s.view, s.ref)
   if (o.kind !== 'ok' || o.payload === 'partial') return false
-  const r = sealedResponseJson(ex)
+  const r = responseJsonIn(s)
   return r !== null && !H.isStructuredFailure(r.json)
 }
 
@@ -446,9 +447,12 @@ function armEffects(
     if (v.length < MIN_WITNESS_CHARS) return 'weak_canary'
     // D6: the mint is credited only from the sealed raw-wire response, never the pre-parsed record.
     const minted = sealedResponseJson(a.exchange)
-    if (minted === null || H.leafPathsEqual(minted.json, v).length === 0) return 'artifact_not_minted'
+    if (minted === null || H.leafPathsEqual(minted.json, v).length === 0)
+      return 'artifact_not_minted'
     // Minted by THIS arm: a value another (non-citing) arm's response also lists is pre-existing state, not a mint.
-    const elsewhere = all.some(o => H.cleanStr(o.witnessValue) !== v && responseLists(o.exchange, v))
+    const elsewhere = all.some(
+      o => H.cleanStr(o.witnessValue) !== v && responseLists(o.exchange, v),
+    )
     if (elsewhere) return 'artifact_not_minted'
     if (carriedByArm(v)) return 'artifact_echoed'
     if (forged.some(f => H.cleanStr(f.forgedArtifact) === v)) return 'forged_artifact_issued'

@@ -333,10 +333,13 @@ const orderIn = (c: ConservationCustody, a: WitnessedWireExchange, b: WitnessedW
 /** `a` surely completed before `b` was sent (`Before`): unsealed, mixed-stamped or malformed arms never order. */
 const precedesIn = (c: ConservationCustody, a: WitnessedWireExchange, b: WitnessedWireExchange) =>
   orderIn(c, a, b).ok
-/** Host stamps prove `a` and `b` in flight together: sealed `concurrent` (`s_a < e_b && s_b < e_a`), never `unordered`. */
+/**
+ * Host stamps prove `a` and `b` in flight together (`s_a < e_b && s_b < e_a`): the sealed `Before(a, b)` obligation is
+ * UNSAT with relation `concurrent` (an unsealed, `unordered` or one-sided-stamp pair never overlaps).
+ */
 const overlapsIn = (c: ConservationCustody, a: WitnessedWireExchange, b: WitnessedWireExchange) => {
-  const [ra, rb] = [c.ref(a), c.ref(b)]
-  return ra !== null && rb !== null && c.view.order(ra, rb) === 'concurrent'
+  const r = orderIn(c, a, b)
+  return !r.ok && r.cause.kind === 'not_before' && r.cause.relation === 'concurrent'
 }
 /** Any host event-order stamp on the arm (a malformed or one-sided stamp still counts: the seal never orders it). */
 const isStamped = (x: WitnessedWireExchange): boolean =>
