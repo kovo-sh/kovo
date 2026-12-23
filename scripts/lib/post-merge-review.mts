@@ -8,17 +8,16 @@
  * `<state>/merge-logs/post-merge-review-<id>.log`). The child escapes the consumer's systemd unit cgroup (a
  * consumer restart would otherwise kill it) via its own `systemd-run --user --scope` unit `kovo-pmr-<id>` in the
  * dispatcher's worker slice (worker-memcap config + probe); without a usable user systemd it is a plain detached
- * spawn. A child killed anyway is ledgered `review_orphaned` by the next ledger reader (recordOrphanedReviews). The child reviews `<pre-batch base>..<landed head>` in its own
- * pooled worktree (post-merge-review-worktree-pool.mts) with the trusted scripts/opus-diff-review.mjs, attributes
- * each finding to the landed branch(es) via merge-batch-blame (git blame + hunk overlap), and appends the outcome to the ledger. The reviewer's PATH is the
- * standing consumer unit's (reviewer-spawn.mts `consumerUnitEnv`), never the PATH of whoever landed or replayed
- * the range. The R3-05 kernel review lane
- * stays a hard PRE-merge gate (scripts/check-kernel-review.ts); it is not this module.
+ * spawn. A child killed anyway is ledgered `review_orphaned` by the next ledger reader (recordOrphanedReviews).
+ * The child reviews `<pre-batch base>..<landed head>` in its own pooled worktree (post-merge-review-worktree-pool.mts)
+ * with the trusted scripts/opus-diff-review.mjs, attributes each finding to the landed branch(es) via merge-batch-blame
+ * (git blame + hunk overlap), and appends the outcome to the ledger. The reviewer's PATH is the standing consumer
+ * unit's (reviewer-spawn.mts `consumerUnitEnv`), never the PATH of whoever landed or replayed the range. A settled
+ * verdict then starts one detached, isolated claude-opus-5-6 shadow review (opus56-shadow-review.mts).
  *
  * Ledger records + folding live in scripts/lib/post-merge-review-ledger.mts (`<state>/post-merge-reviews.jsonl`).
  * Every new open P0 prints `POST_MERGE_P0 id=<id> branch=<b> file=<f>:<line>` to the review log and appends the
- * same line to `<state>/merge-logs/post-merge-p0.log` for the merge-ops monitor. P1 findings keep flowing to
- * review-queue.json through opus-diff-review.mjs `--queue-file`.
+ * same line to `<state>/merge-logs/post-merge-p0.log` for the merge-ops monitor. P1s flow to review-queue.json.
  *
  * AUTH_MISSING: the review child is always spawned; scripts/opus-diff-review.mjs routes the reviewer onto an
  * authenticated remote pool node or local claude, and fails closed (`DEGRADED_ASYNC` + `authMissing`, exit 77) only
@@ -81,6 +80,7 @@ import {
   spawnScopedReviewChild,
 } from './post-merge-review-spawn.mts'
 import { DRIVER_KILL_GRACE_MS, consumerUnitEnv, runReviewDriver } from './reviewer-spawn.mts'
+import { startPmrShadow } from './opus56-shadow-review.mts'
 
 interface OpusReviewLib {
   REVIEW_MODEL: string
@@ -305,8 +305,7 @@ function attribute(range: ReviewRange, findings: readonly Finding[]) {
  * Review one landed range and ledger the outcome. Never throws for review failures: a crash, timeout, or
  * degraded/unparsable review is a `review_error` record. Every terminal row goes through the one serialized writer
  * (post-merge-review-writer.mts) as this child's own attempt: once a newer attempt owns the id (the orphan scan
- * restarted it), this child appends nothing and logs one POST_MERGE_REVIEW_DROPPED line. Returns the records it
- * appended.
+ * restarted it), this child appends nothing and logs one POST_MERGE_REVIEW_DROPPED line. Returns the rows appended.
  */
 export async function runPostMergeReview(
   range: ReviewRange,
@@ -774,8 +773,9 @@ async function main(argv: string[]): Promise<number> {
       }, DRIVER_KILL_GRACE_MS + SIGNAL_EXIT_GRACE_MS).unref()
     })
   }
-  await runPostMergeReview(range, { signal: abort.signal })
+  const { records } = await runPostMergeReview(range, { signal: abort.signal })
   settled = true
+  if (!abort.signal.aborted) startPmrShadow(range, records, opus.REVIEW_MODEL)
   return abort.signal.aborted ? 143 : 0
 }
 
