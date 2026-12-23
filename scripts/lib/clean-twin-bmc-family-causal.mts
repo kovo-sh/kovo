@@ -423,7 +423,9 @@ function crossReadTwin(
       undecided('the actor already read the object: a share made before the run fits')
     )
   if (grantsNamingActor(uncited, low, probe, plant).length > 0)
-    return undecided("the owner's grant names the actor and may have taken effect after its refusal")
+    return undecided(
+      "the owner's grant names the actor and may have taken effect after its refusal",
+    )
   return uncited.some(ex => sameActor(ex, probe) && is2xx(ex) && between(ex, low, probe))
     ? undecided('the actor was served the object again before the plant could be judged')
     : TRUE_POSITIVE
