@@ -30,6 +30,8 @@ const HOST_TACTICS = [
   'NeedFreshRebracket',
   'NeedSecondMetamorphicPair',
   'NeedFreshPersistenceRead',
+  'NeedUnauthPrivateWitness',
+  'NeedSiblingGuardWitness',
 ] as const satisfies readonly DischargerTactic[]
 
 type Unsat = NonNullable<RoundExecutionResult['obligationUnsat']>
@@ -200,18 +202,30 @@ test('the production table binds a broker by gate and persona pairing', () => {
     thirdTenantControl: idle,
     secondMetamorphicPair: idle,
     freshPersistenceRead: idle,
+    unauthPrivateWitness: idle,
+    siblingGuard: idle,
   }
   const boundOf = (p: AutoArmerPlan) => {
     const table = settlementTacticTableOf(brokers, p)
     return HOST_TACTICS.filter(t => table[t].kind === 'broker')
   }
   const armed = { kind: 'armed', modes: ['m'] } as const
-  const always = ['NeedSecondMetamorphicPair', 'NeedFreshPersistenceRead']
+  const pair = ['NeedSecondMetamorphicPair', 'NeedFreshPersistenceRead']
+  const always = [...pair, 'NeedSiblingGuardWitness']
   assert.deepEqual(boundOf(plan('cross_tenant_read', armed)), [
     'NeedAnonControl',
     'NeedThirdTenantControl',
     'NeedFreshRebracket',
     ...always,
+  ])
+  // Its `read` mode judges only an anonymous probe.
+  const anonRead = { ...plan('missing_authentication', armed), mode: 'read' }
+  assert.deepEqual(boundOf(anonRead), [
+    'NeedAnonControl',
+    'NeedFreshRebracket',
+    ...pair,
+    'NeedUnauthPrivateWitness',
+    'NeedSiblingGuardWitness',
   ])
   const off = { kind: 'declined', reason: 'kernel_consumes_no_anon_control' } as const
   assert.deepEqual(boundOf(plan('intra_tenant_rbac', off)), ['NeedRoleDominanceWitness', ...always])

@@ -84,6 +84,7 @@ async function settle(exchanges: RecordedProveExchange[]) {
     { oracle: 'intra_tenant_rbac', script: '' },
     undefined,
     undefined,
+    [],
   )
   return { out, counters }
 }

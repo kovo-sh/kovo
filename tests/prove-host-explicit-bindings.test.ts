@@ -439,6 +439,7 @@ describe('behavioral RBAC privilege order (no role-name cutoff)', () => {
       { oracle: 'intra_tenant_rbac', script: '' },
       undefined,
       undefined,
+      [],
     )
     const input = seen as IntraTenantRbacInput | null
     return {

@@ -24,6 +24,7 @@
  * Diagnostics and plumbing only: the untouched kernel re-derives every invariant from the merged transcript.
  */
 import { canonicalMethod, isBodilessReadMethod } from '../../core/http/method-semantics.ts'
+import { headerCI } from '../../core/http/header-read.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import {
   exchangeAuthHeaderPredicate,
@@ -35,6 +36,7 @@ import {
   decodeProtocolResponse,
   isUnauthenticatedDenialReason,
 } from '../../protocol/operation-ir.ts'
+import { isConcreteIdValue } from '../inline/role-premise-coverage.ts'
 import type { ProveRoleWitnessPort } from './prove-host-ports.ts'
 
 /** The caller's registered per-probe wall-clock budget (operator / `run-safety-budgets.ts`; never invented here). */
@@ -263,8 +265,40 @@ function separatingSuperiorOf(
 }
 
 /**
+ * The principal's own latest served id-free `GET` in the run's same-origin transcript (`null`: none, or a cut
+ * transcript). The ledger names only reads it could anchor alone; a rendered page anchors through the markup triad, which
+ * starts from one alive read. Re-sends a request this principal already made, never one that set a cookie; whether the
+ * answer attests the principal stays the kernel's `differentialSelfIdentity`.
+ */
+function observedSelfRead(
+  port: Extract<ProveRoleWitnessPort, { kind: 'bound' }>,
+  credKey: string,
+  origin: string,
+): string | null {
+  const transcript = port.sameOriginExchanges(origin)
+  if (transcript.kind !== 'complete') return null
+  const self = credKey.trim().toLowerCase()
+  const idFree = (pathAndQuery: string): boolean => {
+    const url = new URL(pathAndQuery, origin)
+    return ![...url.pathname.split('/'), ...url.searchParams.values()].some(isConcreteIdValue)
+  }
+  return (
+    transcript.exchanges.findLast(
+      e =>
+        (e.persona ?? '').trim().toLowerCase() === self &&
+        canonicalMethod(e.method) === 'GET' &&
+        isOk2xx(e.status) &&
+        (e.requestBody === undefined || e.requestBody === '') &&
+        (e.setCookies ?? []).length === 0 &&
+        headerCI(e.responseHeaders, 'set-cookie') === '' &&
+        idFree(e.pathAndQuery),
+    )?.pathAndQuery ?? null
+  )
+}
+
+/**
  * Send one `memberAlive` read for `(credKey, origin)` under `budget`. The ledger names the target (its custody-anchored,
- * already-observed id-free self read for that principal); no target, no ledger or a non-positive budget sends nothing.
+ * already-observed id-free self read for that principal), else the principal's own latest one stands in; no target, no ledger or a non-positive budget sends nothing.
  * The planned denial replays ride the same send, so one deadline bounds the whole completion.
  */
 export async function ensureMemberAlive(input: {
@@ -278,7 +312,7 @@ export async function ensureMemberAlive(input: {
   if (port.kind !== 'bound') return { kind: 'unavailable', reason: 'no_live_role_denial_ledger' }
   if (!Number.isFinite(budget.timeoutMs) || budget.timeoutMs <= 0)
     return { kind: 'unavailable', reason: 'invalid_budget' }
-  const target = port.aliveProbeTarget(credKey, origin)
+  const target = port.aliveProbeTarget(credKey, origin) ?? observedSelfRead(port, credKey, origin)
   if (!target) return { kind: 'unavailable', reason: 'no_alive_probe_target' }
   const req: AliveProbeRequest = {
     origin,

@@ -108,6 +108,7 @@ describe('the RBAC settlement hands the facts its hint renders', () => {
       { oracle: 'intra_tenant_rbac', script: '' },
       undefined,
       undefined,
+      [],
     )
     assert.equal(out.reasonCode, CODE, JSON.stringify(out))
     assert.deepEqual(

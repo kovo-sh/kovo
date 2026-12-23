@@ -511,13 +511,13 @@ describe('(5) OpenGoal goals of typed reject facts', () => {
     reasonCode: 'causal_write_unarmed',
     facts: { kind: 'causal_transition_gap', reason, probeStep: 3, ownerReadSteps: [1] },
   })
-  const premiseGap = (unresolved: string): RoundExecutionResult =>
+  const premiseGap = (unresolved: string, probeMethod = 'GET'): RoundExecutionResult =>
     ({
       confirmed: false,
       reasonCode: 'missing_role_restriction_premise',
       facts: {
         kind: 'role_premise_gap',
-        probeMethod: 'PUT',
+        probeMethod,
         probePath: SETTINGS,
         probePersona: 'admin',
         denialWitnessCount: 0,
@@ -556,6 +556,12 @@ describe('(5) OpenGoal goals of typed reject facts', () => {
       plan('intra_tenant_rbac'),
     )
     assert.equal(live.kind, 'refuted')
+    // The broker never re-sends a write probe, so its gap is no open goal (pmr-8755fbd08194).
+    const write = goalStateOf(
+      premiseGap('no_witness_for_probe_persona', 'PUT'),
+      plan('intra_tenant_rbac'),
+    )
+    assert.equal(write.kind, 'refuted')
   })
 
   test('the production table binds live brokers for both; a declined gate binds none', async () => {
@@ -567,6 +573,8 @@ describe('(5) OpenGoal goals of typed reject facts', () => {
       anonControl: () => async () => assert.fail('not this goal'),
       secondMetamorphicPair: () => async () => assert.fail('not this goal'),
       freshPersistenceRead: () => async () => assert.fail('not this goal'),
+      unauthPrivateWitness: () => async () => assert.fail('not this goal'),
+      siblingGuard: () => async () => assert.fail('not this goal'),
     }
     for (const [initial, p, tactic] of [
       [
@@ -897,6 +905,7 @@ async function rebracketRound(t: TestContext, twin: RebracketTwin) {
     roleWitnesses: core.roleWitnesses,
     anonControl: async () => assert.fail('not this goal'),
     peerReplay: foreignPeerReplayPort(core, state),
+    replayAs: async () => assert.fail('not this goal'),
     onCounter: name => void counters.push(name),
   }
   const p = {
@@ -1053,6 +1062,7 @@ async function roleWitnessRound(t: TestContext, allowed: ReadonlySet<string>, me
     roleWitnesses,
     anonControl: async () => assert.fail('not this goal'),
     peerReplay: foreignPeerReplayPort(testProveHostCore(), state),
+    replayAs: async () => assert.fail('not this goal'),
     onCounter: name => void counters.push(name),
   }
   const p = {
@@ -1145,9 +1155,8 @@ describe('(8) NeedRoleDominanceWitness: the live broker on a real loopback app a
   test('a write probe is never re-sent (never double-mutating)', async t => {
     const { loop, rejudged, exchanges } = await roleWitnessRound(t, new Set(['owner']), 'PUT')
     assert.deepEqual(loop.end, {
-      kind: 'unavailable',
-      tactic: 'NeedRoleDominanceWitness',
-      reason: 'write_probe_never_resent',
+      kind: 'refuted',
+      refutation: { kind: 'kernel_reject', reasonCode: 'missing_role_restriction_premise' },
     })
     assert.equal(rejudged, 0)
     assert.equal(exchanges.length, 1)
