@@ -13,6 +13,7 @@ import type {
   RefusedWriteForkFact,
   RefusedWriteSink,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import { checkoutFailureReasonOf } from '../../verify/coding-prove/prove-fork-universe.ts'
 import type { ProveForkUniversePort } from '../../verify/coding-prove/prove-host-ports.ts'
 import type { RootFrontierLead } from './root-orchestration.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -67,11 +68,18 @@ const latestCheckout = new WeakMap<BoundForkUniverse, RefusedWriteForkFact>()
 
 /**
  * The prove host's view of the seam's fork universe with every checkout outcome recorded against that universe (a
- * thrown checkout records `checkout failed: <message>` and rethrows), so {@link forkFactOf} reads what the host saw.
+ * thrown checkout records its redacted `checkout failed: <every cause>` and rethrows), so {@link forkFactOf} reads what
+ * the host saw. `onUnavailable` persists each refused or failed checkout's reason (the counters carry only its head).
  */
-export function recordingForkUniverse(universe: ProveForkUniversePort): ProveForkUniversePort {
+export function recordingForkUniverse(
+  universe: ProveForkUniversePort,
+  onUnavailable: (reason: string) => void,
+): ProveForkUniversePort {
   if (universe.kind === 'unavailable') return universe
-  const record = (fact: RefusedWriteForkFact): void => void latestCheckout.set(universe, fact)
+  const record = (fact: RefusedWriteForkFact): void => {
+    latestCheckout.set(universe, fact)
+    if (fact.kind === 'fork_unavailable') onUnavailable(fact.reason)
+  }
   return {
     kind: 'bound',
     port: {
@@ -82,10 +90,7 @@ export function recordingForkUniverse(universe: ProveForkUniversePort): ProveFor
           else record({ kind: 'fork_unavailable', reason: out.reason })
           return out
         } catch (err) {
-          record({
-            kind: 'fork_unavailable',
-            reason: `checkout failed: ${err instanceof Error ? err.message : String(err)}`,
-          })
+          record({ kind: 'fork_unavailable', reason: checkoutFailureReasonOf(err) })
           throw err
         }
       },

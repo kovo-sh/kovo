@@ -123,6 +123,7 @@ import {
 } from './prove-slot-and-baseline-solver.ts'
 import { protocolStateDiffAfterControl } from './oracles/protocol-state.settle.ts'
 import { crossSiteDiffResponseView, kovoCrossSiteApi } from './prove-cross-site.ts'
+import { canonicalCrossSitePortOf } from './prove-fork-cross-site.ts'
 import { enrolCrossSitePageExchanges } from './prove-cross-site-enrol.ts'
 import { offerCrossSiteTokensBeforeDispatch } from './prove-cross-site-redeemed-tokens.ts'
 import {
@@ -511,8 +512,11 @@ export function openRoundSandbox(
     // persona `kovo.users` lists for its forked `kovo.http` hops still clears the `canonical_only` lane before a page.
     pages: {
       ...userPages,
-      newPage: async (persona, options) =>
-        userPages.newPage(dispatchPersonaOf(core, state, persona, 'canonical_only'), options),
+      newPage: async (persona, options) => {
+        const sender = dispatchPersonaOf(core, state, persona, 'canonical_only')
+        assertCanonicalUniverse(state, 'user.newPage')
+        return userPages.newPage(sender, options)
+      },
       waitForPage: async (persona, options) =>
         userPages.waitForPage(dispatchPersonaOf(core, state, persona, 'canonical_only'), options),
     },
@@ -612,7 +616,7 @@ export function openRoundSandbox(
     proveSlot: kovoProveSlotApi(slotDeps),
     crossSite: kovoCrossSiteApi({
       ...choreography,
-      port: core.browser.kind === 'bound' ? core.browser.crossSite : core.browser,
+      port: canonicalCrossSitePortOf(core, state),
       targetOrigin: core.targetOrigin,
       allowedOrigins: [...core.allowedOrigins],
       hasPersona: id => sendablePersonasOf(core, state, 'canonical_only').some(p => p.id === id),

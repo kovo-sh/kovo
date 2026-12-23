@@ -73,7 +73,7 @@ describe('refused-write lead: honest host fork fact', () => {
   test('a forkable universe keeps the kovo-run --prove / kovo.fork() alternative', async () => {
     const universe = boundUniverse({ kind: 'forked' })
     assert.deepEqual(forkFactOf(universe), { kind: 'fork_available' }) // no checkout yet
-    const recorded = recordingForkUniverse(universe)
+    const recorded = recordingForkUniverse(universe, () => assert.fail('no refusal'))
     assert.ok(recorded.kind === 'bound')
     assert.equal((await recorded.port.fork(new AbortController().signal)).kind, 'forked')
     assert.deepEqual(forkFactOf(universe), { kind: 'fork_available' })
@@ -85,8 +85,9 @@ describe('refused-write lead: honest host fork fact', () => {
   })
 
   test('a bound universe whose checkout answers engine_unforkable surfaces the raw fact + kovo.prove(...)', async () => {
+    const persisted: string[] = []
     const universe = boundUniverse({ kind: 'unavailable', reason: 'engine_unforkable' })
-    const recorded = recordingForkUniverse(universe)
+    const recorded = recordingForkUniverse(universe, reason => void persisted.push(reason))
     assert.ok(recorded.kind === 'bound')
     const out = await recorded.port.fork(new AbortController().signal)
     assert.equal(out.kind, 'unavailable')
@@ -94,6 +95,7 @@ describe('refused-write lead: honest host fork fact', () => {
       kind: 'fork_unavailable',
       reason: 'engine_unforkable',
     })
+    assert.deepEqual(persisted, ['engine_unforkable'])
     const text = leadTextFor(forkFactOf(universe))
     assert.ok(text.includes('fork unavailable (engine_unforkable)'))
     assert.ok(text.includes('kovo.prove(...)'))
@@ -112,6 +114,7 @@ describe('refused-write lead: honest host fork fact', () => {
   })
 
   test('a thrown checkout records checkout failed and rethrows', async () => {
+    const persisted: string[] = []
     const universe: ProveForkUniversePort = {
       kind: 'bound',
       port: {
@@ -120,13 +123,14 @@ describe('refused-write lead: honest host fork fact', () => {
         },
       },
     }
-    const recorded = recordingForkUniverse(universe)
+    const recorded = recordingForkUniverse(universe, reason => void persisted.push(reason))
     assert.ok(recorded.kind === 'bound')
     await assert.rejects(recorded.port.fork(new AbortController().signal), /launch refused/)
     assert.deepEqual(forkFactOf(universe), {
       kind: 'fork_unavailable',
       reason: 'checkout failed: launch refused',
     })
+    assert.deepEqual(persisted, ['checkout failed: launch refused'])
   })
 })
 

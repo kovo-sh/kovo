@@ -557,6 +557,7 @@ for (const engine of TARGETS) {
       const others = await otherContainerMounts(run.exec, {
         runId: run.runId,
         primary,
+        cloneRoles: new Set<string>(),
         protectedIds: new Set<string>(),
         signal,
       })
