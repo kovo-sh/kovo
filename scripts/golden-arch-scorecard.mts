@@ -290,7 +290,7 @@ function runNode(root: string, args: readonly string[], timeoutMs: number): Prom
 
 const lastLine = (text: string): string => text.trim().split('\n').at(-1) ?? ''
 
-function readGate(run: GateRun, res: ProcResult, parse: (stdout: string) => number): number {
+function readGate<T>(run: GateRun, res: ProcResult, parse: (stdout: string) => T): T {
   if (res.status === null || !run.okExits.includes(res.status))
     throw new Error(
       `exit ${res.status ?? 'signal'}: ${lastLine(res.stderr) || lastLine(res.stdout)}`,

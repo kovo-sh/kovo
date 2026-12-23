@@ -74,7 +74,10 @@ interface Row {
 /** The nested `node --test` parity-pin stub must not report into this test runner's IPC context. */
 const { NODE_TEST_CONTEXT: _ctx, ...BASE_ENV } = process.env
 
-function run(root: string, home: string): { status: number | null; stdout: string; stderr: string } {
+function run(
+  root: string,
+  home: string,
+): { status: number | null; stdout: string; stderr: string } {
   const args = ['--json', '--dry-run', '--root', root, '--state', join(home, 'state.json')]
   return spawnSync(process.execPath, [CLI, ...args, '--now', '2026-12-19T12:00:00Z'], {
     env: { ...BASE_ENV, HOME: home },
