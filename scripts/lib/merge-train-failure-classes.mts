@@ -35,6 +35,7 @@ import { repairFailureFingerprint } from './kovo-dispatch-repair-brief.mts'
 import { parseFailedPhases } from './merge-gate-phases.mts'
 import type { QueueEntry } from './merge-train-orphan-sweep.mts'
 import { neutralizeBriefWording } from './worker-brief-neutral.mts'
+import { writeGeneratedBrief } from './log-redact.mts'
 
 type Env = Record<string, string | undefined>
 
@@ -271,7 +272,7 @@ export function fileRepeatFailureClasses(o: FailureClassSweep): void {
         const branches = new Set(since.map(x => x.branch)).size
         if (branches < REPEAT_BRANCHES) continue
         const briefPath = join(stateDir, BRIEF_DIR, `${key}.md`)
-        writeFileAtomic(briefPath, `${briefText(cls, since, branches)}\n`)
+        writeGeneratedBrief(briefPath, `${briefText(cls, since, branches)}\n`)
         const backlogId = fileBacklogItem(cls, briefPath, branches, { repo, env })
         filed = [
           ...filed.filter(f => f.key !== key),

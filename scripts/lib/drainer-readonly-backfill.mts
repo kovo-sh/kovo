@@ -25,6 +25,7 @@ import { writeFileAtomic } from './coord-backlog.mts'
 import type { ProbedNode } from './coord-backlog-drainer-capacity.mts'
 import { acquirePidLock, readPidLockHolder, releasePidLock, transferPidLock } from './pid-claim.mts'
 import type { LedgerLease } from './pool-leases.mjs'
+import { writeGeneratedBrief } from './log-redact.mts'
 
 const headroom = (await import(new URL('./pool-headroom.mjs', import.meta.url).href)) as {
   computeHeadroom(node: ProbedNode, inflight?: object): { effectiveFreeRatio: number }
@@ -281,7 +282,7 @@ export function createReadonlyBackfill(paths: BackfillPaths, env: NodeJS.Process
     const promptFile = join(dir, `${stream}.md`)
     const outPath = join(dir, `${stream}.report.md`)
     const logPath = join(dir, `${stream}.log`)
-    writeFileAtomic(promptFile, readonlyAuditBrief(audit, sha))
+    writeGeneratedBrief(promptFile, readonlyAuditBrief(audit, sha))
     const log = openSync(logPath, 'a', 0o600)
     const args = [
       join(repoDir, 'scripts/kovo-dispatch.mjs'),

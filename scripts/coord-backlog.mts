@@ -40,6 +40,7 @@ import {
   isDeferredToCausalParity,
   triageReport,
 } from './c100-delete-triage.mts'
+import { writeGeneratedBrief } from './lib/log-redact.mts'
 
 type Writable = { write(chunk: string): unknown }
 
@@ -384,7 +385,7 @@ export function main(
       model: val(flags, '--model') ?? 'opus',
       title: `coord-backlog ${track ?? 'all-tracks'} wave (${picked.length} file-disjoint)`,
     })
-    for (const b of dag.briefs) writeFileAtomic(b.path, b.text)
+    for (const b of dag.briefs) writeGeneratedBrief(b.path, b.text)
     writeFileAtomic(outPath, `${JSON.stringify(dag.manifest, null, 2)}\n`)
     stdout.write(
       `emitted ${outPath} jobs=${picked.length} briefs=${dag.briefs.length} ids=${picked.map(i => i.id).join(',')}\n` +

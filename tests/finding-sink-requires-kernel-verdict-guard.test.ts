@@ -355,3 +355,26 @@ test('d) real process: the CLI fails on a typed bare-receiver findings write and
   assert.equal(twin.status, 0, twin.stderr)
   assert.match(twin.stdout, /^PASS: direct DB writes ratchet/)
 })
+
+test('d) raw SQL: a literal write statement counts on any receiver name; dynamic SQL stays handle-scoped', () => {
+  const result = scanTree({
+    'src/server/verify/raw-module.ts': [
+      'export function raw(sqlite: any, conn: any, re: RegExp, s: string) {',
+      "  sqlite.prepare('INSERT INTO runs (id) VALUES (?)').run(1)",
+      '  conn.exec(`UPDATE runs SET x = 1`)',
+      "  conn.prepare('SELECT 1').get()",
+      '  re.exec(s)',
+      '}',
+      '',
+    ].join('\n'),
+  })
+  assert.deepEqual(
+    result.rawSqlWriteHits.map(h => [h.line, h.method, h.target]),
+    [
+      [2, 'sqlite.prepare', 'INSERT INTO'],
+      [3, 'conn.exec', 'UPDATE RUNS'],
+    ],
+  )
+  assert.equal(result.dynamicSqlHits.length, 0)
+  assert.equal(result.ok, false)
+})

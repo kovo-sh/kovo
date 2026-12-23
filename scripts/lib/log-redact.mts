@@ -23,6 +23,7 @@ export const redact = (s: unknown): string =>
  * mode 0o600, written to a sibling temp file and renamed so a reader never sees a half-written brief.
  */
 export function writeGeneratedBrief(file: string, text: string): void {
+  mkdirSync(dirname(file), { recursive: true })
   const tmp = `${file}.${process.pid}.tmp`
   writeFileSync(tmp, redact(text), { mode: 0o600 })
   renameSync(tmp, file)

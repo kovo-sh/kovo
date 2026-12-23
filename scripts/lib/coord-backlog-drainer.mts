@@ -56,6 +56,7 @@ import type { SubsystemLockResult } from './subsystem-bot-lock.mts'
 import { markLaunched, releaseLaunched, updateLedger, WaveLedgerError } from '../wave-ledger.mts'
 import type { WaveReadyJob } from '../wave-ledger.mts'
 import { waveJobDagFields } from './wave-launch-job.mts'
+import { writeGeneratedBrief } from './log-redact.mts'
 
 const { leaseGlobsOverlap } = (await import(
   new URL('./kovo-dispatch-greening.mjs', import.meta.url).href
@@ -635,7 +636,7 @@ function publishAndClaimLocked(
           at,
         ).items
       : null
-    for (const brief of wave.briefs) writeFileAtomic(brief.path, brief.text)
+    for (const brief of wave.briefs) writeGeneratedBrief(brief.path, brief.text)
     writeFileAtomic(wave.manifestPath, `${JSON.stringify(wave.manifest, null, 2)}\n`)
     return { items: claimed, result: true }
   })

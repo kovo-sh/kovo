@@ -14,6 +14,8 @@
  *   - any `foldTranscriptEntryOutcome(...).kind` read outside the predicates / typed-outcome modules, unless it is only
  *     compared against a non-refusal literal (`.kind === 'redirect'`); QA-4F35-A: the same for a local `const` bound to
  *     the fold (`const o = fold(...)` or `c ? fold(...) : foldStatus(s)`, then `o.kind`) and a destructured `kind`;
+ *     the same for a `let` / `var` local initialized with or later assigned the fold, an import alias of the fold
+ *     (`import { foldTranscriptEntryOutcome as fold }`) and a member-qualified call (`ns.foldTranscriptEntryOutcome`);
  *   - QA-4F35-A (c60-2983c82ba7): any negation (`!p(f)`, `p(f) === false`, `p(f) !== true`) of a refusal predicate
  *     (`isDeniedOrNotFoundFact`, `decodesRefusal` / `decodesDenied` / `decodesNotFound`, `isRefusalOutcome`,
  *     `isNotFoundOutcome`). A negated veto-polarity refusal reads a served 2xx beside a refusal member as "not served"
@@ -91,23 +93,56 @@ const literalOf = (raw: ts.Expression): string | null => {
   return ts.isStringLiteralLike(n) ? n.text : null
 }
 const isRefusalLiteral = (raw: ts.Expression): boolean => REFUSALS.has(literalOf(raw) ?? '')
-const isFoldCall = (raw: ts.Expression): boolean => {
+/**
+ * Per-file names the fold is callable by: `foldTranscriptEntryOutcome` itself, its import aliases
+ * (`import { foldTranscriptEntryOutcome as fold }`), and the `assigned` identifiers a fold call is ever assigned to
+ * (`let o; o = fold(e)`), so a binding counts by what it holds, never by `const`-ness.
+ */
+type FoldNames = { readonly callees: ReadonlySet<string>; readonly assigned: ReadonlySet<string> }
+
+const isFoldCall = (raw: ts.Expression, names: FoldNames): boolean => {
   const call = unwrapExpression(raw)
   if (!ts.isCallExpression(call)) return false
   const callee = unwrapExpression(call.expression)
-  return ts.isIdentifier(callee) && callee.text === FOLD
+  if (ts.isIdentifier(callee)) return names.callees.has(callee.text)
+  // A member-qualified call (`ns.foldTranscriptEntryOutcome(e)`, `mod.fold?.(e)`) reads the same fold.
+  return ts.isPropertyAccessExpression(callee) && callee.name.text === FOLD
 }
-/** A `const` initializer that may hold the fold: the call itself, or either arm of a conditional (`c ? fold() : s`). */
-const mayHoldFold = (raw: ts.Expression): boolean => {
+/** An initializer that may hold the fold: the call itself, or either arm of a conditional (`c ? fold() : s`). */
+const mayHoldFold = (raw: ts.Expression, names: FoldNames): boolean => {
   const n = unwrapExpression(raw)
   return ts.isConditionalExpression(n)
-    ? mayHoldFold(n.whenTrue) || mayHoldFold(n.whenFalse)
-    : isFoldCall(n)
+    ? mayHoldFold(n.whenTrue, names) || mayHoldFold(n.whenFalse, names)
+    : isFoldCall(n, names)
+}
+/** The fold's callable names in `sf` (module doc of `FoldNames`). */
+function foldNamesOf(sf: ts.SourceFile): FoldNames {
+  const callees = new Set([FOLD])
+  for (const st of sf.statements) {
+    const bindings = ts.isImportDeclaration(st) ? st.importClause?.namedBindings : undefined
+    if (bindings !== undefined && ts.isNamedImports(bindings))
+      for (const el of bindings.elements)
+        if ((el.propertyName ?? el.name).text === FOLD) callees.add(el.name.text)
+  }
+  const assigned = new Set<string>()
+  const names: FoldNames = { callees, assigned }
+  const visit = (n: ts.Node): void => {
+    if (
+      ts.isBinaryExpression(n) &&
+      n.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ts.isIdentifier(n.left) &&
+      mayHoldFold(n.right, names)
+    )
+      assigned.add(n.left.text)
+    ts.forEachChild(n, visit)
+  }
+  visit(sf)
+  return names
 }
 /** `foldTranscriptEntryOutcome(...).kind` (optional chain / parens / non-null / casts unwrapped). */
-const isFoldKindRead = (n: ts.Node): n is ts.PropertyAccessExpression =>
-  ts.isPropertyAccessExpression(n) && n.name.text === 'kind' && isFoldCall(n.expression)
-/** `<local>.kind` where `<local>` is a `const` bound to the fold in an enclosing scope. */
+const isFoldKindRead = (n: ts.Node, names: FoldNames): n is ts.PropertyAccessExpression =>
+  ts.isPropertyAccessExpression(n) && n.name.text === 'kind' && isFoldCall(n.expression, names)
+/** `<local>.kind` where `<local>` is a binding that holds the fold in an enclosing scope. */
 const isLocalFoldKindRead = (n: ts.Node, locals: ReadonlySet<string>): boolean => {
   if (!ts.isPropertyAccessExpression(n) || n.name.text !== 'kind') return false
   const base = unwrapExpression(n.expression)
@@ -141,7 +176,7 @@ const isNegatedRefusalPredicate = (n: ts.Node): boolean => {
     (l.kind === negates && bannedNegationCallee(r) !== null)
   )
 }
-/** Scope nodes a `const` binding is visible in (a block-scoped `const` never escapes its block / function body). */
+/** Scope nodes a binding is visible in (a block-scoped binding never escapes its block / function body). */
 const isScope = (n: ts.Node): boolean =>
   ts.isSourceFile(n) ||
   ts.isBlock(n) ||
@@ -247,10 +282,14 @@ function creditInVeto(sf: ts.SourceFile, rel: string): BareRead[] {
 }
 
 /**
- * Identifier bindings declared directly in `scope` (nested scopes collect their own): `fold` holds the `const`s bound to
- * the fold, `other` every other plain binding (a parameter or a non-fold variable shadows an outer fold local).
+ * Identifier bindings declared directly in `scope` (nested scopes collect their own): `fold` holds the bindings that may
+ * hold the fold (`const` / `let` / `var` initialized with it, or a variable a fold is assigned to), `other` every other
+ * plain binding (a parameter or a non-fold variable shadows an outer fold local).
  */
-function bindingsOf(scope: ts.Node): { readonly fold: string[]; readonly other: string[] } {
+function bindingsOf(
+  scope: ts.Node,
+  names: FoldNames,
+): { readonly fold: string[]; readonly other: string[] } {
   const fold: string[] = []
   const other: string[] = []
   if (ts.isFunctionLike(scope))
@@ -260,8 +299,8 @@ function bindingsOf(scope: ts.Node): { readonly fold: string[]; readonly other: 
     if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name)) {
       const isConst =
         ts.isVariableDeclarationList(n.parent) && (n.parent.flags & ts.NodeFlags.Const) !== 0
-      if (isConst && n.initializer !== undefined && mayHoldFold(n.initializer))
-        fold.push(n.name.text)
+      const initHolds = n.initializer !== undefined && mayHoldFold(n.initializer, names)
+      if (initHolds || (!isConst && names.assigned.has(n.name.text))) fold.push(n.name.text)
       else other.push(n.name.text)
     }
     ts.forEachChild(n, visit)
@@ -274,10 +313,11 @@ function bareReads(sf: ts.SourceFile, foldScope: boolean, negScope: boolean): Ba
   const out: BareRead[] = []
   const at = (n: ts.Node): number => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
   let locals: ReadonlySet<string> = new Set()
+  const names = foldNamesOf(sf)
   const visit = (n: ts.Node): void => {
     const outer = locals
     if (foldScope && isScope(n)) {
-      const own = bindingsOf(n)
+      const own = bindingsOf(n, names)
       if (own.fold.length > 0 || own.other.some(x => outer.has(x)))
         locals = new Set([...[...outer].filter(x => !own.other.includes(x)), ...own.fold])
     }
@@ -287,7 +327,7 @@ function bareReads(sf: ts.SourceFile, foldScope: boolean, negScope: boolean): Ba
       ts.isVariableDeclaration(n) &&
       ts.isObjectBindingPattern(n.name) &&
       n.initializer !== undefined &&
-      mayHoldFold(n.initializer) &&
+      mayHoldFold(n.initializer, names) &&
       n.name.elements.some(e => ((e.propertyName ?? e.name) as ts.Node).getText(sf) === 'kind')
     )
       out.push({ line: at(n), kind: 'fold' })
@@ -304,7 +344,7 @@ function bareReads(sf: ts.SourceFile, foldScope: boolean, negScope: boolean): Ba
       for (const clause of n.caseBlock.clauses)
         if (ts.isCaseClause(clause) && isRefusalLiteral(clause.expression))
           out.push({ line: at(clause), kind: 'outcome' })
-    if (foldScope && isFoldKindRead(n) && !comparedToNonRefusal(n))
+    if (foldScope && isFoldKindRead(n, names) && !comparedToNonRefusal(n))
       out.push({ line: at(n), kind: 'fold' })
     ts.forEachChild(n, visit)
     locals = outer

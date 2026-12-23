@@ -6,7 +6,7 @@
  *     proof-kernel / verify / boundary / storage trees): `--noEmit --listFiles` exits 0 AND no `worker/analyzers.ts` /
  *     `worker/analyzers/**` file enters the program (the analyzers are an isolated image body);
  *   - `tsconfig.scripts.json` (checkJs over clean leaf `.mjs` + `.mts` harness contracts): `--noEmit` exits 0.
- * Each config's own `incremental` / `tsBuildInfoFile` (`.kovo/`, git-ignored) keeps reruns warm. A spawn
+ * Each config's own `incremental` / `tsBuildInfoFile` (`.kovo/`, git-ignored) keeps reruns warm. A missing tsc, spawn
  * error or signal kill exits 2 (no verdict); a non-zero tsc exit or a leak exits 1 (FAIL on the tree), with tsc's
  * verbatim output.
  *
@@ -15,6 +15,7 @@
  * Flagless runs both lanes; `--config` selects one. `--baseline` is accepted for old callers and ignored.
  */
 import { spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -74,6 +75,17 @@ function runLane(root: string, config: string): LaneReport {
     'false',
     ...(listFiles ? ['--listFiles'] : []),
   ]
+  // A missing compiler is a broken checkout, not a tree verdict: `node <absent tsc>` would exit 1 (MODULE_NOT_FOUND)
+  // and read as a FAIL blamed on the branch.
+  if (!existsSync(TSC)) {
+    const cause = `tsc not found at ${TSC} (install dependencies)`
+    return {
+      config,
+      outcome: { kind: 'no-verdict', cause },
+      elapsedMs: Date.now() - started,
+      output: cause,
+    }
+  }
   const res = spawnSync(process.execPath, args, {
     cwd: root,
     encoding: 'utf8',

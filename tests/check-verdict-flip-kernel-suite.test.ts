@@ -165,3 +165,28 @@ test('non-kernel suites, new kernel suites and additive kernel assertions pass w
   assert.equal(ok.status, 0)
   assert.deepEqual(ok.json.kernelSuiteFlips, [])
 })
+
+test('only a git trailer paragraph authorizes: subject, indented and prose lines never do; any trailer paragraph does', t => {
+  const r = makeRepo(t)
+  r.commit(
+    ORACLE_SUITE,
+    'test("tp", () => {\n  assert.equal(out.confirmed, false)\n})\n',
+    'Verdict-flip: oracle-cross-tenant subject line is no trailer',
+  )
+  assert.equal(r.run().status, 1)
+  for (const msg of [
+    'fix\n\n  Verdict-flip: oracle-cross-tenant indented line is no trailer',
+    'fix\n\nwe considered\nVerdict-flip: oracle-cross-tenant inside a prose paragraph',
+  ]) {
+    r.git('commit', '-q', '--amend', '-m', msg)
+    assert.equal(r.run().status, 1, msg)
+  }
+  r.git(
+    'commit',
+    '-q',
+    '--amend',
+    '-m',
+    'fix\n\nVerdict-flip: oracle-cross-tenant previous TP encoded an FP replay\n\nCo-Authored-By: x <x@x>',
+  )
+  assert.equal(r.run().status, 0)
+})

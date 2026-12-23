@@ -4,9 +4,9 @@
  * log text; a direct write leaks a devbox home path (the dispatcher's `hardcoded-home-repo-path` brief lint then
  * refuses the job) or a secret (it reaches the worker's provider). Three point fixes in one class preceded this lock.
  *
- * Parser-only, one shared tree walk: a `writeFileSync` / `writeFile` call or an atomic JSON writer call
- * (`writeJsonAtomic` / `atomicWriteJsonSync` / `writeJson`; bare or member-qualified) whose target argument is an
- * identifier / property named like a prompt, brief or rework file, or carries a path literal ending in
+ * Parser-only, one shared tree walk: a `writeFileSync` / `writeFile` / `writeFileAtomic` (`atomic-write.mts`) call or
+ * an atomic JSON writer call (`writeJsonAtomic` / `atomicWriteJsonSync` / `writeJson`; bare or member-qualified)
+ * whose target argument is an identifier / property named like a prompt, brief or rework file, or carries a path literal ending in
  * `.prompt.md`, is a violation. A target also counts when it reads a binding drawn from a prompt / brief collection:
  * the `for (const p of built.prompts)` element or the `prompts.forEach((p) => ..)` / `.map` callback parameter
  * (`writeFile(join(dir, p.name), p.text)`). No exempt files.
@@ -19,6 +19,7 @@ const SOURCE_RE = /\.(?:ts|mts|cts|js|mjs|cjs)$/
 const WRITERS: ReadonlySet<string> = new Set([
   'writeFileSync',
   'writeFile',
+  'writeFileAtomic',
   'writeJsonAtomic',
   'atomicWriteJsonSync',
   'writeJson',
@@ -122,6 +123,7 @@ export const invariant: RepoInvariant = {
         'writeFileSync(tmp, redact(text), { mode: 0o600 })',
         'writeGeneratedBriefJson(join(p.briefs, `${slug}.json`), brief)',
         "writeJsonAtomic(join(dir, 'merge-queue-state.json'), state)",
+        "writeFileAtomic(join(dir, 'state.json'), json)",
         'for (const p of built.prompts) writeGeneratedBrief(join(dir, p.name), p.text)',
         'for (const row of rows) writeFileSync(join(dir, row.name), row.text, { mode: 0o600 })',
         'logs.forEach((l) => writeFileSync(join(dir, l.name), l.text))',
@@ -136,6 +138,7 @@ export const invariant: RepoInvariant = {
         'await writeFile(join(dir, `${id}.prompt.md`), text)',
         'writeJsonAtomic(join(p.briefs, `${slug}.json`), brief)',
         'atomicWriteJsonSync(reworkPath, brief)',
+        'writeFileAtomic(promptPath, text)',
         'for (const p of built.prompts) writeFile(join(dir, p.name), p.text, { mode: 0o600 })',
         'for (const { name, text } of prompts) writeFileSync(join(dir, name), text)',
         'briefs.forEach((b) => writeFileSync(join(dir, b.file), b.body))',
