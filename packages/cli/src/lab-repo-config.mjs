@@ -185,12 +185,13 @@ function isHostName(host) {
 }
 
 /**
- * Replace every `.kovo/.env` value in a lab boot result's hint and log tails with `[NAME from .kovo/.env]`.
- * @template {{ kind: string }} R @param {R} result @param {LabSecret[]} secrets @returns {R}
+ * Replace every secret value in a lab boot result's hint and log tails with `[NAME from <from>]`.
+ * @template {{ kind: string }} R @param {R} result @param {LabSecret[]} secrets
+ * @param {string} from where the values live: `LAB_ENV_FILE`, or Kovo's own store (`lab-clerk.mjs`) @returns {R}
  */
-export function scrubLabSecrets(result, secrets) {
+export function scrubLabSecrets(result, secrets, from) {
   if (secrets.length === 0 || result.kind !== 'failed') return result
-  const scrub = text => secrets.reduce((out, s) => out.replaceAll(s.value, `[${s.name} from ${LAB_ENV_FILE}]`), text)
+  const scrub = text => secrets.reduce((out, s) => out.replaceAll(s.value, `[${s.name} from ${from}]`), text)
   const failed = /** @type {any} */ (result)
   return /** @type {R} */ ({
     ...failed,

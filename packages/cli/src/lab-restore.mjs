@@ -28,8 +28,9 @@ import {
 } from './lab-boot.mjs'
 import { validateLabCompose } from './lab-compose-validate.mjs'
 import { checkLabNetworksSealed, groupBlockedHosts, runtimeEgressReport } from './lab-egress.mjs'
-import { labClerkWiring, storedLabClerk } from './lab-clerk.mjs'
+import { KOVO_CLERK_KEYS, labClerkWiring, storedLabClerk } from './lab-clerk.mjs'
 import { readLabManifest, readLabSecrets, scrubLabSecrets } from './lab-repo-config.mjs'
+import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { settleLabVendors } from './lab-vendors.mjs'
 
 /**
@@ -119,8 +120,7 @@ export async function labRestore(ctx, input) {
   if (clerk.kind === 'failed') return refused(clerk.reason)
   const clerked = labClerkWiring(clerk, vendors.vendors, manifest.externalServices)
   const result = await restoreLab(ctx, input, clerked)
-  const secrets = [...readLabSecrets(input.repo), ...clerked.secrets].sort((a, b) => b.value.length - a.value.length)
-  return scrubLabSecrets(result, secrets)
+  return scrubLabSecrets(scrubLabSecrets(result, readLabSecrets(input.repo), LAB_ENV_FILE), clerked.secrets, KOVO_CLERK_KEYS)
 }
 
 /**

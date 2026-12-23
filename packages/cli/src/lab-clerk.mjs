@@ -42,6 +42,8 @@ import { clerkFrontendHost, readLabSecrets } from './lab-repo-config.mjs'
 
 /** The variables the lab reads the keys from (the Next.js names; a lab file maps them to any other name). */
 export const CLERK_ENV = Object.freeze({ publishable: 'NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', secret: 'CLERK_SECRET_KEY' })
+/** Where the keys of the app Kovo created live, as a scrubbed boot result names them (`[CLERK_SECRET_KEY from …]`). */
+export const KOVO_CLERK_KEYS = "Kovo's Clerk app keys"
 const CLERK_API = 'https://api.clerk.com'
 const CLERK_API_HOST = 'api.clerk.com'
 /** `applications.from_source` of the apps Kovo creates (the pinned CLI accepts `^[a-z0-9._-]{1,36}$`). */

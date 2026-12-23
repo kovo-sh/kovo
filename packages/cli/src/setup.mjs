@@ -781,7 +781,7 @@ export async function cmdLabDown(ctx, flags, overrides = {}) {
     if (!flags.purge) return emit('ok', message, result)
     // The keys of the Clerk development app Kovo created for the lab (`lab-clerk.mjs`); a plain down keeps them for reuse.
     const purged = purgeLabClerk(home, project)
-      ? ' Deleted the keys of the Clerk development app Kovo created for it (the unclaimed app stays at Clerk, unused).'
+      ? ' Deleted the keys of the Clerk development app Kovo created for this lab (the unclaimed app stays at Clerk, unused).'
       : ''
     return emit('ok', `${message}${purged}`, result)
   })

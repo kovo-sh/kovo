@@ -41,7 +41,18 @@ Ask the user for accounts only when the lab cannot create them (for example sign
 provider). If the app requires a verified email, mark the accounts verified in the seed: Kovo's mail fake does not
 exist at boot, so a verification email never arrives.
 
-Sign-in through a third-party provider that is not OIDC (such as GitHub OAuth or Clerk) goes through Emulate (see
+A lab that runs Clerk in test mode (see
+https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-services.md) creates its accounts in
+Clerk with no secret from anyone: add `--create-in-clerk` instead of a secret source, and Kovo creates the user (or gives
+an existing one a new password) through Clerk's Backend API with a password it makes up and keeps:
+
+```sh
+kovo persona add --handle ada --tenant org-a --privilege admin --kind login --email ada@app-a.test --create-in-clerk --json
+```
+
+Kovo's sign-in browser may then reach the app's Clerk Frontend API, where the Clerk widget signs in.
+
+Other sign-in through a third-party provider that is not OIDC (such as GitHub OAuth) goes through Emulate (see
 https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-services.md), seeded with the same
 users. When Kovo cannot sign in such an account (`kovo persona test` is not `ok`), fall back to a cookie account:
 `kovo persona add --kind cookie`, with the signed-in session cookie given as any other secret (below).

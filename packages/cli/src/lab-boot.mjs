@@ -53,7 +53,7 @@ import {
 import { planBaseImages, stageBaseImages } from './lab-base-images.mjs'
 import { diagnoseBuilder, removeLabBuilder, startLabBuild, stopLabBuild } from './lab-build.mjs'
 import { planTransparentMode, removeLabCa } from './lab-ca.mjs'
-import { labClerkWiring, prepareLabClerk } from './lab-clerk.mjs'
+import { KOVO_CLERK_KEYS, labClerkWiring, prepareLabClerk } from './lab-clerk.mjs'
 import { labVolumes, mountedVolumes } from './lab-down-volumes.mjs'
 import { planLabSubnets, readHostRoutes } from './lab-dns.mjs'
 import { probeEmulateCredentials } from './lab-emulate.mjs'
@@ -79,7 +79,7 @@ import {
   scrubLabSecrets,
   withoutOverriddenVendorKeys,
 } from './lab-repo-config.mjs'
-import { listRepoFiles, repoTar } from './lab-repo-copy.mjs'
+import { LAB_ENV_FILE, listRepoFiles, repoTar } from './lab-repo-copy.mjs'
 import {
   awaitLabelledOneShots,
   completedOneShot,
@@ -398,7 +398,8 @@ export function unreachableHint(reach, what) {
  * @param {LabCtx} ctx @param {LabBootInput} input @returns {Promise<LabBootResult>}
  */
 export async function labBoot(ctx, input) {
-  const secrets = []
+  /** @type {{ lab: import('./lab-repo-config.mjs').LabSecret[], kovo: import('./lab-repo-config.mjs').LabSecret[] }} */
+  const secrets = { lab: [], kovo: [] }
   /** @type {EgressSink} */
   const egress = { reports: [], runtime: null, registries: [] }
   const result = await bootLab(ctx, input, secrets, egress)
@@ -410,13 +411,13 @@ export async function labBoot(ctx, input) {
     result.kind === 'ready'
       ? { ...result, ...egressed, warnings: [...result.warnings, ...warnings] }
       : { ...result, ...egressed }
-  // Longest first, as `readLabSecrets` orders them, so a scrub never leaves the tail of a longer value.
-  return scrubLabSecrets(reported, [...secrets].sort((a, b) => b.value.length - a.value.length))
+  return scrubLabSecrets(scrubLabSecrets(reported, secrets.lab, LAB_ENV_FILE), secrets.kovo, KOVO_CLERK_KEYS)
 }
 
 /**
  * @param {LabCtx} ctx @param {LabBootInput} input
- * @param {import('./lab-repo-config.mjs').LabSecret[]} secrets filled with the `.kovo/.env` values once read
+ * @param {{ lab: import('./lab-repo-config.mjs').LabSecret[], kovo: import('./lab-repo-config.mjs').LabSecret[] }} secrets
+ *   filled with the `.kovo/.env` values once read (`lab`) and the keys of a Clerk app Kovo created (`kovo`)
  * @param {EgressSink} egress
  * @returns {Promise<LabBootResult>}
  */
@@ -446,7 +447,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const git = args => ctx.runner('git', args, {})
   const prepared = await prepareLabRepo(repoDir, git)
   if (prepared.kind === 'refused') return failed('validate', 'compose_file', [], redactText(prepared.hint))
-  secrets.push(...prepared.secrets)
+  secrets.lab.push(...prepared.secrets)
   const vendors = await settleLabVendors(repoDir)
   if (vendors.kind === 'invalid') return failed('validate', 'compose_file', [], vendors.reason)
   if (vendors.kind === 'ask') return { kind: 'vendor_choice', reason: vendors.reason, questions: vendors.questions }
@@ -455,7 +456,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const clerk = await prepareLabClerk({ fetch: input.fetch, now: ctx.now }, { home: input.home, project, repo: repoDir, vendors: vendors.vendors })
   if (clerk.kind === 'failed') return failed('validate', 'kovo', [], clerk.reason)
   const clerked = labClerkWiring(clerk, vendors.vendors, prepared.externalServices)
-  secrets.push(...clerked.secrets)
+  secrets.kovo.push(...clerked.secrets)
   const envFiles = LAB_ENV_FILES.filter(segments => {
     const file = join(repoDir, ...segments)
     return existsSync(file) && statSync(file).isFile()
@@ -508,7 +509,7 @@ async function bootLab(ctx, input, secrets, egress) {
     )
   }
   const { targets } = reachable
-  const baseImages = planBaseImages(model, { root: input.labRoot, hostRoot: repoDir, secrets })
+  const baseImages = planBaseImages(model, { root: input.labRoot, hostRoot: repoDir, secrets: [...secrets.lab, ...secrets.kovo] })
   if (baseImages.kind === 'refused') return failed('validate', 'compose_file', [], baseImages.reason)
 
   const builds = Object.keys(model.services)
