@@ -17,8 +17,8 @@ import type { RoundState } from '../src/server/verify/coding-prove/prove-round-s
 import {
   fileBoundaryModeCapability,
   fileBoundaryOracleCapability,
-  settleFileBoundary,
-} from '../src/server/verify/coding-prove/prove-file-boundary-settlement.ts'
+  settle as settleFileBoundary,
+} from '../src/server/verify/coding-prove/projector/builders/file-boundary.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
@@ -66,7 +66,7 @@ describe('per-mode file_boundary capability', () => {
   })
 })
 
-describe('settleFileBoundary validates the mode exhaustively', () => {
+describe('file_boundary settlement validates the mode exhaustively', () => {
   const coreOver = (fsSentinels: ProveFsSentinelPort) =>
     ({
       runId: 'run-fb-modes',
@@ -83,10 +83,10 @@ describe('settleFileBoundary validates the mode exhaustively', () => {
       seq: 1,
     }) as unknown as RoundState
   const settle = (fs: ProveFsSentinelPort, mode: string | undefined) =>
-    settleFileBoundary(coreOver(fs), state(), {
-      oracle: 'file_boundary',
-      script: '',
-      ...(mode ? { mode } : {}),
+    settleFileBoundary({
+      core: coreOver(fs),
+      state: state(),
+      input: { oracle: 'file_boundary', script: '', ...(mode ? { mode } : {}) },
     })
 
   test('an unknown mode is refused, never coerced to out_of_root_read', () => {

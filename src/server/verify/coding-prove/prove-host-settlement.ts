@@ -1,8 +1,9 @@
 /**
  * Prove-host round settlement (`layer: verify`): routes a finished round's recorded exchanges to the untouched
  * confirmation kernel. The script's own return value is never consulted. There is no arm table here: the resolved
- * auto-armer plan dispatches its settlement-kind arm to the generated flat route settlement `oracles/<kind>.settle.ts`
- * (`GENERATED_ROUTE_SETTLEMENTS`, one per kind, a missing one is a tsc error); an unrouted oracle (a kernel v8 family)
+ * auto-armer plan dispatches its settlement-kind arm to its generated settlement, a pure projector builder
+ * `projector/builders/<kind>.ts` (`GENERATED_PROJECTOR_SETTLEMENTS`) or a flat `oracles/<kind>.settle.ts`
+ * (`GENERATED_ROUTE_SETTLEMENTS`), one per kind (a missing one is a tsc error); an unrouted oracle (a kernel v8 family)
  * settles through the terminal settlement.
  *
  * A universal round (`kovo-run --prove` without `<oracle>`, `UNIVERSAL_PROVE_ORACLE`) has no declared oracle: every
@@ -30,7 +31,11 @@ import {
   settlementTacticTableOf,
   universalPassOf,
 } from './opengoal-tactic-engine.ts'
-import { GENERATED_ROUTE_SETTLEMENTS } from './oracles/generated-oracle-settlements.ts'
+import type { ArmSettlementTable } from './oracle-module-contract.ts'
+import {
+  GENERATED_PROJECTOR_SETTLEMENTS,
+  GENERATED_ROUTE_SETTLEMENTS,
+} from './oracles/generated-oracle-settlements.ts'
 import {
   GENERATED_CANDIDATE_ROLE_SLOTS,
   GENERATED_ROUTE_CAN_SETTLE,
@@ -61,6 +66,12 @@ if (
 for (const family of Object.keys(GENERATED_CANDIDATE_ROLE_SLOTS))
   if (v8FamilySpecOf(family) === null || resolveOracleRoute(family) !== null)
     throw new Error(`prove-host-settlement: candidate ${family} is no unrouted kernel v8 family`)
+
+/** Every arm's one settlement (the generator refuses an arm both indexes claim; one neither claims is a tsc error). */
+const ARM_SETTLEMENTS: ArmSettlementTable = Object.freeze({
+  ...GENERATED_ROUTE_SETTLEMENTS,
+  ...GENERATED_PROJECTOR_SETTLEMENTS,
+})
 
 /** A declared round settles alone: no earlier universal candidate confirmed anything. */
 const NO_PRIOR_KERNEL: ReadonlySet<string> = new Set()
@@ -185,12 +196,12 @@ async function settleDeclared(
   const { core, state, onCounter } = round
   const input = { ...called, oracle: settlementOracleName(called.oracle) }
   const plan = resolveAutoArmerPlan(input, onCounter)
-  // Settle strictly through the untouched confirmation kernel (script return value is ignored), one generated route
+  // Settle strictly through the untouched confirmation kernel (script return value is ignored), one generated
   // settlement per resolved settlement kind (no canonical-name branch here).
   const armed = armRouteSettlements(
-    GENERATED_ROUTE_SETTLEMENTS,
+    ARM_SETTLEMENTS,
     () => settleTerminalRound(core, state, input),
-    (settle, p) =>
+    async (settle, p) =>
       settle({ core, state, input, usedPlaintexts, priorKernelConfirmations, plan: p }),
     onCounter,
   )

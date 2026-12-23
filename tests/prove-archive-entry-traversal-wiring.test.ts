@@ -23,7 +23,7 @@ import {
   ROUTE_ORACLE_SPECS,
   SDK_MINT_SPECS,
 } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
-import { ARCHIVE_ENTRY_CUSTODY_UNAVAILABLE } from '../src/server/verify/coding-prove/prove-file-boundary-settlement.ts'
+import { ARCHIVE_ENTRY_CUSTODY_UNAVAILABLE } from '../src/server/verify/coding-prove/projector/builders/file-boundary.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { proveHostTestPorts, testCredentialFingerprint } from './helpers/prove-host-test-ports.ts'
 

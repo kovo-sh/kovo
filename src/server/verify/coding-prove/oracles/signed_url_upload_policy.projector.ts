@@ -4,12 +4,14 @@
  * clock, so every field is sealed host custody. Settled by the untouched kernel and returned verbatim (no KIS codec
  * yet). Data only.
  */
-import type { SignedUrlUploadPolicyInput } from '../../../kernel/index.ts'
+import type { BoundKernel, SignedUrlUploadPolicyInput } from '../../../kernel/index.ts'
 import { defineGraphProjector } from '../projector/exchange-id-projector.ts'
 
 export const projector = defineGraphProjector<
   'signed_url_upload_policy',
-  SignedUrlUploadPolicyInput
+  SignedUrlUploadPolicyInput,
+  never,
+  ReturnType<BoundKernel['evaluateSignedUrlUploadPolicy']>
 >({
   family: 'signed_url_upload_policy',
   inputs: { handler: 'required', exchange: 'required', nowMs: 'required' },

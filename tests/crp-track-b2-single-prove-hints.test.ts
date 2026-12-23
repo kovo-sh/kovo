@@ -28,7 +28,7 @@ const HINT_MODULES = [
   'prove-canaryless-write-settlement.ts',
   'prove-handle-squat-settlement.ts',
   'prove-identity-binding-settlement.ts',
-  'prove-file-boundary-settlement.ts',
+  'projector/builders/file-boundary.ts',
   'prove-temporal-revocation-settlement.ts',
   'prove-cross-site-settlement.ts',
   'oracles/protocol-state.settle.ts',

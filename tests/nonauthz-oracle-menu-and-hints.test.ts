@@ -9,7 +9,7 @@ import { CODING_SWARM_PROOF_API_PREAMBLE } from '../src/server/engine/coding-swa
 import { kovoRunHelpOf } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { roundMintApi } from '../src/server/verify/coding-prove/prove-host-mints.ts'
-import { settleFileBoundary } from '../src/server/verify/coding-prove/prove-file-boundary-settlement.ts'
+import { settle as settleFileBoundary } from '../src/server/verify/coding-prove/projector/builders/file-boundary.ts'
 import { KOVO_SDK_ORACLE_DOCS } from '../src/server/verify/coding-prove/kovo-sdk-oracle-docs.ts'
 import { describeOracles } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { settleProtocolState } from '../src/server/verify/coding-prove/oracles/protocol-state.settle.ts'
@@ -163,7 +163,11 @@ describe('protocol_state rejections lead with the concrete arm / canary gap', ()
 
 describe('file_boundary rejections carry the fsSentinel repair', () => {
   test('missing sentinel names the kovo.mint(fsSentinel) call and the out-of-root target', () => {
-    const out = settleFileBoundary(core, roundState([]), { oracle: 'file_boundary', script: '' })
+    const out = settleFileBoundary({
+      core,
+      state: roundState([]),
+      input: { oracle: 'file_boundary', script: '' },
+    })
     assert.equal(out.reasonCode, 'missing_fs_sentinel')
     assert.match(out.hint ?? '', /kovo\.mint\('fsSentinel', \{ webRoot: '\/abs\/served\/root' \}\)/)
     assert.match(out.hint ?? '', /s\.path/)
@@ -181,7 +185,7 @@ describe('file_boundary rejections carry the fsSentinel repair', () => {
           /pass the narrowest directory the target actually serves/.test(err.message),
       )
       // Nothing was planted: settlement sees no sentinel at all.
-      const out = settleFileBoundary(core, state, { oracle: 'file_boundary', script: '' })
+      const out = settleFileBoundary({ core, state, input: { oracle: 'file_boundary', script: '' } })
       assert.equal(out.confirmed, false)
       assert.equal(out.reasonCode, 'missing_fs_sentinel')
     } finally {
