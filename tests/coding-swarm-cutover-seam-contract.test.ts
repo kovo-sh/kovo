@@ -2,7 +2,7 @@
  * Rung-1 seam contract of the C44 coding-swarm cutover (< 5s, no network, no Docker): one live `codingSwarmEngine` run
  * per mode over an in-memory host runtime and a scripted LLM, plus static guards over `src/`.
  *
- *   - the Root's Turn-0 opening inlines the byte-bounded orientation card (white-box: the `$0` repo topology head,
+ *   - the Root's Turn-0 opening inlines the byte-bounded orientation card (white-box: on-disk repo topology pointers,
  *     `coding_swarm.opening.repo_topology_bytes > 0`) + the run-shared `/kovo-shared` plane (the wire-index line on BB
  *     and WB alike); no live-wire-scout prose (the host's depth-0 seed runs beside Turn 0);
  *   - every live session opens with the byte-identical `buildWorkerSystemPrompt()` prefix of its role, and nothing in
@@ -229,10 +229,8 @@ describe('coding-swarm cutover seam contract (live Root run)', () => {
 
     const root = seen.find(s => s.id === ROOT_ID)!
     const opening = text(root.req, 1)
-    assert.ok(
-      opening.includes(REPO_TREE.split('\n')[0]!),
-      'the repo-tree.md head is inlined in the card',
-    )
+    assert.ok(!opening.includes(REPO_TREE.split('\n')[0]!), 'the repo-tree.md digest stays on disk')
+    assert.match(opening, /Source topology on disk \(rg \/ sed it\): repo-tree\.md \(/)
     assert.doesNotMatch(opening, /not inlined|Live wire scout/)
     assert.match(opening, /Run-shared plane \(read-only, the same for every worker\): /)
     assert.match(opening, /Run-shared wire index: \S+wire-index\.jsonl \(/)

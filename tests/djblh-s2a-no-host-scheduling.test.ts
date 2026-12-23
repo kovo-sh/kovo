@@ -78,9 +78,10 @@ const SCHEDULING_CUES = [
 describe('(a) Turn-0 inline raw host facts, zero blind fan-out', () => {
   it('the card carries personas + planted counts beside the floor and observed surface', () => {
     const card = buildRootOrientationCard({
-      repoTree: 'src/\n  api/\n',
+      whitebox: true,
       planeHostDir: tempDir('card'),
       observed: [],
+      bootEvidence: [],
       authPaths: [],
       floorSummary: '3 deterministic probes ran, 0 confirmed.',
       personas: [
