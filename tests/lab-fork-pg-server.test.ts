@@ -730,6 +730,7 @@ test('hasSharedPgMount refuses socket dirs and shared mount sources as the host 
     hasSharedPgMount(exec, {
       primaryMounts: [mount],
       livePgMounts: liveMounts,
+      otherMounts: [],
       unixSocketDirs: ['/srv/pgsock'],
       signal: signal(),
     })
@@ -773,6 +774,7 @@ test('hasSharedPgMount refuses socket dirs and shared mount sources as the host 
     await hasSharedPgMount(exec, {
       primaryMounts: [],
       livePgMounts: live,
+      otherMounts: [],
       unixSocketDirs: [],
       signal: signal(),
     }),
@@ -784,6 +786,7 @@ test('hasSharedPgMount refuses socket dirs and shared mount sources as the host 
     hasSharedPgMount(failing, {
       primaryMounts: [vol('uploads', '/app/uploads')],
       livePgMounts: live,
+      otherMounts: [],
       unixSocketDirs: [],
       signal: signal(),
     }),
@@ -821,6 +824,7 @@ test('hasSharedPgMount allows only mutually read-only shared mounts; a writable 
     hasSharedPgMount(exec, {
       primaryMounts: [primary],
       livePgMounts: [vol('pgdata', '/var/lib/postgresql/data', false), live],
+      otherMounts: [],
       unixSocketDirs: ['/srv/pgsock'],
       signal: signal(),
     })

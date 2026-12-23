@@ -12,7 +12,7 @@
  *   - {@link admitIsolatedFork}: the ONE admission of every fork, whatever its engine (a SQLite / pool universe passes
  *     no servers): a primary mounting a socket dir (live server or packaged, by target or host source), or a writable
  *     mount source (as the host stores it: canonical paths, inspected volumes; `lab-fork-pg-mounts.ts`) of a live server
- *     or of ANY other container, running or stopped (whatever its env or network; this run's own forks aside), is refused
+ *     or of ANY other container, running or stopped (whatever its env or network; this run's own forks and their helpers aside), is refused
  *     (`db_env_unrewritable`), as is one whose engine cannot attest every container's mounts, one whose uncloned
  *     (read-only) mount the primary itself can write through another mount, one binding a host tree not attested free of
  *     sockets, and one whose env dials a unix socket on an uncloned mount; and
@@ -28,6 +28,7 @@ import type { AttachMount } from './lab-attach-fork-launch.ts'
 import {
   clonedServerAdapterFor,
   dropServerS0,
+  FORK_RELAY_ROLE,
   freezeServerS0,
   inspectClonedServerSpec,
 } from './lab-fork-cloned-server.ts'
@@ -217,10 +218,15 @@ const PACKAGED_SOCKET_DIRS: readonly string[] = [
   ...new Set(CLONED_SERVER_ADAPTERS.flatMap(adapter => adapter.packagedSocketDirs)),
 ]
 
-/** Every registered engine's cloned-server role label: this run's own clones never count as a live server. */
-const CLONE_ROLES: ReadonlySet<string> = new Set(
-  CLONED_SERVER_ADAPTERS.map(adapter => adapter.names.cloneRole),
-)
+/**
+ * Every role label this run's own forks and their helpers carry (the fork, its ingress relay, every registered engine's
+ * `S_0` init and cloned server): none of them ever counts as a live container.
+ */
+const OWN_FORK_ROLES: ReadonlySet<string> = new Set([
+  'fork',
+  FORK_RELAY_ROLE,
+  ...CLONED_SERVER_ADAPTERS.flatMap(({ names }) => [names.s0Role, names.cloneRole]),
+])
 
 /**
  * How a fork could reach a live process over its mounts, or null when it cannot: the frozen servers' mounts and socket
@@ -233,13 +239,14 @@ async function forkReachesLiveMount(io: ForkIo, input: IsolatedForkInput): Promi
   const protectedIds = new Set([primary.id, ...input.servers.map(s0 => s0.spec.liveId)])
   const others = await otherContainerMounts(io.exec, {
     ...{ runId, primary, protectedIds, signal },
-    cloneRoles: CLONE_ROLES,
+    ownForkRoles: OWN_FORK_ROLES,
   })
   if (others.kind === 'unattested') return others.detail
   const live = input.servers.map(s0 => s0.spec)
   const shared = {
     primaryMounts,
-    livePgMounts: [...live.flatMap(spec => spec.mounts), ...others.mounts],
+    livePgMounts: live.flatMap(spec => spec.mounts),
+    otherMounts: others.mounts,
     unixSocketDirs: live.flatMap(spec => spec.socketDirs),
     signal,
   }
@@ -249,6 +256,7 @@ async function forkReachesLiveMount(io: ForkIo, input: IsolatedForkInput): Promi
   const own = {
     primaryMounts: uncloned,
     livePgMounts: [...primaryMounts, ...input.replacedMounts].filter(m => !m.readOnly),
+    otherMounts: [],
     unixSocketDirs: [],
     signal,
   }

@@ -646,6 +646,9 @@ export function relayImageOf(image: LabForkRelayImage): string {
   }
 }
 
+/** The `dev.kovo.role` of a fork's ingress relay. */
+export const FORK_RELAY_ROLE = 'fork-relay'
+
 /** How the host reaches the relay: by name on the live network (the lab proxy dials it), or a loopback port. */
 export type ForkIngressExposure =
   | { readonly kind: 'live_network' }
@@ -704,7 +707,7 @@ export async function startForkIngressRelay(
   const argv = [
     ...['run', '-d', '--pull=never', '--name', name, '--network', input.liveNetwork, ...publish],
     ...['--user', user, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true'],
-    ...['--read-only', '--log-driver', 'none', ...labelArgs(io, runId, 'fork-relay')],
+    ...['--read-only', '--log-driver', 'none', ...labelArgs(io, runId, FORK_RELAY_ROLE)],
     ...['--', image, 'node', '-e', FORK_INGRESS_RELAY_SCRIPT, config],
   ]
   assertSandboxRuleArgv(argv, 'relay')

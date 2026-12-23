@@ -18,6 +18,10 @@
  * sidecar on `network_mode: none` serving a live server's socket in a writable volume the primary also mounts reaches
  * that server as surely as the server itself. {@link unattestedHostMount} finds the first host bind of the primary not
  * proven free of live sockets.
+ *
+ * A container can vanish after its mounts were attested, taking its volumes along: {@link hasSharedPgMount} drops a
+ * volume the engine answers `no such volume` for only when it came from an unprotected container a fresh `ps --all` no
+ * longer lists. A missing volume of the primary, of a protected container or of one still listed rejects (refused).
  */
 import { posix } from 'node:path'
 import type { DbPlantExecutor } from './db-plant.ts'
@@ -103,6 +107,27 @@ async function mountSource(
   return { kind: 'host_paths', paths }
 }
 
+/**
+ * {@link mountSource} of another container's mount, or `vanished` when its volume is gone because the container itself
+ * is: the engine answers `no such volume`, the container is unprotected, and a fresh `ps --all` no longer lists it (a
+ * removed container holds no mount). Every other failure rejects.
+ */
+async function otherMountSource(
+  exec: DbPlantExecutor,
+  other: OtherContainerMount,
+  locality: EngineLocality,
+  signal: AbortSignal,
+): Promise<MountSource | 'vanished'> {
+  try {
+    return await mountSource(exec, other.mount, locality, signal)
+  } catch (err) {
+    signal.throwIfAborted()
+    if (other.owner === 'protected' || !volumeGone(err)) throw err
+    if ((await listedIds(exec, signal)).includes(other.containerId)) throw err
+    return 'vanished'
+  }
+}
+
 /** Whether two mount sources could share host data: an unattested source overlaps everything. */
 const sourcesOverlap = (a: MountSource, b: MountSource): boolean =>
   a.kind === 'unattested' ||
@@ -116,33 +141,41 @@ const sourcesOverlap = (a: MountSource, b: MountSource): boolean =>
  * e.g. `/var/run/postgresql` bound anywhere), whatever its `readOnly` (a unix socket connects through a read-only
  * mount); or a primary/live mount pair sharing data (the same named volume, or overlapping host sources) where either
  * side is writable. A mutually read-only pair (`readOnly` in both containers, e.g. a shared secrets volume) is not
- * shared: neither container can create a socket inode or mutate a file there.
+ * shared: neither container can create a socket inode or mutate a file there. `livePgMounts` are always strict: any
+ * volume of theirs the engine cannot inspect rejects; `otherMounts` tolerate only a vanished container's removed volume.
  */
 export async function hasSharedPgMount(
   exec: DbPlantExecutor,
   input: {
     readonly primaryMounts: readonly AttachMount[]
     readonly livePgMounts: readonly AttachMount[]
+    /** Every other container's mounts ({@link otherContainerMounts}). */
+    readonly otherMounts: readonly OtherContainerMount[]
     readonly unixSocketDirs: readonly string[]
     readonly signal: AbortSignal
   },
   packagedSocketDirs: readonly string[] = PACKAGED_PG_SOCKET_DIRS,
 ): Promise<boolean> {
   const socketDirs = [...packagedSocketDirs, ...input.unixSocketDirs]
-  const { primaryMounts, livePgMounts, signal } = input
+  const { primaryMounts, livePgMounts, otherMounts, signal } = input
+  const liveMounts = [...livePgMounts, ...otherMounts.map(other => other.mount)]
   if (primaryMounts.some(m => socketDirs.some(dir => overlaps(posix.normalize(m.target), dir))))
     return true
   const writablePair = (primary: AttachMount, live: AttachMount): boolean =>
     !primary.readOnly || !live.readOnly
   const sameVolume = (primary: AttachMount, live: AttachMount): boolean =>
     primary.kind === 'volume' && live.kind === 'volume' && primary.name === live.name
-  if (primaryMounts.some(p => livePgMounts.some(l => sameVolume(p, l) && writablePair(p, l))))
+  if (primaryMounts.some(p => liveMounts.some(l => sameVolume(p, l) && writablePair(p, l))))
     return true
   if (primaryMounts.length === 0) return false
   const locality = await attestEngineLocality(exec, signal)
   const live: { readonly mount: AttachMount; readonly source: MountSource }[] = []
   for (const mount of livePgMounts)
     live.push({ mount, source: await mountSource(exec, mount, locality, signal) })
+  for (const other of otherMounts) {
+    const source = await otherMountSource(exec, other, locality, signal)
+    if (source !== 'vanished') live.push({ mount: other.mount, source })
+  }
   const canonicalDirs = locality.kind === 'local' ? packagedSocketDirs.map(canonicalHostPath) : []
   const hostSocketDirs: MountSource = {
     kind: 'host_paths',
@@ -193,16 +226,23 @@ export async function unattestedHostMount(
   return null
 }
 
+/** One mount of another container, and whether that container may vanish (`protected`: a live server or the primary). */
+export interface OtherContainerMount {
+  readonly containerId: string
+  readonly owner: 'protected' | 'unprotected'
+  readonly mount: AttachMount
+}
+
 /** Every other container's mounts, or why the engine could not attest them (the caller refuses the fork). */
 export type OtherContainerMounts =
-  | { readonly kind: 'attested'; readonly mounts: readonly AttachMount[] }
+  | { readonly kind: 'attested'; readonly mounts: readonly OtherContainerMount[] }
   | { readonly kind: 'unattested'; readonly detail: string }
 
 interface OtherContainerMountsInput {
   readonly runId: string
   readonly primary: { readonly name: string; readonly id: string }
-  /** The role labels this run's cloned fork servers carry (every registered adapter's `names.cloneRole`). */
-  readonly cloneRoles: ReadonlySet<string>
+  /** The role labels this run's own forks and their helper containers carry (`lab-fork-pg-route.ts`). */
+  readonly ownForkRoles: ReadonlySet<string>
   /** Engine ids (full or 12-hex short) the fallback never skips as vanished: the primary and every live server. */
   readonly protectedIds: ReadonlySet<string>
   readonly signal: AbortSignal
@@ -242,8 +282,8 @@ function inspectedMounts(
 function containerMounts(
   doc: Record<string, unknown>,
   id: string,
-  input: Pick<OtherContainerMountsInput, 'runId' | 'primary' | 'cloneRoles'>,
-): AttachMount[] | 'skip' | { readonly unattested: string } {
+  input: Pick<OtherContainerMountsInput, 'runId' | 'primary' | 'ownForkRoles' | 'protectedIds'>,
+): OtherContainerMount[] | 'skip' | { readonly unattested: string } {
   if (asString(doc.Id) !== id)
     return { unattested: `inspect of ${id} answered id ${JSON.stringify(doc.Id)}` }
   const rawName = asString(doc.Name)
@@ -254,9 +294,12 @@ function containerMounts(
   const ownFork =
     labels[LAB_LABELS.lab] === '1' &&
     labels[LAB_LABELS.run] === input.runId &&
-    (role === 'fork' || input.cloneRoles.has(role))
+    input.ownForkRoles.has(role)
   if (ownFork) return 'skip'
-  return inspectedMounts(doc, name === '' ? shortId(id) : name)
+  const mounts = inspectedMounts(doc, name === '' ? shortId(id) : name)
+  if ('unattested' in mounts) return mounts
+  const owner = isProtected(id, input.protectedIds) ? 'protected' : 'unprotected'
+  return mounts.map(mount => ({ containerId: id, owner, mount }))
 }
 
 /** Every container id the engine lists, running or stopped (`ps --all --quiet --no-trunc`). */
@@ -272,6 +315,10 @@ async function listedIds(exec: DbPlantExecutor, signal: AbortSignal): Promise<st
 /** Whether engine id `id` (full, as `ps --no-trunc` lists it) is `ref`, a full or 12-hex short id. */
 const isId = (id: string, ref: string): boolean => id === ref || shortId(id) === ref
 
+/** Whether engine id `id` is one of `protectedIds`. */
+const isProtected = (id: string, protectedIds: ReadonlySet<string>): boolean =>
+  [...protectedIds].some(ref => isId(id, ref))
+
 /** The listed ids but `primary`'s. */
 const othersOf = (ids: readonly string[], primary: { readonly id: string }): string[] =>
   ids.filter(id => !isId(id, primary.id))
@@ -285,12 +332,16 @@ const errDetail = (err: unknown): string => (err instanceof Error ? err.message 
 // @syntactic-regex: wire-grammar OCI engine CLI stderr for an unknown container id — Docker / Podman
 const vanished = (err: unknown): boolean => /no such (container|object)/i.test(errDetail(err))
 
+/** Whether an engine CLI rejection is the engine's own answer that a volume does not exist. */
+// @syntactic-regex: wire-grammar OCI engine CLI stderr for an unknown volume name — Docker / Podman
+const volumeGone = (err: unknown): boolean => /no such volume/i.test(errDetail(err))
+
 /**
  * The mounts of every container, running or stopped, but the fork's live `primary` (which every fork already shares) and this run's
- * own host-stamped forks (`dev.kovo.lab=1`, `dev.kovo.run=<runId>`, `dev.kovo.role=fork`: each sits on its own
- * `--internal` bridge with clones, never a live server, and mounts the primary's mounts verbatim) and their cloned
- * servers (a `cloneRoles` role: each mounts only its own `S_0` clone volume, and one booting or being reaped beside this
- * admission must not refuse the fork). Env and network never matter. A failed `ps` / `inspect`, an id the engine did not answer for (a truncated `ps` id answers its full
+ * own host-stamped forks and their helpers (`dev.kovo.lab=1`, `dev.kovo.run=<runId>`, a `dev.kovo.role` in
+ * `ownForkRoles`: a fork sits on its own `--internal` bridge with clones, never a live server; an `S_0` init, a cloned
+ * server and an ingress relay mount at most their own `S_0` / clone volume and staged files; one booting or being reaped
+ * beside this admission must not refuse the fork). Env and network never matter. A failed `ps` / `inspect`, an id the engine did not answer for (a truncated `ps` id answers its full
  * `Id`), or a mount without an attested source is `unattested` (an abort still rejects).
  *
  * A batched `inspect` the engine rejects ONLY because a container no longer exists (an unrelated container removed
@@ -324,7 +375,7 @@ export async function otherContainerMounts(
         kind: 'unattested',
         detail: `inspect answered ${others.length} containers otherwise`,
       }
-    const mounts: AttachMount[] = []
+    const mounts: OtherContainerMount[] = []
     for (const [at, raw] of docs.entries()) {
       const own = containerMounts(asRecord(raw), others[at], input)
       if (own === 'skip') continue
@@ -348,8 +399,7 @@ async function inspectEachLive(
   const gone = [...protectedIds].filter(ref => !listed.some(id => isId(id, ref)))
   if (gone.length > 0)
     return { kind: 'unattested', detail: `protected container ${gone.join(', ')} is gone` }
-  const isProtected = (id: string): boolean => [...protectedIds].some(ref => isId(id, ref))
-  const mounts: AttachMount[] = []
+  const mounts: OtherContainerMount[] = []
   for (const id of othersOf(listed, primary)) {
     const inspect = ['inspect', '--type', 'container', id]
     assertSandboxRuleArgv(inspect, 'lab')
@@ -358,7 +408,7 @@ async function inspectEachLive(
       out = await exec.run(inspect, signal)
     } catch (err) {
       signal.throwIfAborted()
-      if (isProtected(id) || !vanished(err))
+      if (isProtected(id, protectedIds) || !vanished(err))
         return { kind: 'unattested', detail: `container ${id}: ${errDetail(err)}` }
       if (othersOf(await listedIds(exec, signal), primary).includes(id))
         return { kind: 'unattested', detail: `listed container ${id}: ${errDetail(err)}` }
