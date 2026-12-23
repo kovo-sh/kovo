@@ -1,9 +1,10 @@
 /**
  * The mounts a fork shares with its live primary (`layer: runtime`, read by `lab-fork-router.ts` and
  * `lab-attach-fork.ts`): a fork never writes into anything a live service holds. Both paths admit a fork over the live
- * mounts it shares ({@link withoutClonedVolume}: the data volume it clones is its own). On a booted fork, Every mount of the live primary's launch argv the fork shares rides `readonly`
- * ({@link readonlyMountArgs}, as an attach fork's do, `lab-attach-fork-launch.ts`); only the fork's OWN mounts stay
- * writable: its clone of the primary's SQLite data volume, and a private per-fork FS-sentinel write dir.
+ * mounts it shares ({@link withoutClonedVolume}: the data volume it clones is its own). On a booted fork, every mount
+ * of the live primary's launch argv the fork shares rides `readonly` ({@link readonlyMountArgs}, as an attach fork's
+ * do, `lab-attach-fork-launch.ts`); only the fork's OWN mounts stay writable: its clone of the primary's SQLite data
+ * volume, and a private per-fork FS-sentinel write dir.
  *
  *   - FS sentinel: an armed run binds `<hostDir>/write -> writeDir` writable into EVERY live service. A fork swaps that
  *     one bind for a fresh `<hostDir>/fork-*` dir of its own at the same `writeDir` ({@link mintForkSentinelWriteDir};
