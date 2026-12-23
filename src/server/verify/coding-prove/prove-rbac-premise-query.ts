@@ -24,6 +24,7 @@ import { assertNever } from '../../run-status.ts'
 import type { LiveDynamicDenialWitness } from '../inline/live-dynamic-role-premises.ts'
 import { isRoleDenialWitness } from '../inline/live-dynamic-role-premises-helpers.ts'
 import { personaSoftDenial } from '../inline/live-dynamic-soft-denial-proof.ts'
+import { wireKeyRecord } from '../wire-key-fold.ts'
 import type {
   ProveRoleWitnessPort,
   ProveRoleWitnesses,
@@ -164,7 +165,7 @@ function targetOf(
       hint: `${url.origin} is not an in-scope origin (${[...scope.allowedOrigins].join(', ')})`,
     }
   // A synthetic probe carries no raw wire query: a repeated key has no single lossless value to resolve against.
-  const query: Record<string, string> = {}
+  const query = wireKeyRecord<string>()
   for (const [k, v] of url.searchParams) {
     if (Object.hasOwn(query, k))
       return {

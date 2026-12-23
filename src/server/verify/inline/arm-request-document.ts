@@ -10,6 +10,7 @@ import { safeJsonParse } from '../../core/ports/store-primitives.ts'
 import { formRecordOf } from '../../protocol/request-body-encoder.ts'
 import { asRecord } from '../../verify-claims.ts'
 import { headerCI, hasMediaType, type HeaderBag } from '../../core/http/header-read.ts'
+import { wireKeyRecord } from '../wire-key-fold.ts'
 
 export type ArmDocumentCarrier =
   | 'json'
@@ -67,7 +68,7 @@ export function armRequestDocumentOf(
       return { carrier: 'json', document: parsed, queryKeys: [] }
     if (hasMediaType(headers, MULTIPART_MEDIA_TYPE)) {
       const decoded = decodeProtocolRequest(req)
-      const fields: Record<string, unknown> = {}
+      const fields = wireKeyRecord<unknown>()
       for (const s of decoded.argSlots)
         if (s.location === 'body') fields[s.name] = decoded.args[s.name]
       if (Object.keys(fields).length > 0)

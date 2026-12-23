@@ -37,6 +37,7 @@ import {
   spelledJsonReading,
 } from '../../core/json/wire-json.ts'
 import type { VerifyTranscriptRequest, VerifyTranscriptResponse } from '../../verify-claims.ts'
+import { foldWirePairs } from '../wire-key-fold.ts'
 
 /** One host-recorded exchange as race custody reads it: host id, host `seq`, host clock span and both planes. */
 export interface RaceExchangeRecord {
@@ -70,12 +71,7 @@ export function requestMediaTypeOf(headers: HeaderBag): string {
 
 /** A url-encoded form body as JSON: a field sent more than once keeps every value, in order. */
 export function decodeFormBody(body: string): Record<string, string | string[]> {
-  const out: Record<string, string | string[]> = {}
-  for (const [k, v] of new URLSearchParams(body)) {
-    const prev = out[k]
-    out[k] = prev === undefined ? v : [...(Array.isArray(prev) ? prev : [prev]), v]
-  }
-  return out
+  return foldWirePairs(new URLSearchParams(body))
 }
 
 /** Decoded request body; the tag keeps JSON, form and raw text from ever colliding. */

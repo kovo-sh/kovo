@@ -90,7 +90,7 @@ describe('a) multipart/form-data token carriers', () => {
         requestBody: body,
         requestHeaders: { 'Content-Type': MP },
       }),
-      { a: ['1', '2'], b: 'x' },
+      Object.assign(Object.create(null), { a: ['1', '2'], b: 'x' }),
     )
     // No declared boundary: opaque, never a partial field set.
     assert.equal(
