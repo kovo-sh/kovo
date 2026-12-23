@@ -6,7 +6,9 @@
   "covers": {
     "files": [
       "src/server/kernel/causal/adapters/authz-causal-bridge.ts",
-      "src/server/kernel/causal/adapters/intra-tenant-causal-sealer.ts"
+      "src/server/kernel/causal/adapters/intra-tenant-causal-sealer.ts",
+      "src/server/kernel/causal/adapters/causal-request-sealer.ts",
+      "src/server/kernel/causal/adapters/disclosure-grant-provenance.ts"
     ],
     "classes": [
       "bola"
