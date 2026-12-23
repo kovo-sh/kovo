@@ -45,7 +45,7 @@ import * as H from './protocol-state-helpers.ts'
 import {
   armOperation,
   OPERATION_REJECTS,
-  sameRoute,
+  controlArmBound,
   type ProtocolReadArm,
 } from './protocol-state-readback.ts'
 import { sealedBodyText } from '../wire-leaves.ts'
@@ -329,12 +329,14 @@ function originalSecret(
   return a !== null && a === H.requestTextModulo(orig, value) ? value : null
 }
 
-/** C-BIND-2: the control rides the reference arm's route AND its decoded operation binds through `bindEvidence`. */
+/** C-BIND-2 / c60-fce987ea7f G3: the control is a bound control arm of the reference arm (`controlArmBound`, every sealed
+ * request plane) AND its decoded operation binds through `bindEvidence`. */
 function twinGap(
   ref: ProtocolReadArm,
   ctrl: ProtocolReadArm,
 ): 'target_mismatch' | 'operation_unbound' | 'operation_unobserved' | null {
-  if (sameRoute(ctrl, ref) && bindEvidence([armOperation(ref, ctrl)]).bound) return null
+  if (controlArmBound(ref, ctrl, 'same') && bindEvidence([armOperation(ref, ctrl)]).bound)
+    return null
   return operationBindingSuffix(bindEvidence([armOperation(ref, ctrl)])) ?? 'target_mismatch'
 }
 
@@ -559,12 +561,14 @@ const credentialFree = (x: ProtocolReadArm): boolean => !H.principal(x) && !H.fi
 const outsideWindow = (x: H.ProtocolExchange, open: LifecycleArm, close: LifecycleArm): boolean =>
   H.spanPrecedes(x, open) || H.spanPrecedes(close, x)
 
-/** C-BIND-2: `ctrl` runs the probe's own decoded route + operation (bound through `bindEvidence`). */
+/** C-BIND-2 / c60-fce987ea7f G3: `ctrl` is a bound control arm of the probe (`controlArmBound`) running its decoded operation. */
 function boundOperation(
   ctrl: ProtocolReadArm,
   probe: ProtocolReadArm,
 ): 'target_mismatch' | 'operation_unbound' | 'operation_unobserved' | null {
-  if (sameRoute(ctrl, probe) && bindEvidence([armOperation(probe, ctrl)]).bound) return null
+  // Redemption controls are other principals by design (each principal binds through the oracle's custody checks).
+  if (controlArmBound(probe, ctrl, 'other') && bindEvidence([armOperation(probe, ctrl)]).bound)
+    return null
   return operationBindingSuffix(bindEvidence([armOperation(probe, ctrl)])) ?? 'target_mismatch'
 }
 

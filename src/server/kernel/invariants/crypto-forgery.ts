@@ -858,6 +858,12 @@ export function isReadbackBoundToTarget(
   if (!target || !originsAgree(rb, target)) return false
   // BH50: a shared GraphQL/RPC endpoint path never addresses the object: only an exact entity id binds there.
   if (isRestEntry(rb) && isRestEntry(target) && routeFamilyBinds(rb, target)) return true
+  return readbackRefsTargetEntity(rb, target)
+}
+
+/** c60-fce987ea7f G4: `rb` (same origin) references one of `target`'s concrete entity ids; never a route family. */
+export function readbackRefsTargetEntity(rb: HydratableEntry, target: HydratableEntry): boolean {
+  if (!originsAgree(rb, target)) return false
   for (const eid of collectTargetEntityIds(target)) {
     const nid = normKey(eid)
     if (nid && (entryRefsEntity(rb, nid) || rb.correlationIds?.some(c => normKey(c) === nid)))
