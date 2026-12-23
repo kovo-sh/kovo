@@ -92,7 +92,7 @@ export function applyDiscoveredSubdomainsToRun(
 
   for (const sub of result.discovered) {
     if (approvedOrigins.has(sub.origin)) continue
-    // Defense-in-depth: PSL private multi-tenant hosts, known multi-tenant SaaS vendors, and bare
+    // Defense-in-depth: PSL private multi-tenant hosts and bare
     // public suffixes must never auto-admit sibling tenants even from synthetic discovery entries.
     const subHost = normalizeHostname(sub.hostname)
     const subApex = apexDomainOfHost(sub.hostname)

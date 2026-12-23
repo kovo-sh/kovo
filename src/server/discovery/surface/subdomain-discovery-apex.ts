@@ -1,4 +1,3 @@
-import { randomBytes } from 'node:crypto'
 import { collectCtHosts, rankAndCapCandidates } from './subdomain-discovery-candidates.ts'
 import {
   combineSignals,
@@ -8,11 +7,9 @@ import {
 } from './subdomain-discovery-dns.ts'
 import {
   classifyThirdPartyCname,
-  COMMON_SUBDOMAIN_PREFIXES,
   formatSubdomainOrigin,
   isLocalSuffixHost,
   normalizeHostname,
-  VALID_HOSTNAME_RE,
 } from './subdomain-discovery-hosts.ts'
 import type {
   DiscoveredSubdomain,
@@ -60,6 +57,43 @@ export interface ApexDiscoveryPass {
   wildcardApexes: string[]
   originKey: (origin: string) => string
   extractors: ApexCandidateExtractors
+  /** Random never-registered label probed as `<probeLabel>.<anchor>` (RFC 4592 wildcard check). */
+  probeLabel: string
+}
+
+/** Sorted DNS answer of the never-registered probe label: any host answering identically is wildcard-only. */
+export interface WildcardDnsSignature {
+  cnamesKey: string
+  addressesKey: string
+}
+
+/**
+ * RFC 4592 wildcard probe for `anchor`: resolves `<probeLabel>.<anchor>` and returns its answer signature
+ * when it resolves (the zone has a `*.anchor` wildcard) or `null` when it does not. Callers complete this
+ * probe for a registrable apex BEFORE any CT widening query so a wildcard apex never widens past the seed.
+ */
+export async function probeWildcardDns(
+  pass: ApexDiscoveryPass,
+  anchor: string,
+): Promise<WildcardDnsSignature | null> {
+  if (pass.options.signal?.aborted) return null
+  try {
+    const probe = await withTimeout(
+      pass.dnsResolver(`${pass.probeLabel}.${anchor}`, pass.options.signal),
+      pass.dnsTimeoutMs,
+      { cnames: [], addresses: [] },
+    )
+    const probeCnames = (probe.cnames ?? []).map(normalizeHostname).filter(Boolean)
+    const probeAddrs = (probe.addresses ?? []).filter(Boolean)
+    if (probeCnames.length === 0 && probeAddrs.length === 0) return null
+    return {
+      cnamesKey: [...probeCnames].sort().join(','),
+      addressesKey: [...probeAddrs].sort().join(','),
+    }
+  } catch {
+    // A failing resolver answers like NXDOMAIN (no wildcard), matching `resolveHostCached`.
+    return null
+  }
 }
 
 interface ApexDiscoveryState {
@@ -73,7 +107,7 @@ interface ApexDiscoveryState {
   sourcesByHost: Map<string, Set<SubdomainDiscoverySource>>
   discoveredByOrigin: Map<string, DiscoveredSubdomain>
   apexEmittedCount: number
-  wildcardProbeSignature: { cnamesKey: string; addressesKey: string } | null
+  wildcardProbeSignature: WildcardDnsSignature | null
 }
 
 function recordSource(
@@ -206,50 +240,7 @@ async function resolveSourceCandidates(
   emitLiveHosts(state, hosts, source)
 }
 
-/** 1. Wildcard DNS check + common-prefix sweep (runs concurrently with passive HTTP CT sources). */
-async function runWildcardSweep(state: ApexDiscoveryState): Promise<void> {
-  const { pass, apex } = state
-  const { options } = pass
-  if (options.signal?.aborted) return
-  let isWildcard = false
-  try {
-    const probe = await withTimeout(
-      pass.dnsResolver(state.probeHost, options.signal),
-      pass.dnsTimeoutMs,
-      { cnames: [], addresses: [] },
-    )
-    const probeCnames = (probe.cnames ?? []).map(normalizeHostname).filter(Boolean)
-    const probeAddrs = (probe.addresses ?? []).filter(Boolean)
-    isWildcard = probeCnames.length > 0 || probeAddrs.length > 0
-    if (isWildcard) {
-      state.wildcardProbeSignature = {
-        cnamesKey: [...probeCnames].sort().join(','),
-        addressesKey: [...probeAddrs].sort().join(','),
-      }
-    }
-  } catch {
-    isWildcard = false
-  }
-  if (isWildcard) {
-    pass.wildcardApexes.push(apex)
-    return
-  }
-  const sweepHosts = COMMON_SUBDOMAIN_PREFIXES.map(prefix => `${prefix}.${apex}`).filter(
-    host => !pass.excludedHosts.has(host) && VALID_HOSTNAME_RE.test(host),
-  )
-  const resolvedSweepHosts: string[] = []
-  await mapWithConcurrency(sweepHosts, pass.dnsConcurrency, async hostname => {
-    if (options.signal?.aborted) return
-    const res = await resolveHostCached(state, hostname)
-    if (res.cnames.length > 0 || res.addresses.length > 0) {
-      recordSource(state, hostname, 'dns_sweep')
-      resolvedSweepHosts.push(hostname)
-    }
-  })
-  emitLiveHosts(state, resolvedSweepHosts, 'dns_sweep')
-}
-
-/** 2. Primary passive CT source: crt.sh (skipped for local/internal apexes). */
+/** 1. Primary passive CT source: crt.sh (skipped for local/internal apexes). */
 async function runCrtSource(state: ApexDiscoveryState): Promise<void> {
   const { pass, apex, apexErrors } = state
   const { options, fetchFn, ctTimeoutMs } = pass
@@ -306,7 +297,7 @@ async function runCrtSource(state: ApexDiscoveryState): Promise<void> {
   }
 }
 
-/** 3. Backup passive CT source: Certspotter public issuances API (skipped for local/internal apexes). */
+/** 2. Backup passive CT source: Certspotter public issuances API (skipped for local/internal apexes). */
 async function runCertspotterSource(state: ApexDiscoveryState): Promise<void> {
   const { pass, apex, apexErrors } = state
   const { options } = pass
@@ -344,7 +335,7 @@ async function runCertspotterSource(state: ApexDiscoveryState): Promise<void> {
   }
 }
 
-/** 4. Backup passive source: HackerTarget hostsearch API (skipped for local/internal apexes). */
+/** 3. Backup passive source: HackerTarget hostsearch API (skipped for local/internal apexes). */
 async function runHackerTargetSource(state: ApexDiscoveryState): Promise<void> {
   const { pass, apex, apexErrors } = state
   const { options } = pass
@@ -383,41 +374,38 @@ async function runHackerTargetSource(state: ApexDiscoveryState): Promise<void> {
 }
 
 /**
- * One apex of a `discoverSubdomainsForOrigins` pass: the wildcard-safe DNS sweep and the three passive
- * sources run concurrently, each streaming live hosts through `onBatch`, then any remaining resolved
- * hosts are reconciled. Results accumulate into the shared `pass` (`discovered`, `warnings`, ...).
+ * One discovery anchor of a `discoverSubdomainsForOrigins` pass. `wildcard` is the already-completed
+ * RFC 4592 probe of `anchor` (`probeWildcardDns`); the three passive CT sources then run concurrently,
+ * each streaming live hosts through `onBatch` (wildcard-equivalent answers flagged `wildcardOnly`), then
+ * any remaining resolved hosts are reconciled. Local/internal anchors never reach public CT APIs.
  */
 export async function discoverApexSubdomains(
   pass: ApexDiscoveryPass,
   apex: string,
   parentOrigin: string,
+  wildcard: WildcardDnsSignature | null,
 ): Promise<void> {
-  const isLocalApex = isLocalSuffixHost(apex)
-  const probeLabel =
-    (pass.options.wildcardProbeLabel ?? `kovo-nx-${randomBytes(6).toString('hex')}`)
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9-]/g, '') || `kovo-nx-${randomBytes(6).toString('hex')}`
   const state: ApexDiscoveryState = {
     pass,
     apex,
     parentOrigin,
-    probeHost: `${probeLabel}.${apex}`,
+    probeHost: `${pass.probeLabel}.${apex}`,
     apexErrors: [],
     dnsInFlight: new Map<string, Promise<DnsLookupResult>>(),
     resolvedDns: new Map<string, DnsLookupResult>(),
     sourcesByHost: new Map<string, Set<SubdomainDiscoverySource>>(),
     discoveredByOrigin: new Map<string, DiscoveredSubdomain>(),
     apexEmittedCount: 0,
-    wildcardProbeSignature: null,
+    wildcardProbeSignature: wildcard,
   }
+  if (wildcard && !pass.wildcardApexes.includes(apex)) pass.wildcardApexes.push(apex)
+  if (isLocalSuffixHost(apex) || pass.options.signal?.aborted) return
 
-  const wildcardSweepTask = runWildcardSweep(state)
-  const crtTask = isLocalApex ? Promise.resolve() : runCrtSource(state)
-  const certspotterTask = isLocalApex ? Promise.resolve() : runCertspotterSource(state)
-  const hackerTargetTask = isLocalApex ? Promise.resolve() : runHackerTargetSource(state)
-
-  await Promise.all([wildcardSweepTask, crtTask, certspotterTask, hackerTargetTask])
+  await Promise.all([
+    runCrtSource(state),
+    runCertspotterSource(state),
+    runHackerTargetSource(state),
+  ])
 
   if (state.apexErrors.length > 0) {
     pass.warnings.push(
