@@ -61,6 +61,7 @@ import {
   remoteWorktreeCleanupLines, remoteWorktreeLifecycle,
 } from './lib/pool-remote-run.mts'
 import { INFRA_FAULT_EXIT } from './lib/merge-infra-verdict.mts'
+import { POOL_EXEC_CMD_RC_LINE, classifyRemoteExecEnd, parseCmdRcLine, remoteExecEndExit } from './lib/pool-exec-exit.mts'
 import { removeRemoteTmp, shellQuote, spawnStreamingPromise as spawnStreaming, sshConnectArgs, sshRemoteRescue } from './lib/pool-remote-run.mts'
 import {
   DEFAULT_LEASE_TTL_SEC,
@@ -307,6 +308,7 @@ export function buildRemoteExecScript({
     'cd "$WT"',
     // Own process group + CMD_PID file: a cancelled pool-exec SIGTERMs this group over ssh (REMOTE_RESCUE_KIT).
     ...remoteProcessGroupRunLines(commandShell, REMOTE_RESCUE_KIT.cmdPidLine),
+    POOL_EXEC_CMD_RC_LINE, // the ssh exit is a verdict only when it matches this read-back rc (pool-exec-exit.mts)
     ...buildArtifactStageScript(artifacts),
     'exit "$cmd_rc"',
   )
@@ -328,7 +330,7 @@ async function runLocalJob(commandArgs, { job, extraEnv, pullArtifacts, ossMirro
     const m = await (deps.ensureMirror ?? ensureMirror)(ossMirror, { env: io.env })
     if (!m.ok) {
       io.stderr?.write?.(`[pool-exec] oss mirror hydrate failed: ${m.error}\n`)
-      return { exitCode: 1, reason: 'oss_mirror_failed' }
+      return { exitCode: INFRA_FAULT_EXIT, reason: 'oss_mirror_failed' } // the command never ran: no verdict
     }
     poolEnv[MIRROR_ENV] = m.dir
   }
@@ -455,7 +457,7 @@ async function runRemoteCommand({
     if (shipped.error) {
       return preStream({
         ok: false,
-        exitCode: shipped.error === 'scp_failed' ? REMOTE_UNREACHABLE_EXIT_CODE : 1,
+        exitCode: REMOTE_UNREACHABLE_EXIT_CODE, // every ship error is transport: the command never ran
         fallbackLocal: shipped.error === 'scp_failed',
         reason: shipped.error,
         error: shipped.detail,
@@ -466,7 +468,7 @@ async function runRemoteCommand({
     if (shipDirty) {
       const dirty = await computeDirtyPatch(repoDir, localTmp, { env, execCmd })
       if (dirty.error) {
-        return preStream({ ok: false, exitCode: 1, fallbackLocal: false, reason: 'dirty_patch_failed', error: dirty.error })
+        return preStream({ ok: false, exitCode: INFRA_FAULT_EXIT, fallbackLocal: false, reason: 'dirty_patch_failed', error: dirty.error })
       }
       if (dirty.hasPatch && dirty.patchPath) {
         const failed = await scpTo(dirty.patchPath, 'dirty.patch')
@@ -505,14 +507,17 @@ async function runRemoteCommand({
     if (rescue.signal) return preStream(null)
     cleanRemoteTmp = false
     let cleanupFailed = false
+    let cmdRc = null
     const runRes = await streamCmd(sshBin, [...sshConnectArgs(sshTimeoutMs), '--', host, script], {
       env,
       stdout,
       stderr,
-      ...(artifacts.length ? { onStderrLine: (line) => {
+      onStderrLine: (line) => {
+        const rc = parseCmdRcLine(line)
+        if (rc !== null) return ((cmdRc = rc), true)
         if (line.startsWith(REMOTE_WORKTREE_CLEANUP_FAILED)) cleanupFailed = true
         return false
-      } } : {}),
+      },
       // Own process group under a signal target: a caller's group SIGTERM reaches only us, never the stream.
       detached: Boolean(deps.signalTarget),
       onSpawn: (child) => rescue.attach(child, preflight.remoteTmp),
@@ -521,10 +526,13 @@ async function runRemoteCommand({
     const pulled = artifacts.length && !cleanupFailed
       ? await pullRemoteArtifacts({ host, remoteTmp: preflight.remoteTmp, artifacts, connectSec }, pullDeps)
       : null
-    // A rescued (cancelled) run never reports success, even when the remote group exited 0 on SIGTERM.
+    // A rescued (cancelled) run never reports success, even when the remote group exited 0 on SIGTERM. Otherwise
+    // only a read-back command status is a verdict: ssh spawn errors, ssh's own 255 and setup faults exit 75.
+    const end = classifyRemoteExecEnd(runRes.code, cmdRc)
+    if (!rescue.signal && end.kind === 'transport') say(`[pool-exec] remote ${host}: ${end.detail} (no verdict; exit ${INFRA_FAULT_EXIT})`)
     const runCode = rescue.signal
       ? REMOTE_RESCUE_KIT.exitCode(runRes.code, rescue.signal, REMOTE_UNREACHABLE_EXIT_CODE)
-      : typeof runRes.code === 'number' ? runRes.code : 1
+      : remoteExecEndExit(end)
     const folded = artifactExit(runCode, pulled)
     const exitCode = folded.exitCode
     return {
@@ -703,7 +711,9 @@ export async function runPoolExec({
         return { ...remoteRes, ok: false, node: remoteNode, remote: true, reason: lease.reason, detail: lease.detail, leaseId: null }
       }
       Object.assign(leaseRef, { via: lease.via, ledger: lease.ledger })
-      if (!lease.ok) return { ok: false, exitCode: 1, node: 'local', remote: false, fallbackLocal: true, reason: lease.reason }
+      if (!lease.ok) {
+        return { ok: false, exitCode: INFRA_FAULT_EXIT, node: 'local', remote: false, fallbackLocal: true, reason: lease.reason }
+      }
       const res = await runLocalJob(commandArgs, localJob)
       return {
         ...res,
@@ -991,9 +1001,13 @@ export function aggregateFastTestShards(localShard, remoteShard, { expectedFiles
     failedFiles.length === 0 &&
     staleEntries.length === 0 &&
     ledgerDrift.length === 0
+  // No failing item anywhere and a shard exited INFRA_FAULT_EXIT (transport / no verdict): the run has no verdict.
+  const noFailingItem = failedFiles.length === 0 && staleEntries.length === 0 && ledgerDrift.length === 0
+  const infraFault = !ok && noFailingItem && shards.some((s) => s.exitCode === INFRA_FAULT_EXIT)
 
   return {
     ok,
+    exitCode: ok ? 0 : infraFault ? INFRA_FAULT_EXIT : 1,
     passedFiles: passedFilesCount,
     failedFiles,
     staleEntries,
@@ -1065,7 +1079,7 @@ async function main() {
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   main().catch((err) => {
-    process.stderr.write(`[pool-exec] fatal: ${err?.stack ?? err}\n`)
-    process.exitCode = 1
+    process.stderr.write(`[pool-exec] fatal: ${err?.stack ?? err} (no verdict; exit ${INFRA_FAULT_EXIT})\n`)
+    process.exitCode = INFRA_FAULT_EXIT
   })
 }
