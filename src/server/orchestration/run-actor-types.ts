@@ -6,7 +6,7 @@
  */
 import type { StateChangeApprovalLedger } from '../boundary/transport/approval-judge.ts'
 import type { RequestBroker } from '../boundary/transport/broker.ts'
-import type { ExecBoardManager } from './frontier/exec-board.ts'
+import type { RunBoardPoster } from './run-board-posts.ts'
 import type { ExecActiveJob } from './exec-exchange.ts'
 import type {
   ExecGapValidationCounts,
@@ -294,14 +294,12 @@ export interface Tier3ApprovalCoordinatorHost {
   phaseRequestRemaining: (run: Run) => number | null
   postApprovalCard: (
     run: Run,
-    assignmentId: string,
-    input: Parameters<ExecBoardManager['postApprovalCard']>[2],
+    input: Parameters<RunBoardPoster['postApprovalCard']>[1],
     secrets?: readonly NamedSecret[],
   ) => unknown
   postApprovalResolution: (
     run: Run,
-    assignmentId: string,
-    input: Parameters<ExecBoardManager['postApprovalResolution']>[2],
+    input: Parameters<RunBoardPoster['postApprovalResolution']>[1],
   ) => void
   /** Run-scoped timer registration (`RunActor.registerTimer`); required so approval polls die with the run. */
   registerTimer: (runId: string, name: string, timer: ReturnType<typeof setInterval>) => () => void

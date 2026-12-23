@@ -37,7 +37,6 @@ import type { IntraTenantRolePremise } from '../kernel/oracles/intra-tenant-rbac
 import type { ConfirmedOperationLedger } from '../verify/leads/lead-admission.ts'
 import type { LiveRoleDenialLedger } from './live-role-denial-ledger.ts'
 import type { AssetFrontierStoreOptions, CrownJewelAsset } from './engine-types.ts'
-import type { RunCanaryRegistry, RunEntityFactory } from './entity-factory.ts'
 import type { OriginBudgetBreaker } from '../boundary/transport/origin-budget-breaker.ts'
 import {
   v9PersonaOriginScope,
@@ -49,7 +48,6 @@ import type { V9TurnTimeoutOverrides } from './live-turn-driver.ts'
 import type { RunHardStop } from './provider-stall-credit.ts'
 import { resolveMatrixSweepActors } from './principal-topology.ts'
 import type { ArmScopedPrincipalPolicy } from './engine-contracts.ts'
-import type { PersonaObjectLedger } from './persona-object-ledger.ts'
 import type { RuntimeServerAction } from './probing-helpers.ts'
 import { armOnlyPrincipalIdsOf } from './prompt-views.ts'
 import type { GridPersonaPrincipal, GridPrincipal, GridRoute } from './proxy-grid.ts'
@@ -97,9 +95,7 @@ export type LiveRunGraph = RunGraph<{
   readonly assignment: Assignment
   readonly quarantine: V9PriorQuarantine
   readonly coverageRecorder: V9CoverageRecorder
-  readonly canaryRegistry: RunCanaryRegistry
   readonly originBudgetBreaker: OriginBudgetBreaker
-  readonly personaLedger: PersonaObjectLedger
   readonly frontierStore: AssetFrontierStoreOptions
   readonly findingSink: RunFindingSinkSlot
   readonly exchangeRecorder: RunExchangeRecorder
@@ -145,9 +141,7 @@ export interface LiveRunSession {
   readonly grant: Grant
   /** P24-BS1b: the run's host-attested disposable-object custody (fed by live egress, read by the local-lab grant). */
   readonly disposableObjects: RunDisposableObjectPort
-  readonly personaLedger: PersonaObjectLedger
   readonly wireCatalog: WireTemplateCatalog
-  readonly entityFactory: RunEntityFactory
   readonly coverage: V9CoverageLedger
   readonly findingSink: FindingSink
   readonly approvedOrigins: readonly string[]

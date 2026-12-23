@@ -19,7 +19,7 @@ import type { EgressLoopbackProxy } from '../egress/gateway-types.ts'
 import { BrokerDenied, type Grant } from '../transport/broker.ts'
 import { wsRedactionSecrets } from '../transport/broker-ws-redaction.ts'
 import { attachCrossSiteCdpWitness, CROSS_SITE_CDP_MAX_RECORDS } from './cross-site-cdp-witness.ts'
-import type { CrossSiteCdpWitness } from './cross-site-cdp-witness.ts'
+import type { CrossSiteCdpWitness, CrossSiteWitnessExecution } from './cross-site-cdp-witness.ts'
 import {
   openCrossSiteOrigin,
   type CrossSiteOriginOptions,
@@ -44,8 +44,12 @@ import {
 import type { BrowserSeedCookie } from './scoped-browser.ts'
 import {
   attachPassiveDialogObserver,
+  createHostExecutionAttestor,
+  NO_PRIOR_NONCES,
+  type HostCdpSession,
   type PassiveDialogObserver,
 } from './scoped-browser-attestor.ts'
+import type { BrowserAttestTarget, HostExecutionAttestor } from './scoped-browser-types.ts'
 import { screenedInputFilePayloads } from './scoped-browser-file-inputs.ts'
 import { scopedContextOptions } from './scoped-browser-isolated-visit.ts'
 import {
@@ -420,6 +424,19 @@ export interface CrossSiteSessionCookie {
   readonly sameSite: 'Strict' | 'Lax' | 'None' | 'omitted'
 }
 
+/**
+ * Whether a Mode 2 page arms the host C-8 execution attestor: `armed` with the round's host-minted sink nonce and the
+ * target origin every verified callback must execute in (never `null`: the canary page's own calls never attest).
+ */
+export type CrossSitePageArming =
+  | { readonly kind: 'armed'; readonly nonce: string; readonly expectedOrigin: string }
+  | { readonly kind: 'unarmed' }
+
+/** The page's armed attestor (installed on the root page, every popup and every OOPIF before it runs). */
+export type CrossSitePageAttestation =
+  | { readonly kind: 'armed'; readonly attestor: HostExecutionAttestor }
+  | { readonly kind: 'unarmed' }
+
 /** One isolated Mode 2 Chromium page opened from a cross-site live origin. */
 export interface CrossSiteOriginPageSession {
   readonly browserContextId: string
@@ -429,6 +446,9 @@ export interface CrossSiteOriginPageSession {
   readonly sessionCookies: readonly CrossSiteSessionCookie[]
   readonly page: ScopedLivePage
   readonly witness: CrossSiteCdpWitness
+  /** Witnesses of every popup this context opened (each armed like the root page), in attach order. */
+  popupWitnesses(): readonly CrossSiteCdpWitness[]
+  readonly attestation: CrossSitePageAttestation
   /** Every CDP wire exchange observed on this page (and any popup in its context), sealed when complete. */
   exchanges(): readonly CrossSiteRecordedWireExchange[]
   /** The same exchanges as one log, `overflow` when any recorder dropped a request past its record ceiling. */
@@ -478,6 +498,7 @@ export async function openCrossSiteOriginPage(deps: {
   readonly forbidRouting: (target: object) => void
   readonly onClose: (session: CrossSiteOriginPageSession) => void
   readonly registeredSecrets: () => readonly NamedSecret[]
+  readonly arming: CrossSitePageArming
 }): Promise<CrossSiteOriginPageSession> {
   const combined = AbortSignal.any([deps.originSignal, deps.pageSignal])
   combined.throwIfAborted()
@@ -495,28 +516,72 @@ export async function openCrossSiteOriginPage(deps: {
   const recorders: CrossSiteWireRecorder[] = []
   const recorderAttaches: Promise<void>[] = []
   const attachedPages = new WeakSet<Page>()
-  const attachPage = (p: Page): Promise<void> => {
+  const attestation: CrossSitePageAttestation =
+    deps.arming.kind === 'armed'
+      ? {
+          kind: 'armed',
+          attestor: createHostExecutionAttestor({
+            nonce: deps.arming.nonce,
+            expectedOrigin: deps.arming.expectedOrigin,
+            priorNonces: NO_PRIOR_NONCES,
+            // The wire recorder's and the witness's host axis: receipts, loads and callbacks order on one clock.
+            now: crossSiteHostNow,
+          }),
+        }
+      : { kind: 'unarmed' }
+  const execution: CrossSiteWitnessExecution = attestation
+  const popupWitnesses: CrossSiteCdpWitness[] = []
+  /** Install the armed attestor on `p`'s own host CDP session (a failed install is a warned gap: never attests). */
+  const armPage = async (p: Page, target: BrowserAttestTarget): Promise<void> => {
+    if (attestation.kind === 'unarmed') return
+    const cdp = await context.newCDPSession(p)
+    // Untyped CDP passthrough over Playwright's generically typed session (the attestor narrows every payload).
+    const session: HostCdpSession = {
+      send: (method, params) => Reflect.apply(cdp.send, cdp, [method, params]),
+      on: (event, listener) => void Reflect.apply(cdp.on, cdp, [event, listener]),
+    }
+    // Fails the attach: an unarmed popup is never witnessed (its receipts could only make a twin vacuous).
+    if (!(await attestation.attestor.attachToCdp(session, target)))
+      throw new Error(`cross_site_execution_attestor_install_failed: ${target}`)
+  }
+  const attachPage = (p: Page, target: 'page' | 'popup'): Promise<void> => {
     if (attachedPages.has(p)) return Promise.resolve()
     attachedPages.add(p)
     deps.forbidRouting(p)
-    const task = attachCrossSiteWireRecorder(context, p, browserContextId, deps.sessionKey)
-      .then(r => {
-        recorders.push(r)
-      })
+    const recorded = attachCrossSiteWireRecorder(
+      context,
+      p,
+      browserContextId,
+      deps.sessionKey,
+    ).then(r => {
+      recorders.push(r)
+    })
+    // A popup is witnessed and armed like the root page (the root's witness attaches after its recorder).
+    const popup =
+      target === 'popup'
+        ? armPage(p, 'popup')
+            .then(() => attachCrossSiteCdpWitness(context, p, execution))
+            .then(w => {
+              popupWitnesses.push(w)
+            })
+        : Promise.resolve()
+    const task = Promise.all([recorded, popup])
+      .then(() => undefined)
       .catch(err =>
-        process.emitWarning(`cross-site wire recorder attach failed: ${String(err)}`, {
+        process.emitWarning(`cross-site page attach failed: ${String(err)}`, {
           code: 'KOVO_CROSS_SITE_RECORDER_ATTACH',
         }),
       )
     recorderAttaches.push(task)
     return task
   }
+  const attachPopup = (p: Page): Promise<void> => attachPage(p, 'popup')
   try {
     if (deps.seeds.length > 0) await context.addCookies([...deps.seeds])
     await context.grantPermissions([LOCAL_NETWORK_ACCESS], { origin: deps.server.origin })
     deps.forbidRouting(context)
     context.on('page', popup => {
-      void attachPage(popup)
+      void attachPopup(popup)
     })
     // The root page closes with its context.
     const rootPage = await acquireUnderSignal(combined, {
@@ -524,8 +589,16 @@ export async function openCrossSiteOriginPage(deps: {
       adopt: () => undefined,
       dispose: opened => opened.close(),
     })
-    await attachPage(rootPage)
-    const witness = await attachCrossSiteCdpWitness(context, rootPage)
+    await attachPage(rootPage, 'page')
+    await armPage(rootPage, 'page').catch((err: unknown) =>
+      process.emitWarning(
+        `cross-site execution attestor unarmed on the root page: ${String(err)}`,
+        {
+          code: 'KOVO_CROSS_SITE_ATTESTOR_ATTACH',
+        },
+      ),
+    )
+    const witness = await attachCrossSiteCdpWitness(context, rootPage, execution)
     combined.throwIfAborted()
 
     const drain = async (drainSignal?: AbortSignal): Promise<void> => {
@@ -553,6 +626,7 @@ export async function openCrossSiteOriginPage(deps: {
       await Promise.allSettled([
         ...recorders.map(r => r.drain(waitSignal)),
         witness.drain(waitSignal),
+        ...popupWitnesses.map(w => w.drain(waitSignal)),
       ])
     }
 
@@ -589,7 +663,7 @@ export async function openCrossSiteOriginPage(deps: {
       root: true,
       crossSiteOrigin: deps.server.origin,
       grant: deps.grant,
-      onPopup: attachPage,
+      onPopup: attachPopup,
       closeRoot: closePage,
       observers,
       latch,
@@ -607,6 +681,8 @@ export async function openCrossSiteOriginPage(deps: {
       sessionCookies: deps.sessionCookies,
       page: scoped,
       witness,
+      popupWitnesses: () => [...popupWitnesses],
+      attestation,
       exchanges: () => recorders.flatMap(r => r.exchanges()),
       wireLog: () => mergeCrossSiteWireLogs(recorders.map(r => r.wireLog())),
       webSockets: () => recorders.flatMap(r => r.webSockets()),

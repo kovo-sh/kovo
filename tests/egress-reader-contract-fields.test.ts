@@ -2,21 +2,16 @@
  * Layer-1 reader wire-custody contract (seam rule R1, both directions): every reader settles exactly its declared
  * contract, and that contract carries the lossless wire custody (`rawBytes`, `locationCount`, `headerTruncated`), which
  * `RequestBroker` projects onto `BrokerExchangeResult` (`rawResponseBodyBase64` / `locationCount` / `headerTruncated`,
- * threaded on by `LiveEgress`). Covered: shared capped reader, pinned H1 dial (body + HEAD), pinned H2 dial, proxied H1
- * reader, and the broker's H1 + native H2 exchange paths. Real 127.0.0.1 HTTP/1.1 and h2c servers.
+ * threaded on by `LiveEgress`). Covered: shared capped reader, pinned H1 dial (body + HEAD), proxied H1
+ * reader, and the broker's H1 exchange path. Real 127.0.0.1 HTTP/1.1 servers.
  */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer, get as httpGet, type IncomingMessage } from 'node:http'
-import {
-  createServer as createH2Server,
-  type ServerHttp2Session,
-  type ServerHttp2Stream,
-} from 'node:http2'
 import type { AddressInfo } from 'node:net'
 import { PassThrough } from 'node:stream'
 import { test, type TestContext } from 'node:test'
-import { egressHttp2, egressRawHttp1 } from '../src/server/boundary/egress/gateway.ts'
+import { egressRawHttp1 } from '../src/server/boundary/egress/gateway.ts'
 import { readCappedResponseBody } from '../src/server/boundary/egress/gateway-http1.ts'
 import type { CappedResponseBody } from '../src/server/boundary/egress/gateway-http1.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
@@ -35,20 +30,6 @@ const RAW_HTTP1_CONTRACT = new Set([
   'trailers',
   'tls',
   'egressIp',
-  ...CUSTODY,
-])
-/** `EgressHttp2Response` members (gateway-types.ts); `egressIp` is optional. */
-const HTTP2_CONTRACT = new Set([
-  'status',
-  'headers',
-  'rawHeaders',
-  'body',
-  'bodyBytes',
-  'bodyTruncated',
-  'trailers',
-  'pinnedAddress',
-  'egressIp',
-  'durationMs',
   ...CUSTODY,
 ])
 const CAPPED_BODY_CONTRACT = [
@@ -85,37 +66,6 @@ async function h1Loopback(t: TestContext): Promise<string> {
   await once(server, 'listening')
   t.after(() => {
     server.closeAllConnections()
-    return new Promise<void>(r => server.close(() => r()))
-  })
-  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-}
-
-// node:http2 servers refuse a multi-value `location`, so the H2 raw-pair count is pinned on one line.
-async function h2Loopback(t: TestContext): Promise<string> {
-  const server = createH2Server()
-  const sessions = new Set<ServerHttp2Session>()
-  server.on('session', s => {
-    sessions.add(s)
-    s.once('close', () => sessions.delete(s))
-  })
-  server.on('stream', (stream: ServerHttp2Stream) => {
-    stream.resume()
-    stream.respond(
-      {
-        ':status': 200,
-        'content-type': 'application/octet-stream',
-        location: '/a',
-        'x-long': LONG_HEADER,
-      },
-      { waitForTrailers: true },
-    )
-    stream.on('wantTrailers', () => stream.sendTrailers({ 'grpc-status': '0' }))
-    stream.end(BINARY_BODY)
-  })
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  t.after(() => {
-    for (const s of sessions) s.destroy()
     return new Promise<void>(r => server.close(() => r()))
   })
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
@@ -178,25 +128,6 @@ test('pinned HTTP/1.1 dial settles wire custody and nothing outside EgressRawHtt
   }
 })
 
-test('pinned HTTP/2 dial settles wire custody and nothing outside EgressHttp2Response', async t => {
-  const origin = await h2Loopback(t)
-  const res = await egressHttp2(
-    `${origin}/x`,
-    { method: 'GET', signal: AbortSignal.timeout(4_000) },
-    { allowLocalLab: true, allowedOrigins: [origin], pinnedAddresses: ['127.0.0.1'] },
-  )
-  assert.equal(res.status, 200)
-  assert.deepEqual(res.rawBytes, BINARY_BODY)
-  assert.equal(res.locationCount, 1)
-  assert.equal(res.headerTruncated, true)
-  assert.deepEqual(
-    { ...res.trailers },
-    { 'grpc-status': '0' },
-    'the trailing HEADERS frame is settled',
-  )
-  assert.deepEqual(undeclared(res, HTTP2_CONTRACT), [])
-})
-
 test('proxied HTTP/1.1 reader settles the same wire custody as the direct dial (body + HEAD)', async t => {
   const origin = await h1Loopback(t)
   for (const method of ['GET', 'HEAD']) {
@@ -225,9 +156,8 @@ test('proxied HTTP/1.1 reader settles the same wire custody as the direct dial (
   }
 })
 
-test('RequestBroker consumes reader custody on the H1 and native H2 exchange paths', async t => {
+test('RequestBroker consumes reader custody on the H1 exchange path', async t => {
   const h1 = await h1Loopback(t)
-  const h2 = await h2Loopback(t)
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
     const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
     try {
@@ -237,24 +167,14 @@ test('RequestBroker consumes reader custody on the H1 and native H2 exchange pat
         grantFor(h1),
         sig,
       )
-      const viaH2 = await broker.executeHttp2Exchange(
-        { hopCustody: 'host_choreography', origin: h2, method: 'GET', pathAndQuery: '/x' },
-        grantFor(h2),
-        sig,
+      assert.equal(viaH1.status, 200)
+      assert.deepEqual(
+        Buffer.from(viaH1.rawResponseBodyBase64 ?? '', 'base64'),
+        BINARY_BODY,
+        'rawBytes -> base64 custody',
       )
-      for (const [res, locations] of [
-        [viaH1, 2],
-        [viaH2, 1],
-      ] as const) {
-        assert.equal(res.status, 200)
-        assert.deepEqual(
-          Buffer.from(res.rawResponseBodyBase64 ?? '', 'base64'),
-          BINARY_BODY,
-          'rawBytes -> base64 custody',
-        )
-        assert.equal(res.locationCount, locations, 'reader locationCount reaches the exchange')
-        assert.equal(res.headerTruncated, true)
-      }
+      assert.equal(viaH1.locationCount, 2, 'reader locationCount reaches the exchange')
+      assert.equal(viaH1.headerTruncated, true)
     } finally {
       await broker.closeTransport()
     }

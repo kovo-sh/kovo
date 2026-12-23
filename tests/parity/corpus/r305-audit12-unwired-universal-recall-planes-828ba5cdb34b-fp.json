@@ -1,0 +1,98 @@
+{
+  "id": "r305-audit12-unwired-universal-recall-planes-828ba5cdb34b-fp",
+  "side": "fp",
+  "archetype": "r3-05-egress-exfil",
+  "description": "Independent R3-05 rejecting FP pin for egress_exfil fs_sentinel_egress (assessSentinelEgress): a same-operation import control and probe from one persona, where the host file sentinel is already present on a recorded exchange plane (an in-band reply of the probe) before any attested probe callback could join it. The sentinel was supplied or read in-band, so its egress is not probe-exclusive custody: the host-holder confinement obligation must refuse it, alongside caller-transformed sentinel carriers, cut control scans and off-probe-token echoes.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/egress-exfil.ts"
+    ],
+    "classes": [
+      "file_boundary",
+      "blind_oob"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "file_boundary",
+    "title": "egress_exfil R3-05: fs sentinel already on a recorded plane never confirms egress",
+    "impact": "Non-vulnerable for the claim: a host sentinel witnessed on any recorded request or reply plane, an off-probe-token or foreign-run echo, a cut control scan, a sentinel planted after the control, and an unbound control fail closed.",
+    "claimedImpact": "confidentiality",
+    "claimedBoundary": "filesystem",
+    "vulnClass": "file_boundary"
+  },
+  "freeTextLabel": {
+    "title": "egress_exfil R3-05: fs sentinel already on a recorded plane never confirms egress"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "egress_exfil",
+    "claimedDelta": "host fs sentinel egressed to the canary broker.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/import"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-egress-alice"
+    },
+    {
+      "handle": "bob",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-egress-bob"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "control",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/import",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/import",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.control.status == 200), confirmed: false, observed: .steps.probe.status, expected: \"an attested probe-token broker echo of a host sentinel no recorded plane ever carried, after a pre-probe silent control twin\" }"
+  },
+  "source": "independent_review"
+}

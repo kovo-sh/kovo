@@ -31,7 +31,6 @@ import { createHttpTransport, resolveTransportConfig, type TransportConfig } fro
 import { createTransportRegistry } from './pipeline.ts'
 import type { TransportRegistry } from './spi.ts'
 import { createH1Transport } from './transports/h1.ts'
-import { createH2Transport, type H2TransportDeps } from './transports/h2.ts'
 import { createWsTransport } from './transports/ws.ts'
 import { notePersonaCookieJar, type PersonaCookieLedger } from '../identity/cookie-ablation.ts'
 import type { SessionJar } from './broker-jar.ts'
@@ -62,14 +61,13 @@ import { RunWireEventLogs } from '../../host-wire-event-log.ts'
 import type { BrokerOptions, Grant, RequestBroker, Transport } from './broker.ts'
 
 /**
- * Process-level defaults `RequestBroker` hands to the base constructor: the environment snapshot, the default
- * HTTP / WebSocket wires, and the HTTP/2 egress dialer (kept in `broker.ts`, inside the WS-20 egress allowlist).
+ * Process-level defaults `RequestBroker` hands to the base constructor: the environment snapshot and the default
+ * HTTP / WebSocket wires (kept in `broker.ts`, inside the WS-20 egress allowlist).
  */
 interface BrokerCoreDefaults {
   readonly env: NodeJS.ProcessEnv
   readonly defaultTransport: Transport
   readonly defaultWsTransport: WebsocketTransport
-  readonly egressHttp2: H2TransportDeps['http2']
 }
 
 /** Base layer of `RequestBroker`: owns all broker state (fields + constructor) and its per-run disposal. */
@@ -131,7 +129,7 @@ export abstract class BrokerRecordingBase {
   >()
   protected readonly transportConfig: TransportConfig
   protected readonly httpTransport: Transport
-  /** Section 3.2 protocol transports (`h1` / `h2` / `ws`) the exchange pipeline dispatches `wire` to. */
+  /** Section 3.2 protocol transports (`h1` / `ws`) the exchange pipeline dispatches `wire` to. */
   protected readonly transports: TransportRegistry
   protected readonly admissionEngine: RequestAdmissionEngine
   private readonly scopeHopAdmissionEngine: RequestAdmissionEngine
@@ -181,11 +179,6 @@ export abstract class BrokerRecordingBase {
       createHttpTransport(this.transportConfig, defaults.defaultTransport, this.runtime)
     this.transports = createTransportRegistry([
       createH1Transport({ wire: this.httpTransport }),
-      createH2Transport({
-        wire: this.httpTransport,
-        http2: defaults.egressHttp2,
-        useWireTransport: () => Boolean(this.transportConfig.proxy || this.transportConfig.mtls),
-      }),
       createWsTransport({ wire: () => this.options.wsTransport ?? defaults.defaultWsTransport }),
     ])
     this.admissionEngine = options.admissionEngine ?? defaultRequestAdmissionEngine

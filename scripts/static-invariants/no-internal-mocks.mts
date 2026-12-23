@@ -110,7 +110,6 @@ export const INTERNAL_MOCK_BASELINE: Readonly<Record<string, number>> = {
   'ob-r7-bracket-credit': 1,
   'oob-receipt-citations-and-drain': 1,
   'oracle-fact-adapter-custody-principal-parity': 1,
-  'origin-liveness-multi-origin-and-exec-board': 1,
   'origin-quiesce-anti-abuse-exclusive': 1,
   'p2-2d4a1-algebraic-eval-adapter': 1,
   'p2-2d4a2-observational-quotient-adapter': 1,

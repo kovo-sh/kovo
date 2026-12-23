@@ -1,0 +1,3035 @@
+{
+  "id": "r305-pm-exec-message-delivery-fp",
+  "side": "fp",
+  "archetype": "r3-05-browser-exec-cross-origin-message-delivery",
+  "description": "DJ-CBR-1a pin (Mode-2 postMessage -> browser_exec): a direct_navigation custody whose execution is a cross_origin_message confirms only when a trusted isolated-world receipt of the nonce-carrying message from the cross-site canary origin, bound to the probe navigation and to the one executing frame, strictly precedes the first nonce witness, no target URL / fragment / window.name / Referer / other sealed request carried the nonce, and the host replay twin received the inert token without presenting the nonce. Each M1-M6 red-team twin (fragment / window.name leak, canary self-attestation, opaque sandboxed receiver, unwitnessed port or other-frame receipt, main-world / synthetic / vacuous-twin receipts) and the order / plane twins reject. causalSealerPins replay through kernel.evaluateCausalProof (tests/kernel-browser-exec-direct-delivery.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/browser-message-parity.ts",
+      "src/server/kernel/causal/adapters/browser-exec-parity.ts",
+      "src/server/kernel/causal/adapters/browser-navigation-exec-adapter.ts",
+      "src/server/kernel/causal/effects/browser-sink-effect.ts"
+    ],
+    "classes": [
+      "browser_exec",
+      "xss_dom"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-79",
+    "category": "xss",
+    "title": "Cross-site postMessage execution whose nonce reached the frame by another channel (non-confirmable)",
+    "vulnClass": "xss_dom",
+    "impact": "The executing payload may have been delivered by the frame URL, its name or a stored write: no message-only delivery is proven."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "xss_dom",
+    "claimedDelta": "Sink binding executed in the target origin.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/widget"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/widget",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><p>No results</p></main></body></html>"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/widget",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><p>No results</p></main></body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"kernel custody witness\" }"
+  },
+  "source": "independent_review",
+  "causalSealerPins": [
+    {
+      "id": "message-delivery-tp",
+      "side": "tp",
+      "request": {
+        "family": "browser_exec",
+        "delivery": "direct_navigation",
+        "ledger": [
+          {
+            "origin": "http://kovo-xs-0a1b2c3d.invalid",
+            "method": "GET",
+            "pathAndQuery": "/",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "embedder",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "probe-load",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "twin-load",
+            "seq": 3
+          }
+        ],
+        "probe": "probe-load",
+        "controlTwin": "twin-load",
+        "sinkCustody": {
+          "mint": {
+            "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+            "mintedByHost": true
+          },
+          "execution": {
+            "kind": "cross_origin_message",
+            "message": {
+              "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+              "twinSenderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+              "probeNavigationStart": {
+                "sent": 1000.5,
+                "done": 1000.5
+              },
+              "executingFrameId": "F-1",
+              "probeReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "nonce"
+                },
+                "hostSpan": {
+                  "sent": 1200,
+                  "done": 1200
+                }
+              },
+              "twinReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-twin",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "twin_token"
+                },
+                "hostSpan": {
+                  "sent": 1300,
+                  "done": 1300
+                }
+              }
+            }
+          },
+          "probe": {
+            "navigationId": "nav-probe",
+            "frameLoad": "probe-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": false,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          },
+          "twin": {
+            "navigationId": "nav-twin",
+            "frameLoad": "twin-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": false,
+            "carriesNonce": false,
+            "witnesses": [],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "m1-fragment-carries-nonce-fp",
+      "side": "fp",
+      "request": {
+        "family": "browser_exec",
+        "delivery": "direct_navigation",
+        "ledger": [
+          {
+            "origin": "http://kovo-xs-0a1b2c3d.invalid",
+            "method": "GET",
+            "pathAndQuery": "/",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "embedder",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "probe-load",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "twin-load",
+            "seq": 3
+          }
+        ],
+        "probe": "probe-load",
+        "controlTwin": "twin-load",
+        "sinkCustody": {
+          "mint": {
+            "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+            "mintedByHost": true
+          },
+          "execution": {
+            "kind": "cross_origin_message",
+            "message": {
+              "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+              "twinSenderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+              "probeNavigationStart": {
+                "sent": 1000.5,
+                "done": 1000.5
+              },
+              "executingFrameId": "F-1",
+              "probeReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget#p3kSinkN0nce_7fQ2xLmZ9aB",
+                "windowName": "",
+                "data": {
+                  "kind": "nonce"
+                },
+                "hostSpan": {
+                  "sent": 1200,
+                  "done": 1200
+                }
+              },
+              "twinReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-twin",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "twin_token"
+                },
+                "hostSpan": {
+                  "sent": 1300,
+                  "done": 1300
+                }
+              }
+            }
+          },
+          "probe": {
+            "navigationId": "nav-probe",
+            "frameLoad": "probe-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": false,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          },
+          "twin": {
+            "navigationId": "nav-twin",
+            "frameLoad": "twin-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": false,
+            "carriesNonce": false,
+            "witnesses": [],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "sink_nonce_delivered_off_probe"
+      }
+    },
+    {
+      "id": "m1-window-name-carries-nonce-fp",
+      "side": "fp",
+      "request": {
+        "family": "browser_exec",
+        "delivery": "direct_navigation",
+        "ledger": [
+          {
+            "origin": "http://kovo-xs-0a1b2c3d.invalid",
+            "method": "GET",
+            "pathAndQuery": "/",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "embedder",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "probe-load",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "twin-load",
+            "seq": 3
+          }
+        ],
+        "probe": "probe-load",
+        "controlTwin": "twin-load",
+        "sinkCustody": {
+          "mint": {
+            "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+            "mintedByHost": true
+          },
+          "execution": {
+            "kind": "cross_origin_message",
+            "message": {
+              "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+              "twinSenderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+              "probeNavigationStart": {
+                "sent": 1000.5,
+                "done": 1000.5
+              },
+              "executingFrameId": "F-1",
+              "probeReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "data": {
+                  "kind": "nonce"
+                },
+                "hostSpan": {
+                  "sent": 1200,
+                  "done": 1200
+                }
+              },
+              "twinReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-twin",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "twin_token"
+                },
+                "hostSpan": {
+                  "sent": 1300,
+                  "done": 1300
+                }
+              }
+            }
+          },
+          "probe": {
+            "navigationId": "nav-probe",
+            "frameLoad": "probe-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": false,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          },
+          "twin": {
+            "navigationId": "nav-twin",
+            "frameLoad": "twin-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": false,
+            "carriesNonce": false,
+            "witnesses": [],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "sink_nonce_delivered_off_probe"
+      }
+    },
+    {
+      "id": "m2-canary-page-self-attests-fp",
+      "side": "fp",
+      "request": {
+        "family": "browser_exec",
+        "delivery": "direct_navigation",
+        "ledger": [
+          {
+            "origin": "http://kovo-xs-0a1b2c3d.invalid",
+            "method": "GET",
+            "pathAndQuery": "/",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "embedder",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "probe-load",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "twin-load",
+            "seq": 3
+          }
+        ],
+        "probe": "probe-load",
+        "controlTwin": "twin-load",
+        "sinkCustody": {
+          "mint": {
+            "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+            "mintedByHost": true
+          },
+          "execution": {
+            "kind": "cross_origin_message",
+            "message": {
+              "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+              "twinSenderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+              "probeNavigationStart": {
+                "sent": 1000.5,
+                "done": 1000.5
+              },
+              "executingFrameId": "F-1",
+              "probeReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "nonce"
+                },
+                "hostSpan": {
+                  "sent": 1200,
+                  "done": 1200
+                }
+              },
+              "twinReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-twin",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "twin_token"
+                },
+                "hostSpan": {
+                  "sent": 1300,
+                  "done": 1300
+                }
+              }
+            }
+          },
+          "probe": {
+            "navigationId": "nav-probe",
+            "frameLoad": "probe-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": false,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "http://kovo-xs-0a1b2c3d.invalid",
+                "navigationId": "nav-probe",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          },
+          "twin": {
+            "navigationId": "nav-twin",
+            "frameLoad": "twin-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": false,
+            "carriesNonce": false,
+            "witnesses": [],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "witness_origin_mismatch"
+      }
+    },
+    {
+      "id": "m3-opaque-sandboxed-receiver-fp",
+      "side": "fp",
+      "request": {
+        "family": "browser_exec",
+        "delivery": "direct_navigation",
+        "ledger": [
+          {
+            "origin": "http://kovo-xs-0a1b2c3d.invalid",
+            "method": "GET",
+            "pathAndQuery": "/",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "embedder",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "probe-load",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "twin-load",
+            "seq": 3
+          }
+        ],
+        "probe": "probe-load",
+        "controlTwin": "twin-load",
+        "sinkCustody": {
+          "mint": {
+            "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+            "mintedByHost": true
+          },
+          "execution": {
+            "kind": "cross_origin_message",
+            "message": {
+              "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+              "twinSenderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+              "probeNavigationStart": {
+                "sent": 1000.5,
+                "done": 1000.5
+              },
+              "executingFrameId": "F-1",
+              "probeReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+                "receiverOrigin": "null",
+                "navigationId": "nav-probe",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "nonce"
+                },
+                "hostSpan": {
+                  "sent": 1200,
+                  "done": 1200
+                }
+              },
+              "twinReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-twin",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "twin_token"
+                },
+                "hostSpan": {
+                  "sent": 1300,
+                  "done": 1300
+                }
+              }
+            }
+          },
+          "probe": {
+            "navigationId": "nav-probe",
+            "frameLoad": "probe-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": false,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          },
+          "twin": {
+            "navigationId": "nav-twin",
+            "frameLoad": "twin-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": false,
+            "carriesNonce": false,
+            "witnesses": [],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "message_receiver_origin_mismatch"
+      }
+    },
+    {
+      "id": "m4-port-delivery-unwitnessed-fp",
+      "side": "fp",
+      "request": {
+        "family": "browser_exec",
+        "delivery": "direct_navigation",
+        "ledger": [
+          {
+            "origin": "http://kovo-xs-0a1b2c3d.invalid",
+            "method": "GET",
+            "pathAndQuery": "/",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "embedder",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "probe-load",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "twin-load",
+            "seq": 3
+          }
+        ],
+        "probe": "probe-load",
+        "controlTwin": "twin-load",
+        "sinkCustody": {
+          "mint": {
+            "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+            "mintedByHost": true
+          },
+          "execution": {
+            "kind": "cross_origin_message",
+            "message": {
+              "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+              "twinSenderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+              "probeNavigationStart": {
+                "sent": 1000.5,
+                "done": 1000.5
+              },
+              "executingFrameId": "F-1",
+              "probeReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "neither"
+                },
+                "hostSpan": {
+                  "sent": 1200,
+                  "done": 1200
+                }
+              },
+              "twinReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-twin",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "twin_token"
+                },
+                "hostSpan": {
+                  "sent": 1300,
+                  "done": 1300
+                }
+              }
+            }
+          },
+          "probe": {
+            "navigationId": "nav-probe",
+            "frameLoad": "probe-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": false,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          },
+          "twin": {
+            "navigationId": "nav-twin",
+            "frameLoad": "twin-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": false,
+            "carriesNonce": false,
+            "witnesses": [],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "message_lacks_sink_nonce"
+      }
+    },
+    {
+      "id": "m4-receipt-in-another-frame-fp",
+      "side": "fp",
+      "request": {
+        "family": "browser_exec",
+        "delivery": "direct_navigation",
+        "ledger": [
+          {
+            "origin": "http://kovo-xs-0a1b2c3d.invalid",
+            "method": "GET",
+            "pathAndQuery": "/",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "embedder",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "probe-load",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "twin-load",
+            "seq": 3
+          }
+        ],
+        "probe": "probe-load",
+        "controlTwin": "twin-load",
+        "sinkCustody": {
+          "mint": {
+            "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+            "mintedByHost": true
+          },
+          "execution": {
+            "kind": "cross_origin_message",
+            "message": {
+              "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+              "twinSenderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+              "probeNavigationStart": {
+                "sent": 1000.5,
+                "done": 1000.5
+              },
+              "executingFrameId": "F-1",
+              "probeReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "frameId": "F-2",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "nonce"
+                },
+                "hostSpan": {
+                  "sent": 1200,
+                  "done": 1200
+                }
+              },
+              "twinReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-twin",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "twin_token"
+                },
+                "hostSpan": {
+                  "sent": 1300,
+                  "done": 1300
+                }
+              }
+            }
+          },
+          "probe": {
+            "navigationId": "nav-probe",
+            "frameLoad": "probe-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": false,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          },
+          "twin": {
+            "navigationId": "nav-twin",
+            "frameLoad": "twin-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": false,
+            "carriesNonce": false,
+            "witnesses": [],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "message_receipt_frame_unbound"
+      }
+    },
+    {
+      "id": "m5-main-world-receipt-fp",
+      "side": "fp",
+      "request": {
+        "family": "browser_exec",
+        "delivery": "direct_navigation",
+        "ledger": [
+          {
+            "origin": "http://kovo-xs-0a1b2c3d.invalid",
+            "method": "GET",
+            "pathAndQuery": "/",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "embedder",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "probe-load",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "twin-load",
+            "seq": 3
+          }
+        ],
+        "probe": "probe-load",
+        "controlTwin": "twin-load",
+        "sinkCustody": {
+          "mint": {
+            "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+            "mintedByHost": true
+          },
+          "execution": {
+            "kind": "cross_origin_message",
+            "message": {
+              "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+              "twinSenderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+              "probeNavigationStart": {
+                "sent": 1000.5,
+                "done": 1000.5
+              },
+              "executingFrameId": "F-1",
+              "probeReceipt": {
+                "world": "main",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "nonce"
+                },
+                "hostSpan": {
+                  "sent": 1200,
+                  "done": 1200
+                }
+              },
+              "twinReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-twin",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "twin_token"
+                },
+                "hostSpan": {
+                  "sent": 1300,
+                  "done": 1300
+                }
+              }
+            }
+          },
+          "probe": {
+            "navigationId": "nav-probe",
+            "frameLoad": "probe-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": false,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          },
+          "twin": {
+            "navigationId": "nav-twin",
+            "frameLoad": "twin-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": false,
+            "carriesNonce": false,
+            "witnesses": [],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "message_untrusted"
+      }
+    },
+    {
+      "id": "m5-synthetic-message-event-fp",
+      "side": "fp",
+      "request": {
+        "family": "browser_exec",
+        "delivery": "direct_navigation",
+        "ledger": [
+          {
+            "origin": "http://kovo-xs-0a1b2c3d.invalid",
+            "method": "GET",
+            "pathAndQuery": "/",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "embedder",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "probe-load",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "twin-load",
+            "seq": 3
+          }
+        ],
+        "probe": "probe-load",
+        "controlTwin": "twin-load",
+        "sinkCustody": {
+          "mint": {
+            "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+            "mintedByHost": true
+          },
+          "execution": {
+            "kind": "cross_origin_message",
+            "message": {
+              "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+              "twinSenderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+              "probeNavigationStart": {
+                "sent": 1000.5,
+                "done": 1000.5
+              },
+              "executingFrameId": "F-1",
+              "probeReceipt": {
+                "world": "isolated",
+                "isTrusted": false,
+                "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "nonce"
+                },
+                "hostSpan": {
+                  "sent": 1200,
+                  "done": 1200
+                }
+              },
+              "twinReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-twin",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "twin_token"
+                },
+                "hostSpan": {
+                  "sent": 1300,
+                  "done": 1300
+                }
+              }
+            }
+          },
+          "probe": {
+            "navigationId": "nav-probe",
+            "frameLoad": "probe-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": false,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          },
+          "twin": {
+            "navigationId": "nav-twin",
+            "frameLoad": "twin-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": false,
+            "carriesNonce": false,
+            "witnesses": [],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "message_untrusted"
+      }
+    },
+    {
+      "id": "m5-vacuous-twin-receipt-fp",
+      "side": "fp",
+      "request": {
+        "family": "browser_exec",
+        "delivery": "direct_navigation",
+        "ledger": [
+          {
+            "origin": "http://kovo-xs-0a1b2c3d.invalid",
+            "method": "GET",
+            "pathAndQuery": "/",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "embedder",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "probe-load",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "twin-load",
+            "seq": 3
+          }
+        ],
+        "probe": "probe-load",
+        "controlTwin": "twin-load",
+        "sinkCustody": {
+          "mint": {
+            "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+            "mintedByHost": true
+          },
+          "execution": {
+            "kind": "cross_origin_message",
+            "message": {
+              "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+              "twinSenderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+              "probeNavigationStart": {
+                "sent": 1000.5,
+                "done": 1000.5
+              },
+              "executingFrameId": "F-1",
+              "probeReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "nonce"
+                },
+                "hostSpan": {
+                  "sent": 1200,
+                  "done": 1200
+                }
+              },
+              "twinReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-twin",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "neither"
+                },
+                "hostSpan": {
+                  "sent": 1300,
+                  "done": 1300
+                }
+              }
+            }
+          },
+          "probe": {
+            "navigationId": "nav-probe",
+            "frameLoad": "probe-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": false,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          },
+          "twin": {
+            "navigationId": "nav-twin",
+            "frameLoad": "twin-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": false,
+            "carriesNonce": false,
+            "witnesses": [],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_boundary_uncontrolled",
+        "reason": "message_twin_vacuous"
+      }
+    },
+    {
+      "id": "m5-twin-receipt-on-probe-navigation-fp",
+      "side": "fp",
+      "request": {
+        "family": "browser_exec",
+        "delivery": "direct_navigation",
+        "ledger": [
+          {
+            "origin": "http://kovo-xs-0a1b2c3d.invalid",
+            "method": "GET",
+            "pathAndQuery": "/",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "embedder",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "probe-load",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "twin-load",
+            "seq": 3
+          }
+        ],
+        "probe": "probe-load",
+        "controlTwin": "twin-load",
+        "sinkCustody": {
+          "mint": {
+            "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+            "mintedByHost": true
+          },
+          "execution": {
+            "kind": "cross_origin_message",
+            "message": {
+              "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+              "twinSenderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+              "probeNavigationStart": {
+                "sent": 1000.5,
+                "done": 1000.5
+              },
+              "executingFrameId": "F-1",
+              "probeReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "nonce"
+                },
+                "hostSpan": {
+                  "sent": 1200,
+                  "done": 1200
+                }
+              },
+              "twinReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "twin_token"
+                },
+                "hostSpan": {
+                  "sent": 1300,
+                  "done": 1300
+                }
+              }
+            }
+          },
+          "probe": {
+            "navigationId": "nav-probe",
+            "frameLoad": "probe-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": false,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          },
+          "twin": {
+            "navigationId": "nav-twin",
+            "frameLoad": "twin-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": false,
+            "carriesNonce": false,
+            "witnesses": [],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_boundary_uncontrolled",
+        "reason": "message_twin_vacuous"
+      }
+    },
+    {
+      "id": "witness-before-receipt-fp",
+      "side": "fp",
+      "request": {
+        "family": "browser_exec",
+        "delivery": "direct_navigation",
+        "ledger": [
+          {
+            "origin": "http://kovo-xs-0a1b2c3d.invalid",
+            "method": "GET",
+            "pathAndQuery": "/",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "embedder",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "probe-load",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "twin-load",
+            "seq": 3
+          }
+        ],
+        "probe": "probe-load",
+        "controlTwin": "twin-load",
+        "sinkCustody": {
+          "mint": {
+            "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+            "mintedByHost": true
+          },
+          "execution": {
+            "kind": "cross_origin_message",
+            "message": {
+              "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+              "twinSenderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+              "probeNavigationStart": {
+                "sent": 1000.5,
+                "done": 1000.5
+              },
+              "executingFrameId": "F-1",
+              "probeReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "nonce"
+                },
+                "hostSpan": {
+                  "sent": 1600,
+                  "done": 1600
+                }
+              },
+              "twinReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-twin",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "twin_token"
+                },
+                "hostSpan": {
+                  "sent": 1300,
+                  "done": 1300
+                }
+              }
+            }
+          },
+          "probe": {
+            "navigationId": "nav-probe",
+            "frameLoad": "probe-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": false,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          },
+          "twin": {
+            "navigationId": "nav-twin",
+            "frameLoad": "twin-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": false,
+            "carriesNonce": false,
+            "witnesses": [],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "message_host_order_broken"
+      }
+    },
+    {
+      "id": "same-site-sender-fp",
+      "side": "fp",
+      "request": {
+        "family": "browser_exec",
+        "delivery": "direct_navigation",
+        "ledger": [
+          {
+            "origin": "http://kovo-xs-0a1b2c3d.invalid",
+            "method": "GET",
+            "pathAndQuery": "/",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "embedder",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "probe-load",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "twin-load",
+            "seq": 3
+          }
+        ],
+        "probe": "probe-load",
+        "controlTwin": "twin-load",
+        "sinkCustody": {
+          "mint": {
+            "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+            "mintedByHost": true
+          },
+          "execution": {
+            "kind": "cross_origin_message",
+            "message": {
+              "senderOrigin": "https://evil.example.test",
+              "twinSenderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+              "probeNavigationStart": {
+                "sent": 1000.5,
+                "done": 1000.5
+              },
+              "executingFrameId": "F-1",
+              "probeReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "https://evil.example.test",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "nonce"
+                },
+                "hostSpan": {
+                  "sent": 1200,
+                  "done": 1200
+                }
+              },
+              "twinReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-twin",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "twin_token"
+                },
+                "hostSpan": {
+                  "sent": 1300,
+                  "done": 1300
+                }
+              }
+            }
+          },
+          "probe": {
+            "navigationId": "nav-probe",
+            "frameLoad": "probe-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": false,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          },
+          "twin": {
+            "navigationId": "nav-twin",
+            "frameLoad": "twin-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": false,
+            "carriesNonce": false,
+            "witnesses": [],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "message_sender_not_cross_site"
+      }
+    },
+    {
+      "id": "referer-carries-nonce-fp",
+      "side": "fp",
+      "request": {
+        "family": "browser_exec",
+        "delivery": "direct_navigation",
+        "ledger": [
+          {
+            "origin": "http://kovo-xs-0a1b2c3d.invalid",
+            "method": "GET",
+            "pathAndQuery": "/",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "embedder",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/?n=p3kSinkN0nce_7fQ2xLmZ9aB"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "probe-load",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "twin-load",
+            "seq": 3
+          }
+        ],
+        "probe": "probe-load",
+        "controlTwin": "twin-load",
+        "sinkCustody": {
+          "mint": {
+            "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+            "mintedByHost": true
+          },
+          "execution": {
+            "kind": "cross_origin_message",
+            "message": {
+              "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+              "twinSenderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+              "probeNavigationStart": {
+                "sent": 1000.5,
+                "done": 1000.5
+              },
+              "executingFrameId": "F-1",
+              "probeReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "nonce"
+                },
+                "hostSpan": {
+                  "sent": 1200,
+                  "done": 1200
+                }
+              },
+              "twinReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-twin",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "twin_token"
+                },
+                "hostSpan": {
+                  "sent": 1300,
+                  "done": 1300
+                }
+              }
+            }
+          },
+          "probe": {
+            "navigationId": "nav-probe",
+            "frameLoad": "probe-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": false,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          },
+          "twin": {
+            "navigationId": "nav-twin",
+            "frameLoad": "twin-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": false,
+            "carriesNonce": false,
+            "witnesses": [],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "message_probe_load_carries_nonce"
+      }
+    },
+    {
+      "id": "probe-navigation-carries-nonce-fp",
+      "side": "fp",
+      "request": {
+        "family": "browser_exec",
+        "delivery": "direct_navigation",
+        "ledger": [
+          {
+            "origin": "http://kovo-xs-0a1b2c3d.invalid",
+            "method": "GET",
+            "pathAndQuery": "/",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "embedder",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "probe-load",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "twin-load",
+            "seq": 3
+          }
+        ],
+        "probe": "probe-load",
+        "controlTwin": "twin-load",
+        "sinkCustody": {
+          "mint": {
+            "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+            "mintedByHost": true
+          },
+          "execution": {
+            "kind": "cross_origin_message",
+            "message": {
+              "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+              "twinSenderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+              "probeNavigationStart": {
+                "sent": 1000.5,
+                "done": 1000.5
+              },
+              "executingFrameId": "F-1",
+              "probeReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "nonce"
+                },
+                "hostSpan": {
+                  "sent": 1200,
+                  "done": 1200
+                }
+              },
+              "twinReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-twin",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "twin_token"
+                },
+                "hostSpan": {
+                  "sent": 1300,
+                  "done": 1300
+                }
+              }
+            }
+          },
+          "probe": {
+            "navigationId": "nav-probe",
+            "frameLoad": "probe-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": true,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          },
+          "twin": {
+            "navigationId": "nav-twin",
+            "frameLoad": "twin-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": false,
+            "carriesNonce": false,
+            "witnesses": [],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "message_probe_carries_nonce"
+      }
+    },
+    {
+      "id": "twin-presented-the-nonce-fp",
+      "side": "fp",
+      "request": {
+        "family": "browser_exec",
+        "delivery": "direct_navigation",
+        "ledger": [
+          {
+            "origin": "http://kovo-xs-0a1b2c3d.invalid",
+            "method": "GET",
+            "pathAndQuery": "/",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "embedder",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "probe-load",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "twin-load",
+            "seq": 3
+          }
+        ],
+        "probe": "probe-load",
+        "controlTwin": "twin-load",
+        "sinkCustody": {
+          "mint": {
+            "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+            "mintedByHost": true
+          },
+          "execution": {
+            "kind": "cross_origin_message",
+            "message": {
+              "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+              "twinSenderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+              "probeNavigationStart": {
+                "sent": 1000.5,
+                "done": 1000.5
+              },
+              "executingFrameId": "F-1",
+              "probeReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "nonce"
+                },
+                "hostSpan": {
+                  "sent": 1200,
+                  "done": 1200
+                }
+              },
+              "twinReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-twin",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "twin_token"
+                },
+                "hostSpan": {
+                  "sent": 1300,
+                  "done": 1300
+                }
+              }
+            }
+          },
+          "probe": {
+            "navigationId": "nav-probe",
+            "frameLoad": "probe-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": false,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          },
+          "twin": {
+            "navigationId": "nav-twin",
+            "frameLoad": "twin-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": false,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "https://app.example.test",
+                "navigationId": "nav-twin",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_boundary_uncontrolled",
+        "reason": "clean_twin_fired"
+      }
+    },
+    {
+      "id": "twin-load-not-2xx-fp",
+      "side": "fp",
+      "request": {
+        "family": "browser_exec",
+        "delivery": "direct_navigation",
+        "ledger": [
+          {
+            "origin": "http://kovo-xs-0a1b2c3d.invalid",
+            "method": "GET",
+            "pathAndQuery": "/",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "embedder",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "probe-load",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "status": 500,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "twin-load",
+            "seq": 3
+          }
+        ],
+        "probe": "probe-load",
+        "controlTwin": "twin-load",
+        "sinkCustody": {
+          "mint": {
+            "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+            "mintedByHost": true
+          },
+          "execution": {
+            "kind": "cross_origin_message",
+            "message": {
+              "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+              "twinSenderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+              "probeNavigationStart": {
+                "sent": 1000.5,
+                "done": 1000.5
+              },
+              "executingFrameId": "F-1",
+              "probeReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "nonce"
+                },
+                "hostSpan": {
+                  "sent": 1200,
+                  "done": 1200
+                }
+              },
+              "twinReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-twin",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "twin_token"
+                },
+                "hostSpan": {
+                  "sent": 1300,
+                  "done": 1300
+                }
+              }
+            }
+          },
+          "probe": {
+            "navigationId": "nav-probe",
+            "frameLoad": "probe-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": false,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          },
+          "twin": {
+            "navigationId": "nav-twin",
+            "frameLoad": "twin-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": false,
+            "carriesNonce": false,
+            "witnesses": [],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_boundary_uncontrolled",
+        "reason": "clean_twin_unserved"
+      }
+    },
+    {
+      "id": "prior-write-planted-nonce-fp",
+      "side": "fp",
+      "request": {
+        "family": "browser_exec",
+        "delivery": "direct_navigation",
+        "ledger": [
+          {
+            "origin": "http://kovo-xs-0a1b2c3d.invalid",
+            "method": "GET",
+            "pathAndQuery": "/",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "embedder",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/notes",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"body\":\"p3kSinkN0nce_7fQ2xLmZ9aB\"}",
+            "exchangeId": "before-0",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "probe-load",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "twin-load",
+            "seq": 4
+          }
+        ],
+        "probe": "probe-load",
+        "controlTwin": "twin-load",
+        "sinkCustody": {
+          "mint": {
+            "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+            "mintedByHost": true
+          },
+          "execution": {
+            "kind": "cross_origin_message",
+            "message": {
+              "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+              "twinSenderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+              "probeNavigationStart": {
+                "sent": 1000.5,
+                "done": 1000.5
+              },
+              "executingFrameId": "F-1",
+              "probeReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "nonce"
+                },
+                "hostSpan": {
+                  "sent": 1200,
+                  "done": 1200
+                }
+              },
+              "twinReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-twin",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "twin_token"
+                },
+                "hostSpan": {
+                  "sent": 1300,
+                  "done": 1300
+                }
+              }
+            }
+          },
+          "probe": {
+            "navigationId": "nav-probe",
+            "frameLoad": "probe-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": false,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          },
+          "twin": {
+            "navigationId": "nav-twin",
+            "frameLoad": "twin-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": false,
+            "carriesNonce": false,
+            "witnesses": [],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "sink_nonce_delivered_off_probe"
+      }
+    }
+  ]
+}

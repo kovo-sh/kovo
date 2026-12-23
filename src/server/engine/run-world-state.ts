@@ -4,8 +4,7 @@
  * `Execution` opens the catalog BEFORE Phase 0 (`prepareRunForV9`) so every run-scoped capture
  * (`getRunWireCatalog(runId)`) lands in the catalog the live v9 seam later adopts. At seam build the catalog is
  * backfilled from the run's host-recorded (already redacted) Phase-0 exchanges, so the engine starts with a populated
- * WorldState instead of waiting for its own traffic. The `PersonaObjectLedger` is fed ONLY from the catalog's Plane-1
- * vault frames (`ingestCapturedFrame`, status-gated), never from the Plane-2 exemplar projection of those same frames.
+ * WorldState instead of waiting for its own traffic.
  *
  * Release is instance-aware: a superseded task can never tear down a newer task's catalog, and catalogs are keyed
  * per run (zero cross-run sharing). The `v9-wire-template-catalog` run disposer remains the final backstop.

@@ -5,7 +5,6 @@
 import type { ExecutionContext } from './execution-contract.ts'
 import type { Run } from '../store.ts'
 import { redact } from '../redact.ts'
-import { settleTerminalBoardMembers } from './run-wallclock-helper.ts'
 import { emitRunLivenessViolations } from './execution-liveness.ts'
 import {
   RunActor,
@@ -62,12 +61,11 @@ export function isCanaryListenerConfigured(): boolean {
   )
 }
 
-/** Wake-loop liveness: settle terminal-assignment roster members, then run the emit-only checker on the same live set. */
+/** Wake-loop liveness: run the emit-only checker on the live assignment set. */
 export function emitRunLiveness(ctx: ExecutionContext, run: Run): void {
   const live = new Set(ctx.active.keys()),
     emit = (id: string, k: string, m: string, d?: Record<string, unknown>) =>
       ctx.safeEvent(id, k, m, d)
-  settleTerminalBoardMembers(ctx.board, run, live, emit)
   emitRunLivenessViolations(ctx.storage, run, live, ctx.livenessEmittedByRun, emit)
 }
 
@@ -568,7 +566,6 @@ async function performStop(ctx: ExecutionContext) {
     },
   })
   ctx.detLeadConsumed.clear()
-  ctx.warm.clear()
   ctx.personaAuth.stopAll()
   if (ctx.ownsLabRunner) {
     await ctx.labRunner.stopAll().catch(() => undefined)

@@ -12,11 +12,6 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer, type IncomingHttpHeaders } from 'node:http'
-import {
-  createServer as createH2Server,
-  type ServerHttp2Session,
-  type ServerHttp2Stream,
-} from 'node:http2'
 import { connect as netConnect, type AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 import { classifyBrowserHttpRequest } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
@@ -30,7 +25,7 @@ import {
   isLocalLabAutoApprovalOrigin,
   isLocalLabRedirectTargetOrigin,
 } from '../src/server/boundary/transport/approval-judge-stages.ts'
-import { isJsonDocumentBody } from '../src/server/boundary/transport/broker-exchange-h2.ts'
+import { isJsonDocumentBody } from '../src/server/boundary/transport/broker-exchange-wire-binding.ts'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import { BrokerDenied } from '../src/server/boundary/transport/broker-types.ts'
 import { RequestAdmissionEngine } from '../src/server/boundary/transport/request-admission.ts'
@@ -325,28 +320,22 @@ describe('content-type defaults + canary readback', () => {
   })
 })
 
-test('H2 session-refresh retry reuses the admitted request: consuming admission runs once (H1 parity)', async t => {
-  const sessions = new Set<ServerHttp2Session>()
-  let token = 'h2_stale_token_123456'
+test('session-refresh retry reuses the admitted request: consuming admission runs once', async t => {
+  let token = 'stale_token_123456'
   let reauthCalls = 0
   let wireHits = 0
-  const h2 = createH2Server()
-  h2.on('session', s => {
-    sessions.add(s)
-    s.once('close', () => sessions.delete(s))
-  })
-  h2.on('stream', (stream: ServerHttp2Stream, headers) => {
+  const app = createServer((req, res) => {
     wireHits += 1
-    const fresh = reauthCalls > 0 && headers.authorization === `Bearer ${token}`
-    stream.respond({ ':status': fresh ? 200 : 403, 'content-type': 'application/json' })
-    stream.end(fresh ? '{"ok":true}' : '{"error":"token_expired"}')
+    const fresh = reauthCalls > 0 && req.headers.authorization === `Bearer ${token}`
+    res.writeHead(fresh ? 200 : 403, { 'content-type': 'application/json' })
+    res.end(fresh ? '{"ok":true}' : '{"error":"token_expired"}')
   })
-  h2.listen(0, '127.0.0.1')
-  await once(h2, 'listening')
-  const h2Origin = `http://127.0.0.1:${(h2.address() as AddressInfo).port}`
+  app.listen(0, '127.0.0.1')
+  await once(app, 'listening')
+  const appOrigin = `http://127.0.0.1:${(app.address() as AddressInfo).port}`
   t.after(async () => {
-    for (const s of sessions) s.destroy()
-    await new Promise<void>(resolve => h2.close(() => resolve()))
+    app.closeAllConnections()
+    await new Promise<void>(resolve => app.close(() => resolve()))
   })
 
   const admits: boolean[] = []
@@ -357,15 +346,15 @@ test('H2 session-refresh retry reuses the admitted request: consuming admission 
     }
   }
   const persona: ResolvedPersona = {
-    id: 'persona-h2_member',
-    handle: 'h2_member',
+    id: 'persona-member_a',
+    handle: 'member_a',
     roleLabel: 'member:tenant-a',
-    originAllowlist: [h2Origin],
+    originAllowlist: [appOrigin],
     authKind: 'login',
     headerName: 'Authorization',
     secret: 'pw',
     canaryMarkers: [],
-    loginConfig: { adapter: 'json', loginUrl: `${h2Origin}/signin` },
+    loginConfig: { adapter: 'json', loginUrl: `${appOrigin}/signin` },
     session: { headerType: 'bearer', value: token, adapterUsed: 'json' },
   }
   const broker = new RequestBroker({
@@ -373,7 +362,7 @@ test('H2 session-refresh retry reuses the admitted request: consuming admission 
     admissionEngine: new CountingEngine(),
     reauth: async () => {
       reauthCalls += 1
-      token = `h2_fresh_token_${reauthCalls}_abcdef`
+      token = `fresh_token_${reauthCalls}_abcdef`
       persona.session = {
         headerType: 'bearer',
         value: token,
@@ -388,17 +377,17 @@ test('H2 session-refresh retry reuses the admitted request: consuming admission 
     ...grantFor(true, 1),
     tier: 2,
     ...{
-      origin: h2Origin,
-      canRead: o => o === h2Origin,
+      origin: appOrigin,
+      canRead: o => o === appOrigin,
       personas: new Map([[persona.handle, persona]]),
     },
   }
-  const res = await broker.executeHttp2Exchange(
+  const res = await broker.executeHttp(
     {
       hopCustody: 'host_choreography',
-      origin: h2Origin,
+      origin: appOrigin,
       method: 'GET',
-      pathAndQuery: '/h2-data',
+      pathAndQuery: '/data',
       persona: persona.handle,
     },
     grant,

@@ -155,7 +155,8 @@ function visitHelpersFor(priorNonces: PriorNonceLookup): ScopedBrowserVisitHelpe
   const helpers: ScopedBrowserVisitHelpers = {
     hasDestructiveInput,
     collectSecrets,
-    createHostExecutionAttestor: options => createHostExecutionAttestor({ ...options, priorNonces }),
+    createHostExecutionAttestor: options =>
+      createHostExecutionAttestor({ ...options, priorNonces, now: Date.now }),
     buildVerifiedTraceSinks,
     executionAttestationBinding: KOVO_EXECUTION_ATTESTATION_BINDING,
   }

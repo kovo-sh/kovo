@@ -31,7 +31,7 @@ import { normalizeRouteTemplate } from '../core/url/route-template.ts'
 import { decodeProtocolRequest } from '../protocol/operation-ir.ts'
 import { redactSignedUrlQueryParams, SENSITIVE_HTTP_HEADER_RE } from '../redact.ts'
 import { CAPTURED_WIRE_VAULT_MAX_BYTES } from '../run-safety-budgets.ts'
-import { extractDeepEntityIds } from './persona-object-ledger.ts'
+import { extractDeepEntityIds } from './deep-entity-ids.ts'
 import { carriesBrokerCutMark } from '../core/http/stream-horizon.ts'
 
 /** Concrete path + query ceiling (8 KiB): long cursors / filters survive, bounded against OOM. */

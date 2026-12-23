@@ -9,7 +9,7 @@
  *     -> PROJECTORS (in order)
  *   EXCHANGE_PIPELINE.onError / finalize (reverse order, entered stages only)
  *
- * Every stage declares the protocols it runs for in `appliesTo`. Those tables record how H1, H2 and
+ * Every stage declares the protocols it runs for in `appliesTo`. Those tables record how H1 and
  * WS differ TODAY (H1 alone re-admits every redirect hop, binds CSRF tokens and follows redirects;
  * WS resolves vault headers during admission, has no session jar or re-auth retry, and closes its
  * kill-switch scope once the wire call returns). A stage that does not apply to a protocol is skipped
@@ -46,11 +46,11 @@ import type { GraphqlWsSubscriptionPlan } from './ws-broker.ts'
 // Protocols & per-exchange context
 // ---------------------------------------------------------------------------------------------
 
-export type Protocol = 'h1' | 'h2' | 'ws'
+export type Protocol = 'h1' | 'ws'
 
 /** Every protocol the pipeline serves; a transport registry must cover each one exactly once. */
-// @syntactic-regex: wire-grammar RFC 9112 / RFC 9113 / RFC 6455 transport protocols (h1 | h2 | ws) — closed registry
-export const PROTOCOLS: readonly Protocol[] = Object.freeze(['h1', 'h2', 'ws'] as const)
+// @syntactic-regex: wire-grammar RFC 9112 / RFC 6455 transport protocols (h1 | ws) — closed registry
+export const PROTOCOLS: readonly Protocol[] = Object.freeze(['h1', 'ws'] as const)
 
 /** Options the broker's HTTP wire transport (`Transport` in `./broker.ts`) accepts per hop. */
 export type HttpWireOptions = NonNullable<Parameters<HttpWireTransport>[3]>
@@ -65,7 +65,7 @@ export type WebsocketWireResult = Awaited<ReturnType<WebsocketTransport>>
 /** Protocol-tagged request input of one exchange. */
 export type ExchangeRequest =
   | {
-    readonly protocol: 'h1' | 'h2'
+    readonly protocol: 'h1'
     readonly http: BrokerHttpRequest
     readonly grant: Grant
     /** Caller/run signal (before kill-switch binding). */
@@ -85,15 +85,6 @@ export type WireRequest = WireRequestBase & (
     readonly options: HttpWireOptions
   }
   | {
-    readonly protocol: 'h2'
-    /** Full pinned set (the native HTTP/2 dialer pins every validated address). */
-    readonly addresses: readonly PublicAddress[]
-    readonly options: HttpWireOptions
-    readonly allowLocalLab: boolean
-    readonly timeoutMs: number
-    readonly maxResponseBytes: number
-  }
-  | {
     readonly protocol: 'ws'
     readonly options: WebsocketWireOptions
     /** GraphQL-over-WS subscription conversation (`ws-broker.ts`); `null` for raw frame probes. */
@@ -105,19 +96,19 @@ interface WireRequestBase {
   readonly url: URL
   readonly address: PublicAddress
   readonly deadline: AbortSignal
-  /** Origin recorded in the `allowed` audit entry (H1/H2: hop origin; WS: admitted origin). */
+  /** Origin recorded in the `allowed` audit entry (H1: hop origin; WS: admitted origin). */
   readonly auditOrigin: string
 }
 
 /** Normalized wire response of the current hop. */
 export type WireResponse =
-  | { readonly protocol: 'h1' | 'h2'; readonly raw: RawHttpResponse }
+  | { readonly protocol: 'h1'; readonly raw: RawHttpResponse }
   | { readonly protocol: 'ws'; readonly raw: WebsocketWireResult }
 
 /** Tracked per-hop state. `index` 0 is the initial request; n is the n-th followed redirect. */
 export interface HopState {
   index: number
-  /** Highest hop index the exchange may reach (H1: redirect limit; H2/WS: 0). */
+  /** Highest hop index the exchange may reach (H1: redirect limit; WS: 0). */
   readonly limit: number
   /** Set by `redirect-follow` when another hop must run. */
   next: 'done' | 'redirect'
@@ -213,7 +204,7 @@ export interface ExchangeCtx {
   readonly hop: HopState
   killSwitch: KillSwitchScope | null
   response: WireResponse | null
-  /** Projected exchange (H1/H2 directly; WS via `websocket-exchange-normalization`). */
+  /** Projected exchange (H1 directly; WS via `websocket-exchange-normalization`). */
   result: BrokerExchangeResult | null
   /** Projected WebSocket probe result (WS only). */
   websocketResult: BrokerWebsocketResult | null
@@ -259,7 +250,6 @@ export type TransportRegistry = ReadonlyMap<Protocol, Transport>
 /** Narrow port over the broker capabilities consumers rely on (`RequestBroker implements BrokerPort`). */
 export interface BrokerPort {
   executeHttp(req: BrokerHttpRequest, grant: Grant, signal: AbortSignal): Promise<BrokerExchangeResult>
-  executeHttp2Exchange(req: BrokerHttpRequest, grant: Grant, signal: AbortSignal): Promise<BrokerExchangeResult>
   probeWebsocket(req: BrokerWebsocketRequest, grant: Grant, signal: AbortSignal): Promise<BrokerWebsocketResult>
   disposeRun(runId: string): void
 }
@@ -269,7 +259,7 @@ export interface BrokerPort {
 // ---------------------------------------------------------------------------------------------
 
 export interface KillSwitchScopePolicy {
-  /** On error, re-assert the tenant kill switch when it is active (H1/H2 `withKillSwitch` semantics). */
+  /** On error, re-assert the tenant kill switch when it is active (H1 `withKillSwitch` semantics). */
   readonly reassertWhenActive: boolean
   /** Release the binding as soon as the wire call succeeds (WS); otherwise at exchange end. */
   readonly releaseAfterWire: boolean
@@ -278,7 +268,6 @@ export interface KillSwitchScopePolicy {
 /** Today's per-protocol kill-switch scope semantics, frozen. */
 export const KILL_SWITCH_SCOPE_POLICY: Readonly<Record<Protocol, KillSwitchScopePolicy>> = Object.freeze({
   h1: Object.freeze({ reassertWhenActive: true, releaseAfterWire: false }),
-  h2: Object.freeze({ reassertWhenActive: true, releaseAfterWire: false }),
   ws: Object.freeze({ reassertWhenActive: false, releaseAfterWire: true }),
 })
 
@@ -315,9 +304,8 @@ const PROTOCOL_TUPLES_ALL: readonly Protocol[] = PROTOCOLS
 /** Frozen, `PROTOCOLS`-ordered sub-tuple selected by an exhaustive per-protocol predicate. */
 const protocolsWhere = (keep: Readonly<Record<Protocol, boolean>>): readonly Protocol[] =>
   Object.freeze(PROTOCOLS.filter(p => keep[p]))
-const PROTOCOL_TUPLES_HTTP = protocolsWhere({ h1: true, h2: true, ws: false })
-const PROTOCOL_TUPLES_H1_ONLY = protocolsWhere({ h1: true, h2: false, ws: false })
-const PROTOCOL_TUPLES_WS_ONLY = protocolsWhere({ h1: false, h2: false, ws: true })
+const PROTOCOL_TUPLES_HTTP = protocolsWhere({ h1: true, ws: false })
+const PROTOCOL_TUPLES_WS_ONLY = protocolsWhere({ h1: false, ws: true })
 
 export const EXCHANGE_PIPELINE: readonly ExchangeInterceptor[] = Object.freeze([
   Object.freeze<ExchangeInterceptor>({
@@ -329,7 +317,7 @@ export const EXCHANGE_PIPELINE: readonly ExchangeInterceptor[] = Object.freeze([
   Object.freeze<ExchangeInterceptor>({
     name: 'request-admission',
     appliesTo: PROTOCOL_TUPLES_ALL,
-    summary: 'Grant + RequestAdmissionEngine scope/approval/denylist admission (H1/H2 prepare the request, ' +
+    summary: 'Grant + RequestAdmissionEngine scope/approval/denylist admission (H1 prepare the request, ' +
       'reusing a batch/race/re-auth pre-admission; WS also validates subprotocols/Origin and resolves vault headers).',
     before: bound('request-admission'),
   }),
@@ -337,7 +325,7 @@ export const EXCHANGE_PIPELINE: readonly ExchangeInterceptor[] = Object.freeze([
     name: 'kill-switch-scope',
     appliesTo: PROTOCOL_TUPLES_ALL,
     summary: 'Bind the caller signal to the tenant kill switch; translate errors raised while bound into the trip ' +
-      'reason (H1/H2 also re-assert an active switch); release at exchange end (WS: right after the wire call).',
+      'reason (H1 also re-assert an active switch); release at exchange end (WS: right after the wire call).',
     before: ctx => {
       const bound = ctx.deps.killSwitch.bindSignal(ctx.request.signal, tenantOf(ctx))
       ctx.killSwitch = { signal: bound.signal, release: bound.release, active: true }
@@ -389,12 +377,12 @@ export const HOP_PIPELINE: readonly HopInterceptor[] = Object.freeze([
     name: 'credential-injection',
     appliesTo: PROTOCOL_TUPLES_ALL,
     summary: 'Build outbound headers: vault/persona credentials, jar+vault cookie merge with session-sharing denial ' +
-      '(H1/H2), H2 hop-by-hop stripping + header profile, WS persona headers on the upgrade request.',
+      '(H1), WS persona headers on the upgrade request.',
     run: bound('credential-injection'),
   }),
   Object.freeze<HopInterceptor>({
     name: 'csrf-binding',
-    appliesTo: PROTOCOL_TUPLES_H1_ONLY,
+    appliesTo: PROTOCOL_TUPLES_HTTP,
     summary: 'Same-origin automatic CSRF token binding (header + form/JSON/multipart field) and wire-credential provenance.',
     run: bound('csrf-binding'),
   }),
@@ -408,7 +396,7 @@ export const HOP_PIPELINE: readonly HopInterceptor[] = Object.freeze([
     name: 'wire',
     appliesTo: PROTOCOL_TUPLES_ALL,
     summary: 'Dispatch the staged wire request to the registered protocol Transport; record transport failures ' +
-      '(H1/H2) and release the lease on every exit path.',
+      '(H1) and release the lease on every exit path.',
     run: async ctx => {
       const wire = ctx.hop.wire
       if (!wire || wire.protocol !== ctx.protocol) {
@@ -435,7 +423,7 @@ export const HOP_PIPELINE: readonly HopInterceptor[] = Object.freeze([
   Object.freeze<HopInterceptor>({
     name: 'response-capture',
     appliesTo: PROTOCOL_TUPLES_ALL,
-    summary: 'Re-check kill switch/scope (H1/H2), audit `observed`, feed status into the origin/route circuit breakers ' +
+    summary: 'Re-check kill switch/scope (H1), audit `observed`, feed status into the origin/route circuit breakers ' +
       '(WS only when an upgrade status exists), build the public observation.',
     run: bound('response-capture'),
   }),
@@ -453,7 +441,7 @@ export const HOP_PIPELINE: readonly HopInterceptor[] = Object.freeze([
   }),
   Object.freeze<HopInterceptor>({
     name: 'redirect-follow',
-    appliesTo: PROTOCOL_TUPLES_H1_ONLY,
+    appliesTo: PROTOCOL_TUPLES_HTTP,
     summary: 'Follow 3xx within the redirect limit: local-lab containment, 301-303 method downgrade, 307/308 ' +
       'exact-target re-authorization, cross-origin header stripping.',
     run: bound('redirect-follow'),
@@ -471,7 +459,7 @@ export const PROJECTORS: readonly ExchangeProjector[] = Object.freeze([
     name: 'redaction-projection',
     appliesTo: PROTOCOL_TUPLES_ALL,
     summary: 'Redact secrets and project the result: ephemeral-token capture, raw-response host hook, secret matches, ' +
-      'body hash, wire-credential provenance (H1/H2); redacted frames + upgrade headers (WS).',
+      'body hash, wire-credential provenance (H1); redacted frames + upgrade headers (WS).',
     project: bound('redaction-projection'),
   }),
   Object.freeze<ExchangeProjector>({

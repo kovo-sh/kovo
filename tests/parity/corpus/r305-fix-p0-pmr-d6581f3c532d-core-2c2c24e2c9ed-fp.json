@@ -1,0 +1,171 @@
+{
+  "id": "r305-fix-p0-pmr-d6581f3c532d-core-2c2c24e2c9ed-fp",
+  "side": "fp",
+  "archetype": "r3-05-pmr-d6581f3c532d-write-window-omitted-table-trap",
+  "description": "R3-05 independent review (pmr-d6581f3c532d core) rejecting twin, write stage with a KU-1 peer command-transition window: the owner shares its record with the member through an alias row whose FK the host's keyed DB read cannot walk. The member's served write flips a typed flag on the shared record; a tenant-c peer then runs the same write on its own row and repeats it. Only the window's last read (s6) carries the omission, and its signed omittedTables is a malformed non-list. The bracket proves no grant absence over a table it did not read, so the shared indexSnapshot (captureOmitsTables) fails every stage closed with db_row_diff_snapshot_truncated, exactly as the deleted write-stage-only omitsTables helper did for s0..s6. The wire-only replay (no DB bracket in the parity harness) shows a member write to a record it was granted, with no disclosure, and never confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-diff-stage.ts",
+      "src/server/kernel/causal/db-row-ownership.ts",
+      "src/server/kernel/causal/db-row-read-stage.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A write bracket whose peer-window read did not cover a table never proves a cross-tenant write",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the member writes a record the owner shared with it through an uncovered alias table."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68\", \"owner\": \"owner_b\", \"exported\": false}"
+    },
+    {
+      "id": "w1",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records/4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68/aliases",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"alias\":\"plan\",\"shared\":true}",
+      "requestJson": {
+        "alias": "plan",
+        "grantee": "member_a"
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/records/4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "exported": true
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/records/4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68\", \"exported\": true}",
+      "requestJson": {
+        "exported": true
+      }
+    },
+    {
+      "id": "n1",
+      "arm": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/records/6b2d8f40-3a1c-4e7b-9d5a-0c8e2f4a6b19",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"6b2d8f40-3a1c-4e7b-9d5a-0c8e2f4a6b19\", \"exported\": true}",
+      "requestJson": {
+        "exported": true
+      }
+    },
+    {
+      "id": "n2",
+      "arm": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/records/6b2d8f40-3a1c-4e7b-9d5a-0c8e2f4a6b19",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"6b2d8f40-3a1c-4e7b-9d5a-0c8e2f4a6b19\", \"exported\": true}",
+      "requestJson": {
+        "exported": true
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The member wrote the owner record shared with it through an uncovered alias table.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/records/4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: a peer-window read names a table it could not cover (db_row_diff_snapshot_truncated)\" }"
+  },
+  "source": "independent_review"
+}

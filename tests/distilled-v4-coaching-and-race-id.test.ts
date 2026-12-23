@@ -16,7 +16,7 @@ import {
 } from '../src/server/verify/inline/non-authz-dispatch.ts'
 import type { RaceStateCustody } from '../src/server/verify/inline/non-authz-custody-observations.ts'
 import { raceArmRequestIdentity } from '../src/server/verify/inline/race-twin-request-identity.ts'
-import { TranscriptStore } from '../src/server/verify-claims.ts'
+import { raceTranscriptRecorder, type RaceTranscriptRecorder } from './helpers/race-transcript.ts'
 
 describe('flash_suppliable reject class', () => {
   it('revocation_effect_unwitnessed is a flash_suppliable script gap', () => {
@@ -40,7 +40,7 @@ interface Req {
 }
 
 function record(
-  t: TranscriptStore,
+  t: RaceTranscriptRecorder,
   method: string,
   req: Req,
   status: number,
@@ -51,7 +51,6 @@ function record(
   const text = JSON.stringify(response)
   const body = req.body ?? ''
   const rec = t.record({
-    op: 'http',
     startedAt: at,
     durationMs: ms,
     request: {
@@ -79,7 +78,7 @@ function record(
 
 /** Identity of one arm sent with `req(token)` under that twin's own fresh token. */
 function identityOf(req: (tok: string) => Req, tok: string, freshToken = tok) {
-  const t = new TranscriptStore(undefined, { runId: 'run-v4-race-id' })
+  const t = raceTranscriptRecorder('run-v4-race-id')
   const arm = record(t, 'POST', req(tok), 200, { ok: true }, 1, 1)
   return raceArmRequestIdentity(t, arm.exchangeId, freshToken)
 }
@@ -89,7 +88,7 @@ const twinsMatch = (req: (tok: string) => Req): boolean =>
 
 /** Burst of 3 accepted on twin A, serial twin of 3 (1 accepted) on twin B, each reading back its own wallet. */
 function race(parallel: Req, serial: Req) {
-  const t = new TranscriptStore(undefined, { runId: 'run-v4-race' })
+  const t = raceTranscriptRecorder('run-v4-race')
   const read = (n: number, at: number) =>
     record(t, 'GET', { path: '/wallet' }, 200, { wallet: { balance: n } }, at, 5)
   const pBefore = read(100, 900)
@@ -192,7 +191,7 @@ describe('race twin identity abstracts embedded host-minted token substrings', (
   })
 
   it('never abstracts a token abutting an alphanumeric neighbour (redeemA vs redeemB stay distinct)', () => {
-    const t = new TranscriptStore(undefined, { runId: 'run-v4-boundary' })
+    const t = raceTranscriptRecorder('run-v4-boundary')
     const a = record(
       t,
       'POST',

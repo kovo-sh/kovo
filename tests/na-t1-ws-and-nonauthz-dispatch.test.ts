@@ -24,7 +24,7 @@ import {
   serialTwinRaceCustodyRequest,
 } from '../src/server/verify/inline/non-authz-dispatch.ts'
 import { timingDoseTrials } from '../src/server/verify/inline/timing-dose-carriers.ts'
-import { TranscriptStore } from '../src/server/verify-claims.ts'
+import { raceTranscriptRecorder, type RaceTranscriptRecorder } from './helpers/race-transcript.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const RUN_ID = 'run-na-t1'
@@ -182,7 +182,7 @@ describe('serial_twin_race custody adapter', () => {
   const EMPTY_SHA256 = createHash('sha256').update('').digest('hex')
   type Arm = { exchangeId: string; status: number }
   const record = (
-    t: TranscriptStore,
+    t: RaceTranscriptRecorder,
     method: string,
     path: string,
     status: number,
@@ -192,7 +192,6 @@ describe('serial_twin_race custody adapter', () => {
   ): Arm => {
     const text = JSON.stringify(body)
     const rec = t.record({
-      op: 'http',
       startedAt,
       durationMs,
       request: {
@@ -219,7 +218,7 @@ describe('serial_twin_race custody adapter', () => {
 
   /** Parallel burst of 3 (all accepted) then a serial twin of 3 (1 accepted, 2 semantic refusals). */
   function scenario(parallelAfter: number) {
-    const t = new TranscriptStore(undefined, { runId: RUN_ID })
+    const t = raceTranscriptRecorder(RUN_ID)
     const read = (n: number, at: number) =>
       record(t, 'GET', '/wallet', 200, { wallet: { balance: n } }, at, 5)
     const pBefore = read(100, 900)
@@ -329,7 +328,7 @@ describe('timing_dose custody adapter', () => {
   // 6 samples per dose, interleaved; latency = 20ms + dose + small non-trending jitter.
   const order = [0, 1, 2, 2, 0, 1, 1, 2, 0, 0, 2, 1, 2, 1, 0, 1, 0, 2]
   const jitter = [3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8, 9, 7, 9, 3, 2, 3]
-  const t = new TranscriptStore(undefined, { runId: RUN_ID })
+  const t = raceTranscriptRecorder(RUN_ID)
   // Host-recorded request bytes: only the dose numeral inside the injected construct varies across arms.
   const arms = order.map((dose, i) => {
     const request = {
@@ -341,7 +340,7 @@ describe('timing_dose custody adapter', () => {
       bodySha256: '0'.repeat(64),
       nonce: `n${i}`,
     }
-    const rec = t.record({ op: 'http', startedAt: 1000 + i * 3000, durationMs: 0, request })
+    const rec = t.record({ startedAt: 1000 + i * 3000, durationMs: 0, request })
     return {
       doseSeconds: dose,
       exchangeId: rec.exchangeId,

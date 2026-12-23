@@ -447,7 +447,7 @@ function bindCsrfBody(
 }
 
 /**
- * THE automatic CSRF carrier binder for every HTTP transport (H1 per hop, H2 single hop): same-origin only, it binds
+ * THE automatic CSRF carrier binder for every HTTP transport (per hop): same-origin only, it binds
  * the jar's (or configured cookie's / vault's) token onto the anti-forgery header, and on an unsafe submit onto the
  * form field (urlencoded AND structured multipart) or the JSON key. Every token value it
  * presents is attested under the principal's jar session before the hop reaches the wire.

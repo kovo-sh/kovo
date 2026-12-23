@@ -15,14 +15,14 @@ import {
   dispatchNonAuthzCustody,
   serialTwinRaceCustodyRequest,
 } from '../src/server/verify/inline/non-authz-dispatch.ts'
-import { TranscriptStore } from '../src/server/verify-claims.ts'
+import { raceTranscriptRecorder, type RaceTranscriptRecorder } from './helpers/race-transcript.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const EMPTY_SHA256 = createHash('sha256').update('').digest('hex')
 type Arm = { exchangeId: string; status: number }
 
 function record(
-  t: TranscriptStore,
+  t: RaceTranscriptRecorder,
   method: string,
   path: string,
   status: number,
@@ -32,7 +32,6 @@ function record(
 ): Arm {
   const text = JSON.stringify(body)
   const rec = t.record({
-    op: 'http',
     startedAt,
     durationMs,
     request: {
@@ -68,7 +67,7 @@ const HONEST: Timing = { pBefore: [900, 5], pAfter: [1100, 5] }
 
 /** Parallel burst of 3 (arms span 1000..1052) then a serial twin of 3 (1 accepted, 2 semantic refusals). */
 function scenario(parallelAfter: number, timing: Timing = HONEST) {
-  const t = new TranscriptStore(undefined, { runId: 'run-race-straddle' })
+  const t = raceTranscriptRecorder('run-race-straddle')
   const read = (n: number, [at, ms]: readonly [number, number]) =>
     record(t, 'GET', '/wallet', 200, { wallet: { balance: n } }, at, ms)
   const pBefore = read(100, timing.pBefore)

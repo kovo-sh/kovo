@@ -1,11 +1,10 @@
 /**
  * ABN R7 (Gap 1): the broker CSRF binder's names-only `csrfWireBinding` and the broker `wireAuthCustody` survive every
  * host persistence hop: the retest prove tail (`recordBrokerProveHop`, Verify-Fix retest + Gate-6), the fact log's
- * broker ingest (`recordBrokerExchange`) and its stored-replay rebuild (`fromTranscriptStore`), plus the KIS capture ->
+ * broker ingest (`recordBrokerExchange`) and its stored-replay rebuild (`fromTranscript`), plus the KIS capture ->
  * sanitize -> persist -> hydrate round trip of the broker custody plane (<1s, $0).
  */
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { describe, test } from 'node:test'
 import type { BrokerExchangeResult } from '../src/server/boundary/transport/broker.ts'
 import {
@@ -24,7 +23,6 @@ import type {
   IntraTenantRbacInput,
   IntraTenantRbacVerdict,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import { TranscriptStore } from '../src/server/verify-claims.ts'
 import { recordBrokerProveHop } from '../src/server/verify/replay/broker-prove-hop.ts'
 import {
   captureIntraTenantRbacSnapshot,
@@ -34,7 +32,6 @@ import {
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
-const sha256 = (s: string) => createHash('sha256').update(s).digest('hex')
 const hmac = (c: string) => c.repeat(64) as WireBindingHmac
 
 const CSRF: WireCsrfBinding = {
@@ -113,47 +110,19 @@ describe('ABN R7: HostFactLog broker ingest + stored-replay hydration', () => {
     assert.notEqual(fact.csrfWireBinding, CSRF)
   })
 
-  test('fromTranscriptStore hydrates both bindings from the sealed host entry', () => {
-    const store = new TranscriptStore()
-    const body = '{}'
-    const rec = store.record({
-      op: 'http',
-      startedAt: 1,
-      durationMs: 4,
-      request: {
-        origin: ORIGIN,
-        method: 'POST',
-        pathAndQuery: '/api/notes',
-        headers: {},
-        bodyBytes: 0,
-        bodySha256: sha256(''),
-        personaHandle: 'alice',
-        actorRoleLabel: null,
-        nonce: 'n-abn-r7',
-      },
-      response: {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-        bodyBytes: body.length,
-        bodySha256: sha256(body),
-        mediaType: 'application/json',
-      },
-      body,
-    })
+  test('fromTranscript hydrates both bindings from the sealed host entry', () => {
     const live = new HostFactLog()
-    live.recordBrokerExchange(rec.exchangeId, REQUEST, EXCHANGE, {
+    live.recordBrokerExchange('bx-replay', REQUEST, EXCHANGE, {
       csrfWireBinding: CSRF,
       wireAuthCustody: CUSTODY,
     })
-    const rebuilt = HostFactLog.fromTranscriptStore(store, {
-      hostTranscript: live.toHostSignedTranscript(),
-    })
-    const fact = rebuilt.getExchange(rec.exchangeId)
+    const rebuilt = HostFactLog.fromTranscript(live.toHostSignedTranscript())
+    const fact = rebuilt.getExchange('bx-replay')
     assert.deepEqual(fact?.csrfWireBinding, CSRF)
     assert.deepEqual(fact?.wireAuthCustody, CUSTODY)
     // The rebuilt log projects the same receipt entry the missing-auth settlement reads.
     const entry = (rebuilt.toReceiptTranscript().entries ?? []).find(
-      e => e.exchangeId === rec.exchangeId,
+      e => e.exchangeId === 'bx-replay',
     ) as Pick<HydratableEntry, 'csrfWireBinding' | 'wireAuthCustody'> | undefined
     assert.deepEqual(entry?.csrfWireBinding, CSRF)
     assert.deepEqual(entry?.wireAuthCustody, CUSTODY)

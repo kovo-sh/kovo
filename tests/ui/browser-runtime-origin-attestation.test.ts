@@ -95,6 +95,7 @@ async function visit(
 ): Promise<{ snap: BrowserExecutionAttestation; page: Page }> {
   assert.ok(browser)
   const attestor = createHostExecutionAttestor({
+    now: Date.now,
     nonce: NONCE,
     expectedOrigin: server.origin,
     priorNonces: NO_PRIOR_NONCES,

@@ -9,7 +9,7 @@ import test, { describe } from 'node:test'
 import type { InlineVerificationVerdictPost } from '../src/server/core/ports/remediation-and-verify.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { resolvePersonaIdentity } from '../src/server/oracle-invariants.ts'
-import type { ExecBoardManager } from '../src/server/orchestration/frontier/exec-board.ts'
+import type { RunBoardPoster } from '../src/server/orchestration/run-board-posts.ts'
 import '../src/server/remediation/patch-workflow.ts'
 import { patchWorkflowHost } from '../src/server/remediation/patch-workflow-types.ts'
 import { assessRetestHealth } from '../src/server/retest-health.ts'
@@ -62,14 +62,14 @@ describe('remediation/verify kernel handoff', () => {
     })
   })
 
-  test('the board accepts the inline verdict payload structurally', () => {
+  test('the board takes the inline verdict payload', () => {
     const payload: InlineVerificationVerdictPost = {
       replaySpecId: 'spec-1',
       title: 'IDOR',
       status: 'confirmed',
       attempt: 1,
     }
-    const forwarded: Parameters<ExecBoardManager['postVerificationVerdict']>[1] = payload // compile-time contract
+    const forwarded: Parameters<RunBoardPoster['postVerificationVerdict']>[1] = payload // compile-time contract
     assert.equal(forwarded.replaySpecId, 'spec-1')
   })
 })

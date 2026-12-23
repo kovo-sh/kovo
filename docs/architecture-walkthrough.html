@@ -497,7 +497,7 @@ footer { color: var(--ink-3); font-size: 12.5px; padding: 30px 0 0; }
       inv: ['Phase A cannot borrow Phase B request budget', 'Dispatch-funnel invariant (evaluateDispatchStop)', 'Single LabRunner per process'] },
     { id: 'agent', zone: 'host', x: 574, y: 48, w: 150, h: 54, label: 'Agent loop', sub: 'agent-session.ts',
       desc: 'The host-side model loop. Tool calls run in the container (WorkerSession.exec / runScript) or through the broker (http tools). Turn and wall-clock settlement come from agent-prompts.ts.',
-      files: ['src/server/agent-session.ts', 'src/server/agent-prompts.ts', 'src/server/board-tools.ts'],
+      files: ['src/server/agent-session.ts', 'src/server/agent-prompts.ts'],
       inputs: ['Assignment brief + v8.hop_checkpoint.v1', 'Redacted tool results'], outputs: ['Tool invocations', 'Spec / script submissions'],
       inv: ['Settlement at wall-clock exports a ≤2 KB checkpoint', 'Proof-gap codes give machine-checkable "why not"'] },
     { id: 'db', zone: 'host', x: 206, y: 150, w: 150, h: 54, label: 'SQLite WAL', sub: 'store.ts + store-*.ts',

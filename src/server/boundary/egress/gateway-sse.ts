@@ -1,5 +1,5 @@
 /**
- * Bounded stream capture for every Layer-1 reader (H1 pinned, proxied H1, pooled H2, native pinned H2): a
+ * Bounded stream capture for every Layer-1 reader (H1 pinned, proxied H1, pooled H2): a
  * `text/event-stream` or NDJSON body never ends on its own, so {@link readBoundedStreamBody} interprets it
  * incrementally (`core/http/sse-parser.ts` events, or LF-terminated NDJSON records) and settles on the first of `eof`
  * (server ended the stream) or a `STREAM_CAPTURE_BUDGETS.sse` cut (`event_budget` / `byte_budget` / `idle_window` /

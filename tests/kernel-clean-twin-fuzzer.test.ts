@@ -852,9 +852,12 @@ describe('cleanTwinFuzzPrecheck (dispatcher pre-R3-05 hook, real spawn)', () => 
     )
     assert.doesNotMatch(pass ?? '', /property_worlds=/)
     assert.doesNotMatch(stderr, /CLEAN_TWIN_FP/)
-    // Every live finding is one shrink-only BMC pin the summary counts; no other lane reports one (`known_live_p0=0`).
-    const live = stderr.split('\n').filter(l => l.startsWith('KNOWN_LIVE_P0 '))
-    assert.equal(live.length, Number(/ bmc_known_live=(\d+) /.exec(pass ?? '')?.[1]), stderr)
-    for (const l of live) assert.match(l, /"bmc":\{"family":/)
+    // Only a BMC family's declared live pin may print one, each counted in the summary.
+    const known = stderr.split('\n').filter(l => l.startsWith('KNOWN_LIVE_P0 '))
+    assert.ok(
+      known.every(l => l.includes('"bmc":')),
+      stderr,
+    )
+    assert.equal(String(known.length), / bmc_known_live=(\d+) /.exec(pass ?? '')?.[1], stderr)
   })
 })

@@ -183,28 +183,24 @@ export interface BrowserCsrfWireFacts {
   /** The identical request from a context holding no credential (`null`: the host ran no twin). */
   readonly unauthTwin: (BrowserCsrfRoundFacts & { readonly authenticated: boolean }) | null
 }
-/** Host custody of one credential-free write of an entity another principal owns (or of the operation creating one). */
+/**
+ * Host custody of one credential-free request on an entity another principal owns: a private read (settled by
+ * `tenancy_canary`) or an update of it (settled by the causal `missing_authentication` family).
+ */
 export interface MissingAuthWireFacts {
   readonly family: 'missing_auth'
-  readonly mutation:
+  readonly claim:
+    | {
+        readonly kind: 'read'
+        /** The host canary the owner's create planted in the entity. */
+        readonly ownerCanary: string
+      }
     | {
         readonly kind: 'update'
         readonly entityPath: CodecPath
         readonly fieldPath: CodecPath
         /** One mint per write round, in round order. */
         readonly hostMints: readonly HostDeltaMint[]
-      }
-    | { readonly kind: 'delete'; readonly entityPath: CodecPath }
-    | {
-        readonly kind: 'create'
-        readonly sWarm0: HostDbRowSnapshotFact
-        readonly sWarm1: HostDbRowSnapshotFact
-        readonly s0PreControl: HostDbRowSnapshotFact
-        readonly s1PostControl: HostDbRowSnapshotFact
-        readonly s2PostNeg: HostDbRowSnapshotFact
-        readonly s3PostProbe: HostDbRowSnapshotFact
-        readonly s4Persist: HostDbRowSnapshotFact
-        readonly originQuiesce: DbRowDiffOriginQuiesce
       }
 }
 /**

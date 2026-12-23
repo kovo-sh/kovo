@@ -22,8 +22,6 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { createServer as createH2Server } from 'node:http2'
-import type { IncomingHttpHeaders as H2IncomingHeaders, ServerHttp2Session, ServerHttp2Stream } from 'node:http2'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -303,81 +301,6 @@ test('Q4.1: broker auto-reauth triggers on 302 /login (pre-redirect), 403 sessio
   assert.equal(reauthCalls, 1, 'auto-reauth must be strictly bounded to 1 attempt per exchange')
 })
 
-test('Q4.1b: HTTP/2 executeHttp2Exchange auto-reauths on 403 session_expired and 302 /login', async t => {
-  const sessions = new Set<ServerHttp2Session>()
-  let expectedToken = 'h2_stale_token_123456'
-  let reauthCalls = 0
-
-  const h2Server = createH2Server()
-  h2Server.on('session', s => {
-    sessions.add(s)
-    s.once('close', () => sessions.delete(s))
-  })
-  h2Server.on('stream', (stream: ServerHttp2Stream, headers: H2IncomingHeaders) => {
-    const path = String(headers[':path'] ?? '/')
-    const auth = String(headers.authorization ?? '')
-    if (auth === `Bearer ${expectedToken}` && reauthCalls > 0) {
-      stream.respond({ ':status': 200, 'content-type': 'application/json' })
-      stream.end(JSON.stringify({ ok: true, path }))
-      return
-    }
-    if (path === '/h2-redirect') {
-      stream.respond({ ':status': 302, location: '/signin?next=/h2-redirect' })
-      stream.end()
-      return
-    }
-    stream.respond({ ':status': 403, 'content-type': 'application/json' })
-    stream.end(JSON.stringify({ error: 'token_expired' }))
-  })
-  await new Promise<void>(resolve => h2Server.listen(0, '127.0.0.1', resolve))
-  const origin = `http://127.0.0.1:${(h2Server.address() as AddressInfo).port}`
-  t.after(async () => {
-    for (const s of sessions) s.destroy()
-    await new Promise<void>(resolve => h2Server.close(() => resolve()))
-  })
-
-  await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
-    const persona = makePersona('h2_member', {
-      originAllowlist: [origin],
-      authKind: 'login',
-      loginConfig: { adapter: 'json', loginUrl: `${origin}/signin` },
-      secret: 'pw',
-      session: { headerType: 'bearer', value: expectedToken, adapterUsed: 'json' },
-    })
-    const broker = new RequestBroker({
-      resolve: async () => [{ address: '127.0.0.1', family: 4 }],
-      reauth: async () => {
-        reauthCalls += 1
-        expectedToken = `h2_fresh_token_${reauthCalls}_abcdef`
-        persona.session = { headerType: 'bearer', value: expectedToken, adapterUsed: 'json', updatedAt: Date.now() }
-        return { kind: 'refreshed' } as const
-      },
-    })
-    t.after(() => broker.closeTransport())
-
-    const grant = makeGrant([origin], { allowLocalLab: true, personas: new Map([['h2_member', persona]]) })
-    const res403 = await broker.executeHttp2Exchange(
-      { hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery: '/h2-data', persona: 'h2_member' },
-      grant,
-      AbortSignal.timeout(5_000),
-    )
-    assert.equal(res403.status, 200)
-    assert.equal(reauthCalls, 1)
-
-    // Also verify 302 /signin on HTTP/2
-    reauthCalls = 0
-    expectedToken = 'h2_stale_redir_123456'
-    persona.session = { headerType: 'bearer', value: expectedToken, adapterUsed: 'json' }
-    const res302 = await broker.executeHttp2Exchange(
-      { hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery: '/h2-redirect', persona: 'h2_member' },
-      grant,
-      AbortSignal.timeout(5_000),
-    )
-    assert.equal(res302.status, 200)
-    assert.equal(reauthCalls, 1)
-  })
-})
-
 // ============================================================================
 // 2. First-rotation Set-Cookie beats stale Vault cookie immediately
 // ============================================================================
@@ -481,72 +404,6 @@ test('Q4.2: first server-issued Set-Cookie rotation wins immediately while untou
   assert.match(finalCookie, /sid=VAULT_REAUTH_V2/, 'post-reauth fresh Vault cookie must supersede older jar rotation')
   assert.doesNotMatch(finalCookie, /JAR_FIRST_ROT_1/)
   assert.doesNotMatch(finalCookie, /EXPIRED_ANON_COOKIE/)
-})
-
-test('Q4.2b: HTTP/2 first-rotation Set-Cookie wins immediately without clobbering untouched Vault cookies', async t => {
-  const sessions = new Set<ServerHttp2Session>()
-  const seenH2Cookies: string[] = []
-  const h2Server = createH2Server()
-  h2Server.on('session', s => {
-    sessions.add(s)
-    s.once('close', () => sessions.delete(s))
-  })
-  h2Server.on('stream', (stream: ServerHttp2Stream, headers: H2IncomingHeaders) => {
-    seenH2Cookies.push(String(headers.cookie ?? ''))
-    if (headers[':path'] === '/h2-rot') {
-      stream.respond({
-        ':status': 200,
-        'content-type': 'application/json',
-        'set-cookie': 'sid=H2_ROT_1; Path=/',
-      })
-      stream.end('{"rotated":true}')
-      return
-    }
-    stream.respond({ ':status': 200, 'content-type': 'application/json' })
-    stream.end('{"ok":true}')
-  })
-  await new Promise<void>(resolve => h2Server.listen(0, '127.0.0.1', resolve))
-  const origin = `http://127.0.0.1:${(h2Server.address() as AddressInfo).port}`
-  t.after(async () => {
-    for (const s of sessions) s.destroy()
-    await new Promise<void>(resolve => h2Server.close(() => resolve()))
-  })
-
-  await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'kovo-q4-h2rot-'))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
-    const storage = new Store(dir)
-    t.after(() => storage.close())
-    const { id: projectId } = storage.createProject({
-      requestId: randomUUID(), name: 'Q4 H2 Rot', seeds: [origin], environment: 'local-lab',
-    })
-    const { id: personaId } = createProjectPersona(storage, {
-      requestId: randomUUID(),
-      projectId,
-      handle: 'h2_rot_user',
-      roleLabel: 'Member',
-      originAllowlist: [origin],
-      authKind: 'cookie',
-      secret: 'sid=H2_VAULT_OLD; keep=VAULT_KEEP',
-      canaryMarkers: [],
-    })
-    const personas = resolveRunPersonas(storage, projectId, [personaId])
-    const grant = makeGrant([origin], { allowLocalLab: true, personas })
-    const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
-    t.after(() => broker.closeTransport())
-
-    const sig = AbortSignal.timeout(5_000)
-    await broker.executeHttp2Exchange({
-      hopCustody: 'host_choreography',
-      origin, method: 'GET', pathAndQuery: '/h2-rot', persona: 'h2_rot_user', session: 'h2j' }, grant, sig)
-    await broker.executeHttp2Exchange({
-      hopCustody: 'host_choreography',
-      origin, method: 'GET', pathAndQuery: '/h2-me', persona: 'h2_rot_user', session: 'h2j' }, grant, sig)
-
-    assert.match(seenH2Cookies[1]!, /sid=H2_ROT_1/)
-    assert.doesNotMatch(seenH2Cookies[1]!, /H2_VAULT_OLD/)
-    assert.match(seenH2Cookies[1]!, /keep=VAULT_KEEP/)
-  })
 })
 
 // ============================================================================

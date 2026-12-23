@@ -44,8 +44,6 @@
     "src/server/proof-receipt.ts::VerifyReceiptOptions::hostMintedOracle",
     "src/server/run-context.ts::RunContextOptions::killSwitch",
     "src/server/runtime/llm/model-settings.ts::saveModelProfile.param:options::skipConnectionCheck",
-    "src/server/verify-claims.ts::VerifyTranscriptRecord::hostBooleanPair",
-    "src/server/verify-claims.ts::VerifyTranscriptRecord::hostExpressionChallenge",
     "src/server/worker-session-reader.ts::testPersonaAuth.brokerKs.options::killSwitch"
   ]
 }

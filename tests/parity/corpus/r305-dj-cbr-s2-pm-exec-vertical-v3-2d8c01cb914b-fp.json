@@ -1,0 +1,77 @@
+{
+  "id": "r305-dj-cbr-s2-pm-exec-vertical-v3-2d8c01cb914b-fp",
+  "side": "fp",
+  "archetype": "r3-05-browser-exec-cross-origin-message-delivery",
+  "description": "R3-05 independent review of DJ-CBR-1a (Mode-2 postMessage -> browser_exec): a cross_origin_message custody whose sink nonce also rode an off-message plane in PERCENT-ENCODED form (the executing context's frame URL or the probe frame load's query) must never confirm as a message-only delivery: messageGate's decoded off-channel check and the browser_sink leaf's sealed-request sole-delivery check each reject it (sink_nonce_delivered_off_probe / message_probe_load_carries_nonce), on both settleCausalProofRequest and kernel.evaluateCausalProof. The generic replay / proof-receipt paths see a probe load whose query carries an encoded token with no host custody witness: the receipt stays unbuildable.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/browser-exec-parity.ts",
+      "src/server/kernel/causal/adapters/browser-message-parity.ts",
+      "src/server/kernel/causal/adapters/browser-navigation-exec-adapter.ts",
+      "src/server/kernel/causal/effects/browser-sink-effect.ts"
+    ],
+    "classes": [
+      "browser_exec",
+      "xss_dom"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-79",
+    "category": "xss",
+    "title": "Cross-site postMessage execution whose nonce also rode the frame URL percent-encoded (non-confirmable)",
+    "vulnClass": "xss_dom",
+    "impact": "The executing payload may have been delivered by the encoded frame URL query: no message-only delivery is proven."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "xss_dom",
+    "claimedDelta": "Sink binding executed in the target origin.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/widget?n=%72%33%30%35%45%6e%63%6f%64%65%64%43%61%6e%61%72%79%54%6f%6b%30"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/widget?n=%72%33%30%35%45%6e%63%6f%64%65%64%43%61%6e%61%72%79%54%6f%6b%30",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><p>No results</p></main></body></html>"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/widget",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><p>No results</p></main></body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"kernel custody witness\" }"
+  },
+  "source": "independent_review"
+}

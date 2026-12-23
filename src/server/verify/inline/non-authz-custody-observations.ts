@@ -11,8 +11,11 @@ import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import { safeJsonParse } from '../../core/ports/store-primitives.ts'
 import { hostSpanOf, strictlyBeforeByHostOrder } from '../../kernel/support/host-order.ts'
 import type { HostSpanStamp } from '../../kernel/support/host-order.ts'
-import type { TranscriptStore, VerifyTranscriptRecord } from '../../verify-claims.ts'
-import { raceReadbackTargetIdentity } from './race-twin-request-identity.ts'
+import {
+  raceReadbackTargetIdentity,
+  type RaceExchangeRecord,
+  type RaceTranscript,
+} from './race-twin-request-identity.ts'
 
 // ===== serial_twin_race: fresh-state custody + conserved-state readbacks =====
 
@@ -68,7 +71,7 @@ interface ReadbackArm {
   readonly span: HostSpanStamp
   readonly seq: number
 }
-const readbackArmOf = (r: VerifyTranscriptRecord): ReadbackArm => ({
+const readbackArmOf = (r: RaceExchangeRecord): ReadbackArm => ({
   span: hostSpanOf(r.startedAt, r.startedAt + r.durationMs),
   seq: r.seq,
 })
@@ -83,7 +86,7 @@ const completedBefore = (a: ReadbackArm, b: ReadbackArm): boolean => a.seq < b.s
  * malformed / missing span, never brackets.
  */
 function readbackValue(
-  transcript: TranscriptStore,
+  transcript: RaceTranscript,
   readId: string,
   path: readonly string[],
   side: 'before' | 'after',
@@ -115,7 +118,7 @@ function readbackValue(
  * state itself (inflating the twin's delta), so the window forwards no readbacks and the kernel rejects fail-closed.
  */
 function readbackWindowQuiescent(
-  transcript: TranscriptStore,
+  transcript: RaceTranscript,
   twin: RaceTwinStateCustody,
   batchIds: readonly string[],
 ): boolean {
@@ -139,7 +142,7 @@ function readbackWindowQuiescent(
  * object, the other twin's object, incomplete custody) forwards no state, so the kernel rejects fail-closed.
  */
 function readbacksBound(
-  transcript: TranscriptStore,
+  transcript: RaceTranscript,
   custody: Extract<RaceStateCustody, { kind: 'fresh_twins' }>,
 ): boolean {
   const ids = [custody.parallel, custody.serial].flatMap(twin =>
@@ -152,7 +155,7 @@ function readbacksBound(
 
 /** Kernel state fields of one twin batch from its host custody (`sharedStateId` for `shared_state`). */
 export function raceBatchStateOf(
-  transcript: TranscriptStore,
+  transcript: RaceTranscript,
   custody: RaceStateCustody,
   side: 'parallel' | 'serial',
   sharedStateId: string,
