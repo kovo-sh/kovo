@@ -158,11 +158,17 @@ export type LabForkOutcome =
   | { readonly kind: 'forked'; readonly fork: LabForkUniverse }
   | { readonly kind: 'unavailable'; readonly reason: LabForkUnavailableReason }
 
+/** How a prewarm settled: `ready` only once `S_0` froze AND a standby fork armed (or went to a live claimant). */
+export type LabForkPrewarmOutcome =
+  | { readonly kind: 'ready' }
+  | { readonly kind: 'unavailable'; readonly reason: LabForkUnavailableReason }
+  | { readonly kind: 'aborted' }
+
 /** A run's fork port (`LabRunner.forkPortFor`). */
 export interface LabForkPort {
   fork(signal: AbortSignal): Promise<LabForkOutcome>
   /** Start single-flight S_0 freeze and maintain 1 hot standby fork while `signal` remains unaborted. */
-  prewarm(signal: AbortSignal): Promise<void>
+  prewarm(signal: AbortSignal): Promise<LabForkPrewarmOutcome>
 }
 
 export type LabForkDbEnvRewrite =
@@ -579,12 +585,10 @@ export class LabForkRouter {
   portFor(runId: string): LabForkPort {
     // A remote / public target has no lab template: never enter (or start) a run for it.
     const targeted = (): boolean => this.#deps.templateFor(runId) !== undefined
+    const untargeted = { kind: 'unavailable', reason: 'no_lab_target' } as const
     return {
-      fork: async signal =>
-        targeted()
-          ? this.#state.fork(runId, signal)
-          : { kind: 'unavailable', reason: 'no_lab_target' },
-      prewarm: async signal => (targeted() ? this.#state.prewarm(runId, signal) : undefined),
+      fork: async signal => (targeted() ? this.#state.fork(runId, signal) : untargeted),
+      prewarm: async signal => (targeted() ? this.#state.prewarm(runId, signal) : untargeted),
     }
   }
 

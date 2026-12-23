@@ -87,6 +87,24 @@ test('the kovo SDK surface advertises kovo.fork / kovo.raceFork only over the li
     ['fork_prewarm.started', 'fork_prewarm.failed'],
   )
   assert.equal(events[1]!.detail?.error, boom.message)
+  // A prewarm that lands on `unavailable` is never reported `ready`: its reason rides the event.
+  const unreachable: LabForkPort = {
+    prewarm: async () => ({ kind: 'unavailable', reason: 'fork_peers_unreachable' }),
+    fork: async () => ({ kind: 'unavailable', reason: 'fork_peers_unreachable' }),
+  }
+  const unavailable: typeof events = []
+  await startRunForkPrewarm({
+    runId: 'run-1',
+    forkUniverse: { kind: 'bound', port: unreachable },
+    sourceKind: 'llm',
+    runSignal: new AbortController().signal,
+    event: (kind, _message, detail) => void unavailable.push({ kind, detail }),
+  }).done
+  assert.deepEqual(
+    unavailable.map(e => e.kind),
+    ['fork_prewarm.started', 'fork_prewarm.unavailable'],
+  )
+  assert.equal(unavailable[1]!.detail?.reason, 'fork_peers_unreachable')
   assert.deepEqual(runForkUniverseBinding(undefined, 'run-1', { kind: 'lab' }), {
     kind: 'unavailable',
     reason: 'run_no_lab_runner',
