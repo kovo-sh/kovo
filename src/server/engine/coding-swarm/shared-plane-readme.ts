@@ -118,7 +118,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     writer:
       'plane preparation: the roster kovo.personas returns (never credentials or canary values)',
     schema:
-      'JSON object with one key, personas: an array whose entries hold id, tenant, role, authenticated, rank, label, ' +
+      'JSON object with one key, personas: an array whose entries hold id, tenant, role (or null), authenticated, rank, label, ' +
       'custody, exploreSendable, plantedRowCount',
     oneLiner: `jq -c '.personas[] | [.id, .tenant, .role, .exploreSendable]' ${S('personas.json')}`,
   },
