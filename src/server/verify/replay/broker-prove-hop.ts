@@ -47,7 +47,7 @@ import {
 const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
 
 /** `req` armed with the raw-capture hook, plus the capture the broker delivered (`null` when it delivered none). */
-export function armRawCapture(req: BrokerHttpRequest): {
+function armRawCapture(req: BrokerHttpRequest): {
   readonly request: BrokerHttpRequest
   readonly capture: () => BrokerRawCapture | null
 } {
@@ -64,7 +64,7 @@ export function armRawCapture(req: BrokerHttpRequest): {
 }
 
 /** One brokered retest hop to record. */
-export interface BrokerProveHop {
+interface BrokerProveHop {
   readonly factLog: HostFactLog
   readonly exchangeId: string
   /** The script's own request (its headers feed the wire-request attestation). */
@@ -77,11 +77,6 @@ export interface BrokerProveHop {
   readonly grant: Pick<Grant, 'personas' | 'secrets'>
   readonly actorTenant: string | null
   readonly startedAt: number
-}
-
-/** Record one brokered retest hop (truncation-marked) under `exchangeId` and return the script's response view. */
-export function recordBrokerProveHop(hop: BrokerProveHop): RuntimeHttpResponse {
-  return recordBrokerProveHopFact(hop).view
 }
 
 /**
@@ -112,7 +107,7 @@ export async function sendBrokerProveHop(hop: {
     const startedAt = Date.now()
     const armed = armRawCapture({ ...brokerRequest, onQuiesceAdmitted: dispatch.admitted })
     const response = await hop.execute(armed.request)
-    const { fact, view } = recordBrokerProveHopFact({
+    const { fact, view } = recordBrokerProveHop({
       factLog: hop.factLog,
       exchangeId: hop.exchangeIdOf(response),
       scriptRequest: hop.scriptRequest,
@@ -130,7 +125,8 @@ export async function sendBrokerProveHop(hop: {
   }
 }
 
-function recordBrokerProveHopFact(hop: BrokerProveHop): {
+/** Record one brokered retest hop (truncation-marked) under `exchangeId`: its fact and the script's response view. */
+function recordBrokerProveHop(hop: BrokerProveHop): {
   readonly fact: Readonly<HostExchangeFact>
   readonly view: RuntimeHttpResponse
 } {

@@ -7,7 +7,7 @@
  *
  * Real `RequestBroker` -> 127.0.0.1 target streaming a chunked (no `Content-Length`) body above the broker's default
  * cap, a real primed `Store` serving the persisted artifact, and zero internal mocks: the retest's own fact log is
- * read through the ONE send tail it records with (`armRawCapture` -> broker -> `recordBrokerProveHop` into
+ * read through the ONE send tail it records with (`sendBrokerProveHop` into
  * `retestFactLogOf(grant)`). The clean twin must record no mark and the script must read the body as whole.
  */
 import assert from 'node:assert/strict'
@@ -25,10 +25,7 @@ import {
   buildPersistedProveArtifact,
   proveArtifactStorageRow,
 } from '../src/server/verify/coding-prove/prove-artifact.ts'
-import {
-  armRawCapture,
-  recordBrokerProveHop,
-} from '../src/server/verify/replay/broker-prove-hop.ts'
+import { sendBrokerProveHop } from '../src/server/verify/replay/broker-prove-hop.ts'
 import {
   provePersonasOfGrant,
   retestFactLogOf,
@@ -159,7 +156,7 @@ async function retestOver(t: test.TestContext, size: number) {
 
 /**
  * The retest send tail over the same target: the persona's `/report` hop through the real broker, recorded by
- * `recordBrokerProveHop` into the retest's own fact log (`retestFactLogOf`), read back by exchange id.
+ * `sendBrokerProveHop` into the retest's own fact log (`retestFactLogOf`), read back by exchange id.
  */
 async function recordReportHop(origin: string, grant: ReturnType<typeof grantFor>) {
   const factLog = retestFactLogOf(grant)
@@ -172,20 +169,16 @@ async function recordReportHop(origin: string, grant: ReturnType<typeof grantFor
     followRedirects: false,
     hopCustody: 'host_choreography' as const,
   }
-  const armed = armRawCapture(brokerRequest)
   const broker = new RequestBroker({ rejectUnauthorized: false })
-  const startedAt = Date.now()
-  const response = await broker.executeHttp(armed.request, grant, AbortSignal.timeout(4_000))
-  const view = recordBrokerProveHop({
+  const view = await sendBrokerProveHop({
     factLog,
-    exchangeId: 'retest-broker-cut:rt:x1',
+    exchangeIdOf: () => 'retest-broker-cut:rt:x1',
     scriptRequest: { method: 'GET', url: `${origin}/report` },
     brokerRequest,
-    response,
-    raw: armed.capture(),
+    execute: req => broker.executeHttp(req, grant, AbortSignal.timeout(4_000)),
     grant,
     actorTenant: 'org-a',
-    startedAt,
+    onRecordedUnadmitted: () => undefined,
   })
   const fact = factLog.getExchange('retest-broker-cut:rt:x1')
   assert.ok(fact, 'report hop recorded in the retest fact log')

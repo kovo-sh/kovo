@@ -1,6 +1,6 @@
 /**
  * ABN R7 (Gap 1): the broker CSRF binder's names-only `csrfWireBinding` and the broker `wireAuthCustody` survive every
- * host persistence hop: the retest prove tail (`recordBrokerProveHop`, Verify-Fix retest + Gate-6), the fact log's
+ * host persistence hop: the retest prove tail (`sendBrokerProveHop`, Verify-Fix retest + Gate-6), the fact log's
  * broker ingest (`recordBrokerExchange`) and its stored-replay rebuild (`fromTranscript`), plus the KIS capture ->
  * sanitize -> persist -> hydrate round trip of the broker custody plane (<1s, $0).
  */
@@ -23,7 +23,7 @@ import type {
   IntraTenantRbacInput,
   IntraTenantRbacVerdict,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import { recordBrokerProveHop } from '../src/server/verify/replay/broker-prove-hop.ts'
+import { sendBrokerProveHop } from '../src/server/verify/replay/broker-prove-hop.ts'
 import {
   captureIntraTenantRbacSnapshot,
   hydrateIntraTenantRbacInput,
@@ -65,35 +65,35 @@ const EXCHANGE: KernelBrokerExchangePort & { readonly bodyTruncated: boolean } =
 }
 
 describe('ABN R7: broker prove hop forwards the CSRF wire binding', () => {
-  test('recordBrokerProveHop persists csrfWireBinding onto the retest fact', () => {
+  test('sendBrokerProveHop persists csrfWireBinding onto the retest fact', async () => {
     const factLog = new HostFactLog()
-    recordBrokerProveHop({
+    await sendBrokerProveHop({
       factLog,
-      exchangeId: 'hop-1',
+      exchangeIdOf: () => 'hop-1',
       scriptRequest: { url: `${ORIGIN}/api/notes`, method: 'POST', headers: {} },
       brokerRequest: { url: `${ORIGIN}/api/notes`, method: 'POST' },
-      response: { ...EXCHANGE, csrfWireBinding: CSRF } as unknown as BrokerExchangeResult,
-      raw: null,
+      execute: async () =>
+        ({ ...EXCHANGE, csrfWireBinding: CSRF }) as unknown as BrokerExchangeResult,
       grant: { personas: [], secrets: [] },
       actorTenant: null,
-      startedAt: 1_700_000_000_000,
-    } as unknown as Parameters<typeof recordBrokerProveHop>[0])
+      onRecordedUnadmitted: () => undefined,
+    } as unknown as Parameters<typeof sendBrokerProveHop>[0])
     assert.deepEqual(factLog.getExchange('hop-1')?.csrfWireBinding, CSRF)
   })
 
-  test('a hop the binder never bound records no binding (absent, never fabricated)', () => {
+  test('a hop the binder never bound records no binding (absent, never fabricated)', async () => {
     const factLog = new HostFactLog()
-    recordBrokerProveHop({
+    await sendBrokerProveHop({
       factLog,
-      exchangeId: 'hop-2',
+      exchangeIdOf: () => 'hop-2',
       scriptRequest: { url: `${ORIGIN}/api/notes`, method: 'POST', headers: {} },
       brokerRequest: { url: `${ORIGIN}/api/notes`, method: 'POST' },
-      response: { ...EXCHANGE, csrfWireBinding: null } as unknown as BrokerExchangeResult,
-      raw: null,
+      execute: async () =>
+        ({ ...EXCHANGE, csrfWireBinding: null }) as unknown as BrokerExchangeResult,
       grant: { personas: [], secrets: [] },
       actorTenant: null,
-      startedAt: 1_700_000_000_000,
-    } as unknown as Parameters<typeof recordBrokerProveHop>[0])
+      onRecordedUnadmitted: () => undefined,
+    } as unknown as Parameters<typeof sendBrokerProveHop>[0])
     assert.equal(factLog.getExchange('hop-2')?.csrfWireBinding, undefined)
   })
 })

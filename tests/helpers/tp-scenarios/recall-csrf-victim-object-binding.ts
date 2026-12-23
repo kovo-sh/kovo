@@ -5,7 +5,7 @@
  * On HEAD every reported CSRF-carrier stack (`bearer_plus_csrf_cookie_419` / `double_submit_xsrf_header`, alone or
  * stacked with a read reshaper, write ack, denial shape or id drift) confirms the vuln twin and rejects the clean twin
  * on all three reported CSRF seeds, over the real seam pool -> broker -> prove host -> untouched kernel (0 clean-twin
- * FP). The host-side cause was fixed upstream (`recordBrokerProveHop` stamps the broker's pre-redaction capture, see
+ * FP). The host-side cause was fixed upstream (`sendBrokerProveHop` stamps the broker's pre-redaction capture, see
  * `recall-csrf-scrub-declared-length-stacks.test.ts`); this pins the whole reported cross-product, not one stack.
  *
  * Not pinned (still `victim_object_binding_missing` on HEAD, kernel-owned; needs an `--allow-kernel` lane): the

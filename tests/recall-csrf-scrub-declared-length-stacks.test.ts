@@ -4,7 +4,7 @@
  *
  * Root cause (host fact recording, never the kernel): under a round jar the broker takes the page's anti-forgery token
  * into custody and redacts it to a longer `[redacted:csrf:…#sha256-…]` marker. The retest prove tail
- * (`recordBrokerProveHop`) stamped that redacted projection beside the wire `Content-Length`, so the seal read the owner's
+ * (`sendBrokerProveHop`) stamped that redacted projection beside the wire `Content-Length`, so the seal read the owner's
  * form page as a cut capture: an unobservable plane, hence a fail-closed "earlier mention" of the PRG `Location` id, and
  * the create never bound its object. The tail now projects the broker's pre-redaction capture exactly as the live seam
  * does: the fact log stamps the wire's own bytes, and the script-facing view (the prove host's kernel input) is the
@@ -18,7 +18,7 @@ import type { BrokerExchangeResult } from '../src/server/boundary/transport/brok
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { assessEnvelopeCompleteness } from '../src/server/kernel/evidence-view/wire-completeness.ts'
 import type { BrokerRawCapture } from '../src/server/boundary/transport/broker-exact-wire-view.ts'
-import { recordBrokerProveHop } from '../src/server/verify/replay/broker-prove-hop.ts'
+import { sendBrokerProveHop } from '../src/server/verify/replay/broker-prove-hop.ts'
 import { createSeamPool, type SeamPool } from './helpers/quirk-kit/seam-pool.ts'
 import { loadExpandedRecallSeeds } from './helpers/tp-scenarios/recall-fuzzer-seeds.ts'
 import { fuzzRecallKillers, parseMutation } from './helpers/tp-scenarios/recall-killer-mutators.ts'
@@ -44,7 +44,7 @@ function envelopeOf(body: string, headers: Readonly<Record<string, string>>) {
   })
 }
 
-describe('recordBrokerProveHop projects the live-seam exact wire view', () => {
+describe('sendBrokerProveHop projects the live-seam exact wire view', () => {
   const TOKEN = 'tok-0123456789abcdef'
   const SECRET = 'persona-secret-xyz'
   const page = `<form method="post"><input name="csrf" value="${TOKEN}"></form><p>${SECRET}</p>`
@@ -74,16 +74,18 @@ describe('recordBrokerProveHop projects the live-seam exact wire view', () => {
     durationMs: 1,
   } as unknown as BrokerExchangeResult
   const hop = (raw: BrokerRawCapture | null, factLog: HostFactLog) =>
-    recordBrokerProveHop({
+    sendBrokerProveHop({
       factLog,
-      exchangeId: 'x1',
+      exchangeIdOf: () => 'x1',
       scriptRequest: { method: 'GET', url: `${brokerRequest.origin}/records` },
       brokerRequest,
-      response,
-      raw,
+      execute: async req => {
+        if (raw) req.onRawResponse?.(raw)
+        return response
+      },
       grant: { secrets: [{ value: SECRET, placeholder: '[redacted:p]' }] },
       actorTenant: null,
-      startedAt: Date.now(),
+      onRecordedUnadmitted: () => undefined,
     })
   const capture: BrokerRawCapture = {
     body: page,
@@ -92,11 +94,11 @@ describe('recordBrokerProveHop projects the live-seam exact wire view', () => {
     redactionSecrets: [],
   }
 
-  test('a CSRF-scrubbed page keeps the target token; only persona secrets are exact-scrubbed', () => {
+  test('a CSRF-scrubbed page keeps the target token; only persona secrets are exact-scrubbed', async () => {
     const precondition = envelopeOf(redacted, wireHeaders).kind
     assert.equal(precondition, 'truncated', 'precondition: the broker projection mismatches')
     const factLog = new HostFactLog()
-    const view = hop(capture, factLog)
+    const view = await hop(capture, factLog)
     const fact = factLog.getExchange('x1')
     assert.ok(fact)
     assert.equal(fact.rawResponseBody, page, 'host custody holds the wire bytes')
@@ -109,20 +111,20 @@ describe('recordBrokerProveHop projects the live-seam exact wire view', () => {
     assert.equal(view.headers['x-kovo-exchange-id'], 'x1')
   })
 
-  test('the kernel-facing view of a secret-free CSRF page seals complete', () => {
+  test('the kernel-facing view of a secret-free CSRF page seals complete', async () => {
     const own = `<form method="post"><input name="csrf" value="${TOKEN}"></form>`
     const headers = {
       'content-type': 'text/html',
       'content-length': String(Buffer.byteLength(own)),
     }
-    const view = hop({ ...capture, body: own, headers }, new HostFactLog())
+    const view = await hop({ ...capture, body: own, headers }, new HostFactLog())
     assert.equal(view.body, own)
     assert.equal(envelopeOf(view.body, view.headers).kind, 'complete')
   })
 
-  test('no capture: the redacted projection is kept on both planes and still reads as cut (fail closed)', () => {
+  test('no capture: the redacted projection is kept on both planes and still reads as cut (fail closed)', async () => {
     const factLog = new HostFactLog()
-    const view = hop(null, factLog)
+    const view = await hop(null, factLog)
     const fact = factLog.getExchange('x1')
     assert.ok(fact)
     assert.equal(fact.rawResponseBody, redacted)

@@ -79,7 +79,12 @@ test('concurrent Gate-6 retest sends carry dispatch marks, never completion orde
     broker: new RequestBroker({ rejectUnauthorized: false }),
     grant,
     artifact: buildPersistedProveArtifact({
-      proof: { oracle: 'file_boundary', mode: 'archive_entry_traversal', script: 'kovo.bind({})', hypothesis: 'h' },
+      proof: {
+        oracle: 'file_boundary',
+        mode: 'archive_entry_traversal',
+        script: 'kovo.bind({})',
+        hypothesis: 'h',
+      },
       targetOrigin: target.origin,
       personas: provePersonasOfGrant(grant),
       createdAt: Date.now(),
@@ -91,14 +96,26 @@ test('concurrent Gate-6 retest sends carry dispatch marks, never completion orde
   assert.ok(factLog, 'gate-6 retest binds a recorded fact log')
   const signal = AbortSignal.timeout(4_000)
 
-  const write = deps.send('alice', { method: 'POST', url: `${target.origin}/w`, body: 'x' }, signal)
+  const write = deps.send(
+    'alice',
+    { method: 'POST', url: `${target.origin}/w`, body: 'x', hopCustody: 'isolated_prove' },
+    signal,
+  )
   await target.writeSeen
-  const read = await deps.send('alice', { method: 'GET', url: `${target.origin}/r` }, signal)
+  const read = await deps.send(
+    'alice',
+    { method: 'GET', url: `${target.origin}/r`, hopCustody: 'isolated_prove' },
+    signal,
+  )
   target.releaseWrite()
   const written = await write
 
   const ledger = originDispatchLedgerOf(factLog)
-  assert.equal(ledger.mode, 'concurrent_live', 'overlapping retest sends are observed as concurrent')
+  assert.equal(
+    ledger.mode,
+    'concurrent_live',
+    'overlapping retest sends are observed as concurrent',
+  )
   const readFact = factLog.getExchange(read.headers['x-kovo-exchange-id']!)
   const writeFact = factLog.getExchange(written.headers['x-kovo-exchange-id']!)
   assert.ok(readFact && writeFact)

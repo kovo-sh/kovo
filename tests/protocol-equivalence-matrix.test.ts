@@ -3,7 +3,7 @@
  * (`helpers/protocol-matrix-target.ts`) served over six wire protocols, each of its four flaws driven end to end through
  *
  *   real `CodingProveHost` round -> real `RequestBroker` (persona vault headers) live 127.0.0.1 HTTP / RFC 6455 egress
- *     -> production hop recorders (`recordBrokerProveHop`, `sendRecordedWsConversation`) -> sealed `HostFactLog`
+ *     -> production hop recorders (`sendBrokerProveHop`, `sendRecordedWsConversation`) -> sealed `HostFactLog`
  *     -> untouched kernel
  *
  * for every protocol x class cell, each paired with its clean twin (strict 0.0% FP: every clean twin rejects):
