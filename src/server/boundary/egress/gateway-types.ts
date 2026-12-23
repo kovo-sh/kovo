@@ -9,6 +9,7 @@ import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type { SseCaptureSummary } from './gateway-sse.ts'
 import type { ObservedWsHandshake } from './ws-handshake-wire-observer.ts'
 import type { EgressPolicy, EgressRawHttp1Options, LoopbackProxyPolicy } from './gateway.ts'
+import type { WsClientMessage } from '../../protocol/ws-client-message-proof.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
 // ---------------------------------------------------------------------------
@@ -34,12 +35,15 @@ export type EgressDenyCode =
   | 'tunnel_lifetime_exceeded'
 
 /**
- * One flow the loopback proxy is about to dial: a plain-HTTP request, or a CONNECT tunnel whose requests it never sees.
- * A tunnel's `url` names only its dialed host and port: its scheme says nothing about what the tunnel carries.
+ * One hop the loopback proxy is about to forward: a plain-HTTP request; a CONNECT tunnel whose bytes it cannot read (its
+ * `url` names only the dialed host and port); or, inside a tunnel to a plaintext origin, the WebSocket upgrade and then
+ * each whole client message (`plaintext-ws-tunnel-gate.ts`). `url` / `upgradeUrl` of a socket are `http(s):` URLs.
  */
 export type LoopbackForwardHop =
   | { readonly kind: 'request'; readonly method: string; readonly url: URL }
   | { readonly kind: 'tunnel'; readonly url: URL }
+  | { readonly kind: 'ws_upgrade'; readonly url: URL }
+  | ({ readonly kind: 'ws_c2s_frame'; readonly upgradeUrl: URL } & WsClientMessage)
 
 export class EgressDeniedError extends Error {
   static {

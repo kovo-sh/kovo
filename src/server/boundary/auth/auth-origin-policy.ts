@@ -1,6 +1,6 @@
 /**
  * The ONE auth origin policy: host/URL admission, origin + cookie-domain scope, egress verdicts, CONNECT admission,
- * and the loopback proxy for every auth browser/fetch profile. Each `AuthEgressProfile` keeps its own fail-closed
+ * for every auth browser/fetch profile (their loopback proxy is `auth-loopback-proxy.ts`). Each `AuthEgressProfile` keeps its own fail-closed
  * rule set (the profiles differ on purpose; they share one home, one interface, and one proxy factory):
  *
  * - `interactive_capture`: the operator-driven sign-in browser. Any admissible public HTTPS origin (SSO, CDNs,
@@ -21,10 +21,6 @@ import { defaultScopeEvaluator as scopeEvaluator } from '../../core/scope/spi.ts
 import { isCredentialScopeHost, isIpLiteralHost, normalizeHostname } from '../../public-suffix.ts'
 import type { PlaywrightStorageState } from '../custody/vault.ts'
 import { classifyDetailedAddress, isLoopbackLiteral } from '../egress/gateway.ts'
-import type { EgressLoopbackProxy, EgressPolicy } from '../egress/gateway.ts'
-import type { LoopbackForwardHop } from '../egress/gateway-types.ts'
-import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
-import type { EgressBoundary } from '../egress/spi.ts'
 import { isRefreshRequestAllowed } from './observed-custody-manifest.ts'
 import type { ObservedCustodyManifest } from './observed-custody-manifest.ts'
 import {
@@ -34,7 +30,6 @@ import {
   isOriginInScope,
 } from './persona-auth-cookies.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import { keepLabSecureCookies } from './lab-secure-cookie.ts'
 import {
   isLocalLabAutoApprovalOrigin,
   stripBracketsAndZone,
@@ -682,95 +677,5 @@ export function resolveAuthOriginPolicy(p: ResolveAuthOriginPolicyParams): AuthO
       return credentialFetchPolicy(p)
     default:
       return assertNever(p.profile)
-  }
-}
-
-/** A policy slot the proxy and context guards read per request; `interactive_capture` swaps in operator grants. */
-export interface AuthPolicyCell {
-  current: AuthOriginPolicy
-}
-
-/** A request must still pass the live policy at its dial; a tunnel was admitted by `connectAllowed` and is unreadable. */
-async function admitAuthForward(cell: AuthPolicyCell, hop: LoopbackForwardHop): Promise<void> {
-  if (hop.kind === 'tunnel') return
-  const { method, url } = hop
-  const verdict = cell.current.evaluateEgress({ origin: url.origin, method, url })
-  if (!verdict.allowed) throw new Error(verdict.reason)
-}
-
-/**
- * The ONE auth loopback proxy (`EgressGateway.createLoopbackProxy`): every HTTP request and CONNECT tunnel is
- * admitted by `cell.current`. `credential_fetch` dials through `egressFetch` and never opens a browser proxy.
- */
-export async function createAuthLoopbackProxy(
-  cell: AuthPolicyCell,
-  opts: {
-    readonly egress: EgressBoundary
-    readonly timeoutMs: number
-    readonly resolveHost: ((hostname: string) => Promise<string[]>) | undefined
-    /** The lab vendor relay's upstreams (`browser/lab-vendor-relay.ts`): empty outside a lab sign-in. */
-    readonly labVendorUpstreams: VirtualUpstreamMap
-    /** Every request or tunnel the proxy refused; `undefined` = the caller does not report them. */
-    readonly onDenied: EgressPolicy['onDenied']
-  },
-): Promise<EgressLoopbackProxy> {
-  const policy = cell.current
-  const shared = {
-    allowConnectPort: (port: number, hostname: string) =>
-      cell.current.connectAllowed(hostname, port),
-    allowOrigin: (origin: string, method: string, url: URL) =>
-      cell.current.evaluateEgress({ origin, method, url }),
-    // Asked again right before the dial: the policy cell may have changed while the host resolved.
-    admitForward: (hop: LoopbackForwardHop) => admitAuthForward(cell, hop),
-    ...(opts.resolveHost ? { resolveHost: opts.resolveHost } : {}),
-    timeoutMs: opts.timeoutMs,
-    ...(opts.onDenied ? { onDenied: opts.onDenied } : {}),
-  }
-  const lab = policy.allowLocalLab
-  switch (policy.profile) {
-    case 'interactive_capture':
-      return await opts.egress.createLoopbackProxy({
-        ...shared,
-        allowLocalLab: lab,
-        ...(lab ? { allowHttp: true } : {}),
-        allowLocalLabOrigin: origin => cell.current.isExactAllowlisted(origin),
-      })
-    case 'headless_refresh':
-      return await opts.egress.createLoopbackProxy({
-        ...shared,
-        allowLocalLab: lab,
-        ...(lab ? { allowHttp: true } : {}),
-        allowedOrigins: [...policy.personaOrigins, ...policy.idpOrigins],
-      })
-    case 'form_login': {
-      const loopbackHosts = [...policy.personaOrigins].flatMap(origin => {
-        const host = URL.canParse(origin) ? normalizeHostname(new URL(origin).hostname) : ''
-        return host && isLoopbackLiteral(host) ? [host] : []
-      })
-      const labOrigins = new Set(
-        [...policy.personaOrigins].filter(origin => isLabCredentialOrigin(cell.current, origin)),
-      )
-      return await opts.egress.createLoopbackProxy({
-        ...shared,
-        // No `allowHttp` override: the gateway admits plaintext only for the exact allowlisted loopback hosts
-        // (the JSON-login loopback grant) and, on a local-lab project, the exact lab origins the policy's
-        // `evaluateEgress` admits; every other `http:` origin stays refused.
-        allowLocalLab: labOrigins.size > 0,
-        allowLocalLabOrigin: origin => labOrigins.has(origin),
-        // A lab origin's `Secure` session cookie survives plain HTTP in the sign-in browser (`lab-secure-cookie.ts`).
-        transformResponseHeaders: keepLabSecureCookies(origin => labOrigins.has(origin)),
-        ...(loopbackHosts.length > 0
-          ? { allowedLoopbackOnlyHosts: [...new Set(loopbackHosts)] }
-          : {}),
-        // Every connection to a faked vendor host (redirect hops included) goes to the lab vendor relay, never DNS.
-        virtualUpstreams: opts.labVendorUpstreams,
-      })
-    }
-    case 'credential_fetch':
-      throw new Error(
-        'credential_fetch policies dial through egressFetch; they never open a loopback proxy.',
-      )
-    default:
-      return assertNever(policy.profile)
   }
 }

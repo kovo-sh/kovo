@@ -58,6 +58,7 @@ const GUARD_SLOTS: ReadonlySet<string> = new Set([
   'consult',
   'admit',
   'admitTunnel',
+  'admitClientMessage',
   'admitForward',
   'admitRepeatedWrite',
 ])

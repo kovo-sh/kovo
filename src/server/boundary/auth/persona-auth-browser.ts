@@ -40,6 +40,7 @@ import type { LabVendorRoutes } from '../../../domain.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { isLocalLabEnvEnabled } from '../../../domain.ts'
 import { SessionLivenessError } from './session-liveness.ts'
+import { SIGN_IN_WS_RELAY } from './auth-loopback-proxy.ts'
 import { isCredentialAddressAdmitted, isLabCredentialOrigin } from './auth-origin-policy.ts'
 import type { AuthOriginPolicy } from './auth-origin-policy.ts'
 import type { AuthWireObserver } from './auth-wire-observer.ts'
@@ -123,10 +124,7 @@ export async function installFormContextEgressGuards(
     allowWebSocket: async url =>
       policy.isExactAllowlisted(url.origin) &&
       (await deps.browserHostSafety(url.origin, policy)).safe,
-    wsFrames: {
-      kind: 'auto_forward',
-      reason: 'persona form/OIDC login: auth custody, not a probe visit',
-    },
+    wsRelay: SIGN_IN_WS_RELAY,
   })
 }
 

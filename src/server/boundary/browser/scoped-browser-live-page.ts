@@ -59,6 +59,7 @@ import {
 } from './scoped-browser-visit-validation.ts'
 import { BrowserWirePlaceholderVault } from './scoped-browser-wire-vault.ts'
 import { browserWsPrincipalOf, BrowserWsVisitLedger } from './scoped-browser-ws-tap.ts'
+import { WsConnectPermits } from './ws-connect-permits.ts'
 import type { PlaywrightContext } from './scoped-browser-types.ts'
 import {
   installWireTap,
@@ -246,6 +247,7 @@ export async function openIsolatedLivePage(
     session: new LabVendorSession(),
     secrets: () => secrets.map(s => s.value),
   }
+  const wsPermits = new WsConnectPermits()
   const wsTap = new BrowserWsVisitLedger(
     observation =>
       storage?.event(
@@ -369,6 +371,7 @@ export async function openIsolatedLivePage(
           getBlockedOrigins: () => blockedOrigins,
           labVendor,
           requestGuard: req.requestGuard,
+          wsPermits,
         }),
       adopt: opened => {
         proxy = opened
@@ -391,6 +394,7 @@ export async function openIsolatedLivePage(
       assetScope: () => assetScope,
       requestGuard: req.requestGuard,
       wsTap,
+      wsPermits,
     })
     signal.throwIfAborted()
     let navigation: LiveNavigation | null = null

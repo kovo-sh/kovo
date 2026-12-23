@@ -5,8 +5,13 @@
  * sandboxing, DNS pinning, WebRTC/QUIC hardening, and Playwright resolution error handling
  * never drift across browser entrypoints.
  */
-import { isTappablePageWebSocketRoute, relayTappedWebSocket } from './scoped-browser-ws-tap.ts'
-import type { BrowserWsFrameMode } from './scoped-browser-ws-tap.ts'
+import {
+  httpEquivalentOf,
+  isTappablePageWebSocketRoute,
+  relayTappedWebSocket,
+  WS_POLICY_VIOLATION,
+} from './scoped-browser-ws-tap.ts'
+import type { BrowserWsRelay } from './scoped-browser-ws-tap.ts'
 
 /** Playwright launch options produced by Kovo's authoritative Chromium launch builders. */
 /**
@@ -312,8 +317,18 @@ const SOCKET_DENY_SCRIPT = `(() => {
   }
 })();`
 
-/** Close code for policy-blocked WebSocket upgrades (RFC 6455 "policy violation"). */
-const WS_POLICY_VIOLATION = 1008
+/**
+ * Disables Workers in a document that may dial `wss:`: no route sees a Worker's socket and the proxy cannot read its
+ * tunnel. A plaintext page keeps its Workers, whose sockets the proxy reads. `self.origin` also covers an `about:blank`
+ * frame, which inherits its opener's origin.
+ */
+const SECURE_WORKER_DENY_SCRIPT = `(() => {
+  if (self.origin.startsWith('http:')) return;
+  const deny = function () { throw new DOMException('Workers are disabled inside Kovo browser sessions.', 'SecurityError'); };
+  for (const name of ['Worker', 'SharedWorker']) {
+    if (name in window) Object.defineProperty(window, name, { configurable: false, writable: false, value: deny });
+  }
+})();`
 
 export interface BrowserGuardWebSocketRoute {
   url(): string
@@ -350,25 +365,8 @@ export interface BrowserContextEgressGuardOptions {
   allowWebSocket(httpEquivalent: URL): boolean | Promise<boolean>
   /** Optional shared HTTP route gate; omit when the caller installs its own `context.route` handler. */
   readonly requestGate?: BrowserRequestGate
-  /** How an admitted socket is connected: host `browser_observed` frame relay tap, or Playwright auto-forwarding. */
-  readonly wsFrames: BrowserWsFrameMode
-}
-
-async function connectAdmittedWebSocket(ws: BrowserGuardWebSocketRoute, mode: BrowserWsFrameMode): Promise<boolean> {
-  switch (mode.kind) {
-    case 'auto_forward':
-      await ws.connectToServer?.()
-      return true
-    case 'relay_tap':
-      // Fail closed: a socket whose frames cannot be relayed through the tap is never connected unobserved.
-      if (!isTappablePageWebSocketRoute(ws)) return false
-      relayTappedWebSocket(ws, mode.tap)
-      return true
-    default: {
-      const unhandled: never = mode
-      throw new Error(`unhandled WebSocket frame mode: ${JSON.stringify(unhandled)}`)
-    }
-  }
+  /** The host relay every admitted socket is connected through. */
+  readonly wsRelay: BrowserWsRelay
 }
 
 async function guardBrowserWebSocket(ws: BrowserGuardWebSocketRoute, options: BrowserContextEgressGuardOptions): Promise<void> {
@@ -378,10 +376,10 @@ async function guardBrowserWebSocket(ws: BrowserGuardWebSocketRoute, options: Br
     const plaintextAllowed = url.protocol === 'ws:' && options.allowPlaintextWebSocket?.(url) === true
     if (url.protocol !== 'wss:' && !plaintextAllowed) return await block()
     if (typeof ws.connectToServer !== 'function') return await block()
-    const httpEquivalent = new URL(url.href)
-    httpEquivalent.protocol = url.protocol === 'wss:' ? 'https:' : 'http:'
-    if (await options.allowWebSocket(httpEquivalent) !== true) return await block()
-    if (!(await connectAdmittedWebSocket(ws, options.wsFrames))) return await block()
+    if (await options.allowWebSocket(httpEquivalentOf(url)) !== true) return await block()
+    // Fail closed: a socket whose frames cannot be relayed is never connected unread.
+    if (!isTappablePageWebSocketRoute(ws)) return await block()
+    await relayTappedWebSocket(ws, options.wsRelay, options.blockedReason)
   } catch (err) {
     // Fail closed: any parse/scope/connect error closes the socket instead of letting it through.
     void err
@@ -414,6 +412,7 @@ export async function installBrowserContextEgressGuards(
   options: BrowserContextEgressGuardOptions,
 ): Promise<void> {
   await context.addInitScript?.(WEBRTC_GUARD_SCRIPT)
+  if (options.wsRelay.dial.kind === 'permitted') await context.addInitScript?.(SECURE_WORKER_DENY_SCRIPT)
   const gate = options.requestGate
   if (gate && typeof context.route === 'function') {
     await context.route('**/*', route => guardBrowserRequest(route, gate))

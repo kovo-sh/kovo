@@ -15,6 +15,7 @@ import { RESERVED_PROTO_KEYS } from '../../core/js/proto-keys.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import { defaultScopeEvaluator } from '../../core/scope/spi.ts'
 import {
+  grantsPlaintextTwinAlone,
   isLoopbackOriginGranted,
   matchesOriginList,
   resolveAndValidateHost,
@@ -29,6 +30,7 @@ import {
 import type { VirtualUpstream, VirtualUpstreamDecision } from './gateway-virtual-upstream.ts'
 import type { EgressGatewayHost, LoopbackForwardHop, PinnedAddress } from './gateway-types.ts'
 import type { EgressPolicy, LoopbackProxyPolicy } from './gateway.ts'
+import { openPlaintextWsTunnelGate } from './plaintext-ws-tunnel-gate.ts'
 import type { ConnectTunnelTap } from './ws-handshake-wire-observer.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
 
@@ -210,7 +212,10 @@ function virtualDialTarget(url: URL, upstream: VirtualUpstream): ValidatedDial {
   return { url, hostname: url.hostname, addresses: [{ address: upstream.host, family: 4 }] }
 }
 
-/** Whether `hop` may dial now: the policy admitted it and its client is still there. A refusal severs the client. */
+/**
+ * Whether `hop` may dial now: the policy admitted it and its client is still there. A refused tunnel is answered `403`,
+ * as every other denied CONNECT is; a refused request severs the client, so no status reads as the target's.
+ */
 async function forwardAdmitted(
   state: LoopbackProxyPolicy,
   hop: LoopbackForwardHop,
@@ -222,7 +227,8 @@ async function forwardAdmitted(
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err)
     const { href: url, origin } = dial.url
-    client.destroy()
+    if (hop.kind === 'tunnel') writeConnectError(client, 403, 'Forbidden', 'scope_denied')
+    else client.destroy()
     state.onDenied?.({ url, origin, code: 'scope_denied', reason })
     return false
   }
@@ -668,10 +674,18 @@ export async function handleLoopbackConnect(
     return
   }
 
+  // Only the plaintext origin is granted at this host and port, so the tunnel carries a `ws://` socket the gate reads.
+  const plaintext =
+    plaintextLoopbackGranted ||
+    (allowLocalLab && grantsPlaintextTwinAlone(policy, new URL(candidateOrigin)))
   const hop = { kind: 'tunnel', url: validated.url } as const
-  if (!(await forwardAdmitted(state, hop, validated, clientSocket))) return
+  if (!plaintext && !(await forwardAdmitted(state, hop, validated, clientSocket))) return
   const tap = state.tapConnectTunnel?.(parsed.hostHeader) ?? null
-  openLoopbackConnectTunnel(tunnel, validated, parsed.port, tap)
+  openLoopbackConnectTunnel(tunnel, validated, parsed.port, {
+    kind: plaintext ? 'plaintext_ws' : 'opaque',
+    authority: parsed.hostHeader,
+    tap,
+  })
 }
 
 /** The authenticated CONNECT flow a tunnel is spliced for (client leg, policy, kill-switch scope). */
@@ -685,12 +699,19 @@ interface ConnectTunnelContext {
   readonly head: Buffer
 }
 
+/** What a connected tunnel carries: a plaintext WebSocket the gate reads, or bytes the proxy cannot read. */
+interface TunnelCargo {
+  readonly kind: 'plaintext_ws' | 'opaque'
+  readonly authority: string
+  readonly tap: ConnectTunnelTap | null
+}
+
 /** Dial the validated pinned address (or a registered virtual upstream's loopback port) and splice the tunnel. */
 function openLoopbackConnectTunnel(
   flow: ConnectTunnelContext,
   validated: ValidatedDial,
   port: number,
-  tap: ConnectTunnelTap | null,
+  { kind, authority, tap }: TunnelCargo,
 ): void {
   const { runtime, state, ks, tenantId, policy, clientSocket, head } = flow
   const pinned = validated.addresses[0]!
@@ -731,6 +752,15 @@ function openLoopbackConnectTunnel(
       return
     }
     clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
+    if (kind === 'plaintext_ws') {
+      const onRefused = (reason: string): void => {
+        upstream.destroy()
+        clientSocket.destroy()
+        state.onDenied?.({ ...flowTarget, code: 'scope_denied', reason })
+      }
+      const legs = { client: clientSocket, target: upstream, head, authority, tap }
+      return openPlaintextWsTunnelGate({ ...legs, admit: state.admitForward, onRefused })
+    }
     if (tap !== null) {
       tap.fromClient(head)
       clientSocket.on('data', tap.fromClient)
@@ -768,5 +798,9 @@ function openVirtualConnectTunnel(
     return
   }
   const { upstream } = virtual
-  openLoopbackConnectTunnel(flow, virtualDialTarget(url, upstream), upstream.port, null)
+  openLoopbackConnectTunnel(flow, virtualDialTarget(url, upstream), upstream.port, {
+    kind: 'opaque',
+    authority: parsed.hostHeader,
+    tap: null,
+  })
 }

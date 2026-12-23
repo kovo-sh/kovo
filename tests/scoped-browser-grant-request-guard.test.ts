@@ -153,6 +153,7 @@ describe('scoped browser request guard is a required seam member', () => {
         kind: 'admitted',
         admit: async () => undefined,
         admitTunnel: async () => undefined,
+        admitClientMessage: async () => undefined,
       }
       seals.push(requestGuard)
       return { requestGuard, refused: () => null }
@@ -229,6 +230,7 @@ describe('an admitted guard at the WireTap', () => {
           if (hop.method !== 'GET' && hop.url === PRINCIPAL) throw new Error('refused')
         },
         admitTunnel: async () => undefined,
+        admitClientMessage: async () => undefined,
       },
       ...{ secrets: [], timeoutMs: 2_000, signal: AbortSignal.timeout(2_000) },
       xhrBodyBudget: { chars: 0 },

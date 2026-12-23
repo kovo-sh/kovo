@@ -1,10 +1,12 @@
 /**
- * C107 W0: Playwright `browser_observed` WebSocket frame relay tap.
+ * C107 W0: Playwright `browser_observed` WebSocket frame relay tap, and the judge of what a page's socket sends.
  *
  * An admitted page socket is connected to its server through Playwright's `WebSocketRoute` and relayed by the host
  * frame by frame in both directions: every page->server (`c2s`) and server->page (`s2c`) message is recorded on the
  * host tap as a structural, secret-free {@link BrowserObservedWsFrame} (opcode, byte length, SHA-256 — never the
- * payload) and then forwarded unchanged (text stays text, binary stays binary). Every close is forwarded to the other
+ * payload) and then forwarded unchanged (text stays text, binary stays binary). A c2s message is first judged by the
+ * context's own admission, one at a time in the order the page sent them; the first refusal closes both sides `1008`
+ * with nothing more forwarded. Every close is forwarded to the other
  * side with its code and reason (the first one is recorded), so connectivity and disconnect semantics match
  * Playwright's default auto-forwarding.
  *
@@ -15,6 +17,8 @@
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { principalLineage } from '../transport/broker-jar-types.ts'
+import type { PageClientMessage } from './wire-tap-request-guard.ts'
+import type { WsConnectPermits } from './ws-connect-permits.ts'
 
 export type BrowserWsFrameDirection = 'c2s' | 's2c'
 
@@ -34,7 +38,8 @@ export interface BrowserObservedWsFrame {
 export interface BrowserObservedWsClose {
   readonly provenance: 'browser_observed'
   readonly connectionId: string
-  readonly closedBy: 'page' | 'server'
+  /** `host`: the relay refused a client message. */
+  readonly closedBy: 'page' | 'server' | 'host'
   readonly code: number | null
   readonly reason: string | null
 }
@@ -48,12 +53,28 @@ export interface BrowserWsFrameTap {
 }
 
 /**
- * How an admitted socket is connected: relayed through a host frame tap, or handed to Playwright's own
- * auto-forwarding (frames unobserved) for contexts that own no run-scoped sink, with the reason stated.
+ * How a context's proxy treats the tunnel of a `wss:` socket. `permitted`: it admits only a tunnel the relay holds a
+ * permit for, so nothing else in the context may dial one (its `https:` pages lose their Workers, whose sockets no route
+ * sees). `open`: the proxy judges tunnels by itself, for the stated reason.
  */
-export type BrowserWsFrameMode =
-  | { readonly kind: 'relay_tap'; readonly tap: BrowserWsFrameTap }
-  | { readonly kind: 'auto_forward'; readonly reason: string }
+export type BrowserWsDialCustody =
+  | { readonly kind: 'permitted'; readonly permits: WsConnectPermits }
+  | { readonly kind: 'open'; readonly reason: string }
+
+/** How every admitted socket of a context is connected: relayed by the host, each client message judged first. */
+export interface BrowserWsRelay {
+  readonly tap: BrowserWsFrameTap
+  /** Rejects a client message that must not reach the server. */
+  readonly admitClientMessage: (message: PageClientMessage) => Promise<void>
+  readonly dial: BrowserWsDialCustody
+}
+
+/** The tap of a context that owns no run-scoped sink (sign-in, lab seeding). */
+export const UNRECORDED_WS_TAP: BrowserWsFrameTap = Object.freeze({
+  open: () => undefined,
+  frame: () => undefined,
+  close: () => undefined,
+})
 
 /** Structural subset of a Playwright `WebSocketRoute` side (page-side route or its server-side peer). */
 export interface TappableWebSocketRoute {
@@ -82,19 +103,33 @@ export function isTappablePageWebSocketRoute(ws: object): ws is TappablePageWebS
   )
 }
 
+/** Close code for a policy-blocked WebSocket (RFC 6455 "policy violation"). */
+export const WS_POLICY_VIOLATION = 1008
+
+/** The `http(s):` URL of a `ws(s):` one. */
+export function httpEquivalentOf(socketUrl: URL): URL {
+  const http = new URL(socketUrl.href)
+  http.protocol = socketUrl.protocol === 'wss:' ? 'https:' : 'http:'
+  return http
+}
+
 function socketDisplayUrl(raw: string): string {
   const url = new URL(raw)
   return `${url.origin}${url.pathname}`
 }
 
 /**
- * Connect `page` to its server and relay both directions through `tap`. Each message is recorded BEFORE it is
- * forwarded; a tap failure is reported and never drops or reorders the relayed frame.
+ * Connect `page` to its server and relay both directions through `relay`. Each message is recorded BEFORE it is
+ * forwarded; a tap failure is reported and never drops or reorders the relayed frame. `refusedReason` closes the socket
+ * of a refused message.
  */
-export function relayTappedWebSocket(
+export async function relayTappedWebSocket(
   page: TappablePageWebSocketRoute,
-  tap: BrowserWsFrameTap,
-): void {
+  relay: BrowserWsRelay,
+  refusedReason: string,
+): Promise<void> {
+  const { tap, dial } = relay
+  const upgradeUrl = httpEquivalentOf(new URL(page.url()))
   const connectionId = randomUUID()
   const url = socketDisplayUrl(page.url())
   const observe = (record: () => void): void => {
@@ -106,52 +141,106 @@ export function relayTappedWebSocket(
       )
     }
   }
+  // A plaintext socket needs no permit: the proxy reads its tunnel itself.
+  const spendPermit =
+    dial.kind === 'permitted' && upgradeUrl.protocol === 'https:'
+      ? await dial.permits.take(upgradeUrl)
+      : () => undefined
   observe(() => tap.open({ connectionId, url }))
   let seq = 0
   let closed = false
+  let refused = false
   const server = page.connectToServer()
-  const relay =
-    (direction: BrowserWsFrameDirection, to: TappableWebSocketRoute) =>
-    (message: string | Buffer) => {
-      const bytes = typeof message === 'string' ? Buffer.from(message, 'utf8') : message
-      const frame: BrowserObservedWsFrame = {
-        provenance: 'browser_observed',
-        connectionId,
-        seq: seq++,
-        direction,
-        opcode: typeof message === 'string' ? 'text' : 'binary',
-        byteLength: bytes.byteLength,
-        sha256: createHash('sha256').update(bytes).digest('hex'),
-      }
-      observe(() => tap.frame(frame))
-      to.send(message)
+  const send = (
+    direction: BrowserWsFrameDirection,
+    to: TappableWebSocketRoute,
+    message: string | Buffer,
+  ): void => {
+    const bytes = bytesOf(message)
+    const frame: BrowserObservedWsFrame = {
+      provenance: 'browser_observed',
+      connectionId,
+      seq: seq++,
+      direction,
+      opcode: opcodeOf(message),
+      byteLength: bytes.byteLength,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
     }
+    observe(() => tap.frame(frame))
+    to.send(message)
+  }
+  const recordClose = (
+    closedBy: BrowserObservedWsClose['closedBy'],
+    code: number | undefined,
+    reason: string | undefined,
+  ): void => {
+    if (closed) return
+    closed = true
+    const close = { provenance: 'browser_observed', connectionId, closedBy } as const
+    observe(() => tap.close({ ...close, code: code ?? null, reason: reason ?? null }))
+  }
   // Close is forwarded on EVERY side's close, exactly like Playwright's default: a page-initiated close completes only
   // when the server's answering close is forwarded back to the page. Only the first close is recorded on the tap.
-  const relayClose =
-    (closedBy: BrowserObservedWsClose['closedBy'], to: TappableWebSocketRoute) =>
-    (code: number | undefined, reason: string | undefined): Promise<void> | void => {
-      if (!closed) {
-        closed = true
-        const close = {
-          provenance: 'browser_observed',
-          connectionId,
-          closedBy,
-          code: code ?? null,
-          reason: reason ?? null,
-        } as const
-        observe(() => tap.close(close))
-      }
-      return to.close({
-        ...(code === undefined ? {} : { code }),
-        ...(reason === undefined ? {} : { reason }),
-      })
+  const relayClose = (
+    closedBy: 'page' | 'server',
+    to: TappableWebSocketRoute,
+    code: number | undefined,
+    reason: string | undefined,
+  ): Promise<void> | void => {
+    recordClose(closedBy, code, reason)
+    return to.close({
+      ...(code === undefined ? {} : { code }),
+      ...(reason === undefined ? {} : { reason }),
+    })
+  }
+  const refuse = async (): Promise<void> => {
+    refused = true
+    const close = { code: WS_POLICY_VIOLATION, reason: refusedReason }
+    recordClose('host', close.code, close.reason)
+    // The page may already be gone, which closes both sides by itself.
+    await Promise.allSettled([server.close(close), page.close(close)])
+  }
+  const judge = async (message: string | Buffer): Promise<void> => {
+    if (refused) return
+    try {
+      const facts = { opcode: opcodeOf(message), payload: bytesOf(message) }
+      await relay.admitClientMessage({ upgradeUrl, ...facts })
+    } catch {
+      return refuse() // the admission's owner keeps the reason
     }
-  page.onMessage(relay('c2s', server))
-  server.onMessage(relay('s2c', page))
-  page.onClose(relayClose('page', server))
-  server.onClose(relayClose('server', page))
+    send('c2s', server, message)
+  }
+  /** The page's own events, one at a time: its close never overtakes a message still being judged. */
+  let pageEvents = Promise.resolve()
+  let judging = 0
+  page.onMessage(message => {
+    judging += 1
+    pageEvents = pageEvents.then(() => judge(message)).finally(() => (judging -= 1))
+    return pageEvents
+  })
+  server.onMessage(message => {
+    spendPermit()
+    if (!refused) send('s2c', page, message)
+  })
+  page.onClose((code, reason) => {
+    if (refused) return
+    if (judging === 0) return relayClose('page', server, code, reason)
+    pageEvents = pageEvents.then(() =>
+      refused ? undefined : relayClose('page', server, code, reason),
+    )
+    return pageEvents
+  })
+  server.onClose((code, reason) => {
+    spendPermit()
+    if (!refused) return relayClose('server', page, code, reason)
+  })
 }
+
+const bytesOf = (message: string | Buffer): Buffer =>
+  typeof message === 'string' ? Buffer.from(message, 'utf8') : message
+
+const opcodeOf = (message: string | Buffer): 'text' | 'binary' =>
+  typeof message === 'string' ? 'text' : 'binary'
 
 /** One connection's observation as handed to the visit sink. */
 export interface BrowserWsConnectionObservation {

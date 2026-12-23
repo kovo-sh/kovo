@@ -15,7 +15,9 @@
  * the body or through another record's id. A target that cannot fork keeps its live rounds, and so does an origin the
  * fork does not serve.
  */
+import type { PageClientMessage } from '../../boundary/browser/wire-tap-request-guard.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { isProvenReadOnlyClientMessage } from '../../protocol/ws-client-message-proof.ts'
 import { targetIsForkable } from './prove-fork-checkout.ts'
 import { KOVO_FORK_USAGE, type HopDial } from './prove-fork-universe.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
@@ -31,13 +33,16 @@ const LIVE_PRINCIPAL_WRITE =
 const CROSS_SITE_USAGE =
   "const page = await xs.newPage(owner) // the page's form / fetch acts on a record this round created"
 
+const CROSS_SITE_SOCKET_USAGE =
+  "const page = await xs.newPage(owner) // the page's script opens the socket and only reads what arrives"
+
 const CROSS_SITE_PRINCIPAL_WRITE =
   'fork_scope_unsupported — this cross-site request changes the account of a persona every other round shares, on the ' +
   'live target (kovo.crossSite never runs on a fork). It was not sent. Aim the page at a record this round created, or ' +
   'at a kovo.users.disposableUser account'
 
 const PAGE_TUNNEL =
-  'fork_scope_unsupported — this page opened a WebSocket or TLS tunnel to the live target, and this target can fork: ' +
+  'fork_scope_unsupported — this page opened a TLS tunnel to the live target, and this target can fork: ' +
   'the host cannot judge what such a connection writes, so it cannot keep the page off the accounts other rounds ' +
   'share. It was not opened. Send the request with user.fetch inside kovo.fork instead'
 
@@ -45,6 +50,17 @@ const CROSS_SITE_TLS_TUNNEL =
   'fork_scope_unsupported — this lab target is https and can fork: the host cannot read a cross-site request inside ' +
   'its TLS tunnel, so it cannot keep the page off the accounts other rounds share. It was not sent. Send the ' +
   'request with user.fetch inside kovo.fork instead'
+
+const UNPROVEN_MESSAGE =
+  'fork_scope_unsupported — this page sent a WebSocket message to the live target that the host cannot prove read-only, ' +
+  'and this target can fork: the message may change the account of a persona every other round shares, even when it ' +
+  'names none. It was not sent. '
+
+const PAGE_MESSAGE = `${UNPROVEN_MESSAGE}Send the request with user.fetch inside kovo.fork instead`
+
+const CROSS_SITE_MESSAGE =
+  UNPROVEN_MESSAGE +
+  'kovo.crossSite never runs on a fork: prove the handshake and what the server sends back on its own'
 
 /** The plane a guarded hop rides: one a script can move into `kovo.fork`, or a cross-site page, which never forks. */
 type LiveWritePlane = 'forkable' | 'cross_site'
@@ -73,8 +89,8 @@ const authorityOf = (url: URL): string =>
   `${url.hostname}:${url.port || (url.protocol === 'https:' ? '443' : '80')}`
 
 /**
- * Refuse a tunnel (a page's WebSocket, or a CONNECT) to a forkable live target: what it carries is unreadable, so no
- * principal write inside it could be refused one by one. A tunnel to any other host and port is not the target's.
+ * Refuse a CONNECT tunnel to a forkable live target when no relayed socket dialed it: what it carries is unreadable, so
+ * no principal write inside it could be refused one by one. A tunnel to any other host and port is not the target's.
  */
 export async function assertNoOpaqueLiveTunnel(
   core: ProveHostCore,
@@ -89,6 +105,23 @@ export async function assertNoOpaqueLiveTunnel(
     plane === 'cross_site' ? CROSS_SITE_TLS_TUNNEL : PAGE_TUNNEL,
     KOVO_FORK_USAGE,
   )
+}
+
+/**
+ * Refuse a WebSocket message to a forkable live target unless it is proven read-only. Naming no principal proves
+ * nothing: the socket's own session is the subject of a form submit.
+ */
+export async function assertNoUnprovenLiveMessage(
+  core: ProveHostCore,
+  state: Pick<RoundState, 'signal' | 'clock'>,
+  message: PageClientMessage,
+  plane: LiveWritePlane,
+): Promise<void> {
+  if (authorityOf(message.upgradeUrl) !== authorityOf(new URL(core.targetOrigin))) return
+  if (isProvenReadOnlyClientMessage(message)) return
+  if (!(await targetIsForkable(core, state))) return
+  if (plane === 'cross_site') refuseLiveWrite(core, CROSS_SITE_MESSAGE, CROSS_SITE_SOCKET_USAGE)
+  refuseLiveWrite(core, PAGE_MESSAGE, KOVO_FORK_USAGE)
 }
 
 /** Refuse `hop` when it would change a shared persona's own principal on the live side of a forkable target. */

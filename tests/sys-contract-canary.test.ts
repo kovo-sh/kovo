@@ -1193,7 +1193,7 @@ test('Check 5: R4-H-3 / R3-08 — security primitives are never unwired and are 
   const REQUIRED_PRODUCTION_REACHABLE: Array<{ file: string; symbol: string }> = [
     ...SECURITY_GUARD_ENTRY_REGISTRY.map(spec => ({ file: resolveCanonicalPath(spec.file, loadRepoMoveLedger(REPO_ROOT)), symbol: spec.symbol })),
     { file: 'src/server/boundary/auth/auth-origin-policy.ts', symbol: 'resolveAuthOriginPolicy' },
-    { file: 'src/server/boundary/auth/auth-origin-policy.ts', symbol: 'createAuthLoopbackProxy' },
+    { file: 'src/server/boundary/auth/auth-loopback-proxy.ts', symbol: 'createAuthLoopbackProxy' },
     { file: 'src/server/approval-pattern.ts', symbol: 'isHighRiskOrExternalMutationPath' },
     { file: 'src/server/runtime/llm/provider-stream.ts', symbol: 'scrubOutboundProviderRequest' },
     { file: 'src/server/runtime/llm/provider-stream.ts', symbol: 'sanitizeProviderValue' },

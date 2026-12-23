@@ -64,8 +64,8 @@ import type { BrowserSessionRefreshHost } from './browser-session-auth-refresh.t
 import { classifyCapturedOriginsWithIdpHosts } from './browser-session-auth-interactive.ts'
 import { credentialMintingOrigins } from './observed-custody-manifest.ts'
 import type { ObservedCustodyManifest } from './observed-custody-manifest.ts'
-import { admitBrowserHttpUrl, createAuthLoopbackProxy, resolveAuthOriginPolicy } from './auth-origin-policy.ts'
-import type { AuthPolicyCell } from './auth-origin-policy.ts'
+import { createAuthLoopbackProxy, SIGN_IN_WS_RELAY, type AuthPolicyCell } from './auth-loopback-proxy.ts'
+import { admitBrowserHttpUrl, resolveAuthOriginPolicy } from './auth-origin-policy.ts'
 import type {
   BrowserSessionChromiumLaunchOptions,
   CaptureSessionState,
@@ -197,12 +197,7 @@ async function installAuthContextGuards(context: PlaywrightContextLike, cell: Au
       passthroughPrefixes: interactive ? ['about:', 'data:', 'blob:'] : ['about:'],
       allow: (parsed, method) => allow(parsed, method),
     },
-    wsFrames: {
-      kind: 'auto_forward',
-      reason: interactive
-        ? 'interactive login capture: auth custody, not a probe visit'
-        : 'browser session refresh: auth custody, not a probe visit',
-    },
+    wsRelay: SIGN_IN_WS_RELAY,
   })
 }
 
