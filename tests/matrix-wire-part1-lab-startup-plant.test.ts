@@ -500,9 +500,12 @@ describe('lab DB detection over the image env contract (`<KEY>_FILE` secrets, ba
         outcome.databases.map(d => [d.engine, d.container]),
         [[engine, 'ctr-db']],
       )
-      assert.deepEqual(execsOf(argvLog, 'cat'), [
-        ['exec', 'ctr-db', 'cat', '--', '/run/kovo-secrets/db_password'],
-      ])
+      // A MySQL-family root `_FILE` secret is read again by the sibling listing's admin login (`resolveAdminDbConnection`).
+      const reads = engine !== 'postgres' && login[0] === '--user=root' ? 2 : 1
+      assert.deepEqual(
+        execsOf(argvLog, 'cat'),
+        Array.from({ length: reads }, () => ['exec', 'ctr-db', 'cat', '--', '/run/kovo-secrets/db_password']),
+      )
       const client = execsOf(argvLog, engine === 'postgres' ? 'psql' : engine).filter(
         a => a.at(-1) !== '--version',
       )
@@ -513,8 +516,9 @@ describe('lab DB detection over the image env contract (`<KEY>_FILE` secrets, ba
           [['exec', 'ctr-db', engine, '--version']],
         )
       // Catalog reads (columns, primary / foreign / unique keys; postgres also reads row policies) + the key-counter
-      // catalog read (no counters, so no key-max read or raise) + postgres's other-database enumeration (0 planted).
-      assert.equal(client.length, engine === 'postgres' ? 7 : 5)
+      // catalog read (no counters, so no key-max read or raise) + the server's sibling-database enumeration (0 planted:
+      // `pg_database` / `information_schema.SCHEMATA`, read through the same login here).
+      assert.equal(client.length, engine === 'postgres' ? 7 : 6)
       for (const a of client) {
         assert.deepEqual(
           a.slice(1, 3),
