@@ -255,14 +255,23 @@ export interface ProofRegistryContract {
   readonly lines: readonly string[]
 }
 
+/** The dry-run fact of a flagless `kovo-run --prove`: how `settleRound` picks its oracle (`prove-host-settlement.ts`). */
+const UNIVERSAL_CONTRACT_LINE =
+  'universal (flagless kovo-run --prove): no --oracle or --mode needed; the host routes automatically, settling each ' +
+  "round under every oracle the round's recorded exchanges admit, and a confirmed verdict names the oracle that settled it"
+
 const listOf = (label: string, xs: readonly string[]): string => `${label} [${xs.join(', ')}]`
 
 /**
  * The `ORACLE_SPEC_REGISTRY` mode contracts of an (oracle, mode) call, verbatim: no script scan, no round, no request,
  * no mint. A call no mode contract names (zero rows, or an explicit `--mode` outside the oracle's rows: a v8 family
  * would not forward it to the kernel) is never `ready` (fail closed); the kernel verdict stays the only judge.
+ * The flagless universal call names no one mode contract by design (its rounds settle over every admissible route), so
+ * it is `ready` with that fact as its one line.
  */
 export function proofRegistryContractOf(input: ProofScriptInput): ProofRegistryContract {
+  if (isUniversalProveOracle(input.oracle) && input.mode === undefined)
+    return { ready: true, lines: [UNIVERSAL_CONTRACT_LINE] }
   const modes = oracleModeContractsOf(input.oracle, input.mode)
   if (modes.length === 0 || (input.mode !== undefined && !modes.some(m => m.mode === input.mode))) {
     const known = modes.map(m => m.mode).join(' | ') || '(none)'

@@ -30,7 +30,7 @@ import { credentialFingerprintOf, type ProveHostCore } from './prove-host-core.t
 import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.ts'
 import type { GrantSeedBinding } from './prove-grant-seed-binding.ts'
 import { anchorRootIdsOf, ownerLineageAfter } from './prove-object-binding-facts.ts'
-import { createdLocationDocument } from './prove-redirect-create.ts'
+import { createdLocationDocument, mintedLocationSegmentsOf } from './prove-redirect-create.ts'
 import { withSettledProbe } from './prove-receipt-probe.ts'
 import type {
   RoundRejectFacts,
@@ -275,14 +275,19 @@ function deniedReadPairGapFactsOf(
   if (anchor === undefined) return null
   const targets = new Set([...requestTargetsOf(probe), ...requestScalarLeaves(probe)])
   const location = createdLocationDocument(anchor)?.location.path ?? []
-  const objectSegments = objectSegmentsOf(sharedNumericPrefixesOf(exchanges))
+  const prefixes = sharedNumericPrefixesOf(exchanges)
+  const objectSegments = objectSegmentsOf(prefixes)
+  const mintedIds = mintedLocationSegmentsOf(anchor)
+    .filter(m => !prefixes.has(prefixKeyOf(location, m.slot)))
+    .map(m => m.value)
   // Path and `Location` segments are walked leaf-first: the deepest numeric segment names the object, an earlier one
   // is a numeric mount prefix (`/en/123/analytics/view-snapshot/5/` -> `5`, never `123`); a numeric segment the round
-  // shares as a static prefix of unrelated routes (`/1/projects` beside `/1/users/me`) is never an object id.
+  // shares as a static prefix of unrelated routes (`/1/projects` beside `/1/users/me`) is never an object id,
+  // and neither is a `Location` segment the create request's own path already carried (`mintedLocationSegmentsOf`).
   const anchorIds = [
     ...smallIntIdValues(anchor.responseJson),
     ...(isRead(anchor) ? objectSegments(pathOf(anchor)) : []).toReversed(),
-    ...objectSegments(location).toReversed(),
+    ...mintedIds.toReversed(),
   ]
   const id = anchorIds.find(v => isSmallIntKey(v) && targets.has(v))
   if (id === undefined) return null

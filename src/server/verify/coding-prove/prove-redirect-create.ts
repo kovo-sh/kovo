@@ -484,6 +484,30 @@ export function createdLocationDocument(ex: RecordedProveExchange): CreatedLocat
   }
 }
 
+/** One path segment of a created `Location`: its slot in {@link CreatedLocationDocument}'s path and its decoded value. */
+export interface MintedLocationSegment {
+  readonly slot: number
+  readonly value: string
+}
+
+/**
+ * The created `Location`'s path segments the create request's own path did not already carry, in path order; `[]` when
+ * no custodied `Location` names a target. Only these can name a newly minted object: a numeric mount or parent id the
+ * request addressed (`POST /lang/123/items` -> `/lang/123/items/42`) was there before the create. Each request segment
+ * accounts for ONE equal `Location` segment, leftmost first, so an object whose id equals its parent's
+ * (`POST /orgs/1/items` -> `/orgs/1/items/1`) keeps its own slot.
+ */
+export function mintedLocationSegmentsOf(ex: RecordedProveExchange): readonly MintedLocationSegment[] {
+  const path = createdLocationDocument(ex)?.location.path ?? []
+  const sent = pathSegmentsOf(ex.path.split('?')[0] ?? '')
+  return path.flatMap((value, slot) => {
+    const at = sent.indexOf(value)
+    if (at === -1) return [{ slot, value }]
+    sent.splice(at, 1)
+    return []
+  })
+}
+
 /**
  * The owner `GET` readback of the object a write's created `Location` names: the latest same persona + tenant +
  * credential lineage 2xx read operation of exactly that resolved path, after `source` and before `probe`, outside the probe tag,
