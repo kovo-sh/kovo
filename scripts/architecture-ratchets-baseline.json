@@ -9,7 +9,6 @@
     "src/server/boundary/ledger/operation-ledger.ts": 1,
     "src/server/boundary/transport/canary-broker.ts": 1,
     "src/server/boundary/transport/origin-budget-breaker.ts": 1,
-    "src/server/engine/entity-factory.ts": 1,
     "src/server/engine/run-provider-circuit.ts": 1,
     "src/server/engine/run-world-state.ts": 1,
     "src/server/engine/wire-template-catalog.ts": 1,

@@ -28,6 +28,16 @@ await kovo.http(a.id, 'POST /fixture-a/comments', { json: { body: '<script>' + c
 const probe = await kovo.browser.visit(b.id, '/fixture-a/comments', { attestationNonce: n, role: 'probe' })
 console.log('attested', String(probe.c8Attested && twin.c8Attested))`,
     },
+    {
+      spec: 'browser_exec_cross_site_message cross_site_message | +witness | ',
+      ex: `const n = kovo.mint('browserExecNonce')
+const payload = '<img src=x onerror="__kovoAttestExecution(\\'' + n + '\\')">'
+const xs = await kovo.crossSite({ '/': '<iframe id="f" src="' + kovo.origin + '/widget"></iframe><script>' +
+  'f.onload = () => f.contentWindow.postMessage(' + JSON.stringify(payload) + ', "*")</script>' })
+const page = await xs.newPage()
+await page.goto(xs.origin + '/')
+await page.waitForLoadState('networkidle')`,
+    },
   ],
 }
 

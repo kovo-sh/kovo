@@ -709,37 +709,3 @@ export function rollupBlastRadius(
   const cap = Number.isFinite(maxEntries) ? Math.max(0, Math.floor(maxEntries)) : 16
   return Object.freeze(out.slice(0, cap))
 }
-
-// ---------------------------------------------------------------------------------------------
-// Live frontier closure: chain-step tags carrying an anchored root-violation edge key
-// ---------------------------------------------------------------------------------------------
-
-/** Chain-step `skills[]` tag naming the anchored root-violation edge key a step investigates. */
-const ROOT_VIOLATION_STEP_TAG_PREFIX = 'kovo:root_violation:'
-/** Marker stamped on a step once its root-violation edge closed on the run's live `FrontierPort`. */
-const ROOT_VIOLATION_CLOSED_STEP_TAG = 'kovo:root_violation_closed'
-
-/** The root-violation edge key a chain step carries (`kovo:root_violation:<key>` skill tag), or `null`. */
-export function stepRootViolationKey(step: { readonly skills?: readonly string[] | null }): string | null {
-  const tag = (step.skills ?? []).find(s => typeof s === 'string' && s.startsWith(ROOT_VIOLATION_STEP_TAG_PREFIX))
-  return tag ? text(tag.slice(ROOT_VIOLATION_STEP_TAG_PREFIX.length)) : null
-}
-
-/** `skills` carrying exactly one root-violation key tag (replacing any prior key), plus the closed marker when `closed`. */
-export function withRootViolationStepTags(skills: readonly string[], key: string, closed: boolean): string[] {
-  const kept = skills.filter(s => !s.startsWith(ROOT_VIOLATION_STEP_TAG_PREFIX) && s !== ROOT_VIOLATION_CLOSED_STEP_TAG)
-  return [...kept, `${ROOT_VIOLATION_STEP_TAG_PREFIX}${key}`, ...(closed ? [ROOT_VIOLATION_CLOSED_STEP_TAG] : [])]
-}
-
-/**
- * True when a step investigates an already-closed root-violation edge: it carries the persisted closed marker,
- * or its key is closed on the live frontier (`isClosed`, e.g. `FrontierPort.isRootViolationEdgeClosed`).
- */
-export function isClosedRootViolationStep(
-  step: { readonly skills?: readonly string[] | null },
-  isClosed?: ((key: string) => boolean) | null,
-): boolean {
-  if ((step.skills ?? []).includes(ROOT_VIOLATION_CLOSED_STEP_TAG)) return true
-  const key = isClosed ? stepRootViolationKey(step) : null
-  return Boolean(key && isClosed!(key))
-}

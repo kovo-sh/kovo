@@ -109,7 +109,6 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
     options: {
       raceBurst?: boolean
       preAdmitted?: AdmissionDecision | undefined
-      kind?: 'http' | 'http2'
     } = {},
   ): {
     initialOrigin: string
@@ -200,7 +199,6 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
         canonicalizeCallerHeaders(req.headers, {
           allowSelfMintedBearer: true,
           allowSyntheticInvalidProbe: !personaHandle,
-          stripPseudoHeaders: options.kind === 'http2',
           ...(admissionReq.isAuthorizedEphemeralBearer
             ? { isAuthorizedEphemeralBearer: admissionReq.isAuthorizedEphemeralBearer }
             : {}),

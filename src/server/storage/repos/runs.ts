@@ -43,6 +43,7 @@ import {
   type RunDetailOptions, type RunShellIndexEntry, type RunShellSummary, type SerializableFact,
   type SerializableReplaySpecRow,
 } from '../store-session.ts'
+import { decodeRows, sqlNumber, sqlText, type RowCodec } from './decode-row.ts'
 import { NON_TERMINAL_ASSIGNMENT_STATUSES, terminalAssignmentOutcome, deriveDefaultEnvironmentMode } from './runs-lifecycle.ts'
 import { RunsScopeRepository } from './runs-scope.ts'
 import {
@@ -69,6 +70,14 @@ export interface ApprovalAuditFields {
 }
 
 export type ApprovalRequestWithAudit = ApprovalRequest & ApprovalAuditFields
+
+const runShellIndexCodec: RowCodec<RunShellIndexEntry> = {
+  source: 'run shell index',
+  columns: {
+    id: sqlText, goal: sqlText, status: sqlText, phase: sqlText, createdAt: sqlNumber, projectId: sqlText,
+    projectName: sqlText, findings: sqlNumber,
+  },
+}
 
 /**
  * Live (non-superseded, non-dismissed) stored verification leads as run-detail `leads` rows, in the persisted-lead
@@ -181,8 +190,8 @@ export class RunsRepository extends RunsScopeRepository {
   runShellSummary(runId: string, limit = 200): RunShellSummary {
     const run = this.run(runId)
     const safeLimit = resolvePageLimit(limit, 200)
-    const runs = this.session.tenantId
-      ? (this.session.client.prepare(`
+    const runs = decodeRows(runShellIndexCodec, this.session.tenantId
+      ? this.session.client.prepare(`
           select r.id as id, r.goal as goal, r.status as status, r.phase as phase,
             r.created_at as createdAt, r.project_id as projectId, p.name as projectName,
             (select count(*) from findings f where f.run_id = r.id and f.superseded_by_finding_id is null) as findings
@@ -192,8 +201,8 @@ export class RunsRepository extends RunsScopeRepository {
             and COALESCE(NULLIF(r.tenant_id, 'default'), p.tenant_id, 'default') = ?
           order by r.created_at desc, r.rowid desc
           limit ?
-        `).all(run.workspaceId, this.session.tenantId, safeLimit) as unknown as RunShellIndexEntry[])
-      : (this.session.client.prepare(`
+        `).all(run.workspaceId, this.session.tenantId, safeLimit)
+      : this.session.client.prepare(`
           select r.id as id, r.goal as goal, r.status as status, r.phase as phase,
             r.created_at as createdAt, r.project_id as projectId, p.name as projectName,
             (select count(*) from findings f where f.run_id = r.id and f.superseded_by_finding_id is null) as findings
@@ -202,14 +211,14 @@ export class RunsRepository extends RunsScopeRepository {
           where r.workspace_id = ?
           order by r.created_at desc, r.rowid desc
           limit ?
-        `).all(run.workspaceId, safeLimit) as unknown as RunShellIndexEntry[])
+        `).all(run.workspaceId, safeLimit))
     const counts = this.session.client.prepare(`
       select
         (select count(*) from broker_exchanges where run_id = ?) as exchanges,
         (select count(*) from events where run_id = ?) as events
     `).get(run.id, run.id) as { exchanges: number; events: number }
     return {
-      runs: runs.map(r => ({ ...r, createdAt: Number(r.createdAt), findings: Number(r.findings) })),
+      runs: runs.map(r => ({ ...r })),
       counts: { exchanges: Number(counts.exchanges), events: Number(counts.events) },
     }
   }
@@ -353,7 +362,7 @@ export class RunsRepository extends RunsScopeRepository {
       apiDependencies,
       openProofGaps,
       patchProposals,
-      replaySpecs: replaySpecs as unknown as SerializableReplaySpecRow[],
+      replaySpecs: replaySpecs as SerializableReplaySpecRow[],
       retestRuns,
       findings,
       provenanceCounts,

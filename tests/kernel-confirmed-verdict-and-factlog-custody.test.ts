@@ -1,15 +1,13 @@
 /**
  * Kernel confirmed-verdict witness + HostFactLog exchange custody (Council #31 K2, R3-05 kernel stream).
  *
- * 1. `HostFactLog.fromTranscriptStore` keys request bodies SOLELY on the exchange id: two multiplexed
- *    `POST /graphql` exchanges keep their own bodies even when a sibling on the same route tuple has a store body.
+ * 1. `HostFactLog` keys exchanges on a validated `ExchangeId` and fails closed on invalid ids.
  * 2. `mintKernelConfirmedVerdict` rejects unconfirmed / thenable verdicts and returns a frozen witness; the
  *    brand-cast gate rejects minting or casting the witness from outside `scripts/kernel-manifest.json`.
  * 3. The unchecked provenance identity casts are no longer exported from `evidence-provenance.ts`.
  * 4. The kernel broker/sanitizer ports stay structural subsets of the boundary implementations (type-level pins).
  */
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -31,7 +29,6 @@ import type {
 import * as evidenceProvenance from '../src/server/evidence-provenance.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createKernel, mintKernelConfirmedVerdict } from '../src/server/kernel/index.ts'
-import { TranscriptStore } from '../src/server/verify-claims.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -45,86 +42,6 @@ const brokerRequestFitsPort: Pick<
   : false = true
 const brokerExchangeFitsPort: BrokerExchangeResult extends KernelBrokerExchangePort ? true : false =
   true
-
-const GRAPHQL_HEADERS = { 'content-type': 'application/json' }
-
-const sha256 = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex')
-
-/** `sentBody` is what went on the wire (bound by digest); `rawRequestBody` is what the store kept (if anything). */
-function recordGraphqlPost(store: TranscriptStore, sentBody: string, rawRequestBody?: string) {
-  return store.record({
-    op: 'http',
-    startedAt: 1_000,
-    durationMs: 5,
-    request: {
-      origin: 'http://127.0.0.1:4010',
-      method: 'POST',
-      pathAndQuery: '/graphql',
-      headers: GRAPHQL_HEADERS,
-      bodyBytes: Buffer.byteLength(sentBody),
-      bodySha256: sha256(sentBody),
-      nonce: 'n',
-    },
-    response: {
-      status: 200,
-      headers: GRAPHQL_HEADERS,
-      mediaType: 'application/json',
-      bodyBytes: 2,
-      bodySha256: '0'.repeat(64),
-    },
-    body: '{}',
-    ...(rawRequestBody !== undefined ? { rawRequestBody } : {}),
-  })
-}
-
-test('fromTranscriptStore keeps the second multiplexed POST /graphql request body keyed on its own exchange id', () => {
-  const store = new TranscriptStore(undefined, { runId: 'run-factlog-multiplex' })
-  const firstBody = JSON.stringify({ query: 'query A { viewer { id } }' })
-  const secondBody = JSON.stringify({ query: 'mutation B { rename(name: "x") { id } }' })
-  const ex1 = recordGraphqlPost(store, firstBody, firstBody)
-  const ex2 = recordGraphqlPost(store, secondBody)
-  assert.equal(
-    store.requestBody(ex2.exchangeId),
-    undefined,
-    'precondition: only ex_1 has a stored request body',
-  )
-
-  const log = HostFactLog.fromTranscriptStore(store, {
-    rawRequestBodies: new Map([[ex2.exchangeId, secondBody]]),
-  })
-  assert.equal(log.getExchange(ex1.exchangeId)?.rawRequestBody, firstBody)
-  assert.equal(
-    log.getExchange(ex2.exchangeId)?.rawRequestBody,
-    secondBody,
-    'a sibling on the same method+origin+path route tuple must never suppress ex_2.rawRequestBody',
-  )
-
-  // A store body still wins over the captured fallback for the same exchange id.
-  const both = HostFactLog.fromTranscriptStore(store, {
-    rawRequestBodies: new Map([
-      [ex1.exchangeId, 'captured-fallback'],
-      [ex2.exchangeId, secondBody],
-    ]),
-  })
-  assert.equal(both.getExchange(ex1.exchangeId)?.rawRequestBody, firstBody)
-})
-
-test('fromTranscriptStore never binds a captured body whose digest differs from the host-recorded request digest', () => {
-  const store = new TranscriptStore(undefined, { runId: 'run-factlog-digest' })
-  const siblingBody = JSON.stringify({ query: 'mutation C { setOwner(id: "u2") { id } }' })
-  const probeBody = JSON.stringify({ query: 'mutation D { rename(name: "y") { id } }' })
-  const probe = recordGraphqlPost(store, probeBody)
-  const empty = recordGraphqlPost(store, '')
-  // Ordinal correlation mis-attributed a sibling's body to both exchanges: neither digest matches.
-  const log = HostFactLog.fromTranscriptStore(store, {
-    rawRequestBodies: new Map([
-      [probe.exchangeId, siblingBody],
-      [empty.exchangeId, siblingBody],
-    ]),
-  })
-  assert.equal(log.getExchange(probe.exchangeId)?.rawRequestBody, null)
-  assert.equal(log.getExchange(empty.exchangeId)?.rawRequestBody, null)
-})
 
 test('HostFactLog keys exchanges on a validated ExchangeId and fails closed on invalid ids', () => {
   assert.equal(parseExchangeId('ex-bh3-fam-/api/items'), 'ex-bh3-fam-/api/items')

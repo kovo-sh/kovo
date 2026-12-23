@@ -17,10 +17,11 @@ import { constantTimeStringEqual } from '../../safety-primitives.ts'
 import { HOST_EXECUTION_ATTESTATION_BUDGETS } from '../../core/budgets/run-safety-budgets-witness.ts'
 import { readBeforeAbort, unreadReasonOf } from './page-read-deadline.ts'
 import type {
-  BrowserAttestedCallback,
+  BrowserAttestTarget,
   BrowserBindingChannel,
   BrowserDomSinkTrace,
   BrowserExecutionAttestation,
+  FrameBoundAttestedCallback,
   PlaywrightPage,
   ShortBindingStatus,
 } from './scoped-browser-types.ts'
@@ -423,6 +424,8 @@ type JudgedBindingCall =
       readonly channel: BrowserBindingChannel
       readonly origin: string
       readonly frameUrl: string
+      readonly frameId: string
+      readonly target: BrowserAttestTarget
       readonly at: number
       readonly sinkTag: string
     }
@@ -446,6 +449,8 @@ export function createHostExecutionAttestor(options: {
   shortBindingName?: string | undefined
   /** The run's settled-nonce ledger ({@link NO_PRIOR_NONCES} for a run-less visit). */
   priorNonces: PriorNonceLookup
+  /** Host clock stamping each callback (`Date.now` for a visit; Mode 2: `crossSiteHostNow`, its wire records' axis). */
+  now: () => number
 }): ShortAliasHostExecutionAttestor {
   const providedNonce =
     typeof options.nonce === 'string' && options.nonce.trim().length >= 16
@@ -474,7 +479,7 @@ export function createHostExecutionAttestor(options: {
   let attestedAt: number | null = null
   const attestedSinks: string[] = []
   let sinkTagsOmitted = 0
-  const callbacks: BrowserAttestedCallback[] = []
+  const callbacks: FrameBoundAttestedCallback[] = []
   const prior = { settled: 0, unsettled: 0, latestSettledAtMs: null as number | null }
   let shortStatus: ShortBindingStatus = 'unattached'
   /** Nonce-matching, frame-admitted alias calls a `collided` check voided: the payload ran, the host refused it. */
@@ -534,6 +539,8 @@ export function createHostExecutionAttestor(options: {
         runtimeOrigin: call.origin,
         attestedAt: call.at,
         channel: call.channel,
+        frameId: call.frameId,
+        target: call.target,
       })
     }
     if (!attestedSinks.includes(call.sinkTag)) {
@@ -566,12 +573,13 @@ export function createHostExecutionAttestor(options: {
   /** Judge one `Runtime.bindingCalled` at callback time: context -> frame binding, nonce, then ancestry origin. */
   const onBindingCalled = (
     session: HostCdpSession,
+    target: BrowserAttestTarget,
     frames: ExecutionContextFrames,
     params: unknown,
   ): void => {
     if (cdpField(params, 'name') !== rawBindingName) return
     const ctx = frames.bind(cdpField(params, 'executionContextId'))
-    const at = Date.now()
+    const at = options.now()
     const call = decodeBindingPayload(cdpField(params, 'payload'))
     if (call === null) {
       rejectedAttempts += 1
@@ -603,7 +611,10 @@ export function createHostExecutionAttestor(options: {
           call.channel,
           origin === null
             ? REJECTED_CALL
-            : { kind: 'accepted', channel: call.channel, origin, frameUrl, at, sinkTag },
+            : {
+                ...{ kind: 'accepted', channel: call.channel, origin, frameUrl, at, sinkTag },
+                ...{ frameId: ctx.frameId, target },
+              },
         )
       }),
     )
@@ -619,7 +630,12 @@ export function createHostExecutionAttestor(options: {
     sinkTagsOmitted,
     frameOrigin,
     attestedAt,
-    callbacks: callbacks.map(c => ({ ...c })),
+    callbacks: callbacks.map(c => ({
+      frameUrl: c.frameUrl,
+      runtimeOrigin: c.runtimeOrigin,
+      attestedAt: c.attestedAt,
+      channel: c.channel,
+    })),
     shortAlias:
       shortStatus === 'collided'
         ? { status: 'collided', voidedCalls: shortVoidedCalls }
@@ -633,12 +649,17 @@ export function createHostExecutionAttestor(options: {
     shortBindingName,
     async attachToPage(page: PlaywrightPage): Promise<boolean> {
       const session = await openHostCdpSession(page)
-      if (session === null) return false
+      return session === null ? false : this.attachToCdp(session, 'page')
+    },
+    async attachToCdp(session: HostCdpSession, target: BrowserAttestTarget): Promise<boolean> {
+      // Every listener is registered before the first send: `Runtime.enable` reports the existing contexts at once.
       const frames = new ExecutionContextFrames()
       session.on('Runtime.executionContextCreated', params => frames.created(params))
       session.on('Runtime.executionContextDestroyed', params => frames.destroyed(params))
       session.on('Runtime.executionContextsCleared', () => frames.cleared())
-      session.on('Runtime.bindingCalled', params => onBindingCalled(session, frames, params))
+      session.on('Runtime.bindingCalled', params =>
+        onBindingCalled(session, target, frames, params),
+      )
       try {
         await session.send('Runtime.enable')
         await session.send('Page.enable')
@@ -682,6 +703,7 @@ export function createHostExecutionAttestor(options: {
       }
     },
     snapshot,
+    frameBoundCallbacks: () => callbacks.map(c => ({ ...c })),
     verifySinks(input = {}): string[] {
       return buildVerifiedTraceSinks({
         attestation: snapshot(),

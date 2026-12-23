@@ -15,7 +15,6 @@
  * capable, then role diversity), which reproduces the legacy 2-tenant pair without any label preference.
  */
 
-import { parsePersonaIdentity } from './persona-object-ledger.ts'
 import { isPlatformScopeToken } from '../core/auth/declared-role-rank.ts'
 import { declaredPersonaRole, rankRole } from '../core/auth/persona-rank.ts'
 import { isRealTenant } from '../core/auth/unauthenticated-persona.ts'
@@ -270,6 +269,15 @@ export function buildPrincipalTopologyGraph<P>(
 
 const normTenant = (raw: string): string => raw.trim().toLowerCase().replace(/_/g, '-')
 
+/** Tenant of a conventional persona label (`org-a:owner`, `org-a/member`, `anon`); any other handle is its own tenant. */
+function labelTenantOf(handle: string): string {
+  const label = handle.trim().toLowerCase()
+  if (!label || label === 'anon' || label === 'anonymous' || label === 'public') return 'public'
+  const sep = label.includes(':') ? label.indexOf(':') : label.indexOf('/')
+  const tenant = sep > 0 ? label.slice(0, sep).trim() : ''
+  return tenant && label.slice(sep + 1).trim() ? tenant : label
+}
+
 /** Project `GridPrincipal[]` onto normalized topology personas. */
 export function personasFromGridPrincipals(
   principals: readonly GridPrincipal[] | undefined,
@@ -278,9 +286,7 @@ export function personasFromGridPrincipals(
   return principals.map((p: GridPrincipal) => {
     const tenantRaw = normTenant(p.tenantId ?? '')
     const tenant =
-      tenantRaw && tenantRaw !== 'unresolved'
-        ? tenantRaw
-        : normTenant(parsePersonaIdentity(p.id).tenant)
+      tenantRaw && tenantRaw !== 'unresolved' ? tenantRaw : normTenant(labelTenantOf(p.id))
     // Role comes ONLY from the typed declared privilege (`declaredPersonaRole`: vault-attested platform scope is the
     // canonical `superadmin`, then the typed `privilege` tier, then the exact canonical role), never from free text or
     // the persona handle's spelling; an opaque role falls back to the classifier tier.

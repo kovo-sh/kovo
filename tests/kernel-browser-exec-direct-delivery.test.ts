@@ -8,6 +8,7 @@
  * payload rode the probe load, never the twin's) each only veto.
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import type {
   BrowserNavigation,
@@ -28,6 +29,8 @@ import {
   sanitizeKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { browserSinkCustody, SINK_NONCE } from './helpers/browser-sink-custody.ts'
+import { MESSAGE_CORPUS, MESSAGE_PINS } from './helpers/browser-message-pins.ts'
+import { messageRequest } from './helpers/browser-message-custody.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 
 const kernel = createKernel()
@@ -367,6 +370,79 @@ describe('browser_exec direct_navigation: rejecting FP pins (one-fact twins of t
       kernel.evaluateCausalProof({ ...req, probe: 'ex-99' }),
       'causal_spec_malformed',
       'arm_uncited',
+    )
+  })
+})
+
+describe('browser_exec cross_origin_message (DJ-CBR-1a): Mode-2 postMessage delivery', () => {
+  const twinInvoked = (c: BrowserSinkCustody): BrowserSinkCustody => ({
+    ...c,
+    twin: { ...c.twin, bindingInvoked: true },
+  })
+
+  test('TP the frame executed the nonce a trusted cross-site message delivered (KIS replay bit-identical)', () => {
+    const req = messageRequest()
+    const facade = kernel.evaluateCausalProof(req)
+    assert.ok(facade.ok, JSON.stringify(facade))
+    assert.equal(facade.verdict.reason, 'causal_proof_confirmed')
+    const snap = sanitizeKernelInputSnapshot(
+      captureCausalProofSnapshot(req, facade, { opId: 'op-m' }),
+    )
+    const parsed = parseKernelInputSnapshot(JSON.stringify(snap))
+    assert.ok(parsed, 'the persisted message capsule passes its structural gate')
+    const replay = evaluateSnapshot(parsed)
+    assert.ok(replay)
+    const v = causalKisVerdictOf(facade)
+    assert.deepEqual(
+      { confirmed: replay.confirmed, reasonCode: replay.reasonCode, reason: replay.reason },
+      v,
+    )
+  })
+
+  test('TP the replay twin ran the inert payload (a rejected binding call, never the nonce)', () => {
+    assert.ok(kernel.evaluateCausalProof(messageRequest({ custody: twinInvoked })).ok)
+  })
+
+  test('FP pins: each rejecting twin (M1-M6 + order / control / plane) of the message TP', () => {
+    const corpus = JSON.parse(
+      readFileSync(new URL(`./parity/corpus/${MESSAGE_CORPUS}.json`, import.meta.url), 'utf8'),
+    ) as { readonly causalSealerPins: readonly { readonly id: string }[] }
+    assert.deepEqual(
+      corpus.causalSealerPins.map(p => p.id),
+      MESSAGE_PINS.map(p => p.id),
+      'the persisted corpus pins are exactly the in-code pins',
+    )
+    for (const pin of MESSAGE_PINS) {
+      const r = kernel.evaluateCausalProof(pin.request)
+      if (pin.expected.confirmed) assert.ok(r.ok, `${pin.id}: ${JSON.stringify(r)}`)
+      else rejected(r, pin.expected.rejectCode, pin.expected.reason)
+    }
+  })
+
+  test('FP a message execution never rides a stored-write delivery (execution_delivery_mismatch)', () => {
+    const req = messageRequest() as Extract<
+      CausalProofRequest,
+      { readonly delivery: 'direct_navigation' }
+    >
+    const stored = {
+      ...req,
+      delivery: 'authorized_stored_write',
+      write: 'embedder',
+    } as unknown as CausalProofRequest
+    rejected(
+      kernel.evaluateCausalProof(stored),
+      'causal_spec_malformed',
+      'execution_delivery_mismatch',
+    )
+  })
+
+  test('FP a reflected / DOM custody never borrows the message twin admission (twin invoked)', () => {
+    rejected(
+      kernel.evaluateCausalProof(
+        direct('dom', { custody: c => ({ ...c, twin: { ...c.twin, bindingInvoked: true } }) }),
+      ),
+      'causal_boundary_uncontrolled',
+      'clean_twin_fired',
     )
   })
 })

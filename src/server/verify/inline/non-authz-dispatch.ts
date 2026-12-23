@@ -32,9 +32,8 @@ import {
   type TimingDoseInput,
   type TimingDoseUnsat,
 } from '../../kernel/oracles/timing-dose.ts'
-import type { TranscriptStore } from '../../verify-claims.ts'
 import { raceBatchStateOf, type RaceStateCustody } from './non-authz-custody-observations.ts'
-import { raceArmRequestIdentity } from './race-twin-request-identity.ts'
+import { raceArmRequestIdentity, type RaceTranscript } from './race-twin-request-identity.ts'
 import { stepUpFactorTwinAttested } from './step-up-factor-twin.ts'
 
 export type NonAuthzOracleFamily =
@@ -151,7 +150,7 @@ export interface CustodyRaceArm {
  * request custody is incomplete forwards no path (kernel `missing_arm`), never an identity-free twin.
  */
 function protocolExchangeOf(
-  transcript: TranscriptStore,
+  transcript: RaceTranscript,
   arm: CustodyRaceArm,
   freshToken: string | null,
 ) {
@@ -178,7 +177,7 @@ function protocolExchangeOf(
  * the burst-mutated state) carries one shared id and no readbacks. Missing evidence stays absent (kernel rejects).
  */
 export function serialTwinRaceCustodyRequest(args: {
-  readonly transcript: TranscriptStore
+  readonly transcript: RaceTranscript
   readonly batchId: string
   readonly burst: readonly CustodyRaceArm[]
   readonly serial: readonly CustodyRaceArm[]

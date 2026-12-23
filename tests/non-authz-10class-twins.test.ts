@@ -18,7 +18,7 @@ import {
   type NonAuthzCustodyOutcome,
 } from '../src/server/verify/inline/non-authz-dispatch.ts'
 import { timingDoseTrials } from '../src/server/verify/inline/timing-dose-carriers.ts'
-import { TranscriptStore } from '../src/server/verify-claims.ts'
+import { raceTranscriptRecorder } from './helpers/race-transcript.ts'
 import { readOnlyPremises } from './helpers/mass-assign-premise.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { judgeLegacyBrowserPin } from './helpers/browser-exec-legacy-pin.ts'
@@ -221,7 +221,7 @@ interface Sent {
 }
 
 let ORIGIN = ''
-let transcript = new TranscriptStore(undefined, { runId: RUN_ID })
+let transcript = raceTranscriptRecorder(RUN_ID)
 
 async function send(
   method: string,
@@ -240,7 +240,6 @@ async function send(
   const endedAtMs = now()
   const resHeaders = Object.fromEntries(r.headers.entries())
   const rec = transcript.record({
-    op: 'http',
     startedAt: startedAtMs,
     durationMs: endedAtMs - startedAtMs,
     request: {

@@ -548,7 +548,6 @@ function admitCallerHeaders(
     const hdrCheck = validateCallerHeaders(request.headers, {
       allowSelfMintedBearer: kind !== 'websocket',
       allowSyntheticInvalidProbe: kind !== 'websocket' && !request.personaHandle,
-      stripPseudoHeaders: request.stripPseudoHeaders ?? kind === 'http2',
       ...(kind !== 'websocket' && request.isAuthorizedEphemeralBearer
         ? { isAuthorizedEphemeralBearer: request.isAuthorizedEphemeralBearer }
         : {}),

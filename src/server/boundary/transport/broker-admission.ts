@@ -473,11 +473,9 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
 
   protected toAdmissionRequest(
     req: BrokerHttpRequest,
-    opts: { raceBurst?: boolean; kind?: 'http' | 'http2' } = {},
+    opts: { raceBurst?: boolean } = {},
     grant?: Grant,
   ): AdmissionRequest {
-    const kind = opts.kind ?? 'http'
-    const stripPseudoHeaders = kind === 'http2'
     const runKey = this.resolveScopeRunKey(req, grant)
     const isAuthorizedEphemeralBearer = grant
       ? (digest: string) => this.isEphemeralTokenAuthorized(runKey, digest, req, grant)
@@ -490,7 +488,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       : undefined
     const personaHandle = req.persona ?? req.personaHandle ?? null
     return {
-      kind,
+      kind: 'http',
       origin: req.origin,
       method: req.method,
       pathAndQuery: req.pathAndQuery,
@@ -501,7 +499,6 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       personaHandle,
       authMutation: req.authMutation,
       scopeHook: req.scopeHook ?? null,
-      stripPseudoHeaders,
       ...(isAuthorizedEphemeralBearer ? { isAuthorizedEphemeralBearer } : {}),
       ...(isLedgerDerivedJws ? { isLedgerDerivedJws } : {}),
       ...(isRedeemedToken ? { isRedeemedToken } : {}),

@@ -11,6 +11,8 @@ import type {
   DynamicRetestVerdict,
   PatchProposalStatus,
 } from '../../../domain.ts'
+import { verificationTiers } from '../../../domain.ts'
+import { findingProvenances, findingVerificationClasses } from '../../../report-summary.ts'
 import {
   FindingCodec,
   operatorSeverityOverrides,
@@ -25,6 +27,15 @@ import { normalizeFindingSeverityOverride } from '../../../findings-view.ts'
 import { redact, redactExactValues, type NamedSecret } from '../../redact.ts'
 import * as tables from '../schema.ts'
 import type { PatchProposal, RetestRun, Run } from '../store-session.ts'
+import {
+  decodeOptionalRow,
+  decodeRow,
+  sqlNullable,
+  sqlNumber,
+  sqlOneOf,
+  sqlText,
+  type RowCodec,
+} from './decode-row.ts'
 import { FindingsUpsertRepository } from './findings-upsert.ts'
 
 export interface TriageFindingInput {
@@ -47,6 +58,37 @@ const operatorTriageStatusSet = new Set<string>(operatorTriageStatuses)
 const operatorSeverityOverrideSet = new Set<string>(operatorSeverityOverrides)
 
 const patchProposalReviewStatusSet = new Set<string>(patchProposalReviewStatuses)
+
+const rawFindingCodec: RowCodec<RawFindingRow> = {
+  source: 'findings',
+  columns: {
+    id: sqlText,
+    run_id: sqlText,
+    asset_id: sqlText,
+    goal_revision: sqlNumber,
+    check_id: sqlText,
+    case_id: sqlText,
+    finding_kind: sqlOneOf(['baseline_check', 'multi_step_chain']),
+    replay_spec_id: sqlNullable(sqlText),
+    provenance: sqlOneOf(findingProvenances),
+    parent_finding_ids: sqlNullable(sqlText),
+    verification_class: sqlOneOf(findingVerificationClasses),
+    source_origins: sqlText,
+    verification_tier: sqlNullable(sqlOneOf(verificationTiers)),
+    fingerprint_hash: sqlNullable(sqlText),
+    superseded_by_finding_id: sqlNullable(sqlText),
+    counterevidence: sqlNullable(sqlText),
+    confidence_rationale: sqlNullable(sqlText),
+    severity_change_conditions: sqlNullable(sqlText),
+    code_locations: sqlNullable(sqlText),
+    status: sqlText,
+    severity: sqlText,
+    cwe: sqlNullable(sqlText),
+    origin: sqlText,
+    triage_status: sqlText,
+    finding: sqlText,
+  },
+}
 
 function parseStoredFindingObject(findingId: string, raw: string): Record<string, unknown> {
   let parsed: unknown
@@ -327,13 +369,14 @@ export abstract class FindingsRemediationRepository extends FindingsUpsertReposi
       () => {
         if (options.runId) this.session.requireRun(options.runId)
 
-        const existingRaw = options.runId
-          ? (this.session.client
-              .prepare('SELECT * FROM findings WHERE run_id = ? AND id = ?')
-              .get(options.runId, findingId) as RawFindingRow | undefined)
-          : (this.session.client.prepare('SELECT * FROM findings WHERE id = ?').get(findingId) as
-              | RawFindingRow
-              | undefined)
+        const existingRaw = decodeOptionalRow(
+          rawFindingCodec,
+          options.runId
+            ? this.session.client
+                .prepare('SELECT * FROM findings WHERE run_id = ? AND id = ?')
+                .get(options.runId, findingId)
+            : this.session.client.prepare('SELECT * FROM findings WHERE id = ?').get(findingId),
+        )
         if (!existingRaw) throw new Error('Finding not found.')
         this.session.requireRun(existingRaw.run_id)
 
@@ -365,9 +408,10 @@ export abstract class FindingsRemediationRepository extends FindingsUpsertReposi
         this.session.client
           .prepare('UPDATE findings SET triage_status = ?, finding = ? WHERE id = ?')
           .run(nextTriage.status, mergedJson, existingRaw.id)
-        const updatedRaw = this.session.client
-          .prepare('SELECT * FROM findings WHERE id = ?')
-          .get(existingRaw.id) as unknown as RawFindingRow
+        const updatedRaw = decodeRow(
+          rawFindingCodec,
+          this.session.client.prepare('SELECT * FROM findings WHERE id = ?').get(existingRaw.id),
+        )
         const triaged = FindingCodec.fromRow(updatedRaw)
 
         this.session.event(

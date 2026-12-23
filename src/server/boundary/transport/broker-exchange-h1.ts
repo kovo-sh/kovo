@@ -23,7 +23,7 @@ import {
   type HopCookieBinding,
   type VaultHeaderNames,
 } from './broker-exchange-stages.ts'
-import { BrokerH2ExchangeBase } from './broker-exchange-h2.ts'
+import { BrokerWireBindingBase } from './broker-exchange-wire-binding.ts'
 import type { Grant, RequestBroker } from './broker.ts'
 import { type CsrfWireCarriers, mergeCsrfWireCarriers } from './broker-csrf-wire-binding.ts'
 import type { WireCsrfBinding } from '../../core/ports/kernel-host-ports.ts'
@@ -55,7 +55,7 @@ interface H1HopState extends ExchangeHopState {
 }
 
 /** HTTP/1.1 layer of `RequestBroker`. */
-export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
+export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
   /**
    * H1 stage hooks (Section 3.2 `appliesTo` includes 'h1'): the brokered HTTP/1.1 exchange with
    * per-hop scope re-admission, CSRF binding, session re-auth retry and redirect following. A
@@ -91,7 +91,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
   }
 
   /**
-   * Jar capture for every transport (the H2 stage dispatches through this override too): once a response's Set-Cookie
+   * Jar capture for every hop: once a response's Set-Cookie
    * and CSRF sources have all landed, settle the session+CSRF pairs it wrote and gap-fill the persona baseline jar
    * from a round jar that learned a token (`settleCapturedCsrfPairs`).
    */
@@ -300,7 +300,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
     }
   }
 
-  /** Automatic CSRF carrier binding (the shared H1/H2 `bindCsrfCarrier`) + the hop's wire credential provenance. */
+  /** Automatic CSRF carrier binding (the shared `bindCsrfCarrier`) + the hop's wire credential provenance. */
   private bindH1HopCsrf(s: H1HopState, req: BrokerHttpRequest, grant: Grant): void {
     const { jar, outboundHeaders } = s
     const bound = this.bindExchangeCsrf(s, req, grant, {

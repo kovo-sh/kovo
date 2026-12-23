@@ -118,7 +118,6 @@ const PRE_SPLIT_PUBLIC_METHODS = [
   'disposeRun',
   'emitRestoreDegradationEvent',
   'executeHttp',
-  'executeHttp2Exchange',
   'getAdmissionEngine',
   'getApexBucketCount',
   'getCircuitState',

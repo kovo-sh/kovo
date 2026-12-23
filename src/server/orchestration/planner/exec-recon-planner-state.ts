@@ -31,8 +31,6 @@ export interface ExecReconPlannerHost extends ExecCoreServices {
     checks?: CheckCoverage[],
     secrets?: readonly NamedSecret[],
   ) => void
-  shouldCoordinatorAnswer: (content: string) => boolean
-  resetBoardHops: (run: Run) => void
   /** Supervised per-run task spawner (`RunActor.spawn`); required so coordinator turns never detach. */
   spawnRunTask: <T = void>(
     runId: string,

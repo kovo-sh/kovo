@@ -15,13 +15,11 @@
  * use; `tests/arch-w1a-boundary-auth.test.ts` confines value imports of this SPI's runtime
  * exports to `src/server/boundary/{egress,auth}/**` so the seam cannot become a side door.
  */
-import { createLoopbackProxy, egressFetch, egressHttp2 } from './gateway.ts'
+import { createLoopbackProxy, egressFetch } from './gateway.ts'
 
 export interface EgressBoundary {
   /** Buffered, DNS-pinned, SSRF-checked HTTP(S) fetch with manual per-hop redirect validation. */
   readonly fetch: typeof egressFetch
-  /** DNS-pinned HTTP/2 request. */
-  readonly http2: typeof egressHttp2
   /** Authenticated host-loopback proxy for Playwright Chromium contexts. */
   readonly createLoopbackProxy: typeof createLoopbackProxy
 }
@@ -30,7 +28,6 @@ export interface EgressBoundary {
 export function createEgressBoundary(overrides: Partial<EgressBoundary> = {}): EgressBoundary {
   return Object.freeze({
     fetch: overrides.fetch ?? egressFetch,
-    http2: overrides.http2 ?? egressHttp2,
     createLoopbackProxy: overrides.createLoopbackProxy ?? createLoopbackProxy,
   })
 }

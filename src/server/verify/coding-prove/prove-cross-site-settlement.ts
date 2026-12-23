@@ -17,9 +17,11 @@
 import { createHash } from 'node:crypto'
 import { evaluateBrowserCsrf } from '../../kernel/oracles/browser-csrf.ts'
 import type {
+  CrossSiteNonceArming,
   CrossSiteOriginPageSession,
   CrossSiteSessionCookie,
 } from '../../boundary/browser/cross-site-browser-session.ts'
+import type { CrossSiteServedRoute } from '../../boundary/browser/cross-site-origin-server.ts'
 import type {
   CrossSiteHostSpan,
   CrossSiteWireExchange,
@@ -108,6 +110,26 @@ export interface CrossSitePageRecord {
   readonly session: CrossSiteOriginPageSession
   /** The page's host-recorded canonical action transcript (`ActionSite` path + verb + args, in order). */
   readonly actions: () => readonly string[]
+  /** The B4 host replay seam of this page's origin (the `browser_exec` message delivery's clean twin). */
+  readonly twinReplay: CrossSiteTwinReplay
+}
+
+/**
+ * The host's own replay of one page (`browser_exec` message twin): a FRESH virtual cross-site origin of the same target
+ * (the script's origin closes with the script phase), serving host-mapped routes to a fresh page of the same persona.
+ */
+export interface CrossSiteTwinReplay {
+  /** The routes the page's origin served when it opened (empty: the default `200 OK` document only). */
+  readonly routes: ReadonlyMap<string, CrossSiteServedRoute>
+  /** Open the replay origin under the host phase's `signal`; `run` drives it, then the origin closes. */
+  replay<T>(signal: AbortSignal, run: (origin: CrossSiteReplayOrigin) => Promise<T>): Promise<T>
+}
+
+/** One open replay origin: its canary origin, its route table and the recorded persona's armed page factory. */
+export interface CrossSiteReplayOrigin {
+  readonly origin: string
+  setRoutes(routes: ReadonlyMap<string, CrossSiteServedRoute>): void
+  newPage(arming: CrossSiteNonceArming): Promise<CrossSiteOriginPageSession>
 }
 
 /** One `kovo.diff` cross-site recording (complete record or an explicit fail-closed gap). */

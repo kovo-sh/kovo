@@ -36,7 +36,7 @@ import {
   decodeWireResponsePayload,
   templateKeyOf,
 } from './captured-wire-vault.ts'
-import { extractDeepEntityIds, type DeepExtractedEntityId } from './persona-object-ledger.ts'
+import { extractDeepEntityIds, type DeepExtractedEntityId } from './deep-entity-ids.ts'
 
 export interface WireExemplar {
   readonly origin: string

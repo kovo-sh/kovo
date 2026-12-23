@@ -53,7 +53,7 @@ function armedLease(signal: AbortSignal): LiveExecAttestation {
     nonces: [NONCE],
     helpers: {
       createHostExecutionAttestor: opts =>
-        createHostExecutionAttestor({ ...opts, priorNonces: NO_PRIOR_NONCES }),
+        createHostExecutionAttestor({ ...opts, priorNonces: NO_PRIOR_NONCES, now: Date.now }),
     },
     scrub: t => t,
     signal,

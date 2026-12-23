@@ -488,7 +488,11 @@ function isFamilyBody(v: Record<string, unknown>): boolean {
         isRec(v.sinkCustody) &&
         isRec(v.sinkCustody.mint) &&
         isStr(v.sinkCustody.mint.nonce) &&
-        isKinded(v.sinkCustody.execution, 'stored', 'reflected', 'dom')
+        (isKinded(v.sinkCustody.execution, 'stored', 'reflected', 'dom') ||
+          (isKinded(v.sinkCustody.execution, 'cross_origin_message') &&
+            v.delivery === 'direct_navigation' &&
+            isRec(v.sinkCustody.execution) &&
+            isRec(v.sinkCustody.execution.message)))
       )
     }
     case 'oob_custody': {

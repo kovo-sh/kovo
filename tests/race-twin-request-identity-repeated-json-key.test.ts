@@ -11,14 +11,13 @@ import {
   raceArmRequestIdentity,
   raceReadbackTargetIdentity,
 } from '../src/server/verify/inline/race-twin-request-identity.ts'
-import { TranscriptStore } from '../src/server/verify-claims.ts'
+import { raceTranscriptRecorder, type RaceTranscriptRecorder } from './helpers/race-transcript.ts'
 
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')
 
-function record(t: TranscriptStore, body: string): string {
+function record(t: RaceTranscriptRecorder, body: string): string {
   const text = '{}'
   return t.record({
-    op: 'http',
     startedAt: 1,
     durationMs: 1,
     request: {
@@ -44,13 +43,13 @@ function record(t: TranscriptStore, body: string): string {
 }
 
 const identityOf = (body: string, freshToken: string | null = null) => {
-  const t = new TranscriptStore()
+  const t = raceTranscriptRecorder()
   return raceArmRequestIdentity(t, record(t, body), freshToken)
 }
 
 describe('race twin request identity: repeated JSON key and lossy numerals', () => {
   it('a body that repeats a JSON key has no request identity (arm and readback fail closed)', () => {
-    const t = new TranscriptStore()
+    const t = raceTranscriptRecorder()
     const id = record(t, '{"qty":900,"qty":1}')
     assert.equal(raceArmRequestIdentity(t, id, null), null)
     assert.equal(raceReadbackTargetIdentity(t, id, null), null)

@@ -65,6 +65,7 @@ const postMessage = (
   data,
   receivedAt: at,
   target,
+  receiver: { kind: 'unbound' },
 })
 
 const navigation = (url: string, at: number, redirectFollowUp: boolean, status = 200) => {

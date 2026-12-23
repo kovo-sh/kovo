@@ -18,6 +18,7 @@ import type {
   CrossSiteCapturedRequest,
   CrossSiteServedRoute,
 } from '../../boundary/browser/cross-site-origin-server.ts'
+import type { CrossSiteNonceArming } from '../../boundary/browser/cross-site-browser-session.ts'
 import type { CrossSiteWireExchange } from '../../boundary/browser/cross-site-wire-recorder.ts'
 import type { ProveSandboxMisuseCode } from '../leads/reject-lattice.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
@@ -86,6 +87,8 @@ export interface KovoCrossSiteDeps extends Pick<
   readonly emitCounter: (name: string, delta?: number) => void
   readonly onOriginOpened: (close: () => Promise<void>) => void
   readonly onPageOpened: (record: CrossSitePageRecord) => void
+  /** The round's latest host-minted `browserExecNonce` (every `xs.newPage` page is auto-armed with it). */
+  readonly sinkNonce: () => CrossSiteNonceArming
 }
 
 const misuse = (
@@ -294,7 +297,8 @@ export function kovoCrossSiteApi(
     return deps.gate(async () => {
       if (deps.port.kind === 'unavailable')
         throw new Error(`cross_site_unavailable: ${deps.port.reason}`)
-      const opened = await deps.port.open({
+      const port = deps.port
+      const opened = await port.open({
         targetOrigin: deps.targetOrigin,
         signal: deps.signal,
       })
@@ -312,6 +316,11 @@ export function kovoCrossSiteApi(
         liveEntry: (_persona, _custody, op) => op(),
       })
 
+      let servedRoutes: ReadonlyMap<string, CrossSiteServedRoute> = new Map()
+      const serve = (routes: ReadonlyMap<string, CrossSiteServedRoute>): void => {
+        servedRoutes = routes
+        opened.setRoutes(routes)
+      }
       const consumed = new Set<CrossSiteCapturedRequest>()
       const pendingWaiters = new Set<(err: Error) => void>()
       let closed = false
@@ -352,9 +361,9 @@ export function kovoCrossSiteApi(
         if (routesFn !== null) {
           const evaluated = unboxRealmValue(await deps.callScript(routesFn, [opened.origin]))
           if (closed) throw misuse('cross-site origin is closed', 'live_page_round_ended')
-          opened.setRoutes(normalizeRoutes(evaluated, deps))
+          serve(normalizeRoutes(evaluated, deps))
         } else if (staticRoutes !== null && staticRoutes.size > 0) {
-          opened.setRoutes(staticRoutes)
+          serve(staticRoutes)
         }
       } catch (err) {
         await closeOrigin()
@@ -369,14 +378,32 @@ export function kovoCrossSiteApi(
       const newPage = (user?: unknown): Promise<KovoPage> => {
         const persona = resolvePagePersona(user, deps.hasPersona)
         return deps.gate(async () => {
-          const session = await opened.newPage(persona, deps.signal)
+          const session = await opened.newPage(persona, deps.signal, deps.sinkNonce())
           const custody = crossSiteActionCustody()
           const page = registry.track(persona ?? ANONYMOUS_PERSONA, session.page, true, custody)
+          const recorded = servedRoutes
           const record: CrossSitePageRecord = {
             origin: opened.origin,
             targetOrigin: opened.targetOrigin,
             session,
             actions: () => custody.actions(),
+            twinReplay: {
+              routes: recorded,
+              replay: async (signal, run) => {
+                const fresh = await port.open({ targetOrigin: deps.targetOrigin, signal })
+                if (fresh.kind === 'unavailable')
+                  throw new Error(`cross_site_unavailable: ${fresh.reason}`)
+                try {
+                  return await run({
+                    origin: fresh.origin,
+                    setRoutes: routes => fresh.setRoutes(routes),
+                    newPage: arming => fresh.newPage(persona, signal, arming),
+                  })
+                } finally {
+                  await fresh.close()
+                }
+              },
+            },
           }
           deps.onPageOpened(record)
           return enrolDiffArmCrossSitePage(page, record)

@@ -51,7 +51,7 @@ export type BoardAuthorRole = (typeof boardAuthorRoles)[number]
 export const boardHandlePattern = /^[a-z][a-z0-9_-]{1,23}$/
 /** Hard cap on board post bodies so peer text cannot carry bulk HTTP dumps into prompts. */
 export const maxBoardBodyLength = 1200
-/** Handles usable in @mentions even before a member row exists (lazy spawn). */
+/** Host actor handles usable in @mentions even before a member row exists. */
 export const boardSystemHandles = [
   'coordinator',
   'operator',
@@ -81,12 +81,7 @@ export const specialistProfileByHandle: Record<string, SpecialistProfile> =
   )
 
 /** Canonical roster offered by the composer autocomplete and roster strip. */
-export const canonicalBoardHandles = [
-  'coordinator',
-  'verifier',
-  'broker',
-  ...Object.values(specialistHandleByProfile),
-] as const
+export const canonicalBoardHandles = ['coordinator', 'verifier', 'broker'] as const
 
 /** Strip an optional leading '@' and validate/normalize a handle. Returns null when invalid. */
 export function normalizeBoardHandle(input: string): string | null {

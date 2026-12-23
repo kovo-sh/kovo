@@ -1,7 +1,7 @@
 /**
  * Isolated control sessions, grey-box causal proof compiler, and white-box composite-proof fixes suite.
  *
- * Consolidates former per-ticket m2 files (RequestBroker H1/H2 isolated control sessions,
+ * Consolidates former per-ticket m2 files (RequestBroker isolated control sessions,
  * Move 1 host-side causal proof compiler + grey-box precision/recall, and white-box composite-proof
  * and SDK systemic fixes).
  * Each former file lives in its own `describe` block with its original cases and assertions unchanged.
@@ -10,9 +10,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { createServer as createH2Server } from 'node:http2'
-import type { IncomingHttpHeaders as H2IncomingHeaders, ServerHttp2Session, ServerHttp2Stream } from 'node:http2'
-import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
@@ -34,12 +31,11 @@ import { Store } from '../src/server/store.ts'
 import { defaultTerminalOracleRegistry } from '../src/server/terminal-oracle-registry.ts'
 import { hydrateV8OracleInput } from '../src/server/v8-oracle-hydrate.ts'
 import type { HydratableTranscriptIndex } from '../src/server/v8-oracle-hydrate.ts'
-import { withEnv } from './helpers/with-env.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 // Consolidated from tests/m2-control-session-iso.test.ts.
-describe('RequestBroker isolated control sessions (H1/H2)', () => {
+describe('RequestBroker isolated control sessions', () => {
   const targetOrigin = 'https://app.iso-ctrl.example'
   const publicAddr: PublicAddress = { address: '93.184.216.34', family: 4 }
 
@@ -492,105 +488,6 @@ describe('RequestBroker isolated control sessions (H1/H2)', () => {
     assert.equal(mintCalls, 2)
     assert.deepEqual(seenAuth, ['Bearer iso_retry_tok_1_xyz987', 'Bearer iso_retry_tok_2_xyz987'])
     assert.equal(res.wireCredentialProvenance?.source, 'persona_vault')
-  })
-
-  test('RequestBroker.executeHttp2Exchange (H2) isolates control sessions, caches per sessionKey, and preserves persona_vault provenance', async t => {
-    const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
-    t.after(() => env[Symbol.dispose]())
-
-    const sessions = new Set<ServerHttp2Session>()
-    const seenAuth: string[] = []
-    const h2Server = createH2Server()
-    h2Server.on('session', s => {
-      sessions.add(s)
-      s.once('close', () => sessions.delete(s))
-    })
-    h2Server.on('stream', (stream: ServerHttp2Stream, headers: H2IncomingHeaders) => {
-      const auth = typeof headers.authorization === 'string' ? headers.authorization : ''
-      seenAuth.push(auth)
-      stream.respond({ ':status': 200, 'content-type': 'application/json' })
-      stream.end(JSON.stringify({ ok: true, echoed: auth }))
-    })
-    await new Promise<void>(resolve => h2Server.listen(0, '127.0.0.1', resolve))
-    const port = (h2Server.address() as AddressInfo).port
-    t.after(async () => {
-      for (const s of sessions) s.destroy()
-      await new Promise<void>(resolve => h2Server.close(() => resolve()))
-    })
-
-    const h2Origin = `http://127.0.0.1:${port}`
-    const runId = `run-${randomUUID()}`
-    const personas = new Map<string, ResolvedPersona>([
-      ['member_b', {
-        id: 'p-h2',
-        handle: 'member_b',
-        roleLabel: 'Member B',
-        originAllowlist: [h2Origin],
-        authKind: 'bearer',
-        headerName: null,
-        secret: 'h2_shared_token_0011223344',
-        canaryMarkers: [],
-      }],
-    ])
-    const grant = makeGrant(personas, {
-      origin: h2Origin,
-      allowLocalLab: true,
-      canRead: o => o === h2Origin,
-    })
-
-    let mintCalls = 0
-    const broker = new RequestBroker({
-      resolve: async () => [{ address: '127.0.0.1', family: 4 }],
-      mintIsolatedSession: async () => {
-        mintCalls += 1
-        return { headers: { Authorization: `Bearer h2_isolated_token_${mintCalls}_998877` } }
-      },
-    })
-    t.after(() => {
-      broker.disposeRun(runId)
-      broker.closeTransport()
-    })
-
-    // Shared H2 probe uses shared run-wide token.
-    const probeH2 = await broker.executeHttp2Exchange(
-      {
-        hopCustody: 'host_choreography',
-        origin: h2Origin, method: 'GET', pathAndQuery: '/v2/export', persona: 'member_b', sessionGroupRole: 'probe', runId },
-      grant,
-      AbortSignal.timeout(5_000),
-    )
-    assert.equal(probeH2.status, 200)
-    assert.equal(seenAuth[0], 'Bearer h2_shared_token_0011223344')
-    assert.equal(mintCalls, 0)
-
-    // H2 control request receives isolated token, preserves persona_vault provenance, and redacts the secret.
-    const ctrlH2 = await broker.executeHttp2Exchange(
-      {
-        hopCustody: 'host_choreography',
-        origin: h2Origin, method: 'GET', pathAndQuery: '/v2/export', persona: 'member_b', sessionGroupRole: 'control', session: 'h2-ctrl',
-          runId },
-      grant,
-      AbortSignal.timeout(5_000),
-    )
-    assert.equal(ctrlH2.status, 200)
-    assert.equal(seenAuth[1], 'Bearer h2_isolated_token_1_998877')
-    assert.equal(mintCalls, 1)
-    assert.equal(ctrlH2.wireCredentialProvenance?.authenticated, true)
-    assert.equal(ctrlH2.wireCredentialProvenance?.source, 'persona_vault')
-    assert.ok(ctrlH2.wireCredentialProvenance?.vaultHeaderNames.includes('authorization'))
-    assert.ok(!ctrlH2.body.includes('h2_isolated_token_1_998877'))
-
-    // Repeated H2 control request hits cache.
-    await broker.executeHttp2Exchange(
-      {
-        hopCustody: 'host_choreography',
-        origin: h2Origin, method: 'GET', pathAndQuery: '/v2/export', persona: 'member_b', sessionGroupRole: 'control', session: 'h2-ctrl',
-          runId },
-      grant,
-      AbortSignal.timeout(5_000),
-    )
-    assert.equal(mintCalls, 1)
-    assert.equal(seenAuth[2], 'Bearer h2_isolated_token_1_998877')
   })
 })
 

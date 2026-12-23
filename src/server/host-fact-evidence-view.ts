@@ -3,7 +3,7 @@
  *
  * Only host-attested exchanges are sealed into the live view:
  *   - every exchange of an in-process log (this host recorded it through `recordExchange`);
- *   - an exchange of a rebuilt log (`HostFactLog.fromTranscript` / `fromTranscriptStore`) whose SOURCE transcript
+ *   - an exchange of a rebuilt log (`HostFactLog.fromTranscript`) whose SOURCE transcript
  *     entry carries a host signature that verifies under the caller's signing key.
  * Everything else (an unsigned rebuilt record, a signature with no key to check it, a forged signature) stays a
  * value-less `Claimed` box: it can veto, never credit. A rebuilt log's own re-signing never attests.

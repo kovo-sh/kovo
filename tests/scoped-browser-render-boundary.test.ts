@@ -66,6 +66,7 @@ async function attachedAttestor(
   const fake = new FakeCdpBrowserPage(main)
   for (const f of frames) fake.addFrame(f)
   const attestor = createHostExecutionAttestor({
+    now: Date.now,
     expectedOrigin: APP,
     priorNonces: NO_PRIOR_NONCES,
   })

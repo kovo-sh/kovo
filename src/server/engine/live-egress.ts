@@ -95,13 +95,11 @@ import {
   hostCookieCustodyBrokerFields,
 } from './live-egress-cookie-custody.ts'
 import { currentWireSecrets } from '../boundary/transport/broker-exact-wire-view.ts'
-import type { PersonaObjectLedger } from './persona-object-ledger.ts'
 import type { GridPrincipal } from './proxy-grid.ts'
 import type { WireTemplateCatalog } from './wire-template-catalog.ts'
 import { sendEgressDispatch, wsConversationCustody } from './live-egress-dispatch.ts'
 import {
   factActorWitnessOf,
-  ingestV9RedirectIds,
   recordLiveRoleDenialWitness,
   stampLiveEgressExchange,
   type LiveRoleDenialSink,
@@ -204,7 +202,6 @@ export interface V9EgressCtx {
   readonly deadlineMs: RunDeadline
   readonly breaker: OriginBudgetBreaker
   readonly factLog?: HostFactLog
-  readonly personaLedger?: PersonaObjectLedger
   readonly wireCatalog?: WireTemplateCatalog
   readonly hostMintLedger?: HostCanaryMintRecord[]
   readonly nonProbeArms?: Map<string, NonProbeArm>
@@ -667,16 +664,6 @@ function recordV9Exchange(
   if (res.status >= 200 && res.status < 400) {
     const ownerPersona = res.personaHandle ?? req.principalId ?? 'anon',
       ownerRec = e.grant.personas?.get(ownerPersona)
-    ingestV9RedirectIds(e, res, ownerPersona, saved.id)
-    e.personaLedger?.ingestLiveResponse({
-      origin: res.origin,
-      method: res.method,
-      path: res.pathAndQuery,
-      status: res.status,
-      ownerPersona,
-      ...(respJson !== undefined ? { responseJson: respJson } : { bodyText: res.body }),
-      secrets,
-    })
     e.wireCatalog?.record({
       origin: res.origin,
       method: res.method,

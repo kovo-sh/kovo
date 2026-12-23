@@ -13,12 +13,15 @@
  *  - stored writer: `low`, or `anon` whose sealed write carried zero broker credential atoms (never `privileged` /
  *    `undeclared`); the sealed write's request carries the witnessed sink nonce verbatim (`c60-79499b0bb3`);
  *  - load binding: each navigation's host-recorded document load is the sealed arm cited for it (probe: the executing
- *    frame load, twin: the clean-twin load), so the Playwright custody and the sealed arms describe one page visit.
+ *    frame load, twin: the clean-twin load), so the Playwright custody and the sealed arms describe one page visit;
+ *  - cross-origin message (DJ-CBR-1a): the veto-only `messageGate` (`browser-message-parity.ts`) over the host's sealed
+ *    `postMessage` receipts of the probe and its clean twin.
  */
 import type { FactExchange } from '../../fact-graph/types.ts'
 import { pageOfHttpUrl, pageRoute } from '../../support/browser-page-route.ts'
 import { normalizeHttpOrigin } from '../../support/host-exchange-witness.ts'
 import type { EffectRejectCode } from '../effects/effect-module-contract.ts'
+import { messageGate, type SealedMessageDelivery } from './browser-message-parity.ts'
 
 /** One binding call the host's isolated Playwright `exposeBinding` sink recorded. */
 export interface BrowserSinkWitness {
@@ -63,6 +66,8 @@ export type BrowserExecution =
   | { readonly kind: 'stored'; readonly writer: BrowserWriterPrivilege }
   | { readonly kind: 'reflected' }
   | { readonly kind: 'dom' }
+  /** DJ-CBR-1a: the nonce reached the executing frame only as a cross-site `postMessage`'s data. */
+  | { readonly kind: 'cross_origin_message'; readonly message: SealedMessageDelivery }
 
 /** The host's browser sink custody of one probe navigation and its clean twin. */
 export interface BrowserSinkCustody {
@@ -185,7 +190,11 @@ const WRITER_GATE: { readonly [K in BrowserWriterPrivilege]: WriterGate } = {
  * The execution arm's navigation payload and, stored only, the host-declared writer privilege. Only a stored execution
  * cites a sealed write (a reflected / DOM probe is the same principal's navigation, never a stored-write boundary).
  */
-function armGate(c: BrowserSinkCustody, write: SealedSinkWrite | null): BrowserParityFail | null {
+function armGate(
+  c: BrowserSinkCustody,
+  write: SealedSinkWrite | null,
+  origin: string,
+): BrowserParityFail | null {
   const x: BrowserExecution = c.execution
   if (x.kind !== 'stored' && write !== null)
     return miss('causal_spec_malformed', 'execution_write_mismatch')
@@ -194,6 +203,10 @@ function armGate(c: BrowserSinkCustody, write: SealedSinkWrite | null): BrowserP
       return c.probe.carriesNonce ? null : unwitnessed('reflected_navigation_lacks_payload')
     case 'dom':
       return null
+    case 'cross_origin_message': {
+      const veto = messageGate(x.message, c.mint.nonce, origin, c.probe, c.twin)
+      return veto === null ? null : miss(veto.rejectCode, veto.reason)
+    }
     case 'stored':
       if (write === null) return miss('causal_spec_malformed', 'execution_write_mismatch')
       if (c.probe.carriesNonce) return unwitnessed('stored_render_carries_payload')
@@ -237,12 +250,16 @@ export function browserSinkGate(
     best = Math.max(best, witnessStage(w, probe, c.mint.nonce, origin, CHANNEL[tier]))
   const stage = WITNESS_STAGES[best]
   if (stage !== undefined) return unwitnessed(stage)
-  const exec = contextGate(probe, frameLoad) ?? armGate(c, write)
+  const exec = contextGate(probe, frameLoad) ?? armGate(c, write, origin)
   if (exec !== null) return exec
   if (twin.navigationId === probe.navigationId) return uncontrolled('clean_twin_not_independent')
   if (!twin.bindingInstalled) return uncontrolled('clean_twin_binding_absent')
   if (twin.carriesNonce) return uncontrolled('clean_twin_injected')
-  if (twin.bindingInvoked || twin.witnesses.length !== 0) return uncontrolled('clean_twin_fired')
+  // DJ-CBR-1a: a message twin is the host's replay of the embedder with the nonce swapped for an inert mint, so its
+  // binding may fire with that inert token (a rejected call); it never presents the nonce (no witness).
+  const inertCallsAdmitted = c.execution.kind === 'cross_origin_message'
+  if (twin.witnesses.length !== 0 || (twin.bindingInvoked && !inertCallsAdmitted))
+    return uncontrolled('clean_twin_fired')
   // c60-79499b0bb3: the silent Playwright twin is the visit whose document load is the sealed clean-twin arm.
   return twin.frameLoad === twinLoad.exchangeId ? null : uncontrolled('clean_twin_load_unbound')
 }

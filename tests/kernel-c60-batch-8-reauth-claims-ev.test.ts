@@ -2,8 +2,7 @@
 /**
  * C60-BATCH-8 (<1s, $0): `protocol-state-reauth.ts` (`step_up_bypass` / `credential_rotation`) reads arm order, request
  * payloads and response text only through one sealed `EvidenceView` per evaluation (`protocol_state_arms`,
- * `legacy_host_window`, arms + transcript), and `verify-claims.ts` (`TranscriptStore`) mints `seq` through a private
- * host counter.
+ * `legacy_host_window`, arms + transcript).
  *   - Order: stamped arms compare host `[sentOrder, doneOrder]` stamps, so an arm in flight across the probe never
  *     orders (straddle) and a half-stamped pair is unordered; wholly unstamped arms keep the completion-seq fallback.
  *     Veto sets keep every exchange not provably after the probe; the custody window needs a provably first / last arm.
@@ -20,7 +19,6 @@ import {
   evaluateCredentialRotation,
   evaluateProtocolStateOracle,
 } from '../src/server/kernel/oracles/protocol-state.ts'
-import { TranscriptStore } from '../src/server/verify-claims.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_ID = 'r305-c60-batch-8-reauth-straddle-fp'
@@ -169,28 +167,6 @@ describe('C60-BATCH-8 lossless wire decoding (@kernel)', () => {
     const c = twin('c60b8-stamped-clean-twin')
     const raw = JSON.stringify({ email: 'alice@example.test', password: SECRET_OF(c) })
     rejects(patch(c, 'newCredentialLogin', { requestBody: raw }), 'login_twin_mismatch')
-  })
-})
-
-describe('C60-BATCH-8 TranscriptStore host seq custody', () => {
-  it('mints one strictly increasing host seq across exchange records and composite verifications', () => {
-    const store = new TranscriptStore(Buffer.alloc(32, 7))
-    const a = store.record({ op: 'http', startedAt: 1, durationMs: 2 })
-    const comp = store.recordCompositeVerification({
-      chainId: 'chain-1',
-      terminalVulnClass: 'auth_bypass',
-      replayMode: 'one_shot_transcript',
-      hopCount: 1,
-      confirmed: false,
-      verifiedEdgeCount: 0,
-      reason: 'unit',
-      rejectedBy: null,
-      missingEvidence: [],
-      exchangeIds: [a.exchangeId],
-    })
-    const b = store.record({ op: 'http', startedAt: 3, durationMs: 1 })
-    assert.deepEqual([a.seq, comp.seq, b.seq], [1, 2, 3])
-    assert.equal(store.verifySignatures(), true)
   })
 })
 
