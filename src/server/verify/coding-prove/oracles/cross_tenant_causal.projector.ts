@@ -24,6 +24,6 @@ export const projector = defineIdSlotProjector<
   family: 'cross_tenant_causal',
   ids: { probe: { kind: 'one', required: true }, anon: { kind: 'one', required: true } },
   transcript: 'ledger',
-  sdkAliases: { probe: 'probe', anonControl: 'anon' },
+  sdkAliases: { probe: 'probe' },
   settle: settleCausalProofKis,
 })

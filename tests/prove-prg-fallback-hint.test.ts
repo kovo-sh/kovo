@@ -7,10 +7,8 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { redirectCreatedSetupOf } from '../src/server/verify/coding-prove/prove-redirect-create.ts'
-import {
-  missingOwnerCanaryDiagnostic,
-  type ProveCanaryMint,
-} from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
+import { missingOwnerCanaryDiagnostic } from '../src/server/verify/coding-prove/prove-missing-owner-diagnostic.ts'
+import { type ProveCanaryMint } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
 
 const mint = { handle: 'h1', plaintext: 'kovo_tc_1' }
 const seed: ProveCanaryMint[] = [{ ...mint, kind: 'victimCanary' }]

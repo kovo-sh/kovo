@@ -12,6 +12,7 @@ export const AGENT_EXIT_CODES = Object.freeze(
     inconclusive: 7,
     usage: 8,
     interrupted: 9,
+    lab_file_needed: 10,
   }),
 )
 

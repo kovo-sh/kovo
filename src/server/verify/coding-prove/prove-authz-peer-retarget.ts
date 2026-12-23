@@ -38,7 +38,7 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from './prove-round-state.ts'
-import type { ProveCanaryMint } from './prove-tenant-choreography.ts'
+import type { ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts'
 import { armPlannedAnonReplay } from './prove-neg-control-planner.ts'
 
 /**

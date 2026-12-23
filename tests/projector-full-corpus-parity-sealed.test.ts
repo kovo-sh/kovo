@@ -10,24 +10,24 @@
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
-import type {
-  AppStatedLimitsInput,
-  FlowCanaryFact,
-  FlowCanaryInput,
-  FlowCanaryMint,
+import {
+  evaluateBrowserClickjacking,
+  evaluateBrowserCsrf,
+  evaluateBrowserSso,
+  evaluateFileBoundaryOracle,
+  evaluateProtocolStateOracle,
+  evaluateTimingDose,
+  type AppStatedLimitsInput,
+  type FlowCanaryFact,
+  type FlowCanaryInput,
+  type FlowCanaryMint,
 } from '../src/server/kernel/index.ts'
-import { evaluateBrowserClickjacking } from '../src/server/kernel/oracles/browser-clickjacking.ts'
-import { evaluateBrowserCsrf } from '../src/server/kernel/oracles/browser-csrf.ts'
-import { evaluateBrowserSso } from '../src/server/kernel/oracles/browser-sso.ts'
 import {
   attestFileBoundaryDirSnapshot,
   attestFileBoundarySentinel,
-  evaluateFileBoundaryOracle,
   type FileBoundaryInput,
 } from '../src/server/kernel/oracles/file-boundary.ts'
-import { evaluateProtocolStateOracle } from '../src/server/kernel/oracles/protocol-state.ts'
 import { createHostVerifiedExchangeWitness } from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
-import { evaluateTimingDose } from '../src/server/kernel/oracles/timing-dose.ts'
 import { sealWitnessedWireExchange } from '../src/server/kernel/wire-leaves.ts'
 import {
   assertBothSides,
@@ -139,6 +139,9 @@ function hydrateFlowCanary(p: Pin): FlowCanaryInput {
           : {}),
       } as FlowCanaryFact
     }),
+    ...(Array.isArray(input.probeIdentifiers)
+      ? { probeIdentifiers: input.probeIdentifiers as readonly string[] }
+      : {}),
   }
 }
 

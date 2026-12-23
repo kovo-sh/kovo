@@ -1,5 +1,5 @@
 /**
- * Live `OpenGoal` settlement brokers (`layer: verify`; host sends only, the untouched kernel re-judges every transcript
+ * Live `HostGoal` settlement brokers (`layer: verify`; host sends only, the untouched kernel re-judges every transcript
  * through the caller's `rejudge`). A broker that re-sends the round's ONE tagged probe does so at most once per round
  * (one round-scoped guard shared by all of them, so the tactic loop's termination stays structural): probe1 stays in the round ledger untagged
  * (an earlier write the kernel still sees, e.g. as an `otherWrites` intruder of any window it lands in) and probe2 rides
@@ -7,9 +7,9 @@
  * the third-tenant peer control, the post-control re-read) is sent exactly as for a script probe hop, in strict host
  * order before probe2. The settlement's own readback broker then reads after it.
  *
- *   - `freshRebracket` (`NeedFreshRebracket`, a canary-less write's `control_first_anon_missing`): a tenancy `write`
- *     round whose tagged probe is a served (2xx) state-changing write carrying ONE host delta mint, with an owner read
- *     anchor and no in-round owner canary setup. The fresh bracket is `anchor2` (the owner's latest `beforeRead`
+ *   - `freshRebracket` (`NeedFreshRebracket`, a canary-less write's `control_first_anon_missing` or a kernel order /
+ *     intruder UNSAT, whichever oracle the round declared): a round whose tagged probe is a served (2xx) write
+ *     operation carrying ONE host delta mint, with an owner read anchor and no in-round owner canary setup. The fresh bracket is `anchor2` (the owner's latest `beforeRead`
  *     re-sent as the round's ONE `beforeRead`, so the claim's baseline reads the state probe1 left) -> the
  *     CONTROL_FIRST controls -> `post_control_reread` -> probe2 -> the settlement's `afterRead`. probe2 carries a FRESH
  *     delta mint in place of probe1's (a re-sent write of an already-written value witnesses no transition, so a
@@ -35,11 +35,12 @@
  */
 import { isReplaySafeReadMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
-import type { OpenGoal, SettlementBrokers, TacticDischarge } from './opengoal-tactic-engine.ts'
-import {
-  armForeignTenantPeerControl,
-  type ForeignPeerReplayPort,
-} from './prove-causal-arm-broker.ts'
+import type {
+  HostGoal,
+  SettlementBrokers,
+  TacticDischarge,
+  TacticRefusalCode,
+} from './opengoal-tactic-engine.ts'
 import { probeDeltaMint } from './prove-causal-authz-settlement.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
@@ -55,7 +56,7 @@ import {
   brokerUnauthPrivateWitness,
   type MissingAuthWitnessPorts,
 } from './prove-missing-auth-witness.ts'
-import { recordedProbeIntentOf } from './prove-universal-intent.ts'
+import { recordedProbeModeOf } from './prove-universal-intent.ts'
 import { ProveHttpBodyError } from './prove-http-body.ts'
 import { replayProveWireBody, retagRecordedExchange } from './prove-wire-body.ts'
 import {
@@ -69,6 +70,10 @@ import {
   liveTenantOf,
   ownerReadAnchorOf,
 } from './support/prove-armer-helpers.ts'
+import {
+  armForeignTenantPeerControl,
+  type ForeignPeerReplayPort,
+} from './tactics/third-tenant-control.tactic.ts'
 
 /** The host seams the brokers send through (production: {@link liveSettlementBrokerPorts}). */
 export interface SettlementBrokerPorts {
@@ -119,7 +124,10 @@ export function liveSettlementBrokerPorts(
 const RESENT = new WeakSet<RoundState>()
 
 const COUNTER = 'coding_prove.opengoal.broker'
-const unavailable = (reason: string): TacticDischarge => ({ kind: 'unavailable', reason })
+const unavailable = (reason: TacticRefusalCode): TacticDischarge => ({
+  kind: 'unavailable',
+  reason,
+})
 
 /** The round's ONE `probe`-tagged exchange (none or several: `null`, the settlement names that miss itself). */
 function taggedProbeOf(state: RoundState): RecordedProveExchange | null {
@@ -165,11 +173,11 @@ async function hostSends(
   steps: (
     send: (persona: string, req: ProveHttpRequest) => Promise<RecordedProveExchange>,
     untagged: (ex: RecordedProveExchange) => void,
-  ) => Promise<string | null>,
+  ) => Promise<TacticRefusalCode | null>,
 ): Promise<TacticDischarge> {
   const undo: (() => void)[] = []
   const prior = new Set(state.exchanges)
-  const restore = (reason: string): TacticDischarge => {
+  const restore = (reason: TacticRefusalCode): TacticDischarge => {
     for (const ex of [...state.exchanges])
       if (!prior.has(ex) && ex.roleTag !== undefined) untag(state, ex)
     for (const u of undo.reverse()) u()
@@ -204,9 +212,9 @@ const rawRequestOf = (ex: RecordedProveExchange) => ({
 /** A write probe carrying one host delta mint, as the next bracket re-sends it with a fresh one. */
 type FreshMintSwap =
   | { readonly kind: 'swapped'; readonly request: ProveHttpRequest }
-  | { readonly kind: 'refused'; readonly reason: string }
+  | { readonly kind: 'refused'; readonly reason: TacticRefusalCode }
 
-const swapRefused = (reason: string): FreshMintSwap => ({ kind: 'refused', reason })
+const swapRefused = (reason: TacticRefusalCode): FreshMintSwap => ({ kind: 'refused', reason })
 
 /** `probe` with its one delta mint replaced by a fresh one (`mintDelta`, drawn only once the old one is located). */
 function withFreshMint(
@@ -267,15 +275,16 @@ function withFreshWireMint(
 
 /** The fresh-bracket broker (module doc). */
 function freshRebracketOf(state: RoundState, ports: SettlementBrokerPorts) {
-  return async (_goal: OpenGoal): Promise<TacticDischarge> => {
+  return async (_goal: HostGoal): Promise<TacticDischarge> => {
     if (RESENT.has(state)) return unavailable('probe_already_resent')
     const probe = taggedProbeOf(state)
-    const intent = probe === null ? state.settlementIntent : recordedProbeIntentOf(state, probe)
-    const declaredOther =
-      intent.kind !== 'universal' && (intent.kind !== 'tenancy' || intent.mode !== 'write')
-    if (state.explore || declaredOther) return unavailable('not_tenancy_write_round')
     if (probe === null) return unavailable('probe_unbound')
-    if (!isStateChangingMethod(probe.method) || !isHttp2xx(probe.status))
+    const { settlementIntent: intent } = state
+    const operation = recordedProbeModeOf(probe)
+    // The operation, not the oracle, decides: a destructive write took the object, so no second bracket can hold it.
+    if (operation === 'delete' || (intent.kind === 'tenancy' && intent.mode === 'delete'))
+      return unavailable('delete_never_resent')
+    if (operation === 'read' || !isStateChangingMethod(probe.method) || !isHttp2xx(probe.status))
       return unavailable('probe_not_served_write')
     const anchor = ownerReadAnchorOf(state.exchanges, probe.actorPersona)
     if (anchor.kind === 'none') return unavailable(`owner_anchor_${anchor.reason}`)
@@ -309,7 +318,7 @@ function roleDominanceWitnessOf(
   ports: SettlementBrokerPorts,
   before: ReadonlySet<string> | null,
 ) {
-  return async (_goal: OpenGoal): Promise<TacticDischarge> => {
+  return async (_goal: HostGoal): Promise<TacticDischarge> => {
     if (RESENT.has(state)) return unavailable('probe_already_resent')
     const probe = taggedProbeOf(state)
     if (probe === null) return unavailable('probe_unbound')
@@ -327,7 +336,7 @@ function roleDominanceWitnessOf(
 
 /** The third-tenant control broker (module doc). */
 function thirdTenantControlOf(state: RoundState, ports: SettlementBrokerPorts) {
-  return async (_goal: OpenGoal): Promise<TacticDischarge> => {
+  return async (_goal: HostGoal): Promise<TacticDischarge> => {
     const probe = taggedProbeOf(state)
     if (probe === null) return unavailable('probe_unbound')
     const anchor = ownerReadAnchorOf(state.exchanges, probe.actorPersona)
@@ -353,7 +362,7 @@ function thirdTenantControlOf(state: RoundState, ports: SettlementBrokerPorts) {
 
 /** The anonymous control broker (module doc). */
 function anonControlOf(state: RoundState, ports: SettlementBrokerPorts) {
-  return async (_goal: OpenGoal): Promise<TacticDischarge> => {
+  return async (_goal: HostGoal): Promise<TacticDischarge> => {
     const probe = taggedProbeOf(state)
     if (probe === null) return unavailable('probe_unbound')
     const control = await ports.anonControl(probe)
@@ -365,7 +374,7 @@ function anonControlOf(state: RoundState, ports: SettlementBrokerPorts) {
 
 /** The second metamorphic pair broker (module doc). */
 function secondMetamorphicPairOf(state: RoundState, ports: SettlementBrokerPorts) {
-  return async (_goal: OpenGoal): Promise<TacticDischarge> => {
+  return async (_goal: HostGoal): Promise<TacticDischarge> => {
     if (RESENT.has(state)) return unavailable('probe_already_resent')
     const probe = taggedProbeOf(state)
     if (probe === null) return unavailable('probe_unbound')
@@ -391,7 +400,7 @@ function secondMetamorphicPairOf(state: RoundState, ports: SettlementBrokerPorts
 
 /** The fresh persistence read broker (module doc). */
 function freshPersistenceReadOf(state: RoundState, ports: SettlementBrokerPorts) {
-  return async (_goal: OpenGoal): Promise<TacticDischarge> => {
+  return async (_goal: HostGoal): Promise<TacticDischarge> => {
     const probe = taggedProbeOf(state)
     if (probe === null) return unavailable('probe_unbound')
     if (!isStateChangingMethod(probe.method) || !isHttp2xx(probe.status))
@@ -415,9 +424,9 @@ function missingAuthWitnessOf(
   state: RoundState,
   ports: SettlementBrokerPorts,
   tactic: 'NeedUnauthPrivateWitness' | 'NeedSiblingGuardWitness',
-  broker: (probe: RecordedProveExchange) => Promise<string | null>,
+  broker: (probe: RecordedProveExchange) => Promise<TacticRefusalCode | null>,
 ) {
-  return async (_goal: OpenGoal): Promise<TacticDischarge> => {
+  return async (_goal: HostGoal): Promise<TacticDischarge> => {
     const probe = taggedProbeOf(state)
     if (probe === null) return unavailable('probe_unbound')
     return hostSends(state, ports, tactic, () => broker(probe))

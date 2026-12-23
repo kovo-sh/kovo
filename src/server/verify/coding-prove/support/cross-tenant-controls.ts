@@ -1,33 +1,27 @@
 /**
- * Canary-less custody W0b: the cross-tenant negative-control planner (`layer: verify`). One host producer plans the
- * controls every cross-tenant causal write claim cites (the typed 128-bit delta and K6's small-domain transition alike),
- * and the same-operation outsider denial a no-mint read baseline needs; the kernel judges every control it is handed.
- *  - anonymous: the host's CONTROL_FIRST `role: 'anon'` replay of the probe's route after the anchor and before the
- *    probe, else the first anonymous replay after it (`anonControlOf`);
- *  - third tenant: `armThirdTenantDenialControl` (recorded after the anchor, or replayed once), armed LAST because it
- *    may send one replay, and only after every side-effect-free control held;
- *  - CC-R4 Item 3 `canonical_op_denied`: a small-domain claim cites the denied peer's capability twin
- *    (`thirdTenantControlOf`): that peer's latest served same operation on another object before the anchor, else the
- *    bare `peer_denied` (2T-1 / 2T-2 stay on the kernel's Bedrock hold, `CC-K3-2T-HOLD: a`);
+ * The controls a cross-tenant causal write claim cites (`layer: verify`; the kernel judges every control it is handed).
+ *  - anonymous: the host's CONTROL_FIRST `role: 'anon'` replay between the anchor and the probe, else the first after it
+ *    (`anonControlOf`);
+ *  - third tenant: `armThirdTenantDenialControl`, armed LAST because it may send one replay; a small-domain claim cites the
+ *    denied peer's capability twin when one was served before the anchor (`thirdTenantControlOf`);
  *  - refused replays: every `4xx`-refused control replay of the probe's route is no intruding write;
- *  - Gap 2A W0a2 (H2): a pre-probe (CONTROL_FIRST) control is cited only beside the owner's post-control re-read
- *    (`postControlReReadMiss`); every planned claim counts its control order.
+ *  - a pre-probe control is cited only beside the owner's post-control re-read (`postControlReReadMiss`).
  * Every miss is an explicit `unarmed` reason (counted by the caller); the host never judges a status as a verdict.
  */
-import { isNamedTenant, norm } from '../inline/live-tenancy-baseline-helpers.ts'
-import { armThirdTenantDenialControl } from './auto-armer/families/auth-and-controls.ts'
-import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
+import { isNamedTenant, norm } from '../../inline/live-tenancy-baseline-helpers.ts'
+import { armThirdTenantDenialControl } from '../auto-armer/families/auth-and-controls.ts'
+import { ANONYMOUS_PERSONA } from '../persona-aliases.ts'
 import {
   isControlFirstControlOf,
   type ForeignPeerControlOutcome,
-} from './prove-causal-arm-broker.ts'
-import { postControlReReadMiss } from './prove-causal-small-domain-producer.ts'
-import type { ProveHostCore } from './prove-host-core.ts'
-import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { isHttp2xx, isTenantAttributedActor, requestTargetsOf } from './prove-request-targets.ts'
-import type { RoundState } from './prove-round-state.ts'
-import { proveOperationKeyOf } from './prove-tenant-choreography.ts'
-import type { PersonaTenancy } from '../../kernel/causal/neg-control.ts'
+} from '../tactics/third-tenant-control.tactic.ts'
+import { postControlReReadMiss } from '../prove-causal-small-domain-producer.ts'
+import type { ProveHostCore } from '../prove-host-core.ts'
+import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
+import { isHttp2xx, isTenantAttributedActor, requestTargetsOf } from '../prove-request-targets.ts'
+import type { RoundState } from '../prove-round-state.ts'
+import { proveOperationKeyOf } from './prove-exchange-custody-leaves.ts'
+import type { PersonaTenancy } from '../../../kernel/causal/neg-control.ts'
 
 /** The exchanges a cross-tenant write claim's controls are planned against: the anchor, the owner baseline, the probe. */
 export interface ControlClaim {

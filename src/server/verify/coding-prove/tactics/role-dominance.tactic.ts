@@ -1,214 +1,70 @@
 /**
- * C93 M4 unified RBAC causal-arm broker (`layer: verify`; selection + host-brokered liveness reads only, the untouched
- * kernel re-derives every invariant from the transcript it is handed).
+ * RBAC role-dominance witness (`layer: verify`; selection + host-brokered liveness reads only, the untouched kernel re-derives
+ * every invariant from the transcript it is handed).
  *
- * {@link completeRbacCausalArms} resolves the probe's live dynamic role premise from the run's role-denial ledger; when
- * no ledger tier binds a WRITE probe, the KU-2 `wire_role_dominance` arms are proposed from the round's own complete
- * transcript (`resolveRoundWireRoleDominance`, zero sends) before any brokered send. Otherwise it completes the liveness
- * arms the resolver reports missing, whichever liveness sub-reason fired:
- *   1. `missing_member_active_exchange` / `missing_actor_subject`: ONE host-brokered `memberAlive` read of the ledger's
- *      attested alive target as the probe persona (`probeMemberAlive`; a prove-lane persona with no anchored read of its
- *      own reads another same-origin principal's observed target, judged by the kernel's `differentialSelfIdentity`),
- *      then re-resolve;
- *   2. still unresolved on a markup alive answer: the custody-anchored 3-read SSR triad (`ensureMarkupAliveTriad`): the
- *      same page read once by an outranking same-tenant persona (the differential peer) and once more by the probe
- *      persona (the stable twin), then re-resolve.
- * Still unresolved beside an unpaired same-actor denial on the probe's parent collection read, ONE replay of that exact
- * read as an outranking same-tenant owner (`replayCollectionGateOwner`) arms the next round's `collection_read_gate`.
- * {@link brokerPreProbeRoleRestriction} sends a delete probe's role-restriction witness before the probe itself; a
- * non-delete write's `write_field_mask` arms (Track D2) live in `prove-rbac-field-mask-arms.ts`.
- * {@link selectPrivilegedControl} names the round's privileged control arm (bound slot, else the latest exchange the
- * kernel's K3 `verifyPrivilegedControl` admits). Custody invariant: the broker-jar session secrets a response hands the
- * client — `Set-Cookie` values, the anti-forgery
- * token the broker's own extractor harvests (`extractCsrfFromBody`, response CSRF headers) and every same-form hidden
- * input (the jar's form-companion secret slots) — never anchor an actor's identity: they are dropped from each
- * witness's member custody before the resolver (and the kernel premise it builds) sees it, so a per-session-stable
- * CSRF token can never stand in for the user's custody identity.
+ * {@link completeRbacCausalArms} resolves the probe's live role premise from the run's role-denial ledger, in order: the
+ * resolver itself; a write round's own `wire_role_dominance` arms (zero sends); a `write_field_mask`; one soft-denial
+ * corroboration read; one replayed dominance pair; one `memberAlive` read, then the markup triad. A premise still unresolved
+ * arms the NEXT round's pre-probe, parent-collection and collection-gate witnesses, never this one.
+ * {@link brokerPreProbeRoleRestriction} sends a delete probe's role-restriction witness before the probe itself.
+ *
+ * Custody invariant: a broker-jar session secret a response hands the client (`Set-Cookie`, anti-forgery token, hidden form
+ * input: `sessionSecretValuesOf`) never anchors an actor's identity. It is dropped from each witness's member custody before
+ * the resolver and the kernel premise it builds see it.
  */
-import { assertNever } from '../../../shared/run-status.ts'
-import { CSRF_RESPONSE_HEADER_NAMES, extractCsrfFromBody } from '../../core/http/csrf-extract.ts'
-import {
-  decodeHtmlWireCharRefs,
-  htmlAttributeOf,
-  htmlFormScopes,
-  setCookieEntries,
-} from '../../core/http/html-wire-codec.ts'
-import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
-import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
-import { canonicalLeadOperationKey } from '../../core/url/lead-operation-key.ts'
-import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
-import type { IntraTenantRolePremise } from '../../kernel/index.ts'
-import { sealFactTranscript } from '../../kernel/oracles/tenancy-location-id.ts'
-import { sealedBefore } from '../../kernel/oracles/tenancy-secondary-fk.ts'
-import { buildOracleFactGraph } from '../../kernel/oracles/tenancy-visibility.ts'
-import { buildCapabilityLattice } from '../../kernel/support/capability-lattice.ts'
-import { verifyPrivilegedControl } from '../../kernel/support/rbac-priv-control.ts'
-import { responseLeaves } from '../../kernel/support/response-leaves.ts'
-import { normStr } from '../../kernel/support/tenant-identity.ts'
+import { norm } from '../../inline/live-tenancy-baseline-helpers.ts'
+import { assertNever } from '../../../../shared/run-status.ts'
+import { isReplaySafeReadMethod } from '../../../core/http/method-semantics.ts'
+import type { RecordedRequestExchange } from '../../../core/ports/recorded-exchange.ts'
+import { canonicalLeadOperationKey } from '../../../core/url/lead-operation-key.ts'
+import type { IntraTenantRolePremise } from '../../../kernel/index.ts'
+import { responseLeaves } from '../../../kernel/support/response-leaves.ts'
 import {
   probeEffectRankOf,
   type DynamicPremiseOutcome,
   type DynamicPremiseUnresolvedReason,
   type LiveDynamicDenialWitness,
-} from '../inline/live-dynamic-role-premises.ts'
-import { carrierOf } from '../inline/live-dynamic-soft-denial-proof.ts'
-import type { ProveRoleWitnessPort } from './prove-host-ports.ts'
-import type { RbacAliveProbeFact } from './prove-reject-facts-types.ts'
+} from '../../inline/live-dynamic-role-premises.ts'
+import { carrierOf } from '../../inline/live-dynamic-soft-denial-proof.ts'
+import type { ProveRoleWitnessPort } from '../prove-host-ports.ts'
+import type { RbacAliveProbeFact } from '../prove-reject-facts-types.ts'
 import {
   mergeRbacWitnessTranscript,
   probeMemberAlive,
   resolveProbeLivePremise,
   resolveRoundWireRoleDominance,
   type RbacMemberAlivePort,
-} from './prove-rbac-cutover-wiring.ts'
+} from '../prove-rbac-cutover-wiring.ts'
 import {
   fieldMaskReadbackOf,
   resolveRoundFieldMask,
   type RbacReadbackArms,
-} from './prove-rbac-field-mask-arms.ts'
-import { ledgerWitnessesOf, settlementPersonaOrder } from './prove-rbac-premise-query.ts'
-import type { TypedPersonaPrivilege } from '../../core/auth/persona-rank.ts'
-import { ensureMarkupAliveTriad, sendWithinBudget } from './prove-rbac-witness-plumbing.ts'
+} from '../prove-rbac-field-mask-arms.ts'
+import { ledgerWitnessesOf, settlementPersonaOrder } from '../prove-rbac-premise-query.ts'
+import type { TypedPersonaPrivilege } from '../../../core/auth/persona-rank.ts'
+import { ensureMarkupAliveTriad, sendWithinBudget } from '../prove-rbac-witness-plumbing.ts'
 import {
   collectionGateReplayLabel,
   replayCollectionGateOwner,
-} from './prove-rbac-collection-gate-replay.ts'
+} from '../prove-rbac-collection-gate-replay.ts'
 import {
   brokerPreProbeParentWitness,
   ensureParentCollectionWitness,
   ensurePreProbeRoleWitness,
-} from './auto-armer/families/rbac.ts'
+} from '../auto-armer/families/rbac.ts'
 import {
   brokerDominancePair,
   dominancePairLabel,
   dominancePairScopeOf,
-} from './prove-rbac-dominance-pair.ts'
-import { dominanceReplayPeersOf } from './prove-rbac-replay-peers.ts'
-import { toRbacExchange } from './prove-exchange-views.ts'
-import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { proveOperationKeyOf } from './prove-tenant-choreography.ts'
+} from '../prove-rbac-dominance-pair.ts'
+import { dominanceReplayPeersOf } from '../prove-rbac-replay-peers.ts'
+import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
+import { sessionSecretValuesOf } from '../support/prove-exchange-custody-leaves.ts'
 
 /** Configured persona metadata the RBAC settlement reads (ids, tenants, declared roles; never credentials). */
 export interface ProveRbacPersona extends TypedPersonaPrivilege {
   readonly id: string
   readonly tenant: string | null
-}
-
-/** A `control` arm the round's own persona order shows is no privileged control of the probe (the arms are swapped). */
-export interface MisorderedControl<E> {
-  readonly control: E
-  readonly fault: 'same_persona' | 'outranked_by_probe'
-}
-
-type Outranks = (persona: string, than: string, tenant: string | null) => boolean
-
-/**
- * Why `control` cannot be the probe's privileged control: the probe's own persona sent it, or the order ranks the probe
- * above it. An order that ranks neither side is no fault: the broker may still mint the pair and the kernel judges it.
- */
-function controlFaultOf(
-  control: RecordedProveExchange,
-  probe: RecordedProveExchange,
-  outranks: Outranks,
-): MisorderedControl<never>['fault'] | null {
-  if (norm(control.actorPersona) === norm(probe.actorPersona)) return 'same_persona'
-  return outranks(probe.actorPersona, control.actorPersona, probe.actorTenant)
-    ? 'outranked_by_probe'
-    : null
-}
-
-/**
- * The round's first `control` arm when every one is misordered and no `privilegedControl` slot is bound, else `null`.
- * Tenant-wide only: a `resource_scoped_rbac` control is an equal-rank peer and never reads this order.
- */
-export function misorderedControlOf<E extends RecordedProveExchange>(
-  exchanges: readonly E[],
-  probe: E,
-  outranks: Outranks,
-): MisorderedControl<E> | null {
-  if (exchanges.some(e => e.roleTag === 'privilegedControl')) return null
-  const faults = exchanges
-    .filter(e => e.roleTag === 'control')
-    .map(control => ({ control, fault: controlFaultOf(control, probe, outranks) }))
-  const [first] = faults
-  if (!first || first.fault === null || faults.some(f => f.fault === null)) return null
-  return { control: first.control, fault: first.fault }
-}
-
-/** The misordered `control` arm as raw round facts plus the arm order that settles it (advisory text only). */
-export function misorderedControlHint(
-  m: MisorderedControl<RecordedProveExchange>,
-  probe: RecordedProveExchange,
-): string {
-  const why =
-    m.fault === 'same_persona'
-      ? 'control and probe were sent by the same persona'
-      : "the recorded role order ranks the probe's persona above the control's (the arms are inverted)"
-  return (
-    `control_fault=${m.fault} control=${m.control.actorPersona}@${m.control.exchangeId} ` +
-    `probe=${probe.actorPersona}@${probe.exchangeId}: ${why}; send control as the higher-role same-tenant persona ` +
-    'and probe as the lower-role persona, both on the same operation, control first'
-  )
-}
-
-/**
- * The privileged control: the bound `privilegedControl` slot (it always wins over a `control` tag, wherever either
- * sits), else the first `control` slot that is not misordered ({@link misorderedControlOf}), else the LATEST other exchange of the round the kernel's own K3 verifier
- * ({@link verifyPrivilegedControl}) admits over the round's sealed fact graph: a distinct same-tenant principal the
- * declared role order ranks above the probe's (`outranks`), on the probe's own protocol operation and path (never an
- * outranking persona's unrelated setup call), sealed strictly before the probe (and the tagged `beforeRead`), not
- * refuted by the pre-probe capability lattice, and committed: a host-ok `2xx`, or a same-origin `302` / `303` PRG whose
- * fresh control canary the `beforeRead` serves. No host status range picks it. None admitted = no inferred control
- * (`missing_privileged_control`, resuppliable); the kernel re-verifies the chosen one under its premise's required role.
- */
-export function selectPrivilegedControl<E extends RecordedProveExchange>(
-  exchanges: readonly E[],
-  probe: E,
-  outranks: Outranks,
-): E | undefined {
-  const slot =
-    exchanges.find(e => e.roleTag === 'privilegedControl') ??
-    exchanges.find(e => e.roleTag === 'control' && controlFaultOf(e, probe, outranks) === null)
-  if (slot) return slot
-  const kernelOf = new Map(exchanges.map(e => [e.exchangeId, toRbacExchange(e)] as const))
-  const graph = buildOracleFactGraph([...kernelOf.values()])
-  const probeK = kernelOf.get(probe.exchangeId)
-  const pf = probeK && graph.exchangesById.get(oracleFactId(probeK))
-  // An integrity-failed or unsequenced round seals no control (the kernel refuses its transcript as a whole).
-  if (!graph.integrity.ok || !probeK || !pf) return undefined
-  const view = sealFactTranscript(graph.exchanges)
-  const beforeRead = exchanges.find(e => e.roleTag === 'beforeRead')
-  const operation = proveOperationKeyOf(probe)
-  const scope = {
-    view,
-    graph,
-    // The pre-probe prefix of the seq-sorted graph, the lattice the kernel's own role order reads.
-    lattice: buildCapabilityLattice(graph.exchanges.slice(0, graph.exchanges.indexOf(pf))),
-    pf,
-    probe: probeK,
-    tenant: normStr(probe.actorTenant),
-    // Inferred controls are same-tenant same-target arms only: a peer analog or disposable twin is a tagged slot.
-    allowPeerOrgDelete: false,
-    allowTwin: false,
-    peerAnalog: () => false,
-    disposableTwin: () => null,
-    targetHint: null,
-    windowBefore: beforeRead && kernelOf.get(beforeRead.exchangeId),
-    beforeRead: beforeRead && kernelOf.get(beforeRead.exchangeId),
-    before: (a: string, b: string) => sealedBefore(view, a, b),
-  }
-  return exchanges.findLast(e => {
-    const priv = kernelOf.get(e.exchangeId)
-    return (
-      e.exchangeId !== probe.exchangeId &&
-      verifyPrivilegedControl({
-        ...scope,
-        priv,
-        atLeast: () => outranks(e.actorPersona, probe.actorPersona, probe.actorTenant),
-        sameTarget: () => e.path === probe.path && proveOperationKeyOf(e) === operation,
-      }).kind === 'ok'
-    )
-  })
 }
 
 /** The run-scoped inputs the broker reads (a subset of the RBAC settlement deps). */
@@ -268,54 +124,12 @@ function aliveProbeFactOf(alive: Awaited<ReturnType<typeof probeMemberAlive>>): 
 /** The resolver's liveness sub-reasons (no post-denial alive read, or an alive read that anchors no actor subject). */
 const isLivenessMiss = (r: DynamicPremiseUnresolvedReason | null): boolean =>
   r === 'missing_member_active_exchange' || r === 'missing_actor_subject'
+
 const LIVE_DENIAL_WITNESS_RECORDED = 'coding_prove.rbac.live_denial_witness_recorded'
+
 const PRE_PROBE_WITNESS = 'coding_prove.rbac.pre_probe_witness'
+
 const MARKUP_TRIAD = 'coding_prove.rbac.markup_alive_triad'
-
-const norm = (s: string | null | undefined): string => (s ?? '').trim().toLowerCase()
-
-type SecretCarrier = {
-  readonly responseHeaders?: Readonly<Record<string, string>> | undefined
-  readonly responseBody?: string | undefined
-  readonly setCookies?: readonly string[] | undefined
-}
-
-/** Every value a response hands the client as a broker-jar session secret (normalized like custody anchors). */
-export function sessionSecretValuesOf(responses: Iterable<SecretCarrier>): ReadonlySet<string> {
-  const out = new Set<string>()
-  const add = (v: string | undefined): void => {
-    const n = norm(v)
-    if (n) out.add(n)
-  }
-  for (const r of responses) {
-    const headers = Object.entries(r.responseHeaders ?? {})
-    const cookieLines = [
-      ...(r.setCookies ?? []),
-      ...headers.filter(([k]) => k.toLowerCase() === 'set-cookie').map(([, v]) => v),
-    ]
-    for (const line of cookieLines)
-      for (const entry of setCookieEntries(line))
-        for (const reading of [entry.join(','), ...entry]) {
-          const pair = reading.split(';', 1)[0] ?? ''
-          const eq = pair.indexOf('=')
-          const value = eq >= 0 ? pair.slice(eq + 1).trim() : ''
-          const quoted = value.length >= 2 && value.startsWith('"') && value.endsWith('"')
-          add(quoted ? value.slice(1, -1) : value)
-        }
-    for (const [k, v] of headers) if (CSRF_RESPONSE_HEADER_NAMES.includes(k.toLowerCase())) add(v)
-    const body = r.responseBody ?? ''
-    if (!body) continue
-    const type = headers.find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? ''
-    const csrf = extractCsrfFromBody(type, body)
-    add(csrf?.value)
-    add(csrf?.formField?.value)
-    for (const scope of htmlFormScopes(body))
-      for (const t of scope.contents)
-        if (t.kind === 'tag' && t.name === 'input' && norm(htmlAttributeOf(t, 'type')) === 'hidden')
-          add(decodeHtmlWireCharRefs(htmlAttributeOf(t, 'value') ?? ''))
-  }
-  return out
-}
 
 /** Witnesses with every session-secret value dropped from their member custody (unchanged witnesses keep identity). */
 function custodyWithoutSessionSecrets(
@@ -713,8 +527,10 @@ function pathOf(pathAndQuery: string): string {
   const cuts = [pathAndQuery.indexOf('?'), pathAndQuery.indexOf('#')].filter(i => i >= 0)
   return cuts.length === 0 ? pathAndQuery : pathAndQuery.slice(0, Math.min(...cuts))
 }
+
 const opKeyOf = (method: string, pathAndQuery: string): string =>
   canonicalLeadOperationKey(method, pathOf(pathAndQuery))
+
 const setsCookie = (ex: RecordedRequestExchange): boolean =>
   (ex.setCookies?.length ?? 0) > 0 ||
   Object.keys(ex.responseHeaders ?? {}).some(k => k.toLowerCase() === 'set-cookie')

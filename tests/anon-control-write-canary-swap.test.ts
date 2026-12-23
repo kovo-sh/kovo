@@ -15,7 +15,7 @@ import { describe, test } from 'node:test'
 import {
   runIsolatedAnonControl,
   type AnonControlSend,
-} from '../src/server/verify/coding-prove/auto-armer/anon-control.ts'
+} from '../src/server/verify/coding-prove/tactics/anon-control.tactic.ts'
 import type { AnonControlPlan } from '../src/server/verify/coding-prove/prove-arm-plan.ts'
 import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-universe.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'

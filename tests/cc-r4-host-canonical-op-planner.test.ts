@@ -1,5 +1,5 @@
 /**
- * CC-R4 Item 3 (host, Rung-1, <1s, zero LLM): `thirdTenantControlOf` (`prove-cross-tenant-control-planner.ts`) plans a
+ * CC-R4 Item 3 (host, Rung-1, <1s, zero LLM): `thirdTenantControlOf` (`support/cross-tenant-controls.ts`) plans a
  * small-domain claim's third-tenant outsider as `canonical_op_denied` only on the denied peer's own served same
  * operation on another object recorded before the anchor; every other shape keeps the bare `peer_denied` (the kernel
  * already rejects a twin inside the anchor..probe window or after it as an uncited window write). The live loopback
@@ -7,8 +7,8 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import type { ForeignPeerControlOutcome } from '../src/server/verify/coding-prove/prove-causal-arm-broker.ts'
-import { thirdTenantControlOf } from '../src/server/verify/coding-prove/prove-cross-tenant-control-planner.ts'
+import type { ForeignPeerControlOutcome } from '../src/server/verify/coding-prove/tactics/third-tenant-control.tactic.ts'
+import { thirdTenantControlOf } from '../src/server/verify/coding-prove/support/cross-tenant-controls.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 
 const ORIGIN = 'https://app.example.test'

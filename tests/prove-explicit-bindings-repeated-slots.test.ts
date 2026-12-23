@@ -20,7 +20,7 @@ import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-r
 import { missingOwnerCanaryDiagnostic } from '../src/server/verify/coding-prove/prove-missing-owner-diagnostic.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
-import type { ProveCanaryMint } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
+import type { ProveCanaryMint } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
 import {
   loopbackProveHost,
   startJsonFixture,

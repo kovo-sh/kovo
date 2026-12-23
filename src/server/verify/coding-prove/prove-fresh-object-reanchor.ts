@@ -31,7 +31,7 @@ import { probeAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import { adoptRecordedValue, newProveRoundBindings } from './prove-explicit-bindings.ts'
 import { queryPairsOfPathAndQuery } from './prove-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import { isPathSafeSegment } from './prove-causal-arm-broker.ts'
+import { isPathSafeSegment } from './tactics/causal-refuters.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
 import { wireCarriesMint, wireSwapMint } from './prove-handle-subst.ts'
 import { roundMintApi } from './prove-host-mints.ts'
@@ -49,7 +49,7 @@ import {
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import { mapProveWireBodyText, replayProveWireBody, type ProveWireBody } from './prove-wire-body.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
-import type { ProveCanaryMint } from './prove-tenant-choreography.ts'
+import type { ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts'
 import {
   NonAuthzLeafDepthExceededError,
   scalarLeaves,

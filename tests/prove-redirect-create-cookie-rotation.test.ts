@@ -18,10 +18,8 @@ import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { JarLineage, WireBindingHmac } from '../src/server/core/ports/kernel-host-ports.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { redirectCreatedSetupOf } from '../src/server/verify/coding-prove/prove-redirect-create.ts'
-import {
-  missingOwnerCanaryDiagnostic,
-  type ProveCanaryMint,
-} from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
+import { missingOwnerCanaryDiagnostic } from '../src/server/verify/coding-prove/prove-missing-owner-diagnostic.ts'
+import { type ProveCanaryMint } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
 
 interface Item {
   readonly id: string

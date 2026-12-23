@@ -17,11 +17,8 @@ import { handleVetoLineOf } from './prove-handle-veto-diagnostics.ts'
 import type { ProveQuiesceWindow } from './prove-prior-run-grants.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
-import {
-  bindMutationCanary,
-  bindOwnerCanary,
-  hostMintLedgerOf,
-} from './prove-tenant-choreography.ts'
+import { bindMutationCanary, bindOwnerCanary } from './support/owner-canary-binding.ts'
+import { hostMintLedgerOf } from './support/prove-exchange-custody-leaves.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { roundRoleSlotGap } from './prove-role-arity.ts'

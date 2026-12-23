@@ -622,7 +622,10 @@ describe('inconclusive auto-matrix sweeps', () => {
       reason: 'sweep_inconclusive',
     })
     assert.equal(replay.settledKeys.size, 0, 'a truncated sweep is not settled run-wide')
-    assert.deepEqual(counters, ['coding_prove.explore_auto_matrix.sweep_inconclusive_unsettled'])
+    assert.deepEqual(counters, [
+      'coding_prove.explore_auto_matrix.typed_request',
+      'coding_prove.explore_auto_matrix.sweep_inconclusive_unsettled',
+    ])
 
     const second = await settleOnce()
     const v = second.autoMatrix?.[0]?.verdict

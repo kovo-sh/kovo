@@ -19,13 +19,15 @@ import {
 } from '../src/server/verify/coding-prove/prove-secondary-fk-settlement.ts'
 import {
   adoptedOwnerBinding,
-  attributeCanaryMints,
   bindOwnerCanary,
   formattedOwnerBinding,
+  readSeedOf,
+} from '../src/server/verify/coding-prove/support/owner-canary-binding.ts'
+import {
+  attributeCanaryMints,
   hostMintLedgerOf,
   type ProveCanaryMint,
-  readSeedOf,
-} from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
+} from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
 import { hopCustody } from './helpers/prior-grant-custody.ts'
 
 const SLUG = '3f9a1c7e5b2d4086a1e9c3b75d20f4e8'

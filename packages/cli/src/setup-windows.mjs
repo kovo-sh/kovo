@@ -118,7 +118,8 @@ export async function notifyStopped(ctx, deps, stop, home) {
     if (reader === 'agent') throw new CliError('The resume window is never read by an agent.')
     return deps.notify(ctx, READY_TITLE, READY_BODY[reader])
   }
-  const title = stop.status === 'needs_human' ? 'Kovo setup needs you' : 'Kovo setup stopped'
+  const titles = { needs_human: 'Kovo setup needs you', lab_file_needed: 'Kovo needs a lab file' }
+  const title = titles[stop.status] ?? 'Kovo setup stopped'
   const url = typeof stop.data?.signInUrl === 'string' ? stop.data.signInUrl : undefined
   return deps.notify(ctx, title, toastText(stop.message), url)
 }

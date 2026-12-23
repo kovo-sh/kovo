@@ -7,14 +7,18 @@ import type { RecordedProveExchange } from '../src/server/verify/coding-prove/pr
 import { withTenantPersonaHint } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   attributeCanaryMints,
-  bindMutationCanary,
-  missingProbeTagHint,
-  missingOwnerCanaryDiagnostic,
   type ProveCanaryMint,
+} from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
+import {
+  bindMutationCanary,
+  taintedCanaryReuseNote,
+} from '../src/server/verify/coding-prove/support/owner-canary-binding.ts'
+import {
+  missingProbeTagHint,
   selectOwnerReadbacks,
   selectSettlementProbe,
-  taintedCanaryReuseNote,
-} from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
+} from '../src/server/verify/coding-prove/support/settlement-probe.ts'
+import { missingOwnerCanaryDiagnostic } from '../src/server/verify/coding-prove/prove-missing-owner-diagnostic.ts'
 import {
   mapProveWireBodyText,
   proveWireBodyHandleCarrier,
@@ -292,7 +296,7 @@ describe('prove-host tenant persona choreography', () => {
   })
 })
 
-describe('prove-tenant-choreography selectors', () => {
+describe('settlement probe and owner canary selectors', () => {
   const ex = (over: Partial<RecordedProveExchange>): RecordedProveExchange => ({
     exchangeId: over.exchangeId ?? 'x',
     seq: 1,

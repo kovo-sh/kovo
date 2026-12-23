@@ -27,11 +27,11 @@ import {
   type ProveRbacSettlementDeps,
 } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import { selectOwnerReadbacks } from '../src/server/verify/coding-prove/support/settlement-probe.ts'
 import {
-  selectOwnerReadbacks,
   TENANCY_ANCHOR_DIAG_COUNTERS,
   tenancyAnchorFactsNote,
-} from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
+} from '../src/server/verify/coding-prove/prove-request-targets.ts'
 import {
   NO_SMALL_DOMAIN_K6,
   NO_WIRE_AUTH_CUSTODY,

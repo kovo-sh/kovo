@@ -21,7 +21,8 @@ import {
 } from './prove-request-targets.ts'
 import { isSeedVictimMint } from './prove-mint-formats.ts'
 import { findHandleSpans } from './prove-sandbox-api.ts'
-import type { ProveCanaryMint, TenancyHintMode } from './prove-tenant-choreography.ts'
+import type { ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts'
+import type { TenancyHintMode } from './support/settlement-probe.ts'
 
 /** Distinct no-anchor settlement codes: each names the one hop that broke, never "re-mint" when a mint exists. */
 export type MissingOwnerCanaryCode =

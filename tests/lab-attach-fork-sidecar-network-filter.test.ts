@@ -4,8 +4,9 @@
  * every network whose non-primary members are all host-attested `bridgePeers` sidecars.
  *
  *   - 1 app net + 1 attested-sidecar-only net resolves to the app net (the router reaches its next gate).
- *   - Unattested (no descriptor), a second app net, an unattested member beside the attested sidecar, or every net
- *     being sidecar-only all stay `attach_network_ambiguous`.
+ *   - Unattested (no descriptor), a second app net, or an unattested member beside the attested sidecar refuses as
+ *     `fork_peers_unattested`: an empty net or an unlabelled member proves no standing ambiguity.
+ *   - Every net being sidecar-only is `attach_network_ambiguous`.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -19,6 +20,7 @@ import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
 import { LabAttachForkRouter } from '../src/server/runtime/lab/lab-attach-fork.ts'
 import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 
 const ORIGIN = 'http://127.0.0.1:18080'
 const RUN_ID = 'run-sidecar-net'
@@ -78,6 +80,7 @@ async function forkReason(
   const universe = createLabUniversePort({ standby: 1 })
   t.after(() => universe.disposeAll())
   const router = new LabAttachForkRouter({
+    s0: new S0Ledger(),
     exec: { run: (argv, s) => docker([...argv], s) },
     discover: async () => ({ kind: 'discovered', conns: [LIVE] }),
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
@@ -101,17 +104,17 @@ test('1 app net + 1 attested-sidecar-only net resolves to the app net', async t 
   assert.equal(await forkReason(t, APP_AND_SIDECAR, new Set([SIDECAR_ID])), 'sqlite_root_owned')
 })
 
-test('without the attestation the sidecar net stays an app candidate: ambiguous', async t => {
-  assert.equal(await forkReason(t, APP_AND_SIDECAR, null), 'attach_network_ambiguous')
-  assert.equal(await forkReason(t, APP_AND_SIDECAR, new Set()), 'attach_network_ambiguous')
+test('without the attestation the sidecar net stays an app candidate: unsettled', async t => {
+  assert.equal(await forkReason(t, APP_AND_SIDECAR, null), 'fork_peers_unattested')
+  assert.equal(await forkReason(t, APP_AND_SIDECAR, new Set()), 'fork_peers_unattested')
 })
 
 test('an unattested peer network or member, or no app net left, fails closed', async t => {
   const attested = new Set([SIDECAR_ID])
   const extraAppNet = { ...APP_AND_SIDECAR, 'app-a_other': [STRANGER_ID] }
-  assert.equal(await forkReason(t, extraAppNet, attested), 'attach_network_ambiguous')
+  assert.equal(await forkReason(t, extraAppNet, attested), 'fork_peers_unattested')
   const mixed = { 'app-a_default': [], 'app-a_mail': [SIDECAR_ID, STRANGER_ID] }
-  assert.equal(await forkReason(t, mixed, attested), 'attach_network_ambiguous')
+  assert.equal(await forkReason(t, mixed, attested), 'fork_peers_unattested')
   const allSidecar = { 'app-a_mail': [SIDECAR_ID], 'app-a_hooks': [SIDECAR_ID] }
   assert.equal(await forkReason(t, allSidecar, attested), 'attach_network_ambiguous')
 })

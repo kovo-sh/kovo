@@ -22,7 +22,7 @@
  */
 import { createHash } from 'node:crypto'
 import { hostname, tmpdir } from 'node:os'
-import { primaryMountsOfArgs } from '../../src/server/runtime/lab/lab-fork-pg-route.ts'
+import { readableMountsOfArgs } from '../../src/server/runtime/lab/lab-fork-pg-route.ts'
 
 export interface PgForkEngineHost {
   readonly container: string
@@ -43,7 +43,7 @@ export interface PgForkEnginePrimary {
 const primaryDoc = ({ id, name, mountArgs }: PgForkEnginePrimary): Record<string, unknown> => ({
   Id: id,
   Name: `/${name}`,
-  Mounts: primaryMountsOfArgs(mountArgs).map(m => ({
+  Mounts: readableMountsOfArgs(mountArgs).map(m => ({
     ...(m.kind === 'volume'
       ? { Type: 'volume', Name: m.name }
       : { Type: 'bind', Source: m.source }),

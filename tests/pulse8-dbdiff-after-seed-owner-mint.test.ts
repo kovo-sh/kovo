@@ -31,10 +31,8 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { ProveDbSnapshotPort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
-import {
-  missingOwnerCanaryDiagnostic,
-  type ProveCanaryMint,
-} from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
+import { missingOwnerCanaryDiagnostic } from '../src/server/verify/coding-prove/prove-missing-owner-diagnostic.ts'
+import { type ProveCanaryMint } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
@@ -262,6 +260,9 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
     },
     locate: (canaries, ownership, signal) => lab.locate(canaries, ownership, signal),
     captureScope: signal => lab.captureScope(signal),
+    locateAddressedRows: (pks, signal) => lab.locateAddressedRows(pks, signal),
+    scanGrantRows: (plantIndex, signal) => lab.scanGrantRows(plantIndex, signal),
+    locateOwnedRows: (at, ownership, signal) => lab.locateOwnedRows(at, ownership, signal),
     discover: signal => lab.discover(signal),
     capturePlant: (at, targets, ownership, signal) =>
       lab.capturePlant(at, targets, ownership, signal),

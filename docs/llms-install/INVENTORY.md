@@ -75,6 +75,8 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S2-08 [core] Exit 3 `needs_human`. «Tell the user the one action in plain words.»
 - S2-09 [core] Exit 4 `env_missing`. «`env_missing` | Run `remediation[].command`.»
 - S2-10 [core] Exit 5 `lab_boot_failed`. «`lab_boot_failed` | Fix the lab file (step 4).»
+- S2-45 [core] Exit 10 `lab_file_needed`: the normal next step after the app is chosen. «Not a failure: the lab file is not written yet.»
+- S2-46 [core] Say what the sandbox script changes. «Relay the numbered list of changes in `data.message`»
 - S2-11 [core] Exit 8 `usage`. «You typed the command wrong.»
 - S2-12 [core] Exit 1 `error`: show, retry once, then stop. «Re-run once. If it fails again, stop.»
 - S2-13 [core] Work in progress: `ok` with a running job; do not ask the user; wait 30 seconds and re-run. «`data.job.kind` = `running`» «do not ask the user anything» «Wait about 30 seconds and run the same command again»
@@ -189,6 +191,9 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - EX-38 [ref:external-services] Seed a recurring price; paid test accounts only through the fake. «`kovo persona subscribe`» «It works only with Kovo's fake»
 - EX-39 [ref:external-services] Every vendor feature id, what it covers and whether the fake has it (`tests/llms-install-vendor-ids.test.mjs` compares the table with the code). «| Vendor | Feature id» «with the ids in the table below»
 - EX-40 [ref:external-services] Seed Slack; how the app reaches the fake. «"token": "xoxb-lab-bot"» «`http://emulate:4003/api/` works too» «`hooks.slack.com`, which Kovo does not route»
+- EX-41 [ref:external-services] Google, Microsoft and OIDC sign-in: `signIn` in the lab file with callback paths and test accounts. «turn on `signIn` in the lab file» «"google": { "redirectUris": ["/auth/google/callback"] }» «set the app's issuer to `https://mock-idp.test`»
+- EX-42 [ref:external-services] The made-up client id and secret come from `.kovo/.env`. «`GOOGLE_CLIENT_ID: ${KOVO_GOOGLE_CLIENT_ID}`»
+- EX-43 [ref:external-services] What the sign-in fake does not cover. «It does not cover Google One Tap»
 
 ## Lab boot
 
@@ -239,6 +244,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - PA-26 [ref:test-accounts] Coverage counts only accounts whose last test was `ok`, and one user once. «`data.coverage.accounts.notWorking`» «whose `--verify-path` answered the same user id»
 - PA-27 [ref:test-accounts] A request Kovo blocked is a Kovo problem, not the URL or the secret. «says Kovo blocked a request the sign-in page needs»
 - PA-28 [ref:test-accounts] An account that repeats another needs a different user, not a fresh secret. «`data.duplicateOf`»
+- PA-31 [ref:test-accounts] Accounts of a Google, Microsoft or OIDC app come from `signIn.accounts`, with roles and groups, and sign in from the URL that starts it. «`signIn.accounts`» «with `--login-url` set to the app's own URL that starts that sign-in»
 - PA-29 [cli:persona.mjs] Signed in, but the API ignored the session: token accounts. «The API may not read the browser session»
 - PA-30 [cli:persona.mjs] `inconclusive` for a login account: an API that ignores the session needs a token account. «a token account works»
 

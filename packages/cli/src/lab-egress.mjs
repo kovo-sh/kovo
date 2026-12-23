@@ -71,6 +71,8 @@ import { isHostName } from './lab-repo-config.mjs'
 /** Compose service and network Kovo adds to every lab; a lab file may not use either name. */
 const EGRESS_SERVICE = 'kovo-egress'
 const EGRESS_OUT_NETWORK = 'kovo-egress-out'
+/** Kovo's fake sign-in provider, in labs whose file has `signIn` (`lab-idp.mjs`); reserved like the gate's name. */
+export const IDP_SERVICE = 'kovo-idp'
 /** The gate's proxy port inside its container, and the first port its relays listen on. */
 export const GATE_PORT = 3128
 const RELAY_BASE_PORT = 20000
@@ -90,7 +92,7 @@ const LAB_CA_PATH = `${TRUST_DIR}/${CA_FILE}`
 const LAB_CA_BUNDLE_PATH = `${TRUST_DIR}/${CA_BUNDLE_FILE}`
 const FAKE_TLS_PATH = `${TRUST_DIR}/${FAKE_TLS_FILE}`
 const FAKE_TLS_ENV = 'KOVO_COMPAT_TLS'
-const FAKE_TLS_PORT = 9443
+export const FAKE_TLS_PORT = 9443
 const CA_ENV = Object.freeze({
   NODE_EXTRA_CA_CERTS: LAB_CA_PATH,
   SSL_CERT_FILE: LAB_CA_BUNDLE_PATH,
@@ -215,6 +217,7 @@ export function egressViolations(model, text) {
   for (const [name, what] of [
     [EGRESS_SERVICE, 'its egress gate'],
     [TRUST_SERVICE, 'the service that hands lab services its CA'],
+    [IDP_SERVICE, 'its fake sign-in provider'],
   ]) {
     if (!Object.hasOwn(services(model), name)) continue
     out.push({
@@ -294,6 +297,9 @@ const dnsOverride = servers => `${OVERRIDE}${servers}`
  * @param {ExternalService[]} externalServices @param {Record<string, LabNet>} nets per lab network key
  *   (`planLabSubnets`) @param {TransparentPlan} transparent faked vendor hosts, the lab CA and the sidecars' leaves
  *   (`planTransparentMode`) @returns {string}
+ *
+ * A service in `aliases` that the lab file does not define is one Kovo added (`withLabIdp`): it joins every lab network
+ * and gets its certificate, and has no proxy, no name server of Kovo's and no published port.
  */
 export function egressOverride(aliases, model, externalServices, nets, transparent) {
   const parsed = JSON.parse(aliases)
@@ -326,14 +332,8 @@ export function egressOverride(aliases, model, externalServices, nets, transpare
     const svc = services(model)[name] ?? {}
     const own = (out[name] ??= {})
     own.environment = environment
-    own.depends_on = { [EGRESS_SERVICE]: { condition: 'service_healthy' } }
-    if (transparent.kind === 'on') {
-      const sidecar = leaves.some(l => l.composeService === name)
-      if (sidecar) own.environment = { ...environment, [FAKE_TLS_ENV]: FAKE_TLS_PATH }
-      // A read-only bind of a volume works in a `read_only: true` service, where compose cannot copy `configs`.
-      own.volumes = [{ type: 'volume', source: trustVolume(sidecar ? name : null), target: TRUST_DIR, read_only: true }]
-      own.depends_on[TRUST_SERVICE] = { condition: 'service_completed_successfully' }
-    }
+    own.depends_on = { ...own.depends_on, [EGRESS_SERVICE]: { condition: 'service_healthy' } }
+    if (transparent.kind === 'on') mountTrust(own, name, leaves)
     // A service sharing another's network namespace (`network_mode: service:x`) takes that service's name server.
     const joined = Object.keys(svc.networks ?? {}).filter(key => Object.hasOwn(nets, key)).sort()
     if (svc.network_mode === undefined && joined.length > 0) {
@@ -351,6 +351,10 @@ export function egressOverride(aliases, model, externalServices, nets, transpare
       const published = port?.published ? { published: String(port.published) } : {}
       ports.push({ target: listen, host_ip: LOOPBACK_BIND, protocol: 'tcp', ...published })
     }
+  }
+  for (const name of Object.keys(out).filter(n => !Object.hasOwn(services(model), n)).sort()) {
+    out[name].networks = Object.fromEntries(labNetworks.map(key => [key, {}]))
+    mountTrust(out[name], name, leaves)
   }
   const addresses = labNetworks.map(key => nets[key].gate)
   const fakes = (transparent.kind === 'on' ? transparent.routes : []).map(r => ({
@@ -387,6 +391,18 @@ export function egressOverride(aliases, model, externalServices, nets, transpare
   let yaml = text
   for (const servers of dnsLists) yaml = yaml.replaceAll(JSON.stringify(dnsOverride(servers)), `!override ${servers}`)
   return yaml
+}
+
+/**
+ * Mount the lab CA into one service, and its own TLS file too when it serves faked hosts (it has a leaf).
+ * @param {any} own the service in the override @param {string} name @param {import('./lab-ca.mjs').FakeLeaf[]} leaves
+ */
+function mountTrust(own, name, leaves) {
+  const serves = leaves.some(l => l.composeService === name)
+  if (serves) own.environment = { ...own.environment, [FAKE_TLS_ENV]: FAKE_TLS_PATH }
+  // A read-only bind of a volume works in a `read_only: true` service, where compose cannot copy `configs`.
+  own.volumes = [{ type: 'volume', source: trustVolume(serves ? name : null), target: TRUST_DIR, read_only: true }]
+  own.depends_on = { ...own.depends_on, [TRUST_SERVICE]: { condition: 'service_completed_successfully' } }
 }
 
 /**

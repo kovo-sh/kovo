@@ -5,8 +5,8 @@
  * shared kit in `prove-protocol-state-contracts.ts`); this module names the sub-oracle, renders the registry-derived
  * arm choreography into every rejection hint, relays the kernel verdict and applies the variant's confirmation
  * obligation (PGT-E5 `mixed_op_race` causal veto). A round whose `kovo.prove({ twins })` call the host ran names its
- * sub-oracle by its sealed twin kind (`race` / `race_mutual` -> `mixed_op_race`, `prerequisite` ->
- * `prerequisite_omission`) unless the oracle itself names one. A variant the causal kernel settles alone (P2-2B-2
+ * sub-oracle by its sealed twin kind (`race` / `race_mutual` -> `mixed_op_race`, a serial-first live `race` whose arms
+ * carry no effect canary -> `serial_twin_race`, `prerequisite` -> `prerequisite_omission`) unless the oracle itself names one. A variant the causal kernel settles alone (P2-2B-2
  * `jwt_oauth_bypass`) hands back its `evaluateCausalProof` verdict, relayed verbatim. The host never decides a verdict and never reads the script's
  * return value. Settlement params are the round's effective args (`--args` overlaid with `kovo.bind({ params })`);
  * required roles, role synonyms, host mints and params of each sub-oracle come from `ORACLE_SPEC_REGISTRY`.
@@ -46,7 +46,8 @@ import {
   type RoundRejectFacts,
   withRejectFacts,
 } from '../prove-reject-facts-types.ts'
-import { roundTwinsOf, type ProveTwinKind } from '../prove-sealed-round-facts.ts'
+import { liveSerialTwinRace } from '../prove-protocol-race-settlement.ts'
+import { roundTwinsOf, type ProveCallTwins } from '../prove-sealed-round-facts.ts'
 import {
   inferPathTemplate,
   roundProbeOf,
@@ -111,15 +112,19 @@ const named = (v: unknown): ProtocolSubOracle | null =>
   ) as ProtocolSubOracle | null
 
 /** The sub-oracle a host twin custody settles through (its run shapes are exactly that sub-oracle's arms). */
-function twinSubOracleOf(kind: ProveTwinKind): ProtocolSubOracle {
-  switch (kind) {
+function twinSubOracleOf(
+  twins: Extract<ProveCallTwins, { kind: 'twins' }>,
+  state: Pick<RoundState, 'exchanges' | 'canaries'>,
+): ProtocolSubOracle {
+  switch (twins.of) {
     case 'race':
+      return liveSerialTwinRace(twins, state) ? 'serial_twin_race' : 'mixed_op_race'
     case 'race_mutual':
       return 'mixed_op_race'
     case 'prerequisite':
       return 'prerequisite_omission'
     default:
-      return assertNever(kind, 'ProveTwinKind')
+      return assertNever(twins.of, 'ProveTwinKind')
   }
 }
 
@@ -129,13 +134,13 @@ function twinSubOracleOf(kind: ProveTwinKind): ProtocolSubOracle {
  */
 function subOracleOf(
   input: Pick<ProofScriptInput, 'oracle' | 'mode'>,
-  state: Pick<RoundState, 'proveCalls'>,
+  state: Pick<RoundState, 'proveCalls' | 'exchanges' | 'canaries'>,
 ): ProtocolSubOracle | null {
   const alias = named(input.oracle)
   if (alias !== null) return alias
   // Only an un-aliased round reads its twin custody (an alias names its sub-oracle whatever the round recorded).
   const twins = roundTwinsOf(state.proveCalls)
-  return twins ? twinSubOracleOf(twins.of) : named(input.mode)
+  return twins ? twinSubOracleOf(twins, state) : named(input.mode)
 }
 
 /** Whether the kernel refused with exactly `code` (its verdict id is `<sub-oracle>_<code>`, never a suffix match). */

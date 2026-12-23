@@ -6,7 +6,7 @@
  *  - host persona tenancy custody (`derivePersonaTenancy`, S1B);
  *  - the positional entity / field `CodecPath`s (`toCodecDocument`, `deriveEntityPath`, `deriveDeltaFieldPath`, S1C);
  *  - the anonymous, third-tenant `peer_denied` and refused-replay controls with their H2 order
- *    (`planCrossTenantControls`, `prove-cross-tenant-control-planner.ts`) and the round's complete fact ledger;
+ *    (`planCrossTenantControls`, `support/cross-tenant-controls.ts`) and the round's complete fact ledger;
  *  - PGT-E1: on a bound run log, run-wide grant provenance (`proveCausalRunLedger`: every other run exchange on the
  *    run-wide axis, fresh tenants unattested), the owner persona's host-attested planted row (`plantedRowSlotOf`) as a
  *    `planted_row` anchor, and the entity's own tenant handle in the create response (`entityTenant`);
@@ -30,7 +30,7 @@ import type {
   CrossTenantDeltaRequest,
 } from '../../kernel/index.ts'
 import { FRESH_TENANTS_UNATTESTED } from '../../kernel/support/tenancy-grant-provenance.ts'
-import { derivePersonaTenancy } from './prove-causal-arm-broker.ts'
+import { derivePersonaTenancy } from './support/prove-exchange-custody-leaves.ts'
 import { decodeAddressPlanes } from '../../kernel/support/object-address-planes.ts'
 import { addressRequestOf, handleReadings } from './prove-addressed-handles.ts'
 import { deriveEntityPath } from './prove-causal-codec-paths.ts'
@@ -66,10 +66,7 @@ import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import { proveCausalRunLedger } from './prove-prior-run-grants.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
-import {
-  planCrossTenantControls,
-  thirdTenantControlOf,
-} from './prove-cross-tenant-control-planner.ts'
+import { planCrossTenantControls, thirdTenantControlOf } from './support/cross-tenant-controls.ts'
 import { deriveDeltaFieldPath, plantedWriteAnchorOf } from './prove-transition-target-derivation.ts'
 
 /** The legacy settlement's picks for a write claim: the owner's create, the owner's baseline and readback. */

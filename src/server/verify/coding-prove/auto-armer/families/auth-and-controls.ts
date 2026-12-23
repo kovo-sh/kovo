@@ -15,7 +15,7 @@ import {
   armForeignTenantPeerControl,
   type ForeignPeerControlInput,
   type ForeignPeerControlOutcome,
-} from '../../prove-causal-arm-broker.ts'
+} from '../../tactics/third-tenant-control.tactic.ts'
 import type { AnonControlPlan } from '../../prove-arm-plan.ts'
 import type { NegControlArm } from '../../prove-neg-control-planner.ts'
 import { ensureAnonControl } from '../../prove-host-dispatch.ts'

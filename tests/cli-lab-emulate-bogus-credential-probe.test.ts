@@ -1,21 +1,28 @@
 /**
  * `@kovo-sh/cli` lab boot proves every Emulate service refuses a credential Kovo never seeded (a `strict_scopes` seed
- * flag is a claim, not proof), refuses Emulate services it cannot probe, and refuses public-DNS-shaped lab names.
+ * flag is a claim, not proof), refuses Emulate services it cannot probe, and refuses public-DNS-shaped lab names. The
+ * routed sign-in hosts get the same proof through the lab gate (`lab-idp.mjs` `probeLabIdp`): its real probe script runs
+ * here against the real provider, and against fronts that accept a forged credential.
  * Fake engine, fake RPC, temp dirs only: no Docker, no network.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import https from 'node:https'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { withEgressFakes } from './helpers/lab-egress-engine.ts'
+import { connectGate, labIdpCli, startIdpLab } from './helpers/lab-idp-lab.ts'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const PKG_SRC = join(ROOT, 'packages', 'cli', 'src')
 const lab: any = await import(pathToFileURL(join(PKG_SRC, 'lab-boot.mjs')).href)
 const emulate: any = await import(pathToFileURL(join(PKG_SRC, 'lab-emulate.mjs')).href)
 const policy: any = await import(pathToFileURL(join(PKG_SRC, 'lab-compose-policy.mjs')).href)
+const labCa: any = await import(pathToFileURL(join(PKG_SRC, 'lab-ca.mjs')).href)
 
 const PROJECT_ID = '00000000-0000-4000-8000-000000000003'
 const KOVO_ID = 'kovo0000c0ffee'
@@ -126,7 +133,12 @@ function fakeEngine(
   return { engine: withEgressFakes(engine), probes }
 }
 
-function boot(f: ReturnType<typeof fixture>, engine: unknown, now: () => number = () => 0) {
+function boot(
+  f: ReturnType<typeof fixture>,
+  engine: unknown,
+  now: () => number = () => 0,
+  onRpc: (name: string, data: unknown) => Promise<void> = async () => {},
+) {
   return lab.labBoot(
     {
       cwd: f.repo,
@@ -141,14 +153,16 @@ function boot(f: ReturnType<typeof fixture>, engine: unknown, now: () => number 
       service: 'web',
       port: 3000,
       engine,
-      rpc: async (name: string) =>
-        name === 'createProject'
+      rpc: async (name: string, data: unknown) => {
+        await onRpc(name, data)
+        return name === 'createProject'
           ? { id: PROJECT_ID }
           : name === 'registerLabVendorRoutes'
             ? { hosts: [] }
             : name === 'workspaceData'
               ? { projects: [] }
-              : assert.fail(name),
+              : assert.fail(name)
+      },
       home: f.home,
       enableLocalLab: async () => assert.fail('consent already given'),
       onProgress: () => {},
@@ -362,4 +376,191 @@ test('a renamed or prebuilt Emulate sidecar is still gated; unrelated services a
   // A service that merely mentions `emulate` as an argument is not a sidecar.
   const unrelated = checkOf({ ...unseeded, image: 'node:22', command: ['npm', 'run', 'emulate'] })
   assert.deepEqual([unrelated.violations, unrelated.probes], [[], []])
+})
+
+const SIGN_IN = {
+  google: { redirectUris: ['/auth/google/callback'] },
+  microsoft: { redirectUris: ['/auth/microsoft/callback'] },
+  oidc: { redirectUris: ['/auth/oidc/callback'] },
+  accounts: [{ email: 'ada@app-a.test', password: 'lab-ada-1' }],
+}
+
+/** An engine whose `docker exec -i <kovo> node -e <script>` runs the script here, on the same stdin. */
+const scriptEngine = (t: test.TestContext, seen: string[][]) => ({
+  docker: async (args: string[], options: { input: Buffer }): Promise<Res> => {
+    seen.push(args)
+    assert.deepEqual(args.slice(0, 5), ['exec', '-i', KOVO_ID, 'node', '-e'])
+    const ran = await spawnAsync(t, process.execPath, args.slice(4), {
+      cwd: ROOT,
+      env: {},
+      input: options.input,
+      signal: t.signal,
+    })
+    return { code: ran.status ?? 1, stdout: ran.stdout, stderr: ran.stderr }
+  },
+})
+
+test('every routed sign-in endpoint refuses forged tokens, codes, clients and redirect URIs', async t => {
+  const lab = await startIdpLab(t, SIGN_IN, ['http://web:3000'])
+  const seen: string[][] = []
+  const where = { kovoId: KOVO_ID, plan: lab.plan, caPem: lab.edge.caPem, timeoutMs: 5_000 }
+  const { host: gateAddress, port } = lab.edge.proxy
+  // The gate's port is fixed in a lab; the loopback gate's is not, so the request on stdin is pointed at it.
+  const engine = scriptEngine(t, seen)
+  const atGate = {
+    docker: (args: string[], options: { input: Buffer }) => {
+      const asked = JSON.parse(String(options.input))
+      assert.deepEqual(asked.proxy, { host: gateAddress, port: 3128 })
+      return engine.docker(args, {
+        input: Buffer.from(JSON.stringify({ ...asked, proxy: { host: gateAddress, port } })),
+      })
+    },
+  }
+  assert.deepEqual(await labIdpCli.probeLabIdp(atGate, { ...where, gateAddress }), {
+    kind: 'refuses_bogus',
+  })
+  for (const { client } of lab.config.providers)
+    assert.ok(!seen.flat().join(' ').includes(client.clientSecret), 'no secret on a command line')
+
+  // Every routed host that takes a credential is asked, and each kind of forgery on each provider.
+  const asked = lab.plan.config.providers.flatMap((p: any) => labIdpCli.idpChecks(p))
+  const hosts = lab.routes.kind === 'gate' ? lab.routes.hosts.map(h => h.host).sort() : []
+  assert.deepEqual([...new Set(asked.map((c: any) => c.host))].sort(), hosts)
+  assert.deepEqual([...new Set(asked.map((c: any) => c.name))].sort(), [
+    'a forged code',
+    'a forged token',
+    'a wrong client secret',
+    'an unknown client id',
+    'an unregistered redirect URI',
+  ])
+
+  // The same lab, but one endpoint of the fake accepts anything (or never answers properly).
+  const probeWith = async (accepts: (path: string) => number | null) => {
+    const leaf = await tamperedFront(t, lab, accepts)
+    const tampered = {
+      docker: (args: string[], options: { input: Buffer }) =>
+        engine.docker(args, {
+          input: Buffer.from(
+            JSON.stringify({
+              ...JSON.parse(String(options.input)),
+              proxy: leaf.proxy,
+              ca: leaf.ca,
+            }),
+          ),
+        }),
+    }
+    return labIdpCli.probeLabIdp(tampered, { ...where, gateAddress })
+  }
+  const token = await probeWith(path => (path === '/v1.0/me' ? 200 : null))
+  assert.equal(token.kind, 'failed')
+  assert.match(
+    token.reason,
+    /did not refuse a forged token: GET https:\/\/graph\.microsoft\.com\/v1\.0\/me answered 200/,
+  )
+  const code = await probeWith(path => (path === '/oauth2/v4/token' ? 200 : null))
+  assert.match(
+    code.reason,
+    /did not refuse a forged code: POST https:\/\/www\.googleapis\.com\/oauth2\/v4\/token/,
+  )
+  const redirect = await probeWith(path => (path === '/o/oauth2/auth' ? 302 : null))
+  assert.match(
+    redirect.reason,
+    /did not refuse an unknown client id: GET .*\/o\/oauth2\/auth answered 302/,
+  )
+  const missing = await probeWith(path => (path === '/userinfo' ? 404 : null))
+  assert.match(missing.reason, /mock-idp\.test\/userinfo answered 404/, 'no refusal is no proof')
+})
+
+/** The lab's sign-in hosts on another front: `accepts` answers a path itself, anything else is refused with 401. */
+async function tamperedFront(
+  t: test.TestContext,
+  lab: Awaited<ReturnType<typeof startIdpLab>>,
+  accepts: (path: string) => number | null,
+) {
+  const hosts = lab.routes.kind === 'gate' ? lab.routes.hosts.map(h => h.host) : []
+  const ca = labCa.createLabCa('app-a', Date.now())
+  const leaf = labCa.issueLeaf(ca, hosts, Date.now())
+  const front = https.createServer({ key: leaf.key, cert: leaf.cert }, (req, res) => {
+    req.resume()
+    res.writeHead(accepts(new URL(req.url ?? '/', 'https://x').pathname) ?? 401).end()
+  })
+  await new Promise<void>(r => front.listen(0, '127.0.0.1', r))
+  t.after(async () => {
+    front.closeAllConnections()
+    await new Promise(r => front.close(r))
+  })
+  const proxy = await connectGate(t, hosts, (front.address() as AddressInfo).port)
+  return { proxy, ca: ca.cert as string }
+}
+
+test('a boot with signIn adds the provider, routes its hosts, and stops when it accepts a forged token', async t => {
+  const f = fixture(t, 'github')
+  writeFileSync(join(f.repo, '.kovo', 'lab.json'), JSON.stringify({ signIn: SIGN_IN }))
+  let override = ''
+  let routes: any = null
+  const run = async (status: (check: any) => number) => {
+    const { engine } = fakeEngine(f, () => ({ status: 401 }))
+    const wrapped = {
+      ...engine,
+      docker: async (args: string[], options?: { input?: Buffer }) => {
+        if (args.join(' ') === `inspect --format {{.Image}} ${KOVO_ID}`)
+          return ok(`sha256:${'b'.repeat(64)}\n`)
+        if (args[0] === 'exec' && args[1] === '-i')
+          return ok(JSON.stringify(JSON.parse(String(options?.input)).checks.map(status)))
+        return engine.docker(args, options)
+      },
+      compose: async (args: string[], options?: { input?: Buffer }) => {
+        if (args.includes('up')) override = String(options?.input)
+        return engine.compose(args, options)
+      },
+    }
+    return boot(
+      f,
+      wrapped,
+      () => 0,
+      async (name, data) => {
+        if (name === 'registerLabVendorRoutes') routes = data
+      },
+    )
+  }
+  const accepted = await run(c => (c.host === 'graph.microsoft.com' ? 200 : 401))
+  assert.equal(accepted.kind, 'failed')
+  assert.equal(accepted.stage, 'health')
+  assert.equal(accepted.fixBy, 'kovo')
+  assert.match(accepted.hint, /did not refuse a forged token: GET https:\/\/graph\.microsoft\.com/)
+  assert.equal(readRecord(f), null, 'a refused lab is never registered')
+  assert.equal(routes, null, 'and its hosts are never routed for Kovo')
+
+  const ready = await run(() => 401)
+  assert.equal(ready.kind, 'ready', JSON.stringify(ready))
+  assert.deepEqual(
+    ready.vendors.map((v: any) => [v.vendor, v.use]),
+    [
+      ['google', 'fake'],
+      ['microsoft', 'fake'],
+      ['oidc', 'fake'],
+    ],
+  )
+  const routed = (routes as any).routes.hosts.filter((h: any) => h.vendor === 'mock-idp')
+  assert.equal(routed.length, 7)
+  const doc = JSON.parse(
+    override.replaceAll('!reset []', '[]').replaceAll(/!override (\[[^\]]*\])/g, '$1'),
+  )
+  const idp = doc.services['kovo-idp']
+  assert.equal(idp.image, `sha256:${'b'.repeat(64)}`, "the Kovo server's own image")
+  assert.deepEqual(idp.networks, { default: {} }, 'only the lab network: no route out')
+  assert.equal(idp.ports, undefined)
+  assert.equal(idp.environment.KOVO_COMPAT_TLS, '/etc/kovo/fake-tls.json')
+  assert.deepEqual(
+    idp.volumes.map((v: any) => [v.source, v.read_only]),
+    [['kovo-trust-kovo-idp', true]],
+  )
+  assert.deepEqual(doc.services.web.depends_on['kovo-idp'], { condition: 'service_healthy' })
+  const gate = JSON.parse(doc.services['kovo-egress'].environment.KOVO_EGRESS_GATE)
+  assert.deepEqual(
+    gate.fakes.find((x: any) => x.name === 'accounts.google.com'),
+    { name: 'accounts.google.com', host: 'kovo-idp', port: 9443 },
+  )
+  assert.ok(!gate.allow.includes('accounts.google.com'), 'never forwarded to the real host')
+  assert.equal(JSON.stringify(doc.services.web).includes('lab-ada-1'), false)
 })

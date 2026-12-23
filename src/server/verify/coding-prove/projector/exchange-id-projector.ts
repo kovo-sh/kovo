@@ -15,6 +15,7 @@
  */
 import type { BoundKernel } from '../../../kernel/index.ts'
 import type { ProveBaseKey } from '../sdk-minimal-surface.ts'
+import { sealRequiredCustody } from './pure-fact-sealer.ts'
 import {
   HOST_CUSTODY_ARM,
   pickSingle,
@@ -179,12 +180,10 @@ export function defineGraphProjector<F extends string, I, K extends IdKeysOf<I> 
     project(input: UniversalProjectionInput<ExchangeRef, Omit<I, K>>): ProjectionOutcome {
       const placed = placeIds(rules, input.facts)
       if (placed.kind === 'refused') return placed
-      const custody = input.custody as Readonly<Record<string, unknown>>
-      const missing = required.find(key => custody[key] === undefined || custody[key] === null)
-      if (missing !== undefined)
-        return { kind: 'refused', refusal: { code: 'missing_slot', slot: missing } }
+      const sealed = sealRequiredCustody(input.custody, required)
+      if (sealed.kind === 'refused') return sealed
       // The pointer table is exact over `K` and custody is `Omit<I, K>` (its required fields checked present above).
-      const kernelInput = { ...input.custody, ...Object.fromEntries(placed.fields) } as I
+      const kernelInput = { ...sealed.custody, ...Object.fromEntries(placed.fields) } as I
       return projected(spec.family, spec.settle(kernelInput, input.kernel, input.meta))
     },
   })

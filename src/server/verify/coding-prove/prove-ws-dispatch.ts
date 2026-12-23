@@ -34,7 +34,7 @@ import {
   replaceHandlesRaw,
 } from './prove-sandbox-api.ts'
 import { holdsSecretPlaceholder, roundSecretCustodyOf } from './prove-secret-placeholders.ts'
-import { attributeCanaryMints } from './prove-tenant-choreography.ts'
+import { attributeCanaryMints } from './support/prove-exchange-custody-leaves.ts'
 import { ProveHttpTransportError, proveSendFailureOf } from './prove-transport-error.ts'
 import {
   KOVO_WS_USAGE,

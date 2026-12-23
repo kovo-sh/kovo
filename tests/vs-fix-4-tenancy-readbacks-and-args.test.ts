@@ -11,16 +11,14 @@ import { resolveBooleanPairArms } from '../src/server/verify/coding-prove/prove-
 import type { BooleanOperandsMintRecord } from '../src/server/verify/coding-prove/prove-byte-parity.ts'
 import { toAuthenticatedPersona } from '../src/server/verify/coding-prove/persona-aliases.ts'
 import { resolveQueryDifferentialArms } from '../src/server/verify/coding-prove/prove-query-diff-arms.ts'
-import { selectPrivilegedControl } from '../src/server/verify/coding-prove/prove-rbac-arm-broker.ts'
+import { selectPrivilegedControl } from '../src/server/verify/coding-prove/support/rbac-privileged-control.ts'
 import {
   expectedRolesOf,
   type RecordedProveExchange,
 } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { requestTargetsOf } from '../src/server/verify/coding-prove/prove-request-targets.ts'
-import {
-  adoptedOwnerBinding,
-  selectOwnerReadbacks,
-} from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
+import { adoptedOwnerBinding } from '../src/server/verify/coding-prove/support/owner-canary-binding.ts'
+import { selectOwnerReadbacks } from '../src/server/verify/coding-prove/support/settlement-probe.ts'
 
 const ex = (over: Partial<RecordedProveExchange>): RecordedProveExchange => ({
   exchangeId: 'x',

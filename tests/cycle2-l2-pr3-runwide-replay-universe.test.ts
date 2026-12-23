@@ -38,6 +38,7 @@ import {
   createSeamScanSharedHost,
   type SeamScanSharedHost,
 } from './helpers/seam-scan-runtime.ts'
+import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 
 const PERSONAS = { alice: { headers: { 'x-persona': 'alice' }, tenant: 't1', role: 'member' } }
 const dir = mkdtempSync(join(tmpdir(), 'kovo-c2l2-pr3-'))
@@ -234,6 +235,7 @@ describe('raw universe footer', () => {
     const forkable: ProveForkUniversePort = {
       kind: 'bound',
       port: {
+        forkability: forkableAtS0,
         fork: async () => ({
           kind: 'forked',
           fork: { ...fork, fsSentinel: { kind: 'not_mounted' } },

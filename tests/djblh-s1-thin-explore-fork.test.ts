@@ -37,6 +37,7 @@ import {
   type CodingProveHostOptions,
 } from '../src/server/verify/coding-prove/prove-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { forkableAtS0, refusedAtS0 } from './helpers/forkable-at-s0.ts'
 
 const ORIGIN = 'http://127.0.0.1:4021'
 const ASSETS = 'http://127.0.0.1:4022'
@@ -152,6 +153,7 @@ function labOf(mode: ForkMode, grant: readonly ResolvedPersona[] = GRANT) {
       : {
           kind: 'bound',
           port: {
+            forkability: mode === 'checkout_fails' ? refusedAtS0('no_lab_db') : forkableAtS0,
             fork: async () => {
               if (mode === 'checkout_fails') return { kind: 'unavailable', reason: 'no_lab_db' }
               if (mode === 'cold_forkable')

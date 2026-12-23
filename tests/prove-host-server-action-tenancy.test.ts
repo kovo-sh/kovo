@@ -10,10 +10,8 @@ import { after, test } from 'node:test'
 
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import {
-  adoptedOwnerBinding,
-  selectOwnerReadbacks,
-} from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
+import { adoptedOwnerBinding } from '../src/server/verify/coding-prove/support/owner-canary-binding.ts'
+import { selectOwnerReadbacks } from '../src/server/verify/coding-prove/support/settlement-probe.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
 after(async () => {

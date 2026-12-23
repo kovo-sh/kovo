@@ -4,7 +4,8 @@
  *       its enforcing twin never confirms; every fork is disposed with its round;
  *   (2) a failed fresh bracket leaves the round's slot assignment as it was, probe2's own pre-probe controls included;
  *   (3) a multipart write is re-bracketed with a fresh mint inside its structured body, or refused when no single mint
- *       occurrence names the leaf;
+ *       occurrence names the leaf; the bracket is keyed on the write operation, never on the declared oracle, and a
+ *       delete is never re-sent;
  *   (4) the anonymous control of a write is sent only with its canary leaf swapped, and never while the probe presents
  *       another principal's anti-forgery token the control jar cannot replace.
  */
@@ -38,6 +39,7 @@ import {
   type FixtureRequest,
   type LoopbackPersona,
 } from './helpers/universal-prove-loopback.ts'
+import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 
 // The loopback grant's lab opt-in: the broker admits the round's own writes to its 127.0.0.1 app.
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -94,6 +96,7 @@ async function forkedRead(t: TestContext, enforced: boolean) {
   const forkUniverse: ProveForkUniversePort = {
     kind: 'bound',
     port: {
+      forkability: forkableAtS0,
       fork: async () => {
         const fork = await notesUniverse(t, enforced)
         forks.push(fork)
@@ -146,7 +149,13 @@ describe('(1) a kovo.fork round settles on the fork its probe ran in', () => {
 
 const TARGET = '/api/records/7301'
 
-async function openRound(t: TestContext, route: (req: FixtureRequest) => FixtureReply) {
+const TENANCY_WRITE = { oracle: 'cross_tenant_write', mode: 'write' }
+
+async function openRound(
+  t: TestContext,
+  route: (req: FixtureRequest) => FixtureReply,
+  call: { readonly oracle: string; readonly mode?: string } = TENANCY_WRITE,
+) {
   const wire: string[] = []
   const bodies: string[] = []
   const origin = await startJsonFixture(t, PERSONAS, req => {
@@ -165,7 +174,7 @@ async function openRound(t: TestContext, route: (req: FixtureRequest) => Fixture
     send: recording.send,
   })
   const used = new Set<string>()
-  const input = { oracle: 'cross_tenant_write', mode: 'write', args: {} }
+  const input = { ...call, args: {} }
   const { state } = openRoundSandbox(core, 1, 1, input, used, new Map(), [], PROOF_ROUND_IO, null)
   const send = (who: string, req: ProveHttpRequest) => dispatchExchange(core, state, who, req)
   const ports = liveSettlementBrokerPorts(core, state, used, input)
@@ -267,6 +276,41 @@ describe('(3) the fresh bracket of a multipart write', () => {
       const { out, hops } = await rebracket(t, values)
       assert.deepEqual(out, { kind: 'unavailable', reason })
       assert.deepEqual(hops, [])
+    }
+  })
+})
+
+describe('(3) the fresh bracket is keyed on the operation, not the declared oracle', () => {
+  const bracket = async (
+    t: TestContext,
+    call: { readonly oracle: string; readonly mode?: string },
+    reqOf: (mint: string) => ProveHttpRequest,
+  ) => {
+    const round = await openRound(t, () => [200, { id: 7301, title: 'plan' }], call)
+    await round.send('owner', { method: 'GET', url: TARGET, role: 'beforeRead' })
+    const sent = await round.send('attacker', reqOf(round.mint()))
+    round.state.exchanges[round.state.exchanges.indexOf(sent)] = { ...sent, roleTag: 'probe' }
+    const out = await settlementBrokersOf(round.state, round.ports).freshRebracket()(GOAL)
+    return { out, wire: round.wire }
+  }
+  const probes = (wire: readonly string[], method: string) =>
+    wire.filter(w => w.startsWith(`attacker ${method}`)).length
+
+  test('a role-boundary write is re-sent once with a fresh mint', async t => {
+    const { out, wire } = await bracket(t, { oracle: 'intra_tenant_rbac' }, patch)
+    assert.deepEqual(out, { kind: 'sent' })
+    assert.equal(probes(wire, 'PATCH'), 2, wire.join(', '))
+  })
+
+  test('a delete is never re-sent, whatever oracle or transport declares it', async t => {
+    for (const [call, reqOf] of [
+      [TENANCY_WRITE, (m: string) => ({ ...patch(m), method: 'DELETE' })],
+      [{ oracle: 'cross_tenant_write', mode: 'delete' }, patch],
+      [{ oracle: 'intra_tenant_rbac' }, (m: string) => ({ ...patch(m), method: 'DELETE' })],
+    ] as const) {
+      const { out, wire } = await bracket(t, call, reqOf)
+      assert.deepEqual(out, { kind: 'unavailable', reason: 'delete_never_resent' })
+      assert.equal(probes(wire, 'DELETE') + probes(wire, 'PATCH'), 1, wire.join(', '))
     }
   })
 })

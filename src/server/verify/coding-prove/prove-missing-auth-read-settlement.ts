@@ -13,7 +13,7 @@ import type { RouteSettlementContext } from './oracle-module-contract.ts'
 import { ambiguousProbeTagRejection } from './prove-probe-tag.ts'
 import { inferPathTemplate, type RoundExecutionResult } from './prove-round-state.ts'
 import { settleTenancy } from './prove-tenancy-settlement.ts'
-import { selectSettlementProbe } from './prove-tenant-choreography.ts'
+import { selectSettlementProbe } from './support/settlement-probe.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
 
 /** The `missing_authentication` mode an unauthenticated private-object read settles under (`oracle-spec-authz-rows.ts`). */

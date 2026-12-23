@@ -101,13 +101,13 @@ export const spec: RouteRow = {
 
 /**
  * Whether the round's host twin custody is a `protocol_state` shape: prerequisite / mutual-race twins always, a
- * `race` twin pair when its arms carry host `mutationCanary` effect witnesses (a canary-free race is
- * `economic_conservation`'s numeric-leaf shape).
+ * `race` twin pair when its arms carry host `mutationCanary` effect witnesses, or when the host ran it in place, serial twin first (a
+ * canary-free race on two forks is `economic_conservation`'s numeric-leaf shape, which live twins never attest).
  */
 const protocolTwins = (f: SealedRoundFacts): boolean =>
   f.twinKind === 'prerequisite' ||
   f.twinKind === 'race_mutual' ||
-  (f.twinKind === 'race' && minted(f, 'mutationCanary'))
+  (f.twinKind === 'race' && (minted(f, 'mutationCanary') || f.serialFirstRace))
 
 /**
  * Universal `kovo-run --prove` candidate: physical `kovo.sync` / auth-jar transducer: an explicit `protocol_state`

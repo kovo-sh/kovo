@@ -12,7 +12,7 @@ import {
   type SecondaryFkBindingRejection,
   type SecondaryFkSettlementPlan,
 } from '../src/server/verify/coding-prove/prove-secondary-fk-settlement.ts'
-import type { ProveCanaryMint } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
+import type { ProveCanaryMint } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
 import { hopCustody } from './helpers/prior-grant-custody.ts'
 
 const ID = '7f3c2a1e-9b4d-4e8a-a1c2-3d4e5f6a7b8c'

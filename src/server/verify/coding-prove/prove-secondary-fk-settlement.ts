@@ -57,11 +57,8 @@ import {
   ownFkWitnessOf,
   type OwnFkControlPremise,
 } from './prove-secondary-fk-own-control.ts'
-import {
-  bindMutationCanary,
-  hostMintLedgerOf,
-  type ProveCanaryMint,
-} from './prove-tenant-choreography.ts'
+import { bindMutationCanary } from './support/owner-canary-binding.ts'
+import { hostMintLedgerOf, type ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts'
 
 /** Structured settlement rejection before the kernel runs (codes name the unbound hop). */
 export interface SecondaryFkBindingRejection {

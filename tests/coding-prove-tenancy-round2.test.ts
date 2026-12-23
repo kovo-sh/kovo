@@ -20,7 +20,7 @@ import {
   hostMintLedgerOf,
   type ProveCanaryMint,
   type OwnerBaselineBinding,
-} from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
+} from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { provePriorRunGrantsWithCustody } from './helpers/prior-grant-custody.ts'
 

@@ -148,11 +148,11 @@ const MODULE_BY_REASON: Readonly<Record<string, { module: string; mechanism: str
     mechanism: 'out-of-band callback custody',
   },
   missing_host_victim_canary: {
-    module: 'src/server/verify/coding-prove/prove-tenant-choreography.ts',
+    module: 'src/server/verify/coding-prove/support/owner-canary-binding.ts',
     mechanism: 'host-minted owner canary',
   },
   setup_rejected_non2xx: {
-    module: 'src/server/verify/coding-prove/prove-tenant-choreography.ts',
+    module: 'src/server/verify/coding-prove/support/owner-canary-binding.ts',
     mechanism: 'tenant setup choreography',
   },
 }

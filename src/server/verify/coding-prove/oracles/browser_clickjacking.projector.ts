@@ -5,10 +5,8 @@
  * twin), so every field is sealed host custody. Settled by the untouched kernel and returned verbatim (no KIS codec
  * captures this family yet). Data only.
  */
-import {
-  evaluateBrowserClickjacking,
-  type BrowserClickjackingInput,
-} from '../../../kernel/oracles/browser-clickjacking.ts'
+import { evaluateBrowserClickjacking } from '../../../kernel/index.ts'
+import type { BrowserClickjackingInput } from '../../../kernel/oracles/browser-clickjacking.ts'
 import { defineGraphProjector } from '../projector/exchange-id-projector.ts'
 
 export const projector = defineGraphProjector<'browser_clickjacking', BrowserClickjackingInput>({

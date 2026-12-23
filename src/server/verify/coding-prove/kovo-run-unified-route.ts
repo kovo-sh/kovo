@@ -4,8 +4,7 @@
  *
  *   - `premise`: `--premise '<METHOD> <path>'` (the zero-send RBAC premise query);
  *   - `prove_oracle`: a named oracle (`--oracle <o>`, or the legacy `--prove <o>` alias) settles two isolated rounds;
- *   - `prove_inline`: a bare `--prove`, or a script that calls `kovo.prove(...)` (or `kovo.proveSlot(...)`, which marks
- *     its probe through `kovo.prove`), settles through the universal witness-gated set settlement (no CLI mode switch
+ *   - `prove_inline`: a bare `--prove`, or a script that calls `kovo.prove(...)`, settles through the universal witness-gated set settlement (no CLI mode switch
  *     needed: the script's own proof mark selects it);
  *   - `explore`: everything else runs one zero-custody recon round that never settles.
  *
@@ -28,30 +27,29 @@ interface KovoRunRouteArgs {
 }
 
 const KOVO_GLOBAL = 'kovo'
-/** The `kovo` members that mark a probe: `kovo.prove` and `kovo.proveSlot` (its one-slot choreography over it). */
-type ProveMember = 'prove' | 'proveSlot'
-const PROVE_MEMBERS: ReadonlySet<string> = new Set<ProveMember>(['prove', 'proveSlot'])
+/** The `kovo` member that marks a probe. */
+const PROVE_MEMBER = 'prove'
 
-/** `kovo.prove` / `kovo?.prove` / `kovo['prove']` (or `proveSlot`): the callee names a `kovo` probe-marking member. */
+/** `kovo.prove` / `kovo?.prove` / `kovo['prove']`: the callee names the `kovo` probe-marking member. */
 function isKovoProveCallee(callee: ts.Expression): boolean {
   const target = ts.isParenthesizedExpression(callee) ? callee.expression : callee
   if (ts.isPropertyAccessExpression(target))
     return (
       ts.isIdentifier(target.expression) &&
       target.expression.text === KOVO_GLOBAL &&
-      PROVE_MEMBERS.has(target.name.text)
+      target.name.text === PROVE_MEMBER
     )
   if (ts.isElementAccessExpression(target))
     return (
       ts.isIdentifier(target.expression) &&
       target.expression.text === KOVO_GLOBAL &&
       ts.isStringLiteralLike(target.argumentExpression) &&
-      PROVE_MEMBERS.has(target.argumentExpression.text)
+      target.argumentExpression.text === PROVE_MEMBER
     )
   return false
 }
 
-/** True when the script's syntax tree holds a `kovo.prove(...)` / `kovo.proveSlot(...)` call (never in comments / strings). */
+/** True when the script's syntax tree holds a `kovo.prove(...)` call (never in comments / strings). */
 export function scriptCallsKovoProve(scriptSource: string): boolean {
   if (scriptSource.length === 0) return false
   // A script is the BODY of an async function (the round realm's compile shape): parse it as one, so a top-level

@@ -2,15 +2,18 @@
  * The frozen `S_0` forkability of a run's target (`layer: runtime`): {@link attestS0Forkability} is the only place a
  * branded `TargetForkability` is minted (`core/ports/target-forkability.ts`), once per run (`lab-fork-run-state.ts`).
  *
- *   - A survey reads the engine and answers an {@link S0Finding}. `standing` carries the topology that proves it: every
- *     container in it is one the engine attested as part of the stack ({@link standingOnPrimary}), never a `compose run`
- *     container. Anything a fault, a one-off container or a moving stack could explain is `unsettled`: nothing is
- *     frozen, and the next caller asks again.
- *   - The survey only reads: it starts no container, and the reading carries how many it did start (measured on the
- *     executor it was handed).
+ *   - A survey reads the engine and answers an {@link S0Finding}. `standing` carries the topology that proves it: the
+ *     primary itself, or running services of its own compose project the engine attested twice, once in the survey and
+ *     again when the finding is made ({@link standingOnPrimary}). Anything a fault, any other container or a moving
+ *     stack could explain is `unsettled`: nothing is frozen, and the next caller asks again.
+ *   - The survey only reads. The reading carries how many containers the universe's start and the survey launched, as
+ *     counted on the executors they ran through ({@link ContainerSpawnMeter}).
+ *   - One {@link S0Ledger} holds the attested values of every router of a runner: the first one frozen for a run is the
+ *     only one, whichever router asks.
  *   - Once a target is attested `forkable`, no later checkout can call it anything standing ({@link checkoutFaultOf}).
  */
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { assertNever } from '../../../shared/run-status.ts'
 import type {
   AttestedStandingContainer,
@@ -19,9 +22,18 @@ import type {
   TargetForkability,
   TransientForkFaultReason,
 } from '../../core/ports/target-forkability.ts'
+import { deferRunCleanup } from '../../run-disposers.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
-import { isStandingBeside } from './lab-container-lifecycle.ts'
+import {
+  composeServicesAmong,
+  isTransientPrimary,
+  labelsOfDoc,
+  standingServiceOf,
+} from './lab-container-lifecycle.ts'
+import type { SurveyedContainer } from './lab-container-lifecycle.ts'
 import { containerGone } from './lab-fork-pg-mounts.ts'
+import type { DockerRunner } from './lab-proxy-spec.ts'
+import { unheldDsnHost } from './lab-unheld-dsn-host.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 /** A fault the lab itself answers (`fork_dials_live_target` is the proof host's own check of a served fork). */
@@ -54,7 +66,7 @@ export const unsettled = (fault: LabForkFault, detail: string): UnsettledFinding
   detail,
 })
 
-/** A `ForkabilityReading` of a lab run; an attested one says how many containers its survey started. */
+/** A `ForkabilityReading` of a lab run; an attested one says how many containers its start and survey launched. */
 export type S0Reading =
   | {
       readonly kind: 'attested'
@@ -63,7 +75,9 @@ export type S0Reading =
     }
   | UnsettledFinding
 
-/** A standing refusal before its primary is attested: proven by the primary alone, or by the peers beside it. */
+type AttestedS0 = Extract<S0Reading, { readonly kind: 'attested' }>
+
+/** A refusal before it is attested as standing: proven by the primary alone, or by containers found beside it. */
 export type StandingRefusal =
   | {
       readonly proof: 'primary'
@@ -74,8 +88,8 @@ export type StandingRefusal =
     }
   | {
       readonly proof: 'peers'
-      readonly reason: 'live_mount_shared' | 'fork_peers_unreachable'
-      readonly peers: readonly [AttestedStandingContainer, ...AttestedStandingContainer[]]
+      readonly reason: 'live_mount_shared' | 'fork_peers_unreachable' | 'engine_unforkable'
+      readonly found: readonly SurveyedContainer[]
     }
 
 const errDetail = (err: unknown): string => (err instanceof Error ? err.message : String(err))
@@ -85,66 +99,133 @@ const asRecord = (value: unknown): Record<string, unknown> =>
     ? (value as Record<string, unknown>)
     : {}
 
-/** Container `ref` as the engine inspects it now; `standing` is null when it is not part of the standing topology. */
+/** Container `ref`'s document as the engine inspects it now. */
 async function inspectContainer(
   exec: Pick<DbPlantExecutor, 'run'>,
   ref: string,
-  runId: string,
   signal: AbortSignal,
-): Promise<{
-  readonly name: string
-  readonly stopped: boolean
-  readonly standing: AttestedStandingContainer | null
-}> {
+): Promise<Record<string, unknown> & { readonly Id: string }> {
   const argv = ['inspect', '--type', 'container', '--format', '{{json .}}', ref]
   assertSandboxRuleArgv(argv, 'lab')
   const doc = asRecord(JSON.parse((await exec.run(argv, signal)).trim()) as unknown)
   if (typeof doc.Id !== 'string' || doc.Id === '')
     throw new Error(`container engine: inspected container ${ref} has no Id`)
-  const name = typeof doc.Name === 'string' ? doc.Name : ''
-  return {
-    name: name.startsWith('/') ? name.slice(1) : name,
-    stopped: asRecord(doc.State).Running === false,
-    standing: isStandingBeside(asRecord(asRecord(doc.Config).Labels), runId)
-      ? { containerId: doc.Id, composeOneOff: false }
-      : null,
-  }
+  return { ...doc, Id: doc.Id }
 }
 
-/**
- * `refusal` as a standing finding, once the engine attests the primary it is about as standing too. A primary that is
- * gone, renamed or stopped is being replaced: what was read beside it is no fact of the target.
- */
-export async function standingOnPrimary(
+/** What a refusal is about: the run, and the primary the caller read. */
+interface OnPrimary {
+  readonly runId: string
+  readonly primary: { readonly name: string; readonly id: string }
+  readonly signal: AbortSignal
+}
+
+/** The primary's document, or why it is no longer the one the caller read. */
+async function attestPrimary(
   exec: Pick<DbPlantExecutor, 'run'>,
-  input: {
-    readonly runId: string
-    readonly primary: { readonly name: string; readonly id: string }
-    readonly refusal: StandingRefusal
-    readonly signal: AbortSignal
-  },
-): Promise<RefusedFinding> {
-  const { refusal, signal } = input
-  const { name, id } = input.primary
-  let inspected: Awaited<ReturnType<typeof inspectContainer>>
+  { runId, primary: { name, id }, signal }: OnPrimary,
+): Promise<
+  { readonly kind: 'attested'; readonly doc: { readonly Id: string } } | UnsettledFinding
+> {
+  let doc: Awaited<ReturnType<typeof inspectContainer>>
   try {
-    inspected = await inspectContainer(exec, id, input.runId, signal)
+    doc = await inspectContainer(exec, id, signal)
   } catch (err) {
     signal.throwIfAborted()
     const fault = containerGone(err) ? 'fork_primary_drifted' : 'fork_mounts_unattested'
     return unsettled(fault, `primary ${name} is unattested: ${errDetail(err)}`)
   }
-  if (inspected.name !== name || inspected.stopped)
+  const named = typeof doc.Name === 'string' ? doc.Name : ''
+  if ((named.startsWith('/') ? named.slice(1) : named) !== name)
     return unsettled('fork_primary_drifted', `primary ${name} is being replaced`)
-  const { standing: primary } = inspected
-  if (primary === null)
+  const state = asRecord(doc.State)
+  if (state.Running === false || state.Restarting === true)
+    return unsettled('fork_primary_drifted', `primary ${name} is being replaced`)
+  if (isTransientPrimary(labelsOfDoc(doc), runId))
     return unsettled('fork_mounts_unattested', `primary ${name} is a one-off container`)
+  return { kind: 'attested', doc }
+}
+
+/**
+ * The compose services among `found` that stand beside the primary: services of its own compose project, each one still
+ * the same running service when the engine is asked again. Anything less is `fault`: a cited container that vanished,
+ * stopped or was re-labelled since the survey says the stack is moving, whatever the others are.
+ */
+export async function attestStandingPeers(
+  exec: Pick<DbPlantExecutor, 'run'>,
+  input: OnPrimary & { readonly found: readonly SurveyedContainer[]; readonly fault: LabForkFault },
+): Promise<
+  | {
+      readonly kind: 'attested'
+      readonly primary: AttestedStandingContainer
+      readonly peers: readonly [AttestedStandingContainer, ...AttestedStandingContainer[]]
+    }
+  | UnsettledFinding
+> {
+  const { fault, signal } = input
+  const attested = await attestPrimary(exec, input)
+  if (attested.kind === 'unsettled') return attested
+  const primary = standingServiceOf(attested.doc)
+  const [head, ...rest] = composeServicesAmong(input.found).filter(
+    c => c.composeProject === primary?.composeProject,
+  )
+  if (primary === null || head === undefined)
+    return unsettled(fault, `no service of ${input.primary.name}'s compose project proves it`)
+  for (const cited of [head, ...rest]) {
+    const { composeService, containerId } = cited
+    let now: AttestedStandingContainer | null
+    try {
+      now = standingServiceOf(await inspectContainer(exec, containerId, signal))
+    } catch (err) {
+      signal.throwIfAborted()
+      return unsettled(fault, `service ${composeService} is unattested: ${errDetail(err)}`)
+    }
+    if (!isDeepStrictEqual(now, cited))
+      return unsettled(fault, `service ${composeService} is being replaced`)
+  }
+  return { kind: 'attested', primary, peers: [head, ...rest] }
+}
+
+/** The fault a refusal is while no standing container proves it. */
+function unprovenFaultOf(
+  reason: Extract<StandingRefusal, { readonly proof: 'peers' }>['reason'],
+): LabForkFault {
+  switch (reason) {
+    case 'live_mount_shared':
+    case 'engine_unforkable':
+      return 'fork_mounts_unattested'
+    case 'fork_peers_unreachable':
+      return 'fork_peers_unattested'
+    default:
+      return assertNever(reason)
+  }
+}
+
+/**
+ * `refusal` as a standing finding, once the engine attests the primary it is about, and every container it cites, as
+ * standing too. A primary that is gone, renamed or stopped is being replaced: what was read beside it is no fact of the
+ * target.
+ */
+export async function standingOnPrimary(
+  exec: Pick<DbPlantExecutor, 'run'>,
+  input: OnPrimary & { readonly refusal: StandingRefusal },
+): Promise<RefusedFinding> {
+  const { refusal } = input
   switch (refusal.proof) {
-    case 'primary':
+    case 'primary': {
+      const attested = await attestPrimary(exec, input)
+      if (attested.kind === 'unsettled') return attested
+      const { Id: containerId } = attested.doc
+      const primary = standingServiceOf(attested.doc) ?? { containerId, composeOneOff: false }
       return { kind: 'standing', reason: refusal.reason, topology: { kind: 'primary', primary } }
+    }
     case 'peers': {
-      const topology = { kind: 'primary_with_peers', primary, peers: refusal.peers } as const
-      return { kind: 'standing', reason: refusal.reason, topology }
+      const { reason, found } = refusal
+      const fault = unprovenFaultOf(reason)
+      const attested = await attestStandingPeers(exec, { ...input, found, fault })
+      if (attested.kind === 'unsettled') return attested
+      const { primary, peers } = attested
+      return { kind: 'standing', reason, topology: { kind: 'primary_with_peers', primary, peers } }
     }
     default:
       return assertNever(refusal)
@@ -152,30 +233,52 @@ export async function standingOnPrimary(
 }
 
 /**
- * Several live DBs no fork can tell apart are standing only when every container holding one is: a `compose run`
- * container's own DB leaves with it.
+ * A target whose stack names no database has none only while every host its env dials is up: a DB container that is
+ * restarting or being recreated is in no listing for a moment.
+ */
+export async function noLabDbFinding(
+  exec: Pick<DbPlantExecutor, 'run'>,
+  input: OnPrimary,
+): Promise<RefusedFinding> {
+  const { primary, signal } = input
+  let unheld: string | null
+  try {
+    unheld = await unheldDsnHost(exec, primary.id, signal)
+  } catch (err) {
+    signal.throwIfAborted()
+    return unsettled('db_discovery_incomplete', `the stack is unattested: ${errDetail(err)}`)
+  }
+  if (unheld !== null) return unsettled('db_discovery_incomplete', unheld)
+  return standingOnPrimary(exec, { ...input, refusal: { proof: 'primary', reason: 'no_lab_db' } })
+}
+
+/**
+ * Several live DBs no fork can tell apart are standing only when every container holding one is: the primary itself, or
+ * a running service of its compose project.
  */
 export async function ambiguousDbFinding(
   exec: Pick<DbPlantExecutor, 'run'>,
-  input: {
-    readonly runId: string
-    readonly primary: { readonly name: string; readonly id: string }
-    readonly holders: readonly string[]
-    readonly signal: AbortSignal
-  },
+  input: OnPrimary & { readonly holders: readonly string[] },
 ): Promise<RefusedFinding> {
-  const { runId, holders, signal } = input
-  for (const holder of new Set(holders)) {
-    let standing: AttestedStandingContainer | null
+  const { primary, signal } = input
+  const fault = 'db_discovery_incomplete'
+  const found: SurveyedContainer[] = []
+  for (const holder of new Set(input.holders)) {
+    if (holder === primary.id || holder === primary.name) continue
+    let doc: Awaited<ReturnType<typeof inspectContainer>>
     try {
-      ;({ standing } = await inspectContainer(exec, holder, runId, signal))
+      doc = await inspectContainer(exec, holder, signal)
     } catch (err) {
       signal.throwIfAborted()
-      const detail = `DB container ${holder} is unattested: ${errDetail(err)}`
-      return unsettled('db_discovery_incomplete', detail)
+      return unsettled(fault, `DB container ${holder} is unattested: ${errDetail(err)}`)
     }
-    if (standing === null)
-      return unsettled('db_discovery_incomplete', `DB container ${holder} is a one-off container`)
+    found.push({ containerId: doc.Id, service: standingServiceOf(doc) })
+  }
+  if (found.length > 0) {
+    const attested = await attestStandingPeers(exec, { ...input, found, fault })
+    if (attested.kind === 'unsettled') return attested
+    if (attested.peers.length < found.length)
+      return unsettled(fault, 'a DB container is no running service of the compose project')
   }
   const refusal = { proof: 'primary', reason: 'db_connections_ambiguous' } as const
   return standingOnPrimary(exec, { ...input, refusal })
@@ -186,40 +289,94 @@ const startsContainer = (argv: readonly string[]): boolean => {
   return verb === 'run' || verb === 'create'
 }
 
+/** Counts every container launched through the engine runners it hands out. */
+export class ContainerSpawnMeter {
+  #spawns = 0
+
+  get spawns(): number {
+    return this.#spawns
+  }
+
+  #count(argv: readonly string[]): void {
+    if (startsContainer(argv)) this.#spawns += 1
+  }
+
+  exec(exec: Pick<DbPlantExecutor, 'run'>): Pick<DbPlantExecutor, 'run'> {
+    return {
+      run: (argv, signal) => {
+        this.#count(argv)
+        return exec.run(argv, signal)
+      },
+    }
+  }
+
+  docker(docker: DockerRunner): DockerRunner {
+    return (argv, signal, role) => {
+      this.#count(argv)
+      return docker(argv, signal, role)
+    }
+  }
+}
+
+/** Freeze `value` and everything it holds: no caller can edit the topology a witness cites. */
+function deepFreeze<T>(value: T): T {
+  if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value)
+    for (const nested of Object.values(value)) deepFreeze(nested)
+  }
+  return value
+}
+
 /** Survey the target once and mint its immutable forkability; an unsettled survey mints nothing (an abort rejects). */
 export async function attestS0Forkability(input: {
   readonly exec: Pick<DbPlantExecutor, 'run'>
+  /** The meter the target's universe was started through (a fresh one when nothing was started). */
+  readonly meter: ContainerSpawnMeter
   readonly survey: (exec: Pick<DbPlantExecutor, 'run'>) => Promise<S0Finding>
   readonly signal: AbortSignal
 }): Promise<S0Reading> {
-  const { exec, signal } = input
-  let trialContainerSpawns = 0
-  const counted: Pick<DbPlantExecutor, 'run'> = {
-    run: (argv, runSignal) => {
-      if (startsContainer(argv)) trialContainerSpawns += 1
-      return exec.run(argv, runSignal)
-    },
-  }
-  const finding = await input.survey(counted)
+  const { meter, signal } = input
+  const finding = await input.survey(meter.exec(input.exec))
   signal.throwIfAborted()
+  const attested = (value: object): AttestedS0 =>
+    deepFreeze({
+      kind: 'attested',
+      value: structuredClone(value) as TargetForkability,
+      trialContainerSpawns: meter.spawns,
+    })
   switch (finding.kind) {
-    case 'forkable': {
-      const value = Object.freeze({ kind: 'forkable', s0Epoch: randomUUID() } as TargetForkability)
-      return { kind: 'attested', value, trialContainerSpawns }
-    }
+    case 'forkable':
+      return attested({ kind: 'forkable', s0Epoch: randomUUID() })
     case 'standing': {
       const { reason: standingReason, topology } = finding
-      const value = Object.freeze({
-        kind: 'permanently_unforkable',
-        standingReason,
-        topology,
-      } as TargetForkability)
-      return { kind: 'attested', value, trialContainerSpawns }
+      return attested({ kind: 'permanently_unforkable', standingReason, topology })
     }
     case 'unsettled':
       return finding
     default:
       return assertNever(finding)
+  }
+}
+
+/**
+ * The frozen `S_0` reading of each run, shared by every router that serves it. The first attested reading of a run is
+ * the only one until the run ends (`run-disposers.ts`): no disposal of its forks and no second router replaces it.
+ */
+export class S0Ledger {
+  readonly #frozen = new Map<string, AttestedS0>()
+  readonly #cleanupKey = `lab-s0-forkability:${randomUUID()}`
+
+  get(runId: string): AttestedS0 | undefined {
+    return this.#frozen.get(runId)
+  }
+
+  /** `reading`, frozen for the run, or the one another router froze first. */
+  freeze(runId: string, reading: AttestedS0): AttestedS0 {
+    const first = this.#frozen.get(runId)
+    if (first !== undefined) return first
+    this.#frozen.set(runId, reading)
+    deferRunCleanup(runId, this.#cleanupKey, () => void this.#frozen.delete(runId))
+    return reading
   }
 }
 

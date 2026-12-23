@@ -3,7 +3,7 @@
  * is asked of any engine, and every call answers the same standing `run_has_no_lab`.
  */
 import type { LabForkPort } from './lab-fork-router.ts'
-import { attestS0Forkability } from './lab-s0-forkability.ts'
+import { attestS0Forkability, ContainerSpawnMeter } from './lab-s0-forkability.ts'
 import type { S0Finding, S0Reading } from './lab-s0-forkability.ts'
 
 const NO_LAB = {
@@ -21,7 +21,12 @@ export function noLabForkPort(): LabForkPort {
   }
   return {
     forkability: (signal): Promise<S0Reading> =>
-      attestS0Forkability({ exec, survey: () => Promise.resolve(NO_LAB), signal }),
+      attestS0Forkability({
+        exec,
+        meter: new ContainerSpawnMeter(),
+        survey: () => Promise.resolve(NO_LAB),
+        signal,
+      }),
     fork: () => Promise.resolve(REFUSED),
     prewarm: () => Promise.resolve(REFUSED),
   }

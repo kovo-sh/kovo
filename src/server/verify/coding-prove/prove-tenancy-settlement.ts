@@ -30,18 +30,19 @@ import {
   bindMutationCanary,
   bindOwnerCanary,
   formattedOwnerBinding,
-  missingProbeTagHint,
-  missingOwnerCanaryDiagnostic,
   readSeedOf,
-  type ProveCanaryMint,
+  strayMutationCanaryNote,
+  taintedCanaryReuseNote,
+} from './support/owner-canary-binding.ts'
+import {
+  missingProbeTagHint,
   selectOwnerReadbacks,
   selectSettlementProbe,
   type SettlementProbeSelection,
-  strayMutationCanaryNote,
-  taintedCanaryReuseNote,
-  TENANCY_ANCHOR_DIAG_COUNTERS,
-  tenancyAnchorFactsNote,
-} from './prove-tenant-choreography.ts'
+} from './support/settlement-probe.ts'
+import { missingOwnerCanaryDiagnostic } from './prove-missing-owner-diagnostic.ts'
+import { type ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts'
+import { TENANCY_ANCHOR_DIAG_COUNTERS, tenancyAnchorFactsNote } from './prove-request-targets.ts'
 import {
   evaluateTenancyCanaryWithKis,
   tenancyBindingLedgerOf,
@@ -69,7 +70,7 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from './prove-round-state.ts'
-import { completeTenancyCausalArms } from './prove-causal-arm-broker.ts'
+import { completeTenancyCausalArms } from './tactics/causal-refuters.ts'
 import { settleBracketedDbRowRead, settleOpenDbRowRead } from './prove-db-read-bracket.ts'
 import {
   isCommandEnvelopeWriteMiss,

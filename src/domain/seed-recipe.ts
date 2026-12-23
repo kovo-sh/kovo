@@ -13,6 +13,7 @@
  */
 import { z } from 'zod'
 import { isSensitiveHttpHeaderName, redactCredentialText } from '../secret-redaction.ts'
+import { labClaimNamesSchema } from './lab-idp-claims.ts'
 import { personaAuthKinds, personaHandle, personaPrivileges } from './persona.ts'
 
 /** Host readback / tenancy canary marker shape (`kovo_rb_*` / `kovo_tc_*`); the single non-kernel definition. */
@@ -233,6 +234,9 @@ const personaSchema = z
     privilege: z.enum(personaPrivileges).nullable(),
     whoami: whoamiSchema,
     extraHeaders: headerMap.optional(),
+    /** Roles and groups the mock IdP puts in this persona's ID token and userinfo (`idpClaimNames`). */
+    idpRoles: z.array(z.string().min(1)).optional(),
+    idpGroups: z.array(z.string().min(1)).optional(),
   })
   .strict()
 
@@ -346,6 +350,8 @@ const seedRecipeSchema = z
       })
       .strict(),
     personas: z.array(personaSchema).min(1),
+    /** Claim names the app reads roles and groups from; absent: `roles` and `groups`. */
+    idpClaimNames: labClaimNamesSchema.optional(),
     objects: z.array(seedObjectSchema),
     steps: z.array(seedStepSchema),
   })

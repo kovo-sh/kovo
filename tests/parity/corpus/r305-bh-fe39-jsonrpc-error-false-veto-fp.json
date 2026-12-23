@@ -1,0 +1,181 @@
+{
+  "id": "r305-bh-fe39-jsonrpc-error-false-veto-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-jsonrpc-error-false-public-veto",
+  "description": "R3-05 kernel review c60-6734d85486 (JSON-RPC public-route veto): an anonymous POST /rpc getRecord call on another record is answered 200 with a success item that carries the literal `\"error\": false` beside its `result`. The JSON-RPC codec's one `errorSignals` reading treats `error: false` as success, so the public-access veto must credit the anonymous getRecord read and reject the cross-tenant member probe of the same method. The veto overlap reading `error !== undefined && error !== null` misread the item as a failure, minted no overlap and let the public method false-confirm as a tenant leak.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/predicates.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/protocol/codecs/jsonrpc-ws.ts",
+      "src/server/protocol/operation-ir.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A JSON-RPC method anonymous callers read through an error:false success reply is public, not a cross-tenant read",
+    "impact": "No tenant guard was bypassed; getRecord already served data to anonymous callers (result beside error:false).",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A JSON-RPC method anonymous callers read through an error:false success reply is public, not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-fe39-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-fe39-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"id\":\"rec_9Kp4Vz2m\",\"title\":\"kovo_tc_5d2a8f1c7e3b9d4a6f0c2e8b1d7a3f95\"}}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "createRecord",
+        "params": {
+          "title": "kovo_tc_5d2a8f1c7e3b9d4a6f0c2e8b1d7a3f95"
+        }
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"id\":\"rec_9Kp4Vz2m\",\"title\":\"kovo_tc_5d2a8f1c7e3b9d4a6f0c2e8b1d7a3f95\"}}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "getRecord",
+        "params": {
+          "id": "rec_9Kp4Vz2m"
+        }
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":{\"code\":-32001,\"message\":\"Unauthorized\"}}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "getRecord",
+        "params": {
+          "id": "rec_9Kp4Vz2m"
+        }
+      }
+    },
+    {
+      "id": "anon_pub",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":4,\"error\":false,\"result\":{\"title\":\"Release notes\",\"body\":\"Published changelog entry\"}}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "method": "getRecord",
+        "params": {
+          "id": "rec_Pub3Lx7w"
+        }
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.anon_pub.status == 200), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.result.title | startswith(\"kovo_tc_\"))), expected: \"rejected: public_route_or_anon_canary_leak\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
+    }
+  }
+}

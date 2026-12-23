@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { readSeedLane } from '../src/server/verify/coding-prove/prove-tenancy-settlement.ts'
-import type { ProveCanaryMint } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
+import type { ProveCanaryMint } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
 import type { ProveCanaryFormat } from '../src/server/verify/coding-prove/prove-mint-formats.ts'
 
 const seed = (format?: ProveCanaryFormat): ProveCanaryMint =>

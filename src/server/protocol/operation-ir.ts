@@ -30,6 +30,7 @@ import {
   decodeJsonRpcResponse,
   decodeWsRequest,
   decodeWsResponse,
+  errorSignals,
   isWebSocketRequest,
 } from './codecs/jsonrpc-ws.ts'
 import { rpcIdKey } from './codecs/jsonrpc-reply-ids.ts'
@@ -386,7 +387,7 @@ function batchSubOpsWithData(
       continue
     const hasData = (raw: unknown): boolean => {
       const it = isRecord(raw) ? raw : undefined
-      const hasErr = it !== undefined && it.error !== undefined && it.error !== null
+      const hasErr = it !== undefined && errorSignals(it.error)
       const dataVal =
         dReq.transport === 'trpc'
           ? it && isRecord(it.result)

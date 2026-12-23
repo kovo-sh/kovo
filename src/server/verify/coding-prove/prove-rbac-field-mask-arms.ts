@@ -27,7 +27,7 @@ import {
 import { witnessesBeforeProbe } from '../inline/live-dynamic-role-premises.ts'
 import { toRbacExchange } from './prove-exchange-views.ts'
 import type { SameOriginTranscript } from './prove-host-ports.ts'
-import type { RbacArmBrokerDeps } from './prove-rbac-arm-broker.ts'
+import type { RbacArmBrokerDeps } from './tactics/role-dominance.tactic.ts'
 import { probeMemberAlive } from './prove-rbac-cutover-wiring.ts'
 import { settlementPersonaOrder } from './prove-rbac-premise-query.ts'
 import { dominanceReplayPeersOf } from './prove-rbac-replay-peers.ts'

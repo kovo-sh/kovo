@@ -26,9 +26,9 @@
  *     answering some but not every name of a cloned server, a peer on any OTHER network the primary joins that this
  *     run neither stamped nor attested ({@link refusedOtherNetworkPeers}), or ANY host `db-tap` (`dev.kovo.role=db-tap`) not wholly
  *     covered by clones (it fronts a live server no clone replaces; never bridged nor exempt), or one answering a
- *     name no `network connect --alias` can carry. Only a `standing` one is the target's own topology, where every
- *     checkout answers the same: a `compose run` container leaves on its own (`lab-container-lifecycle.ts`), so a fork
- *     only such peers refuse is `fork_peers_unattested`.
+ *     name no `network connect --alias` can carry. Only a running service of the primary's own compose project is the
+ *     target's own topology, where every checkout answers the same (`lab-container-lifecycle.ts`): a fork refused only
+ *     by others (an unlabelled `docker run` peer, another project's, a one-off, a `db-tap`) is `fork_peers_unattested`.
  *   - unattested (the caller refuses `fork_peers_unattested`): a member this attestation could not settle, which proves
  *     nothing standing about the target: one the engine could not inspect, one with no endpoint on the network it was
  *     just listed on, or a container of another Kovo run (it leaves with that run).
@@ -38,7 +38,7 @@
  * its name; one still listed, any other inspect failure, or a vanished live server stays uninspectable.
  */
 import type { DbPlantExecutor } from './db-plant.ts'
-import { isStandingBeside } from './lab-container-lifecycle.ts'
+import { standingServiceOf } from './lab-container-lifecycle.ts'
 import type { SurveyedContainer } from './lab-container-lifecycle.ts'
 import { shortId } from './lab-db-anchor.ts'
 import type { ClonedServerS0 } from './lab-fork-cloned-server.ts'
@@ -212,8 +212,7 @@ export async function attestPgForkPeers(
     const labels = asRecord(asRecord(doc.Config).Labels)
     const kovo = labels[LAB_LABELS.lab] === '1'
     const ours = kovo && labels[LAB_LABELS.run] === input.runId
-    const standing = isStandingBeside(labels, input.runId)
-    const refused = { name: label, containerId: id, standing }
+    const refused = { name: label, containerId: id, service: standingServiceOf(doc) }
     const own = new Set(known)
     const served = [
       ...new Set([...asStrings(ep.Aliases), ...asStrings(ep.DNSNames)].filter(n => !own.has(n))),

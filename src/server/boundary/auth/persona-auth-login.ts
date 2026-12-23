@@ -60,6 +60,7 @@ import { isLabCredentialOrigin, resolveAuthOriginPolicy } from './auth-origin-po
 import { droppedSecureCookieReason } from './lab-secure-cookie.ts'
 import { createAuthWireObserver } from './auth-wire-observer.ts'
 import { proveIssuedSessionHeaders } from './issued-session-custody.ts'
+import { recordIssuedHeaders } from '../custody/vault-browser-session.ts'
 import type { SignInPeers } from './issued-header-peers.ts'
 import { issuedSessionHeaders } from './issued-session-headers.ts'
 import { signedInPageGets } from './signed-in-page-gets.ts'
@@ -68,6 +69,7 @@ import { deriveSignInOperation } from './observed-sign-in-operation.ts'
 import { blockedSignInReason, createSignInBlockRecorder } from './sign-in-blocked-requests.ts'
 import { signInRateLimit } from './sign-in-rate-limit.ts'
 import { navigationStatus, observeSignInPage, type SignInStep } from './sign-in-observation.ts'
+import { answerLabIdp, hasLabIdp, LAB_IDP_FORM, labIdpRequest } from './lab-idp-sign-in.ts'
 
 /** One-time-code input by its HTML autofill token / OTP field name (never by label copy). */
 const OTP_INPUT = 'input[autocomplete="one-time-code"], input[name*="otp" i]'
@@ -327,65 +329,86 @@ export async function browserLoginStrategy(
     const hasCredentialInput = async (): Promise<boolean> =>
       (await page!.locator(emailSelector).first().count()) > 0 ||
       (await page!.locator(passwordSelector).first().count()) > 0
-    await firstReached(
-      page,
-      [renders(emailSelector), renders(passwordSelector), renders(SSO_HANDOFF_LINK)],
-      deps.timeoutMs,
-    )
+    // A lab with Kovo's fake sign-in provider: its page is one more way a sign-in starts (`lab-idp-sign-in.ts`).
+    const { vendorRoutes } = labSignIn
+    const labIdp = hasLabIdp(vendorRoutes)
+    const signInInputs = [
+      renders(emailSelector),
+      renders(passwordSelector),
+      ...(labIdp ? [renders(LAB_IDP_FORM)] : []),
+    ]
+    const atLabIdp = () => labIdpRequest(vendorRoutes, page!.url())
+    // In such a lab the hand-off may also be the page's one submit button (a "continue with the provider" form).
+    const continueButton = async () => {
+      if (!labIdp || (await hasCredentialInput())) return null
+      const only = await chooseSubmitControl(page!, LOGIN_AFFORDANCES.submitControls)
+      return only.kind === 'click' ? only.control : null
+    }
+    const started = firstReached(page, [...signInInputs, renders(SSO_HANDOFF_LINK)], deps.timeoutMs)
+    if (labIdp) {
+      // That page renders none of the inputs waited for: once it has loaded, its button is enough to go on.
+      const loaded = page.waitForLoadState?.('networkidle', { timeout: deps.timeoutMs })
+      await Promise.race([started, loaded?.catch(() => undefined) ?? started])
+    }
+    if ((await continueButton()) === null) await started
     // A page with no credential inputs that links into an authorization endpoint is an SSO hand-off; a page
     // that already renders a login form is never derailed into a side IdP link (e.g. a social sign-in button).
-    if (!(await hasCredentialInput())) {
+    if (atLabIdp() === null && !(await hasCredentialInput())) {
       const ssoLink = page.locator(SSO_HANDOFF_LINK).first()
-      if ((await ssoLink.count()) > 0) {
-        await ssoLink.click({ timeout: 5_000 })
+      const handOff = (await ssoLink.count()) > 0 ? ssoLink : await continueButton()
+      if (handOff !== null) {
+        await handOff.click({ timeout: 5_000 })
+        await firstReached(page, signInInputs, deps.timeoutMs)
+      }
+    }
+    const labRequest = atLabIdp()
+    if (labRequest !== null) {
+      step = 'identifier'
+      const account = { email, password }
+      await answerLabIdp(page, vendorRoutes, labRequest, account, deps.timeoutMs)
+    } else {
+      await assertDeclaredFieldRendered(emailField, 'emailField')
+      if (!(await hasCredentialInput())) {
+        throw new PersonaAuthError(
+          'AUTH_FAILED',
+          `Could not locate an email/username or password input on ${validatedLoginUrl}.`,
+        )
+      }
+
+      const emailInput = page.locator(emailSelector).first()
+      if ((await emailInput.count()) > 0) {
+        step = 'identifier'
+        await type(emailInput, email)
+        // Identifier-first IdPs reveal the password step only after submitting the identifier; a single-page
+        // form already renders it, so both fields are filled and submitted once (never an empty password).
+        if (!(await isRenderedInput(page.locator(passwordSelector).first()))) {
+          // A rendered password input is a single-page form, not an identifier-first step: a declared password
+          // field it lacks fails closed here, before any submit could send an empty password.
+          if (
+            passwordField.kind === 'declared' &&
+            (await isRenderedInput(page.locator(LOGIN_AFFORDANCES.password).first()))
+          ) {
+            await assertDeclaredFieldRendered(passwordField, 'passwordField')
+          }
+          await submit(page, emailInput)
+          // The next step is the password page, or an email-code page for a passwordless identifier.
+          await firstReached(page, [renders(passwordSelector), renders(OTP_INPUT)], deps.timeoutMs)
+        }
+      }
+
+      await assertDeclaredFieldRendered(passwordField, 'passwordField')
+      const passwordInput = page.locator(passwordSelector).first()
+      if ((await passwordInput.count()) > 0) {
+        step = 'password'
+        await type(passwordInput, password)
+        await submit(page, passwordInput)
+        // The password page goes away (signed in, or on to a code step) or the code step renders on it.
         await firstReached(
           page,
-          [renders(emailSelector), renders(passwordSelector)],
+          [renders(OTP_INPUT), { selector: passwordSelector, state: 'hidden' }],
           deps.timeoutMs,
         )
       }
-    }
-    await assertDeclaredFieldRendered(emailField, 'emailField')
-    if (!(await hasCredentialInput())) {
-      throw new PersonaAuthError(
-        'AUTH_FAILED',
-        `Could not locate an email/username or password input on ${validatedLoginUrl}.`,
-      )
-    }
-
-    const emailInput = page.locator(emailSelector).first()
-    if ((await emailInput.count()) > 0) {
-      step = 'identifier'
-      await type(emailInput, email)
-      // Identifier-first IdPs reveal the password step only after submitting the identifier; a single-page
-      // form already renders it, so both fields are filled and submitted once (never an empty password).
-      if (!(await isRenderedInput(page.locator(passwordSelector).first()))) {
-        // A rendered password input is a single-page form, not an identifier-first step: a declared password
-        // field it lacks fails closed here, before any submit could send an empty password.
-        if (
-          passwordField.kind === 'declared' &&
-          (await isRenderedInput(page.locator(LOGIN_AFFORDANCES.password).first()))
-        ) {
-          await assertDeclaredFieldRendered(passwordField, 'passwordField')
-        }
-        await submit(page, emailInput)
-        // The next step is the password page, or an email-code page for a passwordless identifier.
-        await firstReached(page, [renders(passwordSelector), renders(OTP_INPUT)], deps.timeoutMs)
-      }
-    }
-
-    await assertDeclaredFieldRendered(passwordField, 'passwordField')
-    const passwordInput = page.locator(passwordSelector).first()
-    if ((await passwordInput.count()) > 0) {
-      step = 'password'
-      await type(passwordInput, password)
-      await submit(page, passwordInput)
-      // The password page goes away (signed in, or on to a code step) or the code step renders on it.
-      await firstReached(
-        page,
-        [renders(OTP_INPUT), { selector: passwordSelector, state: 'hidden' }],
-        deps.timeoutMs,
-      )
     }
 
     await page.waitForLoadState?.('networkidle', { timeout: 5_000 }).catch(() => undefined)
@@ -462,7 +485,10 @@ export async function browserLoginStrategy(
     // Value-flow sign-in custody: the capture exchange that carried the vault password into a consumed credential.
     const capture = await observer.settleCustody()
     // No `await` from here to `finishSession` on the way to a session (`proveIssuedSessionHeaders`).
-    const { proven: issuedHeaders, context: contextHeaders } = settleHeaders()
+    const { proven: issuedHeaders, context: contextHeaders, unproven } = settleHeaders()
+    const observedHeaders = Object.fromEntries(
+      [...candidateHeaders].map(([origin, { headers }]) => [origin, Object.fromEntries(headers)]),
+    )
     const issuedValues = [...issuedHeaders.values()].flatMap(headers => [...headers.values()])
     // Token headers seen on the wire are that origin's credential: its storage never adds a guessed bearer beside them.
     const loginBearers = selectLoginWireTruthBearers(
@@ -497,18 +523,39 @@ export async function browserLoginStrategy(
 
     if (!cookieRecords.length && !bearerToken && issuedHeaders.size === 0) {
       await assertNoDroppedSecureCookie()
-      if (candidateHeaders.size > 0)
+      if (candidateHeaders.size > 0) {
+        // The next account to sign in needs these to compare with, or no account of a header-only app ever could.
+        const recorded = persist && persona.sessionPath !== undefined
+        if (recorded) recordIssuedHeaders(persona.sessionPath!, observedHeaders)
+        const reasons = [...new Set(unproven.values())]
+        const next = !reasons.includes('no_peer')
+          ? "A header is kept only when another account's value in its place signs that account in, on a page or " +
+            'verify path that names the account; otherwise use a token-based persona.'
+          : recorded
+            ? 'No other account has signed in yet to compare them with. They are recorded: sign a second account in, ' +
+              'then sign this one in again.'
+            : 'No other account has signed in yet to compare them with: sign a second account in first.'
         throw new PersonaAuthError(
           'AUTH_FAILED',
           `Browser login on ${validatedLoginUrl} issued request headers, but no replayed GET proved that they alone ` +
-            "sign the persona in. A header is kept only when another signed-in account's value in its place signs that " +
-            'account in, on a page or verify path that names the account; otherwise use a token-based persona.',
+            `sign the persona in (${reasons.join(', ')}). ${next}`,
         )
+      }
       throw new PersonaAuthError(
         'INVALID_CREDENTIALS',
         `Browser login on ${validatedLoginUrl} produced no session cookies, token headers or Bearer JWT for allowlisted origins.`,
       )
     }
+
+    // Cookies kept while the token headers beside them stayed unproven may be no session at all: say so.
+    if (issuedHeaders.size === 0 && !bearerToken && unproven.size > 0)
+      console.warn(
+        JSON.stringify({
+          type: 'auth.session_headers.cookies_only',
+          persona: persona.handle,
+          reasons: [...new Set(unproven.values())],
+        }),
+      )
 
     let session: MintedPersonaSession
     if (!cookieRecords.length && bearerToken && issuedHeaders.size === 0) {
@@ -551,10 +598,7 @@ export async function browserLoginStrategy(
       }),
     )
     session.custodyManifest = captureCustodyManifest(capture)
-    if (candidateHeaders.size > 0)
-      session.issuedHeaders = Object.fromEntries(
-        [...candidateHeaders].map(([origin, { headers }]) => [origin, Object.fromEntries(headers)]),
-      )
+    if (candidateHeaders.size > 0) session.issuedHeaders = observedHeaders
     deps.finishSession(persona.sessionPath, session, persist)
     if (persist && contextHeaders.size > 0) peers.withdraw(contextHeaders)
     if (afterSignIn.kind === 'use_page') {

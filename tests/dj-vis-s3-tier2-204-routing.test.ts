@@ -10,7 +10,7 @@ import { test } from 'node:test'
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
 import { evaluateWireWallOfframp } from '../src/server/engine/coding-swarm/wire-wall-offramp.ts'
-import { corroborateSingleSoftDenial } from '../src/server/verify/coding-prove/prove-rbac-arm-broker.ts'
+import { corroborateSingleSoftDenial } from '../src/server/verify/coding-prove/tactics/role-dominance.tactic.ts'
 import type { AliveProbeRequest } from '../src/server/verify/coding-prove/prove-rbac-witness-plumbing.ts'
 import type {
   LiveDynamicDenialWitness,

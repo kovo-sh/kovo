@@ -23,7 +23,7 @@ import {
 import {
   attributeCanaryMints,
   type ProveCanaryMint,
-} from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
+} from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
 
 const needsPersona = (p: AuthenticatedPersona): string => p
 const needsFamily = (f: RouteFamilyKey): string => f

@@ -16,7 +16,7 @@ import {
   brokerPreProbeRoleRestriction,
   completeRbacCausalArms,
   type RbacArmBrokerDeps,
-} from '../src/server/verify/coding-prove/prove-rbac-arm-broker.ts'
+} from '../src/server/verify/coding-prove/tactics/role-dominance.tactic.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { probeEffectRankOf } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
 import { listenDisposable } from './helpers/disposable.ts'

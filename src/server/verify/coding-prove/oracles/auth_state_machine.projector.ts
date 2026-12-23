@@ -4,10 +4,8 @@
  * readback cited by exchange id inside the sealed claim), so every field is sealed host custody. Settled by the
  * untouched kernel and returned verbatim (no KIS codec captures this family yet). Data only.
  */
-import {
-  evaluateAuthStateMachineOracle,
-  type AuthStateMachineInput,
-} from '../../../kernel/oracles/auth-state-machine.ts'
+import { evaluateAuthStateMachineOracle } from '../../../kernel/index.ts'
+import type { AuthStateMachineInput } from '../../../kernel/oracles/auth-state-machine.ts'
 import { defineGraphProjector } from '../projector/exchange-id-projector.ts'
 
 export const projector = defineGraphProjector<'auth_state_machine', AuthStateMachineInput>({

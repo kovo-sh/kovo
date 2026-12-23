@@ -18,11 +18,12 @@ import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join, posix, win32 } from 'node:path'
 import { locateLine } from './lab-compose-policy.mjs'
-import { writeEmulateBuildContext } from './lab-emulate-layer.mjs'
+import { EMULATE_CONTEXT, writeEmulateBuildContext } from './lab-emulate-layer.mjs'
 import { entryNetwork } from './lab-entry.mjs'
 import {
   containerNetworks, lastLine, LAB_PROBE_ATTEMPT_TIMEOUT_MS, LAB_PROBE_PAUSE_MS, PROJECT_LABEL, serviceContainer,
 } from './lab-network.mjs'
+import { ensureLabGitignore } from './lab-repo-config.mjs'
 
 /**
  * @typedef {import('./lab-compose-policy.mjs').LabViolation} LabViolation
@@ -42,7 +43,7 @@ import {
  */
 
 /** Where the lab keeps Emulate's Dockerfile and seed, relative to the repo. */
-const EMULATE_DIR = ['.kovo', 'emulate']
+const EMULATE_DIR = EMULATE_CONTEXT.split('/')
 const SEED_FILE = ['.kovo', 'emulate.config.json']
 const SEED_SHOWN = '.kovo/emulate.config.json'
 /** The only top-level seed key that is not an Emulate service (named tokens). */
@@ -232,12 +233,15 @@ export function checkEmulateLab(model, { root, hostRoot, text }) {
 /**
  * Write Kovo's Emulate build context (`.kovo/emulate/`: Dockerfile + compatibility layer) into a repo whose lab seeds
  * Emulate (`.kovo/emulate.config.json` exists), replacing any older copy. A repo without a seed is left untouched.
+ * `.kovo/.gitignore` is refreshed here too: the repo copy that follows takes only what git would commit.
  * @param {string} repo host path of the repo
  * @returns {{ kind: 'no_seed' } | import('./lab-emulate-layer.mjs').EmulateBuildWrite}
  */
 export function prepareEmulateBuild(repo) {
   if (!existsSync(join(repo, ...SEED_FILE))) return { kind: 'no_seed' }
-  return writeEmulateBuildContext(join(repo, ...EMULATE_DIR))
+  const written = writeEmulateBuildContext(join(repo, ...EMULATE_DIR))
+  if (written.kind === 'written') ensureLabGitignore(repo)
+  return written
 }
 
 /** Label carrying the seed's SHA-256 on every Emulate sidecar in Kovo's `up` override. */

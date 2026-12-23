@@ -26,6 +26,7 @@ import { PersonaAuthCustody } from '../src/server/boundary/transport/persona-aut
 import { isUpstreamLoginSessionKey } from '../src/server/broker-session-isolation.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { brokerWireCustody } from './helpers/broker-wire-auth-custody.ts'
+import { noLabForkPort } from '../src/server/runtime/lab/lab-no-lab-fork-port.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import {
@@ -259,6 +260,12 @@ async function proveRound(
   const protectedDuringRound: string[][] = []
   const host = createCodingProveHost({
     ...proveHostTestPorts(recording.evidence),
+    // A run opened without a lab attests it can never fork, so the forkable-target write seal stays out of the way.
+    forkUniverse: {
+      kind: 'no_lab',
+      reason: 'test_no_lab_fork',
+      forkability: noLabForkPort().forkability,
+    },
     // Vault pool slots are run-scoped: each round is its own run, so its pool user starts unused.
     runId: `dj-ssm-s3-${twin}-${++runSeq}`,
     targetOrigin: app.origin,

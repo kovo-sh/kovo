@@ -2,7 +2,9 @@
 // (`lab.compose.yml`, seed scripts, `emulate.config.json`, `lab.json`) and one uncommitted secrets file, `.kovo/.env`
 // (test-mode keys only). Before every boot Kovo
 //
-//   ignore   writes `.kovo/.gitignore` with `.env` and `runs/` lines when missing (the root .gitignore is never touched)
+//   ignore   writes `.kovo/.gitignore` with `.env` and `runs/` lines when missing (the root .gitignore is never touched),
+//            plus a negation for each file Kovo generated under `.kovo/`, so a root rule such as `package-lock.json`
+//            never hides Kovo's own files
 //   leaks    refuses the boot when a committable file under `.kovo/` contains a value of `.kovo/.env` (exact bytes, no
 //            secret-shape heuristics), or when git would commit `.kovo/.env` itself
 //   services reads the real external hosts the agent listed in `.kovo/lab.json` (test mode only), surfaced in the
@@ -20,6 +22,7 @@ import { join, posix, win32 } from 'node:path'
 import { parseDotenv, parseDotenvLine } from './dotenv-read.mjs'
 import { writeFileDurable } from './durable-write.mjs'
 import { isPublicDnsShape } from './lab-compose-policy.mjs'
+import { generatedEmulateFiles } from './lab-emulate-layer.mjs'
 import { LAB_ENV_FILE, listCommittable, listIgnored } from './lab-repo-copy.mjs'
 
 /**
@@ -38,6 +41,7 @@ import { LAB_ENV_FILE, listCommittable, listIgnored } from './lab-repo-copy.mjs'
 const LAB_DIR = '.kovo'
 /** The lines Kovo keeps in `.kovo/.gitignore`: the lab secrets file and the readable scan results (`run-export.mjs`). */
 const IGNORE_LINES = Object.freeze(['.env', 'runs/'])
+const GENERATED_NOTE = '# Files Kovo generates for the lab: committed even when a parent .gitignore ignores their names.'
 /** Optional committed manifest listing the real external services the lab app calls. */
 const LAB_MANIFEST = '.kovo/lab.json'
 
@@ -87,14 +91,30 @@ export async function prepareLabRepo(repo, git) {
 }
 
 /**
- * Make sure git ignores `.kovo/.env` and `.kovo/runs/`: create `.kovo/.gitignore`, or append the lines it lacks.
+ * `.kovo/.gitignore` negations for the files Kovo generated in this repo and for their folders (git never looks inside
+ * an ignored folder); none when Kovo generated nothing here.
+ * @param {string} repo @returns {string[]}
+ */
+function generatedNegations(repo) {
+  const lines = new Set()
+  for (const rel of generatedEmulateFiles().filter(f => isFile(hostPath(repo, f)))) {
+    const parts = rel.slice(LAB_DIR.length + 1).split('/')
+    for (let depth = 1; depth < parts.length; depth++) lines.add(`!/${parts.slice(0, depth).join('/')}/`)
+    lines.add(`!/${parts.join('/')}`)
+  }
+  return lines.size === 0 ? [] : [GENERATED_NOTE, ...lines]
+}
+
+/**
+ * Make sure git ignores `.kovo/.env` and `.kovo/runs/` and not the files Kovo generated: create `.kovo/.gitignore`, or
+ * append the lines it lacks.
  * @param {string} repo host path of the repo (`.kovo/` is created when absent)
  */
 export function ensureLabGitignore(repo) {
   const file = hostPath(repo, `${LAB_DIR}/.gitignore`)
   const text = isFile(file) ? readFileSync(file, 'utf8') : ''
   const present = new Set(text.split(/\r?\n/).map(line => line.trim()))
-  const missing = IGNORE_LINES.filter(line => !present.has(line))
+  const missing = [...IGNORE_LINES, ...generatedNegations(repo)].filter(line => !present.has(line))
   if (missing.length === 0) return
   const sep = text === '' || text.endsWith('\n') ? '' : '\n'
   writeFileDurable(file, `${text}${sep}${missing.join('\n')}\n`, 0o644)
@@ -216,6 +236,18 @@ export function labModelSources(model, root) {
 const isKovoIgnore = rel => rel === LAB_ENV_FILE || rel.startsWith(`${LAB_DIR}/runs/`)
 
 /**
+ * Whether a rule ignores the `.kovo/` folder itself, not just files in it.
+ * @param {string} repo @param {GitRunner} git
+ * @returns {Promise<{ kind: 'ignored' } | { kind: 'visible' } | { kind: 'failed', reason: string }>}
+ */
+async function labFolderIgnored(repo, git) {
+  const res = await git(['-C', repo, 'check-ignore', '-q', '--no-index', LAB_DIR])
+  if (res.code === 0) return { kind: 'ignored' }
+  if (res.code === 1) return { kind: 'visible' }
+  return { kind: 'failed', reason: `git check-ignore failed in ${repo} (exit ${res.code}): ${String(res.stderr).trim().slice(-300)}` }
+}
+
+/**
  * Refuse a lab whose compose file mounts or builds from a `.kovo/` path holding a file git ignores: Kovo copies only
  * what git would commit (`listCommittable`), so on an engine that reads that copy the file silently does not exist,
  * and a fresh clone of the repo lacks it too.
@@ -232,6 +264,18 @@ export async function checkLabSourcesCommittable(repo, git, sources, shown) {
   for (const source of lab) {
     const file = ignored.files.find(f => !isKovoIgnore(f) && (f === source || f.startsWith(`${source}/`)))
     if (file === undefined) continue
+    const folder = await labFolderIgnored(repo, git)
+    if (folder.kind === 'failed') return { kind: 'refused', hint: folder.reason }
+    if (folder.kind === 'ignored')
+      return {
+        kind: 'refused',
+        hint:
+          `Git ignores the whole ${LAB_DIR}/ folder, and ${shown} reads ${source}, but Kovo copies only the files git ` +
+          `would commit, so the lab would run without ${file}. Negations in ${LAB_DIR}/.gitignore cannot fix this: git ` +
+          `never looks inside an ignored folder. Remove the rule that ignores ${LAB_DIR}/ ` +
+          `(\`git check-ignore -v --no-index ${LAB_DIR}\` names it), or add \`!${LAB_DIR}/\` after it in the same ` +
+          `file; ${LAB_DIR}/.gitignore still keeps ${LAB_ENV_FILE} ignored. Then retry.`,
+      }
     return {
       kind: 'refused',
       hint:

@@ -27,6 +27,8 @@
  *     is never a universal candidate without it. An unknown kind or any field beside `kind` fails closed.
  *   - `twins`: `'race' | 'race_mutual' | 'prerequisite'` hands every phase thunk to host twin custody
  *     (`prove-twin-race.ts`): the host re-runs them once per twin, each twin on its own fresh fork of `S_0`.
+ *   - a probe thunk that calls `kovo.sync([...])` is a race (`prove-race-probe.ts`): the host re-runs `setup` and `probe`
+ *     as a burst twin and a serial twin, reading the raced target around each when the script marked no readback.
  *
  * Every refusal is `sandbox_api_misuse` before any slot binds. Returns the response view of each marked arm.
  */
@@ -50,7 +52,15 @@ import {
   PROVE_WITNESS_KINDS,
   type ProveCallRecord,
 } from './prove-sealed-round-facts.ts'
-import { runTwinProve, twinProveOptionsOf, type TwinProveDeps } from './prove-twin-race.ts'
+import {
+  runTwinProve,
+  twinProveOptionsOf,
+  type TwinEntry,
+  type TwinProveDeps,
+  type TwinProveOptions,
+  type TwinReadbacks,
+} from './prove-twin-race.ts'
+import { raceProbeMisuse, watchRaceProbe } from './prove-race-probe.ts'
 
 const PROVE_USAGE =
   'await kovo.prove({ probe: () => alice.fetch(url, init) | probeResponse, control?: () => owner.fetch(url, init) ' +
@@ -116,6 +126,55 @@ function witnessOf(raw: unknown): ProveCallRecord['witness'] {
   return { kind: 'declared', of: kind }
 }
 
+/** Run one twins call through the host twin custody and record it (its slots are bound by the custody itself). */
+async function proveTwins(
+  deps: KovoProveDeps,
+  opts: TwinProveOptions,
+  entry: TwinEntry,
+  witness: ProveCallRecord['witness'],
+): Promise<ProveResult> {
+  const ran = await runTwinProve(deps.twins, opts, entry)
+  deps.record({
+    probe: ran.probe.exchangeId,
+    control: null,
+    setup: ran.setup.exchangeId,
+    witness,
+    twins: ran.twins,
+  })
+  return Object.freeze({
+    probe: deps.diff.view(ran.probe),
+    control: null,
+    before: deps.diff.view(ran.before),
+    after: deps.diff.view(ran.after),
+  })
+}
+
+/** The twins a `kovo.sync` probe runs as: every phase re-runs once per twin, so each marked arm must be a thunk. */
+function raceProbeOptionsOf(arms: {
+  readonly setup: ScriptCallback | null
+  readonly control: ProveArm | null
+  readonly before: ProveArm | null
+  readonly after: ProveArm | null
+  readonly observe: ScriptCallback | null
+  readonly probe: ScriptCallback
+}): TwinProveOptions {
+  const { setup, control, before, after, observe, probe } = arms
+  if (setup === null)
+    throw raceProbeMisuse(
+      'setup must be a thunk: the host re-runs it so the burst twin and the serial twin each start from their own ' +
+        'fresh state (a recorded setup response is one shared state)',
+    )
+  if (control !== null) throw raceProbeMisuse('drop control: the serial twin is the control')
+  const readbacks = (): TwinReadbacks => {
+    if (observe !== null) return { kind: 'script', before: observe, after: observe }
+    if (before === null && after === null) return { kind: 'host' }
+    if (before?.kind !== 'thunk' || after?.kind !== 'thunk')
+      throw raceProbeMisuse('pass observe, or before and after both as thunks, or none of them')
+    return { kind: 'script', before: before.fn, after: after.fn }
+  }
+  return { kind: 'race', setup, readbacks: readbacks(), probe, terminal: { kind: 'none' } }
+}
+
 /** `kovo.prove(opts)`: see the module doc. */
 export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<ProveResult> {
   return async raw => {
@@ -124,20 +183,7 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
     if (opts['twins'] !== undefined) {
       const twinOpts = twinProveOptionsOf(opts)
       countPrimitiveCall(deps.diff, 'prove')
-      const ran = await runTwinProve(deps.twins, twinOpts)
-      deps.record({
-        probe: ran.probe.exchangeId,
-        control: null,
-        setup: ran.setup.exchangeId,
-        witness,
-        twins: ran.twins,
-      })
-      return Object.freeze({
-        probe: deps.diff.view(ran.probe),
-        control: null,
-        before: deps.diff.view(ran.before),
-        after: deps.diff.view(ran.after),
-      })
+      return proveTwins(deps, twinOpts, 'fork_scope', witness)
     }
     if (opts['prerequisite'] !== undefined) throw misuse("prerequisite needs twins: 'prerequisite'")
     const recordedOf = (key: string, v: unknown): RecordedProveExchange => {
@@ -242,22 +288,34 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
     const thunkOf = (a: ProveArm | null): ScriptCallback | null =>
       a?.kind === 'thunk' ? a.fn : null
     const readback = observe === undefined ? null : (observe as ScriptCallback)
-    const ran = await runDiffArms(
-      {
-        ...deps.diff,
-        record: c => {
-          deps.diff.record(c)
-          calls.push(c)
+    const watched = await watchRaceProbe(() =>
+      runDiffArms(
+        {
+          ...deps.diff,
+          record: c => {
+            deps.diff.record(c)
+            calls.push(c)
+          },
         },
-      },
-      {
-        setup: setupThunk,
-        control: thunkOf(control),
-        before: readback ?? thunkOf(before),
-        after: readback ?? thunkOf(after),
-        probe: probe.fn,
-      },
+        {
+          setup: setupThunk,
+          control: thunkOf(control),
+          before: readback ?? thunkOf(before),
+          after: readback ?? thunkOf(after),
+          probe: probe.fn,
+        },
+      ),
     )
+    if (watched.kind === 'race') {
+      const phases = { setup: setupThunk, control, before, after, observe: readback }
+      return proveTwins(
+        deps,
+        raceProbeOptionsOf({ ...phases, probe: probe.fn }),
+        'in_place',
+        witness,
+      )
+    }
+    const ran = watched.value
     const call = calls[0]
     if (call === undefined) throw misuse('probe thunk settled no attributed exchange')
     deps.record({

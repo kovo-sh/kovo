@@ -32,7 +32,7 @@ import {
   dbRowQuiesceRacesOf,
   type SettlementTap,
 } from './prove-settlement-tenancy-tap.ts'
-import type { ProveCanaryMint } from './prove-tenant-choreography.ts'
+import type { ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { isUniversalProveOracle } from './kovo-run-grammar.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'

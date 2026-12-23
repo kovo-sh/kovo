@@ -417,8 +417,8 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '4554300e51179b3d0ed875e01afb758c3fd848696b7c86fe7032321aad992603',
-    child_verify: 'ac744cfe1efe147dbd728488c764df4228bcdf9fd89b2ddc58848a52f63e9096',
+    root: 'c06252b07337282966edd2b5dedcdad72a2029fc9a186f93614a8de6c82e9a22',
+    child_verify: '7d52bf04906ab2c9dc31fd682e8a6264663c92a381ff6f5fddaba510369a806f',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -2170,7 +2170,7 @@ test('Check 31: the kovo.diff cutover is ONE contract across the member table, k
 const KOVO_SANDBOX_MEMBERS = [
   ...['round', 'origin', 'origins', 'users', 'user', 'mint', 'sync', 'diff', 'crossSite', 'jar'],
   ...['args', 'bind', 'bindFromHop', 'browser', 'chain', 'fetchPageBundles', 'hop', 'http'],
-  ...['personas', 'prove', 'proveSlot', 'settle', 'solveBaseline', 'state', 'targetLogs', 'ws'],
+  ...['personas', 'prove', 'settle', 'state', 'targetLogs', 'ws'],
   ...['fork'], // P5C: live lab fork universes (`ProveHostCore.forkUniverse`); race twins are `kovo.prove({ twins })`
 ].sort()
 

@@ -24,7 +24,7 @@ import {
 import {
   planCrossTenantControls,
   sameOperationOutsiderDenied,
-} from '../src/server/verify/coding-prove/prove-cross-tenant-control-planner.ts'
+} from '../src/server/verify/coding-prove/support/cross-tenant-controls.ts'
 import type {
   CodingProvePersonaInfo,
   ProveHostCore,

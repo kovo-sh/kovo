@@ -29,7 +29,7 @@ import { posix } from 'node:path'
 import type { DbPlantExecutor } from './db-plant.ts'
 import { isSameMount } from './lab-attach-fork-launch.ts'
 import type { AttachMount } from './lab-attach-fork-launch.ts'
-import { isStandingBeside } from './lab-container-lifecycle.ts'
+import { standingServiceOf } from './lab-container-lifecycle.ts'
 import type { SurveyedContainer } from './lab-container-lifecycle.ts'
 import { shortId } from './lab-db-anchor.ts'
 import { attestEngineLocality, canonicalHostPath } from './lab-fork-host-paths.ts'
@@ -140,7 +140,7 @@ const pathsOverlap = (a: readonly string[], b: readonly string[]): boolean =>
 
 /**
  * How a fork primary's mounts relate to every live process. `shared` and `unattestable` are what the engine attested
- * (a sharer that is no standing container aside); `unattested` is a fault of this moment. The caller refuses all but
+ * (`lab-s0-forkability.ts` settles whether a sharer proves it standing); `unattested` is a fault of this moment. The caller refuses all but
  * `unshared`.
  */
 export type LiveMountShare =
@@ -153,8 +153,17 @@ export type LiveMountShare =
       readonly via: 'mount'
       readonly sharers: readonly SurveyedContainer[]
     }
-  /** A source this engine (attested on another host) or volume driver never names a host path for. */
-  | { readonly kind: 'unattestable'; readonly detail: string }
+  /**
+   * A source this engine (attested on another host) or volume driver never names a host path for: a mount of the
+   * primary itself, or mounts of the other containers in `holders`.
+   */
+  | { readonly kind: 'unattestable'; readonly via: 'own_mount'; readonly detail: string }
+  | {
+      readonly kind: 'unattestable'
+      readonly via: 'other_mount'
+      readonly holders: readonly SurveyedContainer[]
+      readonly detail: string
+    }
   | {
       readonly kind: 'unattested'
       readonly fault: 'fork_engine_locality_unattested' | 'fork_mounts_unattested'
@@ -206,8 +215,8 @@ export async function hasSharedPgMount(
   const byName = liveMounts.filter(l =>
     primaryMounts.some(p => sameVolume(p, l) && writablePair(p, l)),
   )
-  // The engine named the shared volume itself: no host path has to be read to settle a standing sharer.
-  if (byName.some(isStandingShare)) return sharedBy(byName)
+  // The engine named the shared volume itself: no host path has to be read to settle a compose service.
+  if (byName.some(isServiceMount)) return sharedBy(byName)
   if (primaryMounts.length === 0) return { kind: 'unshared' }
   const locality = await attestEngineLocality(exec, signal)
   if (locality.kind === 'unsettled') {
@@ -234,7 +243,7 @@ export async function hasSharedPgMount(
         if (hostSocketDirs.length === 0 && pairs.length === 0) continue
         const why = locality.kind === 'remote' ? locality.detail : 'its volume driver names none'
         const detail = `its mount at ${mount.target} has no attestable host source: ${why}`
-        return { kind: 'unattestable', detail }
+        return { kind: 'unattestable', via: 'own_mount', detail }
       }
       if (pathsOverlap(source.paths, hostSocketDirs)) return SOCKET_DIR
       for (const { at, source: other } of pairs)
@@ -245,23 +254,24 @@ export async function hasSharedPgMount(
     signal.throwIfAborted()
     return { kind: 'unattested', fault: 'fork_mounts_unattested', detail: errDetail(err) }
   }
-  if (sharers.some(isStandingShare)) return sharedBy(sharers)
+  if (sharers.some(isServiceMount)) return sharedBy(sharers)
   if (unattestable.length > 0) {
     const detail = 'another container holds a mount with no attestable host source'
-    return unattestable.some(isStandingShare)
-      ? { kind: 'unattestable', detail }
-      : { kind: 'unattested', fault: 'fork_mounts_unattested', detail }
+    return { kind: 'unattestable', via: 'other_mount', holders: containersOf(unattestable), detail }
   }
   return sharers.length > 0 ? sharedBy(sharers) : { kind: 'unshared' }
 }
 
-const isStandingShare = (live: LiveMount): boolean =>
-  live.kind === 'container' && live.from.standing
+const isServiceMount = (live: LiveMount): boolean =>
+  live.kind === 'container' && live.from.service !== null
+
+const containersOf = (mounts: readonly LiveMount[]): SurveyedContainer[] =>
+  mounts.flatMap(l => (l.kind === 'container' ? [l.from] : []))
 
 const sharedBy = (sharers: readonly LiveMount[]): LiveMountShare => ({
   kind: 'shared',
   via: 'mount',
-  sharers: sharers.flatMap(l => (l.kind === 'container' ? [l.from] : [])),
+  sharers: containersOf(sharers),
 })
 
 /**
@@ -346,8 +356,8 @@ function containerMounts(
   const mounts = inspectedMounts(doc, name === '' ? shortId(id) : name)
   if ('unattested' in mounts) return mounts
   const owner = isProtected(id, input.protectedIds) ? 'protected' : 'unprotected'
-  const standing = isStandingBeside(labels, input.runId)
-  return mounts.map(mount => ({ containerId: id, standing, owner, mount }))
+  const service = standingServiceOf(doc)
+  return mounts.map(mount => ({ containerId: id, service, owner, mount }))
 }
 
 /** Every container id the engine lists, running or stopped (`ps --all --quiet --no-trunc`). */

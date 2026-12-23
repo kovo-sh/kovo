@@ -1,8 +1,8 @@
 /**
  * Wire-codec hardening regressions for the shared slot codec core and the tRPC codec.
  *
- * One concrete regression per audited defect class: tRPC SuperJSON `meta` hygiene, own-property JSON writes,
- * the single shared tRPC route rule, batch overflow + v10 streaming responses, batch inference, primitive inputs,
+ * One concrete regression per audited defect class: own-property JSON reads, the
+ * single shared tRPC route rule, batch overflow + v10 streaming responses, batch inference, primitive inputs,
  * Flight `$` escaping + outlined refs, RFC 2046 multipart delimiters, repeated-key slot paths, lossless unsafe
  * integers, truncated deep subtrees, path fidelity, `+`-as-space queries, leaf / byte budgets, and case-insensitive
  * header slots. Pure, in-process, no network.
@@ -14,24 +14,9 @@ import {
   decodeProtocolRequest,
   isUnauthenticatedDenialReason,
 } from '../src/server/protocol/operation-ir.ts'
-import { setJsonAtPath } from '../src/server/protocol/slot-codec-framings.ts'
-import {
-  decodeWireEnvelope,
-  encodeWireEnvelope,
-  patchWireSlot,
-  type WireEnvelopeInput,
-} from '../src/server/protocol/slot-codec.ts'
+import { decodeWireEnvelope, type WireEnvelopeInput } from '../src/server/protocol/slot-codec.ts'
 
 const JSON_CT = { 'content-type': 'application/json' }
-
-function patchJsonBody(
-  req: WireEnvelopeInput,
-  slotPath: string,
-  value: string | number,
-): Record<string, unknown> {
-  const out = encodeWireEnvelope(patchWireSlot(decodeWireEnvelope(req), slotPath, value))
-  return JSON.parse(out.body ?? 'null') as Record<string, unknown>
-}
 
 function multipartBody(parts: readonly [string, string][], boundary: string, pad = ''): string {
   const chunks = parts.map(
@@ -41,89 +26,8 @@ function multipartBody(parts: readonly [string, string][], boundary: string, pad
   return `${chunks.join('')}--${boundary}--\r\n`
 }
 
-test('TRPC-01: patching a SuperJSON leaf prunes its conflicting meta.values / referentialEqualities entries', () => {
-  const env = {
-    json: {
-      id: 'doc_1',
-      due: '2024-01-01T00:00:00.000Z',
-      count: '5',
-      arr: [null],
-      nested: { when: 'x' },
-      a: { k: 'v' },
-      b: { k: 'v' },
-    },
-    meta: {
-      values: {
-        due: ['Date'],
-        count: ['bigint'],
-        'arr.0': ['undefined'],
-        nested: { when: ['Date'] },
-      },
-      referentialEqualities: { a: ['b'] },
-      v: 1,
-    },
-  }
-  const req: WireEnvelopeInput = {
-    method: 'POST',
-    path: '/api/trpc/doc.update',
-    headers: JSON_CT,
-    body: JSON.stringify(env),
-  }
-  assert.equal(decodeWireEnvelope(req).format, 'trpc-superjson')
-
-  const due = patchJsonBody(req, 'body.json.due', 'not-a-date') as {
-    json: Record<string, unknown>
-    meta: Record<string, unknown>
-  }
-  assert.equal(due.json.due, 'not-a-date')
-  assert.deepEqual(due.meta.values, {
-    count: ['bigint'],
-    'arr.0': ['undefined'],
-    nested: { when: ['Date'] },
-  })
-  assert.deepEqual(due.meta.referentialEqualities, { a: ['b'] }, 'untouched ref groups survive')
-  assert.equal(due.meta.v, 1)
-
-  const arr = patchJsonBody(req, 'body.json.arr.0', 'filled') as {
-    meta: { values: Record<string, unknown> }
-  }
-  assert.equal('arr.0' in arr.meta.values, false)
-  const nested = patchJsonBody(req, 'body.json.nested.when', 'y') as {
-    meta: { values: Record<string, unknown> }
-  }
-  assert.equal(
-    'nested' in nested.meta.values,
-    false,
-    'nested tree annotation pruned (and emptied parent dropped)',
-  )
-
-  // `b` is restored from `a` on deserialize: patching inside `b` must drop that identity group.
-  const ref = patchJsonBody(req, 'body.json.b.k', 'victim') as {
-    json: { b: { k: string } }
-    meta: Record<string, unknown>
-  }
-  assert.equal(ref.json.b.k, 'victim')
-  assert.equal('referentialEqualities' in ref.meta, false)
-
-  // Unrelated leaves keep meta byte-for-byte.
-  const plain = patchJsonBody(req, 'body.json.id', 'doc_2') as { meta: unknown }
-  assert.deepEqual(plain.meta, env.meta)
-})
-
-test('TRPC-02 / CC-07: sibling __proto__ keys survive patches and are never prototype mutations', () => {
+test('TRPC-02 / CC-07: wire __proto__ keys are never prototype mutations', () => {
   const body = '{"__proto__":{"isAdmin":true},"id":"doc_1"}'
-  const out = encodeWireEnvelope(
-    patchWireSlot(
-      decodeWireEnvelope({ method: 'POST', path: '/api/docs', headers: JSON_CT, body }),
-      'body.id',
-      'doc_2',
-    ),
-  )
-  assert.equal(out.body, '{"__proto__":{"isAdmin":true},"id":"doc_2"}')
-  const direct = setJsonAtPath(JSON.parse(body), ['id'], 'x') as Record<string, unknown>
-  assert.equal(Object.getPrototypeOf(direct), Object.prototype)
-  assert.ok(Object.prototype.hasOwnProperty.call(direct, '__proto__'))
-
   const decoded = decodeProtocolRequest({
     method: 'POST',
     path: '/api/trpc/doc.update',
@@ -273,7 +177,7 @@ test('TRPC-08 (R3-05): tRPC numeric error codes outrank English message text', (
   assert.equal(decode(err({ message: 'boom', code: -32603 })).outcome, 'error')
 })
 
-test('NF-06/07: Flight `$$` escapes decode / re-encode and outlined `$<hex>` refs are flagged sentinels', () => {
+test('NF-06/07: Flight `$$` escapes decode and outlined `$<hex>` refs are flagged sentinels', () => {
   const req: WireEnvelopeInput = {
     method: 'POST',
     path: '/settings',
@@ -285,8 +189,6 @@ test('NF-06/07: Flight `$$` escapes decode / re-encode and outlined `$<hex>` ref
   assert.equal(tree.nodes.get('body.0')?.value, '$literal')
   assert.equal(tree.nodes.get('body.1')?.meta?.flightSentinel, true)
   assert.equal(tree.nodes.get('body.2')?.meta?.flightSentinel, true)
-  const out = encodeWireEnvelope(patchWireSlot(tree, 'body.4', '$probe'))
-  assert.equal(out.body, '["$$literal","$1","$a0","$K2","$$probe"]')
 
   const mp = decodeWireEnvelope({
     method: 'POST',
@@ -301,10 +203,6 @@ test('NF-06/07: Flight `$$` escapes decode / re-encode and outlined `$<hex>` ref
     ),
   })
   assert.equal(mp.nodes.get('body.1.0')?.value, '$x')
-  assert.match(
-    encodeWireEnvelope(patchWireSlot(mp, 'body.1.0', '$y')).body ?? '',
-    /\["\$\$y","\$2"\]/,
-  )
 })
 
 test('WD-21: RFC 2046 LWSP after a delimiter is accepted; a non-delimiter marker line is body text', () => {
@@ -357,7 +255,6 @@ test('WD-21: RFC 2046 LWSP after a delimiter is accepted; a non-delimiter marker
     undefined,
     'malformed framing fails closed (no partial parts)',
   )
-  assert.equal(encodeWireEnvelope(junk).body, '--bndJUNK\r\nx\r\n--bnd--')
 })
 
 test('WD-20: repeated keys and literal `a[1]` keys never collide on a slot path', () => {
@@ -374,10 +271,9 @@ test('WD-20: repeated keys and literal `a[1]` keys never collide on a slot path'
       ['query.a[2]', '2'],
     ],
   )
-  assert.equal(encodeWireEnvelope(patchWireSlot(t2, 'query.a[2]', '9')).path, '/s?a[1]=3&a=1&a=9')
 })
 
-test('CC-06: unsafe 64-bit integers round-trip losslessly and patch as numbers', () => {
+test('CC-06: unsafe 64-bit integers decode losslessly', () => {
   const req: WireEnvelopeInput = {
     method: 'POST',
     path: '/api/msgs',
@@ -386,17 +282,9 @@ test('CC-06: unsafe 64-bit integers round-trip losslessly and patch as numbers',
   }
   const tree = decodeWireEnvelope(req)
   assert.equal(tree.nodes.get('body.id')?.value, '12345678901234567890')
-  assert.equal(
-    encodeWireEnvelope(patchWireSlot(tree, 'body.name', 'b')).body,
-    '{"id":12345678901234567890,"name":"b"}',
-  )
-  assert.equal(
-    encodeWireEnvelope(patchWireSlot(tree, 'body.id', '12345678901234567891')).body,
-    '{"id":12345678901234567891,"name":"a"}',
-  )
 })
 
-test('CC-08: over-deep subtrees are immutable `truncated` markers and patches below them fail closed', () => {
+test('CC-08: over-deep subtrees are immutable `truncated` markers', () => {
   let deep: unknown = { leaf: 'canary-deep' }
   for (let i = 0; i < 20; i += 1) deep = { n: deep }
   const body = JSON.stringify({ top: 'x', d: deep })
@@ -408,15 +296,13 @@ test('CC-08: over-deep subtrees are immutable `truncated` markers and patches be
     tree.leaves.some(l => l.value === '[object Object]'),
     false,
   )
-  assert.throws(() => patchWireSlot(tree, truncated[0]!.path, 'x'), /slot-codec/)
-  assert.throws(() => patchWireSlot(tree, `${truncated[0]!.path}.n`, 'x'), /slot-codec/)
+  assert.ok(!tree.nodes.has(`${truncated[0]!.path}.n`), 'nothing below the marker is a slot')
 })
 
-test('CC-10 / WD-11: path patches keep empty segments + trailing slash, strip origins, encode dot-segments', () => {
+test('CC-10 / WD-11: paths keep empty segments + trailing slash and strip origins', () => {
   const tree = decodeWireEnvelope({ method: 'GET', path: '/api/docs//123/' })
-  assert.equal(encodeWireEnvelope(patchWireSlot(tree, 'path.2', '456')).path, '/api/docs//456/')
-  assert.equal(encodeWireEnvelope(patchWireSlot(tree, 'path.2', '..')).path, '/api/docs//%2E%2E/')
-  assert.equal(encodeWireEnvelope(patchWireSlot(tree, 'path.2', '.')).path, '/api/docs//%2E/')
+  assert.equal(tree.path, '/api/docs//123/')
+  assert.equal(tree.nodes.get('path.2')?.value, '123')
   const abs = decodeWireEnvelope({ method: 'GET', path: 'https://app.example.test/api/docs/1?x=1' })
   assert.equal(abs.path, '/api/docs/1?x=1')
   assert.deepEqual(abs.framing.pathSegments, ['api', 'docs', '1'])
@@ -425,11 +311,7 @@ test('CC-10 / WD-11: path patches keep empty segments + trailing slash, strip or
 test('WD-10: query values decode `+` as space while untouched raw entries stay verbatim', () => {
   const tree = decodeWireEnvelope({ method: 'GET', path: '/search?q=a+b&page=1' })
   assert.equal(tree.nodes.get('query.q')?.value, 'a b')
-  assert.equal(encodeWireEnvelope(tree).path, '/search?q=a+b&page=1')
-  assert.equal(
-    encodeWireEnvelope(patchWireSlot(tree, 'query.page', '2')).path,
-    '/search?q=a+b&page=2',
-  )
+  assert.equal(tree.path, '/search?q=a+b&page=1')
 })
 
 test('CC-14: leaf and byte budgets are finite', () => {
@@ -444,10 +326,9 @@ test('CC-14: leaf and byte budgets are finite', () => {
   const huge = `{"pad":"${'x'.repeat(1_100_000)}"}`
   const opaque = decodeWireEnvelope({ method: 'POST', path: '/h', headers: JSON_CT, body: huge })
   assert.equal(opaque.nodes.get('body'), undefined)
-  assert.equal(encodeWireEnvelope(opaque).body, huge)
 })
 
-test('CC-15: header slot paths are case-insensitive for lookup and the control check', () => {
+test('CC-15: header slot paths are case-insensitive and credential headers stay controls', () => {
   const tree = decodeWireEnvelope({
     method: 'POST',
     path: '/api/x',
@@ -455,9 +336,7 @@ test('CC-15: header slot paths are case-insensitive for lookup and the control c
     body: '{}',
     allowHeaderNames: new Set(['x-team-id']),
   })
-  assert.equal(
-    encodeWireEnvelope(patchWireSlot(tree, 'header.x-team-id', 't-2')).headers['X-Team-Id'],
-    't-2',
-  )
-  assert.throws(() => patchWireSlot(tree, 'header.Authorization', 'x'), /slot-codec/)
+  assert.equal(tree.nodes.get('header.x-team-id')?.value, 't-1')
+  assert.equal(tree.nodes.get('header.x-team-id')?.mutable, true)
+  assert.equal(tree.nodes.get('header.authorization')?.mutable, false)
 })
