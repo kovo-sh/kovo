@@ -23,6 +23,7 @@
  * Every preview, console line and return value arrives already bounded and secret-scrubbed by the prove host's
  * registered IO budgets (`PROVE_SCRIPT_IO_BUDGETS`): this module only lays them out, it never re-clips.
  */
+import type { ReplayState, ReplayView } from './run-replay-store.ts'
 import type {
   ExploreScriptOutcome,
   ProofScriptOutcome,
@@ -70,7 +71,7 @@ const KOVO_SDK_ORACLE_DOC = `${KOVO_SDK_DIR}/${KOVO_SDK_ORACLE_DOCS_DIR}/<oracle
 export interface KovoRunArgs {
   readonly prove?: string
   readonly mode?: string
-  /** Explore script id (`r<N>`) whose script text the proof replays. */
+  /** Explore round id (own `r<N>`, or any worker's `w<N>:r<M>`) whose script and `kovo.state` the proof replays. */
   readonly from?: string
   readonly op?: string
   readonly path?: string
@@ -357,26 +358,26 @@ function proveRouteWhy(oracle: string, mode: string | undefined): string | undef
   return `${why} (got '${route}')`
 }
 
-/** The persisted explore scripts `--from r<N>` reads (`WorkerScratch.exploreScripts`: `exchanges/r<N>.js` on disk). */
-export interface ExploreScriptStore {
-  get(id: string): string | undefined
-  keys(): Iterable<string>
+/** One proof's script and the `kovo.state` both its rounds read (`live`: the worker's own current state). */
+interface ProveScriptSource {
+  readonly script: string
+  readonly state: { readonly kind: 'live' } | Exclude<ReplayState, { readonly kind: 'running' }>
 }
 
 /**
- * The `--prove` script source: the heredoc / stdin script, or the persisted explore script `--from r<N>` names (an
- * empty script for a script-less `--dry-run`); a usage error (with the counter the caller records) when both,
- * neither, or an unknown id is given.
+ * The `--prove` script source: the heredoc / stdin script, or the run-wide explore round `--from` names (an empty
+ * script for a script-less `--dry-run`) with the `kovo.state` it proves on: that round's own, else the worker's live
+ * state. A usage error (with the counter the caller records) when both, neither, an unknown or a running round is given.
  */
 export function proveScriptSourceOf(
   args: KovoRunArgs,
   script: string | undefined,
-  exploreScripts: ExploreScriptStore,
-): { readonly script: string } | { readonly usage: string; readonly counter: string } {
+  replays: ReplayView,
+): ProveScriptSource | { readonly usage: string; readonly counter: string } {
   if (args.from === undefined) {
-    if (script !== undefined) return { script }
+    if (script !== undefined) return { script, state: { kind: 'live' } }
     // A script-less `--dry-run` asks for the (oracle, mode) contract alone: the host lists what a script must carry.
-    if (args.dryRun) return { script: '' }
+    if (args.dryRun) return { script: '', state: { kind: 'live' } }
     const why = "provide the proof script (<<'EOF' or stdin) or --from r<N>: stdin was empty"
     const usage = proveUsageError(args.prove, why, 'empty_proof_script', EMPTY_PROOF_SCRIPT_HINT)
     return { usage, counter: 'tool.invalid_args' }
@@ -385,9 +386,13 @@ export function proveScriptSourceOf(
     const why = 'pass either --from r<N> or a script, not both'
     return { usage: proveUsageError(args.prove, why), counter: 'tool.invalid_args' }
   }
-  const remembered = exploreScripts.get(args.from)
-  if (remembered !== undefined) return { script: remembered }
-  const known = [...exploreScripts.keys()].join(' ') || 'none'
+  const round = replays.get(args.from)
+  if (round?.state.kind === 'running') {
+    const why = `explore round '${args.from}' is still running`
+    return { usage: proveUsageError(args.prove, why), counter: 'kovo_run.from_running' }
+  }
+  if (round !== undefined) return { script: round.script, state: round.state }
+  const known = replays.ids().join(' ') || 'none'
   const why = `unknown explore script '${args.from}' (available: ${known}); resubmit the script`
   return { usage: proveUsageError(args.prove, why), counter: 'kovo_run.from_missing' }
 }

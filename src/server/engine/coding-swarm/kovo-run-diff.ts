@@ -9,6 +9,7 @@ import type {
   KernelExploreInput,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { callerWorkerIdOf } from './seam-worker-identity.ts'
+import type { RouteUniverse } from './swarm-hop-tap.ts'
 import type { SwarmFloorPersona } from './swarm-floor.ts'
 import type { RouteLedgerDelta, RouteSighting, SwarmRouteLedger } from './swarm-route-ledger.ts'
 import type { RouteLedgerRepeat } from './swarm-route-ledger-types.ts'
@@ -32,6 +33,8 @@ export interface RoundRawFacts {
   readonly roundId: string
   readonly personas: readonly string[]
   readonly roleTags: readonly string[]
+  /** The universes its sends reached, host-attested (`[]`: none attested, no field rendered). */
+  readonly universes: readonly RouteUniverse[]
   readonly seenBefore: readonly RouteLedgerRepeat[]
 }
 
@@ -43,10 +46,11 @@ const renderSeenBefore = (rows: readonly RouteLedgerRepeat[]): string =>
     ? ''
     : ` · seen_before=${rows.map(r => `${r.op} (${r.firstSightings.map(sightingOf).join(', ')})`).join('; ')}`
 
-/** `[r2 facts] personas=member · role_tags=none` (raw facts only: no count of absent cells, no placeholder command). */
+/** `[r2 facts] personas=member · role_tags=none · universe=fork` (raw facts only: no count of absent cells, no placeholder command). */
 export function renderRoundRawFacts(f: RoundRawFacts): string {
   const head = `[${f.roundId} facts] personas=${listOrNone(f.personas)} · role_tags=${listOrNone(f.roleTags)}`
-  return `${head}${renderSeenBefore(f.seenBefore)}`
+  const universe = f.universes.length === 0 ? '' : ` · universe=${f.universes.join(',')}`
+  return `${head}${universe}${renderSeenBefore(f.seenBefore)}`
 }
 
 /**
@@ -82,6 +86,7 @@ export function foldExploreRound(o: {
     roundId,
     personas,
     roleTags,
+    universes: delta.universes,
     seenBefore: delta.seenBefore,
   })
   return {

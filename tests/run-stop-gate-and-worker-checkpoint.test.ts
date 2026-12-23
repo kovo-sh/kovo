@@ -9,6 +9,7 @@
  *   - `WorkerSession` keeps the PROACTIVE overflow checkpoint (registered checkpoint ratio) and shares the opening
  *     brief budget proportionally to measured section bytes (no fixed share constants).
  */
+import { createSwarmRunLedger } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -224,6 +225,7 @@ describe('WorkerSession: proactive checkpoint + proportional opening brief', () 
       o: {
         rt,
         board,
+        ledger: createSwarmRunLedger(),
         workerId: 'w1',
         area: 'src/api',
         sessionId: 'run:w1',

@@ -5,6 +5,7 @@
 import type { ExploreAutoMatrixRow } from '../../core/ports/explore-auto-matrix.ts'
 import type { ExplorePriorRow, ExploreScriptExchange } from '../../core/ports/kovo-scan-runtime.ts'
 import type { RouteLedgerProbeCoverage } from './root-route-probe-coverage.ts'
+import type { RouteUniverse } from './swarm-hop-tap.ts'
 import type { ObservedReadOnlyIdRouteGap } from './route-write-siblings.ts'
 
 /** One first-seen `(persona, status)` sighting of a route: who sent it and which worker round showed it. */
@@ -66,7 +67,7 @@ export type WireAnomalyKind =
   | 'unexplored_template'
   | 'wire_leak_unconfirmed'
 
-/** Where an anomaly's wire evidence lives: an explore round (replayed `--from r<N>`) or a browser capture line. */
+/** Where an anomaly's wire evidence lives: an explore round (replayed `--from w<N>:r<M>`) or a browser capture line. */
 export type WireAnomalyOrigin =
   | { readonly kind: 'round'; readonly workerId: string; readonly roundId: string }
   | { readonly kind: 'browser'; readonly visit: string; readonly line: number }
@@ -115,6 +116,8 @@ export interface RouteLedgerDelta {
   readonly seenBefore: readonly RouteLedgerRepeat[]
   /** What the run had drawn on the round's operations before it, from every tapped hop (floor and proofs included). */
   readonly prior: readonly ExplorePriorRow[]
+  /** The universes the round's sends reached (`RoundHops.universes`). */
+  readonly universes: readonly RouteUniverse[]
 }
 
 /** One explore round to fold: its exchanges, the run's configured persona count, and the run plane host dir. */

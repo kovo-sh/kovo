@@ -196,10 +196,14 @@ export const hopFactsOf = (hop: RouteHop | undefined) => ({
   opId: hop?.opId ?? null,
 })
 
+export type RouteUniverse = DisposableEgressUniverse['kind']
+
 /** What one explore round's claimed hops say: each exchange's hop, and what the run drew on those operations before. */
 export interface RoundHops {
   readonly byExchange: ReadonlyMap<string, RouteHop>
   readonly prior: readonly ExplorePriorRow[]
+  /** The distinct universes the round's sends reached; `[]` unless every exchange has its tapped hop (never guessed). */
+  readonly universes: readonly RouteUniverse[]
 }
 
 /**
@@ -243,7 +247,9 @@ export class RoutePriorIndex {
       return seen === undefined ? [] : [{ op, sightings: [...seen.values()] }]
     })
     for (const hop of byExchange.values()) this.add(hop, workerId, roundId)
-    return { byExchange, prior }
+    const attested = exchangeIds.every(id => byExchange.has(id))
+    const universes = attested ? [...new Set([...byExchange.values()].map(h => h.fork.kind))] : []
+    return { byExchange, prior, universes }
   }
 
   /** `METHOD /template` on the target origin, `METHOD https://other/template` elsewhere. */

@@ -123,7 +123,15 @@ type TranscriptExtra = { readonly toolName?: string; readonly metadata?: Record<
 export interface WorkerSessionDeps {
   readonly o: Pick<
     MinimalWorkerOptions,
-    'rt' | 'board' | 'workerId' | 'area' | 'sessionId' | 'scratchDir' | 'contextWindow' | 'role'
+    | 'rt'
+    | 'board'
+    | 'ledger'
+    | 'workerId'
+    | 'area'
+    | 'sessionId'
+    | 'scratchDir'
+    | 'contextWindow'
+    | 'role'
   >
   readonly scratch: WorkerScratch
   /** The run-constant `buildWorkerSystemPrompt()` prefix every conversation opens with. */
@@ -251,7 +259,7 @@ export class WorkerSession {
       sessionsDir: scratch.shown(sessionsDir),
       spillDir: scratch.shown(this.d.outputsDir),
       exploreDir: scratch.shown(scratch.exploreDir),
-      exploreScripts: [...scratch.exploreScripts.keys()],
+      exploreScripts: this.d.o.ledger.replays.roundIdsOf(workerId),
       closing,
     })
     // Own events (notes, leads, receipt-bearing confirmations) come from the board itself: no per-worker copy.

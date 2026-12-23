@@ -9,6 +9,7 @@
  *   (3) a `WorkerSession` checkpoint reset starts a fresh recipe-card set, while the run-wide repeat counter survives;
  *   (4) zero `CLEAN_TWIN_ENFORCED` / `'pivot:'` / `DENIED_STATUSES` literals remain in `src/`.
  */
+import { createSwarmRunLedger } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -180,6 +181,7 @@ function session() {
     o: {
       rt,
       board: new SwarmBoard(() => {}),
+      ledger: createSwarmRunLedger(),
       workerId: 'w1',
       area: 'src/api',
       sessionId: 'run:w1',

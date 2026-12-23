@@ -309,7 +309,7 @@ describe('SwarmRouteLedger wire-anomaly index', () => {
 })
 
 describe('wire leads: bind, post once, retire', () => {
-  it('unbound facts fail closed; a bound one posts a host wire_fact lead with --from r<N>', () => {
+  it('unbound facts fail closed; a bound one posts a host wire_fact lead with --from w<N>:r<M>', () => {
     const { board } = newBoard()
     const durable: RuntimeSourceLead[] = []
     const rt = { kernel: { postSourceLead: (l: RuntimeSourceLead) => void durable.push(l) } }
@@ -360,7 +360,7 @@ describe('wire leads: bind, post once, retire', () => {
     assert.equal(lead.route, 'GET /api/a/:id')
     assert.match(
       lead.text,
-      /^\[wire_fact foreign_canary\] GET \/api\/a\/:id .* exchanges=e\d+ .*--from r5$/,
+      /^\[wire_fact foreign_canary\] GET \/api\/a\/:id .* exchanges=e\d+ .*--from w1:r5$/,
     )
     assert.deepEqual(
       durable.map(l => [l.workerId, l.source]),

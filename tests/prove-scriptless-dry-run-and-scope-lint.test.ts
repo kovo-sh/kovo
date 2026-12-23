@@ -8,6 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { RunReplayStore } from '../src/server/engine/coding-swarm/run-replay-store.ts'
 import {
   isZeroEgressKovoRun,
   type KovoRunArgs,
@@ -66,9 +67,12 @@ describe('kovo-run --dry-run without a script and the --oracle alias', () => {
 
   it('a script-less --dry-run resolves to an empty script; a real proof keeps empty_proof_script', () => {
     const dry = parseKovoRunArgv(['--prove', 'bola', '--dry-run']) as KovoRunArgs
-    assert.deepEqual(proveScriptSourceOf(dry, undefined, new Map()), { script: '' })
+    assert.deepEqual(proveScriptSourceOf(dry, undefined, new RunReplayStore().viewOf('w1')), {
+      script: '',
+      state: { kind: 'live' },
+    })
     const real = parseKovoRunArgv(['--prove', 'bola']) as KovoRunArgs
-    const refused = proveScriptSourceOf(real, undefined, new Map())
+    const refused = proveScriptSourceOf(real, undefined, new RunReplayStore().viewOf('w1'))
     assert.ok('usage' in refused)
     assert.equal(JSON.parse(refused.usage).error, 'empty_proof_script')
   })
