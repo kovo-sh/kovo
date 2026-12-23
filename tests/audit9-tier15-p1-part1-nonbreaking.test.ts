@@ -32,6 +32,7 @@ import type { StoredVerificationLead } from '../src/server/storage/repos/verific
 import { Store } from '../src/server/store.ts'
 import {
   runTier2JudgedPass,
+  settlePostRun,
   type AttorneyBrief,
   type AttorneyInvocation,
 } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
@@ -44,7 +45,6 @@ import { submitTurnVerdict } from '../src/server/verify/policy-corroboration/jud
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
   createPostRunRecorder,
-  settlePostRun,
   POST_RUN_NOTICE,
   type PostRunRoundSeal,
 } from '../src/server/verify/policy-corroboration/post-run-exchanges.ts'

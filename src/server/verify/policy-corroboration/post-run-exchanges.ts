@@ -10,7 +10,6 @@
 import { createHash } from 'node:crypto'
 import type { PostWorkerAdjudicator } from '../../core/ports/post-worker-adjudicator.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
-import type { AttorneyInvocation } from './attorney-runner.ts'
 
 /** One live response the attorney observed after the scan. */
 export interface PostRunExchange {
@@ -45,15 +44,6 @@ export interface PostRunRecorder {
   /** The live exchanges the conversation has made so far, in send order. */
   readonly exchanges: () => readonly PostRunExchange[]
 }
-
-/** A Tier 2 conversation's end carrying the live exchanges it made (unchanged when it made none). */
-export const settlePostRun = (
-  invocation: AttorneyInvocation,
-  postRun: readonly PostRunExchange[],
-): AttorneyInvocation =>
-  invocation.kind === 'submitted' && postRun.length > 0
-    ? { kind: 'submitted_after_live', args: invocation.args, postRun }
-    : invocation
 
 /** Record one attorney conversation's live rounds; `onSealed` persists each round's seal. */
 export function createPostRunRecorder(
