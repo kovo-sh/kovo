@@ -299,6 +299,10 @@ async function rig(t: Pick<TestContext, 'after'>, twin: Twin, backgroundJob?: Ba
           },
           locate: (canaries, ownership, signal) => lab.locate(canaries, ownership, signal),
           captureScope: signal => lab.captureScope(signal),
+          captureCreatePre: (canary, ownership, signal) =>
+            lab.captureCreatePre(canary, ownership, signal),
+          captureCreatePost: (canary, ownership, signal) =>
+            lab.captureCreatePost(canary, ownership, signal),
         }
   let seq = 0
   const host = createCodingProveHost({

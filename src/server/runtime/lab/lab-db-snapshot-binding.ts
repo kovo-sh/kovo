@@ -25,10 +25,14 @@ import {
   type DbSchemaGraph,
 } from './db-plant.ts'
 import {
+  captureCreatePostSnapshot,
+  captureCreatePreSnapshot,
   captureDbRowSnapshot,
   captureDbScopeSnapshot,
   locateDbCanaries,
   type CanaryLocation,
+  type DbCreatePreRead,
+  type DbCreatePostRead,
   type DbSnapshotPort,
   type DbSnapshotReadOutcome,
 } from './db-row-snapshot.ts'
@@ -76,6 +80,24 @@ function raceAbort<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   })
 }
 
+/** A row-free read of `tables` that names why it was refused (the one refusal shape every capture fails closed to). */
+const refusedRead = (tables: readonly string[], reason: string): DbSnapshotReadOutcome => ({
+  catalogDigest: '',
+  tables,
+  ownershipDigest: '',
+  capture: { kind: 'refused', reason },
+  ownerProofs: new Map(),
+  unresolvedParties: [],
+})
+
+/** The ONE verified lab database a whole-DB read rides, or why there is none (a skipped candidate may be the app's). */
+function onlyPlant(resolved: Resolved): Resolved['plants'][number] | string {
+  if (resolved.skipped.length > 0) return ['database_unverified', ...resolved.skipped].join('; ')
+  const [only, ...more] = resolved.plants
+  if (only === undefined) return 'lab_db_tables_unmatched'
+  return more.length > 0 ? 'lab_db_ambiguous' : only
+}
+
 /** The bound snapshot port over the run's lab databases (module doc). */
 export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapshotPort {
   let resolving: Promise<Resolved> | null = null
@@ -117,18 +139,31 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
   // A failed prewarm is not cached (`resolving` resets): the first read retries discovery and names its failure.
   if (prewarm !== undefined && !prewarm.aborted) resolve(prewarm).then(undefined, () => undefined)
   const unverified = 'database_unverified'
+  /** The ONE verified lab database of a whole-DB read (`onlyPlant`), resolved under the read's own signal. */
+  const onePlantOf = async (
+    signal: AbortSignal,
+  ): Promise<
+    | { readonly kind: 'plant'; readonly plant: Resolved['plants'][number] }
+    | { readonly kind: 'refused'; readonly reason: string }
+    | { readonly kind: 'aborted' }
+  > => {
+    let resolved: Resolved
+    try {
+      resolved = await raceAbort(resolve(signal), signal)
+    } catch (err) {
+      if (signal.aborted) return { kind: 'aborted' }
+      return { kind: 'refused', reason: `lab_db_discovery_failed: ${errText(err)}` }
+    }
+    const only = onlyPlant(resolved)
+    return typeof only === 'string'
+      ? { kind: 'refused', reason: only }
+      : { kind: 'plant', plant: only }
+  }
   return {
     kind: 'bound',
     capture: async (targets, ownership, signal): Promise<DbSnapshotReadOutcome> => {
       const tables = [...new Set(targets.map(t => t.table))].sort()
-      const refused = (reason: string): DbSnapshotReadOutcome => ({
-        catalogDigest: '',
-        tables,
-        ownershipDigest: '',
-        capture: { kind: 'refused', reason },
-        ownerProofs: new Map(),
-        unresolvedParties: [],
-      })
+      const refused = (reason: string): DbSnapshotReadOutcome => refusedRead(tables, reason)
       let resolved: Resolved
       try {
         resolved = await raceAbort(resolve(signal), signal)
@@ -152,27 +187,26 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
     },
     // KU-3: every row of the ONE verified lab database (an unverified candidate may be the one the app writes).
     captureScope: async (signal): Promise<DbSnapshotReadOutcome> => {
-      const refused = (reason: string): DbSnapshotReadOutcome => ({
-        catalogDigest: '',
-        tables: [],
-        ownershipDigest: '',
-        capture: { kind: 'refused', reason },
-        ownerProofs: new Map(),
-        unresolvedParties: [],
-      })
-      let resolved: Resolved
-      try {
-        resolved = await raceAbort(resolve(signal), signal)
-      } catch (err) {
-        if (signal.aborted)
-          return { ...refused(''), capture: { kind: 'truncated', cause: 'read_aborted' } }
-        return refused(`lab_db_discovery_failed: ${errText(err)}`)
-      }
-      if (resolved.skipped.length > 0) return refused([unverified, ...resolved.skipped].join('; '))
-      const [only, ...more] = resolved.plants
-      if (only === undefined) return refused('lab_db_tables_unmatched')
-      if (more.length > 0) return refused('lab_db_ambiguous')
-      return captureDbScopeSnapshot(only.plant, only.graph, signal)
+      const one = await onePlantOf(signal)
+      if (one.kind === 'aborted')
+        return { ...refusedRead([], ''), capture: { kind: 'truncated', cause: 'read_aborted' } }
+      if (one.kind === 'refused') return refusedRead([], one.reason)
+      return captureDbScopeSnapshot(one.plant.plant, one.plant.graph, signal)
+    },
+    // DB-BINDING S2: the owner-create span reads the ONE verified lab database whole (keys only), like `captureScope`.
+    captureCreatePre: async (canary, ownership, signal): Promise<DbCreatePreRead> => {
+      const one = await onePlantOf(signal)
+      if (one.kind === 'aborted') return { kind: 'truncated', cause: 'read_aborted' }
+      if (one.kind === 'refused') return { kind: 'refused', reason: one.reason }
+      const { plant, graph } = one.plant
+      return captureCreatePreSnapshot(plant, canary, ownership, signal, graph)
+    },
+    captureCreatePost: async (canary, ownership, signal): Promise<DbCreatePostRead> => {
+      const one = await onePlantOf(signal)
+      if (one.kind === 'aborted') return { kind: 'truncated', cause: 'read_aborted' }
+      if (one.kind === 'refused') return { kind: 'refused', reason: one.reason }
+      const { plant, graph } = one.plant
+      return captureCreatePostSnapshot(plant, canary, ownership, signal, graph)
     },
     locate: async (canaries, ownership, signal): Promise<readonly CanaryLocation[]> => {
       // Every refusal here fails closed with its cause named (`detail`), never an erased exception.

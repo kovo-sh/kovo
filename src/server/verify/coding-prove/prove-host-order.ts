@@ -62,16 +62,50 @@ export interface WitnessDispatchOrder {
   readonly sentAfter: number
 }
 
+/** One validated dispatch order spaced `slots` integers per fact-log completion (`done = slots*seq`, sent just below). */
+function spacedDispatchOrder(o: WitnessDispatchOrder | null, slots: 2 | 4): HostOrderFields {
+  if (!o || !Number.isSafeInteger(o.seq) || !Number.isSafeInteger(o.sentAfter)) return UNSTAMPED
+  if (o.sentAfter < 0 || o.sentAfter >= o.seq) return UNSTAMPED
+  return Object.freeze({ sentOrder: slots * o.sentAfter + slots - 1, doneOrder: slots * o.seq })
+}
+
 /**
  * Pre-round ledger witness stamps (host-recorded before this round; foreign hops during it are the origin quiesce
  * gate's), each its own span on one axis below every {@link afterPreRound}-shifted round stamp: `sent = 2*sentAfter+1`,
  * `done = 2*seq`, so `a.done < b.sent` iff `a.seq <= b.sentAfter` (b was dispatched after a completed: the ledger's own
  * post-denial rule, never completion order). An unknown or out-of-range order stays unstamped (fail closed).
  */
-export function preRoundHostOrder(o: WitnessDispatchOrder | null): HostOrderFields {
-  if (!o || !Number.isSafeInteger(o.seq) || !Number.isSafeInteger(o.sentAfter)) return UNSTAMPED
-  if (o.sentAfter < 0 || o.sentAfter >= o.seq) return UNSTAMPED
-  return Object.freeze({ sentOrder: 2 * o.sentAfter + 1, doneOrder: 2 * o.seq })
+export const preRoundHostOrder = (o: WitnessDispatchOrder | null): HostOrderFields =>
+  spacedDispatchOrder(o, 2)
+
+/**
+ * DB-BINDING S2: the tenancy view's run-wide exchange stamps (`prove-prior-run-grants.ts`), the same dispatch rule as
+ * {@link preRoundHostOrder} spaced 4 integers per fact-log completion: `4s` the completion of fact `s`, `4s+1` / `4s+2`
+ * a host DB read begun / ended with `s` the high-water ({@link runAxisDbReadSpan}), `4s+3` the dispatch of an exchange
+ * sent with `s` the high-water. The 2-slot axis leaves no integer between one completion and the next dispatch, so a DB
+ * read there could never order strictly; `a.done < b.sent` iff `a.seq <= b.sentAfter` on both.
+ */
+export const runAxisHostOrder = (o: WitnessDispatchOrder | null): HostOrderFields =>
+  spacedDispatchOrder(o, 4)
+
+/**
+ * DB-BINDING S2: a host DB read on the same run-wide axis as {@link runAxisHostOrder}'s exchange stamps, from the fact
+ * log's high-water when the read began (`startHighWater`) and ended (`endHighWater`): `[4*start+1, 4*end+2]`. A fact
+ * completed before the read began (`seq <= startHighWater`) orders before it; an exchange dispatched with
+ * `sentAfter >= endHighWater` orders after it. One dispatched DURING the read with no completion in between reads as
+ * after it, so the caller voids any read a round hop was dispatched inside (its round ticks), and a foreign hop's write
+ * is the origin quiesce gate's. `null`: a negative, unsafe or reversed high-water (fail closed).
+ */
+export function runAxisDbReadSpan(
+  startHighWater: number,
+  endHighWater: number,
+): { readonly startOrder: number; readonly endOrder: number } | null {
+  const ok = (n: number) => Number.isSafeInteger(n) && n >= 0
+  if (!ok(startHighWater) || !ok(endHighWater) || endHighWater < startHighWater) return null
+  return Object.freeze({
+    startOrder: 4 * startHighWater + 1,
+    endOrder: 4 * endHighWater + 2,
+  })
 }
 
 /** The round-stamp shift past every pre-round witness stamp (`1` when none: round ticks start at 1). */

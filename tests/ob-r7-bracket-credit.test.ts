@@ -28,7 +28,10 @@ import type {
 } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { recordHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import {
+  newRoundExecLedgers,
+  type RoundState,
+} from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { tenancyBindingLedgerOf } from '../src/server/verify/coding-prove/prove-tenancy-kernel-input.ts'
 
 const ID = 'r305-ob-r7-bracket-credit-fp'
@@ -142,7 +145,7 @@ function liveLedgerOf(c: CorpusCase): SealedHostBindingLedger {
       usedHandles: [],
     }
   })
-  const state = { exchanges } as unknown as RoundState
+  const state = { exchanges, ...newRoundExecLedgers() } as unknown as RoundState
   for (const x of exchanges) recordHostOrder(state, x.exchangeId, ...pin.hostOrder[x.exchangeId]!)
   const personaMap = new Map(c.personas.map(p => [p.handle, personaOf(c, p.handle)]))
   const core = { personaMap } as unknown as ProveHostCore

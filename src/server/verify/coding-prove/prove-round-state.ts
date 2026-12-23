@@ -22,6 +22,7 @@ import type { HostDbRowSnapshotFact } from '../../host-db-snapshot-log.ts'
 import type { DbRowTarget, DbSnapshotOwnershipContext } from '../../runtime/lab/db-row-snapshot.ts'
 import type { DbBracketQuiesceCursor, DbPeerReplay, ReadPlane } from './prove-db-bracket-scope.ts'
 import type { ReadBracketState, ReplayLocated } from './prove-db-read-bracket.ts'
+import type { DbCreateBracket } from './prove-db-create-bracket.ts'
 import type { HostDeltaMint } from '../../kernel/causal/delta-witness.ts'
 import type { TenancyCanaryVerdict } from '../../kernel/index.ts'
 import type { KernelCitations } from '../../kernel/support/kernel-citations.ts'
@@ -339,6 +340,8 @@ export interface RoundDbSnapshotLedger {
   read: ReadBracketState | null
   /** A G5b replay's own locate, consumed by the pre-window its dispatch opens (`null`: no replay in flight). */
   replayLocated: ReplayLocated | null
+  /** DB-BINDING S2: the round's owner-create DB span (`prove-db-create-bracket.ts`; `null`: none opened). */
+  createBracket: DbCreateBracket | null
 }
 
 /** Fresh, empty round-scoped browser-exec / websocket / proof-chain ledgers (spread into every new `RoundState`). */
@@ -367,6 +370,7 @@ export const newRoundExecLedgers = (): Pick<
     peerReplay: null,
     read: null,
     replayLocated: null,
+    createBracket: null,
   },
   fork: newSharedRoundForkLedger(),
 })

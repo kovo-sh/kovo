@@ -24,7 +24,6 @@
  * Never branches on a route, table or column name.
  */
 import {
-  signHostDbRowSnapshotFact,
   verifyHostDbRowSnapshotFact,
   type HostDbRowSnapshotFact,
 } from '../../host-db-snapshot-log.ts'
@@ -57,7 +56,7 @@ import {
   actorUnresolved,
   norm,
   openDbBracketCursor,
-  sealedCapture,
+  signRoundDbRead,
   sealedRoundLedgerOf,
   swapTargetSlot,
   type DbBracketQuiesceCursor,
@@ -68,7 +67,7 @@ import {
 import { isWireAttestedGraphqlRead } from './graphql-read-wire-attestation.ts'
 import { credentialFingerprintOf, type ProveHostCore } from './prove-host-core.ts'
 import { hostPreProbeArmDispatch } from './prove-host-dispatch.ts'
-import { nextHostTick, roundHostOrder } from './prove-host-order.ts'
+import { roundHostOrder } from './prove-host-order.ts'
 import { anonDeleteControlArm, type PreProbeHop } from './prove-pre-probe-arms.ts'
 import { noteQuietWindowRace, type HopPlantProvenance } from './prove-quiet-window.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -215,26 +214,14 @@ async function captureRead(
   const port = boundSnapshotPort(core)
   if (port === null || b.reads.has(phase) || (phase === 'sPost' && !b.reads.has('sPre')))
     return null
-  const ledger = state.dbRowSnapshots
-  const startOrder = nextHostTick(state)
-  const read = await port.capture(b.targets, b.ownership, signal)
-  const endOrder = nextHostTick(state)
-  const capture = sealedCapture(read.capture)
-  core.onCounter?.(`coding_prove.db_row_read.${phase}.${capture.kind}`)
-  const fact = signHostDbRowSnapshotFact(
-    {
-      snapshotId: `${ledger.epochId}:${phase}`,
-      epochId: ledger.epochId,
-      phase,
-      ownershipDigest: read.ownershipDigest,
-      span: { startOrder, endOrder },
-      catalogDigest: read.catalogDigest,
-      tables: read.tables,
-      capture,
-    },
-    ledger.signingKey,
+  const signed = await signRoundDbRead(core, state, { kind: 'phase', phase }, 'round_tick', () =>
+    port.capture(b.targets, b.ownership, signal),
   )
-  b.reads.set(phase, { fact, plane: read })
+  // A `round_tick` read always places (only a `run_axis` read needs the run fact log).
+  if (signed === null) return null
+  const { fact, plane } = signed
+  core.onCounter?.(`coding_prove.db_row_read.${phase}.${fact.capture.kind}`)
+  b.reads.set(phase, { fact, plane })
   return fact
 }
 
