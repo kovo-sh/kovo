@@ -27,13 +27,18 @@ import { judgeLinkedExistence } from './linked-existence.ts'
 import {
   birthChild,
   boundDocument,
+  isBound,
   judgeRehomeMove,
+  mayRelate,
   mayServe,
   memberHandles,
   namesHandle,
   rehomeAfterShown,
+  sealedRelation,
+  vetoOnRequest,
   wireDenied,
   type AfterSight,
+  type SealedRelation,
 } from './rehome-collection-value.ts'
 import type { RehomeMove } from './rehome-move.ts'
 import { calibrationCustodyMiss } from './calibrated-submitter-custody.ts'
@@ -333,31 +338,40 @@ function postReadArms(p: FactEvidenceProjection, readback: CustodyArm): readonly
 const SETTLED_BEFORE = need({ kind: 'before', a: 'later', b: 'readback' }, 'unbound')
 /** The readback's exact request (origin, object, operation, principal, header plane). */
 const SAME_ROUND = need({ kind: 'same', a: 'readback', b: 'later', axis: ROUND_REQUEST }, 'unbound')
+const OBJECT_OWNER = ['origin', 'object', 'operation', 'principal'] as const
 /** The readback's object and operation on its principal, on any header plane. */
 const SAME_OBJECT_OWNER = need(
-  { kind: 'same', a: 'readback', b: 'later', axis: ['origin', 'object', 'operation', 'principal'] },
+  { kind: 'same', a: 'readback', b: 'later', axis: OBJECT_OWNER },
   'unbound',
 )
+const PRINCIPAL_AXIS = ['origin', 'principal'] as const
 /** Any exchange on the readback's principal (any route, operation or header plane). */
 const ON_PRINCIPAL = need(
-  { kind: 'same', a: 'readback', b: 'later', axis: ['origin', 'principal'] },
+  { kind: 'same', a: 'readback', b: 'later', axis: PRINCIPAL_AXIS },
   'unbound',
 )
-type Relation =
-  | typeof SETTLED_BEFORE
-  | typeof SAME_ROUND
-  | typeof SAME_OBJECT_OWNER
-  | typeof ON_PRINCIPAL
+/** Each relation and the axis it binds on (`[]`: host order only), so `sealedRelation` can read a lone contradiction. */
+const RELATIONS = {
+  settled_before: { spec: SETTLED_BEFORE, axis: [] },
+  same_round: { spec: SAME_ROUND, axis: ROUND_REQUEST },
+  same_object_owner: { spec: SAME_OBJECT_OWNER, axis: OBJECT_OWNER },
+  on_principal: { spec: ON_PRINCIPAL, axis: PRINCIPAL_AXIS },
+} as const
 
-/** `later` relates to the after-state read `read` as `rel` (sealed binding on the host view). */
+/**
+ * a5a9 r5 (`c60-cc20b2bce6`): how `later` relates to the after-state read `read` as `rel`, three-state
+ * (`sealedRelation`), never collapsed to `.ok`: an undecidable binding fails closed at every veto.
+ */
 function relates(
   p: FactEvidenceProjection,
-  rel: Relation,
+  rel: keyof typeof RELATIONS,
   read: CustodyArm,
   later: CustodyArm,
-): boolean {
+): SealedRelation {
+  const { spec, axis } = RELATIONS[rel]
   const arms = { readback: read.fact.exchangeId, later: later.fact.exchangeId }
-  return evaluateObligationTree(rel, p.view, { arms, groups: {} }).ok
+  const r = evaluateObligationTree(spec, p.view, { arms, groups: {} })
+  return sealedRelation(p, r, { a: read, b: later, axis })
 }
 
 /** One after-state read that must keep holding: `breaks` (an arm not surely before `read`) contradicts it. */
@@ -383,8 +397,9 @@ function afterStateUnstable(
   return p.facts.some(fact => {
     const arm = p.arm(fact)
     if (arm === null) return true
+    // Only an arm surely before the read is settled; an unordered one (`undecidable`) may be later.
     return holds.some(
-      h => arm !== h.read && !relates(p, SETTLED_BEFORE, h.read, arm) && h.breaks(arm),
+      h => arm !== h.read && !isBound(relates(p, 'settled_before', h.read, arm)) && h.breaks(arm),
     )
   })
 }
@@ -400,6 +415,8 @@ function afterStateUnstable(
  *  - `collection_removal` / `collection_birth`: an owner read of the listing's object on any header plane whose member
  *    set is unreadable or again holds the removed entity / no longer holds the minted child, or a read of the readback's
  *    exact request no longer binding the entity / parent.
+ * (a5a9 r5, `c60-cc20b2bce6`) "a read of" is three-state (`relates`): only a wire contradiction rules an exchange out;
+ * one whose binding is undecidable (a shared-value principal, an unrecorded header plane) contradicts outright.
  */
 function afterHolds(
   p: FactEvidenceProjection,
@@ -412,7 +429,7 @@ function afterHolds(
   const vetoAll: readonly AfterHold[] = [{ read: readback, breaks: () => true }]
   const exact = (read: CustodyArm, holds: (arm: CustodyArm) => boolean): AfterHold => ({
     read,
-    breaks: arm => relates(p, SAME_ROUND, read, arm) && !holds(arm),
+    breaks: arm => vetoOnRequest(relates(p, 'same_round', read, arm), () => !holds(arm)),
   })
   const t = e.target
   switch (t.kind) {
@@ -474,11 +491,11 @@ function rehomeHolds(
     holds: (members: ReadonlyMap<string, string>) => boolean,
   ): AfterHold => ({
     read: listing,
-    breaks: arm => {
-      if (!relates(p, SAME_OBJECT_OWNER, listing, arm)) return false
-      const members = memberHandles(ownerRead(p, arm), paths)
-      return members === null || !holds(members)
-    },
+    breaks: arm =>
+      vetoOnRequest(relates(p, 'same_object_owner', listing, arm), () => {
+        const members = memberHandles(ownerRead(p, arm), paths)
+        return members === null || !holds(members)
+      }),
   })
   switch (m.kind) {
     case 'rehome_attach': {
@@ -499,9 +516,13 @@ function rehomeHolds(
       return [
         {
           read: readback,
+          // Any route on the principal: an undecidable principal still owes `serves` (it may be the owner's).
           breaks: arm =>
-            (relates(p, SAME_OBJECT_OWNER, readback, arm) && !wireDenied(p, arm)) ||
-            (relates(p, ON_PRINCIPAL, readback, arm) && serves(arm)),
+            vetoOnRequest(
+              relates(p, 'same_object_owner', readback, arm),
+              () => !wireDenied(p, arm),
+            ) ||
+            (mayRelate(relates(p, 'on_principal', readback, arm)) && serves(arm)),
         },
         exact(m.proberAfter, serves),
       ]
@@ -559,8 +580,10 @@ function afterServedBeforeProbe(
         anchor: since.fact.exchangeId,
       }
       const at = { arms, groups: {} }
-      // Served wholly before the probe, and not before the sight's last old-value read (that read proves it reverted).
-      if (!evaluateObligationTree(SERVED_EARLY, p.view, at).ok) return false
+      // Served wholly before the probe (an unordered arm may be: fail closed), and not surely before the sight's last
+      // old-value read (only that order proves it reverted).
+      const early = evaluateObligationTree(SERVED_EARLY, p.view, at)
+      if (!mayRelate(sealedRelation(p, early, { a: arm, b: probe, axis: [] }))) return false
       if (evaluateObligationTree(SERVED_PRIOR, p.view, at).ok) return false
       return shows(arm)
     }),
@@ -613,8 +636,9 @@ function earlyAfterRead(
       if (after.kind !== 'absent') return null
       return at(arm => {
         const arms = { read: arm.fact.exchangeId, readback: e.ownerAfter.fact.exchangeId }
-        if (!evaluateObligationTree(SAME_READ, p.view, { arms, groups: {} }).ok) return false
-        return ownerRead(p, arm).kind === 'absent'
+        const r = evaluateObligationTree(SAME_READ, p.view, { arms, groups: {} })
+        const rel = sealedRelation(p, r, { a: arm, b: e.ownerAfter, axis: ROUND_REQUEST })
+        return vetoOnRequest(rel, () => ownerRead(p, arm).kind === 'absent')
       })
     case 'rehome':
       return rehomeAfterShown(p, e, t.move, anchor)

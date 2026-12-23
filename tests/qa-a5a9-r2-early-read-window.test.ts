@@ -592,6 +592,18 @@ describe('a5a9 r4 every transition target: the after state holds after its read 
   })
 })
 
+describe('a5a9 r5 an undecidable early read of the after request fails closed (@kernel)', () => {
+  test('FP: an early refreshed-session owner listing read without the entity rejects', () => {
+    const r = settle(ownerJar(removal([['peek', refreshed(listing('owner', ['it-2']))]])))
+    assert.equal(r.confirmed, false)
+    assert.equal(verdictOf(r), EARLY)
+  })
+  test('TP: an early same-jar owner listing read still holding the entity confirms', () => {
+    const r = settle(ownerJar(removal([['peek', listing('owner', ['it-1', 'it-2'])]])))
+    assert.equal(verdictOf(r), 'confirmed')
+  })
+})
+
 // ----------------------------------------------------------------------- R3-05 corpus pins (auto-discovered)
 type Corpus = {
   readonly id: string
@@ -605,7 +617,7 @@ type Corpus = {
 }
 const CORPUS = new URL('./parity/corpus/', import.meta.url)
 const R2 = readdirSync(CORPUS).filter(
-  f => (f.startsWith('r305-a5a9-r2-') || f.startsWith('r305-a5a9-r4-')) && f.endsWith('.json'),
+  f => ['r2', 'r4', 'r5'].some(r => f.startsWith(`r305-a5a9-${r}-`)) && f.endsWith('.json'),
 )
 
 describe('a5a9 r2 corpus pins (@kernel)', () => {
@@ -616,6 +628,7 @@ describe('a5a9 r2 corpus pins (@kernel)', () => {
       'r305-a5a9-r4-seizure-unstable-readback-fp.json',
       'r305-a5a9-r4-collection-removal-unstable-listing-fp.json',
       'r305-a5a9-r4-collection-birth-unstable-listing-fp.json',
+      'r305-a5a9-r5-undecidable-cookie-refresh-fp.json',
     ])
       assert.ok(R2.includes(pinned), pinned)
   })
@@ -633,5 +646,87 @@ describe('a5a9 r2 corpus pins (@kernel)', () => {
           : `causal_effect_unwitnessed:${pin.expected.reason}`
         assert.equal(verdictOf(settle(pin.request)), want)
       })
+  }
+})
+
+// Round 5 (`c60-cc20b2bce6`): `relates()` collapsed the sealed binding to a boolean, so a later read whose binding to the
+// after read is undecidable (a refreshed session sharing a device cookie value with the owner, an unrecorded or
+// repeated header plane) was skipped as unrelated. Undecidable now fails closed; only a contradicted binding skips.
+const OWNER_JAR = 'sid=s1; device=d1'
+/** `base` with every owner wire carrying the two-atom jar `sid=s1; device=d1` (a session plus a device cookie). */
+const ownerJar = (base: TransitionRequest): TransitionRequest => ({
+  ...base,
+  ledger: base.ledger.map(x =>
+    x.requestHeaders?.['cookie'] === 'sid=owner'
+      ? { ...x, requestHeaders: { ...x.requestHeaders, cookie: OWNER_JAR } }
+      : x,
+  ),
+})
+const withHeaders = (raw: Raw, requestHeaders: Raw['requestHeaders']): Raw => ({
+  ...raw,
+  requestHeaders,
+})
+/** The owner's session refreshed (`sid=s2`) while the device cookie value stays shared: the principal is undecidable. */
+const refreshed = (raw: Raw): Raw =>
+  withHeaders(raw, { ...raw.requestHeaders, cookie: 'sid=s2; device=d1' })
+const sameJar = (raw: Raw): Raw => withHeaders(raw, { ...raw.requestHeaders, cookie: OWNER_JAR })
+/** The owner's wire repeating a header name once lowercased (`Accept` + `accept`): no binding reads it. */
+const repeated = (raw: Raw): Raw =>
+  withHeaders(raw, { ...raw.requestHeaders, cookie: OWNER_JAR, Accept: '*/*' })
+const unrecorded = (raw: Raw): Raw => withHeaders(raw, null)
+
+describe('a5a9 r5 undecidable binding fails closed in every after-state veto (@kernel)', () => {
+  const UNSTABLE = 'causal_effect_unwitnessed:readback_unstable'
+  /** Per target: the clean base, a later read contradicting its after state, and one consistent with it. */
+  const targets: readonly (readonly [string, TransitionRequest, Raw, Raw])[] = [
+    ['rehome_seizure', seizure([]), item('owner'), item('owner', 404)],
+    [
+      'collection_removal',
+      removal([]),
+      listing('owner', ['it-1', 'it-2']),
+      listing('owner', ['it-2']),
+    ],
+    ['collection_birth', birth(), tasks('owner', [7]), tasks('owner', [7, 8])],
+  ]
+  for (const [name, plain, contradicts, holds] of targets) {
+    const base = ownerJar(plain)
+    test(`${name} TP: a later owner read on the same jar, consistent with the after state, confirms`, () => {
+      assert.equal(verdictOf(settle(base)), 'confirmed')
+      assert.equal(verdictOf(settle(appendAfter(base, [['later', sameJar(holds)]]))), 'confirmed')
+    })
+    test(`${name} FP: a later owner read on the same jar contradicting the after state rejects`, () => {
+      const r = settle(appendAfter(base, [['later', sameJar(contradicts)]]))
+      assert.equal(verdictOf(r), UNSTABLE)
+    })
+    test(`${name} FP: a later read after a session refresh sharing the device cookie fails closed`, () => {
+      for (const raw of [contradicts, holds]) {
+        const r = settle(appendAfter(base, [['later', refreshed(raw)]]))
+        assert.equal(r.confirmed, false)
+        assert.equal(verdictOf(r), UNSTABLE)
+      }
+    })
+    test(`${name} FP: a later read on an unrecorded header plane fails closed`, () => {
+      for (const raw of [contradicts, holds]) {
+        const r = settle(appendAfter(base, [['later', unrecorded(raw)]]))
+        assert.equal(r.confirmed, false)
+        assert.equal(verdictOf(r), UNSTABLE)
+      }
+    })
+    test(`${name} FP: a later read repeating a header name is refused before the stage`, () => {
+      // The raw wire repeats `Accept` / `accept`: the seal refuses the ledger (the fact graph alone folds the pair).
+      for (const raw of [contradicts, holds]) {
+        const req = appendAfter(base, [['later', repeated(raw)]])
+        assert.equal(verdictOf(settle(req)), 'causal_spec_malformed:ledger_unsealed')
+      }
+    })
+    test(`${name} TP: a later read on another principal or another object stays unrelated`, () => {
+      const other = withHeaders(contradicts, { ...contradicts.requestHeaders, cookie: 'sid=s9' })
+      const elsewhere = {
+        ...refreshed(read('/api/unrelated/x-1', 'owner', 200, { id: 'x-1' })),
+        method: contradicts.method,
+      }
+      for (const raw of [other, elsewhere])
+        assert.equal(verdictOf(settle(appendAfter(base, [['later', raw]]))), 'confirmed')
+    })
   }
 })
