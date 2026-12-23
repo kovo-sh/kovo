@@ -745,7 +745,8 @@ export function cmdPersonaTest(ctx, flags, positionals) {
       : ` Same account as another persona: ${repeated.map(({ persona }) => persona.handle).join(', ')}.`
     const summary = (failed.length === 0
       ? `All ${done.length} personas sign in.`
-      : `${done.length - failed.length} of ${done.length} personas sign in; not ${failed.map(({ persona }) => persona.handle).join(', ')}.`) + same
+      : `${done.length - failed.length} of ${done.length} personas sign in; `
+        + `not ${failed.map(({ persona }) => persona.handle).join(', ')}.`) + same
     // An envelope says each persona's own message in its data.checks entry; a terminal prints them under the summary.
     const message = agentEmit === null
       ? [summary, ...noted.map(({ verdict }) => verdict.message)].join('\n')

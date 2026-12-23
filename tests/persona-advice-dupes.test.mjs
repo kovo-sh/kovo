@@ -51,7 +51,12 @@ async function kovo(t, personas, answer = () => ({})) {
   const handlers = {
     projectData: () => ({ assets: [{ origin: ORIGIN, thirdParty: false }], personas }),
     registerPersona: data => {
-      personas.push({ ...login(data.handle, ''), ...data, id: `id-${data.handle}`, signInCheck: null })
+      personas.push({
+        ...login(data.handle, ''),
+        ...data,
+        id: `id-${data.handle}`,
+        signInCheck: null,
+      })
       return { id: `id-${data.handle}`, handle: data.handle }
     },
     testPersonaAuthAction: data => {
@@ -230,8 +235,12 @@ test('persona add names the tested account a repeated token belongs to', async t
 })
 
 test('the token digest equals the one the server records', () => {
-  const server = (name, value) => `credential:${computeCredentialFingerprint({ [name]: value }, [name])}`
-  assert.equal(sentCredentialKey('bearer', undefined, 'T0k '), server('Authorization', 'Bearer T0k'))
+  const server = (name, value) =>
+    `credential:${computeCredentialFingerprint({ [name]: value }, [name])}`
+  assert.equal(
+    sentCredentialKey('bearer', undefined, 'T0k '),
+    server('Authorization', 'Bearer T0k'),
+  )
   assert.equal(sentCredentialKey('header', 'X-Api-Key', 'T0k'), server('X-Api-Key', 'T0k'))
   assert.equal(
     sentCredentialKey('header', 'Authorization', 'Token T0k'),
@@ -280,6 +289,14 @@ test('an install that skipped newer commits says so in the status envelope', asy
 })
 
 test('a malformed skipped-commits record is refused', () => {
-  for (const behind of [null, {}, { newestCommit: NEWEST, skipped: 0 }, { newestCommit: 'x', skipped: 1 }])
-    assert.throws(() => metadata({ ...record, behind }), /install record .* is malformed: "behind\./)
+  for (const behind of [
+    null,
+    {},
+    { newestCommit: NEWEST, skipped: 0 },
+    { newestCommit: 'x', skipped: 1 },
+  ])
+    assert.throws(
+      () => metadata({ ...record, behind }),
+      /install record .* is malformed: "behind\./,
+    )
 })
