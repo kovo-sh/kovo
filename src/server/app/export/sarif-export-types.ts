@@ -9,8 +9,7 @@ import type {
   PortableCompositeReceiptRecord,
 } from '../../receipt-export.ts'
 import type { NamedSecret } from '../../redact.ts'
-import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
-import type { StoredPolicyCorroboratedAssessment } from '../../storage/repos/policy-corroborated-assessments.ts'
+import type { RunReviewedLeads } from './leads-export.ts'
 
 export interface SarifCodeLocation {
   repo?: string
@@ -232,29 +231,15 @@ export interface SarifBuildInput {
   secrets?: readonly NamedSecret[]
   zdr?: boolean
   /**
-   * Unverified-lead projection. Default `count_only`: leads only appear as `runs[0].properties.unverifiedLeadsCount`
-   * (results byte-identical regardless of lead volume). `review_rows` opts in: finding-backed leads AND the run's
-   * stored `verification_leads` rows are emitted once each as `kind: 'review'`, `level: 'none'` rows under disjoint
-   * `KOVO-LEAD-*` rules (Tier-2 review: never a failing row, never a confirmed count, never a CI exit code).
+   * The run's reviewed advisory tiers, already scoped (`loadRunReviewedLeads`): Tier 2 Judged
+   * (`tierSection: 'policy_corroborated'`) and Tier 3 Source-Evidenced (`tierSection: 'source_evidenced'`) rows, each
+   * `kind: 'review'`, `level: 'none'`; never `fail` rows, never in `confirmedCount`, never an exit code. Internal
+   * investigation leads only ever contribute their count to `runs[0].properties.tierCounts`.
    */
-  leads?: SarifLeadExport
-  /**
-   * c111 Tier 1.5 Judged assessments (`policy_corroborated_assessments`): emitted as `kind: 'review'`, `level: 'none'`
-   * rows with `tierSection: 'policy_corroborated'`; never `fail` rows, never in `confirmedCount`, never an exit code.
-   */
-  policyCorroborated?: readonly StoredPolicyCorroboratedAssessment[]
+  reviewedLeads?: RunReviewedLeads
 }
-
-/**
- * `count_only` emits zero lead rows (results byte-identical regardless of lead volume); its optional `storedLeads` only
- * feed `runs[0].properties.tierCounts`. `review_rows` emits one disjoint `review`/`none` row per live lead.
- */
-export type SarifLeadExport =
-  | { readonly kind: 'count_only'; readonly storedLeads?: readonly StoredVerificationLead[] }
-  | { readonly kind: 'review_rows'; readonly storedLeads: readonly StoredVerificationLead[] }
 
 export interface ExportReportSarifOptions {
   compositeReceipts?: readonly SarifCompositeReceiptInput[]
   zdr?: boolean
-  includeLeads?: boolean
 }

@@ -1,19 +1,18 @@
 /**
- * Unverified-lead export: the single formatter for `leads.json`, the Markdown
- * "Unverified Leads (Not Confirmed Findings)" appendix, and opt-in SARIF review rows. A lead is any
- * active `projectRunFindings` item whose disposition is `unverified` (needs_review, pending,
- * inconclusive, dismissed, or a `confirmed` status whose verification class is not runtime-confirmed),
- * plus every live (non-superseded, non-dismissed) C19 kernel-rejected `verification_leads` row
- * (`StoredVerificationLead`, the storage form of `src/lead.ts:VerificationLead`: no severity).
- * Leads are never confirmed findings and never feed confirmed counts, exit codes, or receipts. Every record carries its
- * exported tier (`src/lead.ts#ExportedTier`): Tier 1.5 Judged (a corroborated lead, exported once, never duplicated
- * among `leads`), Tier 2 Runtime-Evidenced (a sealed kernel-rejected attempt), or Tier 3 Unverified (fail-closed rest).
+ * Reviewed-lead export: the one projection behind `leads.json`, the Markdown "Reviewed Leads (Not Confirmed Findings)"
+ * appendix, the SARIF review rows and the `summary.json` tier counts. Only the two advisory tiers a reviewer argued and
+ * the host settled over pinned source spans are user-facing:
+ *   - Tier 2 Judged (`policy_corroborated_assessments`);
+ *   - Tier 3 Source-Evidenced (`source_evidenced_findings`, operator-dismissed rows excluded), explicitly not wire-proven.
+ * Neither is ever a confirmed finding, a confirmed count, an exit code or a receipt. Every other live
+ * `verification_leads` row is an internal investigation lead: only its count is exported here, and its record
+ * (`buildStoredLeadRecord`) ships solely on the opt-in debug RPC (`app/rpc/leads.ts`).
  */
-import type { FindingsViewInputRow, ProjectedFindingItem } from '../../../findings-view.ts'
 import {
   classifyLeadExportTier,
   exportedTierSpec,
   JUDGED_EXPORTED_TIER,
+  SOURCE_EVIDENCED_EXPORTED_TIER,
   type ExportedTier,
   type ExportedTierCounts,
   type LeadExportTier,
@@ -24,46 +23,28 @@ import type {
   StoredCitedSpan,
   StoredPolicyCorroboratedAssessment,
 } from '../../storage/repos/policy-corroborated-assessments.ts'
+import type {
+  StoredSourceEvidencedFinding,
+  StoredSourceEvidenceWireWitness,
+  StoredSourceSpan,
+} from '../../storage/repos/source-evidenced-findings.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
 import { codeSpan, inline } from './report-export-markdown.ts'
 
-/** Loose input row: any finding-shaped row, optionally carrying verifier diagnostics. */
-export interface LeadSourceRow {
-  id: string
-  origin: string
-  status: string
-  severity: string
-  title?: string
-  category?: string | null
-  cwe?: string | null
-  endpoint?: string | null
-  method?: string | null
-  pathTemplate?: string | null
-  oracle?: string | null
-  oracleId?: string | null
-  rejectCode?: string | null
-  reasonCode?: string | null
-  missingFact?: string | null
-  witnessKind?: string | null
-  verificationStatus?: string | null
-  exchangeIds?: readonly string[] | null
-}
-
+/** One internal investigation lead (debug RPC only). */
 export interface UnverifiedLeadRecord {
   /** Exported tier (`classifyLeadExportTier`): Tier 2 only for a sealed, admitted, witnessed kernel-rejected attempt. */
   tier: LeadExportTier
   runtimeConfirmed: false
   countsTowardConfirmed: false
   ciExitPolicy: 0
-  /** Backing finding (legacy finding-backed lead); `null` for a stored verification lead. */
-  findingId: string | null
-  /** Stored C19 verification lead id (`verification_leads.id`); absent for finding-backed leads. */
-  leadId?: string
-  /** Stored verification leads only: the lead's origin (finding-backed rows keep it on the finding). */
-  origin?: string
+  /** A stored lead backs no finding and carries no severity. */
+  findingId: null
+  /** Stored C19 verification lead id (`verification_leads.id`). */
+  leadId: string
+  origin: string
   title: string
-  /** Finding-backed leads only; a stored verification lead carries no severity (`null`). */
-  severity: string | null
+  severity: null
   status: string
   method: string | null
   pathTemplate: string | null
@@ -73,7 +54,6 @@ export interface UnverifiedLeadRecord {
   witnessKind: string | null
   /** Persisted `kernel_input_snapshots` id the lead was selected from (`null`: no sealed attempt). */
   kisSnapshotId: string | null
-  /** Stored lead admit class (`null` for finding-backed leads). */
   admitClass: string | null
   exchangeIds: string[]
 }
@@ -96,26 +76,50 @@ export interface JudgedLeadExportRecord {
   readonly citedSpans: readonly StoredCitedSpan[]
 }
 
-export interface UnverifiedLeadsDocument {
-  schema: 'kovo.unverified-leads/v1'
+/** A Tier 3 Source-Evidenced row: the argued case and its pinned source spans, CI exit `0`, never wire-proven. */
+export interface SourceEvidencedExportRecord {
+  readonly tier: typeof SOURCE_EVIDENCED_EXPORTED_TIER
+  readonly runtimeConfirmed: false
+  readonly wireProven: false
+  readonly countsTowardConfirmed: false
+  readonly ciExitPolicy: 0
+  readonly sourceFindingId: string
+  readonly intakeSource: StoredSourceEvidencedFinding['intakeSource']
+  /** The recorded wire context a kernel-rejected lead came with (`null`: raised from source alone). */
+  readonly wireWitness: StoredSourceEvidenceWireWitness | null
+  readonly title: string
+  readonly vulnClass: string
+  readonly origin: string
+  readonly method: string
+  readonly pathTemplate: string
+  readonly label: 'SOURCE_EVIDENCED_DEFECT'
+  readonly vulnerabilityCase: string
+  readonly steelmanDefense: string
+  readonly missingRuntimeProofReason: string
+  readonly intakeCommitSha: string
+  readonly packetSha256: string
+  readonly citedSpans: readonly Pick<
+    StoredSourceSpan,
+    'spanId' | 'path' | 'startLine' | 'endLine'
+  >[]
+}
+
+export interface ReviewedLeadsDocument {
+  schema: 'kovo.reviewed-leads/v1'
   runId: string
   confirmed: false
   notice: string
   tierCounts: Omit<ExportedTierCounts, 'tier1Proved'>
-  /** Tier 1.5 Judged leads; their backing stored leads never reappear in `leads`. */
   judgedAssessments: JudgedLeadExportRecord[]
-  unverifiedLeadsCount: number
-  leads: UnverifiedLeadRecord[]
+  sourceEvidencedFindings: SourceEvidencedExportRecord[]
 }
 
-export const UNVERIFIED_LEADS_HEADING = '## Unverified Leads (Not Confirmed Findings)'
+const REVIEWED_LEADS_HEADING = '## Reviewed Leads (Not Confirmed Findings)'
 const LEADS_NOTICE =
-  'Unverified leads are observations Kovo did not confirm. They are not findings and are excluded from confirmed counts.'
-const HTTP_METHOD_RE = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|TRACE|CONNECT)\s+(\S+)/i
+  'Reviewed leads were argued from source by a blind reviewer and pinned to committed lines, but Kovo did not prove ' +
+  'them at runtime. They are not findings and are excluded from confirmed counts.'
 const ID_SEGMENT_RE =
   /^(?:\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{24,})$/i
-
-const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null)
 
 function templatePath(raw: string): string | null {
   let path = raw
@@ -129,40 +133,6 @@ function templatePath(raw: string): string | null {
     .split('/')
     .map(seg => (ID_SEGMENT_RE.test(seg) ? '{id}' : seg))
     .join('/')
-}
-
-function splitEndpoint(endpoint: string | null): { method: string | null; path: string | null } {
-  if (!endpoint) return { method: null, path: null }
-  const m = HTTP_METHOD_RE.exec(endpoint)
-  return m ? { method: m[1]!.toUpperCase(), path: m[2]! } : { method: null, path: endpoint }
-}
-
-/** Project one unverified item into its secret-free diagnostic tuple. */
-export function buildUnverifiedLeadRecord(
-  item: ProjectedFindingItem<LeadSourceRow>,
-): UnverifiedLeadRecord {
-  const f = item.finding
-  const ep = splitEndpoint(str(f.endpoint))
-  const rawPath = str(f.pathTemplate) ?? ep.path
-  return {
-    tier: 'tier_3_unverified',
-    runtimeConfirmed: false,
-    countsTowardConfirmed: false,
-    ciExitPolicy: 0,
-    findingId: f.id,
-    title: str(f.title) ?? '(untitled lead)',
-    severity: item.effectiveSeverity,
-    status: f.status,
-    method: str(f.method)?.toUpperCase() ?? ep.method,
-    pathTemplate: rawPath ? templatePath(rawPath) : null,
-    oracle: str(f.oracle) ?? str(f.oracleId) ?? str(f.category) ?? str(f.cwe),
-    rejectCode: str(f.rejectCode) ?? str(f.reasonCode) ?? str(f.verificationStatus) ?? f.status,
-    missingFact: str(f.missingFact),
-    witnessKind: str(f.witnessKind) ?? item.backingKind,
-    kisSnapshotId: null,
-    admitClass: null,
-    exchangeIds: [...(f.exchangeIds ?? [])],
-  }
 }
 
 /** Project one stored kernel-rejected verification lead (no severity, no replay spec). */
@@ -212,107 +182,122 @@ export function buildJudgedLeadExportRecord(
   }
 }
 
-/** Live stored leads: never superseded by a confirmed finding, never operator-dismissed. */
-export function selectStoredLeads(
-  leads: readonly StoredVerificationLead[],
-): StoredVerificationLead[] {
-  return leads.filter(l => !l.supersededByFindingId && l.operatorDisposition !== 'dismissed')
-}
-
-const LEAD_TIER_ORDER: Readonly<Record<LeadExportTier, number>> = {
-  tier_2_runtime_evidenced: 0,
-  tier_3_unverified: 1,
-}
-
-/** Tier 2 before Tier 3 (stable within a tier); a stored lead a Judged assessment corroborates exports only as Judged. */
-const allLeadRecords = (
-  items: readonly ProjectedFindingItem<LeadSourceRow>[],
-  stored: readonly StoredVerificationLead[],
-  judgedLeadIds: ReadonlySet<string>,
-): UnverifiedLeadRecord[] =>
-  [
-    ...selectUnverifiedLeads(items).map(buildUnverifiedLeadRecord),
-    ...selectStoredLeads(stored)
-      .filter(l => !judgedLeadIds.has(l.id))
-      .map(buildStoredLeadRecord),
-  ].sort((a, b) => LEAD_TIER_ORDER[a.tier] - LEAD_TIER_ORDER[b.tier])
-
-const countTier = (leads: readonly UnverifiedLeadRecord[], tier: LeadExportTier): number =>
-  leads.filter(l => l.tier === tier).length
-
-/**
- * Only active, non-dismissed `unverified` items become leads; confirmed, advisory, suppressed,
- * excluded and operator-dismissed rows never do.
- */
-export function selectUnverifiedLeads<T extends FindingsViewInputRow>(
-  items: readonly ProjectedFindingItem<T>[],
-): ProjectedFindingItem<T>[] {
-  return items.filter(
-    item =>
-      item.disposition === 'unverified' &&
-      item.excludedReason === undefined &&
-      item.finding.status !== 'dismissed',
-  )
-}
-
-/** `leads.json` document — deliberately disjoint from confirmed exports (`confirmed: false`). */
-export function buildUnverifiedLeadsDocument(
-  runId: string,
-  items: readonly ProjectedFindingItem<LeadSourceRow>[],
-  stored: readonly StoredVerificationLead[],
-  judged: readonly StoredPolicyCorroboratedAssessment[],
-): UnverifiedLeadsDocument {
-  const judgedAssessments = judged.map(buildJudgedLeadExportRecord)
-  const leads = allLeadRecords(items, stored, new Set(judged.map(j => j.leadId)))
+/** Project one reviewed Tier 3 row (`method: '*'`: a source defect whose post named no route, located by its area). */
+export function buildSourceEvidencedExportRecord(
+  f: StoredSourceEvidencedFinding,
+): SourceEvidencedExportRecord {
+  const where = f.method === '*' ? `in ${f.pathTemplate}` : `on ${f.method} ${f.pathTemplate}`
   return {
-    schema: 'kovo.unverified-leads/v1',
-    runId,
-    confirmed: false,
-    notice: LEADS_NOTICE,
-    tierCounts: {
-      tier15Judged: judgedAssessments.length,
-      tier2RuntimeEvidenced: countTier(leads, 'tier_2_runtime_evidenced'),
-      // No reviewed Tier 3 row reaches this projection yet, and every stored lead is still user-facing.
-      tier3SourceEvidenced: 0,
-      tier3Unverified: countTier(leads, 'tier_3_unverified'),
-      internalInvestigationLeads: 0,
-    },
-    judgedAssessments,
-    unverifiedLeadsCount: leads.length,
-    leads,
+    tier: f.exportedTier,
+    runtimeConfirmed: false,
+    wireProven: f.wireProven,
+    countsTowardConfirmed: false,
+    ciExitPolicy: f.ciExitPolicy,
+    sourceFindingId: f.id,
+    intakeSource: f.intakeSource,
+    wireWitness: f.wireWitness && { ...f.wireWitness },
+    title: `Source-evidenced ${f.vulnClass} defect ${where}`,
+    vulnClass: f.vulnClass,
+    origin: f.origin,
+    method: f.method,
+    pathTemplate: f.pathTemplate,
+    label: f.label,
+    vulnerabilityCase: f.vulnerabilityCase,
+    steelmanDefense: f.steelmanDefense,
+    missingRuntimeProofReason: f.missingRuntimeProofReason,
+    intakeCommitSha: f.intakeCommitSha,
+    packetSha256: f.packetSha256,
+    citedSpans: f.citedSpans.map(({ spanId, path, startLine, endLine }) => ({
+      spanId,
+      path,
+      startLine,
+      endLine,
+    })),
   }
 }
 
-/** The run's lead stores: C19 kernel-rejected verification leads and their Tier 1.5 Judged assessments. */
+/** Live stored leads (not superseded, not operator-dismissed) that no reviewed tier promoted. */
+export function selectInternalLeads(
+  stored: readonly StoredVerificationLead[],
+  judged: readonly Pick<StoredPolicyCorroboratedAssessment, 'leadId'>[],
+  sourceEvidenced: readonly StoredSourceEvidencedFinding[],
+): StoredVerificationLead[] {
+  const promoted = new Set([
+    ...judged.map(j => j.leadId),
+    ...sourceEvidenced.flatMap(f => (f.wireWitness ? [f.wireWitness.leadId] : [])),
+  ])
+  return stored.filter(
+    l => !l.supersededByFindingId && l.operatorDisposition !== 'dismissed' && !promoted.has(l.id),
+  )
+}
+
+/** The run's advisory stores (the `Store` facade). */
 export interface RunLeadStores {
   listVerificationLeadsForRun(runId: string): StoredVerificationLead[]
   listPolicyCorroboratedAssessmentsForRun(runId: string): StoredPolicyCorroboratedAssessment[]
+  listSourceEvidencedFindingsForRun(runId: string): StoredSourceEvidencedFinding[]
 }
 
-/**
- * The run's `leads.json` document read from BOTH lead stores, the same inputs the Markdown appendix reads, so a
- * Judged-corroborated stored lead exports once as Tier 1.5 and `leads.json` never disagrees with the report.
- */
-export function buildRunUnverifiedLeadsDocument(
+/** What every user-facing surface reads: the two reviewed tiers, and the internal leads as a count. */
+export interface RunReviewedLeads {
+  readonly judged: readonly StoredPolicyCorroboratedAssessment[]
+  readonly sourceEvidenced: readonly StoredSourceEvidencedFinding[]
+  readonly internalLeadCount: number
+}
+
+/** The one read of the three advisory stores, so `leads.json`, Markdown, SARIF and `summary.json` never disagree. */
+export function loadRunReviewedLeads(
   stores: RunLeadStores,
   runId: string,
-  items: readonly ProjectedFindingItem<LeadSourceRow>[],
-): UnverifiedLeadsDocument {
-  return buildUnverifiedLeadsDocument(
+  inScope: (origin: string) => boolean,
+): RunReviewedLeads {
+  const judged = stores
+    .listPolicyCorroboratedAssessmentsForRun(runId)
+    .filter(a => inScope(a.origin))
+  const reviewed = stores.listSourceEvidencedFindingsForRun(runId).filter(f => inScope(f.origin))
+  const stored = stores.listVerificationLeadsForRun(runId).filter(l => inScope(l.origin))
+  return {
+    judged,
+    sourceEvidenced: reviewed.filter(f => f.operatorDisposition === 'open'),
+    // A dismissed Tier 3 row still promoted its lead: the operator settled it, so it is not back under investigation.
+    internalLeadCount: selectInternalLeads(stored, judged, reviewed).length,
+  }
+}
+
+/** Per-tier counts; the two unreviewed lead tiers are never user-facing, so they stay `0` (additive keys). */
+export const reviewedTierCounts = (
+  reviewed: RunReviewedLeads,
+): Omit<ExportedTierCounts, 'tier1Proved'> => ({
+  tier15Judged: reviewed.judged.length,
+  tier2RuntimeEvidenced: 0,
+  tier3SourceEvidenced: reviewed.sourceEvidenced.length,
+  tier3Unverified: 0,
+  internalInvestigationLeads: reviewed.internalLeadCount,
+})
+
+/** `leads.json` document — deliberately disjoint from confirmed exports (`confirmed: false`). */
+export function buildReviewedLeadsDocument(
+  runId: string,
+  reviewed: RunReviewedLeads,
+): ReviewedLeadsDocument {
+  return {
+    schema: 'kovo.reviewed-leads/v1',
     runId,
-    items,
-    selectStoredLeads(stores.listVerificationLeadsForRun(runId)),
-    stores.listPolicyCorroboratedAssessmentsForRun(runId),
-  )
+    confirmed: false,
+    notice: LEADS_NOTICE,
+    tierCounts: reviewedTierCounts(reviewed),
+    judgedAssessments: reviewed.judged.map(buildJudgedLeadExportRecord),
+    sourceEvidencedFindings: reviewed.sourceEvidenced.map(buildSourceEvidencedExportRecord),
+  }
 }
 
 /**
  * `leads.json` CI export: the document is redacted structurally under the same fail-closed export policy as the
- * Markdown appendix and SARIF (secrets + ZDR PII on every leaf) BEFORE serialization. Titles, path templates and
- * missing facts carry worker / target text, so this file never ships raw.
+ * Markdown appendix and SARIF (secrets + ZDR PII on every leaf) BEFORE serialization. Argued cases and path templates
+ * carry model / target text, so this file never ships raw.
  */
-export function formatUnverifiedLeadsJson(
-  doc: UnverifiedLeadsDocument,
+export function formatReviewedLeadsJson(
+  doc: ReviewedLeadsDocument,
   policy: RedactionPolicy,
 ): string {
   const redacted = redactExportJson(doc, policy, null)
@@ -324,27 +309,18 @@ const sectionHeading = (tier: ExportedTier, count: number): string => {
   return `### ${spec.displayTier}: ${spec.label} (${count})`
 }
 
-/**
- * Markdown appendix lines (redacted under the report's export policy); empty when there are no leads. Tier 1.5 Judged,
- * Tier 2 Runtime-Evidenced and Tier 3 Unverified render as separate sections, each labelled from `exportedTierSpec`.
- */
-export function buildUnverifiedLeadsAppendix(
-  items: readonly ProjectedFindingItem<LeadSourceRow>[],
-  stored: readonly StoredVerificationLead[],
+/** Markdown appendix lines (redacted under the report's export policy), one section per reviewed tier; empty when none. */
+export function buildReviewedLeadsAppendix(
+  reviewed: RunReviewedLeads,
   policy: RedactionPolicy,
-  judged: readonly JudgedLeadExportRecord[] = [],
 ): string[] {
-  const leads = allLeadRecords(items, stored, new Set(judged.map(j => j.leadId)))
-  if (!leads.length && !judged.length) return []
-  const cell = (v: string | null) => (v ? inline(v, policy) : '—')
-  const exchangesOf = (ids: readonly string[]) =>
-    ids.length ? ids.map(id => codeSpan(id, policy)).join(', ') : '—'
-  const lines = [
-    UNVERIFIED_LEADS_HEADING,
-    '',
-    `${LEADS_NOTICE} Each row is **unverified** and listed for follow-up only.`,
-    '',
-  ]
+  const judged = reviewed.judged.map(buildJudgedLeadExportRecord)
+  const sourceEvidenced = reviewed.sourceEvidenced.map(buildSourceEvidencedExportRecord)
+  if (!judged.length && !sourceEvidenced.length) return []
+  const cell = (v: string) => inline(v, policy)
+  const spansOf = (spans: readonly Pick<StoredSourceSpan, 'path' | 'startLine' | 'endLine'>[]) =>
+    spans.map(sp => codeSpan(`${sp.path}:${sp.startLine}-${sp.endLine}`, policy)).join(', ') || '—'
+  const lines = [REVIEWED_LEADS_HEADING, '', LEADS_NOTICE, '']
   if (judged.length) {
     lines.push(
       sectionHeading(JUDGED_EXPORTED_TIER, judged.length),
@@ -354,49 +330,29 @@ export function buildUnverifiedLeadsAppendix(
       '| Lead | Method | Path template | Label | Steelman defense | Cited spans | Packet |',
       '| :--- | :--- | :--- | :--- | :--- | :--- | :--- |',
     )
-    for (const j of judged) {
-      const spans = j.citedSpans.length
-        ? j.citedSpans
-            .map(sp => codeSpan(`${sp.path}:${sp.startLine}-${sp.endLine}`, policy))
-            .join(', ')
-        : '—'
+    for (const j of judged)
       lines.push(
         `| ${cell(j.operationKey)} (judged) | ${cell(j.method)} | ${cell(j.pathTemplate)} | ${cell(j.label)} | ` +
-          `${cell(j.steelmanDefense)} | ${spans} | ${codeSpan(j.packetSha256, policy)} |`,
+          `${cell(j.steelmanDefense)} | ${spansOf(j.citedSpans)} | ${codeSpan(j.packetSha256, policy)} |`,
       )
-    }
     lines.push('')
   }
-  const tier2 = leads.filter(l => l.tier === 'tier_2_runtime_evidenced')
-  if (tier2.length) {
+  if (sourceEvidenced.length) {
     lines.push(
-      sectionHeading('tier_2_runtime_evidenced', tier2.length),
+      sectionHeading(SOURCE_EVIDENCED_EXPORTED_TIER, sourceEvidenced.length),
       '',
-      '| Lead | Method | Path template | Oracle | Reject code | Missing fact | KIS snapshot | Witness kind | Exchanges |',
-      '| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |',
-    )
-    for (const lead of tier2) {
-      const snapshot = lead.kisSnapshotId ? codeSpan(lead.kisSnapshotId, policy) : '—'
-      lines.push(
-        `| ${cell(lead.title)} (unverified) | ${cell(lead.method)} | ${cell(lead.pathTemplate)} | ${cell(lead.oracle)} | ` +
-          `${cell(lead.rejectCode)} | ${cell(lead.missingFact)} | ${snapshot} | ${cell(lead.witnessKind)} | ` +
-          `${exchangesOf(lead.exchangeIds)} |`,
-      )
-    }
-    lines.push('')
-  }
-  const tier3 = leads.filter(l => l.tier === 'tier_3_unverified')
-  if (tier3.length) {
-    lines.push(
-      sectionHeading('tier_3_unverified', tier3.length),
+      'Source-code defects argued over committed lines (CI exit 0); not wire-proven.',
       '',
-      '| Lead | Method | Path template | Oracle | Reject code | Missing fact | Witness kind | Exchanges |',
-      '| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |',
+      '| Lead | Vulnerability case | Steelman defense | Why no runtime proof | Cited spans | Commit | Wire witness |',
+      '| :--- | :--- | :--- | :--- | :--- | :--- | :--- |',
     )
-    for (const lead of tier3) {
+    for (const f of sourceEvidenced) {
+      const w = f.wireWitness
+      const witness = w ? `${cell(w.rejectCode)} (${codeSpan(w.kisSnapshotId, policy)})` : '—'
       lines.push(
-        `| ${cell(lead.title)} (unverified) | ${cell(lead.method)} | ${cell(lead.pathTemplate)} | ${cell(lead.oracle)} | ` +
-          `${cell(lead.rejectCode)} | ${cell(lead.missingFact)} | ${cell(lead.witnessKind)} | ${exchangesOf(lead.exchangeIds)} |`,
+        `| ${cell(f.title)} (source-evidenced) | ${cell(f.vulnerabilityCase)} | ${cell(f.steelmanDefense)} | ` +
+          `${cell(f.missingRuntimeProofReason)} | ${spansOf(f.citedSpans)} | ` +
+          `${codeSpan(f.intakeCommitSha, policy)} | ${witness} |`,
       )
     }
     lines.push('')

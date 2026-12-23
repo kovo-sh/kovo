@@ -1,13 +1,13 @@
 /**
- * dj-tier-taxonomy-v1 S2 (Rung 1, `<2s`, `$0`, zero internal mocks): SARIF 2.1.0 and CLI `summary.json` four-tier
- * separation over a real `Store`. One run persists every exported tier:
+ * dj-tier-taxonomy-v1 S2 (Rung 1, `<2s`, `$0`, zero internal mocks): SARIF 2.1.0 and CLI `summary.json`
+ * tier separation over a real `Store`. One run persists every kind of row:
  *   - Tier 1 Proved: a host-receipt confirmation through the real FindingSink;
- *   - Tier 1.5 Judged: a real `settleTier2Assessment` verdict persisted over a sealed kernel-reject lead;
- *   - Tier 2 Runtime-Evidenced: a sealed `KernelRejectLead` (`verification_leads`);
- *   - Tier 3 Unverified: an `UnprovedExploreLead` plus a finding-backed `needs_review` row.
- * `exportReportSarif` (`includeLeads` on and off), `determineExitCodeFromSarif`, `buildCliTierSummary` and
- * `formatUnverifiedLeadsJson` agree on every count; `confirmedCount` is Tier 1 only; a `complete` run whose only rows
- * are Tier 1.5 / 2 / 3 exits 0 even at `failOn: 'low'`.
+ *   - Tier 2 Judged: a real `settleTier2Assessment` verdict persisted over a sealed kernel-reject lead;
+ *   - Tier 3 Source-Evidenced: a real `settleSourceEvidencedVerdict` verdict over a kernel-reject lead;
+ *   - internal: a sealed `KernelRejectLead`, an `UnprovedExploreLead` and a finding-backed `needs_review` draft.
+ * `exportReportSarif`, `determineExitCodeFromSarif`, `buildCliTierSummary` and `formatReviewedLeadsJson` agree on every
+ * count and never show an internal row; `confirmedCount` is Tier 1 only; a `complete` run whose only rows are Tier 2 / 3
+ * exits 0 even at `failOn: 'low'`.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -18,17 +18,15 @@ import { eq } from 'drizzle-orm'
 import {
   buildCliTierSummary,
   determineExitCodeFromSarif,
-  projectCliFindings,
   sarifReportableFindings,
 } from '../scripts/lib/cli-exit-code.ts'
 import type { Finding } from '../src/domain.ts'
 import { mintVerificationLead, type VerificationLead } from '../src/lead.ts'
 import {
-  buildUnverifiedLeadsDocument,
-  formatUnverifiedLeadsJson,
-  selectStoredLeads,
-  selectUnverifiedLeads,
-  type UnverifiedLeadsDocument,
+  buildReviewedLeadsDocument,
+  formatReviewedLeadsJson,
+  loadRunReviewedLeads,
+  type ReviewedLeadsDocument,
 } from '../src/server/app/export/leads-export.ts'
 import { bindHostReceiptPersistence } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
 import { exportReportSarif, type SarifLog } from '../src/server/sarif-export.ts'
@@ -41,6 +39,7 @@ import {
   type JudgedAssessment,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
 import { createRecordingFindingSink } from './helpers/finding-sink-fake.ts'
+import { mintSourceEvidence } from './helpers/source-evidence-verdict.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 const ORIGIN = 'http://127.0.0.1:4311'
@@ -176,7 +175,7 @@ async function harness(t: TestContext) {
       (f as Finding & { endpoint?: string }).endpoint?.includes(segment),
     )!
   }
-  /** Downgrade a persisted confirmation to a finding-backed Tier 3 `needs_review` lead. */
+  /** Downgrade a persisted confirmation to a finding-backed `needs_review` draft (internal). */
   const downgrade = (finding: Finding) =>
     storage.db
       .update(findingsTable)
@@ -189,131 +188,120 @@ async function harness(t: TestContext) {
 /** What `scripts/cli.ts` computes for `summary.json` + `leads.json` after a scan (same inputs, same scope). */
 function cliProjection(storage: Store, runId: string, log: SarifLog) {
   const run = storage.run(runId)
-  const approvedOrigins = run.candidates.filter(c => run.approved.includes(c.id)).map(c => c.origin)
-  const inScope = (origin: string) => approvedOrigins.includes(origin)
-  const unverifiedLeads = selectUnverifiedLeads(
-    projectCliFindings(storage.runDetail(runId).findings, approvedOrigins).unverified,
+  const approved = run.candidates.filter(c => run.approved.includes(c.id)).map(c => c.origin)
+  const doc = buildReviewedLeadsDocument(
+    runId,
+    loadRunReviewedLeads(storage, runId, origin => approved.includes(origin)),
   )
-  const storedLeads = selectStoredLeads(storage.listVerificationLeadsForRun(runId)).filter(l =>
-    inScope(l.origin),
-  )
-  const judgedAssessments = storage
-    .listPolicyCorroboratedAssessmentsForRun(runId)
-    .filter(a => inScope(a.origin))
   const summary = buildCliTierSummary({
     sarifReportable: sarifReportableFindings(log),
-    unverifiedLeadsCount: unverifiedLeads.length,
-    storedLeads,
-    judgedAssessments,
+    reviewedTierCounts: doc.tierCounts,
   })
   const leads = JSON.parse(
-    formatUnverifiedLeadsJson(
-      buildUnverifiedLeadsDocument(runId, unverifiedLeads, storedLeads, judgedAssessments),
-      { zdr: false, secrets: [] },
-    ),
-  ) as UnverifiedLeadsDocument
+    formatReviewedLeadsJson(doc, { zdr: false, secrets: [] }),
+  ) as ReviewedLeadsDocument
   return { summary, leads }
 }
 
-test('SARIF + CLI summary + leads.json separate all four tiers; only Tier 1 is confirmed or exits 2', async t => {
+test('SARIF + CLI summary + leads.json: three user-facing tiers, internal leads only counted, only Tier 1 exits 2', async t => {
   const h = await harness(t)
   const proved = h.confirm('/boards/7/view')
-  const reviewed = h.confirm('/inbox/8/view')
-  h.downgrade(reviewed)
-  const tier2 = h.storage.upsertVerificationLead(
-    rowOf(h.runId, kernelRejectLead('/api/notes/{id}', 'kis-tier2')),
-  )
+  const draft = h.confirm('/inbox/8/view')
+  h.downgrade(draft)
+  const upsert = (lead: VerificationLead) => h.storage.upsertVerificationLead(rowOf(h.runId, lead))
+  const rejected = upsert(kernelRejectLead('/api/notes/{id}', 'kis-internal'))
+  const explore = upsert(exploreLead())
   const judgedLead = kernelRejectLead('/api/claims/{id}', 'kis-judged')
-  const judgedRow = h.storage.upsertVerificationLead(rowOf(h.runId, judgedLead))
-  const explore = h.storage.upsertVerificationLead(rowOf(h.runId, exploreLead()))
+  const judgedRow = upsert(judgedLead)
   h.storage.recordPolicyCorroboratedAssessment(
     h.runId,
     judgedRow,
     judgedVerdict(judgedLead.operationKey),
   )
+  const sourceRow = upsert(kernelRejectLead('/api/admin/purge', 'kis-source'))
+  const wireWitness = {
+    leadId: sourceRow.id,
+    kisSnapshotId: 'kis-source',
+    admitClass: 'safety_blocked_destructive',
+    rejectCode: 'destructive_probe_refused',
+  } as const
+  const source = h.storage.recordSourceEvidencedFinding(
+    h.runId,
+    {
+      sourceLeadRef: sourceRow.id,
+      origin: ORIGIN,
+      method: 'GET',
+      pathTemplate: '/api/admin/purge',
+      operationKey: 'GET /api/admin/purge',
+    },
+    mintSourceEvidence(
+      { intakeSource: 'kernel_reject_unreviewed', wireWitness },
+      'The purge handler checks no role.',
+    ),
+    'test-model',
+  )
 
-  const withRows = exportReportSarif(h.storage, h.runId, undefined, [], { includeLeads: true }).log
-  const countOnly = exportReportSarif(h.storage, h.runId, undefined, [], {
-    includeLeads: false,
-  }).log
+  const { log } = exportReportSarif(h.storage, h.runId)
   const expectedCounts = {
     tier1Proved: 1,
     tier15Judged: 1,
-    tier2RuntimeEvidenced: 1,
-    tier3SourceEvidenced: 0,
-    tier3Unverified: 2,
-    internalInvestigationLeads: 0,
+    tier2RuntimeEvidenced: 0,
+    tier3SourceEvidenced: 1,
+    tier3Unverified: 0,
+    internalInvestigationLeads: 2,
   }
-  for (const log of [withRows, countOnly]) {
-    const props = log.runs[0]!.properties
-    assert.equal(props.confirmedCount, 1, 'confirmedCount is Tier 1 Proved only')
-    assert.equal(props.runtimeEvidencedLeadsCount, 1)
-    assert.deepEqual(props.tierCounts, expectedCounts)
-    assert.equal(props.policyCorroboratedCount, 1, 'existing properties unchanged')
-    assert.equal(props.unverifiedLeadsCount, 1, 'existing finding-backed lead count unchanged')
-    assert.equal(determineExitCodeFromSarif(log, 'low', 'complete'), 2, 'Tier 1 still fails CI')
-  }
-  assert.equal(
-    countOnly.runs[0]!.results.some(r => r.kind === 'review' && r.ruleId.startsWith('KOVO-LEAD-')),
-    false,
-    'count_only emits zero lead rows',
-  )
+  const props = log.runs[0]!.properties
+  assert.equal(props.confirmedCount, 1, 'confirmedCount is Tier 1 Proved only')
+  assert.equal(props.policyCorroboratedCount, 1)
+  assert.equal(props.sourceEvidencedCount, 1)
+  assert.deepEqual(props.tierCounts, expectedCounts)
+  assert.equal(determineExitCodeFromSarif(log, 'low', 'complete'), 2, 'Tier 1 still fails CI')
 
-  const rows = withRows.runs[0]!.results
-  const kovoOf = (pred: (k: Record<string, unknown>) => boolean) =>
-    rows.filter(r => pred(r.properties.kovo)).map(r => ({ r, k: r.properties.kovo }))
-  const [t1] = kovoOf(k => k.findingId === proved.id)
-  assert.deepEqual([t1!.k.tierSection, t1!.k.exportedTier], ['confirmed', 'tier_1_proved'])
+  const rows = log.runs[0]!.results
+  assert.equal(rows.length, 3, 'one row per user-facing tier, none for an internal lead')
+  const rowIn = (section: string) => rows.find(r => r.properties.kovo.tierSection === section)!
+  const t1 = rowIn('confirmed').properties.kovo
+  assert.deepEqual([t1.findingId, t1.exportedTier], [proved.id, 'tier_1_proved'])
 
-  const [t15] = kovoOf(k => k.tierSection === 'policy_corroborated')
-  assert.ok(t15!.r.message.text.startsWith('[Tier 2 Judged — advisory, not confirmed]'))
+  const t2 = rowIn('policy_corroborated')
+  assert.ok(t2.message.text.startsWith('[Tier 2 Judged — advisory, not confirmed]'))
+  const k2 = t2.properties.kovo
   assert.deepEqual(
-    [
-      t15!.r.kind,
-      t15!.r.level,
-      t15!.k.exportedTier,
-      t15!.k.countsTowardConfirmed,
-      t15!.k.ciExitPolicy,
-    ],
-    ['review', 'none', 'tier_1_5_judged', false, 0],
+    [t2.kind, t2.level, k2.tier, k2.exportedTier, k2.countsTowardConfirmed, k2.ciExitPolicy],
+    ['review', 'none', 'judged', 'tier_1_5_judged', false, 0],
   )
-  assert.equal(t15!.k.tier, 'judged')
+
+  const t3 = rowIn('source_evidenced')
+  assert.equal(t3.ruleId, 'KOVO-SOURCE-EVIDENCED')
+  assert.equal(log.runs[0]!.tool.driver.rules[t3.ruleIndex]!.id, t3.ruleId)
+  assert.ok(t3.message.text.startsWith('[Tier 3 Source-Evidenced — advisory, not wire-proven]'))
+  const k3 = t3.properties.kovo
+  assert.deepEqual(
+    [t3.kind, t3.level, k3.exportedTier, k3.wireProven, k3.runtimeConfirmed, k3.ciExitPolicy],
+    ['review', 'none', 'tier_3_source_evidenced', false, false, 0],
+  )
+  assert.equal(k3.sourceFindingId, source.id)
+  assert.deepEqual(k3.wireWitness, wireWitness)
+  assert.deepEqual(t3.locations, [
+    {
+      physicalLocation: {
+        artifactLocation: { uri: 'src/routes/webhooks.ts' },
+        region: { startLine: 42, endLine: 68 },
+      },
+    },
+  ])
   // Judged displays as Tier 2 (machine token `tier_1_5_judged` unchanged); the retired `Tier 1.5` label never ships.
-  assert.equal(JSON.stringify(withRows).includes('Tier 1.5'), false)
+  const sarifText = JSON.stringify(log)
+  assert.equal(sarifText.includes('Tier 1.5'), false)
 
-  const [t2] = kovoOf(k => k.leadId === tier2.id)
-  assert.ok(t2!.r.message.text.startsWith('[Tier 2 Runtime-Evidenced Lead — not confirmed]'))
-  assert.deepEqual(
-    [t2!.r.kind, t2!.r.level, t2!.k.tierSection, t2!.k.exportedTier, t2!.k.kisSnapshotId],
-    ['review', 'none', 'runtime_evidenced_lead', 'tier_2_runtime_evidenced', 'kis-tier2'],
-  )
-  assert.deepEqual(
-    [t2!.k.admitClass, t2!.k.runtimeConfirmed, t2!.k.countsTowardConfirmed, t2!.k.ciExitPolicy],
-    ['premise_gap', false, false, 0],
-  )
-
-  const t3 = kovoOf(k => k.leadId === explore.id || k.findingId === reviewed.id)
-  assert.equal(t3.length, 2)
-  for (const { r, k } of t3) {
-    assert.ok(r.message.text.startsWith('[Tier 3 Unverified Lead — not confirmed]'))
-    assert.deepEqual(
-      [r.kind, r.level, k.tierSection, k.exportedTier, k.kisSnapshotId, k.countsTowardConfirmed],
-      ['review', 'none', 'unverified_lead', 'tier_3_unverified', null, false],
-    )
-  }
-  assert.equal(
-    kovoOf(k => k.leadId === judgedRow.id && k.tierSection !== 'policy_corroborated').length,
-    0,
-    'the corroborated lead exports only as Tier 1.5',
-  )
-
-  const { summary, leads } = cliProjection(h.storage, h.runId, withRows)
+  const { summary, leads } = cliProjection(h.storage, h.runId, log)
   assert.deepEqual(summary, {
     findingsTotal: 1,
     confirmedCount: 1,
     judgedCount: 1,
-    runtimeEvidencedLeadsCount: 1,
-    unverifiedLeadsCount: 3,
+    sourceEvidencedCount: 1,
+    runtimeEvidencedLeadsCount: 0,
+    unverifiedLeadsCount: 0,
     tierCounts: expectedCounts,
   })
   const { tier1Proved: _proved, ...leadTierCounts } = expectedCounts
@@ -322,21 +310,16 @@ test('SARIF + CLI summary + leads.json separate all four tiers; only Tier 1 is c
     leadTierCounts,
     'leads.json agrees with SARIF and summary.json',
   )
-  assert.equal(leads.unverifiedLeadsCount, summary.unverifiedLeadsCount)
+  for (const [surface, text] of [
+    ['SARIF', sarifText],
+    ['leads.json', JSON.stringify(leads)],
+  ] as const)
+    for (const internal of [rejected.id, explore.id, draft.id, 'KOVO-LEAD-', 'explore_unproved'])
+      assert.equal(text.includes(internal), false, `${surface} shows internal ${internal}`)
 
-  // Without Tier 1, a complete run carrying only Tier 1.5 / 2 / 3 rows never fails CI, even at `failOn: 'low'`.
+  // Without Tier 1, a complete run carrying only Tier 2 / 3 rows never fails CI, even at `failOn: 'low'`.
   h.downgrade(proved)
-  const advisoryOnly = exportReportSarif(h.storage, h.runId, undefined, [], {
-    includeLeads: true,
-  }).log
-  assert.deepEqual(advisoryOnly.runs[0]!.properties.tierCounts, {
-    tier1Proved: 0,
-    tier15Judged: 1,
-    tier2RuntimeEvidenced: 1,
-    tier3SourceEvidenced: 0,
-    tier3Unverified: 3,
-    internalInvestigationLeads: 0,
-  })
+  const advisoryOnly = exportReportSarif(h.storage, h.runId).log
   assert.equal(determineExitCodeFromSarif(advisoryOnly, 'low', 'complete'), 0)
   assert.equal(
     determineExitCodeFromSarif(advisoryOnly, 'low', 'stopped'),
@@ -346,6 +329,16 @@ test('SARIF + CLI summary + leads.json separate all four tiers; only Tier 1 is c
   const after = cliProjection(h.storage, h.runId, advisoryOnly).summary
   assert.deepEqual(
     [after.confirmedCount, after.findingsTotal, after.tierCounts],
-    [0, 0, advisoryOnly.runs[0]!.properties.tierCounts],
+    [0, 0, { ...expectedCounts, tier1Proved: 0 }],
   )
+  assert.deepEqual(advisoryOnly.runs[0]!.properties.tierCounts, after.tierCounts)
+
+  // An operator dismissal takes the Tier 3 row out of every export; its lead does not resurface as internal.
+  h.storage.dismissSourceEvidencedFinding(h.runId, source.id, null)
+  const dismissed = exportReportSarif(h.storage, h.runId).log
+  assert.deepEqual(dismissed.runs[0]!.properties.tierCounts, {
+    ...expectedCounts,
+    tier1Proved: 0,
+    tier3SourceEvidenced: 0,
+  })
 })

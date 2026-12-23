@@ -6,8 +6,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   buildStoredLeadRecord,
-  buildUnverifiedLeadsDocument,
-  selectStoredLeads,
+  loadRunReviewedLeads,
+  selectInternalLeads,
 } from '../src/server/app/export/leads-export.ts'
 import {
   type IntraTenantRbacExchange,
@@ -36,7 +36,7 @@ test('lead operation identity: concrete ids fold to :id and templates cover thei
   assert.ok(!leadOperationKeyCovers('POST /api/orgs/:id', `POST ${ROTATE}`))
 })
 
-test('stored lead export: no severity, superseded and dismissed leads excluded from leads.json', () => {
+test('stored lead export: no severity, superseded and dismissed leads are no longer internal leads', () => {
   const lead = (over: Partial<StoredVerificationLead>): StoredVerificationLead => ({
     id: 'l1',
     runId: 'run-1',
@@ -67,16 +67,23 @@ test('stored lead export: no severity, superseded and dismissed leads excluded f
     lead({ id: 'l3', operatorDisposition: 'dismissed' }),
   ]
   assert.deepEqual(
-    selectStoredLeads(stored).map(l => l.id),
+    selectInternalLeads(stored, [], []).map(l => l.id),
     ['l1'],
   )
   const rec = buildStoredLeadRecord(stored[0]!)
   assert.equal(rec.severity, null)
   assert.equal(rec.findingId, null)
   assert.equal(rec.leadId, 'l1')
-  const doc = buildUnverifiedLeadsDocument('run-1', [], stored, [])
-  assert.equal(doc.confirmed, false)
-  assert.equal(doc.unverifiedLeadsCount, 1)
+  const reviewed = loadRunReviewedLeads(
+    {
+      listVerificationLeadsForRun: () => stored,
+      listPolicyCorroboratedAssessmentsForRun: () => [],
+      listSourceEvidencedFindingsForRun: () => [],
+    },
+    'run-1',
+    () => true,
+  )
+  assert.deepEqual(reviewed, { judged: [], sourceEvidenced: [], internalLeadCount: 1 })
 })
 
 test('KIS replay fidelity: redacted credentials never collapse distinct personas into one principal', () => {

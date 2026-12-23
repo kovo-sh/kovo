@@ -11,7 +11,7 @@
  * only fake is the container-engine argv edge) -> the rendered `kovo-run` output. A worst-case agent then copies that
  * output verbatim (plus the raw persona credentials it must never be able to persist) into every agent-writable sink:
  * `board_messages` (`bindSwarmLeadPersistence`), `confirmed-findings.jsonl` + receipt capsules (`SharedReceiptCapsules`),
- * a stored verification lead exported as `leads.json` (`formatUnverifiedLeadsJson`) and SARIF (`exportReportSarif`).
+ * a reviewed Tier 3 row exported as `leads.json` (`formatReviewedLeadsJson`) and SARIF (`exportReportSarif`).
  *
  * Surfaces (7): `kovo-run` stdout / stderr text, `confirmed-findings.jsonl` (+ `receipts/`), `leads.json`, the
  * `board_messages` SQLite table, the HAR scratch output (`rounds/<tag>/network.har` + `exchanges/`), the SARIF export,
@@ -30,8 +30,9 @@ import test, { after } from 'node:test'
 import { createPersona, newProject, newRun, type HttpMethod } from '../src/domain.ts'
 import { loadExportRedactionPolicy } from '../src/server/app/export/export-redaction-policy.ts'
 import {
-  buildRunUnverifiedLeadsDocument,
-  formatUnverifiedLeadsJson,
+  buildReviewedLeadsDocument,
+  formatReviewedLeadsJson,
+  loadRunReviewedLeads,
 } from '../src/server/app/export/leads-export.ts'
 import {
   createProjectPersona,
@@ -58,6 +59,7 @@ import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-ho
 import { sendBrokerProveHop } from '../src/server/verify/replay/broker-prove-hop.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { mintSourceEvidence } from './helpers/source-evidence-verdict.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const LOG_STATE_DIR = mkdtempSync(join(tmpdir(), 'kovo-log-arms-'))
@@ -498,32 +500,34 @@ test('zero canary bytes in 5 encodings across all 7 agent / disk surfaces (real 
     scope: { kind: 'operation' },
   })
 
-  // ---- surfaces 3 + 6: a stored verification lead -> leads.json and SARIF (the CLI's export policy)
-  store.upsertVerificationLead({
+  // ---- surfaces 3 + 6: a reviewed Tier 3 row -> leads.json and SARIF (the CLI's export policy)
+  store.recordSourceEvidencedFinding(
     runId,
-    origin: target.origin,
-    method: 'GET',
-    pathTemplate: '/api/whoami',
-    operationKey: 'GET /api/whoami',
-    vulnClass: 'credential_disclosure',
-    oracle: 'cross_tenant_read',
-    rejectCode: 'missing_witness',
-    missingFact: hostile,
-    exchangeIds: r1.exchanges.map(ex => ex.exchangeId),
-    evidence: { agentNotes: hostile },
-  })
+    {
+      sourceLeadRef: 'board-1',
+      origin: target.origin,
+      method: 'GET',
+      pathTemplate: '/api/whoami',
+      operationKey: 'GET /api/whoami',
+    },
+    mintSourceEvidence({ intakeSource: 'board_lead', wireWitness: null }, hostile),
+    'test-model',
+  )
   const run = store.run(runId)
-  const leadsJson = formatUnverifiedLeadsJson(
-    buildRunUnverifiedLeadsDocument(store, runId, []),
+  const leadsJson = formatReviewedLeadsJson(
+    buildReviewedLeadsDocument(
+      runId,
+      loadRunReviewedLeads(store, runId, () => true),
+    ),
     loadExportRedactionPolicy(store, run, {
       zdr: undefined,
       extraSecrets: [],
       context: 'leads.json export',
     }),
   )
-  assert.match(leadsJson, /credential_disclosure/)
-  const sarif = exportReportSarif(store, runId, undefined, [], { includeLeads: true }).content
-  assert.match(sarif, /credential_disclosure/, 'the lead reached SARIF')
+  assert.match(leadsJson, /tier_3_source_evidenced/)
+  const sarif = exportReportSarif(store, runId).content
+  assert.match(sarif, /KOVO-SOURCE-EVIDENCED/, 'the reviewed row reached SARIF')
 
   // ---- surface 4 (read back from the real SQLite file, every column)
   const db = new DatabaseSync(join(dir, 'kovo.sqlite'), { readOnly: true })

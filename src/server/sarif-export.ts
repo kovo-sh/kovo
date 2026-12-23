@@ -6,8 +6,7 @@
 import { and, desc, eq } from 'drizzle-orm'
 import type { Finding } from '../domain.ts'
 import { projectRunFindings } from '../findings-view.ts'
-import { classifyLeadExportTier, type ExportedTierCounts } from '../lead.ts'
-import { assertNever } from '../shared/run-status.ts'
+import type { ExportedTierCounts } from '../lead.ts'
 import type { CompositeProofReceipt } from './composite-receipt.ts'
 import {
   buildPortableCompositeReceiptRecord,
@@ -24,16 +23,13 @@ import { brokerExchanges, facts as factsTable, findings as findingsTable, replay
 import type { Store } from './store.ts'
 import { buildCompositeCodeFlows } from './app/export/sarif-export-code-flows.ts'
 import { loadExportRedactionPolicy } from './app/export/export-redaction-policy.ts'
-import { selectStoredLeads, selectUnverifiedLeads } from './app/export/leads-export.ts'
+import { loadRunReviewedLeads, reviewedTierCounts, type RunReviewedLeads } from './app/export/leads-export.ts'
 import { buildCoverageSarifResult } from './app/export/sarif-export-coverage.ts'
 import { buildPolicyCorroboratedSarifResult } from './app/export/sarif-export-judged.ts'
 import { redactDeep } from './app/export/sarif-export-redact.ts'
-import {
-  buildFindingSarifResult,
-  buildReviewLeadSarifResult,
-  buildStoredReviewLeadSarifResult,
-} from './app/export/sarif-export-results.ts'
+import { buildFindingSarifResult } from './app/export/sarif-export-results.ts'
 import type { SarifResultContext } from './app/export/sarif-export-results.ts'
+import { buildSourceEvidencedSarifResult } from './app/export/sarif-export-source-evidence.ts'
 import {
   hydrateFindingsForSarif,
   readCoverageEntriesFromStore,
@@ -108,6 +104,9 @@ export function compositeReceiptsToSarifCodeFlows(
   const zdr = options.zdr === true
   return buildCompositeCodeFlows(items, raw => normalizeCompositeForSarif(raw, secrets, zdr), secrets, zdr)
 }
+
+/** A log built without a run's advisory stores carries no reviewed row and counts none. */
+const NO_REVIEWED_LEADS: RunReviewedLeads = { judged: [], sourceEvidenced: [], internalLeadCount: 0 }
 
 export function buildSarifLog(input: SarifBuildInput): SarifLog {
   const secrets = input.secrets ?? []
@@ -192,42 +191,11 @@ export function buildSarifLog(input: SarifBuildInput): SarifLog {
     results.push(buildFindingSarifResult(resultContext, projected, suppressed, isStaticVerified))
   }
 
-  // c111 Tier 1.5 Judged (`policy_corroborated`): advisory `review` rows, in scope, one per lead; never counted as
-  // confirmed and never an exit code. A corroborated lead leaves the Tier 2 / Tier 3 stored-lead rows below.
-  const judgedLeadIds = new Set<string>()
-  for (const assessment of input.policyCorroborated ?? []) {
-    if (judgedLeadIds.has(assessment.leadId) || !approved.has(assessment.origin)) continue
-    judgedLeadIds.add(assessment.leadId)
-    results.push(buildPolicyCorroboratedSarifResult(resultContext, assessment))
-  }
-
-  // Unverified leads never become `fail` rows. Default: metadata count only (results are
-  // byte-identical regardless of lead volume); opt-in emits disjoint `review`/`none` rows.
-  const unverifiedLeads = selectUnverifiedLeads(view.unverified)
-  const leadExport = input.leads ?? { kind: 'count_only' }
-  // Live (unsuperseded, undismissed), in-scope, not-Judged stored leads, each once: the Tier 2 / Tier 3 split source.
-  const seenLeadIds = new Set<string>()
-  const liveStoredLeads = selectStoredLeads(leadExport.storedLeads ?? []).filter(stored => {
-    if (seenLeadIds.has(stored.id) || judgedLeadIds.has(stored.id) || !approved.has(stored.origin)) return false
-    seenLeadIds.add(stored.id)
-    return true
-  })
-  const tier2RuntimeEvidenced = liveStoredLeads.filter(
-    stored => classifyLeadExportTier(stored) === 'tier_2_runtime_evidenced',
-  ).length
-  let storedLeadsIncluded = 0
-  switch (leadExport.kind) {
-    case 'count_only':
-      break
-    case 'review_rows': {
-      for (const lead of unverifiedLeads) results.push(buildReviewLeadSarifResult(resultContext, lead))
-      for (const stored of liveStoredLeads) results.push(buildStoredReviewLeadSarifResult(resultContext, stored))
-      storedLeadsIncluded = liveStoredLeads.length
-      break
-    }
-    default:
-      assertNever(leadExport, 'SarifLeadExport')
-  }
+  // The reviewed advisory tiers (Tier 2 Judged, Tier 3 Source-Evidenced): `review` rows, never counted as confirmed and
+  // never an exit code. Unreviewed leads and finding-backed drafts emit no row.
+  const reviewed = input.reviewedLeads ?? NO_REVIEWED_LEADS
+  for (const assessment of reviewed.judged) results.push(buildPolicyCorroboratedSarifResult(resultContext, assessment))
+  for (const finding of reviewed.sourceEvidenced) results.push(buildSourceEvidencedSarifResult(resultContext, finding))
 
   // Emit coverage_entries as non-failing SARIF rows (pass / notApplicable / open for needs_follow_up).
   for (const cov of input.coverageEntries ?? []) {
@@ -270,21 +238,9 @@ export function buildSarifLog(input: SarifBuildInput): SarifLog {
           suppressedCount,
           supersededExcludedCount,
           excludedCount: view.counts.excluded,
-          unverifiedLeadsCount: unverifiedLeads.length,
-          policyCorroboratedCount: judgedLeadIds.size,
-          runtimeEvidencedLeadsCount: tier2RuntimeEvidenced,
-          tierCounts: {
-            tier1Proved: confirmedCount,
-            tier15Judged: judgedLeadIds.size,
-            tier2RuntimeEvidenced,
-            // No reviewed Tier 3 row reaches SARIF yet, and every stored lead is still user-facing.
-            tier3SourceEvidenced: 0,
-            tier3Unverified: unverifiedLeads.length + liveStoredLeads.length - tier2RuntimeEvidenced,
-            internalInvestigationLeads: 0,
-          } satisfies ExportedTierCounts,
-          ...(leadExport.kind === 'review_rows'
-            ? { unverifiedLeadsIncluded: true, storedVerificationLeadsIncluded: storedLeadsIncluded }
-            : {}),
+          policyCorroboratedCount: reviewed.judged.length,
+          sourceEvidencedCount: reviewed.sourceEvidenced.length,
+          tierCounts: { tier1Proved: confirmedCount, ...reviewedTierCounts(reviewed) } satisfies ExportedTierCounts,
         },
       },
     ],
@@ -396,12 +352,7 @@ export function exportReportSarif(
     generatedAtIso: new Date(report ? report.createdAt : Date.now()).toISOString(),
     secrets: policy.secrets,
     zdr: policy.zdr,
-    policyCorroborated: storage.listPolicyCorroboratedAssessmentsForRun(run.id),
-    // Stored `verification_leads` rows, read once: review rows only on opt-in; `tierCounts` either way.
-    leads: {
-      kind: options.includeLeads === true ? 'review_rows' : 'count_only',
-      storedLeads: storage.listVerificationLeadsForRun(run.id),
-    },
+    reviewedLeads: loadRunReviewedLeads(storage, run.id, origin => approvedSet.has(origin)),
   })
 
   // `buildSarifLog` already redacted every structured leaf/key under `policy` (verified fix code kept byte-identical);

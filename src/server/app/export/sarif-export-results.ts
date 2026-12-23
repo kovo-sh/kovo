@@ -6,18 +6,10 @@
 import { createHash } from 'node:crypto'
 import { normalizeFindingSeverity } from '../../../findings-view.ts'
 import type { ProjectedFindingItem } from '../../../findings-view.ts'
-import { exportedTierSpec } from '../../../lead.ts'
-import { assertNever } from '../../../shared/run-status.ts'
 import { computeFindingFingerprint } from '../../core/dedup/dedupe.ts'
 import type { PortableCompositeReceiptRecord } from '../../receipt-export.ts'
 import { redact, redactForExport } from '../../redact.ts'
 import type { NamedSecret } from '../../redact.ts'
-import {
-  buildStoredLeadRecord,
-  buildUnverifiedLeadRecord,
-  type UnverifiedLeadRecord,
-} from './leads-export.ts'
-import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
 import { parseArtifactChangesFromPatch } from './sarif-export-redact.ts'
 import {
   canonicalRuleId,
@@ -434,128 +426,6 @@ export function buildFindingSarifResult(
         ...(typeof finding.cvssScore === 'number' && finding.cvssVector
           ? { cvssScore: finding.cvssScore, cvssVector: finding.cvssVector }
           : {}),
-      },
-    },
-  }
-}
-
-function leadRuleSlug(oracle: string | null): string {
-  const slug = (oracle ?? 'unclassified')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-  return slug.slice(0, 64) || 'unclassified'
-}
-
-/**
- * Opt-in (`includeLeads`) SARIF row for one finding-backed unverified lead: a disjoint `KOVO-LEAD-<class>` rule,
- * `kind: 'review'` and `level: 'none'` (OASIS SARIF 2.1.0 §3.27.9/§3.27.10), so code-scanning
- * consumers never surface it as an error/warning or count it as a confirmed finding.
- */
-export function buildReviewLeadSarifResult(
-  ctx: SarifResultContext,
-  projected: ProjectedFindingItem<SarifFindingInput>,
-): SarifResult {
-  if (projected.disposition !== 'unverified') {
-    throw new Error(
-      `SARIF review lead requires an unverified disposition, got ${projected.disposition}`,
-    )
-  }
-  return reviewLeadSarifResult(ctx, buildUnverifiedLeadRecord(projected), projected.finding.origin)
-}
-
-/** Opt-in row for one stored `verification_leads` row (Tier-2 review lead): the same disjoint review rule + shape. */
-export function buildStoredReviewLeadSarifResult(
-  ctx: SarifResultContext,
-  stored: StoredVerificationLead,
-): SarifResult {
-  return reviewLeadSarifResult(ctx, buildStoredLeadRecord(stored), stored.origin)
-}
-
-/** The tier-specific SARIF row fields of one review lead (`exportedTierSpec`; Tier 2 names its sealed KIS snapshot). */
-function reviewLeadTierFields(lead: UnverifiedLeadRecord) {
-  const spec = exportedTierSpec(lead.tier)
-  const banner = `[${spec.displayTier} ${spec.label} — not confirmed]`
-  switch (lead.tier) {
-    case 'tier_2_runtime_evidenced':
-      return {
-        banner,
-        tierSection: 'runtime_evidenced_lead',
-        kisSnapshotId: lead.kisSnapshotId,
-      } as const
-    case 'tier_3_unverified':
-      return { banner, tierSection: 'unverified_lead', kisSnapshotId: null } as const
-    default:
-      return assertNever(lead.tier, 'LeadExportTier')
-  }
-}
-
-function reviewLeadSarifResult(
-  ctx: SarifResultContext,
-  lead: UnverifiedLeadRecord,
-  origin: string,
-): SarifResult {
-  const { secrets } = ctx
-  const ruleId = `KOVO-LEAD-${leadRuleSlug(lead.oracle)}`
-  const ruleIndex = ctx.ensureRule(ruleId, () => ({
-    id: ruleId,
-    name: `UnverifiedLead/${leadRuleSlug(lead.oracle)}`,
-    shortDescription: { text: 'Unverified lead (not a confirmed finding)' },
-    fullDescription: {
-      text: 'An observation Kovo did not confirm. Listed for manual review only; it is not a vulnerability finding.',
-    },
-    help: {
-      text: 'Reproduce the lead before acting on it. Kovo did not confirm this observation.',
-      markdown:
-        '**Unverified lead.** Reproduce before acting; Kovo did not confirm this observation.',
-    },
-    defaultConfiguration: { level: 'none' },
-    properties: { tags: ['security', 'kovo-unverified-lead'], precision: 'low' },
-  }))
-  const exchangeIds = lead.exchangeIds.filter(
-    id => !ctx.approvedExchangeIds || ctx.approvedExchangeIds.has(id),
-  )
-  const tier = reviewLeadTierFields(lead)
-  return {
-    ruleId,
-    ruleIndex,
-    kind: 'review',
-    level: 'none',
-    message: {
-      text: redact(`${tier.banner} ${lead.title} (${origin})`, secrets),
-    },
-    locations: [
-      {
-        logicalLocations: [
-          {
-            name: lead.pathTemplate ?? '/',
-            fullyQualifiedName: `${origin}${lead.pathTemplate ?? '/'}`,
-            kind: 'resource',
-          },
-        ],
-      },
-    ],
-    properties: {
-      kovo: {
-        findingId: lead.findingId,
-        ...(lead.leadId ? { leadId: lead.leadId } : {}),
-        origin,
-        status: lead.status,
-        disposition: 'unverified',
-        runtimeConfirmed: false,
-        countsTowardConfirmed: false,
-        ciExitPolicy: 0,
-        tierSection: tier.tierSection,
-        exportedTier: lead.tier,
-        kisSnapshotId: tier.kisSnapshotId,
-        admitClass: lead.admitClass,
-        method: lead.method,
-        pathTemplate: lead.pathTemplate,
-        oracle: lead.oracle,
-        rejectCode: lead.rejectCode,
-        missingFact: lead.missingFact,
-        witnessKind: lead.witnessKind,
-        exchangeIds,
       },
     },
   }

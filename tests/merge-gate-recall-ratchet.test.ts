@@ -157,13 +157,8 @@ test('no-live-llm-in-merge-gate: fixtures, a live gauntlet in a merge-train scri
   }
   const bad = runInvariants([fence], createRepoContext(tree(fence.fixtures.violating)))
   const msgs = bad.rules.flatMap(r => r.violations)
-  assert.equal(msgs.length, 6, msgs.join('\n'))
+  assert.equal(msgs.length, 7, msgs.join('\n'))
   // A chained line is judged per simple command, and a repeated --mode keeps the LAST value (as the CLI does).
-  assert.ok(
-    msgs.some(m =>
-      m.startsWith('scripts/run-fast-tests.sh:5: runs scripts/flash-gauntlet.mts --mode live'),
-    ),
-  )
   assert.ok(
     msgs.some(m =>
       m.startsWith('scripts/run-fast-tests.sh:6: runs scripts/flash-gauntlet.mts --mode live'),
@@ -171,7 +166,12 @@ test('no-live-llm-in-merge-gate: fixtures, a live gauntlet in a merge-train scri
   )
   assert.ok(
     msgs.some(m =>
-      m.startsWith('scripts/run-fast-tests.sh:3: runs scripts/flash-gauntlet.mts --mode live'),
+      m.startsWith('scripts/run-fast-tests.sh:7: runs scripts/flash-gauntlet.mts --mode live'),
+    ),
+  )
+  assert.ok(
+    msgs.some(m =>
+      m.startsWith('scripts/run-fast-tests.sh:4: runs scripts/flash-gauntlet.mts --mode live'),
     ),
   )
   const good = runInvariants([fence], createRepoContext(tree(fence.fixtures.clean)))

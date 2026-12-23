@@ -48,9 +48,6 @@ export interface CliOptions {
   budgetUsd: number
   budgetRequests?: number
   sarifPath?: string
-  /** `--sarif-include-leads`: also emit unverified + stored verification leads as SARIF `kind: 'review'` rows
-   *  (Tier-2 review only: never failing rows, never confirmed counts, never the exit code). */
-  sarifIncludeLeads: boolean
   failOn: FailOnSeverity
   localLab: boolean
   composeFile?: string
@@ -117,9 +114,8 @@ export function formatCliHelp(): string {
     '  --budget-usd <n>           Max LLM spend budget in USD (default: 15)',
     `  --budget-requests <n>      Max brokered requests, 0..${CLI_MAX_BUDGET_REQUESTS} (default: ${CLI_DEFAULT_BUDGET_REQUESTS} public / ` +
       `${CLI_DEFAULT_LOCAL_LAB_BUDGET_REQUESTS} local-lab)`,
-    '  --sarif <path>             Write OASIS SARIF 2.1.0 report JSON to path',
-    '  --sarif-include-leads      Also list unverified review leads in SARIF as kind "review" / level "none" rows',
-    '                             (never failing results, never counted as confirmed, never change the exit code)',
+    '  --sarif <path>             Write OASIS SARIF 2.1.0 report JSON to path (Tier 2 Judged and Tier 3',
+    '                             Source-Evidenced rows are kind "review": never confirmed, never an exit code)',
     '  --fail-on <severity>       Exit code 2 threshold: critical|high|medium|low (default: high)',
     '  --local-lab                Enable local-lab HTTP/port target mode (requires KOVO_ALLOW_LOCAL_LAB=1); every',
     '                             --repo is admitted by the frozen-blind-targets preflight before Docker / LLM work',
@@ -184,7 +180,6 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
       personas: [],
       maxRps: 5,
       budgetUsd: 15,
-      sarifIncludeLeads: false,
       failOn: 'high',
       localLab: false,
       iast: false,
@@ -206,7 +201,6 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     personas: [],
     maxRps: 5,
     budgetUsd: 15,
-    sarifIncludeLeads: false,
     failOn: 'high',
     localLab: false,
     iast: false,
@@ -297,9 +291,6 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
       case '--sarif':
         opts.sarifPath = resolve(nextValue(arg, i))
         i++
-        break
-      case '--sarif-include-leads':
-        opts.sarifIncludeLeads = true
         break
       case '--fail-on': {
         const val = nextValue(arg, i).toLowerCase()
