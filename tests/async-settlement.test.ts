@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os'
 import { join, posix } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
 import { runFsSentinelBinding } from '../src/server/orchestration/run-session.ts'
+import { PROVE_SETTLE_POLL_INTERVAL_MS } from '../src/server/run-safety-budgets.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
@@ -90,8 +91,25 @@ const storedScript = (board: string) => `
   }
 `
 
+/**
+ * Clock fake (restored when the test ends): a `setTimeout` of exactly the settle poll interval fires at once, every
+ * other timer keeps its real delay. The app above settles on its second read, not by elapsed time, so the replay's
+ * pacing sleeps carry no evidence here. Returns the count of pacing waits requested so far.
+ */
+function skipSettlePacing(t: TestContext): () => number {
+  const realSetTimeout = globalThis.setTimeout
+  let waits = 0
+  t.mock.method(globalThis, 'setTimeout', ((fn: () => void, ms?: number, ...rest: unknown[]) => {
+    if (ms !== PROVE_SETTLE_POLL_INTERVAL_MS) return realSetTimeout(fn, ms, ...rest)
+    waits++
+    return realSetTimeout(fn, 0, ...rest)
+  }) as typeof setTimeout)
+  return () => waits
+}
+
 describe('stored compute_expr over a deferred render worker', () => {
   it('pending reads ride as pendingReads: the evaluating twin confirms, the echo twin rejects', async t => {
+    const pacingWaits = skipSettlePacing(t)
     const rt = await runtimeFor(t, deferredNotesApp())
     const prove = (board: string) =>
       rt.kernel.runProofScript({
@@ -103,6 +121,7 @@ describe('stored compute_expr over a deferred render worker', () => {
     assert.equal(ok.confirmed, true, JSON.stringify(ok))
     const clean = await prove('plain')
     assert.equal(clean.confirmed, false, JSON.stringify(clean))
+    assert.ok(pacingWaits() > 0, 'the replayed render series is paced by the settle poll interval')
   })
 })
 
