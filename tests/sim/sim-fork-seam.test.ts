@@ -309,8 +309,9 @@ test('a fork whose teardown fails is retained, reported, and reaped with the run
     `the warning names the fork and its container: ${s.warnings}`,
   )
   const failed = forkIdsOf(s, 'dispose_failed')
-  assert.deepEqual(failed, forkIdsOf(s, 'checked_out'))
-  assert.deepEqual(forkIdsOf(s, 'reaped'), failed)
+  // The read-only explore round's fork stays warm for its worker, so it is torn down after the proof round's own.
+  assert.deepEqual([...failed].sort(), forkIdsOf(s, 'checked_out').sort())
+  assert.deepEqual(forkIdsOf(s, 'reaped').sort(), [...failed].sort())
 })
 
 test('the twin catches a dial of a closed fork and a foreign Host', async () => {
