@@ -171,6 +171,36 @@ test('@kernel page-gate RBAC: a 2xx typed error the codec did not classify as a 
   assert.equal(evaluateIntraTenantRbac(pageGateInput(rpcGrant(403))).confirmed, true)
 })
 
+test('@kernel page-gate RBAC: a JSON-RPC 2xx typed denial beside a served data root stays in the window', () => {
+  // kernel-r305-qa-cf0e-leak6-se-43f7c7577d27: the base C47 reading (a surviving `data` root beside `errors`) is kept
+  // beside servedBesideRefusal, whose JSON-RPC member grammar reads only `result`.
+  const grant = (served: boolean): IntraTenantRbacExchange =>
+    owner({
+      exchangeId: 'owner_grant',
+      seq: 5,
+      method: 'POST',
+      path: '/rpc',
+      requestHeaders: { ...OWNER_HDR, 'content-type': 'application/json' },
+      requestBody: { jsonrpc: '2.0', id: 1, method: 'members.setRole', params: { role: 'owner' } },
+      status: 200,
+      responseJson: {
+        jsonrpc: '2.0',
+        id: 1,
+        error: { code: -32003, message: 'no', data: { code: 'FORBIDDEN' } },
+        ...(served
+          ? {
+              errors: [{ code: 'FORBIDDEN' }],
+              data: { setRole: { userId: 'u_member3', role: 'owner' } },
+            }
+          : {}),
+      },
+    })
+  const res = evaluateIntraTenantRbac(pageGateInput(grant(true)))
+  assert.equal(res.rejectedBy, 'intervening_role_mutation')
+  // Clean twin: the same typed denial serving nothing is cleanly refused, so the grant stays outside the window.
+  assert.equal(evaluateIntraTenantRbac(pageGateInput(grant(false))).confirmed, true)
+})
+
 const ROLE_PATH = '/api/orgs/org-a/members/mem_a1'
 function roleMutationInput(grant: IntraTenantRbacExchange | null): IntraTenantRbacInput {
   const shift = grant ? 1 : 0,
