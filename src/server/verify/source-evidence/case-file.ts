@@ -31,7 +31,7 @@ import {
 import { WIRE_READING_GUIDE } from '../policy-corroboration/verdict-facts-shared.ts'
 import type { SourceEvidenceCandidate } from './intake.ts'
 import { SOURCE_FACT_KEYS, type CitationRole, type SourceReviewFacts } from './review-facts.ts'
-import { SUBMIT_SOURCE_EVIDENCE_TOOL_NAME } from './submit-verdict.ts'
+import { BEARER_CAPABILITY_GRANT_RULE, SUBMIT_SOURCE_EVIDENCE_TOOL_NAME } from './submit-verdict.ts'
 
 /** The reviewer's system prompt, per network binding. */
 export const sourceReviewerSystemPromptOf = (network: AttorneyNetwork): string => `\
@@ -75,7 +75,7 @@ SOURCE_EVIDENCED_DEFECT requires all of these:
   - no executable rule grants the access: a role, scope or membership the code checks, a collaborator, share or token
     grant, a visibility level that admits this caller, a platform-global authority the caller holds, or access to the
     caller's own records. An OR branch that admits a caller is a grant, not a bypass. A tenant-scoped role grants
-    nothing over another tenant's records;
+    nothing over another tenant's records. ${BEARER_CAPABILITY_GRANT_RULE}
   - for a create that names its target container: a create rule of that entity restricts the container. A restriction on
     reading or updating existing records does not;
   - your steelmanDefense does not explain the behavior.
