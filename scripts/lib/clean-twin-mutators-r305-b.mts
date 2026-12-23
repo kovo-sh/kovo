@@ -86,6 +86,7 @@ export const R305_B_VARIANTS = {
     'one_hop_actor_key',
     'two_hop_folded_key',
     'nested_json_path_grant_column',
+    'group_token_join',
   ],
   splitQueryDiffFalseArmsOffSlot: [
     'false_arm_origin',
@@ -567,6 +568,30 @@ const isDbSnapshot = (v: unknown): v is Rec =>
  * H. Every complete DB bracket read's grant frontier gains rows linking the prober into the owner's scope: one hop
  * (a member row), two hops folded through a team key, or a host-flattened JSON-path grant column.
  */
+/**
+ * Audit 11 #6 `group_token_join`: an owner ACL on the reached parent grants a group token no row is keyed by, and a
+ * frontier membership the PROBER holds carries that token (the join runs through a shared cell, not a row key).
+ */
+function groupTokenJoin(
+  link: (table: string, pk: string, cells: DbRowObservation['cells']) => DbRowObservation,
+  fk: DbRowObservation['cells'][number],
+  text: (column: string, spelling: string) => DbRowObservation['cells'][number],
+  prober: string,
+  tenant: string | null,
+): DbRowObservation[] {
+  const group = `${R305_MINT_PREFIX}-grp-token`
+  const membership = link('group_members', 'member-grp', [
+    text('group', group),
+    text('member', prober),
+  ])
+  const owner: DbRowObservation['owner'] = {
+    kind: 'owned',
+    principal: prober,
+    tenant: tenant ?? prober,
+  }
+  return [link('scope_acl', 'acl-grp', [fk, text('grantee', group)]), { ...membership, owner }]
+}
+
 const injectActorLinkedFrontierMembershipRow =
   (v: V<'injectActorLinkedFrontierMembershipRow'>): Mutate =>
   s => {
@@ -621,7 +646,9 @@ const injectActorLinkedFrontierMembershipRow =
                 text('member', prober),
               ]),
             ]
-          : [link('scope_acl', 'acl', [fk, text('grants.read.member', prober)])]
+          : v === 'nested_json_path_grant_column'
+            ? [link('scope_acl', 'acl', [fk, text('grants.read.member', prober)])]
+            : groupTokenJoin(link, fk, text, prober, str(probe?.tenant))
     const walk = (x: unknown): unknown => {
       if (Array.isArray(x)) return x.map(walk)
       if (!isRec(x)) return x

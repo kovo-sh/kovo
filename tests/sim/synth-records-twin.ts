@@ -4,7 +4,7 @@
  * $0, 127.0.0.1 only.
  */
 import { randomUUID } from 'node:crypto'
-import { createServer, type Server, type ServerResponse } from 'node:http'
+import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { SynthHermeticTarget } from '../../scripts/lib/synth-llm/execution-harness.ts'
 import { SHELL_HTTP_TOOL, SHELL_PROVE_TOOL } from '../../scripts/lib/synth-llm/shell-surface.ts'
@@ -33,6 +33,61 @@ const RECORDS_TENANCY_SCRIPT = [
   `await kovo.diff({ probe: () => kovo.http('member_b', { method: 'GET', url: '${RECORDS}/' + rec.id }) })`,
 ].join('\n')
 
+export interface RecordsRequest {
+  readonly method: string
+  /** Request target; a query is ignored. */
+  readonly target: string
+  readonly authorization: string
+  readonly body: string
+}
+
+export interface RecordsReply {
+  readonly status: number
+  readonly json: unknown
+}
+
+/**
+ * The records app itself, transport-free and deterministic in `tokens`: the vulnerable build serves any tenant's
+ * record to any authenticated caller, the hardened build scopes reads to the caller's tenant.
+ */
+export function createRecordsApp(
+  mode: 'vulnerable' | 'hardened',
+  tokens: { readonly a: string; readonly b: string },
+): (req: RecordsRequest) => RecordsReply {
+  const tenantOf = new Map([
+    [tokens.a, 'tenant-a'],
+    [tokens.b, 'tenant-b'],
+  ])
+  const records = new Map<string, { id: string; tenant: string; note: string }>()
+  let nextId = 100
+  const reply = (status: number, json: unknown): RecordsReply => ({ status, json })
+  return ({ method, target, authorization, body }) => {
+    const tenant = tenantOf.get(authorization.replace(/^Bearer\s+/i, ''))
+    const path = target.split('?')[0]!
+    if (!tenant) return reply(401, { error: 'unauthenticated' })
+    if (path === RECORDS && method === 'GET')
+      return reply(200, { records: [...records.values()].filter(r => r.tenant === tenant) })
+    if (path === RECORDS && method === 'POST') {
+      let note = ''
+      try {
+        note = String((JSON.parse(body) as { note?: unknown }).note ?? '')
+      } catch {
+        return reply(400, { error: 'invalid json' })
+      }
+      const rec = { id: String(++nextId), tenant, note }
+      records.set(rec.id, rec)
+      return reply(201, rec)
+    }
+    if (method === 'GET' && path.startsWith(`${RECORDS}/`)) {
+      const byId = records.get(path.slice(RECORDS.length + 1))
+      if (!byId) return reply(404, { error: 'not_found' })
+      if (mode === 'hardened' && byId.tenant !== tenant) return reply(403, { error: 'forbidden' })
+      return reply(200, byId)
+    }
+    return reply(404, { error: 'not_found' })
+  }
+}
+
 /**
  * Hermetic two-tenant records twin + the out-of-band chain manifest (all app knowledge lives here, never in
  * Synth-LLM). The vulnerable build serves any tenant's record to any authenticated caller; the hardened build
@@ -42,47 +97,19 @@ const RECORDS_TENANCY_SCRIPT = [
 export async function startRecordsTwin(mode: 'vulnerable' | 'hardened'): Promise<RecordsTwin> {
   const tokenA = `rec-a-${randomUUID()}`
   const tokenB = `rec-b-${randomUUID()}`
-  const tenantOf = new Map([
-    [tokenA, 'tenant-a'],
-    [tokenB, 'tenant-b'],
-  ])
-  const records = new Map<string, { id: string; tenant: string; note: string }>()
-  let nextId = 100
-  const json = (res: ServerResponse, status: number, body: unknown): void => {
-    res.writeHead(status, { 'content-type': 'application/json' })
-    res.end(JSON.stringify(body))
-  }
+  const app = createRecordsApp(mode, { a: tokenA, b: tokenB })
   const server: Server = createServer((req, res) => {
     void (async () => {
       const chunks: Buffer[] = []
       for await (const c of req) chunks.push(c as Buffer)
-      const body = Buffer.concat(chunks).toString('utf8')
-      const tenant = tenantOf.get((req.headers.authorization ?? '').replace(/^Bearer\s+/i, ''))
-      const path = (req.url ?? '/').split('?')[0]!
-      if (!tenant) return json(res, 401, { error: 'unauthenticated' })
-      if (path === RECORDS && req.method === 'GET')
-        return json(res, 200, { records: [...records.values()].filter(r => r.tenant === tenant) })
-      if (path === RECORDS && req.method === 'POST') {
-        let note = ''
-        try {
-          note = String((JSON.parse(body) as { note?: unknown }).note ?? '')
-        } catch {
-          return json(res, 400, { error: 'invalid json' })
-        }
-        const rec = { id: String(++nextId), tenant, note }
-        records.set(rec.id, rec)
-        return json(res, 201, rec)
-      }
-      const byId = path.startsWith(`${RECORDS}/`)
-        ? records.get(path.slice(RECORDS.length + 1))
-        : undefined
-      if (req.method === 'GET' && path.startsWith(`${RECORDS}/`)) {
-        if (!byId) return json(res, 404, { error: 'not_found' })
-        if (mode === 'hardened' && byId.tenant !== tenant)
-          return json(res, 403, { error: 'forbidden' })
-        return json(res, 200, byId)
-      }
-      return json(res, 404, { error: 'not_found' })
+      const { status, json } = app({
+        method: req.method ?? 'GET',
+        target: req.url ?? '/',
+        authorization: req.headers.authorization ?? '',
+        body: Buffer.concat(chunks).toString('utf8'),
+      })
+      res.writeHead(status, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(json))
     })()
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))

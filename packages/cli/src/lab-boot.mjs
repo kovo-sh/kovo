@@ -244,8 +244,8 @@ export function labEngine(ctx, home) {
 }
 
 /**
- * Lab compose's process env: {@link labHostEnv} plus the variables Kovo itself gives the lab file (the keys of a Clerk
- * app Kovo created, `lab-clerk.mjs`), which `WSLENV` forwards into the `kovo` WSL distro.
+ * Lab compose's process env: {@link labHostEnv} plus the variables Kovo itself gives the lab file (the lab's Clerk
+ * keys, `lab-clerk.mjs`), which `WSLENV` forwards into the `kovo` WSL distro.
  * @param {Record<string, string | undefined>} env @param {Record<string, string>} given @returns {Record<string, string>}
  */
 function labComposeEnv(env, given) {
@@ -397,12 +397,17 @@ export function unreachableHint(reach, what) {
  */
 
 /**
+ * @typedef {{ lab: import('./lab-repo-config.mjs').LabSecret[], clerk: import('./lab-repo-config.mjs').LabSecret[],
+ *   clerkFrom: string }} LabBootSecrets every value to scrub from the result; `clerkFrom`: where the Clerk keys live
+ */
+
+/**
  * Validate, boot, connect, probe and register the repo's lab; no `.kovo/.env` value ever leaves in the result.
  * @param {LabCtx} ctx @param {LabBootInput} input @returns {Promise<LabBootResult>}
  */
 export async function labBoot(ctx, input) {
-  /** @type {{ lab: import('./lab-repo-config.mjs').LabSecret[], kovo: import('./lab-repo-config.mjs').LabSecret[] }} */
-  const secrets = { lab: [], kovo: [] }
+  /** @type {LabBootSecrets} */
+  const secrets = { lab: [], clerk: [], clerkFrom: KOVO_CLERK_KEYS }
   /** @type {EgressSink} */
   const egress = { reports: [], runtime: null, registries: [] }
   const result = await bootLab(ctx, input, secrets, egress)
@@ -414,13 +419,13 @@ export async function labBoot(ctx, input) {
     result.kind === 'ready'
       ? { ...result, ...egressed, warnings: [...result.warnings, ...warnings] }
       : { ...result, ...egressed }
-  return scrubLabSecrets(scrubLabSecrets(reported, secrets.lab, LAB_ENV_FILE), secrets.kovo, KOVO_CLERK_KEYS)
+  return scrubLabSecrets(scrubLabSecrets(reported, secrets.lab, LAB_ENV_FILE), secrets.clerk, secrets.clerkFrom)
 }
 
 /**
  * @param {LabCtx} ctx @param {LabBootInput} input
- * @param {{ lab: import('./lab-repo-config.mjs').LabSecret[], kovo: import('./lab-repo-config.mjs').LabSecret[] }} secrets
- *   filled with the `.kovo/.env` values once read (`lab`) and the keys of a Clerk app Kovo created (`kovo`)
+ * @param {LabBootSecrets} secrets
+ *   filled with the `.kovo/.env` values once read (`lab`) and the Clerk keys compose gets as process env
  * @param {EgressSink} egress
  * @returns {Promise<LabBootResult>}
  */
@@ -456,10 +461,11 @@ async function bootLab(ctx, input, secrets, egress) {
   if (vendors.kind === 'ask') return { kind: 'vendor_choice', reason: vendors.reason, questions: vendors.questions }
   const shown = rel.split(sep).join('/')
   const project = labProjectName(repoDir)
-  const clerk = await prepareLabClerk({ fetch: input.fetch, now: ctx.now }, { home: input.home, project, repo: repoDir, vendors: vendors.vendors })
+  const clerk = await prepareLabClerk({ fetch: input.fetch, now: ctx.now, git }, { home: input.home, project, repo: repoDir, vendors: vendors.vendors })
   if (clerk.kind === 'failed') return failed('validate', 'kovo', [], clerk.reason)
   const clerked = labClerkWiring(clerk, vendors.vendors, prepared.externalServices)
-  secrets.kovo.push(...clerked.secrets)
+  secrets.clerk.push(...clerked.secrets)
+  secrets.clerkFrom = clerked.from
   const envFiles = LAB_ENV_FILES.filter(segments => {
     const file = join(repoDir, ...segments)
     return existsSync(file) && statSync(file).isFile()
@@ -513,7 +519,7 @@ async function bootLab(ctx, input, secrets, egress) {
     )
   }
   const { targets } = reachable
-  const baseImages = planBaseImages(model, { root: input.labRoot, hostRoot: repoDir, secrets: [...secrets.lab, ...secrets.kovo] })
+  const baseImages = planBaseImages(model, { root: input.labRoot, hostRoot: repoDir, secrets: [...secrets.lab, ...secrets.clerk] })
   if (baseImages.kind === 'refused') return failed('validate', 'compose_file', [], baseImages.reason)
 
   const builds = Object.keys(model.services)

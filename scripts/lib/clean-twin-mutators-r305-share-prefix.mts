@@ -1,5 +1,5 @@
 /**
- * R3-05 P0 clean-twin mutator Family R: an anonymous probe riding a share-token path prefix the owner was ISSUED before
+ * R3-05 P0 clean-twin mutator Family S: an anonymous probe riding a share-token path prefix the owner was ISSUED before
  * any owner write vouched for it (pure, deterministic, no I/O, kernel-free: the scripts typecheck lane never loads the
  * sealed kernel).
  *

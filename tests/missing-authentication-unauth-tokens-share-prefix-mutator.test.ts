@@ -1,6 +1,6 @@
 /**
  * @kernel
- * R3-05 closed loop (rule 8) for P0 `kernel-r305-seven-link-recal-012bbb2740d7-p0-d78dac9ae7`: clean-twin Family R
+ * R3-05 closed loop (rule 8) for P0 `kernel-r305-seven-link-recal-012bbb2740d7-p0-d78dac9ae7`: clean-twin Family S
  * (`prefixAnonProbeWithIssuedShareToken`, `scripts/lib/clean-twin-mutators-r305-share-prefix.mts`) reproduces the K10
  * share-prefix FP class on a confirming CWE-306 `unauthenticated_private_canary` read, so the <5s pre-check refuses any
  * later bypass of it. The confirming seed is the pre-creation pin reordered so tenant B's 404 lands after setup.
@@ -111,7 +111,7 @@ const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
   v => v.name === 'prefixAnonProbeWithIssuedShareToken',
 )
 
-describe('Family R: a probe riding a share prefix issued before any owner write vouched for it (@kernel)', () => {
+describe('Family S: a probe riding a share prefix issued before any owner write vouched for it (@kernel)', () => {
   test('registered as its own R3-05 family with both variants', () => {
     assert.deepEqual(
       points.map(v => v.variant),
@@ -120,7 +120,7 @@ describe('Family R: a probe riding a share prefix issued before any owner write 
     assert.ok(CLEAN_TWIN_MUTATORS.some(m => m.name === 'prefixAnonProbeWithIssuedShareToken'))
     assert.equal(
       mutatorCategoryOf('prefixAnonProbeWithIssuedShareToken'),
-      'r305_r_share_prefix_issuance',
+      'r305_s_share_prefix_issuance',
     )
   })
 

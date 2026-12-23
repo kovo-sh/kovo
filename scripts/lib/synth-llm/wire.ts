@@ -47,6 +47,36 @@ export interface WireReply {
 
 export type Sleep = (ms: number) => Promise<void>
 
+/**
+ * Where one response is written: a real `ServerResponse` ({@link serverResponseSink}) or an in-process `fetch` body
+ * (`in-process-fetch.ts`). The serializer and fault executor below know no other transport.
+ */
+export interface WireSink {
+  readonly headersSent: boolean
+  /** The peer is gone (client abort, cancelled body or {@link WireSink.reset}): nothing written now is delivered. */
+  readonly destroyed: boolean
+  writeHead(status: number, headers: Readonly<Record<string, string>>): void
+  write(chunk: string | Uint8Array): void
+  end(chunk?: string): void
+  /** Drop the connection without completing the response (TCP reset). */
+  reset(): void
+}
+
+export function serverResponseSink(res: ServerResponse): WireSink {
+  return {
+    get headersSent() {
+      return res.headersSent
+    },
+    get destroyed() {
+      return res.destroyed
+    },
+    writeHead: (status, headers) => void res.writeHead(status, headers),
+    write: chunk => void res.write(chunk),
+    end: chunk => void res.end(chunk),
+    reset: () => void res.destroy(),
+  }
+}
+
 /** Assign paired `call_<n>` / `fc_<n>` ids (explicit call ids win, e.g. duplicate-id faults). */
 export function prepareCalls(calls: readonly SynthToolCall[], seq: number): PreparedCall[] {
   return calls.map((call, i) => ({
@@ -260,7 +290,7 @@ export function responsesJson(reply: WireReply): JsonRecord {
 }
 
 export function sendJson(
-  res: ServerResponse,
+  res: WireSink,
   status: number,
   body: unknown,
   headers: Record<string, string> = {},
@@ -276,9 +306,10 @@ export function sendJson(
 
 /** Execute an L1 HTTP fault. Returns `'continue'` when the fault only delays (TTFB stall) and the reply proceeds. */
 export async function executeHttpFault(
-  res: ServerResponse,
+  res: WireSink,
   fault: HttpFault,
   sleep: Sleep,
+  now: () => number = Date.now,
 ): Promise<'handled' | 'continue'> {
   const err = (message: string, type: string, code: string | number) => ({
     error: { message, type, code },
@@ -291,7 +322,7 @@ export async function executeHttpFault(
       const retryAfter =
         fault.retryAfter === 'numeric'
           ? String(fault.seconds)
-          : new Date(Date.now() + fault.seconds * 1000).toUTCString()
+          : new Date(now() + fault.seconds * 1000).toUTCString()
       sendJson(res, 429, err('Synth rate limit.', 'rate_limit_exceeded', 'rate_limit_exceeded'), {
         'retry-after': retryAfter,
       })
@@ -367,14 +398,14 @@ export interface SseWriteResult {
   readonly completed: boolean
 }
 
-function writeBytes(res: ServerResponse, text: string, chunkBytes: number): void {
+function writeBytes(res: WireSink, text: string, chunkBytes: number): void {
   const buf = Buffer.from(text, 'utf8')
   for (let i = 0; i < buf.length; i += chunkBytes) res.write(buf.subarray(i, i + chunkBytes))
 }
 
 /** Stream one reply as SSE, applying an optional L2 framing fault. */
 export async function writeSseReply(
-  res: ServerResponse,
+  res: WireSink,
   reply: WireReply,
   fault: SseFault | undefined,
   opts: { sleep: Sleep; deltaChunks?: number },
@@ -395,7 +426,7 @@ export async function writeSseReply(
   if (kind === 'midstream_failed' || kind === 'midstream_error' || kind === 'tcp_reset') {
     for (const f of frames.slice(0, 2)) res.write(f)
     if (kind === 'tcp_reset') {
-      res.socket?.destroy()
+      res.reset()
       return { frames: 2, completed: false }
     }
     const failure =
@@ -646,10 +677,7 @@ export class KvCacheSimulator {
 }
 
 /** Realistic provider error for a KV-simulation rejection (context overflow / breakpoint limit). */
-export function sendKvRejection(
-  res: ServerResponse,
-  outcome: Exclude<KvOutcome, { kind: 'ok' }>,
-): void {
+export function sendKvRejection(res: WireSink, outcome: Exclude<KvOutcome, { kind: 'ok' }>): void {
   const message =
     outcome.kind === 'context_overflow'
       ? `This model's maximum context length is ${outcome.limit} tokens. However, your messages resulted in ` +

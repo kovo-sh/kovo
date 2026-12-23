@@ -34,6 +34,7 @@ import {
   samePathAndQueryStr,
   aliveSelfIdentity,
   collectProbeTokens,
+  isEmptyListing,
   isRoleDenialWitness,
   roundAliveCandidates,
   type LiveDynamicDenialWitness,
@@ -338,7 +339,9 @@ export function resolveLiveDynamicRolePremise(
   // DEEPEST sibling-shape check any eligible witness reached (diagnostic only): `depth` is the check's position in its
   // tier, so a later-stage miss (e.g. the probe's own record as the sibling entity) is never hidden behind an earlier
   // witness's first-check miss; ties keep the first. Hand-off misses (a page witness off the probe route, a listing
-  // sibling the same-entity tier skips) sit at depth 0 and yield to the next tier's more specific miss.
+  // sibling the same-entity tier skips) sit at depth 0 and yield to the next tier's more specific miss. The probe's own
+  // parent listing that only lacks the probe's id is the deepest miss (8): one fresh owner listing from a premise, so it
+  // is never hidden behind the entity tier's id miss (7), which the same listing also hits on its route word.
   const shape: { first: DynamicPremiseUnresolvedReason | null; depth: number } = {
     first: null,
     depth: -1,
@@ -548,11 +551,17 @@ export function resolveLiveDynamicRolePremise(
       miss('sibling_same_operation_as_probe', 4)
       continue
     }
-    const itemIds = collectCollectionItemPrimaryIds(
-      carrierOf(w.ownerExchange.responseJson, w.ownerExchange.responseBody).json,
-    )
+    const listing = carrierOf(w.ownerExchange.responseJson, w.ownerExchange.responseBody).json
+    const itemIds = collectCollectionItemPrimaryIds(listing)
     if (itemIds.size === 0) {
-      miss('sibling_collection_missing_probe_id', 5)
+      const parent = pathSegs(w.pathAndQuery)
+      const emptyParentListing =
+        sib.transport === 'rest' &&
+        probeSegs.length === parent.length + 1 &&
+        isAncestorPrefix(parent, probeSegs) &&
+        !isConcreteIdValue(parent.at(-1) ?? '') &&
+        isEmptyListing(listing)
+      miss('sibling_collection_missing_probe_id', emptyParentListing ? 8 : 5)
       continue
     }
     let matchedId: string | undefined,
@@ -569,7 +578,8 @@ export function resolveLiveDynamicRolePremise(
         continue
       }
       if (!itemIds.has(cand) || selfIds.has(cand) || cand === tenant || cand === probeActor) {
-        miss('sibling_collection_missing_probe_id', 6)
+        // A listed id that is the actor's own (or the tenant's) is no stale listing: no refresh can bind it.
+        miss('sibling_collection_missing_probe_id', itemIds.has(cand) ? 6 : 8)
         continue
       }
       matchedId = cand

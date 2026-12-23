@@ -10,6 +10,7 @@ import {
   type CausalProofMiss,
   mixedOpRaceCausalVeto,
 } from '../src/server/verify/coding-prove/prove-causal-veto.ts'
+import { singleWinnerRound } from '../src/server/verify/coding-prove/prove-protocol-race-settlement.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import {
   newRoundExecLedgers,
@@ -59,9 +60,27 @@ describe('causal veto relay', () => {
       round: 1,
       exchanges: [],
       canaries: [],
+      bindings: {
+        cliArgs: { invariant: 'mutually_exclusive_ops' },
+        params: new Map(),
+        adopted: [],
+      },
       ...newRoundExecLedgers(),
     } as unknown as RoundState
     assert.equal(mixedOpRaceCausalVeto(core, state, '/wallet'), null)
     assert.deepEqual(taps, [])
+  })
+
+  it('only a declared single-winner invariant is eligible for the veto', () => {
+    const eligible = (cliArgs: Readonly<Record<string, unknown>>) =>
+      singleWinnerRound({
+        bindings: { cliArgs, params: new Map(), adopted: [] },
+        ...newRoundExecLedgers(),
+      } as unknown as RoundState)
+    assert.equal(eligible({ invariant: 'mutually_exclusive_ops' }), true)
+    assert.equal(eligible({ invariant: 'count_exceeds_serial', allowedLimit: 1 }), true)
+    assert.equal(eligible({ invariant: 'count_exceeds_serial', allowedLimit: 2 }), false)
+    assert.equal(eligible({ invariant: 'count_exceeds_serial' }), false)
+    assert.equal(eligible({}), false)
   })
 })

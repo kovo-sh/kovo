@@ -27,11 +27,12 @@ const plane = (): string => {
 }
 
 const maxBytes = resolveSwarmSessionBriefMaxBytes(128_000)
-const card = (planeHostDir: string, repoTree: string | null) =>
+const card = (planeHostDir: string, whitebox: boolean) =>
   buildRootOrientationCard({
-    repoTree,
+    whitebox,
     planeHostDir,
     observed: [],
+    bootEvidence: [],
     authPaths: [],
     floorSummary: 'floor ok',
     personas: [],
@@ -41,7 +42,7 @@ const card = (planeHostDir: string, repoTree: string | null) =>
 describe('Root orientation card class balance', () => {
   test('white- and black-box cards carry no Turn-0 sub-agent line and no retired lead-doc pointer', () => {
     const dir = plane()
-    for (const c of [card(dir, '# Repository topology\nsrc/'), card(dir, null)]) {
+    for (const c of [card(dir, true), card(dir, false)]) {
       for (const retired of [
         'repo map',
         'repo-map.json',

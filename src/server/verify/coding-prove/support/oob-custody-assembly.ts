@@ -9,7 +9,11 @@
  */
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { tokenPattern } from '../../../boundary/transport/canary-broker-callback.ts'
-import type { CanaryReceiptKind } from '../../../boundary/transport/canary-broker-types.ts'
+import type {
+  CanaryCallbackCapture,
+  CanaryReceiptKind,
+} from '../../../boundary/transport/canary-broker-types.ts'
+import { callbackEchoScanCut } from '../../../boundary/transport/canary-broker-egress-capture.ts'
 import type { HostExchangeFact } from '../../../host-fact-log.ts'
 import type {
   OobAddressClass,
@@ -111,6 +115,8 @@ export interface HostOobBrokerView {
       readonly redirectSentinelTokenSha256?: string
       readonly watchedSecretEchoes?: readonly HostOobSecretEcho[]
       readonly peerAttestation?: HostOobPeerAttestation
+      /** Broker capture bounds of an HTTP callback (`CanaryHit.capture`; absent: nothing was captured or cut). */
+      readonly capture?: CanaryCallbackCapture
     }[]
   }
   /** Mint-time carrier role of a token `runId` minted (`CanaryBroker.carrierRoleOf`), else null. */
@@ -717,10 +723,14 @@ export function hostOobCollectorFromBroker(
   }
 }
 
-/** A broker hit's digest-only echo + egress preamble verdict, carried as recorded (absent stays absent). */
+/**
+ * A broker hit's digest-only echo + egress preamble verdict, carried as recorded (absent stays absent), and whether a
+ * capture bound cut its echo scan (`echoScan`).
+ */
 export const oobEchoFields = (h: ReturnType<HostOobBrokerView['checkCanary']>['hits'][number]) => ({
   ...(h.watchedSecretEchoes ? { watchedSecretEchoes: h.watchedSecretEchoes } : {}),
   ...(h.peerAttestation ? { peerAttestation: h.peerAttestation } : {}),
+  echoScan: callbackEchoScanCut(h.capture) ? ('cut' as const) : ('whole' as const),
 })
 
 /** The one minted token an `egress_exfil` arm carries (`null`: none or several, never a guess). */

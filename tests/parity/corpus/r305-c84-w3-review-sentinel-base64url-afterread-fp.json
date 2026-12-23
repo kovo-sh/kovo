@@ -495,6 +495,10 @@
             "endedAtMs": 1796200001100,
             "requestText": "GET /api/v1/link-preview/jobs/job-1\naccept: application/json\n\n\n\u0001\u00dd\u00ff\u001a\u00d5\u00ce\u009e\u00f5\u00dd\u009b\u00ed\u00fe4k\u0097<{Wzo\u00d7\u00f6k\u00b77",
             "responseText": "{\"job\":\"job-1\",\"status\":\"done\",\"preview\":\"3f8a1c6e9d2b7f40a5c8e1d6b9f2a7c3\"}"
+          },
+          "addressClass": {
+            "externalIsPrivate": true,
+            "internalIsPrivate": null
           }
         }
       },
@@ -568,6 +572,10 @@
             "endedAtMs": 1796200001100,
             "requestText": "GET /api/v1/link-preview/jobs/job-1\naccept: application/json\n\n",
             "responseText": "{\"job\":\"job-1\",\"status\":\"done\",\"preview\":\"3f8a1c6e9d2b7f40a5c8e1d6b9f2a7c3\"}"
+          },
+          "addressClass": {
+            "externalIsPrivate": true,
+            "internalIsPrivate": null
           }
         }
       },

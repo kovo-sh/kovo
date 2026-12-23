@@ -101,6 +101,7 @@ const pollArm = (id: string, at: number, res: string, path = '/api/jobs/j-1'): A
 const callback = (receivedAtMs: number): ProveOobCallback => ({
   token: PROBE,
   protocol: 'http',
+  echoScan: 'whole',
   receivedAtMs,
 })
 
@@ -193,6 +194,7 @@ function round(o: {
     callbacks: o.callbacks,
     watchUntilMs: WATCH_UNTIL,
     addressClass: 'disjoint_public_external_private_internal',
+    externalBase: 'attested_private',
     targetScope: OOB_DIRECT_TARGET,
     boundary: o.boundary,
     hostOrder: id => {

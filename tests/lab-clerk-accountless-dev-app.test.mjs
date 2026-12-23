@@ -214,7 +214,7 @@ test('kovo lab vendor clerk --use test needs no key; typed keys are saved for th
   assert.equal(noTty.kind, 'recorded')
   assert.match(
     noTty.message,
-    /At the next boot Kovo creates a Clerk development app for this lab \(no Clerk account needed\)/,
+    /local env files .*without any, Kovo creates a Clerk development app for this lab \(no Clerk account needed\)/,
   )
   const manifest = JSON.parse(readFileSync(join(repo, '.kovo', 'lab.json'), 'utf8'))
   assert.deepEqual(manifest.vendors.clerk, {
@@ -236,7 +236,7 @@ test('kovo lab vendor clerk --use test needs no key; typed keys are saved for th
   assert.equal(own.kind, 'recorded')
   assert.match(
     prompts[0],
-    /^Clerk secret key \(sk_test_\.\.\.; press Enter to let Kovo create a development app\): $/,
+    /^Clerk secret key \(sk_test_\.\.\.; press Enter to use the app's own development keys, or an app Kovo creates\): $/,
   )
   assert.ok(!own.message.includes(USER_SK) && !own.message.includes(USER_PK))
   const saved = readFileSync(join(repo, '.kovo', '.env'), 'utf8')

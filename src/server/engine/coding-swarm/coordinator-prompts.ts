@@ -2,8 +2,8 @@
  * Universal Root Agent prompts (C47-MWPI W1-S4 cutover of the C43 Coordinator prompts): pure renders of raw host facts.
  *
  *   - `renderRootBrief()` — the Root's assignment, appended once after its opening facts: target mode, the Turn-0
- *     orientation card (`buildRootOrientationCard`: floor result, observed route prefixes and, white-box, structural
- *     counts + the `$0` repo topology head, inlined once so checkpoint resets re-deliver it verbatim), the resolved
+ *     orientation card (`buildRootOrientationCard`: floor result, live prefixes, declared + observed routes and, white-box,
+ *     on-disk topology pointers + the code-graph summary; checkpoint resets re-deliver it verbatim), the resolved
  *     sub-worker topology (`max_children`, `spawn_worker` stays offered even at 0), the shared plane pointers and the
  *     run-shared wire index. The Root owns the full loop (read, explore, prove) and spawns only on its own judgment:
  *     no lens, lane or class cue and no Turn-0 fan-out imperative. On a `--focus-report` run 2 factual lines name the

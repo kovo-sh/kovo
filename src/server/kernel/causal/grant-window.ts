@@ -289,11 +289,33 @@ function candidates(
   return values === null ? null : [...values].filter(v => !exempt(v))
 }
 
-/** Two value planes may share a candidate; a blind plane shares whenever the other may hold one (fail closed). */
+/**
+ * Audit 11 #7: the spelling-free identity of a relayed value (NFKC compatibility fold, case fold, cased letters and
+ * ASCII digits only, as `foldedId` reads row ids): a server that normalizes an invite before lookup redeems
+ * `KQ7M-XA2P` as `kq7mxa2p` or its fullwidth form, so a relay never hides behind separators, case or compatibility
+ * forms. A value with no cased letter or digit folds to itself.
+ */
+function relayFold(v: string): string {
+  let out = ''
+  for (const ch of v.normalize('NFKC').toLowerCase())
+    if (ch !== ch.toUpperCase() || (ch >= '0' && ch <= '9')) out += ch
+  return out === '' ? v : out
+}
+
+/** `values` holds `v` under {@link relayFold} (a blind plane holds anything). */
+function holdsFolded(values: ReadonlySet<string> | null, v: string): boolean {
+  if (values === null || values.has(v)) return true
+  const f = relayFold(v)
+  for (const x of values) if (relayFold(x) === f) return true
+  return false
+}
+
+/** Two value planes may share a candidate (under {@link relayFold}); a blind plane shares whenever the other may. */
 function mayShare(a: readonly string[] | null, b: readonly string[] | null): boolean {
   if (a === null) return b === null || b.length > 0
   if (b === null) return a.length > 0
-  return a.some(v => b.includes(v))
+  const folded = new Set(b.map(relayFold))
+  return a.some(v => folded.has(relayFold(v)))
 }
 
 /** A hop's relay plane (`relayPlane`) or handed-out plane (`issuedPlane`), computed once per hop. */
@@ -353,8 +375,7 @@ export function evaluateGrantWindow(input: GrantWindowInput): GrantWindowVerdict
   // earlier run-wide share or invite the prober redeemed), so it never takes the exemption (a cut issuer may hold any).
   const handedOut = (h: GrantWindowHop, v: string): boolean =>
     issuers.some(i => {
-      const out = issuedOf(i)
-      return !precedes(order, h, i) && (out === null || out.has(v))
+      return !precedes(order, h, i) && holdsFolded(issuedOf(i), v)
     })
   const personaStatic = new Set<string>()
   for (const h of others)

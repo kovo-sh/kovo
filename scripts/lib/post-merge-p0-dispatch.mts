@@ -13,7 +13,7 @@
  *   2. brief   `<state>/post-merge-p0/<id>.prompt.md`: file:line, blamed branch, landed range, quoted reviewer
  *              evidence and the mandatory `Fixes-post-merge: <id>` trailer. The generated template must pass
  *              scripts/check-worker-brief.mjs on its own; the brief is then auto-neutralized and only a verbatim path
- *              or code span left in the quoted evidence may add `--allow-raw-security-terms` (ci-auto-heal's rule).
+ *              or code span left in the quoted evidence may add `--allow-raw-security-terms` (generated-brief-raw-terms.mts).
  *   3. spawn   detached supervisor (post-merge-p0-widen.mts: one `LEASE_WIDEN:` retry) running
  *              `node scripts/kovo-dispatch.mjs --dag <id>.dag.json --pool auto --auto-merge --auto-repair 1`
  *              (one opus implement node leased to the findings' files, base = local main; post-merge-review-p0.mts)
@@ -64,6 +64,7 @@
 import { type ChildProcess, spawn } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { writeGeneratedBrief } from './log-redact.mts'
+import { generatedBriefRawTerms } from './generated-brief-raw-terms.mts'
 import { dirname, join } from 'node:path'
 import { type BatchBranch } from './merge-batch-blame.mts'
 import {
@@ -167,12 +168,12 @@ export {
 
 interface BriefLintModule {
   lintWorkerBrief(text: string): { ok: boolean; findings: Array<{ id: string; line: number }> }
-  neutralizeSecurityBriefText(text: string): string
   ALLOW_RAW_SECURITY_TERMS_FLAG: string
 }
 const sibling = (rel: string) => new URL(rel, import.meta.url).href
-const { lintWorkerBrief, neutralizeSecurityBriefText, ALLOW_RAW_SECURITY_TERMS_FLAG } =
-  (await import(sibling('../check-worker-brief.mjs'))) as BriefLintModule
+const { lintWorkerBrief, ALLOW_RAW_SECURITY_TERMS_FLAG } = (await import(
+  sibling('../check-worker-brief.mjs')
+)) as BriefLintModule
 const { redact } = (await import(sibling('../ci-auto-heal.mjs'))) as { redact(s: string): string }
 
 export const AUTODISPATCH_ENV = 'KOVO_POST_MERGE_P0_AUTODISPATCH'
@@ -254,7 +255,7 @@ export function p0DispatchArgv(
     // Kernel: the one sync R3-05 review (+ at most one in-branch revision) settles pre-merge (REVIEW-LIMIT-2).
     ...(kernel ? ['--sync-kernel-review-reason', P0_SYNC_REVIEW_REASON] : []),
     ...(kernel ? ['--allow-kernel', '--kernel-review', '--sync-kernel-review'] : []),
-    // The brief is auto-neutralized; only a verbatim file/branch/code span in the quoted evidence can still trip it.
+    // generated-brief-raw-terms.mts: only a verbatim file/branch/code span in the quoted evidence can still trip it.
     ...(rawEvidence ? [ALLOW_RAW_SECURITY_TERMS_FLAG] : []),
   ]
 }
@@ -518,15 +519,12 @@ async function dispatchOne(
     const base = p0BaseAlignment(repo)
     if (base.kind === 'refused') return fail(`base: ${base.reason}`)
     const promptFile = join(p0Dir(stateDir), `${f.id}.prompt.md`)
-    const text = neutralizeSecurityBriefText(brief.text)
-    writeGeneratedBrief(promptFile, text)
+    const generated = generatedBriefRawTerms(brief.text, { stream })
+    writeGeneratedBrief(promptFile, generated.text)
     const dagFile = join(p0Dir(stateDir), `${f.id}.dag.json`)
     const closesPostReviews = kernel ? kernelParentPostReviews([f, ...all]) : []
     writeP0DagManifest(dagFile, { stream, promptFile, lease: lease.lease, closesPostReviews })
-    argv = p0DispatchArgv(dagFile, {
-      kernel,
-      rawEvidence: !lintWorkerBrief(text).ok,
-    })
+    argv = p0DispatchArgv(dagFile, { kernel, rawEvidence: generated.allowRawSecurityTerms })
     const file = p0DispatchLogPath(stateDir, f.id)
     appendMergeLogClock(file, Date.now(), deps.say) // dates this attempt's lines, before its own offset; best-effort
     attemptLog = { file, offset: existsSync(file) ? statSync(file).size : 0 }

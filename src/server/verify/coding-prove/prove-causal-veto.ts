@@ -7,6 +7,7 @@ import type { CausalProofFacadeResult } from '../../kernel/index.ts'
 import { nextMoveClause, withCausalUnsat } from './prove-causal-miss-relay.ts'
 import { settleMixedOpRaceCausal } from './prove-causal-race-producer.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
+import { singleWinnerRound } from './prove-protocol-race-settlement.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
 
@@ -26,15 +27,17 @@ export function causalMissRejection(
 }
 
 /**
- * The causal `single_winner` veto of a legacy-confirmed `mixed_op_race` round: a round whose host facts arm the causal
- * producer (`prove-causal-race-producer.ts`) and whose request the kernel refuses is rejected; a round the producer
- * cannot arm (or that the kernel confirms) keeps the legacy verdict (`null`).
+ * The causal `single_winner` veto of a legacy-confirmed `mixed_op_race` round: a single-winner round
+ * (`singleWinnerRound`) whose host facts arm the causal producer (`prove-causal-race-producer.ts`) and whose request the
+ * kernel refuses is rejected. A round declaring another invariant (`count_exceeds_serial` above one), one the producer
+ * cannot arm (e.g. no `beforeRead`) or one the kernel confirms keeps the legacy verdict (`null`).
  */
 export function mixedOpRaceCausalVeto(
   core: ProveHostCore,
   state: RoundState,
   pathTemplate: string | undefined,
 ): RoundExecutionResult | null {
+  if (!singleWinnerRound(state)) return null
   const settled = settleMixedOpRaceCausal(core, state)
   if (settled.kind !== 'settled' || settled.result.ok) return null
   return causalMissRejection(pathTemplate, settled.result, 'protocol_state')

@@ -169,6 +169,7 @@ const oob = (hits: OobCallbackEffectInput['listener']['hits']): OobCallbackEffec
     arms: { kind: 'direct_trigger', trigger: span('ex-2', 100, 110) },
   },
   addressClass: 'unattested',
+  externalBase: 'attested_private',
   listener: { hits, watchUntilMs: 400 },
   boundary: {
     kind: 'broker_custody',
