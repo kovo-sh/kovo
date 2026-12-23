@@ -72,6 +72,24 @@ export function loadInlineTenancyCorpus(): readonly PinnedCorpusCase[] {
     .filter((c): c is PinnedCorpusCase => c.tenancyPin !== undefined)
 }
 
+/** Canonical JSON (sorted keys, array order kept): the body's wire bytes never ride a parsed object's key order. */
+function canonicalJsonText(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonicalJsonText).join(',')}]`
+  if (v === null || typeof v !== 'object') return JSON.stringify(v)
+  const keys = Object.keys(v).sort()
+  const members = keys.map(
+    k => `${JSON.stringify(k)}:${canonicalJsonText((v as Record<string, unknown>)[k])}`,
+  )
+  return `{${members.join(',')}}`
+}
+/**
+ * The request body a corpus `requestJson` sends: a raw string stays verbatim; a parsed object is serialized once as
+ * canonical JSON, so a key-order shuffle of the persisted capsule (KIS replay invariance) never splits control and probe
+ * bytes (`sameConcreteObject`).
+ */
+const requestBodyOf = (requestJson: unknown): unknown =>
+  typeof requestJson === 'string' ? requestJson : canonicalJsonText(requestJson)
+
 function toExchange(
   c: PinnedCorpusCase,
   pin: TenancyPin,
@@ -106,7 +124,7 @@ function toExchange(
     ...(raw !== undefined
       ? { requestBody: raw }
       : ex.requestJson !== undefined
-        ? { requestBody: ex.requestJson }
+        ? { requestBody: requestBodyOf(ex.requestJson) }
         : {}),
     status: ex.status,
     responseHeaders: ex.responseHeaders,
