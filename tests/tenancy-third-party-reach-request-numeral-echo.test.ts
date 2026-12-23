@@ -88,8 +88,9 @@ describe('5c0bea370186: a prober request numeral that parses to the route id is 
   })
 })
 
-describe('5c0bea370186 closed loop: Family A1 `nested_read_prober_numeral` clean-twin mutator', () => {
-  it('turns the confirming echo-exempt round into a rejected clean twin', () => {
+describe('closed loop: Family A1 `nested_read_prober_numeral` / `nested_read_owner_served_prober_profile` mutators', () => {
+  for (const variant of ['nested_read_prober_numeral', 'nested_read_owner_served_prober_profile'])
+    it(`${variant} turns the confirming echo-exempt round into a rejected clean twin`, () => {
     const base = withSearch(null)
     const seedCase: PinnedCorpusCase = {
       ...base,
@@ -107,9 +108,7 @@ describe('5c0bea370186 closed loop: Family A1 `nested_read_prober_numeral` clean
       input: corpusTenancyInput(seedCase),
     }
     assert.equal(evaluateFuzzSubject(seed).confirmed, true, 'seed must confirm')
-    const point = PARAMETERIZED_MUTATOR_VARIANTS.find(
-      v => v.variant === 'nested_read_prober_numeral',
-    )
+    const point = PARAMETERIZED_MUTATOR_VARIANTS.find(v => v.variant === variant)
     assert.ok(point, 'variant registered')
     const r = point.mutate(seed)
     assert.ok(r.applied, r.applied ? '' : r.reason)
@@ -155,5 +154,33 @@ describe('P35 pin 2: a victim-record id on the owner-served target path is an ec
     const body = pin2.exchanges.find(e => e.id === 'prb')!.body.replace('}', ', "viewer": 4}')
     veto('personalized probe body', probe({ body }))
     veto('probe header', probe({ requestHeaders: { 'x-role-id': '4' } }))
+  })
+})
+
+describe('P0 03b9821b49 / a5625160a8: only the probe target is a victim plane, never another owner-served target', () => {
+  const FP4 = 'r305-p35-pr1-owner-served-prober-profile-8e5b9425ae10-fp'
+  const pin4 = pinnedCase(FP4)
+  const third = (c: PinnedCorpusCase) =>
+    variantOf(c, [], e => (e.id === 'admin_read' ? { ...e, persona: 'org_c_admin' } : e))
+
+  it("FP: the prober's own `/users/4` the owner was served too keeps `/roles/4/permissions` linked (either reader)", () => {
+    assert.deepEqual([pin4.side, pin4.expected.confirmed], ['fp', false])
+    assert.deepEqual(pinSignature(FP4), {
+      id: FP4,
+      signature: 'tenancy_canary/intervening_share_or_grant',
+    })
+    const owner = pinnedVerdict(pin4)
+    assert.equal(owner.confirmed, false, 'owner-tenant reader: confirmed')
+    assert.equal(owner.rejectedBy, 'intervening_share_or_grant', owner.reason)
+    const tp = pinnedVerdict(third(pin4))
+    assert.equal(tp.confirmed, false, 'third-tenant reader: confirmed')
+    assert.equal(reachViaOf(tp), 'identity_overlap')
+  })
+
+  it('TP: the clean twin (no prober profile hop) confirms with either reader', () => {
+    for (const c of [variantOf(pin4, ['me']), third(variantOf(pin4, ['me']))]) {
+      const v = pinnedVerdict(c)
+      assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+    }
   })
 })

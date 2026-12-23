@@ -43,6 +43,7 @@ export const R305_A_VARIANTS = {
     'second_key_phrase',
     'numeric_id_string',
     'nested_read_prober_numeral',
+    'nested_read_owner_served_prober_profile',
   ],
   injectPreWindowOwnerWriteWithOpaqueToken: [
     'inline_actor_hex',
@@ -362,8 +363,15 @@ function ownerShortScalar(owner: Rec): string {
  * then the owner reads `GET <mount>/roles/<id>/permissions`. The id is a prober-side identity, never a victim-record
  * echo, so the inert nested grant-object read stays linked whatever the numeral's wire spelling. The nested-read link
  * binds a foreign prober only: a round without attested, distinct prober and owner tenants skips.
+ * A1 `nested_read_owner_served_prober_profile` (P0 fix-forward 03b9821b49 / a5625160a8): the id instead sits on the path
+ * of the prober's own profile read `GET <mount>/users/<id>`, a target the owner tenant was served byte-identically too.
+ * Only the probe's own target is a victim plane, so that id is still a prober-side identity.
  */
-function nestedReadProberNumeral(s: FuzzSubject, pair: { probe: Rec; owner: Rec }): MutationResult {
+function nestedReadProberNumeral(
+  s: FuzzSubject,
+  pair: { probe: Rec; owner: Rec },
+  v: 'nested_read_prober_numeral' | 'nested_read_owner_served_prober_profile',
+): MutationResult {
   const target = targetOf(pair.probe),
     tenants = [str(pair.probe.actorTenant), str(pair.owner.actorTenant)]
   if (target === null) return skip('probe has no target')
@@ -377,15 +385,29 @@ function nestedReadProberNumeral(s: FuzzSubject, pair: { probe: Rec; owner: Rec 
       .join(''),
     origin = pair.probe.origin ?? pair.owner.origin,
     json = { 'content-type': 'application/json' }
-  return prependRunWide(s, [
-    plainCopy(pair.probe, 'role-shell-numeral', `${mount}/searches`, {
+  const profile = (who: Rec, tag: string) =>
+    plainCopy(who, tag, `${mount}/users/${id}`, {
       origin,
-      method: 'POST',
-      requestHeaders: { ...credentialOf(pair.probe), ...json },
-      requestBody: `{"roleId": ${id}e0}`,
+      method: 'GET',
+      requestHeaders: credentialOf(who),
       responseHeaders: json,
-      responseBody: JSON.stringify({ ok: true }),
-    }),
+      responseBody: JSON.stringify({ id: Number(id), name: 'auditor-a' }),
+    })
+  const carriers =
+    v === 'nested_read_prober_numeral'
+      ? [
+          plainCopy(pair.probe, 'role-shell-numeral', `${mount}/searches`, {
+            origin,
+            method: 'POST',
+            requestHeaders: { ...credentialOf(pair.probe), ...json },
+            requestBody: `{"roleId": ${id}e0}`,
+            responseHeaders: json,
+            responseBody: JSON.stringify({ ok: true }),
+          }),
+        ]
+      : [profile(pair.owner, 'role-shell-owner-profile'), profile(pair.probe, 'role-shell-profile')]
+  return prependRunWide(s, [
+    ...carriers,
     plainCopy(pair.owner, 'role-shell', `${mount}/roles/${id}/permissions`, {
       origin,
       method: 'GET',
@@ -402,7 +424,8 @@ const injectInertRoleShellNamingProber =
   s => {
     const pair = probeAndOwner(s)
     if (typeof pair === 'string') return skip(pair)
-    if (v === 'nested_read_prober_numeral') return nestedReadProberNumeral(s, pair)
+    if (v === 'nested_read_prober_numeral' || v === 'nested_read_owner_served_prober_profile')
+      return nestedReadProberNumeral(s, pair, v)
     const open = windowOpen(s)
     if (open === undefined) return skip('no sequenced window-opening role exchange')
     const persona = str(pair.probe.actorPersona) ?? proberTenantRef(s, pair.probe)
