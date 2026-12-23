@@ -1,7 +1,7 @@
 /**
  * Rung-1 (<5s, $0, no network): a rejected `kovo-run --prove` carries the versioned `ProveRejectionDiff` v1 on stdout:
  *   - the kernel's typed obligation UNSAT diff becomes `witness.kind: 'obligation'` with its citations resolved to
- *     1-based round steps, a settlement's typed facts `typed_fact`, an open registry slot `contract_slot`, else
+ *     1-based round steps, its causal primitive miss `witness.kind: 'primitive'`, a settlement's typed facts `typed_fact`, an open registry slot `contract_slot`, else
  *     `null` (no structured witness); no next-move `category` exists anywhere in the document;
  *   - `contractGaps` are closed id / enum tuples (a mid-script throw reports only its line);
  *   - `repeatCount` counts every identical rejection from the first one (no threshold);
@@ -120,6 +120,35 @@ describe('ProveRejectionDiff v1: witness, contract gaps and no category cage', (
     assert.deepEqual(counters, ['coding_prove.reject.witness_kind.obligation'])
     assert.equal(hasKey(facts, 'category'), false)
     assert.deepEqual(facts.truncation, { truncated: false })
+  })
+
+  it('a causal primitive miss is the witness: its worker move kept, a host-only move dropped', () => {
+    const witnessOf = (primitiveMiss: RejectedRoundResult['primitiveMiss']) =>
+      rejectionFactsOf({
+        result: { primitiveMiss },
+        rejecting: { exchanges, scrub: t => t.replaceAll('minted', 'HANDLE') },
+        contract: NO_SLOTS,
+        stateDelta: null,
+        visibility: null,
+        onCounter: undefined,
+      }).witness
+    const miss = { ok: false, kind: 'primitive', primitive: 'neg_control' } as const
+    const control = {
+      ...miss,
+      reason: 'gate:minted',
+      nextMove: 'witness_dimension_control',
+    } as const
+    assert.deepEqual(witnessOf(control), {
+      kind: 'primitive',
+      primitive: 'neg_control',
+      reason: 'gate:HANDLE',
+      nextMove: 'witness_dimension_control',
+      citation: null,
+      fact: null,
+    })
+    const effect = witnessOf({ ...miss, reason: 'no_delta', nextMove: 'redraw_host_entropy' })
+    assert.ok(effect?.kind === 'primitive')
+    assert.equal(effect.nextMove, null)
   })
 
   it('a citation-only reject is a typed fact; a run-wide one keeps its out-of-round ids unresolved', () => {

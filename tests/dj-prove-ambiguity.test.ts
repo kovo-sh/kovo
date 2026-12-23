@@ -507,7 +507,7 @@ describe('F4: tampered / public decoys settle through the untouched kernel (real
       script: RECORDS_SCRIPT,
     })
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.oracle, UNIVERSAL_PROVE_ORACLE)
+    assert.equal(out.oracle, 'cross_tenant_read')
     assert.equal(out.reasonCode, 'public_route_or_anon_canary_leak', JSON.stringify(out))
     assert.match(out.hint ?? '', /cross_tenant_read: public_route_or_anon_canary_leak[;)]/)
     assert.equal(counters.get('coding_prove.confirmed') ?? 0, 0)
