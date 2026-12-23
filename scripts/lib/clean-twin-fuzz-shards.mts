@@ -11,6 +11,7 @@ import {
   type ProtocolStateOracleRequest,
 } from '../../src/server/kernel/oracles/protocol-state.ts'
 import type { RefusedThenDoneInput } from '../../src/server/kernel/oracles/same-tenant-refused-then-done.ts'
+import { assessSignedUrlMintDifferential } from '../../src/server/kernel/support/signed-url-mint.ts'
 import type { TenancyCanaryInput } from '../../src/server/kernel/support/tenancy-types.ts'
 import { evaluateSnapshot } from '../../src/server/verify/diagnostics/counterfactual-diff.ts'
 import type { KernelInputSnapshotV1 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
@@ -49,6 +50,11 @@ export function evaluateFuzzSubject(subject: FuzzSubject): FuzzVerdict {
       const input = subject.input as Req['input']
       const v = evaluateProtocolStateOracle({ oracle: 'prerequisite_omission', input })
       return { confirmed: v.confirmed, rejectedBy: v.confirmed ? null : v.rejectedBy }
+    }
+    case 'signed_url_mint': {
+      const input = subject.input as Parameters<typeof assessSignedUrlMintDifferential>[0]
+      const v = assessSignedUrlMintDifferential(input)
+      return { confirmed: v.confirmed, rejectedBy: v.rejectedBy }
     }
     default:
       throw new Error(`unsupported oracle-input oracle ${JSON.stringify(subject.oracle)}`)

@@ -92,6 +92,20 @@ export function assessSignedUrlMintDifferential(input: {
       'Signed-URL oracle rejected: kernel request plane contains a redacted placeholder.',
     )
   }
+  // A signed URL readable only through a raw `.` / `..` key collapse names an ambiguous object: never evidence, and
+  // never dropped from an arm either (a control that loses it loses its minted-URL / same-prefix veto). Fail closed.
+  const ambiguousArm = (['control', 'probe', 'ablation'] as const).find(arm => {
+    const exchange = input[arm]
+    return exchange ? extractSignedCloudUrls(exchange).ambiguousKeyUrls.length > 0 : false
+  })
+  if (ambiguousArm) {
+    return fail(
+      'signed_url_ambiguous_key',
+      ['unambiguous_signed_url_key'],
+      `Signed-URL oracle rejected: the ${ambiguousArm} arm carries a signed cloud URL whose object key has a raw dot segment; the object it names is ambiguous.`,
+      { ambiguousArm },
+    )
+  }
 
   const ctlCarrier = normalizeRequestCarrier(control)
   const prbCarrier = normalizeRequestCarrier(probe)

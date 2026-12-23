@@ -248,10 +248,36 @@ function rawStoragePathHasDotSegment(trimmed: string): boolean {
     .some(seg => seg === '.' || seg === '..')
 }
 
+/**
+ * One URL candidate's reading. `ambiguous_dot_segment_key`: the URL reads as a signed cloud URL only through the WHATWG
+ * dot collapse of a raw `.` / `..` key segment, so the object it names is ambiguous. It is never evidence, and never
+ * silently dropped either: an arm carrying one fails closed (a negative control that loses it loses its veto).
+ */
+export type SignedCloudUrlReading =
+  | { readonly kind: 'signed'; readonly url: ParsedSignedCloudUrl }
+  | { readonly kind: 'ambiguous_dot_segment_key'; readonly rawUrl: string }
+  | { readonly kind: 'not_signed' }
+
+export function readSignedCloudUrl(rawUrl: string): SignedCloudUrlReading {
+  const url = parseSignedCloudUrl(rawUrl)
+  if (url) return { kind: 'signed', url }
+  const trimmed = trimUrlCandidate(rawUrl)
+  return rawStoragePathHasDotSegment(trimmed) && parseCollapsedSignedCloudUrl(trimmed)
+    ? { kind: 'ambiguous_dot_segment_key', rawUrl: trimmed }
+    : { kind: 'not_signed' }
+}
+
+/** The unambiguous signed cloud URL a candidate names, else `null` (not signed, or an ambiguous dot-segment key). */
 export function parseSignedCloudUrl(rawUrl: string): ParsedSignedCloudUrl | null {
-  const trimmed = rawUrl.trim().replace(/[),.;]+$/, '')
-  if (!trimmed.toLowerCase().startsWith('https://') || rawStoragePathHasDotSegment(trimmed))
-    return null
+  const trimmed = trimUrlCandidate(rawUrl)
+  return rawStoragePathHasDotSegment(trimmed) ? null : parseCollapsedSignedCloudUrl(trimmed)
+}
+
+const trimUrlCandidate = (rawUrl: string): string => rawUrl.trim().replace(/[),.;]+$/, '')
+
+/** The WHATWG (dot-collapsed) reading of a trimmed candidate: never evidence without the raw dot-segment check. */
+function parseCollapsedSignedCloudUrl(trimmed: string): ParsedSignedCloudUrl | null {
+  if (!trimmed.toLowerCase().startsWith('https://')) return null
   let parsed: URL
   try {
     parsed = new URL(trimmed)
@@ -373,6 +399,8 @@ export type SignedUrlMintFail = (
 /** Signed cloud URLs extracted from one exchange (plus write-envelope hints). */
 export interface SignedCloudUrlExtraction {
   urls: ParsedSignedCloudUrl[]
+  /** Candidates that read as signed only through a raw dot-segment collapse: the arm fails closed on any. */
+  ambiguousKeyUrls: string[]
   hasWriteEnvelopeHint: boolean
   writeHintReason: string | null
 }

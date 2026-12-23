@@ -89,6 +89,7 @@ const FIELD_SCOPE_MEMBERSHIP = [
 const SIGNED_URL_MINT = [
   'redacted_request_plane',
   'signed_url_malformed_request_carrier',
+  'signed_url_ambiguous_key',
   'signed_url_origin_mismatch',
   'signed_url_method_mismatch',
   'signed_url_route_mismatch',
