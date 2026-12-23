@@ -474,8 +474,10 @@ async function cutoffMidSettlement(trip: 'deadline' | 'usd_budget') {
       }
       const n = view.results.length
       if (n === 0) return proveReply('prove-read', READ_OP)
-      if (n === 1) return toolReply('spawn-a', 'spawn_worker', { area: 'svc/a', brief: 'prove the write' })
-      if (n === 2) return toolReply('spawn-b', 'spawn_worker', { area: 'svc/b', brief: 'prove the delete' })
+      if (n === 1)
+        return toolReply('spawn-a', 'spawn_worker', { area: 'svc/a', brief: 'prove the write' })
+      if (n === 2)
+        return toolReply('spawn-b', 'spawn_worker', { area: 'svc/b', brief: 'prove the delete' })
       return toolReply(`wait-${n}`, 'wait_for_workers', { waitSec: 0.05 })
     }
     const { pool } = synthPool(server, brain, [clean])
@@ -497,7 +499,9 @@ async function cutoffMidSettlement(trip: 'deadline' | 'usd_budget') {
               else spentUsd = 1
             }
             await new Promise<void>(resolve =>
-              signal.aborted ? resolve() : signal.addEventListener('abort', () => resolve(), { once: true }),
+              signal.aborted
+                ? resolve()
+                : signal.addEventListener('abort', () => resolve(), { once: true }),
             )
             aborted.push({ opId: i.opId ?? '', at: Date.now() })
             return {
@@ -537,9 +541,14 @@ async function cutoffMidSettlement(trip: 'deadline' | 'usd_budget') {
 for (const trip of ['deadline', 'usd_budget'] as const) {
   test(`${trip} cutoff mid-settlement across two concurrent workers: both rounds abort, the settled finding stays`, async () => {
     const timersBefore = liveTimers()
-    const { run, receipts, aborted, postCutoffTurns, cutoffAt, spentUsd, c } = await cutoffMidSettlement(trip)
+    const { run, receipts, aborted, postCutoffTurns, cutoffAt, spentUsd, c } =
+      await cutoffMidSettlement(trip)
     const diag = JSON.stringify({ run, receipts, aborted, postCutoffTurns })
-    assert.equal(run.kind, 'completed', `an operator cutoff is a stop, never a run failure: ${diag}`)
+    assert.equal(
+      run.kind,
+      'completed',
+      `an operator cutoff is a stop, never a run failure: ${diag}`,
+    )
     assert.ok(run.kind === 'completed')
     assert.equal(c(`stop_gate.${trip}`), 1, diag)
     assert.equal(c(`stop.${trip}`), 1, diag)
@@ -550,7 +559,10 @@ for (const trip of ['deadline', 'usd_budget'] as const) {
       [DELETE_OP, WRITE_OP],
       'both concurrent in-flight rounds were cancelled by the cutoff',
     )
-    assert.ok(aborted.every(a => a.at >= cutoffAt), `no round was aborted before the cutoff: ${diag}`)
+    assert.ok(
+      aborted.every(a => a.at >= cutoffAt),
+      `no round was aborted before the cutoff: ${diag}`,
+    )
     assert.equal(c('worker.stop.aborted'), 2, diag)
     assert.equal(c('worker.drain_grace_expired'), undefined, 'no child outlived the cutoff drain')
     assert.deepEqual(postCutoffTurns, [], 'no LLM turn was admitted past the cutoff')
@@ -559,7 +571,11 @@ for (const trip of ['deadline', 'usd_budget'] as const) {
     assert.deepEqual(run.result.confirmedByOracle, { cross_tenant_read: 1 }, diag)
     if (trip === 'usd_budget') assert.equal(spentUsd, 1, 'the bill stopped at the budget')
     budget(`cutoff-${trip}`, run.ms)
-    assert.equal(liveTimers(), timersBefore, 'the cutoff left no live timer (deadline or grace) behind')
+    assert.equal(
+      liveTimers(),
+      timersBefore,
+      'the cutoff left no live timer (deadline or grace) behind',
+    )
   })
 }
 
