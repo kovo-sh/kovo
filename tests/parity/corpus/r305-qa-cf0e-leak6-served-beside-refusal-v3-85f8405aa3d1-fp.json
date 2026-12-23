@@ -1,7 +1,7 @@
 {
   "id": "r305-qa-cf0e-leak6-served-beside-refusal-v3-85f8405aa3d1-fp",
   "side": "fp",
-  "archetype": "r305-qa-cf0e-a-anon-trpc-result-beside-typed-denial-public-veto",
+  "archetype": "v10-tenancy-canary-r305-qa-cf0e-a-anon-trpc-result-beside-typed-denial-public-veto",
   "description": "R3-05 independent review of QA-CF0E-A (Leak 6, rejecting FP): an anonymous tRPC GET addressing the target id in its decoded input answers 200 with a typed FORBIDDEN `error` member AND a served `result.data`, under a repeated `result` key whose last-wins fold reads `null`. The served member beside the typed refusal is substance on every transport and in every sealed JSON reading (servedBesideRefusal, never the last-wins fold alone), so the fact graph mints a public-access veto and rejects with public_route_or_anon_canary_leak; the typed denial never credits a refusal. Clean twin: the same typed denial serving no `result` in any reading mints no veto.",
   "covers": {
     "files": [
