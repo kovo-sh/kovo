@@ -54,6 +54,17 @@ test('each unchecked shape is caught on its own', t => {
     // A render-sweep visit's own `kind` (loaded / aborted / failed) is no settlement switch.
     "export async function f(p, r) {\n  const v = await p.visit(r)\n  switch (v.kind) {\n    case 'loaded':\n" +
       '      return v.attestation.callbackCount\n    default:\n      return 0\n  }\n}',
+    // Another visit's hydration switch never clears this visit's reads (member and destructured forms).
+    'export async function f(p, r) {\n  const a = await p.visit(r)\n  const b = await p.visit(r)\n' +
+      "  switch (a.hydration.kind) {\n    case 'quiesced':\n      return b.attestation.callbackCount\n" +
+      '    default:\n      return 0\n  }\n}',
+    'export async function f(p, r) {\n  const a = await p.visit(r)\n  const b = await p.visit(r)\n' +
+      "  const { hydration } = a\n  switch (hydration.kind) {\n    case 'quiesced':\n" +
+      '      return b.attestation.callbackCount\n    default:\n      return 0\n  }\n}',
+    // An untracked `hydration` is no visit's outcome.
+    'export async function f(p, r, hydration) {\n  const v = await p.visit(r)\n' +
+      "  switch (hydration.kind) {\n    case 'quiesced':\n      return v.attestation.callbackCount\n" +
+      '    default:\n      return 0\n  }\n}',
     // An `if` on the outcome is not the exhaustive switch.
     "export async function f(b, r) {\n  const v = await b.visitPage(r)\n  if (v.kind === 'quiesced') return v.attestedSinks\n" +
       '  return []\n}',
