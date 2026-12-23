@@ -395,10 +395,11 @@ function leaseCost(lease) {
 /**
  * Fold live pool-leases into `inflightByNode` ({ [node]: { cores, ramGb, jobs, gates, leasedCores, gateCoresLeased,
  * gateCoresLaunch } }) with the turbo model: CPU decays to 0 over LAUNCH_CPU_DECAY_MS (`leasedCores`: the undecayed
- * sum, computeHeadroom's pool-lease-cpu-floor), RAM follows `inflightWeight`,
+ * non-merge-gate sum, computeHeadroom's pool-lease-cpu-floor), RAM follows `inflightWeight`,
  * Claude leases are billed I/O-bound. `gates` counts the node's live GATE_JOB_KINDS leases (informational for
  * leasesToInflight callers; no admission cap). `gateCoresLeased` / `gateCoresLaunch`: the live merge-gate leases'
- * undecayed cores and their decayed share inside `cores` (pool-gate-core-reserve `foldGateCoreLease`).
+ * undecayed cores and their decayed share inside `cores` (pool-gate-core-reserve `foldGateCoreLease`, their only
+ * owner: never also in `leasedCores`, so `withoutGateCoreFold` releases them whole).
  */
 export function leaseInflight(leases, now = Date.now()) {
   const out = {}
@@ -417,7 +418,6 @@ export function leaseInflight(leases, now = Date.now()) {
     })
     const launch = launchCpuWeight(age)
     acc.cores += cost.cores * launch
-    acc.leasedCores += cost.cores // undecayed: the pool-lease-cpu-floor until the probe sees the job
     foldGateCoreLease(acc, l.jobKind, cost.cores, launch)
     acc.ramGb += cost.ramGb * inflightWeight(age)
     acc.jobs++
