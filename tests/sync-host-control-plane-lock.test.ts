@@ -6,7 +6,7 @@
  * starts only after A recorded its failed unit, so B's plan activates exactly that retry and clears it.
  */
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
   copyFileSync,
@@ -21,21 +21,22 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { type TestContext, test } from 'node:test'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 const SCRIPT = join(REPO_ROOT, 'scripts/sync-host-control-plane.mts')
 const MANIFEST_REL = 'scripts/host-control-plane.json'
 
 const SHIM = `#!/bin/sh
-echo "$PPID start $*" >> "$SHIM_LOG"
+echo "$SHIM_TAG start $*" >> "$SHIM_LOG"
 if [ "$2" = enable ] && [ -e "$SHIM_FAIL_ONCE" ]; then
   rm -f "$SHIM_FAIL_ONCE"
   sleep 1
-  echo "$PPID end $*" >> "$SHIM_LOG"
+  echo "$SHIM_TAG end $*" >> "$SHIM_LOG"
   echo "unit enable refused" >&2
   exit 1
 fi
-echo "$PPID end $*" >> "$SHIM_LOG"
+echo "$SHIM_TAG end $*" >> "$SHIM_LOG"
 exit 0
 `
 
@@ -97,33 +98,20 @@ const argv = (h: Host): string[] => [
   h.systemd,
 ]
 
-interface RunResult {
-  readonly pid: number
-  readonly code: number | null
-  readonly report: {
-    status: string
-    plan: { activate: string[]; reloadOnly: string[] }
-    applied: { stillPending: string[] }
-  }
+interface Report {
+  status: string
+  plan: { activate: string[]; reloadOnly: string[] }
+  applied: { stillPending: string[] }
 }
 
-function startApply(h: Host): { readonly pid: number; readonly done: Promise<RunResult> } {
-  const child = spawn(process.execPath, argv(h), { env: h.env, stdio: ['ignore', 'pipe', 'pipe'] })
-  let out = ''
-  let err = ''
-  child.stdout.on('data', (c: Buffer) => (out += c.toString()))
-  child.stderr.on('data', (c: Buffer) => (err += c.toString()))
-  const done = new Promise<RunResult>((ok, fail) => {
-    child.on('error', fail)
-    child.on('close', code => {
-      try {
-        ok({ pid: child.pid ?? -1, code, report: JSON.parse(out) })
-      } catch {
-        fail(new Error(`run ${child.pid} exited ${code}: stdout=${out} stderr=${err}`))
-      }
-    })
+async function apply(t: TestContext, h: Host, tag: string): Promise<{ code: number | null; report: Report }> {
+  const r = await spawnAsync(t, process.execPath, argv(h), {
+    cwd: h.home,
+    env: { ...h.env, SHIM_TAG: tag },
+    signal: t.signal,
   })
-  return { pid: child.pid ?? -1, done }
+  assert.ok(r.stdout.trim().startsWith('{'), `run ${tag} exited ${r.status}: ${r.stderr}`)
+  return { code: r.status, report: JSON.parse(r.stdout) as Report }
 }
 
 const logLines = (h: Host): string[] =>
@@ -132,14 +120,12 @@ const logLines = (h: Host): string[] =>
 test('concurrent applies serialize: the second run plans from the first run’s recorded retry', async t => {
   const h = makeHost(t)
   writeFileSync(h.failOnce, '')
-  const a = startApply(h)
-  let aExited = false
-  void a.done.finally(() => (aExited = true))
-  while (!aExited && !logLines(h).some(l => l.startsWith(`${a.pid} start --user enable`)))
+  let aSettled = false
+  const a = apply(t, h, 'A').finally(() => (aSettled = true))
+  while (!aSettled && !logLines(h).some(l => l.startsWith('A start --user enable')))
     await delay(10)
-  assert.equal(aExited, false, 'run A must still be stalled inside its failing enable')
-  const b = startApply(h)
-  const [ra, rb] = await Promise.all([a.done, b.done])
+  assert.equal(aSettled, false, 'run A must still be stalled inside its failing enable')
+  const [ra, rb] = await Promise.all([a, apply(t, h, 'B')])
 
   assert.equal(ra.code, 1)
   assert.equal(ra.report.status, 'activation_pending')
@@ -152,12 +138,12 @@ test('concurrent applies serialize: the second run plans from the first run’s 
   assert.equal(rb.report.status, 'applied')
   assert.equal(existsSync(join(h.state, 'host-control-plane-pending.json')), false)
 
-  const pids = logLines(h).map(l => Number(l.split(' ')[0]))
-  const firstB = pids.indexOf(rb.pid)
+  const tags = logLines(h).map(l => l.split(' ')[0])
+  const firstB = tags.indexOf('B')
   assert.ok(firstB > 0, 'run B called systemctl')
   assert.ok(
-    pids.slice(0, firstB).every(p => p === ra.pid) && pids.slice(firstB).every(p => p === rb.pid),
-    `systemctl calls interleaved: ${pids.join(',')}`,
+    tags.slice(0, firstB).every(x => x === 'A') && tags.slice(firstB).every(x => x === 'B'),
+    `systemctl calls interleaved: ${tags.join(',')}`,
   )
   assert.equal(existsSync(join(h.state, 'host-control-plane-sync.lock')), false)
 })
@@ -169,7 +155,7 @@ test('a lock left by a dead holder is reclaimed and the apply proceeds', t => {
   })
   mkdirSync(h.state, { recursive: true })
   writeFileSync(join(h.state, 'host-control-plane-sync.lock'), `${dead.stdout}:deadbeef`)
-  const r = spawnSync(process.execPath, argv(h), { env: h.env, encoding: 'utf8' })
+  const r = spawnSync(process.execPath, argv(h), { env: { ...h.env, SHIM_TAG: 'C' }, encoding: 'utf8' })
   assert.equal(r.status, 0, r.stderr)
   assert.equal(JSON.parse(r.stdout).status, 'applied')
   assert.equal(existsSync(join(h.state, 'host-control-plane-sync.lock')), false)
