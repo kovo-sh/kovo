@@ -86,7 +86,7 @@ export type AbstainReason =
   | 'wire_read_lacks_counterparty_data'
   | 'control_operation_mismatch'
   | 'wire_lacks_restriction_fact'
-  | 'prior_grant_not_shown'
+  | 'intervening_state_pollution'
 
 export interface AbstainAssessment {
   readonly tier: 'abstain'

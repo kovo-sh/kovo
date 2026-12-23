@@ -6,7 +6,8 @@
  *   2. a cross-tenant `GET` whose minted canary is absent from the probe response (or cut) abstains;
  *   3. a `privilegedControl` on a different operation than the probe abstains `control_operation_mismatch`;
  *   4. a same-operation RBAC `DELETE` / `POST` and a `tenancy_canary` `GET` carrying its canary pass through, and the
- *      production pass argues them (the G4 truth control still settles `judged`).
+ *      production pass argues them (the G4 truth control still settles `judged`);
+ *   5. a host-attested mid-run grant / role / state change abstains `intervening_state_pollution`, whatever the wire shows.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -14,6 +15,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
+import { ORACLE_REJECT_CODE_REGISTRIES } from '../src/server/verify/leads/reject-codes/registry.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import {
   runTier2JudgedPass,
@@ -262,6 +264,53 @@ test('(4) same-operation RBAC writes and a tenancy GET carrying its canary pass 
   assert.deepEqual(checkTier2WireGate(read, 'not_observed'), { ok: true })
 })
 
+// A cross-tenant read carrying the victim's canary: it passes every other gate.
+const pollutedRead = (code: string, reason = 'kernel rejected'): KernelInputSnapshotV1 => {
+  const base = snapshotOf(
+    'tenancy_canary',
+    [
+      fact('a', 'POST', '/api/v1/docs', 'victim', 201, { id: 7 }),
+      fact('p', 'GET', '/api/v1/docs/7', 'attacker', 200, { id: 7, title: 'cnry-victim-91f2' }),
+    ],
+    { anchor: 'a' },
+    [canary('cnry-victim-91f2', 'victim')],
+  )
+  const verdict = { ...base.verdict, reasonCode: code, rejectedBy: code, reason }
+  return { ...base, reasonCode: code, verdict } as KernelInputSnapshotV1
+}
+
+test('(5) every registered mid-run pollution code abstains intervening_state_pollution', () => {
+  assert.deepEqual(checkTier2WireGate(pollutedRead('r'), 'not_observed'), { ok: true })
+  // Every registered code that names an intervening exchange: a new one fails here until the gate knows it.
+  const registered = ORACLE_REJECT_CODE_REGISTRIES.flatMap(r => [
+    ...Object.keys(r.kernel),
+    ...Object.keys(r.host),
+    ...Object.keys(r.refuted),
+  ]).filter(code => code.split('_').includes('intervening'))
+  assert.ok(registered.includes('intervening_share_or_grant'))
+  assert.ok(registered.includes('intervening_role_mutation'))
+  const codes = [
+    ...registered,
+    'intervening_jar_exchange',
+    'denied_commit_intervening_mutation',
+    'causal_intervening_grant',
+    'causal_prior_grant_unproven',
+    'prior_run_grant_veto',
+    'grant_window_write',
+    'mixed_op_race_intervening_mutation',
+  ]
+  for (const code of codes)
+    for (const denial of ['not_observed', 'probed_object_refused'] as const)
+      refused(checkTier2WireGate(pollutedRead(code), denial), 'intervening_state_pollution')
+  // A causal capsule names its grant veto only inside the kernel's verdict text.
+  const reason =
+    'causal causal_premise_unmet (premise:causal_intervening_grant:prober_identity_in_window_write)'
+  refused(
+    checkTier2WireGate(pollutedRead('causal_premise_unmet', reason), 'not_observed'),
+    'intervening_state_pollution',
+  )
+})
+
 test('settleTier2Assessment: a wire-gate refusal never settles judged on a fully valid reply', () => {
   const reply = {
     violationCase: 'v',
@@ -321,6 +370,7 @@ const CASES = loadG4Cases()
 async function passOf(
   item: G4Case,
   args: (brief: AttorneyBrief) => unknown,
+  alternate: KernelInputSnapshotV1 | null = null,
 ): Promise<{ summary: Tier2JudgedSummary; calls: number }> {
   const snapshot = g4SnapshotOf(item)
   const { leads } = selectWireLeads({
@@ -334,8 +384,9 @@ async function passOf(
     leads: leads.map(l => ({
       ...storedLeadOf(`w51-${item.app}`, l),
       pathTemplate: item.pathTemplate,
+      ...(alternate === null ? {} : { evidence: { alternateKisSnapshotIds: ['alternate'] } }),
     })),
-    snapshotOf: () => snapshot,
+    snapshotOf: lead => (lead.kisSnapshotId === 'alternate' ? alternate : snapshot),
     observedDenialsOf: () => [],
     personaLabelOf: () => null,
     network: { kind: 'offline' },
@@ -392,4 +443,17 @@ test('runner: every G4 violation passes the gate and the truth conviction still 
   const { summary, calls } = await passOf(control, () => conviction(control))
   assert.equal(calls, 1)
   assert.equal(summary.judged, 1, JSON.stringify(summary.outcomes))
+})
+
+test('runner: one polluted alternate witness abstains the whole lead before any attorney call', async () => {
+  const control = CASES.find(c => c.id === 'workspace-tenant-editor-cross-tenant-doc')
+  assert.ok(control)
+  const alternate = {
+    ...g4SnapshotOf(control),
+    reasonCode: 'intervening_role_mutation',
+  } as KernelInputSnapshotV1
+  const { summary, calls } = await passOf(control, () => conviction(control), alternate)
+  assert.equal(calls, 0)
+  assert.equal(summary.judged, 0)
+  assert.equal(summary.abstentions[0]?.assessment.reason, 'intervening_state_pollution')
 })

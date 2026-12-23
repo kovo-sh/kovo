@@ -306,7 +306,8 @@ export function startTier2JudgedPass(
     .listVerificationLeadsForRun(session.run.id)
     .filter(l => l.operatorDisposition !== 'dismissed')
   // Sealed-capsule leads first; an `explore_unproved` lead (no capsule) is argued over its cited raw wire rows
-  // (`judged-lead-snapshots.ts`) and must still pass the host wire gate before any attorney call.
+  // (`judged-lead-snapshots.ts`), under the run's own state pollution, and must still pass the host wire gate before
+  // any attorney call.
   const judgeable = [
     ...open.filter(l => l.kisSnapshotId !== null),
     ...open.filter(l => l.kisSnapshotId === null && l.admitClass === 'explore_unproved'),

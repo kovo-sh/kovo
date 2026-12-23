@@ -576,7 +576,8 @@ export abstract class FindingsRetentionRepository extends FindingsQueriesReposit
 
   /**
    * P2 Fix 2a: run-level host-witnessed exchanges (alias-witness columns only; body length, never the body). `id` is
-   * the persisted exchange identity (the explore lead intake's probe id).
+   * the persisted exchange identity (the explore lead intake's probe id). Rows come in broker record order across every
+   * origin, whichever index the query planner picks.
    */
   listRunBrokerOriginRows(runId: string): (BrokerExchangeOriginLike & { readonly id: string })[] {
     this.assertTenantRun(runId)
@@ -600,6 +601,7 @@ export abstract class FindingsRetentionRepository extends FindingsQueriesReposit
       })
       .from(x)
       .where(eq(x.runId, runId))
+      .orderBy(sql`${x}.rowid`)
       .all()
       .filter(row => !postRun.has(row.id))
   }

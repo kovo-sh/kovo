@@ -63,6 +63,7 @@ import {
   type JudgedAssessment,
   type LabelPermutation,
 } from './verdict.ts'
+import { statePollutionOf } from './state-pollution.ts'
 import { checkTier2WireGate, type Tier2WireGateResult } from './wire-gate.ts'
 
 /** The attorney's ENTIRE input: the shared system prompt, the case file, and this call's verdict tool. */
@@ -232,7 +233,9 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedLead[] {
     // Stable: the first sibling-denied witness, else the lead's own witness (attempt order).
     const witnesses = [snapshot, ...alternates]
     const deniedWitness = witnesses.find(s => probeObjectSiblingDenied(observedDenials, s, lead))
-    const witness = deniedWitness ?? snapshot
+    // One polluted witness taints the lead: a cleaner attempt on the same operation never argues around it.
+    const polluted = witnesses.find(s => statePollutionOf(s) !== null)
+    const witness = polluted ?? deniedWitness ?? snapshot
     const doc = defenseCaseDocOf({
       lead,
       snapshot: witness,
