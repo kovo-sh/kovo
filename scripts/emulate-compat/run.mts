@@ -17,12 +17,18 @@
  * `--through-layer` runs the same probes with the Kovo compatibility layer (`packages/cli/assets/emulate-compat/`,
  * mounted read-only) in front of Emulate inside the `emulate` container, for the services the layer serves (one
  * `services/<name>.mjs` each), and writes `--layer-results`. The table joins both runs: the layer column reads
- * `results-layer.json` when it exists.
+ * `results-layer.json` when it exists. As in a lab's transparent mode, the layer also serves every vendor host its
+ * services fake (`vendor.hosts`, such as `checkout.stripe.com`) over HTTPS: the run mints a throwaway lab CA (its key
+ * never leaves this process) and a leaf for those hosts, mounts the leaf's TLS file and the CA certificate read-only,
+ * names the `emulate` container after each host on the internal network, and has the probe trust the CA, so a link
+ * the layer hands out (a hosted Checkout `url`) opens the way a browser in the lab opens it.
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { parseRun, renderMarkdown, countsByService } from './table.mts'
 import type { ProbeRun } from './table.mts'
 
@@ -36,6 +42,10 @@ const LAYER_DIR = join(ROOT, 'packages', 'cli', 'assets', 'emulate-compat')
 const LAYER_MOUNT = '/opt/kovo-compat'
 const LAYER_PATH = '/opt/probe/node_modules/.bin:/usr/local/bin:/usr/bin:/bin'
 const TABLE_MD = join(ROOT, 'docs', 'emulate-compat.md')
+/** Where the layer run mounts the HTTPS front's TLS file and the CA certificate (read-only), in both containers. */
+const TLS_MOUNT = '/opt/kovo-tls'
+/** The port the layer's HTTPS front listens on: the vendor hosts' own HTTPS port. */
+const FRONT_PORT = 443
 const IMAGE_REPO = 'kovo-emulate-compat'
 
 /** Exit codes: 0 ok, 1 probe/run failure, 4 Docker missing, 8 usage. */
@@ -136,8 +146,34 @@ function layerServices(): string[] {
     .sort()
 }
 
+/** The layer run's HTTPS front: a temp folder holding `fake-tls.json` and `lab-ca.pem`, and the hosts it serves. */
+type Front = { dir: string; hosts: string[] }
+
+/** Mint the throwaway CA and the leaf for every vendor host the layer's services fake; write the files to mount. */
+async function prepareFront(services: string[]): Promise<Front> {
+  const labCa = await import(pathToFileURL(join(ROOT, 'packages', 'cli', 'src', 'lab-ca.mjs')).href)
+  const front = await import(pathToFileURL(join(LAYER_DIR, 'https-front.mjs')).href)
+  const owners: Map<string, string> = await front.serviceHosts(services)
+  const hosts = [...owners.keys()].sort()
+  const now = Date.now()
+  const ca = labCa.createLabCa('emulate-compat', now)
+  const leaf = labCa.issueLeaf(ca, hosts, now)
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-emucompat-tls-'))
+  // Readable by the containers' `node` user whatever its uid; the CA key is never written, and the folder is removed
+  // when the run ends.
+  chmodSync(dir, 0o755)
+  writeFileSync(join(dir, 'lab-ca.pem'), ca.cert, { mode: 0o644 })
+  const tls = { port: FRONT_PORT, hosts, cert: leaf.cert, key: leaf.key }
+  writeFileSync(join(dir, 'fake-tls.json'), JSON.stringify(tls), { mode: 0o644 })
+  return { dir, hosts }
+}
+
 /** The `emulate` container's command: Emulate alone, or the layer running Emulate as its child. */
-function serverCommand(target: Target, image: string): { args: string[]; probeEnv: string[] } {
+function serverCommand(
+  target: Target,
+  image: string,
+  front: Front | null,
+): { args: string[]; probeEnv: string[] } {
   const seed = ['--host', '0.0.0.0', '--seed', '/opt/probe/seed.json']
   switch (target) {
     case 'emulate':
@@ -153,6 +189,15 @@ function serverCommand(target: Target, image: string): { args: string[]; probeEn
           `${LAYER_DIR}:${LAYER_MOUNT}:ro`,
           '--env',
           `PATH=${LAYER_PATH}`,
+          ...(front === null
+            ? []
+            : [
+                '--volume',
+                `${front.dir}:${TLS_MOUNT}:ro`,
+                '--env',
+                `KOVO_COMPAT_TLS=${TLS_MOUNT}/fake-tls.json`,
+                ...front.hosts.flatMap(host => ['--network-alias', host]),
+              ]),
           image,
           'node',
           `${LAYER_MOUNT}/layer.mjs`,
@@ -161,7 +206,18 @@ function serverCommand(target: Target, image: string): { args: string[]; probeEn
           '--service',
           services,
         ],
-        probeEnv: ['--env', `PROBE_SERVICES=${services}`],
+        probeEnv: [
+          '--env',
+          `PROBE_SERVICES=${services}`,
+          ...(front === null
+            ? []
+            : [
+                '--volume',
+                `${front.dir}:${TLS_MOUNT}:ro`,
+                '--env',
+                `NODE_EXTRA_CA_CERTS=${TLS_MOUNT}/lab-ca.pem`,
+              ]),
+        ],
       }
     }
     default:
@@ -237,10 +293,12 @@ async function fullRun(args: Extract<Args, { mode: 'run' }>): Promise<number> {
   const network = `kovo-emucompat-${id}`
   const emulate = `kovo-emucompat-emulate-${id}`
   const probe = `kovo-emucompat-probe-${id}`
+  const front = args.target === 'layer' ? await prepareFront(layerServices()) : null
   const cleanup = (): void => {
     for (const name of [probe, emulate])
       spawnSync('docker', ['rm', '-f', name], { stdio: 'ignore' })
     spawnSync('docker', ['network', 'rm', network], { stdio: 'ignore' })
+    if (front !== null) rmSync(front.dir, { recursive: true, force: true })
   }
   const onSignal = (signal: NodeJS.Signals): void => {
     cleanup()
@@ -249,7 +307,7 @@ async function fullRun(args: Extract<Args, { mode: 'run' }>): Promise<number> {
   process.once('SIGINT', onSignal)
   process.once('SIGTERM', onSignal)
   try {
-    const server = serverCommand(args.target, image)
+    const server = serverCommand(args.target, image, front)
     docker(['network', 'create', '--internal', network], { quiet: true })
     docker(
       [

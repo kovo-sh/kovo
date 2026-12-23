@@ -5,7 +5,9 @@
 // events, and the hosted Checkout and portal pages). Emulate reads `expand[]` only from the query and only on a few
 // routes, while the SDK sends `expand[0]=...` in the query (reads) or the form body (writes): the layer strips every
 // `expand` and inlines the objects itself. The layer is the only webhook sender (`emulateSeed` drops the seed's
-// `webhooks` from what Emulate reads): every change, Emulate's or the layer's, goes out as a full, signed Stripe event.
+// `webhooks` from what Emulate reads): every change, Emulate's or the layer's, goes out as a full, signed Stripe event,
+// in Stripe's order, retried when the endpoint fails. Every id goes out Stripe-shaped (`../stripe/ids.mjs`: Emulate's own
+// ids carry `-`), and a hosted page's `url` names the vendor host when the lab routes it to the layer.
 import {
   authorizationCredential,
   credentialGate,
