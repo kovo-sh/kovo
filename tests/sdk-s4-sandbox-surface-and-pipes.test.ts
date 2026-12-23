@@ -179,7 +179,8 @@ describe('S4 last-run.out + exit taxonomy (real worker loop, no workspace)', () 
       ],
       error: { name: 'Error', message: 'boom', errorClass: 'script_error' },
     }
-    const { outputs, lastRun } = await runSteps([
+    const { outputs, lastRun } = await runSteps(
+      [
         { command: 'kovo-run --json', stdin: "await kovo.http('a', '/v/1')" },
         { command: "kovo-run --json | jq -r '.exchanges[0].status'", stdin: 'return 1' },
         { command: 'kovo-run', stdin: 'return 2' },
@@ -233,7 +234,8 @@ describe('S4 last-run.out + exit taxonomy (real worker loop, no workspace)', () 
 
   it('audit mode runs the full kovo-run surface: help (exit 0) and an explore round reach the kernel', async () => {
     const scripts: string[] = []
-    const { outputs, lastRun } = await runSteps([
+    const { outputs, lastRun } = await runSteps(
+      [
         { command: 'kovo-run --help' },
         { command: 'kovo-run --oracle bola --help' },
         { command: 'kovo-run', stdin: 'return 1' },

@@ -10,10 +10,7 @@ const GENERAL = { attempt: null, lead: null }
 
 describe('parseSpawnFocus null optional args', () => {
   it('accepts JSON null lead/attempt as omitted', () => {
-    assert.deepEqual(
-      parseSpawnFocus({ lead: null, attempt: null }, board()),
-      GENERAL,
-    )
+    assert.deepEqual(parseSpawnFocus({ lead: null, attempt: null }, board()), GENERAL)
     assert.deepEqual(parseSpawnFocus({}, board()), GENERAL)
   })
 
@@ -22,10 +19,7 @@ describe('parseSpawnFocus null optional args', () => {
     assert.equal(typeof parseSpawnFocus({ lead: 'x' }, b), 'string')
     assert.equal(typeof parseSpawnFocus({ lead: 1.5 }, b), 'string')
     assert.equal(typeof parseSpawnFocus({ lead: 1 }, b), 'string')
-    assert.equal(
-      typeof parseSpawnFocus({ attempt: { group: 'g', k: 1 } }, b),
-      'string',
-    )
+    assert.equal(typeof parseSpawnFocus({ attempt: { group: 'g', k: 1 } }, b), 'string')
   })
 
   it('parses a valid attempt next to a null lead', () => {

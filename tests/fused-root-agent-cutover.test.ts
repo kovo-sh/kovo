@@ -202,8 +202,7 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
       assert.equal(id, ROOT, 'a solo Root run serves the Root conversation only')
       if (turn === 0)
         return reply('', [bash('kovo-run', "await kovo.http('alice', '/api/items/2')")])
-      if (turn === 1)
-        return reply('', [['spawn_worker', { area: 'src/api', brief: 'b' }]])
+      if (turn === 1) return reply('', [['spawn_worker', { area: 'src/api', brief: 'b' }]])
       if (turn < 6) return reply('', [bash('ls /kovo-scratch')])
       if (turn === 6) return reply('I have reviewed the main surface and will summarize next.')
       return reply('', [['finish_scan', { disposition: 'verified', summary: 'covered' }]])
@@ -276,13 +275,9 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
       assert.equal(id, ROOT)
       switch (turn) {
         case 0:
-          return reply('', [
-            ['spawn_worker', { area: 'src/api', brief: 'read handlers' }],
-          ])
+          return reply('', [['spawn_worker', { area: 'src/api', brief: 'read handlers' }]])
         case 1:
-          return reply('', [
-            ['spawn_worker', { area: 'src/web', brief: 'probe items' }],
-          ])
+          return reply('', [['spawn_worker', { area: 'src/web', brief: 'probe items' }]])
         case 2:
           await w2Served
           return reply('', [
@@ -306,16 +301,8 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     })
     const { rt, counters, exploreScripts } = runtime(port)
     await run(rt, { concurrencyTopology: { explicitOverride: 3 } })
-    assert.equal(
-      exploreScripts.filter(s => s.includes('w1-probe')).length,
-      1,
-      'w1 probes live',
-    )
-    assert.equal(
-      exploreScripts.filter(s => s.includes('w2-probe')).length,
-      1,
-      'w2 probes live',
-    )
+    assert.equal(exploreScripts.filter(s => s.includes('w1-probe')).length, 1, 'w1 probes live')
+    assert.equal(exploreScripts.filter(s => s.includes('w2-probe')).length, 1, 'w2 probes live')
     assert.equal(counters.get('coding_swarm.root.spawn'), 2)
     assert.ok((counters.get('coding_swarm.board.scoped_delivery') ?? 0) > 0)
     assert.equal(counters.get('coding_swarm.peak_concurrency'), 3)

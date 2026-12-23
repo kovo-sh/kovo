@@ -311,8 +311,7 @@ describe('production coding swarm emits the passive host summary', () => {
             usage,
             model: 'mock',
           }
-        if (turn === 0)
-          return tool('spawn_worker', { area: 'svc/api', brief: 'read' })
+        if (turn === 0) return tool('spawn_worker', { area: 'svc/api', brief: 'read' })
         const lastTurn = req.messages.slice(req.messages.findLastIndex(m => m.role === 'assistant'))
         if (lastTurn.some(m => (m.content ?? '').includes('sub-worker results not delivered yet')))
           return tool('wait_for_workers', { waitSec: 5 })

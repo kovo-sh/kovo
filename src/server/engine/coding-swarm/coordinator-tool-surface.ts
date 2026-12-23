@@ -54,8 +54,7 @@ export const SPAWN_WORKER_PI_TOOL: Tool = {
       },
       lead: {
         type: 'integer',
-        description:
-          'Optional board seq of a kovo-board lead (#N) the worker follows up.',
+        description: 'Optional board seq of a kovo-board lead (#N) the worker follows up.',
       },
       attempt: {
         type: 'object',

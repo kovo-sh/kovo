@@ -27,9 +27,7 @@ import {
   renderKovoRunDiscoveryLine,
   renderKovoRunHelp,
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
-import {
-  COORDINATOR_SWARM_TOOLS,
-} from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
+import { COORDINATOR_SWARM_TOOLS } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import {
   renderRootBrief,
   renderRootWorkerBrief,

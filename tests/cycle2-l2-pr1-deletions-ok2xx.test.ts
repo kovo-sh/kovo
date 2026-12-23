@@ -124,7 +124,11 @@ describe('one ok2xxOps writer', () => {
       spendUsd: () => 0,
       complete: async () => {
         const args = JSON.stringify({ command: 'kovo-run', stdin: 'return 1' })
-        const call = { id: 'c1', type: 'function', function: { name: 'bash', arguments: args } } as const
+        const call = {
+          id: 'c1',
+          type: 'function',
+          function: { name: 'bash', arguments: args },
+        } as const
         return turn++ === 0
           ? { text: '', toolCalls: [call], finishReason: 'tool_calls', usage, model: 'mock' }
           : { text: 'done', toolCalls: [], finishReason: 'stop', usage, model: 'mock' }

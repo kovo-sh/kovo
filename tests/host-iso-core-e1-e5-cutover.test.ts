@@ -33,9 +33,7 @@ import {
   createSeamSend,
   resolvePersonas,
 } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
-import {
-  withWorkerIdentity,
-} from '../src/server/engine/coding-swarm/seam-worker-identity.ts'
+import { withWorkerIdentity } from '../src/server/engine/coding-swarm/seam-worker-identity.ts'
 import { swarmFloorPersonasOf } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
@@ -342,7 +340,9 @@ describe('M3: worker identity across Rounds 0-2 on the real seam send', () => {
     await worker.kernel.runExploreScript!({} as KernelExploreInput)
     await worker.kernel.runProofScript({} as ProofScriptInput)
     await worker.broker.send('a-user', { method: 'GET', url: `${B}/rows` })
-    const stamped = wired.filter(w => w.caller?.kind === 'swarm_worker' && w.caller.workerId === 'w1')
+    const stamped = wired.filter(
+      w => w.caller?.kind === 'swarm_worker' && w.caller.workerId === 'w1',
+    )
     assert.deepEqual([wired.length, stamped.length], [4, 4])
     edges.E5 += stamped.length
   })

@@ -11,11 +11,7 @@
  *                      (`SwarmRouteLedger.onAnomaly` -> `postWireFactLead`), anchored to its exact route.
  */
 import type { MinimalSwarmRuntime } from './worker-loop.ts'
-import {
-  leadRouteOf,
-  ROOT_ONLY_LEAD_AREA,
-  type SwarmBoard,
-} from './swarm-board.ts'
+import { leadRouteOf, ROOT_ONLY_LEAD_AREA, type SwarmBoard } from './swarm-board.ts'
 import { renderWireAnomaly, type WireAnomaly } from './swarm-route-ledger.ts'
 import type { SwarmSessionRole } from './root-session.ts'
 import type { CodingSwarmToolOutput } from './tool-surface.ts'

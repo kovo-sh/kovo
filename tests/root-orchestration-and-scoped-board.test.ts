@@ -194,9 +194,7 @@ describe('RootOrchestrator control tools', () => {
     )
     const { root, launched } = harness({ explicitOverride: 1 })
     assert.equal(root.topology.maxChildren, 0)
-    const out = await root.dispatch(
-      call('spawn_worker', { area: 'src', brief: 'x' }),
-    )
+    const out = await root.dispatch(call('spawn_worker', { area: 'src', brief: 'x' }))
     assert.deepEqual(out, {
       kind: 'output',
       text: '[host facts] spawn_worker refused: active_children=0 max_children=0',
@@ -225,9 +223,7 @@ describe('RootOrchestrator control tools', () => {
       counters.some(c => c.startsWith('root.finish.reflection')),
       false,
     )
-    const after = await root.dispatch(
-      call('spawn_worker', { area: 'a', brief: 'b' }),
-    )
+    const after = await root.dispatch(call('spawn_worker', { area: 'a', brief: 'b' }))
     assert.match(
       after.kind === 'output' ? after.text : '',
       /already accepted \(disposition=inconclusive\)/,

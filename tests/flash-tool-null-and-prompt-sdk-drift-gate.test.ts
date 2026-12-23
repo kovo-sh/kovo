@@ -13,9 +13,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import {
-  COORDINATOR_SWARM_TOOLS,
-} from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
+import { COORDINATOR_SWARM_TOOLS } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import {
   renderRootBrief,
   renderRootWorkerBrief,
