@@ -48,7 +48,6 @@ import {
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
-import type { CausalProofFamily } from '../../kernel/index.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import {
   classifyKernelRejectCode,
@@ -57,6 +56,12 @@ import {
 } from './reject-lattice.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { responseLeaves } from '../../kernel/support/response-leaves.ts'
+import {
+  anonVetoScopeOf,
+  isAnonymousKisFact,
+  servesAnonymousData,
+  type AnonVetoScope,
+} from '../policy-corroboration/wire-facts.ts'
 import { parseJsonSafe } from '../../protocol/slot-codec-framings.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 
@@ -130,7 +135,6 @@ export const leadOrigin = (origin: string): string =>
 const is2xx = (s: number): boolean => s >= 200 && s <= 299
 const isPrgRedirect = (s: number): boolean => s === 302 || s === 303
 const isDenied = (s: number): boolean => s === 401 || s === 403
-const isAnon = (f: KisFact): boolean => f.isAnonymous === true || !f.actorPersona
 /** RFC 9110 `204 No Content` / `205 Reset Content`: a 2xx that by definition serves no representation. */
 const isNoContent = (s: number): boolean => s === 204 || s === 205
 
@@ -183,7 +187,7 @@ interface BoundRowSummary {
   readonly witness: RejectCodeWitnessContext
   /** The probe's exact request target (`exactTargetKey`). */
   readonly probeTarget: string
-  /** Exact targets a sealed anonymous fact of the capsule was served substantive data on (`servesAnonData`). */
+  /** Exact targets a sealed anonymous fact of the capsule was served substantive data on (`servesAnonymousData`). */
   readonly anonServedTargets: readonly string[]
   /** Whether an anonymous 2xx on the probe's exact target vetoes this capsule's claim (`anonVetoScopeOf`). */
   readonly anonVeto: AnonVetoScope
@@ -236,7 +240,7 @@ function wireEffectRefutes(s: KernelInputSnapshotV1): boolean {
   // CE-11: a markup after-read binds the canary to state only when a distinct named principal reads it; the prober's
   // own session (a Post-Redirect-Get flash echo of its submitted input) or an anonymous read never does.
   if (after && (rowCode(s) === MARKUP_READBACK_UNBOUND || isMarkupRead(after)))
-    if (isAnon(after) || after.actorPersona === probe.actorPersona) return true
+    if (isAnonymousKisFact(s, after) || after.actorPersona === probe.actorPersona) return true
   const before = fact(s.claims.before) ?? fact(s.claims.anchor)
   const stage = assessWireEffectWitness({
     beforeRead: before && isReplaySafeReadMethod(before.method) ? wireEffectFactOf(before) : null,
@@ -295,7 +299,7 @@ function anonFactsOf(
   sameOp: readonly KisFact[],
 ): readonly KisFact[] {
   const anonArm = s.facts.filter(f => s.claims.anonControls.includes(f.exchangeId))
-  return [probe, ...sameOp, ...anonArm].filter(isAnon)
+  return [probe, ...sameOp, ...anonArm].filter(f => isAnonymousKisFact(s, f))
 }
 
 /** `origin + pathname` a redirect `Location` resolves to against its request; `null` when absent or unparsable. */
@@ -316,7 +320,8 @@ function redirectTargetOf(f: KisFact): string | null {
  * redirect is not an auth bounce: fail closed.
  */
 function isLivePrgProbe(probe: KisFact, anon: readonly KisFact[]): boolean {
-  if (!isPrgRedirect(probe.status) || isAnon(probe) || isReplaySafeReadMethod(probe.method))
+  // `anon` carries the probe itself when it was sent without a host credential.
+  if (!isPrgRedirect(probe.status) || anon.includes(probe) || isReplaySafeReadMethod(probe.method))
     return false
   const target = redirectTargetOf(probe)
   if (target === null) return false
@@ -331,53 +336,6 @@ function isLivePrgProbe(probe: KisFact, anon: readonly KisFact[]): boolean {
 
 /** An exact request target: the canonical operation plus the concrete probed pathname (never the template route). */
 const exactTargetKey = (op: string, path: string): string => JSON.stringify([op, path])
-
-/**
- * A sealed 2xx served data: never a `204`/`205`, nor a recorded body projecting no leaf (empty, `{}`); a fact with no
- * body custody at all, a broker-cut or truncated body, or any projected leaf does (fail closed toward the veto).
- */
-function servesAnonData(f: KisFact): boolean {
-  if (!is2xx(f.status) || isNoContent(f.status)) return false
-  const body = f.responseBody
-  if (body === undefined && f.responseJson === undefined && f.responseBinary === undefined)
-    return true
-  if (carriesBrokerCutMark(f.responseHeaders)) return true
-  const parsed = f.responseJson === undefined ? parseJsonSafe(body) : null
-  const json = parsed?.ok === true ? parsed.value : f.responseJson
-  const carrier = { body, json, binary: f.responseBinary }
-  return responseLeaves(carrier, 'folded').kind !== 'undecodable'
-}
-
-/**
- * Which claims an anonymous 2xx refutes: an access-control / tenancy claim (an object served to anonymous is public
- * there), never a non-authz one (a header contract, browser execution, OOB custody or protocol-state claim stands or
- * falls on its own custody, and a missing-authentication claim IS the anonymous serve).
- */
-type AnonVetoScope = 'access_control_or_tenancy' | 'non_authz'
-const CAUSAL_ANON_VETO: Readonly<Record<CausalProofFamily, AnonVetoScope>> = {
-  tenancy_canary: 'access_control_or_tenancy',
-  field_scope_rls: 'access_control_or_tenancy',
-  tenancy_numeric_delta: 'access_control_or_tenancy',
-  intra_tenant_rbac: 'access_control_or_tenancy',
-  repeated_transition: 'access_control_or_tenancy',
-  small_domain_transition: 'access_control_or_tenancy',
-  sensitive_disclosure: 'non_authz',
-  stream_wire_event: 'non_authz',
-  browser_exec: 'non_authz',
-  oob_custody: 'non_authz',
-  blind_exec: 'non_authz',
-  temporal_revocation: 'non_authz',
-  jwt_oauth_bypass: 'non_authz',
-  mixed_op_race: 'non_authz',
-  missing_authentication: 'non_authz',
-  exported_artifact_read: 'non_authz',
-}
-/** The capsule family's discriminant: exchange-fact (flow / tenancy / RBAC) and scenario capsules are authz claims. */
-function anonVetoScopeOf(s: KernelInputSnapshotV1): AnonVetoScope {
-  if (s.headerContract !== undefined) return 'non_authz'
-  if (s.causal !== undefined) return CAUSAL_ANON_VETO[s.causal.family]
-  return 'access_control_or_tenancy'
-}
 
 function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
   const probe = s.facts.find(f => f.exchangeId === s.claims.probe)
@@ -403,7 +361,7 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
     operationKey: op.slice(space + 1),
     probeExchangeId: probe.exchangeId,
     probeStatus: probe.status,
-    probeIsAnon: isAnon(probe),
+    probeIsAnon: isAnonymousKisFact(s, probe),
     probeActorPersona: probe.actorPersona ?? null,
     probePath: probe.path,
     sameOpExchangeIds: sameOp.map(f => f.exchangeId),
@@ -412,9 +370,10 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
     witness,
     probeTarget: exactTargetKey(op, probe.path),
     // Any sealed anonymous serve in the capsule marks its own exact target public, whichever operation it probed.
-    anonServedTargets: s.facts.filter(isAnon).flatMap(f => {
+    anonServedTargets: s.facts.flatMap(f => {
+      if (!isAnonymousKisFact(s, f) || !servesAnonymousData(f)) return []
       const fop = f === probe || sameOp.includes(f) ? op : operationOf(f, s)
-      return fop !== null && servesAnonData(f) ? [exactTargetKey(fop, f.path)] : []
+      return fop === null ? [] : [exactTargetKey(fop, f.path)]
     }),
     anonVeto: anonVetoScopeOf(s),
   }
@@ -624,7 +583,8 @@ interface ExploreHit {
 interface ExploreOperation extends LeadOperation {
   readonly op: string
   readonly served: Map<string, ExploreHit>
-  readonly refused: Map<string, string>
+  /** Every refused exchange per persona on a distinct concrete path (the judged gate credits only the probed object). */
+  readonly refused: Map<string, ExploreHit[]>
   /** Concrete pathnames an anonymous caller was served a representation on (never a `204`/`205`). */
   readonly anonServedPaths: Set<string>
 }
@@ -664,27 +624,31 @@ function exploreOperationsOf(rows: readonly ExploreExchangeRow[]): ExploreOperat
       continue
     }
     if (!served) {
-      if (!o.refused.has(persona)) o.refused.set(persona, row.id)
+      const hits = o.refused.get(persona) ?? []
+      if (!hits.some(hit => hit.path === path)) hits.push({ id: row.id, path })
+      o.refused.set(persona, hits)
     } else if (!o.served.has(persona)) o.served.set(persona, { id: row.id, path })
   }
   return [...ops.values()]
 }
 
 /**
- * The persona's observed sibling denials on `o`'s origin: a 401/403 it received on ANOTHER operation where a different
- * persona was served 2xx (the app differentiates principals there). Exchange ids, record order.
+ * The persona received a 401/403 on ANOTHER operation of `o`'s origin where a different persona was served 2xx (the app
+ * differentiates principals there). It only qualifies the lead: the refusal itself is of another operation, so it is
+ * never cited beside the probe; the case file reads it through the run's denial index with its object relation.
  */
-function siblingDenialsOf(
+function isRefusedOnSibling(
   all: readonly ExploreOperation[],
   o: ExploreOperation,
   persona: string,
-): string[] {
-  return all.flatMap(s => {
-    if (s === o || s.origin !== o.origin) return []
-    const refused = s.refused.get(persona)
-    const otherServed = [...s.served.keys()].some(p => p !== persona)
-    return refused !== undefined && otherServed ? [refused] : []
-  })
+): boolean {
+  return all.some(
+    s =>
+      s !== o &&
+      s.origin === o.origin &&
+      s.refused.has(persona) &&
+      [...s.served.keys()].some(p => p !== persona),
+  )
 }
 
 /**
@@ -714,11 +678,10 @@ export function selectUnprovedExploreLeads(
       continue
     }
     const witnessed = nonPublic.flatMap(([persona, { id: probe }]) => {
-      const sameOp = [...o.refused].flatMap(([other, id]) => (other !== persona ? [id] : []))
-      const sibling = siblingDenialsOf(all, o, persona)
-      return sameOp.length > 0 && sibling.length > 0
-        ? [{ probe, denials: [...sameOp, ...sibling] }]
-        : []
+      const denials = [...o.refused].flatMap(([other, hits]) =>
+        other !== persona ? hits.map(hit => hit.id) : [],
+      )
+      return denials.length > 0 && isRefusedOnSibling(all, o, persona) ? [{ probe, denials }] : []
     })[0]
     if (witnessed === undefined) count('no_denial_witness')
     else if (input.confirmed.some(c => sameLeadOperation(c, o)))

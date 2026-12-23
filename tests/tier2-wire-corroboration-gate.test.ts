@@ -265,6 +265,8 @@ test('settleTier2Assessment: a wire-gate refusal never settles judged on a fully
   const reply = {
     violationCase: 'v',
     steelmanDefense: 's',
+    platformGlobalAuthority: 'none' as const,
+    executedBranchData: 'tenant_private_or_state_change' as const,
     executedBranchPolicy: 'restricted_or_bypassed' as const,
     restrictionBasis: 'same_entity_read_restricted' as const,
     label: 'EXPLICIT_RESTRICTION_VIOLATED' as const,

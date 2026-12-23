@@ -4,8 +4,9 @@
  * - A kernel-reject lead names its persisted sealed capsule (`kisSnapshotId`, plus alternate witness ids): it is
  *   hydrated lazily over one pass-scoped `kis_exchanges` reader.
  * - An `explore_unproved` lead seals no capsule: its in-memory snapshot is built strictly from the raw host-recorded
- *   broker rows it cites (`lead.exchangeIds`: the served probe first, then the recorded 401/403 witnesses), with each
- *   body resolved through the one hash-verified sealed-body resolver. A body that cannot be verified rides as its
+ *   broker rows it cites (`lead.exchangeIds`: the served probe first, then the recorded 401/403 witnesses of the
+ *   probe's own operation; a cited exchange of any other operation is left out, since a sibling refusal reaches the
+ *   case file only through the run's denial index, with its object relation), with each body resolved through the one hash-verified sealed-body resolver. A body that cannot be verified rides as its
  *   clipped preview under the broker cut mark (the wire gate then refuses it). No model claim, label or prior
  *   judgment enters the capsule (raw wire facts only); the host wire gate (`checkTier2WireGate`) decides whether it
  *   can reach the attorney at all.
@@ -16,6 +17,7 @@ import type { StoredVerificationLead } from '../storage/repos/verification-leads
 import type { KisExchangeReader } from '../store.ts'
 import { tryParseJson } from '../verify/coding-prove/support/json-leaves.ts'
 import { alternateWitnessIdsOf } from '../verify/policy-corroboration/attorney-runner.ts'
+import { isSameOperation } from '../verify/policy-corroboration/wire-facts.ts'
 import {
   readKernelInputSnapshot,
   type KernelInputSnapshotV1,
@@ -80,7 +82,7 @@ function factOfExchange(x: StoredExchange): KisFact | null {
 
 /**
  * The in-memory capsule of an `explore_unproved` lead: the served probe (`exchangeIds[0]`) plus every cited 401/403
- * witness as a `controls` fact. `null` when any cited exchange is missing or unparsable (fail closed).
+ * witness of the probe's own operation as a `controls` fact. `null` when any cited exchange is missing or unparsable (fail closed).
  */
 function exploreUnprovedSnapshotOf(
   lead: StoredVerificationLead,
@@ -94,7 +96,7 @@ function exploreUnprovedSnapshotOf(
     const row = readExchange(id)
     const fact = row === null ? null : factOfExchange(row)
     if (fact === null) return null
-    facts.push(fact)
+    if (facts.length === 0 || isSameOperation(fact, facts[0]!, null)) facts.push(fact)
   }
   const handles = [
     ...new Set(facts.flatMap(f => (f.actorPersona === null ? [] : [f.actorPersona]))),
@@ -112,7 +114,7 @@ function exploreUnprovedSnapshotOf(
       probe: probeId,
       anchor: null,
       anonControls: [],
-      controls: witnessIds,
+      controls: facts.slice(1).map(f => f.exchangeId),
       transcript: null,
     },
     canaries: [],

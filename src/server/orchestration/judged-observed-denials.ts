@@ -5,10 +5,12 @@
  * exactly one of the run's routes (`session.routes`, same origin + method, `matchesTemplate`; among several matching
  * templates the one with the most literal segments wins, as in any router; a path matching none, or tied between
  * equally literal templates, is dropped, fail closed). Per `(origin, method, routeTemplate)` and per refused persona,
- * EVERY distinct 401/403/404 exchange is kept (lossless: the full recorded `pathAndQuery`, so an RPC-over-GET call keeps
+ * EVERY distinct 401/403 exchange is kept (lossless: the full recorded `pathAndQuery`, so an RPC-over-GET call keeps
  * its operation input, and an early refusal of an unrelated object id never hides a later refusal of the probed
- * object), each paired with the first 2xx a DIFFERENT persona received on the same route template (row order = broker
- * record order). The case file picks, per route and persona, the refusal sharing the most object ids with the probe. An exchange the broker followed to another origin never
+ * object), each paired with the first 2xx a DIFFERENT persona received for the SAME object on that route template (row
+ * order = broker record order, `isSameObjectDenial`); a refusal of an object nobody was served is no denial (the object
+ * may not exist), and a 404 is never an authorization refusal. The case file picks, per route and persona, the refusal
+ * naming the probed object. An exchange the broker followed to another origin never
  * witnesses its request origin, and a row without a host-injected persona is never an identity (skipped).
  *
  * A lead reads only the denials on its own origin, minus its own operation (the case timeline already carries it);
@@ -23,6 +25,7 @@ import type {
   ObservedDenialFact,
   ObservedExchangeFact,
 } from '../verify/policy-corroboration/case-file.ts'
+import { isSameObjectDenial } from '../verify/policy-corroboration/denial-object-binding.ts'
 import type { KisPersona } from '../verify/replay/kernel-input-snapshot.ts'
 
 /**
@@ -39,7 +42,7 @@ interface ObservedDenialIndexInput {
 
 type ObservedDenialLead = Pick<StoredVerificationLead, 'origin' | 'method' | 'pathTemplate'>
 
-const REFUSED_STATUSES: ReadonlySet<number> = new Set([401, 403, 404])
+const REFUSED_STATUSES: ReadonlySet<number> = new Set([401, 403])
 const isServed = (status: number): boolean => status >= 200 && status < 300
 
 const originOf = (raw: string | null | undefined): string | null =>
@@ -77,7 +80,7 @@ interface RouteGroup {
   readonly routeTemplate: string
   /** Every distinct refused exchange per persona handle (`pathAndQuery` + status; broker record order). */
   readonly refused: Map<string, Map<string, ObservedExchangeFact>>
-  /** First served exchange per persona handle (insertion = broker record order). */
+  /** Every distinct served exchange, keyed by persona handle + path (insertion = broker record order). */
   readonly served: Map<string, ObservedExchangeFact>
 }
 
@@ -129,19 +132,24 @@ export function observedDenialIndexOf(
       const exchangeKey = `${status} ${path}`
       if (!mine.has(exchangeKey)) mine.set(exchangeKey, fact)
       group.refused.set(handle, mine)
-    } else if (!group.served.has(handle)) group.served.set(handle, fact)
+    } else {
+      const servedKey = JSON.stringify([handle, path])
+      if (!group.served.has(servedKey)) group.served.set(servedKey, fact)
+    }
   }
   const denials: OriginDenial[] = []
   for (const g of groups.values())
-    for (const [handle, refusals] of g.refused) {
-      const served = [...g.served.entries()].find(([other]) => other !== handle)
-      if (served === undefined) continue
-      for (const refused of refusals.values())
+    for (const [handle, refusals] of g.refused)
+      for (const refused of refusals.values()) {
+        const served = [...g.served.values()].find(
+          s => s.persona.handle !== handle && isSameObjectDenial(g.routeTemplate, refused, s),
+        )
+        if (served === undefined) continue
         denials.push({
           origin: g.origin,
-          fact: { method: g.method, routeTemplate: g.routeTemplate, refused, served: served[1] },
+          fact: { method: g.method, routeTemplate: g.routeTemplate, refused, served },
         })
-    }
+      }
   return lead => {
     const origin = originOf(lead.origin)
     const method = lead.method.toUpperCase()

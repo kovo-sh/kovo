@@ -504,12 +504,14 @@ const leadDoc: DefenseCaseDoc = {
   observedDenials: [
     {
       objectRelation: 'unrelated_object',
+      refusedRank: 'self',
       operation: 'GET /api/teams/:id/roster',
       refused: { party: P1, path: '/api/teams/3/roster', status: 403 },
       served: { party: P2, path: '/api/teams/3/roster', status: 200 },
     },
     {
       objectRelation: 'probed_object',
+      refusedRank: 'self',
       operation: 'PATCH /api/records/:id',
       refused: { party: P1, path: '/api/records/5', status: 403 },
       served: { party: P2, path: '/api/records/5', status: 200 },
@@ -542,7 +544,10 @@ describe('3: spanClaimProbeOf carries the host-recorded timeline and probed-obje
     const message = spanClaimUserMessageOf({
       violationCase: 'GET /api/records/7 -> 404 for the actor, and the list shows totalCount: 0',
       steelmanDefense: '',
+      platformGlobalAuthority: 'none' as const,
+      executedBranchData: 'tenant_private_or_state_change' as const,
       executedBranchPolicy: 'restricted_or_bypassed',
+      restrictionBasis: 'same_entity_read_restricted',
       citedSpans: [],
       probe,
     })

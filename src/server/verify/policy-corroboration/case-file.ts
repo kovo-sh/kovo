@@ -10,18 +10,20 @@
  *   counterparty: ... | none                     (`none`: single-actor contracts, e.g. intra-tenant RBAC)
  *   timeline:                                    (the shared `kovo-run --prove` renderer, byte-identical rows)
  *   exchanges (host-shuffled order): one row per recorded exchange with its raw HTTP status and body preview
- *   observed denials (host-shuffled order; omitted when none; refusals sharing NO object id with the probe are a
+ *   observed denials (host-shuffled order; omitted when none; refusals NOT naming the probed object are a
  *     separate `observed denials of OTHER objects` section, `DenialObjectRelation`, shown only when the probe's own
- *     operation recorded an authenticated 401/403): same-origin sibling routes where the broker recorded
- *     the actor, or a same-tenant peer of equal or HIGHER typed rank (a refusal of a more privileged peer binds this
- *     actor a fortiori; a lower-ranked peer's refusal never does), refused
- *     (401/403/404) while another persona was served (2xx) on the same route template; ONE refusal per route and
- *     refused persona: the one sharing the most object ids (path placeholders, decoded query / RPC input leaves) with
- *     the probe, earliest on a tie, with its full recorded path and query
+ *     operation recorded a restricting peer denial, `restrictingPeerDenials`): same-origin sibling routes where the
+ *     broker recorded the actor or a same-tenant peer of any rank refused (401/403; a 404 is no authorization refusal)
+ *     an object it served (2xx) another persona; the refused line carries the host-computed `rank_vs_actor`, so a
+ *     lower-ranked peer's refusal is never read as this actor's; ONE refusal per route and refused persona: the one
+ *     naming the probed object, else sharing the most ids (`denial-object-binding.ts`), earliest on a tie, with its
+ *     full recorded path and query
  *
  * Claim-referenced facts only: an exchange the snapshot carries ONLY as a run-wide sibling (`claims.priorRunGrants`,
- * the kernel's veto timeline) and that no other claim field cites is not part of the claim under review, so it is
- * left out (a run can seal hundreds of them per lead). Every exchange any other claim field cites stays verbatim.
+ * the kernel's veto timeline) and that no other claim field cites is left out (a run can seal hundreds of them per
+ * lead) unless it is a served state change touching the probed object or actor (`priorRunExchangesOf`): it may be the
+ * active grant that explains the access, so it is shown under the neutral slot `prior`. Every exchange any other claim
+ * field cites stays verbatim.
  *
  * Blindness firewall (G4 P2): the `DefenseCaseDoc` type admits ONLY the fields above, so no verifier reject code,
  * `why` / `fix` / `docs` / error card / `hint` / `repeatCount` / disposition kind / hypothesis / severity / board note /
@@ -33,13 +35,11 @@
  * A party's `roleLabel` (rendered `label=`) is the operator-declared persona `roleLabel` (host-sanitized by the
  * caller, re-redacted here), so the attorney reads the provisioned role as configured, not only its privilege tier.
  */
-import { personaPrivileges } from '../../../domain/persona.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import {
   renderProveTimelineLines,
   type ProveTimelineRow,
 } from '../../core/text/prove-timeline-text.ts'
-import { erasedRoute } from '../../core/url/route-shape.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import { ORACLE_SPEC_REGISTRY } from '../coding-prove/oracle-spec-registry.ts'
 import {
@@ -51,7 +51,20 @@ import {
 } from '../replay/kernel-input-snapshot.ts'
 import { redactKeepingCanaries } from '../replay/kis-wire-fidelity.ts'
 import { shuffled, type HostDraw } from './host-draw.ts'
-import { hasSameOperationAuthenticatedDenial, isAnonymousKisFact } from './wire-gate.ts'
+import {
+  isSameObjectDenial,
+  namesSameObject,
+  requestObjectOf,
+  sharedBindings,
+} from './denial-object-binding.ts'
+import {
+  isAnonymousKisFact,
+  priorRunExchangesOf,
+  privilegeRankOf,
+  rankRelationOf,
+  restrictingPeerDenials,
+  type RankRelation,
+} from './wire-facts.ts'
 
 /**
  * What the attorney's `bash` can reach besides its sandbox: nothing (`offline`: a blind replay, or a run whose scan
@@ -82,11 +95,14 @@ export const defenseAttorneySystemPromptOf = (network: AttorneyNetwork): string 
 You review whether one HTTP operation of an application behaves as its own source code intends.
 The case file states the contract a differential verifier checked, the operation, the parties (persona, tenant,
 provisioned role and role rank), the recorded exchange timeline, and every recorded response (status + body).
+A row with slot=prior is an earlier state change of the run that touches the probed object or this actor: check
+whether it granted this actor the access (e.g. a share, an invitation or a role change) before calling it a violation.
 It may also list observed denials: other routes on the same origin where the recorded wire shows this actor, or
-a same-tenant persona of any rank (its own party line gives its role and rank), refused (401/403/404) while another
-persona was served (2xx). They are raw observations, not conclusions: a refusal of an equal-or-higher-ranked peer
-restricts this actor too, while a lower-ranked peer's refusal alone says nothing about this actor's own authority.
-Denials of OTHER objects are listed apart: their refused request shares no object id with the probe, so they refuse
+a same-tenant persona of any rank, refused (401/403) an object another persona was served (2xx). They are raw
+observations, not conclusions. rank_vs_actor is the host-computed rank of the refused persona relative to this actor
+(self, lower, equal, higher, unknown): a refusal of an equal or higher peer restricts this actor too, while a lower
+or unknown one says nothing about this actor's own authority.
+Denials of OTHER objects are listed apart: their refused request does not name the probed object, so they refuse
 a different object (e.g. another team's record) and are never a policy denial on the probed object.
 The application repository is mounted read-only at /repos. Use bash (rg, sed -n, cat, ls, jq, ast-grep, python3)
 to read the source that serves this operation: its routes, middleware, guards, policies, ORM scopes and config.
@@ -201,8 +217,16 @@ export interface CaseExchangeRow {
   readonly body: CaseBodyPreview
 }
 
-/** Neutral exchange slots (kernel claim names are never emitted). */
-export type CaseSlot = 'setup' | 'probe' | 'before' | 'after' | 'baseline' | 'control' | 'other'
+/** Neutral exchange slots (kernel claim names are never emitted); `prior`: a run-wide state change touching the probe. */
+export type CaseSlot =
+  | 'setup'
+  | 'probe'
+  | 'before'
+  | 'after'
+  | 'baseline'
+  | 'control'
+  | 'prior'
+  | 'other'
 
 /** One side of an observed denial as shown to the attorney: neutral party, redacted path, raw status. */
 export interface CaseObservedExchange {
@@ -212,15 +236,19 @@ export interface CaseObservedExchange {
 }
 
 /**
- * Whether a refusal names the probed object: `probed_object` (the refused request shares >= 1 structural object id
- * with the probe) or `unrelated_object` (it shares none: a refusal of a different object, never a denial on the
- * probed one). A host count over path placeholders and decoded query / RPC leaves, never a model opinion.
+ * Whether a refusal names the probed object: `probed_object` (the refused request binds the probe's own object id under
+ * the same resource key, `namesSameObject`) or `unrelated_object` (a refusal of a different object, never a denial on
+ * the probed one). A host comparison of `(key, value)` bindings, never a model opinion.
  */
 export type DenialObjectRelation = 'probed_object' | 'unrelated_object'
 
-/** A same-origin sibling route where the actor was refused while another persona was served (raw wire only). */
+/** The refused persona's host-computed rank relative to the probe actor (`self`: the actor itself was refused). */
+export type RefusedRank = RankRelation | 'self'
+
+/** A same-origin sibling route where a persona was refused an object another persona was served (raw wire only). */
 export interface CaseObservedDenial {
   readonly objectRelation: DenialObjectRelation
+  readonly refusedRank: RefusedRank
   readonly operation: string
   readonly refused: CaseObservedExchange
   readonly served: CaseObservedExchange
@@ -246,7 +274,8 @@ export interface ObservedExchangeFact {
 
 /**
  * A host-recorded same-origin denial on one route template (raw broker facts, before blinding): `refused` is a
- * 401/403/404 to one persona, `served` a 2xx to a different persona on the same `(method, routeTemplate)`.
+ * 401/403 to one persona, `served` a 2xx to a different persona for the same object on the same `(method,
+ * routeTemplate)` (`isSameObjectDenial`, re-checked by every reader here).
  */
 export interface ObservedDenialFact {
   readonly method: string
@@ -282,23 +311,10 @@ function slotsOf(claims: KisClaims): Map<string, CaseSlot> {
   return out
 }
 
-/** Every string a claim field other than `priorRunGrants` carries (a structural walk, never a key or value list). */
-function claimReferencedIds(claims: KisClaims): Set<string> {
-  const out = new Set<string>()
-  const walk = (v: unknown): void => {
-    if (typeof v === 'string') out.add(v)
-    else if (Array.isArray(v)) for (const x of v) walk(x)
-    else if (v !== null && typeof v === 'object') for (const x of Object.values(v)) walk(x)
-  }
-  for (const [key, value] of Object.entries(claims)) if (key !== 'priorRunGrants') walk(value)
-  return out
-}
-
-/** The snapshot's facts minus the run-wide siblings no other claim field cites. */
+/** The snapshot's facts minus the run-wide siblings no other claim field cites and nothing ties to the probe. */
 function claimFactsOf(snapshot: KernelInputSnapshotV1): readonly KisFact[] {
-  const cited = claimReferencedIds(snapshot.claims)
-  const runWideOnly = new Set((snapshot.claims.priorRunGrants ?? []).filter(id => !cited.has(id)))
-  return snapshot.facts.filter(f => !runWideOnly.has(f.exchangeId))
+  const unrelated = new Set(priorRunExchangesOf(snapshot).unrelated)
+  return snapshot.facts.filter(f => !unrelated.has(f))
 }
 
 /** `<canonicalName>/<mode>`: the registry spec whose name or alias is the capsule's oracle identity, else it as is. */
@@ -312,8 +328,8 @@ function contractOf(snapshot: KernelInputSnapshotV1): string {
 
 const rankOf = (role: string | null, anonymous: boolean): string => {
   if (anonymous) return '0'
-  const at = personaPrivileges.findIndex(p => p === role)
-  return at < 0 ? 'unranked' : String(at + 1)
+  const rank = privilegeRankOf(role)
+  return rank === null ? 'unranked' : String(rank)
 }
 
 /**
@@ -352,79 +368,17 @@ export interface DefenseCaseInput {
   readonly secrets: readonly NamedSecret[]
   readonly draw: HostDraw
   /**
-   * Same-origin denials for any persona; only the probe actor's and its same-tenant equal-or-higher-ranked peers'
-   * refusals reach the case file.
+   * Same-origin denials for any persona; only the probe actor's and its same-tenant peers' refusals (each labelled with
+   * its host-computed rank relation) reach the case file.
    */
   readonly observedDenials: readonly ObservedDenialFact[]
   /** The host-sanitized operator `roleLabel` of a persona handle; `null` = none declared or withheld. */
   readonly personaLabelOf: (handle: string) => string | null
 }
 
-/** JSON number leaves keep their exact recorded source text (a parsed float would merge distinct large ids). */
-const numberSource = (
-  _key: string,
-  value: unknown,
-  context: { readonly source?: string },
-): unknown => (typeof value === 'number' && context.source !== undefined ? context.source : value)
-
 /**
- * Decoded leaves of a recorded value: a query / RPC input string is JSON-decoded when it parses (numbers as their
- * verbatim source text, so the comparison stays lossless); string leaves only.
- */
-function leavesOf(raw: string, out: Set<string>): void {
-  const walk = (v: unknown): void => {
-    if (typeof v === 'string') {
-      if (v !== '') out.add(v)
-    } else if (Array.isArray(v)) for (const x of v) walk(x)
-    else if (v !== null && typeof v === 'object') for (const x of Object.values(v)) walk(x)
-  }
-  let parsed: unknown = raw
-  try {
-    parsed = JSON.parse(raw, numberSource as Parameters<typeof JSON.parse>[1])
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error // not JSON: the decoded value itself is the leaf
-  }
-  walk(parsed)
-}
-
-/** A percent-decoded path segment (a malformed escape stays verbatim: it is still the recorded value). */
-function decodedSegment(value: string): string {
-  try {
-    return decodeURIComponent(value)
-  } catch (error) {
-    if (error instanceof URIError) return value
-    throw error
-  }
-}
-
-/**
- * Object ids a recorded request names: the concrete values at the template's placeholder segments plus every decoded
- * query value leaf (RPC-over-GET `input` JSON included). Structural only, never a key or value list.
- */
-function objectIdsOf(
-  template: string,
-  pathAndQuery: string,
-  query?: Readonly<Record<string, string>>,
-): Set<string> {
-  const out = new Set<string>()
-  for (const v of Object.values(query ?? {})) leavesOf(v, out)
-  const raw = `http://case.invalid/${pathAndQuery.replace(/^\/+/, '')}`
-  if (!URL.canParse(raw)) return out // an unparseable recorded path names no structural id (query record only)
-  const url = new URL(raw)
-  const tpl = erasedRoute(template).split('/')
-  const concrete = url.pathname.split('/')
-  if (tpl.length === concrete.length)
-    tpl.forEach((seg, i) => {
-      const value = concrete[i]!
-      if (seg === '{id}' && value !== '') leavesOf(decodedSegment(value), out)
-    })
-  for (const v of url.searchParams.values()) leavesOf(v, out)
-  return out
-}
-
-/**
- * A host-recorded sibling denial names the capsule's probed object: the probe actor ITSELF was refused (401/403/404,
- * while another persona was served 2xx on that route) a request sharing >= 1 structural object id with the probe.
+ * A host-recorded sibling denial names the capsule's probed object: the probe actor ITSELF was refused (401/403) a
+ * request naming the probe's own object, which another persona was served on that route.
  * Pure over recorded wire facts (the Judged pass ranks a lead's distinct-object witnesses by it, `$0`).
  */
 export function probeObjectSiblingDenied(
@@ -433,55 +387,63 @@ export function probeObjectSiblingDenied(
   lead: CaseLead,
 ): boolean {
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
-  const actor = probe?.actorPersona
-  if (probe === undefined || !actor) return false
-  const probeIds = objectIdsOf(lead.pathTemplate, probe.path, probe.query)
+  if (probe === undefined || isAnonymousKisFact(snapshot, probe)) return false
+  const probed = requestObjectOf(lead.pathTemplate, probe.path, probe.query)
   return observedDenials.some(
     d =>
-      d.refused.persona.handle === actor &&
-      [...objectIdsOf(d.routeTemplate, d.refused.path)].some(id => probeIds.has(id)),
+      d.refused.persona.handle === probe.actorPersona &&
+      isSameObjectDenial(d.routeTemplate, d.refused, d.served) &&
+      namesSameObject(probed, requestObjectOf(d.routeTemplate, d.refused.path)),
   )
+}
+
+interface SelectedDenial {
+  readonly d: ObservedDenialFact
+  readonly relation: DenialObjectRelation
+  readonly refusedRank: RefusedRank
 }
 
 /**
  * The denials the case file shows for a persona probe: refusals of the actor itself or of ANY same-tenant persona
- * (every rank; each refused party line carries its own typed role and rank, so the attorney weighs a lower-ranked
- * peer's refusal itself: the host never suppresses a raw fact by rank). A tenantless party is only ever itself, and
- * another tenant's refusal is never this actor's. Then ONE refusal per `(method, routeTemplate, refused persona)`: the
- * one sharing the most object ids with the probe (earliest in broker record order on a tie), so an earlier refusal of
- * an unrelated id never hides the probed object.
+ * (every rank; each one carries its host-computed rank relation to the actor: the host never suppresses a raw fact by
+ * rank). A tenantless party is only ever itself, and another tenant's refusal is never this actor's. Then ONE refusal
+ * per `(method, routeTemplate, refused persona)`: the one naming the probed object, else the one sharing the most ids
+ * with the probe (earliest in broker record order on a tie), so an earlier refusal of an unrelated id never hides the
+ * probed object.
  */
 function selectDenials(
   observedDenials: readonly ObservedDenialFact[],
   probe: KisFact,
   lead: CaseLead,
-  tenantOfHandle: ReadonlyMap<string, string | null>,
-): { readonly d: ObservedDenialFact; readonly relation: DenialObjectRelation }[] {
+  personas: ReadonlyMap<string, KisPersona>,
+): SelectedDenial[] {
   const actor = probe.actorPersona!
-  const actorTenant = probe.actorTenant ?? tenantOfHandle.get(actor) ?? null
+  const actorTenant = probe.actorTenant ?? personas.get(actor)?.tenantRef ?? null
+  const actorRole = probe.actorRole ?? personas.get(actor)?.role ?? null
   const isPeer = (p: KisPersona): boolean => {
     if (p.handle === actor) return true
-    const tenant = p.tenantRef ?? tenantOfHandle.get(p.handle) ?? null
+    const tenant = p.tenantRef ?? personas.get(p.handle)?.tenantRef ?? null
     return actorTenant !== null && tenant === actorTenant
   }
-  const probeIds = objectIdsOf(lead.pathTemplate, probe.path, probe.query)
-  const best = new Map<string, { readonly d: ObservedDenialFact; readonly shared: number }>()
+  const probed = requestObjectOf(lead.pathTemplate, probe.path, probe.query)
+  const best = new Map<string, { readonly pick: SelectedDenial; readonly shared: number }>()
   for (const d of observedDenials) {
-    if (!isPeer(d.refused.persona)) continue
-    const key = `${d.method.toUpperCase()} ${d.routeTemplate} ${d.refused.persona.handle}`
-    const ids = objectIdsOf(d.routeTemplate, d.refused.path)
-    const shared = [...ids].filter(id => probeIds.has(id)).length
+    const { persona } = d.refused
+    if (!isPeer(persona) || !isSameObjectDenial(d.routeTemplate, d.refused, d.served)) continue
+    const key = `${d.method.toUpperCase()} ${d.routeTemplate} ${persona.handle}`
+    const named = requestObjectOf(d.routeTemplate, d.refused.path)
+    const same = namesSameObject(probed, named)
+    const shared = same ? Number.POSITIVE_INFINITY : sharedBindings(probed, named)
     const prev = best.get(key)
-    if (prev === undefined || shared > prev.shared) best.set(key, { d, shared })
+    if (prev !== undefined && shared <= prev.shared) continue
+    const role = persona.role ?? personas.get(persona.handle)?.role ?? null
+    const refusedRank = persona.handle === actor ? 'self' : rankRelationOf(role, actorRole)
+    const relation = same ? 'probed_object' : 'unrelated_object'
+    best.set(key, { pick: { d, relation, refusedRank }, shared })
   }
-  // `shared === 0`: the refusal names no object the probe touched (an unrelated-object refusal), tagged apart.
-  return [...best.values()].map(b => ({
-    d: b.d,
-    relation: b.shared === 0 ? 'unrelated_object' : 'probed_object',
-  }))
+  return [...best.values()].map(b => b.pick)
 }
 
-/** Build the blinded case document from one lead's sealed snapshot (pure over the host draw). */
 /**
  * The fact's request target: its path plus the recorded query (none when the query is empty). Pairs are
  * `encodeURIComponent`-encoded, the exact form `redact` registers as a secret variant, so a secret in a query value
@@ -494,6 +456,7 @@ const requestTargetOf = (f: KisFact): string => {
   return pairs.length === 0 ? f.path : `${f.path}?${pairs.join('&')}`
 }
 
+/** Build the blinded case document from one lead's sealed snapshot (pure over the host draw). */
 export function defenseCaseDocOf(input: DefenseCaseInput): DefenseCaseDoc {
   const { lead, snapshot, secrets, draw, observedDenials } = input
   const facts = [...claimFactsOf(snapshot)]
@@ -503,6 +466,7 @@ export function defenseCaseDocOf(input: DefenseCaseInput): DefenseCaseDoc {
         (a.f.seq ?? Number.MAX_SAFE_INTEGER) - (b.f.seq ?? Number.MAX_SAFE_INTEGER) || a.i - b.i,
     )
     .map(({ f }) => f)
+  const personaOfHandle = new Map(snapshot.personas.map(p => [p.handle, p]))
   const roleOfHandle = new Map(snapshot.personas.map(p => [p.handle, p.role]))
   const tenantOfHandle = new Map(snapshot.personas.map(p => [p.handle, p.tenantRef]))
   const isAnon = (f: KisFact): boolean => isAnonymousKisFact(snapshot, f)
@@ -512,13 +476,14 @@ export function defenseCaseDocOf(input: DefenseCaseInput): DefenseCaseDoc {
   }
   const probeFact = facts.find(f => f.exchangeId === snapshot.claims.probe)
   // Only a persona actor's refusals are attested by the broker (an anonymous broker row is not an identity). A refusal
-  // of an unrelated object on another route is shown only when the probe's own operation recorded an authenticated
-  // 401/403: otherwise it is no restriction fact about this operation and is left out (never argued as corroboration).
-  const sameOpDenied = hasSameOperationAuthenticatedDenial(snapshot)
+  // of an unrelated object on another route is shown only when the probe's own operation recorded a restricting peer
+  // denial: otherwise it is no restriction fact about this operation and is left out (never argued as corroboration).
+  const sameOpDenied =
+    probeFact !== undefined && restrictingPeerDenials(snapshot, probeFact).length > 0
   const denials =
     probeFact === undefined || isAnon(probeFact)
       ? []
-      : selectDenials(observedDenials, probeFact, lead, tenantOfHandle).filter(
+      : selectDenials(observedDenials, probeFact, lead, personaOfHandle).filter(
           ({ relation }) => sameOpDenied || relation === 'probed_object',
         )
   const denialPersonas = denials.flatMap(({ d }) => [d.refused.persona, d.served.persona])
@@ -585,6 +550,7 @@ export function defenseCaseDocOf(input: DefenseCaseInput): DefenseCaseDoc {
   })
   const canaries = snapshot.canaries.map(c => c.value)
   const slots = slotsOf(snapshot.claims)
+  for (const f of priorRunExchangesOf(snapshot).touching) slots.set(f.exchangeId, 'prior')
   const byId = new Map(facts.map(f => [f.exchangeId, f]))
   const probe = probeFact
   const anchorId = snapshot.claims.anchor ?? null
@@ -620,8 +586,9 @@ export function defenseCaseDocOf(input: DefenseCaseInput): DefenseCaseDoc {
     timeline,
     exchanges: shuffled(rows, draw),
     observedDenials: shuffled(
-      denials.map(({ d, relation }) => ({
+      denials.map(({ d, relation, refusedRank }) => ({
         objectRelation: relation,
+        refusedRank,
         operation: `${d.method.toUpperCase()} ${redact(d.routeTemplate, secrets)}`,
         refused: observedOf(d.refused),
         served: observedOf(d.served),
@@ -654,7 +621,7 @@ const observedLine = (label: string, x: CaseObservedExchange): string =>
 const denialRows = (denials: readonly CaseObservedDenial[]): string[] =>
   denials.flatMap(d => [
     `  operation: ${d.operation}`,
-    observedLine('refused', d.refused),
+    `${observedLine('refused', d.refused)} rank_vs_actor=${d.refusedRank}`,
     observedLine('served', d.served),
   ])
 
@@ -671,16 +638,16 @@ function observedDenialLines(denials: readonly CaseObservedDenial[]): string[] {
       ? []
       : [
           '',
-          'observed denials (host-recorded wire, same origin; this actor or a same-tenant equal/higher-rank persona refused',
-          'where another persona was served; host-shuffled order):',
+          'observed denials (host-recorded wire, same origin; this actor or a same-tenant persona refused the probed object',
+          'another persona was served; rank_vs_actor = rank of the refused persona relative to this actor; host-shuffled order):',
           ...denialRows(probed),
         ]),
     ...(unrelated.length === 0
       ? []
       : [
           '',
-          'observed denials of OTHER objects (host-recorded wire, same origin; the refused request shares no object id',
-          'with the probe: a refusal of a different object, never a denial on the probed object; host-shuffled order):',
+          'observed denials of OTHER objects (host-recorded wire, same origin; the refused request does not name the probed',
+          'object: a refusal of a different object, never a denial on the probed object; host-shuffled order):',
           ...denialRows(unrelated),
         ]),
   ]

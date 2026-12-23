@@ -1,52 +1,70 @@
 /**
  * The pure `$0` Tier 2 host wire gate: a sealed Kernel-Input Snapshot reaches the Defense-Attorney LLM (and may settle
  * `judged`) only when its recorded wire facts can carry the restriction claim at all. Zero I/O, zero wordlists, zero
- * regex: it reads only host-sealed facts, host-minted canaries and canonical operation keys.
+ * regex: it reads only host-sealed facts, host-minted canaries and canonical operation keys (`wire-facts.ts`).
  *
- * Gate (a) `wire_read_lacks_counterparty_data` — a replay-safe read probe (`GET` / `HEAD`) is a leak only when the wire
- * shows counterparty data:
- *   - host-minted counterparty canaries exist: the probe response must be whole (no broker cut mark) and carry one;
+ * Read vs write is the DECODED protocol operation (`isReadOperation`), never the verb: a GraphQL query over `POST` is a
+ * read; an operation the protocol cannot tell apart (REST `POST /search`) is a write.
+ *
+ * Every gate first refuses what no attorney may argue:
+ *   - `wire_lacks_restriction_fact`: an access-control / tenancy claim on an object a sealed anonymous fact was served
+ *     data on (the probe's exact operation and path): it is public;
+ *   - `prior_grant_not_shown`: the kernel rejected on an intervening share / grant, but no run-wide exchange touching
+ *     the probed object or actor can be shown to the attorney (`priorRunExchangesOf`).
+ * Gate (a) `wire_read_lacks_counterparty_data` — a read probe is a leak only when the wire shows counterparty data:
+ *   - host-minted canaries exist that are not the actor's own (nor proof of its own write): the probe response must be
+ *     whole (no broker cut mark) and carry one its request did not, in a decoded leaf (of the claimed `readbackField`);
  *   - none exist on an RBAC oracle: a bare `2xx` cannot tell an empty / filtered read from a leak (fail closed);
  *   - none exist on any other oracle: a distinct-principal `2xx` anchor must exist, and a recorded probe body must
  *     decode to leaves.
  * An `explore_unproved` capsule (no prove round sealed it: built from raw broker rows) carries no canary or anchor; its
- * read passes only when the probe is a whole replay-safe persona `2xx` read whose body decodes to non-empty leaves AND
- * a same-origin, same-operation `401` / `403` fact of a DISTINCT authenticated principal is recorded (fail closed).
+ * read passes only when the probe is a whole persona `2xx` read whose body decodes to non-empty leaves AND a cited
+ * control is a restricting peer denial (`restrictingPeerDenials`).
  * Gate (b) `control_operation_mismatch` — the `privilegedControl` (any oracle) and, on RBAC oracles, every
  * non-anonymous `controls` fact must be the probe's own operation (same origin, canonical key coverage either way).
  * Anchor / setup facts are never method-matched (a cross-tenant `DELETE` legitimately carries a `GET` anchor).
- * Gate (c) `wire_lacks_restriction_fact` — a non-replay-safe probe (any oracle but `explore_unproved`) whose own
- * operation the wire shows open to EVERY authenticated principal recorded on it: a same-operation anonymous `401` /
- * `403` (the access check ran and drew its line at authentication; `isAnonymousKisFact`, host-sealed anonymous
- * controls included) while every authenticated same-operation fact was
- * served `2xx`, and NOTHING host-attested carries a narrower restriction: no host-minted canary of any purpose, no
- * victim / readback marker, no same-operation authenticated `401` / `403`, no distinct-principal anchor binding the
- * object to another party, and no observed sibling refusal of the probed object (`ProbedObjectDenial`). A model claim
- * of a same-entity restriction never substitutes for that missing fact (fail closed).
+ * Gate (c) `wire_lacks_restriction_fact` — a write probe (any oracle but `explore_unproved`) passes only on a positive
+ * host-attested restriction, fail closed on every other shape (an anonymous `302` / GraphQL `200` + `errors[]`, an
+ * authenticated `409` / `422`, a `303` probe are no restriction):
+ *   - the probe actor was refused a sibling request naming the probed object (`ProbedObjectDenial`);
+ *   - a restricting peer denial on the probe's own operation and object;
+ *   - a host mint owned by another recorded principal, or a distinct-principal anchor, binds the object to it;
+ *   - the capsule recorded NO anonymous arm on the operation (the authentication-only line was never measured) and a
+ *     same-tenant control of a different provisioned role, not proven lower, was served beside a served probe.
+ * A model claim of a same-entity restriction never substitutes for the missing fact.
  */
-import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
-import {
-  canonicalLeadOperationKey,
-  leadOperationKeyCovers,
-} from '../../core/url/lead-operation-key.ts'
-import { responseLeaves } from '../../kernel/support/response-leaves.ts'
-import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
-import { protocolOpIdOf } from '../../protocol/operation-key.ts'
+import { leadOperationKeyCovers } from '../../core/url/lead-operation-key.ts'
+import type { HostCanaryPurpose } from '../../kernel/support/formatted-canary-custody.ts'
 import {
   kisOracleIdentityOf,
   type KernelInputSnapshotV1,
+  type KisCanary,
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
+import {
+  anonVetoScopeOf,
+  decodedRequestOf,
+  hasServedRoleDifferential,
+  isAnonymousKisFact,
+  isServedStatus,
+  operationKeyOf,
+  priorRunExchangesOf,
+  responseLeavesOf,
+  restrictingPeerDenials,
+  sameOperationFactsOf,
+  servesAnonymousData,
+} from './wire-facts.ts'
 
 export type Tier2WireGateReason =
   | 'wire_read_lacks_counterparty_data'
   | 'control_operation_mismatch'
   | 'wire_lacks_restriction_fact'
+  | 'prior_grant_not_shown'
 
 /**
- * Whether the host recorded the probe actor itself refused (401/403/404) a sibling-route request naming the probed
- * object while another persona was served (`case-file.ts#probeObjectSiblingDenied`, raw broker wire facts).
+ * Whether the host recorded the probe actor itself refused (401/403) a sibling-route request naming the probed object
+ * while another persona was served that same object (`case-file.ts#probeObjectSiblingDenied`, raw broker wire facts).
  */
 export type ProbedObjectDenial = 'probed_object_refused' | 'not_observed'
 
@@ -68,83 +86,56 @@ const isRbacOracle = (oracle: string): boolean =>
   oracle === 'intra_tenant_rbac' ||
   oracle === 'intra_tenant_rbac_bfla'
 
-/** The fact's protocol opId decoded from its recorded request (`''`: REST). */
-const factOpId = (f: KisFact): string =>
-  protocolOpIdOf(
-    decodeProtocolRequest({
-      origin: f.origin,
-      method: f.method,
-      path: f.path,
-      ...(f.query ? { query: f.query } : {}),
-      ...(f.requestHeaders ? { headers: f.requestHeaders } : {}),
-      ...(f.requestBody !== undefined ? { body: f.requestBody } : {}),
-    }).opId,
-  )
+/** The mint purpose of a prober's own mutation marker: proof of its write's effect, never of a restriction. */
+const EFFECT_MINT: HostCanaryPurpose = 'attacker_mutation'
 
-const operationOf = (f: KisFact, snapshotOpId: string | null): string =>
-  canonicalLeadOperationKey(f.method, f.path, factOpId(f) || snapshotOpId)
+/** `counterparty`: owned by another recorded principal; `own`: the actor's, or an effect marker; else unattributed. */
+type MintCustody = 'counterparty' | 'own' | 'unattributed'
 
-/** Every host-minted counterparty value the probe actor must not read (non-empty strings only). */
-function counterpartyCanariesOf(snapshot: KernelInputSnapshotV1, probe: KisFact): string[] {
-  const { claims } = snapshot
-  const values = [
-    claims.victimCanary,
-    claims.readbackMarker,
-    ...snapshot.canaries
-      .filter(c => c.purpose !== 'mutation_canary' && c.ownerPersona !== probe.actorPersona)
-      .map(c => c.value),
-  ]
-  return values.filter((v): v is string => typeof v === 'string' && v.length > 0)
-}
-
-const isDistinctPrincipalDenial = (
-  f: KisFact,
+function mintCustodyOf(
+  snapshot: KernelInputSnapshotV1,
+  mint: KisCanary,
   probe: KisFact,
-  probeOp: string,
-  snapshotOpId: string | null,
-): boolean => {
-  if ((f.status !== 401 && f.status !== 403) || f.origin !== probe.origin) return false
-  if (f.isAnonymous === true || f.actorPersona === null || f.actorPersona === probe.actorPersona)
-    return false
-  const op = operationOf(f, snapshotOpId)
-  return leadOperationKeyCovers(probeOp, op) || leadOperationKeyCovers(op, probeOp)
+): MintCustody {
+  if (mint.purpose === EFFECT_MINT || mint.ownerPersona === probe.actorPersona) return 'own'
+  const recorded =
+    snapshot.personas.some(p => p.handle === mint.ownerPersona) ||
+    snapshot.facts.some(f => f.actorPersona === mint.ownerPersona)
+  return recorded ? 'counterparty' : 'unattributed'
 }
 
-const isAuthDenial = (status: number): boolean => status === 401 || status === 403
-const isServedStatus = (status: number): boolean => status >= 200 && status <= 299
-
-/**
- * A fact sent without a host credential: flagged anonymous, actor-less, or one of the capsule's host-sealed anonymous
- * controls (`claims.anonControls`). A universal prove round seals its anonymous arm under the round's own actor handle
- * with no `isAnonymous` flag, so the sealed claim is the authority: never read such a refusal as an authenticated one.
- */
-export function isAnonymousKisFact(snapshot: KernelInputSnapshotV1, f: KisFact): boolean {
-  return (
-    f.isAnonymous === true ||
-    f.actorPersona === null ||
-    snapshot.claims.anonControls.includes(f.exchangeId)
-  )
+/** The mints of the capsule by custody (`claims.victimCanary` without a mint record is unattributed). */
+function mintsOf(snapshot: KernelInputSnapshotV1, probe: KisFact): Map<string, MintCustody> {
+  const out = new Map<string, MintCustody>()
+  for (const mint of snapshot.canaries)
+    if (mint.value !== '') out.set(mint.value, mintCustodyOf(snapshot, mint, probe))
+  const victim = snapshot.claims.victimCanary
+  if (typeof victim === 'string' && victim !== '' && !out.has(victim))
+    out.set(victim, 'unattributed')
+  return out
 }
 
-/** Every recorded fact on the probe's own operation (same origin, canonical key coverage either way). */
-function sameOperationFactsOf(snapshot: KernelInputSnapshotV1, probe: KisFact): KisFact[] {
-  const probeOp = operationOf(probe, snapshot.opId)
-  return snapshot.facts.filter(f => {
-    if (f.origin !== probe.origin) return false
-    const op = operationOf(f, snapshot.opId)
-    return leadOperationKeyCovers(probeOp, op) || leadOperationKeyCovers(op, probeOp)
-  })
+/** Percent-decoded text (a malformed escape stays verbatim: it is still the recorded value). */
+function percentDecoded(text: string): string {
+  try {
+    return decodeURIComponent(text)
+  } catch (error) {
+    if (error instanceof URIError) return text
+    throw error
+  }
 }
 
-/** The snapshot records an authenticated principal refused `401` / `403` on the probe's own operation. */
-export function hasSameOperationAuthenticatedDenial(snapshot: KernelInputSnapshotV1): boolean {
-  const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
-  return (
-    probe !== undefined &&
-    sameOperationFactsOf(snapshot, probe).some(
-      f => !isAnonymousKisFact(snapshot, f) && isAuthDenial(f.status),
-    )
-  )
+/** The recorded request as folded text: path, query, headers, raw body and decoded arguments, each also unescaped. */
+function requestTextOf(f: KisFact): string {
+  const { requestBody: body } = f
+  const parts = [
+    f.path,
+    ...Object.entries(f.query ?? {}).flat(),
+    ...Object.values(f.requestHeaders ?? {}).map(String),
+    typeof body === 'string' ? body : (JSON.stringify(body) ?? ''),
+    JSON.stringify(decodedRequestOf(f).args),
+  ]
+  return [...parts, ...parts.map(percentDecoded)].join('\n').toLowerCase()
 }
 
 /** Gate (c): see the module comment. */
@@ -153,15 +144,11 @@ function restrictionFactGate(
   probe: KisFact,
   probedObjectDenial: ProbedObjectDenial,
 ): Tier2WireGateResult {
-  if (snapshot.oracle === 'explore_unproved' || isReplaySafeReadMethod(probe.method)) return PASS
+  if (snapshot.oracle === 'explore_unproved' || decodedRequestOf(probe).isReadOperation) return PASS
   if (probedObjectDenial === 'probed_object_refused') return PASS
-  const { claims } = snapshot
-  const minted =
-    snapshot.canaries.length > 0 ||
-    (typeof claims.victimCanary === 'string' && claims.victimCanary.length > 0) ||
-    (typeof claims.readbackMarker === 'string' && claims.readbackMarker.length > 0)
-  if (minted) return PASS
-  const anchor = snapshot.facts.find(f => f.exchangeId === claims.anchor)
+  if (restrictingPeerDenials(snapshot, probe).length > 0) return PASS
+  if ([...mintsOf(snapshot, probe).values()].includes('counterparty')) return PASS
+  const anchor = snapshot.facts.find(f => f.exchangeId === snapshot.claims.anchor)
   if (
     anchor !== undefined &&
     !isAnonymousKisFact(snapshot, anchor) &&
@@ -169,15 +156,18 @@ function restrictionFactGate(
   )
     return PASS
   const sameOp = sameOperationFactsOf(snapshot, probe)
-  const isAnonymous = (f: KisFact): boolean => isAnonymousKisFact(snapshot, f)
-  const authenticated = sameOp.filter(f => !isAnonymous(f))
-  const anonymousRefused = sameOp.some(f => isAnonymous(f) && isAuthDenial(f.status))
-  if (!anonymousRefused || !authenticated.every(f => isServedStatus(f.status))) return PASS
+  const anonymous = sameOp.filter(f => isAnonymousKisFact(snapshot, f))
+  if (
+    anonymous.length === 0 &&
+    isServedStatus(probe.status) &&
+    hasServedRoleDifferential(snapshot, probe)
+  )
+    return PASS
   return refuse(
     'wire_lacks_restriction_fact',
-    `${probe.method} probe: ${authenticated.length} authenticated same-operation fact(s) all 2xx, anonymous ` +
-      'refused, and no canary, same-operation authenticated 401/403, distinct-principal anchor or probed-object ' +
-      'refusal carries a restriction',
+    `${probe.method} probe: ${sameOp.length - anonymous.length} authenticated and ${anonymous.length} anonymous ` +
+      'same-operation fact(s), but no counterparty-owned canary, equal-or-higher-rank same-tenant 401/403 on the ' +
+      'probed object, distinct-principal anchor or probed-object refusal carries a restriction',
   )
 }
 
@@ -185,73 +175,78 @@ function restrictionFactGate(
 function exploreReadGate(snapshot: KernelInputSnapshotV1, probe: KisFact): Tier2WireGateResult {
   const refuseRead = (detail: string): Tier2WireGateResult =>
     refuse('wire_read_lacks_counterparty_data', detail)
-  if (!isReplaySafeReadMethod(probe.method))
-    return refuseRead(`explore_unproved probe ${probe.method} is not a replay-safe read`)
-  if (probe.isAnonymous === true || probe.actorPersona === null)
+  if (!decodedRequestOf(probe).isReadOperation)
+    return refuseRead(`explore_unproved probe ${probe.method} is not a read operation`)
+  if (isAnonymousKisFact(snapshot, probe))
     return refuseRead('explore_unproved probe has no host-credentialed persona')
-  if (probe.status < 200 || probe.status > 299)
+  if (!isServedStatus(probe.status))
     return refuseRead(`explore_unproved probe status ${probe.status} is not 2xx`)
   if (carriesBrokerCutMark(probe.responseHeaders))
     return refuseRead('probe response carries the broker cut mark')
-  const leaves = responseLeaves({ body: probe.responseBody, json: probe.responseJson }, 'folded')
+  const leaves = responseLeavesOf(probe)
   if (leaves.kind !== 'json' && leaves.kind !== 'markup')
     return refuseRead(`explore_unproved probe body has no decodable leaves (${leaves.kind})`)
-  const probeOp = operationOf(probe, snapshot.opId)
   const controls = new Set(snapshot.claims.controls)
-  const denied = snapshot.facts.some(
-    f => controls.has(f.exchangeId) && isDistinctPrincipalDenial(f, probe, probeOp, snapshot.opId),
-  )
-  return denied
+  return restrictingPeerDenials(snapshot, probe).some(f => controls.has(f.exchangeId))
     ? PASS
-    : refuseRead('explore_unproved read without a same-operation distinct-principal 401/403 fact')
+    : refuseRead(
+        'explore_unproved read without a 401/403 of an equal-or-higher-rank same-tenant peer on the probed object',
+      )
+}
+
+/** Whether the probe's decoded response carries `mint` in a leaf (of `field`, when the claim names one). */
+function leafCarries(
+  leaves: ReadonlyMap<string, string>,
+  mint: string,
+  field: string | undefined,
+): boolean {
+  const wanted = mint.toLowerCase()
+  return [...leaves].some(
+    ([path, value]) =>
+      value.includes(wanted) &&
+      (field === undefined || !path.startsWith('.') || `${path}#`.includes(`.${field}#`)),
+  )
 }
 
 function readGate(snapshot: KernelInputSnapshotV1, probe: KisFact): Tier2WireGateResult {
   if (snapshot.oracle === 'explore_unproved') return exploreReadGate(snapshot, probe)
-  if (!isReplaySafeReadMethod(probe.method)) return PASS
-  const canaries = counterpartyCanariesOf(snapshot, probe)
-  if (canaries.length > 0) {
+  if (!decodedRequestOf(probe).isReadOperation) return PASS
+  const refuseRead = (detail: string): Tier2WireGateResult =>
+    refuse('wire_read_lacks_counterparty_data', detail)
+  const minted = [...mintsOf(snapshot, probe)].flatMap(([v, custody]) =>
+    custody === 'own' ? [] : [v],
+  )
+  if (minted.length > 0) {
     if (carriesBrokerCutMark(probe.responseHeaders))
-      return refuse(
-        'wire_read_lacks_counterparty_data',
-        'probe response carries the broker cut mark',
-      )
-    const raw =
-      (typeof probe.responseBody === 'string' ? probe.responseBody : '') +
-      (probe.responseJson !== undefined ? JSON.stringify(probe.responseJson) : '')
-    return canaries.some(c => raw.includes(c))
+      return refuseRead('probe response carries the broker cut mark')
+    const request = requestTextOf(probe)
+    const unreflected = minted.filter(v => !request.includes(v.toLowerCase()))
+    const leaves = responseLeavesOf(probe)
+    const decoded = leaves.kind === 'json' || leaves.kind === 'markup' ? leaves.leaves : null
+    return decoded !== null &&
+      unreflected.some(v => leafCarries(decoded, v, snapshot.claims.readbackField))
       ? PASS
-      : refuse(
-          'wire_read_lacks_counterparty_data',
-          `no host-minted counterparty canary (${canaries.length} minted) on the probe response`,
+      : refuseRead(
+          `no host-minted counterparty canary (${minted.length} minted, ${minted.length - unreflected.length} ` +
+            'reflected from the request) in a decoded leaf of the probe response',
         )
   }
   if (isRbacOracle(kisOracleIdentityOf(snapshot)))
-    return refuse(
-      'wire_read_lacks_counterparty_data',
+    return refuseRead(
       `${kisOracleIdentityOf(snapshot)} read without a host-minted restricted counterparty canary`,
     )
   const anchor = snapshot.facts.find(f => f.exchangeId === snapshot.claims.anchor)
-  if (
-    !anchor ||
-    anchor.actorPersona === probe.actorPersona ||
-    anchor.status < 200 ||
-    anchor.status > 299
-  )
-    return refuse(
-      'wire_read_lacks_counterparty_data',
-      'read without a distinct-principal 2xx anchor fact',
-    )
+  if (!anchor || anchor.actorPersona === probe.actorPersona || !isServedStatus(anchor.status))
+    return refuseRead('read without a distinct-principal 2xx anchor fact')
   if (probe.responseBody === undefined && probe.responseJson === undefined) return PASS
-  const leaves = responseLeaves({ body: probe.responseBody, json: probe.responseJson }, 'folded')
-  return leaves.kind === 'undecodable'
-    ? refuse('wire_read_lacks_counterparty_data', 'probe response body is undecodable')
+  return responseLeavesOf(probe).kind === 'undecodable'
+    ? refuseRead('probe response body is undecodable')
     : PASS
 }
 
 function controlGate(snapshot: KernelInputSnapshotV1, probe: KisFact): Tier2WireGateResult {
   const { claims } = snapshot
-  const probeOp = operationOf(probe, snapshot.opId)
+  const probeOp = operationKeyOf(probe, snapshot.opId)
   const ids = [
     ...(typeof claims.privilegedControl === 'string' ? [claims.privilegedControl] : []),
     ...(isRbacOracle(kisOracleIdentityOf(snapshot)) ? claims.controls : []),
@@ -260,13 +255,13 @@ function controlGate(snapshot: KernelInputSnapshotV1, probe: KisFact): Tier2Wire
     const ctrl = snapshot.facts.find(f => f.exchangeId === id)
     if (!ctrl) return refuse('control_operation_mismatch', `control ${id} is not a recorded fact`)
     // Only the privileged control is checked on every fact; anonymous RBAC controls probe a different principal axis.
-    if (ctrl.isAnonymous === true && id !== claims.privilegedControl) continue
+    if (isAnonymousKisFact(snapshot, ctrl) && id !== claims.privilegedControl) continue
     if (ctrl.origin !== probe.origin)
       return refuse(
         'control_operation_mismatch',
         `control origin ${ctrl.origin} != probe origin ${probe.origin}`,
       )
-    const ctrlOp = operationOf(ctrl, snapshot.opId)
+    const ctrlOp = operationKeyOf(ctrl, snapshot.opId)
     if (!(leadOperationKeyCovers(probeOp, ctrlOp) || leadOperationKeyCovers(ctrlOp, probeOp)))
       return refuse(
         'control_operation_mismatch',
@@ -274,6 +269,35 @@ function controlGate(snapshot: KernelInputSnapshotV1, probe: KisFact): Tier2Wire
       )
   }
   return PASS
+}
+
+/** An access-control / tenancy claim on an object a sealed anonymous fact was served is a claim on a public object. */
+function publicObjectGate(snapshot: KernelInputSnapshotV1, probe: KisFact): Tier2WireGateResult {
+  if (anonVetoScopeOf(snapshot) === 'non_authz') return PASS
+  const served = sameOperationFactsOf(snapshot, probe).some(
+    f => f.path === probe.path && isAnonymousKisFact(snapshot, f) && servesAnonymousData(f),
+  )
+  return served
+    ? refuse(
+        'wire_lacks_restriction_fact',
+        'an anonymous caller was served the probed object: it is public',
+      )
+    : PASS
+}
+
+/** The kernel's reject code for an active share / grant that explains the access. */
+const INTERVENING_GRANT = 'intervening_share_or_grant'
+
+function priorGrantGate(snapshot: KernelInputSnapshotV1): Tier2WireGateResult {
+  if ((snapshot.reasonCode ?? snapshot.verdict.reasonCode) !== INTERVENING_GRANT) return PASS
+  const { touching, unrelated } = priorRunExchangesOf(snapshot)
+  // No run-wide sibling at all: the kernel cited a grant inside the round, which the timeline already shows.
+  return touching.length > 0 || unrelated.length === 0
+    ? PASS
+    : refuse(
+        'prior_grant_not_shown',
+        `the kernel cited an intervening grant; none of ${unrelated.length} run-wide exchange(s) is tied to the probe`,
+      )
 }
 
 /** Pure `$0` gate over one sealed snapshot (fails closed on a missing probe fact). */
@@ -287,8 +311,14 @@ export function checkTier2WireGate(
       'wire_read_lacks_counterparty_data',
       `probe ${snapshot.claims.probe} is not a recorded fact`,
     )
-  const read = readGate(snapshot, probe)
-  if (!read.ok) return read
-  const control = controlGate(snapshot, probe)
-  return control.ok ? restrictionFactGate(snapshot, probe, probedObjectDenial) : control
+  for (const gate of [
+    () => publicObjectGate(snapshot, probe),
+    () => priorGrantGate(snapshot),
+    () => readGate(snapshot, probe),
+    () => controlGate(snapshot, probe),
+  ]) {
+    const result = gate()
+    if (!result.ok) return result
+  }
+  return restrictionFactGate(snapshot, probe, probedObjectDenial)
 }

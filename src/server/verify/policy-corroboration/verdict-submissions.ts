@@ -1,6 +1,12 @@
 /**
  * The `submit_verdict` handling of ONE live Defense-Attorney conversation: the structural decoder
- * (`checkSubmitVerdictCall`, resubmission after every malformed call) plus exactly ONE span-verification resubmission.
+ * (`checkSubmitVerdictCall`, resubmission after every malformed call), a sticky self-contradiction, and exactly ONE
+ * span-verification resubmission.
+ *
+ * A conviction that contradicts its own structured fact (`selfContradictionOf`, e.g. `checked_and_held`) admits the
+ * access is open. The admission stands: the call is rejected once, and any later conviction, or a second contradiction,
+ * ends the conversation without a verdict (it abstains). Only an acquittal or `INSUFFICIENT_EVIDENCE` may follow, so the
+ * fact can never be flipped until the same conviction passes.
  *
  * A structurally valid verdict that the host gate would settle `abstain.span_unverified` (every other condition met,
  * one or more cited spans fail to resolve at the pinned intake commit) is answered once with a tool result naming each
@@ -22,7 +28,11 @@ import {
   type SourceLiveness,
   type SpanVerification,
 } from './span-attestor.ts'
-import { decodeSubmitVerdict, SUBMIT_VERDICT_TOOL_NAME } from './submit-verdict.ts'
+import {
+  decodeSubmitVerdict,
+  selfContradictionOf,
+  SUBMIT_VERDICT_TOOL_NAME,
+} from './submit-verdict.ts'
 import { settleTier2Assessment } from './verdict.ts'
 
 /** The run's pinned intake commit and liveness grammar: the same pair `runTier2JudgedPass` settles with. */
@@ -37,6 +47,9 @@ export interface VerdictSubmissions {
   /** What the conversation settles with when it ends without an accepted call. */
   readonly unfinished: () => AttorneyInvocation
 }
+
+/** The first self-contradiction of the conversation (`none` until one is submitted; never cleared). */
+type Admission = { readonly kind: 'none' } | { readonly kind: 'admitted'; readonly detail: string }
 
 type SpanRetry = 'available' | 'spent'
 
@@ -89,16 +102,36 @@ function spanRetryTextOf(
   ].join('\n')
 }
 
-/** One conversation's submissions: unlimited structural resubmissions, at most one span-verification resubmission. */
+/** The conversation ends with no verdict: its conviction contradicts a fact it admitted earlier. */
+const stickyContradiction = (detail: string): SubmitVerdictCall => ({
+  kind: 'accepted',
+  invocation: { kind: 'failed', detail: `sticky_contradiction: ${detail}` },
+})
+
+/**
+ * One conversation's submissions: resubmission after every malformed call, one rejection for a self-contradiction (then
+ * sticky), at most one span-verification resubmission.
+ */
 export function createVerdictSubmissions(
   brief: AttorneyBrief,
   source: CitationSource,
 ): VerdictSubmissions {
   let lastRejected: AttorneyInvocation | null = null
   let spanRetry: SpanRetry = 'available'
+  let admission: Admission = { kind: 'none' }
   return {
     submit: rawArguments => {
       const checked = checkSubmitVerdictCall(brief, rawArguments)
+      const decoded =
+        checked.invocation.kind === 'submitted'
+          ? decodeSubmitVerdict(checked.invocation.args, brief.labels)
+          : null
+      const admitted = decoded === null ? null : selfContradictionOf(decoded)
+      const convicts =
+        decoded?.kind === 'parsed' && decoded.reply.label === 'EXPLICIT_RESTRICTION_VIOLATED'
+      if (admission.kind === 'admitted' && (admitted !== null || convicts))
+        return stickyContradiction(admission.detail)
+      if (admitted !== null) admission = { kind: 'admitted', detail: admitted }
       if (checked.kind === 'rejected') {
         lastRejected = checked.invocation
         return checked

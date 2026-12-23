@@ -1,0 +1,144 @@
+/**
+ * Which object a recorded request names, for the Tier 1.5 observed denials (`judged-observed-denials.ts`, `case-file.ts`).
+ * Pure over the recorded path / query and the route template; structural only, never a key or value wordlist.
+ *
+ * An id is a `(key, value)` binding, never a bare value (`/items/1` and `/teams/1` share nothing, nor do two routes that
+ * both carry `page=1`):
+ *   - a path placeholder is keyed by its collection, the nearest literal segment before it (`/items/{id}` -> `items`);
+ *   - a query / RPC input leaf is keyed by its leaf path within its resource: the route's literal path, where a dotted
+ *     final segment (`doc.get`, `doc.history`: an RPC procedure) keeps only its namespace.
+ */
+import { erasedRoute } from '../../core/url/route-shape.ts'
+
+/** The ids one recorded request names. */
+export interface RequestObject {
+  /** Every binding: key -> values. */
+  readonly bindings: ReadonlyMap<string, ReadonlySet<string>>
+  /** The keys naming the request's own object: the innermost path placeholder, else every query leaf. */
+  readonly objectKeys: readonly string[]
+}
+
+/** JSON number leaves keep their exact recorded source text (a parsed float would merge distinct large ids). */
+const numberSource = (
+  _key: string,
+  value: unknown,
+  context: { readonly source?: string },
+): unknown => (typeof value === 'number' && context.source !== undefined ? context.source : value)
+
+/**
+ * Decoded leaves of a recorded value with their key path (array positions dropped): a query / RPC input string is
+ * JSON-decoded when it parses (numbers as their verbatim source text, so the comparison stays lossless).
+ */
+function eachLeaf(name: string, raw: string, put: (key: string, value: string) => void): void {
+  const walk = (key: string, v: unknown): void => {
+    if (typeof v === 'string') {
+      if (v !== '') put(key, v)
+    } else if (Array.isArray(v)) for (const x of v) walk(key, x)
+    else if (v !== null && typeof v === 'object')
+      for (const [k, x] of Object.entries(v)) walk(`${key}.${k}`, x)
+  }
+  let parsed: unknown = raw
+  try {
+    parsed = JSON.parse(raw, numberSource as Parameters<typeof JSON.parse>[1])
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error // not JSON: the decoded value itself is the leaf
+  }
+  walk(name, parsed)
+}
+
+/** A percent-decoded path segment (a malformed escape stays verbatim: it is still the recorded value). */
+function decodedSegment(value: string): string {
+  try {
+    return decodeURIComponent(value)
+  } catch (error) {
+    if (error instanceof URIError) return value
+    throw error
+  }
+}
+
+/** The resource a route's query leaves belong to: its literal path, minus an RPC procedure's own name. */
+function resourceScopeOf(template: readonly string[]): string {
+  const last = template.at(-1) ?? ''
+  const dot = last.lastIndexOf('.')
+  return [...template.slice(0, -1), dot > 0 ? last.slice(0, dot) : last].join('/')
+}
+
+export function requestObjectOf(
+  template: string,
+  pathAndQuery: string,
+  query?: Readonly<Record<string, string>>,
+): RequestObject {
+  const bindings = new Map<string, Set<string>>()
+  const put = (key: string, value: string): void => {
+    const values = bindings.get(key) ?? new Set<string>()
+    values.add(value)
+    bindings.set(key, values)
+  }
+  const tpl = erasedRoute(template).split('/')
+  const scope = resourceScopeOf(tpl)
+  const putQuery = (name: string, value: string): void =>
+    eachLeaf(name, value, (leaf, v) => put(`${scope}?${leaf}`, v))
+  for (const [k, v] of Object.entries(query ?? {})) putQuery(k, v)
+  let innermost: string | null = null
+  const raw = `http://case.invalid/${pathAndQuery.replace(/^\/+/, '')}`
+  // An unparseable recorded path names no structural id (the query record alone binds).
+  if (URL.canParse(raw)) {
+    const url = new URL(raw)
+    for (const [k, v] of url.searchParams) putQuery(k, v)
+    const concrete = url.pathname.split('/')
+    if (tpl.length === concrete.length) {
+      let collection = ''
+      for (const [i, seg] of tpl.entries()) {
+        const value = concrete[i]!
+        if (seg !== '{id}') collection = seg
+        else if (value !== '') {
+          innermost = `/${collection}`
+          put(innermost, decodedSegment(value))
+        }
+      }
+    }
+  }
+  return { bindings, objectKeys: innermost === null ? [...bindings.keys()] : [innermost] }
+}
+
+const sameValues = (a: ReadonlySet<string>, b: ReadonlySet<string> | undefined): boolean =>
+  b !== undefined && a.size === b.size && [...a].every(v => b.has(v))
+
+/** No key both requests bind carries different values (`/orgs/1/items/7` is not `/orgs/2/items/7`). */
+const agree = (a: RequestObject, b: RequestObject): boolean =>
+  [...a.bindings].every(([k, values]) => !b.bindings.has(k) || sameValues(values, b.bindings.get(k)))
+
+/** `other` names `object`'s own object: every key naming it is bound to the same values, and nothing conflicts. */
+export const namesSameObject = (object: RequestObject, other: RequestObject): boolean =>
+  object.objectKeys.length > 0 &&
+  object.objectKeys.every(k => sameValues(object.bindings.get(k)!, other.bindings.get(k))) &&
+  agree(object, other)
+
+/** Bindings the two requests share (ranks which of several refusals on one route the case file shows). */
+export const sharedBindings = (a: RequestObject, b: RequestObject): number =>
+  [...a.bindings].filter(([k, values]) => sameValues(values, b.bindings.get(k))).length
+
+/** One recorded request on a route: the path the broker saw and its status. */
+interface RecordedRequest {
+  readonly path: string
+  readonly status: number
+}
+
+/**
+ * An observed denial is an authorization refusal only when the app refused (`401` / `403`; a `404` is as consistent with
+ * a deleted or absent record) one persona the very object it served (`2xx`) another. A route naming no id at all pairs
+ * its own collection.
+ */
+export function isSameObjectDenial(
+  routeTemplate: string,
+  refused: RecordedRequest,
+  served: RecordedRequest,
+): boolean {
+  if (refused.status !== 401 && refused.status !== 403) return false
+  if (served.status < 200 || served.status > 299) return false
+  const [r, s] = [
+    requestObjectOf(routeTemplate, refused.path),
+    requestObjectOf(routeTemplate, served.path),
+  ]
+  return r.bindings.size === 0 ? s.bindings.size === 0 : namesSameObject(r, s)
+}

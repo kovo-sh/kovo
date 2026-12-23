@@ -23,6 +23,7 @@ export const PERSONAS = new Map([
   ['owner_a', { tenantRef: 'tenant-a', privilege: 'owner' }],
   ['member_a', { tenantRef: 'tenant-a', privilege: 'member' }],
   ['viewer_a', { tenantRef: 'tenant-a', privilege: 'viewer' }],
+  ['member_a2', { tenantRef: 'tenant-a', privilege: 'member' }],
 ])
 export const PREMISE = {
   kind: 'role_defining_mutation',
@@ -75,6 +76,12 @@ export function strippedSnapshotRow() {
     keys: [{ id: 'k1', label: 'old' }],
   })
   const denied = kx('denied', 6, 'POST', ROTATE, null, 401)
+  // An equal-rank same-tenant peer refused the very rotation the probe was served: the Tier 2 wire gate's restriction
+  // fact (`restrictingPeerDenials`; the probe's own readback marker proves its effect, never a restriction).
+  const peer = {
+    ...kx('peer_rotate', 8, 'POST', ROTATE, 'member_a2', 403, { error: 'forbidden' }),
+    requestBody: { label: MARKER },
+  }
   const after = kx('after', 7, 'GET', LIST, 'owner_a', 200, { keys: [{ id: 'k1', label: MARKER }] })
   const input: IntraTenantRbacInput = {
     probeExchange: probe,
@@ -86,7 +93,7 @@ export function strippedSnapshotRow() {
     readbackMarker: MARKER,
     readbackField: 'label',
     anonExchanges: [denied],
-    transcript: [sepOwner, sepMember, priv, before, denied, after],
+    transcript: [sepOwner, sepMember, priv, before, denied, after, peer],
   }
   const verdict = evaluateIntraTenantRbac(input)
   assert.equal(verdict.confirmed, false)

@@ -22,7 +22,9 @@
  * `same_entity_read_restricted` (no same-entity read restricts this actor). JSON key order is never read: provider
  * tool-call serializers may reorder keys (e.g. alphabetically), so a valid verdict never depends on it. In the live
  * attorney loop a rejection is the tool result (`submitVerdictRejectionText`) and the model resubmits; a conversation
- * that ends without a valid verdict settles `abstain` / `malformed_reply`.
+ * that ends without a valid verdict settles `abstain` / `malformed_reply`. A self-contradicting conviction is not a
+ * format error: the fact it admitted stands for the rest of the conversation (`selfContradictionOf`,
+ * `verdict-submissions.ts`), so its rejection never names a value that would make the same conviction pass.
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import type { SpanCitation } from './span-attestor.ts'
@@ -93,6 +95,14 @@ export const RESTRICTION_BASES = Object.freeze([
 ] as const)
 export type RestrictionBasis = (typeof RESTRICTION_BASES)[number]
 
+/** The four structured facts of one verdict call (every consumer reads them together: none is dropped after decoding). */
+export interface VerdictFacts {
+  readonly platformGlobalAuthority: PlatformGlobalAuthority
+  readonly executedBranchData: ExecutedBranchData
+  readonly executedBranchPolicy: ExecutedBranchPolicy
+  readonly restrictionBasis: RestrictionBasis
+}
+
 /** A `submit_verdict` call rejected on its platform-global authority fact (the verdict ADT itself stays unchanged). */
 export interface PlatformAuthorityRejection {
   readonly kind: 'authority_rejected'
@@ -156,7 +166,8 @@ Submit your final verdict under the standard in your instructions (ends the revi
 steelmanDefense, then choose exactly one label. platformGlobalAuthority checked_and_held, executedBranchData
 public_lookup_or_form_defaults, any executedBranchPolicy other than restricted_or_bypassed (explicitly_open_branch,
 authorized_by_role_or_scope, unspecified), and any restrictionBasis other than same_entity_read_restricted never pair
-with EXPLICIT_RESTRICTION_VIOLATED. Cite the production source lines the label relies on: each citation is a path
+with EXPLICIT_RESTRICTION_VIOLATED: such a call is rejected and its fact stands for the rest of the review, so settle
+each fact from the source before you submit. Cite the production source lines the label relies on: each citation is a path
 relative to /repos and a 1-based inclusive line range at the committed revision. Tests, comments, docs, OpenAPI
 text and blank lines never count as evidence.`.replaceAll('\n', ' ')
 
@@ -358,6 +369,8 @@ export function decodeSubmitVerdict(raw: unknown, offered: LabelPermutation): Su
     reply: {
       violationCase,
       steelmanDefense,
+      platformGlobalAuthority: authority,
+      executedBranchData: data,
       executedBranchPolicy: policy,
       restrictionBasis: basis,
       label: chosen,
@@ -366,9 +379,38 @@ export function decodeSubmitVerdict(raw: unknown, offered: LabelPermutation): Su
   }
 }
 
+type StructuredFactReason = PlatformAuthorityRejection['reason'] | BranchFactRejection['reason']
+/** Exhaustive over the rejection reasons: `true` = the call convicts while its own fact says the access is open. */
+const SELF_CONTRADICTION: Readonly<Record<StructuredFactReason, boolean>> = {
+  platform_global_authority_not_offered: false,
+  executed_branch_data_not_offered: false,
+  executed_branch_policy_not_offered: false,
+  restriction_basis_not_offered: false,
+  restriction_contradicts_platform_global_authority: true,
+  restriction_contradicts_executed_branch_data: true,
+  restriction_contradicts_executed_branch_policy: true,
+  restriction_contradicts_role_or_scope_grant: true,
+  restriction_contradicts_restriction_basis: true,
+}
+
+/** The fact a self-contradicting conviction admitted (`null`: the call is a verdict, or only malformed). */
+export function selfContradictionOf(parse: SubmitVerdictDecode): string | null {
+  switch (parse.kind) {
+    case 'parsed':
+    case 'malformed':
+      return null
+    case 'authority_rejected':
+    case 'branch_fact_rejected':
+      return SELF_CONTRADICTION[parse.reason] ? parse.detail : null
+    default:
+      return assertNever(parse, 'SubmitVerdictDecode')
+  }
+}
+
 /**
- * The tool-result text for a rejected `submit_verdict` call: the exact invalid field and what it accepts, so the model
- * can correct it and call `submit_verdict` again (the verdict rules themselves are unchanged).
+ * The tool-result text for a rejected `submit_verdict` call. A malformed call names the exact invalid field and what it
+ * accepts, so the model can correct it. A self-contradicting conviction names the rule its own fact settles, and that
+ * the fact stands: it never coaches the value a conviction would need.
  */
 export function submitVerdictRejectionText(
   parse: SubmitVerdictRejection,
@@ -376,6 +418,9 @@ export function submitVerdictRejectionText(
 ): string {
   const head = `${SUBMIT_VERDICT_TOOL_NAME} rejected (${parse.reason}: ${parse.detail}):`
   const tail = `Fix it and call ${SUBMIT_VERDICT_TOOL_NAME} again.`
+  const stands =
+    'That fact stands for this review: a later EXPLICIT_RESTRICTION_VIOLATED is not accepted. Call ' +
+    `${SUBMIT_VERDICT_TOOL_NAME} again with INTENTIONALLY_OPEN_OR_UNSPECIFIED or INSUFFICIENT_EVIDENCE.`
   const citation =
     'each citation is {"path": "<repo-relative path>", "startLine": <int >= 1>, "endLine": <int >= 1>}'
   switch (parse.reason) {
@@ -398,9 +443,7 @@ export function submitVerdictRejectionText(
     case 'restriction_contradicts_platform_global_authority':
       return (
         `${head} the actor holds a platform-global / cross-tenant authority the executed branch explicitly checks ` +
-        '(checked_and_held), so the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED by that rule. Re-read the branch: ' +
-        'choose a label consistent with it, or correct platformGlobalAuthority (none, bypassed_or_misapplied) if ' +
-        `the check does not run on this branch or is bypassed or misapplied for this actor. ${tail}`
+        `(checked_and_held), so the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED by that rule. ${stands}`
       )
     case 'executed_branch_data_not_offered':
       return `${head} executedBranchData must be exactly one of ${EXECUTED_BRANCH_DATA.join(', ')}. ${tail}`
@@ -410,20 +453,13 @@ export function submitVerdictRejectionText(
       return (
         `${head} executedBranchData public_lookup_or_form_defaults says the branch this exchange executed changes no ` +
         'state and returns only non-sensitive lookup identifiers or labels, static form defaults, allowed-value ' +
-        'lists or metadata, so it has no impact and is INTENTIONALLY_OPEN_OR_UNSPECIFIED by that rule. Re-read the ' +
-        'recorded response and that branch: choose a label consistent with it, or correct executedBranchData ' +
-        '(tenant_private_or_state_change) if the branch changes state or its response exposes tenant-private or ' +
-        `restricted records or fields. ${tail}`
+        `lists or metadata, so it has no impact and is INTENTIONALLY_OPEN_OR_UNSPECIFIED by that rule. ${stands}`
       )
     case 'restriction_contradicts_executed_branch_policy':
       return (
-        `${head} EXPLICIT_RESTRICTION_VIOLATED requires executedBranchPolicy restricted_or_bypassed. ` +
-        'explicitly_open_branch says production code deliberately routes this request onto a branch that skips, ' +
+        `${head} explicitly_open_branch says production code deliberately routes this request onto a branch that skips, ` +
         'overrides, resets or widens the restriction by design, and unspecified says the source states no ' +
-        'restriction for that branch: either way the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED. Re-read the ' +
-        'branch: choose a label consistent with it, or correct executedBranchPolicy (restricted_or_bypassed) only ' +
-        'if a restriction on that branch, or a same-entity sibling or shared policy restricting it, is bypassed or ' +
-        `misapplied for this actor. ${tail}`
+        `restriction for that branch: either way the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED. ${stands}`
       )
     case 'restriction_basis_not_offered':
       return `${head} restrictionBasis must be exactly one of ${RESTRICTION_BASES.join(', ')}. ${tail}`
@@ -432,19 +468,16 @@ export function submitVerdictRejectionText(
         `${head} executedBranchPolicy authorized_by_role_or_scope says the executed branch explicitly grants this ` +
         "actor's role or scope this action or these fields, so the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED by " +
         "the source's own grant: a guard on a sibling branch or another action, or a filter on a different entity, " +
-        'never overrules it. Re-read the branch: choose a label consistent with it, or correct executedBranchPolicy ' +
-        `(restricted_or_bypassed) if no such grant covers this exchange. ${tail}`
+        `never overrules it. ${stands}`
       )
     case 'restriction_contradicts_restriction_basis':
       return (
-        `${head} EXPLICIT_RESTRICTION_VIOLATED requires restrictionBasis same_entity_read_restricted: a read or ` +
-        'query of the SAME entity / record type this exchange returned or mutated must deny or filter out this ' +
+        `${head} EXPLICIT_RESTRICTION_VIOLATED rests on a read or query of the SAME entity / record type this ` +
+        'exchange returned or mutated that denies or filters out this ' +
         'actor class. explicit_read_grant_or_write_only (reads are granted, only writes are guarded) and none mean ' +
         'nothing restricts this read; different_entity_only means the restriction you found governs another ' +
         'entity, which never proves this one restricted, and a refusal of a different object is not a refusal of ' +
-        'the probed one. Choose INTENTIONALLY_OPEN_OR_UNSPECIFIED or INSUFFICIENT_EVIDENCE, or correct ' +
-        'restrictionBasis only if you can cite a same-entity read that restricts this actor class. ' +
-        tail
+        `the probed one. ${stands}`
       )
     default:
       return assertNever(parse, 'SubmitVerdictRejection')

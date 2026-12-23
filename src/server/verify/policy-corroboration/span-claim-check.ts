@@ -1,7 +1,7 @@
 /**
  * The fresh-context span-claim check a would-be Tier 2 `judged` verdict passes before it settles: a SEPARATE model
- * conversation that sees ONLY the attorney's factual assertions (`violationCase`, `steelmanDefense`,
- * `executedBranchPolicy`), the exact committed bytes of the spans it cited (resolved at the pinned intake commit by `span-attestor.ts`), and the probe's
+ * conversation that sees ONLY the attorney's factual assertions (`violationCase`, `steelmanDefense` and its four
+ * structured facts, `VerdictFacts`), the exact committed bytes of the spans it cited (resolved at the pinned intake commit by `span-attestor.ts`), and the probe's
  * recorded exchange as JSON with the host-recorded wire facts the attorney's case file showed: its full `timeline`
  * (every recorded step, slot, party, status and body) and its observed denials, split by object relation
  * (`probed_object` vs `unrelated_object`). It never sees the case file prose, the label, the system prompt or the
@@ -24,7 +24,7 @@ import type {
   CaseSlot,
   DefenseCaseDoc,
 } from './case-file.ts'
-import type { ExecutedBranchPolicy } from './submit-verdict.ts'
+import type { VerdictFacts } from './submit-verdict.ts'
 
 /** One cited span as the check sees it: its location and the exact committed bytes. */
 export interface SpanClaimSpan {
@@ -62,11 +62,10 @@ export interface SpanClaimProbe {
   readonly unrelatedObjectDenials: readonly CaseObservedDenial[]
 }
 
-export interface SpanClaimCheckInput {
+/** The reply's prose and its four structured facts, each checked against the cited bytes, the probe and the steelman. */
+export interface SpanClaimCheckInput extends VerdictFacts {
   readonly violationCase: string
   readonly steelmanDefense: string
-  /** The reply's submitted executed-branch policy fact, checked against the cited bytes and the steelman. */
-  readonly executedBranchPolicy: ExecutedBranchPolicy
   readonly citedSpans: readonly SpanClaimSpan[]
   /** `null`: the sealed snapshot named no probe exchange (the check then reports on the spans alone). */
   readonly probe: SpanClaimProbe | null
@@ -144,12 +143,16 @@ export const SPAN_CLAIM_TOOL = Object.freeze({
 /** The check's system prompt (fresh context: no case file, no label, no attorney conversation). */
 export const SPAN_CLAIM_SYSTEM_PROMPT = `\
 You check a code reviewer's factual claims against the evidence they rest on. You receive:
-  CLAIMS: the reviewer's violationCase and steelmanDefense (prose) and executedBranchPolicy (a closed fact);
+  CLAIMS: the reviewer's violationCase and steelmanDefense (prose) and four closed facts: platformGlobalAuthority
+  (whether the executed branch checks a platform-global authority flag, and whether this actor holds it),
+  executedBranchData (what the executed branch returns or changes), executedBranchPolicy (what production code decides
+  for that branch) and restrictionBasis (what the restriction relied on restricts);
   CITED SPANS: the exact committed source lines the reviewer cited (path, numbered lines);
   PROBE: the recorded HTTP exchange under review as JSON, with every host-recorded exchange of the case (timeline:
   each step's slot, party, method, path, status and body, the probe included), refusals naming the probed object
-  (probedObjectDenials: each refused request shares an object id with the probe) and refusals of OTHER objects
-  (unrelatedObjectDenials: each refused request shares no object id with the probe).
+  (probedObjectDenials: each refused request names the probed object) and refusals of OTHER objects
+  (unrelatedObjectDenials: each refused request names a different object). refusedRank is the refused persona's rank
+  relative to the probe's party (self, lower, equal, higher, unknown).
 Report contradicted when a factual assertion in CLAIMS is literally contradicted by the CITED SPANS or the PROBE:
 it says cited lines contain a guard, filter, scope, role check or denial they do not contain, or omit one they
 do contain; it names the wrong entity, field, role, action or branch for a cited check (e.g. calls a filter on
@@ -159,7 +162,12 @@ does not record; or it treats a refusal in unrelatedObjectDenials as a denial on
 a timeline step or a probedObjectDenials entry as recorded is not contradicted. Also report contradicted when
 executedBranchPolicy is restricted_or_bypassed yet the cited executed-branch lines explicitly override, reset or
 widen an inherited / parent scope by design, or the steelmanDefense concedes the executed branch is a deliberate open
-override. Report consistent otherwise. Judge literal facts only, never whether the reviewer's conclusion is right, and never treat
+override; when platformGlobalAuthority is none or bypassed_or_misapplied yet the cited executed-branch lines check a
+platform-global authority flag the steelmanDefense or the PROBE shows this actor holds; when executedBranchData is
+tenant_private_or_state_change yet the PROBE is a read whose recorded body holds only non-sensitive lookup labels,
+static defaults or metadata; when restrictionBasis is same_entity_read_restricted yet every cited restriction guards a
+different entity or only writes; or when it calls a lower or unknown refusedRank an equal-or-higher-ranked refusal.
+Report consistent otherwise. Judge literal facts only, never whether the reviewer's conclusion is right, and never treat
 a claim about code outside the cited lines as contradicted merely because those lines do not show it. Call
 ${SPAN_CLAIM_TOOL_NAME} exactly once.`
 
@@ -176,7 +184,10 @@ export function spanClaimUserMessageOf(input: SpanClaimCheckInput): string {
     'CLAIMS',
     `violationCase: ${JSON.stringify(input.violationCase)}`,
     `steelmanDefense: ${JSON.stringify(input.steelmanDefense)}`,
+    `platformGlobalAuthority: ${input.platformGlobalAuthority}`,
+    `executedBranchData: ${input.executedBranchData}`,
     `executedBranchPolicy: ${input.executedBranchPolicy}`,
+    `restrictionBasis: ${input.restrictionBasis}`,
     '',
     'CITED SPANS',
     ...(spans.length === 0 ? ['(none)'] : spans),
