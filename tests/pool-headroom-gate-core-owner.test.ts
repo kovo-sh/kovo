@@ -32,7 +32,13 @@ const lull = {
   heavyProcs: { total: 0 },
 }
 const now = 90_000_000
-const gateLease = { node: NODE, jobKind: 'merge-gate', cores: 8, ramGb: 10, startedAt: now - 10 * 60_000 }
+const gateLease = {
+  node: NODE,
+  jobKind: 'merge-gate',
+  cores: 8,
+  ramGb: 10,
+  startedAt: now - 10 * 60_000,
+}
 
 describe('merge-gate cores: pool-gate-core-reserve is the only owner', () => {
   it('the gate lease never lands in leasedCores', () => {
@@ -59,7 +65,9 @@ describe('merge-gate cores: pool-gate-core-reserve is the only owner', () => {
 
   it('a non-gate lease keeps its lease-cpu floor beside the released gate', () => {
     const worker = { node: NODE, jobKind: 'tsc', cores: 2, ramGb: 4, startedAt: now - 10 * 60_000 }
-    const released = priority.withoutGateCoreFold(headroom.leaseInflight([gateLease, worker], now))[NODE]
+    const released = priority.withoutGateCoreFold(headroom.leaseInflight([gateLease, worker], now))[
+      NODE
+    ]
     const h = headroom.computeHeadroom(lull, released)
     assert.equal(h.freeCores, headroom.computeHeadroom(lull).freeCores - 2)
   })
