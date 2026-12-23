@@ -140,7 +140,11 @@ describe('step_up_bypass: a 207 partial-success batch before the probe (@kernel)
   for (const body of [PARTIAL, '{"ok":false,"results":[{"index":0,"sudoUntil":600}]}'])
     it(`FP pin: a 207 ${body} beside successful items vetoes as grace_window_open`, () => {
       const v = evaluateStepUpFactorBypass(stepUpInput([batch(207, body)]))
-      assert.equal(v.confirmed, false, 'a 207 partial-success step-up before the probe must not confirm')
+      assert.equal(
+        v.confirmed,
+        false,
+        'a 207 partial-success step-up before the probe must not confirm',
+      )
       assert.equal(v.rejectedBy, 'step_up_bypass_grace_window_open', v.reason)
     })
 

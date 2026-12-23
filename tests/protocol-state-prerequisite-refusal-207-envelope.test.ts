@@ -18,7 +18,10 @@ import { evaluateProtocolStateOracle } from '../src/server/kernel/oracles/protoc
 
 type Ex = { exchangeId: string; status: number; responseBody: string }
 type Subject = { input: { refusal: { terminal: Ex }; transcript: Ex[] } }
-type Input = Extract<Parameters<typeof evaluateProtocolStateOracle>[0], { oracle: 'prerequisite_omission' }>['input']
+type Input = Extract<
+  Parameters<typeof evaluateProtocolStateOracle>[0],
+  { oracle: 'prerequisite_omission' }
+>['input']
 interface Counterexample {
   readonly id: string
   readonly input: Input

@@ -163,7 +163,7 @@ const CLEAN_ORACLE = [
   "export const served = x => H.okReading(x.status) === 'whole_ok'",
   "export const vetoes = x => H.okReading(x.status) !== 'not_ok'",
   "export const refused = x => { const k = foldStatus(x.status).kind; return k === 'refused' }",
-  "export const label = \"isOk(x.status) && foldStatus(s).kind === 'ok'\"",
+  'export const label = "isOk(x.status) && foldStatus(s).kind === \'ok\'"',
   "export const other = x => ['refused', 'forbidden'].includes(foldStatus(x.status).kind)",
   "export const elsewhere = o => o.kind === 'ok'",
   '',
@@ -193,7 +193,7 @@ export const invariant: RepoInvariant = {
   id: 'no-bare-ok-in-protocol-state',
   description:
     'protocol-state oracle / support files read 2xx only through the typed okReading (whole_ok / multi_status / ' +
-    'not_ok), never a bare isOk(...) / outcomeIsOk(...) call or a foldStatus(...).kind === \'ok\' compare, so a ' +
+    "not_ok), never a bare isOk(...) / outcomeIsOk(...) call or a foldStatus(...).kind === 'ok' compare, so a " +
     'per-item 207 Multi-Status is never read as a whole success or a refusal',
   check,
   fixtures: {
