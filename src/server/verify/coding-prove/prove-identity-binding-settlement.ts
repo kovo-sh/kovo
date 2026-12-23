@@ -21,7 +21,6 @@ import {
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { assertNever } from '../../run-status.ts'
 import { buildEvidenceFactGraph } from '../../kernel/fact-graph/builder.ts'
-import { evaluateIdentityBindingOracle } from '../../kernel/oracles/identity-binding.ts'
 import { IDENTITY_BINDING_MODE, IDENTITY_BINDING_ORACLE_NAMES } from './oracle-spec-authz-rows.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import {
@@ -38,6 +37,7 @@ import {
   type RoundState,
 } from './prove-round-state.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
+import { evaluateIdentityBindingOracle } from '../../kernel/index.ts'
 
 /** Host principal custody of a round: the run's login-custody digests, or the host gap that leaves none to attest. */
 type RoundPrincipalCustody =

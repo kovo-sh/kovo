@@ -9,7 +9,6 @@
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
-import { assessSentinelEgress } from '../../kernel/oracles/egress-exfil.ts'
 import { drainOobRound, oobRoundDrainReject } from './oob-round-drain.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { nonAuthzMintLedgerOf } from './prove-host-mints-nonauthz.ts'
@@ -21,6 +20,7 @@ import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { egressHitsOf, egressTranscriptOf } from './support/outbound-canary-assembly.ts'
 import { egressArmToken } from './support/oob-custody-assembly.ts'
+import { assessSentinelEgress } from '../../kernel/index.ts'
 
 /** The `egress_exfil` mode whose watched secret is the round's host-planted fs sentinel. */
 export const FS_SENTINEL_EGRESS_MODE = 'fs_sentinel_egress'

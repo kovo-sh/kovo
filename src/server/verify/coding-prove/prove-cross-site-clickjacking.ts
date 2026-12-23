@@ -10,7 +10,6 @@
  */
 import { createHash } from 'node:crypto'
 import {
-  evaluateBrowserClickjacking,
   type BrowserClickjackingInput,
   type OopifHitTest,
   type ProtectedStateReadback,
@@ -21,6 +20,7 @@ import {
 } from '../../kernel/oracles/browser-clickjacking.ts'
 import type { CrossSiteOriginPageSession } from '../../boundary/browser/cross-site-browser-session.ts'
 import type { CrossSiteDispatchedClick } from '../../boundary/browser/cross-site-cdp-witness.ts'
+import { evaluateBrowserClickjacking } from '../../kernel/index.ts'
 
 /** One framed-click arm: its page session, its action transcript, and the `observe()` readbacks bracketing it. */
 export interface CrossSiteClickjackingArm {

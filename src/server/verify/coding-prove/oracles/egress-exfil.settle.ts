@@ -5,7 +5,6 @@
 import type { ProofScriptInput } from '../../../core/ports/kovo-scan-runtime.ts'
 import type { HostExchangeFact } from '../../../host-fact-log.ts'
 import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
-import { assessEgressExfil } from '../../../kernel/oracles/egress-exfil.ts'
 import { oobRoundDrainReject } from '../oob-round-drain.ts'
 import type { RouteSettle } from '../oracle-module-contract.ts'
 import { personaInfoOf, type ProveHostCore } from '../prove-host-core.ts'
@@ -24,6 +23,7 @@ import {
 import { confirmedSettlement, machineCode, rejectedSettlement } from '../prove-terminal-evidence.ts'
 import { assembleOutboundCanaryInput } from '../support/outbound-canary-assembly.ts'
 import { egressArmToken } from '../support/oob-custody-assembly.ts'
+import { assessEgressExfil } from '../../../kernel/index.ts'
 
 /**
  * p2 (QA 12c462955): the persona the broker put on one recorded hop's wire (`HostPersonaBinding`, C104a W0-A1), never the

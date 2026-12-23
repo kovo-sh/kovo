@@ -14,7 +14,6 @@
  *   disjoint unauthenticated negative-control context replaying a tampered callback of the same endpoint.
  */
 import {
-  evaluateBrowserSso,
   ssoCallbackFromRelyingParty,
   type PreCallbackSetCookies,
   type SsoCallbackReceipt,
@@ -35,6 +34,7 @@ import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { carriesBodyTruncatedMark } from './prove-web-response.ts'
+import { evaluateBrowserSso } from '../../kernel/index.ts'
 
 /** Floor aligned with `browser-sso.ts`'s `strongCanary` (16 chars) so short tokens never fan out candidate loops. */
 const MIN_ARTIFACT_CHARS = 16

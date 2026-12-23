@@ -10,7 +10,6 @@
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
-import { assessMissingAuthenticationDifferential } from '../../kernel/causal/anon-create-entitlement.ts'
 import { causalMissRejection } from './prove-causal-veto.ts'
 import { settleDbInsertBracket } from './prove-db-insert-bracket.ts'
 import type { ImpactStep } from '../../oracle-invariants.ts'
@@ -23,6 +22,7 @@ import {
   type RoundState,
 } from './prove-round-state.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
+import { assessMissingAuthenticationDifferential } from '../../kernel/index.ts'
 
 /** `missing_authentication` (CWE-306) -> `assessMissingAuthenticationDifferential` over round fact-log entries. */
 export async function settleMissingAuthentication(

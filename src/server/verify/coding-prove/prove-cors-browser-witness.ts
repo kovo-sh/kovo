@@ -14,9 +14,8 @@ import type {
   CorsCrossOriginReadOutcome,
   PersonaCorsReadTarget,
 } from '../../boundary/browser/cross-site-browser-session.ts'
-import { createHostVerifiedExchangeWitness } from '../../kernel/index.ts'
+import { createHostVerifiedExchangeWitness, evaluateHeaderContract } from '../../kernel/index.ts'
 import type { BrowserCrossOriginReadWitness } from '../../kernel/index.ts'
-import { evaluateHeaderContract } from '../../kernel/oracles/header-contract.ts'
 import {
   extractWireLeafSet,
   privateWireLeaves,

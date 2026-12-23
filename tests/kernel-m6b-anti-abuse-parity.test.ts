@@ -89,7 +89,9 @@ function makeBaselineInput(count = 15): AntiAbuseParityInput {
 
 describe('Anti-Abuse Parity Oracle (v11 Move 6b, @kernel)', () => {
   it('exports evaluateAntiAbuseParity directly from the kernel index; XFF oracle no longer re-exports or delegates it', () => {
-    assert.equal(evaluateAntiAbuseParityViaIndex, evaluateAntiAbuseParity)
+    // PPIR W0-B1b: the index export is the oracle's witnessing facade (same verdict, a confirmation minted and frozen).
+    assert.deepEqual({ ...evaluateAntiAbuseParityViaIndex(makeBaselineInput(15)) }, evaluateAntiAbuseParity(makeBaselineInput(15)))
+    assert.ok(Object.isFrozen(evaluateAntiAbuseParityViaIndex(makeBaselineInput(15))))
     assert.equal('evaluateAntiAbuseParity' in xffOracleModule, false)
     assert.equal(evaluateAntiAbuseParityViaIndex(makeBaselineInput(15)).confirmed, true)
   })

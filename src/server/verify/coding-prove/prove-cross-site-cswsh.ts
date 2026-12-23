@@ -26,7 +26,6 @@ import {
   type SealedWsHandle,
 } from '../../kernel/support/browser-stack-custody.ts'
 import {
-  evaluateBrowserCswsh,
   type CswshEvidence,
   type CswshRoundRequest,
   type CswshRoundTraffic,
@@ -42,6 +41,7 @@ import { CROSS_SITE_CDP_TAG } from './prove-explicit-binding-keys.ts'
 import type { CrossSitePageRecord, CrossSiteStateReadback } from './prove-cross-site-settlement.ts'
 import type { CrossSiteWindowBreach } from './prove-cross-site-window.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { evaluateBrowserCswsh } from '../../kernel/index.ts'
 
 /** The settlement's host-order readers, passed in (this module never imports the settlement at runtime). */
 export interface CrossSiteCswshDeps {

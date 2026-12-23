@@ -8,7 +8,6 @@ import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import {
   attestFileBoundaryDirSnapshot,
   attestFileBoundarySentinel,
-  evaluateFileBoundaryOracle,
   type FileBoundaryMode,
 } from '../../kernel/oracles/file-boundary.ts'
 import { assertNever } from '../../run-status.ts'
@@ -38,6 +37,7 @@ import {
   oracleModeContractsOf,
   type OracleCapabilityStatus,
 } from './prove-oracle-routing.ts'
+import { evaluateFileBoundaryOracle } from '../../kernel/index.ts'
 
 /** Machine code of an `archive_entry_traversal` round whose variant download carries no complete broker byte capture. */
 export const ARCHIVE_ENTRY_CUSTODY_UNAVAILABLE = 'archive_entry_custody_unavailable'

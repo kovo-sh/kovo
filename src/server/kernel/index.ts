@@ -25,26 +25,44 @@ import {
 } from './causal/adapters/causal-request-sealer.ts'
 import type { CausalAdapterFail } from './causal/adapters/non-authz-causal-adapter.ts'
 import type { CausalProofResult } from './causal/evaluator.ts'
-import { evaluateAppStatedLimits } from './oracles/app-stated-limits.ts'
+import { assessMissingAuthenticationDifferential as rawAssessMissingAuthenticationDifferential } from './causal/anon-create-entitlement.ts'
+import { settleQueryDifferentialRound as rawSettleQueryDifferentialRound } from './causal/adapters/observational-quotient-adapter.ts'
+import { evaluateAntiAbuseParity as rawEvaluateAntiAbuseParity } from './oracles/anti-abuse-parity.ts'
+import { evaluateAppStatedLimits as rawEvaluateAppStatedLimits } from './oracles/app-stated-limits.ts'
+import { evaluateAuthStateMachineOracle as rawEvaluateAuthStateMachineOracle } from './oracles/auth-state-machine.ts'
+import { evaluateBrowserClickjacking as rawEvaluateBrowserClickjacking } from './oracles/browser-clickjacking.ts'
+import { evaluateBrowserCsrf as rawEvaluateBrowserCsrf } from './oracles/browser-csrf.ts'
+import { evaluateBrowserCswsh as rawEvaluateBrowserCswsh } from './oracles/browser-cswsh.ts'
+import { evaluateBrowserSso as rawEvaluateBrowserSso } from './oracles/browser-sso.ts'
+import {
+  assessEgressExfil as rawAssessEgressExfil,
+  assessSentinelEgress as rawAssessSentinelEgress,
+} from './oracles/egress-exfil.ts'
+import { evaluateFileBoundaryOracle as rawEvaluateFileBoundaryOracle } from './oracles/file-boundary.ts'
+import { evaluateHeaderContract as rawEvaluateHeaderContract } from './oracles/header-contract.ts'
+import { evaluateProtocolStateOracle as rawEvaluateProtocolStateOracle } from './oracles/protocol-state.ts'
+import { evaluateTenancyHandleSquat as rawEvaluateTenancyHandleSquat } from './oracles/tenancy-handle-squat.ts'
+import { evaluateTimingDose as rawEvaluateTimingDose } from './oracles/timing-dose.ts'
 import { classifyTerminalEffect } from './oracles/effect-typing.ts'
 import { evaluateFieldScopeRls } from './oracles/field-scope-rls.ts'
-import { evaluateFlowCanary } from './oracles/flow-canary.ts'
-import { evaluateIdentityBindingOracle } from './oracles/identity-binding.ts'
+import { evaluateFlowCanary as rawEvaluateFlowCanary } from './oracles/flow-canary.ts'
+import { evaluateIdentityBindingOracle as rawEvaluateIdentityBindingOracle } from './oracles/identity-binding.ts'
 import { evaluateIntraTenantRbac } from './oracles/intra-tenant-rbac.ts'
 import { evaluateResourceScopedRbac } from './oracles/resource-scoped-rbac.ts'
-import { evaluateScaCorroboratedCve } from './oracles/sca-corroborated-cve.ts'
+import { evaluateScaCorroboratedCve as rawEvaluateScaCorroboratedCve } from './oracles/sca-corroborated-cve.ts'
 import { evaluateSameTenantRefusedThenDone } from './oracles/same-tenant-refused-then-done.ts'
 import { evaluateSelfRoleGrant } from './oracles/self-role-grant.ts'
-import { evaluateSignedUrlUploadPolicy } from './oracles/signed-url-upload-policy.ts'
+import { evaluateSignedUrlUploadPolicy as rawEvaluateSignedUrlUploadPolicy } from './oracles/signed-url-upload-policy.ts'
 import { evaluateTenancyCanary } from './oracles/tenancy-canary.ts'
-import { evaluateUniversalImpact } from './oracles/universal-impact.ts'
-import { evaluateXffRateLimitBypass } from './oracles/xff-ratelimit-bypass.ts'
+import { evaluateUniversalImpact as rawEvaluateUniversalImpact } from './oracles/universal-impact.ts'
+import { evaluateXffRateLimitBypass as rawEvaluateXffRateLimitBypass } from './oracles/xff-ratelimit-bypass.ts'
 import {
   KERNEL_SPI_VERSION,
   assertSynchronousVerdict,
   createKernelEnv,
   mintKernelConfirmedVerdict,
   type Kernel,
+  type KernelConfirmedVerdict,
   type KernelEnv,
   type KernelEnvInput,
   type KernelVerdictCore,
@@ -62,6 +80,7 @@ export * from './oracles/field-scope-rls.ts'
 export * from './oracles/flow-canary.ts'
 export * from './oracles/identity-binding.ts'
 export * from './oracles/intra-tenant-rbac.ts'
+// Production settles step-up through the witnessed `evaluateProtocolStateOracle` below; this stays the raw oracle.
 export {
   evaluateStepUpFactorBypass,
   type ProtocolReadArm,
@@ -82,7 +101,6 @@ export {
   type ResourceScopedRbacVerdict,
 } from './oracles/resource-scoped-rbac.ts'
 export {
-  evaluateAppStatedLimits,
   type AppStatedLimit,
   type AppStatedLimitsInput,
   type AppStatedLimitsVerdict,
@@ -98,7 +116,6 @@ export * from './oracles/signed-url-upload-policy.ts'
 export * from './oracles/tenancy-canary.ts'
 export * from './oracles/universal-impact.ts'
 export {
-  evaluateHeaderContract,
   type BrowserCrossOriginReadWitness,
   type HeaderContractInput,
   type HeaderContractVerdict,
@@ -109,6 +126,7 @@ export {
   REVOCATION_KINDS,
   type RevocationKind,
 } from './causal/adapters/temporal-revocation-adapter.ts'
+// Production settles conservation through the witnessed `kernel.evaluateUniversalImpact`; this stays the raw oracle.
 export {
   evaluateEconomicConservation,
   type ConcurrentBurstTwin,
@@ -148,12 +166,116 @@ export type { CausalAdapterFail } from './causal/adapters/non-authz-causal-adapt
 export type { CausalProofResult, CausalRejectCode } from './causal/evaluator.ts'
 export type { VisibilityDenial } from './causal/visibility-denial.ts'
 export { visibilityDenialArms } from './causal/visibility-entitlement.ts'
-export {
-  evaluateAntiAbuseParity,
-  type AntiAbuseExchange,
-  type AntiAbuseParityInput,
-  type AntiAbuseParityVerdict,
+export type {
+  AntiAbuseExchange,
+  AntiAbuseParityInput,
+  AntiAbuseParityVerdict,
 } from './oracles/anti-abuse-parity.ts'
+
+/**
+ * PPIR W0-B1b: a kernel confirmation verdict as it leaves the kernel facade. A rejection stays the plain unbranded
+ * verdict (`confirmed: false`); a confirmation leaves only as its minted `KernelConfirmedVerdict` witness.
+ */
+export type KernelWitnessedVerdict<V extends { readonly confirmed: boolean }> =
+  | (V & { readonly confirmed: false })
+  | KernelConfirmedVerdict<V>
+
+/** Witness one verdict: D6=B thenable guard first, then mint only a strictly `confirmed === true` verdict. */
+function witnessKernelVerdict<V extends { readonly confirmed: boolean }>(
+  verdict: V,
+  label: string,
+): KernelWitnessedVerdict<V> {
+  const checked = assertSynchronousVerdict(verdict, label)
+  if (checked.confirmed === true) return mintKernelConfirmedVerdict(checked)
+  return checked as V & { readonly confirmed: false }
+}
+
+/** Re-type one pure single-input kernel evaluator as its witnessing facade (same verdict, confirmation minted). */
+function witnessing<I, V extends { readonly confirmed: boolean }>(
+  evaluate: (input: I) => V,
+  label: string,
+): (input: I) => KernelWitnessedVerdict<V> {
+  return (input: I) => witnessKernelVerdict(evaluate(input), label)
+}
+
+/*
+ * The confirmation evaluators the kernel facade exports: each is the oracle's own pure verdict, with a confirmation
+ * minted as its `KernelConfirmedVerdict` witness (a host settlement seam can require the witness, never a raw `true`).
+ */
+export const evaluateBrowserCsrf = witnessing(rawEvaluateBrowserCsrf, 'kernel.evaluateBrowserCsrf')
+export const evaluateBrowserClickjacking = witnessing(
+  rawEvaluateBrowserClickjacking,
+  'kernel.evaluateBrowserClickjacking',
+)
+export const evaluateBrowserSso = witnessing(rawEvaluateBrowserSso, 'kernel.evaluateBrowserSso')
+export const evaluateBrowserCswsh = witnessing(
+  rawEvaluateBrowserCswsh,
+  'kernel.evaluateBrowserCswsh',
+)
+export const assessEgressExfil = witnessing(rawAssessEgressExfil, 'kernel.assessEgressExfil')
+export const assessSentinelEgress = witnessing(
+  rawAssessSentinelEgress,
+  'kernel.assessSentinelEgress',
+)
+export const evaluateAntiAbuseParity = witnessing(
+  rawEvaluateAntiAbuseParity,
+  'kernel.evaluateAntiAbuseParity',
+)
+export const evaluateAuthStateMachineOracle = witnessing(
+  rawEvaluateAuthStateMachineOracle,
+  'kernel.evaluateAuthStateMachineOracle',
+)
+export const evaluateFileBoundaryOracle = witnessing(
+  rawEvaluateFileBoundaryOracle,
+  'kernel.evaluateFileBoundaryOracle',
+)
+export const evaluateHeaderContract = witnessing(
+  rawEvaluateHeaderContract,
+  'kernel.evaluateHeaderContract',
+)
+export const evaluateSignedUrlUploadPolicy = witnessing(
+  rawEvaluateSignedUrlUploadPolicy,
+  'kernel.evaluateSignedUrlUploadPolicy',
+)
+export const evaluateAppStatedLimits = witnessing(
+  rawEvaluateAppStatedLimits,
+  'kernel.evaluateAppStatedLimits',
+)
+export const evaluateUniversalImpact = witnessing(
+  rawEvaluateUniversalImpact,
+  'kernel.evaluateUniversalImpact',
+)
+export const evaluateTenancyHandleSquat = witnessing(
+  rawEvaluateTenancyHandleSquat,
+  'kernel.evaluateTenancyHandleSquat',
+)
+export const evaluateIdentityBindingOracle = witnessing(
+  rawEvaluateIdentityBindingOracle,
+  'kernel.evaluateIdentityBindingOracle',
+)
+export const assessMissingAuthenticationDifferential = witnessing(
+  rawAssessMissingAuthenticationDifferential,
+  'kernel.assessMissingAuthenticationDifferential',
+)
+export const evaluateFlowCanary = witnessing(rawEvaluateFlowCanary, 'kernel.evaluateFlowCanary')
+export const evaluateScaCorroboratedCve = witnessing(
+  rawEvaluateScaCorroboratedCve,
+  'kernel.evaluateScaCorroboratedCve',
+)
+export const evaluateXffRateLimitBypass = witnessing(
+  rawEvaluateXffRateLimitBypass,
+  'kernel.evaluateXffRateLimitBypass',
+)
+// Relayed by `relayCustodyOutcome` (non-authz custody dispatch): query-differential, protocol-state, timing-dose.
+export const settleQueryDifferentialRound = witnessing(
+  rawSettleQueryDifferentialRound,
+  'kernel.settleQueryDifferentialRound',
+)
+export const evaluateProtocolStateOracle = witnessing(
+  rawEvaluateProtocolStateOracle,
+  'kernel.evaluateProtocolStateOracle',
+)
+export const evaluateTimingDose = witnessing(rawEvaluateTimingDose, 'kernel.evaluateTimingDose')
 
 export interface CreateKernelOptions {
   /** Instance-scoped terminal oracle handlers (isolated to the returned kernel). */
@@ -168,7 +290,7 @@ export interface KernelVerdictBindings extends KernelVerdictCore {
     factLog: HostFactLog,
     pointerRef: TerminalOraclePointerRef,
     policyContext?: TerminalOraclePolicyContext,
-  ) => TerminalOracleResult
+  ) => KernelWitnessedVerdict<TerminalOracleResult>
   readonly classifyTerminalEffect: typeof classifyTerminalEffect
   readonly evaluateScaCorroboratedCve: typeof evaluateScaCorroboratedCve
   readonly evaluateSignedUrlUploadPolicy: typeof evaluateSignedUrlUploadPolicy
@@ -190,6 +312,8 @@ export interface KernelVerdictBindings extends KernelVerdictCore {
   readonly evaluateUniversalImpact: typeof evaluateUniversalImpact
   readonly evaluateCausalProof: CausalProofFacade
 }
+// PPIR W0-B1b: every non-authz confirmation binding above is its witnessed free export (`witnessing`), so a facade
+// confirmation leaves the kernel only as its minted `KernelConfirmedVerdict` witness.
 
 /** An authz / RLS oracle function re-typed as its witnessing facade (`witnessAuthzVerdict`). */
 type AuthzFacade<F extends (input: never) => AuthzVerdictCore> = (
@@ -334,29 +458,16 @@ export function createKernel(opts: CreateKernelOptions = {}): BoundKernel {
               publicnessReplayBudget: (instancePublicnessBudget ??=
                 new PublicnessReplayBudgetLedger()),
             }
-      const res = assertSynchronousVerdict(
+      return witnessKernelVerdict(
         registry.evaluate(factLog, pointerRef, isolatedPolicy),
         'kernel.evaluateTerminalOracle',
       )
-      return res.confirmed ? mintKernelConfirmedVerdict(res) : res
     },
     classifyTerminalEffect: (...args: Parameters<typeof classifyTerminalEffect>) =>
       assertSynchronousVerdict(classifyTerminalEffect(...args), 'kernel.classifyTerminalEffect'),
-    evaluateScaCorroboratedCve: (...args: Parameters<typeof evaluateScaCorroboratedCve>) =>
-      assertSynchronousVerdict(
-        evaluateScaCorroboratedCve(...args),
-        'kernel.evaluateScaCorroboratedCve',
-      ),
-    evaluateSignedUrlUploadPolicy: (...args: Parameters<typeof evaluateSignedUrlUploadPolicy>) =>
-      assertSynchronousVerdict(
-        evaluateSignedUrlUploadPolicy(...args),
-        'kernel.evaluateSignedUrlUploadPolicy',
-      ),
-    evaluateXffRateLimitBypass: (...args: Parameters<typeof evaluateXffRateLimitBypass>) =>
-      assertSynchronousVerdict(
-        evaluateXffRateLimitBypass(...args),
-        'kernel.evaluateXffRateLimitBypass',
-      ),
+    evaluateScaCorroboratedCve,
+    evaluateSignedUrlUploadPolicy,
+    evaluateXffRateLimitBypass,
     evaluateTenancyCanary: (...args: Parameters<typeof evaluateTenancyCanary>) =>
       witnessAuthzVerdict(evaluateTenancyCanary(...args), 'kernel.evaluateTenancyCanary'),
     evaluateIntraTenantRbac: (...args: Parameters<typeof evaluateIntraTenantRbac>) =>
@@ -372,8 +483,7 @@ export function createKernel(opts: CreateKernelOptions = {}): BoundKernel {
         evaluateSameTenantRefusedThenDone(...args),
         'kernel.evaluateSameTenantRefusedThenDone',
       ),
-    evaluateAppStatedLimits: (...args: Parameters<typeof evaluateAppStatedLimits>) =>
-      assertSynchronousVerdict(evaluateAppStatedLimits(...args), 'kernel.evaluateAppStatedLimits'),
+    evaluateAppStatedLimits,
     evaluateFieldScopeRls: (...args: Parameters<typeof evaluateFieldScopeRls>) =>
       witnessAuthzVerdict(evaluateFieldScopeRls(...args), 'kernel.evaluateFieldScopeRls'),
     // C111 W1-E: the same pure RBAC evaluation, reported as unbranded telemetry (never minted, never confirmed).
@@ -390,15 +500,9 @@ export function createKernel(opts: CreateKernelOptions = {}): BoundKernel {
         rejectedBy: v.confirmed ? null : v.rejectedBy,
       })
     },
-    evaluateFlowCanary: (...args: Parameters<typeof evaluateFlowCanary>) =>
-      assertSynchronousVerdict(evaluateFlowCanary(...args), 'kernel.evaluateFlowCanary'),
-    evaluateIdentityBindingOracle: (...args: Parameters<typeof evaluateIdentityBindingOracle>) =>
-      assertSynchronousVerdict(
-        evaluateIdentityBindingOracle(...args),
-        'kernel.evaluateIdentityBindingOracle',
-      ),
-    evaluateUniversalImpact: (...args: Parameters<typeof evaluateUniversalImpact>) =>
-      assertSynchronousVerdict(evaluateUniversalImpact(...args), 'kernel.evaluateUniversalImpact'),
+    evaluateFlowCanary,
+    evaluateIdentityBindingOracle,
+    evaluateUniversalImpact,
     evaluateCausalProof,
     resolveTerminalOracle: (id: string): TerminalOracleDescriptor | null =>
       catalog.descriptors.get(id) ?? null,
