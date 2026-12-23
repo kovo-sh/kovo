@@ -22,25 +22,25 @@ import { join, resolve } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import type { Browser, BrowserContext } from 'playwright-core'
-import type { LabVendorRoutes } from '../src/domain.ts'
-import { EgressGateway } from '../src/server/boundary/egress/gateway.ts'
-import type { EgressLoopbackProxy } from '../src/server/boundary/egress/gateway.ts'
-import type { VirtualUpstreamMap } from '../src/server/boundary/egress/gateway-virtual-upstream.ts'
+import type { LabVendorRoutes } from '../../src/domain.ts'
+import { EgressGateway } from '../../src/server/boundary/egress/gateway.ts'
+import type { EgressLoopbackProxy } from '../../src/server/boundary/egress/gateway.ts'
+import type { VirtualUpstreamMap } from '../../src/server/boundary/egress/gateway-virtual-upstream.ts'
 import {
   answerLabVendorHop,
   LabVendorSession,
   matchLabVendorHost,
-} from '../src/server/boundary/egress/lab-vendor-route.ts'
-import type { LabVendorRefusal } from '../src/server/boundary/egress/lab-vendor-route.ts'
-import { newHardenedBrowserContext } from '../src/server/boundary/browser/launch.ts'
+} from '../../src/server/boundary/egress/lab-vendor-route.ts'
+import type { LabVendorRefusal } from '../../src/server/boundary/egress/lab-vendor-route.ts'
+import { newHardenedBrowserContext } from '../../src/server/boundary/browser/launch.ts'
 import {
   openLabVendorRelay,
   withLabVendorRelay,
-} from '../src/server/boundary/browser/lab-vendor-relay.ts'
-import { launchChromium } from '../src/server/boundary/browser/scoped-browser-launch-guards.ts'
-import { asRawCallerHeaders } from '../src/server/core/http/header-planes.ts'
+} from '../../src/server/boundary/browser/lab-vendor-relay.ts'
+import { launchChromium } from '../../src/server/boundary/browser/scoped-browser-launch-guards.ts'
+import { asRawCallerHeaders } from '../../src/server/core/http/header-planes.ts'
 
-const ROOT = resolve(import.meta.dirname, '..')
+const ROOT = resolve(import.meta.dirname, '..', '..')
 const labCa = await import(pathToFileURL(join(ROOT, 'packages', 'cli', 'src', 'lab-ca.mjs')).href)
 
 const CHECKOUT = 'checkout.stripe.com'
