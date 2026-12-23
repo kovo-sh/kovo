@@ -1,5 +1,6 @@
 import { isReadOnlyGraphqlPayload } from '../../protocol/graphql-document-ops.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { CRUD_MUTATION_METHODS } from '../../core/http/crud-methods.ts'
 import { stepBodyJson, UNREAD_BODY as UNREAD, type StepBody } from './impact-step-custody.ts'
 import { foldStatus, outcomeIsDeniedOrNotFound, outcomeIsOk } from '../support/typed-outcome.ts'
 import { isVolatileMetadataLeaf } from '../support/volatile-state-keys.ts'
@@ -343,10 +344,8 @@ export interface BusinessInvariantBound {
   max?: number
 }
 
-const MUTATING_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
-
 export function isMutatingMethod(method: string | null | undefined): boolean {
-  return MUTATING_METHODS.has((method ?? '').toUpperCase())
+  return CRUD_MUTATION_METHODS.has((method ?? '').toUpperCase())
 }
 
 export function isReadMethod(method: string | null | undefined): boolean {

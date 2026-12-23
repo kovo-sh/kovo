@@ -594,7 +594,8 @@ export function anonymousCarriers(
  */
 /** Exact taxonomy label (`finding-narrative.ts` `UNAUTHENTICATED_PROOF_VULN_CLASS`); no CWE-token sniffing. */
 export const MISSING_AUTHENTICATION_LABEL = 'missing_authentication'
-export const MUTATING_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+/** The shared RFC 9110 CRUD write-verb set (single-sourced in `core/http/crud-methods.ts`). */
+export { CRUD_MUTATION_METHODS as MUTATING_METHODS } from '../../core/http/crud-methods.ts'
 /**
  * C101 M3: RFC 9110 method semantics of an existing-entity mutation: replace / modify (`update`) or remove (`delete`).
  * A create or append (`POST`) is neither. Shared by this differential (which leaves them to the causal arm) and

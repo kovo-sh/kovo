@@ -25,6 +25,7 @@ import {
   parseDecodedQueryPlane,
   type DecodedParamPlaneParse,
 } from '../../core/http/decoded-param-plane.ts'
+import { RESERVED_PROTO_KEYS } from '../../core/js/proto-keys.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { KERNEL_JSON_WALK_MAX_DEPTH, KERNEL_JSON_WALK_MAX_NODES } from './bounded-json-walk.ts'
 
@@ -61,8 +62,6 @@ export type KeyCarrierBody =
   | { readonly kind: 'form'; readonly text: string }
   | { readonly kind: 'json'; readonly text: string }
 
-/** Keys a JS reader resolves through the prototype chain instead of an own map entry. */
-const PROTOTYPE_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype'])
 /** Past this many bracketed segments server decoders disagree (one folds the remainder into one literal segment). */
 const FORM_KEY_BRACKET_DEPTH = 4
 /** Characters that let a server read a JSON key as a path of its own (dotted / bracketed / pointer-escaped alias). */
@@ -77,7 +76,7 @@ const undecided = (gap: KeyPlaneGap): DecodedKeyAddressPlane => ({
 /** `name[s1]..[sn]` as its segments (a key with no bracket is one segment); `null`: not exactly that grammar. */
 function bracketSegments(key: string): readonly string[] | null {
   const bad = (s: string): boolean =>
-    s === '' || s.includes('[') || s.includes('.') || s.includes(' ') || PROTOTYPE_KEYS.has(s)
+    s === '' || s.includes('[') || s.includes('.') || s.includes(' ') || RESERVED_PROTO_KEYS.has(s)
   const open = key.indexOf('[')
   const name = open < 0 ? key : key.slice(0, open)
   // A dotted or spaced top-level name (`items.B.price`, bracketless too) is a path some servers expand or rename.
@@ -184,7 +183,7 @@ function jsonKeyPlane(text: string, query: readonly (readonly string[])[]): Deco
     if (new Set(entries.map(([k]) => k.toLowerCase())).size !== entries.length)
       return undecided('duplicate_key')
     for (const [key, child] of entries) {
-      if (PROTOTYPE_KEYS.has(key)) return undecided('unmodeled_envelope')
+      if (RESERVED_PROTO_KEYS.has(key)) return undecided('unmodeled_envelope')
       if (!isContainer(child)) {
         incidental.push(key.toLowerCase())
         continue

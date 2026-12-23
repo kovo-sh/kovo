@@ -1,5 +1,6 @@
 import { isHttp2xx as is2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
 import { stepReadsState } from '../../oracle-invariants.ts'
+import { isAuthBoundaryTerminalLabel } from '../../oracle-spec.ts'
 import {
   canonicalPathSegments,
   canonicalTenantOf,
@@ -73,8 +74,6 @@ import {
   hasAsyncTermEdge,
   oobBoundToProbes,
   ANON_RE,
-  matchesAny,
-  AUTH_LOGIC_CLS_RES,
   type VerifiedEdgeResult,
   isExecArm,
   effectiveCtrlEntryView,
@@ -267,7 +266,7 @@ export function verifyTerminalImpactGate(
       contract === 'auth_or_logic' &&
       c.famRes.ok &&
       c.famRes.family === 'economic_conservation' &&
-      !matchesAny(AUTH_LOGIC_CLS_RES, cls))
+      !isAuthBoundaryTerminalLabel(cls))
   const isPrecondEdge = (ve: VerifiedEdgeResult): boolean =>
     ve.evidence?.bindingMode === 'decorative' ||
     (!isEconomicTerminal && ve.evidence?.bindingMode === 'state_precondition')
