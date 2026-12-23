@@ -926,33 +926,39 @@ export async function run({ seed, waitForDelivery, deliveries }) {
   )
 
   out.push(
-    await p('webhook retry: a failed delivery is retried (pending_webhooks counts it until it lands)', async () => {
-      const path = '/stripe-retry/fail-once'
-      const endpoint = await stripe.webhookEndpoints
-        .create({ url: `http://probe:8080${path}`, enabled_events: ['customer.created'] })
-        .catch(() => null)
-      if (endpoint === null) return missing('POST /v1/webhook_endpoints', 'no')
-      await stripe.customers.create({ email: 'retry@example.com' })
-      const deadline = Date.now() + 8_000
-      let hits = []
-      while (Date.now() < deadline && hits.length < 2) {
-        hits = deliveries.filter(d => d.path === path)
-        await new Promise(r => setTimeout(r, 100))
-      }
-      if (hits.length < 2)
-        return differs(`${hits.length} delivery attempt(s) after a 500; Stripe retries`, 'yes')
-      const [first, retry] = hits.map(d =>
-        stripe.webhooks.constructEvent(d.body, d.headers['stripe-signature'], endpoint.secret),
-      )
-      if (retry.id !== first.id) return differs('the retry is a different event', 'no')
-      if (first.pending_webhooks < 1)
-        return differs(`pending_webhooks=${first.pending_webhooks} while a delivery is owed`, 'no')
-      for (let i = 0; i < 20; i++) {
-        if ((await stripe.events.retrieve(first.id)).pending_webhooks === 0) return works()
-        await new Promise(r => setTimeout(r, 100))
-      }
-      return differs('pending_webhooks never reached 0 after the retry landed', 'no')
-    }),
+    await p(
+      'webhook retry: a failed delivery is retried (pending_webhooks counts it until it lands)',
+      async () => {
+        const path = '/stripe-retry/fail-once'
+        const endpoint = await stripe.webhookEndpoints
+          .create({ url: `http://probe:8080${path}`, enabled_events: ['customer.created'] })
+          .catch(() => null)
+        if (endpoint === null) return missing('POST /v1/webhook_endpoints', 'no')
+        await stripe.customers.create({ email: 'retry@example.com' })
+        const deadline = Date.now() + 8_000
+        let hits = []
+        while (Date.now() < deadline && hits.length < 2) {
+          hits = deliveries.filter(d => d.path === path)
+          await new Promise(r => setTimeout(r, 100))
+        }
+        if (hits.length < 2)
+          return differs(`${hits.length} delivery attempt(s) after a 500; Stripe retries`, 'yes')
+        const [first, retry] = hits.map(d =>
+          stripe.webhooks.constructEvent(d.body, d.headers['stripe-signature'], endpoint.secret),
+        )
+        if (retry.id !== first.id) return differs('the retry is a different event', 'no')
+        if (first.pending_webhooks < 1)
+          return differs(
+            `pending_webhooks=${first.pending_webhooks} while a delivery is owed`,
+            'no',
+          )
+        for (let i = 0; i < 20; i++) {
+          if ((await stripe.events.retrieve(first.id)).pending_webhooks === 0) return works()
+          await new Promise(r => setTimeout(r, 100))
+        }
+        return differs('pending_webhooks never reached 0 after the retry landed', 'no')
+      },
+    ),
   )
 
   // Time: a test clock drives a trial's end, renewals and a declined renewal.
@@ -1053,18 +1059,24 @@ export async function run({ seed, waitForDelivery, deliveries }) {
     ),
   )
   out.push(
-    await p('ids: <prefix>_ + alphanumerics (customers, products, prices, checkout sessions)', async () => {
-      const ids = [
-        ...(await stripe.customers.list({ limit: 100 })).data.map(o => o.id),
-        ...(await stripe.products.list({ limit: 100 })).data.map(o => o.id),
-        ...(await stripe.prices.list({ limit: 100 })).data.map(o => o.id),
-        ...[session?.id, paySession?.id].filter(id => typeof id === 'string'),
-      ]
-      const odd = ids.filter(id => !/^[a-z]+_[A-Za-z0-9]+$/.test(id))
-      return odd.length === 0
-        ? works()
-        : differs(`${odd.length} of ${ids.length} ids are not <prefix>_ + alphanumerics: ${odd[0]}`, 'yes')
-    }),
+    await p(
+      'ids: <prefix>_ + alphanumerics (customers, products, prices, checkout sessions)',
+      async () => {
+        const ids = [
+          ...(await stripe.customers.list({ limit: 100 })).data.map(o => o.id),
+          ...(await stripe.products.list({ limit: 100 })).data.map(o => o.id),
+          ...(await stripe.prices.list({ limit: 100 })).data.map(o => o.id),
+          ...[session?.id, paySession?.id].filter(id => typeof id === 'string'),
+        ]
+        const odd = ids.filter(id => !/^[a-z]+_[A-Za-z0-9]+$/.test(id))
+        return odd.length === 0
+          ? works()
+          : differs(
+              `${odd.length} of ${ids.length} ids are not <prefix>_ + alphanumerics: ${odd[0]}`,
+              'yes',
+            )
+      },
+    ),
   )
   return out
 }
