@@ -19,12 +19,19 @@
  *     are stashed and STILL delivered to `labRunner.recoverOnStartup` when `AppRuntime.startupRecover()` runs.
  *  3. `Execution.start()` triggers `AppRuntime.startupRecover({ labRunner })` so web/server boot
  *     reaps crashed lab containers automatically.
+ *  4. Controlled worker-host exit (`process.exit`, never a raw signal) over an uncheckpointed `-wal`/`-shm` pair,
+ *     inside an open settlement transaction while a second run's worker round is still on the wire: the real
+ *     `AppRuntime.startupRecover()` + `LabRunner` over a stateful container-engine exec edge leaves 0 containers,
+ *     0 volumes, 0 live timers, `PRAGMA integrity_check = ok`, every already-confirmed finding (and none of the
+ *     aborted one), and the exact committed USD spend so an exhausted budget still refuses to run on.
  */
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { describe, test } from 'node:test'
 
 import { newProject, newRun, runCommand, type RunStatus } from '../src/domain.ts'
@@ -85,6 +92,160 @@ function stubBackend(): WorkerBackend {
       }
     },
   }
+}
+
+/**
+ * A stateful container engine at the Docker exec outer edge: `containers` / `volumes` map each object name to its
+ * `dev.kovo.run` label. Listings, label inspects and `rm` verbs act on that state, so whatever the real `LabRunner`
+ * fails to reap is still in the maps afterwards (networks and images: the crashed runs own none).
+ */
+function labeledContainerEngine(containers: Map<string, string>, volumes: Map<string, string>) {
+  const removals = new Map<string, number>()
+  const owned = (objects: Map<string, string>, filter: string): string =>
+    [...objects]
+      .filter(([, runId]) => filter === 'label=dev.kovo.lab=1' || filter === `label=dev.kovo.run=${runId}`)
+      .map(([name]) => name)
+      .join('\n')
+  const remove = (objects: Map<string, string>, names: readonly string[]): string => {
+    for (const name of names) {
+      objects.delete(name)
+      removals.set(name, (removals.get(name) ?? 0) + 1)
+    }
+    return ''
+  }
+  const exec = async (args: readonly string[]): Promise<string> => {
+    const filter = args[args.indexOf('--filter') + 1] ?? ''
+    const [verb, sub] = args
+    if (verb === 'ps') return owned(containers, filter)
+    // Container label inspect: `<run>\t<owner-pid>\t<pid-ns>\t<start-time>\t<created>`; the dead host owned none.
+    if (verb === 'inspect') return args.slice(3).map(name => `${containers.get(name) ?? ''}\t\t\t\t`).join('\n')
+    if (verb === 'container' && sub === 'rm') return remove(containers, args.slice(4))
+    if (verb === 'volume' && sub === 'ls') return owned(volumes, filter)
+    if (verb === 'volume' && sub === 'inspect') {
+      return args.slice(3).map(name => `${volumes.get(name) ?? ''}\t2020-01-01T00:00:00Z`).join('\n')
+    }
+    if (verb === 'volume' && sub === 'rm') return remove(volumes, args.slice(3))
+    return ''
+  }
+  return { exec, removals }
+}
+
+/** Live timers (`setTimeout` / `setInterval`) of this process. */
+const liveTimers = (): number => process.getActiveResourcesInfo().filter(r => r === 'Timeout').length
+
+const moduleUrl = (rel: string): string => new URL(rel, import.meta.url).href
+
+/**
+ * The crashed worker host (a real `node` child over the real `Store`): it opens `dir`, disables auto-checkpointing so
+ * every commit stays in `kovo.sqlite-wal`, then runs two `running` runs with two workers each. Each run's first worker
+ * settles a confirmed finding; run A has $0.40 of its $1 budget spent, run B its whole $1. Then two workers act
+ * concurrently: B's second worker has its round on the wire (never answered), and A's second worker opens its
+ * settlement transaction (a confirmed finding plus $0.70 of spend) and the host exits inside it (`process.exit`, no
+ * COMMIT, no `Store.close()`, no checkpoint). The handoff file names everything seeded.
+ */
+const CRASHED_WORKER_HOST = `
+import { randomUUID } from 'node:crypto'
+import { writeFileSync } from 'node:fs'
+const { Store } = await import(${JSON.stringify(moduleUrl('../src/server/store.ts'))})
+const { newProject, newRun, runCommand } = await import(${JSON.stringify(moduleUrl('../src/domain.ts'))})
+const [dir, handoffPath, origin] = process.argv.slice(1)
+const store = new Store(dir)
+store.client.exec('PRAGMA wal_autocheckpoint = 0')
+const project = store.createProject(newProject.parse({
+  requestId: randomUUID(), name: 'Crash WAL', environment: 'local-lab', seeds: [origin],
+}))
+const containers = []
+function startRun(goal) {
+  const { id } = store.createRun(newRun.parse({
+    requestId: randomUUID(), projectId: project.id, goal, sourceMode: 'public', capabilityTier: 2,
+    budgetUsd: 1, budgetRequests: 500,
+  }))
+  store.command(runCommand.parse({ requestId: randomUUID(), runId: id, action: 'discover', consent: true }))
+  const disc = store.run(id)
+  store.command(runCommand.parse({
+    requestId: randomUUID(), runId: id, action: 'scope', assetIds: disc.candidates.map(c => c.id),
+    expectedScopeRevision: disc.scopeRevision, consent: true, saveProject: false, capabilityTier: 2,
+  }))
+  store.updateRun(id, { status: 'running', phase: 'investigation' })
+  const run = store.run(id)
+  const asset = run.candidates[0]
+  const workers = ['settled', 'inflight'].map(role => {
+    const worker = store.makeWorker(run, 'investigation', asset, role + ' worker', 'Prove the write')
+    store.client.prepare("UPDATE assignments SET status = 'running', lease = ?, lease_expires_at = ? WHERE id = ?")
+      .run(randomUUID(), Date.now() + 30_000, worker.id)
+    const containerName = 'kovo-lab-' + role + '-' + id
+    store.recordLabContainer({ runId: id, assignmentId: worker.id, containerName, imageName: 'lab:1', status: 'running' })
+    containers.push({ runId: id, containerName })
+    return worker
+  })
+  return { runId: id, asset, workers }
+}
+function settle(r, worker, title, fingerprintHash) {
+  const findingId = randomUUID()
+  const run = store.run(r.runId)
+  const spec = store.createReplaySpec(run, worker, findingId, {
+    version: 1, kind: 'http_chain', origin, title, category: 'broken-access-control', cwe: 'CWE-639',
+    severity: 'high', severityRationale: 'Authorization boundary', impact: 'Cross-account data read',
+    remediation: 'Enforce ownership checks', recheckInstructions: 'Replay request chain',
+    assertionsJq: '.status == 200', spaCatchallControl: false,
+    steps: [{ id: 'probe-1', role: 'probe', description: 'Read target object',
+      request: { origin, method: 'GET', pathAndQuery: '/api/items/1', followRedirects: false } }],
+  }, [origin], {
+    verifiedInline: true,
+    lastVerificationDiff: {
+      verdict: 'confirmed', controlPassed: true,
+      assertionSummary: { observed: 'confirmed', expected: 'confirmed' },
+      stepStatuses: [{ id: 'probe-1', role: 'probe', status: 200, bodyLen: 16 }], retriesRemaining: 0,
+    },
+  })
+  store.upsertChainFinding(run, r.asset.id, {
+    id: findingId, origin, title, status: 'confirmed', severity: 'high', category: 'broken-access-control',
+    cwe: 'CWE-639', reason: 'Cross-tenant read replayed', remediation: 'Enforce ownership', evidenceIds: [],
+    scopeRevision: run.scopeRevision, verificationTier: 'runtime_confirmed', fingerprintHash,
+  }, spec.id, [origin])
+  return findingId
+}
+const a = startRun('Run A: budget headroom')
+const b = startRun('Run B: budget spent')
+const handoff = {
+  pid: process.pid,
+  runA: a.runId,
+  runB: b.runId,
+  workerIds: [...a.workers, ...b.workers].map(w => w.id),
+  containers,
+  settledA: settle(a, a.workers[0], 'Cross-tenant read A', 'fp-a-1'),
+  settledB: settle(b, b.workers[0], 'Cross-tenant read B', 'fp-b-1'),
+  abortedFindingId: '',
+}
+store.recordLlmSpend(a.runId, { usd: 0.4 })
+store.recordLlmSpend(b.runId, { usd: 1 })
+store.flushNow()
+const roundOnWire = Promise.withResolvers()
+const workerB = (async () => {
+  roundOnWire.resolve()
+  await new Promise(() => undefined)
+})()
+const workerA = (async () => {
+  await roundOnWire.promise
+  store.transaction(() => {
+    handoff.abortedFindingId = settle(a, a.workers[1], 'Cross-tenant write A', 'fp-a-2')
+    store.recordLlmSpend(a.runId, { usd: 0.7 })
+    writeFileSync(handoffPath, JSON.stringify(handoff))
+    process.exit(0)
+  }, { behavior: 'immediate' })
+})()
+await Promise.all([workerA, workerB])
+`
+
+interface CrashedHostHandoff {
+  pid: number
+  runA: string
+  runB: string
+  workerIds: string[]
+  containers: { runId: string; containerName: string }[]
+  settledA: string
+  settledB: string
+  abortedFindingId: string
 }
 
 interface SeededCrashRun {
@@ -447,5 +608,128 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
       'freshly seeded live run MUST NOT be paused by Execution.start()',
     )
     assert.ok(!statusAtRecovery.includes('paused'), 'the lab recovery never pauses the live run')
+  })
+})
+
+describe('Crash under an uncheckpointed WAL with a settlement mid-flight across concurrent workers', () => {
+  test('worker-host exit -> AppRuntime.startupRecover(): 0 leaks, intact WAL, confirmed findings kept, USD cutoff holds', async t => {
+    const dir = makeTempDir(t, 'kovo-crash-wal-')
+    const handoffPath = join(makeTempDir(t, 'kovo-crash-wal-handoff-'), 'handoff.json')
+
+    // 1. The worker host exits on its own (exit code 0, no signal) inside the open settlement transaction.
+    const host = spawnSync(process.execPath, ['--input-type=module', '-e', CRASHED_WORKER_HOST, dir, handoffPath, ORIGIN], {
+      encoding: 'utf8',
+    })
+    assert.equal(host.status, 0, host.stderr)
+    assert.equal(host.signal, null, 'a controlled exit, never a signal')
+    const seeded = JSON.parse(readFileSync(handoffPath, 'utf8')) as CrashedHostHandoff
+    assert.notEqual(seeded.abortedFindingId, '', 'the host died inside the settlement transaction')
+    const dbPath = join(dir, 'kovo.sqlite')
+    assert.ok(existsSync(`${dbPath}-shm`), 'the crash left the -shm index behind')
+    assert.ok(existsSync(`${dbPath}-wal`), 'the crash left the -wal behind')
+    assert.ok(
+      statSync(`${dbPath}-wal`).size > statSync(dbPath).size,
+      'every committed page is still uncheckpointed in the -wal',
+    )
+
+    // The container engine still holds every lab container of both runs, a container B's in-flight worker launched
+    // before its registry row landed, and one stack volume per container.
+    const containers = new Map(seeded.containers.map(c => [c.containerName, c.runId]))
+    containers.set(`kovo-lab-unrecorded-${seeded.runB}`, seeded.runB)
+    const volumes = new Map([...containers].map(([name, runId]) => [name.replace('kovo-lab-', 'kovo-vol-'), runId]))
+    const leakedBefore = { containers: [...containers.keys()], volumes: [...volumes.keys()] }
+    const engine = labeledContainerEngine(containers, volumes)
+    const labRunner = new LabRunner({ docker: engine.exec, stateDir: makeTempDir(t, 'kovo-crash-wal-lab-') })
+
+    // 2. Boot on the crashed directory and run the real startup recovery.
+    const timersBefore = liveTimers()
+    const runtime = new AppRuntime({ dataDir: dir, autoRecoverStore: false, maintenance: false, autoStartMaintenance: false })
+    t.after(async () => {
+      if (!runtime.isDisposed) await runtime.dispose()
+    })
+    const store = runtime.store
+    const recovery = await runtime.startupRecover({ labRunner })
+
+    // 0 WAL corruption: the replayed -wal yields a consistent database with no dangling references.
+    const integrity = store.client.prepare('PRAGMA integrity_check').all().map(r => (r as { integrity_check: string }).integrity_check)
+    assert.deepEqual(integrity, ['ok'])
+    assert.deepEqual(store.client.prepare('PRAGMA foreign_key_check').all(), [])
+
+    // 0 leaked containers or volumes: every recorded, unrecorded and stack object is reaped exactly once.
+    assert.equal(recovery.storeReport.pausedRuns, 2, 'both running runs are paused by recovery')
+    assert.deepEqual(
+      recovery.reclaimedContainers.map(c => c.containerName).sort(),
+      seeded.containers.map(c => c.containerName).sort(),
+      'every lab_containers row of the crashed host reaches the LabRunner',
+    )
+    assert.deepEqual([...containers.keys()], [], 'no lab container survives recovery')
+    assert.deepEqual([...volumes.keys()], [], 'no lab volume survives recovery')
+    for (const name of [...leakedBefore.containers, ...leakedBefore.volumes]) {
+      assert.equal(engine.removals.get(name), 1, `${name} is removed exactly once`)
+    }
+    for (const runId of [seeded.runA, seeded.runB]) {
+      assert.deepEqual(store.listLabContainers(runId), [], 'no lab_containers row outlives its container')
+    }
+
+    // 100% retention of already-confirmed findings; the aborted settlement left no trace.
+    for (const [runId, findingId] of [[seeded.runA, seeded.settledA], [seeded.runB, seeded.settledB]] as const) {
+      assert.equal(store.confirmedFindingCount(runId), 1)
+      assert.deepEqual(store.queryFindings(runId, { status: 'confirmed' }).map(f => f.id), [findingId])
+    }
+    const abortedRows = store.client
+      .prepare('SELECT count(*) AS c FROM findings WHERE id = ?')
+      .get(seeded.abortedFindingId) as { c: number }
+    assert.equal(Number(abortedRows.c), 0, 'the uncommitted settlement never surfaces as a finding')
+
+    // Workers are requeued and every run is live-consistent.
+    for (const workerId of seeded.workerIds) assert.equal(store.worker(workerId).status, 'queued')
+    for (const runId of [seeded.runA, seeded.runB]) {
+      const run = store.run(runId)
+      assert.equal(run.status, 'paused')
+      const violations = checkRunLiveness({
+        run,
+        assignments: store.workerList(runId),
+        chainSteps: store.listChainSteps(runId, run.goalRevision),
+        boardMembers: store.listBoardMembers(runId),
+        approvalRequests: store.listApprovalRequests(runId),
+        approvalLeases: store.listApprovalLeases(runId),
+      })
+      assert.deepEqual(violations, [], `recovered run ${runId} has 0 liveness violations`)
+    }
+
+    // Strict USD budget: only committed spend counts, and the run whose bill reached its budget at the crash may
+    // not run on after recovery; the run with headroom resumes.
+    assert.equal(store.run(seeded.runA).spentUsd, 0.4, 'the aborted settlement spend is not billed')
+    assert.equal(store.run(seeded.runB).spentUsd, 1)
+    for (const runId of [seeded.runA, seeded.runB]) {
+      store.command(runCommand.parse({ requestId: randomUUID(), runId, action: 'resume' }))
+    }
+    assert.equal(store.checkBudgetExceeded(seeded.runA), false)
+    assert.equal(store.run(seeded.runA).status, 'running')
+    assert.equal(store.checkBudgetExceeded(seeded.runB), true)
+    assert.equal(store.run(seeded.runB).status, 'budget_paused', 'the exhausted run is cut off at its USD budget')
+    assert.throws(
+      () => store.command(runCommand.parse({ requestId: randomUUID(), runId: seeded.runB, action: 'resume' })),
+      /Raise the run budget/,
+    )
+
+    // 0 active timers once the runtime is disposed; the WAL is checkpointed and the database still verifies.
+    await runtime.dispose()
+    assert.equal(liveTimers(), timersBefore, 'recovery left no live timer behind')
+    assert.equal(existsSync(`${dbPath}-wal`), false, 'the clean close checkpointed and removed the -wal')
+    const reopened = new DatabaseSync(dbPath, { readOnly: true })
+    try {
+      assert.deepEqual(
+        reopened.prepare('PRAGMA integrity_check').all().map(r => (r as { integrity_check: string }).integrity_check),
+        ['ok'],
+      )
+      const confirmedIds = reopened
+        .prepare("SELECT id FROM findings WHERE status = 'confirmed' ORDER BY id")
+        .all()
+        .map(r => (r as { id: string }).id)
+      assert.deepEqual(confirmedIds, [seeded.settledA, seeded.settledB].sort())
+    } finally {
+      reopened.close()
+    }
   })
 })
