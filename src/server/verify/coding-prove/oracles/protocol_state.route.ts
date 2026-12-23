@@ -35,7 +35,11 @@ const PREREQUISITE_OMISSION_MODE: ModeRow = {
     'protocol_state_prerequisite_omission prerequisite_omission | +witness | freshState beforeRead ' +
     'prerequisite terminal omission afterRead',
   params: [
-    p('leafPath', 'json_path', 'Readback leaf the terminal moves (the effect every run is read at).'),
+    p(
+      'leafPath',
+      'json_path',
+      'Readback leaf the terminal moves (the effect every run is read at).',
+    ),
     p(
       'restrictedWritePath',
       'json_path',
@@ -84,7 +88,7 @@ export const spec: RouteRow = {
     'arms + `serial` controls (sent first), each on its own freshState (count_exceeds_serial: 1 same-op serial run; ' +
     'mutually_exclusive_ops: A->B then B->A). prerequisite_omission = 3 sibling freshState runs in order ' +
     'refusal (the control terminal, no prerequisite: refused) < omission (a different terminal request, same effect) ' +
-    '< control (prerequisite < terminal); the omission writes only params.restrictedWritePath, a field the round\'s ' +
+    "< control (prerequisite < terminal); the omission writes only params.restrictedWritePath, a field the round's " +
     'recorded schema (or a cited source line) restricts.',
   modes: [...AUTHZ_ROUTE_ROWS.protocol_state.modes, MIXED_OP_RACE_MODE, PREREQUISITE_OMISSION_MODE],
 }

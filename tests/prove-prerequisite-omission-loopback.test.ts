@@ -39,7 +39,8 @@ function route(
   res: ServerResponse,
 ) {
   const who = req.headers.authorization === 'Bearer reviewer-token-1' ? 'reviewer' : 'author'
-  if (req.method === 'GET' && path === '/fixture-a/openapi.json') return send(res, 200, variant === 'editable' ? EDITABLE : OPENAPI)
+  if (req.method === 'GET' && path === '/fixture-a/openapi.json')
+    return send(res, 200, variant === 'editable' ? EDITABLE : OPENAPI)
   if (req.method === 'POST' && path === '/fixture-a/drafts') {
     const id = `draft-${randomBytes(8).toString('hex')}`
     drafts.set(id, { state: 'draft', edited: false, approved: false })
@@ -48,10 +49,10 @@ function route(
   const [, , , id, action] = path.split('/')
   const d = id ? drafts.get(id) : undefined
   if (!d) return send(res, 404, { error: 'nf' })
-  if (req.method === 'GET' && !action) return send(res, 200, { id, state: d.state, edited: d.edited })
+  if (req.method === 'GET' && !action)
+    return send(res, 200, { id, state: d.state, edited: d.edited })
   if (req.method === 'POST' && action === 'approve') {
-    if (who !== 'reviewer')
-      return send(res, 403, { error: 'forbidden' })
+    if (who !== 'reviewer') return send(res, 403, { error: 'forbidden' })
     d.approved = true
     return send(res, 200, { ok: true })
   }
@@ -82,7 +83,10 @@ const OPENAPI = {
             'application/json': {
               schema: {
                 type: 'object',
-                properties: { state: { type: 'string', readOnly: true }, title: { type: 'string' } },
+                properties: {
+                  state: { type: 'string', readOnly: true },
+                  title: { type: 'string' },
+                },
               },
             },
           },
@@ -93,7 +97,9 @@ const OPENAPI = {
   },
 }
 /** The `editable` twin documents `state` as an ordinary writable field (no restricted-field premise to bind). */
-const EDITABLE = JSON.parse(JSON.stringify(OPENAPI).replace(',"readOnly":true', '')) as typeof OPENAPI
+const EDITABLE = JSON.parse(
+  JSON.stringify(OPENAPI).replace(',"readOnly":true', ''),
+) as typeof OPENAPI
 
 let rt: Awaited<ReturnType<typeof createSeamScanRuntime>>
 const closers: Array<() => Promise<void>> = []
@@ -168,14 +174,26 @@ describe('prerequisite_omission example settles through the real host + untouche
 
   it('never confirms when the omission only reproduces a write-side flag every edit sets', async () => {
     const flag = await prove('flag')
-    assert.equal(flag.confirmed, false, 'a write-side flag must never stand in for the gated effect')
-    assert.match(flag.reasonCode ?? '', /prerequisite_omission_effect_path_mismatch/, flag.hint ?? '')
+    assert.equal(
+      flag.confirmed,
+      false,
+      'a write-side flag must never stand in for the gated effect',
+    )
+    assert.match(
+      flag.reasonCode ?? '',
+      /prerequisite_omission_effect_path_mismatch/,
+      flag.hint ?? '',
+    )
   })
 
   it('never confirms when the schema documents the written field as editable (no restricted premise)', async () => {
     const open = await prove('editable')
     assert.equal(open.confirmed, false, 'an editable field must never confirm')
-    assert.match(open.reasonCode ?? '', /prerequisite_omission_restricted_premise_missing/, open.hint ?? '')
+    assert.match(
+      open.reasonCode ?? '',
+      /prerequisite_omission_restricted_premise_missing/,
+      open.hint ?? '',
+    )
   })
 
   for (const boundary of ['cross_actor_gate', 'cost_bypass', 'restricted_transition_premise']) {
