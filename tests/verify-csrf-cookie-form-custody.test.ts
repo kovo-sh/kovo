@@ -154,7 +154,7 @@ describe('lossless wire body', () => {
         ['t', 'a'],
         ['t', 'b'],
       ],
-      folded: { t: ['a', 'b'] },
+      folded: Object.assign(Object.create(null), { t: ['a', 'b'] }),
     })
     assert.deepEqual(requestBodyViewOf(body('text/plain')), { kind: 'opaque' })
   })

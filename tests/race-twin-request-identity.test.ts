@@ -14,6 +14,7 @@ import {
 } from '../src/server/verify/inline/non-authz-dispatch.ts'
 import type { RaceStateCustody } from '../src/server/verify/inline/non-authz-custody-observations.ts'
 import {
+  decodeFormBody,
   raceArmRequestIdentity,
   raceReadbackTargetIdentity,
 } from '../src/server/verify/inline/race-twin-request-identity.ts'
@@ -332,5 +333,44 @@ describe('serial_twin_race readbacks bind to their own batch resource', () => {
     )
     assert.equal(crossed.confirmed, false)
     assert.equal(crossed.reasonCode, 'serial_twin_race_missing_state_readback')
+  })
+})
+
+describe('form keys named like Object.prototype members', () => {
+  const FORM = 'application/x-www-form-urlencoded'
+
+  it('decodeFormBody keeps them as own fields and folds repeats in order', () => {
+    const form = decodeFormBody('__proto__=p1&constructor=c&toString=t&__proto__=p2&n=1')
+    assert.equal(Object.getPrototypeOf(form), null)
+    assert.deepEqual(Object.entries(form), [
+      ['__proto__', ['p1', 'p2']],
+      ['constructor', 'c'],
+      ['toString', 't'],
+      ['n', '1'],
+    ])
+    const plain = decodeFormBody('n=1')
+    for (const k of ['__proto__', 'constructor', 'toString']) assert.equal(plain[k], undefined)
+  })
+
+  it('binds them into the arm request identity', () => {
+    const t = raceTranscriptRecorder('run-proto-keys')
+    const identity = (body: string) => {
+      const arm = record(t, 'POST', { path: '/act', contentType: FORM, body }, 200, {}, 1, 1)
+      return raceReadbackTargetIdentity(t, arm.exchangeId, null)
+    }
+    for (const key of ['__proto__', 'constructor', 'toString']) {
+      assert.notEqual(identity(`op=redeem&${key}=x`), identity('op=redeem'), key)
+      assert.equal(identity(`op=redeem&${key}=x`), identity(`op=redeem&${key}=x`), key)
+    }
+  })
+
+  it('a `constructor` / `toString` field sent only by one batch splits the twins', () => {
+    const act = (body: string) => (): Req => ({ path: '/act', contentType: FORM, body })
+    for (const key of ['constructor', 'toString']) {
+      const split = race(act(`op=redeem&${key}=x`), act('op=redeem'))
+      assert.equal(split.reasonCode, 'serial_twin_race_twin_request_mismatch', key)
+      const same = race(act(`op=redeem&${key}=A`), act(`op=redeem&${key}=B`))
+      assert.equal(same.confirmed, true, `${key}: ${same.reason}`)
+    }
   })
 })
