@@ -1,6 +1,6 @@
 /**
  * Proof-script API contract (`CODING_SWARM_PROOF_API_PREAMBLE`), shared by every coding-swarm challenger
- * (`swarm-floor.ts` `codingSwarmProofApiPreamble` appends the engine's verdict channel).
+ * (every session head embeds it verbatim: `swarm-prompt-doctrine.ts`).
  *
  * The engine-neutral, run-constant Script API core (byte-identical across runs, sessions and engines: KV-cache prefix
  * stable): only the rules the generated SDK cannot express, the manifest-rendered member and mint lists, and ONE

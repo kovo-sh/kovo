@@ -197,6 +197,11 @@ export interface ProofScriptOutcome {
   readonly escalation?: ProofConfirmEscalation
   /** Rejection of a settled round only: structured host facts serialized on stdout as `ProveRejectionDiff` v1. */
   readonly rejectionFacts?: ProveRejectionFactsWire
+  /**
+   * Rejection of an unconfirmed universal (flagless `kovo.prove`) set only: every NON-first candidate's own rejection
+   * facts in menu order (the first candidate's are `rejectionFacts`); absent: a declared oracle or a single candidate.
+   */
+  readonly candidateRejects?: readonly ProveCandidateRejectWire[]
   /** Rejection of a settled round only: the script position the verdict's code frame points at. */
   readonly unsatDiagnostic?: ProveUnsatDiagnosticWire
   /** Rejection of a settled round only: the rejecting round's host-recorded exchanges (the verdict's `timeline:`). */
@@ -246,6 +251,14 @@ export interface ProveRejectionFactsWire {
   readonly truncation:
     | { readonly truncated: false }
     | { readonly truncated: true; readonly ceiling: string; readonly bytes: number }
+}
+
+/** One rejected candidate of a universal set: its oracle, reason, stage and its own structured rejection facts. */
+export interface ProveCandidateRejectWire {
+  readonly oracle: string
+  readonly reasonCode: string
+  readonly failedStage: string | null
+  readonly facts: ProveRejectionFactsWire
 }
 
 /**

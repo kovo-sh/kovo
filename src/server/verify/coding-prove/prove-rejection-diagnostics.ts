@@ -9,7 +9,7 @@
  *   - `console` (both rounds, mint-scrubbed by the console buffer), `errorLine`, the `timeline` of the rejecting round
  *     and its script position (`unsatDiagnostic.span`, the verdict's code frame);
  *   - `rejectionFacts`: the typed witness / contract gaps / wire facts the verdict's `kernel:` / `why:` / `fix:` lines
- *     render (`kovo-run-prove-text.ts`);
+ *     render (`kovo-run-prove-text.ts`); `candidateRejects`: the same facts of every non-first universal candidate;
  *   - host fact lines appended to `hint`: the bounded secret-free `wire:` diff, `detail:` lines and the round's host
  *     notes (`<label>: <detail>`, the explore notes format).
  * Every hint line is clipped to the console line budget (`PROVE_SCRIPT_IO_BUDGETS.consoleLineBytes`, clips counted).
@@ -20,6 +20,7 @@ import type {
   ProofScriptLiteralIdLint,
   ProofScriptOutcome,
   ProofScriptRoundDiff,
+  ProveCandidateRejectWire,
   RuntimeResponseBinaryCustody,
   RuntimeResponseHeaderCustody,
   RuntimeWireRequestAttestation,
@@ -472,6 +473,45 @@ const tagsOf = (c: ContractChecklist, role: string): readonly string[] =>
 const noteLineOf = (n: ProveScriptNote): string =>
   n.detail === undefined ? n.label : `${n.label}: ${n.detail}`
 
+/** A candidate's facts carry no registry contract slots: its own oracle's mode was never resolved for this round. */
+const NO_CONTRACT_SLOTS = {
+  unresolvedModes: null,
+  roles: [],
+  mints: [],
+  params: [],
+  anonControlRecorded: null,
+  chronology: null,
+} as const
+
+/**
+ * Every NON-first candidate of an unconfirmed universal set (the first one's facts are the verdict's own
+ * `rejectionFacts`), projected through the same scrub / `redact()` / clip boundary as those facts (`rejectionFactsOf`).
+ */
+function candidateRejectsOf(
+  r: RejectedRoundResult,
+  rejecting: RejectedRoundRecord,
+  onCounter: ((name: string) => void) | undefined,
+): ProveCandidateRejectWire[] {
+  if (r.witness?.kind !== 'unconfirmed') return []
+  return r.witness.rejects.slice(1).map(c => {
+    const facts = rejectionFactsOf({
+      result: c,
+      rejecting,
+      contract: NO_CONTRACT_SLOTS,
+      stateDelta: null,
+      visibility: null,
+      onCounter: undefined, // the witness-kind counter tallies verdicts, never their sibling candidates
+    })
+    if (facts.truncation.truncated) onCounter?.('coding_prove.rejection_facts_clipped')
+    return {
+      oracle: c.oracle,
+      reasonCode: c.reasonCode,
+      failedStage: c.failedStage ?? null,
+      facts,
+    }
+  })
+}
+
 /**
  * The rejected `ProofScriptOutcome`: the settlement's own `hint` plus the clipped host fact lines (`wire:` diff,
  * `detail:` lines, host notes), the structured fields, the typed `rejectionFacts` and the rejection's script position.
@@ -508,6 +548,7 @@ export function rejectedProofOutcome(ctx: RejectedProofRunContext): ProofScriptO
         : null,
     onCounter: ctx.onCounter,
   })
+  const candidateRejects = candidateRejectsOf(r, rejecting, ctx.onCounter)
   const wireText = renderProveWireDiff(wire, sanitizer)
   const hostLines = [
     ...(wireText ? [`wire: ${wireText}`] : []),
@@ -549,6 +590,7 @@ export function rejectedProofOutcome(ctx: RejectedProofRunContext): ProofScriptO
     },
     ...(r.errorLine !== undefined ? { errorLine: r.errorLine } : {}),
     rejectionFacts,
+    ...(candidateRejects.length > 0 ? { candidateRejects } : {}),
     unsatDiagnostic: { span },
     ...(r.autoMatrixSweep ? { autoMatrixSweep: r.autoMatrixSweep } : {}),
   }

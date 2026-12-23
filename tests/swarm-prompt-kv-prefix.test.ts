@@ -102,8 +102,8 @@ describe('worker system prompt: run-invariant static head first, per-run facts l
       assert.equal(shared.includes(fact), false, fact)
   })
 
-  test('per-run facts close the prompt; the verdict channel is always kovo-run (no brief fallback)', () => {
-    assert.ok(a.indexOf('Target: ') > a.indexOf('Verdict channel (the kovo-run host builtin'))
+  test('per-run facts close the prompt, after the Script API core (no brief fallback)', () => {
+    assert.ok(a.indexOf('Target: ') > a.indexOf(CODING_SWARM_PROOF_API_PREAMBLE))
     assert.match(
       a,
       new RegExp(

@@ -111,7 +111,7 @@ import {
   renderRootWorkerBrief,
 } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import { ROOT_SESSION_TOOLS, sessionTools } from '../src/server/engine/coding-swarm/root-session.ts'
-import { codingSwarmProofApiPreamble } from '../src/server/engine/coding-swarm/swarm-floor.ts'
+import { CODING_SWARM_PROOF_API_PREAMBLE } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import {
   buildWorkerSystemPrompt,
   NON_DESTRUCTIVE_SAFETY_RULES,
@@ -225,7 +225,7 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
     const hasSection = (section: string) => head.includes(section)
     // Every session, audit included, runs the full Script API (FCJ-DISPATCH-3: no audit egress block).
     assert.equal(head.includes('kovo-run calls are refused'), false, kind)
-    assert.equal(hasSection(codingSwarmProofApiPreamble('bash')), true, kind)
+    assert.equal(hasSection(CODING_SWARM_PROOF_API_PREAMBLE), true, kind)
     // The probe-first workflow line is a verify worker's; the Root fans leased areas out to workers instead.
     assert.equal(hasSection(WORKER_WORKFLOW_LINE), kind === 'child_verify', kind)
     // Capability facts are typed Tier-2 run facts: no premise-gap / peer-tier pivot prose rides any static head.
