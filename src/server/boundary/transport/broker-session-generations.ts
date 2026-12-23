@@ -133,19 +133,19 @@ type JarGenerationLiveness =
   | { readonly kind: 'healed'; readonly healedAt: number }
 
 /** How {@link SessionEndTripwire.classify} reads one persona exchange (module doc). */
-export type JarGenerationVerdict =
+export type JarGenerationStanding =
   | { readonly kind: 'live' }
   | { readonly kind: 'dead_jar' }
   | { readonly kind: 'superseded_jar' }
 
 /** One persona exchange through the tripwire: its jar generation's verdict, or `tripped` when its response ended it. */
-export type SessionEndObservation = JarGenerationVerdict | { readonly kind: 'tripped' }
+export type SessionEndObservation = JarGenerationStanding | { readonly kind: 'tripped' }
 
 export const SESSION_END_TRIPPED: SessionEndObservation = Object.freeze({ kind: 'tripped' })
 
-const LIVE_JAR: JarGenerationVerdict = Object.freeze({ kind: 'live' })
-const DEAD_JAR: JarGenerationVerdict = Object.freeze({ kind: 'dead_jar' })
-const SUPERSEDED_JAR: JarGenerationVerdict = Object.freeze({ kind: 'superseded_jar' })
+const LIVE_JAR: JarGenerationStanding = Object.freeze({ kind: 'live' })
+const DEAD_JAR: JarGenerationStanding = Object.freeze({ kind: 'dead_jar' })
+const SUPERSEDED_JAR: JarGenerationStanding = Object.freeze({ kind: 'superseded_jar' })
 
 interface RunSessionEnds {
   readonly routes: AuthCustodyRoute[]
@@ -182,7 +182,7 @@ export class SessionEndTripwire {
   }
 
   /** The jar generation a persona exchange sent at `startedAt` rode. */
-  classify(runKey: string, personaKey: string, startedAt: number): JarGenerationVerdict {
+  classify(runKey: string, personaKey: string, startedAt: number): JarGenerationStanding {
     const jar = this.runs.get(runKey)?.jars.get(personaKey)
     if (jar === undefined) return LIVE_JAR
     if (jar.kind === 'dead') return DEAD_JAR
