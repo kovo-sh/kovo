@@ -24,7 +24,12 @@ import {
 } from './transition-value.ts'
 import { dischargeNegControl, mintPrgAcceptance } from './neg-control.ts'
 import { judgeLinkedExistence } from './linked-existence.ts'
-import { judgeRehomeMove, rehomeAfterShown } from './rehome-collection-value.ts'
+import {
+  judgeRehomeMove,
+  mayServe,
+  rehomeAfterShown,
+  type AfterSight,
+} from './rehome-collection-value.ts'
 import { calibrationCustodyMiss } from './calibrated-submitter-custody.ts'
 import { codecDocumentOf, domTextRead, ownerRead } from './sealed-owner-read.ts'
 import {
@@ -306,6 +311,8 @@ const SAME_READ = need({ kind: 'same', a: 'read', b: 'readback', axis: ROUND_REQ
  * (a5a9) dependent `existence` reads a credited `404` on the readback's exact request (`ROUND_REQUEST`: another
  * principal's `404` is a denial, never an absence); (a5a9) a `rehome` reads its move's after state
  * (`rehomeAfterShown`: the prober's container at `containerPath`, the owner denied, a listing without the entity).
+ * (a5a9 r2, `c60-b745401dd0`) each reader's window opens at its own old-value read: a listing at `listingBefore`, a
+ * seizure's prober read also at `proberBefore` (an entity re-read never reads either).
  */
 function afterServedBeforeProbe(
   p: FactEvidenceProjection,
@@ -314,82 +321,81 @@ function afterServedBeforeProbe(
   after: SmallDomainOwnerRead,
   judged: EntityBindResult,
 ): boolean {
-  const early = earlyAfterRead(p, e, after, judged)
-  if (early === null) return false
   const anchor = e.stability.kind === 're_read' ? e.stability.arm : e.ownerBefore
-  return p.facts.some(fact => {
-    const arm = p.arm(fact)
-    if (arm === null || arm === probe) return false
-    const arms = {
-      read: fact.exchangeId,
-      probe: probe.fact.exchangeId,
-      anchor: anchor.fact.exchangeId,
-    }
-    const at = { arms, groups: {} }
-    // Served wholly before the probe, and not before the owner's last old-value read (that read proves it reverted).
-    if (!evaluateObligationTree(SERVED_EARLY, p.view, at).ok) return false
-    if (evaluateObligationTree(SERVED_PRIOR, p.view, at).ok) return false
-    return early(arm)
-  })
+  const sights = earlyAfterRead(p, e, after, judged, anchor)
+  if (sights === null) return false
+  return sights.some(({ since, shows }) =>
+    p.facts.some(fact => {
+      const arm = p.arm(fact)
+      if (arm === null || arm === probe) return false
+      const arms = {
+        read: fact.exchangeId,
+        probe: probe.fact.exchangeId,
+        anchor: since.fact.exchangeId,
+      }
+      const at = { arms, groups: {} }
+      // Served wholly before the probe, and not before the sight's last old-value read (that read proves it reverted).
+      if (!evaluateObligationTree(SERVED_EARLY, p.view, at).ok) return false
+      if (evaluateObligationTree(SERVED_PRIOR, p.view, at).ok) return false
+      return shows(arm)
+    }),
+  )
 }
 
-type EarlyAfterRead = (arm: CustodyArm) => boolean
-
-/** The target's after-state reader for `afterServedBeforeProbe` (`null`: no after state this veto reads). */
+/**
+ * The target's after-state readers for `afterServedBeforeProbe` (`null`: no after state this veto reads); every one
+ * but a rehome's own (`rehomeAfterShown`: a listing or prober read opens at its own before read) opens at `anchor`.
+ */
 function earlyAfterRead(
   p: FactEvidenceProjection,
   e: SmallDomainTransitionEffect,
   after: SmallDomainOwnerRead,
   judged: EntityBindResult,
-): EarlyAfterRead | null {
+  anchor: CustodyArm,
+): readonly AfterSight[] | null {
   const t = e.target
+  const at = (shows: AfterSight['shows']): readonly AfterSight[] => [{ since: anchor, shows }]
   switch (t.kind) {
     case 'field': {
       if (!judged.ok || after.kind !== 'served') return null
       const flipped = readCodecPath(after.document, t.fieldPath)
       if (!flipped.ok) return null
       const { binding } = judged
-      return arm => {
+      return at(arm => {
         const read = ownerRead(p, arm)
         if (read.kind !== 'served' || !entityBoundAt(binding, read.document).ok) return false
         const leaf = readCodecPath(read.document, t.fieldPath)
         return leaf.ok && sameLeaf(leaf.leaf, flipped.leaf)
-      }
+      })
     }
     case 'html_dom_text': {
       const flipped = domTextRead(p, e.ownerAfter, t.id)
       // Fail closed: an unreadable after text vetoes every early read (the value layer never confirms one).
-      if (flipped.kind !== 'served' || flipped.reading.kind !== 'text') return () => true
+      if (flipped.kind !== 'served' || flipped.reading.kind !== 'text') return at(() => true)
       const text = flipped.reading.value
       const page = e.ownerAfter.fact.pathAndQuery
-      return arm => {
+      return at(arm => {
         if (!mayAliasPage(page, arm.fact.pathAndQuery)) return false
         const read = domTextRead(p, arm, t.id)
         if (read.kind === 'served' && read.reading.kind === 'text')
           return read.reading.value === text
         // a5a9: a page that may be served there with no decidable reading (truncated, duplicate id) may show it.
         return !(read.kind === 'served' && read.reading.kind === 'absent') && mayServe(p, arm)
-      }
+      })
     }
     case 'existence':
       // a5a9: a dependent child's absence is the same credited `404` on the readback's exact request.
       if (after.kind !== 'absent') return null
-      return arm => {
+      return at(arm => {
         const arms = { read: arm.fact.exchangeId, readback: e.ownerAfter.fact.exchangeId }
         if (!evaluateObligationTree(SAME_READ, p.view, { arms, groups: {} }).ok) return false
         return ownerRead(p, arm).kind === 'absent'
-      }
+      })
     case 'rehome':
-      return rehomeAfterShown(p, e, t.move)
+      return rehomeAfterShown(p, e, t.move, anchor)
     default:
       return assertNeverTarget(t)
   }
-}
-
-/** Veto polarity: the arm's outcome may be a served page (any `ok`, an unsealed or ambiguous one included). */
-function mayServe(p: FactEvidenceProjection, arm: CustodyArm): boolean {
-  const o = foldSealedOutcome(p.view, arm.ref)
-  return outcomeAdmits(o, 'ok', 'veto') && !(o.kind === 'ok' && o.payload === 'empty')
 }
 
 /** A base path percent-decoded once with a trailing slash folded (`null`: a malformed escape). */
