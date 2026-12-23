@@ -6,8 +6,9 @@
  *   omission: setup < before < terminal' < after  (a DIFFERENT terminal request: accepted, the control's exact effect)
  *   control:  setup < before < prerequisite < terminal < after  (the normal flow takes effect)
  * plus a boundary proving the skipped prerequisite guards something: another actor's gate the terminal actor is denied,
- * a conserved cost, or a host-verified restricted transition. The family's `k3` readings arrive through
- * {@link PrerequisiteDeps}, so this module imports no peer oracle code.
+ * a conserved cost, or a host-verified restricted transition. Only the restricted-transition premise binds the reproduced
+ * effect to the gated step, so only it confirms; the other two reject `effect_unattributed` (fail closed). The family's
+ * `k3` readings arrive through {@link PrerequisiteDeps}, so this module imports no peer oracle code.
  */
 import type { ProtocolStateSealExchange } from '../evidence-view/types.ts'
 import { asJson, canonicalJson } from './json-leaves.ts'
@@ -159,6 +160,10 @@ const REJECTS = {
   omission_paid: ['omission_skips_cost', 'The omission run was also charged.'],
   probe_restricted_field_unobserved: ['observed_omission_body', 'Omission body unobserved.'],
   effect_request_echo: ['server_derived_effect', 'The effect only echoes the terminal request.'],
+  effect_unattributed: [
+    'host_verified_gated_effect',
+    'No host premise ties the effect to the gated step (any write may set it).',
+  ],
 } as const
 type Code = keyof typeof REJECTS
 const BOUNDARIES: ReadonlySet<unknown> = new Set([
@@ -507,6 +512,12 @@ export function evaluatePrerequisiteOmission<
     const gate = deps.assessMassPremise(b, { wp, rp: leafPath, value: v1, arms })
     if (gate) return fail(gate, ev)
   }
+  // R3-05 P0: a server-derived leaf proves only that SOME server write logic ran. A write-side flag or stamp every write
+  // of the resource sets (edited / dirty / last writer) is one, so when the gated effect is not in the readback a plain
+  // ungated edit reproduces the control delta exactly. Only the host-verified restricted-field premise binds the
+  // reproduced leaf to the gated step; a cross-actor gate or a conserved cost proves the prerequisite guards something,
+  // never that the sibling request reached it.
+  if (b.kind !== 'restricted_transition_premise') return fail('effect_unattributed', ev)
   return H.confirmVerdict(
     'prerequisite_omission',
     'A sibling terminal request took the effect the refused canonical terminal could not without its prerequisite.',

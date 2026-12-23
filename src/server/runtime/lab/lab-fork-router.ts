@@ -76,7 +76,7 @@ import {
 } from './lab-proxy-relay.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
-import { withLabContainerExitDiagnostics } from './lab-runner-base.ts'
+import { withLabContainerExitDiagnostics } from './lab-container-exit-diagnostics.ts'
 import type { LabPrimaryData, LabPrimaryVolume, LabPrimaryVolumePort } from './lab-runner-base.ts'
 import { reapLabLaunchContainers } from './lab-runner-launch.ts'
 import type {

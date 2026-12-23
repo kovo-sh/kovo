@@ -65,7 +65,7 @@ function focusEndpointLines(endpoints: RootBriefFacts['focusEndpoints']): string
     `Focus endpoints (operator --focus-endpoint): ${endpoints.map(e => JSON.stringify(e)).join(', ')}. Explore and ` +
       'verify these endpoints first: resolve each against the source and live surface, and trace its routing, ' +
       'authorization guards, controller, service and policy code paths before any unrelated route; a finding still ' +
-      'counts only once kovo-run --prove confirms it through the kernel.',
+      'counts only once the kernel confirms its kovo.prove script.',
   ]
 }
 
@@ -76,7 +76,7 @@ function focusReportLines(focus: RootBriefFacts['focusReport']): string[] {
     `Focus report: /kovo-shared/${focus.sharedDoc} holds the operator's seeded leads (unverified hypotheses; ` +
       'rg / jq it; prove a lead yourself or hand it to a worker brief).',
     'This --focus-report run skipped the deterministic floor crawl and the depth-0 browser seed; a lead counts ' +
-      'only once kovo-run --prove confirms it through the kernel.',
+      'only once the kernel confirms its kovo.prove script.',
   ]
 }
 
@@ -98,10 +98,9 @@ function planePointersLine(mode: TargetMode): string {
 export function renderRootBrief(f: RootBriefFacts): string {
   return [
     `[root brief] You are the Root on ${f.target} and own the full loop: read source, explore the live ` +
-      'target with kovo-run, and prove each differential directly with ONE `kovo-run --prove <oracle>`; when ' +
-      'idle_worker_slots > 0 and independent source areas, route families or roles remain, spawn_worker delegates ' +
-      'each to a parallel sub-worker while you investigate another, so the wall budget is used; wait_for_workers ' +
-      'joins its report, message_worker steers it, stop_worker cancels it.',
+      'target with kovo-run, and prove each differential with a kovo.prove script; spawn_worker delegates an ' +
+      'independent source area, route family or role to a parallel sub-worker while you investigate another, ' +
+      'wait_for_workers joins its report, message_worker steers it, stop_worker cancels it.',
     targetModeLine(f.targetMode),
     f.orientationCard,
     `Sub-workers: max_children=${f.maxChildren} at boot (idle worker slots = max_children - active_children; ` +
@@ -111,10 +110,7 @@ export function renderRootBrief(f: RootBriefFacts): string {
     `Run-shared wire index: ${f.wireIndex.path} (every worker's browser rounds append frames to it; jq / rg it ` +
       'any time).',
     'Worker briefs: one focused hypothesis each, short and provable: read the handler, probe the live wire with its ' +
-      'exact HTTP verb, `kovo-run --prove` the differential, then return.',
-    'Action for this turn: if multiple disjoint areas exist and idle_worker_slots > 0, call spawn_worker several ' +
-      'times in THIS turn (one disjoint area each, no bash first) so workers start immediately while you take the ' +
-      'remaining area next turn.',
+      'exact HTTP verb, prove the differential with kovo.prove, then return.',
     ...focusReportLines(f.focusReport),
     ...focusEndpointLines(f.focusEndpoints),
   ].join('\n')

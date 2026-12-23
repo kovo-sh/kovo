@@ -22,6 +22,7 @@ export const vendor = {
   // API host names the app's SDK calls: with `use: 'fake'` the lab routes them to this fake over HTTPS (transparent
   // mode); with `use: 'test'` the egress gate lets them out to the real vendor.
   hosts: ['api.github.com'],
+  assetHosts: [],
   testKey: null,
   accountless: false,
   webhookSecret: null,
@@ -35,6 +36,8 @@ export const vendor = {
     { id: 'oauth', fake: 'works' },
     { id: 'other', fake: 'lacks', gap: 'not checked against the fake', signIn: false },
   ],
+  // Used features the vendor's test mode cannot exercise in the lab (`kovo lab boot` reports them untested).
+  testGaps: [],
 }
 
 const TOKEN_PATH = '/login/oauth/access_token'

@@ -5,9 +5,11 @@
  * Recipes log a persona in through the IdP with `login_hint=$ref(ext:<capture>)`, where the capture points at
  * `/subjects/<handle>/consentTicket`. The ticket is redeemable once and only for that persona's subject. Each `oidc`
  * step re-mints the tickets, so capture them from the latest step. `/issuances` exposes the consent provenance
- * (`consent_ticket` vs `legacy_hint` / `auto_consent`) of every code, token, and userinfo response issued so far.
+ * (`consent_ticket` vs `legacy_hint` / `auto_consent`) of every code, token, and userinfo response issued so far,
+ * read through the host-signed {@link idpIssuanceLedgerPlane} (a snapshot whose host `seq` stamps do not verify is
+ * `SEED_RECIPE_DRIFT`, never a silently partial view).
  */
-import type { IdpIssuanceLedger } from './ext-oidc-issuance-ledger.ts'
+import { idpIssuanceLedgerPlane, type IdpIssuanceLedger } from './ext-oidc-issuance-ledger.ts'
 import type { LabExternalServicesHost } from './lab-external-host.ts'
 
 export interface OidcSeedSubjectView {
@@ -38,5 +40,11 @@ export function oidcSeedView(
       consentTicket: host.oidc.issueConsentTicket(handle, handle),
     }
   }
-  return { issuer: host.oidc.issuer, subjects, issuances: host.oidc.snapshotIssuanceLedger() }
+  const plane = idpIssuanceLedgerPlane(host.oidc)
+  const read = plane.read(plane.signedSnapshot())
+  if (read.kind === 'rejected')
+    throw new Error(
+      `SEED_RECIPE_DRIFT: the mock IdP issuance ledger failed its host read (${read.code}).`,
+    )
+  return { issuer: host.oidc.issuer, subjects, issuances: read.ledger }
 }

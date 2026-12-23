@@ -123,19 +123,15 @@ describe('(a) Turn-0 inline raw host facts, zero blind fan-out', () => {
     for (const text of [brief, head, SESSION_OPENING_TAIL.root])
       for (const cue of SCHEDULING_CUES) assert.doesNotMatch(text, cue)
     assert.match(brief, /own the full loop/)
-    assert.match(brief, /idle_worker_slots > 0 and independent source areas/)
+    assert.match(brief, /spawn_worker delegates an independent source area/)
     assert.ok(brief.includes('Personas (planted record markers): owner=2'), 'the card is inlined')
     assert.match(head, /you own the full loop/)
-    assert.match(head, /Idle slots and independent areas: spawn_worker sub-workers/)
-    // The spawn opening is a model decision gated on raw facts, with an explicit solo branch.
-    for (const text of [
-      SESSION_OPENING_TAIL.root,
-      brief.split('\n').find(l => l.startsWith('Action for this turn:')) ?? '',
-    ]) {
-      assert.match(text, /multiple disjoint areas/)
-      assert.match(text, /idle_worker_slots > 0/)
-      assert.match(text, /one disjoint area each/)
-    }
+    // The spawn opening is ONE model decision gated on raw facts (the opening tail only), with an explicit solo branch.
+    assert.doesNotMatch(head, /spawn_worker sub-workers/)
+    assert.equal(brief.includes('Action for this turn:'), false)
+    assert.match(SESSION_OPENING_TAIL.root, /multiple disjoint areas/)
+    assert.match(SESSION_OPENING_TAIL.root, /idle_worker_slots > 0/)
+    assert.match(SESSION_OPENING_TAIL.root, /one disjoint area each/)
     assert.match(SESSION_OPENING_TAIL.root, /on a single-area target, read and probe solo/)
   })
 })

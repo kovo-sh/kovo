@@ -43,6 +43,7 @@ import {
   type ModelEvaluator,
   type ModelSeed,
 } from './clean-twin-model-checker.mts'
+import { PREREQUISITE_PIN_KEY, prerequisiteSeedsOf } from './clean-twin-corpus-prereq-seeds.mts'
 import { isRec, type FuzzSubject } from './clean-twin-subject.mts'
 
 /** Literal directory reference: test-impact seeds this walker's suites from an added corpus case. */
@@ -262,6 +263,8 @@ export interface CorpusSeeds {
    * mutators (`clean-twin-mutators-dbrow.mts`) and the DB-create sub-cube rewrite.
    */
   readonly dbCreate: FuzzFixture[]
+  /** Every confirming `prerequisiteOmissionPins` input (`clean-twin-corpus-prereq-seeds.mts`): Family N's seeds. */
+  readonly prerequisite: FuzzFixture[]
 }
 
 /**
@@ -294,6 +297,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
   const causal: FuzzFixture[] = []
   const lifecycle: LifecycleSeed[] = []
   const dbCreate: FuzzFixture[] = []
+  const prerequisite: FuzzFixture[] = []
   for (const file of readdirSync(dir)
     .filter(f => f.endsWith('.json'))
     .sort()) {
@@ -303,6 +307,8 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
       const seed = dbCreateSeedOf(file, JSON.parse(text) as PinnedCorpusCase)
       if (seed !== null) dbCreate.push(seed)
     }
+    if (text.includes(PREREQUISITE_PIN_KEY))
+      prerequisite.push(...prerequisiteSeedsOf(file, JSON.parse(text) as unknown))
     if (!text.includes(PIN_KEY)) continue
     const parsed: unknown = JSON.parse(text)
     if (!isRec(parsed)) continue
@@ -322,7 +328,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
         lifecycle.push({ seed, subject: { kind: 'kis', snapshot }, evaluator: EITHER })
     }
   }
-  return { causal, lifecycle, dbCreate }
+  return { causal, lifecycle, dbCreate, prerequisite }
 }
 
 /** The pin's `schemaVersion: 3` capsule when the kernel confirms it (one evaluation), else null (a throw included). */

@@ -12,7 +12,11 @@
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { isNamedTenant, normStr } from '../../kernel/support/tenant-identity.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import type { ProveMintKind, RoundLedgerMintKind } from './prove-round-state.ts'
+import type {
+  ProveMintKind,
+  RoundExecutionResult,
+  RoundLedgerMintKind,
+} from './prove-round-state.ts'
 import type { SettleOutcome, SettleSeriesRecord } from './prove-settle-poll.ts'
 
 /**
@@ -256,5 +260,18 @@ export type UniversalSettlement =
       readonly confirming: readonly OracleCitation[]
       readonly candidates: readonly string[]
     }
-  | { readonly kind: 'unconfirmed'; readonly candidates: readonly string[] }
+  | {
+      readonly kind: 'unconfirmed'
+      readonly candidates: readonly string[]
+      /** Every candidate's own raw rejection, in menu order (the verdict renders the first as its own facts). */
+      readonly rejects: readonly UniversalCandidateReject[]
+    }
   | { readonly kind: 'no_candidate'; readonly facts: SealedRoundFacts }
+
+/** One rejected candidate of an unconfirmed universal set: its oracle id and its settlement's raw typed facts. */
+export interface UniversalCandidateReject extends Pick<
+  RoundExecutionResult,
+  'reasonCode' | 'failedStage' | 'facts' | 'obligationUnsat' | 'citations' | 'errorLine'
+> {
+  readonly oracle: string
+}

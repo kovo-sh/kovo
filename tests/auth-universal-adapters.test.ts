@@ -39,6 +39,7 @@ import type {
 import { defaultAuthAdapterRegistry } from '../src/server/boundary/auth/registry.ts'
 import { createProjectPersona, updateProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { Store } from '../src/server/store.ts'
+import { settledWaitFor } from './helpers/settled-locator-wait.ts'
 
 const b64url = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
 const jwt = (claims: Record<string, unknown>) =>
@@ -218,6 +219,7 @@ test('browser_session: French login page logs in structurally; cookie provenance
           : undefined
       const locator = {
         count: async () => (hit ? 1 : 0),
+        waitFor: settledWaitFor(async () => (hit ? 1 : 0)),
         first: () => locator,
         isVisible: async () => Boolean(hit),
         async fill(value: string) {

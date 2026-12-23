@@ -17,10 +17,8 @@ import {
   validateEnvMap,
 } from '../src/server/lab-proxy.ts'
 import { assertLabNamedVolumesUnshared } from '../src/server/runtime/lab/lab-proxy-compose.ts'
-import {
-  provisionLabNamedVolumes,
-  withLabContainerExitDiagnostics,
-} from '../src/server/runtime/lab/lab-runner-base.ts'
+import { provisionLabNamedVolumes } from '../src/server/runtime/lab/lab-runner-base.ts'
+import { withLabContainerExitDiagnostics } from '../src/server/runtime/lab/lab-container-exit-diagnostics.ts'
 import type {
   LaunchLabServiceParams,
   LaunchedLabService,

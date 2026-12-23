@@ -162,9 +162,10 @@ describe('(c) live doctrine cues', () => {
     }
   })
 
-  it('cues the unscoped-twin grep only when a source checkout is mounted', () => {
-    const twin = /rg \/repos for its unscoped twins/
-    assert.match(buildWorkerSystemPrompt(runtime(true), TARGET, 'root'), twin)
-    assert.doesNotMatch(buildWorkerSystemPrompt(runtime(false), TARGET, 'root'), twin)
+  it('names the source mount only when a checkout is mounted, with no unscoped-twin coaching', () => {
+    const mount = /A read-only source checkout is mounted at \/repos\./
+    assert.match(buildWorkerSystemPrompt(runtime(true), TARGET, 'root'), mount)
+    assert.doesNotMatch(buildWorkerSystemPrompt(runtime(false), TARGET, 'root'), mount)
+    assert.doesNotMatch(buildWorkerSystemPrompt(runtime(true), TARGET, 'root'), /unscoped twins/)
   })
 })

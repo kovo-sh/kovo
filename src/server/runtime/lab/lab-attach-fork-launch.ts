@@ -6,7 +6,10 @@
  *     `-wal` / `-shm` / `-journal` siblings) is ONE writable named volume is volume-backed primary data rooted at that
  *     volume's target (so `<volTarget>/sub/app.db` qualifies); the fork then mounts its own clone of the volume.
  *   - Run argv: the volume clone replaces the live volume's `--mount` exactly once ({@link forkVolumeMountArgs}),
- *     so the fork never mounts the live data volume; a Postgres fork joins only its own bridge, unpublished.
+ *     so the fork never mounts the live data volume; every other primary mount is shared with the live primary and
+ *     rides `readonly` (a fork never writes into live state); a Postgres fork joins only its own bridge, unpublished.
+ *     The fork runs under the same bounded memory / CPU / PIDs limits as a lab primary
+ *     ({@link resolveLabServiceResourceLimits}, clamped by the operator ceilings).
  *   - Ledger: every fork container and cloned volume is named in the run's write-ahead record before it is created
  *     and dropped only once removed; an attach-only record left with nothing to reap is removed.
  */
@@ -23,7 +26,9 @@ import { ATTACH_SQLITE_FORK_MOUNT } from './lab-attach-sqlite-stage.ts'
 import type { LabForkDbEnvLaunch } from './lab-fork-router.ts'
 import { forkVolumeMountArgs } from './lab-fork-volume-clone.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
+import { labServiceMemoryRequest } from './lab-runner-base.ts'
 import type { LabPrimaryData, LabPrimaryVolume } from './lab-runner-base.ts'
+import { resolveLabServiceResourceLimits } from './lab-runner-boot.ts'
 
 export type AttachMount =
   | {
@@ -137,7 +142,19 @@ export type AttachForkNetwork =
   | { readonly kind: 'live_published'; readonly name: string }
   | { readonly kind: 'isolated'; readonly name: string }
 
-/** The fork's hardened `docker run` argv (every value from the inspected primary rides as one argv element). */
+/** Whether primary mount `m` is the live data volume the fork's clone replaces (the one mount the fork may write). */
+function isClonedLiveVolume(m: AttachMount, volume: AttachForkVolumeMount): boolean {
+  if (volume.kind === 'live_mounts' || m.kind !== 'volume') return false
+  return (
+    m.name === volume.live.volumeName &&
+    posix.normalize(m.target) === posix.normalize(volume.live.dataDir)
+  )
+}
+
+/**
+ * The fork's hardened `docker run` argv (every value from the inspected primary rides as one argv element): bounded
+ * cgroup limits, and every primary mount except the cloned data volume mounted `readonly`.
+ */
 export function buildAttachForkRunArgs(input: {
   readonly runId: string
   readonly containerName: string
@@ -149,8 +166,15 @@ export function buildAttachForkRunArgs(input: {
   readonly staged: StagedForkMount
   readonly volume: AttachForkVolumeMount
   readonly owner: Record<string, string>
+  /** Operator env holding the `KOVO_LAB_MAX_*` ceilings the fork's limits clamp to. */
+  readonly env: NodeJS.ProcessEnv
 }): string[] {
   const { template: t } = input
+  const limits = resolveLabServiceResourceLimits(
+    { memoryLimit: labServiceMemoryRequest({}, {}, true) },
+    {},
+    input.env,
+  )
   const labels = {
     [LAB_LABELS.lab]: '1',
     [LAB_LABELS.run]: input.runId,
@@ -173,14 +197,17 @@ export function buildAttachForkRunArgs(input: {
       : []),
     '--pull',
     'never',
+    ...['--memory', limits.memoryLimit, '--memory-swap', limits.memoryLimit],
+    ...['--cpus', limits.cpus, '--pids-limit', String(limits.pidsLimit)],
   )
+  const { volume } = input
   let mountArgs: string[] = []
   for (const m of t.mounts) {
     const source =
       m.kind === 'volume' ? `type=volume,source=${m.name}` : `type=bind,source=${m.source}`
-    mountArgs.push('--mount', `${source},target=${m.target}${m.readOnly ? ',readonly' : ''}`)
+    const writable = !m.readOnly && isClonedLiveVolume(m, volume)
+    mountArgs.push('--mount', `${source},target=${m.target}${writable ? '' : ',readonly'}`)
   }
-  const { volume } = input
   switch (volume.kind) {
     case 'live_mounts':
       break

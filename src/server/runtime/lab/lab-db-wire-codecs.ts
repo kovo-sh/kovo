@@ -669,6 +669,98 @@ function redisDecoder(): DbWireDecoder {
   })
 }
 
+// --- Persisted form: credentials and bound values never leave host memory --------------------------------------
+
+/** A redacted wire value as persisted: its byte length and a host-keyed digest (equality within the run), never bytes. */
+export interface DbWireDigest {
+  readonly kind: 'redacted'
+  readonly bytes: number
+  readonly hmacSha256: string
+}
+
+/** A Postgres `Bind` parameter as persisted: SQL NULL, or the redacted text / binary value. */
+export type DbWireSealedParam =
+  | { readonly kind: 'null' }
+  | (DbWireDigest & { readonly format: 'text' | 'binary' })
+
+/** A decoded event as a witness persists it: `Bind` values and Redis credentials replaced by {@link DbWireDigest}. */
+export type DbWireSealedEvent =
+  | Exclude<
+      DbWireEvent,
+      | { readonly message: 'bind' }
+      | { readonly protocol: 'redis'; readonly args: readonly string[] }
+    >
+  | {
+      readonly protocol: 'postgres'
+      readonly message: 'bind'
+      readonly portal: string
+      readonly statement: string
+      readonly params: readonly DbWireSealedParam[]
+    }
+  | { readonly protocol: 'redis'; readonly args: readonly (string | DbWireDigest)[] }
+
+/**
+ * Argument indexes of a Redis command that carry a credential, from the command grammar alone: `AUTH [username]
+ * password`, `HELLO ... AUTH username password`, `MIGRATE ... AUTH password | AUTH2 username password`. An `AUTH` of
+ * any other arity redacts every argument (fail closed); a key that happens to equal an option name is over-redacted.
+ */
+function redisCredentialIndexes(args: readonly string[]): ReadonlySet<number> {
+  const verb = (args[0] ?? '').toUpperCase()
+  const out = new Set<number>()
+  if (verb === 'AUTH') {
+    if (args.length === 3) out.add(2)
+    else for (let i = 1; i < args.length; i += 1) out.add(i)
+    return out
+  }
+  if (verb !== 'HELLO' && verb !== 'MIGRATE') return out
+  for (let i = 1; i < args.length; i += 1) {
+    const option = (args[i] ?? '').toUpperCase()
+    if (option === 'AUTH') out.add(verb === 'HELLO' ? i + 2 : i + 1)
+    else if (option === 'AUTH2') out.add(i + 2)
+  }
+  return out
+}
+
+/**
+ * The persisted form of one decoded event: every Postgres `Bind` value (bound credentials, tokens and PII ride there)
+ * and every Redis credential argument becomes a {@link DbWireDigest}; every other event is unchanged. `digest` is the
+ * host's keyed digest, so the codec stays pure.
+ */
+export function scrubDbWireCredentials(
+  event: DbWireEvent,
+  digest: (bytes: Buffer) => string,
+): DbWireSealedEvent {
+  const redact = (bytes: Buffer): DbWireDigest => ({
+    kind: 'redacted',
+    bytes: bytes.length,
+    hmacSha256: digest(bytes),
+  })
+  if ('message' in event && event.message === 'bind') {
+    const params = event.params.map((param): DbWireSealedParam => {
+      switch (param.kind) {
+        case 'null':
+          return param
+        case 'text':
+          return { ...redact(Buffer.from(param.value, 'utf8')), format: 'text' }
+        case 'binary':
+          return { ...redact(Buffer.from(param.base64, 'base64')), format: 'binary' }
+        default:
+          return assertNever(param)
+      }
+    })
+    return { ...event, params }
+  }
+  if (event.protocol === 'redis' && 'args' in event) {
+    const secret = redisCredentialIndexes(event.args)
+    if (secret.size === 0) return event
+    return {
+      protocol: 'redis',
+      args: event.args.map((arg, i) => (secret.has(i) ? redact(Buffer.from(arg, 'utf8')) : arg)),
+    }
+  }
+  return event
+}
+
 /** A fresh streaming decoder for one connection of `protocol`. */
 export function createDbWireDecoder(protocol: DbTapProtocol): DbWireDecoder {
   switch (protocol) {

@@ -1,0 +1,418 @@
+/**
+ * Lab runtime resource-exhaustion bounds and credential scrubbing, through the real host primitives: the per-sensor
+ * peer attestor (single-flight, cached peer map), the `kovo-net-sinkhole` host stream (bounded SMTP DATA, RFC 8446
+ * TLS record rules, backpressured replies), DB-tap credential scrubbing, boot-failure healthcheck sanitization, and the
+ * attach-fork `docker run` argv (cgroup limits, read-only shared mounts). Only the docker CLI is faked.
+ */
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { connect } from 'node:net'
+import type { Socket } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, it } from 'node:test'
+import type { TestContext } from 'node:test'
+import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
+import { buildAttachForkRunArgs } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
+import type { AttachForkTemplate } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
+import { withLabContainerExitDiagnostics } from '../src/server/runtime/lab/lab-container-exit-diagnostics.ts'
+import {
+  DEFAULT_LAB_CPUS,
+  DEFAULT_LAB_PIDS_LIMIT,
+} from '../src/server/runtime/lab/lab-runner-boot.ts'
+import { scrubDbWireCredentials } from '../src/server/runtime/lab/lab-db-wire-codecs.ts'
+import {
+  SmtpDataBody,
+  parseTlsClientHelloSni,
+} from '../src/server/runtime/lab/lab-net-sinkhole-codecs.ts'
+import { startLabNetSinkhole } from '../src/server/runtime/lab/lab-net-sinkhole-sidecar.ts'
+import type { NetSinkholeWitness } from '../src/server/runtime/lab/lab-net-sinkhole-sidecar.ts'
+import { writePaced } from '../src/server/runtime/lab/lab-paced-socket.ts'
+import { createLabNetworkPeerAttestor } from '../src/server/runtime/lab/lab-proxy-egress-sink.ts'
+import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
+import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { fromTest } from './helpers/disposable.ts'
+
+const RUN_ID = 'run-dos-a'
+const NETWORK = 'kovo-lab-rundos-0011aabb'
+const OWN = { id: 'cidown', name: 'kovo-lab-app-own', ip: '10.220.4.2' }
+const LATE = { id: 'cidlate', name: 'kovo-lab-app-late', ip: '10.220.4.3' }
+const OWN_LABELS = { 'dev.kovo.lab': '1', 'dev.kovo.run': RUN_ID }
+
+type Member = { readonly id: string; readonly name: string; readonly ip: string }
+
+/** Docker CLI fake: a mutable network member list, run labels for every member, and a log of every argv. */
+function fakeDocker(members: Member[]) {
+  const calls: string[][] = []
+  let failNext = false
+  const docker: DockerRunner = async args => {
+    calls.push(args)
+    if (args[0] === 'run') return ''
+    if (failNext) {
+      failNext = false
+      throw new Error('docker daemon unavailable')
+    }
+    if (args[0] === 'network' && args[1] === 'inspect') {
+      await new Promise(resolve => setImmediate(resolve))
+      return JSON.stringify(
+        Object.fromEntries(members.map(m => [m.id, { Name: m.name, IPv4Address: `${m.ip}/28` }])),
+      )
+    }
+    if (args[0] === 'inspect') return JSON.stringify(OWN_LABELS)
+    throw new Error(`unexpected docker argv ${args.join(' ')}`)
+  }
+  const count = (verb: 'network' | 'inspect') => calls.filter(a => a[0] === verb).length
+  return { docker, calls, count, failOnce: () => (failNext = true) }
+}
+
+describe('peer attestor: one cached, single-flight peer map per sensor', () => {
+  const fixed = { kind: 'fixed', networks: [NETWORK] } as const
+
+  it('a burst of datagrams shares one peer-map read and one label read; later peers spawn nothing', async () => {
+    const engine = fakeDocker([OWN])
+    const attestor = createLabNetworkPeerAttestor(engine.docker, { runId: RUN_ID, networks: fixed })
+    const burst = await Promise.all(Array.from({ length: 40 }, () => attestor.attest(OWN.ip)))
+    for (const peer of burst)
+      assert.deepEqual(peer, { kind: 'attested', containerId: OWN.id, containerName: OWN.name })
+    assert.equal(engine.count('network'), 1)
+    assert.equal(engine.count('inspect'), 1)
+    for (let i = 0; i < 10; i += 1) assert.equal((await attestor.attest(OWN.ip)).kind, 'attested')
+    assert.equal(engine.calls.length, 2, 'steady-state datagrams cost zero docker CLI spawns')
+  })
+
+  it('a peer the cached map does not hold forces one fresh read (a just-started container is attested)', async () => {
+    const members: Member[] = [OWN]
+    const engine = fakeDocker(members)
+    const attestor = createLabNetworkPeerAttestor(engine.docker, { runId: RUN_ID, networks: fixed })
+    assert.equal((await attestor.attest(OWN.ip)).kind, 'attested')
+    members.push(LATE)
+    assert.deepEqual(await attestor.attest(LATE.ip), {
+      kind: 'attested',
+      containerId: LATE.id,
+      containerName: LATE.name,
+    })
+    assert.equal(engine.count('network'), 2)
+    const stranger = await attestor.attest('10.220.4.9')
+    assert.equal(stranger.kind === 'rejected' && stranger.reason, 'peer_unattributed')
+  })
+
+  it('a docker failure is never cached: its peer fails closed, the next peer reads afresh', async () => {
+    const engine = fakeDocker([OWN])
+    const attestor = createLabNetworkPeerAttestor(engine.docker, { runId: RUN_ID, networks: fixed })
+    engine.failOnce()
+    const failed = await attestor.attest(OWN.ip)
+    assert.equal(failed.kind === 'rejected' && failed.reason, 'attestation_failed')
+    assert.equal((await attestor.attest(OWN.ip)).kind, 'attested')
+    attestor.clear()
+    assert.equal((await attestor.attest(OWN.ip)).kind, 'attested')
+    assert.equal(engine.count('network'), 3)
+  })
+})
+
+/** One sinkhole host stream behind the fake engine; `stream` speaks the sidecar's 9-byte preamble + payload. */
+async function withSinkhole(
+  t: TestContext,
+  body: (open: (localPort: number) => Socket, witnesses: NetSinkholeWitness[]) => Promise<void>,
+): Promise<NetSinkholeWitness[]> {
+  const sensorDir = mkdtempSync(join(tmpdir(), 'kds-'))
+  t.after(() => rmSync(sensorDir, { recursive: true, force: true }))
+  const engine = fakeDocker([OWN])
+  const witnesses: NetSinkholeWitness[] = []
+  const sinkhole = await startLabNetSinkhole(engine.docker, {
+    runId: RUN_ID,
+    networkName: NETWORK,
+    subnet: '10.220.4.0/28',
+    sensorDir,
+    image: 'node:24-bookworm-slim',
+    user: '1000:1000',
+    ownerLabels: { 'dev.kovo.owner-pid': '1' },
+    signal: undefined,
+    onContainerNamed: () => undefined,
+    emit: (kind, _message, detail) => {
+      if (kind === 'lab.net_sinkhole.witness')
+        witnesses.push(detail as unknown as NetSinkholeWitness)
+    },
+  })
+  const open = (localPort: number): Socket => {
+    const pre = Buffer.alloc(9)
+    pre[0] = 2
+    OWN.ip.split('.').forEach((n, i) => (pre[1 + i] = Number(n)))
+    pre.writeUInt16BE(40_000, 5)
+    pre.writeUInt16BE(localPort, 7)
+    const socket = connect(join(sensorDir, 'sink.sock'))
+    socket.on('error', () => socket.destroy())
+    socket.write(pre)
+    return socket
+  }
+  try {
+    await body(open, witnesses)
+  } finally {
+    await sinkhole.close()
+  }
+  return witnesses
+}
+
+const replies = (socket: Socket): Promise<string> =>
+  new Promise(resolve => {
+    let text = ''
+    socket.on('data', (chunk: Buffer) => (text += chunk.toString('latin1')))
+    socket.on('close', () => resolve(text))
+  })
+
+describe('sinkhole: bounded SMTP DATA and RFC 8446 TLS record rules', () => {
+  it('SmtpDataBody finds a terminator straddling chunks, completes an empty body, and refuses past its ceiling', () => {
+    const split = new SmtpDataBody(64)
+    assert.deepEqual(split.push(Buffer.from('Subject: hi\r\n\r\nbody\r')), { kind: 'more' })
+    const done = split.push(Buffer.from('\n.\r\nQUIT\r\n'))
+    assert.equal(done.kind, 'complete')
+    if (done.kind !== 'complete') return
+    assert.equal(done.data.toString(), 'Subject: hi\r\n\r\nbody\r\n')
+    assert.equal(done.rest.toString(), 'QUIT\r\n')
+    const empty = new SmtpDataBody(64).push(Buffer.from('.\r\n'))
+    assert.equal(empty.kind === 'complete' && empty.data.length, 0)
+    const bounded = new SmtpDataBody(8)
+    assert.deepEqual(bounded.push(Buffer.from('12345')), { kind: 'more' })
+    assert.deepEqual(bounded.push(Buffer.from('6789')), { kind: 'overflow', bytes: 9 })
+  })
+
+  it('zero-length and oversize TLS handshake fragments are malformed, never buffered forever', () => {
+    const record = (len: number) => Buffer.from([0x16, 0x03, 0x01, len >> 8, len & 0xff])
+    assert.deepEqual(parseTlsClientHelloSni(Buffer.concat([record(0), record(0), record(0)])), {
+      kind: 'malformed',
+      detail: 'zero-length handshake fragment',
+    })
+    assert.equal(parseTlsClientHelloSni(record(2 ** 14 + 1)).kind, 'malformed')
+    assert.equal(parseTlsClientHelloSni(record(4)).kind, 'incomplete')
+  })
+
+  it('the host stream seals a DATA body whose terminator straddles two reads', async t => {
+    const witnesses = await withSinkhole(t, async open => {
+      const ok = open(25)
+      const answered = replies(ok)
+      ok.write('EHLO a\r\nMAIL FROM:<a@x>\r\nDATA\r\nhello\r')
+      await new Promise(resolve => setTimeout(resolve, 20))
+      ok.end('\n.\r\nQUIT\r\n')
+      assert.match(await answered, /^220 [\s\S]*354 [\s\S]*250 OK\r\n221 Bye\r\n$/)
+    })
+    const data = witnesses.find(w => w.event.kind === 'smtp_data')
+    assert.equal(data?.event.kind === 'smtp_data' && data.event.text, 'hello\r\n')
+    assert.equal(data?.peer.kind, 'attested')
+  })
+
+  it('a client-first TLS peer sending zero-length records gets one decode_failed witness', async t => {
+    const witnesses = await withSinkhole(t, async open => {
+      const tls = open(443)
+      const closed = replies(tls)
+      tls.write(Buffer.from([0x16, 0x03, 0x01, 0x00, 0x00, 0x16, 0x03, 0x01, 0x00, 0x00]))
+      await closed
+    })
+    assert.deepEqual(
+      witnesses.map(w => w.event),
+      [{ kind: 'decode_failed', detail: 'TLS: zero-length handshake fragment' }],
+    )
+  })
+})
+
+describe('writePaced: replies a peer does not read stop the read side', () => {
+  it('pauses the socket once its write queue refuses, and resumes on drain', async t => {
+    const dir = mkdtempSync(join(tmpdir(), 'kdp-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    let onAccept: (socket: Socket) => void = () => undefined
+    const accepted = new Promise<Socket>(resolve => (onAccept = resolve))
+    await listenDisposableStream(fromTest(t), socket => onAccept(socket), {
+      socketPath: join(dir, 'p.sock'),
+    })
+    const peer = connect(join(dir, 'p.sock'))
+    peer.pause()
+    const host = await accepted
+    host.on('data', () => undefined)
+    const reply = Buffer.alloc(64 * 1024, 0x41)
+    for (let i = 0; i < 64 && !host.isPaused(); i += 1) writePaced(host, reply)
+    assert.equal(host.isPaused(), true, 'a peer that never reads pauses the host read side')
+    peer.resume()
+    await new Promise(resolve => host.once('drain', resolve))
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(host.isPaused(), false)
+    peer.destroy()
+    host.destroy()
+  })
+})
+
+describe('db-tap: credentials and bound values never reach a persisted witness', () => {
+  const digest = (bytes: Buffer) => `d${bytes.length}`
+
+  it('Redis AUTH / HELLO AUTH / MIGRATE AUTH2 passwords become length + keyed digest', () => {
+    assert.deepEqual(
+      scrubDbWireCredentials({ protocol: 'redis', args: ['auth', 'pw-1'] }, digest),
+      {
+        protocol: 'redis',
+        args: ['auth', { kind: 'redacted', bytes: 4, hmacSha256: 'd4' }],
+      },
+    )
+    assert.deepEqual(
+      scrubDbWireCredentials({ protocol: 'redis', args: ['AUTH', 'alice', 'pw-22'] }, digest),
+      {
+        protocol: 'redis',
+        args: ['AUTH', 'alice', { kind: 'redacted', bytes: 5, hmacSha256: 'd5' }],
+      },
+    )
+    const hello = scrubDbWireCredentials(
+      { protocol: 'redis', args: ['HELLO', '3', 'AUTH', 'bob', 'pw-333', 'SETNAME', 'app'] },
+      digest,
+    )
+    assert.ok('args' in hello)
+    assert.deepEqual(hello.args.slice(3), [
+      'bob',
+      { kind: 'redacted', bytes: 6, hmacSha256: 'd6' },
+      'SETNAME',
+      'app',
+    ])
+    const migrate = scrubDbWireCredentials(
+      { protocol: 'redis', args: ['MIGRATE', 'h', '6379', 'k', '0', '5000', 'AUTH2', 'u', 'pw'] },
+      digest,
+    )
+    assert.ok('args' in migrate)
+    assert.deepEqual(migrate.args.at(-1), { kind: 'redacted', bytes: 2, hmacSha256: 'd2' })
+    const plain = { protocol: 'redis', args: ['GET', 'auth'] } as const
+    assert.equal(
+      scrubDbWireCredentials(plain, digest),
+      plain,
+      'a non-credential command is unchanged',
+    )
+  })
+
+  it('every Postgres Bind value is redacted; NULL and the statement stay', () => {
+    const sealed = scrubDbWireCredentials(
+      {
+        protocol: 'postgres',
+        message: 'bind',
+        portal: '',
+        statement: 's1',
+        params: [
+          { kind: 'text', value: 'hunter2' },
+          { kind: 'null' },
+          { kind: 'binary', base64: 'AQID' },
+        ],
+      },
+      digest,
+    )
+    assert.deepEqual(sealed, {
+      protocol: 'postgres',
+      message: 'bind',
+      portal: '',
+      statement: 's1',
+      params: [
+        { kind: 'redacted', format: 'text', bytes: 7, hmacSha256: 'd7' },
+        { kind: 'null' },
+        { kind: 'redacted', format: 'binary', bytes: 3, hmacSha256: 'd3' },
+      ],
+    })
+    assert.doesNotMatch(JSON.stringify(sealed), /hunter2/)
+  })
+})
+
+describe('boot-failure state: healthcheck output passes the container env sanitizer', () => {
+  const SECRET = 'pg-secret-Zq81vXr4'
+  const state = JSON.stringify({
+    Status: 'running',
+    ExitCode: 0,
+    OOMKilled: false,
+    Error: `dial postgres://app:${SECRET}@db:5432 refused`,
+    Health: { Status: 'unhealthy', Log: [{ ExitCode: 1, Output: `auth failed for ${SECRET}\n` }] },
+  })
+
+  it('a probe echoing a secret env value is redacted before it is folded into the failure', async () => {
+    const docker: DockerRunner = async args => {
+      if (args.includes('{{json .State}}')) return state
+      if (args.includes('{{json .Config.Env}}')) return JSON.stringify([`DB_PASSWORD=${SECRET}`])
+      if (args[0] === 'logs') return `boot ${SECRET}\n`
+      throw new Error(`unexpected ${args.join(' ')}`)
+    }
+    const err = await withLabContainerExitDiagnostics(docker, 'kovo-lab-web-1', new Error('probe'))
+    assert.match(err.message, /health=unhealthy lastHealthcheck\(exit=1\)=/)
+    assert.doesNotMatch(err.message, new RegExp(SECRET))
+  })
+
+  it('an unreadable env withholds the healthcheck output and the logs (fail closed)', async () => {
+    const docker: DockerRunner = async args => {
+      if (args.includes('{{json .State}}')) return state
+      throw new Error('inspect: permission denied')
+    }
+    const err = await withLabContainerExitDiagnostics(docker, 'kovo-lab-web-1', new Error('probe'))
+    assert.match(err.message, /\[withheld: container env unreadable: inspect: permission denied\]/)
+    assert.match(err.message, /logs unavailable: inspect: permission denied/)
+    assert.doesNotMatch(err.message, new RegExp(SECRET))
+  })
+})
+
+describe('attach fork argv: cgroup limits and no shared writable mount', () => {
+  const template: AttachForkTemplate = {
+    image: 'sha256:0011',
+    primaryContainer: { name: 'app-a-web-1', id: 'cid-primary' },
+    env: {},
+    entrypoint: [],
+    cmd: ['node', 'server.js'],
+    workdir: '/app',
+    user: { kind: 'non_root', user: '1000:1000' },
+    mounts: [
+      { kind: 'volume', name: 'app-a_data', target: '/data', readOnly: false },
+      { kind: 'volume', name: 'app-a_uploads', target: '/app/uploads', readOnly: false },
+      { kind: 'bind', source: '/srv/app-a/cache', target: '/app/cache', readOnly: false },
+      { kind: 'bind', source: '/srv/app-a/conf', target: '/app/conf', readOnly: true },
+    ],
+    networks: ['app-a_default'],
+    internalPort: 3000,
+  }
+  const build = (env: NodeJS.ProcessEnv, cloned: boolean) =>
+    buildAttachForkRunArgs({
+      runId: RUN_ID,
+      containerName: 'kovo-lab-fork-0011',
+      template,
+      forkNetwork: { kind: 'live_published', name: 'app-a_default' },
+      forkUser: '1000:1000',
+      rewrite: { kind: 'rewritten', env: {}, extraEnv: {}, keys: [] },
+      staged: { kind: 'none' },
+      volume: cloned
+        ? {
+            kind: 'clone',
+            live: {
+              kind: 'volume',
+              volumeName: 'app-a_data',
+              volumeNonce: '',
+              dataDir: '/data',
+              baselineVolume: null,
+              user: '1000:1000',
+            },
+            cloneName: 'kovo-lab-data-fork-0011',
+          }
+        : { kind: 'live_mounts' },
+      owner: { 'dev.kovo.owner-pid': '1' },
+      env,
+    })
+  const flag = (argv: readonly string[], name: string) => argv[argv.indexOf(name) + 1]
+  const mounts = (argv: readonly string[]) =>
+    argv.flatMap((arg, i) => (argv[i - 1] === '--mount' ? [arg] : []))
+
+  it('bounds memory, swap, CPU and PIDs with the lab primary defaults, clamped by the operator memory ceiling', () => {
+    const argv = build({}, true)
+    assertSandboxRuleArgv(argv, 'lab')
+    assert.equal(flag(argv, '--memory'), '2048m')
+    assert.equal(flag(argv, '--memory-swap'), '2048m')
+    assert.equal(flag(argv, '--cpus'), DEFAULT_LAB_CPUS)
+    assert.equal(flag(argv, '--pids-limit'), String(DEFAULT_LAB_PIDS_LIMIT))
+    assert.equal(flag(build({ KOVO_LAB_MAX_MEMORY_LIMIT: '512m' }, true), '--memory'), '512m')
+  })
+
+  it('only the cloned data volume stays writable; every other primary mount rides readonly', () => {
+    assert.deepEqual(mounts(build({}, true)), [
+      'type=volume,source=kovo-lab-data-fork-0011,target=/data',
+      'type=volume,source=app-a_uploads,target=/app/uploads,readonly',
+      'type=bind,source=/srv/app-a/cache,target=/app/cache,readonly',
+      'type=bind,source=/srv/app-a/conf,target=/app/conf,readonly',
+    ])
+    assert.ok(
+      mounts(build({}, false)).every(m => m.endsWith(',readonly')),
+      'without a clone, no live mount is writable from the fork',
+    )
+  })
+})

@@ -33,6 +33,7 @@ import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { Store } from '../src/server/store.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { settledWaitFor } from './helpers/settled-locator-wait.ts'
 
 const SESSION_LINE = 'sid=lab_session_0123456789abcdef; Path=/; HttpOnly; Secure; SameSite=Lax'
 const HOST_PREFIXED_LINE = '__Host-csrf=lab_csrf_0123456789; Path=/; Secure'
@@ -207,6 +208,7 @@ async function signInDroppingCookie(
   const locator = (present: boolean) => {
     const self = {
       count: async () => (present ? 1 : 0),
+      waitFor: settledWaitFor(async () => (present ? 1 : 0)),
       first: () => self,
       isVisible: async () => present,
       fill: async () => {},

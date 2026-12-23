@@ -108,6 +108,10 @@ const preAuthTakeover: Profile = () => ({ C: 'H', I: 'H' })
 const accountTakeover: Profile = ctx => ({ PR: providedPrivilege(ctx), C: 'H', I: 'H' })
 const userInteractionCrossOrigin: Profile = () => ({ UI: 'R', S: 'C', C: 'L', I: 'L' })
 const hardeningGap: Profile = () => ({ AC: 'H', UI: 'R', C: 'L' })
+/** A forged cross-site request the victim's visit carries (UI:R) changes state as the victim. */
+const crossSiteForgery: Profile = ctx => ({ UI: 'R', I: sensitiveOr(ctx, 'L') })
+/** A cross-origin page reads the victim's credentialed response once the victim visits it (UI:R). */
+const crossOriginRead: Profile = ctx => ({ UI: 'R', C: sensitiveOr(ctx, 'L') })
 
 /** Canonical taxonomy id -> deterministic base-metric profile (overrides on top of `BASE`). */
 const CLASS_PROFILES: Readonly<Record<string, Profile>> = {
@@ -137,8 +141,13 @@ const CLASS_PROFILES: Readonly<Record<string, Profile>> = {
   postmessage: userInteractionCrossOrigin,
   open_redirect: userInteractionCrossOrigin,
   subdomain_takeover: userInteractionCrossOrigin,
-  csrf: ctx => ({ UI: 'R', I: sensitiveOr(ctx, 'L') }),
-  cors_misconfiguration: ctx => ({ UI: 'R', C: sensitiveOr(ctx, 'L') }),
+  csrf: crossSiteForgery,
+  // A cross-site SSO callback signs the victim's browser into the attacker's account (victim visit: UI:R).
+  sso_login_csrf: crossSiteForgery,
+  // A leaked SSO artifact redeems with no attacker account (PR:N) once the victim completes sign-in (UI:R): takeover.
+  sso_credential_leak: () => ({ UI: 'R', C: 'H', I: 'H' }),
+  cors_misconfiguration: crossOriginRead,
+  cors_credentialed_read: crossOriginRead,
   security_headers: hardeningGap,
   cookie_flags: hardeningGap,
   transport_crypto: hardeningGap,

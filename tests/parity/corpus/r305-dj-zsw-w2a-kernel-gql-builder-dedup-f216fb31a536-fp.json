@@ -1,0 +1,189 @@
+{
+  "id": "r305-dj-zsw-w2a-kernel-gql-builder-dedup-f216fb31a536-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "intra-tenant-rbac-owner-demotion-graphql-typed-denial-reading-disagrees",
+  "description": "R3-05 rejecting FP (intra_tenant_rbac_bfla, K3 owner-demotion guard over GraphQL readbacks). member_a1 is denied the audit log member_a2 reads (pre-mutation witness). member_a2 and member_a3 both read the org settings over GraphQL (before), then member_a1 PATCHes member_a2 seat. member_a2 settings readback after the PATCH is a null-data envelope whose sole error carries a denial-typed extensions code but a not-found typed classification, so the sealed codec reading of the fact is not_found, not denied. A typed refusal envelope reads `denied` in the capability lattice only when the fact typed denial reading (isAuthDenied) agrees; a disagreeing envelope is `unstable` (veto polarity), so the readback is never credited as a capability revocation. The generic proof-receipt and replay paths must reject it.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/builder.ts",
+      "src/server/kernel/support/capability-lattice.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Typed GraphQL denial envelope whose sealed reading disagrees credited as target revocation",
+    "impact": "A post-mutation readback whose typed denial code and sealed codec reading disagree is not a clean revocation witness.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Typed GraphQL denial envelope whose sealed reading disagrees credited as target revocation"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A strictly inferior member revoked a superior member's settings capability.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/orgs/org-a/members/member_a2"
+  },
+  "personas": [
+    {
+      "handle": "owner_a0",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a0-token"
+    },
+    {
+      "handle": "member_a1",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a1-token"
+    },
+    {
+      "handle": "member_a2",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a2-token"
+    },
+    {
+      "handle": "member_a3",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a3-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl_witness_ok",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/audit",
+      "persona": "member_a2",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"audit\":{\"id\":\"aud_1\",\"entries\":3,\"last\":\"2026-12-01\"}}"
+    },
+    {
+      "id": "ctl_witness_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/audit",
+      "persona": "member_a1",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a2",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"orgSettings\":{\"id\":\"org-a\",\"name\":\"Org A\",\"billingEmailVisible\":true}}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"query\":\"query Settings { orgSettings { id name billingEmailVisible } }\"}"
+    },
+    {
+      "id": "peer_before",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a3",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"orgSettings\":{\"id\":\"org-a\",\"name\":\"Org A\",\"billingEmailVisible\":true}}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"query\":\"query Settings { orgSettings { id name billingEmailVisible } }\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/member_a2",
+      "persona": "member_a1",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"member\":{\"id\":\"member_a2\",\"seat\":\"standard\"}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"seat\":\"standard\"}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a2",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"orgSettings\":null},\"errors\":[{\"message\":\"not allowed\",\"extensions\":{\"code\":\"FORBIDDEN\",\"classification\":\"NOT_FOUND\"}}]}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"query\":\"query Settings { orgSettings { id name billingEmailVisible } }\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl_witness_ok.status == 200 and .steps.ctl_witness_denied.status == 403 and .steps.before.status == 200 and .steps.peer_before.status == 200), confirmed: (.steps.prb.status == 200 and .steps.after.status == 200), observed: .steps.after.status, expected: \"a typed denial envelope whose sealed reading disagrees is not a target revocation witness\" }"
+  }
+}

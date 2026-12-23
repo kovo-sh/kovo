@@ -47,7 +47,11 @@ import {
 } from '../engine/coding-swarm/tool-surface.ts'
 import { parseCodingSwarmCommand } from '../engine/coding-swarm/builtin-command-parser.ts'
 import { kovoRunScriptOf } from '../engine/coding-swarm/kovo-run-inline.ts'
-import { parseKovoRunArgv, renderExploreRun } from '../engine/coding-swarm/kovo-run-render.ts'
+import {
+  kovoRunRouteUsageError,
+  parseKovoRunArgv,
+  renderExploreRun,
+} from '../engine/coding-swarm/kovo-run-render.ts'
 import { scriptCallsKovoProve } from '../verify/coding-prove/kovo-run-unified-route.ts'
 import type { PostWorkerAdjudicator } from '../core/ports/post-worker-adjudicator.ts'
 import type { SwarmSandboxPort } from '../engine/coding-swarm/run-artifacts.ts'
@@ -500,6 +504,8 @@ export async function liveReadOnlyKovoRun(
   const settles = args.prove !== undefined || scriptCallsKovoProve(source.script ?? '')
   if (settles || args.premise !== undefined)
     return 'kovo-run: read-only: only explore scripts are served here (--prove, --premise, kovo.prove(...) are not).'
+  const routeUsage = kovoRunRouteUsageError(args, 'explore')
+  if (routeUsage !== null) return routeUsage
   if (source.script === undefined)
     return "kovo-run: provide an explore script (kovo-run <<'EOF' ... EOF)"
   try {

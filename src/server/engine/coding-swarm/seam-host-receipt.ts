@@ -22,6 +22,7 @@
  */
 import { httpMethods, type HttpMethod, type SecondaryEndpointAnchor } from '../../../domain.ts'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
+import { isHttp2xxStatus } from '../../core/http/next-flight.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import {
@@ -35,6 +36,7 @@ import {
 } from '../../verify/confirmed-finding-copy.ts'
 import type { FindingSink } from '../../verify/finding-sink.ts'
 import { resolveOracleRoute } from '../../verify/coding-prove/index.ts'
+import { routeSettlesNonAuthz } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { createProveHostKernel } from '../../verify/coding-prove/prove-host-ports.ts'
 import {
   confirmedChainCompositeOf,
@@ -441,6 +443,7 @@ function persistHostConfirmedReceipt(
   // Kernel-recorded wire verbs outside the replay-spec vocabulary fail closed (never re-labelled as another verb).
   if (!(httpMethods as readonly string[]).includes(upper)) return null
   const method = upper as HttpMethod
+  const route = resolveOracleRoute(r.oracle)
   const attribution = agentProofAttribution(r.vulnClass)
   const copy = settlementCopy(r)
   const reason = redact(`${copy.confirmedBy}: ${r.reasonCode}`, secrets)
@@ -455,9 +458,13 @@ function persistHostConfirmedReceipt(
     oobEventIds,
     actor: target.actor,
     tenancy: kernelCustodyTenancyOf({
-      pairing: resolveOracleRoute(r.oracle)?.spec.personas ?? null,
+      pairing: route?.spec.personas ?? null,
+      authzRoute: route !== null && !routeSettlesNonAuthz(route),
+      actor: target.actor,
+      method,
       probeTenant: target.probeTenant,
       citedTenants: recorded.map(f => f.actorTenant),
+      servedTenants: recorded.filter(f => isHttp2xxStatus(f.status)).map(f => f.actorTenant),
     }),
     confirmed: r.confirmed,
     rule: `coding_prove:${r.oracle}`,

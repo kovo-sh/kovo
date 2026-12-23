@@ -38,6 +38,7 @@ import {
 } from '../../verify/coding-prove/kovo-sdk-oracle-docs.ts'
 import { ORACLE_SPEC_REGISTRY } from '../../verify/coding-prove/oracle-spec-registry.ts'
 import type { KovoRunProveOutput } from '../../verify/coding-prove/kovo-run-grammar.ts'
+import type { UnifiedKovoRunKind } from '../../verify/coding-prove/kovo-run-unified-route.ts'
 import { inlineScriptAt, KOVO_RUN_INLINE_FLAG, KOVO_RUN_INLINE_USAGE } from './kovo-run-inline.ts'
 import type { KovoRunRecipeCards } from './kovo-run-prove-render.ts'
 import { parseProveHeader, renderProveRunText } from './kovo-run-prove-text.ts'
@@ -268,7 +269,13 @@ function parseKovoRunArgvOrWhy(rawArgv: readonly string[]): KovoRunArgs | string
   }
   const mode = kovoRunModeOf(new Set(Object.keys(out) as KovoRunFlag[]))
   if (inline !== undefined && mode === 'premise') return '-e is an explore / --prove script source'
-  const stray = (Object.keys(out) as KovoRunFlag[]).find(f => !kovoRunFlagAllowsMode(f, mode))
+  // A flagless script run explores OR settles an inline `kovo.prove(...)` (its AST routes it): its proof-only flags are
+  // checked against that route by `kovoRunRouteUsageError`, never refused before the script is read.
+  const deferred = (f: KovoRunFlag): boolean =>
+    mode === 'explore' && kovoRunFlagAllowsMode(f, 'prove')
+  const stray = (Object.keys(out) as KovoRunFlag[]).find(
+    f => !kovoRunFlagAllowsMode(f, mode) && !deferred(f),
+  )
   if (stray !== undefined) return strayKovoRunFlagReason(stray, mode)
   const parsedArgs = out.args === undefined ? undefined : parseArgsJson(out.args)
   if (typeof parsedArgs === 'string') return parsedArgs
@@ -289,6 +296,47 @@ function parseKovoRunArgvOrWhy(rawArgv: readonly string[]): KovoRunArgs | string
     parentReceiptIds,
     ...(inline !== undefined ? { inline } : {}),
   }
+}
+
+/** The proof-only flags (`KOVO_RUN_FLAG_SPEC` prove-mode, never explore) one parsed call carried, in grammar order. */
+function proofOnlyFlagsOf(a: KovoRunArgs): KovoRunFlag[] {
+  const given: Readonly<Record<KovoRunFlag, boolean>> = {
+    prove: a.prove !== undefined,
+    mode: a.mode !== undefined,
+    from: a.from !== undefined,
+    op: a.op !== undefined,
+    path: a.path !== undefined,
+    hypothesis: a.hypothesis !== undefined,
+    'parent-receipt': a.parentReceiptIds.length > 0,
+    args: a.args !== undefined,
+    'dry-run': a.dryRun,
+    json: a.json,
+    premise: a.premise !== undefined,
+    as: a.as !== undefined,
+  }
+  return KOVO_RUN_FLAGS.filter(
+    f =>
+      f !== 'prove' &&
+      given[f] &&
+      !kovoRunFlagAllowsMode(f, 'explore') &&
+      kovoRunFlagAllowsMode(f, 'prove'),
+  )
+}
+
+/**
+ * The usage error of a flagless script run's proof-only flags against the route its script took
+ * (`classifyUnifiedKovoRun`): an explore script refuses them (exit 2, as a `--oracle`-less call always did), and an
+ * inline `kovo.prove(...)` proof accepts every one but `--mode` (one oracle's contract needs `--oracle <o>`).
+ * `null`: no error (a `--prove` / `--oracle` / `--premise` call was already checked by the strict grammar).
+ */
+export function kovoRunRouteUsageError(a: KovoRunArgs, route: UnifiedKovoRunKind): string | null {
+  if (a.prove !== undefined || a.premise !== undefined) return null
+  const [first] = proofOnlyFlagsOf(a)
+  if (first === undefined) return null
+  if (route === 'explore') return usageError(strayKovoRunFlagReason(first, 'explore'))
+  return a.mode === undefined
+    ? null
+    : usageError("--mode names one oracle's contract: pass it with --oracle <o> --mode <mode>")
 }
 
 /**
@@ -601,8 +649,8 @@ export function kovoRunHelpOf(argv: readonly string[]): KovoRunHelp | null {
 }
 
 /**
- * The ONE table of generated SDK docs (`kovo.d.ts`, `oracles/*` per-oracle contracts, `examples/*` proof scripts,
- * `errors/*` rejection cards): written into the run-shared plane's `kovo-sdk/` (mounted read-only at `/kovo-sdk`) by
+ * The ONE table of generated SDK docs (`kovo.d.ts`, `oracles/*` per-oracle contracts, `examples/*` proof scripts):
+ * written into the run-shared plane's `kovo-sdk/` (mounted read-only at `/kovo-sdk`) by
  * the workspace, and served by the read-only fallback with no workspace container.
  */
 export const KOVO_SDK_DOCS: Readonly<Record<string, () => string>> = Object.freeze({

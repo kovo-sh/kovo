@@ -51,9 +51,9 @@ import {
 } from './runtime/lab/lab-runner-boot.ts'
 import { closeForwarderBounded, trackForwarderSockets } from './runtime/sandbox/container-supervisor-reaper.ts'
 import {
-  LabRunnerBase, assertLabRunnerAllowed, assertLocalLabAllowed, provisionLabNamedVolumes, withLabContainerExitDiagnostics,
-  labServiceMemoryRequest, withLabSidecarExitDiagnostics,
+  LabRunnerBase, assertLabRunnerAllowed, assertLocalLabAllowed, provisionLabNamedVolumes, labServiceMemoryRequest,
 } from './runtime/lab/lab-runner-base.ts'
+import { withLabContainerExitDiagnostics, withLabSidecarExitDiagnostics } from './runtime/lab/lab-container-exit-diagnostics.ts'
 import { assertLabNamedVolumesUnshared } from './runtime/lab/lab-proxy-compose.ts'
 import { resolveLabConfigBootSource } from './runtime/lab/lab-boot-plan.ts'
 import { resolveLabServiceUser } from './runtime/lab/lab-service-launch.ts'
@@ -289,6 +289,7 @@ export class LabRunner extends LabRunnerBase {
     exec: this.forkExec, supervisor: this.supervisor, universe: this.universePort,
     healthTimeoutMs: LAB_COLD_BOOT_DISCOVERY_MAX_MS, // no labConfig in attach mode: the cold-boot physical ceiling
     relayImage: labForkRelayImage(this.env),
+    env: this.env,
     discover: (origin, signal) => discoverAttachLiveDbs(this.forkExec, origin, signal),
   })
   /** The run's fork port: its booted / adopted lab's router, else (attach scope, no lab booted) the attach router. */

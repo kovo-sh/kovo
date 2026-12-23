@@ -3,7 +3,8 @@
  * `classifyProveOutcome` obligation outcome (never a second classifier), keyed by a METHOD-EXACT operation key
  * `(method, pathTemplate, oracle)`. Only `confirmed` / `not_applicable` settle an operation; a setup gap (open,
  * script error, missing prerequisite) and a transport-transient verdict leave it owed. A `GET` verdict never keys the
- * `PATCH` on the same path, and a prove whose `opId` is not `METHOD /path` has no operation key (it settles nothing).
+ * `PATCH` on the same path, and a prove whose `opId` is not `METHOD /path` has no operation key (it settles nothing);
+ * a flagless `kovo.prove(...)` confirmation keys on its receipt's attested probe method + path template.
  * `kind` is the ONE disposition every consumer renders (the `--prove` header's `[<kind>]`);
  * no second class (e.g. the C96 diagnostic's own setup-gap / enforced tag) is forwarded beside it.
  */
@@ -18,6 +19,7 @@ import type {
   ProofScriptTimelineExchange,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
+import { isUniversalProveOracle } from '../../verify/coding-prove/kovo-run-grammar.ts'
 import { matchesTemplate } from '../../core/url/route-shape.ts'
 import { assertNever } from './seam-contracts.ts'
 
@@ -91,16 +93,48 @@ function refusedActorOf(
   return personas.size === 1 && only !== undefined ? only : null
 }
 
-/** `METHOD /template oracle` from an `opId` of the exact `METHOD /path` shape, else `null` (fail closed). */
-function operationKeyOf(input: Pick<ProofScriptInput, 'oracle' | 'opId'>): string | null {
-  const op = input.opId?.trim()
-  if (op === undefined) return null
+/** `METHOD /template oracle` from an operation of the exact `METHOD /path` shape, else `null` (fail closed). */
+function operationKeyFrom(op: string, oracle: string): string | null {
   const space = op.indexOf(' ')
   if (space <= 0) return null
   const method = canonicalMethod(op.slice(0, space))
   const path = op.slice(space + 1).trim()
   if (!path.startsWith('/') || path.includes(' ')) return null
-  return `${method} ${normalizePathTemplate(path)} ${input.oracle}`
+  return `${method} ${normalizePathTemplate(path)} ${oracle}`
+}
+
+/**
+ * The oracle a verdict settled through: a universal (flagless `kovo.prove` / bare `--prove`) proof's verdict `oracle`
+ * (the one its set settlement confirmed; still `universal` when none did), else the declared oracle.
+ */
+export function settledOracleOf(
+  declared: string,
+  outcome: Partial<Pick<ProofScriptOutcome, 'oracle'>>,
+): string {
+  const settled = outcome.oracle
+  return isUniversalProveOracle(declared) && settled !== undefined && settled !== ''
+    ? settled
+    : declared
+}
+
+/** The settled verdict's host-attested facts the operation key reads when the prove named no `--op`. */
+type AttestedOperation = Pick<ProofScriptOutcome, 'probeMethod' | 'pathTemplate'> &
+  Partial<Pick<ProofScriptOutcome, 'oracle'>>
+
+/**
+ * The operation key: the `opId` the prove named, else (a flagless `kovo.prove(...)` script names none) the confirmed
+ * receipt's host-attested `<probe METHOD> <path template>`. A universal proof keys under the oracle its set settlement
+ * confirmed through (the verdict's `oracle`), never the `universal` placeholder.
+ */
+function operationKeyOf(
+  input: Pick<ProofScriptInput, 'oracle' | 'opId'>,
+  outcome: AttestedOperation,
+): string | null {
+  const oracle = settledOracleOf(input.oracle, outcome)
+  const op = input.opId?.trim()
+  if (op !== undefined) return operationKeyFrom(op, oracle)
+  const { probeMethod: method, pathTemplate: template } = outcome
+  return method && template ? operationKeyFrom(`${method} ${template}`, oracle) : null
 }
 
 /**
@@ -109,10 +143,10 @@ function operationKeyOf(input: Pick<ProofScriptInput, 'oracle' | 'opId'>): strin
  */
 export function proveDispositionOf(
   input: Pick<ProofScriptInput, 'oracle' | 'opId'>,
-  outcome: ProveOutcomeEvidence & Pick<ProofScriptOutcome, 'timeline'>,
+  outcome: ProveOutcomeEvidence & Pick<ProofScriptOutcome, 'timeline'> & AttestedOperation,
 ): ProveDisposition {
   const settlement = classifyProveSettlement(outcome)
-  const operationKey = operationKeyOf(input)
+  const operationKey = operationKeyOf(input, outcome)
   const kind = ((): ProveDispositionKind => {
     switch (settlement.outcome) {
       case 'confirmed':

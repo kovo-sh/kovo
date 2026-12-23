@@ -21,6 +21,7 @@ export const vendor = {
   // API host names the app's SDK calls: with `use: 'fake'` the lab routes them to this fake over HTTPS (transparent
   // mode); with `use: 'test'` the egress gate lets them out to the real vendor.
   hosts: ['slack.com'],
+  assetHosts: [],
   testKey: null,
   accountless: false,
   webhookSecret: null,
@@ -32,6 +33,8 @@ export const vendor = {
     { id: 'events_api', fake: 'lacks', gap: 'no Events API delivery to a request URL', signIn: false },
     { id: 'other', fake: 'lacks', gap: 'not checked against the fake', signIn: false },
   ],
+  // Used features the vendor's test mode cannot exercise in the lab (`kovo lab boot` reports them untested).
+  testGaps: [],
 }
 
 /** Web API methods whose `Authorization` is OAuth client authentication and whose answer issues tokens. */

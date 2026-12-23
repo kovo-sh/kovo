@@ -22,6 +22,7 @@ import type {
   ProofScriptOutcome,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
+  kovoRunRouteUsageError,
   parseKovoRunArgv,
   renderProveRun,
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
@@ -50,8 +51,15 @@ test('grammar: --parent-receipt parses distinct trimmed ids; absent = []; empty 
   assert.equal(typeof empty, 'string')
   assert.equal(JSON.parse(empty as string).error, 'usage_error')
   assert.match(String(empty), /--parent-receipt needs comma-separated receipt ids/)
+  // A flagless call defers its proof-only flags to the route its script takes: an explore script refuses them.
   const explore = parseKovoRunArgv(['--parent-receipt', 'f-1'])
-  assert.match(String(explore), /--parent-receipt is only valid in proof mode \(--oracle <o>/)
+  assert.equal(typeof explore, 'object')
+  const why = kovoRunRouteUsageError(explore as Exclude<typeof explore, string>, 'explore')
+  assert.match(String(why), /--parent-receipt is only valid in proof mode \(--oracle <o>/)
+  assert.equal(
+    kovoRunRouteUsageError(explore as Exclude<typeof explore, string>, 'prove_inline'),
+    null,
+  )
 })
 
 const confirmedOutcome = (receiptId: string): ProofScriptOutcome => ({

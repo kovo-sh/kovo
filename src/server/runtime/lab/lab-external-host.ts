@@ -37,6 +37,7 @@ import {
 import type { ExtHttpReply, ExtHttpRequest } from './ext-mock-http.ts'
 import { MockOidcProvider } from './ext-mock-oidc.ts'
 import { MockSmtpInbox } from './ext-mock-smtp.ts'
+import { writePaced } from './lab-paced-socket.ts'
 import {
   LabPhysicalSensorJournal,
   processHostOrderClock,
@@ -325,10 +326,11 @@ export class LabExternalServicesHost {
         socket.on('close', () => sockets.delete(socket))
         socket.on('error', err => this.#fault('smtp', err))
         const session = this.smtp.openSession('lab-mock-smtp', sensorPeerOf(socket))
-        socket.write(session.greeting())
+        writePaced(socket, session.greeting())
+        // Pipelined commands never grow the write queue past one chunk's replies (`writePaced` stops reading).
         socket.on('data', (chunk: Buffer) => {
           const result = session.feed(chunk)
-          for (const reply of result.replies) socket.write(reply)
+          for (const reply of result.replies) writePaced(socket, reply)
           if (result.close) socket.end()
         })
       })

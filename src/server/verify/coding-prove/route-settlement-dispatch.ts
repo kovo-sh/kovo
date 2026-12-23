@@ -13,7 +13,11 @@ import type {
 } from './auto-armer/types.ts'
 import type { RouteSettle, RouteSettlementIndex } from './oracle-module-contract.ts'
 import type { RoundExecutionResult } from './prove-round-state.ts'
-import type { OracleCitation, SealedRoundFacts } from './prove-sealed-round-facts.ts'
+import type {
+  OracleCitation,
+  SealedRoundFacts,
+  UniversalCandidateReject,
+} from './prove-sealed-round-facts.ts'
 
 /**
  * The exhaustive auto-armer table over a route-settlement index: every arm settles through its route module (counted
@@ -96,7 +100,8 @@ function ambiguousResult(
  * through the same kernel oracle are ONE confirmation, settled under the first in menu order.
  * Confirmed iff exactly one unique kernel identity confirms; `>= 2` rejects `ambiguous_multi_oracle` with each confirming
  * `{ oracle, citedExchangeIds }`; `0` returns the first candidate's raw rejection (its facts and `obligationUnsat`
- * verbatim) with every candidate's reason prepended to the hint; no candidate (or no `kovo.prove` call) rejects
+ * verbatim) with every candidate's reason prepended to the hint and every candidate's raw facts on the `unconfirmed`
+ * witness (`rejects`: the verdict renders the non-first ones too); no candidate (or no `kovo.prove` call) rejects
  * `universal_no_candidate` with the sealed facts.
  */
 export async function settleUniversalSet(
@@ -160,7 +165,24 @@ export async function settleUniversalSet(
     hint: [`universal candidates rejected (${reasons})`, ...(first.hint ? [first.hint] : [])].join(
       '\n',
     ),
-    witness: { kind: 'unconfirmed', candidates: names },
+    witness: { kind: 'unconfirmed', candidates: names, rejects: settled.map(candidateRejectOf) },
+  }
+}
+
+/** A rejected candidate's raw settlement facts (verbatim; the rejection boundary scrubs, redacts and clips them). */
+function candidateRejectOf(s: {
+  readonly oracle: string
+  readonly result: RoundExecutionResult
+}): UniversalCandidateReject {
+  const r = s.result
+  return {
+    oracle: s.oracle,
+    reasonCode: r.reasonCode,
+    failedStage: r.failedStage,
+    facts: r.facts,
+    obligationUnsat: r.obligationUnsat,
+    citations: r.citations,
+    errorLine: r.errorLine,
   }
 }
 

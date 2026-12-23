@@ -167,7 +167,7 @@ describe('--prove CLI usage errors are structured JSON', () => {
   })
 
   it('non-prove lines keep the one-line text form', () => {
-    for (const argv of [['--dry-run'], ['--bogus']]) {
+    for (const argv of [['--as', 'x'], ['--bogus']]) {
       const out = parseKovoRunArgv(argv) as string
       assert.ok(!out.includes('\n') && out.startsWith('kovo-run: '), out)
       assert.ok(out.endsWith('Run: kovo-run --help'))

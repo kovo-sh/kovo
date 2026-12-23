@@ -25,7 +25,7 @@ import { parseDockerMemoryLimitMb } from './lab-proxy-compose.ts'
 import { LAB_DB_VOLUMES_ENV } from './lab-proxy-spec.ts'
 import { parseComposeInWorker } from '../sandbox/untrusted-compute-pool.ts'
 import { writeLabProxyTarget } from './lab-proxy-relay.ts'
-import { withLabContainerExitDiagnostics } from './lab-runner-base.ts'
+import { withLabContainerExitDiagnostics } from './lab-container-exit-diagnostics.ts'
 import { safeResolveUnderRoot } from './lab-runner-repo-sandbox.ts'
 import type { LaunchedLabService, StartLabTargetParams } from './lab-runner-types.ts'
 import {

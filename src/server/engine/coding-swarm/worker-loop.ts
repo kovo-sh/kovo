@@ -8,10 +8,8 @@
  * caching; large tool results spill before append; context overflow starts a fresh session from a checkpoint
  * (`worker-checkpoint.ts`: the conversation, its opening turn and the proactive + reactive overflow checkpoint).
  */
-import {
-  isUniversalProveOracle,
-  UNIVERSAL_PROVE_ORACLE,
-} from '../../verify/coding-prove/kovo-run-grammar.ts'
+import { UNIVERSAL_PROVE_ORACLE } from '../../verify/coding-prove/kovo-run-grammar.ts'
+import { settledOracleOf } from './prove-rejection-disposition.ts'
 import { classifyUnifiedKovoRun } from '../../verify/coding-prove/kovo-run-unified-route.ts'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -40,6 +38,7 @@ import { emptySendTally, tallyLedgerSend } from './swarm-floor.ts'
 import type { SwarmFloorLedger, SwarmFloorPersona } from './swarm-floor.ts'
 import {
   kovoRunHelpOf,
+  kovoRunRouteUsageError,
   parseKovoRunArgv,
   proveScriptSourceOf,
   renderProveRun,
@@ -485,6 +484,11 @@ class MinimalCodingWorker {
     // One command, routed by script shape: a `kovo.prove(...)` mark settles without any `--prove` mode switch.
     const route = classifyUnifiedKovoRun(args, script ?? '')
     this.counter(`kovo_run.route.${route}`)
+    const routeUsage = kovoRunRouteUsageError(args, route)
+    if (routeUsage !== null) {
+      this.counter('tool.invalid_args')
+      return usageError(routeUsage)
+    }
     if (args.premise !== undefined)
       return this.kovoRunPremise({ ...args, premise: args.premise }, script)
     if (route === 'explore') return this.kovoRunExplore(script, args, origin)
@@ -637,7 +641,7 @@ class MinimalCodingWorker {
       this.counter('prove.confirmed_without_receipt')
     } else if (r.confirmed && outcome.receiptId) {
       // A universal proof (bare `--prove`) boards the one oracle its set settlement confirmed.
-      const settled = isUniversalProveOracle(oracle) ? outcome.oracle : oracle
+      const settled = settledOracleOf(oracle, outcome)
       const subject = provedOperationOf(outcome, args.op)
       this.boardConfirmation({ oracle: settled, subject, receiptId: outcome.receiptId }, script)
     }

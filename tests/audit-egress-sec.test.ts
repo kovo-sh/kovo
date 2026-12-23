@@ -78,6 +78,7 @@ import type { PlaywrightBrowserLike } from '../src/server/boundary/browser/scope
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { settledWaitFor } from './helpers/settled-locator-wait.ts'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -943,6 +944,7 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
                   const present = () => !/one-time-code/.test(selector) && !(submitted && /type="password"/.test(selector))
                   const loc = {
                     count: async () => (present() ? 1 : 0),
+                    waitFor: settledWaitFor(async () => (present() ? 1 : 0)),
                     first: () => loc,
                     fill: async () => undefined,
                     click: async () => { submitted = true },

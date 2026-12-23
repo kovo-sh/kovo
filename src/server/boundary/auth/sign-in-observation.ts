@@ -1,0 +1,75 @@
+/**
+ * What a failed browser sign-in saw, for the operator (`kovo persona test`): the step it was on, the page it was on,
+ * the sign-in page's HTTP status and which sign-in inputs the page rendered. Secret-free by construction: `origin +
+ * pathname` only (never query, fragment, userinfo, headers, body or any typed value).
+ */
+import type { PlaywrightFormPage } from './persona-auth-types.ts'
+import { sanitizedOriginPath } from './session-liveness-refusal.ts'
+
+/**
+ * The browser sign-in step a failure happened on: opening the sign-in page and finding its form, after the identifier
+ * submit (identifier-first), after the password submit, the one-time-code step, or the completion check.
+ */
+export type SignInStep = 'open_sign_in' | 'identifier' | 'password' | 'one_time_code' | 'completion'
+
+/** The sign-in inputs the page rendered (present in the DOM) when the step failed. */
+export interface SignInInputs {
+  readonly identifier: boolean
+  readonly password: boolean
+  readonly oneTimeCode: boolean
+  readonly ssoLink: boolean
+}
+
+export interface SignInObservation {
+  readonly step: SignInStep
+  /** `origin + pathname` of the page when the step failed; null when the page was not an http(s) URL. */
+  readonly url: string | null
+  /** HTTP status of the sign-in page navigation; null when the driver returned no response. */
+  readonly httpStatus: number | null
+  /** null when the page could no longer be read (closed or crashed), never a guess of what it rendered. */
+  readonly inputs: SignInInputs | null
+}
+
+/** The selectors the sign-in strategy looks for, so the observation reports exactly what the strategy searched. */
+export interface SignInSelectors {
+  readonly identifier: string
+  readonly password: string
+  readonly oneTimeCode: string
+  readonly ssoLink: string
+}
+
+/** A Playwright navigation response's status, or null when the driver gave none. */
+export function navigationStatus(response: unknown): number | null {
+  if (typeof response !== 'object' || response === null || !('status' in response)) return null
+  const status = (response as { status: unknown }).status
+  const value = typeof status === 'function' ? (status as () => unknown).call(response) : status
+  return typeof value === 'number' && Number.isInteger(value) ? value : null
+}
+
+/** Read the page's current sign-in state for a failure at `step` (`inputs: null` when the page cannot be read). */
+export async function observeSignInPage(
+  page: PlaywrightFormPage,
+  step: SignInStep,
+  httpStatus: number | null,
+  selectors: SignInSelectors,
+): Promise<SignInObservation> {
+  const present = async (selector: string): Promise<boolean> =>
+    (await page.locator(selector).first().count()) > 0
+  const read = async (): Promise<SignInInputs> => ({
+    identifier: await present(selectors.identifier),
+    password: await present(selectors.password),
+    oneTimeCode: await present(selectors.oneTimeCode),
+    ssoLink: await present(selectors.ssoLink),
+  })
+  const inputs = await read().catch((error: unknown) => {
+    console.warn(
+      JSON.stringify({
+        type: 'auth.sign_in_observation.unreadable',
+        step,
+        reason: error instanceof Error ? error.name : typeof error,
+      }),
+    )
+    return null
+  })
+  return { step, url: sanitizedOriginPath(page.url()), httpStatus, inputs }
+}

@@ -40,14 +40,17 @@ import { CliError } from './util.mjs'
 
 /**
  * @typedef {'fake' | 'test' | 'off'} VendorUse
+ * @typedef {{ id: string, gap: string }} VendorTestGap a feature the vendor's test mode cannot exercise in the lab
  * @typedef {{ id: string, fake: 'works' } | { id: string, fake: 'lacks', gap: string, signIn: boolean }} VendorFeature
  *   `signIn`: the feature is part of the app's browser sign-in, which Kovo's persona sign-in needs (a vendor question
  *   recommends test mode when the app uses such a feature the fake lacks)
  * @typedef {{ env: string, prefixes: string[] }} VendorTestKey the `.kovo/.env` variable and the documented test-key
  *   prefixes
- * @typedef {{ label: string, hosts: string[], testKey: VendorTestKey | null, accountless: boolean,
- *   webhookSecret: { prefix: string } | null, features: VendorFeature[] }} VendorSpec a layer service file's `vendor`
- *   export; `hosts`: the vendor's API host names (faked: routed to the fake; test: allowed out); `testKey` is null for a
+ * @typedef {{ label: string, hosts: string[], assetHosts: string[], testKey: VendorTestKey | null, accountless: boolean,
+ *   webhookSecret: { prefix: string } | null, features: VendorFeature[], testGaps: VendorTestGap[] }} VendorSpec a layer
+ *   service file's `vendor` export; `hosts`: the vendor's API host names (faked: routed to the fake; test: allowed out);
+ *   `assetHosts`: hosts the vendor's sign-in widget loads subresources from in test mode (the sign-in browser loads
+ *   them, never a credential); `testGaps`: used features test mode cannot exercise in the lab; `testKey` is null for a
  *   vendor without test-mode keys; `accountless`: test mode needs no key from the user (`lab-clerk.mjs`);
  *   `webhookSecret`: the prefix of the webhook signing secret Kovo mints for the fake (null: the fake signs no
  *   webhooks)
@@ -92,14 +95,18 @@ export async function vendorCatalog() {
     const mod = await import(pathToFileURL(join(SERVICES_DIR, file)).href)
     const spec = mod.vendor
     const hosts = spec?.hosts
-    const hostsOk = Array.isArray(hosts) && hosts.length > 0 && hosts.every(h => typeof h === 'string' && h === h.toLowerCase())
+    const lowercase = list => Array.isArray(list) && list.every(h => typeof h === 'string' && h === h.toLowerCase())
+    const hostsOk = lowercase(hosts) && hosts.length > 0 && lowercase(spec.assetHosts)
+    const testGapsOk = Array.isArray(spec?.testGaps)
+      && spec.testGaps.every(g => typeof g?.id === 'string' && typeof g.gap === 'string')
     const webhookOk = spec?.webhookSecret === null || typeof spec?.webhookSecret?.prefix === 'string'
     const accountlessOk = typeof spec?.accountless === 'boolean' && (!spec.accountless || spec.testKey !== null)
     const featuresOk = Array.isArray(spec?.features) && spec.features.every(featureOk)
-    if (typeof mod.service !== 'string' || typeof spec?.label !== 'string' || !featuresOk || !hostsOk || !webhookOk || !accountlessOk)
+    if (typeof mod.service !== 'string' || typeof spec?.label !== 'string' || !featuresOk || !hostsOk || !webhookOk || !accountlessOk
+      || !testGapsOk)
       throw new Error(
-        `the Kovo compatibility layer's services/${file} does not export service and vendor (label, hosts, accountless, webhookSecret, ` +
-          'features: { id, fake: works } or { id, fake: lacks, gap, signIn })',
+        `the Kovo compatibility layer's services/${file} does not export service and vendor (label, hosts, assetHosts, accountless, ` +
+          'webhookSecret, features: { id, fake: works } or { id, fake: lacks, gap, signIn }, testGaps: { id, gap })',
       )
     out.set(mod.service, spec)
   }
@@ -214,13 +221,19 @@ function vendorReport(name, spec, uses, use, by) {
   switch (use) {
     case 'fake': {
       const untested = lacking(spec, uses)
-      const offer = by === 'kovo' && spec.testKey !== null ? '; ask to use your test account instead' : ''
+      const testMode = spec.accountless ? `${label} test mode` : 'your test account'
+      const offer = by === 'kovo' && spec.testKey !== null ? `; ask to use ${testMode} instead` : ''
       const note = untested.length ? `${label} faked; ${untested.join(', ')} not tested` : `${label}: using Kovo fake${offer}`
       const routes = spec.hosts.map(host => `${host} -> Kovo fake ${label}`)
       return { vendor: name, use, decidedBy: by, untested, note, routes }
     }
-    case 'test':
-      return { vendor: name, use, decidedBy: by, untested: [], note: `${label}: using your ${label} test account`, routes: [] }
+    case 'test': {
+      // Test mode runs against the real vendor, which still cannot reach into the lab for some used features.
+      const gaps = spec.testGaps.filter(g => uses.includes(g.id))
+      const mode = spec.accountless ? `${label} test mode (a development app, no ${label} account needed)` : `your ${label} test account`
+      const untested = gaps.length ? `; ${gaps.map(g => `${g.id} not tested (${g.gap})`).join('; ')}` : ''
+      return { vendor: name, use, decidedBy: by, untested: gaps.map(g => g.id), note: `${label}: using ${mode}${untested}`, routes: [] }
+    }
     case 'off':
       return { vendor: name, use, decidedBy: by, untested: uses, note: `${label} off; ${uses.join(', ')} not tested`, routes: [] }
     default:
@@ -265,7 +278,11 @@ function vendorQuestion(v, why) {
     return feature?.fake === 'lacks' ? `${id} (${feature.gap})` : id
   })
   const options = vendorOptions(v, `Kovo's ${label} fake: ${lacks.join(', ')} not tested`)
-  const test = testKey === null ? '' : ` your ${label} test account,`
+  const test = testKey === null
+    ? ''
+    : v.spec.accountless
+      ? ` ${label} test mode (Kovo creates a ${label} development app, no ${label} account needed),`
+      : ` your ${label} test account,`
   const recommended = recommendedUse(v)
   const question =
     `${why}The app uses ${label} (${v.uses.join(', ')}), and Kovo's ${label} fake lacks ${gaps.join('; ')}. Use the ` +
@@ -421,7 +438,11 @@ export async function checkVendorFakes(repo, reports, emulated) {
     const fix =
       `add ${v.name} to the \`--service\` list of the lab's \`emulate\` service and seed it in .kovo/emulate.config.json ` +
       '(the Emulate layout in the install guide), then run `kovo lab boot` again'
-    const test = testKey === null ? '' : ` your ${label} test account,`
+    const test = testKey === null
+    ? ''
+    : v.spec.accountless
+      ? ` ${label} test mode (Kovo creates a ${label} development app, no ${label} account needed),`
+      : ` your ${label} test account,`
     const recommended = recommendedUse(v)
     const question =
       `The lab runs no Emulate ${v.name} service, so Kovo's ${label} fake is not there for the app's ${label} calls ` +

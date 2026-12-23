@@ -15,7 +15,7 @@ import {
   type RootWaitDelivery,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
 import { beginRoleTurn, countKovoRun } from '../src/server/engine/coding-swarm/root-session.ts'
-import { codingSwarmProofApiPreamble } from '../src/server/engine/coding-swarm/swarm-floor.ts'
+import { CODING_SWARM_PROOF_API_PREAMBLE } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import * as doctrine from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 
@@ -173,7 +173,7 @@ describe('(d) audit workers on the full Script API', () => {
       'child_audit',
     )
     assert.ok(prompt.startsWith('You are a source audit worker'))
-    assert.ok(prompt.includes(codingSwarmProofApiPreamble('bash')))
+    assert.ok(prompt.includes(CODING_SWARM_PROOF_API_PREAMBLE))
     assert.ok(prompt.includes(doctrine.NON_DESTRUCTIVE_SAFETY_RULES))
     assert.match(prompt, /^Unavailable this run \(kernel\): /m)
     assert.doesNotMatch(prompt, /egress is disabled|kovo-run calls are refused/)

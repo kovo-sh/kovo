@@ -46,6 +46,7 @@ import {
 } from '../src/server/boundary/auth/persona-refresh-flight.ts'
 import affordanceCatalog from '../src/server/boundary/auth/login-affordances.data.json' with { type: 'json' }
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { settledWaitFor } from './helpers/settled-locator-wait.ts'
 
 const b64url = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
 const jwt = (claims: Record<string, unknown>) =>
@@ -677,6 +678,7 @@ test('browser login on a single-page identifier+password form sends exactly one 
         return present() ? 1 : 0
       },
       first: () => locator,
+      waitFor: settledWaitFor(async () => (present() ? 1 : 0)),
       async isVisible() {
         return present()
       },
@@ -788,7 +790,7 @@ test('browser login on a single-page identifier+password form sends exactly one 
     'correct-horse-canary',
     origin,
     'https_only',
-    { idpOrigins: [], emailCode: { kind: 'none' } },
+    { idpOrigins: [], assetOrigins: [], emailCode: { kind: 'none' } },
     undefined,
     null,
     false,

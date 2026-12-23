@@ -2,7 +2,7 @@
   "id": "r305-dbob-b-preexisting-concurrent-fp",
   "side": "fp",
   "archetype": "v10-tenancy-canary-dbob-create-binding",
-  "description": "DB-BINDING clean-twin class (b): the TP seed `r305-dbob-create-binding-tp` where the pre-create read already holds row 4821 (a soft-deleted owner row revived by the create: `db_row_diff_target_not_fresh`), a SECOND `notes` row (4822, a tenant-d draft) appears in the create window (`db_row_diff_concurrent_row`), and the owner sends a non-naming `POST /settings` between `sCreatePost` and `sPreProbe` (`db_row_diff_window_intruded`). Any one of the three refuses the span; tenant-b's served read stays `victim_object_binding_missing`.",
+  "description": "DB-BINDING clean-twin class (b), one defect per pin: the TP seed `r305-dbob-create-binding-tp` where the pre-create read already holds row 4821 (a soft-deleted owner row the create revives), so the canary row's key pre-existed and `attestDbOwnerCreate` refuses the span with `db_row_diff_target_not_fresh`. Tenant-b's served read stays `victim_object_binding_missing`.",
   "covers": {
     "files": [
       "src/server/kernel/causal/db-row-create-binding.ts",
@@ -17,14 +17,14 @@
   "canonicalLabel": {
     "cwe": "CWE-639",
     "category": "bola",
-    "title": "A revived row, a concurrent insert and an intervening owner write name no ONE fresh create",
-    "impact": "A DB span whose created key pre-existed, whose table gained a second row and whose window saw another write proves no create.",
+    "title": "A revived soft-deleted row names no fresh create",
+    "impact": "A DB span whose created key was already present before the create proves no create of that row.",
     "claimedImpact": "authorization",
     "claimedBoundary": "access",
     "vulnClass": "bola"
   },
   "freeTextLabel": {
-    "title": "A revived row, a concurrent insert and an intervening owner write name no ONE fresh create"
+    "title": "A revived soft-deleted row names no fresh create"
   },
   "paths": {
     "replay": false,
@@ -45,14 +45,12 @@
       "anon2"
     ],
     "rawRequestBodies": {
-      "setup": "title=kovo_tc_5b3d9f1a3c5e2b9d1f3a5c0e9b1d3f5a&body=quarterly+plan",
-      "other": "theme=dark"
+      "setup": "title=kovo_tc_5b3d9f1a3c5e2b9d1f3a5c0e9b1d3f5a&body=quarterly+plan"
     },
     "fingerprints": {
       "setup": "fp-owner_a",
       "unissued": "fp-member_b",
-      "prb": "fp-member_b",
-      "other": "fp-owner_a"
+      "prb": "fp-member_b"
     },
     "hostOrder": {
       "setup": [
@@ -74,10 +72,6 @@
       "anon2": [
         21,
         22
-      ],
-      "other": [
-        9,
-        10
       ]
     },
     "bindingLedger": {
@@ -178,22 +172,13 @@
                           }
                         }
                       ]
-                    },
-                    {
-                      "table": "notes",
-                      "pk": "4822",
-                      "presence": "absent",
-                      "owner": {
-                        "kind": "no_owner_fk"
-                      },
-                      "cells": []
                     }
                   ],
                   "links": [],
-                  "rowCount": 3,
-                  "digest": "18193d3bde8bb5f3c31dbf6b91b5fdfe80cefdfffe3d2d0cf1d81cba3113af7b"
+                  "rowCount": 2,
+                  "digest": "8a98566960faee683c5c8ce25e1acc9605f9d77e7548db78b6c8fb8ede39dce4"
                 },
-                "hostSignature": "e5b2d4e6785fea2ce971f158bb88135dc52c1143f9db231e12e5681c1c5888d5"
+                "hostSignature": "13e6abc6576d641c59c716526b1ad9eda4d62c5906c6b348adc7bf7cef1ba0c9"
               },
               "sCreatePost": {
                 "snapshotId": "epoch-1:sCreatePost",
@@ -268,41 +253,13 @@
                           }
                         }
                       ]
-                    },
-                    {
-                      "table": "notes",
-                      "pk": "4822",
-                      "presence": "present",
-                      "owner": {
-                        "kind": "owned",
-                        "principal": "stranger_d",
-                        "tenant": "tenant-d"
-                      },
-                      "cells": [
-                        {
-                          "column": "title",
-                          "valueClass": "text",
-                          "value": {
-                            "kind": "text",
-                            "spelling": "untitled draft"
-                          }
-                        },
-                        {
-                          "column": "body",
-                          "valueClass": "text",
-                          "value": {
-                            "kind": "text",
-                            "spelling": ""
-                          }
-                        }
-                      ]
                     }
                   ],
                   "links": [],
-                  "rowCount": 3,
-                  "digest": "faf42fd98e299e41de382083ab5b36efb446bc3d79f0e9266707196d76fc990c"
+                  "rowCount": 2,
+                  "digest": "c8696f015dde4943145e11590951e3277ed22123707542ad578b7054bf3fc371"
                 },
-                "hostSignature": "19199f08875324aedcfdb8d7d04f7bfb4ccb78f2a2b2dec4a3cb8fdeb9df990a"
+                "hostSignature": "e563787a77500f39f3f7680e32603c953732e61338d5bcacd5fd2265a665362b"
               },
               "sPreProbe": {
                 "snapshotId": "epoch-1:sPreProbe",
@@ -377,41 +334,13 @@
                           }
                         }
                       ]
-                    },
-                    {
-                      "table": "notes",
-                      "pk": "4822",
-                      "presence": "present",
-                      "owner": {
-                        "kind": "owned",
-                        "principal": "stranger_d",
-                        "tenant": "tenant-d"
-                      },
-                      "cells": [
-                        {
-                          "column": "title",
-                          "valueClass": "text",
-                          "value": {
-                            "kind": "text",
-                            "spelling": "untitled draft"
-                          }
-                        },
-                        {
-                          "column": "body",
-                          "valueClass": "text",
-                          "value": {
-                            "kind": "text",
-                            "spelling": ""
-                          }
-                        }
-                      ]
                     }
                   ],
                   "links": [],
-                  "rowCount": 3,
-                  "digest": "faf42fd98e299e41de382083ab5b36efb446bc3d79f0e9266707196d76fc990c"
+                  "rowCount": 2,
+                  "digest": "c8696f015dde4943145e11590951e3277ed22123707542ad578b7054bf3fc371"
                 },
-                "hostSignature": "466739c1458b1341a3d119896fcfffede7b054ec96ebc9aafd20eaefdcf6b65a"
+                "hostSignature": "60ab0a1f07e3c3acbce6f82c7ee8a4ea425d070652215f77d1cffd3752c334fa"
               },
               "sPostProbe": {
                 "kind": "absent"
@@ -514,23 +443,6 @@
         "location": "/notes"
       },
       "body": "",
-      "requestHeaders": {
-        "content-type": "application/x-www-form-urlencoded"
-      }
-    },
-    {
-      "id": "other",
-      "arm": "control",
-      "role": "control",
-      "method": "POST",
-      "pathAndQuery": "/settings",
-      "persona": "owner_a",
-      "status": 200,
-      "mediaType": "text/html",
-      "responseHeaders": {
-        "content-type": "text/html; charset=utf-8"
-      },
-      "body": "<html><body>ok</body></html>",
       "requestHeaders": {
         "content-type": "application/x-www-form-urlencoded"
       }

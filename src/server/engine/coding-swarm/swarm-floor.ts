@@ -12,8 +12,7 @@
  * - `CODING_SWARM_PROOF_API_PREAMBLE` (`SCRIPT_API_CORE`): the ONE engine-neutral script API contract every swarm
  *   system prompt embeds (<~500 tokens: the universal `kovo.prove` marker, member names and witness kinds from
  *   `SDK_SURFACE_SPEC`; the oracle catalog, signatures and recipes are read on demand from
- *   `kovo-run --help` and the generated `kovo.d.ts`; never a copied table); `codingSwarmProofApiPreamble` appends the
- *   `kovo-run` verdict-channel section.
+ *   `kovo-run --help` and the generated `kovo.d.ts`; never a copied table).
  * - `isSwarmNonAuthzOracle`: the single non-AuthZ tally classifier shared by every challenger's result totals.
  */
 import { createHash } from 'node:crypto'
@@ -715,22 +714,6 @@ export function renderNewestWithinBytes(
 
 /** The Script API core (`swarm-proof-api-preamble.ts`): one universal `kovo.prove` proof path. */
 export { CODING_SWARM_PROOF_API_PREAMBLE }
-
-/**
- * How a prompt recipient explores and submits scripts: `bash`, the `kovo-run` shell command inside the worker's bash
- * tool (the only channel: the Coordinator plans and never writes scripts, so its prompt embeds no Script API).
- */
-export type ProofVerdictChannel = 'bash'
-
-const VERDICT_CHANNEL_SECTIONS: Readonly<Record<ProofVerdictChannel, string>> = {
-  bash: `Verdict channel (the kovo-run host builtin of the bash tool):
-Act on the command grammar in the bash tool description directly.`,
-}
-
-/** Engine system-prompt preamble: the engine-neutral Script API core plus the engine's own verdict-channel section. */
-export function codingSwarmProofApiPreamble(channel: ProofVerdictChannel): string {
-  return `${CODING_SWARM_PROOF_API_PREAMBLE}\n${VERDICT_CHANNEL_SECTIONS[channel]}`
-}
 
 /**
  * Non-AuthZ tally classifier for an engine-facing oracle name: the `ORACLE_SPEC_REGISTRY` route it resolves to (canonical

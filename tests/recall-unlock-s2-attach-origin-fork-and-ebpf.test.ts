@@ -193,6 +193,7 @@ function harness(
     universe,
     healthTimeoutMs: 3_000,
     relayImage: { kind: 'lab_proxy_default' },
+    env: {},
   })
   const ledger = () => labUniverseLedger(engine.calls)
   return { router, stateDir, universe, ledger }
