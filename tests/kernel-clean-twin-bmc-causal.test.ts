@@ -8,13 +8,19 @@
  * round is re-judged with that one fact repaired, so every other guard still judges it.
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
 
 import {
   type CausalTenancyCell,
   causalTenancyBmcFamily as family,
 } from '../scripts/lib/clean-twin-bmc-family-causal.mts'
-import { bmcOuterSignatureOf, formatBmcCorpusPin } from '../scripts/lib/clean-twin-bmc-pin.mts'
+import {
+  type BmcTracePin,
+  bmcOuterSignatureOf,
+  formatBmcCorpusPin,
+} from '../scripts/lib/clean-twin-bmc-pin.mts'
 import { loadBmcFamilies } from '../scripts/lib/clean-twin-bmc-registry.mts'
 import { shrinkBmcWitness } from '../scripts/lib/clean-twin-bmc-shrink.mts'
 import {
@@ -192,4 +198,34 @@ describe('seeded regressions are caught, shrunk to a 1-minimal trace and pinned'
       const hosts = [...files[0]!.bytes.matchAll(/https?:\/\/([^\s"'\\/?#]+)/g)].map(m => m[1]!)
       assert.ok(hosts.length > 0 && hosts.every(h => h.endsWith('.example.test')), hosts.join())
     })
+})
+
+/**
+ * R3-05 seals of `causal-role-control-commits` and `causal-policy-toggle-edge-403`: each sealed corpus witness replays
+ * through `createKernel().evaluateCausalProof` (the request sealer, `settleCausalAuthz` and so the bridge's
+ * `settleCausalAuthzVetoes`: its last veto judges the committed role control, the evaluator's `verifyPolicyToggle` the
+ * enforced media), is rejected by exactly its guard, and its paired positive still confirms; neither pin is live.
+ */
+describe('sealed causal role-control and policy-toggle pins', () => {
+  const corpus = join(resolve(import.meta.dirname, '..'), 'tests', 'parity', 'corpus')
+  for (const [hash, guard, live] of [
+    ['0f5a425f0ed9', 'role_control_committed_before_probe', 'causal-role-control-commits'],
+    ['42584406d464', 'policy_toggle:edge_challenge_not_authz', 'causal-policy-toggle-edge-403'],
+  ] as const) {
+    test(`${live} rejects as ${guard} through the settled bridge`, () => {
+      const file = join(corpus, `clean-twin-bmc-causal_tenancy_rbac-${hash}-fp.json`)
+      const c = JSON.parse(readFileSync(file, 'utf8')) as {
+        readonly expected: { readonly rejectedBy: string }
+        readonly bmcPins: readonly BmcTracePin[]
+      }
+      assert.equal(c.expected.rejectedBy, guard)
+      assert.deepEqual(c.bmcPins.map(p => p.side).toSorted(), ['fp', 'tp'])
+      for (const pin of c.bmcPins) {
+        const t = pin.trace as Trace
+        assert.equal(codeOf(t), pin.side === 'tp' ? 'confirmed' : guard, pin.id)
+        if (pin.side === 'fp') assert.equal(family.isCleanTwin(t).mustReject, true, pin.id)
+      }
+      assert.ok(!family.knownLivePins?.some(p => p.id === live), live)
+    })
+  }
 })

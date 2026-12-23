@@ -30,6 +30,10 @@
  * is cited strictly before the probe (`control_after_probe` otherwise, in the evaluator), and the owner re-reads the
  * baseline request strictly after the last such arm and before the probe: the cited re-read arm, or an uncited owner
  * read of the baseline request whose whole response body is byte-identical to the baseline's.
+ *
+ * H3 `refusedControlCommittedMiss`: a role arm has no host re-read anchor, yet a refused replay that committed is still
+ * on the wire when any owner read of the baseline request after an unsafe arm and before the probe already reads the
+ * probe round's readback value at the delta's field (exact typed leaf; the host mint reached the store before the probe).
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import {
@@ -54,6 +58,9 @@ import {
   type RebasedCarrier,
 } from '../support/typed-outcome.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
+import { sameLeaf } from './delta-witness.ts'
+import { readCodecPath, type CodecPath } from './entity-binding.ts'
+import { codecDocumentOf } from './sealed-owner-read.ts'
 
 export type ExchangeRef = AttestedExchangeRef
 declare const FORM_KEY: unique symbol
@@ -491,4 +498,32 @@ export function postControlReReadMiss(
       served(p, r),
   )
   return witness ? null : 'post_control_re_read_missing'
+}
+
+/**
+ * H3 (module doc): `role_control_committed_before_probe` when an owner read bound to `round.baseline` follows an unsafe
+ * arm of `controls`, precedes the probe and reads the readback's leaf at `field` (the minted value committed before the
+ * probe); `null` otherwise, or when the readback's leaf is unread or the baseline's (the delta stage judges both).
+ */
+export function refusedControlCommittedMiss(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  round: { readonly baseline: CustodyArm; readonly readback: CustodyArm },
+  field: CodecPath,
+  controls: readonly CustodyArm[],
+): 'role_control_committed_before_probe' | null {
+  const unsafe = controls.filter(isUnsafeArm)
+  if (unsafe.length === 0) return null
+  const leafOf = (arm: CustodyArm) => readCodecPath(codecDocumentOf(p, arm), field)
+  const [minted, prior] = [leafOf(round.readback), leafOf(round.baseline)]
+  if (!minted.ok || (prior.ok && sameLeaf(prior.leaf, minted.leaf))) return null
+  const dims = ['origin', 'object', 'operation', 'principal', 'requestPlane'] as const
+  const committed = ledgerArms(p, [probe, round.baseline, round.readback, ...controls]).some(r => {
+    if (!unsafe.some(c => p.view.order(c.ref, r.ref) === 'before')) return false
+    if (p.view.order(r.ref, probe.ref) !== 'before') return false
+    if ('kind' in p.view.bind(round.baseline.ref, r.ref, dims, { baseline: null })) return false
+    const read = leafOf(r)
+    return read.ok && sameLeaf(read.leaf, minted.leaf)
+  })
+  return committed ? 'role_control_committed_before_probe' : null
 }

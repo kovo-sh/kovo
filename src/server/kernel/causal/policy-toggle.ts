@@ -7,6 +7,8 @@
  *  - `relaxed` and both `enforced*` arms are the same request (origin, object, operation, principal, request plane,
  *    exact wire-order query pairs and raw request body);
  *  - both `enforced*` arms are wire-credited `403` denials, `relaxed` is a substantive served `ok`;
+ *  - both `enforced*` arms carry the one sealed response `content-type` of `relaxed` (present, verbatim): an edge
+ *    challenge page answering a JSON surface is no policy denial (`edge_challenge_not_authz`);
  *  - `toggleOff` / `toggleOn` are served writes of one operation by one principal on one origin;
  *  - no other host-recorded write sits inside `enforcedBefore` -> `enforcedAfter` (`Quiet`);
  *  - the host `OriginStateEpochLedger` closed the toggling principal's epoch (`restore.kind === 'closed'`): the
@@ -16,6 +18,7 @@
  */
 import { all, evaluateObligationTree, need, quiet } from '../primitives/obligation-core.ts'
 import type { CodesOf, ObligationUnsat } from '../primitives/obligation-types.ts'
+import { responseContentType } from './visibility-denial.ts'
 import {
   foldSealedOutcome,
   outcomeAdmits,
@@ -87,6 +90,10 @@ export type PolicyToggleReject =
   | { readonly reason: 'obligation_unsat'; readonly unsat: ObligationUnsat<PolicyToggleCode> }
   | { readonly reason: 'request_bytes_differ'; readonly arm: 'enforcedBefore' | 'enforcedAfter' }
   | { readonly reason: 'not_enforced'; readonly arm: 'enforcedBefore' | 'enforcedAfter' }
+  | {
+      readonly reason: 'edge_challenge_not_authz'
+      readonly arm: 'enforcedBefore' | 'enforcedAfter'
+    }
   | { readonly reason: 'not_relaxed' }
   | { readonly reason: 'toggle_not_served'; readonly arm: 'toggleOff' | 'toggleOn' }
 
@@ -120,6 +127,12 @@ export function isCreditedForbidden(p: FactEvidenceProjection, arm: CustodyArm):
   )
 }
 
+/** One present sealed response `content-type`, verbatim on both arms (`null` unobserved, `''` absent: never equal). */
+function sameResponseMedia(p: FactEvidenceProjection, a: CustodyArm, b: CustodyArm): boolean {
+  const media = responseContentType(p, b)
+  return media !== null && media !== '' && media === responseContentType(p, a)
+}
+
 /** A sealed served write: `ok` with or without a wire body, never a partial multiplexed result. */
 function isServedWrite(p: FactEvidenceProjection, arm: CustodyArm): boolean {
   const o = foldSealedOutcome(p.view, arm.ref)
@@ -149,6 +162,8 @@ export function verifyPolicyToggle(
     if (!sameRequestBytes(p, w.relaxed, w[arm]))
       return reject({ reason: 'request_bytes_differ', arm })
     if (!isCreditedForbidden(p, w[arm])) return reject({ reason: 'not_enforced', arm })
+    if (!sameResponseMedia(p, w.relaxed, w[arm]))
+      return reject({ reason: 'edge_challenge_not_authz', arm })
   }
   if (!outcomeAdmits(foldSealedOutcome(p.view, w.relaxed.ref), 'ok', 'credit'))
     return reject({ reason: 'not_relaxed' })

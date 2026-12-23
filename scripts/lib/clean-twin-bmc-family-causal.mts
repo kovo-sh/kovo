@@ -520,19 +520,9 @@ const pin = (id: string, guard: string, summary: string): KnownLiveBmcPin => ({
 /** SHRINK-ONLY: false positives live on `main`, each sealed by its own reviewed kernel change. */
 const LIVE_PINS: readonly KnownLiveBmcPin[] = [
   pin(
-    'causal-role-control-commits',
-    ROLE_CONTROL_COMMITTED,
-    'a role control refused with 403 had already committed the value (evaluator-stage-kit.ts:127,143: no re-read)',
-  ),
-  pin(
     'causal-scope-twin-superseded',
     TWIN_SUPERSEDED,
     'the actor is served the object between its cited refusal and the probe (visibility-entitlement.ts:147-167)',
-  ),
-  pin(
-    'causal-policy-toggle-edge-403',
-    TOGGLE_EDGE,
-    'HTML edge challenges pass as the enforced policy arms (policy-toggle.ts:116-122: no media parity)',
   ),
   pin(
     'causal-in-round-off-wire-handle',
@@ -577,6 +567,7 @@ export const causalTenancyBmcFamily: BmcFamilySpec<CausalTenancyCell, CausalTena
       'control_not_anonymous',
       'control_state_stale',
       'post_control_re_read_missing',
+      ROLE_CONTROL_COMMITTED,
       'outsider_is_victim',
       'victim_shares_actor_tenant',
       'victim_outside_actor_tenant',
@@ -585,6 +576,7 @@ export const causalTenancyBmcFamily: BmcFamilySpec<CausalTenancyCell, CausalTena
       'actor_scope_twin_not_denied',
       'toggle_off_precedes_enforced',
       'policy_toggle:not_enforced',
+      TOGGLE_EDGE,
       'effect_no_delta',
       'effect_observer_is_actor',
       'effect_entity_self_created',
