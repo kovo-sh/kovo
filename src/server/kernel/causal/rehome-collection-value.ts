@@ -810,20 +810,27 @@ function sameRequest(p: FactEvidenceProjection, target: CustodyArm, arm: Custody
 }
 
 /** Veto polarity: the arm may be served (any `ok` but an empty one, an unsealed or ambiguous outcome included). */
-function mayServe(p: FactEvidenceProjection, arm: CustodyArm): boolean {
+export function mayServe(p: FactEvidenceProjection, arm: CustodyArm): boolean {
   const o = foldSealedOutcome(p.view, arm.ref)
   return outcomeAdmits(o, 'ok', 'veto') && !(o.kind === 'ok' && o.payload === 'empty')
 }
 
+/** An early after-state reader and its window: a sealed exchange not surely before `since` (its before read). */
+export type AfterSight = {
+  readonly since: CustodyArm
+  readonly shows: (arm: CustodyArm) => boolean
+}
+
 /**
- * R3-05 a5a9 (`c60-0702bc9c75` class): the move's after state as an early read of `afterServedBeforeProbe`
- * (`./state-transition-stage.ts`), which runs it on every sealed exchange served wholly before the probe and not before
- * the owner's last pre-probe read; `true`: the arm may already show the after state, so the probe never caused it.
+ * R3-05 a5a9 (`c60-0702bc9c75` class): the move's after state as early reads of `afterServedBeforeProbe`
+ * (`./state-transition-stage.ts`), which runs each on every sealed exchange served wholly before the probe and not before
+ * its `since` (`anchor`: the owner's last pre-probe entity read); `shows`: the arm may already show the after state.
  *  - `rehome_attach`: a served read binding the entity holds the prober's container handle at `containerPath`;
  *  - `rehome_seizure`: the owner's exact readback request is wire-denied, or the prober's exact after request serves
- *    the entity (or may be served with no bound reading);
- *  - `collection_removal`: the owner's exact listing request, not before the listing's first read, serves a listing
- *    without the entity (or may be served with no decidable member set);
+ *    the entity (or may be served with no bound reading); (a5a9 r2, `c60-b745401dd0`) the prober side also opens at
+ *    `proberBefore`, the prober's own before read, so an uncited prober read before the owner's re-read still vetoes;
+ *  - `collection_removal`: the owner's exact listing request serves a listing without the entity (or may be served
+ *    with no decidable member set), opening at `listingBefore` (a5a9 r2: an entity re-read never reads the listing);
  *  - `collection_birth`: `null`, its child is first-sight (`birthChild` rejects any response not surely after the probe
  *    that may show it).
  * An unbindable entity or container vetoes every early read (fail closed; the value layer never confirms one).
@@ -832,9 +839,11 @@ export function rehomeAfterShown(
   p: FactEvidenceProjection,
   e: SmallDomainTransitionEffect,
   m: RehomeMove<CustodyArm>,
-): ((arm: CustodyArm) => boolean) | null {
+  anchor: CustodyArm,
+): readonly AfterSight[] | null {
+  const vetoAll = [{ since: anchor, shows: () => true }]
   const bound = bindCreatedEntity(codecDocumentOf(p, e.create), e.entityPath)
-  if (!bound.ok) return () => true
+  if (!bound.ok) return vetoAll
   const entity = bound.binding
   switch (m.kind) {
     case 'rehome_attach': {
@@ -842,8 +851,8 @@ export function rehomeAfterShown(
         codecDocumentOf(p, m.proberContainer),
         m.containerHandlePath,
       )
-      if (!container.ok) return () => true
-      return arm => {
+      if (!container.ok) return vetoAll
+      const shows = (arm: CustodyArm): boolean => {
         const doc = boundDocument(ownerRead(p, arm), entity)
         if (doc !== null) return namesHandle(doc, m.containerPath, container.binding.handle)
         return (
@@ -852,27 +861,28 @@ export function rehomeAfterShown(
           mayServe(p, arm)
         )
       }
+      return [{ since: anchor, shows }]
     }
-    case 'rehome_seizure':
-      return arm => {
-        if (sameRequest(p, e.ownerAfter, arm) && wireDenied(p, arm)) return true
-        if (!sameRequest(p, m.proberAfter, arm)) return false
-        return (
-          boundDocument(ownerRead(p, arm), entity) !== null ||
-          (ownerRead(p, arm).kind === 'unsettled' && mayServe(p, arm))
-        )
-      }
+    case 'rehome_seizure': {
+      const prober = (arm: CustodyArm): boolean =>
+        sameRequest(p, m.proberAfter, arm) &&
+        (boundDocument(ownerRead(p, arm), entity) !== null ||
+          (ownerRead(p, arm).kind === 'unsettled' && mayServe(p, arm)))
+      const owner = (arm: CustodyArm): boolean =>
+        sameRequest(p, e.ownerAfter, arm) && wireDenied(p, arm)
+      return [
+        { since: anchor, shows: arm => owner(arm) || prober(arm) },
+        { since: m.proberBefore, shows: prober },
+      ]
+    }
     case 'collection_removal': {
       const h = String(entity.handle.value)
-      return arm => {
-        if (
-          !sameRequest(p, m.listingAfter, arm) ||
-          p.view.order(arm.ref, m.listingBefore.ref) === 'before'
-        )
-          return false
+      const shows = (arm: CustodyArm): boolean => {
+        if (!sameRequest(p, m.listingAfter, arm)) return false
         const members = memberHandles(ownerRead(p, arm), m)
         return members === null ? mayServe(p, arm) : !members.has(h)
       }
+      return [{ since: m.listingBefore, shows }]
     }
     case 'collection_birth':
       return null
