@@ -38,7 +38,8 @@ export const isVolumeCreate = (argv: readonly string[], prefix: string): boolean
 
 /** The engine's own verdict on a state copy: the image needs a `cp`, the target must be writable by `--user`. */
 function assertCopyRuns(argv: readonly string[]): void {
-  if (argv.includes(PRIMARY_IMAGE)) throw new Error('exec: "cp": executable file not found in $PATH')
+  if (argv.includes(PRIMARY_IMAGE))
+    throw new Error('exec: "cp": executable file not found in $PATH')
   const [, into = ''] = flagValues(argv, '--mount')
   if (!into.endsWith(',target=/tmp'))
     throw new Error(`cp: cannot create regular file '${into}': Permission denied`)
@@ -106,9 +107,7 @@ export async function attachedStack(
   const docker: DockerRunner = async (args, signal) => {
     signal?.throwIfAborted()
     calls.push([...args])
-    return opts.around === undefined
-      ? answer(args)
-      : opts.around(args, () => answer(args), signal)
+    return opts.around === undefined ? answer(args) : opts.around(args, () => answer(args), signal)
   }
   const universe = createLabUniversePort({ standby: 1 })
   t.after(() => universe.disposeAll())

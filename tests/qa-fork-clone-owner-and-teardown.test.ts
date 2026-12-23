@@ -124,7 +124,10 @@ test('a cold attach fork whose stack changed while it booted is refused once hea
     reason: 'db_env_unrewritable',
   })
   const launched = nameOfRun(h.calls.find(isForkRun) ?? [])
-  assert.ok(h.calls.some(a => isContainerRm(a, launched)), 'the healthy fork is reaped')
+  assert.ok(
+    h.calls.some(a => isContainerRm(a, launched)),
+    'the healthy fork is reaped',
+  )
   assert.deepEqual(h.pg.removedNetworks, h.pg.networks)
   await assertNothingLeaks(h)
 })

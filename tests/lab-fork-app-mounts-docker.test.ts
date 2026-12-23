@@ -136,7 +136,11 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
   await docker(['volume', 'create', '--label', label, rootVolume], signal)
   const rootMount = `type=volume,source=${rootVolume},target=/etc/apt`
   const ownerOf = "console.log(require('fs').statSync(process.argv[1]).uid)"
-  assert.equal(await node(rootMount, ownerOf, '/etc/apt/apt.conf.d'), '0', 'the live tree is root-owned')
+  assert.equal(
+    await node(rootMount, ownerOf, '/etc/apt/apt.conf.d'),
+    '0',
+    'the live tree is root-owned',
+  )
   const rooted: AttachMount = {
     ...{ kind: 'volume', name: rootVolume, target: '/etc/apt', readOnly: false },
   }
@@ -170,7 +174,11 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
 
   await reapForkClones(io, runId, clones, run => run(), signal)
   const left = await raw(['volume', 'ls', '--format', '{{.Name}}', '--filter', `label=${label}`])
-  assert.deepEqual(left.split('\n').filter(Boolean).sort(), [liveVolume, rootVolume].sort(), 'every clone is reaped')
+  assert.deepEqual(
+    left.split('\n').filter(Boolean).sort(),
+    [liveVolume, rootVolume].sort(),
+    'every clone is reaped',
+  )
 }
 
 const gap = await gapOf(LAB_PROXY_IMAGE_DEFAULT)

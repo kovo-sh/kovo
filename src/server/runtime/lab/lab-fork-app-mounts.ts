@@ -54,9 +54,7 @@ export async function cloneForkAppMounts(
     }
     const labels = await createForkCloneVolume(io, { runId, into }, clones, signal)
     const source =
-      live.kind === 'volume'
-        ? `type=volume,source=${live.name}`
-        : `type=bind,source=${live.source}`
+      live.kind === 'volume' ? `type=volume,source=${live.name}` : `type=bind,source=${live.source}`
     const context = `lab fork clone of ${live.target}`
     const copy = { volumeName, user, source, imageName, labels, context }
     await copyMountIntoLabVolumeClone(io.docker, copy, signal)

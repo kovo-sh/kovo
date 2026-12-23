@@ -348,7 +348,10 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
         break
       case 'ready':
         run.standby = EMPTY
-        if (slot.key.id === key.id && (await this.#readmit(run, slot, signal)).kind === 'admitted') {
+        if (
+          slot.key.id === key.id &&
+          (await this.#readmit(run, slot, signal)).kind === 'admitted'
+        ) {
           if (!this.#live(runId, run)) {
             await slot.fork.dispose()
             return RUN_DISPOSED
