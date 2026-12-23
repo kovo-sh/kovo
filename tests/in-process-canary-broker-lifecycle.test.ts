@@ -9,7 +9,7 @@
 import { SECRET_READBACK_REPLY } from '../src/server/boundary/transport/canary-broker-readback-reply.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -77,6 +77,7 @@ after(async () => {
 type Harness = {
   readonly cell: (
     environment?: InProcessExecutionSeamOptions['environment'],
+    repo?: InProcessExecutionSeamOptions['repo'],
   ) => Promise<InProcessExecutionSeam>
   readonly canary: ReturnType<typeof getAppRuntime>['canaryBroker']
   readonly loopbackDiagnostics: (cell: InProcessExecutionSeam) => readonly LoopbackDiagnostic[]
@@ -99,10 +100,13 @@ async function withHarness(fn: (h: Harness) => Promise<void>): Promise<void> {
     resolve: async () => [{ address: '127.0.0.1', family: 4 }],
   })
   const services = { broker, personaAuth: new PersonaAuthManager(), canaryBroker: canary }
-  const cell = (environment: InProcessExecutionSeamOptions['environment'] = 'local-lab') =>
+  const cell = (
+    environment: InProcessExecutionSeamOptions['environment'] = 'local-lab',
+    repo: InProcessExecutionSeamOptions['repo'] = { kind: 'blackbox' },
+  ) =>
     createInProcessExecutionSeam({
       storage,
-      repo: { kind: 'blackbox' },
+      repo,
       services,
       // A public project seeds an HTTPS origin; the cell sends nothing, only the listener lifecycle is observed.
       target: environment === 'public' ? 'https://public-cell.example' : origin,
@@ -279,6 +283,41 @@ describe('createInProcessExecutionSeam canary listener lifecycle', () => {
       }
     })
   })
+
+  it(
+    'a repo mount removal failure (EACCES under a 0555 dir) still releases the seam-owned listener',
+    {
+      skip: process.getuid?.() === 0 ? 'root bypasses directory write permission' : false,
+    },
+    async () => {
+      const repoDir = mkdtempSync(join(tmpdir(), 'in-process-canary-repo-'))
+      dirs.push(repoDir)
+      const locked = join(repoDir, 'locked')
+      mkdirSync(locked)
+      writeFileSync(join(locked, 'file.txt'), 'x')
+      chmodSync(locked, 0o555)
+      const unlock: string[] = [locked]
+      try {
+        await withHarness(async ({ cell, canary }) => {
+          const handlesBefore = serverHandles()
+          const c = await cell('local-lab', { kind: 'whitebox', repoDir })
+          assert.equal(canary.listenerInfo().running, true)
+          const mount = c.seam.v9RepoDir
+          assert.ok(mount, 'white-box cell mounts the repo clone')
+          unlock.push(join(mount, 'locked'))
+          await assert.rejects(c.dispose(), { code: 'EACCES' })
+          assert.equal(
+            canary.listenerInfo().running,
+            false,
+            'listener released despite rmSync EACCES',
+          )
+          assert.equal(serverHandles(), handlesBefore, 'no leaked listener socket')
+        })
+      } finally {
+        for (const d of unlock) chmodSync(d, 0o755)
+      }
+    },
+  )
 
   it('public cell never starts the listener', async () => {
     await withHarness(async ({ cell, canary, loopbackDiagnostics }) => {
