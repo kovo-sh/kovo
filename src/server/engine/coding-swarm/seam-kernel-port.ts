@@ -506,7 +506,9 @@ export function createSeamKernelPort(
     const verdict = unroutable
       ? settleUnroutableOracle(input, outcome)
       : settleProofScriptOutcome(input, outcome, probeExchangeId ?? null)
-    const settled = withWireWall(verdict, kis.linkage.wallOf(probeExchangeId ?? null), n => st.bump(n))
+    const settled = withWireWall(verdict, kis.linkage.wallOf(probeExchangeId ?? null), n =>
+      st.bump(n),
+    )
     // A clean auto-matrix sweep (no wire leak) never reached the kernel: a pre-kernel settlement, no KIS capsule.
     const noWireLeak = !settled.confirmed && settled.reasonCode === AUTO_MATRIX_NO_WIRE_LEAK
     reportSeamVerdict(

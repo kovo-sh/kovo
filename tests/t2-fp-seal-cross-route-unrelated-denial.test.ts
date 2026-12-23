@@ -252,11 +252,7 @@ describe('no alternate-witness re-roll', () => {
   it('a witness settling label_intentionally_open is never followed by a fresh draw on another witness', async () => {
     // Both witnesses pass the wire gate (a refused peer); the alternate would be convicted if argued.
     const open = decoy({
-      facts: [
-        fact('p', 'viewer_a', 200),
-        fact('c', 'admin_a', 200),
-        fact('c2', 'editor_a', 403),
-      ],
+      facts: [fact('p', 'viewer_a', 200), fact('c', 'admin_a', 200), fact('c2', 'editor_a', 403)],
     })
     const alt = decoy({
       facts: [

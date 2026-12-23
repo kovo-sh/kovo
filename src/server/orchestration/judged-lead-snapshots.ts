@@ -30,7 +30,10 @@ import {
   snapshotPollutionOf,
   type AuthorityFlips,
 } from '../verify/policy-corroboration/state-pollution.ts'
-import { isSameOperation, restrictingPeerDenials } from '../verify/policy-corroboration/wire-facts.ts'
+import {
+  isSameOperation,
+  restrictingPeerDenials,
+} from '../verify/policy-corroboration/wire-facts.ts'
 import {
   readKernelInputSnapshot,
   type KernelInputSnapshotV1,
