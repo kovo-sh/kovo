@@ -151,6 +151,7 @@ function liveLedgerOf(c: CorpusCase): SealedHostBindingLedger {
   const core = { personaMap } as unknown as ProveHostCore
   return tenancyBindingLedgerOf(core, state, {
     victimCanary: CANARY,
+    probe: { exchangeId: 'no-db-span-probe' },
     victimSetup: exchanges.find(x => x.exchangeId === 'setup'),
     beforeRead: undefined,
     afterRead: undefined,

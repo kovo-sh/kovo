@@ -12,20 +12,30 @@
  *    the keys every single-key table gained name the span's targets (`(T, K)`, every other fresh row of `T`, and every
  *    fresh row of another table sharing `K`, so the kernel sees a concurrent insert or a same-key side row); then the
  *    live keyed `sCreatePost` and the pre read sealed over those targets (`sCreatePre`: `absent` unless the key stood);
- *  - the probe hop: `sPreProbe` right before it reaches the wire (after its pre-probe arms), `sPostProbe` right after it
- *    lands, then the broker's quiescence over `[sCreatePre, last read]` on the run axis.
+ *  - each candidate probe hop (`probeCandidateOf`: the round's claimed `probe`, or an untagged authenticated non-owner
+ *    hop whose URL or body carries the created row's key as a whole token, the hop a `kovo.http` + `kovo.bind({ probe })`
+ *    script binds only after sending it): `sPreProbe` right before it reaches the wire (after its pre-probe arms,
+ *    travelling with the hop as its `DbCreateProbeLeg`), `sPostProbe` right after it lands, then the broker's quiescence
+ *    over `[sCreatePre, last read]` on the run axis, sealed into `sealedByProbe` under that probe's exchange id. The
+ *    landed span stays open across candidates: a helper read never consumes it before the bound probe.
  * A read any round hop was dispatched inside, a refused read, a canary no ONE row holds, an unbound port or run log
- * voids the span (no claim; the kernel then binds the round exactly as before). Never branches on a route, table or
- * column name: every rule is the kernel's.
+ * voids the span (a candidate's failure drops only that candidate; no claim, the kernel then binds the round exactly as
+ * before). A voided span re-opens on a later owner write carrying a fresh `victimCanary`. Every span read is bounded by
+ * the registered `TARGET_LOG_READ_TIMEOUT_MS` (a timed-out read voids the span, never the round clock). The settlement
+ * claims the ONE span sealed for its bound probe (`dbCreateSpanClaims`). Never branches on a route, table or column
+ * name: every rule is the kernel's.
  */
+import { TARGET_LOG_READ_TIMEOUT_MS } from '../../core/budgets/run-safety-budgets-lab.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { DbRowObservation, HostDbRowSnapshotFact } from '../../host-db-snapshot-log.ts'
 import { hostDraw } from '../../kernel/causal/db-row-create-binding.ts'
+import { carriesToken } from '../../kernel/support/carries-token.ts'
 import type {
   DbOwnerCreateSpan,
   DbRowDiffOriginQuiesce,
 } from '../../kernel/causal/db-row-diff-types.ts'
 import type {
+  DbCreatePostRead,
   DbCreatePreRead,
   DbRowTarget,
   DbSnapshotOwnershipContext,
@@ -70,19 +80,25 @@ interface CreateOpening {
 /** The span after the owner's create landed: its exchange, the keyed targets and the two sealed create reads. */
 interface CreateLanded extends CreateOpening {
   readonly create: string
-  readonly targets: readonly DbRowTarget[]
+  readonly targets: readonly [DbRowTarget, ...DbRowTarget[]]
   readonly sCreatePre: HostDbRowSnapshotFact
   readonly sCreatePost: RoundDbRead
+  /** Every span sealed so far, by its probe's exchange id (the settlement claims the one its bound probe names). */
+  readonly sealedByProbe: ReadonlyMap<string, DbOwnerCreateSpan>
 }
 
-/** The round's owner-create DB span, stage by stage (`void`: why the host seals none). */
+/** The round's owner-create DB span, stage by stage (`void`: why the host seals none; a later fresh create re-opens). */
 export type DbCreateBracket =
   | ({ readonly kind: 'awaiting_create' } & CreateOpening)
   | ({ readonly kind: 'created' } & CreateLanded)
-  | ({ readonly kind: 'awaiting_probe'; readonly sPreProbe: RoundDbRead } & CreateLanded)
-  | { readonly kind: 'sealed'; readonly span: DbOwnerCreateSpan }
   | { readonly kind: 'void'; readonly reason: string }
 
+/** A hop's probe leg of the landed span: its `sPreProbe`, read pre-wire, travelling with the hop to its arrival. */
+export type DbCreateProbeLeg =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'candidate'; readonly create: string; readonly sPreProbe: RoundDbRead }
+
+const NO_PROBE_LEG: DbCreateProbeLeg = Object.freeze({ kind: 'none' })
 const COUNTER = 'coding_prove.db_create_span'
 
 function voidSpan(core: ProveHostCore, state: RoundState, reason: string): void {
@@ -90,47 +106,85 @@ function voidSpan(core: ProveHostCore, state: RoundState, reason: string): void 
   state.dbRowSnapshots.createBracket = { kind: 'void', reason }
 }
 
-/** The still-unplanted `victimCanary` mint the hop carries in its target or body (`undefined`: none, or several). */
-function freshVictimMintOf(state: RoundState, hop: PreProbeHop) {
+/** A failed read's void reason: `read_timeout` when only the span's own read bound fired, else `<stage>_<kind>`. */
+const failedReadReason = (stage: string, kind: string, bound: BoundedSignal): string =>
+  bound.timedOut() ? `${stage}_read_timeout` : `${stage}_${kind}`
+
+interface BoundedSignal {
+  readonly signal: AbortSignal
+  readonly timedOut: () => boolean
+}
+
+/** The span read's signal: the round's, bounded by the registered `TARGET_LOG_READ_TIMEOUT_MS` (module doc). */
+function boundedSpanRead(signal: AbortSignal): BoundedSignal {
+  const timeout = AbortSignal.timeout(TARGET_LOG_READ_TIMEOUT_MS)
+  return {
+    signal: AbortSignal.any([signal, timeout]),
+    timedOut: () => timeout.aborted && !signal.aborted,
+  }
+}
+
+/** Every `victimCanary` the hop carries in its target or body, and the still-unplanted ones among them. */
+function victimMintsOf(state: RoundState, hop: PreProbeHop) {
   const carried = state.canaries.filter(
     c =>
       c.kind === 'victimCanary' &&
-      c.mintedInExchangeId === undefined &&
       (hop.resolvedHref.includes(c.plaintext) || (hop.resolvedBody ?? '').includes(c.plaintext)),
   )
-  return carried.length === 1 ? carried[0] : undefined
+  return { carried, fresh: carried.filter(c => c.mintedInExchangeId === undefined) }
 }
 
-/** Whether `hop` opens the round's span: a tenancy round's authenticated fresh owner plant write (module doc). */
-function openerOf(
-  core: ProveHostCore,
-  state: RoundState,
-  hop: PreProbeHop,
-  plant: HopPlantProvenance,
-) {
-  const intent = state.settlementIntent
+/**
+ * Whether `hop` opens the round's span: a tenancy round's authenticated owner write carrying ONE still-unplanted
+ * `victimCanary` (beside any other host mints) while no span is open (none yet, or the last one voided). An
+ * authenticated write carrying a `victimCanary` that opens none counts its first failed gate (`skip.<gate>`).
+ */
+function openerOf(core: ProveHostCore, state: RoundState, hop: PreProbeHop) {
   const who = personaInfoOf(core, hop.persona)
-  if (
-    intent.kind !== 'tenancy' ||
-    state.explore ||
-    state.dbRowSnapshots.createBracket !== null ||
-    hop.role !== undefined ||
-    !who.authenticated ||
-    who.tenant === null ||
-    isReplaySafeReadMethod(hop.method) ||
-    plant.kind !== 'planted_twin_key' ||
-    evidenceFactLog(core.evidence) === undefined
-  )
+  if (!who.authenticated || isReplaySafeReadMethod(hop.method)) return null
+  const mints = victimMintsOf(state, hop)
+  if (mints.carried.length === 0) return null
+  const skip = (gate: string): null => {
+    core.onCounter?.(`${COUNTER}.skip.${gate}`)
     return null
+  }
+  const open = state.dbRowSnapshots.createBracket
+  if (state.settlementIntent.kind !== 'tenancy') return skip('intent_not_tenancy')
+  if (state.explore) return skip('explore_round')
+  if (open !== null && open.kind !== 'void') return skip(`span_${open.kind}`)
+  if (hop.role !== undefined) return skip('hop_role_tagged')
+  if (who.tenant === null) return skip('tenant_unresolved')
+  if (evidenceFactLog(core.evidence) === undefined) return skip('run_log_unbound')
   const port = boundSnapshotPort(core)
-  const mint = freshVictimMintOf(state, hop)
-  const canary = mint === undefined ? null : hostDraw(mint.plaintext)
-  return port === null || mint === undefined || canary === null ? null : { port, mint, canary }
+  if (port === null) return skip('port_unbound')
+  const [mint, ...more] = mints.fresh
+  if (mint === undefined) return skip('victim_canary_planted')
+  if (more.length > 0) return skip('victim_canary_ambiguous')
+  const canary = hostDraw(mint.plaintext)
+  if (canary === null) return skip('canary_not_host_draw')
+  return { port, mint, canary }
+}
+
+/**
+ * Whether `hop` is a candidate probe of the landed span `b`: the round's claimed `probe`, or an untagged authenticated
+ * hop of another persona whose URL (path or query) or body carries the created row's key as a whole token (the hop a
+ * `kovo.bind({ probe })` script may bind after sending it). The kernel re-judges whichever one the settlement binds.
+ */
+function isProbeCandidate(
+  core: ProveHostCore,
+  b: Extract<DbCreateBracket, { readonly kind: 'created' }>,
+  hop: PreProbeHop,
+): boolean {
+  if (hop.role === 'probe') return true
+  if (hop.role !== undefined || hop.persona === b.owner) return false
+  if (!personaInfoOf(core, hop.persona).authenticated) return false
+  const pk = b.targets[0].pk
+  return carriesToken(hop.resolvedHref, pk) || carriesToken(hop.resolvedBody ?? '', pk)
 }
 
 /**
  * The hop's pre-wire leg (after its pre-probe arms): a fresh owner plant write opens the span with its keyed pre read;
- * the round's `probe` hop reads `sPreProbe` on an open span. Every other hop reads nothing.
+ * a candidate probe of the landed span reads its `sPreProbe` (returned as the hop's leg). Every other hop reads nothing.
  */
 export async function bracketDbCreatePreWindow(
   core: ProveHostCore,
@@ -138,53 +192,61 @@ export async function bracketDbCreatePreWindow(
   hop: PreProbeHop,
   signal: AbortSignal,
   plant: HopPlantProvenance,
-): Promise<void> {
+): Promise<DbCreateProbeLeg> {
   const open = state.dbRowSnapshots.createBracket
-  if (hop.role === 'probe') {
-    if (open?.kind === 'created') await capturePreProbe(core, state, open, signal)
-    return
+  if (open?.kind === 'created') {
+    if (!isProbeCandidate(core, open, hop)) return NO_PROBE_LEG
+    return capturePreProbe(core, state, open, signal)
   }
-  const opener = openerOf(core, state, hop, plant)
-  if (opener === null) return
+  const opener = openerOf(core, state, hop)
+  if (opener === null) return NO_PROBE_LEG
   const { port, mint, canary } = opener
   const cursor = await openDbBracketCursor(core, state, hop.resolvedUrl.origin, signal, plant)
   const ownership = { personas: roundLabPersonasOf(core) }
   const owner = hop.persona
+  const bound = boundedSpanRead(signal)
   const pre = await timedRoundDbRead(core, state, 'run_axis', () =>
-    port.captureCreatePre({ owner, plaintext: mint.plaintext }, ownership, signal),
+    port.captureCreatePre({ owner, plaintext: mint.plaintext }, ownership, bound.signal),
   )
-  if (pre === null) return voidSpan(core, state, 'run_log_unbound')
+  if (pre === null) {
+    voidSpan(core, state, 'run_log_unbound')
+    return NO_PROBE_LEG
+  }
   const read = pre.value
-  if (read.kind !== 'complete') return voidSpan(core, state, `pre_${read.kind}`)
+  if (read.kind !== 'complete') {
+    voidSpan(core, state, failedReadReason('pre', read.kind, bound))
+    return NO_PROBE_LEG
+  }
   core.onCounter?.(`${COUNTER}.opened`)
   state.dbRowSnapshots.createBracket = {
     kind: 'awaiting_create',
     ...{ handle: mint.handle, plaintext: mint.plaintext, canary, owner, cursor, ownership },
     pre: { ...pre, value: read },
   }
+  return NO_PROBE_LEG
 }
 
 const keyOf = (t: { readonly table: string; readonly pk: string }): string =>
   JSON.stringify([t.table, t.pk])
 
-/** The span's keyed targets (module doc) from the pre / post key scans and the canary's row `(table, pk)`. */
+/** The span's keyed targets (module doc) from the pre / post key scans and the canary's row `(table, pk)`, row first. */
 function createTargetsOf(
   pre: ReadonlyMap<string, ReadonlySet<string>>,
   post: ReadonlyMap<string, ReadonlySet<string>>,
   row: DbRowTarget,
-): DbRowTarget[] {
+): [DbRowTarget, ...DbRowTarget[]] {
   const fresh = (table: string): string[] =>
     [...(post.get(table) ?? [])].filter(pk => pre.get(table)?.has(pk) !== true)
   const sameKey = [...post.keys()].filter(t => t !== row.table && fresh(t).includes(row.pk))
-  const all = [
-    row,
+  const rest = [
     ...fresh(row.table).map(pk => ({ table: row.table, pk, owner: null })),
     ...sameKey.map(table => ({ table, pk: row.pk, owner: null })),
   ]
   // The first entry of a key wins: the canary's own row keeps its claimed owner.
-  const byKey = new Map<string, DbRowTarget>()
-  for (const t of all) if (!byKey.has(keyOf(t))) byKey.set(keyOf(t), t)
-  return [...byKey.values()]
+  const byKey = new Map<string, DbRowTarget>([[keyOf(row), row]])
+  for (const t of rest) if (!byKey.has(keyOf(t))) byKey.set(keyOf(t), t)
+  const [, ...others] = byKey.values()
+  return [row, ...others]
 }
 
 /** `sCreatePre` sealed over `targets`: each key `present` only when it stood before the create (keys only, no cell). */
@@ -200,6 +262,12 @@ function preRowsOf(pre: PreRead, targets: readonly DbRowTarget[]): DbRowObservat
     .sort((a, b) => (keyOf(a) < keyOf(b) ? -1 : keyOf(a) > keyOf(b) ? 1 : 0))
 }
 
+/** A refused canary location's void reason, its typed ambiguity cause kept (`canary_row_ambiguous.<cause>`). */
+function unlocatedReason(where: Extract<DbCreatePostRead, { readonly kind: 'unlocated' }>): string {
+  const l = where.location
+  return l.reason === 'row_ambiguous' ? `canary_row_ambiguous.${l.cause}` : `canary_${l.reason}`
+}
+
 /** The owner's create landed: locate its row, name the targets, read `sCreatePost` and seal `sCreatePre` over them. */
 async function landCreate(
   core: ProveHostCore,
@@ -210,30 +278,29 @@ async function landCreate(
 ): Promise<void> {
   const port = boundSnapshotPort(core)
   if (port === null) return voidSpan(core, state, 'port_unbound')
-  // ONE post-create read on the pre read's database: the canary's location and every single-key table's keys.
-  const read = await port.captureCreatePost(
-    { owner: b.owner, plaintext: b.plaintext },
-    b.ownership,
-    signal,
-  )
-  if (read.kind !== 'complete') return voidSpan(core, state, `post_keys_${read.kind}`)
+  // ONE post-create read on the pre read's database: the canary's location, then only its row's keys.
+  const located = boundedSpanRead(signal)
+  const owned = { owner: b.owner, plaintext: b.plaintext }
+  const read = await port.captureCreatePost(owned, b.ownership, located.signal)
+  if (read.kind === 'unlocated') return voidSpan(core, state, unlocatedReason(read))
+  if (read.kind !== 'complete')
+    return voidSpan(core, state, failedReadReason('post_keys', read.kind, located))
   const where = read.location
-  if (where.kind !== 'row') return voidSpan(core, state, `canary_${where.reason}`)
-  const keys = read
   const tenant = personaInfoOf(core, b.owner).tenant
   const owner = tenant === null ? null : { principal: norm(b.owner), tenant: norm(tenant) }
   const row = { table: where.table, pk: where.pk, owner }
-  const targets = createTargetsOf(b.pre.value.keys, keys.keys, row)
+  const targets = createTargetsOf(b.pre.value.keys, read.keys, row)
+  const bound = boundedSpanRead(signal)
   const post = await signRoundDbRead(
     core,
     state,
     { kind: 'phase', phase: 'sCreatePost' },
     'run_axis',
-    () => port.capture(targets, b.ownership, signal),
+    () => port.capture(targets, b.ownership, bound.signal),
   )
   if (post === null) return voidSpan(core, state, 'run_log_unbound')
   if (post.fact.capture.kind !== 'complete')
-    return voidSpan(core, state, `post_${post.fact.capture.kind}`)
+    return voidSpan(core, state, failedReadReason('post', post.fact.capture.kind, bound))
   const taken = new Set(targets.map(keyOf))
   const sCreatePre = signRoundDbFact(state, { kind: 'phase', phase: 'sCreatePre' }, b.pre.span, {
     catalogDigest: post.plane.catalogDigest,
@@ -253,29 +320,41 @@ async function landCreate(
     targets,
     sCreatePre,
     sCreatePost: post,
+    sealedByProbe: new Map(),
   }
 }
 
-/** The probe hop's `sPreProbe`, right before it reaches the wire (after its pre-probe arms ran). */
+/** A candidate probe's `sPreProbe`, right before it reaches the wire (after its pre-probe arms ran). */
 async function capturePreProbe(
   core: ProveHostCore,
   state: RoundState,
   b: Extract<DbCreateBracket, { readonly kind: 'created' }>,
   signal: AbortSignal,
-): Promise<void> {
+): Promise<DbCreateProbeLeg> {
   const port = boundSnapshotPort(core)
-  if (port === null) return voidSpan(core, state, 'port_unbound')
+  if (port === null) {
+    core.onCounter?.(`${COUNTER}.probe_skip.port_unbound`)
+    return NO_PROBE_LEG
+  }
+  const bound = boundedSpanRead(signal)
   const read = await signRoundDbRead(
     core,
     state,
     { kind: 'phase', phase: 'sPreProbe' },
     'run_axis',
-    () => port.capture(b.targets, b.ownership, signal),
+    () => port.capture(b.targets, b.ownership, bound.signal),
   )
-  if (read === null) return voidSpan(core, state, 'run_log_unbound')
-  if (read.fact.capture.kind !== 'complete')
-    return voidSpan(core, state, `pre_probe_${read.fact.capture.kind}`)
-  state.dbRowSnapshots.createBracket = { ...b, kind: 'awaiting_probe', sPreProbe: read }
+  if (read === null) {
+    core.onCounter?.(`${COUNTER}.probe_skip.run_log_unbound`)
+    return NO_PROBE_LEG
+  }
+  const kind = read.fact.capture.kind
+  if (kind !== 'complete') {
+    core.onCounter?.(`${COUNTER}.probe_skip.${failedReadReason('pre_probe', kind, bound)}`)
+    return NO_PROBE_LEG
+  }
+  core.onCounter?.(`${COUNTER}.probe_candidate`)
+  return { kind: 'candidate', create: b.create, sPreProbe: read }
 }
 
 /** A read some round hop was dispatched inside (its round ticks): the run axis would order that hop after it. */
@@ -301,32 +380,40 @@ function runAxisQuiesceOf(
   return { ...q, windowStartOrder: window.startOrder, windowEndOrder: window.endOrder }
 }
 
-/** The probe landed: `sPostProbe` (a `write` round), the quiescence, then the sealed span. */
+/**
+ * A candidate probe landed: `sPostProbe` (a `write` round), the quiescence, then its span sealed under the probe's
+ * exchange id. A failed leg drops only this candidate (`probe_void.<reason>`); the landed span stays open.
+ */
 async function sealOnProbe(
   core: ProveHostCore,
   state: RoundState,
-  b: Extract<DbCreateBracket, { readonly kind: 'awaiting_probe' }>,
+  b: Extract<DbCreateBracket, { readonly kind: 'created' }>,
+  leg: Extract<DbCreateProbeLeg, { readonly kind: 'candidate' }>,
   probe: RecordedProveExchange,
   signal: AbortSignal,
 ): Promise<void> {
+  const drop = (reason: string): void => core.onCounter?.(`${COUNTER}.probe_void.${reason}`)
   // CE-2 / CE-8 (the sibling brackets' guard): an actor some span read's live plane cannot pin to one identity row may be
   // linked to the row unseen, and the sealed span carries the party list only folded into `ownershipDigest`.
-  const planes = [b.pre.value, b.sCreatePost.plane, b.sPreProbe.plane]
+  const planes = [b.pre.value, b.sCreatePost.plane, leg.sPreProbe.plane]
   if (planes.some(plane => actorUnresolved(plane, probe.actorPersona)))
-    return voidSpan(core, state, 'actor_identity_unresolved')
+    return drop('actor_identity_unresolved')
   const port = boundSnapshotPort(core)
-  if (port === null) return voidSpan(core, state, 'port_unbound')
+  if (port === null) return drop('port_unbound')
   const intent = state.settlementIntent
   const write = intent.kind === 'tenancy' && intent.mode === 'write'
+  const bound = boundedSpanRead(signal)
   const tail = write
     ? await signRoundDbRead(core, state, { kind: 'phase', phase: 'sPostProbe' }, 'run_axis', () =>
-        port.capture(b.targets, b.ownership, signal),
+        port.capture(b.targets, b.ownership, bound.signal),
       )
     : null
-  if (write && tail === null) return voidSpan(core, state, 'run_log_unbound')
-  const ticks = [b.pre.ticks, b.sCreatePost.ticks, b.sPreProbe.ticks, ...(tail ? [tail.ticks] : [])]
-  if (ticks.some(t => overlapsDispatch(state, t)))
-    return voidSpan(core, state, 'read_overlapped_dispatch')
+  if (write && tail === null) return drop('run_log_unbound')
+  // A refused / truncated `sPostProbe` still seals: the kernel refuses its span by that read's typed capture.
+  if (tail !== null && tail.fact.capture.kind !== 'complete')
+    core.onCounter?.(`${COUNTER}.${failedReadReason('post_probe', tail.fact.capture.kind, bound)}`)
+  const ticks = [b.pre.ticks, b.sCreatePost.ticks, leg.sPreProbe.ticks, ...(tail ? [tail.ticks] : [])]
+  if (ticks.some(t => overlapsDispatch(state, t))) return drop('read_overlapped_dispatch')
   const span: DbOwnerCreateSpan = {
     kind: 'db_owner_create',
     canary: b.canary,
@@ -334,41 +421,61 @@ async function sealOnProbe(
     probeExchangeId: probe.exchangeId,
     sCreatePre: b.sCreatePre,
     sCreatePost: b.sCreatePost.fact,
-    sPreProbe: b.sPreProbe.fact,
+    sPreProbe: leg.sPreProbe.fact,
     sPostProbe: tail === null ? { kind: 'absent' } : { kind: 'read', fact: tail.fact },
     originQuiesce: runAxisQuiesceOf(core, state, b.cursor),
   }
+  // Re-read the span after the awaited read: a concurrent candidate may have sealed into it meanwhile.
+  const now = state.dbRowSnapshots.createBracket
+  if (now?.kind !== 'created' || now.create !== b.create) return drop('span_moved')
   core.onCounter?.(`${COUNTER}.sealed`)
-  state.dbRowSnapshots.createBracket = { kind: 'sealed', span }
+  const sealedByProbe = new Map([...now.sealedByProbe, [probe.exchangeId, span]])
+  state.dbRowSnapshots.createBracket = { ...now, sealedByProbe }
 }
 
 /**
  * A landed hop's span leg (seam edge E8, beside the DB brackets' post-probe reads): the owner's create lands the
- * post-create reads; the round's `probe` seals the span. Every other hop reads nothing.
+ * post-create reads; a candidate probe (`leg`) seals its span. Every other hop reads nothing.
  */
 export async function sealDbCreateBracketOnArrival(
   core: ProveHostCore,
   state: RoundState,
-  hopRole: string | undefined,
+  hop: { readonly role: string | undefined; readonly leg: DbCreateProbeLeg },
   signal: AbortSignal,
   recorded: RecordedProveExchange,
 ): Promise<void> {
   const b = state.dbRowSnapshots.createBracket
   if (b?.kind === 'awaiting_create') {
     const isCreate =
-      hopRole === undefined &&
+      hop.role === undefined &&
       recorded.actorPersona === b.owner &&
       recorded.usedHandles.includes(b.handle) &&
       !isReplaySafeReadMethod(recorded.method)
     if (isCreate) await landCreate(core, state, b, recorded, signal)
     return
   }
-  if (b?.kind === 'awaiting_probe' && hopRole === 'probe')
-    await sealOnProbe(core, state, b, recorded, signal)
+  const leg = hop.leg
+  if (leg.kind !== 'candidate') return
+  if (b?.kind !== 'created' || b.create !== leg.create)
+    return void core.onCounter?.(`${COUNTER}.probe_void.span_moved`)
+  await sealOnProbe(core, state, b, leg, recorded, signal)
 }
 
-/** The round's sealed span as the ONE `db_create_span` binding claim the ledger re-checks (none: no sealed span). */
-export function dbCreateSpanClaims(state: RoundState): BindingObservationClaim[] {
+/**
+ * The span sealed for the settlement's bound `probe` as the ONE `db_create_span` binding claim the ledger re-checks
+ * (none: no span sealed for it; a round settling on an unsealed span counts `unsealed.<stage>`).
+ */
+export function dbCreateSpanClaims(
+  core: ProveHostCore,
+  state: RoundState,
+  probe: { readonly exchangeId: string },
+): BindingObservationClaim[] {
   const b = state.dbRowSnapshots.createBracket
-  return b?.kind === 'sealed' ? [{ kind: 'db_create_span', span: b.span }] : []
+  if (b === null || b.kind === 'void') return []
+  const span = b.kind === 'created' ? b.sealedByProbe.get(probe.exchangeId) : undefined
+  if (span === undefined) {
+    core.onCounter?.(`${COUNTER}.unsealed.${b.kind}`)
+    return []
+  }
+  return [{ kind: 'db_create_span', span }]
 }

@@ -118,6 +118,7 @@ const locate = (plants: readonly Spied[], canaries: readonly string[]) =>
     canaries.map(plaintext => ({ owner: 'bob', plaintext })),
     ownership,
     new AbortController().signal,
+    'one',
   )
 
 describe('G7: locateDbCanaries scans each database once for every token', () => {

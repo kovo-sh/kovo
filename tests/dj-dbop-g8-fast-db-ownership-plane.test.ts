@@ -254,7 +254,7 @@ describe('G8: locateDbCanaries resolves the owner plane only for a multi-hit tok
     const s = spiedPlant(notesDb(canaries))
     const graph = await s.plant.introspect(signal())
     s.calls.clear()
-    const locs = await locateDbCanaries([s.plant], bobCanaries(canaries), OWNERSHIP, signal(), [
+    const locs = await locateDbCanaries([s.plant], bobCanaries(canaries), OWNERSHIP, signal(), 'one', [
       graph,
     ])
     assert.deepEqual(
@@ -283,6 +283,7 @@ describe('G8: locateDbCanaries resolves the owner plane only for a multi-hit tok
       bobCanaries([dominant, copied]),
       OWNERSHIP,
       signal(),
+      'one',
       [graph],
     )
     assert.deepEqual(locs, [

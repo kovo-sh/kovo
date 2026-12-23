@@ -209,6 +209,7 @@ const DB_OWNERSHIP_COUNTER_PREFIXES = [
   'coding_prove.db_row_',
   'coding_prove.causal_write.db_row_diff.',
   'coding_prove.db_canary_locate.',
+  'coding_prove.db_create_span.',
 ] as const
 
 /** Non-zero DB ownership-plane counters (`coding_prove.db_row_*`, …) for Gate B diagnostics, sorted by name. */

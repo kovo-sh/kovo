@@ -24,9 +24,8 @@ import {
   type DbPlantExecutor,
   type DbSchemaGraph,
 } from './db-plant.ts'
+import { captureCreatePostSnapshot, captureCreatePreSnapshot } from './db-row-create-scan.ts'
 import {
-  captureCreatePostSnapshot,
-  captureCreatePreSnapshot,
   captureDbRowSnapshot,
   captureDbScopeSnapshot,
   locateDbCanaries,
@@ -231,6 +230,7 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
           canaries,
           ownership,
           signal,
+          'one',
           resolved.plants.map(p => p.graph),
         )
       } catch (err) {
