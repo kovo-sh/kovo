@@ -82,6 +82,13 @@ const CONNECT_JS =
   "const s=require('net').connect(process.argv[1],()=>{console.log('connected');s.end()});" +
   "s.on('error',e=>console.log(e.code))"
 
+/** Runs independent probes at once; a failure surfaces only after every container exited, so the volume reap never races one. */
+async function together(...probes: readonly (() => Promise<void>)[]): Promise<void> {
+  const settled = await Promise.allSettled(probes.map(probe => probe()))
+  const failed = settled.find(result => result.status === 'rejected')
+  if (failed) throw failed.reason
+}
+
 async function forkMountRoundTrip(t: TestContext): Promise<void> {
   const signal = AbortSignal.timeout(110_000)
   const runId = `kfmm-${process.pid}-${Date.now().toString(36)}`
@@ -112,44 +119,55 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
       )
     ).trim()
 
+  const reads = async (mount: string, script: string, arg: string, want: string): Promise<void> =>
+    assert.equal(await node(mount, script, arg), want)
+
   // The premise: `readonly` never stops a connect, so the fork never mounts the live bind.
   const shared = `type=bind,source=${dir},target=/srv/run,readonly`
-  assert.equal(await node(shared, CONNECT_JS, '/srv/run/app.sock'), 'connected')
+  const premise = () => reads(shared, CONNECT_JS, '/srv/run/app.sock', 'connected')
   const bind: AttachMount = { kind: 'bind', source: dir, target: '/srv/run', readOnly: false }
   const roBind: AttachMount = { ...bind, target: '/srv/ro', readOnly: true }
   const file: AttachMount = { kind: 'bind', source: conf, target: '/etc/app.conf', readOnly: false }
   const liveVolume = `kovo-lab-livevol-${runId}`
-  await docker(['volume', 'create', '--label', label, liveVolume], signal)
-  await node(
-    `type=volume,source=${liveVolume},target=/home/node`,
-    "const s=require('net').createServer().listen('/home/node/v.sock',()=>process.exit(0))",
-    '',
-  )
+  const seedLive = async (): Promise<void> => {
+    await docker(['volume', 'create', '--label', label, liveVolume], signal)
+    await node(
+      `type=volume,source=${liveVolume},target=/home/node`,
+      "const s=require('net').createServer().listen('/home/node/v.sock',()=>process.exit(0))",
+      '',
+    )
+  }
   const volume: AttachMount = {
     ...{ kind: 'volume', name: liveVolume, target: '/home/node', readOnly: false },
   }
 
   // A root primary's volume: the engine seeds it from the image's root-owned dir, whoever the first container runs as.
   const rootVolume = `kovo-lab-rootvol-${runId}`
-  await docker(['volume', 'create', '--label', label, rootVolume], signal)
   const rootMount = `type=volume,source=${rootVolume},target=/etc/apt`
   const ownerOf = "console.log(require('fs').statSync(process.argv[1]).uid)"
-  assert.equal(
-    await node(rootMount, ownerOf, '/etc/apt/apt.conf.d'),
-    '0',
-    'the live tree is root-owned',
-  )
+  const seedRoot = async (): Promise<void> => {
+    await docker(['volume', 'create', '--label', label, rootVolume], signal)
+    assert.equal(
+      await node(rootMount, ownerOf, '/etc/apt/apt.conf.d'),
+      '0',
+      'the live tree is root-owned',
+    )
+  }
   const rooted: AttachMount = {
     ...{ kind: 'volume', name: rootVolume, target: '/etc/apt', readOnly: false },
   }
 
   // Root's own `0700` home, seeded into a volume: an unprivileged `cp -a` of it is EACCES.
   const secretVolume = `kovo-lab-secretvol-${runId}`
-  await docker(['volume', 'create', '--label', label, secretVolume], signal)
-  await node(`type=volume,source=${secretVolume},target=/root`, '0', '')
+  const seedSecret = async (): Promise<void> => {
+    await docker(['volume', 'create', '--label', label, secretVolume], signal)
+    await node(`type=volume,source=${secretVolume},target=/root`, '0', '')
+  }
   const secret: AttachMount = {
     ...{ kind: 'volume', name: secretVolume, target: '/root', readOnly: true },
   }
+
+  await together(premise, seedLive, seedRoot, seedSecret)
 
   const stateDir = scratchDir(t, 'kfmm-state-')
   const io = {
@@ -173,23 +191,30 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
   const [dirClone = '', fileClone = '', volumeClone = '', rootClone = '', roClone = ''] = own.map(
     o => o.value,
   )
-  assert.equal(await node(dirClone, CONNECT_JS, '/srv/run/app.sock'), 'ECONNREFUSED')
-  assert.equal(await node(volumeClone, CONNECT_JS, '/home/node/v.sock'), 'ECONNREFUSED')
-  assert.equal(await node(roClone, CONNECT_JS, '/srv/ro/app.sock'), 'ECONNREFUSED')
+  await together(
+    () => reads(dirClone, CONNECT_JS, '/srv/run/app.sock', 'ECONNREFUSED'),
+    () => reads(volumeClone, CONNECT_JS, '/home/node/v.sock', 'ECONNREFUSED'),
+    () => reads(roClone, CONNECT_JS, '/srv/ro/app.sock', 'ECONNREFUSED'),
+  )
   const late = join(dir, 'late.sock')
   await listenDisposableStream(fromTest(t), socket => socket.end(), { socketPath: late })
   chmodSync(late, 0o777)
-  assert.equal(await node(shared, CONNECT_JS, '/srv/run/late.sock'), 'connected')
-  assert.equal(await node(roClone, CONNECT_JS, '/srv/ro/late.sock'), 'ENOENT')
-  await assert.rejects(
-    node(roClone, "require('fs').writeFileSync(process.argv[1],'x')", '/srv/ro/new'),
-    /EROFS/,
+  await together(
+    () => reads(shared, CONNECT_JS, '/srv/run/late.sock', 'connected'),
+    () => reads(roClone, CONNECT_JS, '/srv/ro/late.sock', 'ENOENT'),
+    () =>
+      assert.rejects(
+        node(roClone, "require('fs').writeFileSync(process.argv[1],'x')", '/srv/ro/new'),
+        /EROFS/,
+      ),
   )
   const edit =
     "const f=require('fs'),p=process.argv[1];f.appendFileSync(p,'+fork');" +
     "console.log(f.readFileSync(p,'utf8'))"
-  assert.equal(await node(dirClone, edit, '/srv/run/app.conf'), 'live+fork')
-  assert.equal(await node(fileClone, edit, '/etc/app.conf'), 'live+fork')
+  await together(
+    () => reads(dirClone, edit, '/srv/run/app.conf', 'live+fork'),
+    () => reads(fileClone, edit, '/etc/app.conf', 'live+fork'),
+  )
   assert.equal(readFileSync(conf, 'utf8'), 'live', 'the live file never changes')
   assert.equal(await node(rootClone, ownerOf, '/etc/apt/apt.conf.d'), '1000', 'the fork owns it')
   assert.equal(await node(rootClone, edit, '/etc/apt/apt.conf.d/new'), '+fork')
