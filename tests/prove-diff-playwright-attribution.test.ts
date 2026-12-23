@@ -83,6 +83,7 @@ function roundOf(deleteIntent = false) {
     ]),
     attestedCredentials: new Map(),
     originQuiesce: { kind: 'unavailable', reason: 'test_no_round_broker' },
+    wire: { sessionEndingRounds: { kind: 'unavailable', reason: 'test_no_round_broker' } },
     dbSnapshots: { kind: 'unavailable', reason: 'test_no_lab_db' },
     hostPersonaSessions: new Map(),
     onCounter: (name: string) => void counters.push(name),

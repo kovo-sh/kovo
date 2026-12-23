@@ -227,24 +227,30 @@ export function sharedRunPersonasOf(core: ProveHostCore): ReadonlySet<string> {
 }
 
 /**
- * Whether `revocation`'s path addresses an attested shared persona's own principal id, per the run broker's
+ * Whether `pathname` addresses an attested shared persona's own principal id, per the run broker's
  * self-principal ledger (`ProveSessionEndingRoundPort.addressesSharedPrincipal`). Without a run broker (`unavailable`:
- * retest / offline) there is no ledger to ask: `false`, and {@link revocationNamesRoundMintedId} alone fails closed.
+ * retest / offline) there is no ledger to ask: `false`.
  */
-export function revocationAddressesSharedPrincipal(
-  core: ProveHostCore,
-  revocation: RecordedProveExchange,
-): boolean {
+export function addressesSharedRunPrincipal(core: ProveHostCore, pathname: string): boolean {
   const port = core.wire.sessionEndingRounds
   switch (port.kind) {
     case 'bound':
-      return port.addressesSharedPrincipal(revocation.path, sharedRunPersonasOf(core))
+      return port.addressesSharedPrincipal(pathname, sharedRunPersonasOf(core))
     case 'unavailable':
       return false
     default:
       return assertNever(port, 'ProveSessionEndingRoundPort')
   }
 }
+
+/**
+ * {@link addressesSharedRunPrincipal} of a recorded revocation; with no run broker,
+ * {@link revocationNamesRoundMintedId} alone fails closed.
+ */
+export const revocationAddressesSharedPrincipal = (
+  core: ProveHostCore,
+  revocation: RecordedProveExchange,
+): boolean => addressesSharedRunPrincipal(core, revocation.path)
 
 /**
  * The settlement provenance of `persona` (the settlement first refuses a revocation addressing an attested shared
