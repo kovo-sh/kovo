@@ -41,6 +41,7 @@ import {
 } from '../../tests/helpers/dj-dbop-bracket.ts'
 import { baselineCellOf, type ModelEvaluator, type ModelSeed } from './clean-twin-model-cells.mts'
 import { CSWSH_PIN_KEY, cswshSeedsOf } from './clean-twin-corpus-cswsh-seeds.mts'
+import { FIELD_MASK_PIN_KEY, fieldMaskSeedsOf } from './clean-twin-corpus-field-mask-seeds.mts'
 import { PREREQUISITE_PIN_KEY, prerequisiteSeedsOf } from './clean-twin-corpus-prereq-seeds.mts'
 import { isRec, type FuzzSubject } from './clean-twin-subject.mts'
 
@@ -265,6 +266,8 @@ export interface CorpusSeeds {
   readonly prerequisite: FuzzFixture[]
   /** Every confirming TP `browserCswshPins` input (`clean-twin-corpus-cswsh-seeds.mts`): Family Q's seeds. */
   readonly cswsh: FuzzFixture[]
+  /** Every confirming TP `write_field_mask` `c32Pins` input (`clean-twin-corpus-field-mask-seeds.mts`): Family X's seeds. */
+  readonly fieldMask: FuzzFixture[]
   /** Every confirming TP Mode-2 `browser_exec` (`cross_origin_message`) sealer pin, as a causal capsule. */
   readonly browserExecMessage: FuzzFixture[]
 }
@@ -301,6 +304,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
   const dbCreate: FuzzFixture[] = []
   const prerequisite: FuzzFixture[] = []
   const cswsh: FuzzFixture[] = []
+  const fieldMask: FuzzFixture[] = []
   const browserExecMessage: FuzzFixture[] = []
   for (const file of readdirSync(dir)
     .filter(f => f.endsWith('.json'))
@@ -314,6 +318,8 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
     if (text.includes(PREREQUISITE_PIN_KEY))
       prerequisite.push(...prerequisiteSeedsOf(file, JSON.parse(text) as unknown))
     if (text.includes(CSWSH_PIN_KEY)) cswsh.push(...cswshSeedsOf(file, JSON.parse(text) as unknown))
+    if (text.includes(FIELD_MASK_PIN_KEY))
+      fieldMask.push(...fieldMaskSeedsOf(file, JSON.parse(text) as unknown))
     if (!text.includes(PIN_KEY)) continue
     const parsed: unknown = JSON.parse(text)
     if (!isRec(parsed)) continue
@@ -334,7 +340,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
       if (lifecycleFamily) lifecycle.push({ fixture: seed, subject: { kind: 'kis', snapshot } })
     }
   }
-  return { causal, lifecycle, dbCreate, prerequisite, cswsh, browserExecMessage }
+  return { causal, lifecycle, dbCreate, prerequisite, cswsh, fieldMask, browserExecMessage }
 }
 
 /** The pin's `schemaVersion: 3` capsule when the kernel confirms it (one evaluation), else null (a throw included). */

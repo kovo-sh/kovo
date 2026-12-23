@@ -125,11 +125,15 @@ interface ScopedLane {
  *   write or an actor-naming role leaves the bug real);
  * - `db-create`: a `tenancy_canary` input whose credential custody no wire mutator rewrites (a cookie swap leaves the
  *   sealed prober fingerprint, a mutant no host records), so only the Family M DB-create arms apply;
+ * - `field-mask`: the `write_field_mask` TP inputs, rewritten only by Family X (its two reads split by a write); every
+ *   other mutator here is untried on them;
  * - `db-frame`: the host DB row brackets, whose planted-row seal a JSON capsule cannot carry (`DB_FRAME_EVALUATORS`
  *   re-seals it).
  * A lane that replayed no mutant checked nothing and throws (the CLI exits 2).
  */
-export function fuzzScopedSeeds(corpus: Pick<CorpusSeeds, 'lifecycle' | 'dbCreate'>): FuzzReport {
+export function fuzzScopedSeeds(
+  corpus: Pick<CorpusSeeds, 'lifecycle' | 'dbCreate' | 'fieldMask'>,
+): FuzzReport {
   const lanes: readonly ScopedLane[] = [
     {
       lane: 'lifecycle',
@@ -142,6 +146,14 @@ export function fuzzScopedSeeds(corpus: Pick<CorpusSeeds, 'lifecycle' | 'dbCreat
       fixtures: corpus.dbCreate,
       mutators: CLEAN_TWIN_MUTATORS.filter(
         m => mutatorCategoryOf(m.name) === 'r305_m_db_create_binding',
+      ),
+      evaluate: evaluateFuzzSubject,
+    },
+    {
+      lane: 'field-mask',
+      fixtures: corpus.fieldMask,
+      mutators: CLEAN_TWIN_MUTATORS.filter(
+        m => mutatorCategoryOf(m.name) === 'r305_x_field_mask_one_record_state',
       ),
       evaluate: evaluateFuzzSubject,
     },
