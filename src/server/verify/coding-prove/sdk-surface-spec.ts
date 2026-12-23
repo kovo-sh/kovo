@@ -327,6 +327,7 @@ export const AUTH_HANDSHAKE_FAILURE_REASONS = [
   'secret_in_url',
   'secret_foreign_origin',
   'secret_retired',
+  'factor_step_spent',
   'capture_missing',
   'id_token_unattested',
   'principal_alias_rejected',
