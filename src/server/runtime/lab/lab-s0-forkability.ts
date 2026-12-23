@@ -187,14 +187,19 @@ export async function attestStandingPeers(
 }
 
 /** The fault a refusal is while no standing container proves it. */
-const UNPROVEN = {
-  live_mount_shared: 'fork_mounts_unattested',
-  engine_unforkable: 'fork_mounts_unattested',
-  fork_peers_unreachable: 'fork_peers_unattested',
-} as const satisfies Record<
-  Extract<StandingRefusal, { readonly proof: 'peers' }>['reason'],
-  LabForkFault
->
+function unprovenFaultOf(
+  reason: Extract<StandingRefusal, { readonly proof: 'peers' }>['reason'],
+): LabForkFault {
+  switch (reason) {
+    case 'live_mount_shared':
+    case 'engine_unforkable':
+      return 'fork_mounts_unattested'
+    case 'fork_peers_unreachable':
+      return 'fork_peers_unattested'
+    default:
+      return assertNever(reason)
+  }
+}
 
 /**
  * `refusal` as a standing finding, once the engine attests the primary it is about, and every container it cites, as
@@ -216,7 +221,8 @@ export async function standingOnPrimary(
     }
     case 'peers': {
       const { reason, found } = refusal
-      const attested = await attestStandingPeers(exec, { ...input, found, fault: UNPROVEN[reason] })
+      const fault = unprovenFaultOf(reason)
+      const attested = await attestStandingPeers(exec, { ...input, found, fault })
       if (attested.kind === 'unsettled') return attested
       const { primary, peers } = attested
       return { kind: 'standing', reason, topology: { kind: 'primary_with_peers', primary, peers } }
