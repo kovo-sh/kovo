@@ -64,6 +64,10 @@ describe('5c0bea370186: a prober request numeral that parses to the route id is 
       '{"roleId": 10e-1}',
       '{"roleId": 0.1e1}',
       '{"filter": {"roles": [1E+0]}}',
+      // R3-05 review: a parsed JSON key or path-shaped string leaf whose raw spelling hides the id behind a `\u` escape.
+      '{"ref": "/api/v1/roles/\\u0031"}',
+      '{"ref": "roles\\u002f1"}',
+      '{"\\u0031": true}',
     ]) {
       const v = verdict(withSearch(raw))
       assert.equal(v.confirmed, false, `${raw}: confirmed`)

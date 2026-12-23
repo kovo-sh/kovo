@@ -33,6 +33,7 @@ import {
   CANON_SEG_RE,
   headerTokens,
   idValue,
+  keysOf,
   type Leaves,
   linked,
   opaqueRequest,
@@ -632,6 +633,19 @@ function nestedReadLinked(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx)
   return segsOf(g.path).some(s => allDigits(s) && !echo.has(s) && sighted(s))
 }
 
+/** The whitespace-free runs of `t` (`String.prototype.trim` whitespace separates; zero regexes). */
+function whitespaceRuns(t: string): string[] {
+  const out: string[] = []
+  let cur = ''
+  for (const c of t)
+    if (c.trim() === '') {
+      if (cur) out.push(cur)
+      cur = ''
+    } else cur += c
+  if (cur) out.push(cur)
+  return out
+}
+
 /**
  * P28-K1: the short decimal route ids of nested read `g` that only echo the victim's own record, never a prober-side
  * identity: a whole scalar leaf of the owner tenant's proof hops (the seeded record: `"productId": 1`) that every other
@@ -650,6 +664,8 @@ function victimRecordEcho(g: OracleExchangeLike, ctx: ScopeCtx): ReadonlySet<str
     owner.length > 0 && normStr(y.actorTenant) === owner && !own(y)
   const victim = sideOf(ctx.proof.filter(victimHop), ctx.cv)
   const ids = new Set(segsOf(g.path).filter(s => shortItemId(s) && victim.leaves.vals.has(s)))
+  // The prober side is seeded with the prober persona (`scopeCtx`): that value is a prober identity, never an echo.
+  ids.delete(ctx.prober)
   if (victim.leaves.truncated || ids.size === 0) return new Set()
   const all = [...new Set([ctx.probe, ...ctx.proof, ...ctx.run])].filter(y => y !== g)
   /** `y`'s plain-read record key (`null`: no plain `GET` / `HEAD` with a complete unique JSON body). */
@@ -677,13 +693,23 @@ function victimRecordEcho(g: OracleExchangeLike, ctx: ScopeCtx): ReadonlySet<str
     const leaves: Leaves = { vals: new Set(), truncated: false }
     addLeaves(req.json, leaves)
     for (const [, v] of [...query, ...(req.form ?? [])]) addLeaves(v, leaves)
-    const key = recordOf(y)
+    const key = recordOf(y),
+      nodes: unknown[] = [req.json]
     if (key === null || !ownerServed.has(key)) {
       texts.push(response)
       addLeaves(y.responseJson, leaves)
       addLeaves(fy.responseJson, leaves)
+      nodes.push(y.responseJson, fy.responseJson)
     }
     if (leaves.truncated) return new Set()
+    // R3-05 review (5c0bea370186): the sighting's other parsed planes too (`proberIdSighting`): every parsed JSON object
+    // key and every path-shaped whitespace run of a parsed string leaf, so a `\u`-escaped key or path (`"\u0031"`,
+    // `"/roles/\u0031"`) that parses to the id links like its raw spelling. A too-deep key walk fails closed.
+    const keys: string[] = []
+    if (nodes.some(n => keysOf(n, keys) === null)) return new Set()
+    texts.push(...keys)
+    for (const leaf of leaves.vals)
+      for (const r of whitespaceRuns(leaf)) if (r.includes('/')) texts.push(r)
     const runs = identityRuns(texts),
       lower = texts.flatMap(t => [t.toLowerCase(), percentDecode(t).toLowerCase()])
     for (const s of ids)
