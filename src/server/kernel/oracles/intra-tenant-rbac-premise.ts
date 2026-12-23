@@ -5,7 +5,7 @@
  * `rejected | read_probe | write_probe`. `inWindowGrant` is the premise's in-window share / grant veto (Stage 3).
  */
 import type { DynamicPremiseContext } from '../support/rbac-wire-principal.ts'
-import { isHttpAuthDenied, isSubstantiveSuccess } from '../fact-graph/predicates.ts'
+import { isHttp2xx, isHttpAuthDenied, isSubstantiveSuccess } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import { isPlatformScopeToken } from '../../core/auth/declared-role-rank.ts'
@@ -26,6 +26,10 @@ import {
   validateDynamicPremise,
 } from '../causal/rbac-dynamic-premise-eval.ts'
 import { namesProber } from './intra-tenant-rbac-twin.ts'
+import { jsonPathLeaves } from '../support/response-leaves.ts'
+import { sealedRequestBody } from '../support/tenancy-wire-primitives.ts'
+import { sealedResponseJsonReadings } from '../support/principal-planes.ts'
+import { isMethodOverridden } from '../support/tenancy-visibility-helpers.ts'
 import { isReadbackFieldReset } from '../support/rbac-priv-control.ts'
 import { citationOf, preControlGrantVetoes } from './tenancy-prior-grant-scope.ts'
 import type { PrincipalRelation } from '../support/rbac-markup-readback.ts'
@@ -315,13 +319,68 @@ export function inWindowGrant(
   const pk = oracleFactId(input.privilegedControlExchange!),
     probeKey = pf.exchangeId,
     br = input.beforeReadExchange,
-    ids = proberIdentityValues(graph, pf, tenant)
+    ids = proberIdentityValues(graph, pf, tenant),
+    p = input.premise,
+    staticPremise = !p || (p.kind !== 'calibrated_capability' && !isDynamicRolePremise(p))
   const reset = (f: FactExchange): boolean =>
     ids !== null &&
     br !== undefined &&
     isReadbackFieldReset(view, f, pf, (input.readbackField ?? '').trim()) &&
     orderedIds(view, f.exchangeId, oracleFactId(br)) &&
     !namesProber(f, ids)
+  // W2A-B P0-3 discharges (sealed host order only): the premise's prober unlock-before denial completed after `f` (the
+  // prober was still refused once `f` landed), or `f` is a 2xx POST minting the probe's / control's own target object
+  // (a served leaf is a whole target path segment its own request never carried: server-minted) that names no
+  // wire-attested prober identity (none attested: veto).
+  const ub = input.capabilityUnlockBeforeExchange,
+    ubf = ub === undefined ? undefined : graph.exchangesById.get(oracleFactId(ub))
+  const deniedAfter = (f: FactExchange): boolean =>
+    ubf !== undefined &&
+    ubf.canonicalActor !== null &&
+    ubf.canonicalActor === pf.canonicalActor &&
+    isHttpAuthDenied(ubf.status) &&
+    orderedIds(view, f.exchangeId, ubf.exchangeId)
+  const cf = graph.exchangesById.get(pk)
+  const targetSegs = new Set(
+    [pf, cf].flatMap(t =>
+      t ? t.pathAndQuery.split('?', 1)[0]!.split('#', 1)[0]!.split('/').filter(Boolean) : [],
+    ),
+  )
+  /** `v` is absent from `f`'s request (path decoded, sealed body raw and decoded): the server minted it (unread: no). */
+  const serverMinted = (f: FactExchange, v: string): boolean => {
+    const body = view === null ? null : sealedRequestBody(view, f)
+    let path: string
+    try {
+      path = decodeURIComponent(f.pathAndQuery)
+    } catch {
+      return false // an undecodable target may address `v` (fail closed)
+    }
+    return (
+      body !== null &&
+      ![f.pathAndQuery, path, body.text, JSON.stringify(body.json ?? null)].some(t => t.includes(v))
+    )
+  }
+  /** Discharge polarity: EVERY sealed response reading serves a minted target leaf (a cut / unread reading: no). */
+  const proofObjectMint = (f: FactExchange): boolean => {
+    const rs = sealedResponseJsonReadings(f)
+    const mints = (json: unknown): boolean => {
+      const leaves = json === undefined ? null : jsonPathLeaves(json)
+      return (
+        leaves !== null && [...leaves.values()].some(v => targetSegs.has(v) && serverMinted(f, v))
+      )
+    }
+    return (
+      ids !== null &&
+      ids.size > 0 &&
+      f.method.toUpperCase() === 'POST' &&
+      isHttp2xx(f.status) &&
+      !isMethodOverridden(f) &&
+      rs.kind === 'read' &&
+      rs.readings.length > 0 &&
+      rs.readings.every(mints) &&
+      !namesProber(f, ids)
+    )
+  }
   const benignArm = (x: Ex | undefined, f: FactExchange): boolean =>
     x !== undefined &&
     oracleFactId(x) === f.exchangeId &&
@@ -334,9 +393,14 @@ export function inWindowGrant(
       !benignArm(input.capabilityUnlockBeforeExchange, f) &&
       isEffectiveGrant(f) &&
       !reset(f) &&
-      // W2A-B P0-3: a grant sealed before the control is a prior grant (the run-wide classifier), never skipped.
+      // W2A-B P0-3: under a static premise a grant sealed before the control is a prior grant (the run-wide classifier),
+      // never skipped. A wire premise's own denial witness already bounds its window (a grant before it left the prober
+      // denied; one after it lies in the denial -> probe window that premise vetoes).
       (!orderedIds(view, f.exchangeId, pk) ||
-        preControlGrantVetoes(input, f.exchangeId, input.privilegedControlExchange!, tenant)) &&
+        (staticPremise &&
+          !deniedAfter(f) &&
+          !proofObjectMint(f) &&
+          preControlGrantVetoes(input, f.exchangeId, input.privilegedControlExchange!, tenant))) &&
       !orderedIds(view, probeKey, f.exchangeId),
   )
   if (!grant) return null
