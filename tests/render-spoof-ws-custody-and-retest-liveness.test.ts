@@ -17,7 +17,10 @@ import type {
 } from '../src/server/boundary/transport/broker-ws.ts'
 import type { WsResultCredentialCustody } from '../src/server/boundary/transport/broker-ws-plane1-custody.ts'
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
-import type { ExploreScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import type {
+  ExploreScriptOutcome,
+  RuntimeHttpResponse,
+} from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { renderExploreRun } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { buildPersistedProveArtifact } from '../src/server/verify/coding-prove/prove-artifact.ts'
@@ -226,7 +229,7 @@ describe('retestProveScript: fixed only over same-persona 2xx liveness', () => {
   /** Patched rows handler (only the base arm matches); `/me` and `/ping` answer the given statuses. */
   const patched =
     (me: number, ping: number): CodingProveHostOptions['send'] =>
-    async (_persona, req) => {
+    async (_persona, req): Promise<RuntimeHttpResponse> => {
       const url = new URL(req.url)
       if (url.pathname === '/me') return { status: me, headers: {}, body: '{}' }
       if (url.pathname === '/ping') return { status: ping, headers: {}, body: '{}' }

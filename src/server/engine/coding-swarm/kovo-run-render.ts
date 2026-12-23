@@ -347,6 +347,7 @@ export function proveScriptSourceOf(
 const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim()
 
 /** Every line break a target- or script-authored string can carry (CR / LF, VT / FF, NEL, Unicode LS / PS). */
+// @syntactic-regex: line-terminator grammar (ECMAScript LineTerminator + VT / FF / NEL), never a semantic match.
 const LINE_BREAK = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/
 
 /**
@@ -397,7 +398,8 @@ export function renderExploreRun(scriptId: string, out: ExploreScriptOutcome): s
     lines.push('console:', ...out.consoleLines.flatMap(l => indentedLines('  ', l, '  ')))
   }
   if (out.notes.length > 0) {
-    const noteText = (x: (typeof out.notes)[number]) => `${x.label}${x.detail ? `: ${x.detail}` : ''}`
+    const noteText = (x: (typeof out.notes)[number]) =>
+      `${x.label}${x.detail ? `: ${x.detail}` : ''}`
     lines.push('notes:', ...out.notes.flatMap(x => indentedLines('  ', noteText(x), '    ')))
   }
   if (out.returnValue !== undefined) lines.push(`return: ${JSON.stringify(out.returnValue)}`)
