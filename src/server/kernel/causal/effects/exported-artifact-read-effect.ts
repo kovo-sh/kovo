@@ -2,9 +2,9 @@
  * KU-4: the `exported_artifact_read` self-controlled causal effect (`layer: kernel` k2; pure, sync, zero-I/O, zero-LLM,
  * zero-regex, zero-wordlist). It witnesses a credential-free download of a file an owner's export produced from a
  * private record, judged on ONE sealed fact projection (every arm a sealed exchange id of the round's ledger):
- *  1. canary custody: a host-minted `>= 128`-bit canary that owner `U`'s served write (`plant`) sent; no other sealed
- *     exchange but the plant's refused credential-free replay ever sends it (`false` only), and no exchange not sealed
- *     strictly after the plant shows it;
+ *  1. canary custody: a host-minted `>= 128`-bit canary that owner `U`'s served write (`plant`; or a sealed PRG `302` /
+ *     `303` bounce of one, `writeLanded`) sent; no other sealed exchange but the plant's refused credential-free replay
+ *     ever sends it (`false` only), and no exchange not sealed strictly after the plant shows it;
  *  2. auth guards (`isWireAuthGuardRefusal`, zero wordlists): a credential-free replay of the plant, the export and the
  *     source read is a wire-credited `401` / `403`, or a `TypedOutcome` redirect with ONE `Location` `L` off its own
  *     path, no `Set-Cookie`, whose authed twin never redirects to `L`; none shows the canary. A principal of ANOTHER
@@ -85,6 +85,7 @@ import {
   responseShows,
   served,
   wireDenied,
+  writeLanded,
   type HostSecretMint,
 } from './read-disclosure-effect.ts'
 
@@ -578,7 +579,7 @@ function evaluateExportedArtifactRead(
   const canary = e.canary.value
   const owner = [plant!, before!, trigger!, after!]
   if (owner.some(isAnonymous)) return unwitnessed('owner_arm_anonymous')
-  if (isReadOp(p, plant!) || !served(p, plant!)) return unwitnessed('plant_not_served_write')
+  if (isReadOp(p, plant!) || !writeLanded(p, plant!)) return unwitnessed('plant_not_served_write')
   if (requestCarries(p, plant!, canary) !== true) return unwitnessed('plant_omits_canary')
   const custodyMiss = canaryCustody(p, plant!, anonPlant!, canary)
   if (custodyMiss !== null) return unwitnessed(custodyMiss)
