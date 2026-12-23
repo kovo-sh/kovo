@@ -39,7 +39,6 @@ export function readStrict<T>(file: string, schema: z.ZodType<T>): T | null {
   }
 }
 
-
 const micro = z.int().nonnegative()
 const day = z.iso.date()
 const LEDGER = z.strictObject({
@@ -166,4 +165,3 @@ export function settleSpend(home: string, id: string, actualUsd: number | null, 
     }
   })
 }
-
