@@ -44,21 +44,19 @@ Counts without → with the layer, for the services it serves (Emulate `0.15.0`)
 | Service |   works | differs | missing | unsafe |
 | ------- | ------: | ------: | ------: | -----: |
 | clerk   |  5 → 12 |   7 → 1 |   3 → 3 |  1 → 0 |
-| github  | 11 → 12 |   3 → 2 |   0 → 0 |  0 → 0 |
+| github  | 11 → 14 |   3 → 0 |   0 → 0 |  0 → 0 |
 | slack   | 13 → 13 |   0 → 0 |   1 → 1 |  0 → 0 |
 | stripe  | 10 → 54 |  30 → 0 |  14 → 0 |  0 → 0 |
 
 Calls that still do not work through the layer:
 
-| Service | Call                                                         | With Kovo layer | Detail                                                                                                                                          |
-| ------- | ------------------------------------------------------------ | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| clerk   | sessions: mint session token and verifyToken (JWKS)          | differs         | POST /v1/sessions/:id/tokens + GET /v1/jwks: Error: Invalid session token category.                                                             |
-| clerk   | Frontend API /v1/environment (browser widgets)               | missing         | no GET /v1/environment (Frontend API)                                                                                                           |
-| clerk   | Frontend API /v1/client (browser widgets)                    | missing         | no GET /v1/client (Frontend API)                                                                                                                |
-| clerk   | webhooks (Svix) for user.created                             | missing         | no Svix webhook delivery (source: no webhook dispatch or seed key in the Clerk emulator)                                                        |
-| github  | oauth wrong client_secret refused (client_secret_post)       | differs         | client_secret_post: wrong-secret exchange (ClientError: invalid response encountered): token endpoint answered 200 without an OAuth error code  |
-| github  | oauth wrong client_secret refused (client_secret_basic)      | differs         | client_secret_basic: wrong-secret exchange (ClientError: invalid response encountered): token endpoint answered 200 without an OAuth error code |
-| slack   | Events API delivery (signed event_callback to a request URL) | missing         | no Events API request URL (no seed key or route registers a subscription)                                                                       |
+| Service | Call                                                         | With Kovo layer | Detail                                                                                   |
+| ------- | ------------------------------------------------------------ | --------------- | ---------------------------------------------------------------------------------------- |
+| clerk   | sessions: mint session token and verifyToken (JWKS)          | differs         | POST /v1/sessions/:id/tokens + GET /v1/jwks: Error: Invalid session token category.      |
+| clerk   | Frontend API /v1/environment (browser widgets)               | missing         | no GET /v1/environment (Frontend API)                                                    |
+| clerk   | Frontend API /v1/client (browser widgets)                    | missing         | no GET /v1/client (Frontend API)                                                         |
+| clerk   | webhooks (Svix) for user.created                             | missing         | no Svix webhook delivery (source: no webhook dispatch or seed key in the Clerk emulator) |
+| slack   | Events API delivery (signed event_callback to a request URL) | missing         | no Events API request URL (no seed key or route registers a subscription)                |
 
 ## Results
 
@@ -109,9 +107,9 @@ Calls that still do not work through the layer:
 | github     | orgs.listMembers                                                                           | works   | works           |                                                                                                                                                                                            |                         |
 | github     | repo webhook delivery (X-Hub-Signature-256)                                                | works   | works           |                                                                                                                                                                                            |                         |
 | github     | oauth code exchange (client_secret_post)                                                   | works   | works           |                                                                                                                                                                                            |                         |
-| github     | oauth wrong client_secret refused (client_secret_post)                                     | differs | differs         | client_secret_post: wrong-secret exchange (ClientError: invalid response encountered): token endpoint answered 200 without an OAuth error code                                             | unknown                 |
+| github     | oauth wrong client_secret refused (client_secret_post)                                     | differs | works           | client_secret_post: wrong-secret exchange (ClientError: invalid response encountered): token endpoint answered 200 without an OAuth error code                                             | unknown                 |
 | github     | oauth code exchange (client_secret_basic)                                                  | differs | works           | client_secret_basic token exchange failed (POST /login/oauth/access_token answered 401): ClientError: unexpected HTTP response status code                                                 | yes                     |
-| github     | oauth wrong client_secret refused (client_secret_basic)                                    | works   | differs         |                                                                                                                                                                                            |                         |
+| github     | oauth wrong client_secret refused (client_secret_basic)                                    | works   | works           |                                                                                                                                                                                            |                         |
 | google     | oidc code exchange (client_secret_basic)                                                   | differs | not run         | client_secret_basic token exchange failed (POST /oauth2/token answered 401): HTTP 401 ResponseBodyError: server responded with an error in the response body invalid_client                | yes                     |
 | google     | oauth wrong client_secret refused (client_secret_basic)                                    | works   | not run         |                                                                                                                                                                                            |                         |
 | google     | oidc code exchange (client_secret_post)                                                    | works   | not run         |                                                                                                                                                                                            |                         |

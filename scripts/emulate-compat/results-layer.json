@@ -227,9 +227,7 @@
       "service": "github",
       "call": "oauth wrong client_secret refused (client_secret_post)",
       "result": {
-        "kind": "differs",
-        "detail": "client_secret_post: wrong-secret exchange (ClientError: invalid response encountered): token endpoint answered 200 without an OAuth error code",
-        "fixable": "unknown"
+        "kind": "works"
       }
     },
     {
@@ -243,9 +241,7 @@
       "service": "github",
       "call": "oauth wrong client_secret refused (client_secret_basic)",
       "result": {
-        "kind": "differs",
-        "detail": "client_secret_basic: wrong-secret exchange (ClientError: invalid response encountered): token endpoint answered 200 without an OAuth error code",
-        "fixable": "unknown"
+        "kind": "works"
       }
     },
     {
