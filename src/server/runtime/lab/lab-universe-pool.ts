@@ -24,7 +24,8 @@
 import { randomBytes } from 'node:crypto'
 import { posix } from 'node:path'
 import { assertNever } from '../../../shared/run-status.ts'
-import { type DbConnection, type DbPlantExecutor, sqlRunner } from './db-plant.ts'
+import { sqlRunner } from './db-plant-sql-client.ts'
+import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import type {
   LabUniverseBackend,
   LabUniverseEphemeralOutcome,

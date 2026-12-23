@@ -1,0 +1,132 @@
+/**
+ * The declared schema graph of the lab DB plant port (`db-plant.ts`), built from the raw rows of the dialect's catalog
+ * queries: every row is validated and an unexpected shape fails closed (`DbPlantProtocolError`).
+ */
+import { DbPlantProtocolError, type JsonRow, nullableStr, num, str } from './db-plant-reads.ts'
+import type {
+  DbColumnFill,
+  DbColumnSchema,
+  DbEngine,
+  DbSchemaGraph,
+  DbTableSchema,
+  DbValueClass,
+} from './db-plant.ts'
+
+function valueClass(row: JsonRow, key: string, what: string): DbValueClass {
+  const v = str(row, key, what)
+  switch (v) {
+    case 'text':
+    case 'temporal':
+    case 'signed_int':
+    case 'unsigned_int':
+    case 'uuid':
+    case 'json':
+    case 'boolean':
+    case 'enum':
+    case 'other':
+      return v
+    default:
+      throw new DbPlantProtocolError(`${what}.${key}: ${JSON.stringify(v)} is not a DbValueClass`)
+  }
+}
+
+function columnFill(row: JsonRow, key: string, what: string): DbColumnFill {
+  const v = str(row, key, what)
+  switch (v) {
+    case 'required':
+    case 'nullable':
+    case 'engine_filled':
+      return v
+    default:
+      throw new DbPlantProtocolError(`${what}.${key}: ${JSON.stringify(v)} is not a DbColumnFill`)
+  }
+}
+
+interface MutableTable {
+  readonly columns: Map<string, DbColumnSchema>
+  readonly pk: { column: string; seq: number }[]
+  readonly fks: Map<
+    string,
+    { seq: number; column: string; refTable: string; refColumn: string | null }[]
+  >
+  readonly uniques: Map<string, { seq: number; column: string }[]>
+}
+
+export function buildSchemaGraph(
+  engine: DbEngine,
+  columns: readonly JsonRow[],
+  primaryKeys: readonly JsonRow[],
+  foreignKeys: readonly JsonRow[],
+  uniqueKeys: readonly JsonRow[],
+  policies: readonly JsonRow[],
+): DbSchemaGraph {
+  const tables = new Map<string, MutableTable>()
+  const tableOf = (name: string): MutableTable => {
+    const existing = tables.get(name)
+    if (existing) return existing
+    const created: MutableTable = { columns: new Map(), pk: [], fks: new Map(), uniques: new Map() }
+    tables.set(name, created)
+    return created
+  }
+  for (const r of columns) {
+    const len = r['len'] === null ? null : num(r, 'len', 'columns')
+    tableOf(str(r, 't', 'columns')).columns.set(str(r, 'c', 'columns'), {
+      declaredType: str(r, 'ty', 'columns'),
+      valueClass: valueClass(r, 'cls', 'columns'),
+      maxLength: len,
+      fill: columnFill(r, 'fill', 'columns'),
+    })
+  }
+  for (const r of primaryKeys)
+    tableOf(str(r, 't', 'primaryKeys')).pk.push({
+      column: str(r, 'c', 'primaryKeys'),
+      seq: num(r, 'seq', 'primaryKeys'),
+    })
+  for (const r of foreignKeys) {
+    const fks = tableOf(str(r, 't', 'foreignKeys')).fks
+    const key = str(r, 'k', 'foreignKeys')
+    fks.set(key, [
+      ...(fks.get(key) ?? []),
+      {
+        seq: num(r, 'seq', 'foreignKeys'),
+        column: str(r, 'c', 'foreignKeys'),
+        refTable: str(r, 'rt', 'foreignKeys'),
+        refColumn: nullableStr(r, 'rc', 'foreignKeys'),
+      },
+    ])
+  }
+  for (const r of uniqueKeys) {
+    const uniques = tableOf(str(r, 't', 'uniqueKeys')).uniques
+    const key = str(r, 'k', 'uniqueKeys')
+    const part = { seq: num(r, 'seq', 'uniqueKeys'), column: str(r, 'c', 'uniqueKeys') }
+    uniques.set(key, [...(uniques.get(key) ?? []), part])
+  }
+  const primaryKeyOf = (t: MutableTable): string[] =>
+    [...t.pk].sort((a, b) => a.seq - b.seq).map(p => p.column)
+  const graph = new Map<string, DbTableSchema>()
+  for (const [name, t] of tables) {
+    const single = [...t.fks.values()].filter(parts => parts.length === 1).map(parts => parts[0]!)
+    graph.set(name, {
+      columns: t.columns,
+      primaryKey: primaryKeyOf(t),
+      foreignKeys: single.map(fk => {
+        const parent = tables.get(fk.refTable)
+        const parentPk = parent ? primaryKeyOf(parent) : []
+        // sqlite `REFERENCES parent` without a column names the parent's (single) primary key.
+        const refColumn = fk.refColumn ?? (parentPk.length === 1 ? parentPk[0]! : '')
+        return { column: fk.column, refTable: fk.refTable, refColumn }
+      }),
+      compositeForeignKeys: t.fks.size - single.length,
+      uniqueKeys: [...t.uniques.values()].map(parts =>
+        [...parts].sort((a, b) => a.seq - b.seq).map(p => p.column),
+      ),
+    })
+  }
+  const rowPolicies = policies.map(r => ({
+    table: str(r, 't', 'rowPolicies'),
+    name: str(r, 'name', 'rowPolicies'),
+    command: str(r, 'cmd', 'rowPolicies'),
+    using: nullableStr(r, 'q', 'rowPolicies'),
+  }))
+  return { engine, tables: graph, rowPolicies }
+}

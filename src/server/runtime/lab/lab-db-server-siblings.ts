@@ -15,7 +15,8 @@
  * refused admin `_FILE` secret), or a database name the client would read as a connection string, is a `gaps` entry:
  * the caller decides whether that gap refuses (it never silently shrinks the candidates).
  */
-import { type DbConnection, type DbPlantExecutor, sqlRunner } from './db-plant.ts'
+import { sqlRunner } from './db-plant-sql-client.ts'
+import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import { rowsOf, str } from './db-plant-reads.ts'
 import { resolveAdminDbConnection } from './lab-db-anchor.ts'
 
