@@ -94,7 +94,10 @@ export function refusedAtTokenEndpoint(what, mark, tokenEndpoint, body) {
     return differs(`${what}: failed before the token endpoint answered`, 'unknown')
   const code = typeof body?.error === 'string' ? body.error : null
   if (code !== null || answer.status === 401) return works()
-  return differs(`${what}: token endpoint answered ${answer.status} without an OAuth error code`, 'unknown')
+  return differs(
+    `${what}: token endpoint answered ${answer.status} without an OAuth error code`,
+    'unknown',
+  )
 }
 
 /**
@@ -106,7 +109,11 @@ export function refusedAtTokenEndpoint(what, mark, tokenEndpoint, body) {
 export function tokenErrorBody(err) {
   if (err?.code === 'OAUTH_RESPONSE_BODY_ERROR') return { error: err.error }
   const seen = new Set()
-  for (let cause = err?.cause; cause !== null && typeof cause === 'object' && !seen.has(cause); cause = cause.cause) {
+  for (
+    let cause = err?.cause;
+    cause !== null && typeof cause === 'object' && !seen.has(cause);
+    cause = cause.cause
+  ) {
     seen.add(cause)
     if (cause.body !== null && typeof cause.body === 'object') return cause.body
   }

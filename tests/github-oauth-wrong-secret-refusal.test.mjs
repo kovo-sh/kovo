@@ -44,7 +44,9 @@ async function fakeEmulate() {
           error: 'incorrect_client_credentials',
           error_description: 'The client_id and/or client_secret passed are incorrect.',
         }
-    res.writeHead(200, { 'content-type': 'application/json; charset=UTF-8' }).end(JSON.stringify(body))
+    res
+      .writeHead(200, { 'content-type': 'application/json; charset=UTF-8' })
+      .end(JSON.stringify(body))
   })
   await new Promise(r => server.listen(0, '127.0.0.1', r))
   return server
@@ -54,7 +56,12 @@ async function fakeEmulate() {
 async function withLayer(fn) {
   const upstream = await fakeEmulate()
   const fixes = (await loadFixes(['github'], SEED, { env: {}, log: () => {} })).get('github')
-  const proxy = createProxy({ service: 'github', upstreamPort: upstream.address().port, fixes, log: () => {} })
+  const proxy = createProxy({
+    service: 'github',
+    upstreamPort: upstream.address().port,
+    fixes,
+    log: () => {},
+  })
   await new Promise(r => proxy.listen(0, '127.0.0.1', r))
   /** One code exchange with `secret` sent as client_secret_post or client_secret_basic. */
   const exchange = async ({ style, secret, accept }) => {
@@ -69,7 +76,11 @@ async function withLayer(fn) {
     }
     const url = `http://127.0.0.1:${proxy.address().port}${TOKEN_PATH}`
     const res = await fetch(url, { method: 'POST', headers, body: form.toString() })
-    return { status: res.status, type: res.headers.get('content-type') ?? '', text: await res.text() }
+    return {
+      status: res.status,
+      type: res.headers.get('content-type') ?? '',
+      text: await res.text(),
+    }
   }
   try {
     await fn(exchange)
@@ -126,7 +137,11 @@ async function classify(status, body) {
 
 test('probe: no access_token plus an OAuth error code is a refusal at any status', async () => {
   for (const status of [200, 400, 403, 503])
-    assert.deepEqual(await classify(status, { error: 'incorrect_client_credentials' }), { kind: 'works' }, `${status}`)
+    assert.deepEqual(
+      await classify(status, { error: 'incorrect_client_credentials' }),
+      { kind: 'works' },
+      `${status}`,
+    )
   const bare = await classify(200, {})
   assert.equal(bare.kind, 'differs')
   assert.match(bare.detail, /answered 200 without an OAuth error code/)
@@ -136,8 +151,12 @@ test('probe: no access_token plus an OAuth error code is a refusal at any status
 test("probe: tokenErrorBody finds the 200 body openid-client nests under oauth4webapi's error", () => {
   // openid-client 6.9.1 throws ClientError('invalid response encountered', { cause: OperationProcessingError }) whose
   // own cause is `{ body }` (oauth4webapi 3.8.9, missing `access_token`).
-  const inner = new Error('"response" body "access_token" property must be a string', { cause: { body: REFUSAL } })
-  const outer = Object.assign(new Error('invalid response encountered', { cause: inner }), { code: 'OAUTH_INVALID_RESPONSE' })
+  const inner = new Error('"response" body "access_token" property must be a string', {
+    cause: { body: REFUSAL },
+  })
+  const outer = Object.assign(new Error('invalid response encountered', { cause: inner }), {
+    code: 'OAUTH_INVALID_RESPONSE',
+  })
   assert.deepEqual(tokenErrorBody(outer), REFUSAL)
   const cyclic = new Error('loop')
   cyclic.cause = cyclic
