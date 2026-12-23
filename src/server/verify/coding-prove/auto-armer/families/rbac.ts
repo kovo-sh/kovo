@@ -139,7 +139,12 @@ function mutatesSession(ex: {
   if (ex.status < 200 || ex.status >= 300) return true
   const nowMs = Date.now()
   return entries.some(segments => {
-    const stored = foldSetCookieEntry(segments, l => cookieIssueOf(l, nowMs), (a, b) => a && b, false)
+    const stored = foldSetCookieEntry(
+      segments,
+      l => cookieIssueOf(l, nowMs),
+      (a, b) => a && b,
+      false,
+    )
     return stored.size === 0 || [...stored.values()].includes(false)
   })
 }
@@ -374,7 +379,11 @@ export async function brokerPreProbeParentWitness(
   const out: ParentWitnessOutcome =
     target === null
       ? { kind: 'not_armed', reason: 'no_concrete_id_leaf' }
-      : await sendParentPair({ ...input, ownerCredKey: input.ownerCredKeyOf() }, target, 'per_round')
+      : await sendParentPair(
+          { ...input, ownerCredKey: input.ownerCredKeyOf() },
+          target,
+          'per_round',
+        )
   input.onCounter(parentOutcomeCounter(out))
   return out
 }

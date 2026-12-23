@@ -214,10 +214,10 @@ describe('(b) Set-Cookie on a witness read', () => {
       { status: 401, responseHeaders: { 'set-cookie': 'sid=fresh' } },
     ]
     for (const over of mutated)
-      assert.deepEqual(
-        await ensureParent(run, probeOf(run.origin, `${COLLECTION}/it-7`, over)),
-        { kind: 'not_armed', reason: 'cookie_mutating_read' },
-      )
+      assert.deepEqual(await ensureParent(run, probeOf(run.origin, `${COLLECTION}/it-7`, over)), {
+        kind: 'not_armed',
+        reason: 'cookie_mutating_read',
+      })
     assert.deepEqual(run.hops, [])
   })
 })
@@ -258,7 +258,10 @@ describe('(c) run-scoped attempts', () => {
     const run = await startRun(t, { served: new Set() })
     const probe = probeOf(run.origin, `${COLLECTION}/it-7/op`)
     const persona = (id: string) => ({ id, tenant: TENANT, role: id })
-    const round = async (ledger: LiveRoleDenialLedger, roleWitnesses = createRoleWitnessPort(ledger)) => {
+    const round = async (
+      ledger: LiveRoleDenialLedger,
+      roleWitnesses = createRoleWitnessPort(ledger),
+    ) => {
       const counters: string[] = []
       const deps: RbacArmBrokerDeps = {
         personas: [persona('owner'), persona('member')],

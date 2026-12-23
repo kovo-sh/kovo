@@ -243,9 +243,7 @@ const probe = (pathAndQuery: string, over: { method?: string; clearCookie?: bool
   pathAndQuery,
   actorPersona: 'member',
   status: 200,
-  responseHeaders: over.clearCookie
-    ? { ...JSON_HDR, 'set-cookie': 'sid=; Max-Age=0' }
-    : JSON_HDR,
+  responseHeaders: over.clearCookie ? { ...JSON_HDR, 'set-cookie': 'sid=; Max-Age=0' } : JSON_HDR,
 })
 async function armOnce(
   p: ReturnType<typeof probe>,
