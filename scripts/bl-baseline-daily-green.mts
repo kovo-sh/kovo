@@ -16,7 +16,8 @@
  *   4. On a strict shrink (and not `--dry-run`): commit ONLY the baseline on the greening branch, re-run the ratchet
  *      (must exit 0), and enqueue via `scripts/lib/merge-train-queue.mjs enqueue --priority p3 --skip-check`
  *      (the ticket is a ratchet-verified single-JSON shrink; the merged-tree gate still runs).
- *   The temporary worktree is always removed in `finally`; a greening branch that never got a ticket is deleted.
+ *   The temporary worktree is always removed in `finally`; a greening branch this run created that never got a
+ *   ticket is CAS-deleted at the tip this run wrote (`git update-ref -d`): another run's or writer's branch is kept.
  *   Both ratchet runs are heavy AST scans (lib/heavy-script-offload.mts `runHeavyScript`): a host whose compute-pool
  *   registry parks `local` (`disabled: true`) runs them on a pool node at the worktree's HEAD commit
  *   (`pool-scheduler.mjs remote-exec`; the rewritten baseline is copied back), never here; unplaced is exit 2.
@@ -43,6 +44,7 @@ import { parseArgs } from 'node:util'
 import { BL_HEURISTIC_BASELINE_REL } from './lib/bl-audit-debt.mts'
 import type { BlHeuristicBaseline, BlHeuristicCounts } from './lib/bl-audit-debt.mts'
 import { decodeBlHeuristicBaseline } from './lib/bl-baseline-format.mts'
+import { casDeleteBranch, gitRunOf } from './lib/git-branch-cas.mts'
 import { runHeavyScript } from './lib/heavy-script-offload.mts'
 import { spawnPoolScheduler } from './lib/post-job-remote-offload.mts'
 import { queuePath, readQueue } from './lib/merge-train-queue.mjs'
@@ -243,14 +245,20 @@ function ratchet(wt: string, args: readonly string[]): void {
     )
 }
 
+/**
+ * Commit the shrink on a NEW `opts.branch`. `own(sha)` records the tip this run wrote, called only after `switch -c`
+ * succeeded (a branch another run created is never ours) and again after the commit moves it.
+ */
 function commitShrink(
   wt: string,
   opts: GreenOptions,
   baseSha: string,
   totalReduced: number,
   files: number,
+  own: (sha: string) => void,
 ): string {
   git(wt, 'switch', '--quiet', '-c', opts.branch)
+  own(baseSha)
   git(wt, 'add', '--', BL_HEURISTIC_BASELINE_REL)
   const staged = git(wt, 'diff', '--cached', '--name-only')
   if (staged !== BL_HEURISTIC_BASELINE_REL)
@@ -261,6 +269,7 @@ function commitShrink(
     `${totalReduced} heuristic count(s) removed across ${files} file entr${files === 1 ? 'y' : 'ies'}.\n` +
     'Shrink-only: no file, subdir, or total count rose (scripts/bl-baseline-daily-green.mts).\n'
   git(wt, 'commit', '--quiet', '-m', message)
+  own(git(wt, 'rev-parse', 'HEAD'))
   const touched = git(wt, 'diff', '--name-only', `${baseSha}..HEAD`)
   if (touched !== BL_HEURISTIC_BASELINE_REL)
     fail(`greening commit touches unexpected paths: ${touched}`)
@@ -301,7 +310,8 @@ function runDailyGreen(opts: GreenOptions): DailyGreenReport {
   const wtRoot = join(homedir(), '.cache', 'kovo', 'bl-baseline-green-wt')
   mkdirSync(wtRoot, { recursive: true })
   const wt = mkdtempSync(join(wtRoot, 'run-'))
-  let branchCreated = false
+  /** The tip this run last wrote to `opts.branch` (null until our own `switch -c` succeeded). */
+  let ownedTip: string | null = null
   let enqueued = false
   try {
     git(opts.repoDir, 'worktree', 'add', '--quiet', '--detach', wt, baseSha)
@@ -325,8 +335,9 @@ function runDailyGreen(opts: GreenOptions): DailyGreenReport {
     }
     const { totalReduced, changedFiles } = verdict
     if (opts.dryRun) return { action: 'dry_run', baseSha, sha: null, totalReduced, changedFiles }
-    branchCreated = true
-    const sha = commitShrink(wt, opts, baseSha, totalReduced, changedFiles.length)
+    const sha = commitShrink(wt, opts, baseSha, totalReduced, changedFiles.length, tip => {
+      ownedTip = tip
+    })
     ratchet(wt, [])
     enqueue(opts, sha)
     enqueued = true
@@ -335,12 +346,35 @@ function runDailyGreen(opts: GreenOptions): DailyGreenReport {
     run('git', ['worktree', 'remove', '--force', wt], opts.repoDir)
     rmSync(wt, { recursive: true, force: true })
     run('git', ['worktree', 'prune'], opts.repoDir)
-    if (branchCreated && !enqueued) run('git', ['branch', '-D', opts.branch], opts.repoDir)
+    if (ownedTip !== null && !enqueued) dropOwnedBranch(opts, ownedTip)
+  }
+}
+
+/** CAS-delete the un-ticketed greening branch only while it is still at `tip` (`git update-ref -d <ref> <tip>`). */
+function dropOwnedBranch(opts: GreenOptions, tip: string): void {
+  const gitRun = (args: readonly string[]) =>
+    gitRunOf(spawnSync('git', [...args], { cwd: opts.repoDir, encoding: 'utf8' }), `git ${args[2]}`)
+  const out = casDeleteBranch(gitRun, opts.branch, tip)
+  switch (out.kind) {
+    case 'deleted':
+      return
+    case 'moved':
+      process.stderr.write(
+        `bl-baseline-daily-green: kept ${opts.branch}: moved from ${tip} to ${out.tip} by another writer\n`,
+      )
+      return
+    case 'infra_fault':
+      process.stderr.write(
+        `bl-baseline-daily-green: kept ${opts.branch} (${out.fault}): ${out.detail}\n`,
+      )
+      return
+    default:
+      assertNever(out)
   }
 }
 
 function assertNever(x: never): never {
-  throw new Error(`unhandled StrictBaselineShrink ${JSON.stringify(x)}`)
+  throw new Error(`unhandled variant ${JSON.stringify(x)}`)
 }
 
 const utcStamp = (d: Date) => d.toISOString().slice(0, 10).replaceAll('-', '')
