@@ -13,7 +13,8 @@
  *    non-replay-safe round exchange overlapping `[sCreatePre, sCreatePost]`, none by the owner or a `tenantless` sender
  *    overlapping `[sCreatePost, sPreProbe]`, and none but the probe overlapping `[sPreProbe, sPostProbe]`;
  *  - freshness: the canary is one honest host draw (`uniformCanaryBits`), no cell of `sCreatePre` carries it, it
- *    locates the SAME present row `(T, K)` in `sCreatePost` and `sPreProbe`, that row read `absent` in `sCreatePre` (an
+ *    locates the SAME present row `(T, K)` (one row, in one or more of its cells; no frontier row) in `sCreatePost` and
+ *    `sPreProbe`, that row read `absent` in `sCreatePre` (an
  *    update or a soft-delete revival is no create), it is the ONLY row of `T` that appeared, and no other table's row
  *    shares its folded key (an audit or side row the probe may address instead);
  *  - custody: the create is a decoded write whose sealed request carries the canary; the row is owned by the create's
@@ -55,7 +56,6 @@ import {
   carriesToken,
   indexSnapshot,
   judgeDbRowBoundary,
-  locateByCanary,
   rowKey,
   sameScope,
   canaryTokensOf,
@@ -173,6 +173,19 @@ function probeSpelling(p: FactEvidenceProjection, probe: CustodyArm, pk: string)
   return body.length === 1 && occurrences.length === 1 ? exact! : null
 }
 
+/**
+ * The ONE present row of `s` carrying `canary` in any of its cells (several cells of one `(table, pk)` count once), or
+ * `null`: a frontier row carrying it, a second row of any table carrying it, or no row at all.
+ */
+function locateSingleRowByCanary(s: IndexedSnapshot, canary: string): IndexedRow | null {
+  const c = foldedId(canary)
+  const carries = (r: IndexedRow) => c !== '' && textOf(r).some(v => foldedId(v).includes(c))
+  if ([...s.links.values()].some(carries)) return null
+  const hits = [...s.rows.values()].filter(carries)
+  const hit = hits.length === 1 ? hits[0]! : null
+  return hit !== null && hit.row.presence === 'present' ? hit : null
+}
+
 /** Binds the probe to the owner's freshly created row (module doc). */
 export function attestDbOwnerCreate(i: DbOwnerCreateInput): DbOwnerCreateVerdict {
   const { p, span, create, probe } = i
@@ -220,7 +233,10 @@ export function attestDbOwnerCreate(i: DbOwnerCreateInput): DbOwnerCreateVerdict
   if (uniformCanaryBits(canary) === null) return no('db_row_diff_canary_unlocated')
   if (rowsOf(pre).some(r => textOf(r).some(t => foldedId(t).includes(foldedId(canary)))))
     return no('db_row_diff_target_not_fresh')
-  const [rPost, rPreProbe] = [locateByCanary(post, canary), locateByCanary(preProbe, canary)]
+  const [rPost, rPreProbe] = [
+    locateSingleRowByCanary(post, canary),
+    locateSingleRowByCanary(preProbe, canary),
+  ]
   if (
     rPost === null ||
     rPreProbe === null ||
