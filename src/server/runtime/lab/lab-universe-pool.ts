@@ -13,9 +13,11 @@
  *     forks (`createTupleForker`), index-aligned with the members.
  *   - Every engine statement is one container `exec` argv admitted by `assertSandboxRuleArgv` (role `lab`), through
  *     the DB plant's own runner and SQLite client ladder; fork paths / names are host-minted and hex-encoded into SQL.
- *   - `checkout` hands out a ready standby fork synchronously and queues one background refill; an empty standby
- *     answers `pool_exhausted`, and a failed refill rejects the checkout that finds the standby drained with the
- *     engine's own error. Every fork id is recorded before its mint starts, so teardown also drops an interrupted mint.
+ *   - `checkout` hands out a ready standby fork synchronously and queues its background refill; an empty standby
+ *     answers `pool_exhausted`, and a failed refill rejects the ONE checkout that finds the standby drained with the
+ *     engine's own error. Every checkout clears a failed refill and re-queues the missing mints cold, so one transient
+ *     engine error never latches the run's pool shut (and nothing retries without a checkout). Every
+ *     fork id is recorded before its mint starts, so teardown also drops an interrupted mint.
  *   - Teardown (`disposeRun`, `disposeAll`, a handle's `dispose`) drops every fork and `S_0` and rejects with every
  *     drop failure; `runEphemeralDestructive` drops its fork in `finally` whatever the probe does.
  */
@@ -198,6 +200,8 @@ class WarmUniversePool {
   private readonly stop = new AbortController()
   private readonly mintSignal: AbortSignal
   private refill: Promise<void> = Promise.resolve()
+  /** Mints queued on `refill` and not yet settled: with the standby they make up the warm depth. */
+  private pendingMints = 0
   private refillFailure: { readonly error: unknown } | null = null
   private disposal: Promise<void> | null = null
   /** The in-flight `S_0` freeze: teardown awaits it before removing `S_0`, so `rm` never races `VACUUM INTO`. */
@@ -217,7 +221,7 @@ class WarmUniversePool {
   async warm(): Promise<void> {
     this.freezing = this.forker.freeze(this.mintSignal)
     await this.freezing
-    for (let at = 0; at < this.depth; at++) this.queueMint()
+    this.topUp()
     await this.refill
     if (this.refillFailure) throw this.refillFailure.error
   }
@@ -226,15 +230,17 @@ class WarmUniversePool {
     if (this.disposal) return { kind: 'unsupported', reason: 'disposed' }
     const startedAt = performance.now()
     const ready = this.standby.shift()
+    const failure = this.refillFailure
+    this.refillFailure = null
+    this.topUp()
     if (!ready) {
-      if (this.refillFailure)
+      if (failure)
         throw new Error(`lab universe standby refill failed (${this.forker.backend})`, {
-          cause: this.refillFailure.error,
+          cause: failure.error,
         })
       return { kind: 'unsupported', reason: 'pool_exhausted' }
     }
     const handle = this.handleOf(ready)
-    this.queueMint()
     return {
       kind: 'forked',
       handle,
@@ -261,8 +267,12 @@ class WarmUniversePool {
     }
   }
 
-  private queueMint(): void {
-    this.refill = this.refill.then(() => this.mintOne())
+  /** Queue the mints the standby misses, counting the ones already queued. */
+  private topUp(): void {
+    while (this.standby.length + this.pendingMints < this.depth) {
+      this.pendingMints++
+      this.refill = this.refill.then(() => this.mintOne()).finally(() => void this.pendingMints--)
+    }
   }
 
   private async mintOne(): Promise<void> {
@@ -273,7 +283,7 @@ class WarmUniversePool {
       const connections = await this.forker.mint(forkId, this.mintSignal)
       if (!this.disposal) this.standby.push({ forkId, connections })
     } catch (error) {
-      // Latched and rethrown by `warm` / the checkout that finds the standby drained; teardown still drops `forkId`.
+      // Held for `warm` / the next checkout, which clears it and re-queues the mint; teardown still drops `forkId`.
       this.refillFailure = { error }
     }
   }

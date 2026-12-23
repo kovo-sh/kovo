@@ -19,7 +19,7 @@ import {
   type RoundQuietWindow,
 } from './prove-host-core.ts'
 import type { HopCustody } from '../../core/ports/kovo-scan-runtime-http.ts'
-import { hopCustodyOf } from './prove-fork-universe.ts'
+import { assertCanonicalUniverse, hopCustodyOf } from './prove-fork-universe.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RoundState } from './prove-round-state.ts'
 import {
@@ -224,14 +224,11 @@ export function settleRoundIsolation(core: ProveHostCore, session: string): void
 /** `kovo.browser`'s per-subrequest admission: {@link roundHopQuiesceOf} under the round's effective signal. */
 export function roundBrowserQuiesceOf(core: ProveHostCore, state: RoundState): ProveRoundQuiesceOf {
   // Page hops dial the canonical universe: an explore round's page is a `shared_explore` hop, a proof round's isolated.
-  return async origin => ({
-    ...(await roundHopQuiesceOf(
-      core,
-      state,
-      origin,
-      effectiveRoundSignal(state.signal),
-      UNPLANTED_HOP,
-    )),
-    hopCustody: hopCustodyOf(core, state.explore, { kind: 'canonical' }),
-  })
+  return async origin => {
+    // A page opened before the round's fork must not keep reading the live target beside forked `kovo.http` hops.
+    assertCanonicalUniverse(state, 'kovo.browser')
+    const signal = effectiveRoundSignal(state.signal)
+    const quiesce = await roundHopQuiesceOf(core, state, origin, signal, UNPLANTED_HOP)
+    return { ...quiesce, hopCustody: hopCustodyOf(core, state.explore, { kind: 'canonical' }) }
+  }
 }

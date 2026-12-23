@@ -321,8 +321,8 @@ describe('DJBLH S1: runExploreScript auto-forks on a forkable lab', () => {
     const got = out.returnValue as Record<string, string>
     assert.equal(got.reservedPage, 'persona_reserved_for_prove')
     assert.equal(got.reservedWait, 'persona_reserved_for_prove')
-    // The recon seat clears the canonical lane and reaches the (unbound) browser port itself.
-    assert.notEqual(got.reconPage, 'persona_reserved_for_prove')
+    // The recon seat clears the canonical lane, but its page would read the live target beside the forked hops.
+    assert.equal(got.reconPage, 'fork_scope_unsupported')
     assert.ok(lab.counters.includes('coding_prove.explore.reserved_persona_refused'))
   })
 

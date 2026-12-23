@@ -19,7 +19,8 @@
  *     other; a twin run wholly inside one stamps the host-attested `freshStateId = fork:<forkId>` ({@link forkFreshStateOf}).
  *
  * Fail closed: no fork universe, a failed checkout, a nested fork, a hop off the canonical target origin, or a plane
- * the dial does not reroute (`kovo.ws`, `kovo.browser`, `user.loginAs`) inside a fork is a catchable script error; a chain whose hops straddle universes refuses before the kernel.
+ * the dial does not reroute (`kovo.ws`, `kovo.browser`, `user.loginAs`) inside a fork or an active explore auto-fork is a
+ * catchable script error; a chain whose hops straddle universes refuses before the kernel.
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import { assertInvariant, InvariantViolationError } from '../../core/fx/assert-invariant.ts'
@@ -348,12 +349,29 @@ export async function releaseExploreFork(
   }
 }
 
-/** A fork error's full text: every member of an `AggregateError` (each names its container / volume). */
-function forkErrorText(error: unknown): string {
-  if (error instanceof AggregateError)
-    return `${error.message} [${error.errors.map(forkErrorText).join('; ')}]`
-  return error instanceof Error ? error.message : String(error)
+/**
+ * A fork error's full text: every member of an `AggregateError` (each names its container / volume) and its whole
+ * `cause` chain (a drained standby's refill error wraps the engine's own error); a cyclic chain ends at its first repeat.
+ */
+function forkErrorText(error: unknown, seen: ReadonlySet<unknown> = new Set()): string {
+  if (!(error instanceof Error)) return String(error)
+  const chain = new Set([...seen, error])
+  const textOf = (inner: unknown): string => forkErrorText(inner, chain)
+  const members =
+    error instanceof AggregateError
+      ? ` [${error.errors
+          .filter(e => !chain.has(e))
+          .map(textOf)
+          .join('; ')}]`
+      : ''
+  const { cause } = error
+  const caused = cause === undefined || chain.has(cause) ? '' : ` (cause: ${textOf(cause)})`
+  return `${error.message}${members}${caused}`
 }
+
+/** The redacted reason a thrown checkout persists as: `checkout failed: <every aggregated and chained cause>`. */
+export const checkoutFailureReasonOf = (error: unknown): string =>
+  redactedForkReason(`checkout failed: ${forkErrorText(error)}`)
 
 /** The universe a dial reaches (`canonical` / `fork:<forkId>`): host per-universe memo keys (CSRF warm-up). */
 export const hopUniverseKeyOf = (dial: HopDial): string =>
@@ -381,12 +399,24 @@ export function recordForkScope(
 const forkMisuse = (entry: string, problem: string, usage: string, code = 'sandbox_api_misuse') =>
   new ProveSandboxApiMisuseError(`${entry}: ${problem}`, usage, code)
 
+const EXPLORE_FORK_SPLIT =
+  "fork_scope_unsupported — this explore round's kovo.http hops run on its disposable fork, which this call never " +
+  'reaches; make it in a separate round that sends no kovo.http before it'
+
+/** Whether an explore round's auto-fork is dialed, or its checkout is still in flight (a failed one frees the round). */
+const exploreForkHeld = ({ active, explore }: RoundForkLedger): boolean =>
+  active.kind === 'fork' || (explore.kind === 'fork_on_first_hop' && explore.checkout !== null)
+
 /**
- * Refuse a plane the fork dial does not reroute (`kovo.ws`, `kovo.browser`, `user.loginAs` handshake hops) in a round
- * that entered a fork.
+ * Refuse a plane the fork dial does not reroute (`kovo.ws`, `kovo.browser`, live and cross-site pages, every page
+ * subrequest, `user.loginAs` handshake hops) in a round that entered a fork, or whose auto-fork is active or being
+ * checked out: the round's `kovo.http` hops and that plane would otherwise observe two different universes.
  */
 export function assertCanonicalUniverse(state: Pick<RoundState, 'fork'>, entry: string): void {
-  if (!state.fork.entered && !state.fork.used) return
+  if (!state.fork.entered && !state.fork.used) {
+    if (!exploreForkHeld(state.fork)) return
+    throw forkMisuse(entry, EXPLORE_FORK_SPLIT, EXPLORE_FORK_USAGE, 'fork_scope_unsupported')
+  }
   const problem = 'fork_scope_unsupported — only kovo.http / kovo.sync hops dial the fork universe'
   throw forkMisuse(entry, problem, KOVO_FORK_USAGE, 'fork_scope_unsupported')
 }
@@ -427,10 +457,7 @@ async function checkoutFork(
     return isolated ? outcome : { kind: 'unavailable', reason: 'fork_dials_live_target' }
   } catch (err) {
     if (err instanceof InvariantViolationError) throw err
-    return {
-      kind: 'unavailable',
-      reason: redactedForkReason(`checkout failed: ${forkErrorText(err)}`),
-    }
+    return { kind: 'unavailable', reason: checkoutFailureReasonOf(err) }
   } finally {
     const credit = release()
     if (credit.creditedMs > 0)

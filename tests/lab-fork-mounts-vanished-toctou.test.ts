@@ -57,6 +57,7 @@ const run = (exec: DbPlantExecutor, liveDbs: readonly string[] = []) =>
   otherContainerMounts(exec, {
     runId: 'run-a',
     primary: PRIMARY,
+    cloneRoles: new Set(['fork-pg']),
     protectedIds: new Set([PRIMARY.id, ...liveDbs]),
     signal: new AbortController().signal,
   })
@@ -141,6 +142,7 @@ test('an aborted caller still rejects from the fallback', async () => {
     otherContainerMounts(exec, {
       runId: 'run-a',
       primary: PRIMARY,
+      cloneRoles: new Set(['fork-pg']),
       protectedIds: new Set([PRIMARY.id]),
       signal: ac.signal,
     }),

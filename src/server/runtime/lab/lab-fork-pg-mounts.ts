@@ -198,6 +198,16 @@ export type OtherContainerMounts =
   | { readonly kind: 'attested'; readonly mounts: readonly AttachMount[] }
   | { readonly kind: 'unattested'; readonly detail: string }
 
+interface OtherContainerMountsInput {
+  readonly runId: string
+  readonly primary: { readonly name: string; readonly id: string }
+  /** The role labels this run's cloned fork servers carry (every registered adapter's `names.cloneRole`). */
+  readonly cloneRoles: ReadonlySet<string>
+  /** Engine ids (full or 12-hex short) the fallback never skips as vanished: the primary and every live server. */
+  readonly protectedIds: ReadonlySet<string>
+  readonly signal: AbortSignal
+}
+
 const asRecord = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -232,7 +242,7 @@ function inspectedMounts(
 function containerMounts(
   doc: Record<string, unknown>,
   id: string,
-  input: { readonly runId: string; readonly primary: { readonly name: string } },
+  input: Pick<OtherContainerMountsInput, 'runId' | 'primary' | 'cloneRoles'>,
 ): AttachMount[] | 'skip' | { readonly unattested: string } {
   if (asString(doc.Id) !== id)
     return { unattested: `inspect of ${id} answered id ${JSON.stringify(doc.Id)}` }
@@ -240,10 +250,11 @@ function containerMounts(
   const name = rawName.startsWith('/') ? rawName.slice(1) : rawName
   if (name === input.primary.name) return 'skip'
   const labels = asRecord(asRecord(doc.Config).Labels)
+  const role = asString(labels[LAB_LABELS.role])
   const ownFork =
     labels[LAB_LABELS.lab] === '1' &&
     labels[LAB_LABELS.run] === input.runId &&
-    labels[LAB_LABELS.role] === 'fork'
+    (role === 'fork' || input.cloneRoles.has(role))
   if (ownFork) return 'skip'
   return inspectedMounts(doc, name === '' ? shortId(id) : name)
 }
@@ -277,8 +288,9 @@ const vanished = (err: unknown): boolean => /no such (container|object)/i.test(e
 /**
  * The mounts of every container, running or stopped, but the fork's live `primary` (which every fork already shares) and this run's
  * own host-stamped forks (`dev.kovo.lab=1`, `dev.kovo.run=<runId>`, `dev.kovo.role=fork`: each sits on its own
- * `--internal` bridge with clones, never a live server, and mounts the primary's mounts verbatim). Env and network
- * never matter. A failed `ps` / `inspect`, an id the engine did not answer for (a truncated `ps` id answers its full
+ * `--internal` bridge with clones, never a live server, and mounts the primary's mounts verbatim) and their cloned
+ * servers (a `cloneRoles` role: each mounts only its own `S_0` clone volume, and one booting or being reaped beside this
+ * admission must not refuse the fork). Env and network never matter. A failed `ps` / `inspect`, an id the engine did not answer for (a truncated `ps` id answers its full
  * `Id`), or a mount without an attested source is `unattested` (an abort still rejects).
  *
  * A batched `inspect` the engine rejects ONLY because a container no longer exists (an unrelated container removed
@@ -290,13 +302,7 @@ const vanished = (err: unknown): boolean => /no such (container|object)/i.test(e
  */
 export async function otherContainerMounts(
   exec: DbPlantExecutor,
-  input: {
-    readonly runId: string
-    readonly primary: { readonly name: string; readonly id: string }
-    /** Engine ids (full or 12-hex short) the fallback never skips as vanished: the primary and every live server. */
-    readonly protectedIds: ReadonlySet<string>
-    readonly signal: AbortSignal
-  },
+  input: OtherContainerMountsInput,
 ): Promise<OtherContainerMounts> {
   const { primary, signal } = input
   try {
@@ -335,7 +341,7 @@ export async function otherContainerMounts(
 /** {@link otherContainerMounts}' single-pass fallback after a batched `inspect` answered `no such` container. */
 async function inspectEachLive(
   exec: DbPlantExecutor,
-  input: Parameters<typeof otherContainerMounts>[1],
+  input: OtherContainerMountsInput,
 ): Promise<OtherContainerMounts> {
   const { primary, protectedIds, signal } = input
   const listed = await listedIds(exec, signal)
