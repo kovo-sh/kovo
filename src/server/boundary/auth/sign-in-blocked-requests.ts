@@ -6,10 +6,14 @@
 import type { EgressDenyCode } from '../egress/gateway.ts'
 import type { SignInErrorResponse } from './login-observation.ts'
 import type { PlaywrightPageLike } from './browser-session-auth-types.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { sanitizedOriginPath } from './session-liveness-refusal.ts'
 
 export interface SignInBlockedRequest {
-  /** Chromium's resource type of the request (`script`, `fetch`, …); null when the page never announced it. */
+  /**
+   * Chromium's resource type of the request (`script`, `fetch`, …); null when the page never announced a request the
+   * refusal covers (a speculative preconnect, say): then nothing attests the page needed it.
+   */
   readonly resourceType: string | null
   /** `origin + pathname` of the refused request; null when it was not an http(s) URL. */
   readonly url: string | null
@@ -21,6 +25,7 @@ export interface SignInBlockedRequest {
 
 interface ProxyDenial {
   readonly url: string
+  readonly origin: string
   readonly code: EgressDenyCode
   readonly reason: string
 }
@@ -30,6 +35,46 @@ export interface SignInBlockRecorder {
   attach(page: PlaywrightPageLike): void
   onDenied(denial: ProxyDenial): void
   blockedRequests(secrets: readonly string[]): SignInBlockedRequest[]
+}
+
+/**
+ * What one proxy refusal covers. A plain-HTTP refusal names the request's own URL. An HTTPS refusal happens at
+ * CONNECT, before any path is sent: the proxy reports the bare origin (`url === origin`), and the refused tunnel
+ * carried every request the page made to that origin.
+ */
+type RefusalScope = { kind: 'request'; url: string } | { kind: 'tunnel'; origin: string }
+
+function refusalScope({ url, origin }: ProxyDenial): RefusalScope {
+  return url === origin ? { kind: 'tunnel', origin: normalizedOrigin(origin) ?? origin } : { kind: 'request', url }
+}
+
+function normalizedOrigin(url: string): string | null {
+  return URL.canParse(url) ? new URL(url).origin : null
+}
+
+interface AnnouncedRequest {
+  readonly url: string
+  readonly resourceType: string
+}
+
+/** The page's own requests a refusal covers, needed ones first; empty when the page announced none of them. */
+function coveredRequests(scope: RefusalScope, announced: ReadonlyMap<string, string>): AnnouncedRequest[] {
+  const covered: AnnouncedRequest[] = []
+  switch (scope.kind) {
+    case 'request': {
+      const resourceType = announced.get(scope.url)
+      if (resourceType !== undefined) covered.push({ url: scope.url, resourceType })
+      break
+    }
+    case 'tunnel':
+      for (const [url, resourceType] of announced) {
+        if (normalizedOrigin(url) === scope.origin) covered.push({ url, resourceType })
+      }
+      break
+    default:
+      assertNever(scope)
+  }
+  return covered.sort((a, b) => Number(canStopSignIn(b.resourceType)) - Number(canStopSignIn(a.resourceType)))
 }
 
 export function createSignInBlockRecorder(): SignInBlockRecorder {
@@ -46,20 +91,22 @@ export function createSignInBlockRecorder(): SignInBlockRecorder {
     },
     // The proxy's credential challenge is the start of every connection (Chromium answers it and sends the request
     // again), never a refusal. A page that retries a refused request is one refusal.
-    onDenied({ url, code, reason }) {
+    onDenied({ url, origin, code, reason }) {
       if (code === 'proxy_auth_required') return
-      denials.set(`${code} ${url}`, { url, code, reason })
+      denials.set(`${code} ${url}`, { url, origin, code, reason })
     },
     blockedRequests(secrets) {
       const present = secrets.filter(secret => secret.length > 0)
-      return [...denials.values()].map(({ url, code, reason }) => {
-        const resourceType = resourceTypes.get(url) ?? null
+      return [...denials.values()].map(denial => {
+        // Fail closed: only a request the page announced can attest that the refusal took something it needed.
+        const [first] = coveredRequests(refusalScope(denial), resourceTypes)
+        const resourceType = first?.resourceType ?? null
         return {
           resourceType,
-          url: sanitizedOriginPath(url),
-          code,
-          reason: present.reduce((out, secret) => out.replaceAll(secret, '[redacted]'), reason),
-          needed: canStopSignIn(resourceType),
+          url: sanitizedOriginPath(first?.url ?? denial.url),
+          code: denial.code,
+          reason: present.reduce((out, secret) => out.replaceAll(secret, '[redacted]'), denial.reason),
+          needed: resourceType !== null && canStopSignIn(resourceType),
         }
       })
     },
@@ -67,7 +114,7 @@ export function createSignInBlockRecorder(): SignInBlockRecorder {
 }
 
 /** Chromium's presentational resource types (CDP `Network.ResourceType`) never decide whether a sign-in works. */
-function canStopSignIn(resourceType: string | null): boolean {
+function canStopSignIn(resourceType: string): boolean {
   switch (resourceType) {
     case 'image':
     case 'font':
