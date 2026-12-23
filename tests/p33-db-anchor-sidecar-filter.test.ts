@@ -179,7 +179,10 @@ describe('discovery and startup plant', () => {
     const direct = await labDbConnections(exec, scope, signal(), attested)
     assert.equal(direct.kind, 'connections')
     const { conns, gaps } = await discoverKovoLabDbConnections(exec, scope, signal(), attested)
-    assert.deepEqual(gaps.filter(g => g.reason === 'no_engine_env'), [])
+    assert.deepEqual(
+      gaps.filter(g => g.reason === 'no_engine_env'),
+      [],
+    )
     assert.deepEqual(
       conns.map(c => [c.engine, c.container]),
       [['postgres', PG]],
