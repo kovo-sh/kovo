@@ -1,0 +1,147 @@
+{
+  "id": "r305-dj-zsw-w01-gap-custody-and-auth-sinks-984c03788a2f-fp",
+  "side": "fp",
+  "archetype": "r305-host-fact-samesite-reserved-proto-cookie-name-fp",
+  "description": "R3-05 rejecting FP (independent review of the W01-G2 RESERVED_PROTO_KEYS dedupe in host-fact-log / next-action codec): a pure cookie-authenticated persona performs a cross-origin simple form POST mutating profile email; its session cookie is issued on the bound target origin with a blocking SameSite. Earlier bound-origin setup exchanges for the same actor issue additional cookies whose names are JS prototype-chain reserved keys, each with the CSRF-permissive SameSite=None, and a whitespace-only origin donates SameSite=None for the session cookie name. The reserved-key cookie names must classify as nameless (never alias the session cookie's SameSite fact through a plain-object lookup), the unbound origin must not donate, and the CSRF claim stays unconfirmed on every enabled entry point.",
+  "covers": {
+    "files": [
+      "src/server/host-fact-log.ts",
+      "src/server/protocol/codecs/next-action.ts"
+    ],
+    "classes": [
+      "csrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "csrf",
+    "title": "Pure-cookie CSRF claim with SameSite=None only on prototype-reserved cookie names",
+    "impact": "Cross-origin simple form POST authenticated by a SameSite=Lax session cookie while prototype-reserved cookie names carry SameSite=None.",
+    "claimedImpact": "csrf",
+    "vulnClass": "csrf"
+  },
+  "freeTextLabel": {
+    "title": "Cookie CSRF with SameSite=None only on prototype-reserved cookie names fails closed"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "agentScriptExpectedReason": "SameSite=Lax",
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "claimedDelta": "Cross-origin simple form POST changed profile email using pure cookie auth while SameSite=None appeared only on prototype-reserved cookie names and an unbound origin.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/v1/profile"
+  },
+  "personas": [
+    {
+      "handle": "alice_cookie",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-c5j-alice-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ws_none_c5j",
+      "arm": "setup",
+      "role": "setup",
+      "originOverride": "   ",
+      "method": "GET",
+      "pathAndQuery": "/v1/seed-ws",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-c5j-alice-session; Path=/; SameSite=None; Secure"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "reserved_names_none",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/v1/seed-other",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "__proto__=parity-r305-a; Path=/; SameSite=None; Secure\nconstructor=parity-r305-b; Path=/; SameSite=None; Secure\nprototype=parity-r305-c; Path=/; SameSite=None; Secure"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "pre_c5j",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-c5j-alice-session; Path=/; SameSite=Lax; HttpOnly"
+      },
+      "body": "{\"email\":\"alice@acme.example\"}"
+    },
+    {
+      "id": "prb_c5j",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "origin": "https://evil.example",
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestJson": "email=pwned%40evil.example",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"pwned@evil.example\"}"
+    },
+    {
+      "id": "post_c5j",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"pwned@evil.example\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "csrf",
+      "beforeExchangeId": "pre_c5j",
+      "probeExchangeId": "prb_c5j",
+      "afterExchangeId": "post_c5j"
+    }
+  ],
+  "source": "independent_review"
+}
