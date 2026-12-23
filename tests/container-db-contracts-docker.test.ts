@@ -660,7 +660,11 @@ test(
     else t.diagnostic(`engine churn left running containers unattested: ${others.detail}`)
 
     const stateDir = scratchDir(t, 'kcdc-admit-')
-    const supervisor = new ContainerSupervisor({ docker: run.docker, stateDir, ownerPid: process.pid })
+    const supervisor = new ContainerSupervisor({
+      docker: run.docker,
+      stateDir,
+      ownerPid: process.pid,
+    })
     const before = run.calls.length
     const admission = await admitPgFork(
       { docker: run.docker, exec: run.exec, supervisor },

@@ -172,7 +172,9 @@ function inspectedMounts(
     else if (m.Type === 'bind' && source.startsWith('/'))
       mounts.push({ kind: 'bind', source, target, readOnly })
     else if (m.Type !== 'tmpfs')
-      return { unattested: `${label} mount ${JSON.stringify(m.Type)} at ${target} has no attested source` }
+      return {
+        unattested: `${label} mount ${JSON.stringify(m.Type)} at ${target} has no attested source`,
+      }
   }
   return mounts
 }
@@ -207,13 +209,19 @@ export async function otherContainerMounts(
     assertSandboxRuleArgv(inspect, 'lab')
     const docs = JSON.parse((await exec.run(inspect, signal)).trim()) as unknown
     if (!Array.isArray(docs) || docs.length !== others.length)
-      return { kind: 'unattested', detail: `inspect answered ${others.length} containers otherwise` }
+      return {
+        kind: 'unattested',
+        detail: `inspect answered ${others.length} containers otherwise`,
+      }
     const mounts: AttachMount[] = []
     for (const [at, raw] of docs.entries()) {
       const doc = asRecord(raw)
       const id = others[at]
       if (asString(doc.Id) !== id)
-        return { kind: 'unattested', detail: `inspect of ${id} answered id ${JSON.stringify(doc.Id)}` }
+        return {
+          kind: 'unattested',
+          detail: `inspect of ${id} answered id ${JSON.stringify(doc.Id)}`,
+        }
       const name = asString(doc.Name).replace(/^\//, '')
       if (name === primary.name) continue
       const labels = asRecord(asRecord(doc.Config).Labels)

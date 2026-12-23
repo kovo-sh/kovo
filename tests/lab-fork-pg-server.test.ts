@@ -858,7 +858,12 @@ async function admit(
 const REFUSED = { kind: 'unavailable', reason: 'db_env_unrewritable' } as const
 
 test('admitPgFork refuses a writable volume shared with ANY running container, env- and network-blind', async t => {
-  const unrelated = { kind: 'volume', name: 'app-a_uploads', target: '/srv/uploads', readOnly: false } as const
+  const unrelated = {
+    kind: 'volume',
+    name: 'app-a_uploads',
+    target: '/srv/uploads',
+    readOnly: false,
+  } as const
   const clean = await admit(t, [unrelated], { others: [sockSidecar(true)] })
   assert.deepEqual(clean.admission, { kind: 'admitted', peers: [] })
   // The sidecar was listed and inspected by engine id, whatever its network.
@@ -875,7 +880,7 @@ test('admitPgFork refuses a writable volume shared with ANY running container, e
   assert.deepEqual((await admit(t, [readOnly], { others: [sockSidecar(true)] })).admission, REFUSED)
 })
 
-test('admitPgFork admits a mutually read-only share, the live primary itself and this run\'s own forks', async t => {
+test("admitPgFork admits a mutually read-only share, the live primary itself and this run's own forks", async t => {
   const readOnly = { ...SOCKETS, readOnly: true }
   assert.deepEqual((await admit(t, [readOnly], { others: [sockSidecar(false)] })).admission, {
     kind: 'admitted',
@@ -899,8 +904,13 @@ test('admitPgFork admits a mutually read-only share, the live primary itself and
   assert.deepEqual((await admit(t, [SOCKETS], { others: [ownProxy] })).admission, REFUSED)
 })
 
-test('admitPgFork fails closed when the engine cannot attest every running container\'s mounts', async t => {
-  const unrelated = { kind: 'volume', name: 'app-a_uploads', target: '/srv/uploads', readOnly: false } as const
+test("admitPgFork fails closed when the engine cannot attest every running container's mounts", async t => {
+  const unrelated = {
+    kind: 'volume',
+    name: 'app-a_uploads',
+    target: '/srv/uploads',
+    readOnly: false,
+  } as const
   const fail = (verb: string) => (argv: readonly string[]) => {
     if (argv[0] === verb && (verb !== 'inspect' || argv[1] === '--type'))
       throw new Error(`engine: ${verb} failed`)
@@ -908,7 +918,11 @@ test('admitPgFork fails closed when the engine cannot attest every running conta
   }
   const others = [sockSidecar(true)]
   for (const verb of ['ps', 'inspect'])
-    assert.deepEqual((await admit(t, [unrelated], { others, answer: fail(verb) })).admission, REFUSED, verb)
+    assert.deepEqual(
+      (await admit(t, [unrelated], { others, answer: fail(verb) })).admission,
+      REFUSED,
+      verb,
+    )
   const sidecar = idOf('app-a-sockrelay-1')
   /** Every listed container answered as `doc` of its id: only the sidecar's differs. */
   const inspected = (doc: (id: string) => Record<string, unknown>) => (argv: readonly string[]) =>
@@ -918,14 +932,24 @@ test('admitPgFork fails closed when the engine cannot attest every running conta
   const answers: readonly (readonly [RegExp, (argv: readonly string[]) => string | undefined])[] = [
     [/answered id/, inspected(() => ({ Id: idOf('elsewhere'), Mounts: [] }))],
     [/ps listed/, argv => (argv[0] === 'ps' ? `${sidecar.slice(0, 12)}\n` : undefined)],
-    [/no attested source/, inspected(Id => ({ Id, Mounts: [{ Type: 'npipe', Destination: '/x' }] }))],
-    [/no attested source/, inspected(Id => ({ Id, Mounts: [{ Type: 'bind', Destination: '/x' }] }))],
+    [
+      /no attested source/,
+      inspected(Id => ({ Id, Mounts: [{ Type: 'npipe', Destination: '/x' }] })),
+    ],
+    [
+      /no attested source/,
+      inspected(Id => ({ Id, Mounts: [{ Type: 'bind', Destination: '/x' }] })),
+    ],
     [/answered \d+ containers otherwise/, argv => (argv[1] === '--type' ? '[]' : undefined)],
   ]
   for (const [detail, answer] of answers) {
     const warned: string[] = []
     t.mock.method(console, 'warn', (line: string) => warned.push(line))
-    assert.deepEqual((await admit(t, [unrelated], { others, answer })).admission, REFUSED, String(detail))
+    assert.deepEqual(
+      (await admit(t, [unrelated], { others, answer })).admission,
+      REFUSED,
+      String(detail),
+    )
     t.mock.restoreAll()
     assert.equal(warned.length, 1, String(detail))
     assert.match(warned[0] ?? '', detail)
