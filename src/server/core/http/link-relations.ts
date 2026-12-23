@@ -8,6 +8,8 @@
  * Relation types are IANA-registered protocol tokens: `service-desc` (RFC 8631, a machine-readable API description),
  * `api-catalog` and `item` (RFC 9727). Unregistered look-alikes (`x-service-description`) and `describedby` /
  * `service-doc` alone name no spec document and are never followed.
+ * - Swagger UI configuration JSON (`{ "url", "configUrl", "urls": [{ "url" }] }`), the document a served OpenAPI stub
+ *   with zero `paths` defers to at `<pathname>/swagger-config`: pure JSON fields, never HTML / JS scraping.
  */
 
 /** One web link: the raw target reference (unresolved) and its relation types (lowercased). */
@@ -145,6 +147,14 @@ function parseLinksetJson(text: string): readonly WebLink[] | null {
   return out
 }
 
+/** `href` resolved against `base` as `pathname + search`, or `null` when unparseable or cross-origin. */
+function sameOriginPath(href: string, base: URL): string | null {
+  if (!URL.canParse(href, base)) return null // an unparseable reference names no location
+  const target = new URL(href, base)
+  if (target.origin !== base.origin) return null // cross-origin: out of the probed origin's custody
+  return `${target.pathname}${target.search}`
+}
+
 /** Same-origin `http(s)` targets of the links carrying any of `rels`, as `pathname + search` in first-seen order. */
 function sameOriginTargets(
   links: readonly WebLink[],
@@ -154,10 +164,8 @@ function sameOriginTargets(
   const out = new Set<string>()
   for (const link of links) {
     if (!link.rels.some(r => rels.has(r))) continue
-    if (!URL.canParse(link.href, base)) continue // an unparseable reference names no location
-    const target = new URL(link.href, base)
-    if (target.origin !== base.origin) continue // cross-origin: out of the probed origin's custody
-    out.add(`${target.pathname}${target.search}`)
+    const path = sameOriginPath(link.href, base)
+    if (path !== null) out.add(path)
   }
   return [...out]
 }
@@ -178,4 +186,53 @@ export function serviceDescTargets(linkHeader: string, base: URL): string[] {
 export function apiCatalogTargets(body: string, base: URL): string[] {
   const links = parseLinksetJson(body) ?? parseLinkHeader(body) ?? []
   return sameOriginTargets(links, CATALOG_LINK_RELS, base)
+}
+
+/**
+ * The Swagger UI configuration location a served OpenAPI stub defers to: `<pathname>/swagger-config` of the stub's
+ * URL `base` (query dropped, one trailing `/` folded), same-origin by construction.
+ */
+export function swaggerConfigLocation(base: URL): string {
+  const dir = base.pathname.endsWith('/') ? base.pathname.slice(0, -1) : base.pathname
+  return `${dir}/swagger-config`
+}
+
+/** Same-origin locations a Swagger UI configuration names: API descriptions (`url`, `urls[].url`), further configs. */
+export interface SwaggerConfigTargets {
+  readonly specs: readonly string[]
+  readonly configs: readonly string[]
+}
+
+/**
+ * The same-origin locations a pure-JSON Swagger UI configuration body names, resolved against the config URL `base`:
+ * `url` and each `urls[].url` (API descriptions), `configUrl` (another configuration). A body that is not a JSON object
+ * (an HTML soft-404, YAML, an array) names none; non-string fields are not links and are dropped.
+ */
+export function swaggerConfigTargets(body: string, base: URL): SwaggerConfigTargets {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(body)
+  } catch {
+    return { specs: [], configs: [] } // not JSON: a Swagger UI configuration is JSON only
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))
+    return { specs: [], configs: [] }
+  const doc = parsed as Record<string, unknown>
+  const specHrefs: unknown[] = [doc['url']]
+  const urls = doc['urls']
+  if (Array.isArray(urls)) {
+    for (const entry of urls) {
+      if (typeof entry === 'object' && entry !== null && !Array.isArray(entry))
+        specHrefs.push((entry as Record<string, unknown>)['url'])
+    }
+  }
+  const resolve = (hrefs: readonly unknown[]): string[] => {
+    const out = new Set<string>()
+    for (const href of hrefs) {
+      const path = typeof href === 'string' ? sameOriginPath(href, base) : null
+      if (path !== null) out.add(path)
+    }
+    return [...out]
+  }
+  return { specs: resolve(specHrefs), configs: resolve([doc['configUrl']]) }
 }
