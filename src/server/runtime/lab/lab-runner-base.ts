@@ -22,6 +22,7 @@ import { createLabUniversePort } from './lab-universe-pool.ts'
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
 import { LAB_LABELS, assertSafeLabNamedVolumeMount } from './lab-proxy-spec.ts'
 import type { LabConfig, LabServiceSpec } from './lab-proxy-spec.ts'
+import { recoverSqlLogArms } from './target-log-sql-arm.ts'
 import { withLabExclusiveLease } from './lab-exclusive-lease.ts'
 import { applyUnifiedDiffToDirectory } from './lab-runner-repo-sandbox.ts'
 import type {
@@ -505,15 +506,24 @@ export abstract class LabRunnerBase {
     return this.supervisor.recoverAll(storage, options)
   }
 
-  /** Clean idempotent startup hook for server boot: reaps orphaned containers before resuming runs. */
-  recoverOnStartup(
+  /**
+   * Clean idempotent startup hook for server boot: reaps orphaned containers before resuming runs, then restores every
+   * live DB server whose statement log a dead process left armed (`recoverSqlLogArms`).
+   */
+  async recoverOnStartup(
     storage?: LabContainerStore,
     options?: {
       includeLiveOwners?: boolean
       persistedContainers?: ReadonlyArray<PersistedLabContainerRef>
     },
   ): Promise<LabRecoveryResult[]> {
-    return this.supervisor.ensureStartupRecovery(storage, options)
+    const reaped = this.supervisor.ensureStartupRecovery(storage, options)
+    await Promise.allSettled([reaped]) // its failure is the caller's, after the DB servers got their settings back
+    await recoverSqlLogArms(
+      { run: (argv, signal) => this.docker([...argv], signal) },
+      this.stateDir,
+    )
+    return reaped
   }
 
   reapSyncAll(): void {

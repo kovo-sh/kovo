@@ -15,8 +15,9 @@
  * refusal, and a `database_unverified` location names its cause (`detail`).
  *
  * `prewarmSignal` (the run's lifetime) starts that discovery eagerly, so it overlaps the prove script instead of
- * running inside the settlement clock; each read races the shared resolution against its OWN signal, so a per-round
- * abort refuses at once (`read_aborted` / `locate_aborted`) without cancelling the run-level discovery. Each verified
+ * running inside the settlement clock; the shared resolution runs under its own signal (`sharedWork`) and each read waits
+ * on it under the read's, so a per-round abort refuses at once (`read_aborted` / `locate_aborted`) without cancelling
+ * the discovery another read (or the run's prewarm) still waits on. Each verified
  * database's introspected catalog is kept and reused by `locateDbCanaries` (no re-introspection per locate).
  */
 import {
@@ -44,7 +45,7 @@ import {
   type DbSnapshotReadOutcome,
 } from './db-row-snapshot.ts'
 import { expandServerSiblingDatabases } from './lab-db-server-siblings.ts'
-import { untilAborted } from './until-aborted.ts'
+import { sharedWork } from './until-aborted.ts'
 
 /** The run's lab DB discovery plus the sandbox-ruled engine executor its reads ride. */
 export interface LabDbSnapshotBindingArgs {
@@ -88,53 +89,67 @@ const tabledPlants = (resolved: Resolved): readonly CreatePlant[] =>
     tables.size === 0 ? [] : [{ plantIndex, plant, graph }],
   )
 
-/** The ONE tabled lab database a whole-DB read rides, or why there is none (a skipped candidate may be the app's). */
-function onlyPlant(resolved: Resolved): CreatePlant | string {
-  if (resolved.skipped.length > 0) return ['database_unverified', ...resolved.skipped].join('; ')
-  const [only, ...more] = tabledPlants(resolved)
-  if (only === undefined) return 'lab_db_tables_unmatched'
-  return more.length > 0 ? 'lab_db_ambiguous' : only
+/** The refusal naming every skipped candidate: the one a read asks for may be among them. */
+const unverifiedReason = (skipped: readonly string[]): string =>
+  ['database_unverified', ...skipped].join('; ')
+
+/** Why no verified database answers a read: never `unmatched` while an unverified candidate stands. */
+const unansweredReason = ({ skipped }: Resolved): string =>
+  skipped.length > 0 ? unverifiedReason(skipped) : 'lab_db_tables_unmatched'
+
+/**
+ * The ONE of `held` (the verified databases that answer a read), or why there is none: the one precedence of every
+ * single-database read (unanswered, then ambiguous), whatever else was skipped.
+ */
+function onlyOf<T>(resolved: Resolved, held: readonly T[]): { readonly one: T } | string {
+  const [one, ...more] = held
+  if (one === undefined) return unansweredReason(resolved)
+  return more.length > 0 ? 'lab_db_ambiguous' : { one }
+}
+
+/**
+ * The ONE tabled lab database a whole-DB read rides, or why there is none. That read claims every row of the lab, so,
+ * unlike a read naming its own tables or canary, a skipped candidate (it may be the app's) still refuses it.
+ */
+function onlyPlant(resolved: Resolved): { readonly one: CreatePlant } | string {
+  const only = onlyOf(resolved, tabledPlants(resolved))
+  if (typeof only !== 'string' && resolved.skipped.length > 0)
+    return unverifiedReason(resolved.skipped)
+  return only
 }
 
 /** The bound snapshot port over the run's lab databases (module doc). */
 export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapshotPort {
-  let resolving: Promise<Resolved> | null = null
-  const resolve = (signal: AbortSignal): Promise<Resolved> => {
-    resolving ??= (async () => {
-      // Every DB server's sibling databases too (an app schema outside the image's default database); a server whose
-      // databases cannot all be read is a failed discovery, so a table there can never hide an ambiguous match.
-      const expanded = await expandServerSiblingDatabases(
-        await args.connections(signal),
-        args.exec,
-        signal,
-      )
-      if (expanded.gaps.length > 0) throw new Error(expanded.gaps.join('; '))
-      // Every candidate introspected in parallel; the verified / skipped order stays the discovery order.
-      const outcomes = await Promise.all(
-        expanded.conns.map(async conn => {
-          const plant = createDbPlant(conn, args.exec)
-          try {
-            const graph = await plant.introspect(signal)
-            return { kind: 'verified', plant, graph, tables: new Set(graph.tables.keys()) } as const
-          } catch (err) {
-            // A candidate that is no database (or not this engine) holds no target table: never a capture source.
-            signal.throwIfAborted()
-            return { kind: 'skipped', why: `${conn.engine}: ${errText(err)}` } as const
-          }
-        }),
-      )
-      return {
-        plants: outcomes.flatMap(o => (o.kind === 'verified' ? [o] : [])),
-        skipped: outcomes.flatMap(o => (o.kind === 'skipped' ? [o.why] : [])),
-      }
-    })().catch((err: unknown) => {
-      resolving = null
-      throw err
-    })
-    return resolving
-  }
+  const resolve = sharedWork(async (signal): Promise<Resolved> => {
+    // Every DB server's sibling databases too (an app schema outside the image's default database); a server whose
+    // databases cannot all be read is a failed discovery, so a table there can never hide an ambiguous match.
+    const expanded = await expandServerSiblingDatabases(
+      await args.connections(signal),
+      args.exec,
+      signal,
+    )
+    if (expanded.gaps.length > 0) throw new Error(expanded.gaps.join('; '))
+    // Every candidate introspected in parallel; the verified / skipped order stays the discovery order.
+    const outcomes = await Promise.all(
+      expanded.conns.map(async conn => {
+        const plant = createDbPlant(conn, args.exec)
+        try {
+          const graph = await plant.introspect(signal)
+          return { kind: 'verified', plant, graph, tables: new Set(graph.tables.keys()) } as const
+        } catch (err) {
+          // A candidate that is no database (or not this engine) holds no target table: never a capture source.
+          signal.throwIfAborted()
+          return { kind: 'skipped', why: `${conn.engine}: ${errText(err)}` } as const
+        }
+      }),
+    )
+    return {
+      plants: outcomes.flatMap(o => (o.kind === 'verified' ? [o] : [])),
+      skipped: outcomes.flatMap(o => (o.kind === 'skipped' ? [o.why] : [])),
+    }
+  })
   const prewarm = args.prewarmSignal
-  // A failed prewarm is not cached (`resolving` resets): the first read retries discovery and names its failure.
+  // A failed prewarm is not cached (`sharedWork`): the first read retries discovery and names its failure.
   if (prewarm !== undefined && !prewarm.aborted) resolve(prewarm).then(undefined, () => undefined)
   const unverified = 'database_unverified'
   type Failed = { readonly kind: 'refused'; readonly reason: string } | { readonly kind: 'aborted' }
@@ -143,7 +158,7 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
     signal: AbortSignal,
   ): Promise<{ readonly kind: 'resolved'; readonly resolved: Resolved } | Failed> => {
     try {
-      return { kind: 'resolved', resolved: await untilAborted(resolve(signal), signal) }
+      return { kind: 'resolved', resolved: await resolve(signal) }
     } catch (err) {
       if (signal.aborted) return { kind: 'aborted' }
       return { kind: 'refused', reason: `lab_db_discovery_failed: ${errText(err)}` }
@@ -165,29 +180,18 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
     if (r.kind !== 'resolved') return r
     const plants = tabledPlants(r.resolved)
     if (plants.length > 0) return { kind: 'plants', plants }
-    const { skipped } = r.resolved
-    // The app's tables may sit in an unverified candidate: never `unmatched` while one stands.
-    const reason =
-      skipped.length > 0 ? [unverified, ...skipped].join('; ') : 'lab_db_tables_unmatched'
-    return { kind: 'refused', reason }
+    return { kind: 'refused', reason: unansweredReason(r.resolved) }
   }
   return {
     kind: 'bound',
     capture: async (targets, ownership, signal): Promise<DbSnapshotReadOutcome> => {
       const tables = [...new Set(targets.map(t => t.table))].sort()
-      const refused = (reason: string): DbSnapshotReadOutcome => refusedRead(tables, reason)
       const r = await resolvedUnder(signal)
       if (r.kind !== 'resolved') return failedCapture(tables, r)
-      const resolved = r.resolved
-      const unverifiedReason = [unverified, ...resolved.skipped].join('; ')
-      if (resolved.plants.length === 0 && resolved.skipped.length > 0)
-        return refused(unverifiedReason)
-      const holding = resolved.plants.filter(p => tables.every(t => p.tables.has(t)))
-      // The tables may sit in an unverified candidate: never `unmatched` while one stands.
-      if (holding.length === 0)
-        return refused(resolved.skipped.length > 0 ? unverifiedReason : 'lab_db_tables_unmatched')
-      if (holding.length > 1) return refused('lab_db_ambiguous')
-      return captureDbRowSnapshot(holding[0]!.plant, targets, ownership, signal, holding[0]!.graph)
+      const holding = r.resolved.plants.filter(p => tables.every(t => p.tables.has(t)))
+      const only = onlyOf(r.resolved, holding)
+      if (typeof only === 'string') return refusedRead(tables, only)
+      return captureDbRowSnapshot(only.one.plant, targets, ownership, signal, only.one.graph)
     },
     // KU-3: every row of the ONE verified lab database (an unverified candidate may be the one the app writes).
     captureScope: async (signal): Promise<DbSnapshotReadOutcome> => {
@@ -195,7 +199,7 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
       if (r.kind !== 'resolved') return failedCapture([], r)
       const only = onlyPlant(r.resolved)
       if (typeof only === 'string') return refusedRead([], only)
-      return captureDbScopeSnapshot(only.plant, only.graph, signal)
+      return captureDbScopeSnapshot(only.one.plant, only.one.graph, signal)
     },
     discover: async (signal): Promise<DbDiscovery> => {
       const r = await resolvedUnder(signal)
@@ -232,7 +236,7 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
         canaries.map((): CanaryLocation => ({ kind: 'refused', reason: unverified, detail }))
       let resolved: Resolved
       try {
-        resolved = await untilAborted(resolve(signal), signal)
+        resolved = await resolve(signal)
       } catch (err) {
         if (signal.aborted) return all(`locate_aborted: lab_db_discovery: ${errText(err)}`)
         return all(`lab_db_discovery_failed: ${errText(err)}`)

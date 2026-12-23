@@ -26,7 +26,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import test from 'node:test'
+import test, { after } from 'node:test'
 import { createPersona, newProject, newRun, type HttpMethod } from '../src/domain.ts'
 import { loadExportRedactionPolicy } from '../src/server/app/export/export-redaction-policy.ts'
 import {
@@ -59,6 +59,9 @@ import { sendBrokerProveHop } from '../src/server/verify/replay/broker-prove-hop
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { withEnv } from './helpers/with-env.ts'
+
+const LOG_STATE_DIR = mkdtempSync(join(tmpdir(), 'kovo-log-arms-'))
+after(() => rmSync(LOG_STATE_DIR, { recursive: true, force: true }))
 
 // ------------------------------------------------------------------------------------------------ canaries
 
@@ -370,6 +373,7 @@ test('zero canary bytes in 5 encodings across all 7 agent / disk surfaces (real 
   // login password is a target fact (production: `discoverTargetLogFacts`), never a test-registered run secret.
   const runSecrets = personaSecrets(personas)
   const reader = createTargetLogReader({
+    stateDir: LOG_STATE_DIR,
     secrets: {
       runSecrets: () => runSecrets,
       brokerSecrets: () => broker.getRegisteredSecrets(),

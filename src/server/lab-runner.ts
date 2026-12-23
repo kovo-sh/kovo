@@ -235,7 +235,8 @@ export class LabRunner extends LabRunnerBase {
       : targetLogs.isAttachableOrigin(opts.attachOrigin) ? { kind: 'attach', origin: opts.attachOrigin } : null
     if (target === null) return null
     const facts: targetLogs.TargetLogReaderInput['facts'] = (exec, signal) => resolveLiveLabLogContext(exec, target, signal)
-    return targetLogs.createTargetLogReader({ secrets: opts.secrets, facts, engine: targetLogs.labTargetLogEngine(this.env) })
+    const engine = targetLogs.labTargetLogEngine(this.env)
+    return targetLogs.createTargetLogReader({ secrets: opts.secrets, facts, engine, stateDir: this.stateDir })
   }
   /** Bind sentinels of a lab launched elsewhere (CLI boot id, scan-child hand-off) to `runId`; cleared on stop/stopAll. */
   adoptFsSentinel(runId: string, fsSentinelMount: LabFsSentinelMount): void {

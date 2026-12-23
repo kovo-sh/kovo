@@ -24,8 +24,9 @@
  */
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { createServer as createHttpsServer } from 'node:https'
 import { connect } from 'node:net'
-import type { Socket } from 'node:net'
+import type { AddressInfo, Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -57,6 +58,7 @@ import type { LabUniversePort } from '../src/server/runtime/lab/lab-runner-types
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import type { DisposableStreamListener } from '../src/server/runtime/disposable-handles.ts'
+import { trustedLoopbackCert } from './helpers/loopback-tls-cert.ts'
 import { fromTest, spawnDisposable } from './helpers/disposable.ts'
 import { LAB_PROXY_IMAGE_DEFAULT } from '../src/server/lab-proxy.ts'
 import type { ForkPgResolverPlan } from '../src/server/runtime/lab/lab-fork-pg-bridge.ts'
@@ -159,12 +161,12 @@ test('the real proxy fork.sock routes a FORK preamble only to its host-written f
     readFileSync(join(dir, 'fork-kovo_fork_aa11.target'), 'utf8'),
     `127.0.0.1:${upstreamPort}\n`,
   )
-  const routed = await createForkLoopbackForwarder(dir, 'kovo_fork_aa11')
+  const routed = await createForkLoopbackForwarder(dir, 'kovo_fork_aa11', '127.0.0.1')
   t.after(() => new Promise<void>(resolve => routed.server.close(() => resolve())))
   assert.match(await exchange(routed.port, 'GET /health HTTP/1.0\r\n\r\n'), /fork-ok$/)
   assert.deepEqual(received, ['GET /health HTTP/1.0\r\n\r\n'])
 
-  const unknown = await createForkLoopbackForwarder(dir, 'kovo_fork_bb22')
+  const unknown = await createForkLoopbackForwarder(dir, 'kovo_fork_bb22', '127.0.0.1')
   t.after(() => new Promise<void>(resolve => unknown.server.close(() => resolve())))
   assert.equal(await exchange(unknown.port, 'GET /health HTTP/1.0\r\n\r\n'), '')
   assert.equal(received.length, 1, 'an id without a target file reaches no upstream')
@@ -330,7 +332,12 @@ async function routerHarness(
     kind: 'engine_internal',
     reason: 'sinkhole_not_bound',
   },
-  opts: { readonly forkResolver?: ForkPgResolverPlan; readonly uninspectable?: string[] } = {},
+  opts: {
+    readonly forkResolver?: ForkPgResolverPlan
+    readonly uninspectable?: string[]
+    /** A TLS-serving primary: its live origin, and the loopback port its fork's own TLS server listens on. */
+    readonly tls?: { readonly liveOrigin: string; readonly port: number }
+  } = {},
 ) {
   const stateDir = scratchDir(t, 'kfs-')
   const proxyDir = scratchDir(t, 'kfd-')
@@ -368,7 +375,12 @@ async function routerHarness(
       preambles.push(
         `${line} -> ${readFileSync(join(proxyDir, `fork-${id}.target`), 'utf8').trim()}`,
       )
-      socket.end('HTTP/1.0 200 OK\r\n\r\n')
+      const { tls } = opts
+      if (tls === undefined) return void socket.end('HTTP/1.0 200 OK\r\n\r\n')
+      const app = connect(tls.port, '127.0.0.1')
+      app.on('error', () => socket.destroy())
+      app.write(Buffer.from(chunk).subarray(Buffer.byteLength(line) + 1))
+      socket.pipe(app).pipe(socket)
     })
   }
   await listen(t, onFork, { socketPath: join(proxyDir, LAB_FORK_SOCKET_FILE) })
@@ -383,6 +395,7 @@ async function routerHarness(
     primaryContainer: PRIMARY,
     primaryData: { kind: 'none' },
     proxyDir,
+    liveOrigin: opts.tls?.liveOrigin ?? 'http://127.0.0.1:18080',
     internalPort: 3000,
     healthPath: '/health',
     healthTimeoutMs: 3_000,
@@ -409,6 +422,22 @@ async function routerHarness(
   t.after(() => router.disposeAll())
   return { router, calls, preambles, engine, stateDir, proxyDir }
 }
+
+test('a fork of an https primary is probed over TLS and keeps the live scheme and host', async t => {
+  const app = createHttpsServer(trustedLoopbackCert(t, 'DNS:localhost'), (_q, res) => res.end('ok'))
+  await new Promise<void>(resolve => app.listen(0, '127.0.0.1', resolve))
+  t.after(() => {
+    app.closeAllConnections()
+    app.close()
+  })
+  const { port } = app.address() as AddressInfo
+  const tls = { liveOrigin: 'https://localhost:9443', port }
+  const env = { DATABASE_URL: 'postgres://app:pw@db:5432/appdb' }
+  const h = await routerHarness(t, env, [], [], undefined, { tls })
+  const outcome = await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000))
+  assert.equal(outcome.kind, 'forked')
+  if (outcome.kind === 'forked') assert.match(outcome.fork.origin, /^https:\/\/localhost:\d+$/)
+})
 
 test('LabForkRouter launches an isolated fork behind fork.sock and tears every piece down', async t => {
   const h = await routerHarness(t, { DATABASE_URL: 'postgres://app:pw@db:5432/appdb' })
@@ -694,7 +723,7 @@ test('LabRunWireSensors.frontsOf names a started tap only for the DB container i
 
 test('labForkTemplateOf is undefined until the primary launched and the proxy is live', () => {
   const base = { primaryData: { kind: 'none' }, healthTimeoutMs: 1_000 } as const
-  const target = { internalPort: 3000, healthPath: '/health' }
+  const target = { origin: 'http://127.0.0.1:18080', internalPort: 3000, healthPath: '/health' }
   assert.equal(
     labForkTemplateOf({ ...base, launch: { kind: 'none' }, target, proxyDir: '/p' }),
     undefined,

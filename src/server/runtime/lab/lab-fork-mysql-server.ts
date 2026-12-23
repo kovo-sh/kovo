@@ -7,7 +7,7 @@
  *   - `inspectEngine`: through the admin login (`resolveAdminDbConnection`: `root` whenever `*_ROOT_PASSWORD` is
  *     attested, else the app login) the server's `VERSION()`, `@@port`, `@@datadir`, `@@socket` (and MySQL's
  *     `mysqlx_socket`), `@@lower_case_table_names` and `@@hostname`; the client / dump / admin binaries the image ships
- *     (`resolveMysqlFamilyBin`); the server binary and its own flags from PID 1's argv (`/proc/1/cmdline`, every flag
+ *     (`resolveMysqlFamilyBin`); the server binary and its own flags (`lab-fork-live-primary.ts`, every flag
  *     the clone sets itself stripped); and every account's host: an account answering only some network spelling
  *     (`'app'@'172.18.%'`, an IP, a hostname) would admit different clients on the fork bridge, so it throws.
  *   - `stageS0`: every user database dumped (`--single-transaction --routines --triggers --events --hex-blob`) between
@@ -28,6 +28,7 @@ import { authEnv } from './db-plant-read-session.ts'
 import { resolveAdminDbConnection } from './lab-db-anchor.ts'
 import { resolveMysqlFamilyBin } from './lab-db-mysql-client.ts'
 import { expandServerSiblingDatabases } from './lab-db-server-siblings.ts'
+import { snapshotLivePrimary } from './lab-fork-live-primary.ts'
 import { assertPlainPath } from './lab-fork-cloned-server.ts'
 import type {
   ClonedServerAdapter,
@@ -109,7 +110,7 @@ const S0_RESTORE_SCRIPT = [
   'wait "$PID"',
 ].join('\n')
 
-/** PID 1 argv0 basenames that are the server itself (its flags then ride to the clone). */
+/** PID 1 argv0 basenames that are the server itself (`lab-fork-live-primary.ts` refuses any other PID 1). */
 const SERVER_BINS: Readonly<Record<MysqlFlavor, readonly string[]>> = {
   mariadb: ['mariadbd', 'mysqld'],
   mysql: ['mysqld'],
@@ -135,7 +136,7 @@ const CLONE_OWNED_FLAGS = new Set([
 const CLONE_OWNED_SHORT = ['-u', '-h', '-P']
 
 /** PID 1's argv minus every flag the clone owns (`--flag=v`, `--flag v`, `-xv`, `-x v`; `_` spells `-` too). */
-function cloneServerArgs(args: readonly string[]): string[] {
+function cloneMysqlServerArgs(args: readonly string[]): string[] {
   const kept: string[] = []
   for (let at = 0; at < args.length; at++) {
     const arg = args[at] ?? ''
@@ -153,29 +154,6 @@ function cloneServerArgs(args: readonly string[]): string[] {
     else if (arg === short && takesNext) at++
   }
   return kept
-}
-
-/** The server binary and its own flags: PID 1 when it is the server, else the image's first answering binary. */
-async function serverProcess(
-  run: Run,
-  container: string,
-  flavor: MysqlFlavor,
-): Promise<{ readonly serverBin: string; readonly passthroughArgs: readonly string[] }> {
-  const argv = (await run(['exec', container, 'cat', '/proc/1/cmdline'])).split('\u0000')
-  if (argv.at(-1) === '') argv.pop()
-  const [argv0 = '', ...rest] = argv
-  if (SERVER_BINS[flavor].includes(posix.basename(argv0)))
-    return { serverBin: argv0, passthroughArgs: cloneServerArgs(rest) }
-  const absent: string[] = []
-  for (const bin of SERVER_BINS[flavor]) {
-    try {
-      await run(['exec', container, bin, '--version'])
-      return { serverBin: bin, passthroughArgs: [] }
-    } catch (err) {
-      absent.push(`${bin}: ${err instanceof Error ? err.message : String(err)}`)
-    }
-  }
-  throw new Error(`lab fork mysql: no server binary in ${container} (${absent.join('; ')})`)
 }
 
 /** The server's own settings, binaries, flags and accounts; any odd answer throws. */
@@ -218,7 +196,12 @@ async function inspectMysqlEngine(input: {
   const socketDirs = [
     ...new Set(sockets.map(path => posix.dirname(assertPlainPath(path, 'socket')))),
   ]
-  const { serverBin, passthroughArgs } = await serverProcess(run, live.container, flavor)
+  const { serverBin, args } = await snapshotLivePrimary({
+    run,
+    container: live.container,
+    serverBins: SERVER_BINS[flavor],
+    configArgs: [], // the image's own option files are the clone's too
+  })
   const accounts = await accountSource(run, { login, clientBin, flavor, hostname })
   const facts: MysqlEngineFacts = {
     flavor,
@@ -227,7 +210,7 @@ async function inspectMysqlEngine(input: {
     clientBin,
     dumpBin,
     adminBin,
-    passthroughArgs: passthroughArgs.map(arg => plainValue(arg, 'server flag')),
+    passthroughArgs: cloneMysqlServerArgs(args).map(arg => plainValue(arg, 'server flag')),
     lowerCaseTableNames: lctn,
     cloneSocket: socket,
     accounts,

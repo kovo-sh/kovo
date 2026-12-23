@@ -111,6 +111,7 @@ import {
 } from './lab-proxy-relay.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
+import { forkOriginAt, forkOriginBase } from './lab-fork-origin.ts'
 import { waitForForkHealthOrExit } from './lab-attach-fork-launch.ts'
 import type { AttachForkVolumeClone } from './lab-attach-fork-launch.ts'
 import type { LabPrimaryData, LabPrimaryVolume, LabPrimaryVolumePort } from './lab-runner-base.ts'
@@ -139,6 +140,8 @@ export interface LabForkTemplate {
   readonly primaryContainer: { readonly name: string; readonly id: string }
   readonly primaryData: LabPrimaryData
   readonly proxyDir: string
+  /** The live primary's own origin: a fork answers under its scheme and host. */
+  readonly liveOrigin: string
   /** The port the live proxy target dials (discovered at boot, may differ from the launch `PORT`). */
   readonly internalPort: number
   readonly healthPath: string
@@ -244,7 +247,9 @@ export function buildLabForkRunArgs(
 export function labForkTemplateOf(input: {
   readonly launch: LabForkPrimaryLaunch | undefined
   readonly primaryData: LabPrimaryData
-  readonly target: { readonly internalPort: number; readonly healthPath: string } | undefined
+  readonly target:
+    | { readonly origin: string; readonly internalPort: number; readonly healthPath: string }
+    | undefined
   readonly proxyDir: string | undefined
   readonly healthTimeoutMs: number
 }): LabForkTemplate | undefined {
@@ -256,6 +261,7 @@ export function labForkTemplateOf(input: {
     primaryContainer: launch.container,
     primaryData: input.primaryData,
     proxyDir,
+    liveOrigin: target.origin,
     internalPort: target.internalPort,
     healthPath: target.healthPath,
     healthTimeoutMs: input.healthTimeoutMs,
@@ -667,10 +673,11 @@ export class LabForkRouter {
       )
       const targetHost = relay.container
       writeLabForkTarget(template.proxyDir, forkId, targetHost, template.internalPort)
-      const bound = await createForkLoopbackForwarder(template.proxyDir, forkId)
+      const originBase = forkOriginBase(template.liveOrigin)
+      const bound = await createForkLoopbackForwarder(template.proxyDir, forkId, originBase.bind)
       forwarder = bound.server
       trackForwarderSockets(bound.server)
-      const origin = `http://127.0.0.1:${bound.port}`
+      const origin = forkOriginAt(originBase, bound.port)
       const { healthPath, healthTimeoutMs: timeoutMs } = template
       await waitForForkHealthOrExit(
         docker,

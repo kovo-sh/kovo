@@ -21,6 +21,7 @@
 import { posix } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { z } from 'zod'
+import type { ForkOriginBase } from './lab-fork-origin.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { waitForHealthCheck } from '../../lab-proxy.ts'
 import {
@@ -105,8 +106,8 @@ export interface AttachForkTemplate {
   readonly tmpfs: readonly AttachTmpfsMount[]
   readonly networks: readonly string[]
   readonly internalPort: number
-  /** The attached origin's scheme: the ingress relay forwards bytes unchanged, so a fork serves the same one. */
-  readonly originScheme: 'http' | 'https'
+  /** The attached origin's scheme and host: the ingress relay forwards bytes unchanged, so a fork answers as both. */
+  readonly originBase: ForkOriginBase
 }
 
 /**

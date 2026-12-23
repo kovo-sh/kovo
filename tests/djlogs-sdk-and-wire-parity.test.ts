@@ -487,6 +487,7 @@ if (a[0] === 'inspect') {
 }
 // Supervisor teardown of the registered boot run (stopRun): nothing left to remove.
 if (['container', 'image', 'volume', 'network'].includes(a[0])) out('')
+if (a.includes('{{.Id}}')) out(require('node:crypto').createHash('sha256').update(a.at(-1)).digest('hex'))
 if (a[0] === 'logs')
   out(ctr(a.at(-1)).logs.map(l => l.replace('@T0@', stamp(-1000)).replace('@T@', stamp(5000))).join('\\n') + '\\n')
 if (a[0] === 'exec') {

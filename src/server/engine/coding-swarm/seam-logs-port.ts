@@ -15,6 +15,7 @@ import {
   type RunLogSecretSources,
   type TargetLogReaderPort,
 } from '../../runtime/lab/target-log-reader.ts'
+import { labStateDir } from '../../runtime/sandbox/container-supervisor.ts'
 import type { ProveLogsPort } from '../../verify/coding-prove/prove-logs.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
 import type { LiveRunSession } from '../live-bootstrap.ts'
@@ -67,6 +68,7 @@ export function sessionTargetLogs(session: TargetLogsSession): ProveLogsPort {
             facts: (exec, signal) =>
               resolveLiveLabLogContext(exec, { kind: 'attach', origin }, signal),
             engine: labTargetLogEngine(runtimeConfigEnv()),
+            stateDir: labStateDir(runtimeConfigEnv()),
           })
         : null
   if (reader === null) return { kind: 'unavailable', reason: 'no_lab_target' }

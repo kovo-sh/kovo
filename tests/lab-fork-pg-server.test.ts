@@ -621,7 +621,7 @@ test('startForkIngressRelay listens on the live network first, then joins the br
       forkNetwork: iso.network,
       target: app,
       port: 3000,
-      exposure: { kind: 'loopback_publish' },
+      exposure: { kind: 'loopback_publish', bind: '127.0.0.1' },
       image: { kind: 'lab_proxy_default' },
       readyTimeoutMs: 2_000,
       signal: signal(),

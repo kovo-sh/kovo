@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, it } from 'node:test'
+import { after, describe, it } from 'node:test'
 import type { LogSanitizerPort } from '../src/server/core/ports/kovo-scan-runtime-logs.ts'
 import {
   runEngineArgv,
@@ -39,6 +39,10 @@ import {
 } from '../src/server/runtime/lab/target-log-reader.ts'
 import { PRIOR_PG_LOG_STATEMENT_SQL } from '../src/server/runtime/lab/target-log-prior-state.ts'
 import { createLoopbackLogRing } from './helpers/loopback-log-ring.ts'
+import { idOf } from './helpers/pg-fork-server-engine.ts'
+
+const LOG_STATE_DIR = mkdtempSync(join(tmpdir(), 'kovo-log-arms-'))
+after(() => rmSync(LOG_STATE_DIR, { recursive: true, force: true }))
 
 const PASSWORD = "Pa'ss-w0rd-Alpha-9137"
 const COOKIE = 'sid-s3cr3tCookieValue-8812xq'
@@ -115,7 +119,7 @@ function mockEngine(handler: (argv: readonly string[]) => string | EngineArgvTai
       run: async argv => {
         assertSandboxRuleArgv(argv, 'lab')
         calls.push([...argv])
-        const out = handler(argv)
+        const out = argv.includes('{{.Id}}') ? idOf(argv.at(-1) ?? '') : handler(argv)
         if (typeof out !== 'string') return out
         const bytes = Buffer.from(out, 'utf8')
         return { bytes, truncated: false, totalBytes: bytes.length }
@@ -438,6 +442,7 @@ describe('(d) a missing or throwing sanitizer fails closed', () => {
   it('negative control: a reader without a sanitizer is sanitizer_unavailable and never touches the engine', async () => {
     const { engine, calls } = mockEngine(() => `${stamp(0)} hello`)
     const reader = createTargetLogReader({
+      stateDir: LOG_STATE_DIR,
       secrets: undefined,
       facts: labFacts([]),
       engine,
@@ -456,6 +461,7 @@ describe('(d) a missing or throwing sanitizer fails closed', () => {
       reason: 'sanitizer_unavailable',
     })
     const twin = createTargetLogReader({
+      stateDir: LOG_STATE_DIR,
       secrets: sources(),
       facts: labFacts([]),
       engine,
@@ -481,6 +487,7 @@ describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
       return `${lines.join('\n')}\n`
     })
     const reader = createTargetLogReader({
+      stateDir: LOG_STATE_DIR,
       secrets: sources(),
       facts: labFacts([]),
       engine,
@@ -529,6 +536,7 @@ describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
       return ''
     })
     const reader = createTargetLogReader({
+      stateDir: LOG_STATE_DIR,
       secrets: sources(),
       facts: labFacts([pgConn]),
       engine,
@@ -591,6 +599,7 @@ describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
       return ''
     })
     const reader = createTargetLogReader({
+      stateDir: LOG_STATE_DIR,
       secrets: sources(),
       facts: labFacts([mysqlConn]),
       engine,
@@ -634,6 +643,7 @@ describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
       argv[0] === 'inspect' ? 'json-file' : `${stamp(0)} up\n`,
     )
     const reader = createTargetLogReader({
+      stateDir: LOG_STATE_DIR,
       secrets: sources(),
       facts: labFacts([{ engine: 'sqlite', container: 'web', file: '/data/app.db' }]),
       engine,
@@ -655,6 +665,7 @@ describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
       throw new Error(`Docker command failed (logs): ${PASSWORD}`)
     })
     const reader = createTargetLogReader({
+      stateDir: LOG_STATE_DIR,
       secrets: sources(),
       facts: labFacts([]),
       engine,

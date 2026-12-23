@@ -11,7 +11,7 @@
  */
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
-import { untilAborted } from './until-aborted.ts'
+import { sharedWork } from './until-aborted.ts'
 
 /** The MySQL-family tool a caller needs: the SQL `client`, the logical `dump`er, or the `admin` utility. */
 export type MysqlFamilyBinKind = 'client' | 'dump' | 'admin'
@@ -25,14 +25,11 @@ const RUNGS: Readonly<Record<MysqlFamilyBinKind, readonly [string, string]>> = {
 
 const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
-/** One shared resolution: its binary, the callers still waiting on it, and the abort of its own probe. */
-interface SharedProbe {
-  readonly bin: Promise<string>
-  readonly abort: AbortController
-  waiters: number
-}
-
-const resolved = new WeakMap<DbPlantExecutor, Map<string, SharedProbe>>()
+/** Per executor, each key's shared resolution (`sharedWork`: every caller waits under its own signal). */
+const resolved = new WeakMap<
+  DbPlantExecutor,
+  Map<string, (signal: AbortSignal) => Promise<string>>
+>()
 
 async function probe(
   exec: DbPlantExecutor,
@@ -64,40 +61,17 @@ export async function resolveMysqlFamilyBin(
   kind: MysqlFamilyBinKind,
   signal: AbortSignal,
 ): Promise<string> {
-  signal.throwIfAborted()
-  const byKey = resolved.get(exec) ?? new Map<string, SharedProbe>()
+  const byKey = resolved.get(exec) ?? new Map<string, (signal: AbortSignal) => Promise<string>>()
   resolved.set(exec, byKey)
   const key = `${container}\u0000${kind}\u0000${preferredEngine}`
-  const forget = (probed: SharedProbe): void => {
-    if (byKey.get(key) === probed) byKey.delete(key)
-  }
-  let shared = byKey.get(key)
-  if (shared === undefined) {
+  let join = byKey.get(key)
+  if (join === undefined) {
     const [mysqlBin, mariadbBin] = RUNGS[kind]
     const rungs = preferredEngine === 'mariadb' ? [mariadbBin, mysqlBin] : [mysqlBin, mariadbBin]
-    const abort = new AbortController()
-    const started = {
-      bin: probe(exec, container, rungs, kind, abort.signal),
-      abort,
-      waiters: 0,
-    }
-    byKey.set(key, started)
-    started.bin.catch(() => forget(started))
-    shared = started
+    join = sharedWork(shared => probe(exec, container, rungs, kind, shared))
+    byKey.set(key, join)
   }
-  shared.waiters += 1
-  try {
-    return await untilAborted(shared.bin, signal)
-  } catch (err) {
-    // The last waiter left (or the probe failed): nobody may join it any more, and a running probe exec stops.
-    if (shared.waiters === 1) {
-      forget(shared)
-      shared.abort.abort(err)
-    }
-    throw err
-  } finally {
-    shared.waiters -= 1
-  }
+  return join(signal)
 }
 
 /** The SQL client binary of a server-engine connection: `psql` for Postgres, else the resolved MySQL-family client. */

@@ -191,6 +191,7 @@ async function routerHarness(
     primaryContainer: PRIMARY,
     primaryData: { kind: 'none' },
     proxyDir,
+    liveOrigin: 'http://127.0.0.1:18080',
     internalPort: 3000,
     healthPath: '/health',
     healthTimeoutMs: 3_000,

@@ -5,7 +5,7 @@
  * `ContainerSupervisor`.
  *
  * - Binary ladder: MariaDB 11.4 answers only `mariadb*`, MySQL 8.4 only `mysql*`; `mysqlx_socket` is read on MySQL
- *   only; the server binary and its flags come from PID 1's argv (clone-owned flags stripped), else a probed binary.
+ *   only; the server binary and its flags come from PID 1's argv (clone-owned flags stripped); a wrapper PID 1 refuses.
  * - `S_0`: the four restore steps in order (bootstrap drops + plugins + roles + `CREATE USER` -> dump -> grants ->
  *   `root@localhost` last), the MySQL `caching_sha2_password` hash kept verbatim as hex, role holders created first.
  * - Accounts: `%` / `localhost` / `127.0.0.1` / `::1` restore and MariaDB's self-only `root@<@@hostname>` stays out;
@@ -278,7 +278,7 @@ test('MySQL 8.4: mysql* ladder, mysqlx socket, caching_sha2 hex hashes, role hol
   ])
 })
 
-test('PID 1 flags: clone-owned flags are stripped in every spelling; a non-server PID 1 probes the binary', async t => {
+test('PID 1 flags: clone-owned flags are stripped in every spelling; a non-server PID 1 refuses', async t => {
   const cmdline = [
     '/usr/sbin/mysqld',
     '--user=mysql',
@@ -309,9 +309,10 @@ test('PID 1 flags: clone-owned flags are stripped in every spelling; a non-serve
     '--datadir=/var/lib/mysql',
   ])
 
-  const wrapped = await freeze(t, 'mariadb', { cmdline: ['tini', '--', 'mariadbd'] })
-  assert.equal(wrapped.spec.serverBin, 'mariadbd', 'probed: the image ships mariadbd')
-  assert.deepEqual(wrapped.spec.passthroughArgs, [])
+  await assert.rejects(
+    freeze(t, 'mariadb', { cmdline: ['tini', '--', 'mariadbd', '--sql-mode=ANSI'] }),
+    /PID 1 of app-a-db-1 is "tini"/,
+  )
 })
 
 test('accounts: only network-independent hosts restore; any network-spelled host refuses the freeze', async t => {

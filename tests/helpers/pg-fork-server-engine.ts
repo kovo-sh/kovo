@@ -125,6 +125,8 @@ export function pgForkEngine(input: {
   /** The live identity's `pg_authid` read privilege (default `t`: a superuser). */
   readonly authid?: 't' | 'f'
   readonly hba?: string
+  /** The live config files' settings (`pg_file_settings`, every include resolved), in file order (default: none). */
+  readonly fileSettings?: readonly (readonly [string, string])[]
   /** `volume inspect` docs by volume name (default: a plain local volume under `/var/lib/docker/volumes`). */
   readonly volumes?: Readonly<Record<string, Record<string, unknown>>>
 }): PgForkEngine {
@@ -215,6 +217,10 @@ export function pgForkEngine(input: {
     if (argv.includes('--command=SELECT rolname FROM pg_roles WHERE oid = 10')) return 'postgres\n'
     if (argv.some(a => a.startsWith('--command=SELECT has_table_privilege(')))
       return `${input.authid ?? 't'}\n`
+    if (
+      argv.some(a => a.startsWith('--command=') && a.includes('FROM pg_catalog.pg_file_settings'))
+    )
+      return `${JSON.stringify((input.fileSettings ?? []).map(([n, v]) => ({ n, v })))}\n`
     if (verb === 'exec' && argv.includes('cat') && target === PG_FORK_ENGINE_HBA_FILE)
       return input.hba ?? PG_FORK_ENGINE_HBA
     if (verb === 'exec' && target === '/proc/1/cmdline') return 'postgres\u0000'

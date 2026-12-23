@@ -1,4 +1,7 @@
-/** The one "stop waiting, keep the shared work running" race of the lab runtime (`layer: runtime`). */
+/**
+ * Abort ownership of shared lab work (`layer: runtime`): the one "stop waiting, keep the shared work running" race, and
+ * the one single-flight over it, so no caller's abort ever cancels work another caller still waits on.
+ */
 
 /** `promise`, or `signal`'s reason as soon as the caller aborts (the shared work itself keeps running). */
 export function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -21,4 +24,51 @@ export function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promi
       },
     )
   })
+}
+
+/** One run of shared work: its result, the abort of its own signal, and the callers still waiting on it. */
+interface SharedRun<T> {
+  readonly work: Promise<T>
+  readonly abort: AbortController
+  waiters: number
+  succeeded: boolean
+}
+
+/**
+ * Single-flight `start` under its own signal: each caller's abort ends only its own wait, and the work is aborted once
+ * its last waiter leaves. A success is kept for every later caller; a failed or abandoned run is not (the next caller
+ * starts afresh).
+ */
+export function sharedWork<T>(
+  start: (signal: AbortSignal) => Promise<T>,
+): (signal: AbortSignal) => Promise<T> {
+  let current: SharedRun<T> | null = null
+  const launch = (): SharedRun<T> => {
+    const abort = new AbortController()
+    const run: SharedRun<T> = { work: start(abort.signal), abort, waiters: 0, succeeded: false }
+    run.work.then(
+      () => void (run.succeeded = true),
+      () => forget(run),
+    )
+    return run
+  }
+  const forget = (run: SharedRun<T>): void => {
+    if (current === run) current = null
+  }
+  return async signal => {
+    signal.throwIfAborted()
+    const run = (current ??= launch())
+    run.waiters += 1
+    try {
+      return await untilAborted(run.work, signal)
+    } catch (err) {
+      if (run.waiters === 1 && !run.succeeded) {
+        forget(run)
+        run.abort.abort(err)
+      }
+      throw err
+    } finally {
+      run.waiters -= 1
+    }
+  }
 }

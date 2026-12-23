@@ -41,6 +41,7 @@ import type { ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
 import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
 import { forgetAttachForkArtifact, writeAheadAttachFork } from './lab-attach-fork-launch.ts'
 import type { AttachMount } from './lab-attach-fork-launch.ts'
+import type { LoopbackBind } from './lab-fork-origin.ts'
 import { shortId } from './lab-db-anchor.ts'
 import {
   copyIntoLabVolumeClone,
@@ -656,7 +657,7 @@ export const FORK_RELAY_ROLE = 'fork-relay'
 /** How the host reaches the relay: by name on the live network (the lab proxy dials it), or a loopback port. */
 export type ForkIngressExposure =
   | { readonly kind: 'live_network' }
-  | { readonly kind: 'loopback_publish' }
+  | { readonly kind: 'loopback_publish'; readonly bind: LoopbackBind }
 
 /**
  * The relay script: it snapshots its IPv4 addresses at start (only the live network's and loopback: it joins the fork
@@ -675,7 +676,7 @@ const FORK_INGRESS_RELAY_SCRIPT = [
 ].join('\n')
 
 /**
- * Start the fork's one-way ingress: the relay runs on `liveNetwork` (publishing `127.0.0.1:0:<port>` for
+ * Start the fork's one-way ingress: the relay runs on `liveNetwork` (publishing `<bind>:0:<port>` for
  * `loopback_publish`), proves it listens, then joins the fork bridge to dial `target`'s attested address there.
  */
 export async function startForkIngressRelay(
@@ -713,7 +714,9 @@ export async function startForkIngressRelay(
   const image = assertSafeLabImageReference(relayImageOf(input.image), 'lab fork relay')
   const name = `kovo-lab-forkrelay-${hex()}`
   const publish =
-    input.exposure.kind === 'loopback_publish' ? ['--publish', `127.0.0.1:0:${port}`] : []
+    input.exposure.kind === 'loopback_publish'
+      ? ['--publish', `${input.exposure.bind === '::1' ? '[::1]' : input.exposure.bind}:0:${port}`]
+      : []
   const config = JSON.stringify({ listenPort: port, targetHost, targetPort: port })
   const argv = [
     ...['run', '-d', '--pull=never', '--name', name, '--network', input.liveNetwork, ...publish],
