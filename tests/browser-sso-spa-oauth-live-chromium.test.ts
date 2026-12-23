@@ -133,7 +133,8 @@ async function startApp(defenses: Defenses): Promise<App> {
         notes.set(user, typeof note === 'string' ? note : '')
         return json(200, { ok: true })
       }
-      if (req.method === 'GET' && url.pathname === '/app/') return html(200, spaShell(defenses.widget))
+      if (req.method === 'GET' && url.pathname === '/app/')
+        return html(200, spaShell(defenses.widget))
       if (req.method === 'GET' && url.pathname === '/oauth/authorize') {
         if (user === undefined) return html(401, 'sign in first')
         const redirectUri = url.searchParams.get('redirect_uri') ?? ''
@@ -210,7 +211,12 @@ function browserGrantFor(origin: string): Grant {
     sameSite: 'Lax',
     issuedSameSite: 'Lax',
   }
-  const session = { headerType: 'cookie', value: '', adapterUsed: 'test', bundle: { cookies: [cookie] } }
+  const session = {
+    headerType: 'cookie',
+    value: '',
+    adapterUsed: 'test',
+    bundle: { cookies: [cookie] },
+  }
   return {
     tier: 1,
     canRead: (o: string) => o === origin,
@@ -436,7 +442,10 @@ describe('browser_sso SPA OAuth live settlement (real Chromium, real broker)', (
       assert.equal(result.confirmed, false, JSON.stringify(result, null, 2))
       assert.equal(result.reasonCode, 'cross_site_sso_missing_evidence')
       assert.equal(notes['leaked'], 'no')
-      assert.ok(app.refusedAuthorize.count > 0, 'the authorization endpoint refused the cross-site redirect_uri')
+      assert.ok(
+        app.refusedAuthorize.count > 0,
+        'the authorization endpoint refused the cross-site redirect_uri',
+      )
       assert.equal(app.redeemed.count, 0)
     })
   }
