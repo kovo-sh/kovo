@@ -30,12 +30,15 @@ import {
 import { runKovoDispatchCli } from './helpers/dispatch-cli.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
-type Job = { stream: string; model: string; mode: string }
+type Job = { stream: string; promptFile: string; model: string; mode: string; [k: string]: unknown }
 const REPO = resolve(import.meta.dirname, '..')
 const DISPATCH = join(REPO, 'scripts', 'kovo-dispatch.mjs')
 const { parseDispatchArgs, normalizeJob, resolveRepoContext, MODEL_MAP, KovoDispatchUsageError } =
   (await import(pathToFileURL(DISPATCH).href)) as {
-    parseDispatchArgs(argv: string[], o: { env: Record<string, string>; cwd: string }): { jobs: Job[] }
+    parseDispatchArgs(
+      argv: string[],
+      o: { env: Record<string, string>; cwd: string },
+    ): { jobs: Job[] }
     normalizeJob(raw: Record<string, unknown>, at: { baseDir: string; where: string }): Job
     resolveRepoContext(cwd: string): { mainRepo: string }
     MODEL_MAP: Record<string, { expectedModel: string; workerModel?: string }>
@@ -76,25 +79,40 @@ const laneRefused = (fn: () => unknown, lane: RegExp) =>
 describe('opus-56 non-kernel implement default', () => {
   test('a model-less non-kernel implement job defaults to opus-56 (claude-opus-5-6)', () => {
     assert.equal(OPUS56_MODEL, 'opus-56')
-    assert.deepEqual(MODEL_MAP[OPUS56_MODEL], { alias: 'opus-56', expectedModel: 'claude-opus-5-6' })
+    assert.deepEqual(MODEL_MAP[OPUS56_MODEL], {
+      alias: 'opus-56',
+      expectedModel: 'claude-opus-5-6',
+    })
     assert.ok(isClaudeDispatchModel(OPUS56_MODEL))
     assert.deepEqual(modelOf(single()), [OPUS56_MODEL])
     assert.deepEqual(modelOf(single('--mode', 'implement')), [OPUS56_MODEL])
     assert.deepEqual(modelOf(['--dag', dag({})]), [OPUS56_MODEL])
-    assert.equal(normalizeJob({ stream: 's', promptFile: PROMPT }, { baseDir: dir, where: 'job' }).model, OPUS56_MODEL)
+    assert.equal(
+      normalizeJob({ stream: 's', promptFile: PROMPT }, { baseDir: dir, where: 'job' }).model,
+      OPUS56_MODEL,
+    )
   })
 
   test('explicit opus, kernel / R3-05 lanes and read-only modes stay on opus (claude-opus-5-5)', () => {
     assert.equal(MODEL_MAP.opus.expectedModel, 'claude-opus-5-5')
     assert.deepEqual(modelOf(single('--model', 'opus')), ['opus'])
     assert.deepEqual(modelOf(['--dag', dag({ model: 'opus' })]), ['opus'])
-    for (const mode of ['research', 'review']) assert.deepEqual(modelOf(single('--mode', mode)), ['opus'])
+    for (const mode of ['research', 'review'])
+      assert.deepEqual(modelOf(single('--mode', mode)), ['opus'])
     // CLI-wide kernel lane flags (single job and DAG alike) keep a model-less job on opus.
-    for (const flags of [['--allow-kernel'], ['--kernel-review'], ['--sync-kernel-review', '--sync-kernel-review-reason', REASON]]) {
+    for (const flags of [
+      ['--allow-kernel'],
+      ['--kernel-review'],
+      ['--sync-kernel-review', '--sync-kernel-review-reason', REASON],
+    ]) {
       assert.deepEqual(modelOf(single(...flags)), ['opus'], flags.join(' '))
       assert.deepEqual(modelOf(['--dag', dag({}), ...flags]), ['opus'], `--dag ${flags.join(' ')}`)
     }
-    for (const lane of [{ allowKernel: true }, { kernelReview: true }, { syncKernelReview: true, syncKernelReviewReason: REASON }])
+    for (const lane of [
+      { allowKernel: true },
+      { kernelReview: true },
+      { syncKernelReview: true, syncKernelReviewReason: REASON },
+    ])
       assert.deepEqual(modelOf(['--dag', dag(lane)]), ['opus'], JSON.stringify(lane))
   })
 })
@@ -109,7 +127,10 @@ describe('OPUS56_LANE_REFUSED', () => {
     const m = { model: OPUS56_MODEL }
     laneRefused(() => parse(['--dag', dag({ ...m, allowKernel: true })]), /allowKernel/)
     laneRefused(() => parse(['--dag', dag({ ...m, kernelReview: true })]), /kernelReview/)
-    laneRefused(() => parse(['--dag', dag({ ...m, syncKernelReview: true, syncKernelReviewReason: REASON })]), /syncKernelReview/)
+    laneRefused(
+      () => parse(['--dag', dag({ ...m, syncKernelReview: true, syncKernelReviewReason: REASON })]),
+      /syncKernelReview/,
+    )
     laneRefused(() => parse(['--dag', dag({ ...m, mode: 'review' })]), /mode=review/)
     laneRefused(() => parse(['--dag', dag(m), '--allow-kernel']), /allowKernel/)
     // Clean twins: opus-56 on a non-kernel implement / research job is admitted.
@@ -126,13 +147,21 @@ describe('OPUS56_LANE_REFUSED', () => {
       run(single('--model', OPUS56_MODEL, '--allow-kernel', '--dry-run')),
     ])
     const planOf = (stdout: string) =>
-      (JSON.parse(stdout) as { jobs: { model: string; expectedModel: string }[] }).jobs.map(j => [j.model, j.expectedModel])
+      (JSON.parse(stdout) as { jobs: { model: string; expectedModel: string }[] }).jobs.map(j => [
+        j.model,
+        j.expectedModel,
+      ])
     assert.equal(byDefault.status, 0, byDefault.stderr)
     assert.deepEqual(planOf(byDefault.stdout), [[OPUS56_MODEL, 'claude-opus-5-6']])
     assert.equal(explicit.status, 0, explicit.stderr)
     assert.deepEqual(planOf(explicit.stdout), [['opus', 'claude-opus-5-5']])
     assert.equal(kernel.status, 2, kernel.stderr)
-    assert.match(kernel.stderr, new RegExp(`\\[kovo-dispatch\\] error: ${OPUS56_LANE_REFUSED}: job p56 runs --model opus-56 .*allowKernel`))
+    assert.match(
+      kernel.stderr,
+      new RegExp(
+        `\\[kovo-dispatch\\] error: ${OPUS56_LANE_REFUSED}: job p56 runs --model opus-56 .*allowKernel`,
+      ),
+    )
   })
 
   test('--append: the appender and the runner pickup refuse opus-56 on a kernel / review lane', async t => {
@@ -140,20 +169,45 @@ describe('OPUS56_LANE_REFUSED', () => {
     const runId = 'run-opus56'
     mkdirSync(join(stateDir, 'dag-runs', runId, 'inbox'), { recursive: true })
     const meta = {
-      version: 1, runId, pid: process.pid, startTs: Date.now(), repo: mainRepo, ownerRoom: null,
-      baseRef: '0123456789abcdef0123456789abcdef01234567', waveTitle: '', appendDeadlineTs: Date.now() + 3_600_000,
-      closed: false, closedTs: null, nodes: [],
+      version: 1,
+      runId,
+      pid: process.pid,
+      startTs: Date.now(),
+      repo: mainRepo,
+      ownerRoom: null,
+      baseRef: '0123456789abcdef0123456789abcdef01234567',
+      waveTitle: '',
+      appendDeadlineTs: Date.now() + 3_600_000,
+      closed: false,
+      closedTs: null,
+      nodes: [],
     }
     writeFileSync(join(stateDir, 'dag-runs', runId, 'meta.json'), JSON.stringify(meta))
-    const append = (...args: string[]) => runKovoDispatchCli(['--append', runId, ...args, '--dry-run'], { cwd: REPO, env })
+    const append = (...args: string[]) =>
+      runKovoDispatchCli(['--append', runId, ...args, '--dry-run'], { cwd: REPO, env })
     const m = { model: OPUS56_MODEL, mode: 'implement' }
     const cases: [string[], RegExp][] = [
-      [single('--model', OPUS56_MODEL, '--sync-kernel-review', '--sync-kernel-review-reason', REASON), /syncKernelReview/],
+      [
+        single(
+          '--model',
+          OPUS56_MODEL,
+          '--sync-kernel-review',
+          '--sync-kernel-review-reason',
+          REASON,
+        ),
+        /syncKernelReview/,
+      ],
       [single('--model', OPUS56_MODEL, '--mode', 'review'), /mode=review/],
       [['--dag', dag({ ...m, allowKernel: true })], /allowKernel/],
       [['--dag', dag({ ...m, kernelReview: true })], /kernelReview/],
     ]
-    const realArgs = [DISPATCH, '--append', runId, ...single('--model', OPUS56_MODEL, '--mode', 'review'), '--dry-run']
+    const realArgs = [
+      DISPATCH,
+      '--append',
+      runId,
+      ...single('--model', OPUS56_MODEL, '--mode', 'review'),
+      '--dry-run',
+    ]
     const [real, ok, ...refusals] = await Promise.all([
       spawnAsync(t, process.execPath, realArgs, { cwd: REPO, env, signal: t.signal }),
       append(...single('--model', OPUS56_MODEL)), // clean twin: non-kernel implement
@@ -162,7 +216,10 @@ describe('OPUS56_LANE_REFUSED', () => {
     cases.forEach(([args, lane], i) => {
       const r = refusals[i]
       assert.equal(r.code, 2, `${args.join(' ')}: ${r.stderr}`)
-      assert.match(r.stderr, new RegExp(`^\\[kovo-dispatch\\] error: ${OPUS56_LANE_REFUSED}: .*${lane.source}`))
+      assert.match(
+        r.stderr,
+        new RegExp(`^\\[kovo-dispatch\\] error: ${OPUS56_LANE_REFUSED}: .*${lane.source}`),
+      )
     })
     assert.equal(real.status, 2, real.stderr)
     assert.match(real.stderr, new RegExp(`${OPUS56_LANE_REFUSED}: .*mode=review`))
@@ -171,20 +228,46 @@ describe('OPUS56_LANE_REFUSED', () => {
     // Runner pickup: an appended node inherits the launch's CLI-wide --allow-kernel, so opus-56 is refused there.
     const lines: string[] = []
     const run = openDagRun({
-      env, repo: mainRepo, baseRef: meta.baseRef, waveTitle: '', appendWindowSec: 3600, normalizeJob,
+      env,
+      repo: mainRepo,
+      baseRef: meta.baseRef,
+      waveTitle: '',
+      appendWindowSec: 3600,
+      normalizeJob,
       cliKernelLane: { ...NO_CLI_KERNEL_LANE, allowKernel: true },
-      UsageError: KovoDispatchUsageError, say: line => void lines.push(line), signoffs: { admit: () => {} },
+      UsageError: KovoDispatchUsageError,
+      say: line => void lines.push(line),
+      signoffs: { admit: () => {} },
       pollMs: 3_600_000,
     })
     try {
       const nodes: unknown[] = []
-      run.start({ nodes, started: new Set(), results: new Map(), pump: () => {}, isAborted: () => false } as never)
+      run.start({
+        nodes,
+        started: new Set(),
+        results: new Map(),
+        pump: () => {},
+        isAborted: () => false,
+      } as never)
       const entries = [{ id: 'p56-raw', stream: 'p56-raw', promptFile: PROMPT, ...m }]
-      const record = { version: 1, runId: run.runId, appendedTs: Date.now(), baseDir: dir, autoChain: true, allowDeepDagReason: null, entries }
+      const record = {
+        version: 1,
+        runId: run.runId,
+        appendedTs: Date.now(),
+        baseDir: dir,
+        autoChain: true,
+        allowDeepDagReason: null,
+        entries,
+      }
       writeFileSync(join(run.dir, 'inbox', 'raw.json'), JSON.stringify(record))
       assert.equal(run.settle(), false) // nothing admitted
       assert.equal(nodes.length, 0)
-      assert.match(lines.join('\n'), new RegExp(`DAG_APPEND_REJECTED run_id=\\S+ file=raw\\.json reason="${OPUS56_LANE_REFUSED}: job p56-raw .*allowKernel`))
+      assert.match(
+        lines.join('\n'),
+        new RegExp(
+          `DAG_APPEND_REJECTED run_id=\\S+ file=raw\\.json reason="${OPUS56_LANE_REFUSED}: job p56-raw .*allowKernel`,
+        ),
+      )
     } finally {
       run.close()
     }
@@ -202,13 +285,22 @@ describe('opus-56 escalation', () => {
       const trigger = classifyEscalationTrigger(handoff, { handoffVerdict: () => verdict, logText })
       assert.equal(trigger.kind, 'fall-forward')
       if (trigger.kind !== 'fall-forward') continue
-      assert.equal(nextEscalationModel(OPUS56_MODEL, trigger.reason, { mode: 'implement', cyberReady: ready }), 'opus')
+      assert.equal(
+        nextEscalationModel(OPUS56_MODEL, trigger.reason, { mode: 'implement', cyberReady: ready }),
+        'opus',
+      )
     }
     const quota = { stream: 'p56', model: OPUS56_MODEL, exit: 3, detail: 'quota-gated:red' }
     const gated = classifyEscalationTrigger(quota, { handoffVerdict: () => 'none', logText })
     assert.deepEqual(gated, { kind: 'fall-forward', reason: 'quota-gated' })
-    assert.equal(nextEscalationModel(OPUS56_MODEL, 'quota-gated', { mode: 'implement', cyberReady: ready }), 'opus')
+    assert.equal(
+      nextEscalationModel(OPUS56_MODEL, 'quota-gated', { mode: 'implement', cyberReady: ready }),
+      'opus',
+    )
     // opus keeps its own Tier-1.5 hop and ladder rung.
-    assert.equal(nextEscalationModel('opus', 'genuine-safety-stop', { mode: 'implement', cyberReady: ready }), 'opus-cyber')
+    assert.equal(
+      nextEscalationModel('opus', 'genuine-safety-stop', { mode: 'implement', cyberReady: ready }),
+      'opus-cyber',
+    )
   })
 })
