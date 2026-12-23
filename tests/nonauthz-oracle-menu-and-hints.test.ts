@@ -74,6 +74,7 @@ function roundState(exchanges: unknown[], canaries: unknown[] = []): RoundState 
     oobMints: [],
     seq: 100,
     notes: new Map(),
+    proveCalls: [],
   } as unknown as RoundState
 }
 

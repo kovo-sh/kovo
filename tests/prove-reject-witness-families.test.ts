@@ -110,6 +110,7 @@ function roundState(
     oobMints: [],
     seq: 100,
     notes: new Map(),
+    proveCalls: [],
     bindings: newProveRoundBindings(opts.cliArgs ?? {}),
   } as unknown as RoundState
 }

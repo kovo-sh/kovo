@@ -149,7 +149,7 @@ const TWINS_RACE_FIX =
 
 const FRESH_STATE_FIX =
   `${TWINS_RACE_FIX}; setup's last request is each twin's fresh state (a fresh kovo.mint('mutationCanary') handle, or a ` +
-  '2xx JSON response serving ONE value every arm of the twin sends)'
+  '2xx JSON response that serves ONE value every arm of the twin sends)'
 
 /** Twin custody: each burst's bracketing readbacks and the fresh state its own setup minted (handle or adopt). */
 export function shapeSerialTwinRace(

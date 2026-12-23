@@ -78,9 +78,10 @@ export function twinProveOptionsOf(opts: Readonly<Record<string, unknown>>): Twi
   const kind = opts['twins']
   if (!isProveTwinKind(kind)) throw misuse(`twins must be one of ${PROVE_TWIN_KINDS.join(', ')}`)
   const observe = thunkOf(opts, 'observe')
-  const [setup, probe, control, prerequisite] = ['setup', 'probe', 'control', 'prerequisite'].map(
-    k => thunkOf(opts, k),
-  )
+  const setup = thunkOf(opts, 'setup')
+  const probe = thunkOf(opts, 'probe')
+  const control = thunkOf(opts, 'control')
+  const prerequisite = thunkOf(opts, 'prerequisite')
   if (observe !== null && (opts['before'] !== undefined || opts['after'] !== undefined))
     throw misuse('observe and before / after both mark the owner readbacks: pass one of them')
   const before = observe ?? thunkOf(opts, 'before')
