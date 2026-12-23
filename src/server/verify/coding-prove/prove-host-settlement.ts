@@ -43,6 +43,7 @@ import { resolveOracleRoute, settlementOracleName } from './prove-oracle-routing
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import { sealedRoundFactsOf } from './prove-sealed-round-facts.ts'
 import { burstReleasesOf } from './prove-burst.ts'
+import { isHttp2xx } from './prove-request-targets.ts'
 import { recordedProbeModeOf } from './prove-universal-intent.ts'
 import {
   armRouteSettlements,
@@ -147,13 +148,15 @@ export async function settleRound(
  * The claim mode a universal candidate settles under: its route's default, except where its route row declares a mode for
  * exactly the operation of the round's ONE probe. A `cross_tenant_write` whose probe is an HTTP `DELETE` settles as the
  * `delete` its pre-probe arms were sent for (`prove-universal-intent.ts`); a `missing_authentication` probe that reads
- * settles as its `read` claim (its default judges only a state-creating request).
+ * settles as its `read` claim (its default judges only a state-creating request). A refused read disclosed nothing to
+ * claim, so it keeps the default, whose reject names the denial (`probe_denied`) instead of asking for a canary.
  */
 function candidateModeOf(state: RoundState, oracle: string): string | undefined {
   const route = resolveOracleRoute(oracle)
   const [probe, ...more] = state.exchanges.filter(e => e.roleTag === 'probe')
   if (probe === undefined || more.length > 0) return route?.defaultMode
   const probed = recordedProbeModeOf(probe)
+  if (probed === 'read' && !isHttp2xx(probe.status)) return route?.defaultMode
   const declared = probed !== 'write' && route?.spec.modes.some(m => m.mode === probed)
   return declared ? probed : route?.defaultMode
 }
