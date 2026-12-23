@@ -34,6 +34,8 @@ export interface RuntimeSandboxExecRequest {
   readonly cwd?: string
   readonly env?: Readonly<Record<string, string>>
   readonly timeoutMs?: number
+  /** Host-served time not billed to `timeoutMs`, at most (a workspace shell whose command relays host builtins). */
+  readonly hostWaitMs?: number
 }
 
 export interface RuntimeSandboxExecResult {

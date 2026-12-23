@@ -84,7 +84,7 @@ describe('withWorkerIdentity: one caller rides Round 0 and Rounds 1-2', () => {
         },
       },
     } as unknown as MinimalSwarmRuntime
-    const w = withWorkerIdentity(rt, 'w1', new AbortController().signal, {
+    const w = withWorkerIdentity(rt, 'w1', new AbortController().signal, new AbortController().signal, {
       refusedWrite: () => {},
     })
     await w.broker.send('a-user', { method: 'GET', url: 'http://127.0.0.1:9/' })

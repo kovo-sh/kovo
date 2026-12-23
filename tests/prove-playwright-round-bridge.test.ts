@@ -689,6 +689,7 @@ describe('round jar key: a round page and kovo.http ride ONE broker jar on every
       kind: 'swarm_worker',
       workerId: 'w3',
       signal: new AbortController().signal,
+      sessionEnd: new AbortController().signal,
       refusedWrites: { refusedWrite: () => {} },
     } as const,
   ]) {

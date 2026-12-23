@@ -58,6 +58,7 @@ const worker = (workerId: string): RuntimeRoundCaller => ({
   kind: 'swarm_worker',
   workerId,
   signal: LIVE,
+  sessionEnd: new AbortController().signal,
   refusedWrites: NO_REFUSED_WRITES,
 })
 
@@ -162,8 +163,8 @@ describe('C93 M1 per-worker assignment identity', () => {
       },
     })
     const [a, b] = [
-      withWorkerIdentity(rt, 'w-1', LIVE, NO_REFUSED_WRITES),
-      withWorkerIdentity(rt, 'w-2', LIVE, NO_REFUSED_WRITES),
+      withWorkerIdentity(rt, 'w-1', LIVE, LIVE, NO_REFUSED_WRITES),
+      withWorkerIdentity(rt, 'w-2', LIVE, LIVE, NO_REFUSED_WRITES),
     ]
     await Promise.all([
       a.broker.send('anonymous', { method: 'GET', url: `${ORIGIN}/` }),

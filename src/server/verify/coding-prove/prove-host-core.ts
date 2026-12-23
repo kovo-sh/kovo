@@ -36,6 +36,7 @@ import {
   type PersonaSendPlane,
 } from './prove-host-persona-sessions.ts'
 import type { RoundState } from './prove-round-state.ts'
+import { WarmExploreForks } from './prove-explore-fork-warm.ts'
 import { openDisposableRunPool, type DisposableRunPool } from './prove-disposable-pool.ts'
 import type {
   CodingProveRejection,
@@ -265,6 +266,8 @@ export interface ProveHostCore {
   readonly dbSnapshots: ProveDbSnapshotPort
   readonly planeCaptures: ProvePlaneCapturePort
   readonly forkUniverse: ProveForkUniversePort
+  /** Each swarm worker's idle explore fork (bounded by live workers, emptied at run close). */
+  readonly warmExploreForks: WarmExploreForks
   /** Live round sentinel-lock holds: round session -> pending release (dropped at round end, bounded by live rounds). */
   readonly fsSentinelHolds: Map<string, Promise<() => void>>
   /** The process host oracle `verifyFinding` custody verifies against (never a private, unverifiable instance). */
@@ -343,6 +346,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     dbSnapshots: opts.dbSnapshots,
     planeCaptures: opts.planeCaptures,
     forkUniverse: opts.forkUniverse,
+    warmExploreForks: new WarmExploreForks(opts.onCounter),
     fsSentinelHolds: new Map(),
     mintOracle: defaultHostMintedOracle,
     attestedCredentials: new Map(),

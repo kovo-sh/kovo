@@ -334,7 +334,7 @@ describe('M3: worker identity across Rounds 0-2 on the real seam send', () => {
         },
       },
     } as unknown as MinimalSwarmRuntime
-    const worker = withWorkerIdentity(rt, 'w1', new AbortController().signal, {
+    const worker = withWorkerIdentity(rt, 'w1', new AbortController().signal, new AbortController().signal, {
       refusedWrite: () => {},
     })
     await worker.kernel.runExploreScript!({} as KernelExploreInput)

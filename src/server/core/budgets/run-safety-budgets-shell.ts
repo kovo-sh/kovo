@@ -22,6 +22,12 @@ export const MAX_SHELL_SPILL_BYTES = 64 * 1024 * 1024
 export const DEFAULT_SHELL_TIMEOUT_MS = 60_000
 export const MIN_SHELL_TIMEOUT_MS = 1_000
 export const MAX_SHELL_TIMEOUT_MS = 120_000
+/**
+ * Longest host-served wait one shell call may carry unbilled. Not a budget: the run deadline and abort signal bound the
+ * wait, and this only keeps the RPC timer (timeout + wait + grace) inside Node's signed 32-bit `setTimeout` range.
+ */
+// kovo-cap: physical:NODE_TIMER_MAX_DELAY
+export const MAX_SHELL_HOST_WAIT_MS = 2 ** 31 - 1 - 600_000
 /** Command text ceiling (fails closed with an error; never sliced). */
 export const MAX_SHELL_COMMAND_BYTES = 256 * 1024
 /** Per-env-override value ceiling (fails closed with an error). */

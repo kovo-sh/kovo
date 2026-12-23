@@ -569,6 +569,7 @@ export class CodingProveHost {
     try {
       const listed = withExploreAutoMatrixRows(this.core, opened, await out, this.exploreReplay)
       if (opened === undefined) return listed
+      opened.fork.exploreUse.settledClean = listed.ok && !listed.cleanupWarnings?.length
       const rows = autoRefusedThenDoneOfRound(this.core, opened, this.autoRefusedThenDoneFiled)
       // The round's `kovo.diff` reading: the worker promotes a `promote` into its own `--prove` (never settled here).
       const round = { ok: listed.ok, cleanupWarnings: listed.cleanupWarnings?.length ?? 0 }
@@ -577,10 +578,15 @@ export class CodingProveHost {
     } finally {
       if (opened !== undefined) {
         this.core.wire.endSession(opened.session)
-        // DJBLH S1: the round drained (cleanups included): dispose its auto-forked explore universe.
+        // DJBLH S1: the round drained (cleanups included): give up its explore fork (kept warm only if read-only).
         await releaseExploreFork(opened, this.core)
       }
     }
+  }
+
+  /** Run close, after every round settled: dispose each worker's idle explore fork. */
+  closeExploreForks(): Promise<void> {
+    return this.core.warmExploreForks.close()
   }
 
   /**

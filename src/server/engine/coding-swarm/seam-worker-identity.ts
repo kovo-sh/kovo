@@ -87,19 +87,22 @@ export function roundCancelOf(
 
 /**
  * One pool worker's runtime view: identical ports, every send / round it starts stamped with its caller, whose
- * `signal` is the child's composed `AbortSignal.any([runSignal, childController.signal])` and whose `refusedWrites`
+ * `signal` is the child's composed `AbortSignal.any([runSignal, childController.signal])`, whose `sessionEnd` aborts
+ * once its session ended (however it ended) and whose `refusedWrites`
  * records each shared-explore write refusal as an open board obligation.
  */
 export function withWorkerIdentity(
   rt: MinimalSwarmRuntime,
   workerId: string,
   signal: AbortSignal,
+  sessionEnd: AbortSignal,
   refusedWrites: RefusedWriteSink,
 ): MinimalSwarmRuntime {
   const caller: RuntimeRoundCaller = Object.freeze({
     kind: 'swarm_worker',
     workerId,
     signal,
+    sessionEnd,
     refusedWrites,
   })
   return stampCaller(rt, caller)

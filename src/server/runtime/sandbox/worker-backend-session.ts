@@ -643,7 +643,7 @@ class WorkerSessionChannel {
         const res = await request(
           { op: 'shell_exec', ...parsed, timeoutMs, maxInlineBytes },
           opSignal,
-          timeoutMs + SHELL_EXEC_RPC_GRACE_MS,
+          timeoutMs + (parsed.hostWait?.maxMs ?? 0) + SHELL_EXEC_RPC_GRACE_MS,
         )
         return shellExecResultSchema.parse(res.result)
       },
