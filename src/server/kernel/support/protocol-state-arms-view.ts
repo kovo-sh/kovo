@@ -78,9 +78,7 @@ export function isStructuredFailure(json: unknown): boolean {
 const isFailureMember = (k: string, v: unknown): boolean => isStructuredFailure({ [k]: v })
 /** A structured (object / array) value holding a non-null child: it served something (`{}`, `[]`, all-null do not). */
 const servesStructure = (v: unknown): boolean =>
-  typeof v === 'object' &&
-  v !== null &&
-  Object.values(v).some(c => c !== null && c !== undefined)
+  typeof v === 'object' && v !== null && Object.values(v).some(c => c !== null && c !== undefined)
 /**
  * c60-ebbb1d7765: a whole-`2xx` structured failure that still served data beside it, a mixed / partial batch: a batch
  * array holding a non-failure item (a succeeded tRPC / JSON-RPC / REST item) or an item serving data beside its own
@@ -93,7 +91,10 @@ export function failureServesPartialData(json: unknown): boolean {
   if (!isStructuredFailure(json)) return false
   if (Array.isArray(json))
     return json.some(
-      it => it !== null && it !== undefined && (!isStructuredFailure(it) || failureServesPartialData(it)),
+      it =>
+        it !== null &&
+        it !== undefined &&
+        (!isStructuredFailure(it) || failureServesPartialData(it)),
     )
   return Object.entries(json as Obj).some(([k, v]) => !isFailureMember(k, v) && servesStructure(v))
 }
