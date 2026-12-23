@@ -279,7 +279,12 @@ describe('Turn-0 floor bootstrap: auto-matrix receipts reach confirmations under
       const stopped: ExploreScriptOutcome = {
         ...SETTLED,
         ok: false,
-        error: { name: 'Error', message: 'origin no longer sendable', errorClass: 'http_error', reasonCode },
+        error: {
+          name: 'Error',
+          message: 'origin no longer sendable',
+          errorClass: 'http_error',
+          reasonCode,
+        },
       }
       const rt = {
         kernel: {
