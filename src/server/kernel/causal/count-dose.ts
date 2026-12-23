@@ -6,8 +6,9 @@
  * exactly `N`. With a fixed or model-chosen `N` (CT7), a counter that churns by itself, or a model that read the counter
  * first and picked the dose to match, credits a coincidence. So the dose magnitude must be host-randomized:
  *  - `host_randomized`: the host drew `dose` from the integer support `[lo, hi]` before the dose window. The draw
- *    contributes `log2(hi - lo + 1)` bits to the caller's entropy ledger; a single-point support (`lo === hi`) is not a
- *    draw and never discharges. The kernel reads no clock and no randomness: it judges the recorded draw only.
+ *    contributes `log2(hi - lo + 1)` bits to the caller's entropy ledger; a support narrower than `hi - lo >= 2` (a
+ *    single point, or a 1-bit `lo=1, hi=2` coin a churning counter matches half the time) never discharges. The
+ *    kernel reads no clock and no randomness: it judges the recorded draw only.
  *  - `model_chosen`: a `Claimed` magnitude. It is value-less and never discharges.
  * On the sealed view, `count` places exactly `dose` distinct dose members strictly inside `baseline` -> `readback`,
  * `same` binds the readback to the baseline read, both bodies are `whole`, and `Quiet` keeps every other
@@ -20,7 +21,7 @@ import { all, evaluateObligationTree, need, quiet } from '../primitives/obligati
 import type { CodesOf, ObligationUnsat } from '../primitives/obligation-types.ts'
 import type { CustodyArm, FactEvidenceProjection } from '../support/typed-outcome.ts'
 
-/** How the dose magnitude was chosen: only a host draw with a non-degenerate support credits. */
+/** How the dose magnitude was chosen: only a host draw with a support at least 3 wide credits. */
 export type DoseMagnitude =
   | {
       readonly kind: 'host_randomized'
@@ -110,12 +111,12 @@ function counterAt(
   return typeof node === 'number' && Number.isSafeInteger(node) ? node : null
 }
 
-/** Entropy bits of a host draw (`null`: not a valid non-degenerate integer support containing the dose). */
+/** Entropy bits of a host draw (`null`: not a valid integer support, at least 3 wide, containing the dose). */
 function drawEntropyBits(
   m: Extract<DoseMagnitude, { readonly kind: 'host_randomized' }>,
 ): number | null {
   const ints = [m.dose, m.lo, m.hi].every(Number.isSafeInteger)
-  if (!ints || m.lo < 1 || m.lo > m.dose || m.dose > m.hi || m.hi === m.lo) return null
+  if (!ints || m.lo < 1 || m.lo > m.dose || m.dose > m.hi || m.hi - m.lo < 2) return null
   return Math.log2(m.hi - m.lo + 1)
 }
 
