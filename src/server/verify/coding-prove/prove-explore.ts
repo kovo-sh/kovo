@@ -46,6 +46,7 @@ import { formatProveValue } from './prove-console.ts'
 import { stripRoundScriptTypes } from './prove-round-source.ts'
 import { scrubbedCustodyBytes, writeRoundHarArtifact } from './prove-devtools-har.ts'
 import { bodyDigestOf } from './prove-http-body.ts'
+import { exploreWirePathOf } from './prove-explore-path.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import {
   closeAndDrainScope,
@@ -431,7 +432,7 @@ export function summarizeExploreExchange(
     exchangeId: ex.exchangeId,
     persona: ex.actorPersona,
     method: ex.method,
-    path: ex.pathAndQuery,
+    path: exploreWirePathOf(ex.pathAndQuery, x.text),
     status: ex.status,
     bytes: Buffer.byteLength(ex.responseBody, 'utf8'),
     preview:

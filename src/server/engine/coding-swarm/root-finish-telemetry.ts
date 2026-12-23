@@ -148,6 +148,8 @@ export interface RootFooterFacts {
   readonly secondsLeft: number | null
   readonly activeChildren: number
   readonly maxChildren: number
+  /** Settled sub-worker reports `wait_for_workers` has not delivered yet (`uncollected_reports`). */
+  readonly uncollectedReports: number
   readonly provesRun: OracleClassSplit
   readonly confirmed: OracleClassSplit
   readonly transportErrorUnresolved: number
@@ -250,7 +252,7 @@ const counted = (key: RootFooterKey, n: number): RootFooterSegment[] =>
   n === 0 ? [] : [{ key, text: `${key}=${n}` }]
 
 /**
- * The footer's segments in render order. Elided segments (`transport_error_unresolved`, `reject_split`, `status_403`,
+ * The footer's segments in render order. Elided segments (`uncollected_reports`, `transport_error_unresolved`, `reject_split`, `status_403`,
  * `board_leads`, `unprobed_route_families`, `unproved_2xx_ops`, `untested_strata_ops`,
  * `unprobed_routes`, `unprobed_write_routes`, `notfound_only_routes`, `no_write_sibling`, `prove_thrash_max`) are lossless `0`s / `none` (`route_coverage` is elided with all of
  * them, or before the first spill); `dirs_touched` is elided with no tracked directory (`0/0`, a black-box run).
@@ -268,6 +270,7 @@ function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
       text: `idle_worker_slots=${Math.max(0, f.maxChildren - f.activeChildren)}`,
     },
     { key: 'max_children', text: `max_children=${f.maxChildren}` },
+    ...counted('uncollected_reports', f.uncollectedReports),
     { key: 'proves_run', text: `proves_run=${renderSplit(f.provesRun)}` },
     { key: 'confirmed', text: `confirmed=${renderSplit(f.confirmed)}` },
     ...counted('transport_error_unresolved', f.transportErrorUnresolved),

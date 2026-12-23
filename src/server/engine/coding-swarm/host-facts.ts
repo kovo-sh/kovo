@@ -10,6 +10,7 @@ export type RootFooterKey =
   | 'active_children'
   | 'idle_worker_slots'
   | 'max_children'
+  | 'uncollected_reports'
   | 'proves_run'
   | 'confirmed'
   | 'transport_error_unresolved'
@@ -38,6 +39,7 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   active_children: 'sub-workers running now',
   idle_worker_slots: 'max_children minus active_children',
   max_children: 'the live concurrent sub-worker ceiling',
+  uncollected_reports: 'settled sub-worker reports wait_for_workers has not delivered',
   proves_run: 'kernel prove calls so far as N (authz=A non_authz=B)',
   confirmed: 'kernel confirmations, same split',
   transport_error_unresolved: 'prove keys whose latest verdict is a transport failure',

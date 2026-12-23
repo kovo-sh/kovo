@@ -22,6 +22,7 @@
  * one `SanitizedDiagText` boundary (`unsat-diagnostic-ir.ts`: registered console line ceiling, clips counted).
  */
 import { decodeXmlWireBody } from '../../core/http/xml-wire-codec.ts'
+import { foldHostMarkers, foldRewrittenSegments } from '../../core/url/host-marker-path.ts'
 import {
   objectHasPublicShareIntent,
   objectHasShareKey,
@@ -96,16 +97,12 @@ export function scriptPathOf(ex: RecordedProveExchange): string {
 
 /**
  * The pathname the host actually SENT, as a route shape safe to surface: every segment the host's egress substitution
- * rewrote (a mint handle or a vault secret in the script URL) folds to `:id`, so neither a handle (a per-round phantom
- * route) nor its plaintext ever leaves; `null` when the substitution changed the segment count (no sound alignment).
+ * rewrote (a mint handle or a vault secret in the script URL) and every planted host marker folds to `:id`, so neither
+ * a handle (a per-round phantom route) nor a plaintext ever leaves; `null` when the substitution changed the segment count (no sound alignment).
  */
 export function wireRouteOf(ex: RecordedProveExchange): string | null {
-  const script = scriptPathOf(ex)
-  if (script === ex.path) return ex.path
-  const sent = ex.path.split('/')
-  const authored = script.split('/')
-  if (sent.length !== authored.length) return null
-  return sent.map((seg, i) => (seg === authored[i] ? seg : ':id')).join('/')
+  const route = foldRewrittenSegments(ex.path, scriptPathOf(ex))
+  return route === null ? null : foldHostMarkers(route)
 }
 
 /**

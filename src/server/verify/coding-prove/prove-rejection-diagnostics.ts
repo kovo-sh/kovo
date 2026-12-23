@@ -15,6 +15,7 @@
  * Every hint line is clipped to the console line budget (`PROVE_SCRIPT_IO_BUDGETS.consoleLineBytes`, clips counted).
  */
 import type {
+  ProofDecisiveProbe,
   ProofScriptExpectedRoles,
   ProofScriptInput,
   ProofScriptLiteralIdLint,
@@ -39,6 +40,7 @@ import {
   type RoundExecutionResult,
   type RoundLedgerMintKind,
 } from './prove-round-state.ts'
+import { roundProbeAnchorOf } from './prove-round-probe.ts'
 import type { ProveScriptNote } from './prove-sandbox-api.ts'
 import {
   proveWireDiffOf,
@@ -139,6 +141,17 @@ export const rejectingOracleOf = (called: string, r: RejectedRoundResult): strin
 
 export const probeExchangeOf = (exchanges: readonly RecordedProveExchange[]) =>
   roundProbeOf(exchanges)
+
+/** The round's decisive probe as the rejected outcome carries it: its wire operation and how the host anchored it. */
+function decisiveProbeOf(exchanges: readonly RecordedProveExchange[]): ProofDecisiveProbe | null {
+  const probe = probeExchangeOf(exchanges)
+  if (probe === undefined) return null
+  return {
+    probeMethod: probe.method,
+    wireRoute: wireRouteOf(probe),
+    probeAnchor: roundProbeAnchorOf(exchanges).kind,
+  }
+}
 
 /** Structured rejection of one round: the `roundProbeOf` host exchange names the rejected operation. */
 export function roundRejection(
@@ -597,6 +610,7 @@ export function rejectedProofOutcome(ctx: RejectedProofRunContext): ProofScriptO
     oracle: input.oracle,
     round: ctx.round,
     ...(r.pathTemplate ? { pathTemplate: r.pathTemplate } : {}),
+    decisive: { probe: decisiveProbeOf(rejecting.exchanges) },
     ...(r.failedStage ? { failedStage: r.failedStage } : {}),
     reasonCode: r.reasonCode,
     ...(r.errorClass ? { errorClass: r.errorClass } : {}),
