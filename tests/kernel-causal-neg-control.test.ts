@@ -459,6 +459,39 @@ describe('policy_toggle_diff', () => {
     })
   })
 
+  test('FP R3-05: an enforced 403 outside the relaxed arm media type is an edge challenge, not the policy', () => {
+    const edge: Partial<Raw> = {
+      responseHeaders: { 'content-type': 'text/html' },
+      responseBody: '<!doctype html><title>Request blocked</title>',
+    }
+    const html = seal([
+      report(403, edge),
+      toggle(false),
+      report(200),
+      toggle(true),
+      report(403, edge),
+    ])
+    const w: PolicyToggleWitness = {
+      enforcedBefore: html.arms[0]!,
+      toggleOff: html.arms[1]!,
+      relaxed: html.arms[2]!,
+      toggleOn: html.arms[3]!,
+      enforcedAfter: html.arms[4]!,
+      otherWrites: [],
+      restore: { kind: 'closed' },
+    }
+    assert.deepEqual(verifyPolicyToggle(html.p, w), {
+      ok: false,
+      reject: { reason: 'edge_challenge_not_authz', arm: 'enforcedBefore' },
+    })
+    // A 403 that omits `content-type` never shows the policy's media type either.
+    const bare = toggleRound({ enforcedAfter: report(403, { responseHeaders: {} }) })
+    assert.deepEqual(verifyPolicyToggle(bare.s.p, bare.w), {
+      ok: false,
+      reject: { reason: 'edge_challenge_not_authz', arm: 'enforcedAfter' },
+    })
+  })
+
   test('FP: another host-recorded write inside the window is an intruder', () => {
     const { s, w } = toggleRound({ middle: [write('admin', ARCHIVE, 200)] })
     const r = verifyPolicyToggle(s.p, w)
