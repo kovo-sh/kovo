@@ -199,7 +199,10 @@ describe('code-graph-dx flash-dx-eval spec', () => {
       await failureClassOf('baseline', 'java-servlet-wrapper', bareMethod),
       'wrong_target',
     )
-    const qualified = reply(java.commands, { ...java.answer, symbol: 'app.web.ExportServlet#doGet' })
+    const qualified = reply(java.commands, {
+      ...java.answer,
+      symbol: 'app.web.ExportServlet#doGet',
+    })
     assert.equal(await failureClassOf('baseline', 'java-servlet-wrapper', qualified), null)
     assert.equal(
       await failureClassOf('baseline', 'java-servlet-wrapper', '```sh\nrg x\n```'),
