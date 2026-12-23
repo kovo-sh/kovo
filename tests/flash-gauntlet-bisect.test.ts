@@ -316,6 +316,21 @@ describe('flash-gauntlet-bisect', { concurrency: true }, () => {
     assert.ok(resumed.spend.spentUsd >= 0.2)
   })
 
+  test('a lost case is a regression even when another case is gained (case sets, not counts)', async () => {
+    const r = rig()
+    r.commit({ recalled: ['case-a'] })
+    await r.run()
+    const culprit = r.commit({ recalled: ['case-b'] })
+    const { report } = await r.run()
+    assert.equal(report.outcome.kind, 'culprit')
+    assert.equal(report.outcome.kind === 'culprit' ? report.outcome.sha : '', culprit)
+    assert.match(
+      report.outcome.kind === 'culprit' ? report.outcome.why : '',
+      /recall 1 -> 1 of 2 shared case\(s\); lost case-a/,
+    )
+    r.assertNoWorktrees()
+  })
+
   test('a crashed probe is inconclusive, never a verdict, and HEAD stays untested', async () => {
     const r = rig()
     r.commit(GOOD)
