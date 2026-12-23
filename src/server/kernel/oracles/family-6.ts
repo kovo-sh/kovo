@@ -49,7 +49,7 @@ import {
 import { accessReadImpactError, type DualTenantAbacInput } from './family-4.ts'
 import { credentialHeaderEntries, repeatsHeaderName } from '../support/request-credentials.ts'
 import {
-  type EconomicConservationInput,
+  type LegacyEquationConservationInput,
   F_ECON,
   economicOperands,
   type UnderpaidFulfillmentInput,
@@ -62,7 +62,7 @@ import {
   F_PIVOT,
 } from './family-5.ts'
 
-export function evaluateEconomicConservation(input: EconomicConservationInput): FamDec {
+export function evaluateLegacyEquationConservation(input: LegacyEquationConservationInput): FamDec {
   if (!input) return deny(F_ECON, 'missing_input')
   const sub = input.equation
   if (sub === 'quantity_conservation') {
@@ -446,7 +446,7 @@ export interface CrossSurfacePivotInput extends WithVerifier {
 export interface V8OracleInputMap {
   dual_tenant_abac: DualTenantAbacInput
   temporal_revocation: TemporalRevocationInput
-  economic_conservation: EconomicConservationInput
+  economic_conservation: LegacyEquationConservationInput
   cryptographic_scope_replay: CryptographicScopeReplayInput
   parser_cache_differential: ParserCacheDifferentialInput
   cross_surface_pivot: CrossSurfacePivotInput
@@ -455,7 +455,7 @@ const FAM_EVAL: Readonly<{ [K in V8OracleFamily]: (i: V8OracleInputMap[K]) => Fa
   Object.freeze({
     dual_tenant_abac: evaluateDualTenantAbac,
     temporal_revocation: evaluateTemporalRevocation,
-    economic_conservation: evaluateEconomicConservation,
+    economic_conservation: evaluateLegacyEquationConservation,
     cryptographic_scope_replay: evaluateCryptographicScopeReplay,
     parser_cache_differential: evaluateParserCacheDifferential,
     cross_surface_pivot: () => deny(F_PIVOT, 'cross_surface_pivot_requires_composite_dag'),

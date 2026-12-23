@@ -29,7 +29,7 @@ import {
   type WitnessedWireExchange,
 } from '../src/server/kernel/wire-leaves.ts'
 import {
-  evaluateEconomicConservation,
+  evaluateLegacyEquationConservation,
   type HostSignedRecord,
 } from '../src/server/v8-oracle-families.ts'
 import { hydrateV8OracleInput, type HydratableEntry } from '../src/server/v8-oracle-hydrate.ts'
@@ -285,7 +285,7 @@ function settle(finalSeats: number, tags: Readonly<Record<string, string>>, armT
   }
   const idx = { entriesById: new Map(armed.map(e => [e.exchangeId, e])) }
   const hydrated = hydrateV8OracleInput('economic_conservation', raw, idx, SIG)
-  return { hydrated, verdict: evaluateEconomicConservation(hydrated as never) }
+  return { hydrated, verdict: evaluateLegacyEquationConservation(hydrated as never) }
 }
 
 const SCRIPT_TAGS: Readonly<Record<string, string>> = {

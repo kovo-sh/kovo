@@ -400,11 +400,21 @@ function sanitizeScenario(
     before: sanitizeWireExchange(t.before, canaries),
     mutations: t.mutations.map(e => sanitizeWireExchange(e, canaries)),
     after: sanitizeWireExchange(t.after, canaries),
+    ...(t.afterConfirm === undefined
+      ? {}
+      : { afterConfirm: sanitizeWireExchange(t.afterConfirm, canaries) }),
   })
-  const { serialTwin, concurrentBurst } = c.input
+  const { serialTwin, concurrentBurst, transcript } = c.input
   return {
     ...c,
-    input: { ...c.input, serialTwin: twin(serialTwin), concurrentBurst: twin(concurrentBurst) },
+    input: {
+      ...c.input,
+      serialTwin: twin(serialTwin),
+      concurrentBurst: twin(concurrentBurst),
+      ...(transcript === undefined
+        ? {}
+        : { transcript: transcript.map(e => sanitizeWireExchange(e, canaries)) }),
+    },
   }
 }
 

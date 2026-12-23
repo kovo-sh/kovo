@@ -32,14 +32,18 @@ export interface KisConservationTwin {
   readonly before: KisWireExchange
   readonly mutations: readonly KisWireExchange[]
   readonly after: KisWireExchange
+  /** The twin's settled tail read (`EconomicConservationInput` Trap A1), when the live evaluation carried one. */
+  readonly afterConfirm?: KisWireExchange
 }
 /** The persisted `economic_conservation` kernel input (every twin arm a `KisWireExchange`). */
 export type KisConservationInput = Omit<
   EconomicConservationInput,
-  'serialTwin' | 'concurrentBurst'
+  'serialTwin' | 'concurrentBurst' | 'transcript'
 > & {
   readonly serialTwin: KisConservationTwin
   readonly concurrentBurst: KisConservationTwin & { readonly concurrency: number }
+  /** The host round transcript (Trap A2), when the live evaluation carried one. */
+  readonly transcript?: readonly KisWireExchange[]
 }
 /** The persisted kernel input of one scenario oracle family. */
 export type KisScenarioCapsule =
@@ -127,11 +131,17 @@ const conservationArms = (i: {
   readonly serialTwin: KisConservationTwin
   readonly concurrentBurst: KisConservationTwin
 }): KisWireExchange[] =>
-  [i.serialTwin, i.concurrentBurst].flatMap(t => [t.before, ...t.mutations, t.after])
+  [i.serialTwin, i.concurrentBurst].flatMap(t => [
+    t.before,
+    ...t.mutations,
+    t.after,
+    ...(t.afterConfirm === undefined ? [] : [t.afterConfirm]),
+  ])
 const captureTwin = (t: EconomicConservationInput['serialTwin']): KisConservationTwin => ({
   before: kisWireExchange(t.before),
   mutations: t.mutations.map(kisWireExchange),
   after: kisWireExchange(t.after),
+  ...(t.afterConfirm === undefined ? {} : { afterConfirm: kisWireExchange(t.afterConfirm) }),
 })
 
 /** The persisted capsule of one live evaluation (conservation witnesses as plain data). */
@@ -140,11 +150,16 @@ function capsuleOf(e: KisScenarioEvaluation): KisScenarioCapsule {
     case 'same_tenant_refused_then_done':
       return { family: e.family, input: e.input }
     case 'economic_conservation': {
-      const { serialTwin, concurrentBurst, ...rest } = e.input
+      const { serialTwin, concurrentBurst, transcript, ...rest } = e.input
       const burst = { ...captureTwin(concurrentBurst), concurrency: concurrentBurst.concurrency }
       return {
         family: e.family,
-        input: { ...rest, serialTwin: captureTwin(serialTwin), concurrentBurst: burst },
+        input: {
+          ...rest,
+          serialTwin: captureTwin(serialTwin),
+          concurrentBurst: burst,
+          ...(transcript === undefined ? {} : { transcript: transcript.map(kisWireExchange) }),
+        },
       }
     }
   }
@@ -221,7 +236,9 @@ function scenarioClaims(c: KisScenarioCapsule): {
       after: id(b.after),
       controls: [s.before, ...s.mutations, s.after].map(id),
       anonControls: [],
-      transcript: conservationArms(c.input).map(id),
+      transcript: [
+        ...new Set([...conservationArms(c.input), ...(c.input.transcript ?? [])].map(id)),
+      ],
     },
     personas: [...personas.values()],
   }
@@ -282,7 +299,8 @@ const isTwin = (t: unknown): boolean =>
   isWireArm(t.before) &&
   isWireArm(t.after) &&
   Array.isArray(t.mutations) &&
-  t.mutations.every(isWireArm)
+  t.mutations.every(isWireArm) &&
+  (t.afterConfirm === undefined || isWireArm(t.afterConfirm))
 
 /**
  * Parse gate of a persisted capsule's `scenario` field: a scenario-family oracle carries exactly its own well-formed
@@ -293,7 +311,12 @@ export function scenarioCapsuleParses(v: Readonly<Record<string, unknown>>): boo
   const c = v.scenario
   if (!isRec(c) || c.family !== v.oracle || !isRec(c.input)) return false
   const i = c.input
-  if (c.family === 'economic_conservation') return isTwin(i.serialTwin) && isTwin(i.concurrentBurst)
+  if (c.family === 'economic_conservation')
+    return (
+      isTwin(i.serialTwin) &&
+      isTwin(i.concurrentBurst) &&
+      (i.transcript === undefined || (Array.isArray(i.transcript) && i.transcript.every(isWireArm)))
+    )
   return (
     Array.isArray(i.transcript) &&
     i.transcript.every(isRec) &&
@@ -308,6 +331,7 @@ const resealTwin = (t: KisConservationTwin): EconomicConservationInput['serialTw
   before: resealWireExchange(t.before),
   mutations: t.mutations.map(resealWireExchange),
   after: resealWireExchange(t.after),
+  ...(t.afterConfirm === undefined ? {} : { afterConfirm: resealWireExchange(t.afterConfirm) }),
 })
 
 /** The captured native kernel request (conservation witnesses re-minted, every wire exchange re-sealed). */
@@ -317,11 +341,16 @@ export function hydrateScenarioRequest(s: KisScenarioSnapshotV1): KisScenarioReq
     case 'same_tenant_refused_then_done':
       return { family: c.family, input: c.input }
     case 'economic_conservation': {
-      const { serialTwin, concurrentBurst, ...rest } = c.input
+      const { serialTwin, concurrentBurst, transcript, ...rest } = c.input
       const burst = { ...resealTwin(concurrentBurst), concurrency: concurrentBurst.concurrency }
       return {
         family: c.family,
-        input: { ...rest, serialTwin: resealTwin(serialTwin), concurrentBurst: burst },
+        input: {
+          ...rest,
+          serialTwin: resealTwin(serialTwin),
+          concurrentBurst: burst,
+          ...(transcript === undefined ? {} : { transcript: transcript.map(resealWireExchange) }),
+        },
       }
     }
   }
