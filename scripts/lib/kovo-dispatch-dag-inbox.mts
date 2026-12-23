@@ -578,7 +578,11 @@ function admissionRefusal(
   const cyber = proactiveCyberRefusal(jobs, args.allowProactiveCyber)
   if (cyber) return cyber
   // An appended job carries its own kernel flags; the seat's research-only mode never runs a kernel lane anyway.
-  const seatCli = { allowProactiveCyber: args.allowProactiveCyber, allowKernel: false, kernelReview: false }
+  const seatCli = {
+    allowProactiveCyber: args.allowProactiveCyber,
+    allowKernel: false,
+    kernelReview: false,
+  }
   const seat = opusCyber56SeatRefusal(jobs, seatCli)
   if (seat) return seat
   for (const n of plan.nodes) {

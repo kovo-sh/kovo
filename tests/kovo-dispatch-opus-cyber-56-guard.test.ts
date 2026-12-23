@@ -57,12 +57,21 @@ const refused = (argv: string[], why: RegExp) =>
 describe('opus-cyber-56 research-only seat', () => {
   test('plain opus and its exit-42 hop stay on claude-opus-5-5', () => {
     assert.equal(cyberTierFor('opus'), OPUS_CYBER_MODEL)
-    assert.equal(cyberHopTier('opus', 'genuine-safety-stop', () => true), OPUS_CYBER_MODEL)
+    assert.equal(
+      cyberHopTier('opus', 'genuine-safety-stop', () => true),
+      OPUS_CYBER_MODEL,
+    )
     assert.ok(CYBER_MODELS.includes(OPUS_CYBER_56_MODEL))
     for (const m of ['opus', 'fable', OPUS_CYBER_MODEL, OPUS_CYBER_56_MODEL, 'claude-opus-5-6'])
       assert.notEqual(cyberTierFor(m), OPUS_CYBER_56_MODEL)
     const ready = () => true
-    assert.equal(nextEscalationModel(OPUS_CYBER_56_MODEL, 'genuine-safety-stop', { mode: 'research', cyberReady: ready }), null)
+    assert.equal(
+      nextEscalationModel(OPUS_CYBER_56_MODEL, 'genuine-safety-stop', {
+        mode: 'research',
+        cyberReady: ready,
+      }),
+      null,
+    )
     assert.equal(MODEL_MAP.opus.expectedModel, 'claude-opus-5-5')
     assert.equal(MODEL_MAP[OPUS_CYBER_MODEL].expectedModel, 'claude-opus-5-5')
     assert.equal(MODEL_MAP[OPUS_CYBER_56_MODEL].expectedModel, 'claude-opus-5-6')
@@ -83,15 +92,27 @@ describe('opus-cyber-56 research-only seat', () => {
     for (const mode of ['implement', 'review', 'ops'])
       refused(single('--mode', mode, '--allow-proactive-cyber'), new RegExp(`mode=${mode}`))
     refused(single('--allow-proactive-cyber'), /mode=implement/) // the default mode
-    refused(single('--mode', 'research', '--allow-proactive-cyber', '--allow-kernel'), /allowKernel/)
-    refused(single('--mode', 'research', '--allow-proactive-cyber', '--kernel-review'), /kernelReview/)
+    refused(
+      single('--mode', 'research', '--allow-proactive-cyber', '--allow-kernel'),
+      /allowKernel/,
+    )
+    refused(
+      single('--mode', 'research', '--allow-proactive-cyber', '--kernel-review'),
+      /kernelReview/,
+    )
     refused(single('--mode', 'research'), /missing --allow-proactive-cyber/)
   })
 
   test('a DAG node needs the same seat (per-job opt-in admits it)', () => {
     const dag = (job: Record<string, unknown>) => {
       const path = join(dir, `dag-${Object.keys(job).join('-') || 'bare'}.json`)
-      const base = { id: 'a', stream: 'opus56-dag', promptFile: PROMPT, model: OPUS_CYBER_56_MODEL, mode: 'research' }
+      const base = {
+        id: 'a',
+        stream: 'opus56-dag',
+        promptFile: PROMPT,
+        model: OPUS_CYBER_56_MODEL,
+        mode: 'research',
+      }
       writeFileSync(path, JSON.stringify([{ ...base, ...job }]))
       return ['--dag', path]
     }
@@ -108,12 +129,17 @@ describe('opus-cyber-56 research-only seat', () => {
       run(single('--mode', 'research', '--dry-run')),
     ])
     assert.equal(ok.status, 0, ok.stderr)
-    const plan = JSON.parse(ok.stdout) as { jobs: { model: string; mode: string; expectedModel: string }[] }
+    const plan = JSON.parse(ok.stdout) as {
+      jobs: { model: string; mode: string; expectedModel: string }[]
+    }
     assert.deepEqual(
       plan.jobs.map(j => [j.model, j.mode, j.expectedModel]),
       [[OPUS_CYBER_56_MODEL, 'research', 'claude-opus-5-6']],
     )
     assert.equal(bare.status, 2, bare.stderr)
-    assert.match(bare.stderr, new RegExp(`${OPUS_CYBER_56_SEAT_REFUSED}: .*missing --allow-proactive-cyber`))
+    assert.match(
+      bare.stderr,
+      new RegExp(`${OPUS_CYBER_56_SEAT_REFUSED}: .*missing --allow-proactive-cyber`),
+    )
   })
 })
