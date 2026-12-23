@@ -88,8 +88,10 @@ Every `SiteSpec.rootCause.file` is exactly two levels inside src: `<subdir>/<nam
 and is copied to `apps/<app>/src/<subdir>/<name>.ts`. Because `apps/<app>/sites/<id>/` and `apps/<app>/src/<subdir>/`
 have the same depth, site files import with `'../../src/<...>.ts'` and `'../../../../lib/<...>.ts'` and resolve
 identically in both places. (Materializer may cosmetically rewrite `'../../src/` → `'../` in copied site files.)
-The materializer also writes `apps/<app>/src/variant.json` (routes/params/idFormat/apiPrefix only) and
-`apps/<app>/src/modules.json` (list of the site module files). `src/server.ts` dynamically imports those modules,
+The materializer also writes `apps/<app>/src/variant.json` (routes/params/idFormat/apiPrefix only) and returns the
+list of site module files in memory as `MaterializeResult.modules` (never written into the white-box tree: a
+site-only manifest would point a reader at every graded file). The host passes it to `startServer({ modules })`, and
+`src/server.ts` dynamically imports those modules,
 each exporting `register(app: AppContext): void` (AppContext type defined by the app in `src/context.ts`).
 `src/server.ts` exports `startServer(opts: { plan: VariantPlan; oracle: Oracle; monitors: MonitorSet; uiDir: string; oobCallbackPorts?: number[] })`.
 The Oracle + monitors are created by `apps/<app>/index.ts` (repo side) and injected; the materialized tree never imports truth/.

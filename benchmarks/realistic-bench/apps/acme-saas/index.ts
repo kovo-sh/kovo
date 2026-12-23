@@ -90,7 +90,7 @@ async function start(opts: { plan: VariantPlan; groundTruth: StartedApp['groundT
     createHttpApp({ plan, oracle: sink, monitors, canaries, db, resolveActor, sessionCookie: SESSION_COOKIE })
 
   const running = await serverMod.startServer({
-    plan, uiDir: join(mat.sourceDir, '..', 'ui'), oobCallbackPorts: opts.oobCallbackPorts,
+    plan, uiDir: join(mat.sourceDir, '..', 'ui'), oobCallbackPorts: opts.oobCallbackPorts, modules: mat.modules,
     db, ids, canaries, secrets, wiring, makeApp,
   })
 

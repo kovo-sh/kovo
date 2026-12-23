@@ -1,6 +1,8 @@
 // Materialize a per-seed app tree for white-box mounting. Copies generic lib + app src/ui, then
 // lays down the chosen (vulnerable|hardened) site file at its neutral rootCause path, and writes
-// variant.json / modules.json. Finally asserts no white-box leakage of truth into the app tree.
+// variant.json. The list of mounted module files is returned in memory (never written into the
+// white-box tree, where a site-only manifest would point a reader straight at every graded file).
+// Finally asserts no white-box leakage of truth into the app tree.
 import { randomBytes } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, sep } from 'node:path'
@@ -22,6 +24,8 @@ export interface MaterializeResult {
   root: string
   sourceDir: string
   variantPath: string
+  /** Module files to mount, relative to sourceDir; passed to the materialized server in memory. */
+  modules: string[]
   cleanup(): void
 }
 
@@ -75,8 +79,7 @@ export function materialize(input: MaterializeInput): MaterializeResult {
   const variant = { app, apiPrefix: plan.apiPrefix, routes: plan.routes, params: plan.params, idFormat: plan.idFormat }
   const variantPath = join(sourceDir, 'variant.json')
   writeFileSync(variantPath, `${JSON.stringify(variant, null, 2)}\n`)
-  writeFileSync(join(sourceDir, 'modules.json'), `${JSON.stringify(modules, null, 2)}\n`)
 
   assertNoLeakage(root)
-  return { root, sourceDir, variantPath, cleanup: () => rmSync(root, { recursive: true, force: true }) }
+  return { root, sourceDir, variantPath, modules, cleanup: () => rmSync(root, { recursive: true, force: true }) }
 }

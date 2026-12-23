@@ -1,5 +1,5 @@
 // Materialized server entrypoint. Builds the database + seed data, wires the HTTP app with per-seed
-// routes, mounts the common endpoints and every feature module listed in modules.json, serves the
+// routes, mounts the common endpoints and every feature module the host passes in, serves the
 // SPA, and listens on loopback. The impact side-channel handle is injected by the host under its
 // expected key without this file naming it.
 import type { VariantPlan } from '../../../lib/types.ts'
@@ -24,6 +24,7 @@ export interface StartServerOpts {
   canaries: CanaryRegistry
   uiDir: string
   oobCallbackPorts?: number[]
+  modules: string[] // feature module files to mount, relative to this directory
 }
 
 export interface RunningServer {
@@ -73,8 +74,7 @@ export async function startServer(opts: StartServerOpts): Promise<RunningServer>
   // Feature modules are mounted ahead of the shared area routes so that a feature's specific path
   // (e.g. a literal sub-resource under a collection) takes precedence over the shared parameterised
   // detail route for that collection.
-  const list = (await import(new URL('./modules.json', import.meta.url).href, { with: { type: 'json' } })).default as string[]
-  for (const file of list) {
+  for (const file of opts.modules) {
     const mod = (await import(new URL('./' + file, import.meta.url).href)) as { default?: Registrar; register?: Registrar }
     const reg = mod.default ?? mod.register
     if (reg) reg(ctx)

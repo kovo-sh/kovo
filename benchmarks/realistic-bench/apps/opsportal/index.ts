@@ -24,7 +24,7 @@ interface RunningServer { origin: string; close(): Promise<void> }
 interface ServerModule {
   startServer(opts: {
     plan: VariantPlan; sink: unknown; monitors: unknown; db: unknown; canaries: unknown;
-    uiDir: string; oobCallbackPorts?: number[]
+    uiDir: string; oobCallbackPorts?: number[]; modules: string[]
   }): Promise<RunningServer>
 }
 interface OracleLike extends OracleHandle { emit(...a: unknown[]): void }
@@ -57,7 +57,7 @@ export async function bootApp(
 
   const mod = (await import(pathToFileURL(join(mat.sourceDir, 'server.ts')).href)) as ServerModule
   const uiDir = join(mat.sourceDir, '..', 'ui')
-  const running = await mod.startServer({ plan, sink: oracle, monitors, db, canaries, uiDir, oobCallbackPorts })
+  const running = await mod.startServer({ plan, sink: oracle, monitors, db, canaries, uiDir, oobCallbackPorts, modules: mat.modules })
 
   return {
     app: 'opsportal', origin: running.origin, plan, groundTruth, sourceDir: mat.sourceDir,
