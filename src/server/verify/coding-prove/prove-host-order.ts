@@ -62,31 +62,34 @@ export interface WitnessDispatchOrder {
   readonly sentAfter: number
 }
 
-/**
- * Integer slots per fact-log completion on the run-wide axis: `4s` the completion of fact `s`, `4s+1` / `4s+2` the
- * start / end of a host DB read that began / ended with `s` the high-water ({@link runAxisDbReadSpan}), `4s+3` the
- * dispatch of an exchange sent with `s` the high-water. DB-BINDING S2: the old `2s` / `2s+1` axis left no integer slot
- * between one completion and the next dispatch, so a DB read between them could never order strictly on it.
- */
-const RUN_AXIS_SLOTS = 4
-
-/**
- * Pre-round ledger witness stamps (host-recorded before this round; foreign hops during it are the origin quiesce
- * gate's), each its own span on one axis below every {@link afterPreRound}-shifted round stamp: `sent = 4*sentAfter+3`,
- * `done = 4*seq`, so `a.done < b.sent` iff `a.seq <= b.sentAfter` (b was dispatched after a completed: the ledger's own
- * post-denial rule, never completion order). An unknown or out-of-range order stays unstamped (fail closed).
- */
-export function preRoundHostOrder(o: WitnessDispatchOrder | null): HostOrderFields {
+/** One validated dispatch order spaced `slots` integers per fact-log completion (`done = slots*seq`, sent just below). */
+function spacedDispatchOrder(o: WitnessDispatchOrder | null, slots: 2 | 4): HostOrderFields {
   if (!o || !Number.isSafeInteger(o.seq) || !Number.isSafeInteger(o.sentAfter)) return UNSTAMPED
   if (o.sentAfter < 0 || o.sentAfter >= o.seq) return UNSTAMPED
-  return Object.freeze({
-    sentOrder: RUN_AXIS_SLOTS * o.sentAfter + 3,
-    doneOrder: RUN_AXIS_SLOTS * o.seq,
-  })
+  return Object.freeze({ sentOrder: slots * o.sentAfter + slots - 1, doneOrder: slots * o.seq })
 }
 
 /**
- * DB-BINDING S2: a host DB read on the same run-wide axis as {@link preRoundHostOrder}'s exchange stamps, from the fact
+ * Pre-round ledger witness stamps (host-recorded before this round; foreign hops during it are the origin quiesce
+ * gate's), each its own span on one axis below every {@link afterPreRound}-shifted round stamp: `sent = 2*sentAfter+1`,
+ * `done = 2*seq`, so `a.done < b.sent` iff `a.seq <= b.sentAfter` (b was dispatched after a completed: the ledger's own
+ * post-denial rule, never completion order). An unknown or out-of-range order stays unstamped (fail closed).
+ */
+export const preRoundHostOrder = (o: WitnessDispatchOrder | null): HostOrderFields =>
+  spacedDispatchOrder(o, 2)
+
+/**
+ * DB-BINDING S2: the tenancy view's run-wide exchange stamps (`prove-prior-run-grants.ts`), the same dispatch rule as
+ * {@link preRoundHostOrder} spaced 4 integers per fact-log completion: `4s` the completion of fact `s`, `4s+1` / `4s+2`
+ * a host DB read begun / ended with `s` the high-water ({@link runAxisDbReadSpan}), `4s+3` the dispatch of an exchange
+ * sent with `s` the high-water. The 2-slot axis leaves no integer between one completion and the next dispatch, so a DB
+ * read there could never order strictly; `a.done < b.sent` iff `a.seq <= b.sentAfter` on both.
+ */
+export const runAxisHostOrder = (o: WitnessDispatchOrder | null): HostOrderFields =>
+  spacedDispatchOrder(o, 4)
+
+/**
+ * DB-BINDING S2: a host DB read on the same run-wide axis as {@link runAxisHostOrder}'s exchange stamps, from the fact
  * log's high-water when the read began (`startHighWater`) and ended (`endHighWater`): `[4*start+1, 4*end+2]`. A fact
  * completed before the read began (`seq <= startHighWater`) orders before it; an exchange dispatched with
  * `sentAfter >= endHighWater` orders after it. One dispatched DURING the read with no completion in between reads as
@@ -100,8 +103,8 @@ export function runAxisDbReadSpan(
   const ok = (n: number) => Number.isSafeInteger(n) && n >= 0
   if (!ok(startHighWater) || !ok(endHighWater) || endHighWater < startHighWater) return null
   return Object.freeze({
-    startOrder: RUN_AXIS_SLOTS * startHighWater + 1,
-    endOrder: RUN_AXIS_SLOTS * endHighWater + 2,
+    startOrder: 4 * startHighWater + 1,
+    endOrder: 4 * endHighWater + 2,
   })
 }
 

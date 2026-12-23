@@ -18,7 +18,7 @@
  * counts a hop's `Set-Cookie` as a redemption in any jar (pmr-719520888774).
  * C10V16-P0-3: the kernel orders an arm before another only when BOTH its raw `seq` and its host span precede, so the
  * proof pool and `priorRunGrants` share ONE run-wide axis ({@link runAxisStampsOf}): `seq` = fact-log seq and the span
- * off the run's `OriginDispatchLedger` (`preRoundHostOrder`, the RBAC cutover's witness rule). A round exchange with no
+ * off the run's `OriginDispatchLedger` (`runAxisHostOrder`: the RBAC cutover's witness rule, 4-spaced). A round exchange with no
  * matching fact stays unstamped (a mixed-stamp pair never orders), never on a per-round tick axis beside run spans.
  * The same run log also bounds every tenancy / RBAC / secondary-FK proof window's origin quiescence (C47 W1-S3b).
  * PGI W0: every prior-run candidate and causal-ledger prior input carries its fact's broker `wireAuthCustody` plane and
@@ -46,7 +46,7 @@ import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange
 import { priorRunGrantCandidates } from '../inline/live-tenancy-prior-grants.ts'
 import { tokenLinkToRound } from './prove-prior-token-links.ts'
 import { queryPairsOf, queryRecordOf } from './prove-exchange-views.ts'
-import { preRoundHostOrder, type HostOrderFields } from './prove-host-order.ts'
+import { runAxisHostOrder, type HostOrderFields } from './prove-host-order.ts'
 import { originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
 import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.ts'
 import { factHostPersonaOf } from './prove-host-persona-attribution.ts'
@@ -108,13 +108,13 @@ function matchedFact(
 type RunAxisStamps = Pick<TenancyCanaryExchange, 'seq' | 'factLogSeq'> & HostOrderFields
 
 /**
- * C10V16-P0-3 run-wide coordinates of one host-recorded fact: `sent = 4*dispatchedAfter+3`, `done = 4*seq` (`preRoundHostOrder`), so `a`
+ * C10V16-P0-3 run-wide coordinates of one host-recorded fact: `sent = 4*dispatchedAfter+3`, `done = 4*seq` (`runAxisHostOrder`), so `a`
  * surely completed before `b` was sent iff `a.seq <= b.dispatchedAfter`; a hop straddling another's dispatch never
  * orders (fail closed). A fact the ledger never dispatched keeps serial completion order (the quiesce window's rule).
  */
 function runAxisStampsOf(factLog: HostFactLog, fact: Readonly<HostExchangeFact>): RunAxisStamps {
   const sentAfter = originDispatchLedgerOf(factLog).dispatchedAfterSeq(fact)
-  return { seq: fact.seq, factLogSeq: fact.seq, ...preRoundHostOrder({ seq: fact.seq, sentAfter }) }
+  return { seq: fact.seq, factLogSeq: fact.seq, ...runAxisHostOrder({ seq: fact.seq, sentAfter }) }
 }
 
 const UNSTAMPED_ROUND_HOP: HostOrderFields = Object.freeze({ sentOrder: null, doneOrder: null })
