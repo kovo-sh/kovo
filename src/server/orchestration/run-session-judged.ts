@@ -331,8 +331,9 @@ export function startTier2JudgedPass(
   const sealed = async (): Promise<void> => {
     const intake = await pinRepoIntake(repoDir, session.intakeSnapshotParent, signal)
     if (intake.kind !== 'pinned') {
+      const sealAborted = signal.aborted // read before `endWall()`, which aborts `signal` itself
       endWall()
-      skip('repo_unpinned', { sealAborted: signal.aborted })
+      skip('repo_unpinned', { sealAborted, detail: intake.detail })
       return
     }
     try {
