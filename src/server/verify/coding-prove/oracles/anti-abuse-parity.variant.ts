@@ -362,7 +362,7 @@ function settleVerdict(
       verdict.reason,
       STAGE,
     )
-  return confirmedSettlement(verdict.confirmed, resolvedPath, 'confirmed', {
+  return confirmedSettlement(verdict, resolvedPath, 'confirmed', {
     oracle: verdict.oracleId,
     vulnClass: 'auth_bypass',
     evidence: verdict.evidence,

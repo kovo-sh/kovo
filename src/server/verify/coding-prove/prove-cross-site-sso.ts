@@ -34,6 +34,7 @@ import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { carriesBodyTruncatedMark } from './prove-web-response.ts'
+import type { KernelWitnessRelay } from '../inline/kernel-witness-relay.ts'
 import { evaluateBrowserSso } from '../../kernel/index.ts'
 
 /** Floor aligned with `browser-sso.ts`'s `strongCanary` (16 chars) so short tokens never fan out candidate loops. */
@@ -47,10 +48,9 @@ export interface SsoPageRef {
 }
 
 /** The host's relayed SSO kernel judgement (never synthesized outside the kernel). */
-export interface CrossSiteSsoJudgement {
+export type CrossSiteSsoJudgement = KernelWitnessRelay & {
   readonly oracle: 'browser_sso'
   readonly vulnClass: 'sso_credential_leak' | 'sso_login_csrf' | null
-  readonly confirmed: boolean
   readonly reasonCode: string
   readonly reason: string
 }
@@ -408,7 +408,9 @@ export function judgeCrossSiteSso3A(
             judgement: {
               oracle: v.oracle,
               vulnClass: v.vulnClass,
-              confirmed: v.confirmed,
+              ...(v.confirmed
+                ? { confirmed: v.confirmed, witness: v }
+                : { confirmed: v.confirmed }),
               reasonCode: v.reasonCode,
               reason: v.reason,
             },
@@ -609,7 +611,9 @@ export function judgeCrossSiteSso3B(
                 judgement: {
                   oracle: v.oracle,
                   vulnClass: v.vulnClass,
-                  confirmed: v.confirmed,
+                  ...(v.confirmed
+                    ? { confirmed: v.confirmed, witness: v }
+                    : { confirmed: v.confirmed }),
                   reasonCode: v.reasonCode,
                   reason: v.reason,
                 },

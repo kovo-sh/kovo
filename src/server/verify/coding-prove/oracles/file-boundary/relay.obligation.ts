@@ -11,6 +11,7 @@ import type {
   FileBoundaryReasonCode,
   FileBoundaryVerdict,
 } from '../../../../kernel/oracles/file-boundary.ts'
+import type { KernelWitnessedVerdict } from '../../../../kernel/index.ts'
 import type { FsSentinelRecord } from '../../prove-host-mints.ts'
 import { resolveOracleRoute } from '../../prove-oracle-routing.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../../prove-rejection-diagnostics.ts'
@@ -66,7 +67,7 @@ const isReadMiss = (code: FileBoundaryReasonCode): boolean =>
 
 /** Relay a `file_boundary` kernel verdict: confirmed evidence, or the keyed repair hint / host read facts. */
 export function relayFileBoundary(
-  v: FileBoundaryVerdict,
+  v: KernelWitnessedVerdict<FileBoundaryVerdict>,
   variant: RecordedRoundExchange,
   exchangeIds: readonly string[],
   readFacts: (() => string) | null,
@@ -88,7 +89,7 @@ export function relayFileBoundary(
     )
     return withObligationUnsat(rejected, o)
   }
-  return confirmedSettlement(v.confirmed, pathTemplate, v.reasonCode, {
+  return confirmedSettlement(v, pathTemplate, v.reasonCode, {
     oracle: v.oracleId,
     mode: v.mode,
     vulnClass: 'path_traversal',

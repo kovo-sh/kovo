@@ -119,7 +119,7 @@ export async function settleSentinelEgress(
   const code = verdict.confirmed ? 'confirmed' : machineCode('egress_exfil_rejected', verdict.code)
   if (!verdict.confirmed)
     return no(code, `${verdict.reason} Round callbacks: ${callbacks.length}.`, path)
-  return confirmedSettlement(verdict.confirmed, path, code, {
+  return confirmedSettlement(verdict, path, code, {
     ...{ oracle: 'egress_exfil', mode: verdict.kind, sentinelSha256: verdict.sentinelSha256 },
     vulnClass: resolveOracleRoute('file_boundary')?.kernelVulnClass,
     exchangeIds: [verdict.controlExchangeId, verdict.probeExchangeId],

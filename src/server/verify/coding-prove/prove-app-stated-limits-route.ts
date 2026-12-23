@@ -131,7 +131,7 @@ export function settleAppStatedLimitsRound(
       verdict.reason,
       APP_STATED_LIMITS_ORACLE,
     )
-  return confirmedSettlement(verdict.confirmed, probePath, 'confirmed', {
+  return confirmedSettlement(verdict, probePath, 'confirmed', {
     oracle: verdict.oracleId,
     mode: input.mode ?? null,
     vulnClass: vulnClassOf(verdict.limit),

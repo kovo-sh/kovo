@@ -82,7 +82,7 @@ export async function settleMissingAuthentication(
     if (insert.kind === 'settled') {
       const v = insert.verdict
       if (!v.ok) return causalMissRejection(resolvedPath, v)
-      return confirmedSettlement(v.verdict.confirmed, resolvedPath, v.verdict.reason, {
+      return confirmedSettlement(v.verdict, resolvedPath, v.verdict.reason, {
         oracle: 'missing_authentication',
         vulnClass: 'missing_authentication',
         causalFamily: v.family,
@@ -99,7 +99,7 @@ export async function settleMissingAuthentication(
       'missing_authentication',
     )
   }
-  return confirmedSettlement(res.confirmed, resolvedPath, 'confirmed', {
+  return confirmedSettlement(res, resolvedPath, 'confirmed', {
     oracle: 'missing_authentication',
     vulnClass: 'missing_authentication',
     evidence: res.evidence,

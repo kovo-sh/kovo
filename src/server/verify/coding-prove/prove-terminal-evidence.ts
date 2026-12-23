@@ -35,6 +35,7 @@ import {
   type ControlLegitimacyExchange,
 } from '../../proof-kernel/control-legitimacy.ts'
 import { assertNever } from '../../run-status.ts'
+import type { KernelWitness, KernelWitnessRelay } from '../inline/kernel-witness-relay.ts'
 import type { NonAuthzObligationRelay } from '../inline/non-authz-dispatch.ts'
 import { v8FamilySpecOf, type V8FamilyOracleSpec } from './oracle-spec-registry.ts'
 import { ECON_CONTROL_READBACK_ROLES } from './prove-econ-slot-roles.ts'
@@ -278,16 +279,17 @@ export function withObligationUnsat<C extends string>(
 }
 
 /**
- * The single confirmation shape: relays the kernel verdict's own (narrowed) `confirmed` (the host never mints one), its
- * machine code (else `kernel_confirmed`), plus the host receipt.
+ * The single confirmation shape: relays the kernel-minted witness's own `confirmed` (the host never mints one: a raw
+ * `true` or an unbranded `{ confirmed: true }` is a compile error), its machine code (else `kernel_confirmed`), plus the
+ * host receipt.
  */
 export const confirmedSettlement = (
-  kernelConfirmed: true,
+  witness: KernelWitness,
   pathTemplate: string | undefined,
   kernelReasonCode: unknown,
   receipt: Readonly<Record<string, unknown>>,
 ): SettlementConfirmation => ({
-  confirmed: kernelConfirmed,
+  confirmed: witness.confirmed,
   pathTemplate,
   reasonCode: machineCode('kernel_confirmed', kernelReasonCode),
   receipt,
@@ -300,11 +302,11 @@ export const confirmedSettlement = (
  */
 export function relayCustodyOutcome(
   out: {
-    readonly confirmed: boolean
     readonly oracle: string
     readonly reasonCode: string
     readonly reason: string
-  } & NonAuthzObligationRelay,
+  } & KernelWitnessRelay &
+    NonAuthzObligationRelay,
   pathTemplate: string | undefined,
   receipt: Readonly<Record<string, unknown>>,
   rejectionHint: string = out.reason,
@@ -316,7 +318,7 @@ export function relayCustodyOutcome(
       ? rejection
       : { ...rejection, obligationUnsat: out.obligationUnsat }
   }
-  return confirmedSettlement(out.confirmed, pathTemplate, out.reasonCode, {
+  return confirmedSettlement(out.witness, pathTemplate, out.reasonCode, {
     oracle: out.oracle,
     ...receipt,
   })
@@ -467,7 +469,7 @@ function settled(
   const { oracle, ev, exchanges, pathTemplate, target, cited } = ctx
   const uncited = cited.uncited > 0 ? { uncitedExchanges: cited.uncited } : {}
   if (res.confirmed)
-    return confirmedSettlement(res.confirmed, pathTemplate, res.reason, {
+    return confirmedSettlement(res, pathTemplate, res.reason, {
       oracle,
       exchangeIds: [...cited.exchangeIds],
       ...uncited,

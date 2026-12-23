@@ -177,7 +177,7 @@ export async function settleBlindExecSentinel(
   if (last === undefined || last.kind === 'unarmed' || !last.result.ok)
     throw new TypeError('blind_exec settlement: unreachable refusal')
   count('confirmed.expression_eval_write')
-  return confirmedSettlement(last.result.verdict.confirmed, path, 'expression_eval_write', {
+  return confirmedSettlement(last.result.verdict, path, 'expression_eval_write', {
     oracle: STAGE,
     mode: 'expression_eval_write',
     vulnClass: 'rce',
