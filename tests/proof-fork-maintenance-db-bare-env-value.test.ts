@@ -11,7 +11,7 @@
  * Because the live server is not on the fork's network, an env naming it any other way (its IPv4, a pooler, a
  * `hostaddr`, a socket dir) needs no env check: the fork launches with that env verbatim and still only sees its
  * bridge. Negative: a primary mounting a PostgreSQL socket dir (or a live server's mount source) could reach the live
- * server over a unix socket, so the fork refuses (`db_env_unrewritable`) before any launch. The run's ONE `S_0` is the
+ * server over a unix socket, so the fork refuses (`live_mount_shared`) before any launch. The run's ONE `S_0` is the
  * frozen server: the warm DB pool is never started nor checked out.
  */
 import assert from 'node:assert/strict'
@@ -263,7 +263,7 @@ test('negative: a primary sharing a PostgreSQL socket dir or live mount source i
     const h = await bootedRun(t, { user: 'app', env: ENV_BASE, extraEnv: {}, mountArgs })
     assert.deepEqual(
       await h.router.portFor('run-pf').fork(AbortSignal.timeout(4_000)),
-      { kind: 'unavailable', reason: 'db_env_unrewritable' },
+      { kind: 'unavailable', reason: 'live_mount_shared' },
       JSON.stringify(mountArgs),
     )
     assert.deepEqual(h.engine.networks, [], 'no fork bridge')

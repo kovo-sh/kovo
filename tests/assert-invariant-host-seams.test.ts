@@ -8,6 +8,7 @@ import { assertInvariant, InvariantViolationError } from '../src/server/core/fx/
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { requireWireEventSigningKey } from '../src/server/host-fact-hmac.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
+import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-router.ts'
 import { forkDbPairs } from '../src/server/runtime/lab/lab-fork-universe-discovery.ts'
 import { processHostOrderClock } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
@@ -115,6 +116,7 @@ describe('host seams', () => {
     const attempt = (forkOrigin: string) => {
       const seen = { disposed: 0, ran: 0 }
       const port: LabForkPort = {
+        forkability: forkableAtS0,
         prewarm: async () => ({ kind: 'ready' }),
         fork: async () => ({
           kind: 'forked',

@@ -72,6 +72,7 @@ import { discoverLabForkLiveDbs } from './runtime/lab/lab-fork-universe-discover
 import { LabAttachForkRouter, discoverAttachLiveDbs, labSensorContainers, type LabRunAttachScope } from './runtime/lab/lab-attach-fork.ts'
 import type { DbPlantExecutor } from './runtime/lab/db-plant.ts'
 import { LAB_ATTACH_BOOT_FACTS_PROBE_TIMEOUT_MS, LAB_COLD_BOOT_DISCOVERY_MAX_MS } from './run-safety-budgets.ts'
+import { noLabForkPort } from './runtime/lab/lab-no-lab-fork-port.ts'
 import type { LabForkPort, LabForkPrimaryLaunch } from './runtime/lab/lab-fork-router.ts'
 import type { LabExtResolverMap } from './runtime/lab/lab-ext-resolver.ts'
 import {
@@ -298,10 +299,11 @@ export class LabRunner extends LabRunnerBase {
   })
   /** The run's fork port: its booted / adopted lab's router, else (attach scope, no lab booted) the attach router. */
   forkPortFor(runId: string, scope: LabRunAttachScope): LabForkPort {
+    if (scope.kind === 'no_lab') return noLabForkPort()
     const lab = this.forks.portFor(runId)
     if (scope.kind === 'lab') return lab
     const port = (): LabForkPort => (this.getTarget(runId) ? lab : this.attachForks.portFor(runId, scope.origin))
-    return { fork: signal => port().fork(signal), prewarm: signal => port().prewarm(signal) }
+    return { forkability: s => port().forkability(s), fork: s => port().fork(s), prewarm: s => port().prewarm(s) }
   }
   /** The attached stack's host-attested external sidecars (`KOVO_LAB_SENSORS_FILE` `bridgePeers`) an attach fork bridges. */
   attestAttachBridgePeers(runId: string, ids: ReadonlySet<string>): void { this.attachForks.attestBridgePeers(runId, ids) }

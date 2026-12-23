@@ -16,6 +16,7 @@ import {
   LabForkRunState,
   type LabForkStarted,
 } from '../src/server/runtime/lab/lab-fork-run-state.ts'
+import { checkoutFaultOf } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
 import type { ProveBrowserBinding } from '../src/server/verify/coding-prove/prove-host-port-seams.ts'
 import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
@@ -225,6 +226,8 @@ describe('lab fork run state: a claimed standby launch that fails is retried col
         await universe.start(runId, [live], exec, signal)
         return { kind: 'ready' }
       },
+      exec,
+      survey: async () => ({ kind: 'forkable' }),
       keyOf: () => ({ id: 'template' }),
       launch: async runId => {
         const at = ++count.launches
@@ -232,7 +235,8 @@ describe('lab fork run state: a claimed standby launch that fails is retried col
         if (at <= failures) throw new Error(`launch ${at}: container start failed`)
         await settle() // the pool refills behind the previous checkout
         const out = universe.checkout(runId)
-        if (out.kind === 'unsupported') return { kind: 'unavailable', reason: out.reason }
+        if (out.kind === 'unsupported')
+          return { kind: 'unavailable', reason: checkoutFaultOf(out.reason) }
         const { handle } = out
         return {
           kind: 'forked',

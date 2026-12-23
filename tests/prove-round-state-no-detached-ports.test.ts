@@ -17,6 +17,7 @@ import {
   runForkUniverseBinding,
   startRunForkPrewarm,
 } from '../src/server/orchestration/run-fork-prewarm.ts'
+import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-router.ts'
 
 test('newRoundExecLedgers builds no hard-wired detached port', () => {
@@ -66,6 +67,7 @@ test('the kovo SDK surface advertises kovo.fork / kovo.prove({ twins }) only ove
   const prewarmed: AbortSignal[] = []
   const boom = new Error('standby launch failed')
   const port: LabForkPort = {
+    forkability: async () => ({ kind: 'unsettled', fault: 'not_started', detail: boom.message }),
     prewarm: async signal => {
       prewarmed.push(signal)
       throw boom
@@ -90,13 +92,18 @@ test('the kovo SDK surface advertises kovo.fork / kovo.prove({ twins }) only ove
   assert.equal(prewarmed[0]!.aborted, false)
   run.abort()
   assert.equal(prewarmed[0]!.aborted, true, 'the standby signal follows the run signal')
-  assert.deepEqual(
-    events.map(e => e.kind),
-    ['fork_prewarm.started', 'fork_prewarm.failed'],
-  )
-  assert.equal(events[1]!.detail?.error, boom.message)
+  const detailOf = (from: typeof events, kind: string) => from.find(e => e.kind === kind)?.detail
+  assert.deepEqual(events.map(e => e.kind).sort(), [
+    'fork_prewarm.failed',
+    'fork_prewarm.started',
+    'lab.fork.s0_forkability_unsettled',
+  ])
+  assert.equal(detailOf(events, 'fork_prewarm.failed')?.error, boom.message)
+  assert.equal(detailOf(events, 'lab.fork.s0_forkability_unsettled')?.fault, 'not_started')
   // A prewarm that lands on `unavailable` is never reported `ready`: its reason rides the event.
+  // The one start's attestation is reported with the containers it started (none).
   const unreachable: LabForkPort = {
+    forkability: forkableAtS0,
     prewarm: async () => ({ kind: 'unavailable', reason: 'fork_peers_unreachable' }),
     fork: async () => ({ kind: 'unavailable', reason: 'fork_peers_unreachable' }),
   }
@@ -109,11 +116,16 @@ test('the kovo SDK surface advertises kovo.fork / kovo.prove({ twins }) only ove
     now: () => 0,
     event: (kind, _message, detail) => void unavailable.push({ kind, detail }),
   }).done
-  assert.deepEqual(
-    unavailable.map(e => e.kind),
-    ['fork_prewarm.started', 'fork_prewarm.unavailable'],
-  )
-  assert.equal(unavailable[1]!.detail?.reason, 'fork_peers_unreachable')
+  assert.deepEqual(unavailable.map(e => e.kind).sort(), [
+    'fork_prewarm.started',
+    'fork_prewarm.unavailable',
+    'lab.fork.s0_forkability_attested',
+  ])
+  const refused = detailOf(unavailable, 'fork_prewarm.unavailable')
+  assert.equal(refused?.reason, 'fork_peers_unreachable')
+  const attested = detailOf(unavailable, 'lab.fork.s0_forkability_attested')
+  assert.equal(attested?.forkability, 'forkable')
+  assert.equal(attested?.trial_container_spawns, 0)
   assert.deepEqual(runForkUniverseBinding(null, 'run-1', { kind: 'lab' }), {
     kind: 'unavailable',
     reason: 'run_no_lab_runner',

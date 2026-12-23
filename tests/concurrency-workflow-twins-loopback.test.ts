@@ -21,6 +21,7 @@ import { randomBytes } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, it, type TestContext } from 'node:test'
+import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-router.ts'
 import { ROUTE_ORACLE_SPECS } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { createSeamScanRuntime, type SeamScanPersonaWire } from './helpers/seam-scan-runtime.ts'
@@ -62,6 +63,7 @@ async function listen(t: Pick<TestContext, 'after'>, handle: Handler) {
 function appForkPort(t: Pick<TestContext, 'after'>, app: () => Handler) {
   const ledger = { checkouts: [] as string[], disposed: [] as string[] }
   const port: LabForkPort = {
+    forkability: forkableAtS0,
     prewarm: async () => ({ kind: 'ready' }),
     fork: async () => {
       const forkId = `kovo_fork_${randomBytes(8).toString('hex')}`

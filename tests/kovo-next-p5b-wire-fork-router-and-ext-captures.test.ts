@@ -443,7 +443,7 @@ test('LabForkRouter launches an isolated fork behind fork.sock and tears every p
   const h = await routerHarness(t, { DATABASE_URL: 'postgres://app:pw@db:5432/appdb' })
   assert.deepEqual(await h.router.portFor('run-other').fork(AbortSignal.timeout(2_000)), {
     kind: 'unavailable',
-    reason: 'no_lab_target',
+    reason: 'template_retargeting',
   })
   const outcome = await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000))
   assert.equal(outcome.kind, 'forked')
@@ -538,7 +538,7 @@ test('LabForkRouter refuses a primary sharing a PostgreSQL socket dir or mount s
     const h = await routerHarness(t, { DATABASE_URL: 'postgres://app:pw@db:5432/appdb' }, mountArgs)
     assert.deepEqual(await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(2_000)), {
       kind: 'unavailable',
-      reason: 'db_env_unrewritable',
+      reason: 'live_mount_shared',
     })
     assert.deepEqual(h.engine.networks, [], 'no fork bridge')
     assert.deepEqual(h.engine.forkApps, [], 'no fork launched')
@@ -810,7 +810,7 @@ test('LabRunner.extPlaneCapturesFor serves the bound planes and is unbound befor
     await runner.forkPortFor('run-ext-planes', { kind: 'lab' }).fork(AbortSignal.timeout(1_000)),
     {
       kind: 'unavailable',
-      reason: 'no_lab_target',
+      reason: 'template_retargeting',
     },
   )
 })

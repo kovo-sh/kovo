@@ -30,16 +30,19 @@ export interface ShimContainer {
   readonly id: string
   readonly name: string
   readonly image: string
+  /** The compose project it is labelled with. */
+  readonly project: string
   readonly service: string
+  /** `created`: not started yet, so it is listed only by `ps --all` and publishes nothing. */
+  readonly state: 'running' | 'created'
   readonly lifecycle: ShimLifecycle
   readonly env: readonly string[]
   readonly mounts: readonly ShimMount[]
   readonly ports: readonly { readonly container: number; readonly host: number }[]
 }
 
-/** One compose project: every container is running and joined to `network`. */
+/** The engine's containers, all joined to `network`. */
 export interface ShimTopology {
-  readonly project: string
   readonly network: string
   readonly containers: readonly ShimContainer[]
 }
@@ -75,8 +78,8 @@ const unsupported = (what: string): never => {
   throw new ShimExit(125, `docker shim: unsupported ${what}`)
 }
 
-const labelsOf = (c: ShimContainer, project: string): Record<string, string> => ({
-  'com.docker.compose.project': project,
+const labelsOf = (c: ShimContainer): Record<string, string> => ({
+  'com.docker.compose.project': c.project,
   'com.docker.compose.service': c.service,
   'com.docker.compose.container-number': '1',
   'com.docker.compose.oneoff': c.lifecycle.kind === 'one_off' ? 'True' : 'False',
@@ -87,27 +90,30 @@ const networkIdOf = (network: string): string =>
   Buffer.from(network).toString('hex').padEnd(64, '0').slice(0, 64)
 const addressOf = (at: number): string => `172.28.0.${at + 2}`
 
-function containerDoc(c: ShimContainer, at: number, { project, network }: ShimTopology): Doc {
+function containerDoc(c: ShimContainer, at: number, { network }: ShimTopology): Doc {
+  const running = c.state === 'running'
   const aliases = c.lifecycle.kind === 'one_off' ? [c.name] : [c.name, c.service]
+  const bindings = Object.fromEntries(
+    c.ports.map(p => [`${p.container}/tcp`, [{ HostIp: '127.0.0.1', HostPort: String(p.host) }]]),
+  )
   return {
     Id: c.id,
     Name: `/${c.name}`,
     Image: `sha256:${c.id}`,
-    State: { Status: 'running', Running: true, ExitCode: 0, Pid: 0 },
-    Config: { Image: c.image, Env: c.env, Labels: labelsOf(c, project) },
-    HostConfig: { NetworkMode: network, AutoRemove: c.lifecycle.kind === 'one_off' },
+    State: { Status: c.state, Running: running, ExitCode: 0, Pid: 0 },
+    Config: { Image: c.image, Env: c.env, Labels: labelsOf(c) },
+    HostConfig: {
+      NetworkMode: network,
+      AutoRemove: c.lifecycle.kind === 'one_off',
+      PortBindings: bindings,
+    },
     Mounts: c.mounts.map(m =>
       m.kind === 'volume'
         ? { Type: 'volume', Name: m.name, Source: '', Destination: m.target, RW: true }
         : { Type: 'bind', Source: m.source, Destination: m.target, RW: true },
     ),
     NetworkSettings: {
-      Ports: Object.fromEntries(
-        c.ports.map(p => [
-          `${p.container}/tcp`,
-          [{ HostIp: '127.0.0.1', HostPort: String(p.host) }],
-        ]),
-      ),
+      Ports: running ? bindings : {},
       Networks: {
         [network]: {
           NetworkID: networkIdOf(network),
@@ -170,14 +176,12 @@ function parsed(args: readonly string[]) {
   }
 }
 
-function matchesFilter(c: ShimContainer, filter: string, { project, network }: ShimTopology) {
+function matchesFilter(c: ShimContainer, filter: string, { network }: ShimTopology) {
   const eq = filter.indexOf('=')
   const [key, value] = [filter.slice(0, eq), filter.slice(eq + 1)]
   switch (key) {
     case 'label':
-      return Object.entries(labelsOf(c, project)).some(
-        ([k, v]) => value === k || value === `${k}=${v}`,
-      )
+      return Object.entries(labelsOf(c)).some(([k, v]) => value === k || value === `${k}=${v}`)
     case 'network':
       return value === network || value === networkIdOf(network)
     case 'publish':
@@ -234,7 +238,10 @@ function answer(argv: readonly string[], state: ShimState): void {
       const { values } = parsed(rest)
       if (!values.quiet || values.format !== undefined) unsupported('ps without --quiet')
       for (const c of containers)
-        if (values.filter.every(filter => matchesFilter(c, filter, topology)))
+        if (
+          (values.all || c.state === 'running') &&
+          values.filter.every(filter => matchesFilter(c, filter, topology))
+        )
           console.log(values['no-trunc'] ? c.id : c.id.slice(0, 12))
       return
     }
@@ -266,7 +273,8 @@ function answer(argv: readonly string[], state: ShimState): void {
           return name === topology.network || name === networkIdOf(topology.network)
             ? networkDoc(topology)
             : undefined
-        const doc = { Name: name, Driver: 'local', Options: null, Scope: 'local' }
+        const Mountpoint = `/var/lib/docker/volumes/${name}/_data`
+        const doc = { Name: name, Driver: 'local', Mountpoint, Options: null, Scope: 'local' }
         return volumes.has(name) ? doc : undefined
       }
       const missing = (name: string) =>
