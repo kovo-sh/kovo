@@ -281,3 +281,48 @@ test('a pending re-check whose live PID carries a foreign boot identity (reused)
   assert.deepEqual(claim(file), [branches[0]], 'a reused PID never keeps the ticket pending')
   assert.equal(factOf(file, branches[0]!), 'unverified')
 })
+
+/**
+ * A new head enqueued over an in-flight ticket whose claimant lives (merge-train-superseded-claim.mts): the old-head
+ * gate keeps running, so its claim stays visible. `ppid` (the test runner) is a live claimant other than this process.
+ */
+function supersededFixture(t: TestContext, oldHead: PreEnqueueResult) {
+  const { dir, file, branches } = queueOf(t, [oldHead])
+  const [a] = branches as [string]
+  const claimed = q.dequeueReadyBatch({ file, soloSlots: 16, claimant: process.ppid })
+  assert.deepEqual(
+    claimed.map((e: Entry) => e.branch),
+    [a],
+  )
+  recordPreEnqueueVerdict(dir, { branch: 'agents/b', sha: shaOf(9), result: PASS })
+  recordPreEnqueueVerdict(dir, { branch: a, sha: shaOf(8), result: PASS })
+  q.enqueueBranch({ branch: 'agents/b', sha: shaOf(9), nonKernel: true }, { file })
+  assert.equal(q.enqueueBranch({ branch: a, sha: shaOf(8), nonKernel: true }, { file }).enqueued, true)
+  const superseded = () =>
+    (entries(file).find(e => e.branch === a) as Entry & { supersededClaim: unknown }).supersededClaim
+  return { file, a, claimed, superseded }
+}
+
+test('an unverified old-head gate still holds every claim after its branch is re-enqueued at a new head', t => {
+  const { file, a, claimed, superseded } = supersededFixture(t, NO_HOST)
+  assert.notEqual(superseded(), null)
+  assert.equal(q.claimableCount(file), 0)
+  assert.deepEqual(claim(file), [], 'nothing stacks on the still-running unverified gate')
+  // The old gate settles at its own (now stale) head: the claim ends and the new head is claimable.
+  const out = q.applyBatchResults(claimed, [{ branch: a, status: 'MERGED' }], { file, mainSha: MAIN })
+  assert.deepEqual(out.stale, [a])
+  assert.equal(superseded(), null)
+  assert.deepEqual(claim(file).sort(), ['agents/b', a])
+})
+
+test('a verified old-head gate keeps only its own branch queued until its claimant is gone', t => {
+  const { file, a, superseded } = supersededFixture(t, PASS)
+  assert.deepEqual(claim(file), ['agents/b'], 'the new head never gates beside the old one')
+  const live = bootIdentity(process.ppid)
+  q.withQueue(file, (s: { entries: (Entry & { supersededClaim: { claimOwner: unknown } })[] }) => {
+    const e = s.entries.find(x => x.branch === a)!
+    e.supersededClaim.claimOwner = { ...live, pidStart: String(Number(live.pidStart ?? '0') + 1) }
+  })
+  assert.deepEqual(claim(file), [a], 'a reused claimant PID never keeps the new head parked')
+  assert.equal(superseded(), null)
+})

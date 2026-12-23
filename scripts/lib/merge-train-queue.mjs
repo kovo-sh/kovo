@@ -676,11 +676,10 @@ const claimable = (file, scope) => {
   const gating = size.unverifiedInFlight(q.entries, pidAlive) ?? prior.unverified
   if (unverifiedHold(gating, scope).kind !== 'none') return []
   const rechecking = size.recheckPendingHold(q.entries, pidAlive).pending // a read: never written back
-  const waits = e => op.activeHold(q, e.branch) || rechecking.has(e.branch) || prior.held.has(e.branch)
+  const waits = e =>
+    op.activeHold(q, e.branch) || rechecking.has(e.branch) || prior.held.has(e.branch)
   return q.entries.filter(
-    e =>
-      (e.state === 'queued' && !waits(e)) ||
-      (e.state === 'in_flight' && !pidAlive(e.claimedBy)),
+    e => (e.state === 'queued' && !waits(e)) || (e.state === 'in_flight' && !pidAlive(e.claimedBy)),
   )
 }
 

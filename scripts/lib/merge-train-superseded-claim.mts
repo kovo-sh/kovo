@@ -31,7 +31,10 @@ interface ClaimFacts {
  * The superseded claim a re-enqueue of `cur` at `sha` records: an in-flight claim on another head becomes one;
  * an earlier one still recorded is kept (its gate has not settled yet); else null.
  */
-export function supersededClaimOf(cur: ClaimFacts | null | undefined, sha: string): SupersededClaim | null {
+export function supersededClaimOf(
+  cur: ClaimFacts | null | undefined,
+  sha: string,
+): SupersededClaim | null {
   if (cur && cur.state === 'in_flight' && cur.sha !== sha && typeof cur.claimedBy === 'number')
     return {
       sha: String(cur.sha),
@@ -44,7 +47,10 @@ export function supersededClaimOf(cur: ClaimFacts | null | undefined, sha: strin
 }
 
 /** Ends the superseded claim on `sha` (its gate settled stale); true when one was recorded. */
-export function settleSupersededClaim(e: { supersededClaim?: SupersededClaim | null }, sha: string): boolean {
+export function settleSupersededClaim(
+  e: { supersededClaim?: SupersededClaim | null },
+  sha: string,
+): boolean {
   if (e.supersededClaim?.sha !== sha) return false
   e.supersededClaim = null
   return true
