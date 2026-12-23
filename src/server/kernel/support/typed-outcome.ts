@@ -399,15 +399,42 @@ export const outcomeIsAuthDenial = (o: TypedOutcome): boolean =>
 /** `207 Multi-Status` (RFC 4918) and `208 Already Reported` (RFC 5842): 2xx whose outcomes live per item in the body. */
 const HTTP_MULTI_STATUS: ReadonlySet<number | null> = new Set([207, 208])
 /**
+ * c60-aad491dbcf (Leak 7): THE kernel's one typed 2xx status reading. `whole_ok` attests the whole request;
+ * `multi_status` is a per-item `207` / `208` whose items may each have succeeded or been refused; `not_ok` is the rest.
+ * A caller never reads it as a bare boolean: it states its polarity through {@link statusReadingAdmits}.
+ */
+export type StatusReading = 'whole_ok' | 'multi_status' | 'not_ok'
+const outcomeStatusReading = (o: TypedOutcome): StatusReading =>
+  o.kind !== 'ok' ? 'not_ok' : HTTP_MULTI_STATUS.has(o.status) ? 'multi_status' : 'whole_ok'
+/** Wire-only {@link StatusReading} of a bare status. */
+export const statusReading = (status: number | null | undefined): StatusReading =>
+  outcomeStatusReading(foldStatus(status))
+/** `credit` admits only `whole_ok`; `veto` ("may have succeeded") also admits `multi_status`. */
+export function statusReadingAdmits(r: StatusReading, polarity: OutcomePolarity): boolean {
+  switch (r) {
+    case 'whole_ok':
+      return true
+    case 'multi_status':
+      return polarity === 'veto'
+    case 'not_ok':
+      return false
+    default:
+      throw new TypeError(`unhandled status reading: ${String(r satisfies never)}`)
+  }
+}
+/** A bare status admits a succeeding exchange under `polarity` ({@link statusReadingAdmits}). */
+export const statusAdmitsOk = (status: number | null | undefined, polarity: OutcomePolarity) =>
+  statusReadingAdmits(statusReading(status), polarity)
+/**
  * Audit 11 #3: a succeeding exchange whose 2xx attests the whole request: never a `207` / `208` multi-status, whose
  * success lives per item (any item may be the refusal a claim reads). c60-5f5dd12640: the credit-polarity reading; a
  * veto ("may have succeeded") reader keeps {@link outcomeIsOk}, which a multi-status still satisfies.
  */
 export const outcomeIsWholeOk = (o: TypedOutcome): boolean =>
-  o.kind === 'ok' && !HTTP_MULTI_STATUS.has(o.status)
+  statusReadingAdmits(outcomeStatusReading(o), 'credit')
 /** Wire-only {@link outcomeIsWholeOk} of a bare status: whole-request 2xx credit, never a per-item `207` / `208`. */
 export const isWholeOkStatus = (status: number | null | undefined): boolean =>
-  outcomeIsWholeOk(foldStatus(status))
+  statusAdmitsOk(status, 'credit')
 /** Not found, including `410 Gone`. */
 export const outcomeIsNotFound = (o: TypedOutcome): boolean => o.kind === 'not_found'
 /** Denied-control outcome: auth denial or a non-`gone` not-found (401 / 403 / 404). */
