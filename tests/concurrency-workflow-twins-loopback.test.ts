@@ -83,6 +83,7 @@ function appForkPort(t: Pick<TestContext, 'after'>, app: () => Handler) {
           backend: 'sqlite_tmpfs',
           origin: server.origin,
           containerName: connection.container,
+          fsSentinel: { kind: 'not_mounted' },
           connections: [connection],
           dispose,
         },

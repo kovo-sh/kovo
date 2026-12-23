@@ -49,6 +49,7 @@ function harness() {
         kind: 'forked',
         fork: {
           ...{ forkId, backend: 'sqlite_tmpfs', origin: FORK_ORIGIN, connections: [connection] },
+          fsSentinel: { kind: 'not_mounted' },
           ...{ containerName: connection.container, dispose: async () => {} },
         },
       }

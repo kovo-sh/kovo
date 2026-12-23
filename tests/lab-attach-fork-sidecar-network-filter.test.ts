@@ -83,6 +83,7 @@ async function forkReason(
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
     universe,
     healthTimeoutMs: 1_000,
+    fsSentinelFor: () => undefined,
     relayImage: { kind: 'lab_proxy_default' },
     env: {},
   })

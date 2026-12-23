@@ -639,7 +639,7 @@ export type LabForkRelayImage =
   | { readonly kind: 'lab_proxy_default' }
   | { readonly kind: 'override'; readonly image: string }
 
-function relayImageOf(image: LabForkRelayImage): string {
+export function relayImageOf(image: LabForkRelayImage): string {
   switch (image.kind) {
     case 'lab_proxy_default':
       return LAB_PROXY_IMAGE_DEFAULT

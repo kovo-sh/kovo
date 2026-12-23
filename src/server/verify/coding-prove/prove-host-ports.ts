@@ -383,6 +383,10 @@ export interface ProveForkUniverse {
   readonly forkId: string
   /** The fork's host loopback forwarder origin (the physical dial; script URLs stay canonical). */
   readonly origin: string
+  /** Host dir bound at the lab's sentinel write path inside THIS fork only, or none (its primary mounts no sentinel). */
+  readonly fsSentinel:
+    | { readonly kind: 'private_write_dir'; readonly hostDir: string }
+    | { readonly kind: 'not_mounted' }
   /** Tears the fork down (idempotent; rejects with every teardown failure). */
   dispose(): Promise<void>
 }

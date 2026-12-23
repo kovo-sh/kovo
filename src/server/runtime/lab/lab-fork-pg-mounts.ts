@@ -4,7 +4,8 @@
  * stores them, never as spelled:
  *
  *   - a bind source is canonicalized on the host (`.` / `..` / duplicate slashes, then `realpath` of its longest
- *     existing prefix, so a symlink to a live server's directory is that directory);
+ *     existing prefix, so a symlink to a live server's directory is that directory), but only on an engine attested to
+ *     run on this host (`lab-fork-host-paths.ts`); any other engine's host paths are unattested (shared);
  *   - a named volume is `docker volume inspect`ed: its `Mountpoint`, and the host `device` of a bind-backed local
  *     volume (`type=none` + `o=bind`), join the comparison; a volume on any other driver, or one the engine cannot
  *     attest, fails closed (shared);
@@ -12,15 +13,18 @@
  *     does one whose host source is (inside, at or above) a packaged socket dir (a host server's socket bound in);
  *   - a primary/live pair mounted `readOnly` in both containers never shares (neither side can write there).
  *
- * {@link otherContainerMounts} widens the live side to EVERY other running container on the engine (`docker ps` +
- * `docker inspect`), whatever its env or network: a sidecar on `network_mode: none` serving a live server's socket in a
- * writable volume the primary also mounts reaches that server as surely as the server itself.
+ * {@link otherContainerMounts} widens the live side to EVERY other container on the engine, stopped ones included
+ * (`docker ps --all` + `docker inspect`: a stopped container can start at any time), whatever its env or network: a
+ * sidecar on `network_mode: none` serving a live server's socket in a writable volume the primary also mounts reaches
+ * that server as surely as the server itself. {@link unattestedHostMount} finds the first host bind of the primary not
+ * proven free of live sockets.
  */
-import { realpathSync } from 'node:fs'
 import { posix } from 'node:path'
 import type { DbPlantExecutor } from './db-plant.ts'
 import type { AttachMount } from './lab-attach-fork-launch.ts'
 import { shortId } from './lab-db-anchor.ts'
+import { attestEngineLocality, attestSocketFree, canonicalHostPath } from './lab-fork-host-paths.ts'
+import type { EngineLocality } from './lab-fork-host-paths.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
@@ -37,32 +41,20 @@ type MountSource =
   | { readonly kind: 'host_paths'; readonly paths: readonly string[] }
   | { readonly kind: 'unattested' }
 
-/** The host's canonical spelling of an absolute path: the `realpath` of its longest existing prefix, then the rest. */
-function canonicalHostPath(path: string): string {
-  if (!posix.isAbsolute(path)) return '/'
-  const rest: string[] = []
-  let at = posix.normalize(path)
-  while (at.length > 1 && at.endsWith('/')) at = at.slice(0, -1)
-  for (;;) {
-    try {
-      const real = realpathSync(at)
-      return rest.length === 0 ? real : posix.join(real, ...rest.reverse())
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code
-      if (code !== 'ENOENT' && code !== 'EACCES' && code !== 'ENOTDIR') throw err
-      if (at === '/') return posix.join('/', ...rest.reverse())
-      rest.push(posix.basename(at))
-      at = posix.dirname(at)
-    }
-  }
+/** One named volume as the engine inspects it: a local volume's mountpoint and any `Options`, or unattested. */
+type InspectedVolume =
+  | { readonly kind: 'local'; readonly mountpoint: string; readonly device: 'none' | HostDevice }
+  | { readonly kind: 'unattested' }
+/** The host path a bind-backed local volume (`type=none` + `o=bind`) mounts. */
+interface HostDevice {
+  readonly path: string
 }
 
-/** One named volume's host data: its mountpoint, plus the device of a bind-backed local volume. */
-async function volumeSource(
+async function inspectVolume(
   exec: DbPlantExecutor,
   name: string,
   signal: AbortSignal,
-): Promise<MountSource> {
+): Promise<InspectedVolume> {
   const argv = ['volume', 'inspect', '--format', '{{json .}}', '--', name]
   assertSandboxRuleArgv(argv, 'lab')
   const doc = JSON.parse((await exec.run(argv, signal)).trim()) as {
@@ -76,25 +68,39 @@ async function volumeSource(
     !doc.Mountpoint.startsWith('/')
   )
     return { kind: 'unattested' }
-  const paths = [canonicalHostPath(doc.Mountpoint)]
+  const mountpoint = doc.Mountpoint
   const opts = doc.Options ?? {}
-  const device = opts.device
-  if (device !== undefined) {
-    const bind = typeof opts.o === 'string' && opts.o.split(',').includes('bind')
-    if (!bind || typeof device !== 'string') return { kind: 'unattested' }
-    paths.push(canonicalHostPath(device))
-  }
-  return { kind: 'host_paths', paths }
+  if (opts.device === undefined) return { kind: 'local', mountpoint, device: 'none' }
+  const bind = typeof opts.o === 'string' && opts.o.split(',').includes('bind')
+  return bind && typeof opts.device === 'string'
+    ? { kind: 'local', mountpoint, device: { path: opts.device } }
+    : { kind: 'unattested' }
 }
 
+/**
+ * A mount's host data. On an engine not attested to run on this host a bind source (or a volume's bind device) is
+ * unattested, while a volume's own mountpoint compares as the engine spells it.
+ */
 async function mountSource(
   exec: DbPlantExecutor,
   mount: AttachMount,
+  locality: EngineLocality,
   signal: AbortSignal,
 ): Promise<MountSource> {
-  return mount.kind === 'volume'
-    ? volumeSource(exec, mount.name, signal)
-    : { kind: 'host_paths', paths: [canonicalHostPath(mount.source)] }
+  const local = locality.kind === 'local'
+  if (mount.kind === 'bind')
+    return local
+      ? { kind: 'host_paths', paths: [canonicalHostPath(mount.source)] }
+      : { kind: 'unattested' }
+  const volume = await inspectVolume(exec, mount.name, signal)
+  if (volume.kind === 'unattested') return volume
+  if (!local)
+    return volume.device === 'none'
+      ? { kind: 'host_paths', paths: [posix.normalize(volume.mountpoint)] }
+      : { kind: 'unattested' }
+  const paths = [canonicalHostPath(volume.mountpoint)]
+  if (volume.device !== 'none') paths.push(canonicalHostPath(volume.device.path))
+  return { kind: 'host_paths', paths }
 }
 
 /** Whether two mount sources could share host data: an unattested source overlaps everything. */
@@ -133,15 +139,17 @@ export async function hasSharedPgMount(
   if (primaryMounts.some(p => livePgMounts.some(l => sameVolume(p, l) && writablePair(p, l))))
     return true
   if (primaryMounts.length === 0) return false
+  const locality = await attestEngineLocality(exec, signal)
   const live: { readonly mount: AttachMount; readonly source: MountSource }[] = []
   for (const mount of livePgMounts)
-    live.push({ mount, source: await mountSource(exec, mount, signal) })
+    live.push({ mount, source: await mountSource(exec, mount, locality, signal) })
+  const canonicalDirs = locality.kind === 'local' ? packagedSocketDirs.map(canonicalHostPath) : []
   const hostSocketDirs: MountSource = {
     kind: 'host_paths',
-    paths: [...new Set([...packagedSocketDirs, ...packagedSocketDirs.map(canonicalHostPath)])],
+    paths: [...new Set([...packagedSocketDirs, ...canonicalDirs])],
   }
   for (const mount of primaryMounts) {
-    const source = await mountSource(exec, mount, signal)
+    const source = await mountSource(exec, mount, locality, signal)
     if (packagedSocketDirs.length > 0 && sourcesOverlap(source, hostSocketDirs)) return true
     if (live.some(l => writablePair(mount, l.mount) && sourcesOverlap(source, l.source)))
       return true
@@ -155,7 +163,37 @@ export async function hasSharedPgMount(
  */
 export const hasSharedServerMount = hasSharedPgMount
 
-/** Every other running container's mounts, or why the engine could not attest them (the caller refuses the fork). */
+/**
+ * Why the first host bind among `mounts` (a bind mount, or a volume backed by a host directory) is not attested free of
+ * live sockets, or null when every one is: its tree holds a socket, FIFO or device, cannot be read whole, or sits on an
+ * engine not attested to run on this host. Admission asks this before the fork is built and again right before it runs.
+ */
+export async function unattestedHostMount(
+  exec: DbPlantExecutor,
+  mounts: readonly AttachMount[],
+  signal: AbortSignal,
+): Promise<string | null> {
+  const sources: string[] = []
+  for (const mount of mounts) {
+    if (mount.kind === 'bind') {
+      sources.push(mount.source)
+      continue
+    }
+    const volume = await inspectVolume(exec, mount.name, signal)
+    if (volume.kind === 'unattested') return `volume ${mount.name} has no attested source`
+    if (volume.device !== 'none') sources.push(volume.device.path)
+  }
+  if (sources.length === 0) return null
+  const locality = await attestEngineLocality(exec, signal)
+  if (locality.kind === 'remote') return locality.detail
+  for (const source of sources) {
+    const attested = await attestSocketFree(source, signal)
+    if (attested.kind === 'refused') return attested.detail
+  }
+  return null
+}
+
+/** Every other container's mounts, or why the engine could not attest them (the caller refuses the fork). */
 export type OtherContainerMounts =
   | { readonly kind: 'attested'; readonly mounts: readonly AttachMount[] }
   | { readonly kind: 'unattested'; readonly detail: string }
@@ -210,9 +248,9 @@ function containerMounts(
   return inspectedMounts(doc, name === '' ? shortId(id) : name)
 }
 
-/** Every running container id the engine lists (`ps --quiet --no-trunc`). */
-async function runningIds(exec: DbPlantExecutor, signal: AbortSignal): Promise<string[]> {
-  const ps = ['ps', '--quiet', '--no-trunc']
+/** Every container id the engine lists, running or stopped (`ps --all --quiet --no-trunc`). */
+async function listedIds(exec: DbPlantExecutor, signal: AbortSignal): Promise<string[]> {
+  const ps = ['ps', '--all', '--quiet', '--no-trunc']
   assertSandboxRuleArgv(ps, 'lab')
   return (await exec.run(ps, signal))
     .split('\n')
@@ -237,18 +275,18 @@ const errDetail = (err: unknown): string => (err instanceof Error ? err.message 
 const vanished = (err: unknown): boolean => /no such (container|object)/i.test(errDetail(err))
 
 /**
- * The mounts of every running container but the fork's live `primary` (which every fork already shares) and this run's
+ * The mounts of every container, running or stopped, but the fork's live `primary` (which every fork already shares) and this run's
  * own host-stamped forks (`dev.kovo.lab=1`, `dev.kovo.run=<runId>`, `dev.kovo.role=fork`: each sits on its own
  * `--internal` bridge with clones, never a live server, and mounts the primary's mounts verbatim). Env and network
  * never matter. A failed `ps` / `inspect`, an id the engine did not answer for (a truncated `ps` id answers its full
  * `Id`), or a mount without an attested source is `unattested` (an abort still rejects).
  *
- * A batched `inspect` the engine rejects ONLY because a container no longer exists (an unrelated container exiting
+ * A batched `inspect` the engine rejects ONLY because a container no longer exists (an unrelated container removed
  * between `ps` and `inspect`) falls back once to a fresh `ps` and per-container `inspect`s; any other rejection
  * (daemon error, timeout) is `unattested`. In the fallback a container is skipped only when it is not one of
  * `protectedIds` (the primary and every live server the fork clones), its own `inspect` answers `no such`, and a
- * confirming `ps` no longer lists it (an exited container holds no live socket or mount). A protected container
- * missing from the fallback `ps` or vanishing, or one still running, stays `unattested`.
+ * confirming `ps` no longer lists it (a removed container holds no mount). A protected container
+ * missing from the fallback `ps` or vanishing, or one still listed, stays `unattested`.
  */
 export async function otherContainerMounts(
   exec: DbPlantExecutor,
@@ -262,7 +300,7 @@ export async function otherContainerMounts(
 ): Promise<OtherContainerMounts> {
   const { primary, signal } = input
   try {
-    const others = othersOf(await runningIds(exec, signal), primary)
+    const others = othersOf(await listedIds(exec, signal), primary)
     if (others.length === 0) return { kind: 'attested', mounts: [] }
     const inspect = ['inspect', '--type', 'container', ...others]
     assertSandboxRuleArgv(inspect, 'lab')
@@ -300,10 +338,10 @@ async function inspectEachLive(
   input: Parameters<typeof otherContainerMounts>[1],
 ): Promise<OtherContainerMounts> {
   const { primary, protectedIds, signal } = input
-  const listed = await runningIds(exec, signal)
+  const listed = await listedIds(exec, signal)
   const gone = [...protectedIds].filter(ref => !listed.some(id => isId(id, ref)))
   if (gone.length > 0)
-    return { kind: 'unattested', detail: `protected container ${gone.join(', ')} is not running` }
+    return { kind: 'unattested', detail: `protected container ${gone.join(', ')} is gone` }
   const isProtected = (id: string): boolean => [...protectedIds].some(ref => isId(id, ref))
   const mounts: AttachMount[] = []
   for (const id of othersOf(listed, primary)) {
@@ -316,8 +354,8 @@ async function inspectEachLive(
       signal.throwIfAborted()
       if (isProtected(id) || !vanished(err))
         return { kind: 'unattested', detail: `container ${id}: ${errDetail(err)}` }
-      if (othersOf(await runningIds(exec, signal), primary).includes(id))
-        return { kind: 'unattested', detail: `running container ${id}: ${errDetail(err)}` }
+      if (othersOf(await listedIds(exec, signal), primary).includes(id))
+        return { kind: 'unattested', detail: `listed container ${id}: ${errDetail(err)}` }
       continue
     }
     const docs = JSON.parse(out.trim()) as unknown

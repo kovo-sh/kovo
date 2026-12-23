@@ -55,7 +55,15 @@ function boundUniverse(
     port: {
       fork: async () =>
         outcome.kind === 'forked'
-          ? { kind: 'forked', fork: { forkId: 'f1', origin: ORIGIN, dispose: async () => {} } }
+          ? {
+              kind: 'forked',
+              fork: {
+                forkId: 'f1',
+                origin: ORIGIN,
+                fsSentinel: { kind: 'not_mounted' },
+                dispose: async () => {},
+              },
+            }
           : outcome,
     },
   }
