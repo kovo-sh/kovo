@@ -354,8 +354,11 @@ export async function inspectClonedServerSpec<L extends ClonedServerLive, X exte
     `lab fork ${adapter.engine} data directory owner`,
   )
   const liveId = asString(doc.Id)
+  // @syntactic-regex: wire-grammar (the engine's full container `Id`)
   if (!/^[0-9a-f]{64}$/.test(liveId))
-    throw new Error(`lab fork server: ${adapter.engine} container ${live.container} has no full engine id`)
+    throw new Error(
+      `lab fork server: ${adapter.engine} container ${live.container} has no full engine id`,
+    )
   const mounts = mountsOf(doc)
   const base = {
     live,
