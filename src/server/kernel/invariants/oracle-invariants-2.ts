@@ -10,7 +10,11 @@ import {
   UNREAD_BODY as UNREAD,
   type StepBody,
 } from './impact-step-custody.ts'
-import { flattenJson, normalizeRequestCarrier } from '../../proof-kernel/reflection.ts'
+import {
+  flattenJson,
+  flattenJsonPathExact,
+  normalizeRequestCarrier,
+} from '../../proof-kernel/reflection.ts'
 import { tenantColumnValues } from '../../proof-kernel/publicness.ts'
 import { evaluateOriginParity, isPreCreationNonexistenceControl } from '../../v8-oracle-families.ts'
 import { probeRecord, recordById, removedRow } from './readback-record-binding.ts'
@@ -103,16 +107,24 @@ export function probeDelta(
 ): StateDelta {
   const rec = probeRecord(steps, probe, after)
   if (!rec) {
+    if (!pathExact(before.json, after.json)) return stateDelta({}, {}, after.status)
     const d = stateDelta(before.json, after.json, after.status)
     return fresh ? freshDelta(d) : d
   }
   const [rb, ra] = [recordById(before.json, rec.id), recordById(after.json, rec.id)]
   if (isDeleteStep(probe) && removedRow(rec, before, after))
     return { changed: [], added: [], removed: Object.keys(rb ?? {}), deleted: true }
-  return rec.fresh || (rb && ra)
+  return (rec.fresh || (rb && ra)) && pathExact(rec.fresh ? {} : rb, ra ?? {})
     ? stateDelta(rec.fresh ? {} : rb, ra ?? {}, after.status)
     : stateDelta({}, {}, after.status)
 }
+
+/**
+ * Audit 15 (A1): a credited persistence delta needs both reads flattened path-exact (`flattenJsonPathExact`). A read the
+ * leaf ceiling cut (or whose paths collide) could hide a field it still serves, so its delta credits nothing.
+ */
+const pathExact = (...views: unknown[]): boolean =>
+  views.every(v => v === undefined || flattenJsonPathExact(v).kind === 'path_exact')
 
 /** QA-9F2B16C94 (n5): a readback whose wire text repeats a JSON key has two readings (the host record folds it last-wins,
  *  a first-wins reader sees the other value). Read through the request-body custody, it is unread: it never binds a field. */
@@ -491,7 +503,6 @@ export function hasForeignTenantOrOwnerDisclosure(
   const echo = [sent.combinedDecoded, hdrs.combinedDecoded, ...hdrs.transportHeaderComponents]
     .join('\n')
     .toLowerCase()
-  const containsOwnTenant = (text: string): boolean => [...own].some(t => text.includes(t))
   for (const [path, rawValue] of flat) {
     const leaf = deRedactIdentity(
       path
@@ -518,14 +529,14 @@ export function hasForeignTenantOrOwnerDisclosure(
       observedTenants.add(val) // an echoed non-own tenant (foreign or a peer's secondary) never counts
     if (OWNER_SCOPED_RE.test(leaf) && !echo.includes(val)) {
       if (foreignHandles.has(val) || foreignTenants.has(val)) return true
-      for (const ft of foreignTenants) {
-        if (ft.length >= 3 && val.includes(ft) && !containsOwnTenant(val)) return true
-      }
-      if (own.size > 0 && val.includes('@')) {
-        const domain = val.split('@')[1] ?? ''
-        for (const ft of foreignTenants) {
-          if (ft.length >= 3 && domain.includes(ft) && !containsOwnTenant(domain)) return true
-        }
+      // Audit 15 (A2): a tenant name only ever EQUALS a mailbox domain or one of its labels, never a substring of the
+      // value (tenants `acme` / `art`: `bart@mail.test` names neither), so a renaming never flips the verdict.
+      const at = val.lastIndexOf('@')
+      if (own.size > 0 && at > 0) {
+        const domain = val.slice(at + 1)
+        const names = new Set([domain, ...domain.split('.')])
+        if (![...own].some(t => names.has(t)) && [...foreignTenants].some(t => names.has(t)))
+          return true
       }
     }
     const matchedCanary =

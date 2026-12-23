@@ -65,9 +65,11 @@ import {
   checkLifecycleInvariants,
   KNOWN_LIVE_DB_FRAME,
   modelCheckDbFrame,
+  runTierBShards,
   type DbFrameReport,
   type LifecycleReport,
   type ModelReport,
+  type TierBReport,
 } from './lib/clean-twin-model-checker.mts'
 
 /**
@@ -225,6 +227,7 @@ async function runLanes(
   let lifecycle: LifecycleReport | null = null
   let dbCreate: DbCreateCubeReport | null = null
   let modelRun: Promise<ModelReport> | null = null
+  let tierBRun: Promise<TierBReport> | null = null
   let worlds: Promise<PropertyReport> | null = null
   let scenarioSeeds: readonly string[] | null = null
   try {
@@ -233,6 +236,7 @@ async function runLanes(
       const corpus = loadAllCorpusSeeds()
       // The model check goes first, one job per seed, so its shards spread over the workers ahead of the world chunks.
       modelRun = runModelShards(pool, modelSeedsOf(corpus.causal))
+      tierBRun = runTierBShards(pool, modelSeedsOf(corpus.causal))
       // The world tables are computed here, on this thread, while the model check's workers start up.
       worlds =
         args.worlds > 0
@@ -240,6 +244,7 @@ async function runLanes(
           : null
       // Both awaited below; marked handled so an exit-2 throw first never also reports them unhandled.
       modelRun.catch(() => undefined)
+      tierBRun.catch(() => undefined)
       worlds?.catch(() => undefined)
       dbFrame = modelCheckDbFrame(dbFrameSeeds(), DB_FRAME_EVALUATORS)
       lifecycle = checkLifecycleInvariants(corpus.lifecycle)
@@ -256,19 +261,22 @@ async function runLanes(
     io.stderr(`kernel-clean-twin-fuzzer: ${err instanceof Error ? err.message : String(err)}\n`)
     return 2
   }
-  const [fuzzEnd, modelEnd, worldsEnd] = await Promise.allSettled([
+  const [fuzzEnd, modelEnd, worldsEnd, tierBEnd] = await Promise.allSettled([
     runFuzzShards(pool, fixtures),
     modelRun,
     worlds,
+    tierBRun,
   ])
   if (
     fuzzEnd.status === 'rejected' ||
     modelEnd.status === 'rejected' ||
-    worldsEnd.status === 'rejected'
+    worldsEnd.status === 'rejected' ||
+    tierBEnd.status === 'rejected'
   ) {
     const failures = [
       { lane: 'fuzz', end: fuzzEnd },
       { lane: 'model check', end: modelEnd },
+      { lane: 'tier-b axioms', end: tierBEnd },
       { lane: 'property worlds', end: worldsEnd },
     ].flatMap(({ lane, end }) => (end.status === 'rejected' ? [{ lane, err: end.reason }] : []))
     // A job that threw is a deterministic harness / fixture fault (exit 2), exactly as when the lane ran on this
@@ -290,6 +298,7 @@ async function runLanes(
     {
       report,
       model: modelEnd.value,
+      tierB: tierBEnd.value,
       dbFrame,
       lifecycle,
       dbCreate,
@@ -306,6 +315,8 @@ async function runLanes(
 export interface FuzzerRun {
   readonly report: FuzzReport
   readonly model: ModelReport | null
+  /** Tier-B kernel-axiom check over the model seeds' refused one-axis cells (`clean-twin-tierb-axioms.mts`). */
+  readonly tierB: TierBReport | null
   readonly dbFrame: DbFrameReport | null
   readonly lifecycle: LifecycleReport | null
   /** The DB-create sub-cube over the corpus DB-plane owner-create seeds (`null`: `--no-scenarios`). */
@@ -328,10 +339,10 @@ export interface FuzzerRun {
  * mutants. Every skipped baseline of every lane is reported.
  */
 export function settleFuzzerRun(run: FuzzerRun, io: FuzzerIo): number {
-  const { report, model, dbFrame, lifecycle, dbCreate, property, elapsedMs: ms } = run
+  const { report, model, tierB, dbFrame, lifecycle, dbCreate, property, elapsedMs: ms } = run
   if (run.json)
     io.stdout(
-      `${JSON.stringify({ ...report, modelCheck: model, dbFrame, lifecycle, dbCreate, property, elapsedMs: ms }, null, 2)}\n`,
+      `${JSON.stringify({ ...report, modelCheck: model, tierB, dbFrame, lifecycle, dbCreate, property, elapsedMs: ms }, null, 2)}\n`,
     )
   for (const b of report.skippedBaselines)
     io.stderr(
@@ -339,6 +350,7 @@ export function settleFuzzerRun(run: FuzzerRun, io: FuzzerIo): number {
     )
   for (const lane of [
     { name: 'model', skipped: model?.skippedBaselines ?? [] },
+    { name: 'tier-b', skipped: tierB?.skippedBaselines ?? [] },
     { name: 'db-frame', skipped: dbFrame?.skippedBaselines ?? [] },
     { name: 'lifecycle', skipped: lifecycle?.skippedBaselines ?? [] },
     { name: 'db-create', skipped: dbCreate?.skippedBaselines ?? [] },
@@ -356,6 +368,7 @@ export function settleFuzzerRun(run: FuzzerRun, io: FuzzerIo): number {
   }
   const witnesses = [
     ...(model?.counterexamples ?? []).map(w => ({ model: w })),
+    ...(tierB?.counterexamples ?? []).map(w => ({ tierB: w })),
     ...(dbFrame?.counterexamples ?? []).map(w => ({ dbFrame: w })),
     ...(lifecycle?.counterexamples ?? []).map(w => ({ lifecycle: w })),
     ...(dbCreate?.counterexamples ?? []).map(w => ({ dbCreate: w })),
@@ -383,6 +396,13 @@ export function settleFuzzerRun(run: FuzzerRun, io: FuzzerIo): number {
   if (model !== null && model.checked === 0) {
     io.stderr(
       `kernel-clean-twin-fuzzer: VACUOUS model check: ${model.seeds} seed(s), 0 realized must-reject cells\n`,
+    )
+    return 2
+  }
+  if (tierB !== null && (tierB.checked === 0 || tierB.unrealizedAxioms.length > 0)) {
+    io.stderr(
+      `kernel-clean-twin-fuzzer: VACUOUS tier-b check: ${tierB.seeds} seed(s), ${tierB.checked} checked, ` +
+        `unrealized axiom(s) [${tierB.unrealizedAxioms.join(',')}]\n`,
     )
     return 2
   }
@@ -442,6 +462,10 @@ export function settleFuzzerRun(run: FuzzerRun, io: FuzzerIo): number {
       ? ''
       : ` model_seeds=${model.seeds} model_cells=${model.cells} model_checked=${model.checked} ` +
         `model_unrealized=${model.unrealized}`) +
+    (tierB === null
+      ? ''
+      : ` tierb_anchors=${tierB.anchors} tierb_checked=${tierB.checked} ` +
+        `tierb_recall_flips=${tierB.recallFlips.length}`) +
     (dbFrame === null
       ? ''
       : ` db_frame_cells=${dbFrame.cells} db_frame_realized=${dbFrame.realized} ` +

@@ -96,6 +96,25 @@ const COLON_MEMBERSHIP_RE = /^([a-z0-9_.-]{1,40}):([a-z0-9_.-]{1,64})$/i
 const MEMBERSHIPS_ATTR_RE = /\bmemberships\s*=\s*([^\];)]+)/i
 const EMAIL_LIKE_PART_RE = /^[^\s@]{1,64}@[^\s@]{1,128}\.[a-z]{2,24}$/i
 
+/**
+ * Audit 15 (A2): the label with its tenant qualifiers (`(tenant)` groups, `[...]` metadata) blanked. A tenant is a name,
+ * never a role word: `auditor (admin-org)` carries no role, and renaming the tenant never changes the parsed role. An
+ * unclosed group blanks to the end of the label.
+ */
+function withoutTenantQualifiers(label: string): string {
+  let out = ''
+  let close: ')' | ']' | null = null
+  for (const ch of label) {
+    if (close !== null) {
+      if (ch === close) close = null
+    } else if (ch === '(' || ch === '[') {
+      close = ch === '(' ? ')' : ']'
+      out += ' '
+    } else out += ch
+  }
+  return out
+}
+
 /** Parse `(role, tenant)` memberships from `role (tenant)`, `[..; memberships=..]`, `role@tenant`, or bare role/tenant (emails ignored). */
 export function parseRoleMemberships(label: string | null | undefined): RoleMembership[] {
   if (!label) return []
@@ -131,7 +150,7 @@ export function parseRoleMemberships(label: string | null | undefined): RoleMemb
       push(lhsRole, rhs.toLowerCase())
       continue
     }
-    const role = normalizeRole(part)
+    const role = normalizeRole(withoutTenantQualifiers(part))
     const parenthetical = /\(([^)]{1,64})\)/.exec(part)?.[1]?.trim().toLowerCase() ?? null
     const tenant =
       parenthetical ||
@@ -177,7 +196,8 @@ export function parseRoleLabel(label: string | null | undefined): {
 } {
   if (!label) return { role: null, tenant: null }
   const memberships = parseRoleMemberships(label)
-  const firstRole = memberships.find(m => m.role !== null)?.role ?? normalizeRole(label)
+  const firstRole =
+    memberships.find(m => m.role !== null)?.role ?? normalizeRole(withoutTenantQualifiers(label))
   const firstTenant = memberships.find(m => m.tenant !== null)?.tenant ?? null
   return { role: firstRole, tenant: firstTenant }
 }

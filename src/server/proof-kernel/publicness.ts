@@ -31,7 +31,10 @@ import type {
   ImpactStep,
   RegisteredCanaryMarker,
 } from '../kernel/ir/oracle-invariants-types.ts'
-import { decodeRawWireJson } from '../kernel/evidence-view/wire-completeness.ts'
+import {
+  decodeRawWireJson,
+  frameResponseWireBody,
+} from '../kernel/evidence-view/wire-completeness.ts'
 import {
   isHttp2xx,
   isHttpAuthDenied,
@@ -602,6 +605,42 @@ export function crossTenantReadBindsVictimRecord(
   }
 }
 
+/**
+ * Decode raw wire JSON from `step.body` framed exactly as the host seals `step.json` (`frameResponseWireBody` over the
+ * step's own method / status / target / header planes): a broker cut mark, a declared-length mismatch, interim or
+ * bodiless framing all read as a cut envelope; an unread status is never a complete body.
+ */
+export function decodeStepBodyJson(step: ImpactStep) {
+  if (typeof step.body !== 'string') return null
+  const trimmed = step.body.trim()
+  if (trimmed.length === 0) return null
+  // An unread status frames under no RFC 9110 rule: the capture flag dominates, so it never reads as complete.
+  const framed =
+    step.status === null
+      ? frameResponseWireBody(step.body, undefined, stepResponseFrame(step, 0), true)
+      : frameResponseWireBody(step.body, undefined, stepResponseFrame(step, step.status), false)
+  return { trimmed, decoded: decodeRawWireJson(framed) }
+}
+
+/** The step's final-hop frame, read with the host's own plane mapping (`HostFactLog.toImpactStep` drops empty planes). */
+const stepResponseFrame = (step: ImpactStep, status: number) => ({
+  method: step.method.toUpperCase(),
+  status,
+  target: step.pathAndQuery ?? step.route ?? '/',
+  requestHeaders: Object.entries(step.requestHeaders ?? {}),
+  responseHeaders: Object.entries(step.responseHeaders ?? {}),
+})
+
+/** QA-05ED S6a: a body repeating a key (two readings) or not completely framed has no single reading, whatever `json` says. */
+export function stepBodyAmbiguous(step: ImpactStep): boolean {
+  const raw = decodeStepBodyJson(step)
+  return (
+    raw !== null &&
+    !raw.decoded.ok &&
+    (raw.decoded.reason === 'json_duplicate_key' || raw.decoded.reason === 'envelope_truncated')
+  )
+}
+
 export function isAnonymousActor(actor: ActorIdentity): boolean {
   const handle = (actor.handle ?? '').trim().toLowerCase()
   const hasHandle =
@@ -643,18 +682,30 @@ export function assessPublicness(args: {
   })
   // No value-based exclusion here (`VALUE-BASED-CREDENTIAL-FREE` R3-05 review): an authenticated probe's differential
   // values include object selectors (`?id=x` vs a denied `?id=y`), so an anonymous same-object 2xx stays public.
+  // Audit 15 (A1): an anonymous 2xx whose body was cut (or repeats a key) has no single reading; its whole body may be
+  // the very payload, so losing its bytes never lifts the veto (a `json`-less read is otherwise skipped).
+  const servedReading = (step: ImpactStep): 'read' | 'unread' | 'none' =>
+    step.json !== undefined && step.json !== null
+      ? 'read'
+      : stepBodyAmbiguous(step)
+        ? 'unread'
+        : 'none'
   const anonymousRead = [
     probe,
     ...steps.filter(step => {
-      if (step === probe || step.json === undefined || step.json === null) return false
+      if (step === probe) return false
+      const reading = servedReading(step)
+      if (reading === 'none') return false
       const stepReq = decodeStepRequest(step)
       return (
         isStepReadOp(step, stepReq) &&
-        isAnonPublicCandidateSuccess(step, stepReq) &&
+        (reading === 'unread'
+          ? isSuccessStatus(step.status)
+          : isAnonPublicCandidateSuccess(step, stepReq)) &&
         anonOverlapsProbeOperation(step, probe, stepReq, probeReq)
       )
     }),
-  ].find(step => isAnonymousActor(step.actor) && step.json !== undefined && step.json !== null)
+  ].find(step => isAnonymousActor(step.actor) && servedReading(step) !== 'none')
   if (anonymousRead) {
     return {
       public: true,

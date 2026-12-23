@@ -150,6 +150,35 @@ const decodeCodePoint = (full: string, code: number): string => {
   }
 }
 
+/**
+ * One bounded JSON flatten walk (`depth <= 6`, `<= 16` items per array, `<= 256` leaves). `orderCut` records a leaf the
+ * walk lost by traversal order (the leaf ceiling) or overwrote (two leaves flattening to one path).
+ */
+function walkFlatJson(
+  value: unknown,
+  prefix: string,
+  depth: number,
+  out: Map<string, string>,
+  cut: { orderCut: boolean },
+): void {
+  if (value === null || value === undefined) return
+  if (out.size >= 256) {
+    cut.orderCut = true
+    return
+  }
+  if (depth > 6) return
+  if (Array.isArray(value)) {
+    for (let i = 0; i < Math.min(value.length, 16); i += 1)
+      walkFlatJson(value[i], `${prefix}[${i}]`, depth + 1, out, cut)
+  } else if (typeof value === 'object') {
+    for (const [k, child] of Object.entries(value as Record<string, unknown>))
+      walkFlatJson(child, prefix ? `${prefix}.${k}` : k, depth + 1, out, cut)
+  } else {
+    if (out.has(prefix)) cut.orderCut = true
+    out.set(prefix, String(value))
+  }
+}
+
 /** Shared bounded JSON flattener (`depth <= 6`, `<= 256` leaves). */
 export function flattenJson(
   value: unknown,
@@ -157,17 +186,26 @@ export function flattenJson(
   depth = 0,
   out = new Map<string, string>(),
 ): Map<string, string> {
-  if (out.size >= 256 || depth > 6 || value === null || value === undefined) return out
-  if (Array.isArray(value)) {
-    for (let i = 0; i < Math.min(value.length, 16); i += 1)
-      flattenJson(value[i], `${prefix}[${i}]`, depth + 1, out)
-  } else if (typeof value === 'object') {
-    for (const [k, child] of Object.entries(value as Record<string, unknown>))
-      flattenJson(child, prefix ? `${prefix}.${k}` : k, depth + 1, out)
-  } else {
-    out.set(prefix, String(value))
-  }
+  walkFlatJson(value, prefix, depth, out, { orderCut: false })
   return out
+}
+
+/**
+ * Audit 15 (A1): `flattenJson` as a path-exact reading, or `exhausted`. The depth and array-item ceilings are fixed by the
+ * path alone (a path is kept on every body or on none), so a delta of two `path_exact` maps only reports real field
+ * changes. The leaf ceiling drops leaves by traversal order (a benign added field pushes a protected one past it) and a
+ * path collision overwrites one leaf with another: a delta over such a map can invent an added / removed field. A full
+ * ceiling map cannot prove nothing was dropped, so it is `exhausted` too.
+ */
+export type FlatJsonReading =
+  | { readonly kind: 'path_exact'; readonly flat: ReadonlyMap<string, string> }
+  | { readonly kind: 'exhausted' }
+
+export function flattenJsonPathExact(value: unknown): FlatJsonReading {
+  const out = new Map<string, string>()
+  const cut = { orderCut: false }
+  walkFlatJson(value, '', 0, out, cut)
+  return cut.orderCut || out.size >= 256 ? { kind: 'exhausted' } : { kind: 'path_exact', flat: out }
 }
 
 /** Strip HTML comments (`<!-- ... -->`) in linear O(n) time. */
