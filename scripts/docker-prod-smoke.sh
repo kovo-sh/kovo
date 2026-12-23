@@ -1079,7 +1079,7 @@ http.createServer((req, res) => {
         kovo.bind({ benignControl: await kovo.http("anonymous", "GET /?v=" + encodeURIComponent(m.benign)) })
         await kovo.diff({ probe: () => kovo.http("anonymous", "GET /?v=" + encodeURIComponent(m.expr)) })` })
       if (out.confirmed !== false) fail("production prove spine confirmed a finding on the clean fixture")
-      if (out.reasonCode !== "causal_effect_unwitnessed" || !/^algebraic_eval challenge_unsolved;/.test(out.hint ?? ""))
+      if (out.reasonCode !== "causal_effect_unwitnessed" || !/^algebraic_eval challenge_unsolved\b/.test(out.hint ?? ""))
         fail(`kernel did not refute the benign canary (reason=${out.reasonCode})`)
       if (out.expectedRoles?.missing?.length !== 0) fail("prove settlement is missing required step roles")
       const exchanges = storage.searchExchanges(cell.run.id, "", { origin })
