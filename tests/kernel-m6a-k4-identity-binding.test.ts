@@ -37,7 +37,8 @@ const mint = (over: Partial<MintedCanaryInput> = {}): MintedCanaryInput =>
 const claimOf = (over: Partial<IdentityBindingClaim> = {}): IdentityBindingClaim => ({
   canary: C, attackerPrincipal: 'mallory', victimPrincipal: 'alice', credentialOwner: 'mallory',
   // Host custody of the victim principal (login email, JWT `sub`): R3-05 c55-k2 #8 only it may displace R's self.
-  bindingExchangeId: 'bind', selfReadExchangeId: 'read', idpIssuance: { kind: 'unbound', reason: 'no lab IdP in this fixture' }, victimIdentifiers: ['alice@corp.test', VIC_ID], ...over,
+  bindingExchangeId: 'bind', selfReadExchangeId: 'read', victimIdentifiers: ['alice@corp.test', VIC_ID],
+  idpIssuance: { kind: 'unbound', reason: 'no lab IdP in this fixture' }, ...over,
 })
 const run = (exchanges: readonly Ex[], over: Partial<IdentityBindingClaim> = {}, mints: readonly MintedCanaryInput[] = [mint()]) =>
   evaluateIdentityBindingOracle({ graph: buildEvidenceFactGraph({ exchanges, mintedCanaries: mints }), claim: claimOf(over) })

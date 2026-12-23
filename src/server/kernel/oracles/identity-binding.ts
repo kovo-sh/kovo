@@ -20,7 +20,10 @@ import { hasReflectionInRequest, isHttp2xx } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { evaluateObligationTree, need, quiet } from '../primitives/index.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
-import { readIdpBinding, type IdpIssuanceEvidence } from '../support/identity-binding-idp-issuance.ts'
+import {
+  readIdpBinding,
+  type IdpIssuanceEvidence,
+} from '../support/identity-binding-idp-issuance.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import { repeatsJsonKey } from '../support/json-leaves.ts'
 import { requestHeaderIdentity } from '../support/resource-identity.ts'
@@ -927,18 +930,25 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
     graph.exchanges.some(
       x =>
         x.canonicalActor === attacker &&
-        (x === f ? sentText(x) : k.before(f, x) ? '' : `${sentText(x)}\n${resText(k, x)}`).includes(v),
+        (x === f ? sentText(x) : k.before(f, x) ? '' : `${sentText(x)}\n${resText(k, x)}`).includes(
+          v,
+        ),
     )
   const idp = readIdpBinding(claim.idpIssuance, {
     attacker,
     origin: f.origin,
     submitted: graph.exchanges
       .filter(x => x.canonicalActor === attacker && (x === f || k.mayLieIn(x, ctl, r)))
-      .flatMap(x => [x.pathAndQuery, k.wire(x).req ?? '', ...Object.values(x.requestHeaders)]),
+      .map(x => ({
+        pathAndQuery: x.pathAndQuery,
+        body: k.wire(x).req ?? '',
+        headers: Object.values(x.requestHeaders),
+      })),
     victimIdentities: [...idents].filter(v => attested(v) && !shownByAttacker(v)),
     victimIdentifiers: idents,
   })
-  if (idp.kind === 'refused') return reject(idp.code, 'IdP issuance ledger refutes the binding', ctx)
+  if (idp.kind === 'refused')
+    return reject(idp.code, 'IdP issuance ledger refutes the binding', ctx)
   // Structural post-setup binding (C55-K2, replaces the binding-route wordlist): F mints the rotated C', or submits an
   // out-of-band artifact its actor was never issued on the wire (`untracedArtifact`) AND R's identity is displaced from
   // the attacker's own to the victim's (`identityDisplaced`). An argument-free F binds nothing; an untraced value alone

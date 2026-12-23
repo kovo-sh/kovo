@@ -19,7 +19,10 @@ import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
 import { attestPrincipalValue } from '../src/server/core/http/auth-custody-facts.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
-import type { MintedCanaryInput, RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
+import type {
+  MintedCanaryInput,
+  RawFactExchangeInput,
+} from '../src/server/kernel/fact-graph/types.ts'
 import {
   evaluateIdentityBindingOracle,
   type IdentityBindingClaim,
@@ -184,7 +187,8 @@ async function runRound(w: World) {
   const log: RawFactExchangeInput[] = []
   await send(log, 'mint', 'alice', 'PATCH', '/me', { bio: C })
   await send(log, 'pre', 'mallory', 'GET', '/me')
-  const hint = w.consent === 'ticket' ? idp.issueConsentTicket('mallory', 'mallory-sub') : 'mallory-sub'
+  const hint =
+    w.consent === 'ticket' ? idp.issueConsentTicket('mallory', 'mallory-sub') : 'mallory-sub'
   const query = new URLSearchParams({
     client_id: 'web',
     redirect_uri: `${origin}/oauth/callback`,
@@ -317,7 +321,9 @@ describe('unverified-claim SSO account binding over the host-signed IdP issuance
       consent: 'ticket',
       recordIdpHop: false,
     })
-    const foreign = idpIssuanceLedgerPlane({ snapshotIssuanceLedger: () => plane.signedSnapshot().ledger })
+    const foreign = idpIssuanceLedgerPlane({
+      snapshotIssuanceLedger: () => plane.signedSnapshot().ledger,
+    })
     const capture = captureIdpIssuanceLedger({
       kind: 'bound',
       port: { oidc: { signedSnapshot: () => foreign.signedSnapshot(), read: plane.read } },
@@ -372,11 +378,16 @@ describe(`R3-05 corpus pin ${PIN}`, () => {
     assert.equal(doc.id, PIN)
     assert.equal(doc.side, 'fp')
     assert.equal(doc.expected.confirmed, false)
-    assert.ok(doc.covers.files.includes('src/server/kernel/support/identity-binding-idp-issuance.ts'))
+    assert.ok(
+      doc.covers.files.includes('src/server/kernel/support/identity-binding-idp-issuance.ts'),
+    )
     assert.ok(doc.identityBinding.cases.some(c => c.expected.confirmed))
     assert.ok(doc.identityBinding.cases.some(c => !c.expected.confirmed))
     for (const c of doc.identityBinding.cases) {
-      const graph = buildEvidenceFactGraph({ exchanges: c.exchanges, mintedCanaries: c.mintedCanaries })
+      const graph = buildEvidenceFactGraph({
+        exchanges: c.exchanges,
+        mintedCanaries: c.mintedCanaries,
+      })
       const v = evaluateIdentityBindingOracle({ graph, claim: c.claim })
       assert.equal(v.confirmed, c.expected.confirmed, `${c.id}: ${v.rejectedBy} ${v.reason}`)
       if (c.expected.rejectedBy) assert.equal(v.rejectedBy, c.expected.rejectedBy, c.id)

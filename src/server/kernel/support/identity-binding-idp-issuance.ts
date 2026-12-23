@@ -19,6 +19,12 @@
  * Only a complete ledger with no record of the sent values reads `no_idp_artifact`; an unbound plane (no lab IdP in the
  * run) reads the same, so a run without the ext host keeps its pre-E1b verdict.
  */
+import {
+  allDecodedValues,
+  parseDecodedFormUrlEncodedPlane,
+  parseDecodedQueryPlane,
+  type DecodedParamPlaneParse,
+} from '../../core/http/decoded-param-plane.ts'
 import { sha256Hex } from './oob-custody-trigger.ts'
 
 /** One issued artifact as the IdP ledger records it: secret-free digests plus consent provenance. */
@@ -73,13 +79,20 @@ export type IdpBindingReading =
   | { readonly kind: 'unverified_claim'; readonly seq: number }
   | { readonly kind: 'refused'; readonly code: IdpBindingRejectCode }
 
+/** One sent request's wire planes: path + query, body text (`''`: none), and its header values. */
+export interface SentRequest {
+  readonly pathAndQuery: string
+  readonly body: string
+  readonly headers: readonly string[]
+}
+
 export interface IdpBindingQuery {
   /** Canonical attacker persona (the kernel's normalized principal). */
   readonly attacker: string
   /** F's origin: the IdP must have redirected the artifact's client to it. */
   readonly origin: string
-  /** Request texts (path + query, body, header values) of every attacker exchange from the control through R. */
-  readonly submitted: readonly string[]
+  /** The request of every attacker exchange from the control through R. */
+  readonly submitted: readonly SentRequest[]
   /** Host-attested victim identities no attacker exchange showed before F. */
   readonly victimIdentities: readonly string[]
   /** Every victim identifier (a subject among them is the victim's own IdP login). */
@@ -124,17 +137,26 @@ const wellFormed = (r: IdpIssuanceEntry): boolean =>
 
 /** Splits on every byte outside the base64url / compact-JWS alphabet (`.` joins JWS segments). */
 const TOKEN_SEP = /[^\w.~-]+/
-/** Every token a request text carries: raw, and as form / query decoded values (percent-encoding never hides one). */
-function wireTokens(texts: readonly string[]): Set<string> {
+/**
+ * Every token the requests carry: raw, and as lossless query / form decoded values (percent-encoding never hides one;
+ * a repeated key keeps every spelling). `null`: a malformed percent escape may hide a value (fail closed).
+ */
+function wireTokens(sent: readonly SentRequest[]): Set<string> | null {
   const out = new Set<string>()
   const add = (s: string): void => {
     for (const t of s.split(TOKEN_SEP)) if (t !== '') out.add(t)
   }
-  for (const text of texts) {
-    add(text)
-    const q = text.indexOf('?')
-    for (const part of q >= 0 ? [text, text.slice(q + 1)] : [text])
-      for (const v of new URLSearchParams(part).values()) add(v)
+  const decoded = (plane: DecodedParamPlaneParse): boolean => {
+    if (plane.kind === 'malformed_percent_encoding') return false
+    for (const v of allDecodedValues(plane)) add(v)
+    return true
+  }
+  for (const r of sent) {
+    for (const text of [r.pathAndQuery, r.body, ...r.headers]) add(text)
+    const q = r.pathAndQuery.indexOf('?')
+    const query = q < 0 ? '' : r.pathAndQuery.slice(q + 1).split('#', 1)[0]!
+    if (!decoded(parseDecodedQueryPlane(query)) || !decoded(parseDecodedFormUrlEncodedPlane(r.body)))
+      return null
   }
   return out
 }
@@ -153,7 +175,9 @@ export function readIdpBinding(ev: IdpIssuanceEvidence, q: IdpBindingQuery): Idp
   const admitted = admittedRecords(ev.read)
   if (!admitted.ok) return refused(admitted.code)
   const records = admitted.records
-  const sent = new Set([...wireTokens(q.submitted)].map(sha256Hex))
+  const tokens = wireTokens(q.submitted)
+  if (tokens === null) return refused('idp_artifact_ambiguous')
+  const sent = new Set([...tokens].map(sha256Hex))
   const hits = records.filter(r => sent.has(r.artifactSha256.toLowerCase()))
   const [first] = hits
   if (first === undefined) return { kind: 'no_idp_artifact' }
