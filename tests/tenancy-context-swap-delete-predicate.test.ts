@@ -188,7 +188,8 @@ describe('victimCanaryDeleted: clean twins reject (0 FP, c60-7c632de649)', () =>
       }),
     )
     const { deleted, fact } = predicate(kept, anchor)
-    assert.equal(isNotFoundOutcome(fact), true)
+    // QA-CF0E-A: a typed NOT_FOUND served beside a `data` root is no not-found answer (servedBesideRefusal).
+    assert.equal(isNotFoundOutcome(fact), false)
     assert.equal(deleted, false)
     const gone = gql(
       'after',
