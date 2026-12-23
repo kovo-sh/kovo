@@ -215,19 +215,19 @@ async function* runPoolCallAttempts(
     if (res !== null) return res
     if (state.siblingWaitMs === null) break
     // Every routable profile failed transiently while a sibling cools down: wait for the soonest recovery (plus a
-    // jittered wake spread so parked calls do not re-hit it in one burst), re-route. Cooldowns are wall-clock
-    // (`wallNow()`) while timers run on the monotonic clock, which can fire ~1ms early by the wall clock: sleep until
-    // the wall-clock deadline so the re-route never sees the awaited sibling still cooling.
+    // jittered wake spread so parked calls do not re-hit it in one burst), re-route. Profile cooldowns are wall-clock,
+    // the circuit's are monotonic, and a timer can fire ~1ms early: the re-route waits until both clocks passed the wake.
     const budgetLeftMs = LLM_POOL_COOLDOWN_WAIT_BOUNDS.maxTotalWaitMs - state.cooldownWaitedMs
     const waitMs = spreadSiblingWakeMs({
       waitMs: state.siblingWaitMs,
       budgetLeftMs,
       random: defaultRuntimeEnv().random,
     })
-    const wakeAtMs = runtime.wallNow() + waitMs
+    const [wallMs, monotonicMs] = [runtime.wallNow() + waitMs, runtime.monotonicNow() + waitMs]
     try {
-      for (let leftMs: number = waitMs; leftMs > 0; leftMs = wakeAtMs - runtime.wallNow()) {
+      for (let leftMs: number = waitMs; leftMs > 0;) {
         await runtime.sleep(leftMs, signal)
+        leftMs = Math.max(wallMs - runtime.wallNow(), monotonicMs - runtime.monotonicNow())
       }
     } catch (waitErr) {
       const abortErr = options.signal?.reason ?? waitErr
@@ -578,7 +578,7 @@ export function providerPoolWithHost(
   const pool = new ModelPool(profiles, { roleAffinity: options.roleAffinity, runtime, tick })
   // V9-A5: sticky-session circuit breaker over `ModelPool` ordering.
   const circuitRouter =
-    options.circuitBreaker ?? new ProviderCircuitBreakerRouter({ now: runtime.wallNow })
+    options.circuitBreaker ?? new ProviderCircuitBreakerRouter({ now: runtime.monotonicNow })
   const primary = pool.primary()
   const callCounter = { count: 0, maxCalls: options.maxCalls ?? defaultMaxCalls }
   const poolKeySecrets: readonly NamedSecret[] = profiles.map(p => ({

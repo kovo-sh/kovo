@@ -289,7 +289,7 @@ async function runCandidateAttempt(
   let guardExtended = false
   const armHardGuard = (permitAtMs: number, totalMs: number) => {
     hardTimer?.dispose()
-    const nowMs = deps.runtime.wallNow()
+    const nowMs = deps.runtime.monotonicNow()
     const hardGuardMs = Math.max(100, Math.min(remainingMs - (nowMs - attemptStartMs), permitAtMs + totalMs + 500 - nowMs))
     hardTimer = deps.runtime.schedule(hardGuardMs, () => {
       turnController.abort(new ProviderFailureError('The v9 model turn timed out.', { kind: 'stall', emitted: false, retryable: true, hard: false, profileId: candidate.id }))
@@ -297,7 +297,7 @@ async function runCandidateAttempt(
   }
   const onPermitGranted = () => {
     if (attempt.permitAtMs !== null) return // a same-call transport re-send keeps the first grant's guard
-    attempt.permitAtMs = deps.runtime.wallNow()
+    attempt.permitAtMs = deps.runtime.monotonicNow()
     armHardGuard(attempt.permitAtMs, timeouts.totalTimeoutMs)
   }
   const attemptSignal = AbortSignal.any(req.signal ? [deps.signal, turnController.signal, req.signal] : [deps.signal, turnController.signal])
@@ -336,10 +336,10 @@ async function runCandidateAttempt(
       onProfileFailure: (id, err, hard) => {
         if (oneShotPlanner && !hard) return
         profileFailureRecorded = true
-        try { recordProfileFailure(id, err, hard, deps.storage) } catch { /* ignore */ }
+        try { recordProfileFailure(id, err, hard, deps.storage, undefined, deps.runtime.wallNow) } catch { /* ignore */ }
       },
     }), deps.providerSeams ?? noProviderTestSeams)
-    const replay = toV9PiMessages(req.messages, model, callOrigins.of(sessionKey))
+    const replay = toV9PiMessages(req.messages, model, callOrigins.of(sessionKey), deps.runtime.wallNow)
     const { systemPrompt, piMessages, assistantTextPreserved, failoverSanitized } = replay
     if (assistantTextPreserved > 0) bumpTraceCounter(deps, ASSISTANT_TEXT_PRESERVED_COUNTER)
     tally.bump(TOOL_CALL_ID_FAILOVER_SANITIZED_COUNTER, failoverSanitized) // cross-wire replay only (0 = verbatim)
@@ -352,7 +352,7 @@ async function runCandidateAttempt(
       if (!attempt.live && type !== 'start' && type !== 'error' && type !== 'done') attempt.live = true
     }
     const result = await stream.result()
-    const elapsedMs = deps.runtime.wallNow() - attemptStartMs
+    const elapsedMs = Math.round(deps.runtime.monotonicNow() - attemptStartMs)
     const failed = result.stopReason === 'aborted' || result.stopReason === 'error'
     // Every provider window clamps to the run deadline, so at the deadline the provider's own timeout may report first.
     if (failed && (deps.signal.aborted || deps.horizon.remainingMs() <= 0)) {
@@ -385,7 +385,7 @@ async function runCandidateAttempt(
     const served = attachTurnStopReason(usage ? attachTurnUsage(actions, usage) : actions, turnStopReasonOf(result.stopReason))
     return { ok: true, terminated: false, actions: served, elapsedMs }
   } catch (err) {
-    const elapsedMs = deps.runtime.wallNow() - attemptStartMs
+    const elapsedMs = Math.round(deps.runtime.monotonicNow() - attemptStartMs)
     if (err instanceof BudgetExceededError) { deps.metrics.terminationReason = 'budget_exhausted'; return { ok: false, terminated: true, elapsedMs } }
     if (deps.signal.aborted || deps.horizon.remainingMs() <= 0) {
       deps.metrics.terminationReason = deps.horizon.remainingMs() <= 0 ? 'timed_out' : 'aborted'
@@ -465,7 +465,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
         knownOrigins: cassetteOrigins, secrets: deps.secrets, runId: deps.run.id, manifest: { mode: 'v9-option7' },
       })
     : null
-  const circuitRouter = runProviderCircuit(deps.run.id, { now: deps.runtime.wallNow })
+  const circuitRouter = runProviderCircuit(deps.run.id, { now: deps.runtime.monotonicNow })
   /** Wire each served call id came from: same-wire history replays verbatim, cross-wire failover replays portable ids. */
   const callOrigins = createServedCallOrigins()
   const kvPrefix = createKvPrefixGuard()
@@ -473,17 +473,17 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
   const servedPromptTokens = new Map<string, number>()
   const inFlight = new Map<string, Set<InFlightAttempt>>()
   /** Run-scoped auth / quota-dead profiles: routed around while a non-hard sibling remains (one 402 never ends a turn). */
-  const hardFailed = new HardFailedProfiles()
+  const hardFailed = new HardFailedProfiles(deps.runtime)
   /** Failback demotion lives in the run-shared circuit (ONE state machine); this sink only reports its transitions. */
   const failback: FailbackTelemetrySink = {
     storage: deps.storage, run: deps.run, bumpCounter: (key, detail) => bumpTraceCounter(deps, key, detail),
   }
   /** A failover target is routable while its shared circuit is not cooling and it is outside its hard cooldown. */
   const isRoutable = (profileId: string): boolean => circuitRouter.getProviderState(profileId) !== 'OPEN' && !hardFailed.excludes(profileId)
-  let lastAllCoolingEventMs = 0
+  let lastAllCoolingEventMs: number | null = null // `monotonicNow()` may start at 0: never a zero sentinel
   const noteAllCooling = (req: Option7TurnRequest, profileIds: readonly string[]): void => {
-    const now = deps.runtime.wallNow()
-    if (now - lastAllCoolingEventMs < 30_000) return
+    const now = deps.runtime.monotonicNow()
+    if (lastAllCoolingEventMs !== null && now - lastAllCoolingEventMs < 30_000) return
     lastAllCoolingEventMs = now
     try {
       deps.storage.event(deps.run.id, 'v9.option7.provider_cooldown_all_open', `Option 7 v9: every provider profile is cooling down; routing ${req.asset.assetId} turn ${req.turn} to the earliest-expiring profile.`, {
@@ -597,7 +597,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
       const candidate = plan[i]!
       tried.add(candidate.id)
       const attempt: InFlightAttempt = {
-        controller: new AbortController(), startedAtMs: deps.runtime.wallNow(), preemptible: !oneShotPlanner,
+        controller: new AbortController(), startedAtMs: deps.runtime.monotonicNow(), preemptible: !oneShotPlanner,
         failoverProfileIds: single ? [] : plan.slice(i + 1).map(c => c.id), live: false, preempted: false, permitAtMs: null,
       }
       const siblings = inFlight.get(candidate.id) ?? new Set<InFlightAttempt>()
@@ -648,7 +648,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
       const queuedAbort = permitAtMs === null && kind === 'stall_timeout'
       let siblingsPreempted = 0
       if (!isolatePlannerFailure && !outcome.preempted && !queuedAbort) {
-        const failureAtMs = deps.runtime.wallNow()
+        const failureAtMs = deps.runtime.monotonicNow()
         // Episode stamp = when the request reached the provider: one sent before the latest trip never re-trips it.
         emitFailbackEvents(failback, req, circuitRouter.recordFailure(candidate.id, {
           kind, status: outcome.status ?? null, retryAfterMs: outcome.retryAfterMs ?? null,
@@ -665,7 +665,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
           const failureKind = outcome.providerFailure?.kind ?? (kind === 'stall_timeout' ? 'stall' : null)
           try {
             const meta = { failureKind, status: outcome.status ?? null }
-            recordProfileFailure(candidate.id, cleanMsg, outcome.hard ?? false, deps.storage, meta)
+            recordProfileFailure(candidate.id, cleanMsg, outcome.hard ?? false, deps.storage, meta, deps.runtime.wallNow)
           } catch { /* ignore */ }
         }
       }
