@@ -1,6 +1,6 @@
-// Lead disclosure card: one unverified lead, rendered so it can never be mistaken for a finding.
-// (1) an amber tier banner ("Tier 2: Runtime-Evidenced Lead — Not Confirmed" for a sealed kernel-rejected
-// attempt, else "Tier 3: Unverified Lead — Not Confirmed"), (2) the observed host wire trace as
+// Lead disclosure card: one internal investigation lead (debug drawer), rendered so it can never be mistaken for a
+// finding or a reviewed tier. (1) an amber "Internal lead — Not Confirmed" banner naming whether a runtime witness was
+// sealed (no tier number: Tier 2 and Tier 3 belong to reviewed rows only), (2) the observed host wire trace as
 // clickable rows, (3) the exact reject code, missing fact and witness kind (or "Not recorded"),
 // (4) dismiss / re-verify actions with an optional operator note. Deliberately absent: severity
 // glyphs, "Confirmed" badges, Verify Fix and patch actions — a lead has no confirmed impact.
@@ -47,12 +47,12 @@ const CARD_BTN = 'h-auto min-h-[26px] whitespace-normal py-1 text-left shadow-no
 const NOT_COUNTED =
   'It is not a finding, carries no severity, and is excluded from every confirmed count.'
 
-/** Tier banner copy: every tier stays explicitly "Not Confirmed". */
+/** Banner copy: every internal lead stays explicitly "Not Confirmed". */
 function tierBanner(tier: RunLead['tier']): { title: string; body: string } {
   switch (tier) {
     case 'tier_2_runtime_evidenced':
       return {
-        title: 'Tier 2: Runtime-Evidenced Lead — Not Confirmed',
+        title: 'Internal lead, sealed runtime witness — Not Confirmed',
         body:
           'Kovo sealed a runtime witness for this attempt, but the confirmation kernel rejected it for a missing ' +
           'predicate. ' +
@@ -60,7 +60,7 @@ function tierBanner(tier: RunLead['tier']): { title: string; body: string } {
       }
     case 'tier_3_unverified':
       return {
-        title: 'Tier 3: Unverified Lead — Not Confirmed',
+        title: 'Internal lead, unreviewed — Not Confirmed',
         body: 'Kovo observed this behavior but automated replay did not confirm it. ' + NOT_COUNTED,
       }
     default:
@@ -120,14 +120,14 @@ export function LeadDisclosureCard(props: LeadDisclosureCardProps) {
   const dismissed = lead.state === 'dismissed'
   const noteId = 'lead-note-' + lead.id
   const banner = tierBanner(lead.tier)
-  const tier2 = lead.tier === 'tier_2_runtime_evidenced'
+  const sealed = lead.tier === 'tier_2_runtime_evidenced'
   return (
     <article
       data-slot="lead-disclosure-card"
       data-lead-id={lead.id}
       data-lead-state={lead.state}
       data-lead-tier={lead.tier}
-      aria-label={'Unverified lead: ' + lead.title}
+      aria-label={'Internal lead: ' + lead.title}
       className={cn(
         'min-w-0 rounded-[10px] bg-raise p-3 shadow-[0_0_0_1px_var(--line-2),var(--shadow-sm)]',
         dismissed && 'opacity-70',
@@ -169,10 +169,10 @@ export function LeadDisclosureCard(props: LeadDisclosureCardProps) {
       </div>
 
       <dl className="m-0 mb-2.5 flex flex-col gap-1">
-        {tier2 && (
+        {sealed && (
           <FactRow label="KIS snapshot" value={lead.kisSnapshotId} slot="lead-kis-snapshot" />
         )}
-        {tier2 && <FactRow label="Admit class" value={lead.admitClass} slot="lead-admit-class" />}
+        {sealed && <FactRow label="Admit class" value={lead.admitClass} slot="lead-admit-class" />}
         <FactRow label="Reject code" value={lead.rejectCode} slot="lead-reject-code" />
         <FactRow label="Missing fact" value={lead.missingFact} slot="lead-missing-fact" />
         <FactRow label="Witness kind" value={lead.witnessKind} slot="lead-witness-kind" />

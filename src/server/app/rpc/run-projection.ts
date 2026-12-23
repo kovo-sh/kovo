@@ -23,6 +23,7 @@ import { toClientProject } from '../../storage/store-projects-core.ts'
 import type { Store } from '../../store.ts'
 import type { ActionContext } from '../action-context.ts'
 import { serializeLabTarget } from './lab.ts'
+import { countReviewedLeads } from './leads.ts'
 import { computeServerScopeRanking, personaScopeOrigins } from './scope-ranking.ts'
 import type { ScopeRankingDeps } from './scope-ranking.ts'
 
@@ -229,6 +230,8 @@ export function buildBoundedRunProjection(
     ...detail,
     project: toClientProject(detail.project),
     findings: attachFindingProjections(detail.findings, detail.run, detail),
+    // Open Tier 2 Judged / Tier 3 Source-Evidenced rows (advisory; never part of any confirmed count).
+    reviewedLeads: countReviewedLeads(db, runId),
     subdomainDiscoveryPending,
     includeSubdomainOrigins,
     scopePersonaOrigins,

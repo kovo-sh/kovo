@@ -1,7 +1,7 @@
 // Findings view (A's list inside F's frame), owned by Agent Q.
 //
 // The collapsible verdict strip (B's headline) sits above a toolbar with
-// status tabs (default Confirmed; unverified leads live only in their own Leads tab, never
+// status tabs (default Confirmed; reviewed leads live only in their own Leads tab, never
 // interleaved under confirmed severity headers), a quiet low-priority fold (Out of scope · Suppressed), a `/` filter and a
 // display menu (group by severity / fix status / category / origin / status / none,
 // ordering, Comfortable / Compact density). Tabs, group tallies and rows all come from the
@@ -45,7 +45,7 @@ type Tab = 'leads' | ListBucket
 type Density = 'comfortable' | 'compact'
 const GROUPS: [Group, string][] = [['severity', 'Severity'], ['fix', 'Fix status'], ['category', 'Category'], ['origin', 'Origin'], ['status', 'Status'], ['none', 'None']]
 const SORTS: [Sort, string][] = [['severity', 'Severity'], ['status', 'Status'], ['title', 'Title']]
-const TABS: [Tab, string][] = [['confirmed', 'Confirmed'], ['static_verified', 'Static advisory'], ['leads', 'Unverified leads'], ['dismissed', 'Dismissed'], ['excluded', 'Out of scope'], ['suppressed', 'Suppressed']]
+const TABS: [Tab, string][] = [['confirmed', 'Confirmed'], ['static_verified', 'Static advisory'], ['leads', 'Reviewed leads'], ['dismissed', 'Dismissed'], ['excluded', 'Out of scope'], ['suppressed', 'Suppressed']]
 const LEAD_BUCKETS: ReadonlySet<FindingTriageBucket> = new Set<FindingTriageBucket>(['needs_review', 'pending', 'inconclusive'])
 const isTab = (t: unknown): t is Tab => TABS.some(x => x[0] === t)
 /** Tabs that live in the quiet low-priority fold unless they are the current tab. */
@@ -297,18 +297,20 @@ function useFindingRows() {
 
 /**
  * Tabs with items (Confirmed always shown): primary tabs inline, low-priority ones folded unless
- * current. The Leads tab counts open leads, never folded into any finding total.
+ * current. The Leads tab counts open reviewed leads, never folded into any finding total; it also shows (at 0) when
+ * the run has only internal leads, whose debug drawer lives there.
  */
-function useTabs(counts: ReturnType<typeof useFindingRows>['counts'], openLeads: number, tab: Tab) {
+function useTabs(counts: ReturnType<typeof useFindingRows>['counts'], openReviewed: number, hasInternal: boolean, tab: Tab) {
   return useMemo(() => {
-    const n = (k: Tab) => (k === 'leads' ? openLeads : counts[k])
-    const withN = TABS.filter(([k]) => k === 'confirmed' || n(k) > 0).map(([k, l]) => [k, l, n(k)] as [Tab, string, number])
+    const n = (k: Tab) => (k === 'leads' ? openReviewed : counts[k])
+    const listed = (k: Tab) => k === 'confirmed' || n(k) > 0 || (k === 'leads' && hasInternal)
+    const withN = TABS.filter(([k]) => listed(k)).map(([k, l]) => [k, l, n(k)] as [Tab, string, number])
     return {
       inline: withN.filter(t => !LOW_PRIORITY.has(t[0]) || t[0] === tab),
       folded: withN.filter(t => LOW_PRIORITY.has(t[0]) && t[0] !== tab),
       has: (t: Tab) => withN.some(x => x[0] === t),
     }
-  }, [counts, openLeads, tab])
+  }, [counts, openReviewed, hasInternal, tab])
 }
 
 export function FindingsView() {
@@ -331,8 +333,8 @@ export function FindingsView() {
   const listRef = useRef<HTMLDivElement>(null)
   const ROW_H = ROW_HEIGHT[density]
 
-  const tabSet = useTabs(projected.counts, verdict.openLeads, tab)
-  const activeTab: Tab = tabSet.has(tab) || (tab === 'leads' && verdict.leads.length > 0) ? tab : 'confirmed'
+  const tabSet = useTabs(projected.counts, verdict.openReviewed, verdict.leads.length > 0, tab)
+  const activeTab: Tab = tabSet.has(tab) ? tab : 'confirmed'
   const suppressedTab = activeTab === 'suppressed'
   const leadsTab = activeTab === 'leads'
 
@@ -431,7 +433,7 @@ export function FindingsView() {
     group={group} setGroup={setGroup} sort={sort} setSort={setSort} density={density} setDensity={setDensity} />
   const rowProps = { group: suppressedTab ? 'none' as const : group, showFix: projected.showFix, density }
 
-  if (!model.findings.length && !verdict.leads.length) {
+  if (!model.findings.length && !verdict.leads.length && !verdict.openReviewed) {
     // No filter / display controls: there is nothing to filter or group yet.
     return <>
       <VerdictStrip />
@@ -444,13 +446,13 @@ export function FindingsView() {
     body = <LeadsView filter={filter} onClearFilter={() => setFilter('')} />
   } else if (!items.length && activeTab === 'confirmed' && !filter) {
     body = <EmptyState icon="findings" title="No confirmed findings"
-      action={verdict.openLeads > 0
+      action={verdict.openReviewed > 0
         ? <button type="button" data-slot="open-leads" className={cn(runBtn(), 'h-auto whitespace-normal shadow-none')} onClick={() => setTab('leads')}>
-          Review {plural(verdict.openLeads, 'unverified lead')}
+          Review {plural(verdict.openReviewed, 'reviewed lead')}
         </button>
         : undefined}>
-      {verdict.openLeads > 0
-        ? 'Nothing has been confirmed by automated replay. Unverified leads are listed separately and are not counted as findings.'
+      {verdict.openReviewed > 0
+        ? 'Nothing has been confirmed by automated replay. Reviewed leads are listed separately and are not counted as findings.'
         : 'Nothing has been confirmed by automated replay.'}
     </EmptyState>
   } else if (!items.length) {

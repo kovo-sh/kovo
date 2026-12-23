@@ -214,7 +214,7 @@ export function Rail({ drawer = false, drawerOpen = false, onDrawerClose }: {
   }
 
   const verdict = useVerdict()
-  // Findings badge counts confirmed only; open unverified leads get their own amber pill (never summed).
+  // Findings badge counts confirmed only; open reviewed leads get their own amber pill (never summed).
   const cnt: Partial<Record<ViewId, string>> = {
     findings: verdict.confirmed > 0 ? fmtN(verdict.confirmed) : '',
     workflow: detail.assignments.length > 0 ? fmtN(detail.assignments.length) : '',
@@ -246,8 +246,8 @@ export function Rail({ drawer = false, drawerOpen = false, onDrawerClose }: {
         : <>
             {cnt[v.id] ? <span className="num text-[12px] text-fg-subtle"
               title={v.id === 'findings' ? plural(verdict.confirmed, 'confirmed finding') : undefined}>{cnt[v.id]}</span> : null}
-            {v.id === 'findings' && verdict.openLeads > 0 && <span data-slot="rail-leads" className="num rounded-[5px] bg-warn-soft px-1 text-[11px] text-warn"
-              title={plural(verdict.openLeads, 'unverified lead') + ' (not confirmed, not counted)'}>{fmtN(verdict.openLeads)}</span>}
+            {v.id === 'findings' && verdict.openReviewed > 0 && <span data-slot="rail-leads" className="num rounded-[5px] bg-warn-soft px-1 text-[11px] text-warn"
+              title={plural(verdict.openReviewed, 'reviewed lead') + ' (not confirmed, not counted)'}>{fmtN(verdict.openReviewed)}</span>}
           </>}
     </button>
     </HintTooltip>
