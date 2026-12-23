@@ -18,6 +18,10 @@ import { bindRunLabSensors } from '../src/server/orchestration/run-lab-sensors.t
 import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
 import { MockHttpSink } from '../src/server/runtime/lab/ext-mock-http.ts'
 import { MockSmtpInbox } from '../src/server/runtime/lab/ext-mock-smtp.ts'
+import {
+  EMPTY_ISSUANCE_LEDGER,
+  idpIssuanceLedgerPlane,
+} from '../src/server/runtime/lab/ext-oidc-issuance-ledger.ts'
 import type { LabExtPlaneCapturePort } from '../src/server/runtime/lab/lab-run-ext-services.ts'
 import {
   LabPhysicalSensorJournal,
@@ -87,7 +91,12 @@ function harness(opts: HarnessOptions) {
   const sensors = new LabPhysicalSensorJournal(BUDGET, tick, clock)
   const inbox = MockSmtpInbox.create(BUDGET, () => wall, sensors)
   const sink = MockHttpSink.create(BUDGET, () => wall, sensors)
-  const port: LabExtPlaneCapturePort = { smtp: inbox, http: sink, sensors }
+  const port: LabExtPlaneCapturePort = {
+    smtp: inbox,
+    http: sink,
+    sensors,
+    oidc: idpIssuanceLedgerPlane({ snapshotIssuanceLedger: () => EMPTY_ISSUANCE_LEDGER }),
+  }
   const issued: string[] = []
   const counters: string[] = []
   const mail = (to: string, token: string) => {

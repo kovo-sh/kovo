@@ -37,6 +37,7 @@ import { isAbsolute, join } from 'node:path'
 import { z } from 'zod'
 import { LAB_BOOT_SPEC_MAX_BYTES } from '../../core/budgets/run-safety-budgets-lab.ts'
 import { KOVO_SENSOR_BPF_SOCKET_PATH } from './lab-ebpf-sensor-collector.ts'
+import { idpIssuanceLedgerPlane } from './ext-oidc-issuance-ledger.ts'
 import { LabExternalServicesHost } from './lab-external-host.ts'
 import type { LabRunExtServicesBinding } from './lab-run-ext-services.ts'
 
@@ -238,7 +239,12 @@ export async function openLabSensorsHandoff(input: {
     const binding: LabRunExtServicesBinding = {
       endpoints,
       canonical: [{ service: 'oidc', origin: opened.oidc.issuer }],
-      planeCaptures: { smtp: opened.smtp, http: opened.http, sensors: opened.sensors },
+      planeCaptures: {
+        smtp: opened.smtp,
+        http: opened.http,
+        sensors: opened.sensors,
+        oidc: idpIssuanceLedgerPlane(opened.oidc),
+      },
       attachSensors: targets =>
         opened.attachEbpfSensors({
           ...targets,

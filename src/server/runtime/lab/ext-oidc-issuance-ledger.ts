@@ -8,8 +8,12 @@
  *
  * Issuance is driven by untrusted target traffic, so the persisted ledger is bounded by the lab capture budget: the
  * oldest records are evicted first and counted in `evicted`, while `seq` stays monotonic so consumers see the gap.
+ *
+ * OPUS56 E1a: readers outside the provider see the ledger only through an {@link IdpIssuanceLedgerPlane}: a
+ * snapshot sealed (HMAC-SHA256) under a per-plane host key that never leaves the plane, read back fail closed
+ * (signature, strict schema, contiguous host `seq` stamps); evictions make the read `truncated`, never `complete`.
  */
-import { createHash } from 'node:crypto'
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { z } from 'zod'
 
 export const idpConsentKinds = [
@@ -97,4 +101,91 @@ export function appendIssuance(
     evicted += 1
   }
   return { nextSeq: ledger.nextSeq + 1, evicted, records }
+}
+
+/** A ledger snapshot sealed under its plane's host key: HMAC-SHA256 (hex) over the schema-canonical JSON. */
+export interface SignedIdpIssuanceLedger {
+  readonly ledger: IdpIssuanceLedger
+  readonly hmacSha256: string
+}
+
+export type IdpIssuanceLedgerRejectCode = 'malformed_ledger' | 'signature_mismatch' | 'host_seq_gap'
+
+/** Fail-closed read of a signed snapshot: `truncated` once any record was evicted (absence is then unprovable). */
+export type IdpIssuanceLedgerRead =
+  | {
+      readonly kind: 'admitted'
+      readonly status: 'complete' | 'truncated'
+      readonly ledger: IdpIssuanceLedger
+    }
+  | { readonly kind: 'rejected'; readonly code: IdpIssuanceLedgerRejectCode }
+
+/** Read-only, host-signed view of a provider's issuance ledger (the `oidc` member of the lab ext capture port). */
+export interface IdpIssuanceLedgerPlane {
+  /** The ledger as of now, sealed under the plane's host key. */
+  signedSnapshot(): SignedIdpIssuanceLedger
+  /** Verify a snapshot this plane sealed: HMAC, strict schema, contiguous host `seq` stamps. */
+  read(signed: SignedIdpIssuanceLedger): IdpIssuanceLedgerRead
+}
+
+// kovo-cap: physical:IDP_LEDGER_KEY_BYTES — a 256-bit HMAC-SHA256 host signing key.
+const IDP_LEDGER_KEY_BYTES = 32
+
+const ledgerHmac = (ledger: IdpIssuanceLedger, key: Buffer): Buffer =>
+  createHmac('sha256', key).update(JSON.stringify(ledger)).digest()
+
+/** Host `seq` stamps are contiguous: record `i` is `evicted + i` and `nextSeq` follows the last one. */
+const contiguousSeq = ({ nextSeq, evicted, records }: IdpIssuanceLedger): boolean =>
+  nextSeq === evicted + records.length && records.every((r, i) => r.seq === evicted + i)
+
+/** The plane over a provider's raw ledger; its fresh signing key is process-held and never exported or persisted. */
+export function idpIssuanceLedgerPlane(source: {
+  snapshotIssuanceLedger(): IdpIssuanceLedger
+}): IdpIssuanceLedgerPlane {
+  const key = randomBytes(IDP_LEDGER_KEY_BYTES)
+  return {
+    signedSnapshot: () => {
+      const ledger = issuanceLedgerSchema.parse(source.snapshotIssuanceLedger())
+      return Object.freeze({ ledger, hmacSha256: ledgerHmac(ledger, key).toString('hex') })
+    },
+    read: signed => {
+      const parsed = issuanceLedgerSchema.safeParse(signed.ledger)
+      if (!parsed.success) return { kind: 'rejected', code: 'malformed_ledger' }
+      const expected = ledgerHmac(parsed.data, key)
+      const actual = Buffer.from(
+        typeof signed.hmacSha256 === 'string' ? signed.hmacSha256 : '',
+        'hex',
+      )
+      if (actual.length !== expected.length || !timingSafeEqual(actual, expected))
+        return { kind: 'rejected', code: 'signature_mismatch' }
+      if (!contiguousSeq(parsed.data)) return { kind: 'rejected', code: 'host_seq_gap' }
+      const status = parsed.data.evicted === 0 ? 'complete' : 'truncated'
+      return { kind: 'admitted', status, ledger: parsed.data }
+    },
+  }
+}
+
+/** A settlement's capture of the run's IdP issuance ledger: no lab ext host bound, or the signed snapshot + its read. */
+export type IdpIssuanceCapture =
+  | { readonly kind: 'unbound'; readonly reason: string }
+  | {
+      readonly kind: 'captured'
+      readonly signed: SignedIdpIssuanceLedger
+      readonly read: IdpIssuanceLedgerRead
+    }
+
+/** Capture + verify the signed ledger from a run's plane captures (structurally the prove host's plane port). */
+export function captureIdpIssuanceLedger(
+  captures:
+    | { readonly kind: 'bound'; readonly port: { readonly oidc: IdpIssuanceLedgerPlane } }
+    | { readonly kind: 'unavailable'; readonly reason: string },
+): IdpIssuanceCapture {
+  if (captures.kind === 'unavailable') return { kind: 'unbound', reason: captures.reason }
+  const signed = captures.port.oidc.signedSnapshot()
+  return { kind: 'captured', signed, read: captures.port.oidc.read(signed) }
+}
+
+/** Counter suffix of a captured read: `admitted.<complete|truncated>` or `rejected.<code>`. */
+export function idpIssuanceReadLabel(read: IdpIssuanceLedgerRead): string {
+  return read.kind === 'admitted' ? `admitted.${read.status}` : `rejected.${read.code}`
 }

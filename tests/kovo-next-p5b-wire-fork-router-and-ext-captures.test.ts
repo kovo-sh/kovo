@@ -715,6 +715,7 @@ function fakePlaneCaptures(): LabExtPlaneCapturePort {
       telemetry: () => assert.fail(),
       watchSecret: () => assert.fail(),
     },
+    oidc: { signedSnapshot: () => assert.fail(), read: () => assert.fail() },
   }
 }
 

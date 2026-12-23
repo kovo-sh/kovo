@@ -21,6 +21,7 @@ import type { BoundaryStore } from '../src/server/core/ports/boundary-storage.ts
 import { bindLiveSeamCrossSiteOrigin } from '../src/server/engine/live-seam-browser.ts'
 import { LabRunner } from '../src/server/lab-runner.ts'
 import { runLabExtResolverMap } from '../src/server/orchestration/run-session.ts'
+import { idpIssuanceLedgerPlane } from '../src/server/runtime/lab/ext-oidc-issuance-ledger.ts'
 import { LabExtResolverMap } from '../src/server/runtime/lab/lab-ext-resolver.ts'
 import { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-host.ts'
 import type { LabExternalEndpoints } from '../src/server/runtime/lab/lab-external-host.ts'
@@ -356,7 +357,12 @@ describe('LabRunner -> LiveRunSession -> bindLiveSeamCrossSiteOrigin resolver wi
             { service: 'oidc', origin: ISSUER },
             { service: 'http', origin: EXT_ORIGIN },
           ],
-          planeCaptures: { smtp: runHost.smtp, http: runHost.http, sensors: runHost.sensors },
+          planeCaptures: {
+            smtp: runHost.smtp,
+            http: runHost.http,
+            sensors: runHost.sensors,
+            oidc: idpIssuanceLedgerPlane(runHost.oidc),
+          },
           attachSensors: targets =>
             runHost.attachEbpfSensors({
               ...targets,
@@ -438,7 +444,12 @@ describe('LabRunner -> LiveRunSession -> bindLiveSeamCrossSiteOrigin resolver wi
           {
             endpoints: runEndpoints,
             canonical: [{ service: 'oidc', origin: 'http://idp.example.com:8080' }],
-            planeCaptures: { smtp: runHost.smtp, http: runHost.http, sensors: runHost.sensors },
+            planeCaptures: {
+              smtp: runHost.smtp,
+              http: runHost.http,
+              sensors: runHost.sensors,
+              oidc: idpIssuanceLedgerPlane(runHost.oidc),
+            },
             attachSensors: () =>
               Promise.reject(new Error('a refused binding never attaches sensors')),
             close: () => runHost.close(),
