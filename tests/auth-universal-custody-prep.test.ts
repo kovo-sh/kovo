@@ -170,7 +170,12 @@ test('an explicit type=submit control wins over an untyped form button earlier i
 
 test('a hidden or aria-hidden type=submit decoy is never clicked: the visible untyped button is', async () => {
   const decoys: El[] = [
-    { tag: 'button', attrs: { type: 'submit', 'aria-hidden': 'true' }, inForm: true, text: 'decoy' },
+    {
+      tag: 'button',
+      attrs: { type: 'submit', 'aria-hidden': 'true' },
+      inForm: true,
+      text: 'decoy',
+    },
     { tag: 'button', attrs: { type: 'submit' }, inForm: true, text: 'decoy', hidden: true },
     { tag: 'button', attrs: { type: 'submit', disabled: '' }, inForm: true, text: 'decoy' },
   ]

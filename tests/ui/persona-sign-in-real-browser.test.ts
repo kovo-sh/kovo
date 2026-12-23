@@ -19,7 +19,10 @@ import { chromium } from 'playwright-core'
 import type { PersonaSignIn } from '../../src/server/boundary/custody/lab-sign-in-providers.ts'
 import type { ResolvedPersona } from '../../src/server/boundary/custody/vault.ts'
 import { browserLoginStrategy } from '../../src/server/boundary/auth/persona-auth-login.ts'
-import { PersonaAuthError, PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.ts'
+import {
+  PersonaAuthError,
+  PersonaAuthManager,
+} from '../../src/server/boundary/auth/persona-auth.ts'
 
 const PAGES = resolve(import.meta.dirname, '../fixtures/sign-in-pages')
 const EMAIL = 'ada@app-a.test'
@@ -35,7 +38,8 @@ const REFUSAL = {
     {
       code: 'action_blocked',
       message: 'Action blocked',
-      long_message: 'This app uses an outdated SDK version, so signing in is not available right now',
+      long_message:
+        'This app uses an outdated SDK version, so signing in is not available right now',
       meta: { kind: 'sdk_outdated' },
     },
   ],
@@ -44,7 +48,8 @@ const REFUSAL = {
 async function readBody(req: IncomingMessage): Promise<Record<string, string>> {
   let raw = ''
   for await (const chunk of req) raw += String(chunk)
-  if ((req.headers['content-type'] ?? '').includes('json')) return JSON.parse(raw) as Record<string, string>
+  if ((req.headers['content-type'] ?? '').includes('json'))
+    return JSON.parse(raw) as Record<string, string>
   return Object.fromEntries(new URLSearchParams(raw))
 }
 
@@ -61,7 +66,10 @@ async function signInLab(): Promise<{ origin: string; close: () => Promise<void>
       const known = (body.identifier ?? body.username) === EMAIL
       if (path === '/form-login') {
         const ok = known && body.password === PASSWORD
-        res.writeHead(303, { location: ok ? '/home' : '/', ...(ok ? { 'set-cookie': SESSION } : {}) })
+        res.writeHead(303, {
+          location: ok ? '/home' : '/',
+          ...(ok ? { 'set-cookie': SESSION } : {}),
+        })
         return res.end()
       }
       if (path === '/api/sign-in') {

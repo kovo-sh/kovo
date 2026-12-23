@@ -149,7 +149,8 @@ test('sign-in target is already a capture-manifest refresh tuple; no hollow merg
   assert.ok(
     manifest.refreshTuples.some(tuple => JSON.stringify(tuple) === JSON.stringify(result.target)),
   )
-  assert.deepEqual(Object.keys(signInModule).sort(), ['deriveSignInOperation'])
+  // `requestBodySlots` is the value-flow body reader `login-observation.ts` shares, not a manifest wrapper.
+  assert.deepEqual(Object.keys(signInModule).sort(), ['deriveSignInOperation', 'requestBodySlots'])
 })
 
 test('fail-closed refusals: no match, ambiguous, unrefreshable', async t => {

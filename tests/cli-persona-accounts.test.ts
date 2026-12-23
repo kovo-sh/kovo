@@ -595,10 +595,7 @@ test("persona test: a browser sign-in that stopped on a step shows what Kovo saw
   const step = JSON.parse(
     (await cli(repo, ['persona', 'test', 'alice', ...conn(home, fake.url)])).stdout,
   )
-  assert.match(
-    step.data.message,
-    /at the email\/username step .*inputs found: email\/username\./,
-  )
+  assert.match(step.data.message, /at the email\/username step .*inputs found: email\/username\./)
   assert.match(step.remediation[0].message, /no password or one-time-code field followed/)
 
   // The completion check is the app refusing the credentials: the `rejected` fix applies, with what Kovo saw.
@@ -651,7 +648,9 @@ test("persona test: an identity provider's error answer to the sign-in names its
     message: 'This app uses an outdated version of Clerk, so signing in is not available right now',
   }
   fake.handlers.testPersonaAuthAction = refusedWith(outdated)
-  const env = JSON.parse((await cli(repo, ['persona', 'test', 'alice', ...conn(home, fake.url)])).stdout)
+  const env = JSON.parse(
+    (await cli(repo, ['persona', 'test', 'alice', ...conn(home, fake.url)])).stdout,
+  )
   assert.deepEqual(env.data.check.signIn.errorResponses, [outdated])
   assert.match(
     env.data.message,
@@ -670,13 +669,21 @@ test("persona test: an identity provider's error answer to the sign-in names its
     codes: ['rate_limited'],
     message: 'Too many attempts',
   })
-  const limited = JSON.parse((await cli(repo, ['persona', 'test', 'alice', ...conn(home, fake.url)])).stdout)
+  const limited = JSON.parse(
+    (await cli(repo, ['persona', 'test', 'alice', ...conn(home, fake.url)])).stdout,
+  )
   assert.match(
     limited.data.message,
     /the app answered POST \/api\/sign-in with HTTP 429 \(rate_limited; its message is in data\.check\.signIn\.errorResponses\)/,
   )
-  assert.match(limited.remediation[0].message, /The HTTP 429 is the app's answer to what Kovo typed/)
-  assert.equal(limited.remediation[0].command, `kovo persona test alice --project ${PROJECT_ID} --json`)
+  assert.match(
+    limited.remediation[0].message,
+    /The HTTP 429 is the app's answer to what Kovo typed/,
+  )
+  assert.equal(
+    limited.remediation[0].command,
+    `kovo persona test alice --project ${PROJECT_ID} --json`,
+  )
 })
 
 test('persona remove resolves the handle to its id; an unknown handle is a usage envelope', async t => {
