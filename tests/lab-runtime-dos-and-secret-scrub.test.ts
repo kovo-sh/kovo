@@ -6,12 +6,13 @@
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
-import { connect, createServer } from 'node:net'
+import { connect } from 'node:net'
 import type { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import type { TestContext } from 'node:test'
+import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import { buildAttachForkRunArgs } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import type { AttachForkTemplate } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import { withLabContainerExitDiagnostics } from '../src/server/runtime/lab/lab-container-exit-diagnostics.ts'
@@ -30,6 +31,7 @@ import { writePaced } from '../src/server/runtime/lab/lab-paced-socket.ts'
 import { createLabNetworkPeerAttestor } from '../src/server/runtime/lab/lab-proxy-egress-sink.ts'
 import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { fromTest } from './helpers/disposable.ts'
 
 const RUN_ID = 'run-dos-a'
 const NETWORK = 'kovo-lab-rundos-0011aabb'
@@ -215,10 +217,10 @@ describe('writePaced: replies a peer does not read stop the read side', () => {
   it('pauses the socket once its write queue refuses, and resumes on drain', async t => {
     const dir = mkdtempSync(join(tmpdir(), 'kdp-'))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
-    const accepted = new Promise<Socket>(resolve => {
-      const server = createServer(resolve)
-      server.listen(join(dir, 'p.sock'))
-      t.after(() => server.close())
+    let onAccept: (socket: Socket) => void = () => undefined
+    const accepted = new Promise<Socket>(resolve => (onAccept = resolve))
+    await listenDisposableStream(fromTest(t), socket => onAccept(socket), {
+      socketPath: join(dir, 'p.sock'),
     })
     const peer = connect(join(dir, 'p.sock'))
     peer.pause()
@@ -240,20 +242,31 @@ describe('db-tap: credentials and bound values never reach a persisted witness',
   const digest = (bytes: Buffer) => `d${bytes.length}`
 
   it('Redis AUTH / HELLO AUTH / MIGRATE AUTH2 passwords become length + keyed digest', () => {
-    assert.deepEqual(scrubDbWireCredentials({ protocol: 'redis', args: ['auth', 'pw-1'] }, digest), {
-      protocol: 'redis',
-      args: ['auth', { kind: 'redacted', bytes: 4, hmacSha256: 'd4' }],
-    })
+    assert.deepEqual(
+      scrubDbWireCredentials({ protocol: 'redis', args: ['auth', 'pw-1'] }, digest),
+      {
+        protocol: 'redis',
+        args: ['auth', { kind: 'redacted', bytes: 4, hmacSha256: 'd4' }],
+      },
+    )
     assert.deepEqual(
       scrubDbWireCredentials({ protocol: 'redis', args: ['AUTH', 'alice', 'pw-22'] }, digest),
-      { protocol: 'redis', args: ['AUTH', 'alice', { kind: 'redacted', bytes: 5, hmacSha256: 'd5' }] },
+      {
+        protocol: 'redis',
+        args: ['AUTH', 'alice', { kind: 'redacted', bytes: 5, hmacSha256: 'd5' }],
+      },
     )
     const hello = scrubDbWireCredentials(
       { protocol: 'redis', args: ['HELLO', '3', 'AUTH', 'bob', 'pw-333', 'SETNAME', 'app'] },
       digest,
     )
     assert.ok('args' in hello)
-    assert.deepEqual(hello.args.slice(3), ['bob', { kind: 'redacted', bytes: 6, hmacSha256: 'd6' }, 'SETNAME', 'app'])
+    assert.deepEqual(hello.args.slice(3), [
+      'bob',
+      { kind: 'redacted', bytes: 6, hmacSha256: 'd6' },
+      'SETNAME',
+      'app',
+    ])
     const migrate = scrubDbWireCredentials(
       { protocol: 'redis', args: ['MIGRATE', 'h', '6379', 'k', '0', '5000', 'AUTH2', 'u', 'pw'] },
       digest,
@@ -261,7 +274,11 @@ describe('db-tap: credentials and bound values never reach a persisted witness',
     assert.ok('args' in migrate)
     assert.deepEqual(migrate.args.at(-1), { kind: 'redacted', bytes: 2, hmacSha256: 'd2' })
     const plain = { protocol: 'redis', args: ['GET', 'auth'] } as const
-    assert.equal(scrubDbWireCredentials(plain, digest), plain, 'a non-credential command is unchanged')
+    assert.equal(
+      scrubDbWireCredentials(plain, digest),
+      plain,
+      'a non-credential command is unchanged',
+    )
   })
 
   it('every Postgres Bind value is redacted; NULL and the statement stay', () => {

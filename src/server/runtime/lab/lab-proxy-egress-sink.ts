@@ -221,7 +221,8 @@ export function createLabNetworkPeerAttestor(
     })
     const observedNs = nowNs()
     let map = await peerMapSince(observedNs - ATTEST_WINDOW_NS)
-    const holdersOf = (m: PeerMapSnapshot) => (m.kind === 'mapped' ? (m.holders.get(peerIp) ?? []) : [])
+    const holdersOf = (m: PeerMapSnapshot) =>
+      m.kind === 'mapped' ? (m.holders.get(peerIp) ?? []) : []
     if (map.kind === 'mapped' && holdersOf(map).length !== 1 && map.startedNs < observedNs)
       map = await peerMapSince(observedNs)
     if (map.kind === 'failed') return fail('attestation_failed', map.detail)
@@ -239,8 +240,14 @@ export function createLabNetworkPeerAttestor(
     } catch (err) {
       return fail('attestation_failed', err instanceof Error ? err.message : String(err))
     }
-    if (!isRecord(found) || found[LAB_LABELS.lab] !== '1' || found[LAB_LABELS.run] !== input.runId) {
-      const owner = isRecord(found) ? String(found[LAB_LABELS.run] ?? '<unlabelled>') : '<no labels>'
+    if (
+      !isRecord(found) ||
+      found[LAB_LABELS.lab] !== '1' ||
+      found[LAB_LABELS.run] !== input.runId
+    ) {
+      const owner = isRecord(found)
+        ? String(found[LAB_LABELS.run] ?? '<unlabelled>')
+        : '<no labels>'
       return fail('peer_foreign_run', `container ${hit.name || hit.id} belongs to run ${owner}`)
     }
     return { kind: 'attested', containerId: hit.id, containerName: hit.name }

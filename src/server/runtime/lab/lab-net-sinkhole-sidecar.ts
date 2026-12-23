@@ -325,7 +325,10 @@ function serveClientFirst(conn: SinkholeConn, initial: Buffer): void {
         finish({ kind: 'decode_failed', detail: `TLS: ${hello.detail}` }, null)
       else if (buf.length > maxHeaderSize)
         finish(
-          { kind: 'decode_failed', detail: `TLS: ClientHello incomplete after ${buf.length} bytes` },
+          {
+            kind: 'decode_failed',
+            detail: `TLS: ClientHello incomplete after ${buf.length} bytes`,
+          },
           null,
         )
       return

@@ -687,7 +687,8 @@ export type DbWireSealedParam =
 export type DbWireSealedEvent =
   | Exclude<
       DbWireEvent,
-      { readonly message: 'bind' } | { readonly protocol: 'redis'; readonly args: readonly string[] }
+      | { readonly message: 'bind' }
+      | { readonly protocol: 'redis'; readonly args: readonly string[] }
     >
   | {
       readonly protocol: 'postgres'

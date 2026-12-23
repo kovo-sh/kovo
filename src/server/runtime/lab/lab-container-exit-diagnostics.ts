@@ -39,11 +39,17 @@ type LabEnvScrub =
   | { readonly kind: 'env'; readonly sanitizer: LogSanitizerPort }
   | { readonly kind: 'unavailable'; readonly detail: string }
 
-async function labContainerEnvScrub(docker: DockerRunner, containerName: string): Promise<LabEnvScrub> {
+async function labContainerEnvScrub(
+  docker: DockerRunner,
+  containerName: string,
+): Promise<LabEnvScrub> {
   try {
     const signal = AbortSignal.timeout(LAB_EXIT_INSPECT_TIMEOUT_MS)
     const env = await logSanitizer.labContainerEnvValues(docker, containerName, signal)
-    return { kind: 'env', sanitizer: logSanitizer.createTargetLogSanitizer(logSanitizer.labEnvSecretSources(env)) }
+    return {
+      kind: 'env',
+      sanitizer: logSanitizer.createTargetLogSanitizer(logSanitizer.labEnvSecretSources(env)),
+    }
   } catch (envErr) {
     const message = envErr instanceof Error ? envErr.message : String(envErr)
     const failure = logSanitizer.createTargetLogSanitizer(logSanitizer.labEnvSecretSources([]))
@@ -69,8 +75,10 @@ async function labContainerExitLogs(
   scrub: LabEnvScrub,
   lineSanitize: (sanitizer: LogSanitizerPort) => logSanitizer.LogLineSanitize,
 ): Promise<string> {
-  if (scrub.kind === 'unavailable') return `logs unavailable: ${scrub.detail}`
-  const { sanitizer } = scrub
+  const sanitizer =
+    scrub.kind === 'env'
+      ? scrub.sanitizer
+      : logSanitizer.createTargetLogSanitizer(logSanitizer.labEnvSecretSources([]))
   let raw: string
   try {
     const signal = AbortSignal.timeout(LAB_EXIT_INSPECT_TIMEOUT_MS)
@@ -79,6 +87,8 @@ async function labContainerExitLogs(
     const message = logsErr instanceof Error ? logsErr.message : String(logsErr)
     return `logs unavailable: ${sanitizer.sanitizeServerChunk(message)}`
   }
+  // Without the container's env there is nothing to redact its secret values with: the excerpt is withheld.
+  if (scrub.kind === 'unavailable') return `logs unavailable: ${scrub.detail}`
   const tail = logSanitizer.redactedLogTail(
     raw.trimEnd(),
     LAB_EXIT_LOG_BYTES,
@@ -153,8 +163,15 @@ export async function withLabContainerExitDiagnostics(
   const inspected = await inspectLabContainerState(docker, containerName)
   const scrub = await labContainerEnvScrub(docker, containerName)
   const detail =
-    inspected.kind === 'state' ? describeLabContainerState(inspected.state, scrub) : inspected.detail
-  const logs = await labContainerExitLogs(docker, containerName, scrub, logSanitizer.serverLineSanitize)
+    inspected.kind === 'state'
+      ? describeLabContainerState(inspected.state, scrub)
+      : inspected.detail
+  const logs = await labContainerExitLogs(
+    docker,
+    containerName,
+    scrub,
+    logSanitizer.serverLineSanitize,
+  )
   return new Error(`${message} (lab container ${containerName}: ${detail}; ${logs})`, {
     cause: err,
   })
@@ -182,8 +199,15 @@ export async function withLabSidecarExitDiagnostics(
       continue
     const scrub = await labContainerEnvScrub(docker, containerName)
     const detail =
-      inspected.kind === 'state' ? describeLabContainerState(inspected.state, scrub) : inspected.detail
-    const logs = await labContainerExitLogs(docker, containerName, scrub, logSanitizer.sqlLineSanitize)
+      inspected.kind === 'state'
+        ? describeLabContainerState(inspected.state, scrub)
+        : inspected.detail
+    const logs = await labContainerExitLogs(
+      docker,
+      containerName,
+      scrub,
+      logSanitizer.sqlLineSanitize,
+    )
     notes.push(`(lab sidecar ${containerName}: ${detail}; ${logs})`)
   }
   if (notes.length === 0) return err instanceof Error ? err : new Error(message)
