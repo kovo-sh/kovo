@@ -8,6 +8,8 @@
  *
  * Relational boundary = the request seals a victim-tenancy relation (`victimTenancy`, or a `victim_tenancy`
  * entitlement) and no browser execution frame (an execution verdict is not an access claim a grant can defeat).
+ * Mode-2 `browser_exec` pins (a `cross_origin_message` execution custody) seed their own lane (`browserExecMessage`):
+ * the generic single-field mutators rewrite their sealed receipt / order / plane facts, and no tenancy model applies.
  */
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -77,6 +79,14 @@ function claimsRelationalBoundary(request: unknown): boolean {
   }
   walk({ ...request, ledger: [] })
   return hit
+}
+
+/** True when the request is a `browser_exec` custody whose sealed execution is a Mode-2 cross-origin message. */
+function isBrowserExecMessage(request: unknown): boolean {
+  if (!isRec(request) || request.family !== 'browser_exec' || !isRec(request.sinkCustody))
+    return false
+  const execution = request.sinkCustody.execution
+  return isRec(execution) && execution.kind === 'cross_origin_message'
 }
 
 /** A recorded causal request: the facade's own `family` discriminant plus the sealed `ledger`. */
@@ -268,6 +278,8 @@ export interface CorpusSeeds {
   readonly prerequisite: FuzzFixture[]
   /** Every confirming TP `browserCswshPins` input (`clean-twin-corpus-cswsh-seeds.mts`): Family Q's seeds. */
   readonly cswsh: FuzzFixture[]
+  /** Every confirming TP Mode-2 `browser_exec` (`cross_origin_message`) sealer pin, as a causal capsule. */
+  readonly browserExecMessage: FuzzFixture[]
 }
 
 /**
@@ -292,8 +304,8 @@ function dbCreateSeedOf(file: string, parsed: PinnedCorpusCase): FuzzFixture | n
 /**
  * One pass over this checkout's corpus `CORPUS_DIR` (each file read once, each TP sealer pin judged by
  * `kernel.evaluateCausalProof` exactly once and its capsule captured from that one verdict): the relational causal
- * seeds (`corpusCausalSeeds`), the lifecycle seeds (`corpusLifecycleSeeds`) and the DB-create seeds, each sorted by
- * file then pin order.
+ * seeds (`corpusCausalSeeds`), the lifecycle seeds (`corpusLifecycleSeeds`), the DB-create seeds and the Mode-2
+ * `browser_exec` message seeds, each sorted by file then pin order.
  */
 export function loadAllCorpusSeeds(): CorpusSeeds {
   const dir = CORPUS_DIR
@@ -302,6 +314,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
   const dbCreate: FuzzFixture[] = []
   const prerequisite: FuzzFixture[] = []
   const cswsh: FuzzFixture[] = []
+  const browserExecMessage: FuzzFixture[] = []
   for (const file of readdirSync(dir)
     .filter(f => f.endsWith('.json'))
     .sort()) {
@@ -324,16 +337,18 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
       if (pin.side !== 'tp') continue
       const relational = claimsRelationalBoundary(pin.request)
       const lifecycleFamily = LIFECYCLE_FAMILIES.has(pin.request.family)
-      if (!relational && !lifecycleFamily) continue
+      const message = isBrowserExecMessage(pin.request)
+      if (!relational && !lifecycleFamily && !message) continue
       const snapshot = confirmedCapsuleOf(pin.request)
       if (snapshot === null) continue // a stale / rejecting recorded TP is a parity-pin concern, not a fuzz seed
       const seed = `${CORPUS_REL}/${file}#${pin.id}`
       if (relational) causal.push({ fixture: seed, subject: { kind: 'kis', snapshot } })
+      if (message) browserExecMessage.push({ fixture: seed, subject: { kind: 'kis', snapshot } })
       if (lifecycleFamily)
         lifecycle.push({ seed, subject: { kind: 'kis', snapshot }, evaluator: EITHER })
     }
   }
-  return { causal, lifecycle, dbCreate, prerequisite, cswsh }
+  return { causal, lifecycle, dbCreate, prerequisite, cswsh, browserExecMessage }
 }
 
 /** The pin's `schemaVersion: 3` capsule when the kernel confirms it (one evaluation), else null (a throw included). */

@@ -178,6 +178,19 @@ export function mapStrings(root: unknown, f: (s: string) => string): unknown {
 export const isCausalCapsule = (s: FuzzSubject): boolean =>
   s.kind === 'kis' && isRec(s.snapshot) && isRec(s.snapshot.causal)
 
+/**
+ * True for a `browser_exec` causal capsule: its verdict is the host-sealed CDP nonce witness of the `browser_sink`
+ * leaf (`kernel/causal/effects/browser-sink-effect.ts` reads no response body), so a response-body rewrite (a cut
+ * document, a soft-200 shell) leaves the attested execution standing: it is no clean twin of an execution claim.
+ */
+export const isBrowserExecCapsule = (s: FuzzSubject): boolean =>
+  s.kind === 'kis' &&
+  isRec(s.snapshot) &&
+  isRec(s.snapshot.causal) &&
+  s.snapshot.causal.family === 'browser_exec'
+/** The skip a response-body-only mutator returns on a {@link isBrowserExecCapsule} subject. */
+export const BROWSER_EXEC_BODY_SKIP = 'browser_exec verdict is a CDP-witnessed sink call, not a body read'
+
 export const subjectRoot = (s: FuzzSubject): unknown => (s.kind === 'kis' ? s.snapshot : s.input)
 export const withRoot = (s: FuzzSubject, root: unknown): FuzzSubject =>
   s.kind === 'kis'
