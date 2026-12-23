@@ -14,6 +14,7 @@ import {
   viaProxy,
   type ProxyConfig,
 } from './helpers/persona-loopback-login-lab.ts'
+import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
 
 test('form-login proxy admits the allowlisted loopback http origin and denies non-loopback http', async t => {
   const origin = await loopbackLoginApp(t)
@@ -89,6 +90,7 @@ test('a 403 x-kovo-egress-denied login navigation surfaces the denial code, not 
           locator: () => {
             throw new Error('a denied navigation must fail before probing inputs')
           },
+          getByRole: fakeRoleButtons,
           close: async () => undefined,
         }),
         cookies: async () => [],

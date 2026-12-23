@@ -568,6 +568,7 @@ test("persona test: a browser sign-in that stopped on a step shows what Kovo saw
     url: `${LAB_ORIGIN}/sign-in`,
     httpStatus: 200,
     inputs: none,
+    errorResponses: [],
   })
   assert.equal(env.data.check.httpStatus, 200)
   assert.match(
@@ -596,7 +597,7 @@ test("persona test: a browser sign-in that stopped on a step shows what Kovo saw
   )
   assert.match(
     step.data.message,
-    /after submitting the email\/username .*inputs found: email\/username\./,
+    /at the email\/username step .*inputs found: email\/username\./,
   )
   assert.match(step.remediation[0].message, /no password or one-time-code field followed/)
 
@@ -618,6 +619,64 @@ test("persona test: a browser sign-in that stopped on a step shows what Kovo saw
     refused.remediation[0].command,
     `kovo persona remove bob --project ${PROJECT_ID} --json`,
   )
+})
+
+test("persona test: an identity provider's error answer to the sign-in names its owner's fix, never the secret", async t => {
+  const { home, repo } = labRepo(t)
+  const fake = await fakeKovo(t)
+  const none = { identifier: false, password: false, oneTimeCode: false, ssoLink: false }
+  const refusedWith = (errorResponse: Record<string, unknown>) => () => ({
+    ok: false,
+    outcome: 'rejected',
+    origin: LAB_ORIGIN,
+    path: '/',
+    status: 0,
+    durationMs: 0,
+    authHint: 'Browser login did not complete.',
+    signIn: {
+      step: 'completion',
+      url: `${LAB_ORIGIN}/sign-in`,
+      httpStatus: 200,
+      inputs: { ...none, identifier: true },
+      errorResponses: [errorResponse],
+    },
+  })
+  // Synthetic body words in the shape of an identity provider refusing an outdated client SDK.
+  const outdated = {
+    responder: 'identity_provider',
+    method: 'POST',
+    url: 'https://app-a.clerk.accounts.dev/v1/client/sign_ins',
+    status: 403,
+    codes: ['action_blocked', 'clerk_js_outdated'],
+    message: 'This app uses an outdated version of Clerk, so signing in is not available right now',
+  }
+  fake.handlers.testPersonaAuthAction = refusedWith(outdated)
+  const env = JSON.parse((await cli(repo, ['persona', 'test', 'alice', ...conn(home, fake.url)])).stdout)
+  assert.deepEqual(env.data.check.signIn.errorResponses, [outdated])
+  assert.match(
+    env.data.message,
+    /identity provider app-a\.clerk\.accounts\.dev answered POST \/v1\/client\/sign_ins with HTTP 403 \(action_blocked, clerk_js_outdated; its message is in data\.check\.signIn\.errorResponses\)/,
+  )
+  assert.match(env.remediation[0].message, /the app's Clerk SDK is too old for a new Clerk app/i)
+  assert.equal(env.remediation[0].command, 'kovo lab vendor clerk --use test --json')
+  assert.doesNotMatch(JSON.stringify(env.remediation), /persona remove/)
+
+  // Any other error answer is the answerer's to fix: the step's fix names it, then tests again.
+  fake.handlers.testPersonaAuthAction = refusedWith({
+    responder: 'app',
+    method: 'POST',
+    url: `${LAB_ORIGIN}/api/sign-in`,
+    status: 429,
+    codes: ['rate_limited'],
+    message: 'Too many attempts',
+  })
+  const limited = JSON.parse((await cli(repo, ['persona', 'test', 'alice', ...conn(home, fake.url)])).stdout)
+  assert.match(
+    limited.data.message,
+    /the app answered POST \/api\/sign-in with HTTP 429 \(rate_limited; its message is in data\.check\.signIn\.errorResponses\)/,
+  )
+  assert.match(limited.remediation[0].message, /The HTTP 429 is the app's answer to what Kovo typed/)
+  assert.equal(limited.remediation[0].command, `kovo persona test alice --project ${PROJECT_ID} --json`)
 })
 
 test('persona remove resolves the handle to its id; an unknown handle is a usage envelope', async t => {

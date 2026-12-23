@@ -14,7 +14,7 @@ import { classifyInteractiveCapturedOrigins } from '../src/server/boundary/auth/
 import { traceCredentialProvenance } from '../src/server/boundary/auth/credential-provenance.ts'
 import type { CapturedExchange } from '../src/server/boundary/auth/credential-provenance.ts'
 import {
-  firstPresentLocator,
+  chooseSubmitControl,
   LOGIN_AFFORDANCES,
 } from '../src/server/boundary/auth/login-affordances.ts'
 import {
@@ -47,6 +47,7 @@ import {
 import affordanceCatalog from '../src/server/boundary/auth/login-affordances.data.json' with { type: 'json' }
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { settledWaitFor } from './helpers/settled-locator-wait.ts'
+import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
 
 const b64url = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
 const jwt = (claims: Record<string, unknown>) =>
@@ -68,6 +69,8 @@ interface El {
   attrs: Record<string, string>
   inForm: boolean
   text: string
+  /** Not visible (`display: none`, zero size): `filter({ visible: true })` drops it. */
+  hidden?: boolean
 }
 
 /** Matcher for the catalog's structural grammar: `[form ]tag[attr(=|~=|*=)"v"( i)?]*[:not([type])]`. */
@@ -90,13 +93,42 @@ function matches(el: El, selector: string): boolean {
   return true
 }
 
+/**
+ * A structural page whose locators are element sets: `and` intersects, `filter({ visible })` drops `hidden` elements,
+ * and `getByRole('button', { disabled: false })` is every accessible, enabled button (`aria-hidden` / `disabled` out).
+ */
 function structuralPage(elements: El[]) {
-  return {
-    locator(selectorList: string) {
-      const hits = elements.filter(el => selectorList.split(',').some(sel => matches(el, sel)))
-      return { first: () => ({ count: async () => (hits.length ? 1 : 0), text: hits[0]?.text }) }
-    },
+  interface SetLocator {
+    readonly hits: readonly El[]
+    readonly text: string | undefined
+    count(): Promise<number>
+    and(other: SetLocator): SetLocator
+    filter(options: { visible: true }): SetLocator
   }
+  const set = (hits: readonly El[]): SetLocator => ({
+    hits,
+    text: hits[0]?.text,
+    count: async () => hits.length,
+    and: other => set(hits.filter(el => other.hits.includes(el))),
+    filter: () => set(hits.filter(el => !el.hidden)),
+  })
+  const isButton = (el: El) =>
+    el.tag === 'button' || (el.tag === 'input' && ['submit', 'image'].includes(el.attrs.type ?? ''))
+  return {
+    locator: (selectorList: string) =>
+      set(elements.filter(el => selectorList.split(',').some(sel => matches(el, sel)))),
+    getByRole: () =>
+      set(
+        elements.filter(
+          el => isButton(el) && el.attrs['aria-hidden'] !== 'true' && !('disabled' in el.attrs),
+        ),
+      ),
+  }
+}
+
+const clickedText = async (page: ReturnType<typeof structuralPage>) => {
+  const choice = await chooseSubmitControl(page, LOGIN_AFFORDANCES.submitControls)
+  return choice.kind === 'click' ? choice.control.text : choice.reason
 }
 
 const connexionPage: El[] = [
@@ -118,17 +150,14 @@ const connexionPage: El[] = [
 
 test('non-English login page: structural affordances find the "Connexion" submit control and inputs', async () => {
   const page = structuralPage(connexionPage)
-  assert.equal(
-    (await firstPresentLocator(page, LOGIN_AFFORDANCES.submitControls))?.text,
-    'Connexion',
-  )
-  assert.equal(await page.locator(LOGIN_AFFORDANCES.identifier).first().count(), 1)
-  assert.equal(await page.locator(LOGIN_AFFORDANCES.password).first().count(), 1)
-  // The former English-text selectors find nothing on this page.
+  assert.equal(await clickedText(page), 'Connexion')
+  assert.equal(await page.locator(LOGIN_AFFORDANCES.identifier).count(), 1)
+  assert.equal(await page.locator(LOGIN_AFFORDANCES.password).count(), 1)
+  // The former English-text selectors find nothing on this page: the step submits by Enter instead.
   const legacy = structuralPage(
     connexionPage.map(el => ({ ...el, attrs: { ...el.attrs, type: el.attrs.type ?? 'button' } })),
   )
-  assert.equal(await firstPresentLocator(legacy, LOGIN_AFFORDANCES.submitControls), null)
+  assert.equal(await clickedText(legacy), 'no_actionable_control')
 })
 
 test('an explicit type=submit control wins over an untyped form button earlier in the DOM', async () => {
@@ -136,10 +165,31 @@ test('an explicit type=submit control wins over an untyped form button earlier i
     { tag: 'button', attrs: {}, inForm: true, text: 'toggle' },
     { tag: 'button', attrs: { type: 'submit' }, inForm: true, text: 'Anmelden' },
   ])
-  assert.equal(
-    (await firstPresentLocator(page, LOGIN_AFFORDANCES.submitControls))?.text,
-    'Anmelden',
-  )
+  assert.equal(await clickedText(page), 'Anmelden')
+})
+
+test('a hidden or aria-hidden type=submit decoy is never clicked: the visible untyped button is', async () => {
+  const decoys: El[] = [
+    { tag: 'button', attrs: { type: 'submit', 'aria-hidden': 'true' }, inForm: true, text: 'decoy' },
+    { tag: 'button', attrs: { type: 'submit' }, inForm: true, text: 'decoy', hidden: true },
+    { tag: 'button', attrs: { type: 'submit', disabled: '' }, inForm: true, text: 'decoy' },
+  ]
+  for (const decoy of decoys) {
+    const page = structuralPage([
+      decoy,
+      { tag: 'button', attrs: { type: 'button' }, inForm: true, text: 'show password' },
+      { tag: 'button', attrs: {}, inForm: true, text: 'Continue' },
+    ])
+    assert.equal(await clickedText(page), 'Continue')
+  }
+})
+
+test('two actionable submit controls are ambiguous: the step submits by Enter, never a guess', async () => {
+  const page = structuralPage([
+    { tag: 'button', attrs: { type: 'submit' }, inForm: true, text: 'Search' },
+    { tag: 'button', attrs: { type: 'submit' }, inForm: true, text: 'Sign in' },
+  ])
+  assert.equal(await clickedText(page), 'ambiguous')
 })
 
 test('the affordance catalog carries no visible-text selector engines', () => {
@@ -678,6 +728,8 @@ test('browser login on a single-page identifier+password form sends exactly one 
         return present() ? 1 : 0
       },
       first: () => locator,
+      and: () => locator,
+      filter: () => locator,
       waitFor: settledWaitFor(async () => (present() ? 1 : 0)),
       async isVisible() {
         return present()
@@ -723,6 +775,7 @@ test('browser login on a single-page identifier+password form sends exactly one 
         return formLocator(onForm, undefined, submitForm)
       return formLocator(() => false)
     },
+    getByRole: fakeRoleButtons,
     frames: () => [],
     evaluate: async <T>() => [] as T,
     async close() {},

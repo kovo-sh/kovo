@@ -27,7 +27,7 @@ export interface LoginAffordanceSelectors {
   /** Comma-joined selector list (any match is an identifier input). */
   readonly identifier: string
   readonly password: string
-  /** Ordered by submit explicitness: the first selector with a match wins (`firstPresentLocator`). */
+  /** Ordered by submit explicitness: the first selector with one actionable match wins (`chooseSubmitControl`). */
   readonly submitControls: readonly string[]
 }
 
@@ -41,19 +41,43 @@ function parseLoginAffordances(input: unknown): LoginAffordanceSelectors {
   })
 }
 
+/** The Playwright locator surface a submit-control choice reads (`count`, `and`, `filter({ visible })`). */
+export interface SubmitControlLocator<L> {
+  count(): Promise<number>
+  and(other: L): L
+  filter(options: { visible: true }): L
+}
+
 /**
- * First locator of the first selector (in catalog order) that matches, so an explicit `type=submit` control
- * wins over an untyped form button that merely precedes it in DOM order (e.g. a password-visibility toggle).
+ * How the driver submits a step: click the one actionable submit control, or press Enter in the last filled field
+ * (HTML implicit submission, which activates the form's default button even when that button is hidden).
  */
-export async function firstPresentLocator<L extends { count(): Promise<number> }>(
-  page: { locator(selector: string): { first(): L } },
+export type SubmitChoice<L> =
+  | { readonly kind: 'click'; readonly control: L; readonly selector: string }
+  | { readonly kind: 'press_enter'; readonly reason: 'no_actionable_control' | 'ambiguous' }
+
+/**
+ * The submit control a person would click: per catalog selector (explicit `type=submit` before an untyped form
+ * button), the matches that are visible (Playwright `filter({ visible: true })`), in the accessibility tree and
+ * enabled (`getByRole('button', { disabled: false })` drops `aria-hidden` / `inert` / disabled controls). The first
+ * selector with exactly one such control wins; two or more is ambiguous and none anywhere has no control to click, and
+ * both submit by Enter in the filled field instead of guessing (a hidden `type=submit` decoy is never clicked).
+ */
+export async function chooseSubmitControl<L extends SubmitControlLocator<L>>(
+  page: {
+    locator(selector: string): L
+    getByRole(role: 'button', options: { disabled: false }): L
+  },
   selectors: readonly string[],
-): Promise<L | null> {
+): Promise<SubmitChoice<L>> {
+  const actionable = page.getByRole('button', { disabled: false })
   for (const selector of selectors) {
-    const locator = page.locator(selector).first()
-    if ((await locator.count()) > 0) return locator
+    const control = page.locator(selector).and(actionable).filter({ visible: true })
+    const count = await control.count()
+    if (count === 1) return { kind: 'click', control, selector }
+    if (count > 1) return { kind: 'press_enter', reason: 'ambiguous' }
   }
-  return null
+  return { kind: 'press_enter', reason: 'no_actionable_control' }
 }
 
 export const LOGIN_AFFORDANCES: LoginAffordanceSelectors = parseLoginAffordances(raw)
