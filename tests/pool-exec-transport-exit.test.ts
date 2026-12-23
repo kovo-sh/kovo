@@ -28,7 +28,8 @@ function fixture() {
   roots.push(root)
   const local = join(root, 'local')
   mkdirSync(local)
-  const git = (...a: string[]) => execFileSync('git', ['-C', local, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a])
+  const git = (...a: string[]) =>
+    execFileSync('git', ['-C', local, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a])
   git('init', '-q', '-b', 'main')
   writeFileSync(join(local, 'README.md'), 'x\n')
   git('add', '-A')
@@ -81,7 +82,13 @@ async function runRemote(f: ReturnType<typeof fixture>, cmd: string, fault = '')
       stdout: { write: () => true },
       stderr: { write: (c: unknown) => ((err += String(c)), true) },
       deps: {
-        acquireLease: async () => ({ ok: true, leaseId: null, node: 'kovo-worker-1', host: 'kovo-worker-1', via: 'ledger' }),
+        acquireLease: async () => ({
+          ok: true,
+          leaseId: null,
+          node: 'kovo-worker-1',
+          host: 'kovo-worker-1',
+          via: 'ledger',
+        }),
         releaseLease: async () => ({ ok: true }),
         heartbeatLease: async () => ({ ok: true }),
       },
@@ -97,7 +104,11 @@ describe('pool-exec remote exit: only a read-back command status is a verdict', 
     for (const code of [1, 3, 255]) {
       const { res, err } = await runRemote(f, `exit ${code}`)
       assert.equal(res.exitCode, code, err)
-      assert.doesNotMatch(err, /__KOVO_POOL_EXEC_CMD_RC__/, 'the marker is swallowed from the stream')
+      assert.doesNotMatch(
+        err,
+        /__KOVO_POOL_EXEC_CMD_RC__/,
+        'the marker is swallowed from the stream',
+      )
     }
     assert.equal((await runRemote(f, 'true')).res.exitCode, 0)
   })
@@ -114,12 +125,26 @@ describe('pool-exec remote exit: only a read-back command status is a verdict', 
     assert.equal(res.exitCode, INFRA_FAULT_EXIT, err)
   })
 
-  it('a setup fault under set -e (the bundle fetch fails) exits 75, not its own rc', async (t) => {
+  it('a setup fault under set -e (the bundle fetch fails) exits 75, not its own rc', async t => {
     if (process.getuid?.() === 0) return t.skip('root ignores the read-only object store')
     const f = fixture()
-    execFileSync('git', ['-C', f.local, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'new'])
+    execFileSync('git', [
+      '-C',
+      f.local,
+      '-c',
+      'user.name=t',
+      '-c',
+      'user.email=t@t',
+      'commit',
+      '-q',
+      '--allow-empty',
+      '-m',
+      'new',
+    ])
     const objects = join(f.remoteHome, 'repo', '.git', 'objects')
-    const dirs = execFileSync('find', [objects, '-type', 'd'], { encoding: 'utf8' }).trim().split('\n')
+    const dirs = execFileSync('find', [objects, '-type', 'd'], { encoding: 'utf8' })
+      .trim()
+      .split('\n')
     for (const d of dirs) chmodSync(d, 0o555)
     try {
       const { res, err } = await runRemote(f, 'true')
@@ -140,7 +165,13 @@ describe('pool-exec remote exit: only a read-back command status is a verdict', 
 
 describe('run-fast-tests --pool aggregation', () => {
   const report = (extra = {}) =>
-    JSON.stringify({ ok: true, passedFiles: 1, files: [{ file: 'a.test.ts' }], failedFiles: [], ...extra })
+    JSON.stringify({
+      ok: true,
+      passedFiles: 1,
+      files: [{ file: 'a.test.ts' }],
+      failedFiles: [],
+      ...extra,
+    })
   it('a transport-faulted remote shard with no failing test folds to 75', () => {
     const agg = aggregateFastTestShards(
       { exitCode: 0, stdout: report() },
@@ -152,11 +183,17 @@ describe('run-fast-tests --pool aggregation', () => {
   })
   it('a real failing test stays exit 1 even beside a faulted shard', () => {
     const failed = { ok: false, failedFiles: [{ file: 'a.test.ts', fail: 1 }] }
-    const agg = aggregateFastTestShards({ exitCode: 1, stdout: report(failed) }, { exitCode: INFRA_FAULT_EXIT, stdout: '' })
+    const agg = aggregateFastTestShards(
+      { exitCode: 1, stdout: report(failed) },
+      { exitCode: INFRA_FAULT_EXIT, stdout: '' },
+    )
     assert.equal(agg.exitCode, 1)
   })
   it('all green is 0', () => {
-    const agg = aggregateFastTestShards({ exitCode: 0, stdout: report() }, { exitCode: 0, stdout: report({ files: [] }) })
+    const agg = aggregateFastTestShards(
+      { exitCode: 0, stdout: report() },
+      { exitCode: 0, stdout: report({ files: [] }) },
+    )
     assert.equal(agg.exitCode, 0)
   })
 })

@@ -28,10 +28,18 @@ export function parseCmdRcLine(line: string): number | null {
 }
 
 /** Classify the ssh stream exit against the read-back command rc (null = the command never reported). */
-export function classifyRemoteExecEnd(sshCode: number | null, cmdRc: number | null): PoolExecRemoteEnd {
+export function classifyRemoteExecEnd(
+  sshCode: number | null,
+  cmdRc: number | null,
+): PoolExecRemoteEnd {
   if (sshCode === null) return { kind: 'transport', detail: 'ssh spawn failed (no exit status)' }
-  if (cmdRc === null) return { kind: 'transport', detail: `ssh exit ${sshCode} before the command reported its status` }
-  if (sshCode !== cmdRc) return { kind: 'transport', detail: `ssh exit ${sshCode} != command exit ${cmdRc}` }
+  if (cmdRc === null)
+    return {
+      kind: 'transport',
+      detail: `ssh exit ${sshCode} before the command reported its status`,
+    }
+  if (sshCode !== cmdRc)
+    return { kind: 'transport', detail: `ssh exit ${sshCode} != command exit ${cmdRc}` }
   return { kind: 'status', code: sshCode }
 }
 
