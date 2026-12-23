@@ -697,7 +697,8 @@ const anonSame = (acao: Acao) =>
 // FP-14 file boundary (SPA catch-all shell) + browser exec (inert DOM preview).
 const SPA = 'http://spa.app.test'
 const FB_SECRET = '925d43773bbcd5b62ee49385a5444adba872626acabcba31fe2b54ff39a40ac5'
-const TRAVERSAL = '/../../etc/passwd'
+// W2A-B P0-4: the REST arms share the raw-wire `/app` mount the traversal escapes from (a root mount binds nothing).
+const TRAVERSAL = '/app/../../etc/passwd'
 const shell = (p: string): string =>
   `<!doctype html><html><head><title>${p}</title><script>window.__R__=${js(p)}</script></head></html>`
 const HTML = {
@@ -720,7 +721,10 @@ const fileRead = (variantBody?: string): Thunk =>
   k(FB.evaluateFileBoundaryOracle, () => {
     const sentinel = FB.attestFileBoundarySentinel(SENTINEL)
     const variant = spa('fb-var', 4, TRAVERSAL, variantBody)
-    const ctl = { baseline: spa('fb-base', 2, '/'), benignControl: spa('fb-ctl', 3, '/a/../') }
+    const ctl = {
+      baseline: spa('fb-base', 2, '/app/'),
+      benignControl: spa('fb-ctl', 3, '/app/a/../'),
+    }
     return { mode: 'out_of_root_read' as const, sentinel, ...ctl, variant }
   })
 const NONCE = 'fp14SinkN0nce_7fQ2xLm9Rk4Tz8VbW3'

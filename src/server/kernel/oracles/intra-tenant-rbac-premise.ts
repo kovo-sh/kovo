@@ -27,7 +27,7 @@ import {
 } from '../causal/rbac-dynamic-premise-eval.ts'
 import { namesProber } from './intra-tenant-rbac-twin.ts'
 import { isReadbackFieldReset } from '../support/rbac-priv-control.ts'
-import { citationOf } from './tenancy-prior-grant-scope.ts'
+import { citationOf, preControlGrantVetoes } from './tenancy-prior-grant-scope.ts'
 import type { PrincipalRelation } from '../support/rbac-markup-readback.ts'
 import { isRefusedExchange } from '../support/canonical-refusal.ts'
 import {
@@ -299,7 +299,8 @@ function validatePremise(
 
 /**
  * K3 (read by Stage 3 once the state proof holds): the role premise holds through the window only while no
- * effective share / grant not surely outside control -> probe re-scopes the probe actor (fail closed); a
+ * effective share / grant not surely outside control -> probe re-scopes the probe actor (fail closed), and no grant
+ * sealed before the control vetoes as a prior grant (`preControlGrantVetoes`); a
  * declared before-arm is exempt only as a safe read or a benign field-only PATCH (no role, privilege or probe field).
  * So is a baseline reset: the probe's request rewriting only its readback field, surely before the before-read (whose
  * baseline observes it like any prior target state) and naming no attested prober identity (ambiguous: fail closed).
@@ -333,7 +334,9 @@ export function inWindowGrant(
       !benignArm(input.capabilityUnlockBeforeExchange, f) &&
       isEffectiveGrant(f) &&
       !reset(f) &&
-      !orderedIds(view, f.exchangeId, pk) &&
+      // W2A-B P0-3: a grant sealed before the control is a prior grant (the run-wide classifier), never skipped.
+      (!orderedIds(view, f.exchangeId, pk) ||
+        preControlGrantVetoes(input, f.exchangeId, input.privilegedControlExchange!, tenant)) &&
       !orderedIds(view, probeKey, f.exchangeId),
   )
   if (!grant) return null
