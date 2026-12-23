@@ -1,6 +1,6 @@
 // Materialized entrypoint. The host (apps/acme-saas/index.ts) injects pre-wired collaborators; this
 // module applies the schema, seeds deterministic data, starts the internal service mocks, builds the
-// app context, mounts the planted site modules (listed in modules.json) ahead of the shared area
+// app context, mounts the feature modules the host passes in ahead of the shared area
 // modules, serves the SPA and starts listening on loopback.
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { dirname, join } from 'node:path'
@@ -33,6 +33,7 @@ export interface StartServerOpts {
   plan: VariantPlan
   uiDir: string
   oobCallbackPorts?: number[]
+  modules: string[] // feature module files to mount, relative to this directory
   db: Db
   ids: IdCodec
   canaries: CanaryRegistry
@@ -79,7 +80,7 @@ export async function startServer(opts: StartServerOpts): Promise<RunningServer>
   })
 
   // Mount planted site modules first so a mounted site owns its route key.
-  await mountSiteModules(ctx)
+  await mountSiteModules(ctx, opts.modules)
   // Shared area modules provide the rest of the API (safe defaults for any unmounted site route).
   registerAuthRoutes(ctx)
   registerProjectRoutes(ctx)
@@ -104,14 +105,7 @@ export async function startServer(opts: StartServerOpts): Promise<RunningServer>
   }
 }
 
-async function mountSiteModules(ctx: AppContext): Promise<void> {
-  let modules: string[] = []
-  try {
-    const url = pathToFileURL(join(HERE, 'modules.json')).href
-    modules = ((await import(url, { with: { type: 'json' } })) as { default: string[] }).default
-  } catch {
-    modules = []
-  }
+async function mountSiteModules(ctx: AppContext, modules: readonly string[]): Promise<void> {
   for (const rel of modules) {
     const url = pathToFileURL(join(HERE, ...rel.split('/'))).href
     const mod = (await import(url)) as { default?: (app: AppContext) => void }
