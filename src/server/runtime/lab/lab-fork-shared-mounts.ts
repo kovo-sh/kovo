@@ -43,13 +43,17 @@ function liveSentinelWriteMount(spec: LabFsSentinelMount | undefined): string | 
   return value
 }
 
-/** `args` without the `--mount <value>` pair (absent: unchanged; mounted more than once: throws). */
-function withoutMountPair(args: readonly string[], value: string | null): string[] {
-  if (value === null) return [...args]
+/** `args` without the `--mount <value>` pair and whether it was there (absent: unchanged; several: throws). */
+function withoutMountPair(
+  args: readonly string[],
+  value: string | null,
+): { readonly args: string[]; readonly found: boolean } {
   const at = args.flatMap((arg, i) => (arg === value && args[i - 1] === '--mount' ? [i] : []))
   if (at.length > 1) throw new Error(`lab fork: the FS sentinel write bind is mounted ${at.length} times`)
   const [index] = at
-  return index === undefined ? [...args] : [...args.slice(0, index - 1), ...args.slice(index + 1)]
+  return index === undefined
+    ? { args: [...args], found: false }
+    : { args: [...args.slice(0, index - 1), ...args.slice(index + 1)], found: true }
 }
 
 /**
@@ -60,7 +64,7 @@ export function bootedForkSharedMounts(
   mountArgs: readonly string[],
   input: { readonly cloned: LabPrimaryVolume | null; readonly sentinel: LabFsSentinelMount | undefined },
 ): AttachMount[] {
-  const shared = withoutMountPair(mountArgs, liveSentinelWriteMount(input.sentinel))
+  const shared = withoutMountPair(mountArgs, liveSentinelWriteMount(input.sentinel)).args
   return withoutClonedVolume(primaryMountsOfArgs(shared), input.cloned)
 }
 
@@ -81,7 +85,8 @@ export function withoutClonedVolume(
 /**
  * A booted fork's launch mounts: the live argv with the data volume swapped for its clone (exactly once,
  * `forkVolumeMountArgs`) and the live sentinel write bind swapped for the fork's own dir; both replacements are the
- * fork's own writable mounts, everything else is shared.
+ * fork's own writable mounts (the private sentinel dir only where the live launch binds the run's), everything else is
+ * shared.
  */
 export function bootedForkMountArgs(
   mountArgs: readonly string[],
@@ -99,8 +104,9 @@ export function bootedForkMountArgs(
     own.push('--mount', swapped[at] ?? '')
     shared = [...swapped.slice(0, at - 1), ...swapped.slice(at + 1)]
   }
-  if (sentinel !== null) {
-    shared = withoutMountPair(shared, liveSentinelWriteMount(sentinel.spec))
+  const live = withoutMountPair(shared, sentinel === null ? null : liveSentinelWriteMount(sentinel.spec))
+  shared = live.args
+  if (sentinel !== null && live.found) {
     const { writeDir } = sentinel.spec
     own.push(...toMountArg({ target: writeDir, readonly: false }, sentinel.hostDir, runtimeConfigEnv()))
   }
