@@ -55,7 +55,11 @@ import type { R305SignedUrlMutatorName } from '../scripts/lib/clean-twin-mutator
  */
 type ShapeMutatorName = Exclude<
   R305MutatorName,
-  DbRowMutatorName | R305NMutatorName | R305OMutatorName | R305QMutatorName | R305SignedUrlMutatorName
+  | DbRowMutatorName
+  | R305NMutatorName
+  | R305OMutatorName
+  | R305QMutatorName
+  | R305SignedUrlMutatorName
 >
 const SEEDED_FAMILIES: ReadonlySet<string> = new Set([
   'r305_m_db_create_binding',

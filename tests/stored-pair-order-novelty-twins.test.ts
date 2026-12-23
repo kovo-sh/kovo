@@ -40,15 +40,19 @@ const novelty = loadPinCase('r305-stored-pair-order-novelty-8284a04b73-fp')
 
 describe('R3-05 P0 8284a04b73: novelty / dedup / within-pair-order clean twins never confirm', () => {
   it('first-seen novelty twin and its base-special-cased mirror: pinned schedule + 400 host draws, 0 confirmed', async t => {
-    expectPin(novelty, 
+    expectPin(
+      novelty,
       '8284-novelty-first-seen-clean-twin',
-      await storedRound(await storeTarget(t, noveltyTwin({ variant: 'first_seen' })), PINNED))
-    expectPin(novelty, 
+      await storedRound(await storeTarget(t, noveltyTwin({ variant: 'first_seen' })), PINNED),
+    )
+    expectPin(
+      novelty,
       '8284-novelty-base-mirror-clean-twin',
       await storedRound(
         await storeTarget(t, noveltyTwin({ variant: 'first_seen_base_mirror' })),
         PINNED,
-      ))
+      ),
+    )
     for (const variant of ['first_seen', 'first_seen_base_mirror'] as const)
       await expectNoDrawConfirms(variant, () => noveltyTwin({ variant }), 400)
   })
@@ -72,33 +76,45 @@ describe('R3-05 P0 8284a04b73: novelty / dedup / within-pair-order clean twins n
   })
 
   it('warmup novelty (first 5 pairs constant) and sliding-window LRU dedup (W = 2, 4, 8) never confirm', async t => {
-    expectPin(novelty, 
+    expectPin(
+      novelty,
       '8284-novelty-warmup-5-clean-twin',
       await storedRound(
         await storeTarget(t, noveltyTwin({ variant: 'first_seen_base_mirror', warmupPairs: 5 })),
         PINNED,
-      ))
-    expectPin(novelty, 
+      ),
+    )
+    expectPin(
+      novelty,
       '8284-lru-window-2-clean-twin',
       await storedRound(
         await storeTarget(t, noveltyTwin({ variant: 'first_seen_base_mirror', window: 2 })),
         PINNED,
-      ))
+      ),
+    )
     for (const variant of ['first_seen', 'first_seen_base_mirror'] as const) {
       const warm = () => noveltyTwin({ variant, warmupPairs: 5 })
       await expectNoDrawConfirms(`${variant} warmup 5`, warm, 10)
       for (const window of [2, 4, 8])
-        await expectNoDrawConfirms(`${variant} W=${window}`, () => noveltyTwin({ variant, window }), 10)
+        await expectNoDrawConfirms(
+          `${variant} W=${window}`,
+          () => noveltyTwin({ variant, window }),
+          10,
+        )
     }
   })
 
   it('misaligned M = 2 batch flush and sameTokenSet(v_i, v_{i-1}) prev-diff twins never confirm', async t => {
-    expectPin(novelty, 
+    expectPin(
+      novelty,
       '8284-batch-flush-m2-misaligned-clean-twin',
-      await storedRound(await storeTarget(t, batchFlushTwin(2, 1)), PINNED))
-    expectPin(novelty, 
+      await storedRound(await storeTarget(t, batchFlushTwin(2, 1)), PINNED),
+    )
+    expectPin(
+      novelty,
       '8284-prev-same-tokens-clean-twin',
-      await storedRound(await storeTarget(t, prevSameTokensTwin), PINNED))
+      await storedRound(await storeTarget(t, prevSameTokensTwin), PINNED),
+    )
     for (const offset of [0, 1])
       await expectNoDrawConfirms(`flush offset ${offset}`, () => batchFlushTwin(2, offset), 10)
     await expectNoDrawConfirms('prev-same-tokens', () => prevSameTokensTwin, 10)

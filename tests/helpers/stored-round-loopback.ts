@@ -212,8 +212,7 @@ export function inProcessTarget(view: StoreView): TargetSend {
 }
 
 export const EPOCH = 'o56-e2-loopback-round' as OrderEpochId
-export const pol = (s: string): StoredPolarity[] =>
-  [...s].map(c => (c === 'T' ? 'true' : 'false'))
+export const pol = (s: string): StoredPolarity[] => [...s].map(c => (c === 'T' ? 'true' : 'false'))
 /** Flat injected polarities of an orientation string (`A` = pair `TF`, `B` = pair `FT`). */
 export const oriented = (o: string): StoredPolarity[] =>
   [...o].flatMap(c => pol(c === 'A' ? 'TF' : 'FT'))

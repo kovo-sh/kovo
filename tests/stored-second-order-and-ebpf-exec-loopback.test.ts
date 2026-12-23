@@ -129,8 +129,14 @@ describe('A5#4 two-step store -> trigger query_differential over a real loopback
       assert.equal(c.id, id)
       assert.equal(c.side, 'fp')
       assert.equal(c.expected.confirmed, false)
-      assert.ok(c.e2Pins.some(p => p.side === 'tp'), id)
-      assert.ok(c.e2Pins.filter(p => p.side === 'fp').every(p => !p.expected.confirmed), id)
+      assert.ok(
+        c.e2Pins.some(p => p.side === 'tp'),
+        id,
+      )
+      assert.ok(
+        c.e2Pins.filter(p => p.side === 'fp').every(p => !p.expected.confirmed),
+        id,
+      )
     }
   })
 
@@ -154,7 +160,9 @@ describe('A5#4 two-step store -> trigger query_differential over a real loopback
     )
     assert.equal(normal.injected.length, 2 * K)
     expectPin(corpus, 'o56-e2-stored-rule-interpreted-vulnerable', normal)
-    expectPin(corpus, 'o56-e2-stored-rule-inverted-vulnerable',
+    expectPin(
+      corpus,
+      'o56-e2-stored-rule-inverted-vulnerable',
       await storedRound(await storeTarget(t, labelTwin('stored_rule_inverted')), hostDraw()),
     )
     // Schedule-independent: the pinned schedule confirms too, and so do in-process host draws.
@@ -171,20 +179,28 @@ describe('A5#4 two-step store -> trigger query_differential over a real loopback
   })
 
   it('clean_twin_negative_control: a stored value kept as data never confirms', async t => {
-    expectPin(corpus, 'o56-e2-stored-label-exact-clean-twin',
+    expectPin(
+      corpus,
+      'o56-e2-stored-label-exact-clean-twin',
       await storedRound(await storeTarget(t, labelTwin('stored_label_exact')), hostDraw()),
     )
-    expectPin(corpus, 'o56-e2-stored-label-prefix-clean-twin',
+    expectPin(
+      corpus,
+      'o56-e2-stored-label-prefix-clean-twin',
       await storedRound(await storeTarget(t, labelTwin('stored_label_prefix')), hostDraw()),
     )
   })
 
   it('clean_twin_negative_control (R3-05 P0 9fe8c1d82c): a trigger reading a store k steps late never confirms', async t => {
     // The fixed six-arm ABBA window confirmed the lag-3 twins deterministically; the pinned counterexample.
-    expectPin(corpus, 'o56-e2-stored-lag-3-exact-clean-twin',
+    expectPin(
+      corpus,
+      'o56-e2-stored-lag-3-exact-clean-twin',
       await storedRound(await storeTarget(t, labelTwin('stored_label_exact', 3)), PINNED),
     )
-    expectPin(corpus, 'o56-e2-stored-lag-3-excluded-clean-twin',
+    expectPin(
+      corpus,
+      'o56-e2-stored-lag-3-excluded-clean-twin',
       await storedRound(await storeTarget(t, labelTwin('stored_label_excluded', 3)), PINNED),
     )
     const lags = [...Array.from({ length: 70 }, (_, j) => j + 1), 100]
@@ -197,15 +213,23 @@ describe('A5#4 two-step store -> trigger query_differential over a real loopback
   })
 
   it('clean_twin_negative_control: period-2 / period-4 toggles, aligned or misaligned, never confirm', async t => {
-    expectPin(corpus, 'o56-e2-stored-period-2-toggle',
+    expectPin(
+      corpus,
+      'o56-e2-stored-period-2-toggle',
       await storedRound(await storeTarget(t, toggleTwin(2)), PINNED),
     )
-    expectPin(novelty, '8284-period-4-misaligned-clean-twin',
-      await storedRound(await storeTarget(t, toggleTwin(4, 1)), PINNED))
+    expectPin(
+      novelty,
+      '8284-period-4-misaligned-clean-twin',
+      await storedRound(await storeTarget(t, toggleTwin(4, 1)), PINNED),
+    )
     for (const period of [2, 4] as const)
       for (const offset of [0, 1, 2, 3]) {
         const label = `period ${period} offset ${offset}`
-        expectRejected(label, await storedRound(inProcessTarget(toggleTwin(period, offset)), PINNED))
+        expectRejected(
+          label,
+          await storedRound(inProcessTarget(toggleTwin(period, offset)), PINNED),
+        )
         await expectNoDrawConfirms(label, () => toggleTwin(period, offset), 5)
       }
   })
@@ -214,15 +238,24 @@ describe('A5#4 two-step store -> trigger query_differential over a real loopback
     const send = await storeTarget(t, labelTwin('stored_rule_interpreted'))
     const round = await storedRound(send, hostDraw())
     assert.equal(settle(round).confirmed, true)
-    expectPin(corpus, 'o56-e2-stored-schedule-unattested', { ...round, scheduleCustody: 'unattested' })
-    expectPin(corpus, 'o56-e2-stored-schedule-too-short',
+    expectPin(corpus, 'o56-e2-stored-schedule-unattested', {
+      ...round,
+      scheduleCustody: 'unattested',
+    })
+    expectPin(
+      corpus,
+      'o56-e2-stored-schedule-too-short',
       await storedRound(send, oriented(`${'AABB'.repeat(8)}A`)),
     )
     // The pre-Space-2 monotone pairing: balanced, but the k-th true / k-th false are not adjacent.
-    expectPin(corpus, 'o56-e2-stored-schedule-non-adjacent',
+    expectPin(
+      corpus,
+      'o56-e2-stored-schedule-non-adjacent',
       await storedRound(send, pol(`${'TTFF'.repeat(16)}TFFT`)),
     )
-    expectPin(corpus, 'o56-e2-stored-schedule-globally-alternating',
+    expectPin(
+      corpus,
+      'o56-e2-stored-schedule-globally-alternating',
       await storedRound(send, oriented('AB'.repeat(K / 2))),
     )
     const vulnerable = () => inProcessTarget(labelTwin('stored_rule_interpreted'))
@@ -250,7 +283,9 @@ describe('A5#4 two-step store -> trigger query_differential over a real loopback
 
   it('fail closed: slot-carrying, reordered, overlapping or uncited triggers reject', async t => {
     const send = await storeTarget(t, labelTwin('stored_rule_interpreted'))
-    expectPin(corpus, 'o56-e2-trigger-carries-slot',
+    expectPin(
+      corpus,
+      'o56-e2-trigger-carries-slot',
       await storedRound(send, hostDraw(), { triggerCarriesSlot: true }),
     )
     const round = await storedRound(send, hostDraw())
@@ -270,10 +305,16 @@ describe('A5#4 two-step store -> trigger query_differential over a real loopback
     }
     const store0 = span(round.injected[0]!.store)
     // The trigger read before its own store completed: it cannot observe that store.
-    expectPin(corpus, 'o56-e2-trigger-before-store', restamp(0, store0.startOrder, store0.startOrder))
+    expectPin(
+      corpus,
+      'o56-e2-trigger-before-store',
+      restamp(0, store0.startOrder, store0.startOrder),
+    )
     // The trigger read after the next step's store: it observes another step's state.
     const store1 = span(round.injected[1]!.store)
-    expectPin(corpus, 'o56-e2-trigger-after-next-store',
+    expectPin(
+      corpus,
+      'o56-e2-trigger-after-next-store',
       restamp(0, store1.endOrder + 1000, store1.endOrder + 1001),
     )
     const last = round.injected.length - 1
