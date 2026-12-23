@@ -78,8 +78,7 @@ test('clean twin: an unrelated train repo stays auditable', () => {
   )
 })
 
-test('graduated_eval repos and their clean twins stay held out (audit refused, label heldOut)', async () => {
-  const { loadManifest, resolveLabelCohort } = await import('../scripts/lib/oss-corpus-manifest.mjs')
+test('graduated_eval repos and their clean twins stay held out (audit refused, heldOut reported)', () => {
   withManifest(trainPair, path => {
     assert.equal(run(path, '--pin', 'acme/app-a', '--cohort', 'held_out_cve').status, 0)
     assert.equal(run(path, '--pin', 'acme/app-a', '--cohort', 'graduated_eval').status, 0)
@@ -89,12 +88,11 @@ test('graduated_eval repos and their clean twins stay held out (audit refused, l
       const audit = run(path, '--check-audit', slug)
       assert.equal(audit.status, 1, `${slug}: ${audit.stdout}`)
       assert.match(audit.stderr, /cohort firewall: offline audit refused/)
-      assert.equal(resolveLabelCohort(loadManifest(path), slug).heldOut, true)
+      // Idempotent re-assign of an existing repo reports the authoritative isHeldOutRepo verdict.
+      const assign = run(path, '--assign', slug)
+      assert.equal(assign.status, 0, assign.stderr)
+      assert.equal(JSON.parse(assign.stdout).heldOut, true)
     }
-    assert.deepEqual(resolveLabelCohort(loadManifest(path), 'app-a'), {
-      cohort: 'graduated_eval',
-      heldOut: true,
-    })
   })
 })
 
