@@ -44,6 +44,7 @@ import { extractTlsMetadata, type TransportConfig } from './transport.ts'
 import { requireExchangeResult } from './pipeline.ts'
 import type { BrokerPort, ExchangeCtx, ExchangeHooks, ExchangeRequest, PipelineTrace, Protocol } from './spi.ts'
 import { type GrantLoopbackOriginRemap, exchangeOriginRemapOf, remapExchangeHooks } from './broker-origin-remap.ts'
+import { underDeadline } from './broker-wire-deadline.ts'
 import { acquireOriginWirePermit, type OriginBudgetBreakerConfig } from './origin-budget-breaker.ts'
 import { computeTokenWaitMs, refillTokenBucket } from './broker-admission-helpers.ts'
 import { resolveJarKey } from './broker-jar.ts'
@@ -478,7 +479,8 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
       const admissible = retryAfterWait <= 0 && concurrencyOk && apexTokensOk && ipTokensOk && ipConcurrencyOk
       // A live exclusive-holder burst rides token debt (still debited) so its arms reach the wire together, not 1/rps apart.
       if (admissible && (state.tokens >= 1 || this.claimHolderBurstDebt(groupRunKey, origin, state.tokens, inFlightCap))) {
-        const wire = acquireOriginWirePermit(telemetryRunId, origin, this.options.originBudgetBreaker, this.originBudgetEmitter(origin, telemetryRunId, slotOptions?.storage, targetClass))
+        const emitBudget = this.originBudgetEmitter(origin, telemetryRunId, slotOptions?.storage, targetClass)
+        const wire = acquireOriginWirePermit(telemetryRunId, origin, this.options.originBudgetBreaker, emitBudget, this.runtime)
         if (!wire.ok) throw new BrokerCircuitOpen(origin, `pre-dial ${wire.reason}`, 'unsent')
         const settleHalfOpenProbe = this.claimHalfOpenProbe(state)
         state.tokens -= 1
@@ -601,7 +603,7 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
       this.ephemeralTokenDigestsByRun.set(runKey, runTokens)
     }
 
-    const now = Date.now()
+    const now = this.now()
     for (const token of candidates) {
       const digest = sha256Hex(token)
       // H-8: Never allow a Vault/pre-seeded persona secret to enter the ephemeral caller channel.
@@ -794,13 +796,13 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
   ): Promise<void> {
     const persona = grant.personas?.get(personaHandle)
     const shared = persona ? buildPersonaHeader(persona, mint.origin) : null
-    const host = this.brokerCustodyHost(req, grant, personaHandle, undefined, AbortSignal.timeout(BROKER_REAUTH_DEADLINE_MS))
-    await this.authCustody.probeSessionConcurrency(
-      { runKey: this.resolveScopeRunKey(req, grant), handle: personaHandle, persona },
-      mint.startedAt,
-      host,
-      { mintedHeaders: mint.headers, sharedHeaders: shared ? { ...shared } : null },
-    )
+    await underDeadline(this.runtime, BROKER_REAUTH_DEADLINE_MS, deadline =>
+      this.authCustody.probeSessionConcurrency(
+        { runKey: this.resolveScopeRunKey(req, grant), handle: personaHandle, persona },
+        mint.startedAt,
+        this.brokerCustodyHost(req, grant, personaHandle, undefined, deadline),
+        { mintedHeaders: mint.headers, sharedHeaders: shared ? { ...shared } : null },
+      ))
   }
 
   /** Local-lab trace correlation header for H1/H2 hops (bounded header value). */

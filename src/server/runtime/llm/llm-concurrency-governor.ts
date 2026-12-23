@@ -11,6 +11,7 @@
  * surfaced by the live seam as `llm.governor_permits_granted` / `llm.governor_adjusted` run events.
  */
 import { LLM_CONCURRENCY_GOVERNOR_BOUNDS } from '../../core/budgets/run-safety-budgets-llm.ts'
+import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
 
 export type ReleaseLlmPermit = () => void
 export type LlmGovernorThrottleReason = 'http_429' | 'burst_cooldown'
@@ -39,7 +40,8 @@ export interface LlmConcurrencyGovernorOptions {
   readonly initialLimit?: number
   readonly minLimit?: number
   readonly maxLimit?: number
-  readonly now?: () => number
+  /** Clock of the decrease window and the permit hold ceiling (default: `liveHostRuntime`). */
+  readonly runtime?: HostRuntime
 }
 
 interface Waiter {
@@ -53,7 +55,7 @@ export function createLlmConcurrencyGovernor(
   options: LlmConcurrencyGovernorOptions = {},
 ): LlmConcurrencyGovernor {
   const b = LLM_CONCURRENCY_GOVERNOR_BOUNDS
-  const now = options.now ?? Date.now
+  const now = (options.runtime ?? liveHostRuntime).monotonicNow
   const minLimit = Math.max(1, Math.floor(options.minLimit ?? b.minLimit))
   const maxLimit = Math.max(minLimit, Math.floor(options.maxLimit ?? b.maxLimit))
   let limit = Math.min(

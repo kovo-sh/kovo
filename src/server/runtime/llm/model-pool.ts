@@ -3,12 +3,13 @@
  * `providerPool` (E2-A sticky session affinity, anti-bounce, per-candidate cooldown filtering, and
  * warm short-`Retry-After` same-provider retry).
  *
- * Deterministic by construction: the clock (`now`) and the `FAILURE_POLICY` table are injectable,
+ * Deterministic by construction: the clock (`runtime`) and the `FAILURE_POLICY` table are injectable,
  * and the only module-level state is the process-wide round-robin counter that balances
  * equal-tier candidates ACROSS sessions (a pool instance pins one tick for its whole lifetime).
  * I/O side effects (handoff caches, persistence callbacks, telemetry) stay in `provider.ts`.
  */
 import type { RoleAffinity } from '../../../domain.ts'
+import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { defaultRuntimeEnv } from '../../core/fx/runtime-env.ts'
 import { FAILURE_POLICY, failureKindPolicy, poolFailureCooldownUntilMs, type FailurePolicy } from './failure-policy.ts'
 import type { ResolvedModelProfile } from './model-settings.ts'
@@ -41,8 +42,8 @@ export interface ModelPoolRetryContext {
 
 export interface ModelPoolOptions {
   readonly roleAffinity?: RoleAffinity
-  /** Injectable clock (defaults to `Date.now`). */
-  readonly now?: () => number
+  /** Clock source (default: `liveHostRuntime`); cooldowns are persisted, so they use its wall clock. */
+  readonly runtime?: HostRuntime
   /** Injectable failure policy (defaults to `FAILURE_POLICY`). */
   readonly policy?: FailurePolicy
   /** Fixed round-robin tick (defaults to the next process-wide tick). */
@@ -75,7 +76,7 @@ export function orderProfiles(
   estimatedTokens: number,
   preferredRole?: RoleAffinity,
   affinity?: PoolAffinityState,
-  now = Date.now(),
+  now = liveHostRuntime.wallNow(),
 ): ResolvedModelProfile[] {
   const sorted = [...profiles].sort((a, b) => compareProfiles(a, b, preferredRole))
   const fitting = sorted.filter(p => p.contextWindow <= 0 || estimatedTokens <= p.contextWindow * 0.95)
@@ -112,7 +113,7 @@ export class ModelPool {
   constructor(profiles: readonly ResolvedModelProfile[], options: ModelPoolOptions = {}) {
     if (!profiles.length) throw new Error('No enabled workspace model profiles are configured.')
     this.roleAffinity = options.roleAffinity
-    this.now = options.now ?? Date.now
+    this.now = (options.runtime ?? liveHostRuntime).wallNow
     this.policy = options.policy ?? FAILURE_POLICY
     this.sorted = [...profiles].sort((a, b) => compareProfiles(a, b, this.roleAffinity))
     this.affinity = { tick: options.tick ?? rrCounter++, pinnedId: null }

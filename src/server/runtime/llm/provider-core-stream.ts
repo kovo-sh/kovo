@@ -327,7 +327,7 @@ function governSingleProfileStreams(
   settings: ProviderConfig,
   options: ProviderOptions,
 ): { options: ProviderOptions; govern: (implementation: ProviderStreams) => ProviderStreams } {
-  const governor = llmConcurrencyGovernorFor(settings.id ?? '')
+  const governor = options.governor ?? llmConcurrencyGovernorFor(settings.id ?? '')
   let throttles = 0
   const governedOptions: ProviderOptions = {
     ...options,

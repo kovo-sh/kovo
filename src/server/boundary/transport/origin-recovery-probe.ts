@@ -10,7 +10,7 @@
  * The lab health check that first saw a target answer records its boot facts (declared health path + measured cold
  * boot) per origin; the run's restart grace and recovery probe read them back (`originBootFactsOf`).
  */
-import { setTimeout as delay } from 'node:timers/promises'
+import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { type CanonicalOrigin, toCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { ORIGIN_RECOVERY_PROBE_BUDGETS } from '../../run-safety-budgets.ts'
 
@@ -19,54 +19,44 @@ export type OriginRecoveryOutcome =
   | { readonly kind: 'unrecovered'; readonly lastError: string; readonly attempts: number }
   | { readonly kind: 'aborted'; readonly attempts: number }
 
-/** The probe's clock: wall time and the pause between attempts (tests inject a fake clock). */
-export interface OriginProbeClock {
-  readonly now: () => number
-  /** Resolve after `ms`, or as soon as `signal` aborts (never rejects). */
-  readonly sleep: (ms: number, signal: AbortSignal | undefined) => Promise<void>
-}
-
-export const REAL_ORIGIN_PROBE_CLOCK: OriginProbeClock = Object.freeze({
-  now: Date.now,
-  sleep: (ms: number, signal: AbortSignal | undefined) =>
-    delay(ms, undefined, signal ? { signal } : {}).catch(() => undefined),
-})
-
-/** Probe `url` until it answers below 500, `windowMs` elapses, or `signal` aborts. */
+/** Probe `url` until it answers below 500, `windowMs` elapses on `runtime`'s monotonic clock, or `signal` aborts. */
 export async function awaitOriginRecovery(
   url: string,
   windowMs: number,
-  signal?: AbortSignal,
-  clock: OriginProbeClock = REAL_ORIGIN_PROBE_CLOCK,
+  signal: AbortSignal = new AbortController().signal,
+  runtime: HostRuntime = liveHostRuntime,
 ): Promise<OriginRecoveryOutcome> {
   const { attemptTimeoutMs, pollIntervalMs } = ORIGIN_RECOVERY_PROBE_BUDGETS
-  const deadline = clock.now() + windowMs
+  const deadline = runtime.monotonicNow() + windowMs
   let lastError = 'No response received'
   let attempts = 0
-  while (clock.now() < deadline) {
-    if (signal?.aborted) return { kind: 'aborted', attempts }
+  while (runtime.monotonicNow() < deadline) {
+    if (signal.aborted) return { kind: 'aborted', attempts }
     attempts += 1
-    const remaining = Math.max(1, deadline - clock.now())
+    const remaining = Math.max(1, deadline - runtime.monotonicNow())
     const windowTruncated = remaining < attemptTimeoutMs
-    const timeout = AbortSignal.timeout(Math.min(attemptTimeoutMs, remaining))
+    const timeout = runtime.deadline(Math.min(attemptTimeoutMs, remaining))
     try {
       const res = await fetch(url, {
         method: 'GET',
         redirect: 'manual',
-        signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
+        signal: AbortSignal.any([timeout.signal, signal]),
       })
       await res.body?.cancel().catch(() => undefined)
       if (res.status < 500) return { kind: 'recovered', status: res.status, attempts }
       lastError = `HTTP ${res.status}`
     } catch (err) {
       // A later attempt cut short by the caller's window observed nothing about the origin: keep the earlier real answer.
-      const windowRanOut = windowTruncated && timeout.aborted && !signal?.aborted
+      const windowRanOut = windowTruncated && timeout.signal.aborted && !signal.aborted
       if (!(windowRanOut && attempts > 1)) lastError = describeProbeError(err)
+    } finally {
+      timeout.dispose()
     }
-    const wait = Math.min(pollIntervalMs, deadline - clock.now())
-    if (wait > 0) await clock.sleep(wait, signal)
+    const wait = Math.min(pollIntervalMs, deadline - runtime.monotonicNow())
+    // An abort only ends the pause early: the next pass (or the final result) reports it as `aborted`.
+    if (wait > 0) await runtime.sleep(wait, signal).catch(() => undefined)
   }
-  return signal?.aborted
+  return signal.aborted
     ? { kind: 'aborted', attempts }
     : { kind: 'unrecovered', lastError, attempts }
 }

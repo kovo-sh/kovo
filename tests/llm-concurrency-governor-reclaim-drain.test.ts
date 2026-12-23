@@ -6,12 +6,19 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { LLM_CONCURRENCY_GOVERNOR_BOUNDS } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { createLlmConcurrencyGovernor } from '../src/server/runtime/llm/llm-concurrency-governor.ts'
 
+const runtimeAt = (monotonicNow: () => number) => ({ ...liveHostRuntime, monotonicNow })
 const flush = (): Promise<void> => new Promise(resolve => setImmediate(resolve))
 
 const singleSlot = (clock: { t: number }) =>
-  createLlmConcurrencyGovernor({ initialLimit: 1, minLimit: 1, maxLimit: 1, now: () => clock.t })
+  createLlmConcurrencyGovernor({
+    initialLimit: 1,
+    minLimit: 1,
+    maxLimit: 1,
+    runtime: runtimeAt(() => clock.t),
+  })
 
 test('reclaiming a stale permit on acquire wakes the queued FIFO head immediately', async () => {
   const clock = { t: 0 }
@@ -47,7 +54,7 @@ test('after a release fills the freed slot, the next acquire reclaims the stale 
     initialLimit: 2,
     minLimit: 1,
     maxLimit: 2,
-    now: () => clock.t,
+    runtime: runtimeAt(() => clock.t),
   })
   await gov.acquire() // abandoned
   const live = await gov.acquire()

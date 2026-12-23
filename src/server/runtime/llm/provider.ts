@@ -3,9 +3,9 @@
  * `makeFetch` (egress + env-tuned stream timeouts) and `classifyProviderFailure` stay here and are
  * handed to the stream/pool modules through one frozen `ProviderCoreHost` (no back-imports).
  */
-import { setTimeout as delay } from 'node:timers/promises'
 import { isLocalModelEnvEnabled } from '../../../domain.ts'
 import { EgressDeniedError, EgressGateway } from '../../boundary/egress/gateway.ts'
+import { type HostTimer, liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { defaultRuntimeEnv } from '../../core/fx/runtime-env.ts'
 import { registerLlmJudgePort, type UsageCostSource } from '../../core/ports/llm-judge.ts'
 import type { LlmStallPhase } from '../../core/ports/llm-telemetry.ts'
@@ -163,6 +163,7 @@ function makeFetch(
   profileId: string | undefined,
   internal: MakeFetchInternalOptions,
 ) {
+  const runtime = options.runtime ?? liveHostRuntime
   const chargeLogicalTurn = internal.chargeLogicalTurn ?? true
   const retryTransientInFetch = internal.retryTransientInFetch ?? false
   const emitTelemetry = createTelemetryEmitter(options, {
@@ -257,10 +258,10 @@ function makeFetch(
     let transportRetry = 0
     for (;;) {
       internal.argTracker?.reset()
-      const attemptStartMs = Date.now() // TTFT origin: request send, not response headers
+      const attemptStartMs = runtime.monotonicNow() // TTFT origin: request send, not response headers
       if (internal.attemptTelemetryState) internal.attemptTelemetryState.recorded = false
       if (internal.attemptFailureState) internal.attemptFailureState.error = undefined
-      const deadline = createProviderStreamDeadline(totalTimeoutMs, attemptStartMs, Date.now) // extends once streaming
+      const deadline = createProviderStreamDeadline(totalTimeoutMs, attemptStartMs, runtime) // extends once streaming
       const totalSignal = AbortSignal.any([
         request.signal,
         deadline.signal,
@@ -273,23 +274,23 @@ function makeFetch(
         { kind: 'stall', emitted: false, retryable: true, hard: false, profileId },
       )
       let firstEventCleared = false
-      let firstEventTimer: ReturnType<typeof setTimeout> | undefined
+      let firstEventTimer: HostTimer | undefined
       let onFirstEventTimeout: ((err: Error) => void) | undefined
       let onTotalAbortHook: (() => void) | undefined
       const clearFirstEventTimer = () => {
         if (firstEventCleared) return
         firstEventCleared = true
-        if (firstEventTimer) { clearTimeout(firstEventTimer); firstEventTimer = undefined }
+        firstEventTimer?.dispose()
+        firstEventTimer = undefined
       }
       if (Number.isFinite(firstEventTimeoutMs) && firstEventTimeoutMs > 0) {
-        firstEventTimer = setTimeout(() => {
+        firstEventTimer = runtime.schedule(firstEventTimeoutMs, () => {
           if (!firstEventCleared) {
             const err = firstEventTimeoutError()
             onFirstEventTimeout?.(err)
             firstEventController.abort(err)
           }
-        }, firstEventTimeoutMs)
-        firstEventTimer.unref?.()
+        }, 'unref')
       }
       const onTotalAbort = () => {
         clearFirstEventTimer()
@@ -349,7 +350,7 @@ function makeFetch(
           const reasoninglessRaw = reasoningUnsupportedRetryBody(settings, outboundRaw, response.status, errText) // self-bounding: one retry
           if (reasoninglessRaw !== null) { outboundRaw = reasoninglessRaw; continue }
           const hookCooldown429 = response.status === 429 ? runProviderResponseCooldownHooks({ endpoint: settings.endpoint, status: response.status, headers: response.headers }) : null
-          const retryAfterMs = parseRetryAfterMs(response.headers.get('retry-after')) ?? hookCooldown429?.cooldownMs
+          const retryAfterMs = parseRetryAfterMs(response.headers.get('retry-after'), runtime.wallNow()) ?? hookCooldown429?.cooldownMs
           const effectiveStatus = response.status === 429 && isQuotaResponseBody(errText) ? 402 : response.status
           const detail400 = effectiveStatus === 400 ? extractConciseProviderErrorDetail(errText, settings.key, currentSecrets) : ''
           const statusMessage = resolveStatusFailureRule(effectiveStatus)?.message
@@ -375,9 +376,7 @@ function makeFetch(
               random: defaultRuntimeEnv().random,
             })
             recordAttempt({ outcome: 'retried', retried: true, costUsd: 0, http429: effectiveStatus === 429, retryWaitMs: waitMs })
-            if (waitMs > 0) {
-              await delay(waitMs, undefined, { signal: totalSignal })
-            }
+            if (waitMs > 0) await runtime.sleep(waitMs, totalSignal)
             continue
           }
           if (retryTransientInFetch) recordAttempt({ outcome: 'error', costUsd: 0, http429: effectiveStatus === 429 })
@@ -395,7 +394,9 @@ function makeFetch(
 
         const hookCooldown2xx = runProviderResponseCooldownHooks({ endpoint: settings.endpoint, status: response.status, headers: response.headers })
         if (hookCooldown2xx && internal.attemptBurstCooldownState) internal.attemptBurstCooldownState.cooldown = hookCooldown2xx
-        else if (hookCooldown2xx) notifyProactiveBurstCooldown(profileId, response.status, hookCooldown2xx, options.onProfileFailure)
+        else if (hookCooldown2xx) {
+          notifyProactiveBurstCooldown(profileId, response.status, hookCooldown2xx, runtime.wallNow(), options.onProfileFailure)
+        }
         if (!response.body || !contentType.toLowerCase().includes('text/event-stream')) {
           clearFirstEventTimer()
           await response.body?.cancel()
@@ -415,8 +416,8 @@ function makeFetch(
         const responseSignals = new SseResponseSignalTracker() // finish / refusal / empty classification
         const recordedParts: string[] = []
         const streamDecoder = new TextDecoder()
-        const streamStartMs = Date.now()
-        let idleTimer: ReturnType<typeof setTimeout> | undefined
+        const streamStartMs = runtime.monotonicNow()
+        let idleTimer: HostTimer | undefined
         let finalized = false
         let errored = false
         let stalled: LlmStallPhase | null = null // the watchdog phase that stalled this attempt
@@ -427,10 +428,8 @@ function makeFetch(
         let transformController: TransformStreamDefaultController<Uint8Array> | undefined
 
         const clearIdleTimer = () => {
-          if (idleTimer) {
-            clearTimeout(idleTimer)
-            idleTimer = undefined
-          }
+          idleTimer?.dispose()
+          idleTimer = undefined
         }
 
         const finalize = () => {
@@ -445,7 +444,7 @@ function makeFetch(
               options.streamTelemetry.recordStallAbort()
             } else if (!streamAborted && !errored && !sawErrorFrame) {
               options.streamTelemetry.recordCompletedTurn(
-                Math.max(0, Date.now() - streamStartMs),
+                Math.round(runtime.monotonicNow() - streamStartMs),
                 candidatePolicy.slowTurnThresholdMs,
               )
             }
@@ -542,7 +541,7 @@ function makeFetch(
         const armIdleTimer = () => {
           clearIdleTimer()
           if (finalized || errored || !Number.isFinite(idleTimeoutMs) || idleTimeoutMs <= 0) return
-          idleTimer = setTimeout(() => {
+          idleTimer = runtime.schedule(idleTimeoutMs, () => {
             idleTimer = undefined
             const err = new ProviderFailureError(
               KOVO_MSG.idleTimeout,
@@ -554,8 +553,7 @@ function makeFetch(
             if (!streamAbortController.signal.aborted) {
               streamAbortController.abort(err)
             }
-          }, idleTimeoutMs)
-          idleTimer.unref?.()
+          }, 'unref')
         }
 
         onFirstEventTimeout = err => {
@@ -596,7 +594,8 @@ function makeFetch(
           onFirstChunk: () => { emittedAnyChunk = true },
           onFrame: data => {
             if (isSubstantiveStreamFrame(data)) {
-              ttftMs ??= Date.now() - attemptStartMs; clearFirstEventTimer(); armIdleTimer(); deadline.noteActiveStream()
+              ttftMs ??= Math.round(runtime.monotonicNow() - attemptStartMs)
+              clearFirstEventTimer(); armIdleTimer(); deadline.noteActiveStream()
               options.onStreamActivity?.()
             }
             usageAccumulator.feedData(data)

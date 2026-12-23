@@ -18,6 +18,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto'
 import type { Socket } from 'node:net'
+import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import {
   sensorSilenceControl,
   signSensorFactEnvelope,
@@ -65,16 +66,28 @@ export function sensorPeerOf(socket: Socket): LabSensorPeer {
   return peerIp === undefined ? { kind: 'unix_socket_relay' } : { kind: 'loopback_tcp', peerIp }
 }
 
-/** Live {@link HostOrderClock}: one random epoch, strictly increasing `process.hrtime.bigint()` readings. */
+const NS_PER_MS = 1_000_000
+
+/** {@link HostOrderClock} over a runtime's monotonic clock: one random epoch, strictly increasing nanosecond readings. */
 class MonotonicHostOrderClock implements HostOrderClock {
   readonly orderEpochId = randomUUID() as OrderEpochId
+  readonly #runtime: HostRuntime
   #lastNs = -1n
 
+  constructor(runtime: HostRuntime) {
+    this.#runtime = runtime
+  }
+
   stamp(): HostOrderStamp {
-    const now = process.hrtime.bigint()
+    const now = BigInt(Math.round(this.#runtime.monotonicNow() * NS_PER_MS))
     this.#lastNs = now > this.#lastNs ? now : this.#lastNs + 1n
     return { orderEpochId: this.orderEpochId, monotonicNs: this.#lastNs.toString() }
   }
+}
+
+/** A host order clock scoped to `runtime` (one run): its own epoch, so its stamps never order against another clock's. */
+export function createHostOrderClock(runtime: HostRuntime): HostOrderClock {
+  return new MonotonicHostOrderClock(runtime)
 }
 
 type SensorRings = {
@@ -85,7 +98,7 @@ let processClock: HostOrderClock | null = null
 
 /** The ONE shared host order clock of this process (a new process opens a new `orderEpochId`). */
 export function processHostOrderClock(): HostOrderClock {
-  processClock ??= new MonotonicHostOrderClock()
+  processClock ??= createHostOrderClock(liveHostRuntime)
   return processClock
 }
 

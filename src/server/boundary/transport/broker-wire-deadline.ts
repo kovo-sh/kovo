@@ -5,6 +5,20 @@
  */
 import type { HostDeadline, HostRuntime } from '../../core/fx/host-runtime.ts'
 
+/** Run `work` under a `timeoutMs` deadline; its timer is released as soon as `work` settles. */
+export async function underDeadline<T>(
+  runtime: HostRuntime,
+  timeoutMs: number,
+  work: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const deadline = runtime.deadline(timeoutMs)
+  try {
+    return await work(deadline.signal)
+  } finally {
+    deadline.dispose()
+  }
+}
+
 export class ExchangeWireDeadline {
   readonly #runtime: HostRuntime
   #armed: HostDeadline | null = null
