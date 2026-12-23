@@ -236,7 +236,7 @@ async function settleRound(xs: RecordedProveExchange[]) {
     xs,
     { oracle: 'intra_tenant_rbac', script: '' },
     undefined,
-    markerMintForTest(MARK),
+    markerMintForTest(MARK), [],
   )
   return { out, counters }
 }

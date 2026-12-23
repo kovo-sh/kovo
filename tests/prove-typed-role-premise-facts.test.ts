@@ -107,7 +107,7 @@ describe('the RBAC settlement hands the facts its hint renders', () => {
       [exchange('c', 'lead', 1, 'privilegedControl'), exchange('p', 'staff', 2, 'probe')],
       { oracle: 'intra_tenant_rbac', script: '' },
       undefined,
-      undefined,
+      undefined, [],
     )
     assert.equal(out.reasonCode, CODE, JSON.stringify(out))
     assert.deepEqual(

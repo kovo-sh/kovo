@@ -30,6 +30,8 @@ const HOST_TACTICS = [
   'NeedFreshRebracket',
   'NeedSecondMetamorphicPair',
   'NeedFreshPersistenceRead',
+  'NeedUnauthPrivateWitness',
+  'NeedSiblingGuardWitness',
 ] as const satisfies readonly DischargerTactic[]
 
 type Unsat = NonNullable<RoundExecutionResult['obligationUnsat']>
@@ -200,6 +202,8 @@ test('the production table binds a broker by gate and persona pairing', () => {
     thirdTenantControl: idle,
     secondMetamorphicPair: idle,
     freshPersistenceRead: idle,
+    unauthPrivateWitness: idle,
+    siblingGuard: idle,
   }
   const boundOf = (p: AutoArmerPlan) => {
     const table = settlementTacticTableOf(brokers, p)
@@ -212,6 +216,13 @@ test('the production table binds a broker by gate and persona pairing', () => {
     'NeedThirdTenantControl',
     'NeedFreshRebracket',
     ...always,
+  ])
+  assert.deepEqual(boundOf(plan('missing_authentication', armed)), [
+    'NeedAnonControl',
+    'NeedFreshRebracket',
+    ...always,
+    'NeedUnauthPrivateWitness',
+    'NeedSiblingGuardWitness',
   ])
   const off = { kind: 'declined', reason: 'kernel_consumes_no_anon_control' } as const
   assert.deepEqual(boundOf(plan('intra_tenant_rbac', off)), ['NeedRoleDominanceWitness', ...always])

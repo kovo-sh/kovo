@@ -83,6 +83,7 @@ export async function settleTenantWideRbac(
     input,
     pathTemplate,
     marker,
+    state.canaries,
   )
   // C93 M4: a peer pivot on bound peer owner custody retargets to a FRESH tenancy proof (never re-judged in-round).
   return rbacRoundResultOf(retargetPeerTenancy(verdict, state.canaries, n => core.onCounter?.(n)))

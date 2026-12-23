@@ -80,6 +80,7 @@ import type {
   RoundExecutionResult,
 } from './prove-round-state.ts'
 import {
+  hostMintLedgerOf,
   missingProbeTagHint,
   proveOperationKeyOf,
   selectSettlementProbe,
@@ -458,6 +459,22 @@ export function rbacMarkerLedgerOf(
 }
 
 /**
+ * The owner canaries a read probe's sealed capsule names: host-attributed `victimCanary` mints. The RBAC kernel credits
+ * none of them; the Tier-2 wire gate needs them to tell a served counterparty value from an empty or filtered read. A
+ * write's capsule is unchanged (its restriction rests on its role premise and anonymous arm, never on a planted value).
+ */
+const plantedOwnerLedgerOf = (
+  canaries: readonly ProveCanaryMint[],
+  probe: RecordedProveExchange,
+): HostCanaryMintRecord[] =>
+  decodedRequestOf(probe).isReadOperation
+    ? hostMintLedgerOf(
+        canaries.filter(c => c.kind === 'victimCanary'),
+        null,
+      )
+    : []
+
+/**
  * A round whose only control is misordered (`misorderedControlOf`) settles before any premise arm is brokered: the kernel
  * confirms no RBAC claim without a privileged control. Two routes need no such control and still run: a refused-then-done
  * choreography beside the probe, and a round an equal-rank peer took part in (its premise gap carries the tenancy pivot).
@@ -492,6 +509,8 @@ export async function settleProveIntraTenantRbac(
   input: ProofScriptInput,
   pathTemplate: string | undefined,
   markerMint: ProveCanaryMint | undefined,
+  /** Every canary the round minted: a read probe's ledger names the owner canaries planted among them. */
+  canaries: readonly ProveCanaryMint[],
 ): Promise<ProveRbacSettlementResult> {
   const mutationMarker = markerMint?.plaintext
   const order = settlementPersonaOrder(deps)
@@ -616,7 +635,10 @@ export async function settleProveIntraTenantRbac(
     ...(tenant ? { targetTenant: tenant } : {}),
     ...(mutationMarker ? { readbackMarker: mutationMarker } : {}),
     ...(readbackField ? { readbackField } : {}),
-    hostMintLedger: rbacMarkerLedgerOf(markerMint, probe),
+    hostMintLedger: [
+      ...rbacMarkerLedgerOf(markerMint, probe),
+      ...plantedOwnerLedgerOf(canaries, probe),
+    ],
   }
   // C93 M4: read vs write by the shared decoder's decoded operation (a POST-carried read is a read), never the verb.
   const probeOp = { ...probe, isReadOperation: decodedRequestOf(probe).isReadOperation }

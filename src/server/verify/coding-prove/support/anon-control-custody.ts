@@ -17,12 +17,16 @@ import { isAnonExchange } from '../../../kernel/support/tenant-identity.ts'
 import { presentsForeignAntiForgery, writeCanaryToSwap } from '../auto-armer/anon-control.ts'
 import { acquireSurfaceCsrfForControl } from '../auto-armer/csrf-surface.ts'
 import type { AnonControlCall } from '../auto-armer/plan.ts'
+import { ANONYMOUS_PERSONA } from '../persona-aliases.ts'
 import type { AnonControlPlan } from '../prove-arm-plan.ts'
+import { scriptAnonReplayHeaders } from '../prove-anon-replay-headers.ts'
+import { ROUND_DIAL } from '../prove-fork-universe.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
+import { hostPreProbeArmDispatch } from '../prove-host-dispatch.ts'
 import { armPlannedAnonReplay } from '../prove-neg-control-planner.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import { decodedRequestOf } from '../prove-request-targets.ts'
-import type { RoundState } from '../prove-round-state.ts'
+import { blankSecretsExcept, type RoundState } from '../prove-round-state.ts'
 
 /** Why no anonymous control was sent (closed). */
 export type AnonControlRefusal =
@@ -60,16 +64,68 @@ async function unsafeReplayMiss(
     writeCanaryToSwap(state, plan, probe, false).kind !== 'swap'
   )
     return 'write_canary_unswappable'
+  return (await antiForgeryUnarmed(core, state, probe)) ? 'anti_forgery_unarmed' : null
+}
+
+/** A recorded request a witness replays under other credentials (a round exchange, or the run ledger's). */
+export type WitnessReplay = Pick<
+  RecordedProveExchange,
+  'actorPersona' | 'method' | 'origin' | 'pathAndQuery' | 'requestHeaders'
+> & { readonly requestBody?: string | undefined }
+
+/** `ex` presents another principal's anti-forgery custody and the `control` jar holds no anonymous pair to replace it. */
+async function antiForgeryUnarmed(
+  core: ProveHostCore,
+  state: RoundState,
+  ex: WitnessReplay,
+): Promise<boolean> {
   const surface = await acquireSurfaceCsrfForControl(core, state, {
-    persona: probe.actorPersona,
-    method: probe.method,
-    resolvedUrl: new URL(`${probe.origin}${probe.pathAndQuery}`),
-    resolvedHeaders: probe.requestHeaders,
+    persona: ex.actorPersona,
+    method: ex.method,
+    resolvedUrl: new URL(`${ex.origin}${ex.pathAndQuery}`),
+    resolvedHeaders: ex.requestHeaders,
   })
-  const plane = { headers: asRawCallerHeaders(probe.requestHeaders), body: probe.requestBody }
+  const plane = { headers: asRawCallerHeaders(ex.requestHeaders), body: ex.requestBody }
   return surface?.kind !== 'acquired' && presentsForeignAntiForgery(state, plane)
-    ? 'anti_forgery_unarmed'
-    : null
+}
+
+/**
+ * One untagged witness replay of the recorded write `source` as `persona`: its credentials stripped (the broker injects
+ * the persona's own; an anonymous replay rides the round's isolated `control` jar), every minted secret of the round
+ * blanked, so an anonymous and an authenticated replay of one source send the same bytes and neither re-plants a canary.
+ */
+export async function sendWitnessReplay(
+  core: ProveHostCore,
+  state: RoundState,
+  persona: string,
+  source: WitnessReplay,
+): Promise<
+  | { readonly kind: 'sent'; readonly status: number }
+  | { readonly kind: 'refused'; readonly reason: 'anti_forgery_unarmed' }
+> {
+  if (persona === ANONYMOUS_PERSONA && (await antiForgeryUnarmed(core, state, source)))
+    return { kind: 'refused', reason: 'anti_forgery_unarmed' }
+  const url = `${source.origin}${source.pathAndQuery}`
+  const body = blankSecretsExcept(source.requestBody, state, [])
+  const sent = await hostPreProbeArmDispatch(
+    core,
+    state,
+    'round',
+    ROUND_DIAL,
+  )({
+    code: 'missing_auth_witness',
+    placement: 'post_probe',
+    persona,
+    role: null,
+    request: {
+      method: source.method,
+      url,
+      headers: scriptAnonReplayHeaders(core, source.actorPersona, source.requestHeaders),
+      ...(body === undefined ? {} : { body }),
+    },
+    demandKey: `${persona}\0${source.method}\0${url}`,
+  })
+  return { kind: 'sent', status: sent.status }
 }
 
 /** Send the anonymous control of the round's `probe` after it for `call`, under the custody above. */

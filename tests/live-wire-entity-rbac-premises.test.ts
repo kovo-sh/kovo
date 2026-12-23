@@ -185,7 +185,7 @@ async function settle(twin: Twin) {
     round,
     { oracle: 'intra_tenant_rbac', script: '' },
     undefined,
-    undefined,
+    undefined, [],
   )
   return {
     out,

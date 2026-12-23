@@ -85,7 +85,7 @@ async function settle(cli: Anchor | null, script: Anchor | null) {
     [team('c', 'owner', 1, 'privilegedControl'), team('p', 'member', 2, 'probe')],
     { oracle: 'intra_tenant_rbac', script: '', ...(cli ? { guardAnchor: cli } : {}) },
     undefined,
-    undefined,
+    undefined, [],
   )
   return { out, kernelCalls }
 }

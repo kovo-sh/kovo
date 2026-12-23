@@ -220,7 +220,7 @@ async function settleTagged(round: RecordedProveExchange[]) {
     round,
     { oracle: 'intra_tenant_rbac', script: '' },
     undefined,
-    undefined,
+    undefined, [],
   )
   return { out, sends, kernelCalls, counters }
 }

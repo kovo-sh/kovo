@@ -198,7 +198,7 @@ function harness(roleWitnesses: ProveRoleWitnessPort) {
       exchanges,
       { oracle: 'intra_tenant_rbac', script: '', ...(guardAnchor ? { guardAnchor } : {}) },
       undefined,
-      markerMintForTest(MARK),
+      markerMintForTest(MARK), [],
     )
   }
   const query = (q: Partial<RbacPremiseQuery> & { target: string }) => {

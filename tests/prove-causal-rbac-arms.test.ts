@@ -219,7 +219,7 @@ async function markupScenario(page: 'vulnerable' | 'stable_csrf_clean_twin') {
     round,
     { oracle: 'intra_tenant_rbac', script: '' },
     undefined,
-    markerMintForTest(MARK),
+    markerMintForTest(MARK), [],
   )
   return { out, counters, sent, windows }
 }

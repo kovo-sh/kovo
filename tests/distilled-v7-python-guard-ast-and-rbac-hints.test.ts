@@ -169,7 +169,7 @@ describe('intra_tenant_rbac settlement: exact kernel sub-reason hints', () => {
       exchanges,
       { oracle: 'intra_tenant_rbac', script: '', rolePremise: ADMIN_SIBLING_GUARD },
       undefined,
-      markerMintForTest(mark),
+      markerMintForTest(mark), [],
     )
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'intervening_role_mutation', `${out.reasonCode}: ${out.hint}`)

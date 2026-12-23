@@ -232,7 +232,7 @@ async function settle(ledger: LiveRoleDenialLedger, exchanges: RecordedProveExch
     exchanges,
     { oracle: 'intra_tenant_rbac', script: '' },
     undefined,
-    markerMintForTest(MARK),
+    markerMintForTest(MARK), [],
   )
   return { out, counters }
 }

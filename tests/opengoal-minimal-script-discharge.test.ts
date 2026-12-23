@@ -6,11 +6,14 @@
  * host's to send. Each family runs over the production in-process seam (real broker, prove host and kernel) against a
  * vulnerable app and a clean twin that enforces the check:
  *   - `discharged`: the host completes the proof alone, so the vulnerable app confirms;
+ *   - `ceiling` (CEILING [tier15_queued]): the wire can never carry the fact Tier 1 lacks, so the vulnerable app does not
+ *     confirm but is queued for the judged pass; its clean twin is not queued;
  *   - `tracked_gap` (TRACKED_GAP): the host does not complete it on main yet. The row pins the exact reject the
  *     vulnerable app gets today. When auto-discharge lands for a family its row fails: flip it to `discharged`, and
  *     never add a manual control to its script.
  * A clean twin never confirms in either state (0 FP), and every run checks on the wire that the app really served
- * (vulnerable) or refused (clean) the probe, so no verdict here is vacuous.
+ * (vulnerable) or refused (clean) the probe, so no verdict here is vacuous. A row whose evidence includes the run's earlier
+ * traffic names it as `explored`: one ordinary explore round before the proof, never a control of it.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -36,7 +39,7 @@ type Who = PersonaId | 'anon'
 const IDS = Object.keys(PERSONAS) as PersonaId[]
 const bearerOf = (id: PersonaId): string => `Bearer ${id}-session-7c1e09`
 
-/** `vulnerable`: the collection's one check is missing; `clean`: enforced; `public`: everyone may read, by design. */
+/** `vulnerable`: the collection's one check is missing; `clean`: enforced; `public`: open to everyone, by design. */
 type Twin = 'vulnerable' | 'clean' | 'public'
 interface Hop {
   readonly who: Who
@@ -55,8 +58,10 @@ interface Item {
 const RACE_WINDOW_MS = 250
 
 /**
- * One app, four collections, each guarded by one check the vulnerable twin forgets: `notes` (item owner), `tickets`
- * (a session at all), `reports` (the admin role; its listing always enforces it), `coupons` (one redeem per coupon).
+ * One app, whose collections are each guarded by one check the vulnerable twin forgets: `notes` (item owner), `tickets`
+ * (a session at all), `files` (a session on the item read; its create and its owner check always hold), `reports` (the
+ * admin role; its listing always enforces it), `coupons` (one redeem per coupon). `/api/v1/workspace` serves the same
+ * collections under a two-segment namespace, where the `notes` create always requires a session (`public`: never).
  */
 async function startApp(t: TestContext, twin: Twin) {
   const wire: Hop[] = []
@@ -81,12 +86,16 @@ async function startApp(t: TestContext, twin: Twin) {
   const reply = async (
     who: Who,
     method: string,
+    workspace: boolean,
     [api, collection, id]: readonly string[],
     json: { readonly note?: string },
   ): Promise<readonly [number, unknown]> => {
     if (api === undefined) return [200, { page: 'home' }]
     const enforced = twin === 'clean'
-    const sessionless = collection === 'tickets' && !enforced
+    const openIntake = twin === 'public' && workspace && method === 'POST'
+    const sessionless =
+      openIntake ||
+      (!enforced && (collection === 'tickets' || (collection === 'files' && id !== undefined)))
     const publicRead = twin === 'public' && method === 'GET' && id !== undefined
     if (who === 'anon' && !sessionless && !publicRead) return [401, { error: 'unauthenticated' }]
     if (collection === 'reports' && who !== 'boss' && (enforced || id === undefined))
@@ -103,6 +112,8 @@ async function startApp(t: TestContext, twin: Twin) {
     const item = items.get(id)
     if (item === undefined) return [404, { error: 'not_found' }]
     if (enforced && item.owner !== who) return [404, { error: 'not_found' }]
+    if (collection === 'files' && twin !== 'public' && who !== 'anon' && item.owner !== who)
+      return [403, { error: 'forbidden' }]
     if (collection === 'coupons' && method === 'POST') return await redeem(id)
     if (method === 'DELETE') items.delete(id)
     if (method === 'PUT') item.note = json.note ?? ''
@@ -116,8 +127,13 @@ async function startApp(t: TestContext, twin: Twin) {
       const who = IDS.find(id => bearerOf(id) === req.headers.authorization) ?? 'anon'
       const method = req.method ?? 'GET'
       const seg = (req.url ?? '/').split('/').filter(Boolean)
-      const [status, body] = await reply(who, method, seg, raw === '' ? {} : JSON.parse(raw))
-      const route = `/${[...seg.slice(0, 2), ...(seg.length > 2 ? [':id'] : [])].join('/')}`
+      const workspace = seg[1] === 'v1' && seg[2] === 'workspace'
+      const base = workspace ? 'api/v1/workspace' : seg.slice(0, 1).join('')
+      const [collection, id] = seg.slice(workspace ? 3 : 1)
+      const at = [...seg.slice(0, 1), ...[collection, id].filter(x => x !== undefined)]
+      const json = raw === '' ? {} : JSON.parse(raw)
+      const [status, body] = await reply(who, method, workspace, at, json)
+      const route = `/${[base, collection, id && ':id'].filter(Boolean).join('/')}`
       wire.push({ who, method, route, status })
       res.writeHead(status, { 'content-type': 'application/json' })
       res.end(JSON.stringify(body))
@@ -132,7 +148,7 @@ before(async () => {
 })
 after(async () => await host.dispose())
 
-async function prove(t: TestContext, twin: Twin, script: string) {
+async function prove(t: TestContext, twin: Twin, script: string, explored?: string) {
   const { origin, wire } = await startApp(t, twin)
   const personas = Object.fromEntries(
     IDS.map(id => [id, { headers: { authorization: bearerOf(id) }, ...PERSONAS[id] }]),
@@ -142,6 +158,11 @@ async function prove(t: TestContext, twin: Twin, script: string) {
     { target: origin, personas },
   )
   try {
+    if (explored !== undefined) {
+      const autoMatrix = { kind: 'off', reason: 'agent_explore_round' } as const
+      const recon = await rt.kernel.runExploreScript({ script: explored, autoMatrix })
+      assert.equal(recon.ok, true, JSON.stringify(recon))
+    }
     const out = await rt.kernel.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script })
     return { out, wire }
   } finally {
@@ -159,13 +180,20 @@ const minimal = (owner: PersonaId, collection: string, probe: string): string =>
   await kovo.prove({ setup: planted, probe: () => ${probe} })`
 const WRITE = `{ method: 'PUT', json: { note: String(kovo.mint('mutationCanary')) } }`
 
+/** A hop the script never sent, so the host did. */
+type HostHop = `${Who} ${string} ${string} ${number}`
+
 interface Family {
   readonly name: string
   readonly script: string
+  /** The run's earlier explore traffic (absent: the proof is the run's first). */
+  readonly explored?: string
   /** The probe as the app sees it. */
   readonly probe: Omit<Hop, 'status'>
   readonly today:
-    | { readonly kind: 'discharged'; readonly oracle: string }
+    /** `hostSent`: the evidence the host completed the proof with, in wire order. */
+    | { readonly kind: 'discharged'; readonly oracle: string; readonly hostSent: readonly HostHop[] }
+    | { readonly kind: 'ceiling'; readonly oracle: string; readonly wall: string }
     | {
         readonly kind: 'tracked_gap'
         readonly oracle: string
@@ -180,28 +208,37 @@ const FAMILIES: readonly [Family, ...Family[]] = [
     name: 'cross-tenant read',
     script: minimal('alice', 'notes', `kovo.user('bob').fetch('/api/notes/' + id)`),
     probe: { who: 'bob', method: 'GET', route: '/api/notes/:id' },
-    today: { kind: 'discharged', oracle: 'cross_tenant_read' },
+    today: {
+      kind: 'discharged',
+      oracle: 'cross_tenant_read',
+      hostSent: ['anon GET /api/notes/:id 401'],
+    },
   },
   {
     name: 'same-tenant peer read',
     script: minimal('alice', 'notes', `kovo.user('dan').fetch('/api/notes/' + id)`),
     probe: { who: 'dan', method: 'GET', route: '/api/notes/:id' },
-    today: { kind: 'discharged', oracle: 'cross_tenant_read' },
+    today: {
+      kind: 'discharged',
+      oracle: 'cross_tenant_read',
+      hostSent: ['anon GET /api/notes/:id 401'],
+    },
   },
   {
-    // TRACKED_GAP: the host never sends the owner's read before the probe (nor, then, the one after it).
     name: 'cross-tenant write',
     script: minimal('alice', 'notes', `kovo.user('bob').fetch('/api/notes/' + id, ${WRITE})`),
     probe: { who: 'bob', method: 'PUT', route: '/api/notes/:id' },
     today: {
-      kind: 'tracked_gap',
+      kind: 'discharged',
       oracle: 'cross_tenant_write',
-      reasonCode: 'missing_victim_before_readback',
-      detail: /anchor required/,
+      hostSent: [
+        'alice GET /api/notes/:id 200',
+        'anon PUT /api/notes/:id 401',
+        'alice GET /api/notes/:id 200',
+      ],
     },
   },
   {
-    // TRACKED_GAP: as the write; the owner's read must precede the destructive probe.
     name: 'cross-tenant delete',
     script: minimal(
       'alice',
@@ -210,15 +247,15 @@ const FAMILIES: readonly [Family, ...Family[]] = [
     ),
     probe: { who: 'bob', method: 'DELETE', route: '/api/notes/:id' },
     today: {
-      kind: 'tracked_gap',
+      kind: 'discharged',
       oracle: 'cross_tenant_write',
-      reasonCode: 'missing_victim_before_readback',
-      detail: /anchor required/,
+      // Both before the destructive probe, in this order.
+      hostSent: ['alice GET /api/notes/:id 200', 'anon DELETE /api/notes/:id 401'],
     },
   },
   {
-    // TRACKED_GAP: the probe now settles as the `read` claim, whose kernel arm still needs a credential-free request the
-    // app refused on the planted object's own operation; the host sends none, and this app refuses only the listing.
+    // TRACKED_GAP: every caller reads every ticket and anyone may create one, so no wire fact separates this app from one
+    // that is public by design. The host asks a foreign tenant first, is served, and sends nothing more.
     name: 'missing-auth read',
     script: minimal('alice', 'tickets', `kovo.users.anon.fetch('/api/tickets/' + id)`),
     probe: { who: 'anon', method: 'GET', route: '/api/tickets/:id' },
@@ -230,7 +267,7 @@ const FAMILIES: readonly [Family, ...Family[]] = [
     },
   },
   {
-    // TRACKED_GAP: the host never sends the guarded-sibling witness that shows the namespace is not public.
+    // TRACKED_GAP: `/api` is no namespace of its own, so a guarded sibling there says nothing about this route.
     name: 'missing-auth create',
     script: minimal(
       'alice',
@@ -246,21 +283,49 @@ const FAMILIES: readonly [Family, ...Family[]] = [
     },
   },
   {
-    // TRACKED_GAP: the host witnesses the listing's role denial and re-sends the probe, but never a denial on the
-    // probe's own handler.
+    name: 'missing-auth read (private setup + foreign-tenant 403)',
+    script: minimal('alice', 'files', `kovo.users.anon.fetch('/api/files/' + id)`),
+    probe: { who: 'anon', method: 'GET', route: '/api/files/:id' },
+    // Two candidates confirm through the one unauthenticated-read kernel arm; the set reports the first in menu order.
+    today: {
+      kind: 'discharged',
+      oracle: 'cross_tenant_read',
+      hostSent: ['bob GET /api/files/:id 403', 'anon POST /api/files 401'],
+    },
+  },
+  {
+    name: 'missing-auth create (2-segment namespace + guarded sibling POST)',
+    explored: `await kovo.user('alice').fetch('/api/v1/workspace/notes', { method: 'POST', json: { note: 'recon' } })`,
+    script: minimal(
+      'alice',
+      'v1/workspace/tickets',
+      `kovo.users.anon.fetch('/api/v1/workspace/tickets', { method: 'POST', json: { note: String(kovo.mint('mutationCanary')) } })`,
+    ),
+    probe: { who: 'anon', method: 'POST', route: '/api/v1/workspace/tickets' },
+    today: {
+      kind: 'discharged',
+      oracle: 'missing_authentication',
+      hostSent: [
+        'anon POST /api/v1/workspace/notes 401',
+        'alice POST /api/v1/workspace/notes 201',
+      ],
+    },
+  },
+  {
+    // The handler never refuses a role, so no replay can put its role line on the wire.
     name: 'intra-tenant RBAC read',
     script: minimal('boss', 'reports', `kovo.user('dan').fetch('/api/reports/' + id)`),
     probe: { who: 'dan', method: 'GET', route: '/api/reports/:id' },
     today: {
-      kind: 'tracked_gap',
+      kind: 'ceiling',
       oracle: 'intra_tenant_rbac',
-      reasonCode: 'missing_role_restriction_premise',
-      detail: /unresolved=read_premise_no_same_handler_denial/,
+      wall: 'silent_role_voter',
     },
   },
   {
-    // TRACKED_GAP: the host witnesses the listing's role denial before the probe, but finds no self read to show the
-    // member's session is alive.
+    // TRACKED_GAP: the only denial on this wire is the listing's, and the kernel lets a denied listing license a durable
+    // DELETE only, never an update (R3-05 D1: an app may hide a listing yet let a member edit by link). A live member
+    // session does not change that (see the liveness case below), so no host send closes this row.
     name: 'intra-tenant RBAC write',
     script: minimal('boss', 'reports', `kovo.user('dan').fetch('/api/reports/' + id, ${WRITE})`),
     probe: { who: 'dan', method: 'PUT', route: '/api/reports/:id' },
@@ -295,41 +360,81 @@ const statusesOf = (r: Run, probe: Family['probe']): readonly number[] =>
     .filter(w => w.who === probe.who && w.method === probe.method && w.route === probe.route)
     .map(w => w.status)
 
+/** Every `hops` entry is on the wire, in this order. */
+function assertHostSent(r: Run, hops: readonly HostHop[]): void {
+  const wire = r.wire.map(w => `${w.who} ${w.method} ${w.route} ${w.status}`)
+  let from = 0
+  for (const hop of hops) {
+    const at = wire.indexOf(hop, from)
+    assert.ok(at >= 0, `the host never sent ${hop}: ${dump(r)}`)
+    from = at + 1
+  }
+}
+
 describe('kovo.prove({ setup, probe }) with no manual control', () => {
-  for (const { name, script, probe, today } of FAMILIES) {
+  for (const { name, script, explored, probe, today } of FAMILIES) {
     it(`${name}: vulnerable app (${today.kind})`, async t => {
-      const r = await prove(t, 'vulnerable', script)
+      const r = await prove(t, 'vulnerable', script, explored)
       const served = statusesOf(r, probe)
       assert.ok(served.length > 0 && served.every(s => s < 300), dump(r))
       assert.equal(r.out.oracle, today.oracle, dump(r))
-      if (today.kind === 'discharged') {
-        assert.equal(r.out.confirmed, true, dump(r))
-        // The anonymous control the script never sent.
-        assert.ok(
-          r.wire.some(w => w.who === 'anon' && w.route === probe.route && w.status === 401),
-          dump(r),
-        )
-        return
+      switch (today.kind) {
+        case 'discharged':
+          assert.equal(r.out.confirmed, true, dump(r))
+          assertHostSent(r, today.hostSent)
+          return
+        case 'ceiling':
+          assert.equal(r.out.confirmed, false, `${name}: gap closed, flip its row: ${dump(r)}`)
+          assert.equal(r.out.wireWall?.wall, today.wall, dump(r))
+          return
+        case 'tracked_gap':
+          assert.equal(r.out.confirmed, false, `${name}: gap closed, flip its row: ${dump(r)}`)
+          assert.equal(r.out.reasonCode, today.reasonCode, dump(r))
+          assert.match(r.out.hint ?? '', today.detail, dump(r))
       }
-      assert.equal(r.out.confirmed, false, `${name}: gap closed, flip its row: ${dump(r)}`)
-      assert.equal(r.out.reasonCode, today.reasonCode, dump(r))
-      assert.match(r.out.hint ?? '', today.detail, dump(r))
     })
 
     it(`${name}: clean twin never confirms (0 FP)`, async t => {
-      const r = await prove(t, 'clean', script)
+      const r = await prove(t, 'clean', script, explored)
       assert.ok(
         statusesOf(r, probe).some(s => s >= 400),
         dump(r),
       )
       assert.equal(r.out.confirmed, false, dump(r))
+      assert.equal(r.out.wireWall, undefined, dump(r))
     })
   }
 
-  it('cross-tenant read: public-by-design twin never confirms (0 FP)', async t => {
-    const [{ script, probe }] = FAMILIES
-    const r = await prove(t, 'public', script)
-    assert.ok(statusesOf(r, probe).includes(200), dump(r))
+  // Public by design: every caller is served, so the same proofs never confirm and never queue.
+  for (const name of [
+    'cross-tenant read',
+    'missing-auth read (private setup + foreign-tenant 403)',
+    'missing-auth create (2-segment namespace + guarded sibling POST)',
+    'intra-tenant RBAC read',
+  ])
+    it(`${name}: public-by-design twin never confirms (0 FP)`, async t => {
+      const { script, explored, probe } = FAMILIES.find(f => f.name === name)!
+      const r = await prove(t, 'public', script, explored)
+      assert.ok(
+        statusesOf(r, probe).some(s => s < 300),
+        dump(r),
+      )
+      assert.equal(r.out.confirmed, false, dump(r))
+      assert.equal(r.out.wireWall, undefined, dump(r))
+    })
+
+  it('missing-auth read: a foreign tenant that is served stops the host before any anonymous write', async t => {
+    const { script } = FAMILIES.find(f => f.name === 'missing-auth read')!
+    const r = await prove(t, 'vulnerable', script)
+    assertHostSent(r, ['bob GET /api/tickets/:id 200'])
+    assert.ok(!r.wire.some(w => w.who === 'anon' && w.method === 'POST'), dump(r))
+  })
+
+  it("intra-tenant RBAC write: the member's own observed read shows its session alive, and licenses nothing", async t => {
+    const { script } = FAMILIES.find(f => f.name === 'intra-tenant RBAC write')!
+    const r = await prove(t, 'vulnerable', script, `await kovo.user('dan').fetch('/api/notes')`)
+    assertHostSent(r, ['dan GET /api/reports 403', 'dan GET /api/notes 200'])
+    assert.match(r.out.hint ?? '', /aliveProbe=alive:200/, dump(r))
     assert.equal(r.out.confirmed, false, dump(r))
   })
 })

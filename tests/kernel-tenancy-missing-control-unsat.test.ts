@@ -296,13 +296,36 @@ describe('W0C reject lattice + tactic engine consume the closed arms', () => {
       mode: undefined,
       anonControl: { kind: 'armed' },
     }) as AutoArmerPlan
-  const rejected = (u: RoundExecutionResult['obligationUnsat']): RoundExecutionResult => ({
+  type Unresolved = 'no_denial_witnesses' | 'missing_member_active_exchange'
+  /** The role premise gap facts the RBAC settlement attaches beside its UNSAT. */
+  const premiseGap = (probeMethod: string, unresolved: Unresolved): RoundExecutionResult['facts'] => ({
+    kind: 'role_premise_gap',
+    probeMethod,
+    probePath: '/api/reports/:id',
+    probePersona: 'member',
+    denialWitnessCount: 0,
+    unresolved,
+    writeDenialWitnesses: 0,
+    writeDenialRoutes: [],
+    autoGuardUnresolved: null,
+    peerPivot: null,
+    aliveProbe: { kind: 'not_probed' },
+  })
+  const rejected = (
+    u: RoundExecutionResult['obligationUnsat'],
+    facts = premiseGap('GET', 'no_denial_witnesses'),
+  ): RoundExecutionResult => ({
     confirmed: false,
     reasonCode: u?.code ?? 'x',
     obligationUnsat: u,
+    facts,
   })
-  const tacticOf = (arm: MissingControl): DischargerTactic | 'llm_owned_move' => {
-    const g = goalStateOf(rejected(missingControlUnsat('c', [arm], ['p'])), plan('tenancy'))
+  const tacticOf = (
+    arm: MissingControl,
+    canonical = 'tenancy',
+    facts = premiseGap('GET', 'no_denial_witnesses'),
+  ): DischargerTactic | 'llm_owned_move' => {
+    const g = goalStateOf(rejected(missingControlUnsat('c', [arm], ['p']), facts), plan(canonical))
     if (g.kind === 'open_goals') return g.goals[0].tactic
     assert.equal(g.kind, 'refuted')
     assert.equal(g.kind === 'refuted' ? g.refutation.kind : null, 'llm_owned_move')
@@ -315,8 +338,20 @@ describe('W0C reject lattice + tactic engine consume the closed arms', () => {
       persistence_readback: 'NeedFreshPersistenceRead',
       role_denial_witness: 'NeedRoleDominanceWitness',
       member_alive: 'llm_owned_move',
-      non_public_baseline: 'llm_owned_move',
+      non_public_baseline: 'NeedSiblingGuardWitness',
     })
+  })
+  it('an anonymous claim lacks a guard denial, never an anonymous replay of its own anonymous probe', () => {
+    assert.equal(tacticOf('anon_replay', 'missing_authentication'), 'NeedUnauthPrivateWitness')
+  })
+  it('a role-denial miss opens only what the dominance broker can close (pmr-8755fbd08194)', () => {
+    const role = (method: string, unresolved: Unresolved) =>
+      tacticOf('role_denial_witness', 'intra_tenant_rbac', premiseGap(method, unresolved))
+    assert.equal(role('GET', 'no_denial_witnesses'), 'NeedRoleDominanceWitness')
+    // A write probe is never re-sent, and a liveness miss is no dominance pair.
+    assert.equal(role('PUT', 'no_denial_witnesses'), 'llm_owned_move')
+    assert.equal(role('PUT', 'missing_member_active_exchange'), 'llm_owned_move')
+    assert.equal(role('GET', 'missing_member_active_exchange'), 'llm_owned_move')
   })
   it('the goal re-witnesses the kernel arms verbatim', () => {
     const u = missingControlUnsat('c', ['role_denial_witness', 'member_alive'], ['p'])
