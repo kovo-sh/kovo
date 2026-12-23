@@ -138,7 +138,7 @@ function sqliteExecutor(): DbPlantExecutor {
       const [verb, , client] = argv
       assert.equal(verb, 'exec')
       assert.equal(client, 'sqlite3')
-      const db = new DatabaseSync(argv.at(-2)!, { readOnly: argv.includes('-readonly') })
+      const db = new DatabaseSync(argv.at(-2)!, { readOnly: true })
       try {
         const row = db.prepare(argv.at(-1)!).get() as Record<string, unknown> | undefined
         return row === undefined ? '' : String(Object.values(row)[0] ?? '')

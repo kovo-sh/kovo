@@ -125,7 +125,8 @@ export type AddressedRowLocation =
 
 /** The keys of one table's rows a persona's live anchors reach through declared FKs (`locateOwnedRowKeys`). */
 export type OwnedRowKeys =
-  { readonly kind: 'complete'; readonly pks: readonly string[] } | DbLocateFailure
+  | { readonly kind: 'complete'; readonly pks: readonly string[] }
+  | DbLocateFailure
 
 /**
  * The run's lab DB row snapshot reader as the prove host consumes it (`ProveDbSnapshotPort`). `bound`: `capture` and

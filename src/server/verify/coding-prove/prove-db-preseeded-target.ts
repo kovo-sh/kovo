@@ -3,10 +3,7 @@
  * itself: `prove-db-row-bracket.ts`), and the kernel's row-address judges read on a hop before it is sent.
  * Never branches on a route, table or column name.
  */
-import {
-  keyPlaneNames,
-  probeAddressSlot,
-} from '../../kernel/causal/db-row-diff-request-values.ts'
+import { keyPlaneNames, probeAddressSlot } from '../../kernel/causal/db-row-diff-request-values.ts'
 import { foldedId, type PartyIdentities } from '../../kernel/causal/db-row-diff-parties.ts'
 import { actorLinked, indexSnapshot } from '../../kernel/causal/db-row-ownership.ts'
 import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'

@@ -73,7 +73,11 @@ import {
   peerRowOf,
   type BracketAddress,
 } from './prove-db-bracket-peer.ts'
-import { hopAddressesOf, preSeededTargetOf, type AddressingHop } from './prove-db-preseeded-target.ts'
+import {
+  hopAddressesOf,
+  preSeededTargetOf,
+  type AddressingHop,
+} from './prove-db-preseeded-target.ts'
 import { bracketDbRowReadPreWindow } from './prove-db-read-bracket.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { roundHostOrder } from './prove-host-order.ts'
