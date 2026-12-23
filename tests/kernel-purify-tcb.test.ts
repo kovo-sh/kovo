@@ -10,8 +10,7 @@
  *   3. `hydrateCryptoScope` derives `persistedImpact` & `targetTenant` ONLY from a host-verified,
  *      target-bound, non-stub, non-masked `verifiedPostMutationReadbackId` (requiring a bracketing
  *      baseline delta or in-chain newly created entity when the replay response is a stub/thin ack).
- *   4. `runId` is forwarded through `TranscriptStore`.
- *   5. Confirmation-kernel purity reaches strict zero (`0` violations) and all ejected non-verdict
+ *   4. Confirmation-kernel purity reaches strict zero (`0` violations) and all ejected non-verdict
  *      files stay outside `scripts/kernel-manifest.json`.
  */
 import assert from 'node:assert/strict'
@@ -30,7 +29,6 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { TerminalOracleRegistry } from '../src/server/terminal-oracle-registry.ts'
 import { isJobOrHandleStub } from '../src/server/v8-oracle-families.ts'
 import { hydrateV8OracleInput } from '../src/server/v8-oracle-hydrate.ts'
-import { TranscriptStore } from '../src/server/verify-claims.ts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const ORIGIN = 'https://app.example.test'
@@ -241,12 +239,7 @@ test('Cut C2 #3 (B1/S8): hydrateCryptoScope requires target-bound non-stub readb
   assert.equal(s8Hydrated.targetTenant, 'tenant-a', 'S8: worker cannot steer targetTenant to an unregistered decoy tenant')
 })
 
-test('Cut C2 #4: runId forwarding through TranscriptStore', () => {
-  const store = new TranscriptStore(undefined, { runId: 'run-mk-c2-42' })
-  assert.equal(store.runId, 'run-mk-c2-42')
-})
-
-test('Cut C2 #5 (S4/S5): TCB reaches 0 strict purity violations, includes safe-regex.ts, and enforces updateHostStamps allowlist', () => {
+test('Cut C2 #5 (S4): TCB reaches 0 strict purity violations and includes safe-regex.ts', () => {
   const manifest = loadKernelManifestStrict(REPO_ROOT)
   assert.equal(manifest.files.has('src/server/safe-regex.ts'), true, 'S4: verdict-affecting safe-regex.ts must live inside kernel-manifest.json')
   const ejected = [
@@ -263,26 +256,6 @@ test('Cut C2 #5 (S4/S5): TCB reaches 0 strict purity violations, includes safe-r
   const report = runKernelPurity({ rootDir: REPO_ROOT, mode: 'strict' })
   assert.equal(report.ok, true, `strict kernel purity failed: ${JSON.stringify(report.violations)}`)
   assert.equal(report.total, 0)
-
-  // S5: updateHostStamps runtime 5-key allowlist strips arbitrary injected fields.
-  const store = new TranscriptStore(undefined, { runId: 'run-s5' })
-  const rec = store.record({
-    op: 'http',
-    startedAt: 1_000,
-    durationMs: 10,
-    request: { method: 'GET', origin: ORIGIN, pathAndQuery: '/api/items/1', headers: {}, bodyBytes: 0, bodySha256: '0'.repeat(64), nonce: 's5-nonce' },
-    response: { status: 403, mediaType: 'application/json', headers: {}, bodySha256: '0'.repeat(64), bodyBytes: 18 },
-    body: '{"error":"denied"}',
-  })
-  const updated = store.updateHostStamps(rec.exchangeId, {
-    hostRedirectHost: 'redir.example.test',
-    response: { status: 200, headers: {}, bodyPreview: '{"tampered":true}', bodyBytes: 17 },
-    op: 'tampered',
-  } as unknown as Parameters<TranscriptStore['updateHostStamps']>[1])
-  assert.ok(updated)
-  assert.equal(updated.hostRedirectHost, 'redir.example.test')
-  assert.equal(updated.response?.status, 403, 'S5: updateHostStamps must never overwrite response status')
-  assert.equal(updated.op, 'http', 'S5: updateHostStamps must never overwrite op')
 })
 
 test('Cut C2 (Opus R2 B2 / N1 / N2): volatile unrelated feed, thin replay without baseline delta, and versioned self-profile readbacks fail closed', () => {

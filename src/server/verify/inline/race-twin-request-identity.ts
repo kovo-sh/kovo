@@ -36,7 +36,28 @@ import {
   readSpelledLeaf,
   spelledJsonReading,
 } from '../../core/json/wire-json.ts'
-import type { TranscriptStore } from '../../verify-claims.ts'
+import type { VerifyTranscriptRequest, VerifyTranscriptResponse } from '../../verify-claims.ts'
+
+/** One host-recorded exchange as race custody reads it: host id, host `seq`, host clock span and both planes. */
+export interface RaceExchangeRecord {
+  readonly exchangeId: string
+  readonly seq: number
+  readonly startedAt: number
+  readonly durationMs: number
+  readonly request?: VerifyTranscriptRequest
+  readonly response?: VerifyTranscriptResponse
+}
+
+/**
+ * Read port over the host-recorded exchanges a race is judged on. `list()` is the write-quiescence veto's whole
+ * window: an implementation holds every exchange it was given and never evicts one.
+ */
+export interface RaceTranscript {
+  get(exchangeId: string): RaceExchangeRecord | undefined
+  body(exchangeId: string): string | undefined
+  requestBody(exchangeId: string): string | undefined
+  list(): readonly RaceExchangeRecord[]
+}
 
 const FORM_MEDIA_TYPE = 'application/x-www-form-urlencoded'
 /** Placeholder for the twin's own fresh-state token (the NUL prefix never occurs in a decoded HTTP value). */
@@ -148,7 +169,7 @@ function decodeBody(
  * the twin's own host-attested fresh-state token (`null` when the twins share one state).
  */
 export function raceArmRequestIdentity(
-  transcript: TranscriptStore,
+  transcript: RaceTranscript,
   exchangeId: string,
   freshToken: string | null,
 ): RaceArmRequestIdentity | null {
@@ -194,7 +215,7 @@ function splitPathAndQuery(
  * fresh-state token abstracted in path segments, query and body), or `null` when its request custody is incomplete.
  */
 export function raceReadbackTargetIdentity(
-  transcript: TranscriptStore,
+  transcript: RaceTranscript,
   exchangeId: string,
   freshToken: string | null,
 ): string | null {

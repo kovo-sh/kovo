@@ -534,8 +534,7 @@
     "src/server/safe-regex.ts",
     "src/server/terminal-oracle-registry.ts",
     "src/server/v8-oracle-families.ts",
-    "src/server/v8-oracle-hydrate.ts",
-    "src/server/verify-claims.ts"
+    "src/server/v8-oracle-hydrate.ts"
   ],
   "entries": [
     {
@@ -8224,17 +8223,6 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/composite-receipt.ts::re-export"
-      ]
-    },
-    {
-      "file": "src/server/verify-claims.ts",
-      "reasons": [
-        "call_graph_reachable"
-      ],
-      "matchedExports": [],
-      "reachableFrom": [
-        "src/server/composite-receipt.ts::verifyCompositeReceipt",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     }
   ]
