@@ -55,6 +55,7 @@ import { hostOrderOf } from '../support/host-window.ts'
 import { MAX_WIRE_BODY_CHARS } from '../wire-leaves.ts'
 import { sseVetoLinkScan } from '../wire-event-leaves.ts'
 import { OVERSIZED_OP_ID } from '../../protocol/operation-key-serializer.ts'
+import { AUTH_DENIAL_CODE_KINDS } from '../../core/http/auth-denial-codes.ts'
 import {
   codecRequestBody,
   foldStatus,
@@ -101,12 +102,6 @@ const JOB_STUB_STATUSES: ReadonlySet<string> = new Set(
 )
 const MASKED_VAL_RE =
   /^(?:[*•xX#]{3,}|\[?(?:redacted|masked|hidden|censored)\]?|<redacted>|\*{2,}[^*]{0,4}|[^*]{0,4}\*{3,})$/i
-const TYPED_DENIAL_CODES: ReadonlySet<string> = new Set(
-  (
-    'UNAUTHENTICATED UNAUTHORIZED UNAUTHORISED FORBIDDEN ACCESS_DENIED PERMISSION_DENIED NOT_AUTHORIZED NOT_AUTHENTICATED ' +
-    'AUTH_REQUIRED AUTHENTICATION_REQUIRED LOGIN_REQUIRED INSUFFICIENT_PERMISSIONS SESSION_EXPIRED'
-  ).split(' '),
-)
 const TYPED_NOT_FOUND_CODES: ReadonlySet<string> = new Set(
   'NOT_FOUND RESOURCE_NOT_FOUND NOTFOUND'.split(' '),
 )
@@ -170,7 +165,7 @@ export function errorObjMatchesTypedCode(
     (want !== 'not_found' && TYPED_DENIAL_NUMS.has(n)) ||
     (want !== 'denied' && TYPED_NOT_FOUND_NUMS.has(n))
   const matchStr = (s: string): boolean =>
-    (want !== 'not_found' && TYPED_DENIAL_CODES.has(s)) ||
+    (want !== 'not_found' && Object.hasOwn(AUTH_DENIAL_CODE_KINDS, s)) ||
     (want !== 'denied' && TYPED_NOT_FOUND_CODES.has(s))
   const vals = [
     ...[ext?.code, data?.code, err.code, err.type, data?.httpStatus],

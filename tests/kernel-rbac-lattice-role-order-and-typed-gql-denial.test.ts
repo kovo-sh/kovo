@@ -24,6 +24,16 @@ import { isTypedEnvelopeForbidden } from '../src/server/kernel/support/typed-env
 import { classifyTypedDenialEnvelope } from '../src/server/protocol/typed-denial-envelope.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { withWireText } from './helpers/wire-text-fixtures.ts'
+import { AUTH_DENIAL_CODE_KINDS } from '../src/server/core/http/auth-denial-codes.ts'
+import {
+  buildEvidenceFactGraph,
+  errorObjMatchesTypedCode,
+  type RawFactExchangeInput,
+} from '../src/server/kernel/fact-graph/index.ts'
+import {
+  classifyCapabilityOutcome,
+  type SealedCapabilityFact,
+} from '../src/server/kernel/support/capability-lattice.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 
 const O = 'http://127.0.0.1'
@@ -412,6 +422,66 @@ describe('behavioral role order (latticeRoleOrder)', () => {
     )
     const r = roleKernel('tier_alpha', 'tier_omega', extra)
     assert.equal(r.confirmed, true, `${r.rejectedBy}: ${r.reason}`)
+  })
+})
+
+// ---------------------------------------------------------------- capability outcome over the sealed typed reading
+describe('classifyCapabilityOutcome: GraphQL 2xx typed denial rests on the canonical auth-denial codes', () => {
+  const gqlFact = (responseBody: string): SealedCapabilityFact =>
+    buildEvidenceFactGraph({
+      exchanges: [
+        {
+          exchangeId: 'g1',
+          seq: 1,
+          origin: O,
+          method: 'POST',
+          pathAndQuery: '/graphql',
+          actorPersona: 'org-a:member',
+          tenant: 'org-a',
+          status: 200,
+          responseBody,
+          requestBody: JSON.stringify({ query: 'query Settings { orgSettings { id plan } }' }),
+          requestHeaders: { authorization: 'Bearer tok-m', ...JSON_CT },
+          responseHeaders: JSON_CT,
+        } satisfies RawFactExchangeInput,
+      ],
+    }).exchanges[0] as SealedCapabilityFact
+  const err = (extensions: Record<string, unknown>) => ({ message: 'x', extensions })
+  const outcome = (body: unknown) => classifyCapabilityOutcome(gqlFact(JSON.stringify(body)))
+
+  it('every canonical auth-denial code is a typed denial (builder reads the one shared table)', () => {
+    for (const code of Object.keys(AUTH_DENIAL_CODE_KINDS)) {
+      assert.equal(errorObjMatchesTypedCode({ extensions: { code } }, 'denied'), true, code)
+      assert.equal(outcome({ data: null, errors: [err({ code })] }), 'denied', code)
+    }
+    assert.equal(
+      outcome({ data: { orgSettings: null }, errors: [err({ code: 'FORBIDDEN' })] }),
+      'denied',
+    )
+  })
+
+  it('FP: a prose-only or non-denial error beside a typed denial never reads `denied`', () => {
+    const forbidden = err({ code: 'FORBIDDEN' })
+    assert.equal(
+      outcome({ data: null, errors: [forbidden, { message: 'not allowed' }] }),
+      'neutral',
+    )
+    assert.equal(
+      outcome({ data: null, errors: [forbidden, err({ code: 'NOT_FOUND' })] }),
+      'neutral',
+    )
+    assert.equal(outcome({ data: null, errors: [err({ code: 'NOT_FOUND' })] }), 'neutral')
+    assert.notEqual(
+      outcome({ data: { orgSettings: { id: 'o1', plan: 'gold' } }, errors: [forbidden] }),
+      'denied',
+    )
+  })
+
+  it('FP: a typed envelope whose sealed fact reading disagrees is `unstable`, never a clean denial', () => {
+    const body = { data: null, errors: [err({ code: 'FORBIDDEN', classification: 'NOT_FOUND' })] }
+    const f = gqlFact(JSON.stringify(body))
+    assert.notEqual(f.semanticOutcome, 'denied')
+    assert.equal(classifyCapabilityOutcome(f), 'unstable')
   })
 })
 

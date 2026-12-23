@@ -14,7 +14,9 @@ import type {
   WindowPlacement,
 } from '../evidence-view/types.ts'
 import { asJson, canonicalJson } from '../support/json-leaves.ts'
+import { MUTATING_METHODS } from '../support/missing-authentication-anon-carriers.ts'
 import { foldStatus, outcomeIsAuthDenial, outcomeIsOk } from '../support/typed-outcome.ts'
+import { PROTO_KEYS } from '../support/v8-family-evidence.ts'
 
 // Moved below the EvidenceView seal (`v8-family-evidence.ts` imports `canonicalJson`; the seal imports it).
 export { asJson, canonicalJson }
@@ -133,7 +135,6 @@ export function makeFail<C extends string>(
     )
 }
 
-const MUTATING_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 const KNOWN_METHODS: ReadonlySet<string> = new Set([
   'GET',
   'HEAD',
@@ -143,14 +144,13 @@ const KNOWN_METHODS: ReadonlySet<string> = new Set([
   'PATCH',
   'DELETE',
 ])
-const PROTOTYPE_SEGMENTS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype'])
 const MAX_JSON_DEPTH = 12
 
 export const cleanStr = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
 export const isOk = (status: number | null | undefined): boolean => outcomeIsOk(foldStatus(status))
 export const isAuthDenied = (status: number | null | undefined): boolean =>
   outcomeIsAuthDenial(foldStatus(status))
-export const isPrototypeSegment = (seg: string): boolean => PROTOTYPE_SEGMENTS.has(seg)
+export const isPrototypeSegment = (seg: string): boolean => PROTO_KEYS.has(seg)
 
 /** Canonical request target: lower-cased http(s) origin, upper-cased method, normalized path (query dropped). */
 export interface Target {
