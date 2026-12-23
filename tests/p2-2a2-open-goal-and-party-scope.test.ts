@@ -84,6 +84,8 @@ const DISPOSITION = {
   db_row_diff_public_or_shared: 'open_goal',
   db_row_diff_small_int_slot_unbound: 'open_goal',
   db_row_diff_counter_not_idempotent: 'open_goal',
+  db_row_diff_target_not_fresh: 'open_goal',
+  db_row_diff_concurrent_row: 'open_goal',
 } as const satisfies CausalDispositionByCode
 pin<Exact<typeof DISPOSITION, { readonly [C in DispositionCode]: CausalDispositionByCode[C] }>>()
 

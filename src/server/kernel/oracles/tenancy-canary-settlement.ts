@@ -216,7 +216,7 @@ function findDeniedControl(
 export function settleTenancyControls(c: ProbedClaim): TenancyCanaryVerdict {
   const { input, mode, fail, graph, pending, anchor, probe, anchorFact, probeFact, bind, ev } = c
   const { victimTenant, attackerTenant, attackerPersona, ctl, anonIn, transcript } = c
-  const { probeKey, anchorKey, victimId, targetIds, seedCollection, subId, made } = c
+  const { probeKey, anchorKey, victimId, targetIds, seedCollection, subId, made, dbCreate } = c
   const isBaseline = c.kind === 'cross_tenant_baseline',
     unauth = c.kind === 'unauth',
     peer = c.kind === 'peer'
@@ -315,7 +315,11 @@ export function settleTenancyControls(c: ProbedClaim): TenancyCanaryVerdict {
           (victimId === subId && subtreeContainsCanary(aj, mut)) ||
           (!peer && !!made?.holds(afterFact, victimId, mut)) || // C62: a peer's team feed is no write
           (fw?.afterFact === afterFact &&
-            ownerRecordHolds(fw.view, fw.after, fw.key, mut, null) === 'held')
+            ownerRecordHolds(fw.view, fw.after, fw.key, mut, null) === 'held') ||
+          // DB-BINDING S1: the DB span's post-probe read and the owner's sealed readback hold M in the bound row.
+          (dbCreate.kind === 'db_create_attested' &&
+            dbCreate.id === victimId &&
+            dbCreate.mutatedInBoundRow)
         )
       ) {
         return fail('mutation_canary_not_in_bound_object', 'mutation absent from object', evPub)

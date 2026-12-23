@@ -50,6 +50,10 @@ const KERNEL = {
   db_row_diff_small_int_slot_unbound: 'flash_suppliable',
   // KU-1: a peer command transition whose repeat ticked (or never ran): a fresh window re-witnesses it.
   db_row_diff_counter_not_idempotent: 'flash_suppliable',
+  // DB-BINDING S1 (`db-row-create-binding.ts`): a created row that pre-existed (an update, a soft-delete revival) or a
+  // second concurrent insert into its table: a fresh owner create in a quiet span re-witnesses it.
+  db_row_diff_target_not_fresh: 'flash_suppliable',
+  db_row_diff_concurrent_row: 'flash_suppliable',
   // DBOP-READ-CORE M1: an advisory universal-read lead (every rebased outsider served the row); never refutes.
   db_row_diff_read_universal: 'flash_suppliable',
 } as const satisfies Record<DbRowStageRejectCode, NonRefutedRejectClass>

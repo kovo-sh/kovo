@@ -106,6 +106,7 @@ function audienceOf(i: TenancyCanaryInput): string {
     fallbackId: null,
     pending: pool,
     priorRun: buildOracleFactGraph([]),
+    dbCreate: { kind: 'unattested' as const },
   }
   const shape = { isBaseline: false, unauth: false, peer: false }
   const bind = victimNodeBinding(buildOracleFactGraph(pool), i, node, shape, VICTIM_NODE_PORT)

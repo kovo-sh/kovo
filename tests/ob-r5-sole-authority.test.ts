@@ -111,7 +111,16 @@ function round(
     },
   ])
   const node = { anchor: setup, mintedFactKey: oracleFactId(setup), fallbackId: null }
-  return { input, graph, node: { ...node, pending: pool, priorRun: buildOracleFactGraph([]) } }
+  return {
+    input,
+    graph,
+    node: {
+      ...node,
+      pending: pool,
+      priorRun: buildOracleFactGraph([]),
+      dbCreate: { kind: 'unattested' as const },
+    },
+  }
 }
 
 /** The canary's own port with the anchor's innermost canary record pinned to `inner` (the selector starts from it). */

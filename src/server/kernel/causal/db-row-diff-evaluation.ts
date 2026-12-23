@@ -70,6 +70,8 @@ const STAGE_OF: Readonly<Record<DbRowStageRejectCode, CausalRejectCode>> = Objec
   db_row_diff_public_or_shared: 'causal_boundary_uncontrolled',
   db_row_diff_small_int_slot_unbound: 'causal_boundary_uncontrolled',
   db_row_diff_counter_not_idempotent: 'causal_effect_unwitnessed',
+  db_row_diff_target_not_fresh: 'causal_effect_unwitnessed',
+  db_row_diff_concurrent_row: 'causal_boundary_uncontrolled',
   db_row_diff_read_universal: 'causal_boundary_uncontrolled',
   db_row_diff_read_not_revealed: 'causal_effect_unwitnessed',
   db_row_diff_canary_unlocated: 'causal_effect_unwitnessed',

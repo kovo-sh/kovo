@@ -123,6 +123,29 @@ export interface DbRowReadBracket {
 /** The DB bracket a cross-tenant request carries (tagged): a write's four-read diff, or a read's canary-located pair. */
 export type DbRowBracket = DbRowDiffBracket | DbRowReadBracket
 
+/**
+ * DB-BINDING S1: the host's DB span around principal_b's owner create and principal_a's probe of the created row
+ * (`db-row-create-binding.ts`): `sCreatePre ≺ create ≺ sCreatePost ≺ sPreProbe ≺ probe (≺ sPostProbe)` on the round's
+ * host counter. The DB locates the created row by the host's canary (never a claimed key) and proves it fresh (absent
+ * in `sCreatePre`) and owned by the create's sender; `sPostProbe` is the write probe's post read (`absent` on a read
+ * claim, or a host that never read it: an explicit tag, never an optional member).
+ */
+export interface DbOwnerCreateSpan {
+  readonly kind: 'db_owner_create'
+  /** The host's >= 127-bit draw the owner's create planted (32+ lowercase hex; judged by `uniformCanaryBits`). */
+  readonly canary: string
+  readonly createExchangeId: string
+  readonly probeExchangeId: string
+  readonly sCreatePre: HostDbRowSnapshotFact
+  readonly sCreatePost: HostDbRowSnapshotFact
+  readonly sPreProbe: HostDbRowSnapshotFact
+  readonly sPostProbe:
+    | { readonly kind: 'read'; readonly fact: HostDbRowSnapshotFact }
+    | { readonly kind: 'absent' }
+  /** The broker's quiescence: its window must cover `[sCreatePre.start, (sPostProbe ?? sPreProbe).end]`. */
+  readonly originQuiesce: DbRowDiffOriginQuiesce
+}
+
 /** Every closed reject the stage emits (registered in `verify/leads/reject-codes/db-row-diff.ts`). */
 export type DbRowDiffRejectCode =
   | 'db_row_diff_snapshot_truncated'
@@ -164,6 +187,8 @@ export type DbRowDiffRejectCode =
   | 'db_row_diff_public_or_shared'
   | 'db_row_diff_small_int_slot_unbound'
   | 'db_row_diff_counter_not_idempotent'
+  | 'db_row_diff_target_not_fresh'
+  | 'db_row_diff_concurrent_row'
 
 /**
  * Which credit path confirmed the victim row's change, or (read bracket) the canary-located row the probe disclosed

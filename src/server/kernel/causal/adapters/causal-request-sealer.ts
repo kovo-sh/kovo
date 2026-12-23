@@ -709,12 +709,14 @@ function settleDbRowDiff(req: CrossTenantDbBracketRequest): CausalSealedEvaluati
     g.table === row.table &&
     g.pk === row.pk &&
     g.epochId === (bracket.kind === 'db_row_read' ? bracket.sPre : bracket.s0PreControl).epochId
+  // DB-BINDING S1: a fresh tenant stands in for the planted-row seal only; it never skips the actor's on-wire reach.
+  const fresh = isHostFreshTenantAttestation(req.runWide.freshTenant)
   const premise =
-    credit === null || isHostFreshTenantAttestation(req.runWide.freshTenant)
+    credit === null
       ? null
-      : !rowBound
+      : row === null || (!fresh && !rowBound)
         ? 'fresh_tenant_unattested'
-        : actorReadsRow(common, row!.pk)
+        : actorReadsRow(common, row.pk)
           ? 'actor_reads_row'
           : null
   if (premise !== null)

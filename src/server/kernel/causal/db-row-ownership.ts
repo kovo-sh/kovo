@@ -121,7 +121,7 @@ function indexRows(rows: readonly DbRowObservation[], into: Map<string, IndexedR
 }
 
 /** One signed, complete, digest-bound read indexed by row key and column (`Code`: the first integrity miss). */
-function indexSnapshot(
+export function indexSnapshot(
   s: HostDbRowSnapshotFact,
   signingKey: string | null,
 ): IndexedSnapshot | Code {
@@ -144,7 +144,8 @@ function indexSnapshot(
 
 const sameRowKeys = (a: ReadonlyMap<string, IndexedRow>, b: ReadonlyMap<string, IndexedRow>) =>
   a.size === b.size && [...a.keys()].every(k => b.has(k))
-const sameScope = (a: HostDbRowSnapshotFact, b: HostDbRowSnapshotFact): boolean =>
+/** Two reads of one epoch, catalog and ordered table scope. */
+export const sameScope = (a: HostDbRowSnapshotFact, b: HostDbRowSnapshotFact): boolean =>
   a.epochId === b.epochId &&
   a.catalogDigest === b.catalogDigest &&
   a.tables.length === b.tables.length &&
@@ -343,16 +344,19 @@ const domainsOf = (values: Iterable<string>): Set<string> =>
  * the row's key or ANY reached frontier ancestor's key (`CT-M3-SHARED-INTERMEDIATE`: the actor's own sibling row under
  * the judged row's intermediate container shares that container), or a reachable frontier row names the actor, the key
  * of a frontier row the actor holds, or the actor's mailbox domain the owner does not share; or a reachable frontier
- * row is the actor's own.
+ * row is the actor's own. DB-BINDING S1: `scope` is how a row's holder matches a party (`principal_only` for a
+ * same-tenant peer claim, whose shared tenant holds every row of both); `who`'s identities carry the same scope.
  */
 export function actorLinked(
   s0: IndexedSnapshot,
   pre: readonly IndexedRow[],
   who: LinkParties,
   targetPk: string,
+  scope: PartyMatchScope = 'principal_or_tenant',
 ): boolean {
   const frontier = reachableFrontier(s0, pre, targetPk)
-  const held = (o: Owner) => [...s0.links.values()].filter(r => holds(r.row, o)).flatMap(textOf)
+  const held = (o: Owner) =>
+    [...s0.links.values()].filter(r => holds(r.row, o, scope)).flatMap(textOf)
   const ownerMail = [...(who.ownerIds.mailboxes ?? []), ...who.ownerIds.ownMailboxes]
   const ownerDomains = domainsOf([...ownerMail, ...held(who.owner)])
   const actorDomains = [...domainsOf([...who.actorIds.ownMailboxes, ...held(who.actor)])].filter(
@@ -365,9 +369,11 @@ export function actorLinked(
   }
   // The actor's own frontier rows (its identity row, a membership it holds): `partyIdentitiesOf` harvests ids from the
   // bracket rows only, so a frontier row keyed by one of these keys (a membership by actor user key) is a link too.
-  const actorKeys = [...s0.links.values()].filter(r => holds(r.row, who.actor)).map(r => r.row.pk)
+  const actorKeys = [...s0.links.values()]
+    .filter(r => holds(r.row, who.actor, scope))
+    .map(r => r.row.pk)
   const links = (r: IndexedRow): boolean =>
-    holds(r.row, who.actor) ||
+    holds(r.row, who.actor, scope) ||
     textOf(r).some(
       v => identifies(who.actorIds, v) || domainHit(v) || actorKeys.some(k => carriesToken(v, k)),
     )
