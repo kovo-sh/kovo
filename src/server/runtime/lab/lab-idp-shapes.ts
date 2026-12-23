@@ -25,8 +25,6 @@ const GOOGLE_ISSUER = 'https://accounts.google.com'
 const MICROSOFT_LOGIN = 'https://login.microsoftonline.com'
 /** Plain OpenID Connect issuer of a lab: a name only the lab's gate knows (`.test` is reserved, RFC 6761). */
 const OIDC_ISSUER = 'https://mock-idp.test'
-/** Tenant aliases a Microsoft app may use instead of its tenant id; both sign in work accounts. */
-const MICROSOFT_ALIASES: readonly string[] = ['common', 'organizations']
 
 /** The `iss` of every token the provider signs. */
 export function labIdpIssuer(provider: LabIdpProviderConfig): string {
@@ -47,33 +45,49 @@ const userinfo = (profile: 'openid' | 'google_v2' | 'graph_me'): LabIdpEndpoint 
   profile,
 })
 
-const GOOGLE_ENDPOINTS: ReadonlyMap<string, LabIdpEndpoint> = new Map<string, LabIdpEndpoint>([
-  [
-    'accounts.google.com/.well-known/openid-configuration',
-    { kind: 'discovery', issuer: GOOGLE_ISSUER, tenant: '' },
-  ],
-  ['accounts.google.com/o/oauth2/v2/auth', { kind: 'authorize' }],
-  ['accounts.google.com/o/oauth2/auth', { kind: 'authorize' }],
-  ['oauth2.googleapis.com/token', { kind: 'token' }],
-  ['www.googleapis.com/oauth2/v4/token', { kind: 'token' }],
-  ['www.googleapis.com/oauth2/v3/certs', { kind: 'jwks' }],
-  ['www.googleapis.com/oauth2/v1/certs', { kind: 'pem_keys' }],
-  ['openidconnect.googleapis.com/v1/userinfo', userinfo('openid')],
-  ['www.googleapis.com/oauth2/v3/userinfo', userinfo('openid')],
-  ['www.googleapis.com/oauth2/v2/userinfo', userinfo('google_v2')],
-  ['www.googleapis.com/oauth2/v1/userinfo', userinfo('google_v2')],
-])
+/** `at`: host and path. */
+function googleEndpoint(at: string): LabIdpEndpoint | null {
+  switch (at) {
+    case 'accounts.google.com/.well-known/openid-configuration':
+      return { kind: 'discovery', issuer: GOOGLE_ISSUER, tenant: '' }
+    case 'accounts.google.com/o/oauth2/v2/auth':
+    case 'accounts.google.com/o/oauth2/auth':
+      return { kind: 'authorize' }
+    case 'oauth2.googleapis.com/token':
+    case 'www.googleapis.com/oauth2/v4/token':
+      return { kind: 'token' }
+    case 'www.googleapis.com/oauth2/v3/certs':
+      return { kind: 'jwks' }
+    case 'www.googleapis.com/oauth2/v1/certs':
+      return { kind: 'pem_keys' }
+    case 'openidconnect.googleapis.com/v1/userinfo':
+    case 'www.googleapis.com/oauth2/v3/userinfo':
+      return userinfo('openid')
+    case 'www.googleapis.com/oauth2/v2/userinfo':
+    case 'www.googleapis.com/oauth2/v1/userinfo':
+      return userinfo('google_v2')
+    default:
+      return null
+  }
+}
 
-const OIDC_ENDPOINTS: ReadonlyMap<string, LabIdpEndpoint> = new Map<string, LabIdpEndpoint>([
-  [
-    'mock-idp.test/.well-known/openid-configuration',
-    { kind: 'discovery', issuer: OIDC_ISSUER, tenant: '' },
-  ],
-  ['mock-idp.test/authorize', { kind: 'authorize' }],
-  ['mock-idp.test/token', { kind: 'token' }],
-  ['mock-idp.test/jwks.json', { kind: 'jwks' }],
-  ['mock-idp.test/userinfo', userinfo('openid')],
-])
+/** `at`: host and path. */
+function oidcEndpoint(at: string): LabIdpEndpoint | null {
+  switch (at) {
+    case 'mock-idp.test/.well-known/openid-configuration':
+      return { kind: 'discovery', issuer: OIDC_ISSUER, tenant: '' }
+    case 'mock-idp.test/authorize':
+      return { kind: 'authorize' }
+    case 'mock-idp.test/token':
+      return { kind: 'token' }
+    case 'mock-idp.test/jwks.json':
+      return { kind: 'jwks' }
+    case 'mock-idp.test/userinfo':
+      return userinfo('openid')
+    default:
+      return null
+  }
+}
 
 function microsoftEndpoint(tenantId: string, host: string, path: string): LabIdpEndpoint | null {
   if (host === 'graph.microsoft.com') {
@@ -82,7 +96,8 @@ function microsoftEndpoint(tenantId: string, host: string, path: string): LabIdp
   }
   if (host !== 'login.microsoftonline.com') return null
   const [, tenant = '', ...rest] = path.split('/')
-  const alias = MICROSOFT_ALIASES.includes(tenant)
+  // An app may use one of these instead of its tenant id; both sign in work accounts.
+  const alias = tenant === 'common' || tenant === 'organizations'
   if (!alias && tenant !== tenantId) return null
   switch (rest.join('/')) {
     case 'v2.0/.well-known/openid-configuration':
@@ -111,11 +126,11 @@ export function labIdpEndpoint(
 ): LabIdpEndpoint | null {
   switch (provider.kind) {
     case 'google':
-      return GOOGLE_ENDPOINTS.get(`${host}${path}`) ?? null
+      return googleEndpoint(`${host}${path}`)
     case 'microsoft':
       return microsoftEndpoint(provider.tenantId, host, path)
     case 'oidc':
-      return OIDC_ENDPOINTS.get(`${host}${path}`) ?? null
+      return oidcEndpoint(`${host}${path}`)
     default:
       return assertNever(provider, 'LabIdpProviderConfig')
   }

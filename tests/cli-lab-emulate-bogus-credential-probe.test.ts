@@ -6,7 +6,6 @@
  * Fake engine, fake RPC, temp dirs only: no Docker, no network.
  */
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import https from 'node:https'
 import type { AddressInfo } from 'node:net'
@@ -16,6 +15,7 @@ import test from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { withEgressFakes } from './helpers/lab-egress-engine.ts'
 import { connectGate, labIdpCli, startIdpLab } from './helpers/lab-idp-lab.ts'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const PKG_SRC = join(ROOT, 'packages', 'cli', 'src')
@@ -386,18 +386,17 @@ const SIGN_IN = {
 }
 
 /** An engine whose `docker exec -i <kovo> node -e <script>` runs the script here, on the same stdin. */
-const scriptEngine = (seen: string[][]) => ({
-  docker: (args: string[], options: { input: Buffer }) => {
+const scriptEngine = (t: test.TestContext, seen: string[][]) => ({
+  docker: async (args: string[], options: { input: Buffer }): Promise<Res> => {
     seen.push(args)
     assert.deepEqual(args.slice(0, 5), ['exec', '-i', KOVO_ID, 'node', '-e'])
-    return new Promise<Res>(done => {
-      const child = spawn(process.execPath, args.slice(4), { env: {} })
-      let [stdout, stderr] = ['', '']
-      child.stdout.on('data', c => (stdout += String(c)))
-      child.stderr.on('data', c => (stderr += String(c)))
-      child.on('close', code => done({ code: code ?? 1, stdout, stderr }))
-      child.stdin.end(options.input)
+    const ran = await spawnAsync(t, process.execPath, args.slice(4), {
+      cwd: ROOT,
+      env: {},
+      input: options.input,
+      signal: t.signal,
     })
+    return { code: ran.status ?? 1, stdout: ran.stdout, stderr: ran.stderr }
   },
 })
 
@@ -407,7 +406,7 @@ test('every routed sign-in endpoint refuses forged tokens, codes, clients and re
   const where = { kovoId: KOVO_ID, plan: lab.plan, caPem: lab.edge.caPem, timeoutMs: 5_000 }
   const { host: gateAddress, port } = lab.edge.proxy
   // The gate's port is fixed in a lab; the loopback gate's is not, so the request on stdin is pointed at it.
-  const engine = scriptEngine(seen)
+  const engine = scriptEngine(t, seen)
   const atGate = {
     docker: (args: string[], options: { input: Buffer }) => {
       const asked = JSON.parse(String(options.input))

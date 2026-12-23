@@ -94,7 +94,8 @@ export class LabIdp {
         const { sub, claims } = labIdpSubject(p, account, config.claimNames)
         provider.upsertSubject(sub, claims)
       }
-      return { config: p, provider, base: new URL(issuer).pathname.replace(/\/+$/, '') }
+      const { pathname } = new URL(issuer)
+      return { config: p, provider, base: pathname === '/' ? '' : pathname }
     })
   }
 

@@ -51,8 +51,8 @@ export async function startLabIdp(
   const idp = new LabIdp(config, { ledgerBudgetBytes: CAPTURED_WIRE_VAULT_MAX_BYTES, nowMs })
   const hosts = new Set(tls.hosts)
   const answer = async (req: IncomingMessage): Promise<ExtHttpReply> => {
-    const host = (req.headers.host ?? '').toLowerCase().replace(/:443$/, '')
-    if (!hosts.has(host)) return failure(421, 'misdirected_request')
+    const host = URL.parse(`https://${req.headers.host ?? ''}`)?.hostname
+    if (host === undefined || !hosts.has(host)) return failure(421, 'misdirected_request')
     const body = await readBody(req)
     if (body === null) return failure(413, 'request_too_large')
     const headers: Array<[string, string]> = []
