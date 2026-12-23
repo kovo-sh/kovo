@@ -43,6 +43,7 @@ import { assertSandboxRuleArgv } from '../../src/server/runtime/lab/sandbox-rule
 import type { ProveKernelSnapshotPort } from '../../src/server/verify/coding-prove/prove-host-core.ts'
 import type { ProveBrowserBinding } from '../../src/server/verify/coding-prove/prove-host-port-seams.ts'
 import type { ProveDbSnapshotPort } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
+import { UNIVERSAL_PROVE_ORACLE } from '../../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import { createCodingProveHost } from '../../src/server/verify/coding-prove/prove-host.ts'
 import { bindProberIdentityPort } from '../../src/server/verify/fact-log-prober-identity.ts'
 import type { captureTenancyCanarySnapshot } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
@@ -360,7 +361,8 @@ function resolvedPersona(id: PersonaId, origin: string): ResolvedPersona {
 }
 
 export interface Scenario {
-  readonly mode: 'read' | 'write'
+  /** The declared tenancy mode, or `flagless`: the universal proof (no oracle, no mode). */
+  readonly mode: 'read' | 'write' | 'flagless'
   readonly twin: Twin
   readonly script: string
   /** `false`: the run has no lab DB at all (the non-vacuity control). */
@@ -384,7 +386,7 @@ export interface Tapped {
   readonly capsuleMeta: Parameters<typeof captureTenancyCanarySnapshot>[2]
 }
 
-function tenancyTap(): { port: ProveKernelSnapshotPort; tapped: Tapped[] } {
+function tenancyTap(mode: Scenario['mode']): { port: ProveKernelSnapshotPort; tapped: Tapped[] } {
   const tapped: Tapped[] = []
   return {
     tapped,
@@ -392,7 +394,9 @@ function tenancyTap(): { port: ProveKernelSnapshotPort; tapped: Tapped[] } {
       kind: 'bound',
       onTenancyCanaryEvaluated: (input, verdict, bindingLedger, runGrantCustody) =>
         void tapped.push({ input, verdict, capsuleMeta: { bindingLedger, runGrantCustody } }),
-      onRbacKernel: () => assert.fail('unexpected rbac KIS tap'),
+      // A flagless round also settles its `intra_tenant_rbac` candidate.
+      onRbacKernel: () =>
+        mode === 'flagless' ? undefined : assert.fail('unexpected rbac KIS tap'),
       onHeaderContractEvaluated: () => assert.fail('unexpected header_contract KIS tap'),
       onCausalProofEvaluated: () => undefined,
       onScenarioOracleEvaluated: () => assert.fail('unexpected scenario KIS tap'),
@@ -474,7 +478,7 @@ export async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
               f => ({ engine: 'sqlite', container: 'lab-db', file: f }) as const,
             ),
         })
-  const tap = tenancyTap()
+  const tap = tenancyTap(s.mode)
   let seq = 0
   const host = createCodingProveHost({
     ...proveHostTestPorts({ kind: 'recorded', factLog, recordedIds }),
@@ -531,8 +535,9 @@ export async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
     ),
   })
   const out = await host.runProofScript({
-    oracle: 'tenancy_canary',
-    mode: s.mode,
+    ...(s.mode === 'flagless'
+      ? { oracle: UNIVERSAL_PROVE_ORACLE }
+      : { oracle: 'tenancy_canary', mode: s.mode }),
     script: s.script,
   })
   return { out, counters, tapped: tap.tapped }

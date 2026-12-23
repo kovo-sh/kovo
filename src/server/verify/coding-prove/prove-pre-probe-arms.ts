@@ -1,6 +1,6 @@
 /**
  * Host-brokered PRE-probe causal arms (`layer: verify`). A proof round's `role: 'probe'` hop, before it reaches the
- * wire, has its round's {@link RoundSettlementIntent} (declared oracle + resolved mode) and its decoded operation
+ * wire, has its {@link HopSettlementIntent} (declared oracle + mode, or a flagless round's own) and its decoded operation
  * (`decodeProtocolRequest`) — never a raw HTTP verb or a canary's mere presence — decide which arms the kernel judging
  * that claim needs strictly BEFORE the probe, and only when the claim's typed custody premise already exists:
  *
@@ -28,7 +28,7 @@ import {
   type ArmPlan,
   type CausalArm,
   type CounterSink,
-  type RoundSettlementIntent,
+  type HopSettlementIntent,
   type TenancyHopMode,
 } from './prove-arm-plan.ts'
 import { runArmSandwich, type ArmDispatch } from './prove-arm-sandwich.ts'
@@ -41,6 +41,7 @@ import { rbacTwinProbeArms } from './prove-rbac-twin-arms.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
 import { blankSecretsExcept, type RoundState } from './prove-round-state.ts'
+import { hopSettlementIntentOf } from './prove-universal-intent.ts'
 import { mapProveWireBodyText, type ProveWireBody } from './prove-wire-body.ts'
 
 /** The resolved (handles substituted, scope pinned) probe hop, before it reaches the wire. */
@@ -70,8 +71,9 @@ export async function brokerPreProbeArms(
   hop: PreProbeHop,
   dispatch: ArmDispatch<CausalArm>,
 ): Promise<void> {
-  const intent = state.settlementIntent
-  if (hop.role !== 'probe' || state.explore || intent.kind === 'none') return
+  if (hop.role !== 'probe' || state.explore) return
+  const intent = hopSettlementIntentOf(core, state, hop)
+  if (intent.kind === 'none') return
   const decoded = decodeProtocolRequest({
     origin: hop.resolvedUrl.origin,
     method: hop.method,
@@ -105,7 +107,7 @@ function armsOf(
   state: RoundState,
   hop: PreProbeHop,
   decoded: DecodedHop,
-  intent: Exclude<RoundSettlementIntent, { readonly kind: 'none' }>,
+  intent: Exclude<HopSettlementIntent, { readonly kind: 'none' }>,
   onCounter: CounterSink,
 ): CausalArm[] {
   switch (intent.kind) {
@@ -120,7 +122,7 @@ function armsOf(
     case 'tenancy':
       return tenancyArmsOf(core, state, hop, decoded, intent.mode, onCounter)
     default:
-      return assertNever(intent, 'RoundSettlementIntent')
+      return assertNever(intent, 'HopSettlementIntent')
   }
 }
 

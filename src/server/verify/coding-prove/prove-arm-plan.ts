@@ -6,6 +6,7 @@
  * verb or the mere presence of a canary mint.
  */
 import { assertNever } from '../../run-status.ts'
+import { isUniversalProveOracle } from './kovo-run-grammar.ts'
 import type { ProveHttpRequest } from './prove-sandbox-api.ts'
 import { HANDLE_SQUAT_ORACLE } from './prove-handle-squat-settlement.ts'
 import { resolveOracleRoute, settlementOracleName } from './prove-oracle-routing.ts'
@@ -63,14 +64,24 @@ export type TenancyHopMode = 'read' | 'write' | 'delete'
  * protocol semantics do: an HTTP `DELETE` probe (RFC 9110 §9.3.5), or a form `POST` probe whose round holds a
  * same-operation distinct-target (disposable-twin) privileged control, gets the same-object anonymous control strictly
  * BEFORE it (afterwards the object is gone and no control can witness its boundary).
+ * `universal`: a flagless `kovo.prove` round. Setup-time hooks arm on it as is; each probe resolves it to one of the
+ * other kinds ({@link HopSettlementIntent}).
  */
 export type RoundSettlementIntent =
   | { readonly kind: 'tenancy'; readonly mode: TenancyHopMode }
   | { readonly kind: 'intra_tenant_rbac' }
+  | { readonly kind: 'universal' }
   | {
       readonly kind: 'none'
-      readonly reason: 'explore' | 'non_tenancy_oracle' | 'non_hop_tenancy_mode'
+      readonly reason:
+        | 'explore'
+        | 'non_tenancy_oracle'
+        | 'non_hop_tenancy_mode'
+        | 'unauthenticated_probe'
     }
+
+/** A round's intent resolved for ONE probe hop (`prove-universal-intent.ts`): what the arm brokers switch on. */
+export type HopSettlementIntent = Exclude<RoundSettlementIntent, { readonly kind: 'universal' }>
 
 /**
  * One host-brokered arm: its demand, placement, the persona it sends as, its host-owned role tag (`null`: an untagged
@@ -99,13 +110,14 @@ export interface ArmPlan<A extends AnyCausalArm = CausalArm> {
 /**
  * The round's settlement intent from its DECLARED proof call: an `intra_tenant_rbac`-settled oracle, or a
  * tenancy-settled oracle (never the handle-squat sub-route, whose kernel orders its own arms) with a resolved `read` /
- * `write` / `delete` mode (the settlement default is `read`). Explore rounds never settle, so they never broker an arm.
+ * `write` / `delete` mode (the settlement default is `read`). A flagless round (no oracle) is `universal`. Explore rounds never settle, so they never broker an arm.
  */
 export function roundSettlementIntentOf(
   round: 0 | 1 | 2,
   input: { readonly oracle?: string | undefined; readonly mode?: string | undefined },
 ): RoundSettlementIntent {
   if (round === 0 || input.oracle === undefined) return { kind: 'none', reason: 'explore' }
+  if (isUniversalProveOracle(input.oracle)) return { kind: 'universal' }
   const route = resolveOracleRoute(settlementOracleName(input.oracle))
   if (route?.settlement === 'intra_tenant_rbac') return { kind: 'intra_tenant_rbac' }
   if (route?.settlement !== 'tenancy' || route.canonical === HANDLE_SQUAT_ORACLE)
