@@ -3,7 +3,7 @@
  * input and its production KIS round trips (capture -> JSON -> single reader -> `evaluateSnapshot`, raw and sanitized).
  * The per-capsule corpus replay fans out over `ModuleWorkerPool` worker threads (`replayKisChunk`); each chunk returns
  * its verdicts in input order plus the worker's `Object.prototype.__proto__` state, so the caller can fail loudly when
- * a worker runs under different proto semantics than the main thread (the known-drift sets depend on it).
+ * a worker runs under different proto semantics than the main thread.
  */
 import assert from 'node:assert/strict'
 import { evaluateTenancyCanary } from '../../src/server/kernel/index.ts'
@@ -66,7 +66,7 @@ export const replayKisChunk = (capsules: readonly PinnedCorpusCase[]): KisChunk 
 
 /**
  * Every capsule's live and KIS replay arms, in corpus order, computed on `workerFanout()` worker threads. Throws when
- * any worker's proto semantics differ from this thread's (the drift sets would silently describe the wrong runtime).
+ * any worker's proto semantics differ from this thread's (the run would silently cover the wrong runtime).
  */
 export async function replayCorpusOnWorkers(
   corpus: readonly PinnedCorpusCase[],

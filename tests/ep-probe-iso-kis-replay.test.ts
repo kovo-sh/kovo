@@ -30,7 +30,6 @@ import {
 } from './helpers/ep-corpus-tenancy-input.ts'
 import {
   liveAndReplay,
-  protoAccessor,
   replayCorpusOnWorkers,
   type Verdict,
 } from './helpers/ep-kis-replay-chunk.ts'
@@ -46,8 +45,6 @@ const same = (a: Verdict, b: Verdict): boolean =>
  * credential header carrying the handle is fingerprinted whole), so the sanitized capsule replays differently. Fixing
  * the sanitizer's per-value fingerprint consistency must delete entries here; a new member fails.
  */
-/** True unless the runtime runs with `--disable-proto=delete` (the gate's production node flags). */
-const PROTO_ACCESSOR = protoAccessor()
 const KNOWN_SANITIZED_DRIFT: ReadonlyMap<string, string> = new Map([
   ['fix-readonly-get-grant-home-setcookie-replays-custody-fp', GRANT_VETO],
   ['fix-readonly-get-grant-share-token-get-fp', GRANT_VETO],
@@ -76,17 +73,6 @@ const KNOWN_SANITIZED_DRIFT: ReadonlyMap<string, string> = new Map([
   ['r305-pmr-e9ae-denied-echo-header-served-fk-fp', 'probe_target_object_mismatch'],
   ['r305-review-derived-envelope-idless-array-blank-fp', 'cross_tenant_read_sanitized_subset'],
   ['r305-review-run-wide-grant-proof-id-collision-fp', GRANT_VETO],
-  // `__proto__`-keyed capsules drift only while `Object.prototype.__proto__` exists; the production runtime
-  // (`PRODUCTION_NODE_FLAGS`: `--disable-proto=delete`, used by the fast-test gate) deletes it and they replay identically.
-  ...(PROTO_ACCESSOR
-    ? ([
-        ['r305-created-id-readback-proto-declared-id-fp', 'victim_object_binding_missing'],
-        [
-          'v10-tenancy-canary-r305-sfk-proto-key-attacker-marker-fp',
-          'baseline_object_belongs_to_attacker',
-        ],
-      ] as const)
-    : []),
 ])
 /**
  * Shrink-only: the confirmed capsule whose sanitized replay gains a grant veto (sanitizer fingerprint collision; surfaced
@@ -105,7 +91,7 @@ const KNOWN_REPLAY_DRIFT: ReadonlySet<string> = new Set([
 
 const corpus = loadInlineTenancyCorpus()
 // Every capsule's three arms replay on worker threads (`replayCorpusOnWorkers` fails loudly if a worker's proto
-// semantics, and so `PROTO_ACCESSOR`'s drift set, differ from this thread's).
+// semantics differ from this thread's).
 const replayed = (await replayCorpusOnWorkers(corpus)).map((r, i) => ({ c: corpus[i]!, r }))
 const confirmedCapsules = corpus.filter(c => c.side === 'tp' && c.expected.confirmed)
 const attributed = confirmedCapsules.filter(
