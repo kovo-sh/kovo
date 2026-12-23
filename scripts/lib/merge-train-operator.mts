@@ -30,16 +30,33 @@ export interface OperatorQueue {
 
 /** Read-only queue view the hold predicates need (the raw queue document or its typed surface). */
 export interface HoldView {
-  readonly entries: ReadonlyArray<{ readonly branch: string; readonly state: string }>
+  readonly entries: ReadonlyArray<HoldViewTicket>
   readonly holds?: readonly OperatorHold[]
 }
+export interface HoldViewTicket {
+  readonly branch: string
+  readonly state: string
+  /** Settle stamp while `landed` / `superseded` (merge-train-queue `settle`, `applyDrop`). */
+  readonly updatedAt?: string | null
+}
 
-/** The live hold on `branch`, or null (none, or its target already has a landed ticket). */
+/** Was `t` settled strictly after the hold was set at `holdAt`? False when either stamp is missing / unparseable. */
+export function settledAfter(t: HoldViewTicket, holdAt: string): boolean {
+  const settled = Date.parse(t.updatedAt ?? '')
+  const at = Date.parse(holdAt)
+  return Number.isFinite(settled) && Number.isFinite(at) && settled > at
+}
+
+/** Does `h`'s target have a ticket that landed strictly after the hold was set (an older round never counts)? */
+export function targetLandedSince(entries: ReadonlyArray<HoldViewTicket>, h: OperatorHold): boolean {
+  return entries.some(e => e.branch === h.untilLanded && e.state === 'landed' && settledAfter(e, h.at))
+}
+
+/** The live hold on `branch`, or null (none, or its target has a ticket landed after the hold was set). */
 export function activeHold(q: HoldView, branch: string): OperatorHold | null {
   const h = (q.holds ?? []).find(x => x.branch === branch)
   if (!h) return null
-  const landed = q.entries.some(e => e.branch === h.untilLanded && e.state === 'landed')
-  return landed ? null : h
+  return targetLandedSince(q.entries, h) ? null : h
 }
 
 /** Add / replace (`untilLanded` set) or drop (`untilLanded` null) the hold on `branch`; returns the new hold. */
