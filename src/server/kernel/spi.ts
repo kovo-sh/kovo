@@ -7,6 +7,7 @@
  * verdicts are pure synchronous functions of those immutable observations.
  */
 import type { KernelConfirmedVerdict } from '../../shared/brands.ts'
+import { PROTO_KEYS } from './support/v8-family-evidence.ts'
 
 /** SPI contract revision; bumped on any breaking change to the shapes below. */
 export const KERNEL_SPI_VERSION = 'w4b1.3' as const
@@ -39,11 +40,6 @@ export interface KernelEnvInput {
 }
 
 const KERNEL_ENV_MODES: ReadonlySet<string> = new Set(['production', 'benchmark', 'test'])
-const FORBIDDEN_METADATA_KEYS: ReadonlySet<string> = new Set([
-  '__proto__',
-  'constructor',
-  'prototype',
-])
 
 function isRecordObject(value: unknown): boolean {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -96,7 +92,7 @@ export function createKernelEnv(input: KernelEnvInput = {}): Readonly<KernelEnv>
   }
   const metadata: Record<string, string> = {}
   for (const key of Object.keys(input.metadata ?? {})) {
-    if (FORBIDDEN_METADATA_KEYS.has(key))
+    if (PROTO_KEYS.has(key))
       throw new TypeError(`KernelEnv: forbidden metadata key "${key}" (fail-closed).`)
     const value = (input.metadata as Record<string, unknown>)[key]
     if (typeof value !== 'string')

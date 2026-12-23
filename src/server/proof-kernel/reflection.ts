@@ -74,6 +74,7 @@ export interface SignedUrlResponseInput {
  * RFC 9110 / Fetch transport headers, W3C Trace Context and host-set trace headers that never carry a principal (exact
  * names). The one authoritative structural allowlist: any other request header is a potential credential / bypass carrier.
  */
+// @syntactic-regex: wire-grammar RFC 9110 §10.1 / §12.5 / §7.2, Fetch §3.1 `Sec-Fetch-*`, W3C Trace Context §3
 export const TRANSPORT_HEADERS: ReadonlySet<string> = new Set([
   'accept',
   'accept-encoding',
