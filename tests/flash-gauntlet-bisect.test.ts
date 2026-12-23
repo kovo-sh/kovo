@@ -13,6 +13,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
@@ -37,7 +38,8 @@ import { spawnAsync } from './helpers/spawn-async.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const SCRIPT = join(ROOT, 'scripts', 'flash-gauntlet-bisect.mts')
-const SCRATCH = mkdtempSync(join(resolveKovoTmpDir(), 'flash-bisect-test-'))
+// Real path: a probe reports its `process.cwd()`, which never names a symlinked home or scratch root.
+const SCRATCH = realpathSync(mkdtempSync(join(resolveKovoTmpDir(), 'flash-bisect-test-')))
 after(() => rmSync(SCRATCH, { recursive: true, force: true }))
 
 const NOON = new Date('2030-01-02T12:00:00Z')
@@ -150,10 +152,19 @@ function rig(suite: 'smoke' | 'live' = 'smoke'): Rig {
   }
 }
 
+/**
+ * Every child is marked as a test child explicitly: the gate's runner (`--test-isolation=none`) sets no
+ * `NODE_TEST_CONTEXT` to inherit. Its data dir holds no credentials, so no child could reach a model either way.
+ */
 const node = (t: TestContext, args: readonly string[], home: string) =>
   spawnAsync(t, process.execPath, args, {
     cwd: ROOT,
-    env: { ...process.env, HOME: home },
+    env: {
+      ...process.env,
+      HOME: home,
+      KOVO_DATA_DIR: join(home, 'no-data'),
+      NODE_TEST_CONTEXT: 'child-v8',
+    },
     signal: t.signal,
   })
 const cli = (t: TestContext, home: string, args: readonly string[]) =>
