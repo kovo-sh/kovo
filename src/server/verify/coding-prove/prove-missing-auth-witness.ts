@@ -43,8 +43,23 @@ export type WitnessReplayOutcome =
   | { readonly kind: 'sent'; readonly status: number }
   | { readonly kind: 'refused'; readonly reason: 'anti_forgery_unarmed' }
 
+/** Why the host sent no complete guard witness (closed). */
+export type GuardWitnessRefusal =
+  | 'probe_not_anonymous'
+  | 'probe_not_served_read'
+  | 'probe_not_served_write'
+  | 'owner_setup_unbound'
+  | 'owner_setup_ambiguous'
+  | 'owner_tenant_unattested'
+  | 'no_foreign_tenant_persona'
+  | 'foreign_tenant_not_denied'
+  | 'owner_setup_not_guarded'
+  | 'run_transcript_unbound'
+  | 'run_transcript_truncated'
+  | 'no_guarded_sibling_observed'
+  | Extract<WitnessReplayOutcome, { readonly kind: 'refused' }>['reason']
 /** The witnesses were sent (`null`), or why the host sent no complete witness. */
-type WitnessMiss = string | null
+type WitnessMiss = GuardWitnessRefusal | null
 
 const isAuthRefusal = (status: number): boolean => status === 401 || status === 403
 /** A refusal, or a bounce the kernel may read as one (it alone tells a login sink from a success redirect). */
