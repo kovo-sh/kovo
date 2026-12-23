@@ -102,8 +102,12 @@ function parseServerRecord(server, commit) {
 /** @param {unknown} value `install.json` `behind` member @returns {InstallBehind} */
 function parseBehind(value) {
   const { newestCommit, skipped } = /** @type {Record<string, unknown>} */ (value ?? {})
-  if (typeof newestCommit !== 'string' || !COMMIT_RE.test(newestCommit)) throw malformed('"behind.newestCommit" must be a 40-hex commit')
-  if (typeof skipped !== 'number' || !Number.isInteger(skipped) || skipped < 1) throw malformed('"behind.skipped" must be a positive integer')
+  if (typeof newestCommit !== 'string' || !COMMIT_RE.test(newestCommit)) {
+    throw malformed('"behind.newestCommit" must be a 40-hex commit')
+  }
+  if (typeof skipped !== 'number' || !Number.isInteger(skipped) || skipped < 1) {
+    throw malformed('"behind.skipped" must be a positive integer')
+  }
   return { newestCommit, skipped }
 }
 

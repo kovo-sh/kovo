@@ -674,7 +674,10 @@ function markDuplicates(before, after, done, projectId) {
   return done.map(({ persona, verdict }) => {
     const known = after.map(p => (p.id === persona.id && failed.has(p.id) ? before.find(b => b.id === p.id) ?? p : p))
     const duplicate = duplicateOf(known, persona.id)
-    return { persona, duplicateOf: duplicateHandles(duplicate), verdict: withDuplicate(verdict, persona.handle, duplicate, projectId) }
+    return {
+      persona, duplicateOf: duplicateHandles(duplicate),
+      verdict: withDuplicate(verdict, persona.handle, duplicate, projectId),
+    }
   })
 }
 
