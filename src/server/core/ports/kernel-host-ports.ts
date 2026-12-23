@@ -739,11 +739,12 @@ export function readSensorFactEnvelope(
   } else if (typeof trust.signingKey !== 'string' || trust.signingKey.length === 0) {
     return reject('missing_signing_key')
   } else {
+    // Audit 16 D8: `Buffer.from(hex)` stops at the first non-hex pair, so the decoded bytes must re-encode to the exact
+    // input: only the canonical lowercase spelling round-trips (`<valid mac>zz` and upper case never verify).
+    const mac = signed.hmacSha256
+    const actual = Buffer.from(typeof mac === 'string' ? mac : '', 'hex')
     const expected = Buffer.from(envelopeHmac(signed.envelope, trust.signingKey), 'hex')
-    const actual = Buffer.from(
-      typeof signed.hmacSha256 === 'string' ? signed.hmacSha256 : '',
-      'hex',
-    )
+    if (actual.toString('hex') !== mac) return reject('signature_mismatch')
     if (actual.length !== expected.length || !timingSafeEqual(actual, expected))
       return reject('signature_mismatch')
   }
