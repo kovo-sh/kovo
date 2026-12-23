@@ -212,7 +212,7 @@ test('an attested external sidecar is admitted and dual-homed only onto the --in
   // Without the descriptor's attestation the sidecar is a live sibling: the fork is refused.
   assert.deepEqual(await stack.admit(new Set()), {
     kind: 'unavailable',
-    reason: 'fork_peers_unreachable',
+    reason: 'fork_peers_unattested',
   })
   const admission = await stack.admit(new Set([id]))
   assert.deepEqual(admission, {
@@ -264,7 +264,7 @@ test('spoofed harness labels never attest; attested peers fronting a clone or la
     unreachable: [POOLER.container, TAP.container, SPOOF.container].map(name => ({
       name,
       containerId: idOf(name),
-      standing: true,
+      service: null,
     })),
     unattested: [],
   })
@@ -275,13 +275,13 @@ test('spoofed harness labels never attest; attested peers fronting a clone or la
     unreachable: [POOLER.container, TAP.container, SPOOF.container].map(name => ({
       name,
       containerId: idOf(name),
-      standing: true,
+      service: null,
     })),
     unattested: [],
   })
   assert.deepEqual(await stack.admit(listed), {
     kind: 'unavailable',
-    reason: 'fork_peers_unreachable',
+    reason: 'fork_peers_unattested',
   })
 })
 

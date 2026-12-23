@@ -19,11 +19,13 @@ export type ShimMount =
 
 /**
  * `standing`: a service container of `compose up`. `one_off`: a transient `compose run` container; Compose labels it
- * `oneoff=True` and gives it no service alias, so nothing in the standing topology dials it by name.
+ * `oneoff=True` and gives it no service alias, so nothing in the standing topology dials it by name. `plain`: a
+ * `docker run` container with exactly these labels.
  */
 export type ShimLifecycle =
   | { readonly kind: 'standing' }
   | { readonly kind: 'one_off'; readonly slug: string }
+  | { readonly kind: 'plain'; readonly labels: Readonly<Record<string, string>> }
 
 export interface ShimContainer {
   /** The full 64-hex engine id. */
@@ -33,17 +35,21 @@ export interface ShimContainer {
   /** The compose project it is labelled with. */
   readonly project: string
   readonly service: string
-  /** `created`: not started yet, so it is listed only by `ps --all` and publishes nothing. */
-  readonly state: 'running' | 'created'
+  /**
+   * `created` (not started yet) and `exited` are listed only by `ps --all` and publish nothing; `restarting` is listed
+   * as running between two starts, publishing nothing and answering no name.
+   */
+  readonly state: 'running' | 'created' | 'exited' | 'restarting'
   readonly lifecycle: ShimLifecycle
   readonly env: readonly string[]
   readonly mounts: readonly ShimMount[]
   readonly ports: readonly { readonly container: number; readonly host: number }[]
 }
 
-/** The engine's containers, all joined to `network`. */
+/** The engine's containers, all joined to `network`; each of `moreNetworks` holds the containers it names by id. */
 export interface ShimTopology {
   readonly network: string
+  readonly moreNetworks: readonly { readonly name: string; readonly members: readonly string[] }[]
   readonly containers: readonly ShimContainer[]
 }
 
@@ -78,30 +84,42 @@ const unsupported = (what: string): never => {
   throw new ShimExit(125, `docker shim: unsupported ${what}`)
 }
 
-const labelsOf = (c: ShimContainer): Record<string, string> => ({
-  'com.docker.compose.project': c.project,
-  'com.docker.compose.service': c.service,
-  'com.docker.compose.container-number': '1',
-  'com.docker.compose.oneoff': c.lifecycle.kind === 'one_off' ? 'True' : 'False',
-  ...(c.lifecycle.kind === 'one_off' ? { 'com.docker.compose.slug': c.lifecycle.slug } : {}),
-})
+const labelsOf = (c: ShimContainer): Readonly<Record<string, string>> =>
+  c.lifecycle.kind === 'plain'
+    ? c.lifecycle.labels
+    : {
+        'com.docker.compose.project': c.project,
+        'com.docker.compose.service': c.service,
+        'com.docker.compose.container-number': '1',
+        'com.docker.compose.oneoff': c.lifecycle.kind === 'one_off' ? 'True' : 'False',
+        ...(c.lifecycle.kind === 'one_off' ? { 'com.docker.compose.slug': c.lifecycle.slug } : {}),
+      }
 
 const networkIdOf = (network: string): string =>
   Buffer.from(network).toString('hex').padEnd(64, '0').slice(0, 64)
 const addressOf = (at: number): string => `172.28.0.${at + 2}`
 
-function containerDoc(c: ShimContainer, at: number, { network }: ShimTopology): Doc {
+function containerDoc(c: ShimContainer, at: number, topology: ShimTopology): Doc {
   const running = c.state === 'running'
+  const restarting = c.state === 'restarting'
+  const { network } = topology
   const aliases = c.lifecycle.kind === 'one_off' ? [c.name] : [c.name, c.service]
   const bindings = Object.fromEntries(
     c.ports.map(p => [`${p.container}/tcp`, [{ HostIp: '127.0.0.1', HostPort: String(p.host) }]]),
   )
+  const joined = [
+    network,
+    ...topology.moreNetworks.flatMap(n => (n.members.includes(c.id) ? [n.name] : [])),
+  ]
   return {
     Id: c.id,
     Name: `/${c.name}`,
     Image: `sha256:${c.id}`,
-    State: { Status: c.state, Running: running, ExitCode: 0, Pid: 0 },
-    Config: { Image: c.image, Env: c.env, Labels: labelsOf(c) },
+    State: {
+      ...{ Status: c.state, Running: running || restarting, Restarting: restarting },
+      ...{ ExitCode: 0, Pid: 0 },
+    },
+    Config: { Image: c.image, Env: c.env, Labels: labelsOf(c), User: '1000:1000' },
     HostConfig: {
       NetworkMode: network,
       AutoRemove: c.lifecycle.kind === 'one_off',
@@ -114,29 +132,40 @@ function containerDoc(c: ShimContainer, at: number, { network }: ShimTopology): 
     ),
     NetworkSettings: {
       Ports: running ? bindings : {},
-      Networks: {
-        [network]: {
-          NetworkID: networkIdOf(network),
-          IPAddress: addressOf(at),
-          Aliases: aliases,
-          DNSNames: [...aliases, c.id.slice(0, 12)],
-        },
-      },
+      Networks: Object.fromEntries(
+        joined.map(name => [
+          name,
+          {
+            NetworkID: networkIdOf(name),
+            IPAddress: running ? addressOf(at) : '',
+            Aliases: restarting ? null : aliases,
+            DNSNames: restarting ? null : [...aliases, c.id.slice(0, 12)],
+          },
+        ]),
+      ),
     },
   }
 }
 
-const networkDoc = ({ network, containers }: ShimTopology): Doc => ({
-  Name: network,
-  Id: networkIdOf(network),
-  Driver: 'bridge',
-  Containers: Object.fromEntries(
-    containers.map((c, at) => [
-      c.id,
-      { Name: c.name, IPv4Address: `${addressOf(at)}/16`, IPv6Address: '' },
-    ]),
-  ),
-})
+/** Network `ref` (a name or an id); only a running container is a member the engine lists. */
+function networkDoc(ref: string, topology: ShimTopology): Doc | undefined {
+  const { network, containers, moreNetworks } = topology
+  const networks = [{ name: network, members: containers.map(c => c.id) }, ...moreNetworks]
+  const found = networks.find(({ name }) => ref === name || ref === networkIdOf(name))
+  if (found === undefined) return undefined
+  return {
+    Name: found.name,
+    Id: networkIdOf(found.name),
+    Driver: 'bridge',
+    Containers: Object.fromEntries(
+      containers.flatMap((c, at) =>
+        c.state === 'running' && found.members.includes(c.id)
+          ? [[c.id, { Name: c.name, IPv4Address: `${addressOf(at)}/16`, IPv6Address: '' }]]
+          : [],
+      ),
+    ),
+  }
+}
 
 /** Render `--format`: only `{{json .A.B}}` and `{{.A.B}}` field paths, anywhere in the template. */
 function render(template: string, doc: Doc): string {
@@ -239,7 +268,7 @@ function answer(argv: readonly string[], state: ShimState): void {
       if (!values.quiet || values.format !== undefined) unsupported('ps without --quiet')
       for (const c of containers)
         if (
-          (values.all || c.state === 'running') &&
+          (values.all || c.state === 'running' || c.state === 'restarting') &&
           values.filter.every(filter => matchesFilter(c, filter, topology))
         )
           console.log(values['no-trunc'] ? c.id : c.id.slice(0, 12))
@@ -270,9 +299,7 @@ function answer(argv: readonly string[], state: ShimState): void {
       )
       const find = (name: string): Doc | undefined => {
         if (verb === 'network')
-          return name === topology.network || name === networkIdOf(topology.network)
-            ? networkDoc(topology)
-            : undefined
+          return networkDoc(name, topology)
         const Mountpoint = `/var/lib/docker/volumes/${name}/_data`
         const doc = { Name: name, Driver: 'local', Mountpoint, Options: null, Scope: 'local' }
         return volumes.has(name) ? doc : undefined

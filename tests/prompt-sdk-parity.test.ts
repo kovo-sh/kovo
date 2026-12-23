@@ -28,6 +28,7 @@ import {
   roundHopDialOf,
 } from '../src/server/verify/coding-prove/prove-fork-universe.ts'
 import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
+import { refusedAtS0 } from './helpers/forkable-at-s0.ts'
 
 const KINDS: readonly SwarmSessionKind[] = ['root', 'child_verify']
 const MARKER = '\nRun facts:\n'
@@ -67,7 +68,10 @@ describe('fork-vs-live text matches the host fork custody', () => {
   const bound = {
     forkUniverse: {
       kind: 'bound' as const,
-      port: { fork: async () => ({ kind: 'unavailable' as const, reason: 'no_lab_db' as const }) },
+      port: {
+        forkability: refusedAtS0('no_lab_db'),
+        fork: async () => ({ kind: 'unavailable' as const, reason: 'no_lab_db' as const }),
+      },
     },
   }
   const unbound = { forkUniverse: { kind: 'unavailable' as const, reason: 'off_lab' } }

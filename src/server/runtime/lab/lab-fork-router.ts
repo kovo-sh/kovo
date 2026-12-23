@@ -60,6 +60,7 @@ import {
   findForkIsolation,
   freezeClonedForkServers,
   primaryMountsOfArgs,
+  readableMountsOfArgs,
   readmitIsolatedFork,
 } from './lab-fork-pg-route.ts'
 import type {
@@ -77,10 +78,19 @@ import type { LabForkCheckoutRefusal, LabForkLaunchOutcome } from './lab-fork-ru
 import {
   ambiguousDbFinding,
   checkoutFaultOf,
+  noLabDbFinding,
   standingOnPrimary,
   unsettled,
 } from './lab-s0-forkability.ts'
-import type { LabForkFault, RefusedFinding, S0Finding, S0Reading } from './lab-s0-forkability.ts'
+import type {
+  ContainerSpawnMeter,
+  LabForkFault,
+  RefusedFinding,
+  S0Finding,
+  S0Ledger,
+  S0Reading,
+  UnsettledFinding,
+} from './lab-s0-forkability.ts'
 import {
   pgClonedServerLaunch,
   REFUSED_UNREWRITABLE,
@@ -359,6 +369,8 @@ export interface LabForkRouterDeps {
   readonly forkResolverFor: (runId: string) => ForkPgResolverPlan
   /** The run's armed FS sentinel (live: `LabRunner.fsSentinelMountFor`): a fork swaps its write bind for its own. */
   readonly fsSentinelFor: (runId: string) => LabFsSentinelMount | undefined
+  /** The runner's one frozen `S_0` per run, shared with the attach router. */
+  readonly s0: S0Ledger
 }
 
 /** Run-scoped fork universes over the runner's DB universe pool; disposed on stop / stopAll. */
@@ -372,7 +384,8 @@ export class LabForkRouter {
     this.#state = new LabForkRunState<ReadyStart, TemplateKey>({
       label: 'lab fork',
       now: () => performance.now(),
-      start: (runId, signal) => this.#startUniverse(runId, signal),
+      start: (runId, signal, meter) => this.#startUniverse(runId, signal, meter),
+      s0: deps.s0,
       exec: deps.exec,
       survey: (runId, started, exec, signal) => this.#survey(runId, started, exec, signal),
       keyOf: runId => {
@@ -424,7 +437,11 @@ export class LabForkRouter {
    * Discover and select the live DBs, then freeze the universe's ONE `S_0`: every live server's volume, or
    * (any other engine) the warm DB pool.
    */
-  async #startUniverse(runId: string, signal: AbortSignal): Promise<ReadyStart | RefusedFinding> {
+  async #startUniverse(
+    runId: string,
+    signal: AbortSignal,
+    meter: ContainerSpawnMeter,
+  ): Promise<ReadyStart | RefusedFinding> {
     const { exec, universe } = this.#deps
     // Checked before discovery: a run whose template is away (startup, a patch swap) never lists containers.
     if (this.#deps.templateFor(runId) === undefined) return this.#retargeting(runId)
@@ -435,23 +452,18 @@ export class LabForkRouter {
     const { primaryContainer: primary } = template
     const selected = selectForkDbConnections(discovery.conns)
     if (selected.kind === 'unavailable') {
-      const { reason } = selected
-      if (reason === 'no_lab_db')
-        return standingOnPrimary(exec, {
-          runId,
-          primary,
-          refusal: { proof: 'primary', reason },
-          signal,
-        })
+      if (selected.reason === 'no_lab_db') return noLabDbFinding(exec, { runId, primary, signal })
       const holders = discovery.conns.map(conn => conn.container)
       return ambiguousDbFinding(exec, { runId, primary, holders, signal })
     }
     const { live } = selected
     const networkName = template.runArgs.networkName
     const fronts = this.#deps.dbFronts(runId)
-    const pg = await freezeClonedForkServers(this.#io, { runId, live, networkName, fronts, signal })
+    const { docker, supervisor } = this.#deps
+    const metered = { docker: meter.docker(docker), exec: meter.exec(exec), supervisor }
+    const pg = await freezeClonedForkServers(metered, { runId, live, networkName, fronts, signal })
     if (pg.kind === 'frozen') return { kind: 'ready', live, pg }
-    const outcome = await universe.start(runId, live, exec, signal)
+    const outcome = await universe.start(runId, live, metered.exec, signal)
     if (outcome.kind === 'warm') return { kind: 'ready', live, pg }
     const { reason } = outcome
     return reason === 'engine_unforkable'
@@ -476,7 +488,8 @@ export class LabForkRouter {
       return unsettled('fork_peers_unattested', "the run's sinkhole is not armed")
     if (started.pg.kind === 'frozen') {
       const { servers } = started.pg
-      return findForkIsolation({ exec }, this.#admission(runId, template, servers, null, signal))
+      const input = this.#admission(runId, template, servers, null, signal)
+      return input.kind === 'unsettled' ? input : findForkIsolation({ exec }, input.admission)
     }
     const rewrite = bootedForkDbRewrite(template, s0ForkDbPairs(started.live))
     if (rewrite.kind !== 'rewritten' && rewrite.kind !== 'exact_volume_clone') {
@@ -490,7 +503,8 @@ export class LabForkRouter {
       })
     }
     const cloned = rewrite.kind === 'exact_volume_clone' ? rewrite.volume : null
-    return findForkIsolation({ exec }, this.#admission(runId, template, [], cloned, signal))
+    const input = this.#admission(runId, template, [], cloned, signal)
+    return input.kind === 'unsettled' ? input : findForkIsolation({ exec }, input.admission)
   }
 
   /** The fork bridge's resolver mirroring the live launch's, or null while the run's sinkhole is not armed for it. */
@@ -585,7 +599,9 @@ export class LabForkRouter {
     | Extract<ForkReadmission, { kind: 'unavailable' }>
     | ({ readonly kind: 'admitted' } & Pick<ForkDb, 'peers' | 'readmit'>)
   > {
-    const input = this.#admission(runId, template, servers, cloned, signal)
+    const readable = this.#admission(runId, template, servers, cloned, signal)
+    if (readable.kind === 'unsettled') return { kind: 'unavailable', reason: readable.fault }
+    const input = readable.admission
     const admission = await admitIsolatedFork(this.#io, input)
     if (admission.kind === 'unavailable')
       return { kind: 'unavailable', reason: checkoutFaultOf(admission.reason) }
@@ -601,18 +617,21 @@ export class LabForkRouter {
     servers: readonly ClonedServerS0[],
     cloned: LabPrimaryVolume | null,
     signal: AbortSignal,
-  ): IsolatedForkInput {
+  ): { readonly kind: 'readable'; readonly admission: IsolatedForkInput } | UnsettledFinding {
+    const booted = primaryMountsOfArgs(runArgs.mountArgs)
+    if (booted.kind === 'unreadable') return unsettled('fork_mounts_unattested', booted.detail)
     const sentinel = this.#deps.fsSentinelFor(runId)
-    return {
+    const admission = {
       runId,
       networkName: runArgs.networkName,
       otherNetworks: [], // a booted lab's primary joins its run bridge only
       primary,
-      ...admissionMounts(primaryMountsOfArgs(runArgs.mountArgs), { cloned, sentinel }),
+      ...admissionMounts(booted.mounts, { cloned, sentinel }),
       servers,
       externalBridgePeerIds: new Set<string>(), // a booted lab's bridge carries only its own relays
       signal,
     }
+    return { kind: 'readable', admission }
   }
 
   async #launch(
@@ -668,7 +687,7 @@ export class LabForkRouter {
     try {
       const readyTimeoutMs = template.healthTimeoutMs
       let clone: { readonly live: LabPrimaryVolume; readonly cloneName: string } | null = null
-      const live = primaryMountsOfArgs(template.runArgs.mountArgs)
+      const live = readableMountsOfArgs(template.runArgs.mountArgs)
       const fsSentinel = this.#deps.fsSentinelFor(runId)
       sentinelDir = mintForkSentinelWriteDir(fsSentinel, live)
       if (db.kind === 'pool') {

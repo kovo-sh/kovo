@@ -30,6 +30,7 @@ import {
   type ProveFsSentinelPort,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 
 const WEB_ROOT = '/app/public'
 const disposers: Array<() => unknown> = []
@@ -178,6 +179,7 @@ describe('C49 Move 4: ProveFsSentinelPort routes fsSentinel mints', () => {
       forkUniverse: {
         kind: 'bound',
         port: {
+          forkability: forkableAtS0,
           fork: async () => {
             const hostDir = mkdtempSync(join(mount.hostDir, 'fork-'))
             dirs.push(hostDir)

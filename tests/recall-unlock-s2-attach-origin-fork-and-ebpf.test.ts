@@ -9,7 +9,7 @@
  *   launches each fork hardened: `--cap-drop ALL`, `no-new-privileges`, non-root numeric user, the compose network or
  *   its own bridge (never `host`), `--publish 127.0.0.1:0:<port>`, no `docker.sock`, admitted by
  *   `assertSandboxRuleArgv`. A live compose sibling (pooler, worker, cache) is NEVER dual-homed onto a Postgres fork's
- *   bridge: it refuses `fork_peers_unreachable`, as another Kovo run's container does; a discovery gap refuses too.
+ *   bridge: it refuses `fork_peers_unattested`, as another Kovo run's container does; a discovery gap refuses too.
  * - MySQL / MariaDB attached servers fork like Postgres (`cloned_server`, never the pool's `engine_unforkable`, which
  *   stays the pool's own typed refusal of a server engine); teardown reaps the container
  *   through `ContainerSupervisor`, drops the DB fork and universe, and clears the write-ahead record.
@@ -54,6 +54,7 @@ import { mysqlForkEngine } from './helpers/mysql-fork-server-engine.ts'
 import type { MysqlForkFlavor } from './helpers/mysql-fork-server-engine.ts'
 import { flagValues, idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import type { PgForkEngineHost } from './helpers/pg-fork-server-engine.ts'
+import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 
 const ORIGIN = 'http://127.0.0.1:18080'
 const PRIMARY_ID = 'a'.repeat(64)
@@ -195,6 +196,7 @@ function harness(
     ownerPid: process.pid,
   })
   const router = new LabAttachForkRouter({
+    s0: new S0Ledger(),
     exec: { run: (argv, signal) => engine.docker([...argv], signal) },
     discover: async () =>
       Array.isArray(live)
@@ -285,7 +287,11 @@ test('attach fork (Postgres): hardened loopback-published fork against the forke
     await healthServer(t),
   )
   const h = harness(t, engine, LIVE_PG)
-  const outcome = await h.router.portFor('run-attach-pg', ORIGIN).fork(AbortSignal.timeout(4_000))
+  const port = h.router.portFor('run-attach-pg', ORIGIN)
+  const s0 = await port.forkability(AbortSignal.timeout(4_000))
+  assert.ok(s0.kind === 'attested' && s0.value.kind === 'forkable', JSON.stringify(s0))
+  assert.equal(s0.trialContainerSpawns, 1, 'freezing the live server ran one S_0 init container')
+  const outcome = await port.fork(AbortSignal.timeout(4_000))
   assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
   if (outcome.kind !== 'forked') return
   const { fork } = outcome
@@ -340,16 +346,24 @@ test('attach fork (Postgres): hardened loopback-published fork against the forke
 })
 
 test('attach fork (Postgres) fails closed on a primary sharing a socket dir or mount source with the live server', async t => {
-  for (const mount of [
-    { Type: 'volume', Name: 'app-a_pgsock', Destination: '/var/run/postgresql', RW: true },
-    { Type: 'volume', Name: `${DB_ID}-data`, Destination: '/srv/pg', RW: false },
-  ]) {
+  const socketDir = '/var/run/postgresql'
+  for (const [reason, mount] of [
+    [
+      'live_mount_shared',
+      { Type: 'volume', Name: 'app-a_pgsock', Destination: socketDir, RW: true },
+    ],
+    // The engine attests no compose service on the live server: refused, but proves nothing standing.
+    [
+      'fork_mounts_unattested',
+      { Type: 'volume', Name: `${DB_ID}-data`, Destination: '/srv/pg', RW: false },
+    ],
+  ] as const) {
     const env = ['DATABASE_URL=postgres://app:pw@db:5432/appdb']
     const engine = fakeEngine({ env, user: 'node', mounts: [mount], networks: ['n'] }, 1)
     const h = harness(t, engine, LIVE_PG)
     assert.deepEqual(await h.router.portFor('run-sock', ORIGIN).fork(AbortSignal.timeout(2_000)), {
       kind: 'unavailable',
-      reason: 'live_mount_shared',
+      reason,
     })
     assert.equal(forkRunOf(engine.calls), undefined, 'nothing launched')
     assert.deepEqual(engine.pg.networks, [], 'no fork bridge')
@@ -373,7 +387,7 @@ test('attach fork (Postgres) never bridges a live compose sibling: pooler / work
     const h = harness(t, engine, LIVE_PG)
     assert.deepEqual(
       await h.router.portFor('run-peer', ORIGIN).fork(AbortSignal.timeout(4_000)),
-      { kind: 'unavailable', reason: 'fork_peers_unreachable' },
+      { kind: 'unavailable', reason: 'fork_peers_unattested' },
       peer.container,
     )
     assert.equal(forkRunOf(engine.calls), undefined, `${peer.container}: nothing launched`)
@@ -1052,12 +1066,12 @@ test('attach fork (multi-DB Postgres): each server forks onto its own clone; a m
     [DB_ID, twin.container],
   )
   await h2.router.disposeRun('run-m2')
-  // A SQLite DB among several is reachable without any env value: ambiguous.
+  // A SQLite DB among several is reachable without any env value: refused, whatever container holds it.
   const mixed = fakeEngine(PG_SHAPE, port)
   const h4 = harness(t, mixed, [LIVE_PG, LIVE_SQLITE])
   assert.deepEqual(await h4.router.portFor('run-m4', ORIGIN).fork(AbortSignal.timeout(2_000)), {
     kind: 'unavailable',
-    reason: 'db_connections_ambiguous',
+    reason: 'db_discovery_incomplete', // the server's container is no attested compose service
   })
   assert.ok(!mixed.calls.some(a => a[0] === 'run'), 'an ambiguous stack never launches')
 })

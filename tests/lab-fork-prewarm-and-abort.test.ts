@@ -35,6 +35,7 @@ import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-po
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { fromTest, listenDisposable } from './helpers/disposable.ts'
 import { pgForkEngine } from './helpers/pg-fork-server-engine.ts'
+import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 
 const RUN = 'run-fork-a'
 const PRIMARY = { name: 'kovo-lab-app-aabbccdd00', id: 'a'.repeat(64) }
@@ -271,6 +272,7 @@ async function bootedHarness(t: TestContext, engineKind: Engine) {
   let discoveries = 0
   let clones = 0
   const router = new LabForkRouter({
+    s0: new S0Ledger(),
     docker,
     exec,
     discover: async () => {
@@ -631,6 +633,7 @@ test('attach SQLite: prewarm + fork share one start; disposeRun mid standby laun
     ownerPid: process.pid,
   })
   const router = new LabAttachForkRouter({
+    s0: new S0Ledger(),
     exec: engine.exec,
     discover: async () => ({ kind: 'discovered', conns: [live] }),
     supervisor,

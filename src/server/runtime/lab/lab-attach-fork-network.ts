@@ -5,15 +5,24 @@
  *
  * A sidecar network is one with at least one non-primary member where EVERY non-primary member is a container the
  * operator's sensors descriptor attests in `bridgePeers` (full engine id). An unattested member, or a member-less
- * network, keeps the network an app candidate. Zero or several candidates stay `null` (`attach_network_ambiguous`).
+ * network, keeps the network an app candidate.
+ *
+ * Zero or several candidates are `ambiguous` (`attach_network_ambiguous`) only when that is a fact of the standing
+ * stack: every candidate then holds a running service of the primary's compose project. A sidecar that restarts leaves
+ * its network empty and a `compose run` container joins one for a moment, so those settle nothing (`unsettled`).
  */
 import type { AttachForkTemplate } from './lab-attach-fork-launch.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
+import { standingServiceOf } from './lab-container-lifecycle.ts'
+import type { SurveyedContainer } from './lab-container-lifecycle.ts'
 import { parseNetworkInspectContainers } from './lab-network-inspect.ts'
 import type { LabUniverseMembers } from './lab-runner-types.ts'
+import { attestStandingPeers, unsettled } from './lab-s0-forkability.ts'
+import type { UnsettledFinding } from './lab-s0-forkability.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 export interface AttachForkNetworkInput {
+  readonly runId: string
   readonly template: AttachForkTemplate
   readonly live: LabUniverseMembers
   /** The run's host-attested external bridge sidecar ids (empty when unattested). */
@@ -30,13 +39,12 @@ async function run(exec: DbPlantExecutor, argv: string[], signal: AbortSignal): 
   return exec.run(argv, signal)
 }
 
-/** Whether every non-primary member of `network` (at least one) is an attested bridge sidecar. */
-async function isAttestedSidecarNetwork(
+/** The non-primary members of `network`, by engine id. */
+async function otherMembers(
   exec: DbPlantExecutor,
   network: string,
-  input: AttachForkNetworkInput,
-): Promise<boolean> {
-  const { template, bridgePeerIds, signal } = input
+  { template, signal }: AttachForkNetworkInput,
+): Promise<string[]> {
   const raw = await run(
     exec,
     ['network', 'inspect', '--format', '{{json .Containers}}', network],
@@ -45,46 +53,103 @@ async function isAttestedSidecarNetwork(
   const listed = parseNetworkInspectContainers(raw)
   if (listed.kind === 'malformed') throw new Error(`network inspect ${network}: ${listed.detail}`)
   const { id, name } = template.primaryContainer
-  const others = listed.members.filter(m => m.id !== id && (m.name === '' || m.name !== name))
-  return others.length > 0 && others.every(m => bridgePeerIds.has(m.id))
+  return listed.members
+    .filter(m => m.id !== id && (m.name === '' || m.name !== name))
+    .map(m => m.id)
 }
 
-/** The fork's live network, or null when still ambiguous. */
+export type AttachForkNetwork =
+  | { readonly kind: 'network'; readonly name: string }
+  | { readonly kind: 'ambiguous' }
+  | UnsettledFinding
+
+const AMBIGUOUS = { kind: 'ambiguous' } as const
+const moving = (detail: string): UnsettledFinding => unsettled('fork_peers_unattested', detail)
+
+/** Container `id`'s document as the engine inspects it now. */
+async function inspectDoc(
+  exec: DbPlantExecutor,
+  id: string,
+  signal: AbortSignal,
+): Promise<Record<string, unknown>> {
+  const argv = ['inspect', '--type', 'container', '--format', '{{json .}}', id]
+  const doc = JSON.parse((await run(exec, argv, signal)).trim()) as unknown
+  if (!isRecord(doc)) throw new Error(`container engine: inspect of ${id} is not an object`)
+  return doc
+}
+
+/** `ambiguous` once each group of containers holds a running service of the primary's compose project. */
+async function standingAmbiguity(
+  exec: DbPlantExecutor,
+  { runId, template, signal }: AttachForkNetworkInput,
+  groups: readonly { readonly what: string; readonly ids: readonly string[] }[],
+): Promise<AttachForkNetwork> {
+  for (const { what, ids } of groups) {
+    const found: SurveyedContainer[] = []
+    try {
+      for (const id of ids)
+        found.push({
+          containerId: id,
+          service: standingServiceOf(await inspectDoc(exec, id, signal)),
+        })
+    } catch (err) {
+      signal.throwIfAborted()
+      return moving(`${what} is unattested: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    const fault = 'fork_peers_unattested'
+    const primary = template.primaryContainer
+    const attested = await attestStandingPeers(exec, { runId, primary, found, fault, signal })
+    if (attested.kind === 'unsettled') return moving(`${what}: ${attested.detail}`)
+  }
+  return AMBIGUOUS
+}
+
+/** The fork's live network, or why it has not exactly one. */
 export async function resolveAttachForkNetwork(
   exec: DbPlantExecutor,
   input: AttachForkNetworkInput,
-): Promise<string | null> {
-  const { template: t, live, signal } = input
-  if (t.networks.length === 1) return t.networks[0]!
+): Promise<AttachForkNetwork> {
+  const { template: t, live, bridgePeerIds, signal } = input
+  const [only, ...more] = t.networks
+  if (only === undefined) return moving('the primary is on no network now')
+  if (more.length === 0) return { kind: 'network', name: only }
   const isPrimary = (c: string): boolean =>
     c === t.primaryContainer.id || c === t.primaryContainer.name
   const containers = new Set(live.map(conn => conn.container))
   if ([...containers].every(isPrimary)) {
-    const candidates: string[] = []
-    for (const network of t.networks)
-      if (!(await isAttestedSidecarNetwork(exec, network, input))) candidates.push(network)
-    return candidates.length === 1 ? candidates[0]! : null
+    const candidates: { readonly name: string; readonly others: readonly string[] }[] = []
+    for (const name of t.networks) {
+      const others = await otherMembers(exec, name, input)
+      if (others.length === 0 || !others.every(id => bridgePeerIds.has(id)))
+        candidates.push({ name, others })
+    }
+    const [candidate, ...rest] = candidates
+    if (candidate !== undefined && rest.length === 0)
+      return { kind: 'network', name: candidate.name }
+    const groups = candidates.map(({ name, others }) => ({
+      what: `network ${name}`,
+      ids: others.filter(id => !bridgePeerIds.has(id)),
+    }))
+    return standingAmbiguity(exec, input, groups)
   }
-  let network: string | null = null
-  for (const container of containers) {
-    if (isPrimary(container)) return null
-    const raw = await run(
+  const others = [...containers].filter(c => !isPrimary(c))
+  const ambiguous = (): Promise<AttachForkNetwork> =>
+    standingAmbiguity(
       exec,
-      [
-        'inspect',
-        '--type',
-        'container',
-        '--format',
-        '{{json .NetworkSettings.Networks}}',
-        container,
-      ],
-      signal,
+      input,
+      others.map(id => ({ what: `DB container ${id}`, ids: [id] })),
     )
-    const parsed = JSON.parse(raw.trim()) as unknown
+  if (others.length < containers.size) return ambiguous()
+  let network: string | null = null
+  for (const container of others) {
+    const argv = ['inspect', '--type', 'container']
+    argv.push('--format', '{{json .NetworkSettings.Networks}}', container)
+    const parsed = JSON.parse((await run(exec, argv, signal)).trim()) as unknown
     const dbNetworks = new Set(Object.keys(isRecord(parsed) ? parsed : {}))
-    const shared = t.networks.filter(n => dbNetworks.has(n))
-    if (shared.length !== 1 || (network !== null && network !== shared[0])) return null
-    network = shared[0]!
+    const [shared, ...several] = t.networks.filter(n => dbNetworks.has(n))
+    if (shared === undefined) return moving(`DB container ${container} shares no network now`)
+    if (several.length > 0 || (network !== null && network !== shared)) return ambiguous()
+    network = shared
   }
-  return network
+  return network === null ? moving('no live DB container') : { kind: 'network', name: network }
 }

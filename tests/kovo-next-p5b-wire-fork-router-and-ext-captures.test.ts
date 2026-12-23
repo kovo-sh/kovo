@@ -64,6 +64,7 @@ import { LAB_PROXY_IMAGE_DEFAULT } from '../src/server/lab-proxy.ts'
 import type { ForkPgResolverPlan } from '../src/server/runtime/lab/lab-fork-pg-bridge.ts'
 import { flagValues, idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import type { PgForkEngineHost } from './helpers/pg-fork-server-engine.ts'
+import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 
 const LIVE_PG = {
   engine: 'postgres',
@@ -401,6 +402,7 @@ async function routerHarness(
     healthTimeoutMs: 3_000,
   }
   const router = new LabForkRouter({
+    s0: new S0Ledger(),
     docker,
     exec: {
       run: async argv => {
@@ -530,15 +532,20 @@ test('LabForkRouter launches an isolated fork behind fork.sock and tears every p
 })
 
 test('LabForkRouter refuses a primary sharing a PostgreSQL socket dir or mount source, before any fork launch', async t => {
-  const shared: (readonly string[])[] = [
-    ['--mount', 'type=volume,source=pg-sockets,target=/var/run/postgresql'],
-    ['--mount', `type=volume,source=${LIVE_PG.container}-data,target=/srv/pgdata,readonly`],
-  ]
-  for (const mountArgs of shared) {
+  // Only the primary's own mount proves a share here: the booted server is no compose service.
+  const shared = [
+    ['live_mount_shared', 'type=volume,source=pg-sockets,target=/var/run/postgresql'],
+    [
+      'fork_mounts_unattested',
+      `type=volume,source=${LIVE_PG.container}-data,target=/srv/pgdata,readonly`,
+    ],
+  ] as const
+  for (const [reason, mount] of shared) {
+    const mountArgs = ['--mount', mount]
     const h = await routerHarness(t, { DATABASE_URL: 'postgres://app:pw@db:5432/appdb' }, mountArgs)
     assert.deepEqual(await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(2_000)), {
       kind: 'unavailable',
-      reason: 'live_mount_shared',
+      reason,
     })
     assert.deepEqual(h.engine.networks, [], 'no fork bridge')
     assert.deepEqual(h.engine.forkApps, [], 'no fork launched')
@@ -650,11 +657,10 @@ test('LabForkRouter still refuses a fork whose bridge can never carry a peer or 
   const check = async (
     label: string,
     h: Awaited<ReturnType<typeof routerHarness>>,
-    reason: 'fork_peers_unreachable' | 'fork_peers_unattested',
   ) => {
     assert.deepEqual(
       await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(2_000)),
-      { kind: 'unavailable', reason },
+      { kind: 'unavailable', reason: 'fork_peers_unattested' },
       label,
     )
     assert.deepEqual(h.engine.networks, [], `${label}: no fork bridge`)
@@ -664,18 +670,14 @@ test('LabForkRouter still refuses a fork whose bridge can never carry a peer or 
   }
   // The live launch names the run sinkhole, but the run's sensors cannot re-arm one for the fork bridge.
   const unarmed = await routerHarness(t, FORK_ENV, [], [], RUN_SINKHOLE)
-  await check('unarmed sinkhole', unarmed, 'fork_peers_unattested')
+  await check('unarmed sinkhole', unarmed)
   const foreign = { ...OURS, 'dev.kovo.run': 'run-x' }
   for (const peer of [
     // Another Kovo run's containers (alias-free or not) are never this run's to bridge, and leave with that run.
     { container: 'kovo-lab-relay-ffff', aliases: [], labels: foreign },
     { container: 'kovo-lab-ext-ffff', aliases: ['kovo-ext'], labels: foreign },
   ])
-    await check(
-      peer.container,
-      await routerHarness(t, FORK_ENV, [], [peer]),
-      'fork_peers_unattested',
-    )
+    await check(peer.container, await routerHarness(t, FORK_ENV, [], [peer]))
   for (const peer of [
     // A front answering a live server name AND another: no clone replaces it, the bridge never carries it.
     { container: 'app-a-pgbouncer-1', aliases: ['db', 'pool'] },
@@ -688,14 +690,10 @@ test('LabForkRouter still refuses a fork whose bridge can never carry a peer or 
     // A live-server tap front is never bridged, even with a bridge role stamped on it.
     { container: 'kovo-lab-dbtap-ffeeddccbb', aliases: ['db', 'pool'], labels: PROXY },
   ])
-    await check(
-      peer.container,
-      await routerHarness(t, FORK_ENV, [], [peer]),
-      'fork_peers_unreachable',
-    )
+    await check(peer.container, await routerHarness(t, FORK_ENV, [], [peer]))
   const uninspectable = { uninspectable: ['app-a-mystery-1'] }
   const mystery = await routerHarness(t, FORK_ENV, [], [], undefined, uninspectable)
-  await check('uninspectable', mystery, 'fork_peers_unattested')
+  await check('uninspectable', mystery)
 })
 
 test('LabRunWireSensors.frontsOf names a started tap only for the DB container it dials', async t => {

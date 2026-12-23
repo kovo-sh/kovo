@@ -145,6 +145,7 @@ export function reconIsolatedAlternativeOf(forkUniverse: ProveForkUniversePort):
   switch (forkUniverse.kind) {
     case 'bound':
       return 'prove_or_fork'
+    case 'no_lab':
     case 'unavailable':
       return 'prove_only'
     default:

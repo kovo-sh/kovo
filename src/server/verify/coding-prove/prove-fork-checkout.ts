@@ -1,15 +1,17 @@
 /**
- * One fork checkout as a typed outcome (`layer: verify`): `forked`, `unforkable` (the lab's own standing answer that this
- * target has no fork) or `failed` (this checkout broke, which proves nothing about the target). Only `unforkable` may
- * put twins or a guarded principal write on the live target; every `failed` checkout fails closed.
+ * One fork checkout as a typed outcome (`layer: verify`): `forked`, `unforkable` (the target's `S_0` attestation says it
+ * can never fork) or `failed` (this checkout broke, which proves nothing about the target). Only a
+ * `PermanentlyUnforkableWitness` may put twins or a guarded principal write on the live target, never the reason a
+ * checkout was refused with; every `failed` checkout fails closed.
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import type { PermanentlyUnforkableWitness } from '../../core/ports/target-forkability.ts'
 import { assertInvariant, InvariantViolationError } from '../../core/fx/assert-invariant.ts'
 import { redact } from '../../redact.ts'
 import { maskDsnUserinfo, maskSqlLiterals } from '../../runtime/lab/log-sanitizer.ts'
 import { disposeExploreFork, forkErrorText } from './prove-explore-fork-warm.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import type { ProveForkRefusal, ProveForkUniverse } from './prove-host-ports.ts'
+import type { ProveForkUniverse } from './prove-host-ports.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RoundState } from './prove-round-state.ts'
 
@@ -19,49 +21,46 @@ export const FORK_COUNTER = 'coding_prove.fork'
 /** One checkout's outcome; a `reason` is already redacted ({@link redactedForkReason}). */
 export type ForkCheckout =
   | { readonly kind: 'forked'; readonly fork: ProveForkUniverse }
-  | { readonly kind: 'unforkable'; readonly reason: string }
+  | {
+      readonly kind: 'unforkable'
+      readonly witness: PermanentlyUnforkableWitness
+      readonly reason: string
+    }
   | { readonly kind: 'failed'; readonly reason: string }
 
 type ForkCheckoutCore = Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin'>
 
-/**
- * What a lab refusal says about the target. `unforkable`: its engine, topology or DB binding has no fork, so every
- * checkout answers the same. `failed`: this checkout met a clone, pool, peer, disposal or listing fault.
- */
-function refusalKindOf(reason: ProveForkRefusal): 'unforkable' | 'failed' {
-  switch (reason) {
-    case 'engine_unforkable':
-    // The run's own binding (a remote target), or a host-native / several-project origin the engine attested at `S_0`.
-    case 'run_has_no_lab':
-    case 'attach_target_unresolvable':
-    case 'no_lab_db':
-    case 'db_connections_ambiguous':
-    case 'db_env_unrewritable':
-    case 'live_mount_shared':
-    case 'sqlite_tmpfs_unshareable':
-    case 'sqlite_root_owned':
-    case 'attach_network_ambiguous':
-    // An ordinary multi-service stack: its compose siblings are the target's own topology.
-    case 'fork_peers_unreachable':
-      return 'unforkable'
-    // The engine did not answer, or the stack is moving (a patch swap, a recreated primary, a one-off container).
-    case 'fork_engine_locality_unattested':
-    case 'fork_mounts_unattested':
-    case 'fork_primary_drifted':
-    case 'template_retargeting':
-    // A peer the engine did not attest, or a peer set that changed under the fork: the next checkout may differ.
-    case 'fork_peers_unattested':
-    case 'fork_volume_clone_failed':
-    case 'pool_exhausted':
-    case 'run_disposed':
-    case 'disposed':
-    case 'not_started':
-    case 'db_discovery_incomplete':
-    case 'db_sibling_discovery_gap':
-      return 'failed'
+/** The attestation that the run's target can never fork, or null: an unattested universe or an unsettled reading is none. */
+async function unforkableWitnessOf(
+  universe: ProveHostCore['forkUniverse'],
+  signal: AbortSignal,
+): Promise<PermanentlyUnforkableWitness | null> {
+  switch (universe.kind) {
+    case 'unavailable':
+      return null
+    case 'bound':
+    case 'no_lab': {
+      const source = universe.kind === 'bound' ? universe.port : universe
+      const reading = await source.forkability(signal)
+      return reading.kind === 'attested' && reading.value.kind === 'permanently_unforkable'
+        ? reading.value
+        : null
+    }
     default:
-      return assertNever(reason, 'ProveForkRefusal')
+      return assertNever(universe, 'ProveForkUniversePort')
   }
+}
+
+/** A checkout nothing was forked for: `unforkable` on the target's own attestation alone, else `failed`. */
+async function refusedCheckout(
+  universe: ProveHostCore['forkUniverse'],
+  reason: string,
+  signal: AbortSignal,
+): Promise<ForkCheckout> {
+  const witness = await unforkableWitnessOf(universe, signal)
+  return witness === null
+    ? { kind: 'failed', reason }
+    : { kind: 'unforkable', witness, reason }
 }
 
 /**
@@ -89,8 +88,9 @@ export const hasServedFork = (core: Pick<ProveHostCore, 'forkUniverse'>): boolea
   forkedUniverses.has(core.forkUniverse)
 
 /**
- * Whether the run's target can fork: it already did, or a trial checkout (disposed at once) serves one. Only the lab's
- * own `unforkable` answer says no; a failed or aborted checkout counts as forkable, so a live write it guards fails closed.
+ * Whether the run's target can fork: it already did, or a trial checkout (disposed at once) serves one. Only the
+ * target's own attestation says no; a failed or aborted checkout counts as forkable, so a live write it guards fails
+ * closed.
  */
 export async function targetIsForkable(
   core: ForkCheckoutCore,
@@ -122,13 +122,13 @@ export async function checkoutFork(
   state: Pick<RoundState, 'signal' | 'clock'>,
 ): Promise<ForkCheckout> {
   const universe = core.forkUniverse
-  if (universe.kind === 'unavailable') return { kind: 'unforkable', reason: universe.reason }
   const signal = effectiveRoundSignal(state.signal)
   const release = state.clock.holdForForkWait()
   try {
+    if (universe.kind !== 'bound') return await refusedCheckout(universe, universe.reason, signal)
     const outcome = await universe.port.fork(signal)
     if (outcome.kind !== 'forked')
-      return { kind: refusalKindOf(outcome.reason), reason: redactedForkReason(outcome.reason) }
+      return await refusedCheckout(universe, redactedForkReason(outcome.reason), signal)
     const { fork } = outcome
     const isolated = new URL(fork.origin).origin !== new URL(core.targetOrigin).origin
     if (!isolated) await fork.dispose()

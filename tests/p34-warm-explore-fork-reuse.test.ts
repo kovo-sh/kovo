@@ -28,6 +28,7 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-h
 import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { createShellExecRunner } from '../worker/shell-exec.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 
 const ORIGIN = 'http://127.0.0.1:4021'
 const PERSONAS = attestedPersonas([
@@ -59,6 +60,7 @@ function lab(t: TestContext) {
   const forkUniverse: ProveForkUniversePort = {
     kind: 'bound',
     port: {
+      forkability: forkableAtS0,
       fork: async () => {
         const forkId = `kovo_fork_${String(forks.checkedOut.length + 1).padStart(16, '0')}`
         forks.checkedOut.push(forkId)

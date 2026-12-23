@@ -13,13 +13,14 @@ import type { RunForkSource } from '../engine/live-bootstrap.ts'
 import type { LabRunner } from '../lab-runner.ts'
 import type { LabRunAttachScope } from '../runtime/lab/lab-attach-fork.ts'
 import type { LabForkPort } from '../runtime/lab/lab-fork-router.ts'
+import { noLabForkPort } from '../runtime/lab/lab-no-lab-fork-port.ts'
 import type { ProveForkUniversePort } from '../verify/coding-prove/prove-host-ports.ts'
 import type { RunSession, TurnSource } from './run-session.ts'
 
 /** The run's fork universe as the session holds it: the prove-host port plus the lab router's `forkability` and standby `prewarm`. */
 type RunForkUniverse =
   | { readonly kind: 'bound'; readonly port: LabForkPort }
-  | Extract<ProveForkUniversePort, { readonly kind: 'unavailable' }>
+  | Exclude<ProveForkUniversePort, { readonly kind: 'bound' }>
 
 /** The run's fork source: its embedder's port, else this process's LabRunner (`null`: none, so nothing forks). */
 export function runForkSourceOf(
@@ -36,13 +37,20 @@ export function runForkSourceOf(
   }
 }
 
-/** P5C: a live run's lab fork universe (`LabRunner.forkPortFor`, or the embedder's port), else `unavailable`: `kovo.fork` then fails closed. */
+/**
+ * P5C: a live run's lab fork universe (`LabRunner.forkPortFor`, or the embedder's port). Without a source `kovo.fork`
+ * fails closed: `no_lab` for a remote target, `unavailable` for a loopback one, which some lab may well hold.
+ */
 export function runForkUniverseBinding(
   source: Pick<LabRunner, 'forkPortFor'> | null,
   runId: string,
   scope: LabRunAttachScope,
 ): RunForkUniverse {
-  if (source === null) return { kind: 'unavailable', reason: 'run_no_lab_runner' }
+  if (source === null) {
+    const reason = 'run_no_lab_runner'
+    if (scope.kind !== 'no_lab') return { kind: 'unavailable', reason }
+    return { kind: 'no_lab', reason, forkability: noLabForkPort().forkability }
+  }
   return { kind: 'bound', port: source.forkPortFor(runId, scope) }
 }
 
