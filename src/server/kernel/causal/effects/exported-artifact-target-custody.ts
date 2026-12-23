@@ -1,17 +1,27 @@
 /**
  * KU-4 `exported_artifact_read` target custody (`layer: kernel` k2; pure, sync, zero-I/O, zero-LLM, zero-regex,
- * zero-wordlist): the effect's anti-capability-URL entropy law (module doc 5 of `./exported-artifact-read-effect.ts`)
- * and its capability-free request-plane law (module doc 6), judged on the round's ONE sealed fact projection.
+ * zero-wordlist): the effect's wire predicates over the artifact's target (module docs 3-6 of
+ * `./exported-artifact-read-effect.ts`): the export's (or queued job's) minting of it, attachment semantics, source
+ * invariance, the anti-capability-URL entropy law, the C1 grant window, and the capability-free request-plane law,
+ * judged on the round's ONE sealed fact projection.
  */
+import { boundedCanonicalEqual } from '../../support/bounded-json-walk.ts'
 import { requestPathSegments } from '../../support/object-address.ts'
 import {
   credentialHeaderEntries,
+  exchangeAuthHeaderPredicate,
   isVolatileTransportHeader,
 } from '../../support/request-credentials.ts'
 import type { CustodyArm, FactEvidenceProjection } from '../../support/typed-outcome.ts'
+import {
+  assessTenantBoundaryRelation,
+  type BoundaryActor,
+  type TenantBoundaryClaim,
+  type TenantHierarchyAttestation,
+} from '../../support/tenant-boundary-relation.ts'
 import { isValidBaselineObjectId } from '../../support/value-provenance.ts'
 import { decodeComponentOrNull } from '../../wire-leaves.ts'
-import { requestCarries, responseShows } from './read-disclosure-effect.ts'
+import { documentOf, requestCarries, responseShows } from './read-disclosure-effect.ts'
 
 /**
  * Soundness floor of the `sub_capability` arm: `6` base64url characters already hold `36` bits, so a target whose
@@ -19,10 +29,16 @@ import { requestCarries, responseShows } from './read-disclosure-effect.ts'
  */
 const CAPABILITY_FLOOR_CHARS = 6
 
-/** How the probe's target is shown to need no capability (module doc, 5). */
+/**
+ * How the probe's target is shown to need no capability (module doc, 5): `anon_index` is a credential-free listing,
+ * `probe_index` one sent by the probe's own principal, and `auth_gated_resource_id` (an `outsider_tenant` probe only)
+ * a query-free REST path whose credential-free replay the wire auth guard refuses.
+ */
 export type ArtifactTargetCustody =
   | { readonly kind: 'sub_capability' }
   | { readonly kind: 'anon_index'; readonly index: string }
+  | { readonly kind: 'probe_index'; readonly index: string }
+  | { readonly kind: 'auth_gated_resource_id' }
 
 /** The whole raw response text (`null`: unobserved, so it never shows anything positively). */
 export function bodyText(p: FactEvidenceProjection, arm: CustodyArm): string | null {
@@ -32,6 +48,102 @@ export function bodyText(p: FactEvidenceProjection, arm: CustodyArm): string | n
 
 const asciiAlnum = (c: number): boolean =>
   (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+/** Every wire value of one response header (`null`: the plane is unobserved). */
+export function responseHeaders(
+  p: FactEvidenceProjection,
+  arm: CustodyArm,
+  name: string,
+): string[] | null {
+  const got = p.view.wireHeaders(arm.ref, 'response', name)
+  return 'kind' in got ? null : got.map(v => p.view.read(v))
+}
+
+/** Module doc, 4: an attachment, or a non-HTML media type (ONE `Content-Type`; none fails closed). */
+export function attachmentOrFile(p: FactEvidenceProjection, probe: CustodyArm): boolean {
+  const dispositions = responseHeaders(p, probe, 'content-disposition')
+  const types = responseHeaders(p, probe, 'content-type')
+  if (dispositions === null || types === null) return false
+  const dispositionType = (v: string) => v.split(';')[0]!.trim().toLowerCase()
+  if (dispositions.length === 1 && dispositionType(dispositions[0]!) === 'attachment') return true
+  if (types.length !== 1) return false
+  const media = types[0]!.split(';')[0]!.trim().toLowerCase()
+  return media !== '' && media !== 'text/html' && media !== 'application/xhtml+xml'
+}
+
+/** Module doc, 3: the export's response names the probe's final segment that nothing the owner sent or saw before did. */
+export function exportMintsTarget(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  trigger: CustodyArm,
+  prior: readonly CustodyArm[],
+): boolean {
+  const raw = probe.fact.pathAndQuery
+    .split('?')[0]!
+    .split('#')[0]!
+    .split('/')
+    .filter(s => s !== '')
+  const last = raw.at(-1)
+  const decoded = last === undefined ? null : decodeComponentOrNull(last)
+  if (last === undefined || decoded === null) return false
+  const names = [...new Set([last, decoded])]
+  const planes = [
+    ...(responseHeaders(p, trigger, 'location') ?? []),
+    ...(responseHeaders(p, trigger, 'content-disposition') ?? []),
+    bodyText(p, trigger) ?? '',
+  ]
+  if (!planes.some(text => names.some(n => text.includes(n)))) return false
+  if (names.some(n => requestCarries(p, trigger, n) !== false)) return false
+  return prior.every(arm => names.every(n => !responseShows(p, arm, n)))
+}
+
+/** The owner's re-read serves the identical document (canonical JSON, else byte-identical text). */
+export function sourceInvariant(p: FactEvidenceProjection, a: CustodyArm, b: CustodyArm): boolean {
+  const [da, db] = [documentOf(p, a), documentOf(p, b)]
+  if (da.kind === 'json' && db.kind === 'json') return boundedCanonicalEqual(da.root, db.root)
+  const [ta, tb] = [bodyText(p, a), bodyText(p, b)]
+  return ta !== null && ta === tb
+}
+
+/** The exported-artifact claim never asserts a same-tenant peer: only a `cross_tenant` pair is admitted. */
+const NO_PEER_CLAIM: TenantBoundaryClaim = Object.freeze({ sameTenantPeer: 'not_claimed' })
+/** The host-attested actor of one arm (persona, tenant and role custody). */
+const actorOf = (arm: CustodyArm): BoundaryActor => ({
+  actorPersona: arm.fact.actorPersona,
+  actorTenant: arm.fact.tenant,
+  actorRole: arm.fact.role,
+})
+/** `writer` stands on the far side of a `cross_tenant` boundary from `party` (never platform scope or an ancestor). */
+export const crossTenant = (
+  party: CustodyArm,
+  writer: CustodyArm,
+  hierarchy: TenantHierarchyAttestation,
+): boolean =>
+  assessTenantBoundaryRelation(actorOf(party), actorOf(writer), NO_PEER_CLAIM, hierarchy).kind ===
+  'cross_tenant'
+
+/**
+ * Module doc, 5 (C1): a host-declared other write intrudes unless it is sealed strictly after the probe, or strictly
+ * before the plant by a writer `cross_tenant` to the owner and to every `prober` (the ROUND `quiet` leaf already
+ * placed each one outside `[plant, probe]`). An unsealed member intrudes (fail closed).
+ */
+export function grantWindowIntruded(
+  p: FactEvidenceProjection,
+  plant: CustodyArm,
+  probe: CustodyArm,
+  probers: readonly CustodyArm[],
+  writes: readonly string[],
+  hierarchy: TenantHierarchyAttestation,
+): boolean {
+  return writes.some(id => {
+    const f = p.facts.find(x => x.exchangeId === id)
+    const w = f === undefined ? null : p.arm(f)
+    if (w === null) return true
+    if (p.view.order(probe.ref, w.ref) === 'before') return false
+    if (p.view.order(w.ref, plant.ref) !== 'before') return true
+    return ![plant, ...probers].every(party => crossTenant(party, w, hierarchy))
+  })
+}
+
 /** Maximal ASCII-alphanumeric runs; every non-ASCII code unit is its own run (never a separator). */
 function runsOf(token: string): string[] {
   const out: string[] = []
@@ -112,14 +224,19 @@ interface SentRuns {
   readonly chosen: ReadonlySet<string>
 }
 
-/** Module doc, 6: the request's header runs (`null`: a body, or an unreadable plane, fails closed). */
+/**
+ * Module doc, 6: the request's header runs (`null`: a body, or an unreadable plane, fails closed). The sender's own
+ * principal credential (an `outsider_tenant` probe's host-custodied session) is its identity, never a handed-out run.
+ */
 function sentRuns(p: FactEvidenceProjection, arm: CustodyArm): SentRuns | null {
   const body = p.view.rawBodyText(arm.ref, 'request')
   const bodyless = 'kind' in body ? body.suffix === 'envelope_absent' : p.view.read(body) === ''
   if (!bodyless) return null
   const all: string[] = []
   const chosen = new Set<string>()
+  const credential = exchangeAuthHeaderPredicate(arm.fact)
   for (const name of Object.keys(arm.fact.requestHeaders)) {
+    if (credential(name)) continue
     const got = p.view.wireHeaders(arm.ref, 'request', name)
     if ('kind' in got) return null
     for (const wire of got) {
@@ -186,4 +303,44 @@ export function sendsHandedOutCapability(
     if (handedVerbatim) handed += run.length
   }
   return handed >= CAPABILITY_FLOOR_CHARS
+}
+
+/**
+ * Module doc, 6 (C2): `sender` carries a request header the caller chose: neither a host-volatile transport / trace
+ * header nor its own principal credential. A short chosen value (`X-User-Id: 7`) may be the app's identity selector, so
+ * the download is never credited as credential-free (or as the outsider's own session) whatever its length.
+ */
+export function sendsChosenHeader(sender: CustodyArm): boolean {
+  const credentials = new Set(
+    credentialHeaderEntries(sender.fact).map(([h]) => h.trim().toLowerCase()),
+  )
+  return Object.keys(sender.fact.requestHeaders).some(name => {
+    const lower = name.trim().toLowerCase()
+    return !credentials.has(lower) && !isVolatileTransportHeader(lower)
+  })
+}
+
+/**
+ * Module doc, 3 (`async_poll`): the export's response names an id-like run of the job poll's target (a path segment, a
+ * query key or value, or a run of one) that the export's request never sent and no `prior` owner response showed.
+ */
+export function exportBindsJob(
+  p: FactEvidenceProjection,
+  trigger: CustodyArm,
+  job: CustodyArm,
+  prior: readonly CustodyArm[],
+): boolean {
+  const tokens = targetTokens(p, job)
+  const headerValues = planeHeaderValues(p, trigger, 'response')
+  const body = bodyText(p, trigger)
+  if (tokens === null || headerValues === null || body === null) return false
+  const ids = new Set(
+    tokens.flatMap(t => [t, ...runsOf(t)]).filter(t => isValidBaselineObjectId(t)),
+  )
+  return [...ids].some(
+    id =>
+      [...headerValues, body].some(text => spells(text, id) === true) &&
+      requestCarries(p, trigger, id) === false &&
+      prior.every(arm => !responseShows(p, arm, id)),
+  )
 }

@@ -483,7 +483,9 @@ describe('KU-4 exported_artifact_read: capability-free request planes (R3-05 P0 
     rejects(r, 'anon_index_sends_capability')
   })
 
-  it('still confirms a probe whose headers carry only its own origin / target or values nobody handed out', () => {
+  it('a probe carrying any chosen header (own origin / target, or a public value) is never credited (C2)', () => {
+    // C2 (S1-C): a chosen header may be the app's identity selector whatever it spells, so only host-volatile
+    // transport / trace headers ride a credential-free download (`tests/kernel-exported-artifact-async.test.ts`).
     const r = settleCausalProofRequest(
       request({
         probe: {
@@ -496,11 +498,11 @@ describe('KU-4 exported_artifact_read: capability-free request planes (R3-05 P0 
         },
       }),
     )
-    assert.equal(r.ok, true, reason(r))
+    rejects(r, 'probe_sends_chosen_header')
     const publicHint = settleCausalProofRequest(
       request({ probe: { requestHeaders: { 'x-hint': 'refused' } } }),
     )
-    assert.equal(publicHint.ok, true, reason(publicHint))
+    rejects(publicHint, 'probe_sends_chosen_header')
   })
 })
 

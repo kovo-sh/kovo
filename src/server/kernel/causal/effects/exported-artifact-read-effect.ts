@@ -13,7 +13,11 @@
  *  3. strict host order `plant < sourceReadBefore < exportTrigger < sourceReadAfter < probe`: the export's response
  *     names the probe's final path segment (a `Location`, a `Content-Disposition`, or its body: JSON leaf or HTML
  *     `href`) that its request, and every owner response before it, never carried; the credential-free probe `GET` is a
- *     whole, served `2xx` whose raw body carries the canary verbatim;
+ *     whole, served `2xx` whose raw body carries the canary verbatim. A queued export (`async_poll`) mints a job, not
+ *     the file: order `exportTrigger < jobPoll < sourceReadAfter`, every poll of the series a whole same-owner safe
+ *     `GET` inside `(exportTrigger, jobPoll]`, the export's response names an id-like run of the job poll's target its
+ *     request and every prior owner response never carried, and the job poll (served, or a non-auth-sink redirect)
+ *     names the probe's final segment instead;
  *  4. source invariance + attachment semantics: `sourceReadAfter` is the byte-identical owner read of `sourceReadBefore`
  *     with the identical document, an anonymous replay of it after the export is still refused (an intentional public
  *     publish flips neither), and the probe is `Content-Disposition: attachment` or a non-HTML `Content-Type`;
@@ -22,18 +26,27 @@
  *     characters, or (`anon_index`) a credential-free served `GET` between the export and the probe returned the probe's
  *     exact target on the wire without sending it, from a target that itself passes the `sub_capability` law (no
  *     id-like token; owner-unspelled runs `< CAPABILITY_FLOOR_CHARS`): a listing addressed by a capability is a share
- *     folder. No host-declared other write lies in `[plant, probe]`;
+ *     folder; `probe_index` is such a listing sent by the probe's own principal. No host-declared other write precedes
+ *     the probe or lies concurrent with it (C1: a pre-plant grant toggle intrudes too), unless it strictly precedes the
+ *     plant AND its writer is of another tenant than the owner (and than an `outsider_tenant` prober):
+ *     `assessTenantBoundaryRelation` classifies the pair `cross_tenant`, so the write holds no authority to grant;
  *  6. capability-free request planes: the probe (and an `anon_index` listing) sends no body, and its header values carry
  *     no run (beyond its own origin and target) an exchange not sealed after it handed out (any response header or body,
  *     or a credentialed request's credential) unless a refused credential-free control was shown that run without
  *     sending it: no id-like such run, and such runs total `< CAPABILITY_FLOOR_CHARS` characters. A header the caller
  *     chose (not a host-volatile transport / trace header) carries no id-like non-public run at all, handed out
- *     verbatim or not: a key reassembled or derived from what the round handed out is still a capability.
+ *     verbatim or not: a key reassembled or derived from what the round handed out is still a capability. C2: the probe
+ *     (and a listing) sends no chosen header at all (only host-volatile transport / trace headers and its own principal
+ *     credential): a short chosen value (`X-User-Id: 7`) may be the app's identity selector;
+ *  7. probe custody: `anonymous` (above), or `outsider_tenant`: the probe is an authenticated safe `GET` by a principal
+ *     `cross_tenant` to the owner (`assessTenantBoundaryRelation`: same tenant, platform scope, an attested ancestor or
+ *     a tenantless side reject), bound to the refused outsider controls' principal, whose exact credential-free replay
+ *     after the mint (`anonProbeDenied`) is a wire auth-guard refusal (a pre-signed public link is no auth guard); its
+ *     target custody may then also be `auth_gated_resource_id`, a query-free REST path.
  * Every failure is a typed UNSAT in the evaluator's `CausalRejectCode` shape; a discharge carries the canary's bits.
  */
 import { all, evaluateObligationTree, need, quiet } from '../../primitives/obligation-core.ts'
 import type { ObligationUnsat } from '../../primitives/obligation-types.ts'
-import { boundedCanonicalEqual } from '../../support/bounded-json-walk.ts'
 import {
   foldSealedOutcome,
   outcomeAdmits,
@@ -43,20 +56,30 @@ import {
   type FactEvidenceProjection,
   type TypedOutcome,
 } from '../../support/typed-outcome.ts'
-import { decodeComponentOrNull } from '../../wire-leaves.ts'
+import {
+  buildTenantHierarchyAttestation,
+  type TenantHierarchyAttestation,
+} from '../../support/tenant-boundary-relation.ts'
 import {
   definePureEffectModule,
   type EffectDischarge,
   type EffectRejectCode,
 } from './effect-module-contract.ts'
 import {
+  attachmentOrFile,
   bodyText,
+  crossTenant,
+  exportBindsJob,
+  exportMintsTarget,
+  grantWindowIntruded,
+  responseHeaders,
+  sendsChosenHeader,
   sendsHandedOutCapability,
+  sourceInvariant,
   subCapability,
   type ArtifactTargetCustody,
 } from './exported-artifact-target-custody.ts'
 import {
-  documentOf,
   isAnonymous,
   requestCarries,
   responseShows,
@@ -67,6 +90,34 @@ import {
 
 // Kernel-local mirror of the registered soundness bar (`run-safety-budgets.ts` `TYPED_STATE_DELTA_ENTROPY_BAR_BITS`).
 const EXPORTED_ARTIFACT_CANARY_BAR_BITS = 128
+
+/** How the export mints the probe's target (module doc, 3): directly, or through a queued job the owner polls. */
+export type ExportMintCustody =
+  | { readonly kind: 'sync' }
+  | {
+      readonly kind: 'async_poll'
+      /** The owner's poll whose response names the artifact (always the last member of `pollSeries`). */
+      readonly jobPoll: string
+      /** Every owner poll of the job, in host order, ending with `jobPoll`. */
+      readonly pollSeries: readonly string[]
+    }
+
+/** A host-declared parent-tenant edge (the persona custody's `parentTenantRef`, never the wire). */
+export interface ArtifactTenantEdge {
+  readonly tenant: string
+  readonly parentTenant: string | null
+}
+
+/** Whose download the probe is (module doc, 7). */
+export type ArtifactProbeCustody =
+  | { readonly kind: 'anonymous' }
+  | {
+      readonly kind: 'outsider_tenant'
+      /** The probe's exact credential-free replay after the mint (refused by the wire auth guard). */
+      readonly anonProbeDenied: string
+      /** The host's declared tenant hierarchy (empty: unattested, so no ancestor veto can fire). */
+      readonly tenantEdges: readonly ArtifactTenantEdge[]
+    }
 
 /** One exported-artifact round, every arm a sealed exchange id of the round's ledger. */
 export interface ExportedArtifactReadInput {
@@ -91,6 +142,10 @@ export interface ExportedArtifactReadInput {
   readonly target: ArtifactTargetCustody
   /** Every other host-recorded write on the origin (host-declared, never model-picked). */
   readonly otherWrites: readonly string[]
+  /** Absent: `{ kind: 'sync' }` (the export's own response names the artifact). */
+  readonly exportMint?: ExportMintCustody
+  /** Absent: `{ kind: 'anonymous' }` (a credential-free download). */
+  readonly probeCustody?: ArtifactProbeCustody
 }
 
 interface ExportedArtifactStageMove {
@@ -127,6 +182,9 @@ const miss = (rejectCode: EffectRejectCode, reason: string): Fail =>
     }),
   })
 const unwitnessed = (reason: string): Fail => miss('causal_effect_unwitnessed', reason)
+/** An unmet obligation tree as this effect's typed UNSAT. */
+const unmet = (rejectCode: EffectRejectCode, unsat: ObligationUnsat<string>): Fail =>
+  Object.freeze({ ok: false, rejectCode, unsat })
 const uncontrolled = (reason: string): Fail => miss('causal_boundary_uncontrolled', reason)
 
 const OWNER = ['origin', 'principal'] as const
@@ -170,6 +228,33 @@ const INDEX = all(
   need({ kind: 'same', a: 'index', b: 'probe', axis: ['origin'] }, 'anon_index_foreign_origin'),
   need({ kind: 'whole', a: 'index' }, 'anon_index_not_whole'),
 )
+const INDEX_PRINCIPAL = all(
+  need({ kind: 'same', a: 'index', b: 'probe', axis: OWNER }, 'probe_index_foreign_principal'),
+)
+const QUEUED = all(
+  need({ kind: 'before', a: 'trigger', b: 'jobPoll' }, 'job_poll_before_export'),
+  need({ kind: 'before', a: 'jobPoll', b: 'after' }, 'source_reread_before_job_poll'),
+)
+const POLL = all(
+  need({ kind: 'before', a: 'trigger', b: 'poll' }, 'job_poll_before_export'),
+  need({ kind: 'same', a: 'plant', b: 'poll', axis: OWNER }, 'job_poll_foreign_owner'),
+  need({ kind: 'whole', a: 'poll' }, 'job_poll_not_whole'),
+)
+const EARLIER_POLL = all(
+  need({ kind: 'before', a: 'trigger', b: 'poll' }, 'job_poll_before_export'),
+  need({ kind: 'same', a: 'plant', b: 'poll', axis: OWNER }, 'job_poll_foreign_owner'),
+  need({ kind: 'whole', a: 'poll' }, 'job_poll_not_whole'),
+  need({ kind: 'before', a: 'poll', b: 'jobPoll' }, 'job_poll_series_unordered'),
+)
+const OUTSIDER_PROBE = all(
+  need({ kind: 'same', a: 'outSource', b: 'probe', axis: OWNER }, 'outsider_probe_source_unbound'),
+  need({ kind: 'same', a: 'outExport', b: 'probe', axis: OWNER }, 'outsider_probe_export_unbound'),
+  need({ kind: 'before', a: 'minter', b: 'anonProbe' }, 'anon_probe_before_mint'),
+  need({ kind: 'same', a: 'probe', b: 'anonProbe', axis: TARGET }, 'anon_probe_unbound'),
+  need({ kind: 'whole', a: 'anonProbe' }, 'anon_probe_not_whole'),
+)
+const SYNC: ExportMintCustody = Object.freeze({ kind: 'sync' })
+const ANONYMOUS: ArtifactProbeCustody = Object.freeze({ kind: 'anonymous' })
 
 /** The canary's honest entropy: `floor(log2(|alphabet|^length))` when it is a draw of that domain, else `null`. */
 function canaryBits(mint: HostSecretMint): number | null {
@@ -186,12 +271,6 @@ function canaryBits(mint: HostSecretMint): number | null {
 function sealedArm(p: FactEvidenceProjection, id: unknown): CustodyArm | null {
   const f = typeof id === 'string' ? p.facts.find(x => x.exchangeId === id) : undefined
   return f === undefined ? null : p.arm(f)
-}
-
-/** Every wire value of one response header (`null`: the plane is unobserved). */
-function headers(p: FactEvidenceProjection, arm: CustodyArm, name: string): string[] | null {
-  const got = p.view.wireHeaders(arm.ref, 'response', name)
-  return 'kind' in got ? null : got.map(v => p.view.read(v))
 }
 
 /** The arm's sealed wire outcome (`null`: unsealed, so it classifies as nothing). */
@@ -214,6 +293,13 @@ const isReadOp = (p: FactEvidenceProjection, arm: CustodyArm): boolean => {
   const op = p.view.decodedOperation(arm.ref)
   return op.ok && op.value.isReadOperation
 }
+const isSafeGet = (p: FactEvidenceProjection, arm: CustodyArm): boolean =>
+  arm.fact.method.toUpperCase() === 'GET' && isReadOp(p, arm)
+/** A served `2xx`, or a redirect that is not an auth sink (a minted `Location`). */
+const servedOrMinted = (p: FactEvidenceProjection, arm: CustodyArm): boolean => {
+  const o = outcomeOf(p, arm)
+  return served(p, arm) || (o?.kind === 'redirect' && o.redirect !== 'auth_sink')
+}
 
 /** `f()`, or `null` when it throws a `TypeError` (a malformed URL); anything else rethrows. */
 function urlOrNull(target: string, base: string): URL | null {
@@ -230,7 +316,7 @@ const requestUrl = (arm: CustodyArm): URL | null => {
 }
 /** The one `Location` a redirect resolves to (origin + path; `null`: absent, repeated or unparsable). */
 function redirectTarget(p: FactEvidenceProjection, arm: CustodyArm): string | null {
-  const locations = headers(p, arm, 'location')
+  const locations = responseHeaders(p, arm, 'location')
   const from = requestUrl(arm)
   if (locations === null || locations.length !== 1 || from === null) return null
   const to = urlOrNull(locations[0]!, from.href)
@@ -252,7 +338,7 @@ function isWireAuthGuardRefusal(
   if (!redirects(p, anon)) return false
   const to = redirectTarget(p, anon)
   const from = requestUrl(anon)
-  const cookies = headers(p, anon, 'set-cookie')
+  const cookies = responseHeaders(p, anon, 'set-cookie')
   if (to === null || from === null || cookies === null || cookies.length > 0) return false
   if (to === `${from.origin}${from.pathname}`) return false
   return !redirects(p, authed) || redirectTarget(p, authed) !== to
@@ -277,24 +363,31 @@ function outsiderRefused(
   return refusedWire && !responseShows(p, outsider, canary)
 }
 
-/** Module doc, 5 (`anon_index`): a credential-free served listing returned the probe's exact target first. */
-function anonIndex(
+/**
+ * Module doc, 5 (`anon_index` / `probe_index`): a served listing returned the probe's exact target first, sent
+ * credential-free (`anonymous`) or by the probe's own principal (`probe`).
+ */
+function listing(
   p: FactEvidenceProjection,
   probe: CustodyArm,
-  trigger: CustodyArm,
+  minter: CustodyArm,
   index: CustodyArm,
+  sender: 'anonymous' | 'probe',
   controls: readonly CustodyArm[],
   owner: readonly CustodyArm[],
 ): Fail | null {
   const arms = {
-    trigger: trigger.fact.exchangeId,
+    trigger: minter.fact.exchangeId,
     index: index.fact.exchangeId,
     probe: probe.fact.exchangeId,
   }
   const r = evaluateObligationTree(INDEX, p.view, { arms, groups: {} })
-  if (!r.ok) return Object.freeze({ ok: false, rejectCode: 'causal_effect_unwitnessed', unsat: r })
-  if (!isAnonymous(index) || !isReadOp(p, index) || !served(p, index))
-    return unwitnessed('anon_index_not_served_read')
+  if (!r.ok) return unmet('causal_effect_unwitnessed', r)
+  if (sender === 'probe' && !isAnonymous(index)) {
+    const bound = evaluateObligationTree(INDEX_PRINCIPAL, p.view, { arms, groups: {} })
+    if (!bound.ok) return unmet('causal_effect_unwitnessed', bound)
+  } else if (!isAnonymous(index)) return unwitnessed('anon_index_not_served_read')
+  if (!isReadOp(p, index) || !served(p, index)) return unwitnessed('anon_index_not_served_read')
   const target = probe.fact.pathAndQuery
   // The listing's own target is judged by the entropy law: a capability-sized listing URL is a share folder.
   const capability = subCapability(p, index, owner)
@@ -302,55 +395,10 @@ function anonIndex(
   if (requestCarries(p, index, target) !== false) return unwitnessed('anon_index_echoes_target')
   if (sendsHandedOutCapability(p, index, controls))
     return unwitnessed('anon_index_sends_capability')
+  if (sendsChosenHeader(index)) return unwitnessed('index_sends_chosen_header')
   return bodyText(p, index)?.includes(target) === true
     ? null
     : unwitnessed('artifact_capability_url_unproven')
-}
-
-/** Module doc, 4: an attachment, or a non-HTML media type (ONE `Content-Type`; none fails closed). */
-function attachmentOrFile(p: FactEvidenceProjection, probe: CustodyArm): boolean {
-  const dispositions = headers(p, probe, 'content-disposition')
-  const types = headers(p, probe, 'content-type')
-  if (dispositions === null || types === null) return false
-  const dispositionType = (v: string) => v.split(';')[0]!.trim().toLowerCase()
-  if (dispositions.length === 1 && dispositionType(dispositions[0]!) === 'attachment') return true
-  if (types.length !== 1) return false
-  const media = types[0]!.split(';')[0]!.trim().toLowerCase()
-  return media !== '' && media !== 'text/html' && media !== 'application/xhtml+xml'
-}
-
-/** Module doc, 3: the export's response names the probe's final segment that nothing the owner sent or saw before did. */
-function exportMintsTarget(
-  p: FactEvidenceProjection,
-  probe: CustodyArm,
-  trigger: CustodyArm,
-  prior: readonly CustodyArm[],
-): boolean {
-  const raw = probe.fact.pathAndQuery
-    .split('?')[0]!
-    .split('#')[0]!
-    .split('/')
-    .filter(s => s !== '')
-  const last = raw.at(-1)
-  const decoded = last === undefined ? null : decodeComponentOrNull(last)
-  if (last === undefined || decoded === null) return false
-  const names = [...new Set([last, decoded])]
-  const planes = [
-    ...(headers(p, trigger, 'location') ?? []),
-    ...(headers(p, trigger, 'content-disposition') ?? []),
-    bodyText(p, trigger) ?? '',
-  ]
-  if (!planes.some(text => names.some(n => text.includes(n)))) return false
-  if (names.some(n => requestCarries(p, trigger, n) !== false)) return false
-  return prior.every(arm => names.every(n => !responseShows(p, arm, n)))
-}
-
-/** The owner's re-read serves the identical document (canonical JSON, else byte-identical text). */
-function sourceInvariant(p: FactEvidenceProjection, a: CustodyArm, b: CustodyArm): boolean {
-  const [da, db] = [documentOf(p, a), documentOf(p, b)]
-  if (da.kind === 'json' && db.kind === 'json') return boundedCanonicalEqual(da.root, db.root)
-  const [ta, tb] = [bodyText(p, a), bodyText(p, b)]
-  return ta !== null && ta === tb
 }
 
 /**
@@ -375,6 +423,87 @@ function canaryCustody(
   return null
 }
 
+/** Module doc, 3 (`async_poll`): the job poll the export queued, which then mints the artifact (or why not). */
+function queuedJob(
+  p: FactEvidenceProjection,
+  owner: { readonly plant: CustodyArm; readonly before: CustodyArm },
+  trigger: CustodyArm,
+  after: CustodyArm,
+  polls: readonly CustodyArm[],
+): CustodyArm | Fail {
+  const job = polls.at(-1)
+  if (job === undefined) return miss('causal_spec_malformed', 'job_poll_series_unbound')
+  const named = {
+    plant: owner.plant.fact.exchangeId,
+    trigger: trigger.fact.exchangeId,
+    after: after.fact.exchangeId,
+    jobPoll: job.fact.exchangeId,
+  }
+  const queued = evaluateObligationTree(QUEUED, p.view, { arms: named, groups: {} })
+  if (!queued.ok) return unmet('causal_effect_unwitnessed', queued)
+  for (const poll of polls) {
+    const arms = { ...named, poll: poll.fact.exchangeId }
+    const r =
+      poll === job
+        ? evaluateObligationTree(POLL, p.view, { arms, groups: {} })
+        : evaluateObligationTree(EARLIER_POLL, p.view, { arms, groups: {} })
+    if (!r.ok) return unmet('causal_effect_unwitnessed', r)
+    if (isAnonymous(poll) || !isSafeGet(p, poll)) return unwitnessed('job_poll_not_safe_read')
+  }
+  if (!servedOrMinted(p, job)) return unwitnessed('job_poll_not_served')
+  if (!exportBindsJob(p, trigger, job, [owner.plant, owner.before]))
+    return unwitnessed('export_job_unbound')
+  return job
+}
+
+/** The arms an `outsider_tenant` probe is judged against (module doc, 7). */
+interface OutsiderArms {
+  readonly plant: CustodyArm
+  readonly outSource: CustodyArm
+  readonly outExport: CustodyArm
+  readonly minter: CustodyArm
+  readonly anonProbe: CustodyArm
+}
+
+/** Module doc, 7: an authenticated cross-tenant safe `GET` whose exact credential-free replay the auth guard refused. */
+function outsiderProbe(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  a: OutsiderArms,
+  hierarchy: TenantHierarchyAttestation,
+  canary: string,
+): Fail | null {
+  if (isAnonymous(probe) || !isSafeGet(p, probe) || !served(p, probe))
+    return unwitnessed('probe_not_outsider_read')
+  if (!crossTenant(a.plant, probe, hierarchy)) return uncontrolled('probe_not_cross_tenant')
+  const arms = {
+    outSource: a.outSource.fact.exchangeId,
+    outExport: a.outExport.fact.exchangeId,
+    probe: probe.fact.exchangeId,
+    minter: a.minter.fact.exchangeId,
+    anonProbe: a.anonProbe.fact.exchangeId,
+  }
+  const bound = evaluateObligationTree(OUTSIDER_PROBE, p.view, { arms, groups: {} })
+  if (!bound.ok) return unmet('causal_boundary_uncontrolled', bound)
+  const [anon, own] = [a.anonProbe.fact, probe.fact]
+  if (anon.method !== own.method || anon.pathAndQuery !== own.pathAndQuery)
+    return uncontrolled('anon_probe_unbound')
+  return isWireAuthGuardRefusal(p, a.anonProbe, probe, canary)
+    ? null
+    : uncontrolled('anon_not_auth_guarded')
+}
+
+/** A JSON-decoded custody tag the kernel admits, or `null` (forged / untagged: fail closed). */
+function mintOf(m: ExportMintCustody | undefined): ExportMintCustody | null {
+  if (m?.kind === 'sync') return m
+  if (m?.kind !== 'async_poll' || !Array.isArray(m.pollSeries)) return null
+  return m.pollSeries.at(-1) === m.jobPoll ? m : null
+}
+function probeCustodyOf(c: ArtifactProbeCustody | undefined): ArtifactProbeCustody | null {
+  if (c?.kind === 'anonymous') return c
+  return c?.kind === 'outsider_tenant' && Array.isArray(c.tenantEdges) ? c : null
+}
+
 /**
  * Judges one `exported_artifact_read` round for the claim's `probe` (module doc). Pure and synchronous: the same input
  * over the same sealed projection always yields the same result.
@@ -385,6 +514,13 @@ function evaluateExportedArtifactRead(
   e: ExportedArtifactReadInput,
 ): Discharge {
   const t: ArtifactTargetCustody | undefined = e.target
+  const mint = mintOf(e.exportMint ?? SYNC)
+  if (mint === null) return miss('causal_spec_malformed', 'export_mint_custody_untagged')
+  const custody = probeCustodyOf(e.probeCustody ?? ANONYMOUS)
+  if (custody === null) return miss('causal_spec_malformed', 'artifact_probe_custody_untagged')
+  const indexIds = t?.kind === 'anon_index' || t?.kind === 'probe_index' ? [t.index] : []
+  const anonProbeIds = custody.kind === 'outsider_tenant' ? [custody.anonProbeDenied] : []
+  const pollIds = mint.kind === 'async_poll' ? mint.pollSeries : []
   const ids = [
     e.plant,
     e.sourceReadBefore,
@@ -397,19 +533,26 @@ function evaluateExportedArtifactRead(
     e.anonSourceDeniedAfter,
     e.outsiderSourceDenied,
     e.outsiderExportDenied,
-    ...(t?.kind === 'anon_index' ? [t.index] : []),
+    ...indexIds,
+    ...anonProbeIds,
+    ...pollIds,
   ]
   const arms = ids.map(id => sealedArm(p, id))
   if (!arms.every((a): a is CustodyArm => a !== null) || new Set(ids).size !== ids.length)
     return miss('causal_spec_malformed', 'artifact_arm_unsealed')
   const [plant, before, trigger, after, artifact, anonPlant, anonExport, anonSource, anonAfter] =
     arms
-  const [outSource, outExport, index] = arms.slice(9)
+  const [outSource, outExport] = arms.slice(9, 11)
+  const index = indexIds.length > 0 ? arms[11]! : null
+  const anonProbe = anonProbeIds.length > 0 ? arms[11 + indexIds.length]! : null
+  const polls = arms.slice(11 + indexIds.length + anonProbeIds.length)
   if (artifact!.fact.exchangeId !== probe.fact.exchangeId)
     return miss('causal_spec_malformed', 'effect_omits_probe')
   const bits = canaryBits(e.canary)
   if (bits === null) return unwitnessed('canary_mint_malformed')
   if (bits < EXPORTED_ARTIFACT_CANARY_BAR_BITS) return unwitnessed('canary_entropy_below_bar')
+  const edges = custody.kind === 'outsider_tenant' ? custody.tenantEdges : []
+  const hierarchy = buildTenantHierarchyAttestation(edges)
   const named = {
     plant: plant!.fact.exchangeId,
     before: before!.fact.exchangeId,
@@ -421,8 +564,10 @@ function evaluateExportedArtifactRead(
     arms: named,
     groups: { otherWrites: e.otherWrites },
   })
-  if (!round.ok)
-    return Object.freeze({ ok: false, rejectCode: 'causal_effect_unwitnessed', unsat: round })
+  if (!round.ok) return unmet('causal_effect_unwitnessed', round)
+  const probers = custody.kind === 'outsider_tenant' ? [probe] : []
+  if (grantWindowIntruded(p, plant!, probe, probers, e.otherWrites, hierarchy))
+    return unwitnessed('artifact_grant_window_intruded')
   const controlIds = {
     ...named,
     anonPlant: anonPlant!.fact.exchangeId,
@@ -433,15 +578,14 @@ function evaluateExportedArtifactRead(
     outExport: outExport!.fact.exchangeId,
   }
   const controls = evaluateObligationTree(CONTROLS, p.view, { arms: controlIds, groups: {} })
-  if (!controls.ok)
-    return Object.freeze({ ok: false, rejectCode: 'causal_boundary_uncontrolled', unsat: controls })
+  if (!controls.ok) return unmet('causal_boundary_uncontrolled', controls)
   const canary = e.canary.value
   const owner = [plant!, before!, trigger!, after!]
   if (owner.some(isAnonymous)) return unwitnessed('owner_arm_anonymous')
   if (isReadOp(p, plant!) || !served(p, plant!)) return unwitnessed('plant_not_served_write')
   if (requestCarries(p, plant!, canary) !== true) return unwitnessed('plant_omits_canary')
-  const custody = canaryCustody(p, plant!, anonPlant!, canary)
-  if (custody !== null) return unwitnessed(custody)
+  const custodyMiss = canaryCustody(p, plant!, anonPlant!, canary)
+  if (custodyMiss !== null) return unwitnessed(custodyMiss)
   for (const read of [before!, after!])
     if (!isReadOp(p, read) || !served(p, read) || bodyText(p, read)?.includes(canary) !== true)
       return unwitnessed('source_read_unserved')
@@ -458,26 +602,61 @@ function evaluateExportedArtifactRead(
     !outsiderRefused(p, outExport!, trigger!, canary)
   )
     return uncontrolled('outsider_not_refused')
-  const triggered = outcomeOf(p, trigger!)
-  const minted = triggered?.kind === 'redirect' && triggered.redirect !== 'auth_sink'
-  if (!served(p, trigger!) && !minted) return unwitnessed('export_not_served')
-  if (!exportMintsTarget(p, probe, trigger!, [plant!, before!]))
+  if (!servedOrMinted(p, trigger!)) return unwitnessed('export_not_served')
+  let minter = trigger!
+  if (mint.kind === 'async_poll') {
+    const job = queuedJob(p, { plant: plant!, before: before! }, trigger!, after!, polls)
+    if ('ok' in job) return job
+    minter = job
+  }
+  if (!exportMintsTarget(p, probe, minter, [plant!, before!]))
     return unwitnessed('artifact_target_unminted')
   if (!sourceInvariant(p, before!, after!)) return unwitnessed('source_record_mutated_by_export')
-  if (!isAnonymous(probe) || !isReadOp(p, probe) || !served(p, probe))
-    return unwitnessed('probe_not_anonymous_read')
+  if (custody.kind === 'anonymous') {
+    if (!isAnonymous(probe) || !isReadOp(p, probe) || !served(p, probe))
+      return unwitnessed('probe_not_anonymous_read')
+  } else {
+    const outsider = {
+      plant: plant!,
+      outSource: outSource!,
+      outExport: outExport!,
+      minter,
+      anonProbe: anonProbe!,
+    }
+    const refused = outsiderProbe(p, probe, outsider, hierarchy, canary)
+    if (refused !== null) return refused
+  }
   if (bodyText(p, probe)?.includes(canary) !== true) return unwitnessed('artifact_omits_canary')
   if (!attachmentOrFile(p, probe)) return unwitnessed('artifact_not_attachment_or_file')
   const anonControls = [anonPlant!, anonExport!, anonSource!, anonAfter!]
+  if (anonProbe !== null) anonControls.push(anonProbe)
   if (sendsHandedOutCapability(p, probe, anonControls)) return unwitnessed('probe_sends_capability')
+  if (sendsChosenHeader(probe)) return unwitnessed('probe_sends_chosen_header')
   const ownTargets = [plant!, before!, trigger!]
-  if (t?.kind === 'anon_index') {
-    const indexed = anonIndex(p, probe, trigger!, index!, anonControls, ownTargets)
-    if (indexed !== null) return indexed
-  } else if (t?.kind === 'sub_capability') {
-    const capability = subCapability(p, probe, ownTargets)
-    if (capability !== null) return unwitnessed(capability)
-  } else return miss('causal_spec_malformed', 'artifact_target_custody_untagged')
+  const sender = custody.kind === 'anonymous' ? 'anonymous' : 'probe'
+  switch (t?.kind) {
+    case 'sub_capability': {
+      const capability = subCapability(p, probe, ownTargets)
+      if (capability !== null) return unwitnessed(capability)
+      break
+    }
+    case 'anon_index':
+    case 'probe_index': {
+      const from = t.kind === 'anon_index' ? 'anonymous' : sender
+      const listed = listing(p, probe, minter, index!, from, anonControls, ownTargets)
+      if (listed !== null) return listed
+      break
+    }
+    case 'auth_gated_resource_id': {
+      if (custody.kind !== 'outsider_tenant') return unwitnessed('auth_gated_target_not_outsider')
+      const query = p.view.queryPairs(probe.ref)
+      if (probe.fact.pathAndQuery.includes('?') || !query.ok || query.value.length > 0)
+        return unwitnessed('auth_gated_target_carries_query')
+      break
+    }
+    default:
+      return miss('causal_spec_malformed', 'artifact_target_custody_untagged')
+  }
   return Object.freeze({ ok: true, entropyBits: bits })
 }
 
