@@ -84,12 +84,19 @@ describe('kernel custody receipt -> CVSS', () => {
     for (const method of ['GET', 'PUT'] as const) {
       const { receipt, cvss } = cvssOf({ kind: 'cross_tenant', ownerTenant: 'tenant-b' }, method)
       assert.equal(receipt.receipt.resourceTenant, 'tenant-b')
-      assert.equal(receipt.receipt.actorTier, 'low_privilege', 'own-tenant owner role is irrelevant')
+      assert.equal(
+        receipt.receipt.actorTier,
+        'low_privilege',
+        'own-tenant owner role is irrelevant',
+      )
       assert.equal(receipt.receipt.requiredRole, undefined)
       assert.ok(cvss)
       assert.equal(cvss.components.PR, 'L')
       assert.equal(cvss.components.S, 'C')
-      assert.ok(cvss.severity === 'high' || cvss.severity === 'critical', `${method} ${cvss.vector}`)
+      assert.ok(
+        cvss.severity === 'high' || cvss.severity === 'critical',
+        `${method} ${cvss.vector}`,
+      )
       assert.equal(cvss.score, 7.7, method)
     }
   })
@@ -111,7 +118,12 @@ describe('kernel custody receipt -> CVSS', () => {
       receipt: { resourceTenant: 'tenant-b', actorTier: 'low_privilege' as const },
       verification: { confirmed: true, vulnClass: 'bola' },
     }
-    const worker = confirmedCvssOf({ kind: 'single_hop', vulnClass: 'bola', receipt, hostCustody: false })
+    const worker = confirmedCvssOf({
+      kind: 'single_hop',
+      vulnClass: 'bola',
+      receipt,
+      hostCustody: false,
+    })
     assert.equal(worker?.vector, 'CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N')
     const unconfirmed = confirmedCvssOf({
       kind: 'single_hop',
