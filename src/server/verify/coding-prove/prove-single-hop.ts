@@ -112,7 +112,9 @@ function buildSingleHopProof(
     armOverrides.set(last2xx.exchangeId, 'probe')
     if (last2xx.actor && last2xx.actor !== 'anonymous') attackerPersonas.add(last2xx.actor)
   }
-  const probe = facts.findLast(f => armOverrides.get(f.exchangeId) === 'probe' && isStatus2xx(f.status))
+  const probe = facts.findLast(
+    f => armOverrides.get(f.exchangeId) === 'probe' && isStatus2xx(f.status),
+  )
   return {
     probeExchangeId: probe?.exchangeId ?? null,
     receipt: {
@@ -131,15 +133,21 @@ function buildSingleHopProof(
   }
 }
 
-/** The kernel's single-hop verdict plus the host-armed decisive probe exchange it judged. */
-function judgeSingleHopProof(
+/**
+ * Settle one single-hop proof directly through the kernel's terminal oracle: the kernel's verdict (relayed verbatim)
+ * plus the host-armed decisive probe exchange it judged.
+ */
+export function evaluateSingleHopProof(
   ctx: SingleHopProofContext,
   input: SingleHopProofInput,
 ): {
   readonly verdict: ReturnType<BoundKernel['evaluateTerminalOracle']>
   readonly probeExchangeId: string | null
 } {
-  const { receipt, armOverrides, attackerPersonas, probeExchangeId } = buildSingleHopProof(ctx, input)
+  const { receipt, armOverrides, attackerPersonas, probeExchangeId } = buildSingleHopProof(
+    ctx,
+    input,
+  )
   const verdict = ctx.kernel.evaluateTerminalOracle(
     ctx.factLog,
     { kind: 'single_hop', receipt, armOverrides },
@@ -150,14 +158,6 @@ function judgeSingleHopProof(
     },
   )
   return { verdict, probeExchangeId }
-}
-
-/** Settle one single-hop proof directly through the kernel's terminal oracle (the kernel's verdict, relayed verbatim). */
-export function evaluateSingleHopProof(
-  ctx: SingleHopProofContext,
-  input: SingleHopProofInput,
-): ReturnType<BoundKernel['evaluateTerminalOracle']> {
-  return judgeSingleHopProof(ctx, input).verdict
 }
 
 export interface SingleHopProveContext extends SingleHopProofContext {
@@ -234,7 +234,7 @@ export function settleSingleHopProve(
           ),
           probeExchangeId: null,
         }
-      : judgeSingleHopProof(ctx, { oracle: vulnClass, hypothesis, opId, evidenceRefs: refs })
+      : evaluateSingleHopProof(ctx, { oracle: vulnClass, hypothesis, opId, evidenceRefs: refs })
   if (!res.confirmed) {
     // `reasonCode` is the kernel's structured code only (the two-round settlement's candidates); its prose rides `hint`.
     const code = machineCode(

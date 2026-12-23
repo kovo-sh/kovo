@@ -299,7 +299,7 @@ describe('(d) single-hop settlement helper', () => {
         personaPrivilegeOf: personaPrivilegeLookup([]),
       },
       { oracle, hypothesis: 'forged token reads admin settings', opId: null, evidenceRefs },
-    )
+    ).verdict
 
   it('confirms the vulnerable twin through the kernel terminal oracle', () => {
     const res = settle(authBypassLog(true), 'auth_bypass', ['ctl', 'prb'])

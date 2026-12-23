@@ -198,7 +198,9 @@ function anonymousOwnerReadOf(facts: KernelCustodyTenancyFacts): KernelCustodyTe
   if (!facts.authzRoute || !isReplaySafeReadMethod(facts.method)) return NOT_CROSSED
   const owners = new Set(facts.servedTenants.filter((t): t is string => Boolean(t)))
   const [ownerTenant] = owners
-  return owners.size === 1 && ownerTenant ? { kind: 'anonymous_owner_read', ownerTenant } : NOT_CROSSED
+  return owners.size === 1 && ownerTenant
+    ? { kind: 'anonymous_owner_read', ownerTenant }
+    : NOT_CROSSED
 }
 
 /** Host custody verdict of one confirmed operation, as a kernel producer records it. */

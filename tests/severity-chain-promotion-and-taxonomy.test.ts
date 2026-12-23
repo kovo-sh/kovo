@@ -77,7 +77,11 @@ describe('floor single-hop cross-tenant read: the host-armed probe seals probeTe
   const victimRecord = JSON.stringify({
     id: 'inv_b_3Hw8Kp',
     type: 'invoices',
-    attributes: { tenant_id: 'tenant-b', owner: 'principal_b', title: 'retainer kovo-seed-b-7Hq2Zr9WmX4p' },
+    attributes: {
+      tenant_id: 'tenant-b',
+      owner: 'principal_b',
+      title: 'retainer kovo-seed-b-7Hq2Zr9WmX4p',
+    },
   })
   const path = '/api/invoices/inv_b_3Hw8Kp'
   const floorLog = (): HostFactLog => {
@@ -119,7 +123,11 @@ describe('floor single-hop cross-tenant read: the host-armed probe seals probeTe
         ]),
         isRecorded: id => factLog.getExchange(id) != null,
       },
-      { oracle: 'bola', hypothesis: 'persona differential', evidenceRefs: ['own_b', 'cross_a', 'anon'] },
+      {
+        oracle: 'bola',
+        hypothesis: 'persona differential',
+        evidenceRefs: ['own_b', 'cross_a', 'anon'],
+      },
     )
     assert.equal(settled.kind, 'confirmed')
     assert.ok(settled.kind === 'confirmed')
@@ -159,11 +167,19 @@ describe('chain-promotion merge of two confirmed findings keeps the higher sever
       evidence: {
         compositeReceipt: {
           chainId: `c-${id}`,
-          hops: paths.map((p, i) => ({ hopId: `h${i}`, target: { method: 'POST', pathAndQuery: p } })),
+          hops: paths.map((p, i) => ({
+            hopId: `h${i}`,
+            target: { method: 'POST', pathAndQuery: p },
+          })),
         },
       },
     }) as Finding
-  const richMedium = chain('rich', 'medium', ['/api/carts', '/api/checkout', '/api/payments', '/api/refunds'])
+  const richMedium = chain('rich', 'medium', [
+    '/api/carts',
+    '/api/checkout',
+    '/api/payments',
+    '/api/refunds',
+  ])
   const leanHigh = chain('lean', 'high', ['/api/profile', '/api/avatars'])
 
   it('a higher-severity incoming revision wins even when it is not the richer composite', () => {
@@ -171,7 +187,10 @@ describe('chain-promotion merge of two confirmed findings keeps the higher sever
     assert.equal(promotion.basis, 'composite_richness')
     assert.equal(promotion.kind, 'revised')
     assert.equal(promotion.snapshot.severity, 'high')
-    assert.ok(promotion.snapshot.evidenceRefs.includes('ev-rich'), 'the corroborating loser keeps its refs')
+    assert.ok(
+      promotion.snapshot.evidenceRefs.includes('ev-rich'),
+      'the corroborating loser keeps its refs',
+    )
   })
 
   it('a lower-severity incoming revision never replaces the existing higher severity, however rich', () => {
@@ -248,7 +267,11 @@ describe('anonymous private-owner read calibrates confidentiality (no same-tenan
   })
 
   it('an anonymous read citing no owner-served exchange stays PR:N C:L (never inflated)', async t => {
-    const { finding, outcome } = await persistThrough(t, anonReadLog(), receipt(['ex_denied', 'ex_probe']))
+    const { finding, outcome } = await persistThrough(
+      t,
+      anonReadLog(),
+      receipt(['ex_denied', 'ex_probe']),
+    )
     assert.equal(outcome.receipt.receipt.resourceTenant, undefined)
     assert.equal(finding.cvssVector, 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N')
     assert.equal(finding.severity, 'medium')
@@ -281,9 +304,27 @@ describe('anonymous private-owner read calibrates confidentiality (no same-tenan
 
 describe('SSO / credentialed-CORS classes resolve to registered taxonomy + CVSS (no fallback)', () => {
   const cases = [
-    ['sso_credential_leak', 'CWE-522', 'auth-identity', 'CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N', 'high'],
-    ['sso_login_csrf', 'CWE-352', 'cors-client-side', 'CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:L/A:N', 'medium'],
-    ['cors_credentialed_read', 'CWE-942', 'cors-client-side', 'CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:L/I:N/A:N', 'medium'],
+    [
+      'sso_credential_leak',
+      'CWE-522',
+      'auth-identity',
+      'CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N',
+      'high',
+    ],
+    [
+      'sso_login_csrf',
+      'CWE-352',
+      'cors-client-side',
+      'CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:L/A:N',
+      'medium',
+    ],
+    [
+      'cors_credentialed_read',
+      'CWE-942',
+      'cors-client-side',
+      'CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:L/I:N/A:N',
+      'medium',
+    ],
   ] as const
   for (const [vulnClass, cwe, owasp, vector, severity] of cases) {
     it(`${vulnClass} -> ${cwe} / ${vector}`, () => {
@@ -293,7 +334,12 @@ describe('SSO / credentialed-CORS classes resolve to registered taxonomy + CVSS 
       assert.equal(attribution.cwe, cwe)
       assert.equal(attribution.category, owasp)
       const method = vulnClass === 'sso_login_csrf' ? 'POST' : 'GET'
-      const cvss = deriveVerifiedCvss31({ vulnClass, method, actorTier: 'low_privilege', crossTenant: false })
+      const cvss = deriveVerifiedCvss31({
+        vulnClass,
+        method,
+        actorTier: 'low_privilege',
+        crossTenant: false,
+      })
       assert.ok(cvss, `${vulnClass} has a calibrated CVSS profile`)
       assert.equal(cvss.vector, vector)
       assert.equal(cvss.severity, severity)

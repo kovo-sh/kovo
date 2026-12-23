@@ -140,7 +140,8 @@ function richnessOf(finding: EvidenceCarrier): number {
  * the lower first severity); only an equal-severity tie falls to the strictly richer incoming composite.
  */
 function incomingOutranksOnDistinctRoots(existing: Finding, incoming: Finding): boolean {
-  const bySeverity = findingSeverityOrder[existing.severity] - findingSeverityOrder[incoming.severity]
+  const bySeverity =
+    findingSeverityOrder[existing.severity] - findingSeverityOrder[incoming.severity]
   return bySeverity !== 0 ? bySeverity > 0 : richnessOf(incoming) > richnessOf(existing)
 }
 
