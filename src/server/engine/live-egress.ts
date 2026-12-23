@@ -479,7 +479,9 @@ export function createV9BrokerWebSocketTransport(e: V9EgressCtx): V9WebSocketTra
               ...(actor ? { principalId: actor } : {}),
               ...(sent.subprotocols ? { subprotocols: sent.subprotocols } : {}),
               ...(sent.sendMessages ? { sendMessages: sent.sendMessages } : {}),
-              ...(sent.graphqlSubscription ? { graphqlSubscription: sent.graphqlSubscription } : {}),
+              ...(sent.graphqlSubscription
+                ? { graphqlSubscription: sent.graphqlSubscription }
+                : {}),
               ...wsHostHooksOf(sent),
               maxFrames: B.maxFrames,
               maxBytes: B.maxBytes,

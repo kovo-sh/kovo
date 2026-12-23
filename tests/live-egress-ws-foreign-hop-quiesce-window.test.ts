@@ -77,7 +77,7 @@ interface SiblingPlan {
 
 const ANON_PLAN: SiblingPlan = { persona: null, headers: { 'x-ref': `r-${SECRET}` } }
 
-type GrantPersonas = NonNullable<V9EgressCtx['grant']['personas']>
+type GrantPersonas = ReadonlyMap<string, { readonly tenantRef: string; readonly privilege: string }>
 const PERSONAS: GrantPersonas = new Map([['alice', { tenantRef: 't1', privilege: 'member' }]])
 
 function siblingTransport(
@@ -297,7 +297,7 @@ describe('live-egress kovo.ws hops bound by dispatch order', () => {
     )
     assert.equal(runtime.pendingTimers(), 0)
     /** Admits the persona, then throws where the custody is composed: no conversation promise exists yet. */
-    class ThrowingPersonas extends Map {
+    class ThrowingPersonas extends Map<string, { tenantRef: string; privilege: string }> {
       override get(): never {
         throw new Error('custody lookup failed')
       }
