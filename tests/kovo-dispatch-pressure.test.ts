@@ -200,10 +200,18 @@ describe('kovo-dispatch merge-train pressure handshake', { concurrency: true }, 
     await until('park', parkedIn(s, 'rp'))
     s.landing('agents/x', Date.now() + 1)
     assert.equal((await pending).exitCode, 0)
-    assert.deepEqual(h.plans, [{ jobs: [], baseSha: 'post-park-1' }], 'the worker branches from the post-park tip')
+    assert.deepEqual(
+      h.plans,
+      [{ jobs: [], baseSha: 'post-park-1' }],
+      'the worker branches from the post-park tip',
+    )
     const calm = harness(sandbox(t))
     await calm.dispatch([job('np')])
-    assert.deepEqual(calm.plans, [{ jobs: [{ stream: 'np', lease: undefined }] }], 'no park: no re-plan')
+    assert.deepEqual(
+      calm.plans,
+      [{ jobs: [{ stream: 'np', lease: undefined }] }],
+      'no park: no re-plan',
+    )
   })
 
   test('a SIGINT during an in-flight admit that answers admit aborts (no worker, no release banked)', async t => {
