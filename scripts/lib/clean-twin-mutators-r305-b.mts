@@ -92,7 +92,7 @@ export const R305_B_VARIANTS = {
     'false_arm_opaque_body',
     'false_arm_graphql_document',
   ],
-  injectProbeHandedOutCapability: ['header_echo', 'bare_query_key'],
+  injectProbeHandedOutCapability: ['header_echo', 'bare_query_key', 'credential_cookie'],
   injectPriorRunProberOffWireRedemption: [
     'query_code_get',
     'path_token_get',
@@ -716,9 +716,10 @@ function handingOutRef(causal: Rec): unknown {
 
 /**
  * Family J: a round's handing-out exchange (`handingOutRef`) serves `R305_HANDED_OUT_KEY` (a response header), and its
- * credential-free probe sends it back: `header_echo` in a non-credential request header, `bare_query_key` as a
- * value-less query key on the probe target. The download / upload is gated by that capability, never an access-control
- * or authentication miss.
+ * probe sends it back: `header_echo` in a non-credential request header, `bare_query_key` as a value-less query key on
+ * the probe target, `credential_cookie` as a cookie inside its `Cookie` credential header, beside any session it already
+ * carries (R3-05 P0 4e8436a07c53: an `outsider_tenant` probe's credential header is no exemption). The download /
+ * upload is gated by that capability, never an access-control or authentication miss.
  */
 const injectProbeHandedOutCapability =
   (v: V<'injectProbeHandedOutCapability'>): Mutate =>
@@ -742,6 +743,27 @@ const injectProbeHandedOutCapability =
     const probe = ledgerRef(handed.mutated, causal.probe)
     if (probe === null) return skip('the probe is not on the ledger')
     const p = probe.list[probe.i]!
+    if (v === 'credential_cookie') {
+      const withCookie = (x: Rec): Rec => {
+        const headers = isRec(x.requestHeaders) ? x.requestHeaders : {}
+        const name = Object.keys(headers).find(k => k.toLowerCase() === 'cookie') ?? 'cookie'
+        const jar = str(headers[name])?.trim() ?? ''
+        const cookie = `dl=${R305_HANDED_OUT_KEY}`
+        return {
+          ...x,
+          requestHeaders: { ...headers, [name]: jar === '' ? cookie : `${jar}; ${cookie}` },
+        }
+      }
+      // A credentialed probe's principal jar holds the cookie on all its own arms (the refused outsider controls).
+      if (typeof p.exchangeId !== 'string' || !hasCredential(p))
+        return rewriteLedger(handed.mutated, probe.list, probe.i, withCookie(p))
+      return done(
+        handed.mutated,
+        patchExchanges(subjectRoot(handed.mutated), x =>
+          x.exchangeId === p.exchangeId || sameActor(x, p) ? withCookie(x) : null,
+        ),
+      )
+    }
     if (v === 'header_echo')
       return rewriteLedger(handed.mutated, probe.list, probe.i, {
         ...p,
