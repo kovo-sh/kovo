@@ -128,7 +128,7 @@ import { offerCrossSiteTokensBeforeDispatch } from './prove-cross-site-redeemed-
 import {
   buildCrossSiteDiffRecord,
   exchangeHostSpanOf,
-  recordCrossSiteClickjackingRound,
+  recordCrossSiteDiffInput,
   recordCrossSitePage,
   recordCrossSiteRound,
   recordExchangeHostSpan,
@@ -564,7 +564,7 @@ export function openRoundSandbox(
       record: diffInput => {
         const built = buildCrossSiteDiffRecord(diffInput, state)
         recordCrossSiteRound(state, built.record)
-        recordCrossSiteClickjackingRound(state, diffInput)
+        recordCrossSiteDiffInput(state, diffInput)
         const mask = (t: string) => scrubMintedSecretsFromBody(t, state)
         return {
           control: crossSiteDiffResponseView(built.twinExchange, mask),

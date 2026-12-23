@@ -1,0 +1,205 @@
+/**
+ * Cross-site WebSocket settlement (`layer: verify`): judges the WebSocket Chromium itself opened from one `kovo.diff`
+ * cross-site call's pages (`boundary/browser/cross-site-ws-recorder.ts`) through the untouched `evaluateBrowserCswsh`
+ * kernel oracle, for the `browser_cswsh` route.
+ *
+ * Kernel input: the probe page's ONE target-origin socket as principal_b's session, the control page's ONE
+ * target-origin socket as the credential-free twin, and the authority evidence the round recorded: each host-minted
+ * canary (frame disclosure, every frame scanned host-side, plaintext never handed over) and, when `observe` bracketed
+ * both arms, the readbacks (state mutation). The session cookie is never chosen by the script: each persona cookie
+ * whose `SameSite` custody attested AND whose value rode the probe handshake is judged in custody order. The first
+ * kernel confirmation stands; otherwise the first rejection is relayed unchanged. A page with zero, several or an
+ * unsettled target socket is an explicit fail-closed gap, never a guess.
+ */
+import {
+  wsHttpOrigin,
+  type SealedBrowserStackCustody,
+} from '../../kernel/support/browser-stack-custody.ts'
+import {
+  evaluateBrowserCswsh,
+  type BrowserCswshVerdict,
+  type CswshEvidence,
+} from '../../kernel/oracles/browser-cswsh.ts'
+import type { CrossSiteSessionCookie } from '../../boundary/browser/cross-site-browser-session.ts'
+import {
+  sealCrossSiteWsSession,
+  type CrossSiteWsCapture,
+} from '../../boundary/browser/cross-site-ws-recorder.ts'
+import type { CrossSiteDiffInput } from './prove-diff.ts'
+import type { CrossSitePageRecord, CrossSiteStateReadback } from './prove-cross-site-settlement.ts'
+import type { CrossSiteWindowBreach } from './prove-cross-site-window.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+
+/** The settlement's host-order readers, passed in (this module never imports the settlement at runtime). */
+export interface CrossSiteCswshDeps {
+  readonly readbackOf: (ex: RecordedProveExchange) => CrossSiteStateReadback | null
+  readonly windowBreach: (input: CrossSiteDiffInput) => CrossSiteWindowBreach | null
+}
+
+export type CrossSiteCswshOutcome =
+  | {
+      readonly kind: 'incomplete'
+      readonly reasonCode: string
+      readonly reason: string
+      readonly readbackExchangeIds: readonly string[]
+    }
+  | {
+      readonly kind: 'judged'
+      readonly verdict: BrowserCswshVerdict
+      readonly mode: CswshEvidence['kind']
+      readonly wsUrl: string
+      readonly targetOrigin: string
+      readonly canaryOrigin: string
+      readonly readbackExchangeIds: readonly string[]
+    }
+
+type Socket =
+  | { readonly kind: 'one'; readonly capture: CrossSiteWsCapture }
+  | { readonly kind: 'gap'; readonly reasonCode: string; readonly reason: string }
+
+/** The page's ONE settled target-origin socket, or the gap (overflow, zero, several or unsettled). */
+function targetSocketOf(page: CrossSitePageRecord, arm: string): Socket {
+  const records = page.session.webSockets()
+  if (records.some(r => r.kind === 'overflow'))
+    return {
+      kind: 'gap',
+      reasonCode: 'cswsh_socket_overflow',
+      reason: `${arm} page opened more sockets than the recorder keeps`,
+    }
+  const onTarget = records.filter(
+    r =>
+      r.kind !== 'overflow' &&
+      wsHttpOrigin(r.kind === 'settled' ? r.capture.wsUrl : r.wsUrl) === page.targetOrigin,
+  )
+  const [only, ...rest] = onTarget
+  if (only === undefined || rest.length > 0)
+    return {
+      kind: 'gap',
+      reasonCode: 'cswsh_socket_count',
+      reason: `${arm} page opened ${onTarget.length} target-origin WebSocket(s) (expected 1)`,
+    }
+  if (only.kind !== 'settled')
+    return {
+      kind: 'gap',
+      reasonCode: 'cswsh_handshake_unsettled',
+      reason: `${arm} socket handshake never settled before the page closed`,
+    }
+  return { kind: 'one', capture: only.capture }
+}
+
+/** Each attested session cookie that rode the probe handshake, else the first attested one, else an empty custody. */
+function custodiesOf(
+  page: CrossSitePageRecord,
+  capture: CrossSiteWsCapture,
+): SealedBrowserStackCustody[] {
+  const attached = capture.attachedCookies.kind === 'lossless' ? capture.attachedCookies.cookies : []
+  const cookies: readonly CrossSiteSessionCookie[] = page.session.sessionCookies
+  const rode = cookies.filter(c => attached.some(a => a.name === c.name && a.valueHmac === c.valueHmac))
+  const fallback = cookies[0] ?? { name: '', valueHmac: '', sameSite: 'omitted' as const }
+  return (rode.length > 0 ? rode : [fallback]).map(sessionCookie => ({
+    sealed: true,
+    browserContextId: page.session.browserContextId,
+    authenticated: page.session.authenticated,
+    sessionCookie,
+  }))
+}
+
+/** Judge one `kovo.diff` cross-site call through `evaluateBrowserCswsh` (every candidate custody x evidence). */
+export function judgeCrossSiteCswsh(
+  input: CrossSiteDiffInput,
+  canaries: readonly string[],
+  deps: CrossSiteCswshDeps,
+): CrossSiteCswshOutcome {
+  const readbackExchangeIds = [input.twinBefore, input.twinAfter, input.victimBefore, input.victimAfter]
+    .filter((e): e is RecordedProveExchange => e !== null)
+    .map(e => e.exchangeId)
+  const gap = (reasonCode: string, reason: string): CrossSiteCswshOutcome => ({
+    kind: 'incomplete',
+    reasonCode,
+    reason,
+    readbackExchangeIds,
+  })
+  const [ownerPage, ...extraOwners] = input.ownerPages
+  if (ownerPage === undefined || extraOwners.length > 0)
+    return gap('cross_site_page_count', `probe arm opened ${input.ownerPages.length} cross-site page(s) (expected 1)`)
+  if (input.twinPages.length > 1)
+    return gap('cross_site_page_count', `control arm opened ${input.twinPages.length} cross-site page(s) (expected 1)`)
+  const twinPage = input.twinPages[0] ?? null
+  if (twinPage !== null && twinPage.origin !== ownerPage.origin)
+    return gap('cross_site_origin_mismatch', 'control and probe must open pages from the same kovo.crossSite() origin')
+  const owner = targetSocketOf(ownerPage, 'probe')
+  if (owner.kind === 'gap') return gap(owner.reasonCode, owner.reason)
+  const twin = twinPage === null ? null : targetSocketOf(twinPage, 'control')
+  if (twin !== null && twin.kind === 'gap') return gap(twin.reasonCode, twin.reason)
+  const twinCapture = twin === null ? null : twin.capture
+
+  // Evidence candidates (each socket sealed per canary: the host scan is the only canary fact the kernel sees).
+  const evidence: { readonly kind: CswshEvidence['kind']; readonly build: () => readonly [CswshEvidence, string | null] }[] = []
+  if (twinCapture === null) evidence.push({ kind: 'missing_twin', build: () => [{ kind: 'missing_twin' }, null] })
+  else {
+    for (const canary of canaries)
+      evidence.push({
+        kind: 'frame_disclosure',
+        build: () => [
+          {
+            kind: 'frame_disclosure',
+            principalBPrivateCanary: canary,
+            twin: sealCrossSiteWsSession(twinCapture, canary),
+          },
+          canary,
+        ],
+      })
+    const rb = (ex: RecordedProveExchange | null) => (ex === null ? null : deps.readbackOf(ex))
+    const [vb, va, tb, ta] = [rb(input.victimBefore), rb(input.victimAfter), rb(input.twinBefore), rb(input.twinAfter)]
+    if (vb !== null && va !== null && tb !== null && ta !== null) {
+      const breach = deps.windowBreach(input)
+      if (breach !== null && evidence.length === 0) return gap(breach.reasonCode, breach.reason)
+      if (breach === null)
+        evidence.push({
+          kind: 'state_mutation',
+          build: () => [
+            {
+              kind: 'state_mutation',
+              principalBReadback: { before: vb, after: va },
+              twin: { session: sealCrossSiteWsSession(twinCapture, null), before: tb, after: ta },
+            },
+            null,
+          ],
+        })
+    }
+  }
+  if (evidence.length === 0)
+    return gap(
+      'cswsh_missing_evidence',
+      'no host-minted canary to scan frames for and no observe readbacks bracketing both arms',
+    )
+  let first: { verdict: BrowserCswshVerdict; mode: CswshEvidence['kind'] } | null = null
+  for (const custody of custodiesOf(ownerPage, owner.capture)) {
+    for (const candidate of evidence) {
+      const [ev, canary] = candidate.build()
+      const verdict = evaluateBrowserCswsh({
+        targetOrigin: ownerPage.targetOrigin,
+        canaryOrigin: ownerPage.origin,
+        custody,
+        principalB: sealCrossSiteWsSession(owner.capture, canary),
+        evidence: ev,
+      })
+      const judged = { verdict, mode: candidate.kind }
+      if (verdict.confirmed) {
+        first = judged
+        break
+      }
+      first ??= judged
+    }
+    if (first?.verdict.confirmed === true) break
+  }
+  return {
+    kind: 'judged',
+    verdict: first!.verdict,
+    mode: first!.mode,
+    wsUrl: owner.capture.wsUrl,
+    targetOrigin: ownerPage.targetOrigin,
+    canaryOrigin: ownerPage.origin,
+    readbackExchangeIds,
+  }
+}

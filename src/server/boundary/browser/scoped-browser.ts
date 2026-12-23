@@ -32,16 +32,10 @@ import { isBrowserConnectPortAllowed, launchChromium } from './scoped-browser-la
 import { classifyBrowserHttpRequest, isGrantedLoopbackOrigin } from './scoped-browser-request-policy.ts'
 import { createSubresourcePinStore, runIsolatedVisit } from './scoped-browser-isolated-visit.ts'
 import { ContextSlotSemaphore, PooledChromium } from './scoped-browser-chromium-pool.ts'
-import {
-  openCrossSiteLiveOrigin,
-  runCrossSiteRead,
-  runCrossSiteWsProbe,
-} from './cross-site-browser-session.ts'
+import { openCrossSiteLiveOrigin, runCrossSiteRead } from './cross-site-browser-session.ts'
 import type {
-  BrowserCrossOriginWsWitness,
   CorsCrossOriginReadOutcome,
   CrossOriginReadRequest,
-  CrossOriginWsProbeRequest,
   CrossSiteLiveOriginOutcome,
   CrossSiteLiveOriginRequest,
 } from './cross-site-browser-session.ts'
@@ -310,18 +304,6 @@ export class ScopedBrowser {
     } finally {
       armed.settle()
     }
-  }
-
-  /**
-   * Cross-origin WebSocket (CSWSH) witness: one Mode 2 cross-site Chromium session (`cross-site-browser-session.ts`) opens
-   * the target socket with the persona's issued cookies; Chromium's own SameSite enforcement decides the handshake.
-   */
-  async runCrossOriginWsProbe(
-    req: CrossOriginWsProbeRequest,
-    grant: Grant,
-    signal: AbortSignal,
-  ): Promise<BrowserCrossOriginWsWitness> {
-    return this.track(signal, owned => runCrossSiteWsProbe(req, grant, owned))
   }
 
   /**

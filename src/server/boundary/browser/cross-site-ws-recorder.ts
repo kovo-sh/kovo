@@ -1,0 +1,313 @@
+/**
+ * Mode 2 cross-site WebSocket recorder (`layer: boundary`): host-side Chrome DevTools Protocol custody of every
+ * WebSocket Chromium itself opened on one cross-site page (`Network.webSocket*`), never a page script's claim.
+ *
+ * - Handshake: the URL (`webSocketCreated`), every raw request header line Chromium put on the wire
+ *   (`webSocketHandshakeResponseReceived.response.requestHeaders`, else `webSocketWillSendHandshakeRequest.request
+ *   .headers`; WebSockets emit no `requestWillBeSentExtraInfo`), the cookies Chromium attached read off its own
+ *   `Cookie` line(s), and the outcome: an RFC 6455 `101` (with `Sec-WebSocket-Accept` checked against
+ *   `SHA-1(key + GUID)` on the host), a refused handshake (`webSocketFrameError` `Unexpected response code: N`, or a
+ *   non-`101` response), or a socket the browser closed before any handshake left it.
+ * - Frames: every data frame (`webSocketFrameSent` / `...Received`, opcode 1 text or 2 base64 binary) in CDP order,
+ *   its decoded payload bytes SHA-256'd at receipt; control frames (close / ping / pong) carry no data.
+ * - Host span: host clock (`crossSiteHostNow()`) at handshake send / response receipt and at each frame receipt.
+ *
+ * Custody: cookie values never leave this module (HMAC'd with the recording's session key, `crossSiteCookieHmac`).
+ * Frame payload bytes stay here too: `sealCrossSiteWsSession` hands the kernel only digests and the host's own canary
+ * scan (`CanaryHit`). A session past the frame ceiling is `truncated`, a payload past the byte ceiling `unreadable`,
+ * and a socket whose handshake never settled is never sealed.
+ */
+import { createHash } from 'node:crypto'
+import type {
+  CanaryHit,
+  SealedWebSocketSession,
+  SealedWsFrame,
+  SealedWsHandle,
+  WsHandshakeOutcome,
+} from '../../kernel/support/browser-stack-custody.ts'
+import { CROSS_SITE_CDP_MAX_RECORDS } from './cross-site-cdp-witness.ts'
+import type {
+  CrossSiteAttachedCookies,
+  CrossSiteHeaderLine,
+  CrossSiteHostSpan,
+  CrossSiteRecordedHeaders,
+} from './cross-site-wire-recorder.ts'
+
+// kovo-cap: physical:CROSS_SITE_WS_FRAME_PAYLOAD — per-frame decoded payload bytes retained for the host canary scan (over-ceiling = unreadable).
+const CROSS_SITE_WS_FRAME_MAX_BYTES = 256 * 1024
+/** RFC 6455 §1.3 handshake GUID. */
+const WS_ACCEPT_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
+/** Chromium's `webSocketFrameError` text for a non-101 handshake answer (`net/websockets`). */
+const UNEXPECTED_RESPONSE_CODE = 'Unexpected response code: '
+
+/** One data frame as recorded: its digest, and its payload bytes when within the retention ceiling. */
+interface CapturedFrame {
+  readonly direction: 'sent' | 'received'
+  readonly opcode: 'text' | 'binary'
+  readonly digest: string
+  readonly bytes: Buffer | null
+  readonly hostSpan: CrossSiteHostSpan
+}
+
+/** One settled WebSocket of the page (handshake answered, refused, or blocked), frames in CDP order. */
+export interface CrossSiteWsCapture {
+  readonly requestId: string
+  readonly browserContextId: string
+  readonly initiatorOrigin: string
+  readonly wsUrl: string
+  readonly handshakeHeaders: CrossSiteRecordedHeaders
+  readonly attachedCookies: CrossSiteAttachedCookies
+  readonly handshake: WsHandshakeOutcome
+  readonly handshakeSpan: CrossSiteHostSpan
+  readonly frames: readonly CapturedFrame[]
+  /** Frames past the per-socket record ceiling (counted, never kept: the log is then truncated). */
+  readonly omitted: number
+}
+
+/** A recorded socket: settled, or still awaiting its handshake outcome (never sealed). */
+export type CrossSiteWsRecord =
+  | { readonly kind: 'settled'; readonly capture: CrossSiteWsCapture }
+  | { readonly kind: 'unsettled'; readonly requestId: string; readonly wsUrl: string }
+  | { readonly kind: 'overflow'; readonly omitted: number }
+
+export interface CrossSiteWsRecorder {
+  /** Feed one CDP event of the page's session (non-WebSocket events are ignored). */
+  ingest(method: string, params: Readonly<Record<string, unknown>>): void
+  /** `requestId` names a WebSocket (its HTTP-side events belong to no HTTP exchange record). */
+  isWebSocket(requestId: string): boolean
+  /** Sockets created but not yet settled. */
+  pendingCount(): number
+  /** Every socket recorded so far, in creation order. */
+  webSockets(): readonly CrossSiteWsRecord[]
+}
+
+type Json = Readonly<Record<string, unknown>>
+const obj = (v: unknown): Json => (typeof v === 'object' && v !== null ? (v as Json) : {})
+const str = (v: unknown): string | null => (typeof v === 'string' ? v : null)
+const num = (v: unknown): number | null => (typeof v === 'number' ? v : null)
+
+interface MutableSocket {
+  readonly requestId: string
+  readonly wsUrl: string
+  readonly initiatorOrigin: string
+  sendHeaders: Json | null
+  wireHeaders: Json | null
+  responseHeaders: Json | null
+  status: number | null
+  errorStatus: number | null
+  closed: boolean
+  sent: number | null
+  done: number | null
+  frames: CapturedFrame[]
+  omitted: number
+}
+
+const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
+
+/** The value of header `name` in a CDP `Headers` object (ASCII case-insensitive; multi-line values split). */
+function headerOf(headers: Json, name: string): readonly string[] {
+  const out: string[] = []
+  for (const [k, v] of Object.entries(headers))
+    if (k.toLowerCase() === name && typeof v === 'string') out.push(...v.split('\n'))
+  return out
+}
+
+/** `Sec-WebSocket-Accept` is exactly `base64(SHA-1(key + GUID))` for the one key Chromium sent (RFC 6455 §4.2.2). */
+function acceptVerified(request: Json, response: Json): boolean {
+  const [keys, accepts] = [headerOf(request, 'sec-websocket-key'), headerOf(response, 'sec-websocket-accept')]
+  if (keys.length !== 1 || accepts.length !== 1) return false
+  const expected = createHash('sha1')
+    .update(keys[0]!.trim() + WS_ACCEPT_GUID)
+    .digest('base64')
+  return accepts[0]!.trim() === expected
+}
+
+/** The handshake answer status a `webSocketFrameError` names, else `null`. */
+function refusedStatusOf(errorMessage: string): number | null {
+  const at = errorMessage.indexOf(UNEXPECTED_RESPONSE_CODE)
+  if (at < 0) return null
+  const status = Number(errorMessage.slice(at + UNEXPECTED_RESPONSE_CODE.length).trim())
+  return Number.isSafeInteger(status) && status >= 100 && status <= 599 ? status : null
+}
+
+/** Every cookie of Chromium's own `Cookie` line(s), values HMAC'd (an unparsable pair fails the whole list). */
+function attachedOf(headers: Json, hmac: (v: string) => string): CrossSiteAttachedCookies {
+  const cookies: { name: string; valueHmac: string }[] = []
+  for (const line of headerOf(headers, 'cookie')) {
+    for (const piece of line.split(';')) {
+      const raw = piece.trim()
+      if (raw === '') continue
+      const eq = raw.indexOf('=')
+      if (eq <= 0) return { kind: 'truncated' }
+      cookies.push({ name: raw.slice(0, eq).trim(), valueHmac: hmac(raw.slice(eq + 1).trim()) })
+    }
+  }
+  return { kind: 'lossless', cookies }
+}
+
+function outcomeOf(s: MutableSocket): WsHandshakeOutcome | null {
+  if (s.status === 101 && s.responseHeaders !== null)
+    return {
+      kind: 'upgraded',
+      status: 101,
+      acceptVerified: acceptVerified(s.wireHeaders ?? s.sendHeaders ?? {}, s.responseHeaders),
+    }
+  if (s.status !== null) return { kind: 'refused', status: s.status }
+  if (s.errorStatus !== null) return { kind: 'refused', status: s.errorStatus }
+  // Closed before any handshake request left the browser: Chromium refused the socket itself.
+  if (s.closed && s.sendHeaders === null) return { kind: 'blocked_by_browser' }
+  return null
+}
+
+/**
+ * The WebSocket recorder of one cross-site page: feed it the page CDP session's `Network.webSocket*` events.
+ * `initiatorOrigin()` reads the origin of the document committed in the page's main frame when a socket is created.
+ */
+export function createCrossSiteWsRecorder(deps: {
+  readonly browserContextId: string
+  readonly hmac: (value: string) => string
+  /** The wire recorder's header-line codec (multi-value lines split, `Cookie` values HMAC'd). */
+  readonly headerLines: (raw: unknown) => CrossSiteHeaderLine[]
+  readonly hostNow: () => number
+  readonly initiatorOrigin: () => string
+}): CrossSiteWsRecorder {
+  const sockets = new Map<string, MutableSocket>()
+  let omittedSockets = 0
+  const frame = (direction: 'sent' | 'received', p: Json): void => {
+    const s = sockets.get(str(p.requestId) ?? '')
+    if (s === undefined) return
+    const response = obj(p.response)
+    const opcode = num(response.opcode)
+    const payload = str(response.payloadData)
+    // Control frames (close 8 / ping 9 / pong 10) carry no application data.
+    if (opcode === 8 || opcode === 9 || opcode === 10) return
+    if (s.frames.length >= CROSS_SITE_CDP_MAX_RECORDS || payload === null || (opcode !== 1 && opcode !== 2))
+      return void (s.omitted += 1)
+    const bytes = Buffer.from(payload, opcode === 2 ? 'base64' : 'utf8')
+    const at = deps.hostNow()
+    s.frames.push({
+      direction,
+      opcode: opcode === 2 ? 'binary' : 'text',
+      digest: sha256(bytes),
+      bytes: bytes.byteLength > CROSS_SITE_WS_FRAME_MAX_BYTES ? null : bytes,
+      hostSpan: { sent: at, done: at },
+    })
+  }
+  const ingest = (method: string, p: Json): void => {
+    const id = str(p.requestId)
+    if (id === null) return
+    if (method === 'Network.webSocketCreated') {
+      const url = str(p.url)
+      if (url === null || sockets.has(id)) return
+      if (sockets.size >= CROSS_SITE_CDP_MAX_RECORDS) return void (omittedSockets += 1)
+      sockets.set(id, {
+        requestId: id,
+        wsUrl: url,
+        initiatorOrigin: deps.initiatorOrigin(),
+        sendHeaders: null,
+        wireHeaders: null,
+        responseHeaders: null,
+        status: null,
+        errorStatus: null,
+        closed: false,
+        sent: null,
+        done: null,
+        frames: [],
+        omitted: 0,
+      })
+      return
+    }
+    const s = sockets.get(id)
+    if (s === undefined) return
+    if (method === 'Network.webSocketWillSendHandshakeRequest') {
+      s.sendHeaders = obj(obj(p.request).headers)
+      s.sent ??= deps.hostNow()
+    } else if (method === 'Network.webSocketHandshakeResponseReceived') {
+      const response = obj(p.response)
+      s.status = num(response.status)
+      s.responseHeaders = obj(response.headers)
+      s.wireHeaders = response.requestHeaders === undefined ? null : obj(response.requestHeaders)
+      s.done ??= deps.hostNow()
+    } else if (method === 'Network.webSocketFrameSent') {
+      frame('sent', p)
+    } else if (method === 'Network.webSocketFrameReceived') {
+      frame('received', p)
+    } else if (method === 'Network.webSocketFrameError') {
+      // A pre-upgrade error is the handshake's refusal; a post-upgrade one is a frame-level fault (log kept as is).
+      if (s.status === null) s.errorStatus ??= refusedStatusOf(str(p.errorMessage) ?? '')
+      s.done ??= deps.hostNow()
+    } else if (method === 'Network.webSocketClosed') {
+      s.closed = true
+      s.done ??= deps.hostNow()
+    }
+  }
+  const recordOf = (s: MutableSocket): CrossSiteWsRecord => {
+    const handshake = outcomeOf(s)
+    if (handshake === null || s.done === null)
+      return { kind: 'unsettled', requestId: s.requestId, wsUrl: s.wsUrl }
+    const raw = s.wireHeaders ?? s.sendHeaders
+    return {
+      kind: 'settled',
+      capture: {
+        requestId: s.requestId,
+        browserContextId: deps.browserContextId,
+        initiatorOrigin: s.initiatorOrigin,
+        wsUrl: s.wsUrl,
+        handshakeHeaders:
+          raw === null ? { kind: 'truncated' } : { kind: 'lossless', lines: deps.headerLines(raw) },
+        attachedCookies: raw === null ? { kind: 'truncated' } : attachedOf(raw, deps.hmac),
+        handshake,
+        handshakeSpan: { sent: s.sent ?? s.done, done: s.done },
+        frames: [...s.frames],
+        omitted: s.omitted,
+      },
+    }
+  }
+  return {
+    ingest,
+    isWebSocket: requestId => sockets.has(requestId),
+    pendingCount: () => [...sockets.values()].filter(s => outcomeOf(s) === null).length,
+    webSockets: () => [
+      ...[...sockets.values()].map(recordOf),
+      ...(omittedSockets > 0 ? [{ kind: 'overflow' as const, omitted: omittedSockets }] : []),
+    ],
+  }
+}
+
+/** The host's canary scan of one frame (the payload bytes never leave the boundary). */
+function canaryHitOf(f: CapturedFrame, canary: Buffer | null): CanaryHit {
+  if (f.bytes === null) return { kind: 'unreadable' }
+  return canary !== null && canary.byteLength > 0 && f.bytes.includes(canary)
+    ? { kind: 'carries' }
+    : { kind: 'absent' }
+}
+
+/** Seal one settled socket for the kernel, scanning every frame for `canary` (`null`: no canary in play). */
+export function sealCrossSiteWsSession(
+  capture: CrossSiteWsCapture,
+  canary: string | null,
+): SealedWebSocketSession {
+  const needle = canary === null ? null : Buffer.from(canary, 'utf8')
+  const frames: SealedWsFrame[] = capture.frames.map(f => ({
+    direction: f.direction,
+    opcode: f.opcode,
+    digest: f.digest,
+    canary: canaryHitOf(f, needle),
+    hostSpan: f.hostSpan,
+  }))
+  return {
+    kind: 'sealed_ws_session',
+    handle: `${capture.browserContextId}:${capture.requestId}` as SealedWsHandle,
+    browserContextId: capture.browserContextId,
+    initiatorOrigin: capture.initiatorOrigin,
+    wsUrl: capture.wsUrl,
+    handshakeHeaders: capture.handshakeHeaders,
+    attachedCookies: capture.attachedCookies,
+    handshake: capture.handshake,
+    handshakeSpan: capture.handshakeSpan,
+    frames:
+      capture.omitted > 0
+        ? { kind: 'truncated', omitted: capture.omitted }
+        : { kind: 'lossless', frames },
+  }
+}
