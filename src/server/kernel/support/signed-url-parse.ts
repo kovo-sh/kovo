@@ -280,22 +280,25 @@ export type SignedCloudUrlReading =
   | { readonly kind: 'not_signed' }
 
 export function readSignedCloudUrl(rawUrl: string): SignedCloudUrlReading {
+  const url = parseSignedCloudUrl(rawUrl)
+  if (url) return { kind: 'signed', url }
   const trimmed = trimUrlCandidate(rawUrl)
   const cloud = readCloudStorageUrl(trimmed)
   if (!cloud) return { kind: 'not_signed' }
+  // Ambiguous whether or not one fold of the repeat reads as signed (a short first `sig` copy would read unsigned).
   const key = repeatedQueryKey(cloud.parsed.searchParams)
   if (key !== null) return { kind: 'ambiguous_repeated_query_key', rawUrl: trimmed, key }
-  const url = parseCollapsedSignedCloudUrl(trimmed, cloud)
-  if (!url) return { kind: 'not_signed' }
-  return rawStoragePathHasDotSegment(trimmed)
+  return rawStoragePathHasDotSegment(trimmed) && parseCollapsedSignedCloudUrl(trimmed, cloud)
     ? { kind: 'ambiguous_dot_segment_key', rawUrl: trimmed }
-    : { kind: 'signed', url }
+    : { kind: 'not_signed' }
 }
 
 /** The unambiguous signed cloud URL a candidate names, else `null` (not signed, or an ambiguous reading). */
 export function parseSignedCloudUrl(rawUrl: string): ParsedSignedCloudUrl | null {
-  const reading = readSignedCloudUrl(rawUrl)
-  return reading.kind === 'signed' ? reading.url : null
+  const trimmed = trimUrlCandidate(rawUrl)
+  const cloud = readCloudStorageUrl(trimmed)
+  if (!cloud || repeatedQueryKey(cloud.parsed.searchParams) !== null) return null
+  return rawStoragePathHasDotSegment(trimmed) ? null : parseCollapsedSignedCloudUrl(trimmed, cloud)
 }
 
 const trimUrlCandidate = (rawUrl: string): string => rawUrl.trim().replace(/[),.;]+$/, '')

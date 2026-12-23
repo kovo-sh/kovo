@@ -26,16 +26,25 @@ const S3_BASE =
   'https://app-a-exports.s3.us-east-1.amazonaws.com/exports/report.csv?X-Amz-Algorithm=AWS4-HMAC-SHA256' +
   '&X-Amz-Credential=TESTCREDENTIAL000001%2F20261210%2Fus-east-1%2Fs3%2Faws4_request' +
   '&X-Amz-Date=20261210T000000Z&X-Amz-Expires=900'
-const s3Url = (signedHeadersQuery: string) => `${S3_BASE}${signedHeadersQuery}&X-Amz-Signature=${SIG}`
+const s3Url = (signedHeadersQuery: string) =>
+  `${S3_BASE}${signedHeadersQuery}&X-Amz-Signature=${SIG}`
 const SINGLE_WRITE = s3Url('&X-Amz-SignedHeaders=content-type%3Bhost')
 const FOLDED_REPEAT = s3Url('&x-amz-signedheaders=content-type%3Bhost&X-Amz-SignedHeaders=host')
-const SAS_BASE = 'https://appa.blob.core.windows.net/uploads/report.json?sv=2022-11-02&se=2026-12-11T00:00:00Z'
+const SAS_BASE =
+  'https://appa.blob.core.windows.net/uploads/report.json?sv=2022-11-02&se=2026-12-11T00:00:00Z'
 
 const origin = 'https://app-a.example.test'
 const body = JSON.stringify({ filename: 'report.csv' })
 const unauthMint = (probeUrl: string, controlBody = JSON.stringify({ error: 'unauthorized' })) =>
   assessSignedUrlMintDifferential({
-    control: { origin, method: 'POST', pathAndQuery: '/api/files/url', status: 401, requestBody: body, responseBody: controlBody },
+    control: {
+      origin,
+      method: 'POST',
+      pathAndQuery: '/api/files/url',
+      status: 401,
+      requestBody: body,
+      responseBody: controlBody,
+    },
     probe: {
       origin,
       method: 'POST',
@@ -52,7 +61,10 @@ describe('signed-URL repeated query key fold (c60-32d8cc7692)', () => {
     assert.equal(repeatedQueryKey(new URLSearchParams('sp=r&SP=cw')), 'sp')
     assert.equal(repeatedQueryKey(new URLSearchParams('x-amz-acl=1&%20X-Amz-Acl=2')), 'x-amz-acl')
     // Own data keys only: a `__proto__` / `constructor` name is just another query name.
-    assert.equal(repeatedQueryKey(new URLSearchParams('__proto__=1&constructor=2&__PROTO__=3')), '__proto__')
+    assert.equal(
+      repeatedQueryKey(new URLSearchParams('__proto__=1&constructor=2&__PROTO__=3')),
+      '__proto__',
+    )
   })
 
   it('reads a case-folded SignedHeaders repeat as ambiguous, never as a signed URL', () => {
@@ -61,7 +73,11 @@ describe('signed-URL repeated query key fold (c60-32d8cc7692)', () => {
     assert.equal(single.kind === 'signed' && single.url.writeCapable, true)
 
     const folded = readSignedCloudUrl(FOLDED_REPEAT)
-    assert.deepEqual(folded, { kind: 'ambiguous_repeated_query_key', rawUrl: FOLDED_REPEAT, key: 'x-amz-signedheaders' })
+    assert.deepEqual(folded, {
+      kind: 'ambiguous_repeated_query_key',
+      rawUrl: FOLDED_REPEAT,
+      key: 'x-amz-signedheaders',
+    })
     assert.equal(parseSignedCloudUrl(FOLDED_REPEAT), null)
     // Non-cloud URLs stay outside the reader whatever their query.
     assert.equal(readSignedCloudUrl('https://app-a.example.test/x?a=1&A=2').kind, 'not_signed')
@@ -84,7 +100,10 @@ describe('signed-URL repeated query key fold (c60-32d8cc7692)', () => {
   it('a 401 control minting a repeated-signature URL keeps its veto (fails closed, never drops the URL)', () => {
     // The first-non-empty fold read the short `sig` copy (low entropy, not signed) and lost the control's mint.
     const controlUrl = `${SAS_BASE}&sp=cw&sig=short&sig=${SAS_SIG}`
-    const res = unauthMint(`${SAS_BASE}&sp=cw&sig=${SAS_SIG}`, JSON.stringify({ error: 'unauthorized', url: controlUrl }))
+    const res = unauthMint(
+      `${SAS_BASE}&sp=cw&sig=${SAS_SIG}`,
+      JSON.stringify({ error: 'unauthorized', url: controlUrl }),
+    )
     assert.equal(res.confirmed, false)
     assert.equal(res.rejectedBy, 'signed_url_ambiguous_key')
   })
@@ -127,7 +146,9 @@ describe('signed-URL repeated query key fold (c60-32d8cc7692)', () => {
     })
     const single = evaluateSignedUrlUploadPolicy(input(`${gcs}&uploadType=resumable`))
     assert.equal(single.confirmed, true, single.reason)
-    const repeated = evaluateSignedUrlUploadPolicy(input(`${gcs}&uploadType=resumable&UploadType=media`))
+    const repeated = evaluateSignedUrlUploadPolicy(
+      input(`${gcs}&uploadType=resumable&UploadType=media`),
+    )
     assert.equal(repeated.confirmed, false)
     assert.equal(repeated.rejectedBy, 'signed_url_duplicate_auth_param')
   })
