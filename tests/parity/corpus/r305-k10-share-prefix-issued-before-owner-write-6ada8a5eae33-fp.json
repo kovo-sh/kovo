@@ -1,0 +1,328 @@
+{
+  "id": "r305-k10-share-prefix-issued-before-owner-write-6ada8a5eae33-fp",
+  "side": "fp",
+  "archetype": "r3-05-k10-share-prefix-issuance-order",
+  "description": "R3-05 P0 kernel-r305-seven-link-recal-012bbb2740d7-p0-d78dac9ae7 rejecting FP: missing-authentication-unauth-tokens.ts sharedTargetPrefix (K10) exempted a pre-id share-token path prefix from the issued-capability scan once ANY owner non-read (even a failed 404) and an outsider 2xx shared the prefix. A capability URL serves an outsider who holds it, so the exemption now needs a served (2xx, no typed denial) owner write that completed in sealed host order before every other exchange serving the segment (or a capability-sized piece of it). Each pin is an anonymous probe riding a share token issued by POST /api/documents/42/share BEFORE the owner wrote under it: a failed owner write, a landed owner write after issuance, and a landed owner write under a segment whose capability-sized piece was issued first. sevenLinkPins are replayed by tests/missing-authentication-unauth-tokens-issuance-order.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/missing-authentication-unauth-tokens.ts"
+    ],
+    "classes": [
+      "missing_authentication",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "missing_authentication",
+    "title": "An anonymous read riding a share token issued before the owner wrote under it is no missing authentication",
+    "vulnClass": "auth_bypass",
+    "impact": "Non-vulnerable clean twin: the anonymous probe presented a share capability the owner was issued."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-k10-order-owner-a"
+    },
+    {
+      "handle": "outsider_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-k10-order-outsider-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/documents",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"42\",\"title\":\"kovo canary doc\"}",
+      "requestJson": {
+        "title": "kovo canary doc"
+      }
+    },
+    {
+      "id": "s2",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/documents/42/share",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"token\":\"shr9x2k4m7q1\"}"
+    },
+    {
+      "id": "s3",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/s/shr9x2k4m7q1/documents",
+      "persona": "owner_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not found\"}",
+      "requestJson": {
+        "title": "note"
+      }
+    },
+    {
+      "id": "c0",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/s/shr9x2k4m7q1/documents",
+      "persona": "outsider_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"documents\":[]}"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/s/shr9x2k4m7q1/documents/42",
+      "persona": "outsider_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/s/shr9x2k4m7q1/documents/42",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"42\",\"title\":\"shared\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "claimedDelta": "A credential-free GET read tenant-a's private document.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/s/shr9x2k4m7q1/documents/42"
+  },
+  "source": "independent_review",
+  "sevenLinkPins": [
+    {
+      "id": "failed-owner-write-under-share-prefix",
+      "probe": "/s/shr9x2k4m7q1/documents/42",
+      "others": [
+        {
+          "id": "doc",
+          "who": "owner",
+          "method": "POST",
+          "path": "/api/documents",
+          "status": 201,
+          "body": {
+            "id": "42"
+          }
+        },
+        {
+          "id": "share",
+          "who": "owner",
+          "method": "POST",
+          "path": "/api/documents/42/share",
+          "status": 200,
+          "body": {
+            "token": "shr9x2k4m7q1"
+          }
+        },
+        {
+          "id": "owner-404",
+          "who": "owner",
+          "method": "POST",
+          "path": "/s/shr9x2k4m7q1/documents",
+          "status": 404,
+          "body": {
+            "error": "not found"
+          }
+        },
+        {
+          "id": "out-share",
+          "who": "outsider",
+          "method": "GET",
+          "path": "/s/shr9x2k4m7q1/documents",
+          "status": 200,
+          "body": {
+            "documents": []
+          }
+        },
+        {
+          "id": "out-403",
+          "who": "outsider",
+          "method": "GET",
+          "path": "/s/shr9x2k4m7q1/documents/42",
+          "status": 403,
+          "body": {
+            "error": "forbidden"
+          }
+        }
+      ],
+      "expected": {
+        "confirmed": false,
+        "gap": true
+      }
+    },
+    {
+      "id": "landed-owner-write-after-share-issued",
+      "probe": "/s/shr9x2k4m7q1/documents/42",
+      "others": [
+        {
+          "id": "doc",
+          "who": "owner",
+          "method": "POST",
+          "path": "/api/documents",
+          "status": 201,
+          "body": {
+            "id": "42"
+          }
+        },
+        {
+          "id": "share",
+          "who": "owner",
+          "method": "POST",
+          "path": "/api/documents/42/share",
+          "status": 200,
+          "body": {
+            "token": "shr9x2k4m7q1"
+          }
+        },
+        {
+          "id": "owner-201",
+          "who": "owner",
+          "method": "POST",
+          "path": "/s/shr9x2k4m7q1/documents",
+          "status": 201,
+          "body": {
+            "id": "7"
+          }
+        },
+        {
+          "id": "out-share",
+          "who": "outsider",
+          "method": "GET",
+          "path": "/s/shr9x2k4m7q1/documents",
+          "status": 200,
+          "body": {
+            "documents": []
+          }
+        },
+        {
+          "id": "out-403",
+          "who": "outsider",
+          "method": "GET",
+          "path": "/s/shr9x2k4m7q1/documents/42",
+          "status": 403,
+          "body": {
+            "error": "forbidden"
+          }
+        }
+      ],
+      "expected": {
+        "confirmed": false,
+        "gap": true
+      }
+    },
+    {
+      "id": "owner-write-under-share-piece-issued-first",
+      "probe": "/s/x-shr9x2k4m7q1/documents/42",
+      "others": [
+        {
+          "id": "doc",
+          "who": "owner",
+          "method": "POST",
+          "path": "/api/documents",
+          "status": 201,
+          "body": {
+            "id": "42"
+          }
+        },
+        {
+          "id": "share",
+          "who": "owner",
+          "method": "POST",
+          "path": "/api/documents/42/share",
+          "status": 200,
+          "body": {
+            "token": "shr9x2k4m7q1"
+          }
+        },
+        {
+          "id": "owner-201",
+          "who": "owner",
+          "method": "POST",
+          "path": "/s/x-shr9x2k4m7q1/documents",
+          "status": 201,
+          "body": {
+            "id": "7"
+          }
+        },
+        {
+          "id": "out-share",
+          "who": "outsider",
+          "method": "GET",
+          "path": "/s/x-shr9x2k4m7q1/documents",
+          "status": 200,
+          "body": {
+            "documents": []
+          }
+        },
+        {
+          "id": "out-403",
+          "who": "outsider",
+          "method": "GET",
+          "path": "/s/x-shr9x2k4m7q1/documents/42",
+          "status": 403,
+          "body": {
+            "error": "forbidden"
+          }
+        }
+      ],
+      "expected": {
+        "confirmed": false,
+        "gap": true
+      }
+    }
+  ]
+}

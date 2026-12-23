@@ -11,9 +11,9 @@
  *     carrying bytes, or a `204` the readback never witnesses persisting (and a public readback stays a reject).
  *   - K8 (`small-domain-diff.ts` `strippedEntityParent`): a JSON body leaving out the key-only entity parent (`data`)
  *     binds the field at its exact relative path only.
- *   - K10 (`missing-authentication-unauth-tokens.ts` `unissuedCapabilityGap`): a pre-id path prefix both the owner's
- *     write and an outsider's `2xx` carried is route vocabulary; a share prefix, a post-id read key or a query token is
- *     never exempt.
+ *   - K10 (`missing-authentication-unauth-tokens.ts` `unissuedCapabilityGap`): a pre-id path prefix the owner's landed
+ *     write carried before any response served it, and an outsider's `2xx` carried, is route vocabulary; a share prefix,
+ *     a prefix served before the owner wrote under it, a post-id read key or a query token is never exempt.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -580,25 +580,27 @@ const exOf = (h: Hop, seq: number): TenancyCanaryExchange => ({
   actorRole: h.who === 'anon' ? null : 'member',
 })
 const SLUG = 'wsp7f3k9q2m'
-/** The owner's own write under the workspace prefix, and its profile read serving the slug (so the slug is "issued"). */
-const OWNER_SETUP: readonly Hop[] = [
-  {
-    id: 'me',
-    who: 'owner',
-    method: 'GET',
-    path: '/api/me',
-    status: 200,
-    body: { workspace: SLUG },
-  },
-  {
-    id: 'setup',
-    who: 'owner',
-    method: 'POST',
-    path: `/api/w/${SLUG}/documents`,
-    status: 201,
-    body: { id: '42', title: 'kovo canary doc' },
-  },
-]
+const ME: Hop = {
+  id: 'me',
+  who: 'owner',
+  method: 'GET',
+  path: '/api/me',
+  status: 200,
+  body: { workspace: SLUG },
+}
+const SETUP: Hop = {
+  id: 'setup',
+  who: 'owner',
+  method: 'POST',
+  path: `/api/w/${SLUG}/documents`,
+  status: 201,
+  body: { id: '42', title: 'kovo canary doc' },
+}
+/**
+ * The owner's own landed write under the workspace prefix, then its profile read serving the slug (so the slug is
+ * "served", but only after the owner already wrote under it: client-held route vocabulary, never an issued key).
+ */
+const OWNER_SETUP: readonly Hop[] = [SETUP, ME]
 const OUTSIDER_2XX: Hop = {
   id: 'out-list',
   who: 'outsider',
@@ -638,6 +640,10 @@ describe('K10: a pre-id path prefix the owner wrote under and an outsider was se
 
   test('clean twin: without the outsider 2xx the served slug stays an issued capability', () => {
     assert.equal(gap(`/api/w/${SLUG}/documents/42`, [...OWNER_SETUP, OUTSIDER_403]), true)
+  })
+
+  test('clean twin: a slug served before the owner first wrote under it stays an issued capability', () => {
+    assert.equal(gap(`/api/w/${SLUG}/documents/42`, [ME, SETUP, OUTSIDER_2XX, OUTSIDER_403]), true)
   })
 
   for (const pin of k10.sevenLinkPins)
