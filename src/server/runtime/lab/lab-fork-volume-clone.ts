@@ -16,6 +16,9 @@
  *   - Every helper is unprivileged (`--cap-drop ALL`, non-root, `--network none`, `--read-only`), and this module admits
  *     its argv through `assertSandboxRuleArgv` (role `lab`) before the engine sees it. A clone helper is named after the
  *     volume it fills, so one whose engine CLI was cut off (timeout or abort) is force-removed, never left holding it.
+ *   - The live volume also holds the run's other `S_0` / fork files, which the warm pool mints and drops while `cp` walks
+ *     it. `cp` copies everything else and exits 1 naming each one that vanished; that exact outcome is a whole clone
+ *     ({@link onlyPoolScratchVanished}). A vanished app file, any other complaint or any other exit status still fails.
  *   - A refused `volume create` or copy (by the engine, or an engine-socket source by the sandbox rule) is a
  *     {@link LabVolumeCloneError}; the caller's own abort stays that abort.
  */
@@ -24,9 +27,11 @@ import {
   isMissingContainerError,
   labContainerRmArgs,
 } from '../sandbox/container-supervisor-reaper.ts'
+import { EngineArgvExitError } from './container-engine-runner.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import { assertSafeLabImageReference, LAB_LABELS } from './lab-proxy-spec.ts'
 import type { LabPrimaryVolume } from './lab-runner-base.ts'
+import { isLabUniverseScratchFile } from './lab-universe-pool.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 const volumeMount = (volumeName: string, dataDir: string): string =>
@@ -126,6 +131,29 @@ export async function copyMountIntoLabVolumeClone(
   await runCloneHelper(docker, { ...helper, into, copy }, signal)
 }
 
+/** `cp`'s status once it walked the whole source but could not copy some entry (a killed `cp` exits 128 + n). */
+const CP_PARTIAL_EXIT_CODE = 1
+
+const CP_SOURCE_GONE =
+  // @syntactic-regex: wire-grammar coreutils / busybox `cp` stderr for a source operand that is gone (ENOENT)
+  /^cp: (?:cannot|can't) (?:stat|open) '([^']+)'(?: for reading)?: No such file or directory\r?$/
+
+/**
+ * Whether a failed copy is whole but for the warm pool's own files, unlinked between `cp`'s directory read and its
+ * stat / open of them: `cp` ran to its end, and every line it printed is an ENOENT on such a file under the source.
+ */
+function onlyPoolScratchVanished(err: unknown): boolean {
+  if (!(err instanceof EngineArgvExitError) || err.exitCode !== CP_PARTIAL_EXIT_CODE) return false
+  return err.stderr.split('\n').every(line => {
+    const path = CP_SOURCE_GONE.exec(line)?.[1]
+    return (
+      path !== undefined &&
+      path.startsWith(`${LAB_VOLUME_CLONE_SOURCE}/`) &&
+      isLabUniverseScratchFile(path)
+    )
+  })
+}
+
 /** The one unprivileged `cp -a` helper: `source` read-only at {@link LAB_VOLUME_CLONE_SOURCE}, the clone writable. */
 async function runCloneHelper(
   docker: DockerRunner,
@@ -160,6 +188,7 @@ async function runCloneHelper(
     // A cut-off CLI leaves its container running: only its removal releases the volume.
     if (cloneSignal.aborted) await removeCloneHelper(docker, name, err)
     if (signal?.aborted) throw err
+    if (!cloneSignal.aborted && onlyPoolScratchVanished(err)) return
     throw new LabVolumeCloneError(input.context, err)
   }
 }
