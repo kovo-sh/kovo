@@ -361,8 +361,7 @@ export function renderRootFooterDelta(
       continue
     }
     next.set(seg.key, seg.text)
-    if (isStandingSegment(seg.key) || state.prev.get(seg.key) !== seg.text)
-      out.push(seg.text)
+    if (isStandingSegment(seg.key) || state.prev.get(seg.key) !== seg.text) out.push(seg.text)
   }
   for (const key of state.prev.keys()) if (!next.has(key)) out.push(`${key}=none`)
   return { text: out.join(' '), state: { prev: next } }
