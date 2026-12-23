@@ -776,11 +776,7 @@ export function normalizeExchangeOrigin(x: OriginBearing | null | undefined): st
   try {
     const p = new URL(raw),
       o = p.origin
-    return !ORIGIN_SCHEMES.has(p.protocol) ||
-      p.username ||
-      p.password ||
-      !o ||
-      o === 'null'
+    return !ORIGIN_SCHEMES.has(p.protocol) || p.username || p.password || !o || o === 'null'
       ? ''
       : o.toLowerCase()
   } catch {

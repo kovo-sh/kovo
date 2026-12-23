@@ -35,7 +35,11 @@ test('PROTO_KEYS: one kernel copy, set-equal to the host RESERVED_PROTO_KEYS and
     'src/server/kernel/support/v8-family-evidence.ts',
   ]) {
     const text = src(rel)
-    assert.equal(text.split("'__proto__'").length - 1, rel.endsWith('v8-family-evidence.ts') ? 1 : 0, rel)
+    assert.equal(
+      text.split("'__proto__'").length - 1,
+      rel.endsWith('v8-family-evidence.ts') ? 1 : 0,
+      rel,
+    )
   }
 })
 
@@ -60,7 +64,18 @@ test('URL_ATTRS: one kernel copy with the removed bracket literal membership', (
 })
 
 test('ORIGIN_SCHEMES: kernel origin normalization accepts exactly the schemes the host canonical origin accepts', () => {
-  const schemes = ['http:', 'https:', 'ws:', 'wss:', 'ftp:', 'file:', 'data:', 'blob:', 'javascript:', 'gopher:']
+  const schemes = [
+    'http:',
+    'https:',
+    'ws:',
+    'wss:',
+    'ftp:',
+    'file:',
+    'data:',
+    'blob:',
+    'javascript:',
+    'gopher:',
+  ]
   for (const scheme of schemes) {
     const raw = `${scheme}//app-a.example:8443/p?q=1`
     const kernel = normalizeExchangeOrigin({ origin: raw })
@@ -103,9 +118,32 @@ test('AUTH_HDRS source sets keep the base literal membership', () => {
 test('TRIVIAL_VALUES and TRANSPORT_HEADERS keep membership and carry a wire-grammar citation tag', () => {
   assert.deepEqual(sorted(TRIVIAL_VALUES), sorted(['', '0', 'null', 'true', 'false', 'undefined']))
   const transportBase = [
-    ...['accept', 'accept-encoding', 'accept-language', 'content-type', 'content-length', 'user-agent', 'host'],
-    ...['origin', 'referer', 'connection', 'cache-control', 'pragma', 'x-requested-with', 'sec-fetch-dest'],
-    ...['sec-fetch-mode', 'sec-fetch-site', 'traceparent', 'tracestate', 'x-kovo-trace-id', 'x-kovo-verify-nonce'],
+    ...[
+      'accept',
+      'accept-encoding',
+      'accept-language',
+      'content-type',
+      'content-length',
+      'user-agent',
+      'host',
+    ],
+    ...[
+      'origin',
+      'referer',
+      'connection',
+      'cache-control',
+      'pragma',
+      'x-requested-with',
+      'sec-fetch-dest',
+    ],
+    ...[
+      'sec-fetch-mode',
+      'sec-fetch-site',
+      'traceparent',
+      'tracestate',
+      'x-kovo-trace-id',
+      'x-kovo-verify-nonce',
+    ],
     'x-kovo-sdk-version',
   ]
   assert.deepEqual(sorted(TRANSPORT_HEADERS), sorted(transportBase))
