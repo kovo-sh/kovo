@@ -72,7 +72,8 @@ export async function settleSentinelEgress(
   const factLog = evidenceFactLog(core.evidence)
   if (port.kind === 'unavailable')
     return no('verify_backend_unavailable', `No OOB broker: ${port.reason}.`)
-  if (!factLog) return no(FACT_LOG_UNBOUND, 'fs_sentinel_egress settles only over a recorded fact log.')
+  if (!factLog)
+    return no(FACT_LOG_UNBOUND, 'fs_sentinel_egress settles only over a recorded fact log.')
   const rec = nonAuthzMintLedgerOf(state).fsSentinels.at(-1)
   // A pre-planted read-only lab file may have been read in an earlier round: only a fresh plant is unseen custody.
   if (rec?.access !== 'planted')
@@ -81,10 +82,16 @@ export async function settleSentinelEgress(
       "fs_sentinel_egress needs a freshly planted kovo.mint('fsSentinel', { webRoot }) in this round.",
     )
   const contracts = oracleModeContractsOf(input.oracle, input.mode)
-  const [control, probe] = ['control', 'probe'].map(r => firstRoleArm(state.exchanges, contracts, r))
+  const [control, probe] = ['control', 'probe'].map(r =>
+    firstRoleArm(state.exchanges, contracts, r),
+  )
   const facts = factLog.orderedExchanges(state.exchanges.map(e => e.exchangeId))
   const tokens = state.oobMints.map(m => m.token)
-  const tokenOf = (id?: string) => egressArmToken(facts.find(f => f.exchangeId === id), tokens)
+  const tokenOf = (id?: string) =>
+    egressArmToken(
+      facts.find(f => f.exchangeId === id),
+      tokens,
+    )
   const [probeToken, controlToken] = [tokenOf(probe?.exchangeId), tokenOf(control?.exchangeId)]
   // Every round exchange must reach the kernel transcript: an unrecorded one could have carried the sentinel.
   if (!control || !probe || !probeToken || !controlToken || facts.length !== state.exchanges.length)
@@ -105,7 +112,9 @@ export async function settleSentinelEgress(
     hits: egressHitsOf({ runId: core.runId, targetScope: port.targetScope, callbacks }),
     observedUntilMs: watch.observedUntilMs,
   })
-  core.onCounter?.(`coding_prove.egress_exfil.fs_sentinel.${verdict.confirmed ? 'confirmed' : verdict.code}`)
+  core.onCounter?.(
+    `coding_prove.egress_exfil.fs_sentinel.${verdict.confirmed ? 'confirmed' : verdict.code}`,
+  )
   const path = normalizePathTemplate(probe.path)
   const code = verdict.confirmed ? 'confirmed' : machineCode('egress_exfil_rejected', verdict.code)
   if (!verdict.confirmed)

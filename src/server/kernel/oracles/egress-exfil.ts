@@ -421,7 +421,10 @@ function causalEgress(
       .filter(h => norm(h.token) === controlTokenNorm)
       .every(h => before(controlSent, instant(h.receivedAtMs)))
   )
-    return refused('egress_exfil_out_of_order', 'A control-token callback arrived before the control.')
+    return refused(
+      'egress_exfil_out_of_order',
+      'A control-token callback arrived before the control.',
+    )
   return { kind: 'caused', join: echoOf(hit)!, controlSent }
 }
 
@@ -475,7 +478,10 @@ export function assessEgressExfil(input: EgressExfilInput): EgressExfilVerdict {
     probeHits =>
       probeHits.some(h => h.echoes.some(e => joinMint(e.secretSha256)?.owner === 'principal_a'))
         ? no('egress_exfil_self_secret', "The probe egress echoed only principal_a's own secret.")
-        : no('egress_exfil_no_victim_echo', 'No attested probe callback echoed a principal_b secret.'),
+        : no(
+            'egress_exfil_no_victim_echo',
+            'No attested probe callback echoed a principal_b secret.',
+          ),
   )
   if (caused.kind === 'refused') return caused.verdict
   const { join, controlSent } = caused
@@ -592,7 +598,10 @@ export function assessSentinelEgress(input: SentinelEgressInput): SentinelEgress
         !custodyWitness([sentinel.plaintext], t, 'absence'),
     )
   )
-    return no('egress_exfil_malformed_input', 'Probe / control / actor / sentinel are not well formed.')
+    return no(
+      'egress_exfil_malformed_input',
+      'Probe / control / actor / sentinel are not well formed.',
+    )
   const custody = projectCustodyView(input.transcript)
   const unbound = armsUnbound(input, custody, probeEx, controlEx, actor)
   if (unbound !== null) return unbound
@@ -605,7 +614,10 @@ export function assessSentinelEgress(input: SentinelEgressInput): SentinelEgress
   if (caused.kind === 'refused') return caused.verdict
   // The sentinel existed before the control was sent, so the control's silence covers the same file state.
   if (!before(instant(sentinel.plantedAtMs), caused.controlSent))
-    return no('egress_exfil_victim_secret_unseeded', 'The host sentinel was not planted before the control.')
+    return no(
+      'egress_exfil_victim_secret_unseeded',
+      'The host sentinel was not planted before the control.',
+    )
   // Never on any recorded plane: no exchange supplied the sentinel, and none read it back in-band.
   const exposed = evaluateValueCustody(custody, {
     ...EGRESS_CALLBACK_CHANNEL.victimSecret,
