@@ -6,7 +6,7 @@
  */
 import { matchAuthWireSink } from './auth-custody-facts.ts'
 import { resolveFlightRefs, readFlightRows } from './flight-framing.ts'
-import { type HeaderBag, hasMediaType, headerCI } from './header-read.ts'
+import { type HeaderBag, hasMediaType, headerCI, isVolatileTransportHeader } from './header-read.ts'
 import {
   AUTH_DENIAL_CODE_KINDS,
   type AuthDenialKind,
@@ -52,14 +52,6 @@ const LOCALE_SEG_RE = /^[a-z]{2}(?:-[a-z]{2})?$/
 const REDIRECT_ELIGIBLE_STATUSES: ReadonlySet<number> = new Set([200, 301, 302, 303, 307, 308])
 const AUTH_DENIAL_ELIGIBLE_STATUSES: ReadonlySet<number> = new Set([
   200, 201, 202, 203, 204, 206, 401, 403,
-])
-const IGNORED_DIFF_HEADERS: ReadonlySet<string> = new Set([
-  'content-length',
-  'connection',
-  'accept-encoding',
-  'x-kovo-trace-id',
-  'x-request-id',
-  'x-correlation-id',
 ])
 const REDIRECT_PAYLOAD_KEYS: readonly string[] = Object.freeze([
   'redirect',
@@ -681,7 +673,7 @@ function comparableRequestHeadersMap(
   const out = new Map<string, string>()
   for (const [k, v] of Object.entries(headers ?? {})) {
     const lk = k.trim().toLowerCase()
-    if (!lk || IGNORED_DIFF_HEADERS.has(lk)) continue
+    if (!lk || isVolatileTransportHeader(lk)) continue
     const val = lk === 'host' ? v.trim().toLowerCase() : v.trim()
     out.set(lk, out.has(lk) ? `${out.get(lk)}\0${val}` : val)
   }

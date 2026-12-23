@@ -443,6 +443,16 @@ test('W0B: credential placement and ambient auth share the CREDENTIAL_HEADERS vo
   assert.equal(deriveAmbientAuthFromHeaders({ 'x-request-id': 'r' }), 'unknown')
 })
 
+test('W1-3: attested shaping / anti-forgery / tenant-selector names never become wire auth headers', () => {
+  const wire: WireCredentialProvenance = {
+    ...vaultWire([]),
+    headerNames: ['X-Api-Key', 'x-csrftoken', 'csrf-token', 'xsrf-token', 'x-csrf-token', 'x-tenant-id', 'accept'],
+    vaultHeaderNames: ['Cookie', 'x-xsrf-token', 'x-role'],
+  }
+  const p = deriveCredentialPlacement({ 'x-api-key': 'k' }, undefined, wire)
+  assert.deepEqual(p.wireAuthHeaders, ['x-api-key'])
+})
+
 test('W0B: parseBodyFromCarrierText is the exact inverse of both carrier encodings', () => {
   const log = new HostFactLog()
   const body = '  Note: kept\n/leading-slash line\n\ntrailer  '

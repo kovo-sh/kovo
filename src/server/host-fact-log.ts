@@ -48,7 +48,7 @@ import type { TranscriptStore, VerifyTranscriptRecord } from './verify-claims.ts
 import { stampOperation, type OperationStamp } from './protocol/operation-stamp.ts'
 import { decodeProtocolRequest } from './protocol/operation-ir.ts'
 import type { ObservedAuthCustodyFacts } from './core/http/auth-custody-facts.ts'
-import { CREDENTIAL_HEADERS } from './core/http/credential-headers.ts'
+import { CREDENTIAL_HEADERS, isNonCredentialShapingHeader } from './core/http/credential-headers.ts'
 import { hasMediaType } from './core/http/header-read.ts'
 import {
   foldSetCookieEntry,
@@ -125,13 +125,13 @@ function dedupNonEmpty(values: Iterable<string | null | undefined>): string[] {
 function addTrimmedTokens(
   target: Set<string>,
   values: readonly string[] | undefined,
-  opts?: { lower?: boolean; exclude?: ReadonlySet<string> },
+  opts?: { lower?: boolean; exclude?: (token: string) => boolean },
 ): void {
   if (!values) return
   for (const raw of values) {
     if (typeof raw !== 'string') continue
     const token = opts?.lower ? raw.trim().toLowerCase() : raw.trim()
-    if (token && !opts?.exclude?.has(token)) target.add(token)
+    if (token && !opts?.exclude?.(token)) target.add(token)
   }
 }
 
@@ -705,11 +705,9 @@ function wireCredentialHeaderNames(
   return [...CREDENTIAL_HEADERS].filter(n => n !== 'cookie' && headerValues(headers, n).length > 0)
 }
 
-const NON_AUTH_PLACEMENT_HEADERS: ReadonlySet<string> = new Set([
-  'cookie',
-  'x-csrf-token',
-  'x-xsrf-token',
-])
+/** Never an auth-header placement: the cookie carrier (bound separately) or a never-credential shaping header. */
+const isNonAuthPlacementHeader = (lower: string): boolean =>
+  lower === 'cookie' || isNonCredentialShapingHeader(lower)
 const CAPABILITY_INJECTED_COOKIE_RE = /(?:\[injected\]|\[redacted:cap:|cap:hop_)/i
 
 export function deriveCredentialPlacement(
@@ -729,7 +727,7 @@ export function deriveCredentialPlacement(
 
   // R3-H-5: ALWAYS derive wire auth headers from signed `wireCredentialProvenance`, even with a `Cookie` header.
   const authHeaderSet = new Set<string>()
-  const hdrOpts = { lower: true, exclude: NON_AUTH_PLACEMENT_HEADERS }
+  const hdrOpts = { lower: true, exclude: isNonAuthPlacementHeader }
   addTrimmedTokens(authHeaderSet, explicit?.wireAuthHeaders, hdrOpts)
   addTrimmedTokens(authHeaderSet, explicit?.headerNames, hdrOpts)
   if (wireProvenance) {

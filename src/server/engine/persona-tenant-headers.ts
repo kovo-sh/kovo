@@ -5,10 +5,10 @@
  * Strict privacy invariant: never stores credentials, tokens, cookies, API keys, or secrets.
  */
 import {
-  isNonCredentialShapingHeader,
   isPrincipalCredentialHeader,
   isRedactionCandidateHeader,
-  NON_CREDENTIAL_SHAPING_HEADERS,
+  isRfcShapingHeader,
+  TENANCY_ROLE_SELECTOR_HEADERS,
 } from '../core/http/credential-headers.ts'
 import { HOP_BY_HOP_HEADERS } from '../core/http/hop-by-hop.ts'
 import { extractNextActionFlightData } from '../core/http/next-flight.ts'
@@ -89,16 +89,15 @@ const NO_ATTESTED_CREDENTIAL_HEADERS: ReadonlySet<string> = new Set()
 /**
  * Structural tenant-context custody of a request header NAME (value safety is `isSafeTenantHeaderValue`): never a
  * credential (canonical forwarding vocabulary), never a redaction candidate, never hop-by-hop, and never an
- * HTTP-standard transport / content-negotiation / fetch-metadata / framework-framing header. Custom `x-` request
- * selectors in the canonical never-credential shaping set (e.g. `x-tenant`) stay candidates; any other custom header
+ * HTTP-standard transport / content-negotiation / fetch-metadata / framework-framing header (`isRfcShapingHeader`).
+ * The canonical tenant / role selectors (`TENANCY_ROLE_SELECTOR_HEADERS`, e.g. `x-tenant`) stay candidates; any other custom header
  * (`x-store-id`, `x-company-id`, `x-org-slug`) is a candidate whose values are then bound to ONE tenant by the tracker.
  */
 export function isTenantContextHeaderName(rawName: string): boolean {
   const name = rawName.trim().toLowerCase()
   if (!name || HOP_BY_HOP_HEADERS.has(name) || isRedactionCandidateHeader(name)) return false
   if (isPrincipalCredentialHeader(name, NO_ATTESTED_CREDENTIAL_HEADERS)) return false
-  if (!isNonCredentialShapingHeader(name)) return true
-  return name.startsWith('x-') && NON_CREDENTIAL_SHAPING_HEADERS.has(name)
+  return TENANCY_ROLE_SELECTOR_HEADERS.includes(name) || !isRfcShapingHeader(name)
 }
 
 /**

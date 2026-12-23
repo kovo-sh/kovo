@@ -63,23 +63,12 @@ export const USER_AGENT_BASELINE_REQUEST_HEADERS: readonly string[] = Object.fre
   'cache-control',
 ])
 
-/** Per-exchange transport framing the client stack rewrites (body length, connection reuse, transfer coding). */
-// @syntactic-regex: wire-grammar
-export const TRANSPORT_FRAMING_REQUEST_HEADERS: readonly string[] = Object.freeze([
-  'content-length',
-  'connection',
-  'accept-encoding',
-])
-
-/** Per-request trace / correlation identifiers (W3C Trace Context + de-facto request ids): volatile, never identity. */
-// @syntactic-regex: wire-grammar
-export const TRACE_CORRELATION_REQUEST_HEADERS: readonly string[] = Object.freeze([
-  'x-request-id',
-  'x-correlation-id',
-  'x-trace-id',
-  'traceparent',
-  'tracestate',
-])
+export {
+  isVolatileTransportHeader,
+  TRACE_CORRELATION_REQUEST_HEADERS,
+  TRANSPORT_FRAMING_REQUEST_HEADERS,
+  VOLATILE_TRANSPORT_REQUEST_HEADERS,
+} from './header-read.ts'
 
 /**
  * Principal-identity projection: the forwarding vocabulary plus custody header names the broker / vault attested
@@ -108,13 +97,12 @@ export const ANTI_FORGERY_HEADER_NAMES: readonly string[] = Object.freeze([
 ])
 
 /**
- * Request-shaping headers that are NEVER principal credentials, whatever an attestation claims: HTTP framing and
- * content negotiation, origin / routing, protocol framing (`PROTOCOL_FRAMING_HEADERS`), method override, anti-forgery replay, and
- * tenant / role / mode selectors. Exact lowercase wire names. The kernel filters broker attestations against this
- * set fail-closed (`kernel/support/request-credentials.ts`), so these names always stay request-shaping differences.
+ * RFC / Fetch request-shaping headers that are NEVER principal credentials, whatever an attestation claims: HTTP framing
+ * and content negotiation, origin / routing, protocol framing (`PROTOCOL_FRAMING_HEADERS`), method override and
+ * anti-forgery replay. Exact lowercase wire names.
  */
 // @syntactic-regex: wire-grammar
-export const NON_CREDENTIAL_SHAPING_HEADERS: ReadonlySet<string> = new Set([
+const RFC_SHAPING_REQUEST_HEADERS: readonly string[] = Object.freeze([
   'host',
   'origin',
   'referer',
@@ -140,6 +128,16 @@ export const NON_CREDENTIAL_SHAPING_HEADERS: ReadonlySet<string> = new Set([
   'x-method-override',
   ...PROTOCOL_FRAMING_HEADERS,
   ...ANTI_FORGERY_HEADER_NAMES,
+])
+
+/**
+ * Custom tenant / role / mode / impersonation selector request headers: never credentials, so they stay request-shaping
+ * differences (the kernel's attestation deny-set), but unlike `RFC_SHAPING_REQUEST_HEADERS` they are app vocabulary,
+ * not RFC / Fetch grammar, and stay tenant-context candidates (`isTenantContextHeaderName`). Only ever a deny-set (a name
+ * here can never be promoted to a credential) and a candidate seed: no authorization verdict reads this list.
+ */
+// @syntactic-regex: wire-grammar
+export const TENANCY_ROLE_SELECTOR_HEADERS: readonly string[] = Object.freeze([
   'x-tenant',
   'x-tenant-id',
   'x-org-id',
@@ -153,6 +151,16 @@ export const NON_CREDENTIAL_SHAPING_HEADERS: ReadonlySet<string> = new Set([
   'x-impersonate-user',
 ])
 
+/**
+ * Never-credential deny-set: RFC / Fetch request shaping plus the tenant / role selector headers. The kernel filters
+ * broker attestations against this set fail-closed (`kernel/support/request-credentials.ts`), so these names always
+ * stay request-shaping differences.
+ */
+export const NON_CREDENTIAL_SHAPING_HEADERS: ReadonlySet<string> = new Set([
+  ...RFC_SHAPING_REQUEST_HEADERS,
+  ...TENANCY_ROLE_SELECTOR_HEADERS,
+])
+
 /** Shaping header families matched by prefix (content negotiation, conditional requests, fetch metadata, proxies). */
 const NON_CREDENTIAL_SHAPING_PREFIXES: readonly string[] = [
   'accept-',
@@ -164,12 +172,19 @@ const NON_CREDENTIAL_SHAPING_PREFIXES: readonly string[] = [
   'next-router-',
 ]
 
-/** True when `lower` (trimmed lowercase wire name) is a request-shaping header that can never carry a credential. */
-export function isNonCredentialShapingHeader(lower: string): boolean {
+const RFC_SHAPING_REQUEST_HEADER_SET: ReadonlySet<string> = new Set(RFC_SHAPING_REQUEST_HEADERS)
+
+/** True when `lower` (trimmed lowercase wire name) is pure RFC / Fetch request shaping (no app selector vocabulary). */
+export function isRfcShapingHeader(lower: string): boolean {
   return (
-    NON_CREDENTIAL_SHAPING_HEADERS.has(lower) ||
+    RFC_SHAPING_REQUEST_HEADER_SET.has(lower) ||
     NON_CREDENTIAL_SHAPING_PREFIXES.some(p => lower.startsWith(p))
   )
+}
+
+/** True when `lower` (trimmed lowercase wire name) is a request-shaping header that can never carry a credential. */
+export function isNonCredentialShapingHeader(lower: string): boolean {
+  return NON_CREDENTIAL_SHAPING_HEADERS.has(lower) || isRfcShapingHeader(lower)
 }
 
 /** Anti-forgery headers a browser session must replay; capture-only, never principal identity. */
