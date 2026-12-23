@@ -47,11 +47,7 @@ import {
 } from '../../core/scratch/shared-plane-files.ts'
 import { redact, redactJsonValue } from '../../redact.ts'
 import type { ProveExploreExchange } from '../../verify/coding-prove/prove-explore.ts'
-import {
-  KOVO_RUN_EXIT,
-  KOVO_SDK_DIR,
-  KOVO_SDK_DOCS,
-} from './kovo-run-render.ts'
+import { KOVO_RUN_EXIT, KOVO_SDK_DIR, KOVO_SDK_DOCS } from './kovo-run-render.ts'
 import { proveDiagnosticsOf, type ProveDiagnostics } from './kovo-run-prove-text.ts'
 import { KOVO_SHARED_DIR, listSharedPlaneDir, readSharedPlaneFile } from './shared-plane-readme.ts'
 import {

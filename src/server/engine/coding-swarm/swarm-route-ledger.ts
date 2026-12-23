@@ -543,7 +543,11 @@ export class SwarmRouteLedger {
     const touched = new Set<string>()
     const repeats = new RoundRepeats(fold)
     const ids = fold.exchanges.map(ex => ex.exchangeId)
-    const { byExchange, prior, universes } = this.priors.claimRound(fold.workerId, fold.roundId, ids)
+    const { byExchange, prior, universes } = this.priors.claimRound(
+      fold.workerId,
+      fold.roundId,
+      ids,
+    )
     for (const ex of fold.exchanges) {
       const hop = byExchange.get(ex.exchangeId)
       let url: URL
