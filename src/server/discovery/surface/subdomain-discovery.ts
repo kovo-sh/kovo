@@ -19,7 +19,13 @@ import {
   sprawlPatternKey,
   subdomainPrefixScore,
 } from './subdomain-discovery-candidates.ts'
-import { combineSignals, resolveCnameChain, withTimeout } from './subdomain-discovery-dns.ts'
+import {
+  combineSignals,
+  lookupDnsRecords,
+  mergeDnsLookups,
+  resolveCnameChain,
+  withTimeout,
+} from './subdomain-discovery-dns.ts'
 import {
   classifyThirdPartyCname,
   extractDiscoverableApex,
@@ -277,21 +283,19 @@ export function extractHackerTargetCandidates(
   return { hosts: rankAndCapCandidates(found, normalizedApex, maxCandidates), rateLimitedOrError: null }
 }
 
+/** System resolver. NXDOMAIN / NODATA resolve empty; an outage with no record found rejects (`mergeDnsLookups`). */
 export async function defaultSubdomainDnsResolver(
   hostname: string,
   signal?: AbortSignal,
   timeoutMs = DEFAULT_DNS_TIMEOUT_MS,
 ): Promise<DnsLookupResult> {
   if (signal?.aborted) return { cnames: [], addresses: [] }
-  const [cnames, ipv4, ipv6] = await Promise.all([
+  const [cname, ipv4, ipv6] = await Promise.all([
     resolveCnameChain(hostname, timeoutMs, signal),
-    withTimeout(resolve4(hostname).catch(() => [] as string[]), timeoutMs, [] as string[]),
-    withTimeout(resolve6(hostname).catch(() => [] as string[]), timeoutMs, [] as string[]),
+    lookupDnsRecords(resolve4(hostname), timeoutMs),
+    lookupDnsRecords(resolve6(hostname), timeoutMs),
   ])
-  return {
-    cnames: cnames.filter(Boolean),
-    addresses: [...ipv4, ...ipv6].filter(Boolean),
-  }
+  return mergeDnsLookups(cname, [ipv4, ipv6])
 }
 
 
@@ -437,6 +441,15 @@ function rememberSubdomainDiscovery(
   return result
 }
 
+/** Explicit coverage gap of an aborted pass: anchors never queried, and the one interrupted mid-query. */
+function abortCoverageWarning(unqueried: readonly string[], interrupted: string | null): string {
+  const gaps = [
+    ...(interrupted ? [`${interrupted} only partially queried`] : []),
+    ...(unqueried.length > 0 ? [`not queried: ${unqueried.join(', ')}`] : []),
+  ]
+  return `Subdomain discovery aborted; coverage is incomplete (${gaps.join('; ')}).`
+}
+
 /**
  * Multi-source resilient passive + wildcard-safe DNS subdomain discovery:
  * - `crt.sh` (15s timeout, 1 fast retry on 429/502/503/504)
@@ -571,14 +584,14 @@ export async function discoverSubdomainsForOrigins(
     }
   }
 
-  if (apexToParent.size === 0 || options.signal?.aborted) {
-    return { discovered: [], queriedApexes: [], skippedOrigins, warnings: [], wildcardApexes }
-  }
-
-  const queriedApexes = [...apexToParent.keys()]
-  for (const anchor of queriedApexes) {
+  // Only anchors whose sources were actually queried are reported; an abort names every other one.
+  const queriedApexes: string[] = []
+  let interruptedApex: string | null = null
+  for (const [anchor, parentOrigin] of apexToParent) {
     if (options.signal?.aborted) break
     const probe = await probeOnce(anchor)
+    if (options.signal?.aborted) break
+    queriedApexes.push(anchor)
     if (probe.kind === 'unresolved') {
       // Wildcard status unknown: CT leads still surface for review, but the anchor is wildcard-tainted so
       // `applyDiscoveredSubdomainsToRun` never auto-admits a host that may only answer via wildcard DNS.
@@ -586,8 +599,11 @@ export async function discoverSubdomainsForOrigins(
       if (!wildcardApexes.includes(anchor)) wildcardApexes.push(anchor)
     }
     const wildcard = probe.kind === 'wildcard' ? probe.signature : null
-    await discoverApexSubdomains(pass, anchor, apexToParent.get(anchor)!, wildcard)
+    await discoverApexSubdomains(pass, anchor, parentOrigin, wildcard)
+    if (options.signal?.aborted) interruptedApex = anchor
   }
+  const unqueried = [...apexToParent.keys()].filter(anchor => !queriedApexes.includes(anchor))
+  if (interruptedApex || unqueried.length > 0) warnings.push(abortCoverageWarning(unqueried, interruptedApex))
 
   return rememberSubdomainDiscovery(origins, options, { discovered, queriedApexes, skippedOrigins, warnings, wildcardApexes })
 }

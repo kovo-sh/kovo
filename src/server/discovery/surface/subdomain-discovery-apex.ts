@@ -112,7 +112,11 @@ export async function probeWildcardDns(
   }
   const probeCnames = (probe.cnames ?? []).map(normalizeHostname).filter(Boolean)
   const probeAddrs = (probe.addresses ?? []).filter(Boolean)
-  if (probeCnames.length === 0 && probeAddrs.length === 0) return { kind: 'no_wildcard' }
+  if (probeCnames.length === 0 && probeAddrs.length === 0) {
+    // A resolver cut short by the abort may answer empty: that is not NXDOMAIN either.
+    if (pass.options.signal?.aborted) return { kind: 'unresolved', reason: `${probeHost}: aborted` }
+    return { kind: 'no_wildcard' }
+  }
   return {
     kind: 'wildcard',
     signature: {
