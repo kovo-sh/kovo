@@ -16,8 +16,9 @@ const asRecord = (value: unknown): Record<string, unknown> =>
     ? (value as Record<string, unknown>)
     : {}
 
-/** States in which a container configured for the port may still (or again) publish it. */
-const MOVING_STATES: ReadonlySet<unknown> = new Set(['created', 'restarting', 'running', 'paused'])
+/** Whether a container still publishes, or is yet to: it runs, restarts, or was created and never started. */
+const mayPublish = (state: Record<string, unknown>): boolean =>
+  state.Running === true || state.Restarting === true || state.Status === 'created'
 
 /** A listed container configured to publish `port` that is not stopped for good, or null. */
 async function pendingPublisher(
@@ -37,7 +38,7 @@ async function pendingPublisher(
     const configured = Object.values(asRecord(asRecord(doc.HostConfig).PortBindings))
       .flatMap(bindings => (Array.isArray(bindings) ? (bindings as unknown[]) : []))
       .some(binding => asRecord(binding).HostPort === port)
-    if (configured && MOVING_STATES.has(asRecord(doc.State).Status)) return String(doc.Name)
+    if (configured && mayPublish(asRecord(doc.State))) return String(doc.Name)
   }
   return null
 }
