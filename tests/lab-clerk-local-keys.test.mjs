@@ -64,7 +64,11 @@ function fakeClerk() {
   const fetch = async url => {
     calls.push(url)
     if (!url.endsWith('/v1/accountless_applications')) return new Response('{}', { status: 404 })
-    const app = { publishable_key: KOVO.pk, secret_key: KOVO.sk, claim_url: 'https://claim.example' }
+    const app = {
+      publishable_key: KOVO.pk,
+      secret_key: KOVO.sk,
+      claim_url: 'https://claim.example',
+    }
     return new Response(JSON.stringify(app), { status: 200 })
   }
   return { fetch, calls }
@@ -143,7 +147,9 @@ test('framework-prefixed publishable names count; an unknown name does not', asy
     const { result } = await prepare(labRepo(t, { '.env': text }))
     assert.equal(result.kind, 'local_keys', prefix)
   }
-  const { result } = await prepare(labRepo(t, { '.env': env(APP, 'STAGING_CLERK_PUBLISHABLE_KEY') }))
+  const { result } = await prepare(
+    labRepo(t, { '.env': env(APP, 'STAGING_CLERK_PUBLISHABLE_KEY') }),
+  )
   assert.equal(result.kind, 'kovo_app')
 })
 
@@ -187,14 +193,18 @@ test('folders with different pairs are ambiguous until keysFrom names one; "kovo
   }
 })
 
-test('an env file that links outside the repo is not read', { skip: process.platform === 'win32' }, async t => {
-  const app = labRepo(t, { 'package.json': '{}' })
-  writeFileSync(join(app.root, 'outside.env'), env(APP))
-  symlinkSync(join(app.root, 'outside.env'), join(app.repo, '.env.local'))
-  const { result } = await prepare(app)
-  assert.equal(result.kind, 'kovo_app')
-  assert.match(result.notes[0], /did not read \.env\.local \(it links outside the repo\)/)
-})
+test(
+  'an env file that links outside the repo is not read',
+  { skip: process.platform === 'win32' },
+  async t => {
+    const app = labRepo(t, { 'package.json': '{}' })
+    writeFileSync(join(app.root, 'outside.env'), env(APP))
+    symlinkSync(join(app.root, 'outside.env'), join(app.repo, '.env.local'))
+    const { result } = await prepare(app)
+    assert.equal(result.kind, 'kovo_app')
+    assert.match(result.notes[0], /did not read \.env\.local \(it links outside the repo\)/)
+  },
+)
 
 test('a fake or off Clerk reads no env file and lists no folder', async t => {
   for (const use of ['fake', 'off']) {
@@ -307,7 +317,16 @@ test("persona add --create-in-clerk creates the test user in the user's own inst
   })
   const clerkCalls = []
   let out = ''
-  const argv = ['persona', 'add', '--handle', 'ada', '--kind', 'login', '--email', 'ada@example.com']
+  const argv = [
+    'persona',
+    'add',
+    '--handle',
+    'ada',
+    '--kind',
+    'login',
+    '--email',
+    'ada@example.com',
+  ]
   const url = `http://127.0.0.1:${server.address().port}`
   const code = await runCli(
     [...argv, '--create-in-clerk', '--url', url, '--token', 'b'.repeat(64), '--json'],
