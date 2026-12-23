@@ -38,7 +38,13 @@ import type {
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { projectFactEvidence } from '../src/server/kernel/support/typed-outcome.ts'
-import { KEY, bracketScenario, reasonOf, settle, type BracketScenario } from './helpers/dj-dbop-bracket.ts'
+import {
+  KEY,
+  bracketScenario,
+  reasonOf,
+  settle,
+  type BracketScenario,
+} from './helpers/dj-dbop-bracket.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
 
 const TRUNCATED = 'db_row_diff_snapshot_truncated'
@@ -108,7 +114,10 @@ describe('pmr-d6581f3c532d: the read stage (evaluateDbRowReadStage) rejects an o
   it('positive control: the complete read bracket confirms (absent and empty lists alike)', () => {
     assert.deepEqual(stageUnderKey(READ).confirmed, true)
     assert.equal(settle(READ).confirmed, true)
-    const empty = { ...READ, patch: (_: DbSnapshotPhase, f: HostDbRowSnapshotFact) => omitting(f, []) }
+    const empty = {
+      ...READ,
+      patch: (_: DbSnapshotPhase, f: HostDbRowSnapshotFact) => omitting(f, []),
+    }
     assert.equal(stageUnderKey(empty).confirmed, true)
   })
 
@@ -189,7 +198,11 @@ function attest(i: TenancyCanaryInput): string {
   const [create, probe] = [arm(span.createExchangeId), arm(span.probeExchangeId)]
   const v = attestDbOwnerCreate({
     p,
-    span: { ...span, createExchangeId: create.fact.exchangeId, probeExchangeId: probe.fact.exchangeId },
+    span: {
+      ...span,
+      createExchangeId: create.fact.exchangeId,
+      probeExchangeId: probe.fact.exchangeId,
+    },
     create,
     probe,
     round,

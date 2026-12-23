@@ -77,7 +77,9 @@ function canonicalJsonText(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(canonicalJsonText).join(',')}]`
   if (v === null || typeof v !== 'object') return JSON.stringify(v)
   const keys = Object.keys(v).sort()
-  const members = keys.map(k => `${JSON.stringify(k)}:${canonicalJsonText((v as Record<string, unknown>)[k])}`)
+  const members = keys.map(
+    k => `${JSON.stringify(k)}:${canonicalJsonText((v as Record<string, unknown>)[k])}`,
+  )
   return `{${members.join(',')}}`
 }
 /**
