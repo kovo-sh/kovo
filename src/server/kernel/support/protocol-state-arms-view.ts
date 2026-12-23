@@ -58,6 +58,47 @@ export function okReading(status: number | null | undefined): OkReading {
 function assertNeverOk(x: never): never {
   throw new TypeError(`unhandled ok reading: ${String(x)}`)
 }
+type Obj = Readonly<Record<string, unknown>>
+const isRecord = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/**
+ * Typed structured failure envelope inside a 2xx (`{ ok: false }` / `{ success: false }` / `{ error }` / a non-empty
+ * `errors`). c60-ebbb1d7765: a JSON array (a tRPC / JSON-RPC / REST batch) carries one when ANY item does, so a batch
+ * holding an error item is never credited as a whole-request success.
+ */
+export function isStructuredFailure(json: unknown): boolean {
+  if (Array.isArray(json)) return json.some(isStructuredFailure)
+  if (!isRecord(json)) return false
+  if (json.ok === false || json.success === false) return true
+  const e = json.error
+  if (e !== undefined && e !== null && e !== false && e !== '') return true
+  return Array.isArray(json.errors) && json.errors.length > 0
+}
+/** `k: v` alone reads as a structured failure: the member carries the failure, so it is no data beside it. */
+const isFailureMember = (k: string, v: unknown): boolean => isStructuredFailure({ [k]: v })
+/** A structured (object / array) value holding a non-null child: it served something (`{}`, `[]`, all-null do not). */
+const servesStructure = (v: unknown): boolean =>
+  typeof v === 'object' && v !== null && Object.values(v).some(c => c !== null && c !== undefined)
+/**
+ * c60-ebbb1d7765: a whole-`2xx` structured failure that still served data beside it, a mixed / partial batch: a batch
+ * array holding a non-failure item (a succeeded tRPC / JSON-RPC / REST item) or an item serving data beside its own
+ * failure, or an envelope with a non-failure structured member serving something (`{"ok":false,"results":[{...}]}`,
+ * `{"errors":[...],"results":[...]}`, GraphQL `data` holding a non-null root). Scalar members beside a failure (`id`,
+ * `jsonrpc`, `message`, `code`) are envelope metadata. Never a whole refusal, a denial or a failed grace-opener; credit
+ * readers already refuse it (`isStructuredFailure`). `false` for a body that carries no structured failure at all.
+ */
+export function failureServesPartialData(json: unknown): boolean {
+  if (!isStructuredFailure(json)) return false
+  if (Array.isArray(json))
+    return json.some(
+      it =>
+        it !== null &&
+        it !== undefined &&
+        (!isStructuredFailure(it) || failureServesPartialData(it)),
+    )
+  return Object.entries(json as Obj).some(([k, v]) => !isFailureMember(k, v) && servesStructure(v))
+}
+
 /** A sealed response: complete raw text (`''` = a recorded empty body), its JSON (`undefined` = not JSON), and `text/html`. */
 export interface SealedResponse {
   readonly text: string
@@ -176,7 +217,7 @@ export function sealedAccepted<X extends ProtocolStateSealExchange>(
  * R3-05 veto-side sealed acceptance: true when `isAccepted(ex)` holds, on any per-item `207` (an item may have taken
  * effect whatever top-level envelope sits beside it: c60-7ae2b573b2), OR when a whole-`2xx` arm's sealed raw-wire
  * response is absent / cut / contradicted or lacks a structured failure envelope (a stale pre-parsed failure never
- * masks wire 2xx).
+ * masks wire 2xx), or whose structured failure still served data beside it (`failureServesPartialData`).
  */
 export function sealedControlAccepted<X extends ProtocolStateSealExchange>(
   ex: X,
@@ -190,8 +231,11 @@ export function sealedControlAccepted<X extends ProtocolStateSealExchange>(
     case 'multi_status':
       return true
     case 'whole_ok': {
+      // c60-ebbb1d7765: a mixed / partial 200 batch (data beside the failure envelope) is never a whole refusal.
       const r = av.response(ex)
-      return r.kind === 'absent' || !av.policy.isStructuredFailure(r.value.json)
+      if (r.kind === 'absent') return true
+      const j = r.value.json
+      return !av.policy.isStructuredFailure(j) || failureServesPartialData(j)
     }
     default:
       return assertNeverOk(ok)

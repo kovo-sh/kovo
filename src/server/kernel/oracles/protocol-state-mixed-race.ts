@@ -231,13 +231,15 @@ const MIXED_REJECTS = {
 } as const
 type MixedCode = keyof typeof MIXED_REJECTS
 
-/** Forged-redemption refusal: deterministic denial / refusal / unknown-artifact, never throttle / 5xx / redirect. */
+/**
+ * Non-2xx forged-redemption refusal: deterministic denial / refusal / unknown-artifact, never throttle / 5xx / redirect
+ * (a whole `2xx` refuses only through its sealed body: `sealedBodyRefusal`).
+ */
 const FORGED_DENIALS: ReadonlySet<TypedOutcomeKind> = new Set<TypedOutcomeKind>([
   'unauthenticated',
   'forbidden',
   'not_found',
   'refused',
-  'ok',
 ])
 /** One forged-control epoch: the control is sealed alone, only to fold its own response outcome. */
 const FORGED_EPOCH: TimelineEpoch = Object.freeze({ id: 'protocol-state-forged-control' })
@@ -264,7 +266,11 @@ function sealedBodyRefusal(ex: H.ProtocolExchange): boolean {
       const [op, res] = [view.decodedOperation(ref), view.responseJson(ref)]
       if (!op.ok) return false
       const json = 'kind' in res ? undefined : view.read(res)
-      return !multiplexedEnvelopeHasPartialData(op.value.transport, json)
+      // c60-ebbb1d7765: a mixed / partial batch (data beside the failure envelope) never certifies a refusal.
+      return (
+        !multiplexedEnvelopeHasPartialData(op.value.transport, json) &&
+        !H.failureServesPartialData(json)
+      )
     }
     default:
       return assertNeverSealed(sealed)
@@ -436,9 +442,12 @@ function armEffects(
     if (H.isAccepted(f.exchange)) return 'forged_redemption_accepted'
     // c60-7ae2b573b2: a per-item `207` may have redeemed the artifact in any item, so it never reads as a refusal.
     const ok = H.okReading(f.exchange.status)
-    if (ok === 'multi_status' || !FORGED_DENIALS.has(foldStatus(f.exchange.status).kind))
-      return 'forged_redemption_accepted'
-    if (ok === 'whole_ok' && !sealedBodyRefusal(f.exchange)) return 'forged_redemption_accepted'
+    if (ok === 'multi_status') return 'forged_redemption_accepted'
+    const refused =
+      ok === 'whole_ok'
+        ? sealedBodyRefusal(f.exchange)
+        : FORGED_DENIALS.has(foldStatus(f.exchange.status).kind)
+    if (!refused) return 'forged_redemption_accepted'
     const twin = H.requestTextModulo(f.exchange, fa)
     if (twin === null) return 'redemption_unbound'
     twins.add(twin)

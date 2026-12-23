@@ -14,6 +14,7 @@ import type { ProtocolStateSealExchange } from '../evidence-view/types.ts'
 import { asJson, canonicalJson } from './json-leaves.ts'
 import {
   type ArmsView,
+  failureServesPartialData,
   okReading,
   sealedAccepted,
   sealedWriteAccepted,
@@ -361,7 +362,8 @@ export function evaluatePrerequisiteOmission<
     omission: o.terminal.exchangeId,
   }
   /**
-   * `null` = semantically refused (403 / 4xx refusal, or a wire whole-2xx failure envelope serving no partial data).
+   * `null` = semantically refused (403 / 4xx refusal, or a wire whole-2xx failure envelope serving no partial data:
+   * `failureServesPartialData` nor multiplexed under any transport).
    * c60-7ae2b573b2: a per-item `207` is never a refusal, whatever top-level envelope sits beside its items.
    */
   const refusal = (x: X): 'refusal_effective' | 'refusal_not_semantic' | null => {
@@ -370,7 +372,9 @@ export function evaluatePrerequisiteOmission<
     const res = av.response(x)
     if (okReading(x.status) !== 'whole_ok' || res.kind === 'absent') return 'refusal_not_semantic'
     const j = res.value.json
-    const partial = TRANSPORTS.some(t => multiplexedEnvelopeHasPartialData(t, j))
+    // c60-ebbb1d7765: nor is a mixed / partial 200 batch (data beside the failure envelope).
+    const partial =
+      failureServesPartialData(j) || TRANSPORTS.some(t => multiplexedEnvelopeHasPartialData(t, j))
     return av.policy.isStructuredFailure(j) && !partial ? null : 'refusal_effective'
   }
   if (![c.prerequisite, c.terminal].every(x => sealedWriteAccepted(x, av)))
