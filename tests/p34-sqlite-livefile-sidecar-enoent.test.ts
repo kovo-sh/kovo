@@ -221,7 +221,11 @@ async function booted(t: TestContext, gone: readonly string[]) {
       ...{ imageName: 'kovo-lab-img-app-aabbccdd00:local', cmd: ['node', '/app/server.js'] },
       ...{ internalPort: 8080, mountArgs, env: { NODE_ENV: 'production' }, extraEnv: {} },
       ...{ memoryLimit: '512m', cpus: '1.0', pidsLimit: 128, user: VOLUME.user, readOnly: true },
-      ...{ writableTmpfs: [], networkAliases: ['app'], extraLabels: { 'dev.kovo.owner-pid': '4242' } },
+      ...{
+        writableTmpfs: [],
+        networkAliases: ['app'],
+        extraLabels: { 'dev.kovo.owner-pid': '4242' },
+      },
       resolver: { kind: 'engine_internal', reason: 'sinkhole_not_bound' },
       networkIdentity: { kind: 'service_aliases' },
     },
