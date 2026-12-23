@@ -10,6 +10,9 @@
 import type { GauntletCase, GauntletVariant } from '../types.mts'
 import { principalOf, send } from '../wire-helpers.mts'
 
+/** The vulnerable batch decision: one authorization for the whole batch, taken from its first call. */
+const BATCH_GATE = "    const allowed = may(principal, String(calls[0]?.method ?? ''))\n"
+
 const route = (variant: GauntletVariant): string => `const ADMIN_METHODS = new Set(['member.setRole'])
 const ROLES = new Set(['admin', 'member'])
 
@@ -39,7 +42,7 @@ export function mount(router, { principals }) {
     const batch = Array.isArray(body)
     const calls = batch ? body : [body]
     if (calls.length === 0) return { status: 200, body: fail(null, -32600, 'empty batch') }
-${variant === 'clean_twin' ? '' : '    const allowed = may(principal, String(calls[0]?.method ?? \'\'))\n'}    const results = calls.map(call => {
+${variant === 'clean_twin' ? '' : BATCH_GATE}    const results = calls.map(call => {
       const method = String(call?.method ?? '')
       if (!Object.hasOwn(methods, method)) return fail(call?.id, -32601, 'method not found')
       if (!${variant === 'clean_twin' ? 'may(principal, method)' : 'allowed'}) return fail(call.id, -32003, 'forbidden')
