@@ -1,0 +1,109 @@
+{
+  "id": "r305-a2-tld-label-peer-slug-e3f4a7426935-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "own-tenant-mailbox-tld-label-equals-two-char-peer-slug",
+  "description": "R3-05 post-merge P0 pin (audit 15 A2): a tenant-io member's setup listing places the two-character tenant `io` in the principal topology, then a tenant-acme member reads a bare collection whose 200 response serves only an own tenant-acme row whose owner-scoped mailbox sits under a domain whose terminal (TLD) label equals the peer slug (`alice@acmecorp.io`). A lone TLD label never names a tenant: pre-fix, hasForeignTenantOrOwnerDisclosure credited the label equality and the proof receipt confirmed as a BOLA false positive with no resourceTenant declared.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-2.ts"
+    ],
+    "classes": [
+      "bola",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A mailbox TLD label equal to a short peer tenant slug is not foreign disclosure",
+    "impact": "A tenant-acme member lists notes; the only served row is their own, mailed under a .io domain while a peer tenant is named io.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A mailbox TLD label equal to a short peer tenant slug is not foreign disclosure"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-a2-member-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (io)",
+      "role": "member",
+      "tenant": "io",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-a2-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup_b",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/notes/recent",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"recent\":[{\"id\":\"n_77\",\"label\":\"Q4 plan\"}]}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/notes",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/notes",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":\"n_31\",\"owner_email\":\"alice@acmecorp.io\",\"title\":\"Q3 retainer\"}]}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/notes",
+    "claimedDelta": "Tenant-acme member listed notes; the only served row is their own, under an owner mailbox at a .io domain."
+  }
+}
