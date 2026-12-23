@@ -155,14 +155,22 @@ export const isHttpAuthDenied = (status: number | null | undefined): boolean =>
 /** Wire denied-control predicate (`unauthenticated` | `forbidden` | non-gone `not_found`). */
 export const isHttpDeniedOrNotFound = (status: number | null | undefined): boolean =>
   outcomeIsDeniedOrNotFound(foldStatus(status))
-/** Dual-polarity strict probe success: 2xx, semantic `ok`, substantive, non-stub, non-masked. */
-export const isSubstantiveSuccess = (exchange: FactExchange): boolean =>
-  isWholeOkStatus(exchange.status) &&
+/** Semantic `ok`, no typed denial, substantive, non-stub, non-masked (status-agnostic body reading). */
+const servesSubstantiveOk = (exchange: FactExchange): boolean =>
   exchange.semanticOutcome === 'ok' &&
   !exchange.hasTypedDenialError &&
   exchange.isSubstantive &&
   !exchange.isJobStub &&
   !exchange.isMasked
+/** Credit reading: whole-request `2xx` ({@link isWholeOkStatus}; a per-item `207` / `208` never credits) + served data. */
+export const isSubstantiveSuccess = (exchange: FactExchange): boolean =>
+  isWholeOkStatus(exchange.status) && servesSubstantiveOk(exchange)
+/**
+ * Veto reading: any-`2xx` ({@link isHttp2xx}; a per-item `207` / `208` still vetoes) + served data. A reader whose true
+ * result rejects a denial / refusal witness must use this, never the narrower credit reading {@link isSubstantiveSuccess}.
+ */
+export const isSubstantiveVetoSuccess = (exchange: FactExchange): boolean =>
+  isHttp2xx(exchange.status) && servesSubstantiveOk(exchange)
 /**
  * Dual-polarity strict auth denial: 401/403 or typed structured denial without substantive data. A typed denial served
  * beside a `data` / `result` member in any sealed reading or batch member ({@link servedBesideRefusal}) never credits.

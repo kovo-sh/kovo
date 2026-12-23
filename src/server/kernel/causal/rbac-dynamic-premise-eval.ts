@@ -14,6 +14,7 @@ import {
   isHttp2xx,
   isObjectIdKey,
   isSubstantiveSuccess,
+  isSubstantiveVetoSuccess,
 } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
@@ -329,7 +330,7 @@ function hasContradictingMemberSuccess(
     ck = txCredKey(ctx)
   for (const f of ctx.graph.exchanges) {
     if (!pk || ck(f) !== pk || !match(f) || hasRedirHdr(f)) continue
-    if (outcomeIsOk(foldOutcome(f)) && isSubstantiveSuccess(f)) return true
+    if (outcomeIsOk(foldOutcome(f)) && isSubstantiveVetoSuccess(f)) return true
   }
   return false
 }
