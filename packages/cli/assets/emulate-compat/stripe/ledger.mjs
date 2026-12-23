@@ -45,7 +45,7 @@ import {
 /** Stripe's answer to a declined card. */
 const DECLINED = 'Your card was declined.'
 /** @param {string | null} paymentMethod */
-export const declineError = paymentMethod => ({
+const declineError = paymentMethod => ({
   code: 'card_declined',
   decline_code: 'generic_decline',
   doc_url: 'https://stripe.com/docs/error-codes/card-declined',

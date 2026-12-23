@@ -348,11 +348,13 @@ export function shapeProblems(doc, schema, value, path = '', depth = 0) {
 
 /**
  * Shape-check a response against the schema at `#/components/schemas/<name>` (Stripe) or an operation's 2xx response
- * (GitHub, by `operationId`).
- * @param {'stripe'|'github'} vendor @param {string} ref schema name (stripe) or operationId (github) @param {any} value
+ * (GitHub, by `operationId`). The value is checked in its JSON form, which is what came over the wire: an SDK that
+ * decodes a field into a class (stripe-node's `Decimal` for `format: decimal` strings) serializes it back via `toJSON`.
+ * @param {'stripe'|'github'} vendor @param {string} ref schema name (stripe) or operationId (github) @param {any} sdkValue
  */
-export function specProblems(vendor, ref, value) {
+export function specProblems(vendor, ref, sdkValue) {
   const doc = spec(vendor)
+  const value = sdkValue === undefined ? undefined : JSON.parse(JSON.stringify(sdkValue))
   if (vendor === 'stripe') return shapeProblems(doc, { $ref: `#/components/schemas/${ref}` }, value)
   for (const item of Object.values(doc.paths))
     for (const op of Object.values(item)) {

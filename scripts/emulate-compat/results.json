@@ -84,7 +84,7 @@
       "call": "made-up client_secret JWT refused (client_secret_post)",
       "result": {
         "kind": "unsafe",
-        "detail": "client_secret_post: token endpoint issued a token for a wrong client_secret",
+        "detail": "client_secret_post: wrong-secret exchange: token endpoint issued an access_token",
         "fixable": "yes"
       }
     },
@@ -379,7 +379,9 @@
       "service": "github",
       "call": "oauth wrong client_secret refused (client_secret_post)",
       "result": {
-        "kind": "works"
+        "kind": "differs",
+        "detail": "client_secret_post: wrong-secret exchange (ClientError: invalid response encountered): token endpoint answered 200 without an OAuth error code",
+        "fixable": "unknown"
       }
     },
     {
@@ -970,7 +972,7 @@
       "call": "expand[] on retrieve (prices.retrieve expand product)",
       "result": {
         "kind": "differs",
-        "detail": "expand: ['product'] ignored: product is \"prod_yr_AEKc_D6hwf8P8\" (the SDK sends expand[0]=product)",
+        "detail": "expand: ['product'] ignored: product is \"prod_AWwG_Q1G2lvdPU5d\" (the SDK sends expand[0]=product)",
         "fixable": "yes"
       }
     },
@@ -979,7 +981,7 @@
       "call": "expand[] on create (POST body expand)",
       "result": {
         "kind": "differs",
-        "detail": "expand in the POST body ignored: customer is \"cus_tKChWAVMTY6mUzL4\"",
+        "detail": "expand in the POST body ignored: customer is \"cus_kJRCcy8xCkxHlM0j\"",
         "fixable": "yes"
       }
     },
@@ -988,7 +990,7 @@
       "call": "expand data.* on list",
       "result": {
         "kind": "differs",
-        "detail": "expand: ['data.product'] ignored on list: product is \"prod_yr_AEKc_D6hwf8P8\"",
+        "detail": "expand: ['data.product'] ignored on list: product is \"prod_AWwG_Q1G2lvdPU5d\"",
         "fixable": "yes"
       }
     },
@@ -1004,8 +1006,67 @@
       "call": "checkout.sessions.create (subscription mode)",
       "result": {
         "kind": "differs",
-        "detail": "checkout.sessions.create breaks the stripe OpenAPI shape: .automatic_tax missing; .custom_fields missing; .custom_text missing; .expires_at missing; .payment_method_types missing; .shipping_options missing",
+        "detail": "allow_promotion_codes=undefined",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "checkout hosted page completes with a test card",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "checkout.sessions.retrieve (completed, expand subscription)",
+      "result": {
+        "kind": "differs",
+        "detail": "subscription=undefined",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "webhook checkout.session.completed",
+      "result": {
+        "kind": "differs",
+        "detail": "checkout.session.completed event breaks the stripe OpenAPI shape: .created missing; .id missing; .livemode missing; .object missing; .pending_webhooks missing",
         "fixable": "yes"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "checkout.sessions.create (payment mode)",
+      "result": {
+        "kind": "differs",
+        "detail": "mode=payment amount_total=undefined",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "checkout hosted page: bank debit settles after completion",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "webhook checkout.session.async_payment_succeeded",
+      "result": {
+        "kind": "missing",
+        "route": "checkout.session.async_payment_succeeded delivered and verified by stripe.webhooks.constructEvent",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "paymentMethods.attach (pm_card_visa) + customers.update default",
+      "result": {
+        "kind": "missing",
+        "route": "POST /v1/payment_methods/:id/attach",
+        "fixable": "no"
       }
     },
     {
@@ -1019,10 +1080,181 @@
     },
     {
       "service": "stripe",
-      "call": "subscriptions.list",
+      "call": "subscriptions.retrieve (expand latest_invoice, customer, default_payment_method)",
+      "result": {
+        "kind": "differs",
+        "detail": "an earlier step this call needs failed",
+        "fixable": "unknown"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "subscriptions.list (customer, status, price, limit, starting_after, expand data.customer)",
+      "result": {
+        "kind": "differs",
+        "detail": "an earlier step this call needs failed",
+        "fixable": "unknown"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "subscriptions.update cancel_at_period_end",
+      "result": {
+        "kind": "differs",
+        "detail": "an earlier step this call needs failed",
+        "fixable": "unknown"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "webhook customer.subscription.updated",
       "result": {
         "kind": "missing",
-        "route": "GET /v1/subscriptions",
+        "route": "customer.subscription.updated delivered and verified by stripe.webhooks.constructEvent",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "subscriptions.update cancel_at (set, then null)",
+      "result": {
+        "kind": "differs",
+        "detail": "an earlier step this call needs failed",
+        "fixable": "unknown"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "subscriptions.update pause_collection (void, then cleared)",
+      "result": {
+        "kind": "differs",
+        "detail": "an earlier step this call needs failed",
+        "fixable": "unknown"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "subscriptions.update items price change (proration_behavior none) + metadata",
+      "result": {
+        "kind": "differs",
+        "detail": "an earlier step this call needs failed",
+        "fixable": "unknown"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "subscriptions.update billing_cycle_anchor now",
+      "result": {
+        "kind": "differs",
+        "detail": "an earlier step this call needs failed",
+        "fixable": "unknown"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "webhook invoice.paid",
+      "result": {
+        "kind": "missing",
+        "route": "invoice.paid delivered and verified by stripe.webhooks.constructEvent",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "invoices.list (subscription, status, limit)",
+      "result": {
+        "kind": "differs",
+        "detail": "an earlier step this call needs failed",
+        "fixable": "unknown"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "invoices.retrieve",
+      "result": {
+        "kind": "differs",
+        "detail": "an earlier step this call needs failed",
+        "fixable": "unknown"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "invoicePayments.list (invoice)",
+      "result": {
+        "kind": "differs",
+        "detail": "an earlier step this call needs failed",
+        "fixable": "unknown"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "paymentIntents.retrieve (an invoice payment)",
+      "result": {
+        "kind": "differs",
+        "detail": "an earlier step this call needs failed",
+        "fixable": "unknown"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "paymentMethods.list (customer, type card)",
+      "result": {
+        "kind": "differs",
+        "detail": "0 payment methods",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "subscriptionSchedules.create (from_subscription)",
+      "result": {
+        "kind": "differs",
+        "detail": "an earlier step this call needs failed",
+        "fixable": "unknown"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "subscriptionSchedules.update (phases)",
+      "result": {
+        "kind": "differs",
+        "detail": "an earlier step this call needs failed",
+        "fixable": "unknown"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "subscriptionSchedules.retrieve",
+      "result": {
+        "kind": "differs",
+        "detail": "an earlier step this call needs failed",
+        "fixable": "unknown"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "subscriptionSchedules.release",
+      "result": {
+        "kind": "differs",
+        "detail": "an earlier step this call needs failed",
+        "fixable": "unknown"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "invoices.voidInvoice",
+      "result": {
+        "kind": "missing",
+        "route": "POST /v1/invoices/:id/void",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "webhook invoice.voided",
+      "result": {
+        "kind": "missing",
+        "route": "invoice.voided delivered and verified by stripe.webhooks.constructEvent",
         "fixable": "no"
       }
     },
@@ -1037,11 +1269,36 @@
     },
     {
       "service": "stripe",
-      "call": "invoices.list",
+      "call": "accounts.retrieve",
       "result": {
         "kind": "missing",
-        "route": "GET /v1/invoices",
+        "route": "GET /v1/account",
         "fixable": "no"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "subscriptions.cancel",
+      "result": {
+        "kind": "differs",
+        "detail": "an earlier step this call needs failed",
+        "fixable": "unknown"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "webhook customer.subscription.deleted",
+      "result": {
+        "kind": "missing",
+        "route": "customer.subscription.deleted delivered and verified by stripe.webhooks.constructEvent",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "auth: made-up secret key refused on Billing routes",
+      "result": {
+        "kind": "works"
       }
     },
     {
@@ -1068,6 +1325,33 @@
       "result": {
         "kind": "missing",
         "route": "POST /v1/test_helpers/test_clocks",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "test clock: a trial ends and the first period is charged",
+      "result": {
+        "kind": "differs",
+        "detail": "an earlier step this call needs failed",
+        "fixable": "unknown"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "test clock: a declined renewal makes the subscription past_due",
+      "result": {
+        "kind": "differs",
+        "detail": "an earlier step this call needs failed",
+        "fixable": "unknown"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "webhook invoice.payment_failed",
+      "result": {
+        "kind": "missing",
+        "route": "invoice.payment_failed delivered and verified by stripe.webhooks.constructEvent",
         "fixable": "no"
       }
     },

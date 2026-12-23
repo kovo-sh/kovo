@@ -342,7 +342,12 @@ export async function run({ seed, waitForDelivery, deliveries }) {
           headers: { 'content-type': 'application/x-www-form-urlencoded' },
           body: new URLSearchParams({ email: 'pay@example.com', method: 'us_bank_account' }),
         })
-        return done.status === 303 || done.status === 302 ? works() : differs(`completing answered ${done.status}`, 'no')
+        if (done.status !== 303 && done.status !== 302) return differs(`completing answered ${done.status}`, 'no')
+        const settled = await stripe.checkout.sessions.retrieve(paySession.id, { expand: ['payment_intent'] })
+        const intent = settled.payment_intent
+        return settled.status === 'complete' && settled.payment_status === 'paid' && intent?.status === 'succeeded'
+          ? works()
+          : differs(`session status=${settled.status} payment_status=${settled.payment_status} intent=${intent?.status}`, 'yes')
       }),
     ),
   )

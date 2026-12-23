@@ -18,7 +18,7 @@ import { StripeError, newId, newestFirst } from './params.mjs'
  */
 
 /** Sign a webhook body as Stripe does. @param {string} body @param {string} secret @param {number} t unix seconds */
-export function stripeSignature(body, secret, t) {
+function stripeSignature(body, secret, t) {
   return `t=${t},v1=${createHmac('sha256', secret).update(`${t}.${body}`).digest('hex')}`
 }
 
