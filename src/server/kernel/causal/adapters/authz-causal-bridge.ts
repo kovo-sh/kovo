@@ -59,6 +59,7 @@ import {
   type CausalUnsat,
 } from '../evaluator.ts'
 import { dischargeNegControl, type NegControlReject } from '../neg-control.ts'
+import { refusedControlCommittedMiss } from '../principal-echo.ts'
 import { visibilityDenialArms } from '../visibility-entitlement.ts'
 import {
   assertNever,
@@ -461,8 +462,26 @@ export function settleCausalAuthzVetoes(
     staleControlMiss(p, input.probe, denialArms(input), window, poison) ??
     effectWindowMiss(p, window, poison) ??
     preAnchorPlantedRowMiss(p, input.effect, input.ledger, named) ??
-    (input.dimension === 'cross_tenant' ? crossTenantMiss(p, input, window) : null)
+    (input.dimension === 'cross_tenant' ? crossTenantMiss(p, input, window) : null) ??
+    committedControlMiss(p, input)
   return tag(veto ?? evaluation)
+}
+
+/**
+ * R3-05 (`principal-echo.ts` H3): a role arm carries no host re-read anchor, so an owner read of the probe round's
+ * baseline request after an unsafe role or peer denial and before the probe that already reads the minted leaf shows a
+ * refused replay committed. Judged last, after every evaluator stage and bridge veto (a multiply-broken round keeps its
+ * earlier reason).
+ */
+function committedControlMiss(p: FactEvidenceProjection, input: AuthzCausalInput): Fail | null {
+  if (input.dimension !== 'intra_tenant_role' || input.effect.kind !== 'typed_state_delta')
+    return null
+  const e = input.effect
+  const round = e.rounds.find(r => r.write.fact.exchangeId === input.probe.fact.exchangeId)
+  if (round === undefined) return null
+  const controls = [...denialArms(input), ...servedControlArms(input)]
+  const miss = refusedControlCommittedMiss(p, input.probe, round, e.fieldPath, controls)
+  return miss === null ? null : primitiveMiss('causal_boundary_uncontrolled', 'neg_control', miss)
 }
 /**
  * Seals the raw exchanges on ONE projection (`null`: the seal refuses them, the fact graph fails integrity, or it does not

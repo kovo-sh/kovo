@@ -203,8 +203,8 @@ describe('seeded regressions are caught, shrunk to a 1-minimal trace and pinned'
 /**
  * R3-05 seals of `causal-role-control-commits` and `causal-policy-toggle-edge-403`: each sealed corpus witness replays
  * through `createKernel().evaluateCausalProof` (the request sealer, `settleCausalAuthz` and so the bridge's
- * `settleCausalAuthzVetoes` over the evaluator's `freshControls` / `verifyPolicyToggle`), is rejected by exactly its
- * guard, and its paired positive still confirms; neither pin is live any more.
+ * `settleCausalAuthzVetoes`: its last veto judges the committed role control, the evaluator's `verifyPolicyToggle` the
+ * enforced media), is rejected by exactly its guard, and its paired positive still confirms; neither pin is live.
  */
 describe('sealed causal role-control and policy-toggle pins', () => {
   const corpus = join(resolve(import.meta.dirname, '..'), 'tests', 'parity', 'corpus')

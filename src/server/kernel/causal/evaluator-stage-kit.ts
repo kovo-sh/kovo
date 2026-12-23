@@ -7,11 +7,7 @@
 import { all, evaluateObligationTree, need, quiet } from '../primitives/obligation-core.ts'
 import type { CustodyArm, FactEvidenceProjection } from '../support/typed-outcome.ts'
 import type { BoundaryDimension, NegControlReject } from './neg-control.ts'
-import {
-  isUnsafeArm,
-  postControlReReadMiss,
-  refusedControlCommittedMiss,
-} from './principal-echo.ts'
+import { isUnsafeArm, postControlReReadMiss } from './principal-echo.ts'
 import {
   controlQuietWrites,
   type ActorEntitlement,
@@ -170,27 +166,9 @@ export function freshControls(
         : evaluateObligationTree(CONTROL_LATER, p.view, ctx)
     if (!r.ok) return fail('causal_boundary_uncontrolled', r)
   }
-  if (order.kind === 'either_side') return null
-  if (order.reRead === null) return committedControlMiss(p, probe, arms, effect)
+  if (order.kind === 'either_side' || order.reRead === null) return null
   const { baseline, reRead } = order.reRead
   const miss = postControlReReadMiss(p, probe, baseline, reRead, arms.filter(isUnsafeArm))
-  return miss === null ? null : primitiveMiss('causal_boundary_uncontrolled', 'neg_control', miss)
-}
-
-/**
- * An unanchored `control_first` order (a role arm: no host re-read covers it) of a typed delta: no owner read between
- * an unsafe arm and the probe already shows the probe round's minted value (`refusedControlCommittedMiss`).
- */
-function committedControlMiss(
-  p: FactEvidenceProjection,
-  probe: CustodyArm,
-  arms: readonly CustodyArm[],
-  effect: DimensionBoundedEffect,
-): Fail | null {
-  if (effect.kind !== 'typed_state_delta') return null
-  const round = effect.rounds.find(r => r.write.fact.exchangeId === probe.fact.exchangeId)
-  if (round === undefined) return null
-  const miss = refusedControlCommittedMiss(p, probe, round, effect.fieldPath, arms)
   return miss === null ? null : primitiveMiss('causal_boundary_uncontrolled', 'neg_control', miss)
 }
 

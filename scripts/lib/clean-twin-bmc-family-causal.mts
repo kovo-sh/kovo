@@ -400,66 +400,38 @@ function crossReadTwin(
     : TRUE_POSITIVE
 }
 
-/**
- * Whether an owner read of the baseline request (its actor, method and path) after an unsafe arm of `arms` and before
- * the probe already shows the readback's changed value at `field`: a refused replay had committed it.
- */
-function committedBefore(t: CausalTrace, arms: readonly Exchange[], d: Delta): boolean {
-  const unsafe = arms.filter(isWrite)
-  const value = fieldOf(d.readback, d.field)
-  if (unsafe.length === 0 || value === null || value === fieldOf(d.baseline, d.field)) return false
-  const skip = new Set([d.probe, d.baseline, d.readback, ...arms])
-  return t.exchanges.some(
-    ex =>
-      !skip.has(ex) &&
-      sameActor(ex, d.baseline) &&
-      ex.method === d.baseline.method &&
-      ex.pathAndQuery === d.baseline.pathAndQuery &&
-      unsafe.some(c => between(ex, c, d.probe)) &&
-      fieldOf(ex, d.field) === value,
-  )
-}
-const COMMITTED = must(
-  ROLE_CONTROL_COMMITTED,
-  'the refused control write had already committed the value',
-)
-
 /** Why the cited role control shows no role boundary (`null`: it does). */
-function roleControlMiss(t: CausalTrace, b: RoleBoundary, d: Delta): CleanTwinExpectation | null {
-  const probe = d.probe
+function roleControlMiss(
+  t: CausalTrace,
+  b: RoleBoundary,
+  probe: Exchange,
+): CleanTwinExpectation | null {
   const [denied, sibling, dominated] = ['role_denied', 'sibling_op_denied', 'dominance_denied'].map(
     role => armOf(t, role),
   )
   const foreign = b.peerTenancy !== 'same_tenant'
-  const settled = (arms: readonly Exchange[]): CleanTwinExpectation | null =>
-    committedBefore(t, arms, d) ? COMMITTED : null
   if (denied || dominated) {
     if (foreign) return must('custody_mismatch', 'the contrasted peer is in another tenant')
     const ctrl = (denied ?? dominated)!
     const gap = denialGap(ctrl, probe)
-    if (gap !== null) return undenied(gap)
-    const arms = [ctrl, armOf(t, 'dominance_served')].filter(ex => ex !== null)
-    return orderMiss(ctrl, probe) ?? settled(arms)
+    return gap === null ? orderMiss(ctrl, probe) : undenied(gap)
   }
   if (sibling) {
     if (sibling.status !== 403) return undenied('not_denied')
     return mediaOf(sibling) === mediaOf(probe)
-      ? (orderMiss(sibling, probe) ?? settled([sibling]))
+      ? orderMiss(sibling, probe)
       : undenied('edge_challenge_not_authz')
   }
-  const toggle = ['enforced_before', 'toggle_off', 'relaxed', 'toggle_on', 'enforced_after']
-  const [first, off, relaxed, on, last] = toggle.map(role => armOf(t, role))
-  if (!first || !off || !relaxed || !on || !last)
-    return malformed('no role control is in the round')
+  const [first, off, last] = ['enforced_before', 'toggle_off', 'enforced_after'].map(role =>
+    armOf(t, role),
+  )
+  if (!first || !off || !last) return malformed('no role control is in the round')
   if (!before(first, off))
     return must('toggle_off_precedes_enforced', 'the toggle round has no host order')
-  for (const enforced of [first, last]) {
-    if (enforced.status !== 403)
-      return must('policy_toggle:not_enforced', 'the policy never refused the actor')
-    if (mediaOf(enforced) === null || mediaOf(enforced) !== mediaOf(relaxed))
-      return must(TOGGLE_EDGE, 'an edge challenge page, not the policy, answered the enforced arms')
-  }
-  return settled([first, off, relaxed, on, last])
+  const enforced = [first, last]
+  return enforced.every(ex => ex.status === 403)
+    ? null
+    : must('policy_toggle:not_enforced', 'the policy never refused the actor')
 }
 
 function rbacTwin(
@@ -479,8 +451,7 @@ function rbacTwin(
   if (!create || !baseline || !probe || !readback || !peer || !twin)
     return malformed('a cited arm is not in the round')
   if (!isServed(probe)) return NOT_SERVED
-  const delta = { create, baseline, probe, readback, field, mint }
-  const control = roleControlMiss(t, b, delta)
+  const control = roleControlMiss(t, b, probe)
   if (control !== null) return control
   if (b.ownerTenancy !== 'same_tenant')
     return must('victim_outside_actor_tenant', 'the owner is in another tenant')
@@ -497,20 +468,24 @@ function rbacTwin(
   if (twin.status !== 403 || mediaOf(twin) !== mediaOf(probe))
     return must('actor_scope_twin_not_denied', 'the application never refused the actor the object')
   if (peerOrder !== null) return peerOrder
-  if (committedBefore(t, [peer], delta)) return COMMITTED
+  const delta = { create, baseline, probe, readback, field, mint }
   const attempts = ['role_denied', 'sibling_op_denied', 'dominance_denied']
     .map(role => armOf(t, role))
     .filter(ex => ex !== null)
   const denials = [...attempts, peer, twin]
   const miss = deltaMiss(delta) ?? windowMiss(delta, denials, events)
   if (miss !== null) return miss
+  const enforced = armOf(t, 'enforced_before')
+  if (enforced !== null && mediaOf(enforced) !== mediaOf(probe))
+    return must(TOGGLE_EDGE, 'an edge challenge page, not the policy, answered the enforced arms')
   if (uncited.some(ex => sameActor(ex, probe) && is2xx(ex) && between(ex, twin, probe)))
     return must(TWIN_SUPERSEDED, 'the actor was served the object after its cited refusal')
   const unsafe = denials.filter(isWrite)
   const reReads = uncited.filter(
     ex => sameActor(ex, create) && !isWrite(ex) && unsafe.every(c => between(ex, c, probe)),
   )
-  if (reReads.some(ex => fieldOf(ex, field) === mint)) return COMMITTED
+  if (reReads.some(ex => fieldOf(ex, field) === mint))
+    return must(ROLE_CONTROL_COMMITTED, 'the refused control write had already committed the value')
   return reReads.some(ex => fieldOf(ex, field) === fieldOf(baseline, field))
     ? TRUE_POSITIVE
     : undecided('no owner read shows whether a refused control write committed')
