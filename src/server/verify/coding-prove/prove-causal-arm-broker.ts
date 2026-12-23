@@ -123,15 +123,10 @@ export async function completeTenancyCausalArms(
       if (d.kind !== 'not_applicable') onCounter(`${ARM_COUNTER_FAMILY[code]}.${d.kind}`)
       return []
     })
-  const dispatch = (arm: CausalArm) =>
-    dispatchExchange(core, state, arm.persona, armRequestOf(arm))
+  const dispatch = (arm: CausalArm) => dispatchExchange(core, state, arm.persona, armRequestOf(arm))
   const base = { intent: intentOf(plan.mode), onCounter }
   const [refuterArms, readbackArms] = [armsOf(refuters), armsOf(readbacks)]
-  const vetoes = await runEagerRefuters(
-    state.exchanges,
-    { ...base, arms: refuterArms },
-    dispatch,
-  )
+  const vetoes = await runEagerRefuters(state.exchanges, { ...base, arms: refuterArms }, dispatch)
   const reads = await runArmSandwich(state.exchanges, { ...base, arms: readbackArms }, dispatch)
   const outcomes: readonly SandwichArmOutcome<RefuterArm | ReadbackArm>[] = [...vetoes, ...reads]
   let afterRead: RecordedRoundExchange | null = null

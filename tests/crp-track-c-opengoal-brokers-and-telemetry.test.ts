@@ -139,8 +139,7 @@ async function openRound(
       ...(role === undefined ? {} : { role }),
     })
   const ports = liveSettlementBrokerPorts(core, state, used, 'read')
-  const table = () =>
-    settlementTacticTableOf(settlementBrokersOf(state, ports), PLAN)
+  const table = () => settlementTacticTableOf(settlementBrokersOf(state, ports), PLAN)
   const tagged = (tag: string) => state.exchanges.findLast(e => e.roleTag === tag)
   return { log, state, send, wire, counters, table, tagged }
 }

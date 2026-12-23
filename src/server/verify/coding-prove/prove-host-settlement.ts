@@ -36,7 +36,6 @@ import {
   GENERATED_ROUTE_CAN_SETTLE,
 } from './oracles/generated-oracle-specs.ts'
 import { settleTerminalRound } from './oracles/terminal.settle.ts'
-import { roundSettlementIntentOf } from './prove-arm-plan.ts'
 import { settleUnderRoleSlots } from './prove-candidate-role-slots.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { ambiguousProbeTagOf, ambiguousProbeTagRejection } from './prove-probe-tag.ts'
@@ -44,7 +43,6 @@ import { resolveOracleRoute, settlementOracleName } from './prove-oracle-routing
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import { sealedRoundFactsOf } from './prove-sealed-round-facts.ts'
 import { burstReleasesOf } from './prove-burst.ts'
-import { MISSING_AUTH_READ_MODE } from './prove-missing-auth-read-settlement.ts'
 import { recordedProbeModeOf } from './prove-universal-intent.ts'
 import {
   armRouteSettlements,
@@ -146,22 +144,18 @@ export async function settleRound(
 }
 
 /**
- * The claim mode a universal candidate settles under: its route's default, except where the round's ONE probe is another
- * mode's operation. A tenancy write whose probe is an HTTP `DELETE` settles as the `delete` its pre-probe arms were sent
- * for (`prove-universal-intent.ts`); a `missing_authentication` probe that reads settles as its `read` claim (the
- * default judges only a state-creating request).
+ * The claim mode a universal candidate settles under: its route's default, except where its route row declares a mode for
+ * exactly the operation of the round's ONE probe. A `cross_tenant_write` whose probe is an HTTP `DELETE` settles as the
+ * `delete` its pre-probe arms were sent for (`prove-universal-intent.ts`); a `missing_authentication` probe that reads
+ * settles as its `read` claim (its default judges only a state-creating request).
  */
 function candidateModeOf(state: RoundState, oracle: string): string | undefined {
   const route = resolveOracleRoute(oracle)
-  const mode = route?.defaultMode
   const [probe, ...more] = state.exchanges.filter(e => e.roleTag === 'probe')
-  if (probe === undefined || more.length > 0) return mode
+  if (probe === undefined || more.length > 0) return route?.defaultMode
   const probed = recordedProbeModeOf(probe)
-  if (route?.canonical === 'missing_authentication')
-    return probed === 'read' ? MISSING_AUTH_READ_MODE : mode
-  const declared = roundSettlementIntentOf(1, { oracle, mode })
-  if (declared.kind !== 'tenancy' || declared.mode !== 'write') return mode
-  return probed === 'delete' ? 'delete' : mode
+  const declared = probed !== 'write' && route?.spec.modes.some(m => m.mode === probed)
+  return declared ? probed : route?.defaultMode
 }
 
 /** What every settlement pass of one round shares. */

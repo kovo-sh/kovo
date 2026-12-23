@@ -215,10 +215,13 @@ test('the production table binds a broker by gate and persona pairing', () => {
   ])
   const off = { kind: 'declined', reason: 'kernel_consumes_no_anon_control' } as const
   assert.deepEqual(boundOf(plan('intra_tenant_rbac', off)), ['NeedRoleDominanceWitness', ...always])
-  assert.deepEqual(settlementTacticTableOf(brokers, plan('intra_tenant_rbac', off)).NeedAnonControl, {
-    kind: 'declined',
-    reason: 'gate_declined',
-  })
+  assert.deepEqual(
+    settlementTacticTableOf(brokers, plan('intra_tenant_rbac', off)).NeedAnonControl,
+    {
+      kind: 'declined',
+      reason: 'gate_declined',
+    },
+  )
 })
 
 type Miss = NonNullable<RoundExecutionResult['primitiveMiss']>

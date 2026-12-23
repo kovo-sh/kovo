@@ -169,7 +169,8 @@ async function openRound(t: TestContext, route: (req: FixtureRequest) => Fixture
   const { state } = openRoundSandbox(core, 1, 1, input, used, new Map(), [], PROOF_ROUND_IO, null)
   const send = (who: string, req: ProveHttpRequest) => dispatchExchange(core, state, who, req)
   const ports = liveSettlementBrokerPorts(core, state, used, 'write')
-  const mint = () => String(roundMintApi(core, state, used, 'write')('mutationCanary', { format: 'slug' }))
+  const mint = () =>
+    String(roundMintApi(core, state, used, 'write')('mutationCanary', { format: 'slug' }))
   const tags = () => state.exchanges.map(e => e.roleTag ?? '-')
   return { state, send, ports, mint, wire, bodies, tags }
 }
@@ -209,7 +210,10 @@ test('(2) a failed probe2 leaves no pre-probe control tagged beside the restored
   assert.ok(round.wire.includes('anonymous PATCH 401'), round.wire.join(', '))
   assert.deepEqual(round.tags().slice(0, 2), before)
   assert.ok(
-    round.tags().slice(2).every(tag => tag === '-'),
+    round
+      .tags()
+      .slice(2)
+      .every(tag => tag === '-'),
     round.tags().join(', '),
   )
   assert.equal(round.state.exchanges[1], tagged)

@@ -346,8 +346,7 @@ export function presentsForeignAntiForgery(
   )
   const { headers, body } = plane
   return (
-    inHeaders ||
-    (body !== undefined && withoutForeignBodyCarriers(headers, body, foreign) !== body)
+    inHeaders || (body !== undefined && withoutForeignBodyCarriers(headers, body, foreign) !== body)
   )
 }
 

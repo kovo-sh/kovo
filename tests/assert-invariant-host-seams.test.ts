@@ -12,7 +12,10 @@ import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-router.ts'
 import { forkDbPairs } from '../src/server/runtime/lab/lab-fork-universe-discovery.ts'
 import { processHostOrderClock } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
-import { releaseRoundFork, runInFork } from '../src/server/verify/coding-prove/prove-fork-universe.ts'
+import {
+  releaseRoundFork,
+  runInFork,
+} from '../src/server/verify/coding-prove/prove-fork-universe.ts'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'

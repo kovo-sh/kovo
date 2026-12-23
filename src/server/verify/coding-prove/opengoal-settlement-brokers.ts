@@ -51,7 +51,10 @@ import type { ProveHttpRequest } from './prove-sandbox-api.ts'
 import { recordedProbeIntentOf } from './prove-universal-intent.ts'
 import { ProveHttpBodyError } from './prove-http-body.ts'
 import { replayProveWireBody, retagRecordedExchange } from './prove-wire-body.ts'
-import { type AnonControlOutcome, sendCustodiedAnonControl } from './support/anon-control-custody.ts'
+import {
+  type AnonControlOutcome,
+  sendCustodiedAnonControl,
+} from './support/anon-control-custody.ts'
 import {
   foreignPeerReplayPort,
   isReplayableReadProbe,

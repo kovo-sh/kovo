@@ -603,10 +603,13 @@ describe('(5) OpenGoal goals of typed reject facts', () => {
       ...plan('cross_tenant_write'),
       anonControl: { kind: 'declined', reason: 'x' },
     }
-    assert.deepEqual(settlementTacticTableOf(brokers, declined as AutoArmerPlan).NeedFreshRebracket, {
-      kind: 'declined',
-      reason: 'gate_declined',
-    })
+    assert.deepEqual(
+      settlementTacticTableOf(brokers, declined as AutoArmerPlan).NeedFreshRebracket,
+      {
+        kind: 'declined',
+        reason: 'gate_declined',
+      },
+    )
   })
 })
 
@@ -901,10 +904,7 @@ async function rebracketRound(t: TestContext, twin: RebracketTwin) {
     mode: 'write',
     anonControl: { kind: 'armed', modes: ['write'] },
   } as unknown as AutoArmerPlan
-  const tactics = settlementTacticTableOf(
-    settlementBrokersOf(state, ports),
-    p,
-  )
+  const tactics = settlementTacticTableOf(settlementBrokersOf(state, ports), p)
   const judge = async (): Promise<RoundExecutionResult> => {
     const probe = exchanges.find(e => e.roleTag === 'probe')!
     const out = await settleCanarylessCausalWrite(
@@ -1061,10 +1061,7 @@ async function roleWitnessRound(t: TestContext, allowed: ReadonlySet<string>, me
     anonControl: { kind: 'declined', reason: 'kernel_consumes_no_anon_control' },
   } as unknown as AutoArmerPlan
   // The production table binds its broker (the ledger snapshot) before the settlement runs, as `settleDeclared` does.
-  const tactics = settlementTacticTableOf(
-    settlementBrokersOf(state, ports),
-    p,
-  )
+  const tactics = settlementTacticTableOf(settlementBrokersOf(state, ports), p)
   // The settlement's own witness broker, after the probe (it arms the NEXT round in the legacy flow).
   const memberAlive = loopbackPort(origin, (req, ex) => {
     wire.push(`${req.credKey} ${req.method} ${req.pathAndQuery} ${ex.status}`)
