@@ -126,7 +126,8 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
       .filter(Boolean)
   t.after(async () => {
     const containers = await ids('container')
-    if (containers.length > 0) await raw(['container', 'rm', '--force', ...containers]).catch(() => '')
+    if (containers.length > 0)
+      await raw(['container', 'rm', '--force', ...containers]).catch(() => '')
     const volumes = await ids('volume')
     if (volumes.length > 0) await raw(['volume', 'rm', '--force', ...volumes]).catch(() => '')
     const networks = await ids('network')
@@ -136,7 +137,10 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
   const hardened = ['--user', DB_USER, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges']
   const labels = ['--label', 'dev.kovo.lab=1', '--label', label]
   const liveNet = `kovo-lab-livenet-${runId}`
-  await docker(['network', 'create', '--driver', 'bridge', '--internal', ...labels, liveNet], signal)
+  await docker(
+    ['network', 'create', '--driver', 'bridge', '--internal', ...labels, liveNet],
+    signal,
+  )
   const cfgDir = scratchDir(t, 'kfmi-cfg-')
   chmodSync(cfgDir, 0o755)
   const cfgFile = join(cfgDir, 'kovo.cnf')
@@ -165,7 +169,7 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
       )
     ).trim()
   // The entrypoint's own init server never listens on TCP: a TCP answer is the final server.
-  for (let ready = false; !ready; ) {
+  for (let ready = false; !ready;) {
     signal.throwIfAborted()
     const ping = [liveDb, flavor.admin, '--protocol=TCP', '-h127.0.0.1', '--user=root', 'ping']
     ready = await docker(['exec', '--env', 'MYSQL_PWD=root_pw', ...ping], signal).then(
@@ -247,11 +251,8 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
     ledger,
   )
   const clone = iso.clones[0]?.container ?? assert.fail('no clone')
-  const clientOn = async (
-    network: string,
-    login: { readonly user: string; readonly password: string | null; readonly host?: string },
-    sql: string,
-  ): Promise<string> =>
+  type Login = { readonly user: string; readonly password: string | null; readonly host?: string }
+  const clientOn = async (network: string, login: Login, sql: string): Promise<string> =>
     (
       await docker(
         [
@@ -259,14 +260,20 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
           ...(login.password === null ? [] : ['--env', `MYSQL_PWD=${login.password}`]),
           ...['--entrypoint', flavor.client, '--', flavor.image],
           ...[`--host=${login.host ?? 'db'}`, '--protocol=TCP', '--connect-timeout=5'],
-          ...[`--user=${login.user}`, '--batch', '--raw', '--skip-column-names', `--execute=${sql}`],
+          ...[
+            `--user=${login.user}`,
+            '--batch',
+            '--raw',
+            '--skip-column-names',
+            `--execute=${sql}`,
+          ],
         ],
         signal,
       )
     ).trim()
   const app = { user: 'app', password: 'app_pw' }
   const root = { user: 'root', password: 'root_pw' }
-  const fork = (sql: string, login = app): Promise<string> => clientOn(iso.network, login, sql)
+  const fork = (sql: string, login: Login = app): Promise<string> => clientOn(iso.network, login, sql)
 
   // 1. The clone admits the live accounts with their live passwords and plugins; root never without its password.
   assert.equal(await fork('SELECT v FROM app.t'), 'live-only')
@@ -280,17 +287,25 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
   await assert.rejects(fork('SELECT 1', { user: 'app', password: 'wrong' }), 'wrong app password')
   const accountsSql =
     "SELECT GROUP_CONCAT(CONCAT(User, '@', Host) ORDER BY User, Host) FROM mysql.user"
-  assert.equal(await fork(accountsSql, root), await rootSql(accountsSql), 'exactly the live accounts')
+  assert.equal(
+    await fork(accountsSql, root),
+    await rootSql(accountsSql),
+    'exactly the live accounts',
+  )
 
   // 2. Destructive fork statements stay in the fork (the trigger fires there only).
   await fork("INSERT INTO app.t VALUES (2, 'fork-only')")
-  assert.equal(await fork('SELECT GROUP_CONCAT(n) FROM app.audit'), '2', 'the trigger fired on the clone')
+  assert.equal(
+    await fork('SELECT GROUP_CONCAT(n) FROM app.audit'),
+    '2',
+    'the trigger fired on the clone',
+  )
   assert.equal(await fork('CALL app.rows_of_t()'), '2')
   await fork('DROP DATABASE app2', root)
   await fork("ALTER USER 'app'@'%' IDENTIFIED BY 'fork_mutated'", root)
   await assert.rejects(fork('SELECT 1'), 'the old password no longer opens the fork')
   assert.equal(await fork('SELECT 1', { user: 'app', password: 'fork_mutated' }), '1')
-  assert.equal(await rootSql("SELECT GROUP_CONCAT(v ORDER BY id) FROM app.t"), 'live-only')
+  assert.equal(await rootSql('SELECT GROUP_CONCAT(v ORDER BY id) FROM app.t'), 'live-only')
   assert.equal(await rootSql('SELECT COUNT(*) FROM app.audit'), '0')
   assert.equal(await rootSql('SELECT v FROM app2.s'), 'sibling', 'the live sibling DB survives')
   assert.equal(await clientOn(liveNet, app, 'SELECT 1'), '1', 'the live app password is unchanged')
@@ -316,7 +331,11 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
     names.filter(name => name !== liveDb && name !== liveNet)
   assert.deepEqual(ownedBy(await ids('container')), [], 'zero leaked containers')
   const volumes = await ids('volume')
-  assert.deepEqual(volumes.filter(v => v.startsWith('kovo-lab-')), [], 'zero leaked volumes')
+  assert.deepEqual(
+    volumes.filter(v => v.startsWith('kovo-lab-')),
+    [],
+    'zero leaked volumes',
+  )
   assert.deepEqual(ownedBy(await ids('network')), [], 'zero leaked networks')
 }
 

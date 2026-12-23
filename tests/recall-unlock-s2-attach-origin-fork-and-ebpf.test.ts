@@ -108,7 +108,8 @@ function fakeEngine(primary: PrimaryShape, forkHostPort: number, opts: EngineOpt
     })),
     peers: opts.peers ?? [],
   }
-  const mysql = opts.mysql === undefined ? null : mysqlForkEngine({ ...servers, flavor: opts.mysql })
+  const mysql =
+    opts.mysql === undefined ? null : mysqlForkEngine({ ...servers, flavor: opts.mysql })
   const pg = mysql ?? pgForkEngine(servers)
   const docker: DockerRunner = async args => {
     calls.push([...args])
@@ -654,7 +655,10 @@ test('attach fork (MySQL / MariaDB): each attached server forks onto its own clo
     assert.ok(clone && clones.length === 1, `${flavor}: one server clone`)
     assertSandboxRuleArgv(clone, 'lab')
     assert.deepEqual(flagValues(clone, '--network'), flagValues(run, '--network'))
-    assert.ok(flagValues(clone, '--network-alias').includes('db'), 'the clone answers the live alias')
+    assert.ok(
+      flagValues(clone, '--network-alias').includes('db'),
+      'the clone answers the live alias',
+    )
     const cloneName = clone[clone.indexOf('--name') + 1]!
     assert.deepEqual(outcome.fork.connections, [{ ...live, container: cloneName }])
     assert.equal(engine.mysql?.mysqlDumps.length, 1, 'the live server is dumped once into S_0')

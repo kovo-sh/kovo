@@ -47,15 +47,24 @@ export function stockAccounts(flavor: MysqlForkFlavor): MysqlForkAccount[] {
     create: `CREATE USER \`${u}\`@\`${h}\` ${hash(u)}`,
     grants,
   })
-  const builtins: MysqlForkAccount[] =
-    flavor === 'mariadb'
-      ? [{ user: 'mariadb.sys', host: 'localhost' }]
-      : ['mysql.infoschema', 'mysql.session', 'mysql.sys'].map(u => ({ user: u, host: 'localhost' }))
+  // Engine-reserved locked accounts (a fresh data dir already holds them).
+  const reserved = flavor === 'mariadb' ? ['mariadb.sys'] : ['mysql.infoschema', 'mysql.session', 'mysql.sys']
+  const builtins = reserved.map(u => ({
+    user: u,
+    host: 'localhost',
+    create: `CREATE USER \`${u}\`@\`localhost\` ACCOUNT LOCK PASSWORD EXPIRE`,
+    grants: [`GRANT USAGE ON *.* TO \`${u}\`@\`localhost\``],
+  }))
   return [
     ...builtins,
-    user('root', 'localhost', ['GRANT ALL PRIVILEGES ON *.* TO `root`@`localhost` WITH GRANT OPTION']),
+    user('root', 'localhost', [
+      'GRANT ALL PRIVILEGES ON *.* TO `root`@`localhost` WITH GRANT OPTION',
+    ]),
     user('root', '%', ['GRANT ALL PRIVILEGES ON *.* TO `root`@`%` WITH GRANT OPTION']),
-    user('app', '%', ['GRANT USAGE ON *.* TO `app`@`%`', 'GRANT ALL PRIVILEGES ON `app`.* TO `app`@`%`']),
+    user('app', '%', [
+      'GRANT USAGE ON *.* TO `app`@`%`',
+      'GRANT ALL PRIVILEGES ON `app`.* TO `app`@`%`',
+    ]),
   ]
 }
 
@@ -191,7 +200,9 @@ export function mysqlForkEngine(input: {
       return JSON.stringify([`/${target}`, env, '/', [], {}])
     }
     if (verb === 'exec' && argv.at(-1) === '--version' && isServer(argv.at(-3) ?? ''))
-      return BINS[flavor].includes(argv.at(-2) ?? '') ? `${argv.at(-2)} Ver ${version}\n` : undefined
+      return BINS[flavor].includes(argv.at(-2) ?? '')
+        ? `${argv.at(-2)} Ver ${version}\n`
+        : undefined
     if (verb === 'exec' && argv.includes('cat') && target === '/proc/1/cmdline')
       return `${(input.cmdline ?? [BINS[flavor][3] ?? '']).join('\u0000')}\u0000`
     const execute = argv.find(a => a.startsWith('--execute='))

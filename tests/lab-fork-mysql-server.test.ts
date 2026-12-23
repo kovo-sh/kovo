@@ -66,7 +66,8 @@ function harness(t: TestContext, engine: ReturnType<typeof mysqlForkEngine>) {
     calls.push([...args])
     const out = engine.answer(args)
     // An unanswered exec is an absent binary / failed client; every other engine verb succeeds silently.
-    if (out === undefined && args[0] === 'exec') throw new Error(`engine: exec failed: ${args.join(' ')}`)
+    if (out === undefined && args[0] === 'exec')
+      throw new Error(`engine: exec failed: ${args.join(' ')}`)
     return out ?? ''
   }
   const exec = { run: (argv: readonly string[], s: AbortSignal) => docker([...argv], s) }
@@ -75,7 +76,8 @@ function harness(t: TestContext, engine: ReturnType<typeof mysqlForkEngine>) {
   return { io, exec, calls, stateDir }
 }
 
-const adapterOf = (flavor: MysqlForkFlavor) => (flavor === 'mysql' ? MYSQL_ADAPTER : MARIADB_ADAPTER)
+const adapterOf = (flavor: MysqlForkFlavor) =>
+  flavor === 'mysql' ? MYSQL_ADAPTER : MARIADB_ADAPTER
 
 /** Inspect + freeze through the real core, capturing every staged file the init container mounts. */
 async function freeze(
@@ -135,7 +137,10 @@ test('MariaDB 11.4: mariadb* ladder, PID 1 server, socket dir, root admin login,
       user: 'auditor',
       host: 'localhost',
       create: "CREATE USER `auditor`@`localhost` IDENTIFIED VIA ed25519 USING 'k'",
-      grants: ['GRANT `reader` TO `auditor`@`localhost`', 'SET DEFAULT ROLE `reader` FOR `auditor`@`localhost`'],
+      grants: [
+        'GRANT `reader` TO `auditor`@`localhost`',
+        'SET DEFAULT ROLE `reader` FOR `auditor`@`localhost`',
+      ],
     },
     { user: 'reader', host: '', role: true, grants: ['GRANT SELECT ON `app2`.`s` TO `reader`'] },
   ]
@@ -152,7 +157,10 @@ test('MariaDB 11.4: mariadb* ladder, PID 1 server, socket dir, root admin login,
   assert.deepEqual(spec.socketDirs, ['/run/mysqld'])
   assert.equal(spec.user, '999:999')
   assert.equal(spec.login.user, 'root', 'the attested root password runs every read and the dump')
-  assert.ok(!engine.queries.some(q => q.includes('mysqlx_socket')), 'MariaDB is never asked mysqlx_socket')
+  assert.ok(
+    !engine.queries.some(q => q.includes('mysqlx_socket')),
+    'MariaDB is never asked mysqlx_socket',
+  )
   assert.ok(!engine.queries.some(q => q.includes('print_identified_with_as_hex')))
 
   // Step 1: bootstrap drops, the live plugin, roles, then CREATE USER (live hashes), root@localhost and self excluded.
@@ -162,13 +170,17 @@ test('MariaDB 11.4: mariadb* ladder, PID 1 server, socket dir, root admin login,
   assert.ok(at("INSTALL PLUGIN `ed25519` SONAME 'auth_ed25519.so';") > 0)
   assert.ok(at('CREATE ROLE `reader`;') > at("INSTALL PLUGIN `ed25519` SONAME 'auth_ed25519.so';"))
   const creates = pre.filter(l => l.startsWith('CREATE USER '))
+  // Every account but the bootstrap root: IF NOT EXISTS keeps a reserved account the fresh data dir holds.
   assert.deepEqual(creates, [
-    `CREATE USER \`root\`@\`%\` IDENTIFIED BY PASSWORD ${mariaHash('root')};`,
-    `CREATE USER \`app\`@\`%\` IDENTIFIED BY PASSWORD ${mariaHash('app')};`,
-    'CREATE USER `healthcheck`@`127.0.0.1`;',
-    'CREATE USER `healthcheck`@`::1`;',
-    "CREATE USER `auditor`@`localhost` IDENTIFIED VIA ed25519 USING 'k';",
+    'CREATE USER IF NOT EXISTS `mariadb.sys`@`localhost` ACCOUNT LOCK PASSWORD EXPIRE;',
+    `CREATE USER IF NOT EXISTS \`root\`@\`%\` IDENTIFIED BY PASSWORD ${mariaHash('root')};`,
+    `CREATE USER IF NOT EXISTS \`app\`@\`%\` IDENTIFIED BY PASSWORD ${mariaHash('app')};`,
+    'CREATE USER IF NOT EXISTS `healthcheck`@`127.0.0.1`;',
+    'CREATE USER IF NOT EXISTS `healthcheck`@`::1`;',
+    "CREATE USER IF NOT EXISTS `auditor`@`localhost` IDENTIFIED VIA ed25519 USING 'k';",
   ])
+  // The bootstrap logins are dropped BEFORE any create: no fresh passwordless login survives IF NOT EXISTS.
+  assert.ok(pre.findIndex(l => l.startsWith('DROP USER IF EXISTS')) < pre.indexOf(creates[0] ?? ''))
   assert.ok(at('CREATE ROLE `reader`;') < pre.indexOf(creates[0] ?? ''))
   // Step 2: every user database (live + sibling) dumped with routines, triggers, events.
   const [dump] = engine.mysqlDumps
@@ -183,7 +195,10 @@ test('MariaDB 11.4: mariadb* ladder, PID 1 server, socket dir, root admin login,
   const post = lines(staged.get('/kovo-my-post-grants.sql'))
   assert.ok(post.includes('GRANT SELECT ON `app2`.`s` TO `reader`;'))
   assert.ok(post.includes('SET DEFAULT ROLE `reader` FOR `auditor`@`localhost`;'))
-  assert.ok(!post.some(l => l.includes('`root`@`localhost` WITH GRANT OPTION')), 'bootstrap root keeps its own')
+  assert.ok(
+    !post.some(l => l.includes('`root`@`localhost` WITH GRANT OPTION')),
+    'bootstrap root keeps its own',
+  )
   assert.deepEqual(post.slice(-2), [
     'FLUSH PRIVILEGES;',
     `ALTER USER \`root\`@\`localhost\` IDENTIFIED BY PASSWORD ${mariaHash('root')};`,
@@ -216,15 +231,27 @@ test('MySQL 8.4: mysql* ladder, mysqlx socket, caching_sha2 hex hashes, role hol
   assert.equal(spec.cloneSocket, '/var/run/mysqld/mysqld.sock')
   assert.ok(engine.queries.includes("SHOW VARIABLES WHERE Variable_name = 'mysqlx_socket'"))
   const creates = engine.queries.filter(q => q.includes('SHOW CREATE USER'))
-  assert.ok(creates.length > 0 && creates.every(q => q.startsWith('SET SESSION print_identified_with_as_hex = ON; ')))
+  assert.ok(
+    creates.length > 0 &&
+      creates.every(q => q.startsWith('SET SESSION print_identified_with_as_hex = ON; ')),
+  )
   const pre = lines(staged.get('/kovo-my-pre-users.sql')).filter(l => l.startsWith('CREATE USER '))
-  assert.ok(pre[0]?.startsWith('CREATE USER `r1`@`%`'), 'the role another account holds exists first')
-  assert.ok(pre.some(l => l.includes(`AS ${MYSQL_SHA2_HEX} DEFAULT ROLE`)), 'the binary hash rides as hex')
+  assert.ok(
+    pre[0]?.startsWith('CREATE USER IF NOT EXISTS `r1`@`%`'),
+    'the role another account holds exists first',
+  )
+  assert.ok(
+    pre.some(l => l.includes(`AS ${MYSQL_SHA2_HEX} DEFAULT ROLE`)),
+    'the binary hash rides as hex',
+  )
   const [dump] = engine.mysqlDumps
   assert.ok(dump?.includes('--set-gtid-purged=OFF'))
   assert.ok(dump?.includes('--no-tablespaces'))
   const post = lines(staged.get('/kovo-my-post-grants.sql'))
-  assert.equal(post.at(-1), `ALTER USER \`root\`@\`localhost\` IDENTIFIED WITH 'caching_sha2_password' AS ${MYSQL_SHA2_HEX};`)
+  assert.equal(
+    post.at(-1),
+    `ALTER USER \`root\`@\`localhost\` IDENTIFIED WITH 'caching_sha2_password' AS ${MYSQL_SHA2_HEX};`,
+  )
   // The clone: the live server binary with its own port, socket and a TCP readiness ping.
   const { entrypoint, args } = s0.adapter.serverCommand(s0.spec)
   assert.equal(entrypoint, 'mysqld')
@@ -268,7 +295,10 @@ test('PID 1 flags: clone-owned flags are stripped in every spelling; a non-serve
   ]
   const { spec } = await freeze(t, 'mysql', { cmdline })
   assert.equal(spec.serverBin, '/usr/sbin/mysqld')
-  assert.deepEqual(spec.passthroughArgs, ['--character-set-server=utf8mb4', '--innodb-page-size=16k'])
+  assert.deepEqual(spec.passthroughArgs, [
+    '--character-set-server=utf8mb4',
+    '--innodb-page-size=16k',
+  ])
   const { args } = MYSQL_ADAPTER.serverCommand(spec)
   assert.deepEqual(args.slice(0, 3), [
     '--character-set-server=utf8mb4',
@@ -283,23 +313,38 @@ test('PID 1 flags: clone-owned flags are stripped in every spelling; a non-serve
 
 test('accounts: only network-independent hosts restore; any network-spelled host refuses the freeze', async t => {
   for (const host of ['%', 'localhost', '127.0.0.1', '::1']) {
-    const accounts = [...stockAccounts('mariadb'), { user: 'x', host, create: `CREATE USER \`x\`@\`${host}\`` }]
+    const accounts = [
+      ...stockAccounts('mariadb'),
+      { user: 'x', host, create: `CREATE USER \`x\`@\`${host}\`` },
+    ]
     const { staged } = await freeze(t, 'mariadb', { accounts })
-    assert.ok(lines(staged.get('/kovo-my-pre-users.sql')).includes(`CREATE USER \`x\`@\`${host}\`;`), host)
+    assert.ok(
+      lines(staged.get('/kovo-my-pre-users.sql')).includes(`CREATE USER IF NOT EXISTS \`x\`@\`${host}\`;`),
+      host,
+    )
   }
   for (const host of ['172.18.%', '10.0.0.5', 'web', '172.18.0.0/255.255.0.0']) {
     const accounts = [...stockAccounts('mysql'), { user: 'app2', host }]
-    await assert.rejects(freeze(t, 'mysql', { accounts }), /admits clients by network address/, host)
+    await assert.rejects(
+      freeze(t, 'mysql', { accounts }),
+      /admits clients by network address/,
+      host,
+    )
   }
 })
 
 test('non-root fallback: only the attested identities restore, with their own passwords and grants', async t => {
   const accounts = stockAccounts('mariadb')
   const odd = { ...APP('mariadb'), auth: { kind: 'password_env', password: "it's\\pw" } } as const
-  const { spec, staged, engine } = await freeze(t, 'mariadb', { rootPassword: null, accounts }, [odd])
+  const { spec, staged, engine } = await freeze(t, 'mariadb', { rootPassword: null, accounts }, [
+    odd,
+  ])
   assert.equal(spec.login.user, 'app')
   assert.equal(spec.accounts.kind, 'attested_identities')
-  assert.ok(!engine.queries.some(q => q.includes('FROM mysql.user')), 'no mysql.user read without SELECT')
+  assert.ok(
+    !engine.queries.some(q => q.includes('FROM mysql.user')),
+    'no mysql.user read without SELECT',
+  )
   assert.equal(engine.mysqlDumps[0]?.[2], "MYSQL_PWD=it's\\pw")
   const pre = lines(staged.get('/kovo-my-pre-users.sql'))
   const create = pre.indexOf("CREATE USER `app`@`%` IDENTIFIED BY 'it''s\\pw';")
@@ -307,7 +352,11 @@ test('non-root fallback: only the attested identities restore, with their own pa
   assert.equal(pre.filter(l => l.startsWith('CREATE USER ')).length, 1, 'never wider than live')
   const post = lines(staged.get('/kovo-my-post-grants.sql'))
   assert.ok(post.includes('GRANT ALL PRIVILEGES ON `app`.* TO `app`@`%`;'))
-  assert.equal(post.at(-1), 'DROP USER IF EXISTS `root`@`localhost`;', 'no admin survives on the clone')
+  assert.equal(
+    post.at(-1),
+    'DROP USER IF EXISTS `root`@`localhost`;',
+    'no admin survives on the clone',
+  )
 
   const other = { ...APP('mariadb'), auth: { kind: 'password_env', password: 'other' } } as const
   await assert.rejects(
@@ -315,7 +364,10 @@ test('non-root fallback: only the attested identities restore, with their own pa
     /no single attested password/,
   )
   const local = { ...APP('mariadb'), auth: { kind: 'container_local' } } as const
-  await assert.rejects(freeze(t, 'mariadb', { rootPassword: null }, [local]), /no attested password/)
+  await assert.rejects(
+    freeze(t, 'mariadb', { rootPassword: null }, [local]),
+    /no attested password/,
+  )
   await assert.rejects(
     freeze(t, 'mariadb', { rootPassword: null, currentUser: 'app@172.18.%' }),
     /admits clients by network address/,
@@ -352,11 +404,18 @@ test('S_0 init container: hardened, offline, env-only values, read-only staged f
   const binds = flagValues(init, '--mount').filter(m => m.startsWith('type=bind'))
   assert.deepEqual(
     binds.map(m => m.split(',').find(f => f.startsWith('target='))),
-    ['target=/kovo-my-pre-users.sql', 'target=/kovo-my-dump.sql', 'target=/kovo-my-post-grants.sql'],
+    [
+      'target=/kovo-my-pre-users.sql',
+      'target=/kovo-my-dump.sql',
+      'target=/kovo-my-post-grants.sql',
+    ],
   )
   assert.ok(binds.every(m => m.endsWith(',readonly')))
   const script = init.at(-1) ?? ''
-  assert.ok(!script.includes('mysqld') && !script.includes('utf8mb4'), 'no value is spliced into the script')
+  assert.ok(
+    !script.includes('mysqld') && !script.includes('utf8mb4'),
+    'no value is spliced into the script',
+  )
   assert.match(script, /--initialize-insecure/)
   assert.match(script, /--skip-networking \$X/)
   assert.match(script, /kill -TERM "\$PID"\nwait "\$PID"$/)
@@ -374,7 +433,11 @@ test('mounts: packaged socket dirs and a writable shared datadir refuse; a mutua
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   writeFileSync(join(dir, 'kovo.cnf'), '[mysqld]\n')
   const signal = AbortSignal.timeout(2_000)
-  const config = { kind: 'bind', source: join(dir, 'kovo.cnf'), target: '/etc/mysql/conf.d/kovo.cnf' } as const
+  const config = {
+    kind: 'bind',
+    source: join(dir, 'kovo.cnf'),
+    target: '/etc/mysql/conf.d/kovo.cnf',
+  } as const
   const data = { kind: 'volume', name: `${DB}-data`, target: '/var/lib/mysql' } as const
   const files = { kind: 'volume', name: `${DB}-files`, target: '/var/lib/mysql-files' } as const
   const liveMounts = [
@@ -389,9 +452,21 @@ test('mounts: packaged socket dirs and a writable shared datadir refuse; a mutua
       MARIADB_ADAPTER.packagedSocketDirs,
     )
   for (const target of ['/var/run/mysqld', '/run/mysqld', '/run'])
-    assert.equal(await shared([{ kind: 'bind', source: dir, target, readOnly: true }]), true, target)
-  assert.equal(await shared([{ ...data, target: '/srv/data', readOnly: true }]), true, 'writable datadir')
-  assert.equal(await shared([{ ...files, target: '/import', readOnly: true }]), true, 'secure_file_priv dir')
+    assert.equal(
+      await shared([{ kind: 'bind', source: dir, target, readOnly: true }]),
+      true,
+      target,
+    )
+  assert.equal(
+    await shared([{ ...data, target: '/srv/data', readOnly: true }]),
+    true,
+    'writable datadir',
+  )
+  assert.equal(
+    await shared([{ ...files, target: '/import', readOnly: true }]),
+    true,
+    'secure_file_priv dir',
+  )
   assert.equal(await shared([{ ...config, target: '/srv/app/db.cnf', readOnly: true }]), false)
   assert.equal(await shared([{ ...config, target: '/srv/app/db.cnf', readOnly: false }]), true)
 })
@@ -401,14 +476,22 @@ test('isolation: clones only on the fork bridge answering live names; stop --tim
   const ledger: ForkLedger = { runId: 'run-my', created: [] }
   const iso = await startForkIsolation(
     h.io,
-    { runId: 'run-my', servers: [s0], peers: [], resolver: ENGINE_INTERNAL, readyTimeoutMs: 1_000, signal },
+    {
+      runId: 'run-my',
+      servers: [s0],
+      peers: [],
+      resolver: ENGINE_INTERNAL,
+      readyTimeoutMs: 1_000,
+      signal,
+    },
     ledger,
   )
   const [clone] = engine.mysqlClones
   assert.ok(clone && engine.mysqlClones.length === 1)
   assertSandboxRuleArgv(clone, 'lab')
   assert.deepEqual(flagValues(clone, '--network'), [iso.network])
-  for (const alias of ['db', 'mysql', DB]) assert.ok(flagValues(clone, '--network-alias').includes(alias), alias)
+  for (const alias of ['db', 'mysql', DB])
+    assert.ok(flagValues(clone, '--network-alias').includes(alias), alias)
   assert.equal(clone[clone.indexOf('--user') + 1], '999:999')
   assert.ok(clone.includes('--read-only'))
   assert.deepEqual(flagValues(clone, '--tmpfs'), ['/tmp', '/run/mysqld'])
@@ -420,7 +503,9 @@ test('isolation: clones only on the fork bridge answering live names; stop --tim
   ])
   const name = nameOf(clone)
   assert.ok(
-    h.calls.some(a => a.join(' ') === `exec ${name} mariadb-admin ping --protocol=TCP -h127.0.0.1 -P3306`),
+    h.calls.some(
+      a => a.join(' ') === `exec ${name} mariadb-admin ping --protocol=TCP -h127.0.0.1 -P3306`,
+    ),
     'ready once the clone answers ping over TCP',
   )
   await stopForkIsolation(h.io, ledger)
@@ -433,5 +518,9 @@ test('isolation: clones only on the fork bridge answering live names; stop --tim
   assert.equal(h.calls.length, before, 'a second stop touches nothing')
   await dropServerS0(h.io, 'run-my', s0)
   assert.deepEqual(engine.removedNetworks, [iso.network])
-  assert.deepEqual([...engine.removedVolumes].sort(), [...engine.volumes].sort(), 'no volume outlives the run')
+  assert.deepEqual(
+    [...engine.removedVolumes].sort(),
+    [...engine.volumes].sort(),
+    'no volume outlives the run',
+  )
 })

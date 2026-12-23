@@ -270,7 +270,8 @@ async function routerHarness(
       { container: 'kovo-lab-db2-0011aabbcc', aliases: ['db2'] },
     ],
   }
-  const mysql = opts.mysql === undefined ? null : mysqlForkEngine({ ...servers, flavor: opts.mysql })
+  const mysql =
+    opts.mysql === undefined ? null : mysqlForkEngine({ ...servers, flavor: opts.mysql })
   const engine = mysql ?? pgForkEngine(servers)
   const docker: DockerRunner = async args => {
     calls.push(args)
@@ -495,8 +496,10 @@ test('LabForkRouter forks every Postgres sibling of every server atomically onto
 test('LabForkRouter forks a booted MySQL / MariaDB stack (every sibling DB) onto one clone per server', async t => {
   for (const flavor of ['mysql', 'mariadb'] as const) {
     const my = (database: string): DbConnection => ({
-      ...pg(database),
       engine: flavor,
+      container: 'kovo-lab-db-0011aabbcc',
+      user: 'app',
+      database,
       auth: { kind: 'password_env', password: 'app_pw' },
     })
     const env = { DATABASE_URL: 'mysql://app:app_pw@db:3306/app' }
@@ -525,7 +528,9 @@ test('LabForkRouter forks a booted MySQL / MariaDB stack (every sibling DB) onto
     assert.ok(run?.includes(`DATABASE_URL=${env.DATABASE_URL}`), 'the env rides verbatim')
     assert.deepEqual(flagValues(run ?? [], '--network'), [forkNet])
     await h.router.disposeRun('run-fork-a')
-    assert.ok(h.calls.some(argv => argv[0] === 'container' && argv[1] === 'rm' && argv.includes(name)))
+    assert.ok(
+      h.calls.some(argv => argv[0] === 'container' && argv[1] === 'rm' && argv.includes(name)),
+    )
     assert.deepEqual([...h.engine.removedVolumes].sort(), [...h.engine.volumes].sort())
     assert.deepEqual(h.drops, [], 'no pool fork was ever checked out')
   }

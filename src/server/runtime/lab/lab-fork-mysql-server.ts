@@ -45,9 +45,13 @@ export type MysqlLiveConnection = ClonedServerLive & { readonly engine: 'mysql' 
 
 type MysqlFlavor = 'mariadb' | 'mysql'
 
-/** One live account the clone restores: a MariaDB role (`is_role`), or a login account `user@host`. */
+/**
+ * One live account the clone restores: a MariaDB role (`is_role`), MariaDB's implicit `PUBLIC` grantee (never
+ * created, only granted to), or a login account `user@host`.
+ */
 type MysqlAccount =
   | { readonly kind: 'role'; readonly name: string }
+  | { readonly kind: 'public' }
   | { readonly kind: 'user'; readonly user: string; readonly host: string }
 
 /**
@@ -128,6 +132,7 @@ const SERVER_BINS: Readonly<Record<MysqlFlavor, readonly string[]>> = {
 }
 
 /** Server flags the clone sets itself (or that name a live-only path): stripped from PID 1's argv. */
+// @syntactic-regex: mysqld / mariadbd command-line option names (argv grammar), never a semantic classification
 const CLONE_OWNED_FLAGS = new Set([
   'user',
   'datadir',
@@ -145,19 +150,26 @@ const CLONE_OWNED_FLAGS = new Set([
 /** Their short spellings (`-u` user, `-h` datadir, `-P` port), each taking a value. */
 const CLONE_OWNED_SHORT = ['-u', '-h', '-P']
 
-/** Engine-reserved accounts a fresh data dir already holds (the clone keeps its own). */
-const BUILTIN_ACCOUNTS = new Set(['mysql.session', 'mysql.sys', 'mysql.infoschema', 'mariadb.sys'])
 /** Hosts every client matches the same way on any network (`%`) or only through the server's own loopback. */
+// @syntactic-regex: the account `Host` grammar's match-all wildcard and its loopback spellings (MySQL ACL syntax)
 const NETWORK_INDEPENDENT_HOSTS = new Set(['%', 'localhost', '127.0.0.1', '::1'])
-/** Schemas the engine owns (never dumped: the fresh data dir has its own). */
-const SYSTEM_SCHEMAS = new Set(['information_schema', 'performance_schema', 'mysql', 'sys'])
 
 const ident = (name: string): string => `\`${name.replaceAll('`', '``')}\``
 const account = (user: string, host: string): string => `${ident(user)}@${ident(host)}`
 /** A string literal under `NO_BACKSLASH_ESCAPES` (the only escape is a doubled quote). */
 const literal = (value: string): string => `'${value.replaceAll("'", "''")}'`
-const accountOf = (a: MysqlAccount): string =>
-  a.kind === 'role' ? ident(a.name) : account(a.user, a.host)
+function accountOf(a: MysqlAccount): string {
+  switch (a.kind) {
+    case 'role':
+      return ident(a.name)
+    case 'public':
+      return 'PUBLIC'
+    case 'user':
+      return account(a.user, a.host)
+    default:
+      return assertNever(a)
+  }
+}
 
 /** A server answer usable verbatim inside one generated statement (no line break, NUL or tab). */
 function plainValue(value: string, what: string): string {
@@ -258,9 +270,9 @@ function assertNetworkIndependentHost(user: string, host: string): void {
 }
 
 /**
- * Every restorable live account, refusing any whose host names a network spelling (module doc). Engine-reserved
- * accounts and stock MariaDB's self-only `root@<@@hostname>` stay out; `root@localhost` is the bootstrap account the
- * restore alters last. MySQL accounts another account holds as a role come first.
+ * Every restorable live account, refusing any whose host names a network spelling (module doc). Stock MariaDB's
+ * self-only `root@<@@hostname>` stays out; `root@localhost` is the bootstrap account the restore alters last. Roles
+ * come first, then (MySQL) every account another account holds as a role.
  */
 function assertNetworkIndependentMysqlAccounts(
   rows: readonly (readonly string[])[],
@@ -273,10 +285,8 @@ function assertNetworkIndependentMysqlAccounts(
   let liveRoot: 'present' | 'absent' = 'absent'
   for (const row of rows) {
     const [user = '', host = '', isRole = ''] = row.map(v => plainValue(v, 'account'))
-    if ((BUILTIN_ACCOUNTS.has(user) && host === 'localhost') || (user === 'PUBLIC' && host === ''))
-      continue
     if (isRole === 'Y') {
-      roles.push({ kind: 'role', name: user })
+      roles.push(user === 'PUBLIC' && host === '' ? { kind: 'public' } : { kind: 'role', name: user })
       continue
     }
     if (user === 'root' && host === hostname) continue
@@ -321,7 +331,8 @@ async function accountSource(
       ? await query(run, login, clientBin, 'SELECT FROM_USER, FROM_HOST FROM mysql.role_edges')
       : []
   const roleAccounts = new Set(edges.map(([user = '', host = '']) => account(user, host)))
-  const pluginSql = 'SELECT name, dl FROM mysql.plugin WHERE name IN (SELECT plugin FROM mysql.user)'
+  const pluginSql =
+    'SELECT name, dl FROM mysql.plugin WHERE name IN (SELECT plugin FROM mysql.user)'
   const plugins = (await query(run, login, clientBin, pluginSql)).map(([name = '', dl = '']) => {
     if (name === '' || dl === '' || dl.includes('\\'))
       throw new Error(`lab fork mysql: plugin row ${JSON.stringify([name, dl])} is not plain`)
@@ -348,7 +359,11 @@ async function inspectMysqlEngine(input: {
   const login: MysqlLiveConnection = { ...admin.conn, engine: live.engine }
   const bin = (kind: 'client' | 'dump' | 'admin'): Promise<string> =>
     resolveMysqlFamilyBin(exec, live.container, live.engine, kind, signal)
-  const [clientBin, dumpBin, adminBin] = [await bin('client'), await bin('dump'), await bin('admin')]
+  const [clientBin, dumpBin, adminBin] = [
+    await bin('client'),
+    await bin('dump'),
+    await bin('admin'),
+  ]
   const factsSql =
     'SELECT VERSION(), @@port, @@datadir, @@socket, @@lower_case_table_names, @@hostname'
   const [version = '', portText = '', datadir = '', socket = '', lctn = '', hostname = ''] =
@@ -359,7 +374,7 @@ async function inspectMysqlEngine(input: {
   if (lctn !== '0' && lctn !== '1' && lctn !== '2')
     throw new Error(`lab fork mysql: @@lower_case_table_names answered ${JSON.stringify(lctn)}`)
   const flavor: MysqlFlavor = version.toLowerCase().includes('mariadb') ? 'mariadb' : 'mysql'
-  const trimmed = datadir.length > 1 ? datadir.replace(/\/+$/, '') : datadir
+  const trimmed = datadir.length > 1 && datadir.endsWith('/') ? datadir.slice(0, -1) : datadir
   const dataDirectory = assertPlainPath(trimmed, 'data directory')
   const sockets = [socket]
   if (flavor === 'mysql') {
@@ -387,7 +402,10 @@ async function inspectMysqlEngine(input: {
   return { port, dataDirectory, socketDirs, facts }
 }
 
-/** Every user database of the server (sorted): the live members' own and their listed siblings. */
+/**
+ * Every user database of the server (sorted): the live members' own (the image env's database) and the siblings the
+ * engine catalog lists beside them (system schemas excluded there, `lab-db-server-siblings.ts`).
+ */
 async function userDatabases(
   exec: DbPlantExecutor,
   members: readonly MysqlLiveConnection[],
@@ -399,7 +417,6 @@ async function userDatabases(
   for (const conn of conns) {
     if (conn.engine === 'sqlite') continue
     const db = conn.database
-    if (SYSTEM_SCHEMAS.has(db) || db.startsWith('#mysql50#')) continue
     if (db === '' || db.startsWith('-'))
       throw new Error(`lab fork mysql: database name ${JSON.stringify(db)} is not dumpable`)
     names.add(db)
@@ -407,9 +424,12 @@ async function userDatabases(
   return [...names].sort()
 }
 
-/** The bootstrap accounts the offline init made beside `root@localhost` (every live one is re-created after). */
+/**
+ * The bootstrap logins the offline init made beside `root@localhost` (passwordless: every live one is re-created
+ * after, so `CREATE USER IF NOT EXISTS` never keeps a fresh login; only engine-reserved locked accounts remain).
+ */
 const DROP_BOOTSTRAP_SQL = [
-  "DROP USER IF EXISTS `root`@`127.0.0.1`, `root`@`::1`, ``@`localhost`, `mysql`@`localhost`;",
+  'DROP USER IF EXISTS `root`@`127.0.0.1`, `root`@`::1`, ``@`localhost`, `mysql`@`localhost`;',
   "SET @kovo_h = REPLACE(@@hostname, '`', '``');",
   "SET @kovo_drop = CONCAT('DROP USER IF EXISTS `root`@`', @kovo_h, '`, ``@`', @kovo_h, '`');",
   'PREPARE kovo_drop FROM @kovo_drop;',
@@ -452,16 +472,27 @@ async function dumpedAccountsSql(
   const postGrants: string[] = []
   for (const entry of source.accounts) {
     const who = accountOf(entry)
-    if (entry.kind === 'role') {
-      preUsers.push(`CREATE ROLE ${who};`)
+    if (entry.kind !== 'user') {
+      if (entry.kind === 'role') preUsers.push(`CREATE ROLE ${who};`)
       const rows = await query(run, login, clientBin, `SHOW GRANTS FOR ${who}`)
-      postGrants.push(...grantLines(rows.map(r => r.join('\t')), who))
+      postGrants.push(
+        ...grantLines(
+          rows.map(r => r.join('\t')),
+          who,
+        ),
+      )
       continue
     }
     const sql = `${hex}SHOW CREATE USER ${who}; SHOW GRANTS FOR ${who}`
     const [create, ...grants] = await query(run, login, clientBin, sql)
-    preUsers.push(`${createUserOf(create, who)};`)
-    postGrants.push(...grantLines(grants.map(r => r.join('\t')), who))
+    // An engine-reserved account the fresh data dir already holds (`mysql.sys`, `mariadb.sys`, ...) keeps its own.
+    preUsers.push(`CREATE USER IF NOT EXISTS ${createUserOf(create, who).slice('CREATE USER '.length)};`)
+    postGrants.push(
+      ...grantLines(
+        grants.map(r => r.join('\t')),
+        who,
+      ),
+    )
   }
   postGrants.push('FLUSH PRIVILEGES;')
   switch (source.liveRoot) {
@@ -504,7 +535,13 @@ async function attestedAccountsSql(
     const prior = byAccount.get(who)
     if (password.includes('\u0000') || (prior !== undefined && prior.password !== password))
       throw new Error(`lab fork mysql: account ${who} has no single attested password`)
-    byAccount.set(who, { password, grants: grantLines(grants.map(r => r.join('\t')), who) })
+    byAccount.set(who, {
+      password,
+      grants: grantLines(
+        grants.map(r => r.join('\t')),
+        who,
+      ),
+    })
   }
   const root = account('root', 'localhost')
   const preUsers = [
