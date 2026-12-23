@@ -13,6 +13,10 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node
 import { dirname, join, relative, sep } from 'node:path'
 import ts from 'typescript-v6'
 import { unwrapExpression } from './ts-unwrap-expression.mts'
+import { collectSyntacticTags } from './syntactic-tag.mts'
+import type { SyntacticTagKind, SyntacticTagRejection } from './syntactic-tag.mts'
+import { countVocabulary, scanVocabularySources } from './bl-vocabulary-source.mts'
+import type { VocabularyCounts, VocabularyVariant } from './bl-vocabulary-source.mts'
 import { atomicWriteJsonSync } from './atomic-json.mts'
 import { isWhitespaceOnlyRegexLiteral } from './bl-whitespace-regex.mts'
 import {
@@ -70,10 +74,27 @@ export interface BlRegexInventory {
   regexDefinitions: number
   regexReferences: number
 }
-export interface BlFileScan extends BlHeuristicCounts, BlRegexInventory {
+/** Why a regex line / vocabulary source did not count (`check-bl-heuristic-ratchet.mts --json` `exemptions[]`). */
+export type BlExemption =
+  | { kind: 'syntactic_tag'; file: string; line: number; tagKind: SyntacticTagKind; citation: string }
+  | { kind: 'rejected_syntactic_tag'; file: string; line: number; rejection: SyntacticTagRejection; raw: string }
+  | {
+      kind: 'closed_enum'
+      file: string
+      line: number
+      binding: string | null
+      pinnedType: string
+      variant: VocabularyVariant
+    }
+interface BlHeuristicScan extends BlHeuristicCounts, BlRegexInventory {
+  loc: number
+  /** Counted vocabulary sources per variant (`V1_frozen_list` is the ratcheted `wordlistSets`). */
+  vocabulary: VocabularyCounts
+  exemptions: BlExemption[]
+}
+export interface BlFileScan extends BlHeuristicScan {
   /** Scan-root-relative posix path (`discovery/audit/x.ts`). */
   file: string
-  loc: number
 }
 export interface BlClusterScan extends BlHeuristicCounts {
   subdir: string
@@ -106,69 +127,7 @@ function walkTs(dir: string, acc: string[]): string[] {
 }
 
 const byKey = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
-/** An adjacent `// @syntactic-regex: <reason>` (same line or the line above) exempts a wire-syntax regex / list. */
-const SYNTACTIC_TAG = '// @syntactic-regex:'
-const WORDLIST_HINT = /\bnew\s+Set\b|\bObject\.freeze\s*\(/
-
 const unwrapExpr = unwrapExpression
-
-/** Literal-only array (string / template / regex literals, spreads allowed): the number of literals, else -1. */
-function literalArrayCount(arr: ts.ArrayLiteralExpression): number {
-  let n = 0
-  for (const el of arr.elements) {
-    if (ts.isSpreadElement(el)) {
-      const inner = unwrapExpr(el.expression)
-      if (ts.isArrayLiteralExpression(inner)) {
-        const k = literalArrayCount(inner)
-        if (k < 0) return -1
-        n += k
-      }
-      continue
-    }
-    const v = unwrapExpr(el)
-    if (ts.isStringLiteral(v) || ts.isNoSubstitutionTemplateLiteral(v)) n += 1
-    else if (ts.isRegularExpressionLiteral(v)) n += 1
-    else return -1
-  }
-  return n
-}
-
-/** `new Set([...])` / `Object.freeze([...])` whose array holds only string or regex literals (>= 1). */
-function isFrozenWordlist(node: ts.Node): boolean {
-  let arg: ts.Expression | undefined
-  if (
-    ts.isNewExpression(node) &&
-    ts.isIdentifier(node.expression) &&
-    node.expression.text === 'Set'
-  )
-    arg = node.arguments?.[0]
-  else if (
-    ts.isCallExpression(node) &&
-    ts.isPropertyAccessExpression(node.expression) &&
-    ts.isIdentifier(node.expression.expression) &&
-    node.expression.expression.text === 'Object' &&
-    node.expression.name.text === 'freeze'
-  )
-    arg = node.arguments[0]
-  if (!arg) return false
-  const inner = unwrapExpr(arg)
-  return ts.isArrayLiteralExpression(inner) && literalArrayCount(inner) > 0
-}
-
-/** First line (1-based) of the statement / member / property that hosts `node`. */
-function anchorLine(sf: ts.SourceFile, node: ts.Node): number {
-  let cur: ts.Node = node
-  while (
-    cur.parent &&
-    !ts.isSourceFile(cur.parent) &&
-    !ts.isBlock(cur.parent) &&
-    !ts.isModuleBlock(cur.parent) &&
-    !ts.isClassLike(cur.parent) &&
-    !ts.isObjectLiteralExpression(cur.parent)
-  )
-    cur = cur.parent
-  return sf.getLineAndCharacterOfPosition(cur.getStart(sf)).line + 1
-}
 
 const REGEX_CTOR = 'RegExp'
 const RE_NAME_SUFFIX = '_RE'
@@ -234,34 +193,32 @@ function regexInventory(
   return { regexDefinitions, regexReferences, regexHits: hitLines.size }
 }
 
-/** Heuristic counts for one source text: tagged regex lines and tagged wordlists are exempt. */
-function countHeuristics(
-  name: string,
-  text: string,
-): BlHeuristicCounts & BlRegexInventory & { loc: number } {
-  const lines = text.split('\n')
-  const tagged = new Set<number>()
-  if (text.includes(SYNTACTIC_TAG))
-    lines.forEach((l, i) => {
-      if (l.includes(SYNTACTIC_TAG)) tagged.add(i + 1)
-    })
+/**
+ * Heuristic counts for one source text. A `@syntactic-regex` tag in a real comment (same line or the line above)
+ * exempts a regex line or a frozen wordlist; a free-text tag the shared grammar rejects (`syntactic-tag.mts`) is still
+ * honoured here until the hard-fenced kernel tags are retagged, but surfaces as `rejected_syntactic_tag` in
+ * `exemptions`. An AST-verified closed enum (`bl-vocabulary-source.mts`) never counts as a wordlist.
+ */
+function countHeuristics(name: string, text: string): BlHeuristicScan {
   // Template literals (`${a}/b/`), path strings and comments never parse as regex nodes, so they never count.
   const sf = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
-  let wordlistSets = 0
-  if (WORDLIST_HINT.test(text)) {
-    const visit = (node: ts.Node) => {
-      if (isFrozenWordlist(node)) {
-        const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
-        let exempt = false
-        for (let l = anchorLine(sf, node) - 1; l <= line && !exempt; l += 1) exempt = tagged.has(l)
-        if (!exempt) wordlistSets += 1
-      }
-      ts.forEachChild(node, visit)
-    }
-    visit(sf)
+  const tagged = new Set<number>()
+  const exemptions: BlExemption[] = []
+  for (const { line, tag } of collectSyntacticTags(sf)) {
+    tagged.add(line)
+    exemptions.push(
+      tag.kind === 'valid'
+        ? { kind: 'syntactic_tag', file: name, line, tagKind: tag.tagKind, citation: tag.citation }
+        : { kind: 'rejected_syntactic_tag', file: name, line, rejection: tag.rejection, raw: tag.raw },
+    )
   }
+  const findings = scanVocabularySources(sf, l => tagged.has(l))
+  for (const f of findings)
+    if (f.status === 'closed_enum')
+      exemptions.push({ kind: 'closed_enum', file: name, line: f.line, binding: f.binding, ...{ pinnedType: f.pinnedType, variant: f.variant } })
+  const vocabulary = countVocabulary(findings)
   const inventory = regexInventory(sf, l => tagged.has(l) || tagged.has(l - 1))
-  return { loc: lines.length, wordlistSets, ...inventory }
+  return { loc: text.split('\n').length, wordlistSets: vocabulary.V1_frozen_list, vocabulary, exemptions, ...inventory }
 }
 
 /** Quoted identifier-like literals in a source text (the join keys for live Gate-2 reject codes). */

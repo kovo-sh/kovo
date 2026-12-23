@@ -82,11 +82,11 @@ export function unicodeTokens(text: string): string[] {
   return out
 }
 
-// @syntactic-regex: Unicode General_Category Number class (character syntax, no vocabulary)
+// @syntactic-regex: lexer Unicode UAX #44 General_Category N — character syntax, no vocabulary
 const NUMBER_CHAR_RE = /^\p{N}$/u
 /** `0` for a Unicode Number, `a` for a Letter, null for every other character. */
 const wordClass = (c: string): '0' | 'a' | null =>
-  // @syntactic-regex: Unicode General_Category Letter / Number classes (character syntax, no vocabulary)
+  // @syntactic-regex: lexer Unicode UAX #44 General_Category L / N — character syntax, no vocabulary
   WORD_CHAR_RE.test(c) ? (NUMBER_CHAR_RE.test(c) ? '0' : 'a') : null
 const neighbour = (c: string | undefined): string => (c === undefined ? '^' : (wordClass(c) ?? c))
 

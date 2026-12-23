@@ -63,7 +63,7 @@ const TOKEN_FAILURE: WsMemberOutcome = Object.freeze({
 })
 
 /** The record type slot's token grammar (an identifier, never prose): the only scalar shape read as a type token. */
-// @syntactic-regex: identifier token grammar (character classes + length bound), no vocabulary
+// @syntactic-regex: lexer `WsTupleMemberClassifiers` — identifier token grammar (character classes + length bound)
 const TYPE_TOKEN_SHAPE_RE = /^[A-Za-z_][\w.:/-]{0,127}$/
 
 /**
@@ -73,7 +73,7 @@ const TYPE_TOKEN_SHAPE_RE = /^[A-Za-z_][\w.:/-]{0,127}$/
  */
 function scalarMember(v: unknown, members: WsTupleMemberClassifiers): WsMemberOutcome {
   const token = typeof v === 'string' ? v.trim() : ''
-  // @syntactic-regex: identifier-shape gate (TYPE_TOKEN_SHAPE_RE), no vocabulary
+  // @syntactic-regex: lexer `TYPE_TOKEN_SHAPE_RE` — identifier-shape gate, no vocabulary
   if (!TYPE_TOKEN_SHAPE_RE.test(token) || members.token(token) === null) return CHATTER
   return TOKEN_FAILURE
 }

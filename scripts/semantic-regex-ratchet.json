@@ -461,11 +461,51 @@
     {
       "identifier": "CLERK_FRONTEND_API_VENDOR",
       "reason": "PaaS/CDN hosting and Clerk FAPI DNS vendor allowlists retired (DESIGN-JAM-ZSW PAAS-HOSTING-LIST a): DNS cannot tell a customer app on a PaaS from a multi-tenant SaaS, so every cross-apex CNAME fails closed as third-party pending operator approval; do not resurrect"
+    },
+    {
+      "identifier": "RUNTIME_SPEC_DISCOVERY_CONFIG_PATHS",
+      "reason": "spec-discovery config-path / spec-link-key wordlists retired (DJ-ZSW Wave 1): API descriptions are found from attested wire facts and LLM navigation, never a hard-coded config-path or JSON-key list; do not resurrect"
+    },
+    {
+      "identifier": "SPEC_LINK_KEYS",
+      "reason": "spec-discovery config-path / spec-link-key wordlists retired (DJ-ZSW Wave 1): API descriptions are found from attested wire facts and LLM navigation, never a hard-coded config-path or JSON-key list; do not resurrect"
+    },
+    {
+      "identifier": "extractSwaggerSpecLinks",
+      "reason": "spec-discovery config-path / spec-link-key wordlists retired (DJ-ZSW Wave 1): API descriptions are found from attested wire facts and LLM navigation, never a hard-coded config-path or JSON-key list; do not resurrect"
+    },
+    {
+      "identifier": "swaggerConfigJsonLinks",
+      "reason": "spec-discovery config-path / spec-link-key wordlists retired (DJ-ZSW Wave 1): API descriptions are found from attested wire facts and LLM navigation, never a hard-coded config-path or JSON-key list; do not resurrect"
+    },
+    {
+      "identifier": "COMMON_SUBDOMAIN_PREFIXES",
+      "reason": "subdomain-prefix / vendor CNAME-suffix wordlists retired (DJ-ZSW Wave 1): scope and third-party reach come from attested DNS / wire facts, never a vendor or prefix list; do not resurrect"
+    },
+    {
+      "identifier": "THIRD_PARTY_SAAS_CNAME_SUFFIXES",
+      "reason": "subdomain-prefix / vendor CNAME-suffix wordlists retired (DJ-ZSW Wave 1): scope and third-party reach come from attested DNS / wire facts, never a vendor or prefix list; do not resurrect"
+    },
+    {
+      "identifier": "managedVendorSuffixOf",
+      "reason": "subdomain-prefix / vendor CNAME-suffix wordlists retired (DJ-ZSW Wave 1): scope and third-party reach come from attested DNS / wire facts, never a vendor or prefix list; do not resurrect"
+    },
+    {
+      "identifier": "SESSION_END_TOKENS",
+      "reason": "session-end token wordlist retired (DJ-ZSW Wave 1): revocation is proven structurally by a same-actor baseline on the denied resource, never by matching logout / sign-out vocabulary; do not resurrect"
+    },
+    {
+      "identifier": "hasSessionEndToken",
+      "reason": "session-end token wordlist retired (DJ-ZSW Wave 1): revocation is proven structurally by a same-actor baseline on the denied resource, never by matching logout / sign-out vocabulary; do not resurrect"
+    },
+    {
+      "identifier": "REDIRECT_PAYLOAD_KEYS",
+      "reason": "redirect payload-key vocabulary retired (DJ-ZSW Wave 1): redirect sinks are read from the wire codec's structural slots, never a key-name list; do not resurrect"
     }
   ],
   "files": {
-    "composite-receipt.ts": {"NO-SEMANTIC-REGEX": 4},
-    "composite-terminal.ts": {"NO-SEMANTIC-REGEX": 4},
+    "composite-receipt.ts": {"NO-SEMANTIC-REGEX": 2},
+    "composite-terminal.ts": {"NO-SEMANTIC-REGEX": 3},
     "core/http/next-flight.ts": {"NO-SEMANTIC-REGEX": 2},
     "kernel/fact-graph/predicates.ts": {"NO-SEMANTIC-REGEX": 1},
     "kernel/invariants/baseline-disclosure.ts": {"NO-SEMANTIC-REGEX": 2, "NO-SEMANTIC-WORDLIST-MATCHER": 3},
@@ -479,12 +519,10 @@
     "kernel/support/conversion-guards.ts": {"NO-SEMANTIC-REGEX": 2},
     "kernel/support/rbac-wire-readback.ts": {"NO-SEMANTIC-REGEX": 2},
     "kernel/support/stale-privilege-guard.ts": {"NO-SEMANTIC-REGEX": 1},
-    "oracle-invariants.ts": {"NO-SEMANTIC-REGEX": 12},
-    "oracle-spec.ts": {"NO-SEMANTIC-WORDLIST-MATCHER": 1},
+    "oracle-invariants.ts": {"NO-SEMANTIC-REGEX": 10},
     "proof-kernel/control-legitimacy.ts": {"NO-SEMANTIC-REGEX": 1},
     "proof-kernel/publicness.ts": {"NO-SEMANTIC-REGEX": 1},
     "proof-kernel/reflection.ts": {"NO-SEMANTIC-REGEX": 1},
-    "proof-receipt.ts": {"NO-SEMANTIC-WORDLIST-MATCHER": 1},
     "v8-oracle-families.ts": {"NO-SEMANTIC-REGEX": 4},
     "v8-oracle-hydrate.ts": {"NO-SEMANTIC-REGEX": 12}
   }

@@ -19,12 +19,12 @@ import {
 const SCRIPT = resolve(import.meta.dirname, '..', 'scripts', 'check-no-semantic-regex.ts')
 
 const TAGGED_SEMANTIC_REGEX = [
-  '// @syntactic-regex: wire-grammar',
+  '// @syntactic-regex: wire-grammar RFC 9110 §5.6.2',
   'export const PATTERN = /^(?:admin|owner|tenant)$/',
   '',
 ].join('\n')
 const TAGGED_SEMANTIC_WORDLIST = [
-  '// @syntactic-regex: rfc',
+  '// @syntactic-regex: rfc RFC 9110 §5.6.2',
   "export const NAMES: ReadonlySet<string> = new Set(['x-tenant-id', 'x-role', 'x-workspace', 'x-organization'])",
   '',
 ].join('\n')
@@ -124,7 +124,7 @@ test('real process clean twin: the same tagged sources in the exact allowlisted 
 // DJ-BL5-S1: laundering shapes that hid prose matchers from the AST scan.
 const LETTER_CLASS_REGEX = 'export const R = /unauthori[z]ed|forbidd[e]n/\n'
 const CODE_TABLE = [
-  '// @syntactic-regex: wire-grammar',
+  '// @syntactic-regex: wire-grammar RFC 9110 §5.6.2',
   'export const T = Object.freeze({ UNAUTHORIZED: 1, FORBIDDEN: 2, PERMISSION_DENIED: 3, SESSION_EXPIRED: 4 })',
   '',
 ].join('\n')

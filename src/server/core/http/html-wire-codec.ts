@@ -232,7 +232,7 @@ export type HtmlDomTextReading =
   | { readonly kind: 'ambiguous' }
 
 const AMBIGUOUS_TEXT: HtmlDomTextReading = Object.freeze({ kind: 'ambiguous' })
-// @syntactic-regex: whatwg — void elements (HTML Standard 13.1.2): no content, so never a text leaf.
+// @syntactic-regex: wire-grammar HTML Standard 13.1.2 — void elements: no content, so never a text leaf.
 const VOID_ELEMENTS: ReadonlySet<string> = new Set([
   ...['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source'],
   ...['track', 'wbr'],

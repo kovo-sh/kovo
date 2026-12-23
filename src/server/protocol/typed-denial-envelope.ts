@@ -22,7 +22,7 @@ export type TypedDenialEnvelope =
 const UNTYPED: TypedDenialEnvelope = Object.freeze({ kind: 'untyped' })
 const PARTIAL: TypedDenialEnvelope = Object.freeze({ kind: 'partial_data' })
 
-// @syntactic-regex: GraphQL-over-HTTP response member names (GraphQL spec §7.1), not a semantic wordlist
+// @syntactic-regex: wire-grammar GraphQL spec §7.1 — GraphQL-over-HTTP response member names, not a semantic wordlist
 const GRAPHQL_MEMBERS: ReadonlySet<string> = new Set(['data', 'errors', 'extensions'])
 
 /** Every error is a structured-code denial; `unauthenticated` wins over `forbidden` (a dead session never refuses). */
