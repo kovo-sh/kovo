@@ -5,6 +5,7 @@
  * a `fail`, never a transport `error` that records nothing, alerts nobody, and re-runs every tick.
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import type { ChildResult, VerifierPool } from '../scripts/lib/post-land-pool-verifier.mts'
 import { poolVerifierOn } from '../scripts/lib/post-land-pool-verifier.mts'
@@ -22,7 +23,8 @@ function poolExiting(remoteRc: number): VerifierPool {
     scheduler: async args => {
       if (args[0] === 'pick')
         return ok(`${JSON.stringify({ action: 'place', node: 'node-a', host: 'node-a' })}\n`)
-      const cmd = args[args.indexOf('--cmd') + 1] ?? ''
+      assert.ok(!args.includes('--cmd'), 'the command never rides an argv string (MAX_ARG_STRLEN)')
+      const cmd = readFileSync(args[args.indexOf('--cmd-file') + 1] ?? '', 'utf8')
       const nonce = cmd.split(`${MARKER} `)[1]?.split(' ')[0] ?? ''
       assert.match(nonce, /^[0-9a-f]{16}$/)
       return ok(`${MARKER} ${nonce} rc=${remoteRc}\n${JSON.stringify({ ok: true })}\n`)

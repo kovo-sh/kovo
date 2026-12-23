@@ -11,6 +11,8 @@
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   type ChildExit,
@@ -21,6 +23,7 @@ import {
   gateVerdict,
   verdictExitsReading,
 } from './merge-infra-verdict.mts'
+import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { holdLeaseForWork, type PoolLeaseHold } from './pool-lease-hold.mts'
 
 const POOL_SCHEDULER = fileURLToPath(new URL('../pool-scheduler.mjs', import.meta.url))
@@ -283,16 +286,26 @@ export async function poolRemoteRun(
   }
   const nonce = randomBytes(8).toString('hex')
   const meta = ['--job-name', job.jobName, '--job-kind', VERIFY_JOB_KIND]
-  const exec = await holdLeaseForWork(hold, {
-    kind: 'async',
-    run: () =>
-      scheduler([
-        'remote-exec',
-        ...['--host', host, '--node-name', node, '--repo', repoDir, '--base-ref', job.sha],
-        ...meta,
-        ...['--cmd', framedVerifyCommand(job.cmd(nonce), nonce), '--json'],
-      ]),
-  })
+  // The command is a 0600 file (`--cmd-file`; remote-exec ships it on ssh stdin), never an argv string: a command
+  // inlining a large payload (a landed diff, a tarball) would fail execve with E2BIG (Linux MAX_ARG_STRLEN).
+  const cmdDir = mkdtempSync(join(resolveKovoTmpDir(pool.env), 'kovo-pool-remote-cmd-'))
+  const cmdFile = join(cmdDir, 'cmd.sh')
+  let exec: ChildResult
+  try {
+    writeFileSync(cmdFile, framedVerifyCommand(job.cmd(nonce), nonce), { mode: 0o600 })
+    exec = await holdLeaseForWork(hold, {
+      kind: 'async',
+      run: () =>
+        scheduler([
+          'remote-exec',
+          ...['--host', host, '--node-name', node, '--repo', repoDir, '--base-ref', job.sha],
+          ...meta,
+          ...['--cmd-file', cmdFile, '--json'],
+        ]),
+    })
+  } finally {
+    rmSync(cmdDir, { recursive: true, force: true })
+  }
   // The framed rc counts only over a clean transport: remote-exec exiting nonzero (even after the frame) or
   // exiting 0 without a frame is no verdict (childVerdict -> no_verdict / timeout / crash), never a recorded pass.
   const output = `${exec.stderr}\n${exec.stdout}`

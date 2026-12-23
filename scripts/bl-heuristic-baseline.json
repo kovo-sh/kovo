@@ -2,6 +2,14 @@
   "schema": "kovo.bl-heuristic-baseline/v1",
   "root": "src/server",
   "total": { "regexHits": 3014, "wordlistSets": 118 },
+  "debt": {
+    "rejectedSyntacticTags": 54,
+    "V2_map_entries": 30,
+    "V3_split_literal": 95,
+    "V4_probed_binding": 112,
+    "V5_inline_probed_array": 63,
+    "lookup_record": 218
+  },
   "subdirs": {
     "<root>": { "regexHits": 171, "wordlistSets": 10 },
     "app": { "regexHits": 55, "wordlistSets": 0 },
