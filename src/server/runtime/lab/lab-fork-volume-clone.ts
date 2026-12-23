@@ -144,19 +144,14 @@ const CP_SOURCE_GONE =
  */
 function onlyPoolScratchVanished(err: unknown): boolean {
   if (!(err instanceof EngineArgvExitError) || err.exitCode !== CP_PARTIAL_EXIT_CODE) return false
-  const at = err.message.indexOf('cp: ')
-  if (at === -1) return false
-  return err.message
-    .slice(at)
-    .split('\n')
-    .every(line => {
-      const path = CP_SOURCE_GONE.exec(line)?.[1]
-      return (
-        path !== undefined &&
-        path.startsWith(`${LAB_VOLUME_CLONE_SOURCE}/`) &&
-        isLabUniverseScratchFile(path)
-      )
-    })
+  return err.stderr.split('\n').every(line => {
+    const path = CP_SOURCE_GONE.exec(line)?.[1]
+    return (
+      path !== undefined &&
+      path.startsWith(`${LAB_VOLUME_CLONE_SOURCE}/`) &&
+      isLabUniverseScratchFile(path)
+    )
+  })
 }
 
 /** The one unprivileged `cp -a` helper: `source` read-only at {@link LAB_VOLUME_CLONE_SOURCE}, the clone writable. */

@@ -60,7 +60,10 @@ const wait = new Int32Array(new SharedArrayBuffer(4))
 while (!fs.existsSync(path.join(dir, 'go'))) Atomics.wait(wait, 0, 0, 5)
 const out = spawnSync('cp', ['-a', '--', ...listed.map(f => vol(src.source) + '/./' + f), vol(dst.source) + '/'],
   { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } })
-process.stderr.write(out.stderr.replaceAll(vol(src.source), src.target).replaceAll(vol(dst.source), dst.target))
+const err = (out.stderr.replaceAll(vol(src.source), src.target).replaceAll(vol(dst.source), dst.target))
+const noise = path.join(dir, 'noise')
+if (fs.existsSync(noise)) fs.writeSync(2, fs.readFileSync(noise))
+fs.writeSync(2, err)
 const forced = path.join(dir, 'exit')
 process.exit(fs.existsSync(forced) ? Number(fs.readFileSync(forced, 'utf8')) : out.status)
 `
@@ -211,6 +214,16 @@ describe('volume clone vs. the warm SQLite pool', () => {
     const b = bench(t)
     writeFileSync(join(b.live, vanishedName), 'x')
     writeFileSync(join(b.dir, 'exit'), '137')
+    await assert.rejects(
+      b.clone(() => rmSync(join(b.live, vanishedName))),
+      LabVolumeCloneError,
+    )
+  })
+
+  it('any other stderr line beside a vanished pool file fails the clone', async t => {
+    const b = bench(t)
+    writeFileSync(join(b.live, vanishedName), 'x')
+    writeFileSync(join(b.dir, 'noise'), 'engine: write error\n')
     await assert.rejects(
       b.clone(() => rmSync(join(b.live, vanishedName))),
       LabVolumeCloneError,
