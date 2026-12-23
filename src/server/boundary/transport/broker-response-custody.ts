@@ -185,6 +185,7 @@ function hostAddedOriginLinesOf(
   return Object.entries(reqHeaders ?? {}).flatMap(([key, value]) => {
     const name = key.toLowerCase()
     if ((name !== 'origin' && name !== 'referer') || !added.includes(name)) return []
+    // @syntactic-regex: redaction `REDACTION_SENTINEL_RE` — the host's own scrub sentinel, never target text
     return REDACTION_SENTINEL_RE.test(value) ? [] : [{ name, value }]
   })
 }

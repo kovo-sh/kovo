@@ -454,7 +454,12 @@ export function settleCrossSiteMessageDelivery(
     case 'unarmed':
       return rejectedSettlement(path, built.reason, MESSAGE_HINT)
     case 'armed':
-      return relayBrowserExecCausal(causal.evaluate(built.request), path, built.receipt, () => MESSAGE_HINT)
+      return relayBrowserExecCausal(
+        causal.evaluate(built.request),
+        path,
+        built.receipt,
+        () => MESSAGE_HINT,
+      )
     default:
       return assertNever(built)
   }

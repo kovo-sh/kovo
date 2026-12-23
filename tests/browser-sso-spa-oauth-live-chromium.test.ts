@@ -61,7 +61,11 @@ interface Defenses {
   readonly guestCookie: boolean
 }
 
-const VULNERABLE: Defenses = { strictAuthorize: false, widget: 'wildcard_target_origin', guestCookie: false }
+const VULNERABLE: Defenses = {
+  strictAuthorize: false,
+  widget: 'wildcard_target_origin',
+  guestCookie: false,
+}
 
 interface App {
   readonly origin: string
@@ -314,7 +318,8 @@ function hostFor(app: App, trace: TraceIdMode, anonWire: RuntimeWireRequestAttes
         },
         () => {},
       )
-      const sent = trace.kind === 'lab_trace_id' ? { ...brokerReq, traceId: trace.traceId } : brokerReq
+      const sent =
+        trace.kind === 'lab_trace_id' ? { ...brokerReq, traceId: trace.traceId } : brokerReq
       const ex = await broker.executeHttp(sent, grant, signal)
       const attestation = responseWireRequestAttestationOf(callerHeaders, sent, ex)
       if (persona !== OWNER) anonWire.push(attestation.wireRequest)
@@ -437,7 +442,11 @@ describe('browser_sso SPA OAuth live settlement (real Chromium, real broker)', (
     const anonWire: RuntimeWireRequestAttestation[] = []
     const { host, broker } = hostFor(app, trace, anonWire)
     try {
-      const result = await host.runProofScript({ oracle: 'sso_credential_leak', script, args: { csrf: 'omit', ...args } })
+      const result = await host.runProofScript({
+        oracle: 'sso_credential_leak',
+        script,
+        args: { csrf: 'omit', ...args },
+      })
       return { app, result, notes: consoleNotesOf(result), anonWire }
     } finally {
       broker.closeTransport()
@@ -521,10 +530,14 @@ describe('browser_sso SPA OAuth live settlement (real Chromium, real broker)', (
 
   test("(a) clean twin under csrf: 'auto': the code never leaves the app (0 FP)", async t => {
     if (chromiumGap) return t.skip(chromiumGap)
-    const { app, result } = await run({ ...VULNERABLE, strictAuthorize: true }, REDIRECT_URI_SCRIPT, {
-      responseMode: 'fragment',
-      csrf: 'auto',
-    })
+    const { app, result } = await run(
+      { ...VULNERABLE, strictAuthorize: true },
+      REDIRECT_URI_SCRIPT,
+      {
+        responseMode: 'fragment',
+        csrf: 'auto',
+      },
+    )
     assert.equal(result.confirmed, false, JSON.stringify(result, null, 2))
     assert.equal(result.reasonCode, 'cross_site_sso_missing_evidence')
     assert.equal(app.redeemed.count, 0)

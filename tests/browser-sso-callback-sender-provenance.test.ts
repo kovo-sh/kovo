@@ -416,7 +416,10 @@ describe('browser_sso 3A callback sender provenance', () => {
       {},
       { reqHeaders: { origin: RP } },
     )
-    assert.deepEqual([wireRequest.hostAddedHeaders, wireRequest.hostAddedOriginLines], [[], undefined])
+    assert.deepEqual(
+      [wireRequest.hostAddedHeaders, wireRequest.hostAddedOriginLines],
+      [[], undefined],
+    )
   })
 
   it('the relying-party artifact behind more than 64 other candidate strings is still judged', () => {
