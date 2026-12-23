@@ -188,11 +188,7 @@ function digitRunIs(text: string, id: string): boolean {
  * run-unique host canary that happens to hold the digits is never the requester naming the id). An unsealed request
  * or an undecodable escape carries it (fail closed).
  */
-function smallIntFkRequestCarried(
-  f: FactExchange,
-  id: string,
-  minted: readonly string[],
-): boolean {
+function smallIntFkRequestCarried(f: FactExchange, id: string, minted: readonly string[]): boolean {
   const texts = requestPlaneTexts(principalPlanesOf(f).request)
   if (texts === null) return true
   const blank = (t: string): string => minted.reduce((acc, m) => acc.replaceAll(m, ' '), t)

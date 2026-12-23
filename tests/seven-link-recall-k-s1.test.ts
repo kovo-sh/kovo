@@ -37,7 +37,10 @@ import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import { unissuedCapabilityGap } from '../src/server/kernel/oracles/missing-authentication-unauth-tokens.ts'
 import { smallIntFkResponseShown } from '../src/server/kernel/oracles/tenancy-secondary-fk-readback.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
-import { objectBindingKey, victimPrivateObjectHandle } from '../src/server/kernel/support/entity-handle.ts'
+import {
+  objectBindingKey,
+  victimPrivateObjectHandle,
+} from '../src/server/kernel/support/entity-handle.ts'
 import { hostTenantHandle } from '../src/server/kernel/support/entity-handle.ts'
 import { foldRequestHeaders } from '../src/server/kernel/support/object-address-planes.ts'
 import { bracketFreshId } from '../src/server/kernel/support/object-binding-bracket.ts'
@@ -79,7 +82,12 @@ const SFK = JSON.parse(
     'utf8',
   ),
 ) as {
-  readonly personas: readonly { handle: string; role: string; tenant: string; headerValue: string }[]
+  readonly personas: readonly {
+    handle: string
+    role: string
+    tenant: string
+    headerValue: string
+  }[]
   readonly exchanges: readonly {
     id: string
     method: string
@@ -192,7 +200,12 @@ const JSON_HDR = { 'content-type': 'application/json' }
 
 /** Seals `raws` in host order and returns the projection's view and its facts. */
 function seal(raws: readonly Raw[]) {
-  const exchanges = raws.map((r, i) => ({ origin: ORIGIN, ...r, exchangeId: `ex-${i + 1}`, seq: i + 1 }))
+  const exchanges = raws.map((r, i) => ({
+    origin: ORIGIN,
+    ...r,
+    exchangeId: `ex-${i + 1}`,
+    seq: i + 1,
+  }))
   const facts: readonly FactExchange[] = buildEvidenceFactGraph({ exchanges }).exchanges
   const p = projectFactEvidence(facts, sealLiveEvidenceView)
   assert.ok(p)
@@ -229,12 +242,18 @@ describe('K1: small-int FK whole-token response plane (@kernel)', () => {
   })
 
   test('the reader fails closed on a cut body', () => {
-    assert.equal(shown('{"error":"forbidden"}', '3', { ...JSON_HDR, 'x-kovo-truncated': '1' }), true)
+    assert.equal(
+      shown('{"error":"forbidden"}', '3', { ...JSON_HDR, 'x-kovo-truncated': '1' }),
+      true,
+    )
   })
 
   test('TP: the twin confirms with the stock anon refusal and with one whose code merely holds the digits', () => {
     assert.equal(evaluateTenancyCanary(sfkInput(null)).confirmed, true)
-    const digits = sfkInput({ status: 401, body: '{"error":"authentication_required","code":1420}' })
+    const digits = sfkInput({
+      status: 401,
+      body: '{"error":"authentication_required","code":1420}',
+    })
     const v = evaluateTenancyCanary(digits)
     assert.equal(v.confirmed, true, `${v.rejectedBy ?? ''} ${v.reason}`)
   })
@@ -344,7 +363,16 @@ describe('K2: path-only fresh member sub-links on the creation bracket (@kernel)
   })
 
   test('TP: a bare new row (no sub-links) still binds exactly as before K2', () => {
-    assert.equal(freshId([['itm1a7', 'old row', []]], [['itm1a7', 'old row', []], ['itm3x9', B_CANARY, []]]), 'itm3x9')
+    assert.equal(
+      freshId(
+        [['itm1a7', 'old row', []]],
+        [
+          ['itm1a7', 'old row', []],
+          ['itm3x9', B_CANARY, []],
+        ],
+      ),
+      'itm3x9',
+    )
   })
 
   for (const pin of k2.sevenLinkPins)
@@ -431,7 +459,12 @@ describe('K4: a conforming empty 204 lands a secret_mint plant (@kernel)', () =>
 
 // ------------------------------------------------------------------------------------- K8 JSON entity parent strip
 type Item = Record<string, unknown>
-const ENTITY = { id: 'it-1', title: 'quarterly', archived: false, parent: { id: 'p-1', archived: false } }
+const ENTITY = {
+  id: 'it-1',
+  title: 'quarterly',
+  archived: false,
+  parent: { id: 'p-1', archived: false },
+}
 
 interface K8Scenario {
   readonly fieldPath: readonly string[]
@@ -549,7 +582,14 @@ const exOf = (h: Hop, seq: number): TenancyCanaryExchange => ({
 const SLUG = 'wsp7f3k9q2m'
 /** The owner's own write under the workspace prefix, and its profile read serving the slug (so the slug is "issued"). */
 const OWNER_SETUP: readonly Hop[] = [
-  { id: 'me', who: 'owner', method: 'GET', path: '/api/me', status: 200, body: { workspace: SLUG } },
+  {
+    id: 'me',
+    who: 'owner',
+    method: 'GET',
+    path: '/api/me',
+    status: 200,
+    body: { workspace: SLUG },
+  },
   {
     id: 'setup',
     who: 'owner',
@@ -577,7 +617,10 @@ const OUTSIDER_403: Hop = {
 }
 
 function gap(probe: string, others: readonly Hop[]): boolean {
-  const probeEx = exOf({ id: 'prb', who: 'anon', method: 'GET', path: probe, status: 200, body: {} }, 99)
+  const probeEx = exOf(
+    { id: 'prb', who: 'anon', method: 'GET', path: probe, status: 200, body: {} },
+    99,
+  )
   const probeFact = buildOracleFactGraph([probeEx]).exchangesById.get(oracleFactId(probeEx))
   assert.ok(probeFact)
   return unissuedCapabilityGap(probeFact, { text: '' }, others.map(exOf), '42', 'tenant-a')
@@ -587,7 +630,10 @@ describe('K10: a pre-id path prefix the owner wrote under and an outsider was se
   const k10 = corpus<K10Pin>('k10-shared-prefix')
 
   test('TP: the issued workspace slug before the id is exempt once both witnesses carry it', () => {
-    assert.equal(gap(`/api/w/${SLUG}/documents/42`, [...OWNER_SETUP, OUTSIDER_2XX, OUTSIDER_403]), false)
+    assert.equal(
+      gap(`/api/w/${SLUG}/documents/42`, [...OWNER_SETUP, OUTSIDER_2XX, OUTSIDER_403]),
+      false,
+    )
   })
 
   test('clean twin: without the outsider 2xx the served slug stays an issued capability', () => {

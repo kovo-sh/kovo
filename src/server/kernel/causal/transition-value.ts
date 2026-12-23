@@ -366,7 +366,14 @@ function judgeFieldTransition(
   if (json !== null) return no(json)
   const bracketed = w.stability.kind === 're_read' || w.postReads.length > 0
   const leaves = [before.leaf, after.leaf] as const
-  const bound = intentBinds(intent, w.ownerAfter, target, leaves, [bracketed, parent], w.bodyKeySubtree)
+  const bound = intentBinds(
+    intent,
+    w.ownerAfter,
+    target,
+    leaves,
+    [bracketed, parent],
+    w.bodyKeySubtree,
+  )
   if (!bound.ok) return bound
   const html = htmlFormMiss(w, target.fieldPath)
   if (html !== null) return no(html)

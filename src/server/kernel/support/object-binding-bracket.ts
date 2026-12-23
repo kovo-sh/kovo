@@ -221,7 +221,11 @@ function templatedMemberSubLink(
 ): boolean {
   const n = member.index
   if (!href.pathOnly || href.segments.length <= n + 1 || href.folded[n] !== id) return false
-  const memberRole = JSON.stringify(['path', n, href.segments.slice(0, n).map(x => x.toLowerCase())])
+  const memberRole = JSON.stringify([
+    'path',
+    n,
+    href.segments.slice(0, n).map(x => x.toLowerCase()),
+  ])
   if (memberRole !== member.role) return false
   return before.some(
     l =>

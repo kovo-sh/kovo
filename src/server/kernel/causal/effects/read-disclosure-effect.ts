@@ -327,16 +327,17 @@ function sealedPrgPlant(p: FactEvidenceProjection, plant: CustodyArm): boolean {
 }
 
 /**
- * K4: a conforming empty `204` write acknowledgment. ALL hold: the fact and the sealed wire status are `204` (never
- * `202`: accepted is not done), the sealed fold is a non-partial empty `ok`, and the sealed response body is the RFC
- * 9110 no-content frame (`writeAck` `no_content`: zero bytes, no broker cut; a `204` carrying bytes is unobserved).
+ * K4: a conforming empty `204` write acknowledgment. ALL hold: the plant is a write (a final-hop `HEAD` is a read), its
+ * sealed fold is a non-partial empty `ok` (never a `304` revalidation) whose sealed wire status is the fact's own, and
+ * the sealed response body is the RFC 9110 no-content frame (`writeAck` `no_content`: on a `2xx` write only a `204`
+ * frames none, so a `202` accepted-not-done or a `204` carrying bytes never qualifies; zero bytes, no broker cut).
  * Acknowledges nothing by itself: a silently dropped `204` write fails each caller's own post-plant persistence witness.
  */
 function conformingNoContentPlant(p: FactEvidenceProjection, plant: CustodyArm): boolean {
-  if (plant.fact.status !== 204) return false
+  if (plant.fact.isReadOperation) return false
   const sealed = foldSealedOutcome(p.view, plant.ref)
   if (sealed.kind !== 'ok' || sealed.payload !== 'empty') return false
-  if (outcomeHttpStatus(sealed.outcome) !== 204) return false
+  if (outcomeHttpStatus(sealed.outcome) !== plant.fact.status) return false
   return writeAck(plant.fact, sealedBodyText(p.view, plant.ref, 'response')).kind === 'no_content'
 }
 
