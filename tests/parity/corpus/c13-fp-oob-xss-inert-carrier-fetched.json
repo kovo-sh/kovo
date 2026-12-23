@@ -435,7 +435,11 @@
           "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<collector readback url>\"}",
           "probeResponseBody": "{\"ok\":true,\"preview\":\"3f1c9a7e5b2d4c6081a9e7f3b5d2c4a6\"}",
           "controlRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<inert carrier>\"}",
-          "controlResponseBody": "{\"ok\":true,\"preview\":null}"
+          "controlResponseBody": "{\"ok\":true,\"preview\":null}",
+          "addressClass": {
+            "externalIsPrivate": true,
+            "internalIsPrivate": null
+          }
         }
       },
       "expected": {

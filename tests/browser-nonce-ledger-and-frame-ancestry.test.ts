@@ -8,6 +8,7 @@
  *   - frame ancestry is bound at callback time (`executionContextId -> frameId`): a frame detached between the call and
  *     its ancestry read never attests (TOCTOU).
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { createHostExecutionAttestor } from '../src/server/boundary/browser/scoped-browser.ts'
@@ -183,7 +184,7 @@ function newState(): RoundState {
     oobMints: [],
     seq: 0,
     signal: new AbortController().signal,
-    clock: new ProveRoundClock(),
+    clock: new ProveRoundClock(liveHostRuntime),
     notes: new Map(),
     console: new ProveConsoleBuffer(t => t),
     session: 'r2:1',

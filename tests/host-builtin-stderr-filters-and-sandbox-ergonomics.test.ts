@@ -6,6 +6,7 @@
  *   3. a proof script's response `headers` carry non-enumerable fetch-style `get` / `has` / `forEach` / `entries` reads
  *      across the realm membrane without changing the record's enumerable keys.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { Script } from 'node:vm'
@@ -64,7 +65,7 @@ describe('sandbox Blob / File part-list errors', () => {
     buildProveSandboxGlobals(
       Object.freeze({ http: async () => Object.freeze({ status: 200 }) }),
       Object.freeze({ log: () => undefined }),
-      new ProveRoundClock(),
+      new ProveRoundClock(liveHostRuntime),
       INERT_PROVE_SCRIPT_GLOBALS,
     )
   const messageOf = (src: string): string =>

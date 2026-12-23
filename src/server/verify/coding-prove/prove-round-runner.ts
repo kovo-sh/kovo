@@ -228,7 +228,8 @@ async function runIsolatedRound(
     // (settles the round only as that class; never un-confirms the single-hop result).
     // C93 M1: bounded by `min(timeoutMs, barrierHoldRemainingMs)` and linked to the run's cancellation.
     const holds = roundSettlementHoldsOf(core, state.session)
-    const clock = armSettlementClock({ timeoutMs, holds, cancel, onCounter: core.onCounter })
+    const { runtime, onCounter } = core
+    const clock = armSettlementClock({ runtime, timeoutMs, holds, cancel, onCounter })
     const settled = await runHostSettlementPhase(clock, () =>
       tapSettlement(settlementTap, async () => {
         // A live page create still landing its DB reads settles only after they sealed (or voided) its span.

@@ -167,8 +167,8 @@ Reports which line to change, or lab health and log tails when a service fails.
 down: stop the lab and remove its containers, network and volumes. --purge also deletes the keys of the Clerk
 development app Kovo created for the lab (a plain down keeps them for the next boot).
 vendor: record the user's choice for a vendor in .kovo/lab.json vendors: Kovo's fake, the vendor's test mode
-(the user types a test key at a hidden prompt; live keys are refused), or off. Clerk test mode needs no key:
-Kovo creates a Clerk development app for the lab (no Clerk account), unless the user types their own keys.`,
+(the user types a test key at a hidden prompt; live keys are refused), or off. Clerk test mode needs no key
+typed: the lab uses the app's own development keys from its local env files, else a Clerk app Kovo creates.`,
   },
   uninstall: {
     options: { json: bool, purge: bool },

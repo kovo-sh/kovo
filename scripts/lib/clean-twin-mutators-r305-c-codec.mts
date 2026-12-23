@@ -24,19 +24,36 @@ import {
 } from './clean-twin-subject.mts'
 
 export const R305_C_CODEC_VARIANTS = {
-  refuseRedemptionInCodecEnvelope: ['xml', 'csv'],
+  refuseRedemptionInCodecEnvelope: ['xml', 'csv', 'multi_status'],
 } as const
 export type R305CCodecMutatorName = keyof typeof R305_C_CODEC_VARIANTS
 type Codec = (typeof R305_C_CODEC_VARIANTS)['refuseRedemptionInCodecEnvelope'][number]
 type Mutate = (s: FuzzSubject) => MutationResult
 
 const REFUSAL = `${P}-codec-refusal`
-const ENVELOPE: { readonly [C in Codec]: { readonly mediaType: string; readonly body: string } } = {
+/** Audit 11 #3: a `207 Multi-Status` whose every item is an inner `409` refusal (the top level reads as success). */
+const MULTI_STATUS_JSON = {
+  results: [{ status: 409, error: { code: 'ALREADY_REDEEMED', detail: `${P}-codec-refusal` } }],
+}
+const ENVELOPE: {
+  readonly [C in Codec]: {
+    readonly mediaType: string
+    readonly body: string
+    readonly status?: number
+    readonly json?: unknown
+  }
+} = {
   xml: {
     mediaType: 'application/xml',
     body: `<?xml version="1.0"?><result><ok>false</ok><error>${REFUSAL}</error></result>`,
   },
   csv: { mediaType: 'text/csv', body: `ok,error\r\nfalse,${REFUSAL}\r\n` },
+  multi_status: {
+    mediaType: 'application/json',
+    body: JSON.stringify(MULTI_STATUS_JSON),
+    status: 207,
+    json: MULTI_STATUS_JSON,
+  },
 }
 
 function refuse(s: FuzzSubject, codec: Codec): MutationResult {
@@ -60,17 +77,19 @@ function refuse(s: FuzzSubject, codec: Codec): MutationResult {
     }),
   )
   if (ids.size === 0) return skip('no 2xx parallel-run redemption')
-  const { mediaType, body } = ENVELOPE[codec]
+  const { mediaType, body, status, json } = ENVELOPE[codec]
   return done(
     s,
     patchExchanges(subjectRoot(s), ex =>
       ids.has(ex.exchangeId as string)
         ? {
             ...ex,
+            ...(status === undefined ? {} : { status }),
             responseHeaders: { 'content-type': mediaType },
             responseBody: body,
-            // The host codec's structured reading of the non-JSON envelope (what the base `isAccepted` vetoes on).
-            responseJson: { ok: false, error: REFUSAL },
+            // The host codec's structured reading of the non-JSON envelope (what the base `isAccepted` vetoes on);
+            // a JSON multi-status body is its own reading (only per-item members carry the refusal).
+            responseJson: json ?? { ok: false, error: REFUSAL },
           }
         : null,
     ),

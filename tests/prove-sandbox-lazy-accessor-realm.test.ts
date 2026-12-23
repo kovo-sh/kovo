@@ -4,6 +4,7 @@
  * a sandbox-realm function, and anything it returns or throws must be a realm value. Every vector resolves
  * `.constructor.constructor` to the realm `Function` (string code generation disabled), never the host `Function`.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { createContext, Script } from 'node:vm'
@@ -41,7 +42,7 @@ function realm() {
   const sandbox = buildProveSandboxGlobals(
     Object.freeze({ round: 1, users }),
     Object.freeze({ log: () => undefined }),
-    new ProveRoundClock(),
+    new ProveRoundClock(liveHostRuntime),
     Object.freeze({ afterEach: () => undefined }),
   )
   return { ctx: createContext(sandbox, PROVE_SANDBOX_CONTEXT_OPTIONS), reads }

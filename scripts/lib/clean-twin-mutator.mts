@@ -58,15 +58,15 @@ import {
   type R305OMutatorName,
 } from './clean-twin-mutators-r305-o-flight.mts'
 import {
+  R305_Q_FACTORIES,
+  R305_Q_VARIANTS,
+  type R305QMutatorName,
+} from './clean-twin-mutators-r305-q-stored.mts'
+import {
   R305_CSWSH_FACTORIES,
   R305_CSWSH_VARIANTS,
   type R305CswshMutatorName,
 } from './clean-twin-mutators-r305-cswsh.mts'
-import {
-  R305_R_FACTORIES,
-  R305_R_VARIANTS,
-  type R305RMutatorName,
-} from './clean-twin-mutators-r305-r-stored.mts'
 import {
   R305_SIGNED_URL_FACTORIES,
   R305_SIGNED_URL_VARIANTS,
@@ -110,7 +110,7 @@ export type R305MutatorName =
   | R305LMutatorName
   | R305NMutatorName
   | R305OMutatorName
-  | R305RMutatorName
+  | R305QMutatorName
   | R305SignedUrlMutatorName
   | R305CswshMutatorName
   | DbRowMutatorName
@@ -363,8 +363,8 @@ export const PARAMETERIZED_MUTATOR_VARIANTS: readonly MutatorVariant[] = [
   ...variantsOf(R305_N_VARIANTS, R305_N_FACTORIES),
   ...variantsOf(R305_O_VARIANTS, R305_O_FACTORIES),
   ...variantsOf(R305_SIGNED_URL_VARIANTS, R305_SIGNED_URL_FACTORIES),
+  ...variantsOf(R305_Q_VARIANTS, R305_Q_FACTORIES),
   ...variantsOf(R305_CSWSH_VARIANTS, R305_CSWSH_FACTORIES),
-  ...variantsOf(R305_R_VARIANTS, R305_R_FACTORIES),
   ...variantsOf(DBROW_CLEAN_TWIN_MUTATORS.variants, DBROW_CLEAN_TWIN_MUTATORS.factories),
 ]
 

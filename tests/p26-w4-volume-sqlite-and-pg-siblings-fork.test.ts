@@ -393,7 +393,7 @@ for (const [label, env] of [
 
     await outcome.fork.dispose()
     const removed = h.calls.findIndex(argv => argv[0] === 'volume' && argv[1] === 'rm')
-    assert.deepEqual(h.calls[removed], ['volume', 'rm', '--', CLONE.volumeName])
+    assert.deepEqual(h.calls[removed], ['volume', 'rm', '--force', '--', CLONE.volumeName])
     const reaped = h.calls.findIndex(
       argv =>
         argv[0] === 'container' && argv[1] === 'rm' && argv.includes(outcome.fork.containerName),
@@ -420,7 +420,7 @@ test('LabForkRouter fails closed (and removes the clone) when the live volume mo
     !h.calls.some(argv => argv[0] === 'run' && argv[1] === '-d'),
     'no fork container launched',
   )
-  assert.ok(h.calls.some(argv => argv.join(' ') === `volume rm -- ${CLONE.volumeName}`))
+  assert.ok(h.calls.some(argv => argv.join(' ') === `volume rm --force -- ${CLONE.volumeName}`))
   assert.deepEqual(h.drops, ['kovo-fork-00112233aabbccdd'])
   await h.router.disposeRun('run-fork-a')
 })

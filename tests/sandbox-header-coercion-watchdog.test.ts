@@ -1,3 +1,4 @@
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { type Context, Script } from 'node:vm'
@@ -34,7 +35,7 @@ const isHostFunction = (v: unknown): boolean =>
 
 describe('materializeRealmArgument never passes a raw realm function out of the membrane', () => {
   it('own toString / valueOf / toJSON become inert host stand-ins: host coercion throws, never spins', () => {
-    const { realm } = openProveRealm(new ProveRoundClock())
+    const { realm } = openProveRealm(new ProveRoundClock(liveHostRuntime))
     const copy = materialize(
       realm,
       `({ a: { toString() { ${SPIN} } }, b: { valueOf() { ${SPIN} } }, c: { toJSON() { ${SPIN} } } })`,
@@ -50,7 +51,7 @@ describe('materializeRealmArgument never passes a raw realm function out of the 
   })
 
   it('a shared nested function maps to one stand-in; host methods and primitives cross as is', () => {
-    const { realm } = openProveRealm(new ProveRoundClock())
+    const { realm } = openProveRealm(new ProveRoundClock(liveHostRuntime))
     const hostMethod = realmValue(realm, '() => 1') as object
     const identity = realmArgumentIdentity(v => v, new Set(), new WeakSet([hostMethod]))
     realm['hostMethod'] = hostMethod
@@ -68,7 +69,7 @@ describe('materializeRealmArgument never passes a raw realm function out of the 
   })
 
   it('VmRejectionScope.call resolves a stand-in back to its script callback inside the realm', async () => {
-    const { realm } = openProveRealm(new ProveRoundClock())
+    const { realm } = openProveRealm(new ProveRoundClock(liveHostRuntime))
     const scope = openVmRejectionScope(realm)
     const copy = materialize(realm, '({ read: n => n * 2 })')
     const outcome = await scope.call(copy['read'] as (...a: unknown[]) => unknown, [21])

@@ -7,6 +7,7 @@
  *   - the prove settlement names the run's alias in its hints.
  * The page is the canonical CDP port fake: the attestor's real main-world shim runs in a `node:vm` realm per frame.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
@@ -280,7 +281,7 @@ function newState(): RoundState {
     oobMints: [],
     seq: 0,
     signal: new AbortController().signal,
-    clock: new ProveRoundClock(),
+    clock: new ProveRoundClock(liveHostRuntime),
     notes: new Map(),
     console: new ProveConsoleBuffer(t => t),
     session: 'r1:1',

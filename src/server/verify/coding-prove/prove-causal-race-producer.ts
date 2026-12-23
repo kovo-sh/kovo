@@ -9,11 +9,12 @@
  *    tick is the `host_barrier` attestation; every `role:'serial'` run is a sequential single-winner twin;
  *  - each slot's `HostCanaryMint` is the ONE host `mutationCanary` mint (>= 128-bit uniform draw, `state.deltaMints`)
  *    its request carried beyond every run setup's handles; slot / readback ticks are the round's host order stamps;
- *  - every other recorded write of the round is host-derived (its sealed send stamp and request line, never
- *    model-picked) and its whole sealed span lies outside every run's outer span (else `other_write_inside_run`).
+ *  - every other write is the kernel floor's own reading of the round's ledger (`ledgerPoisonArms`, never model-picked):
+ *    one whose whole sealed span lies outside every run's outer span is cited at its send stamp and request line; one
+ *    inside a run (or unstamped) is left uncited, so the kernel's own floor refuses the window it intrudes on.
  * Every producer miss is an explicit `unarmed` reason; only the kernel settles a verdict.
  */
-import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
+import { ledgerPoisonArms } from '../../kernel/causal/adapters/ledger-write-floor.ts'
 import type { HostDeltaMint } from '../../kernel/causal/delta-witness.ts'
 import type {
   CanaryRaceSlot,
@@ -203,21 +204,19 @@ export function buildMixedOpRaceCausalRequest(round: RaceCausalRound): RaceCausa
     }
     const burstRun = runOf(par, 0)
     const sequential = twins.map((r, i) => runOf(r, i + 1))
-    // Every other write is cited at its sealed send stamp; its whole sealed span (send .. completion) must lie outside
-    // every run's outer span (baseline sent .. settled done), else a run's readbacks may carry its effect.
+    // A run's outer span is baseline sent .. settled done: a write inside it may be what the run's readbacks carry.
     const outerSpans = [burstRun, ...sequential].map(run => {
       const lo = hostOrderOf(armOf(run.baseline.id).fact).sent
       return [lo, hostOrderOf(armOf(run.settled.id).fact).done] as const
     })
-    const otherWrites = graph.exchanges
-      .filter(e => !named.has(e.exchangeId) && !isBodilessReadMethod(e.method))
-      .map(fact => {
-        const id = fact.exchangeId
-        const { sent, done } = hostOrderOf(fact)
-        if (outerSpans.some(([lo, hi]) => !(done < lo || sent > hi)))
-          throw new Unarmed('other_write_inside_run')
-        return { id, tick: sent, requestText: requestTextOf(armOf(id)) }
-      })
+    // An arm the seal did not admit is skipped here: the kernel refuses the whole ledger (`ledger_unsealed`).
+    const ledgerArms = graph.exchanges.flatMap(fact => projection.arm(fact) ?? [])
+    const otherWrites = ledgerPoisonArms(projection, ledgerArms, named).flatMap(arm => {
+      const order = arm.fact.hostOrder
+      if (order === null || outerSpans.some(([lo, hi]) => !(order.done < lo || order.sent > hi)))
+        return []
+      return [{ id: arm.fact.exchangeId, tick: order.sent, requestText: requestTextOf(arm) }]
+    })
     const race: MixedOpRaceEffectInput = {
       invariant: { kind: 'single_winner', burst: burstRun, sequential },
       barrierOverlap: { kind: 'host_barrier', releaseTick: release.releaseTick },

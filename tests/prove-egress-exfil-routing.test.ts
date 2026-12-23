@@ -12,6 +12,7 @@
  *     callback from a live target container confirms (shared `peerAttestationAdmits` scope);
  *   - the route is a preflight-accepted, AuthZ, unleased settlement.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { SECRET_READBACK_REPLY } from '../src/server/boundary/transport/canary-broker-readback-reply.ts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -234,6 +235,7 @@ async function proveEgress(
   const host = createCodingProveHost({
     runHorizon: { kind: 'unbounded', reason: 'test_round_timeout_only' },
     ...{ runId, targetOrigin, personas: attestedPersonas([...PERSONAS]) },
+    runtime: liveHostRuntime,
     ...{ send: recording.send, evidence: recording.evidence, kernel: createProveHostKernel() },
     ...{ endSession: NO_SESSION_JARS, getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES },
     sessionEndingRounds: { kind: 'unavailable', reason: 'test_no_run_broker' },

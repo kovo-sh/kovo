@@ -16,8 +16,9 @@
 // fake|test|off`. A user decision is never overridden: a user-picked fake records the gaps the user accepted
 // (`accepted`), and a used feature the fake lacks beyond those asks again. `--use test` takes a test key at a hidden
 // prompt (refusing live keys), saves it to `.kovo/.env` and lists the vendor hosts in `externalServices`; an
-// `accountless` vendor (Clerk) takes no key: Kovo creates a development app for the lab at boot (`lab-clerk.mjs`) unless
-// the user types their own keys at that prompt. Once compose
+// `accountless` vendor (Clerk) needs no key typed: the lab runs on the app's own development keys from its local env files,
+// else on a development app Kovo creates at boot (`lab-clerk.mjs`), unless the user types keys at that prompt;
+// `"keysFrom"` names the app folder to read them from, or `"kovo"` for always Kovo's app. Once compose
 // has normalized the lab file, `checkVendorFakes` holds every faked vendor against the Emulate services the lab runs,
 // and `fakeVendorRoutes` names the vendor hosts the lab routes to those fakes (transparent mode, `lab-ca.mjs`).
 import { randomBytes } from 'node:crypto'
@@ -28,6 +29,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { gitTopLevel } from './app-pick.mjs'
 import { writeFileDurable } from './durable-write.mjs'
 import { CLERK_ENV } from './lab-clerk.mjs'
+import { keysFromProblem } from './lab-clerk-local-keys.mjs'
 import { clerkFrontendHost, ensureLabGitignore, liveVendor, readLabSecrets } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { labCommand, labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
@@ -172,6 +174,10 @@ function parseLabVendors(manifest, catalog) {
             'such as STRIPE_WEBHOOK_SECRET',
         )
     }
+    if (entry.keysFrom !== undefined) {
+      const problem = spec.accountless ? keysFromProblem(entry.keysFrom) : `does not apply to ${spec.label}`
+      if (problem !== null) return invalid(`${at}.keysFrom ${problem}`)
+    }
     const { use, decidedBy } = entry
     if (use === undefined && decidedBy === undefined) {
       vendors.push({ name, spec, uses, decision: { kind: 'undecided' }, webhookSecretEnv })
@@ -209,7 +215,7 @@ function recommendedUse(v) {
 function recommendation(v, use) {
   const { label } = v.spec
   if (use === 'fake') return `Recommended: the fake, which makes no real ${label} calls.`
-  const setup = v.spec.accountless ? ` (no ${label} account or user setup needed now: Kovo creates a development app)` : ''
+  const setup = v.spec.accountless ? ` (no ${label} account or user setup needed now: the app's own development keys, else an app Kovo creates)` : ''
   return `Recommended: ${label} test mode${setup}, because Kovo's test accounts sign in through ${label} and the fake ` +
     'has no browser sign-in.'
 }
@@ -254,9 +260,10 @@ function vendorOptions(v, fakeText) {
     options.push({
       use: 'test',
       text: v.spec.accountless
-        ? `${label} test mode with no ${label} account: Kovo creates a ${label} development app for this lab (real calls ` +
-          `to ${v.spec.hosts.join(', ')} and the app's Frontend API); the user may type their own development keys in ` +
-          'their own terminal instead'
+        ? `${label} test mode: your app's own ${label} development keys when its local env files (such as .env.local) hold ` +
+          `them, and Kovo's test accounts are created in that instance; else Kovo creates a ${label} development app for ` +
+          `this lab with no ${label} account. Real calls to ${v.spec.hosts.join(', ')} and the app's Frontend API; the ` +
+          'user may type other development keys in their own terminal instead'
         : `Your ${label} test account: real test-mode calls to ${v.spec.hosts.join(', ')}; the user types a ${testKey.prefixes[0]}... ` +
           'key in their own terminal',
       command: command('test'),
@@ -281,7 +288,7 @@ function vendorQuestion(v, why) {
   const test = testKey === null
     ? ''
     : v.spec.accountless
-      ? ` ${label} test mode (Kovo creates a ${label} development app, no ${label} account needed),`
+      ? ` ${label} test mode (the app's own ${label} development keys, else a development app Kovo creates),`
       : ` your ${label} test account,`
   const recommended = recommendedUse(v)
   const question =
@@ -441,7 +448,7 @@ export async function checkVendorFakes(repo, reports, emulated) {
     const test = testKey === null
     ? ''
     : v.spec.accountless
-      ? ` ${label} test mode (Kovo creates a ${label} development app, no ${label} account needed),`
+      ? ` ${label} test mode (the app's own ${label} development keys, else a development app Kovo creates),`
       : ` your ${label} test account,`
     const recommended = recommendedUse(v)
     const question =
@@ -586,7 +593,8 @@ export async function chooseVendor(repo, name, use, promptKey) {
 /**
  * `--use test` for an accountless vendor (Clerk): in the user's own terminal they may type their own development keys
  * (secret, then publishable), which `.kovo/.env` keeps and which win over Kovo's app; Enter, or no terminal (an agent
- * relaying the user's pick), leaves the keys to Kovo, which creates a development app for the lab at the next boot.
+ * relaying the user's pick), leaves the keys to the next boot: the app's own from its local env files, else an app Kovo
+ * creates.
  * @param {string} repo @param {string} name the vendor @param {VendorSpec} spec @param {VendorKeyPrompt} promptKey
  * @returns {Promise<{ kind: 'recorded', message: string } | { kind: 'needs_human', reason: string }>}
  */
@@ -595,10 +603,10 @@ async function chooseOwnKeys(repo, name, spec, promptKey) {
   const relay = `Run \`kovo lab vendor ${name} --use test\` in your own terminal and type both ${label} development keys there.`
   const own = readLabSecrets(repo).some(s => s.name === CLERK_ENV.secret)
   const kovo = own
-    ? `The lab uses the ${label} keys already in ${LAB_ENV_FILE}; delete ${CLERK_ENV.secret} there to let Kovo create a ${label} development app instead.`
-    : `At the next boot Kovo creates a ${label} development app for this lab (no ${label} account needed). To use your own ${label} ` +
-      `development keys instead, run \`kovo lab vendor ${name} --use test\` in your own terminal.`
-  const secret = await promptKey(`${label} secret key (sk_test_...; press Enter to let Kovo create a development app): `)
+    ? `The lab uses the ${label} keys already in ${LAB_ENV_FILE}; delete ${CLERK_ENV.secret} there to use the app's own keys or a ${label} development app Kovo creates instead.`
+    : `The next boot uses the ${label} development keys in the app's local env files (such as .env.local); without any, Kovo creates ` +
+      `a ${label} development app for this lab (no ${label} account needed). To use other ${label} development keys, run \`kovo lab vendor ${name} --use test\` in your own terminal.`
+  const secret = await promptKey(`${label} secret key (sk_test_...; press Enter to use the app's own development keys, or an app Kovo creates): `)
   if (secret.kind === 'no_tty' || (secret.kind === 'line' && secret.text.trim() === '')) return { kind: 'recorded', message: kovo }
   if (secret.kind !== 'line') return { kind: 'needs_human', reason: `Cancelled: no ${label} key was entered. ${relay}` }
   const secretKey = secret.text.trim()

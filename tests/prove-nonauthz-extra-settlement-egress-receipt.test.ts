@@ -9,6 +9,7 @@
  * so a sub-millisecond loopback never ties a strict kernel `before`. The same-millisecond ties a wall clock can produce
  * (control end = probe send, probe callback = watch close) settle deterministically as a typed control-window rejection.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
@@ -211,6 +212,7 @@ async function proveOnClock(clock: HostClock, binding: BrokerBinding = honest) {
     const host = createCodingProveHost({
       runHorizon: { kind: 'unbounded', reason: 'test_round_timeout_only' },
       ...{ runId: RUN_ID, targetOrigin, personas: attestedPersonas([...PERSONAS]) },
+      runtime: liveHostRuntime,
       ...{ send: recording.send, evidence: recording.evidence, kernel: createProveHostKernel() },
       ...{ endSession: NO_SESSION_JARS, getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES },
       sessionEndingRounds: { kind: 'unavailable', reason: 'test_no_run_broker' },

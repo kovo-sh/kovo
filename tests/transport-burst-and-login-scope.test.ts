@@ -9,6 +9,7 @@
  *
  * Real barrier + real `RequestBroker` over an in-process transport (< 5s, no network).
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
@@ -37,7 +38,7 @@ const tick = () => new Promise<void>(resolve => setImmediate(resolve))
 
 let runSeq = 0
 const newBarrier = (): OriginQuiesceBarrier =>
-  new OriginQuiesceBarrierRegistry({ waitMaxMs: 2_000, holdMaxMs: 2_000 }).forRun(
+  new OriginQuiesceBarrierRegistry(liveHostRuntime, { waitMaxMs: 2_000, holdMaxMs: 2_000 }).forRun(
     `burst-${(runSeq += 1)}`,
   )
 

@@ -13,6 +13,7 @@
  * - Carrier parity: death corroboration only trusts a witness whose `2xx` rode the SAME wire credential carrier as
  *   the failed exchange, so a revoked API bearer is never kept alive by an HTML route a jar cookie authenticates.
  */
+import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import test from 'node:test'
@@ -93,7 +94,7 @@ function harness(
   const broker = new RequestBroker({
     storage,
     resolve: async () => [PUBLIC_ADDR],
-    now: () => Date.now() + skew,
+    runtime: liveRuntimeAtWall(() => Date.now() + skew),
     mintIsolatedSession: async () => {
       if (mint.fails)
         throw Object.assign(new Error('login form unavailable'), { code: 'LOGIN_DOWN' })

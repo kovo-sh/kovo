@@ -1,14 +1,15 @@
 /**
  * `kovo-graph overview`: a frequency-derived (~200-300 token) topology summary of the indexed repo — languages,
- * leaf-directory buckets, most frequent decorators and base types, fan-in hubs, ambiguous call names — plus
+ * leaf-directory buckets, most frequent decorators and base types (each with its first `file:line`), fan-in hubs, ambiguous call names — plus
  * ready-to-run example commands built from those frequencies. Pure counting over the graph; no heuristics.
  */
-import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
+import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
 import { codeGraphGaps } from './coverage.ts'
 import { tierToRank } from './grammar-fields.ts'
 import { rowOf, rowsOf } from './schema.ts'
 
 const COUNT = { head: 'str', c: 'int' } as const
+const HEAD = { role: 'str', head: 'str', c: 'int', path: 'str', line: 'int' } as const
 
 /** Aggregate queries always return exactly one row. */
 const aggregateRow = (row: Record<string, SQLOutputValue> | undefined) => {
@@ -16,26 +17,43 @@ const aggregateRow = (row: Record<string, SQLOutputValue> | undefined) => {
   return row
 }
 
-const topHeads = (db: DatabaseSync, role: string, limit: number) =>
+/** Every distinct decorator / base-type head with its count and first `path` + `line`, most frequent first per role. */
+const headerHeads = (db: DatabaseSync) =>
   rowsOf(
     db
       .prepare(
-        'SELECT head, count(*) AS c FROM header_refs WHERE role = ? GROUP BY head ORDER BY c DESC, head LIMIT ?',
+        `SELECT role, head, c, path, line FROM (
+           SELECT h.role, h.head, d.path, h.line,
+                  count(*) OVER (PARTITION BY h.role, h.head) AS c,
+                  row_number() OVER (PARTITION BY h.role, h.head ORDER BY d.path, h.line, h.id) AS n
+           FROM header_refs h JOIN defs d ON d.id = h.def_id)
+         WHERE n = 1 ORDER BY role, c DESC, head`,
       )
-      .all(role, limit),
-    COUNT,
+      .all(),
+    HEAD,
   )
 
-const distinctHeads = (db: DatabaseSync, role: string): number =>
-  rowOf(
-    aggregateRow(
-      db.prepare('SELECT count(DISTINCT head) AS c FROM header_refs WHERE role = ?').get(role),
-    ),
-    { c: 'int' },
-  ).c
+type HeaderHead = ReturnType<typeof headerHeads>[number]
 
-const moreSuffix = (total: number, shown: number): string =>
-  total > shown ? ` (+${total - shown} more)` : ''
+/**
+ * The complete head list of the graph file at `dbPath` as `role<TAB>head<TAB>count<TAB>file:line` lines (the overview
+ * shows only the top ones).
+ */
+export function renderHeaderHeads(dbPath: string): string {
+  const db = new DatabaseSync(dbPath, { readOnly: true })
+  try {
+    return headerHeads(db)
+      .map(h => `${h.role}\t${h.head}\t${h.c}\t${h.path}:${h.line}\n`)
+      .join('')
+  } finally {
+    db.close()
+  }
+}
+
+/** `head count (first file:line)` of the shown heads, then how many more distinct heads the graph holds. */
+const headsLine = (shown: readonly HeaderHead[], total: number): string =>
+  shown.map(x => `${x.head} ${x.c} (${x.path}:${x.line})`).join(' · ') +
+  (total > shown.length ? ` (+${total - shown.length} more)` : '')
 
 /** Top fan-in targets counting only call edges at or below `maxRank` (distinct callers per target). */
 const fanInHubs = (db: DatabaseSync, maxRank: number) =>
@@ -96,8 +114,13 @@ export function renderOverview(db: DatabaseSync): string {
       .all(),
     { dir: 'str', files: 'int', defs: 'int' },
   )
-  const decs = topHeads(db, 'decoration', 12)
-  const bases = topHeads(db, 'heritage', 10)
+  const heads = headerHeads(db)
+  const allDecs = heads.filter(h => h.role === 'decoration')
+  const allBases = heads.filter(h => h.role === 'heritage')
+  // kovo-cap: render:overview head line; the omitted count is printed and code-graph-heads.tsv holds every head
+  const decs = allDecs.slice(0, 12)
+  // kovo-cap: render:overview head line; the omitted count is printed and code-graph-heads.tsv holds every head
+  const bases = allBases.slice(0, 10)
   // Fan-in over resolved edges (rank <= import) first; name-unique guesses only when no resolved edge exists.
   const hubs = fanInHubs(db, tierToRank('import'))
   const hubsShown = hubs.length > 0 ? hubs : fanInHubs(db, tierToRank('name-unique'))
@@ -123,14 +146,8 @@ export function renderOverview(db: DatabaseSync): string {
     `languages   ${langs.map(x => `${x.grammar} ${x.c} (${kl(x.l)}kL)`).join(' · ')}`,
     `top dirs    ${dirs.map(x => `${x.dir} (${x.files}f/${x.defs}d)`).join(' · ')}`,
   ]
-  if (decs.length > 0) {
-    const more = moreSuffix(distinctHeads(db, 'decoration'), decs.length)
-    lines.push(`decorators  ${decs.map(x => `${x.head} ${x.c}`).join(' · ')}${more}`)
-  }
-  if (bases.length > 0) {
-    const more = moreSuffix(distinctHeads(db, 'heritage'), bases.length)
-    lines.push(`bases       ${bases.map(x => `${x.head} ${x.c}`).join(' · ')}${more}`)
-  }
+  if (decs.length > 0) lines.push(`decorators  ${headsLine(decs, allDecs.length)}`)
+  if (bases.length > 0) lines.push(`bases       ${headsLine(bases, allBases.length)}`)
   if (hubsShown.length > 0)
     lines.push(`fan-in      ${hubsShown.map(x => `${x.qualname} (${x.c})`).join(' · ')}`)
   if (ambig.length > 0) {

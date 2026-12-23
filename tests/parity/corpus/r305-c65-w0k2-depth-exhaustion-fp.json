@@ -753,6 +753,10 @@
               "receivedAtMs": 1796200000200,
               "servedSecretSha256": "0c5668b79871f2ef0cc316461d5df499a22adbb07fa4fcb3fc3f5833c8f41901"
             }
+          },
+          "addressClass": {
+            "externalIsPrivate": true,
+            "internalIsPrivate": null
           }
         }
       },
@@ -819,6 +823,10 @@
               "receivedAtMs": 1796200000200,
               "servedSecretSha256": "0c5668b79871f2ef0cc316461d5df499a22adbb07fa4fcb3fc3f5833c8f41901"
             }
+          },
+          "addressClass": {
+            "externalIsPrivate": true,
+            "internalIsPrivate": null
           }
         }
       },

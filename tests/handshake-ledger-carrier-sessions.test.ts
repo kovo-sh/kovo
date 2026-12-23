@@ -9,6 +9,7 @@
  *    broker re-auth off), counted; a cookie-setting flow keeps its `anonymous_jar` ride.
  * Hermetic, `$0`, <2s.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { describe, it } from 'node:test'
@@ -70,6 +71,7 @@ function vaultOf(
 ): Extract<ProveCredentialVaultPort, { kind: 'bound' }> {
   const unused = (): never => assert.fail('the vault drives only mintRoundPersonaLogin')
   const broker: V9ProveRoundBroker['broker'] = {
+    runtime: liveHostRuntime,
     mintRoundPersonaLogin: async () => mint,
     ...{ acquireQuiesceHold: unused, releaseQuiesceLease: unused, quiesceHoldDeadline: unused },
     ...{ yieldQuiesceLease: unused },

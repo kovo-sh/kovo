@@ -75,6 +75,7 @@ export interface V9ProveRoundBroker {
   readonly workerId: string
   readonly broker: Pick<
     RequestBroker,
+    | 'runtime'
     | 'acquireQuiesceHold'
     | 'releaseQuiesceLease'
     | 'yieldQuiesceLease'

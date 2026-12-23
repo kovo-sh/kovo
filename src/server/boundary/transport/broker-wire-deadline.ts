@@ -1,0 +1,27 @@
+/**
+ * The ONE wire deadline of a brokered H1/H2 exchange. It is armed at session binding and re-armed after each hop's slot
+ * admission (queue and `Retry-After` waits never consume the network timeout); every re-arm and the exchange's end
+ * (`ExchangeHooks.onSettled`) release the previous timer.
+ */
+import type { HostDeadline, HostRuntime } from '../../core/fx/host-runtime.ts'
+
+export class ExchangeWireDeadline {
+  readonly #runtime: HostRuntime
+  #armed: HostDeadline | null = null
+
+  constructor(runtime: HostRuntime) {
+    this.#runtime = runtime
+  }
+
+  /** Restart the deadline `timeoutMs` from now; the returned signal also aborts with `caller`. */
+  arm(caller: AbortSignal, timeoutMs: number): AbortSignal {
+    this.dispose()
+    this.#armed = this.#runtime.deadline(timeoutMs)
+    return AbortSignal.any([caller, this.#armed.signal])
+  }
+
+  dispose(): void {
+    this.#armed?.dispose()
+    this.#armed = null
+  }
+}

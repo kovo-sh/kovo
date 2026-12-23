@@ -4,6 +4,7 @@
  * closed instead of dialing the target directly, and a configured mTLS client certificate is presented on
  * both `wss:` upgrades and HTTP/1.1 requests (never the cert-less fallback wire).
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -387,7 +388,7 @@ test('mTLS never silently downgrades: HTTP/1.1 and wss present the configured cl
     return { status: 200, headers: {}, body: '' }
   }) as Parameters<typeof createHttpTransport>[1]
 
-  const withMtls = createHttpTransport({ http2: false, mtls }, fallback)
+  const withMtls = createHttpTransport({ http2: false, mtls }, fallback, liveHostRuntime)
   try {
     const res = await withMtls(
       new URL(`https://127.0.0.1:${port}/probe`),

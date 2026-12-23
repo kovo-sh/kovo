@@ -6,7 +6,7 @@
 # deterministic loopback simulator / property fuzzer that never calls a model):
 #   1. fast static AST boundary checks (WS-20 + egress/loopback allowlists);
 #   2. every zero-LLM simulator, state-machine, kernel property-fuzz, and chaos
-#      suite discovered under tests/sim, tests/kernel-prop, and tests/chaos —
+#      suite discovered under tests/sim, tests/kernel-prop, tests/chaos, and tests/stateful-sim-* —
 #      including the REQUIRED default-ON Recall v10 replay suite
 #      (tests/sim/recall-default-on-replay.test.ts: all 4 Recall v10 flags UNSET), which
 #      the gate refuses to run without so the production default path stays guarded.
@@ -39,18 +39,16 @@ else
   node scripts/check-boundaries-fast.ts
 fi
 
-echo '==> sim-gate [2/2]: discovering zero-LLM flight suites (tests/sim, tests/kernel-prop, tests/chaos)'
+echo '==> sim-gate [2/2]: discovering zero-LLM flight suites (tests/sim, tests/kernel-prop, tests/chaos, tests/stateful-sim-*)'
 SIM_TESTS=()
 shopt -s nullglob
-for suite_dir in tests/sim tests/kernel-prop tests/chaos; do
-  for candidate in "$suite_dir"/*.test.ts; do
-    [ -f "$candidate" ] && SIM_TESTS+=("$candidate")
-  done
+for candidate in tests/sim/*.test.ts tests/kernel-prop/*.test.ts tests/chaos/*.test.ts tests/stateful-sim-*.test.ts; do
+  [ -f "$candidate" ] && SIM_TESTS+=("$candidate")
 done
 shopt -u nullglob
 
 if [ "${#SIM_TESTS[@]}" -eq 0 ]; then
-  echo 'sim-gate: FAIL — no zero-LLM test files discovered under tests/sim, tests/kernel-prop, or tests/chaos.' >&2
+  echo 'sim-gate: FAIL — no zero-LLM test files discovered under tests/sim, tests/kernel-prop, tests/chaos, or tests/stateful-sim-*.' >&2
   exit 1
 fi
 

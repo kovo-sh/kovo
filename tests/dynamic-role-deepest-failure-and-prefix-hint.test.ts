@@ -73,17 +73,20 @@ const witness = (tag: string, path: string, withAlive: boolean): LiveDynamicDeni
   aliveSameGeneration: true,
 })
 
-const resolve = (witnesses: readonly LiveDynamicDenialWitness[]) =>
+const resolve = (
+  witnesses: readonly LiveDynamicDenialWitness[],
+  target: IntraTenantRbacExchange = probe,
+) =>
   resolveLiveDynamicRolePremise({
-    probe,
+    probe: target,
     probeReq: decodeProtocolRequest({
       origin: ORIGIN,
-      method: probe.method,
-      path: probe.path,
+      method: target.method,
+      path: target.path,
       headers: { 'content-type': 'application/json' },
-      body: probe.requestBody,
+      body: target.requestBody,
     }),
-    allExchanges: [probe],
+    allExchanges: [target],
     witnesses,
     roleOf: p =>
       p === 'owner'
@@ -120,4 +123,39 @@ test('issuing the one missing liveness read resolves the ancestor-prefix witness
   const out = resolve([staleOffPrefix, witness('b', '/api/projects/prj_8f3a2c91', true)])
   assert.equal(out.unresolved, null)
   assert.equal(out.premise?.kind, 'dynamic_sibling_denial')
+})
+
+const ITEM_PROBE: IntraTenantRbacExchange = {
+  ...probe,
+  method: 'PATCH',
+  path: '/api/projects/prj_8f3a2c91',
+}
+const listing = (tag: string, responseJson: unknown): LiveDynamicDenialWitness => {
+  const w = witness(tag, '/api/projects', true)
+  return { ...w, ownerExchange: { ...w.ownerExchange, responseJson } }
+}
+
+test('a stale parent listing names the missing probe id, never its route word as an ineligible entity', () => {
+  const stale = listing('s', { items: [{ id: 'prj_older01' }] })
+  const empty = listing('e', { items: [] })
+  for (const ws of [
+    [stale],
+    [empty],
+    [staleOffPrefix, stale],
+    [stale, staleOffPrefix],
+    [staleOffPrefix, empty],
+  ])
+    assert.equal(resolve(ws, ITEM_PROBE).unresolved, 'sibling_collection_missing_probe_id')
+})
+
+test('a parent read that is no listing stays an ineligible entity, and a listing carrying the id resolves', () => {
+  const settings = listing('n', { name: 'settings' })
+  assert.equal(resolve([settings], ITEM_PROBE).unresolved, 'sibling_entity_id_ineligible')
+  const fresh = listing('f', { items: [{ id: 'prj_older01' }, { id: 'prj_8f3a2c91' }] })
+  const out = resolve([fresh], ITEM_PROBE)
+  assert.equal(out.unresolved, null)
+  assert.equal(
+    out.premise?.kind === 'dynamic_sibling_denial' && out.premise.scope,
+    'collection_read_gate',
+  )
 })

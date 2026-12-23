@@ -5,6 +5,8 @@
  * One capture reads every target row by its catalog primary key through `DbPlant.selectRows` (all catalog columns,
  * each typed by the engine catalog's `DbValueClass`, never by a column name), sorted by `(table, pk)` and column. A
  * keyed row the read finds no match for is `absent` (a deleted row); a key matching several rows is refused.
+ * AUDIT20 PR3: a composite primary key is read by its canonical `compositeRowPk` (`keyedRowSelect`), never refused as
+ * unkeyable, and every table the capture's claims span but the read could not cover rides `omittedTables`.
  * DJ-DB-OWNERSHIP-PLANE S2: every capture resolves the live owner plane first (`resolveLiveRowOwnership`: every round
  * persona's identity, owners and outsiders alike) and each present row's owner custody is classified LIVE against it
  * (`classifyRowWithFrontier`): `owned`, `owner_fk_foreign`, `owner_fk_unproven`, `owner_identity_unresolved`, or
@@ -22,6 +24,7 @@ import {
   DB_ROW_SNAPSHOT_MAX_ROWS,
 } from '../../core/budgets/run-safety-budgets-lab.ts'
 import type {
+  DbOmittedTable,
   DbRowObservation,
   DbSnapshotCapture,
   RowOwnerCustody,
@@ -32,6 +35,7 @@ import type { DbPlant, DbRowRef, DbSchemaGraph } from './db-plant.ts'
 import { singlePkOf } from './db-plant-reads.ts'
 import type { LabPlantPersona } from './lab-db-plant-startup.ts'
 import { classifyLocated, type Located } from './lab-db-row-frontier-batch.ts'
+import { keyedRowSelect, readRowKey } from './lab-db-row-frontier.ts'
 import {
   anchoredCustodyOf,
   fkEdgesOf,
@@ -69,6 +73,8 @@ export type DbRowRead =
       readonly kind: 'complete'
       readonly rows: readonly DbRowObservation[]
       readonly links: readonly DbRowObservation[]
+      /** The tables the read's claims span but it could not cover (sealed host-signed; `[]`: none). */
+      readonly omittedTables: readonly DbOmittedTable[]
     }
   | Exclude<DbSnapshotCapture, { readonly kind: 'complete' }>
 
@@ -180,21 +186,22 @@ async function readTargets(
   targets: readonly DbRowTarget[],
   signal: AbortSignal,
 ): Promise<Read> {
-  const specs: { target: DbRowTarget; keyColumn: string; columns: [string, ...string[]] }[] = []
+  type Spec = { target: DbRowTarget; columns: [string, ...string[]] }
+  const specs: (Spec & Extract<ReturnType<typeof keyedRowSelect>, { kind: 'select' }>)[] = []
   for (const target of targets) {
     const t = graph.tables.get(target.table)
-    const keyColumn = singlePkOf(graph, target.table)
     if (t === undefined) return refused(`table_unknown:${target.table}`)
-    if (keyColumn === null) return refused(`no_single_primary_key:${target.table}`)
+    const keyed = keyedRowSelect(graph, target.table, target.pk)
+    if (keyed.kind === 'refused') return refused(`${keyed.reason}:${target.table}`)
     const [first, ...rest] = [...t.columns.keys()].sort(byText)
     if (first === undefined) return refused(`no_columns:${target.table}`)
     if (rest.length + 1 > DB_ROW_SNAPSHOT_MAX_CELLS_PER_ROW) return truncated('cell_ceiling')
-    specs.push({ target, keyColumn, columns: [first, ...rest] })
+    specs.push({ ...keyed, target, columns: [first, ...rest] })
   }
   const reqs = specs.map(s => ({
     table: s.target.table,
     keyColumn: s.keyColumn,
-    key: s.target.pk,
+    key: s.key,
     columns: s.columns,
   }))
   const outcomes = await plant.selectRows(reqs, signal)
@@ -203,8 +210,11 @@ async function readTargets(
   for (const [i, s] of specs.entries()) {
     const out = outcomes[i]!
     if (out.kind === 'refused') return refused(`${out.reason}:${s.target.table}`)
-    if (out.rows.length > 1) return refused(`key_not_unique:${s.target.table}`)
-    const values = out.rows[0] ?? null
+    // A composite key's first-column read may return its siblings: bounded before they are narrowed.
+    if (out.rows.length > DB_ROW_SNAPSHOT_MAX_ROWS) return truncated('row_ceiling')
+    const rows = out.rows.filter(values => s.matches(s.columns, values))
+    if (rows.length > 1) return refused(`key_not_unique:${s.target.table}`)
+    const values = rows[0] ?? null
     if (values !== null && values.length !== s.columns.length) return truncated('count_mismatch')
     located.push({ target: s.target, columns: s.columns, values })
   }
@@ -290,7 +300,12 @@ export async function captureDbRowSnapshot(
       if (c.kind === 'truncated')
         return outcome(catalogDigest, { kind: 'truncated', cause: c.cause }, digest)
       const rows = observationsOf(graph, located, c.custody)
-      const complete = { kind: 'complete', rows, links: c.links } as const
+      const complete = {
+        kind: 'complete',
+        rows,
+        links: c.links,
+        omittedTables: c.omitted,
+      } as const
       return outcome(catalogDigest, complete, digest, c.ownerProofs, resolution.unresolvedParties)
     } catch (err) {
       if (signal.aborted)
@@ -312,9 +327,10 @@ export async function captureDbRowSnapshot(
 
 /**
  * KU-3: the whole-scope read of a credential-free create's row-insert bracket (`prove-db-insert-bracket.ts`): EVERY row
- * of every single-key table of `graph`, each cell typed by the engine catalog's `DbValueClass` (never a column name),
- * sorted by `(table, pk)`. The scope is the catalog's single-key tables (a composite-key table has no one row key, so
- * it is outside the scope, the same in every read of one catalog). Row custody is not classified (no persona plane is
+ * of every keyed table of `graph`, each cell typed by the engine catalog's `DbValueClass` (never a column name),
+ * sorted by `(table, pk)`. AUDIT20 PR3: a composite-key table is in scope, its rows keyed by `compositeRowPk`; a table
+ * declaring no primary key has no row key, so it is outside the scope and named in `omittedTables`
+ * (`no_primary_key`), the same in every read of one catalog. Row custody is not classified (no persona plane is
  * read): every row is `owner_identity_unresolved`; the insert stage never reads custody. A null or repeated key is
  * refused; over `DB_ROW_SNAPSHOT_MAX_ROWS` rows or `DB_ROW_SNAPSHOT_MAX_CELLS_PER_ROW` columns the read is `truncated`.
  * Never throws (a `refused` capture naming the read error; an aborted read is `truncated`).
@@ -324,7 +340,12 @@ export async function captureDbScopeSnapshot(
   graph: DbSchemaGraph,
   signal: AbortSignal,
 ): Promise<DbSnapshotReadOutcome> {
-  const tables = [...graph.tables.keys()].filter(t => singlePkOf(graph, t) !== null).sort(byText)
+  const keyedTable = (t: string): boolean => graph.tables.get(t)!.primaryKey.length !== 0
+  const tables = [...graph.tables.keys()].filter(keyedTable).sort(byText)
+  const omittedTables = [...graph.tables.keys()]
+    .filter(t => !keyedTable(t))
+    .sort(byText)
+    .map((table): DbOmittedTable => ({ table, reason: 'no_primary_key' }))
   const catalogDigest = catalogDigestOf(graph, tables)
   const outcome = (capture: DbRowRead): DbSnapshotReadOutcome => ({
     catalogDigest,
@@ -334,13 +355,13 @@ export async function captureDbScopeSnapshot(
     ownerProofs: new Map(),
     unresolvedParties: [],
   })
-  const scans: { table: string; key: string; columns: [string, ...string[]] }[] = []
+  const scans: { table: string; columns: [string, ...string[]] }[] = []
   for (const table of tables) {
     const [first, ...rest] = [...graph.tables.get(table)!.columns.keys()].sort(byText)
     if (first === undefined) return outcome({ kind: 'refused', reason: `no_columns:${table}` })
     if (rest.length + 1 > DB_ROW_SNAPSHOT_MAX_CELLS_PER_ROW)
       return outcome({ kind: 'truncated', cause: 'cell_ceiling' })
-    scans.push({ table, key: singlePkOf(graph, table)!, columns: [first, ...rest] })
+    scans.push({ table, columns: [first, ...rest] })
   }
   try {
     const outs = await plant.readSnapshot(signal, view => view.scanRows(scans, signal))
@@ -352,10 +373,9 @@ export async function captureDbScopeSnapshot(
         return outcome({ kind: 'refused', reason: `${out.reason}:${scan.table}` })
       if (rows.length + out.rows.length > DB_ROW_SNAPSHOT_MAX_ROWS)
         return outcome({ kind: 'truncated', cause: 'row_ceiling' })
-      const at = scan.columns.indexOf(scan.key)
       const schema = graph.tables.get(scan.table)!
       for (const values of out.rows) {
-        const pk = values[at] ?? null
+        const pk = readRowKey(graph, scan.table, scan.columns, values)
         if (pk === null || values.length !== scan.columns.length)
           return outcome({ kind: 'refused', reason: `row_unkeyed:${scan.table}` })
         const ref = { table: scan.table, pk }
@@ -367,7 +387,7 @@ export async function captureDbScopeSnapshot(
     rows.sort((a, b) => byText(a.table, b.table) || byText(a.pk, b.pk))
     if (rows.some((r, i) => i > 0 && r.table === rows[i - 1]!.table && r.pk === rows[i - 1]!.pk))
       return outcome({ kind: 'refused', reason: 'key_not_unique' })
-    return outcome({ kind: 'complete', rows, links: [] })
+    return outcome({ kind: 'complete', rows, links: [], omittedTables })
   } catch (err) {
     if (signal.aborted) return outcome({ kind: 'truncated', cause: 'read_aborted' })
     return outcome({ kind: 'refused', reason: `read_failed: ${errText(err)}` })

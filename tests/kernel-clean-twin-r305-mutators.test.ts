@@ -42,7 +42,7 @@ import { R305_MINT_PREFIX as P } from '../scripts/lib/clean-twin-mutators-r305-a
 import type { DbRowMutatorName } from '../scripts/lib/clean-twin-mutators-dbrow.mts'
 import type { R305NMutatorName } from '../scripts/lib/clean-twin-mutators-r305-n.mts'
 import type { R305OMutatorName } from '../scripts/lib/clean-twin-mutators-r305-o-flight.mts'
-import type { R305RMutatorName } from '../scripts/lib/clean-twin-mutators-r305-r-stored.mts'
+import type { R305QMutatorName } from '../scripts/lib/clean-twin-mutators-r305-q-stored.mts'
 import type { R305SignedUrlMutatorName } from '../scripts/lib/clean-twin-mutators-r305-signed-url.mts'
 import type { R305CswshMutatorName } from '../scripts/lib/clean-twin-mutators-r305-cswsh.mts'
 
@@ -60,9 +60,9 @@ type ShapeMutatorName = Exclude<
   | DbRowMutatorName
   | R305NMutatorName
   | R305OMutatorName
+  | R305QMutatorName
   | R305SignedUrlMutatorName
   | R305CswshMutatorName
-  | R305RMutatorName
 >
 const SEEDED_FAMILIES: ReadonlySet<string> = new Set([
   'r305_m_db_create_binding',

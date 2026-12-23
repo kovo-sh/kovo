@@ -30,6 +30,10 @@ import {
   attestOobAddressClass,
   type OobAddressClassAttestation,
 } from '../../kernel/support/oob-custody-trigger.ts'
+import {
+  attestOobExternalBase,
+  type OobExternalBaseAttestation,
+} from '../../kernel/causal/adapters/oob-boundary-tier.ts'
 import { peerAttestationAdmits, type OobTargetScope } from './oob-round-drain.ts'
 import type { ProveOobCallback, ProveOobCustodyPort, ProveOobMint } from './prove-host-ports.ts'
 import { carriedMints, type OobTriggerLineage } from './support/oob-trigger-lineage.ts'
@@ -81,6 +85,8 @@ export interface OobCausalHostRound {
   readonly callbacks: readonly ProveOobCallback[]
   readonly watchUntilMs: number
   readonly addressClass: OobAddressClassAttestation
+  /** Closed attestation of the external callback base (`attestOobExternalBase`): gates a Tier A full-read. */
+  readonly externalBase: OobExternalBaseAttestation
   /** The run's host-attested OOB target scope: a lab peer is external only from one of the lab's target containers. */
   readonly targetScope: OobTargetScope
   /** The round's sealed K4 boundary evidence (`external_blind`: no broker boundary receipt). */
@@ -239,6 +245,7 @@ export function buildOobCustodyCausalRequest(round: OobCausalHostRound): OobCust
       arms: probeArms,
       control,
       addressClass: round.addressClass,
+      externalBase: round.externalBase,
       listener: { hits, watchUntilMs: round.watchUntilMs },
       // P2-2B-Pre-5k2: sealed K4 boundary evidence; the kernel derives the tier (blind custody fails closed).
       boundary: round.boundary,
@@ -329,6 +336,7 @@ export async function settleRoundOobCausal(
         : { kind: 'direct_trigger' },
     callbacks,
     addressClass: attestOobAddressClass(collector.addressClass()),
+    externalBase: attestOobExternalBase(collector.addressClass()),
     targetScope: port.targetScope,
     boundary: oobBoundaryEvidenceOf(round, probe, control),
   })

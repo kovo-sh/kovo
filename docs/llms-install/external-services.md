@@ -182,14 +182,27 @@ pick test mode for the user, and never ask for a key in chat: `--use test` asks 
 prompt in their own terminal (it refuses live keys), saves it to `.kovo/.env` and lists the vendor hosts under
 `externalServices`, so the user runs that command themselves.
 
-## Clerk test mode: a development app with no Clerk account
+## Clerk test mode: the app's own development keys, or an app Kovo creates
 
 Kovo's Clerk fake has no Frontend API, so the app's Clerk sign-in widgets cannot work through it. When the app signs
-users in with Clerk, its question offers Clerk test mode with no Clerk account: `kovo lab vendor clerk --use test`
-needs no key, so you may run it yourself once the user picks it. At the next boot Kovo creates one Clerk development
-app for this lab (Clerk's accountless app, as `clerk init --accountless` makes; nobody signs in to Clerk) and reuses it
-on every later boot. The keys stay in `~/.kovo/labs/<project>.clerk/` (mode 600): Kovo never prints them and never
-writes them into the repo or its `.env` files. Compose receives them as `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and
+users in with Clerk, its question offers Clerk test mode: `kovo lab vendor clerk --use test` needs no key typed, so you may
+run it yourself once the user picks it. Each boot takes the first keys it finds:
+
+1. Keys the user typed at that command's hidden prompts in their own terminal (kept in `.kovo/.env`).
+2. The app's own development keys: a `pk_test_` and `sk_test_` pair in `.env.development.local`, `.env.local`,
+   `.env.development` or `.env`, in the repo root or an app folder of a monorepo, under Clerk's names
+   (`CLERK_SECRET_KEY`; `CLERK_PUBLISHABLE_KEY`, also with a prefix such as `NEXT_PUBLIC_`, `VITE_` or `PUBLIC_`). The
+   ready message names the file. Kovo never uses live keys, never follows an env file that links outside the repo, and
+   never copies or prints the keys: do not open those files or copy the keys yourself.
+3. A Clerk development app Kovo creates for this lab (Clerk's accountless app, as `clerk init --accountless` makes;
+   nobody signs in to Clerk) and reuses on every later boot. Its keys stay in `~/.kovo/labs/<project>.clerk/`
+   (mode 600), never in the repo or its `.env` files.
+
+When app folders hold different pairs, Kovo uses none of them and says so: set `"keysFrom": "apps/web"` (the app's
+folder) in `vendors.clerk` of `.kovo/lab.json`. `"keysFrom": "kovo"` always uses an app Kovo creates. A new Clerk app
+refuses old Clerk SDKs (`clerk_js_outdated`); the app's own development instance accepts them.
+
+Compose receives the keys of 2 and 3 as `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and
 `CLERK_SECRET_KEY`, so pass both to the app in the lab file, the publishable key also as a build arg because
 `NEXT_PUBLIC_*` values are inlined at build time:
 
@@ -210,11 +223,10 @@ Map them to other names the same way (`VITE_CLERK_PUBLISHABLE_KEY: ${NEXT_PUBLIC
 reach `api.clerk.com` and the app's Frontend API host, which Kovo reads from the publishable key; list neither yourself.
 Each boot also registers that Frontend API with Kovo as the lab's sign-in provider: test accounts sign in there, and
 Kovo never scans it or sends it any other credential.
-Kovo turns on organizations when `uses` lists `organizations`. The ready message's Clerk line says what Kovo created,
-where the keys live, and what needs the app claimed (Clerk changes sign-in methods such as email + password only on a
-claimed app). Clerk cannot deliver webhooks into the lab, so a Clerk webhook handler is not tested. A user who has their
-own Clerk development keys runs `kovo lab vendor clerk --use test` in their own terminal and types both keys at the
-hidden prompts: their keys win. `kovo lab down --purge` deletes the keys Kovo kept.
+In an app Kovo created, Kovo turns on organizations when `uses` lists `organizations`; it changes no setting of the
+user's own instance. The ready message's Clerk line says whose keys the lab uses,
+where they live, and what needs the app claimed (Clerk changes sign-in methods such as email + password only on a
+claimed app). Clerk cannot deliver webhooks into the lab, so a Clerk webhook handler is not tested. `kovo lab down --purge` deletes the keys Kovo kept.
 
 ## Faked vendor hosts (transparent mode)
 

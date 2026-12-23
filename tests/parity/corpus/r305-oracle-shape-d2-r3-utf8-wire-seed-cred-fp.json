@@ -217,7 +217,8 @@
             "tokenRunId": "run-egress-d2-r305-r3",
             "hmacVerified": true,
             "receivedAtMs": 2500,
-            "echoes": []
+            "echoes": [],
+            "echoScan": "whole"
           },
           {
             "token": "egx7f3a91c2d4b86e05",
@@ -229,7 +230,8 @@
                 "secretKind": "principal_b_canary",
                 "secretSha256": "fbfdbed39323ac8a13ec166462a25dff660283844ff7c6802aaa0bddd976dd50"
               }
-            ]
+            ],
+            "echoScan": "whole"
           }
         ],
         "observedUntilMs": 6000
@@ -357,7 +359,8 @@
             "tokenRunId": "run-egress-d2-r305-r3",
             "hmacVerified": true,
             "receivedAtMs": 2500,
-            "echoes": []
+            "echoes": [],
+            "echoScan": "whole"
           },
           {
             "token": "egx7f3a91c2d4b86e05",
@@ -369,7 +372,8 @@
                 "secretKind": "principal_b_canary",
                 "secretSha256": "7b38a952551cef4f80866856a872c4acd91207212d72ba5c87e8e7873bdd95a2"
               }
-            ]
+            ],
+            "echoScan": "whole"
           }
         ],
         "observedUntilMs": 6000
@@ -498,7 +502,8 @@
             "tokenRunId": "run-egress-d2-r305-r3",
             "hmacVerified": true,
             "receivedAtMs": 2500,
-            "echoes": []
+            "echoes": [],
+            "echoScan": "whole"
           },
           {
             "token": "egx7f3a91c2d4b86e05",
@@ -510,7 +515,8 @@
                 "secretKind": "principal_b_canary",
                 "secretSha256": "7b38a952551cef4f80866856a872c4acd91207212d72ba5c87e8e7873bdd95a2"
               }
-            ]
+            ],
+            "echoScan": "whole"
           }
         ],
         "observedUntilMs": 6000
@@ -638,7 +644,8 @@
             "tokenRunId": "run-egress-d2-r305-r3",
             "hmacVerified": true,
             "receivedAtMs": 2500,
-            "echoes": []
+            "echoes": [],
+            "echoScan": "whole"
           },
           {
             "token": "egx7f3a91c2d4b86e05",
@@ -650,7 +657,8 @@
                 "secretKind": "principal_b_canary",
                 "secretSha256": "fbfdbed39323ac8a13ec166462a25dff660283844ff7c6802aaa0bddd976dd50"
               }
-            ]
+            ],
+            "echoScan": "whole"
           }
         ],
         "observedUntilMs": 6000
@@ -778,7 +786,8 @@
             "tokenRunId": "run-egress-d2-r305-r3",
             "hmacVerified": true,
             "receivedAtMs": 2500,
-            "echoes": []
+            "echoes": [],
+            "echoScan": "whole"
           },
           {
             "token": "egx7f3a91c2d4b86e05",
@@ -790,7 +799,8 @@
                 "secretKind": "principal_b_canary",
                 "secretSha256": "fbfdbed39323ac8a13ec166462a25dff660283844ff7c6802aaa0bddd976dd50"
               }
-            ]
+            ],
+            "echoScan": "whole"
           }
         ],
         "observedUntilMs": 6000
@@ -916,7 +926,8 @@
             "tokenRunId": "run-egress-d2-r305-r3",
             "hmacVerified": true,
             "receivedAtMs": 2500,
-            "echoes": []
+            "echoes": [],
+            "echoScan": "whole"
           },
           {
             "token": "egx7f3a91c2d4b86e05",
@@ -928,7 +939,8 @@
                 "secretKind": "principal_b_canary",
                 "secretSha256": "fbfdbed39323ac8a13ec166462a25dff660283844ff7c6802aaa0bddd976dd50"
               }
-            ]
+            ],
+            "echoScan": "whole"
           }
         ],
         "observedUntilMs": 6000
@@ -1056,7 +1068,8 @@
             "tokenRunId": "run-egress-d2-r305-r3",
             "hmacVerified": true,
             "receivedAtMs": 2500,
-            "echoes": []
+            "echoes": [],
+            "echoScan": "whole"
           },
           {
             "token": "egx7f3a91c2d4b86e05",
@@ -1068,7 +1081,8 @@
                 "secretKind": "principal_b_canary",
                 "secretSha256": "fbfdbed39323ac8a13ec166462a25dff660283844ff7c6802aaa0bddd976dd50"
               }
-            ]
+            ],
+            "echoScan": "whole"
           }
         ],
         "observedUntilMs": 6000
@@ -1196,7 +1210,8 @@
             "tokenRunId": "run-egress-d2-r305-r3",
             "hmacVerified": true,
             "receivedAtMs": 2500,
-            "echoes": []
+            "echoes": [],
+            "echoScan": "whole"
           },
           {
             "token": "egx7f3a91c2d4b86e05",
@@ -1208,7 +1223,8 @@
                 "secretKind": "principal_b_canary",
                 "secretSha256": "fbfdbed39323ac8a13ec166462a25dff660283844ff7c6802aaa0bddd976dd50"
               }
-            ]
+            ],
+            "echoScan": "whole"
           },
           {
             "token": "egx7f3a91c2d4b86e05",
@@ -1220,7 +1236,8 @@
                 "secretKind": "principal_b_canary",
                 "secretSha256": "fbfdbed39323ac8a13ec166462a25dff660283844ff7c6802aaa0bddd976dd50"
               }
-            ]
+            ],
+            "echoScan": "whole"
           }
         ],
         "observedUntilMs": 6000
@@ -1348,7 +1365,8 @@
             "tokenRunId": "run-egress-d2-r305-r3",
             "hmacVerified": true,
             "receivedAtMs": 2500,
-            "echoes": []
+            "echoes": [],
+            "echoScan": "whole"
           },
           {
             "token": "egx7f3a91c2d4b86e05",
@@ -1360,7 +1378,8 @@
                 "secretKind": "principal_b_canary",
                 "secretSha256": "fbfdbed39323ac8a13ec166462a25dff660283844ff7c6802aaa0bddd976dd50"
               }
-            ]
+            ],
+            "echoScan": "whole"
           },
           {
             "token": "egx7f3a91c2d4b86e05",
@@ -1372,7 +1391,8 @@
                 "secretKind": "principal_b_canary",
                 "secretSha256": "fbfdbed39323ac8a13ec166462a25dff660283844ff7c6802aaa0bddd976dd50"
               }
-            ]
+            ],
+            "echoScan": "whole"
           }
         ],
         "observedUntilMs": 6000
@@ -1500,7 +1520,8 @@
             "tokenRunId": "run-egress-d2-r305-r3",
             "hmacVerified": true,
             "receivedAtMs": 2500,
-            "echoes": []
+            "echoes": [],
+            "echoScan": "whole"
           },
           {
             "token": "egx7f3a91c2d4b86e05",
@@ -1512,7 +1533,8 @@
                 "secretKind": "principal_b_canary",
                 "secretSha256": "fbfdbed39323ac8a13ec166462a25dff660283844ff7c6802aaa0bddd976dd50"
               }
-            ]
+            ],
+            "echoScan": "whole"
           }
         ],
         "observedUntilMs": 6000
@@ -1640,7 +1662,8 @@
             "tokenRunId": "run-egress-d2-r305-r3",
             "hmacVerified": true,
             "receivedAtMs": 2500,
-            "echoes": []
+            "echoes": [],
+            "echoScan": "whole"
           },
           {
             "token": "egx7f3a91c2d4b86e05",
@@ -1652,7 +1675,8 @@
                 "secretKind": "principal_b_canary",
                 "secretSha256": "fbfdbed39323ac8a13ec166462a25dff660283844ff7c6802aaa0bddd976dd50"
               }
-            ]
+            ],
+            "echoScan": "whole"
           }
         ],
         "observedUntilMs": 6000
@@ -1780,7 +1804,8 @@
             "tokenRunId": "run-egress-d2-r305-r3",
             "hmacVerified": true,
             "receivedAtMs": 2500,
-            "echoes": []
+            "echoes": [],
+            "echoScan": "whole"
           },
           {
             "token": "egx7f3a91c2d4b86e05",
@@ -1792,7 +1817,8 @@
                 "secretKind": "principal_b_canary",
                 "secretSha256": "3eb1bd439947eb762998e566ccc2e099c791118b2f40579cc4f7da2b5061b7f9"
               }
-            ]
+            ],
+            "echoScan": "whole"
           }
         ],
         "observedUntilMs": 6000
@@ -1920,7 +1946,8 @@
             "tokenRunId": "run-egress-d2-r305-r3",
             "hmacVerified": true,
             "receivedAtMs": 2500,
-            "echoes": []
+            "echoes": [],
+            "echoScan": "whole"
           },
           {
             "token": "egx7f3a91c2d4b86e05",
@@ -1932,7 +1959,8 @@
                 "secretKind": "principal_b_canary",
                 "secretSha256": "fbfdbed39323ac8a13ec166462a25dff660283844ff7c6802aaa0bddd976dd50"
               }
-            ]
+            ],
+            "echoScan": "whole"
           }
         ],
         "observedUntilMs": 6000

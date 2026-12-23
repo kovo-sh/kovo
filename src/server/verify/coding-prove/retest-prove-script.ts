@@ -17,6 +17,7 @@
  * fact-log custody, role-denial witnesses, kernel and session disposal are REQUIRED ports: an `unbound` evidence binding
  * settles terminal rounds as glue `fact_log_unbound` (inconclusive), never a refutation (false `fixed`).
  */
+import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import {
@@ -390,6 +391,7 @@ export async function retestProveScript(
   }
   const host = createCodingProveHost({
     runId: deps.runId,
+    runtime: liveHostRuntime,
     targetOrigin: artifact.targetOrigin,
     allowedOrigins: allowedOrigins.includes(artifact.targetOrigin)
       ? allowedOrigins

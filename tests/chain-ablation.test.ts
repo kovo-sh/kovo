@@ -5,6 +5,7 @@
  * and leaves every other request leaf byte-identical; its fact stamp is the kernel's ablation-control arm and neither
  * request carries a capability handle or injected request digest; host-minted secret blanking is unchanged.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { BrokerThrottled } from '../src/server/boundary/transport/broker-types.ts'
@@ -241,7 +242,9 @@ describe('decoy-first chain value ablation', () => {
   })
 
   test('a throttled decoy that yields the round hold hands its re-resolved lease to the real hop', async () => {
-    const barrier = new OriginQuiesceBarrierRegistry({ waitMaxMs: 2_000 }).forRun('chain-yield')
+    const barrier = new OriginQuiesceBarrierRegistry(liveHostRuntime, { waitMaxMs: 2_000 }).forRun(
+      'chain-yield',
+    )
     let decoyThrottled = false
     const h = harness({
       barrier,

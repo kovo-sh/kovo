@@ -495,10 +495,10 @@ describe('F3 pk_unaddressable: an own key named without a unique address is refu
     assert.deepEqual(out, unaddressable('items'))
   })
 
-  it('a small-int pk another sealed row shares (same key, another table) never addresses', () => {
+  it('a small-int pk another sealed row of the same table shares never addresses', () => {
     const bob = persona('bob', 'tenant-b', [
       intRow('bob', 'items', '5'),
-      intRow('bob', 'notes', '2'),
+      intRow('bob', 'items', '2'),
     ])
     const out = plan({
       personas: [ALICE_I, bob],

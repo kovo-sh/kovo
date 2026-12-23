@@ -3,12 +3,13 @@
  * (`BrokerOriginQuiesce` -> `OriginQuiesceBarrier`), so tests exercise the real exclusive lease semantics instead of an
  * ad-hoc fake.
  */
+import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import type { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
 import { BrokerOriginQuiesce } from '../../src/server/boundary/transport/broker-origin-quiesce.ts'
 
 /** The broker's quiesce lease methods over a real run quiesce seam (for hand-rolled fake brokers). */
 export function brokerQuiesceLeaseMethods(
-  quiesce: BrokerOriginQuiesce = new BrokerOriginQuiesce(),
+  quiesce: BrokerOriginQuiesce = new BrokerOriginQuiesce(liveHostRuntime),
 ): Pick<
   RequestBroker,
   'acquireQuiesceLease' | 'acquireQuiesceHold' | 'releaseQuiesceLease' | 'quiesceTelemetry'

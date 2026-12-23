@@ -9,11 +9,20 @@
  *     no other argument may name the live volume, else it throws (the fork must never reach the live volume).
  *   - The clone itself ({@link createLabVolumeClone} + {@link copyIntoLabVolumeClone}) is the one path both a booted
  *     lab's patch-swap / fork clone (`cloneLabPrimaryVolume`) and an attach-mode fork (`lab-attach-fork.ts`) use.
- *   - A host bind ({@link copyBindIntoLabVolumeClone}) is copied under one fixed subpath of a fresh volume, which the fork
- *     then mounts by `volume-subpath` ({@link bindCloneMount}): a file and a directory clone alike.
- *   - The in-volume steps run in unprivileged `--network none` `--read-only` helpers on the primary's own image and
- *     user, each argv admitted by `assertSandboxRuleArgv` (role `lab`).
+ *   - An app's other writable mount, a volume or a host bind ({@link copyMountIntoLabVolumeClone}), is copied under one
+ *     fixed subpath of a fresh volume, which the fork then mounts by `volume-subpath` ({@link mountCloneValue}). The
+ *     fork user owns that copy whoever owns the source, and its helper image is the caller's (never the primary's, which
+ *     may ship no `cp` and seeds a fresh volume with its own, possibly root, ownership).
+ *   - Every helper is unprivileged (`--cap-drop ALL`, non-root, `--network none`, `--read-only`), and this module admits
+ *     its argv through `assertSandboxRuleArgv` (role `lab`) before the engine sees it. A clone helper is named after the
+ *     volume it fills, so one whose engine CLI was cut off (timeout or abort) is force-removed, never left holding it.
+ *   - A refused `volume create` or copy is a {@link LabVolumeCloneError}; the caller's own abort stays that abort.
  */
+import { LAB_CONTAINER_RM_TIMEOUT_MS } from '../../run-safety-budgets.ts'
+import {
+  isMissingContainerError,
+  labContainerRmArgs,
+} from '../sandbox/container-supervisor-reaper.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import { assertSafeLabImageReference, LAB_LABELS } from './lab-proxy-spec.ts'
 import type { LabPrimaryVolume } from './lab-runner-base.ts'
@@ -27,6 +36,14 @@ const LAB_VOLUME_CLONE_TIMEOUT_MS = 120_000
 /** Read-only mount point of the source volume inside the clone helper. */
 const LAB_VOLUME_CLONE_SOURCE = '/kovo-baseline'
 
+/** The engine could not create or fill a clone volume (its own error is the `cause`), so no fork can own that data. */
+export class LabVolumeCloneError extends Error {
+  constructor(context: string, cause: unknown) {
+    super(`${context} failed: ${cause instanceof Error ? cause.message : String(cause)}`, { cause })
+    this.name = 'LabVolumeCloneError'
+  }
+}
+
 /** The `--label` argv every lab data-volume clone and its copy helper carry. */
 export function labVolumeCloneLabels(
   runId: string,
@@ -36,13 +53,21 @@ export function labVolumeCloneLabels(
   return Object.entries(labels).flatMap(([key, value]) => ['--label', `${key}=${value}`])
 }
 
-/** Creates the labelled (still empty) clone volume `volumeName`. */
+/**
+ * Creates the labelled (still empty) clone volume `volumeName`. A rejection proves nothing about the engine (an abort
+ * may land after it made the volume): the caller removes `volumeName` either way.
+ */
 export async function createLabVolumeClone(
   docker: DockerRunner,
   input: { readonly volumeName: string; readonly labels: readonly string[] },
   signal: AbortSignal | undefined,
 ): Promise<void> {
-  await docker(['volume', 'create', ...input.labels, input.volumeName], signal)
+  try {
+    await docker(['volume', 'create', ...input.labels, input.volumeName], signal)
+  } catch (err) {
+    if (signal?.aborted) throw err
+    throw new LabVolumeCloneError(`lab volume clone create ${input.volumeName}`, err)
+  }
 }
 
 /**
@@ -67,20 +92,21 @@ export async function copyIntoLabVolumeClone(
   await runCloneHelper(docker, { ...helper, into, source, copy }, signal)
 }
 
-/** Where a bind clone's helper mounts the fresh volume: every image's `/tmp` seeds it world-writable (`1777`). */
-const LAB_BIND_CLONE_ROOT = '/tmp'
-/** The volume subpath holding a bind's copy, so whatever else the image's `/tmp` seeded never reaches the fork. */
-const LAB_BIND_CLONE_SUBPATH = 'kovo-clone'
+/** Where a mount clone's helper mounts the fresh volume: every image's `/tmp` seeds it world-writable (`1777`). */
+const LAB_MOUNT_CLONE_ROOT = '/tmp'
+/** The volume subpath holding a mount's copy, so whatever else the image's `/tmp` seeded never reaches the fork. */
+const LAB_MOUNT_CLONE_SUBPATH = 'kovo-clone'
 
-/** The `--mount` value of a bind's clone `volumeName` at `target`. */
-export const bindCloneMount = (volumeName: string, target: string): string =>
-  `${volumeMount(volumeName, target)},volume-subpath=${LAB_BIND_CLONE_SUBPATH}`
+/** The `--mount` value of a mount's clone `volumeName` at `target`. */
+export const mountCloneValue = (volumeName: string, target: string): string =>
+  `${volumeMount(volumeName, target)},volume-subpath=${LAB_MOUNT_CLONE_SUBPATH}`
 
 /**
- * Copies host bind `source` (a file or a directory, mounted read-only) into the fresh volume `volumeName` as `user`,
- * who owns the copy. A copied socket inode has no listener: nothing live answers behind it.
+ * Copies the mount `source` (its `type=...,source=...`: a volume, or a host file or directory; mounted read-only) into
+ * the fresh volume `volumeName` as `user`, who owns the copy. Content `user` may not read fails the copy. A copied
+ * socket inode has no listener: nothing live answers behind it.
  */
-export async function copyBindIntoLabVolumeClone(
+export async function copyMountIntoLabVolumeClone(
   docker: DockerRunner,
   input: {
     readonly volumeName: string
@@ -92,12 +118,11 @@ export async function copyBindIntoLabVolumeClone(
   },
   signal: AbortSignal | undefined,
 ): Promise<void> {
-  const { volumeName, user, source: path, ...helper } = input
-  const into = { volumeName, user, dataDir: LAB_BIND_CLONE_ROOT }
-  const source = `type=bind,source=${path}`
-  const to = `${LAB_BIND_CLONE_ROOT}/${LAB_BIND_CLONE_SUBPATH}`
+  const { volumeName, user, ...helper } = input
+  const into = { volumeName, user, dataDir: LAB_MOUNT_CLONE_ROOT }
+  const to = `${LAB_MOUNT_CLONE_ROOT}/${LAB_MOUNT_CLONE_SUBPATH}`
   const copy = { from: LAB_VOLUME_CLONE_SOURCE, to }
-  await runCloneHelper(docker, { ...helper, into, source, copy }, signal)
+  await runCloneHelper(docker, { ...helper, into, copy }, signal)
 }
 
 /** The one unprivileged `cp -a` helper: `source` read-only at {@link LAB_VOLUME_CLONE_SOURCE}, the clone writable. */
@@ -118,35 +143,38 @@ async function runCloneHelper(
     AbortSignal.timeout(LAB_VOLUME_CLONE_TIMEOUT_MS),
     ...(signal ? [signal] : []),
   ])
-  await docker(
-    [
-      'run',
-      '--rm',
-      '--pull=never',
-      '--network',
-      'none',
-      '--user',
-      into.user,
-      '--cap-drop',
-      'ALL',
-      '--security-opt',
-      'no-new-privileges',
-      '--read-only',
-      ...labels,
-      '--entrypoint',
-      'cp',
-      '--mount',
-      `${source},target=${LAB_VOLUME_CLONE_SOURCE},readonly`,
-      '--mount',
-      volumeMount(into.volumeName, into.dataDir),
-      '--',
-      assertSafeLabImageReference(imageName, input.context),
-      '-a',
-      copy.from,
-      copy.to,
-    ],
-    cloneSignal,
-  )
+  const name = `kovo-lab-volclone-${into.volumeName}`
+  const argv = [
+    ...['run', '--rm', '--pull=never', '--name', name, '--network', 'none', '--user', into.user],
+    ...['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only', ...labels],
+    ...['--entrypoint', 'cp'],
+    ...['--mount', `${source},target=${LAB_VOLUME_CLONE_SOURCE},readonly`],
+    ...['--mount', volumeMount(into.volumeName, into.dataDir)],
+    ...['--', assertSafeLabImageReference(imageName, input.context), '-a', copy.from, copy.to],
+  ]
+  assertSandboxRuleArgv(argv, 'lab')
+  try {
+    await docker(argv, cloneSignal)
+  } catch (err) {
+    // A cut-off CLI leaves its container running: only its removal releases the volume.
+    if (cloneSignal.aborted) await removeCloneHelper(docker, name, err)
+    if (signal?.aborted) throw err
+    throw new LabVolumeCloneError(input.context, err)
+  }
+}
+
+/** Force-removes the clone helper `name` after `copyErr` cut it off (one already gone is fine). */
+async function removeCloneHelper(
+  docker: DockerRunner,
+  name: string,
+  copyErr: unknown,
+): Promise<void> {
+  try {
+    await docker(labContainerRmArgs(name), AbortSignal.timeout(LAB_CONTAINER_RM_TIMEOUT_MS))
+  } catch (err) {
+    if (isMissingContainerError(err)) return
+    throw new AggregateError([copyErr, err], `lab volume clone helper ${name} was not removed`)
+  }
 }
 
 /**
@@ -225,11 +253,11 @@ export async function installForkSqliteSnapshot(
   }
 }
 
-/** Removes a fork's cloned data volume (after its container is reaped). */
+/** Removes a fork's clone volume (after its container is reaped); `--force`: one never created is already gone. */
 export async function removeForkVolume(
   docker: DockerRunner,
-  forkVolume: LabPrimaryVolume,
+  forkVolume: Pick<LabPrimaryVolume, 'volumeName'>,
   signal: AbortSignal,
 ): Promise<void> {
-  await docker(['volume', 'rm', '--', forkVolume.volumeName], signal)
+  await docker(['volume', 'rm', '--force', '--', forkVolume.volumeName], signal)
 }

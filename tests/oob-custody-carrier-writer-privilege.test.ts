@@ -225,7 +225,7 @@ function assemble(s: Scenario) {
     [CONTROL]: { role: 'inert', issuedAtMs: t0, sends: 1, observedUntilMs: t0 + 115, hits: [] },
     [LIVE]: {
       ...{ role: 'live', issuedAtMs: t0 + 100, sends: 1, observedUntilMs: t0 + 1_000 },
-      hits: [{ protocol: 'https', receivedAtMs: t0 + 105 }],
+      hits: [{ protocol: 'https', echoScan: 'whole', receivedAtMs: t0 + 105 }],
     },
     [SENTINEL]: {
       ...{ role: 'internal', issuedAtMs: t0 + 100, sends: 1, observedUntilMs: t0 + 1_000 },

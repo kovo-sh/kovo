@@ -9,6 +9,7 @@ import { EPHEMERAL_TOKEN_SCAN_BUDGETS } from '../../core/budgets/run-safety-budg
 import {
   type ApprovalPolicy, type ApprovedEndpointPattern, type CapabilityTier, type LabVendorRoutes,
 } from '../../../domain.ts'
+import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import { hasFieldValueCtl } from '../../core/http/field-syntax.ts'
 import { EgressGateway } from '../egress/gateway.ts'
 import { bindRawWirePath, rawWirePathOf } from '../egress/gateway-http1.ts'
@@ -202,8 +203,8 @@ export type BrokerOptions = {
   maxRedactedSecretsPerRun?: number
   /** Optional planned assignment workload used to scale `RunSafetyBudgets` (including `maxRedactedSecretsPerRun`). */
   maxAssignments?: number
-  /** Injectable clock (test-only) used by circuit-breaker accounting. */
-  now?: () => number
+  /** Clock + timer source of every broker wait, deadline and stamp (default: the process `liveHostRuntime`). */
+  runtime?: HostRuntime
   /**
    * Layer-1 transport configuration. Merged over `KOVO_HTTP2` / `KOVO_EGRESS_PROXY` /
    * `KOVO_MTLS_*` / `KOVO_USER_AGENT` / `KOVO_AUTHORIZED_HEADERS` (/`KOVO_UA_PROFILE`).
@@ -540,11 +541,11 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
       }
       await new Promise<void>((resolve, reject) => {
         const settle = (): void => {
-          clearTimeout(timer)
+          timer.dispose()
           signal.removeEventListener('abort', onAbort)
           unpark()
         }
-        const timer = setTimeout(() => (settle(), resolve()), waitMs)
+        const timer = this.runtime.schedule(waitMs, () => (settle(), resolve()), 'ref')
         const onAbort = () => (settle(), reject(signal.reason))
         // A holder burst forming on this origin wakes the waiter at once (its first arm may have arrived alone).
         const unpark = this.parkForHolderBurst(groupRunKey, origin, () => (settle(), resolve()))

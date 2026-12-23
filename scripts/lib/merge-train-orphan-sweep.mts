@@ -65,7 +65,6 @@
  * the operator drop path (`CONFLICT_SUPERSEDED`), naming the landed sha. Otherwise it is repaired as before.
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { writeGeneratedBrief } from './log-redact.mts'
 import { join, resolve } from 'node:path'
 import { clipBytes } from './kovo-dispatch-compact-output.mts'
 import { type OrphanTicket, orphanTicket } from './merge-train-orphan-ticket.mts'
@@ -81,6 +80,7 @@ import {
   orphanDispatchArgs,
   orphanDispatchManifest,
   spawnDetachedDispatch,
+  writeOrphanBrief,
 } from './merge-train-orphan-dispatch.mts'
 import { liveDispatchOriginals, repairDeliverableCheck } from './repair-deliverable-check.mts'
 import {
@@ -776,7 +776,7 @@ function prepareJob(
   mkdirSync(dir, { recursive: true })
   const fileStem = `${ticket.stream}-${entry.sha.slice(0, 12)}`
   const promptFile = resolve(dir, `${fileStem}.md`)
-  writeGeneratedBrief(promptFile, brief)
+  const generated = writeOrphanBrief(promptFile, brief, ticket.stream)
   const manifestFile = resolve(dir, `${fileStem}.dag.json`)
   const manifest = orphanDispatchManifest({
     stream: ticket.stream,
@@ -787,7 +787,7 @@ function prepareJob(
     mergePriority,
   })
   writeFileSync(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`)
-  const args = orphanDispatchArgs({ manifestFile, kernel, bounded })
+  const args = orphanDispatchArgs({ manifestFile, kernel, bounded, brief: generated })
   const { branch, sha } = entry
   return {
     kind: 'job',

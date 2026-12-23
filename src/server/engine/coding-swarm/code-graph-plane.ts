@@ -3,7 +3,7 @@
  *
  *   - stage: `seedSharedPlane` (`seam-surface.ts`) starts ONE Tree-sitter build (`discovery/code-graph/`) over the
  *     staged repository into `<plane>/code-graph.sqlite` (atomic temp + rename, rollback journal, then mode `0444`),
- *     and only then writes `code-graph.md` (the `kovo-graph overview` text), so the summary's presence means the graph
+ *     and only then writes `code-graph-heads.tsv` (every decorator / base-type head) and `code-graph.md` (the `kovo-graph overview` text), so the summary's presence means the graph
  *     is ready. Plane preparation awaits it (bounded by the run signal and the registered stage-wait ceiling), so the
  *     Root's turn 1 sees the graph; it is fail-open: a failure is counted
  *     (`surface.code_graph.build_failed`) and leaves no graph on the plane; it never fails plane preparation;
@@ -22,11 +22,16 @@ import {
   codeGraphFailureReason,
   codeGraphReadsStdin,
   parseCodeGraphArgv,
+  renderHeaderHeads,
   runCodeGraphQuery,
 } from '../../discovery/code-graph/index.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
-import { CODE_GRAPH_DB_FILE, CODE_GRAPH_SUMMARY_FILE } from './shared-plane-readme.ts'
+import {
+  CODE_GRAPH_DB_FILE,
+  CODE_GRAPH_HEADS_FILE,
+  CODE_GRAPH_SUMMARY_FILE,
+} from './shared-plane-readme.ts'
 import type { SwarmSessionKind } from './swarm-prompt-doctrine.ts'
 import type { CodingSwarmToolOutput } from './tool-surface.ts'
 
@@ -80,6 +85,8 @@ export async function stageCodeGraph(
     const overview = runCodeGraphQuery(dbPath, ['overview'], OVERVIEW_OPTIONS)
     if (overview.code !== 0)
       throw new Error(`code-graph overview exit ${overview.code}: ${overview.stderr.join(' ')}`)
+    const heads = renderHeaderHeads(dbPath)
+    writeFileAtomic(join(sharedDir, CODE_GRAPH_HEADS_FILE), heads, SHARED_FILE_MODE)
     writeFileAtomic(
       join(sharedDir, CODE_GRAPH_SUMMARY_FILE),
       `${overview.stdout.join('\n')}\n`,

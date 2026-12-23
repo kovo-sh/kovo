@@ -14,6 +14,7 @@
  * option, a stored inline payload attests on a clean URL, a fragment-delivered DOM payload and a `page.route` lease are
  * tainted, the live surface exposes no `addInitScript`, and a lease opened before any mint stays unarmed.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { browserExecTestHost, sealedLoad } from './helpers/browser-exec-causal-host.ts'
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -79,7 +80,7 @@ function newState(): RoundState {
     oobMints: [],
     seq: 0,
     signal: new AbortController().signal,
-    clock: new ProveRoundClock(),
+    clock: new ProveRoundClock(liveHostRuntime),
     notes: new Map(),
     console: new ProveConsoleBuffer(t => t),
     session: 'r1:1',

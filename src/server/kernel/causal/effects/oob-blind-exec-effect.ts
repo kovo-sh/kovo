@@ -51,6 +51,7 @@ import {
   deriveOobBoundaryTier,
   type OobBoundaryEvidence,
   type OobBoundaryTier,
+  type OobExternalBaseAttestation,
   type OobTierReject,
 } from '../adapters/oob-boundary-tier.ts'
 import { isVolatileTransportHeader } from '../../support/request-credentials.ts'
@@ -107,6 +108,8 @@ export interface OobCallbackEffectInput {
   readonly control: OobBenignControl
   /** Closed attestation of the listener bases (`attestOobAddressClass`); read for `stored_trigger`. */
   readonly addressClass: OobAddressClassAttestation
+  /** Closed attestation of the external callback base (`attestOobExternalBase`); gates a Tier A full-read. */
+  readonly externalBase: OobExternalBaseAttestation
   readonly listener: { readonly hits: readonly OobListenerHit[]; readonly watchUntilMs: number }
   /**
    * Sealed K4 boundary evidence (read for both trigger shapes): broker receipts the module derives the tier from
@@ -789,6 +792,7 @@ function oobBoundaryStage(
     watchUntilMs: i.listener.watchUntilMs,
     httpHitAtMs: http.length === 0 ? null : Math.min(...http.map(h => h.receivedAtMs)),
     addressClass: i.addressClass,
+    externalBase: i.externalBase,
     boundary: i.boundary,
   })
   return t.ok ? t : miss('oob_callback', tierRejectCode(t.code), t.code)

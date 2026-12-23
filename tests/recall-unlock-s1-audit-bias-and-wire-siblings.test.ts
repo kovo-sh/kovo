@@ -17,7 +17,7 @@ import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 
 import { REPO_FILES_DOC } from '../src/server/discovery/repo-topology.ts'
-import { STRUCTURAL_INDEX_DOC } from '../src/server/discovery/stage1-structural-index.ts'
+import { OPENAPI_ROUTES_DOC } from '../src/server/engine/coding-swarm/shared-plane-readme.ts'
 import type {
   ExploreScriptExchange,
   RuntimeRoundCaller,
@@ -140,11 +140,12 @@ describe('(c) declared_routes=0 orientation note', () => {
   const card = (rows: string): string => {
     const dir = tempDir()
     writeFileSync(join(dir, REPO_FILES_DOC), 'src/app.ts\n')
-    writeFileSync(join(dir, STRUCTURAL_INDEX_DOC), rows)
+    writeFileSync(join(dir, OPENAPI_ROUTES_DOC), rows)
     return buildRootOrientationCard({
-      repoTree: '- `./` files=1',
+      whitebox: true,
       planeHostDir: dir,
       observed: [],
+      bootEvidence: [],
       authPaths: [],
       floorSummary: 'floor ok',
       personas: [],
@@ -152,14 +153,14 @@ describe('(c) declared_routes=0 orientation note', () => {
     }).text
   }
 
-  test('an empty structural index names the missing static spec', () => {
+  test('an empty declared-route doc names the missing static spec', () => {
     assert.ok(
       card('').includes('declared_routes=0 (no static spec — map /repos entrypoints & sinks)'),
     )
   })
 
   test('a declared route keeps the bare count', () => {
-    const text = card(`${JSON.stringify({ kind: 'route', method: 'GET', path: '/x' })}\n`)
+    const text = card(`${JSON.stringify({ opKey: 'GET /x', method: 'GET', pathTemplate: '/x' })}\n`)
     assert.ok(text.includes('declared_routes=1'), text)
     assert.equal(text.includes('no static spec'), false)
   })

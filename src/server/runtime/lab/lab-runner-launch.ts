@@ -294,9 +294,9 @@ export async function cloneLabPrimaryVolume(
   const volumeNonce = randomBytes(4).toString('hex')
   const volumeName = labDataVolumeName(runId, service, volumeNonce)
   const labels = labVolumeCloneLabels(runId, { [LAB_LABELS.service]: service })
-  await createLabVolumeClone(deps.docker, { volumeName, labels }, signal)
   const into = { ...data, volumeName, volumeNonce }
   try {
+    await createLabVolumeClone(deps.docker, { volumeName, labels }, signal)
     const context = `lab volume clone "${service}"`
     await copyIntoLabVolumeClone(
       deps.docker,

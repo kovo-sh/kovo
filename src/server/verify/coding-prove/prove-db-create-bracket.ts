@@ -342,6 +342,8 @@ async function landCreate(
       kind: 'complete',
       rows: preRowsOf(prePlant, targets),
       links: prePlant.partyIdentityRows.filter(r => !taken.has(keyOf(r))),
+      // AUDIT20 PR3: the pre read spans the post read's targets, so it leaves the same tables uncovered.
+      omittedTables: post.fact.capture.omittedTables ?? [],
     },
   })
   core.onCounter?.(`${COUNTER}.created`)

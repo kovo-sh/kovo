@@ -1,3 +1,4 @@
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
@@ -158,7 +159,7 @@ describe('proof-realm host runtime is promise-hook free', () => {
   it('the rejection scope starts a host capability off the realm watchdog (op never runs inside realm code)', async () => {
     // A watchdog termination inside realm code can land between a rejecting host promise and its handler (or swallow
     // Node's handler-added callback): the op must start on the host queue, its rejection reaching only the realm.
-    const { realm } = openProveRealm(new ProveRoundClock())
+    const { realm } = openProveRealm(new ProveRoundClock(liveHostRuntime))
     const scope = openVmRejectionScope(realm)
     const starts: string[] = []
     realm['call'] = () =>
@@ -182,7 +183,7 @@ describe('proof-realm host runtime is promise-hook free', () => {
   it('a realm drain is armed from the host queue, never by a setImmediate inside realm-entered host code', async () => {
     // Node's setImmediate takes its event-loop ref before it queues the immediate: a watchdog termination between
     // the two (scheduleRealmDrain runs inside drains, from membrane settlements) left the process unable to exit.
-    const { realm } = openProveRealm(new ProveRoundClock())
+    const { realm } = openProveRealm(new ProveRoundClock(liveHostRuntime))
     const hostSetImmediate = globalThis.setImmediate
     let armed = 0
     globalThis.setImmediate = ((...args: Parameters<typeof setImmediate>) => {

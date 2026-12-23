@@ -2,6 +2,7 @@
  * One authoritative path per auth/CSRF primitive: the shared JWT-shape predicate (storage scan + login-body discovery
  * agree), the core CSRF extractor, and Server Action 500s flowing through the single status-only breaker exemption.
  */
+import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { discoverLoginTokenCandidates } from '../src/server/boundary/auth/persona-token-discovery.ts'
@@ -111,7 +112,7 @@ describe('Server Action 500s use the single status-only breaker exemption', () =
     const origin = 'https://app.action.example'
     const publicAddr: PublicAddress = { address: '93.184.216.34', family: 4 }
     const broker = new RequestBroker({
-      now: () => clock,
+      runtime: liveRuntimeAtWall(() => clock),
       resolve: async () => [publicAddr],
       transport: async () => {
         clock += 1_000

@@ -212,6 +212,7 @@ describe('P2-2A6 oob_callback: OobBoundaryTier on direct triggers', () => {
       arms: { kind: 'direct_trigger', trigger: span('cx-trigger', 100, 110) },
     },
     addressClass: 'unattested',
+    externalBase: 'attested_private',
     listener: {
       hits: [{ token: PROBE, protocol: 'https', peer: 'external', receivedAtMs: 205 }],
       watchUntilMs: 400,

@@ -196,11 +196,12 @@ interface RootBriefInput {
   readonly scratch: WorkerScratch
   readonly maxChildren: number
   readonly contextWindow: number
+  readonly bootEvidence: ReturnType<typeof bootMountEvidenceOf>
 }
 
 /**
  * The Root's brief (BB + WB parity): target mode, the Turn-0 orientation card, topology and the run-shared wire-index
- * path. The card (floor result, observed route prefixes, white-box structural counts + repo topology head) renders
+ * path. The card (floor result, live prefixes, observed + declared routes, white-box on-disk topology pointers) renders
  * ONCE here within the registered opening ceiling, so every checkpoint reset re-delivers it verbatim; its bytes are
  * real `opening.*` counters and dropped lines are counted. F3: a white-box run whose advisory `/surface/` projection
  * holds zero templates is a degraded advisory stage (`session.advisory_stage.degraded`).
@@ -214,9 +215,10 @@ function renderRootBriefFor(i: RootBriefInput): string {
   const repoTree = srt.surface.read()?.repoTree ?? null
   if (repoTree !== null) publishRepoTree(plane, repoTree)
   const card = buildRootOrientationCard({
-    repoTree,
+    whitebox: repoTree !== null,
     planeHostDir: plane.hostDir,
     observed,
+    bootEvidence: i.bootEvidence,
     authPaths: srt.authPaths ?? [],
     floorSummary: i.ctx.floorSummary,
     personas: srt.personas ?? [],
@@ -451,7 +453,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
     const bootProbe = mountSpecProbePortOf(srt, gate.signal)
     await routeLedger.probeMountSpecs(bootProbe, scratch.shared.hostDir, bootEvidence)
     orchestrator.spillRouteCoverage()
-    const brief = renderRootBriefFor({ ctx, scratch, maxChildren, contextWindow })
+    const brief = renderRootBriefFor({ ctx, scratch, maxChildren, contextWindow, bootEvidence })
     let rootExit: MinimalWorkerStopReason | null = null
     // ONE continuous Root session on the Root's workspace: it ends on its accepted `finish_scan` or the run's stop.
     const runRootWave = async (

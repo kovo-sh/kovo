@@ -13,6 +13,7 @@
  *   (4) signing ON vs OFF across the TP scenario twin cells (vuln + clean twin of every runnable family): zero verdict
  *       or KIS outcome flips.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -76,7 +77,10 @@ async function driveLiveRun(
   const graph = composeRun(
     {
       storage,
-      broker: { executeHttp: async () => Promise.reject(new Error('no network')) } as never,
+      broker: {
+        runtime: liveHostRuntime,
+        executeHttp: async () => Promise.reject(new Error('no network')),
+      } as never,
       personaAuth: new PersonaAuthManager(),
       canaryBroker: new CanaryBroker({ storage }),
       profiles: [],
