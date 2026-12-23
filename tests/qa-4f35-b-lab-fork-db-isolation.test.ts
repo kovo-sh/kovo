@@ -83,11 +83,7 @@ test('a second DB reached through the libpq user-named default is forked onto it
       [URL_ENV, { [slot]: 'shared' }],
     ] as const) {
       const out = forkOutcome([LIVE, CANONICAL], { ...env }, { ...extraEnv })
-      assert.deepEqual(
-        out,
-        { kind: 'cloned_server', env, extraEnv },
-        `${slot}: env rides verbatim`,
-      )
+      assert.deepEqual(out, { kind: 'cloned_server', env, extraEnv }, `${slot}: env rides verbatim`)
     }
   }
   // The libpq default (`user=shared`, no database) names `shared`: the canonical server's clone holds its copy.

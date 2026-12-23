@@ -111,8 +111,10 @@ export interface ClonedServerBase {
 }
 
 /** One live server's full spec: the engine-agnostic base, its engine's own connection type and attested facts `X`. */
-export type ClonedServerSpec<L extends ClonedServerLive = ClonedServerLive, X extends object = object> =
-  ClonedServerBase & { readonly live: L } & X
+export type ClonedServerSpec<
+  L extends ClonedServerLive = ClonedServerLive,
+  X extends object = object,
+> = ClonedServerBase & { readonly live: L } & X
 
 /** The server's own answers to {@link ClonedServerAdapter.inspectEngine}. */
 export interface ClonedServerEngineFacts<X extends object> {
@@ -167,13 +169,19 @@ export interface ClonedServerAdapter<
     },
   ): Promise<ClonedServerS0Restore>
   /** The clone's `--entrypoint` and its arguments after the image (listening on every address of the fork bridge). */
-  serverCommand(spec: ClonedServerSpec<L, X>): { readonly entrypoint: string; readonly args: string[] }
+  serverCommand(spec: ClonedServerSpec<L, X>): {
+    readonly entrypoint: string
+    readonly args: string[]
+  }
   /** The `docker exec` readiness probe argv of a started clone. */
   readinessProbe(container: string, spec: ClonedServerSpec<L, X>): string[]
 }
 
 /** A live server's frozen `S_0` data volume and the adapter that froze (and clones) it. */
-export interface ClonedServerS0<L extends ClonedServerLive = ClonedServerLive, X extends object = object> {
+export interface ClonedServerS0<
+  L extends ClonedServerLive = ClonedServerLive,
+  X extends object = object,
+> {
   readonly spec: ClonedServerSpec<L, X>
   readonly volume: string
   readonly adapter: ClonedServerAdapter<L, X>
@@ -184,7 +192,11 @@ export function clonedServerAdapterFor(
   adapters: readonly ClonedServerAdapter[],
   conn: DbConnection,
 ):
-  | { readonly kind: 'adapter'; readonly adapter: ClonedServerAdapter; readonly live: ClonedServerLive }
+  | {
+      readonly kind: 'adapter'
+      readonly adapter: ClonedServerAdapter
+      readonly live: ClonedServerLive
+    }
   | { readonly kind: 'none' } {
   if (!isClonedServerEngine(conn)) return { kind: 'none' }
   const adapter = adapters.find(a => a.engine === conn.engine)
@@ -207,7 +219,8 @@ export function assertPlainPath(path: string, what: string): string {
     posix.isAbsolute(path) &&
     posix.normalize(path) === path &&
     ![',', '"', ':', '\n', '\r', '\u0000'].some(ch => path.includes(ch))
-  if (!plain) throw new Error(`lab fork server: ${what} ${JSON.stringify(path)} is not a plain path`)
+  if (!plain)
+    throw new Error(`lab fork server: ${what} ${JSON.stringify(path)} is not a plain path`)
   return path
 }
 
@@ -283,7 +296,11 @@ const covers = (outer: string, inner: string): boolean => {
  * The clone volume's target: the deepest live mount target or image `VOLUME` (`Config.Volumes`) covering the data
  * directory, else the data directory itself, so an anonymous image volume (`/var/lib/<engine>`) never shadows it.
  */
-function dataMountOf(doc: Record<string, unknown>, mounts: readonly AttachMount[], dataDir: string): string {
+function dataMountOf(
+  doc: Record<string, unknown>,
+  mounts: readonly AttachMount[],
+  dataDir: string,
+): string {
   const volumes = Object.keys(asRecord(asRecord(doc.Config).Volumes))
   let covering: string | null = null
   for (const target of [...mounts.map(m => m.target), ...volumes]) {
@@ -310,8 +327,15 @@ export async function inspectClonedServerSpec<L extends ClonedServerLive, X exte
 ): Promise<ClonedServerSpec<L, X>> {
   const { live, networkName, signal } = input
   const doc = await inspectDoc(exec, live.container, signal)
-  const image = assertSafeLabImageReference(asString(doc.Image), `lab fork ${adapter.engine} server image`)
-  const serverNames = attestedNames(doc, networkName, `${adapter.engine} container ${live.container}`)
+  const image = assertSafeLabImageReference(
+    asString(doc.Image),
+    `lab fork ${adapter.engine} server image`,
+  )
+  const serverNames = attestedNames(
+    doc,
+    networkName,
+    `${adapter.engine} container ${live.container}`,
+  )
   const aliases = new Set(serverNames)
   for (const front of input.fronts(serverNames)) {
     const frontDoc = await inspectDoc(exec, front, signal)
@@ -323,7 +347,10 @@ export async function inspectClonedServerSpec<L extends ClonedServerLive, X exte
   const dataDirectory = assertPlainPath(engine.dataDirectory, 'data directory')
   const socketDirs = engine.socketDirs.map(dir => assertPlainPath(dir, 'socket directory'))
   const owner = (await run(['exec', live.container, 'stat', '-c', '%u:%g', dataDirectory])).trim()
-  const user = assertValidNonRootNumericUser(owner, `lab fork ${adapter.engine} data directory owner`)
+  const user = assertValidNonRootNumericUser(
+    owner,
+    `lab fork ${adapter.engine} data directory owner`,
+  )
   const mounts = mountsOf(doc)
   const base = {
     live,
@@ -590,7 +617,8 @@ export async function startForkIsolation(
   await connectForkBridgePeers(io, { network, peers: input.peers, signal }, ledger)
   for (const [at, { container }] of clones.entries()) {
     const s0 = input.servers[at]
-    if (s0 === undefined) throw new Error(`lab fork server: clone ${container} has no frozen server`)
+    if (s0 === undefined)
+      throw new Error(`lab fork server: clone ${container} has no frozen server`)
     const probe = s0.adapter.readinessProbe(container, s0.spec)
     await waitUntilReady(io, probe, input.readyTimeoutMs, signal)
   }

@@ -55,16 +55,9 @@ import {
   primaryMountsOfArgs,
 } from './lab-fork-pg-route.ts'
 import type { PgForkRunServers, PgServerFronts } from './lab-fork-pg-route.ts'
-import {
-  startForkIngressRelay,
-  startForkPgIsolation,
-  stopForkPgIsolation,
-} from './lab-fork-pg-server.ts'
-import type {
-  ForkPgIsolation,
-  ForkPgLedger,
-  LabForkRelayImage,
-} from './lab-fork-pg-server.ts'
+import { startForkPgIsolation, stopForkPgIsolation } from './lab-fork-pg-server.ts'
+import type { ForkPgIsolation, ForkPgLedger, LabForkRelayImage } from './lab-fork-pg-server.ts'
+import { startForkIngressRelay } from './lab-fork-cloned-server.ts'
 import type { ClonedServerS0 } from './lab-fork-cloned-server.ts'
 import { LabForkRunState, TEARDOWN_SIGNAL, throwAll } from './lab-fork-run-state.ts'
 import { forkDbPairs } from './lab-fork-universe-discovery.ts'
@@ -612,7 +605,9 @@ export class LabForkRouter {
     const failures: unknown[] = []
     await this.#deps.universe.disposeRun(runId).catch((e: unknown) => void failures.push(e))
     if (started !== null)
-      await dropClonedForkServers(this.#io, runId, started.pg).catch((e: unknown) => failures.push(e))
+      await dropClonedForkServers(this.#io, runId, started.pg).catch((e: unknown) =>
+        failures.push(e),
+      )
     throwAll(failures, `lab fork drop of run ${runId} failed`)
   }
 

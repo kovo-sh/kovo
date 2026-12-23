@@ -43,7 +43,10 @@ import type {
   PgLiveConnection,
 } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
-import { freezeServerS0, inspectClonedServerSpec } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
+import {
+  freezeServerS0,
+  inspectClonedServerSpec,
+} from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 
@@ -66,7 +69,6 @@ const freezePgServerS0 = (
     readonly signal: AbortSignal
   },
 ) => freezeServerS0(PG_ADAPTER, io, input)
-
 
 const execFileAsync = promisify(execFile)
 /** An isolated fork on the engine resolver (no run sinkhole). */

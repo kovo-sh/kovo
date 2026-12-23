@@ -50,7 +50,10 @@ import type {
   PgServerS0,
 } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
-import { freezeServerS0, inspectClonedServerSpec } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
+import {
+  freezeServerS0,
+  inspectClonedServerSpec,
+} from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { releaseLabNetworkSubnet } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import {
@@ -83,7 +86,6 @@ const freezePgServerS0 = (
     readonly signal: AbortSignal
   },
 ) => freezeServerS0(PG_ADAPTER, io, input)
-
 
 /** An isolated fork on the engine resolver (no run sinkhole: an attached stack). */
 const ENGINE = { kind: 'engine_internal' } as const
@@ -998,8 +1000,14 @@ test('attestPgForkPeers never exempts a host db-tap no clone wholly covers, even
     labels: { 'dev.kovo.lab': '1', 'dev.kovo.run': 'run-iso', 'dev.kovo.role': 'db-tap' },
   })
   const attest = (peers: readonly PgForkEngineHost[]) => {
-    const engine = pgForkEngine({ network: LIVE_NET, servers: [{ container: LIVE.container, aliases: [] }], peers })
-    const exec = { run: async (argv: readonly string[]) => engine.answer(argv) ?? assert.fail(argv.join(' ')) }
+    const engine = pgForkEngine({
+      network: LIVE_NET,
+      servers: [{ container: LIVE.container, aliases: [] }],
+      peers,
+    })
+    const exec = {
+      run: async (argv: readonly string[]) => engine.answer(argv) ?? assert.fail(argv.join(' ')),
+    }
     const input = { runId: 'run-iso', networkName: LIVE_NET, primary: PRIMARY, servers: [s0] }
     return attestPgForkPeers(exec, { ...input, signal: signal() })
   }
@@ -1015,8 +1023,12 @@ test('attestPgForkPeers never exempts a host db-tap no clone wholly covers, even
   })
   // A tap fronting a server no adapter froze (mixed stack): unreachable, alias-free or not.
   for (const aliases of [[], ['mysql']])
-    assert.deepEqual(await attest([tap('kovo-lab-dbtap-0022', aliases)]), {
-      bridgeable: [],
-      unreachable: ['kovo-lab-dbtap-0022'],
-    }, JSON.stringify(aliases))
+    assert.deepEqual(
+      await attest([tap('kovo-lab-dbtap-0022', aliases)]),
+      {
+        bridgeable: [],
+        unreachable: ['kovo-lab-dbtap-0022'],
+      },
+      JSON.stringify(aliases),
+    )
 })

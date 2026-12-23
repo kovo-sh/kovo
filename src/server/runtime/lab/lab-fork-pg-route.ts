@@ -79,7 +79,9 @@ export async function freezeClonedForkServers(
     const group = servers.get(conn.container)
     if (group === undefined) servers.set(conn.container, { adapter, identities: [identity] })
     else if (group.adapter !== adapter)
-      throw new Error(`lab fork: ${conn.container} answers as ${group.adapter.engine} and ${adapter.engine}`)
+      throw new Error(
+        `lab fork: ${conn.container} answers as ${group.adapter.engine} and ${adapter.engine}`,
+      )
     else group.identities.push(identity)
   }
   const frozen: ClonedServerS0[] = []
@@ -110,7 +112,11 @@ export async function dropClonedForkServers(
   if (servers.kind === 'frozen') await dropAll(io, runId, servers.servers)
 }
 
-async function dropAll(io: ForkIo, runId: string, frozen: readonly ClonedServerS0[]): Promise<void> {
+async function dropAll(
+  io: ForkIo,
+  runId: string,
+  frozen: readonly ClonedServerS0[],
+): Promise<void> {
   const settled = await Promise.allSettled(frozen.map(s0 => dropServerS0(io, runId, s0)))
   const failures = settled.flatMap(s => (s.status === 'rejected' ? [s.reason as unknown] : []))
   if (failures.length === 1) throw failures[0]
