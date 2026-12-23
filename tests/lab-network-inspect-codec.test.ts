@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { attestPgForkPeers } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
 import { parseNetworkInspectContainers } from '../src/server/runtime/lab/lab-network-inspect.ts'
-import { attestLabNetworkPeer } from '../src/server/runtime/lab/lab-proxy-egress-sink.ts'
+import { createLabNetworkPeerAttestor } from '../src/server/runtime/lab/lab-proxy-egress-sink.ts'
 
 const RUN_ID = 'run-codec-a'
 const NETWORK = 'app-a_default'
@@ -177,8 +177,11 @@ describe('lab sensors over both engines', () => {
 
     it(`${engine}: egress sink attributes the run's own peer and rejects the unlabelled sibling`, async () => {
       const docker = engineCli(engine, containersJson(engine, HOSTS))
-      const attest = (peerIp: string) =>
-        attestLabNetworkPeer(docker, { runId: RUN_ID, networks: [NETWORK], peerIp })
+      const attestor = createLabNetworkPeerAttestor(docker, {
+        runId: RUN_ID,
+        networks: { kind: 'fixed', networks: [NETWORK] },
+      })
+      const attest = (peerIp: string) => attestor.attest(peerIp)
       assert.deepEqual(await attest(RELAY.ip), {
         kind: 'attested',
         containerId: RELAY.id,
@@ -207,11 +210,10 @@ describe('lab sensors over both engines', () => {
       ),
       /interfaces is not an object/,
     )
-    const rejected = await attestLabNetworkPeer(docker, {
+    const rejected = await createLabNetworkPeerAttestor(docker, {
       runId: RUN_ID,
-      networks: [NETWORK],
-      peerIp: RELAY.ip,
-    })
+      networks: { kind: 'fixed', networks: [NETWORK] },
+    }).attest(RELAY.ip)
     assert.equal(rejected.kind === 'rejected' && rejected.reason, 'attestation_failed')
   })
 })

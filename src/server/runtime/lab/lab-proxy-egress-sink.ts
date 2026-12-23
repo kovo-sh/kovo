@@ -94,63 +94,165 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Resolve `peerIp` to exactly one container across `networks` (every network the sensor's listener is reachable on) and
- * require this run's host-stamped lab labels; the egress sink, the `kovo-db-tap` and the `kovo-net-sinkhole` host
- * streams all attribute their peers through this one check. An IP held on two networks, or by two containers, fails
- * closed as `peer_unattributed`.
+ * Where a sensor's peers can reach it: a fixed set of lab networks (the `kovo-db-tap` / `kovo-net-sinkhole` bridge), or
+ * every network the trusted proxy container is attached to right now (the egress sink: the run's live network plus each
+ * fork bridge a fork dual-homed it onto, `lab-fork-pg-bridge.ts`).
  */
-export async function attestLabNetworkPeer(
-  docker: DockerRunner,
-  input: { runId: string; networks: readonly string[]; peerIp: string },
-): Promise<LabNetworkPeerAttestation> {
-  const fail = (reason: LabEgressRejectReason, detail: string): LabNetworkPeerAttestation => ({
-    kind: 'rejected',
-    reason,
-    detail,
-  })
-  if (input.networks.length === 0) return fail('attestation_failed', 'no lab network to attest on')
-  let labels: unknown
-  let match: { id: string; name: string }
-  try {
-    const hits: { network: string; id: string; name: string }[] = []
-    for (const network of input.networks) {
-      const raw = await docker(
-        ['network', 'inspect', '--format', '{{json .Containers}}', network],
-        AbortSignal.timeout(LAB_EGRESS_ATTEST_TIMEOUT_MS),
-      )
-      const members = parseNetworkInspectContainers(raw)
-      if (members.kind === 'malformed')
-        return fail('attestation_failed', `network ${network}: ${members.detail}`)
-      for (const m of members.members)
-        if (m.ips.includes(input.peerIp)) hits.push({ network, id: m.id, name: m.name })
+export type LabPeerNetworks =
+  | { readonly kind: 'fixed'; readonly networks: readonly string[] }
+  | { readonly kind: 'proxy_attached'; readonly proxyContainer: string }
+
+/** One network member holding a peer IP. */
+interface PeerHolder {
+  readonly network: string
+  readonly id: string
+  readonly name: string
+}
+
+/** One host read of the peer map: every member IP across the sensor's networks, stamped with when the read began. */
+type PeerMapSnapshot =
+  | {
+      readonly kind: 'mapped'
+      readonly startedNs: bigint
+      readonly networks: readonly string[]
+      readonly holders: ReadonlyMap<string, readonly PeerHolder[]>
     }
+  | { readonly kind: 'failed'; readonly startedNs: bigint; readonly detail: string }
+
+/**
+ * Resolves a kernel-observed peer IP to exactly one container of this run; the egress sink, the `kovo-db-tap` and the
+ * `kovo-net-sinkhole` host streams all attribute their peers through it. An IP held on two networks, or by two
+ * containers, fails closed as `peer_unattributed`; a container without this run's host-stamped lab labels is
+ * `peer_foreign_run`.
+ */
+export interface LabNetworkPeerAttestor {
+  attest(peerIp: string): Promise<LabNetworkPeerAttestation>
+  /** Drop the cached peer map and labels (the owning sensor's run-scoped teardown). */
+  clear(): void
+}
+
+const nowNs = (): bigint => process.hrtime.bigint()
+const ATTEST_WINDOW_NS = BigInt(LAB_EGRESS_ATTEST_TIMEOUT_MS) * 1_000_000n
+
+/**
+ * One sensor's peer attestor. Every UDP datagram / TCP stream used to cost two `docker` CLI spawns (`network inspect`
+ * + label `inspect`); now:
+ *
+ *   - Peer map: single-flight (at most one read in flight; concurrent peers share it) and reused for a peer observed at
+ *     most {@link LAB_EGRESS_ATTEST_TIMEOUT_MS} after the read began, the same staleness a fresh read already carries
+ *     (a fresh read answers up to that liveness bound after the observation). A peer IP the reused map does not hold
+ *     exactly once forces a read begun after the observation (a just-started container), never a stale refusal.
+ *   - Labels: cached per container id; Docker container ids are never reused and labels are immutable after create.
+ *
+ * Docker failures are never cached: their joiners fail closed (`attestation_failed`), the next peer reads afresh.
+ */
+export function createLabNetworkPeerAttestor(
+  docker: DockerRunner,
+  input: { readonly runId: string; readonly networks: LabPeerNetworks },
+): LabNetworkPeerAttestor {
+  let latest: Extract<PeerMapSnapshot, { kind: 'mapped' }> | null = null
+  let inflight: { readonly startedNs: bigint; readonly read: Promise<PeerMapSnapshot> } | null =
+    null
+  const labels = new Map<string, Promise<unknown>>()
+
+  const readPeerMap = async (startedNs: bigint): Promise<PeerMapSnapshot> => {
+    const failed = (detail: string): PeerMapSnapshot => ({ kind: 'failed', startedNs, detail })
+    try {
+      const reach =
+        input.networks.kind === 'fixed'
+          ? ({ kind: 'resolved', networks: [...input.networks.networks] } as const)
+          : await labProxyNetworks(docker, input.networks.proxyContainer)
+      if (reach.kind === 'failed') return failed(reach.detail)
+      if (reach.networks.length === 0) return failed('no lab network to attest on')
+      const holders = new Map<string, PeerHolder[]>()
+      for (const network of reach.networks) {
+        const raw = await docker(
+          ['network', 'inspect', '--format', '{{json .Containers}}', network],
+          AbortSignal.timeout(LAB_EGRESS_ATTEST_TIMEOUT_MS),
+        )
+        const members = parseNetworkInspectContainers(raw)
+        if (members.kind === 'malformed') return failed(`network ${network}: ${members.detail}`)
+        for (const m of members.members)
+          for (const ip of m.ips) holders.set(ip, [...(holders.get(ip) ?? []), { network, ...m }])
+      }
+      return { kind: 'mapped', startedNs, networks: reach.networks, holders }
+    } catch (err) {
+      return failed(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  /** A peer-map read that began at or after `notBeforeNs` (cached, joined in flight, or started now). */
+  const peerMapSince = async (notBeforeNs: bigint): Promise<PeerMapSnapshot> => {
+    for (;;) {
+      if (latest !== null && latest.startedNs >= notBeforeNs) return latest
+      if (inflight !== null) {
+        if (inflight.startedNs >= notBeforeNs) return inflight.read
+        await inflight.read
+        continue
+      }
+      const startedNs = nowNs()
+      const read = readPeerMap(startedNs).then(snapshot => {
+        inflight = null
+        if (snapshot.kind === 'mapped') latest = snapshot
+        return snapshot
+      })
+      inflight = { startedNs, read }
+      return read
+    }
+  }
+
+  const labelsOf = (containerId: string): Promise<unknown> => {
+    const cached = labels.get(containerId)
+    if (cached !== undefined) return cached
+    const read = docker(
+      ['inspect', '--format', '{{json .Config.Labels}}', containerId],
+      AbortSignal.timeout(LAB_EGRESS_ATTEST_TIMEOUT_MS),
+    ).then(raw => JSON.parse(raw.trim() || 'null') as unknown)
+    labels.set(containerId, read)
+    read.catch(() => labels.delete(containerId))
+    return read
+  }
+
+  const attest = async (peerIp: string): Promise<LabNetworkPeerAttestation> => {
+    const fail = (reason: LabEgressRejectReason, detail: string): LabNetworkPeerAttestation => ({
+      kind: 'rejected',
+      reason,
+      detail,
+    })
+    const observedNs = nowNs()
+    let map = await peerMapSince(observedNs - ATTEST_WINDOW_NS)
+    const holdersOf = (m: PeerMapSnapshot) => (m.kind === 'mapped' ? (m.holders.get(peerIp) ?? []) : [])
+    if (map.kind === 'mapped' && holdersOf(map).length !== 1 && map.startedNs < observedNs)
+      map = await peerMapSince(observedNs)
+    if (map.kind === 'failed') return fail('attestation_failed', map.detail)
+    const hits = holdersOf(map)
     const [hit] = hits
     if (hits.length !== 1 || !hit) {
       return fail(
         'peer_unattributed',
-        `${hits.length} containers on ${input.networks.join(', ')} hold ${input.peerIp}`,
+        `${hits.length} containers on ${map.networks.join(', ')} hold ${peerIp}`,
       )
     }
-    match = { id: hit.id, name: hit.name }
-    const labelRaw = await docker(
-      ['inspect', '--format', '{{json .Config.Labels}}', match.id],
-      AbortSignal.timeout(LAB_EGRESS_ATTEST_TIMEOUT_MS),
-    )
-    labels = JSON.parse(labelRaw.trim() || 'null')
-  } catch (err) {
-    return fail('attestation_failed', err instanceof Error ? err.message : String(err))
+    let found: unknown
+    try {
+      found = await labelsOf(hit.id)
+    } catch (err) {
+      return fail('attestation_failed', err instanceof Error ? err.message : String(err))
+    }
+    if (!isRecord(found) || found[LAB_LABELS.lab] !== '1' || found[LAB_LABELS.run] !== input.runId) {
+      const owner = isRecord(found) ? String(found[LAB_LABELS.run] ?? '<unlabelled>') : '<no labels>'
+      return fail('peer_foreign_run', `container ${hit.name || hit.id} belongs to run ${owner}`)
+    }
+    return { kind: 'attested', containerId: hit.id, containerName: hit.name }
   }
-  if (
-    !isRecord(labels) ||
-    labels[LAB_LABELS.lab] !== '1' ||
-    labels[LAB_LABELS.run] !== input.runId
-  ) {
-    const owner = isRecord(labels)
-      ? String(labels[LAB_LABELS.run] ?? '<unlabelled>')
-      : '<no labels>'
-    return fail('peer_foreign_run', `container ${match.name || match.id} belongs to run ${owner}`)
+
+  return {
+    attest,
+    clear: () => {
+      latest = null
+      labels.clear()
+    },
   }
-  return { kind: 'attested', containerId: match.id, containerName: match.name }
 }
 
 /** Peer IP from the proxy's `CONNECT` authority (`a.b.c.d:port` or `[v6]:port`); `null` when not an IP literal. */
@@ -200,9 +302,8 @@ class RequestLinePreambleInjector extends Transform {
 }
 
 /**
- * Every network the trusted proxy container is attached to right now (`docker inspect`): the run's live network plus
- * each fork bridge a fork dual-homed it onto (`lab-fork-pg-bridge.ts`). A peer can reach `kovo-egress` only on one of
- * them, so attribution spans exactly these.
+ * Every network the trusted proxy container is attached to (`docker inspect`): a peer can reach `kovo-egress` only on
+ * one of them, so attribution spans exactly these.
  */
 async function labProxyNetworks(
   docker: DockerRunner,
@@ -237,6 +338,11 @@ async function startLabProxyEgressSink(input: {
 }): Promise<LabProxyEgressSink> {
   const scope = new RunScope()
   const upstreams = new Set<Socket>()
+  const attestor = createLabNetworkPeerAttestor(input.docker, {
+    runId: input.runId,
+    networks: { kind: 'proxy_attached', proxyContainer: input.proxyContainer },
+  })
+  scope.defer(() => attestor.clear())
   const malformed = (socket: Duplex, detail: string) => {
     input.onEvent({ kind: 'rejected', peerIp: null, reason: 'preamble_malformed', detail })
     socket.destroy()
@@ -246,15 +352,7 @@ async function startLabProxyEgressSink(input: {
     const peerIp = connectPeerIp(req)
     if (peerIp === null)
       return malformed(client, `CONNECT authority ${String(req.url).slice(0, 64)} is not an IP`)
-    const reach = await labProxyNetworks(input.docker, input.proxyContainer)
-    const attestation =
-      reach.kind === 'failed'
-        ? ({ kind: 'rejected', reason: 'attestation_failed', detail: reach.detail } as const)
-        : await attestLabNetworkPeer(input.docker, {
-            runId: input.runId,
-            networks: reach.networks,
-            peerIp,
-          })
+    const attestation = await attestor.attest(peerIp)
     if (attestation.kind === 'rejected') {
       input.onEvent({
         kind: 'rejected',

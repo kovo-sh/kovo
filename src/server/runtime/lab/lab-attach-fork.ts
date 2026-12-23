@@ -217,6 +217,8 @@ export interface LabAttachForkDeps {
   readonly healthTimeoutMs: number
   /** The image of a Postgres fork's one-way ingress relay. */
   readonly relayImage: LabForkRelayImage
+  /** Operator env: the `KOVO_LAB_MAX_*` ceilings every fork's memory / CPU / PIDs limits clamp to. */
+  readonly env: NodeJS.ProcessEnv
 }
 
 const asRecord = (value: unknown): Record<string, unknown> =>
@@ -645,6 +647,7 @@ export class LabAttachForkRouter {
             ? { kind: 'live_published', name: started.network }
             : { kind: 'isolated', name: isolation.network },
         owner: supervisor.ownerExtraLabels(),
+        env: this.#deps.env,
       })
       assertSandboxRuleArgv(argv, 'lab')
       writeAheadAttachFork(supervisor, runId, { kind: 'container', name: containerName })

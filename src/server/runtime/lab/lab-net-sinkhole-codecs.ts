@@ -142,6 +142,8 @@ const TLS_HANDSHAKE_RECORD = 0x16
 const TLS_CLIENT_HELLO = 0x01
 const TLS_EXT_SERVER_NAME = 0x0000
 const TLS_SNI_HOST_NAME = 0x00
+// kovo-cap: physical:RFC8446_RECORD_FRAGMENT — RFC 8446 §5.1 TLSPlaintext.length MUST NOT exceed 2^14 bytes.
+const TLS_MAX_PLAINTEXT_FRAGMENT_BYTES = 2 ** 14
 
 export type TlsClientHelloParse =
   | { readonly kind: 'incomplete' }
@@ -153,7 +155,11 @@ export function opensTlsHandshake(firstByte: number): boolean {
   return firstByte === TLS_HANDSHAKE_RECORD
 }
 
-/** Read the ClientHello (reassembled across handshake records) and its `host_name` server name, if any. */
+/**
+ * Read the ClientHello (reassembled across handshake records) and its `host_name` server name, if any. RFC 8446 §5.1
+ * record rules fail closed: a zero-length handshake fragment (which would let a peer grow the buffer forever without
+ * advancing the hello) or a fragment over 2^14 bytes is `malformed`. The caller bounds how long it waits for the rest.
+ */
 export function parseTlsClientHelloSni(buf: Buffer): TlsClientHelloParse {
   const fragments: Buffer[] = []
   let have = 0
@@ -164,6 +170,9 @@ export function parseTlsClientHelloSni(buf: Buffer): TlsClientHelloParse {
     if (buf[offset] !== TLS_HANDSHAKE_RECORD)
       return { kind: 'malformed', detail: `record type ${buf[offset]}` }
     const len = buf.readUInt16BE(offset + 3)
+    if (len === 0) return { kind: 'malformed', detail: 'zero-length handshake fragment' }
+    if (len > TLS_MAX_PLAINTEXT_FRAGMENT_BYTES)
+      return { kind: 'malformed', detail: `handshake fragment of ${len} bytes` }
     if (buf.length < offset + 5 + len) return { kind: 'incomplete' }
     fragments.push(buf.subarray(offset + 5, offset + 5 + len))
     have += len
@@ -273,6 +282,49 @@ export const SMTP_MAX_COMMAND_LINE_OCTETS = 512
 export interface SmtpCommand {
   readonly verb: string
   readonly argument: string
+}
+
+const SMTP_DATA_TERMINATOR = Buffer.from('\r\n.\r\n', 'latin1')
+
+/** One step of a DATA body: still reading, the body (up to its terminating `CRLF.CRLF`) and the bytes after it, or over the ceiling. */
+export type SmtpDataStep =
+  | { readonly kind: 'more' }
+  | { readonly kind: 'complete'; readonly data: Buffer; readonly rest: Buffer }
+  | { readonly kind: 'overflow'; readonly bytes: number }
+
+/**
+ * RFC 5321 §4.1.1.4 DATA body reader bounded by `maxBytes`: chunks are kept as received (no re-concatenation per chunk)
+ * and the terminator is searched only across the last 4 carried bytes plus the new chunk. The body begins right after
+ * the DATA command's CRLF, which counts toward the terminator, so an empty message (`.CRLF`) completes at once.
+ */
+export class SmtpDataBody {
+  private readonly chunks: Buffer[] = []
+  private bytes = 0
+  /** Trailing bytes of the virtual stream `CRLF + body` (at most 4: a terminator straddling chunks). */
+  private carry: Buffer = Buffer.from('\r\n', 'latin1')
+  private readonly maxBytes: number
+
+  constructor(maxBytes: number) {
+    this.maxBytes = maxBytes
+  }
+
+  push(chunk: Buffer): SmtpDataStep {
+    const window = Buffer.concat([this.carry, chunk])
+    const at = window.indexOf(SMTP_DATA_TERMINATOR)
+    if (at < 0) {
+      if (this.bytes + chunk.length > this.maxBytes)
+        return { kind: 'overflow', bytes: this.bytes + chunk.length }
+      this.chunks.push(chunk)
+      this.bytes += chunk.length
+      this.carry = Buffer.from(window.subarray(Math.max(0, window.length - 4)))
+      return { kind: 'more' }
+    }
+    // The window starts at virtual offset `2 + bytes - carry.length`; the body keeps the terminator's leading CRLF.
+    const end = this.bytes - this.carry.length + at + 2
+    if (end > this.maxBytes) return { kind: 'overflow', bytes: end }
+    const data = Buffer.concat([...this.chunks, chunk]).subarray(0, end)
+    return { kind: 'complete', data, rest: window.subarray(at + SMTP_DATA_TERMINATOR.length) }
+  }
 }
 
 /** Split one CRLF-stripped command line into its verb (case-folded per RFC 5321 §2.4) and argument. */

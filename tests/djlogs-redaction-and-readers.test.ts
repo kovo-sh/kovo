@@ -19,7 +19,7 @@ import { resolveAdminDbConnection } from '../src/server/runtime/lab/lab-db-ancho
 import {
   withLabContainerExitDiagnostics,
   withLabSidecarExitDiagnostics,
-} from '../src/server/runtime/lab/lab-runner-base.ts'
+} from '../src/server/runtime/lab/lab-container-exit-diagnostics.ts'
 import {
   createLogLineStream,
   createTargetLogSanitizer,

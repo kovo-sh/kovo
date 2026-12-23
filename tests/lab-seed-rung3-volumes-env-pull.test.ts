@@ -19,8 +19,10 @@ import {
 import { assertLabNamedVolumesUnshared } from '../src/server/runtime/lab/lab-proxy-compose.ts'
 import {
   provisionLabNamedVolumes,
-  withLabContainerExitDiagnostics,
 } from '../src/server/runtime/lab/lab-runner-base.ts'
+import {
+  withLabContainerExitDiagnostics,
+} from '../src/server/runtime/lab/lab-container-exit-diagnostics.ts'
 import type {
   LaunchLabServiceParams,
   LaunchedLabService,

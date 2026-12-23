@@ -9,7 +9,7 @@
  * stream to the host socket in the run's proxy handshake dir, prefixed by a 9-byte preamble (transport, the
  * kernel-observed peer IPv4 + port, the local port) the peer cannot forge. The host decodes (RFC 1035 DNS, TLS
  * ClientHello SNI, HTTP request head, SMTP command lines; `lab-net-sinkhole-codecs.ts`), answers, attests the peer to
- * one container of this run (`attestLabNetworkPeer`) and seals one {@link NetSinkholeWitness} per observation, before
+ * one container of this run (`createLabNetworkPeerAttestor`: one cached, single-flight peer map per sinkhole) and seals one {@link NetSinkholeWitness} per observation, before
  * any redaction, tagged with the watched run secrets whose exact bytes it carries.
  *
  * Hardening mirrors the lab proxy: non-root `uid:gid`, `--cap-drop ALL`, `no-new-privileges`, `--read-only`,
@@ -25,8 +25,10 @@ import { sealLabSensorEvent } from '../../boundary/transport/canary-broker-egres
 import type { LabSensorWatchedSecretHit } from '../../boundary/transport/canary-broker-egress-capture.ts'
 import { RunScope } from '../../core/fx/run-scope.ts'
 import { listenDisposableStream } from '../disposable-handles.ts'
+import { CAPTURED_WIRE_VAULT_MAX_BYTES } from '../../run-safety-budgets.ts'
 import {
   SMTP_MAX_COMMAND_LINE_OCTETS,
+  SmtpDataBody,
   decodeDnsQuery,
   encodeDnsErrorResponse,
   encodeDnsSinkholeResponse,
@@ -37,8 +39,9 @@ import {
   smtpReplyFor,
 } from './lab-net-sinkhole-codecs.ts'
 import type { DnsSinkholeAnswer } from './lab-net-sinkhole-codecs.ts'
+import { writePaced } from './lab-paced-socket.ts'
 import { labOwnerLabelArgs } from './lab-proxy-container-args.ts'
-import { attestLabNetworkPeer } from './lab-proxy-egress-sink.ts'
+import { createLabNetworkPeerAttestor } from './lab-proxy-egress-sink.ts'
 import type { LabNetworkPeerAttestation } from './lab-proxy-egress-sink.ts'
 import {
   LAB_LABELS,
@@ -180,8 +183,9 @@ interface SinkholeConn {
 /** DNS over the length-framed stream (UDP relays and TCP 53 alike): answer each query, record each witness. */
 function serveDns(conn: SinkholeConn, sinkholeIp: LabBridgeIpv4, initial: Buffer): void {
   let buf = initial
+  let closed = false
   const pump = (): void => {
-    while (buf.length >= 2 && buf.length >= 2 + buf.readUInt16BE(0)) {
+    while (!closed && buf.length >= 2 && buf.length >= 2 + buf.readUInt16BE(0)) {
       const msg = buf.subarray(2, 2 + buf.readUInt16BE(0))
       buf = buf.subarray(2 + msg.length)
       const decoded = decodeDnsQuery(msg)
@@ -207,45 +211,62 @@ function serveDns(conn: SinkholeConn, sinkholeIp: LabBridgeIpv4, initial: Buffer
         })
         reply = encodeDnsErrorResponse(decoded.id, decoded.rcode)
       }
-      if (reply === null) return void conn.socket.destroy()
+      if (reply === null) {
+        closed = true
+        return void conn.socket.destroy()
+      }
       const len = Buffer.alloc(2)
       len.writeUInt16BE(reply.length)
-      conn.socket.write(Buffer.concat([len, reply]))
+      writePaced(conn.socket, Buffer.concat([len, reply]))
     }
   }
   conn.socket.on('data', (chunk: Buffer) => {
+    if (closed) return
     buf = Buffer.concat([buf, chunk])
     pump()
   })
   pump()
 }
 
-/** SMTP (server speaks first): one witness per command line and per DATA body, answered per RFC 5321. */
+/**
+ * SMTP (server speaks first): one witness per command line and per DATA body, answered per RFC 5321. A DATA body is
+ * bounded by the registered {@link CAPTURED_WIRE_VAULT_MAX_BYTES} ceiling (`552`, an explicit `decode_failed` witness,
+ * and the session ends), replies are backpressured ({@link writePaced}), and nothing is buffered once the session ends.
+ */
 function serveSmtp(conn: SinkholeConn, initial: Buffer): void {
   let buf = initial
-  let mode: 'command' | 'data' = 'command'
-  let body: Buffer[] = []
+  let body: SmtpDataBody | null = null
+  let closed = false
+  const close = (reply: string): void => {
+    closed = true
+    buf = Buffer.alloc(0)
+    body = null
+    conn.socket.end(reply)
+  }
   const pump = (): void => {
-    for (;;) {
-      if (mode === 'data') {
-        const joined = Buffer.concat([...body, buf])
-        const end = joined.indexOf('\r\n.\r\n')
-        if (end < 0) {
-          body = [joined]
-          buf = Buffer.alloc(0)
-          return
+    while (!closed) {
+      if (body !== null) {
+        if (buf.length === 0) return
+        const step = body.push(buf)
+        buf = Buffer.alloc(0)
+        if (step.kind === 'more') return
+        if (step.kind === 'overflow') {
+          conn.record({
+            kind: 'decode_failed',
+            detail: `SMTP DATA body over ${CAPTURED_WIRE_VAULT_MAX_BYTES} bytes (${step.bytes} read)`,
+          })
+          return close('552 5.3.4 Message size exceeds fixed maximum message size\r\n')
         }
-        const data = joined.subarray(0, end + 2)
+        const { data, rest } = step
         conn.record({
           kind: 'smtp_data',
           bytes: data.length,
           sha256: createHash('sha256').update(data).digest('hex'),
           text: data.toString('utf8'),
         })
-        buf = joined.subarray(end + 5)
-        body = []
-        mode = 'command'
-        conn.socket.write('250 OK\r\n')
+        buf = rest
+        body = null
+        writePaced(conn.socket, '250 OK\r\n')
         continue
       }
       const lf = buf.indexOf('\r\n')
@@ -255,31 +276,37 @@ function serveSmtp(conn: SinkholeConn, initial: Buffer): void {
           kind: 'decode_failed',
           detail: `SMTP command line over ${SMTP_MAX_COMMAND_LINE_OCTETS} octets`,
         })
-        return void conn.socket.end('500 Line too long\r\n')
+        return close('500 Line too long\r\n')
       }
       const command = parseSmtpCommand(buf.toString('utf8', 0, lf))
       buf = buf.subarray(lf + 2)
       conn.record({ kind: 'smtp_command', ...command })
       const { reply, next } = smtpReplyFor(command)
-      if (next === 'quit') return void conn.socket.end(reply)
-      conn.socket.write(reply)
-      mode = next
+      if (next === 'quit') return close(reply)
+      writePaced(conn.socket, reply)
+      if (next === 'data') body = new SmtpDataBody(CAPTURED_WIRE_VAULT_MAX_BYTES)
     }
   }
-  conn.socket.write('220 kovo-sinkhole ESMTP\r\n')
+  writePaced(conn.socket, '220 kovo-sinkhole ESMTP\r\n')
   conn.socket.on('data', (chunk: Buffer) => {
-    buf = Buffer.concat([buf, chunk])
+    if (closed) return
+    buf = buf.length === 0 ? chunk : Buffer.concat([buf, chunk])
     pump()
   })
   pump()
 }
 
-/** Client-first ports: classify by the first bytes (TLS record, HTTP request head, else raw TCP payload). */
+/**
+ * Client-first ports: classify by the first bytes (TLS record, HTTP request head, else raw TCP payload). Every wait is
+ * bounded by Node's HTTP header ceiling (`http.maxHeaderSize`): an HTTP head, a raw head, and a TLS ClientHello still
+ * incomplete past it are decided at once, and nothing more is buffered after the observation is recorded.
+ */
 function serveClientFirst(conn: SinkholeConn, initial: Buffer): void {
   let buf = initial
   let done = false
   const finish = (event: NetSinkholeEvent, reply: string | null): void => {
     done = true
+    buf = Buffer.alloc(0)
     conn.record(event)
     if (reply === null) conn.socket.destroy()
     else conn.socket.end(reply)
@@ -296,6 +323,11 @@ function serveClientFirst(conn: SinkholeConn, initial: Buffer): void {
       if (hello.kind === 'client_hello') finish({ kind: 'tls_client_hello', sni: hello.sni }, null)
       else if (hello.kind === 'malformed')
         finish({ kind: 'decode_failed', detail: `TLS: ${hello.detail}` }, null)
+      else if (buf.length > maxHeaderSize)
+        finish(
+          { kind: 'decode_failed', detail: `TLS: ClientHello incomplete after ${buf.length} bytes` },
+          null,
+        )
       return
     }
     const head = parseHttpRequestHead(buf, maxHeaderSize)
@@ -308,6 +340,7 @@ function serveClientFirst(conn: SinkholeConn, initial: Buffer): void {
     } else if (head.kind === 'not_http') raw()
   }
   conn.socket.on('data', (chunk: Buffer) => {
+    if (done) return
     buf = Buffer.concat([buf, chunk])
     classify()
   })
@@ -329,6 +362,11 @@ async function startNetSinkholeHost(input: {
   readonly onWitness: (witness: NetSinkholeWitness) => void
 }): Promise<{ close(): Promise<void> }> {
   const scope = new RunScope()
+  const attestor = createLabNetworkPeerAttestor(input.docker, {
+    runId: input.runId,
+    networks: { kind: 'fixed', networks: [input.networkName] },
+  })
+  scope.defer(() => attestor.clear())
   let hostSeq = 0
   const accept = (socket: Socket, preamble: Buffer, rest: Buffer): void => {
     const transport =
@@ -339,11 +377,8 @@ async function startNetSinkholeHost(input: {
     const l7: SinkholeL7 | undefined =
       transport === 'udp' ? 'dns' : SINKHOLE_TCP_PORTS.get(localPort)
     socket.pause()
-    void attestLabNetworkPeer(input.docker, {
-      runId: input.runId,
-      networks: [input.networkName],
-      peerIp,
-    })
+    void attestor
+      .attest(peerIp)
       .then(peer => {
         const record = (raw: NetSinkholeEvent): void => {
           const { event, watchedSecrets } = sealLabSensorEvent(input.runId, raw)

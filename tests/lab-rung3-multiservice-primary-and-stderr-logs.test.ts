@@ -26,9 +26,11 @@ import {
 import { runEngineArgv } from '../src/server/runtime/lab/container-engine-runner.ts'
 import {
   labServiceMemoryRequest,
+} from '../src/server/runtime/lab/lab-runner-base.ts'
+import {
   withLabContainerExitDiagnostics,
   withLabSidecarExitDiagnostics,
-} from '../src/server/runtime/lab/lab-runner-base.ts'
+} from '../src/server/runtime/lab/lab-container-exit-diagnostics.ts'
 import {
   type SeedSynthesizeInput,
   synthesizeSeedRecipe,
@@ -199,7 +201,8 @@ describe('boot diagnostics carry stdout + stderr of the primary and crashed side
     )
     assert.match(err.message, /lab sidecar kovo-lab-gone-1: state unavailable: .*No such object/)
     assert.doesNotMatch(err.message, /kovo-lab-db-1/)
-    assert.deepEqual(logReads, ['kovo-lab-worker-1', 'kovo-lab-gone-1'])
+    // An unreadable container env leaves nothing to sanitize its logs with: they are never read.
+    assert.deepEqual(logReads, ['kovo-lab-worker-1'])
     assert.equal(err.cause, primary)
   })
 
