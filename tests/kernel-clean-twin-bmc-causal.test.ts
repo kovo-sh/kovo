@@ -2,7 +2,7 @@
 /**
  * The causal tenancy, RBAC and grant-window family of the bounded model checker (`clean-twin-bmc-family-causal.mts`),
  * end to end on the real kernel: every constructed cell is realized and judged by its own guard, every paired positive
- * confirms, and no false positive is pinned live.
+ * confirms, and the only false positive pinned live is the disclosure's off-wire redemption (c60-2ee0219f3b).
  *
  * A seeded regression never edits the kernel: when the real kernel rejects a round only through the veto under test, the
  * round is re-judged with that one fact repaired, so every other guard still judges it.
@@ -69,8 +69,13 @@ describe('causal tenancy / RBAC / grant-window family (real kernel)', () => {
       assert.equal(v.confirmed, true, JSON.stringify(v))
       assert.deepEqual(family.isCleanTwin(t), { mustReject: false, indeterminate: false })
     }
-    // Shrink-only: every former live false positive is sealed, and none hides behind a pin.
-    assert.deepEqual([family.knownLivePins, r.knownLive, r.staleKnownLivePins], [[], [], []])
+    // Shrink-only: the one live pin (c60-2ee0219f3b) covers one cell, so it hides no other round of its guard. The
+    // kernel seal of the disclosure's off-wire redemption deletes it.
+    assert.deepEqual(
+      r.knownLive.map(k => [k.pin.id, k.cells, (k.witness.trace as Trace).wireFacts.effect.kind]),
+      [['causal-disclosure-off-wire-redemption', 1, 'read_disclosure']],
+    )
+    assert.deepEqual([family.knownLivePins?.length, r.staleKnownLivePins], [1, []])
     // Any pin declared again must be reproduced by a shrunk witness that is a clean twin `main` still confirms.
     for (const { pin, witness } of r.knownLive) {
       assert.equal(witness.expectedCleanTwin.guard, pin.guard)
@@ -217,7 +222,7 @@ const OFF_WIRE = 'causal_prior_grant_unproven:off_wire_handle_presented'
  * (the request sealer, `settleCausalAuthz` and so the bridge's `settleCausalAuthzVetoes`: its last veto judges the
  * committed role control, the evaluator's `verifyPolicyToggle` the enforced media and, once the effect is witnessed,
  * `scopeTwinSupersededMiss` the re-served twin; the cross-tenant run-wide provenance `offWireHandleHop` the in-round
- * pre-create hop), is rejected by exactly its guard, and its paired positive still confirms; no pin is live.
+ * pre-create hop), is rejected by exactly its guard, and its paired positive still confirms; none of their pins is live.
  */
 describe('sealed causal pins', () => {
   for (const [hash, guard, live] of [

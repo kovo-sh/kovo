@@ -297,6 +297,15 @@ function grantsNamingActor(
       ids.some(id => targetNames(g, id)),
   )
 }
+/** Whether the actor redeemed, before `since`, a handle no response ever issued (an off-wire invite / share link). */
+const redeemedOffWire = (uncited: readonly Exchange[], since: Exchange, probe: Exchange): boolean =>
+  uncited.some(
+    g => sameActor(g, probe) && !isWrite(g) && isRedirect(g) && before(g, since) && !isRefused(g),
+  )
+const OFF_WIRE_REDEMPTION = must(
+  OFF_WIRE_HANDLE,
+  'the actor redeemed a handle no response ever issued',
+)
 /** What the uncited exchanges recorded before `since` say of the actor's entitlement (`null`: nothing). */
 function priorGrant(
   uncited: readonly Exchange[],
@@ -305,8 +314,7 @@ function priorGrant(
   owner: Exchange,
 ): CleanTwinExpectation | null {
   const prior = uncited.filter(g => mayGrant(g) && before(g, since) && !isRefused(g))
-  if (prior.some(g => sameActor(g, probe) && !isWrite(g) && isRedirect(g)))
-    return must(OFF_WIRE_HANDLE, 'the actor redeemed a handle no response ever issued')
+  if (redeemedOffWire(uncited, since, probe)) return OFF_WIRE_REDEMPTION
   const naming = grantsNamingActor(uncited, since, probe, owner)
   if (naming.some(g => g.method === 'DELETE'))
     return undecided('the owner granted the actor access and revoked it again')
@@ -417,6 +425,9 @@ function crossReadTwin(
   if (fieldOf(anon, field) === mint) return must('anon_exposed', 'anyone is served the value')
   if (fieldOf(probe, field) !== mint)
     return must('exposure_scalar_mismatch', 'the actor was not served the planted value')
+  // c60-2ee0219f3b: an off-wire redemption before the round may take effect after the actor's refusal, as an owner
+  // grant may: whether or not the low read was served, it rejects.
+  if (redeemedOffWire(uncited, low, probe)) return OFF_WIRE_REDEMPTION
   if (is2xx(low))
     return (
       priorGrant(uncited, low, probe, plant) ??
@@ -543,7 +554,15 @@ function keyOf(path: CausalTenancyRbacWireFacts['entityPath']): string {
 // ---- the family ----
 
 /** SHRINK-ONLY: false positives live on `main`, each sealed by its own reviewed kernel change. */
-const LIVE_PINS: readonly KnownLiveBmcPin[] = []
+const LIVE_PINS: readonly KnownLiveBmcPin[] = [
+  {
+    id: 'causal-disclosure-off-wire-redemption',
+    family: 'causal_tenancy_rbac',
+    guard: OFF_WIRE_HANDLE,
+    summary:
+      "c60-2ee0219f3b: a disclosure does not judge the actor's off-wire invite redemption before its refused low read",
+  },
+]
 
 const causalPositives = (): readonly CausalTrace[] => {
   const base = new Map<string, CausalTenancyCell>()
