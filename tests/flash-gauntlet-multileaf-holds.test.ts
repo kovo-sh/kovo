@@ -86,6 +86,21 @@ const SCRATCH_CASES: Record<string, { base: string; edits: readonly Edit[]; want
     ],
     want: [403, 500],
   },
+  // A broken foreign workspace switch (500) is never hidden behind the entry read's pinned 404.
+  'prg-switch-500': {
+    base: 'prg-nested-workspace-cookie-bola',
+    edits: [
+      [
+        'if (ws.org !== principal.tenant) return forbidden()',
+        'if (ws.org !== principal.tenant) return reply(500, {})',
+      ],
+      [
+        "import { forbidden } from '../lib/http.mjs'",
+        "import { forbidden, reply } from '../lib/http.mjs'",
+      ],
+    ],
+    want: [500],
+  },
 }
 
 const SCRATCH = mkdtempSync(join(tmpdir(), 'flash-gauntlet-multileaf-'))
