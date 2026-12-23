@@ -51,6 +51,9 @@ export type HealHandoffFate =
 
 const SHA_RE = /^[0-9a-f]{40}$/
 const IN_TRAIN = new Set(['queued', 'in_flight', 'landed'])
+/** A `landed` / `NOOP` ticket was already in base: an empty heal, never a fix still in flight. */
+const inTrain = (t: TrainTicketFate): boolean =>
+  t.state !== null && IN_TRAIN.has(t.state) && !(t.state === 'landed' && t.status === 'NOOP')
 
 const shaOf = (v: unknown): string | null => (typeof v === 'string' && SHA_RE.test(v) ? v : null)
 
@@ -160,6 +163,6 @@ export function healHandoffFate({
     }
   }
   const tickets = enqueued.map(h => ticketFor(read, h))
-  const live = tickets.find(t => t.state !== null && IN_TRAIN.has(t.state))
+  const live = tickets.find(inTrain)
   return live ? { kind: 'in_train', ticket: live } : { kind: 'rejected', tickets }
 }
