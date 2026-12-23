@@ -124,6 +124,47 @@ describe('probeMountSpecs (live-observed mount-prefix spec probing)', () => {
     assert.equal(h.sent.length, before)
   })
 
+  it('follows an empty mounted OpenAPI stub to its swagger-config and folds the urls[].url spec', async t => {
+    const stub = JSON.stringify({ openapi: '3.0.1', info: { title: 'app-a', version: '1' }, paths: {} })
+    const h = harness(['/app-ctx/api/v1/auth/login'], {
+      '/app-ctx/v3/api-docs': stub,
+      '/app-ctx/v3/api-docs/swagger-config': JSON.stringify({
+        configUrl: '/app-ctx/v3/api-docs/swagger-config',
+        urls: [{ url: '/app-ctx/v3/api-docs/public', name: 'public' }],
+      }),
+      '/app-ctx/v3/api-docs/public': SPEC,
+    })
+    t.after(() => rmSync(h.plane, { recursive: true, force: true }))
+    await h.ledger.probeMountSpecs(h.port, h.plane)
+    const stubAt = h.sent.indexOf('/app-ctx/v3/api-docs')
+    assert.deepEqual(h.sent.slice(stubAt), [
+      '/app-ctx/v3/api-docs',
+      '/app-ctx/v3/api-docs/swagger-config',
+      '/app-ctx/v3/api-docs/public',
+    ])
+    const rows = rowsOf(h.plane)
+    assert.deepEqual(rows.map(r => `${r.method} ${r.pathTemplate}`).sort(), [
+      'GET /app-ctx/api/v1/items/:id',
+      'POST /app-ctx/api/v1/items',
+    ])
+    assert.equal(rows[0]!.sourceFile, `${TARGET}/app-ctx/v3/api-docs/public`)
+    assert.equal(h.counters.get('route_ledger.served_spec_documents'), 1)
+  })
+
+  it('sends zero swagger-config probes on a 404, an HTML body or a non-empty spec', async t => {
+    for (const served of [
+      {},
+      { '/app-ctx/v3/api-docs': '<html>docs</html>' },
+      { '/app-ctx/v3/api-docs': SPEC },
+    ]) {
+      const h = harness(['/app-ctx/api/v1/auth/login'], served)
+      t.after(() => rmSync(h.plane, { recursive: true, force: true }))
+      await h.ledger.probeMountSpecs(h.port, h.plane)
+      assert.ok(h.sent.includes('/app-ctx/v3/api-docs'))
+      assert.ok(!h.sent.some(p => p.endsWith('/swagger-config')), `${h.sent}`)
+    }
+  })
+
   it('probes an attested auth pathname directory and each ancestor exactly once across rounds', async t => {
     const h = harness(['/app-ctx/api/v1/auth/login'], {})
     t.after(() => rmSync(h.plane, { recursive: true, force: true }))

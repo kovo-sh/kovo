@@ -28,7 +28,10 @@ import {
   API_CATALOG_WELL_KNOWN_PATH,
   apiCatalogTargets,
   serviceDescTargets,
+  swaggerConfigLocation,
+  swaggerConfigTargets,
 } from '../../core/http/link-relations.ts'
+import { isOpenApiDocument } from '../../core/http/openapi-document.ts'
 import { DECLARED_SPEC_MAX_FILE_BYTES } from '../../core/budgets/run-safety-budgets-repo-topology.ts'
 import {
   expandMountPrefixAncestors,
@@ -38,6 +41,7 @@ import { resolvePrepassRequestCeiling } from '../../run-safety-budgets.ts'
 import { extractRuntimeSpecRoutesDelta } from './code-routes.ts'
 import { persistRuntimeSpecSurface } from './index.ts'
 import { mapOriginsWithConcurrency } from './phase0-concurrency.ts'
+import { parseJsonOrYaml } from './phase0/surface-parsers.ts'
 import { resolvePhase0RequestTimeoutMs } from './phase0-timeout.ts'
 import type { SurfaceDelta } from '../spi.ts'
 import type { Phase0ProbeLedger, Phase0ProbeStopReason } from './phase0/root-probe.ts'
@@ -217,24 +221,64 @@ export type MountedSpecWalkOutcome<Hit, Stop> =
 
 /**
  * Link depth followed from a plan location: the RFC 9727 chain is API catalog (depth 0) -> API `item` (depth 1) ->
- * its `Link: rel="service-desc"` description (depth 2). Structural depth of that chain, not a count over items; every
- * hop is also metered by the caller's `fetch` adapter (request budget / deadline `stop`).
+ * its `Link: rel="service-desc"` description (depth 2), as is an empty OpenAPI stub (depth 0) -> its Swagger UI
+ * `swagger-config` (depth 1) -> the `urls[].url` description (depth 2). Structural depth of those chains, not a count
+ * over items; every hop is also metered by the caller's `fetch` adapter (request budget / deadline `stop`).
  */
 const MAX_SPEC_DISCOVERY_HOP_DEPTH = 2
 
 type FetchedBody = { readonly path: string; readonly text: string; readonly linkHeader: string }
 
-/** Same-origin locations a fetched body links: its `Link` service descriptions, plus a catalog body's linkset. */
-function linkedPaths(origin: string, fetched: FetchedBody, catalog: boolean): string[] {
+/**
+ * How a fetched location's body names further locations: a spec location (its `Link` service descriptions, plus the
+ * Swagger UI configuration an empty OpenAPI stub defers to), an RFC 9727 API catalog (its RFC 9264 linkset), or a
+ * Swagger UI configuration (its JSON `url` / `urls[].url` / `configUrl`).
+ */
+type LinkedBodyKind = 'spec' | 'api_catalog' | 'swagger_config'
+
+interface WalkLocation {
+  readonly path: string
+  readonly kind: LinkedBodyKind
+}
+
+/** A structural OpenAPI / Swagger document declaring zero `paths`: a stub whose operations live elsewhere. */
+function isEmptyOpenApiStub(text: string): boolean {
+  const doc = parseJsonOrYaml(text)
+  return isOpenApiDocument(doc) && Object.keys(doc['paths'] as object).length === 0
+}
+
+/** Same-origin locations a fetched body links, first-seen per path, each tagged with how its own body is read. */
+function linkedPaths(origin: string, fetched: FetchedBody, kind: LinkedBodyKind): WalkLocation[] {
   const base = new URL(fetched.path, origin)
-  const header = serviceDescTargets(fetched.linkHeader, base)
-  return catalog ? [...new Set([...header, ...apiCatalogTargets(fetched.text, base)])] : header
+  const out = new Map<string, LinkedBodyKind>()
+  const add = (paths: readonly string[], as: LinkedBodyKind): void => {
+    for (const path of paths) if (!out.has(path)) out.set(path, as)
+  }
+  add(serviceDescTargets(fetched.linkHeader, base), 'spec')
+  switch (kind) {
+    case 'spec':
+      if (isEmptyOpenApiStub(fetched.text)) add([swaggerConfigLocation(base)], 'swagger_config')
+      break
+    case 'api_catalog':
+      add(apiCatalogTargets(fetched.text, base), 'spec')
+      break
+    case 'swagger_config': {
+      const config = swaggerConfigTargets(fetched.text, base)
+      add(config.specs, 'spec')
+      add(config.configs, 'swagger_config')
+      break
+    }
+    default:
+      return assertNever(kind)
+  }
+  return [...out].map(([path, as]) => ({ path, kind: as }))
 }
 
 /**
  * The ONE mounted spec-probe walk (Phase-0 `probeOrigin` and the swarm's live-observed mount probe): each direct spec
  * location in plan order, then each API catalog location, every body projected first and then followed breadth-first
- * through the same-origin locations it links (`Link: rel="service-desc"`, a catalog's RFC 9264 linkset), down to
+ * through the same-origin locations it links (`Link: rel="service-desc"`, a catalog's RFC 9264 linkset, an empty
+ * OpenAPI stub's `<pathname>/swagger-config` and that configuration's JSON `url` / `urls[].url` / `configUrl`), down to
  * `MAX_SPEC_DISCOVERY_HOP_DEPTH`. Every location is fetched at most once (the `probed` visited set ends link cycles).
  * The first non-null projection wins; a fetch `stop` ends the walk at once. The caller's `fetch` adapter owns egress,
  * ceilings and the complete-body check (a clipped body is a `skip`, never projected or followed).
@@ -246,9 +290,9 @@ export async function walkMountedSpecPlan<Hit, Stop>(
   project: (path: string, body: string) => Hit | null,
 ): Promise<MountedSpecWalkOutcome<Hit, Stop>> {
   const probed = new Set<string>()
-  const seeds = [
-    ...plan.directPaths.map(path => ({ path, catalog: false })),
-    ...plan.linksetPaths.map(path => ({ path, catalog: true })),
+  const seeds: WalkLocation[] = [
+    ...plan.directPaths.map(path => ({ path, kind: 'spec' as const })),
+    ...plan.linksetPaths.map(path => ({ path, kind: 'api_catalog' as const })),
   ]
   for (const seed of seeds) {
     if (probed.has(seed.path)) continue
@@ -258,24 +302,19 @@ export async function walkMountedSpecPlan<Hit, Stop>(
     if (fetched.kind === 'skip') continue
     const self = project(seed.path, fetched.text)
     if (self !== null) return { kind: 'found', hit: self }
-    let frontier = [
-      {
-        path: seed.path,
-        links: linkedPaths(origin, { ...fetched, path: seed.path }, seed.catalog),
-      },
-    ]
+    let frontier = [linkedPaths(origin, { ...fetched, path: seed.path }, seed.kind)]
     for (let depth = 1; depth <= MAX_SPEC_DISCOVERY_HOP_DEPTH && frontier.length > 0; depth += 1) {
-      const next: typeof frontier = []
-      for (const parent of frontier) {
-        for (const link of parent.links) {
-          if (probed.has(link)) continue
-          probed.add(link)
-          const hop = await fetch(link)
+      const next: WalkLocation[][] = []
+      for (const links of frontier) {
+        for (const link of links) {
+          if (probed.has(link.path)) continue
+          probed.add(link.path)
+          const hop = await fetch(link.path)
           if (hop.kind === 'stop') return { kind: 'stopped', reason: hop.reason }
           if (hop.kind === 'skip') continue
-          const found = project(link, hop.text)
+          const found = project(link.path, hop.text)
           if (found !== null) return { kind: 'found', hit: found }
-          next.push({ path: link, links: linkedPaths(origin, { ...hop, path: link }, false) })
+          next.push(linkedPaths(origin, { ...hop, path: link.path }, link.kind))
         }
       }
       frontier = next
