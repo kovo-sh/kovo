@@ -10,7 +10,7 @@
  *     A replayed tape that runs dry yields `0` (the shrink target), and every value is clamped to its draw bound.
  *   - Concurrent batches run under a {@link DeterministicScheduler}: exactly one task runs between yield points, the
  *     next one is chosen by a recorded schedule pick (never wall-clock luck), and tasks blocked on a real promise are
- *     woken by the microtask queue alone.
+ *     woken by the microtask queue alone. Virtual timers fire from the same picks once no task can run.
  *   - A failure carries an explicit {@link FailureOrigin} id. The first failing trace is re-run once on a fresh world
  *     (confirmation replay; a pass or an identity flip is a {@link FlakyFailure}), then shrunk shortlex-canonically
  *     while preserving that id; distinct secondary ids met while shrinking are harvested (max 4).
@@ -132,20 +132,126 @@ class Tape {
 
 /** Await to hand control back to the scheduler (one yield point). */
 export type YieldPoint = () => Promise<void>
-export type SimTask = (yieldPoint: YieldPoint) => Promise<void>
+export type SimTask = (yieldPoint: YieldPoint, clock: VirtualClock) => Promise<void>
+
+/** Virtual time: starts at 0 and moves only when every task is blocked on it (never the wall clock). */
+export interface VirtualClock {
+  nowMs(): number
+  /** Run `fn` once `ms` virtual milliseconds from now; returns the id {@link VirtualClock.cancel} takes. */
+  scheduleAfter(ms: number, fn: () => void): number
+  /** `false` when the timer already fired, was cancelled or never existed. */
+  cancel(id: number): boolean
+  pendingTimerCount(): number
+}
+
+interface VirtualTimer {
+  readonly id: number
+  readonly deadlineMs: number
+  readonly fn: () => void
+}
+
+const firesBefore = (a: VirtualTimer, b: VirtualTimer): boolean =>
+  a.deadlineMs !== b.deadlineMs ? a.deadlineMs < b.deadlineMs : a.id < b.id
+
+/** Binary min-heap by `(deadlineMs, id)`: equal deadlines keep scheduling order. */
+class TimerHeap {
+  readonly #heap: VirtualTimer[] = []
+
+  get size(): number {
+    return this.#heap.length
+  }
+
+  peek(): VirtualTimer | undefined {
+    return this.#heap[0]
+  }
+
+  push(timer: VirtualTimer): void {
+    this.#heap.push(timer)
+    this.#siftUp(this.#heap.length - 1)
+  }
+
+  /** Every timer due at `nowMs`, in scheduling order. */
+  due(nowMs: number): VirtualTimer[] {
+    return this.#heap.filter(t => t.deadlineMs <= nowMs).sort((a, b) => a.id - b.id)
+  }
+
+  remove(id: number): boolean {
+    const at = this.#heap.findIndex(t => t.id === id)
+    if (at < 0) return false
+    const last = this.#heap.pop()!
+    if (at === this.#heap.length) return true
+    this.#heap[at] = last
+    this.#siftDown(at)
+    this.#siftUp(at)
+    return true
+  }
+
+  #siftUp(from: number): void {
+    for (let at = from; at > 0; ) {
+      const parent = (at - 1) >> 1
+      if (!firesBefore(this.#heap[at]!, this.#heap[parent]!)) return
+      this.#swap(at, parent)
+      at = parent
+    }
+  }
+
+  #siftDown(from: number): void {
+    for (let at = from; ; ) {
+      let least = at
+      for (const child of [2 * at + 1, 2 * at + 2])
+        if (child < this.#heap.length && firesBefore(this.#heap[child]!, this.#heap[least]!))
+          least = child
+      if (least === at) return
+      this.#swap(at, least)
+      at = least
+    }
+  }
+
+  #swap(a: number, b: number): void {
+    ;[this.#heap[a], this.#heap[b]] = [this.#heap[b]!, this.#heap[a]!]
+  }
+}
 
 const flushMicrotasks = (): Promise<void> => new Promise(resolve => setImmediate(resolve))
 
 /**
- * Interleaves 2..n async tasks: between two flushes exactly one parked task resumes, picked by `pick(parked)`.
- * A task awaiting something other than its yield point (a lock another task holds) is neither parked nor done;
- * when no task is parked and some are not done, the batch is deadlocked (`sim:deadlock`). Only microtask-settled
- * awaits are supported: a timer-backed await reads as a deadlock (fail closed, never wall-clock luck).
+ * Interleaves 2..n async tasks: between two flushes exactly one runnable resumes, picked by `pick(runnables)`. The
+ * runnables are the parked tasks (by index) followed by the due virtual timers (by scheduling order), so the firing
+ * order of same-deadline timers is a recorded pick like any other. With no runnable left, virtual time jumps to the
+ * earliest deadline. A task awaiting something other than its yield point (a lock another task holds, a virtual
+ * timer) is neither parked nor done; when nothing is runnable, no timer is pending and some tasks are not done, the
+ * batch is deadlocked (`sim:deadlock`). Only microtask-settled awaits and virtual timers are supported: a real-timer
+ * await reads as a deadlock (fail closed, never wall-clock luck).
+ *
+ * `run` returns once every task is done; timers still pending then never fire (`pendingTimerCount` exposes them).
  */
-export class DeterministicScheduler {
+export class DeterministicScheduler implements VirtualClock {
   readonly #pick: (n: number) => number
+  readonly #timers = new TimerHeap()
+  #nowMs = 0
+  #nextTimerId = 0
   constructor(pick: (n: number) => number) {
     this.#pick = pick
+  }
+
+  nowMs(): number {
+    return this.#nowMs
+  }
+
+  scheduleAfter(ms: number, fn: () => void): number {
+    if (!Number.isFinite(ms) || ms < 0)
+      throw new RangeError(`stateful-sim: timer delay ${ms} is not a finite non-negative number`)
+    const id = this.#nextTimerId++
+    this.#timers.push({ id, deadlineMs: this.#nowMs + ms, fn })
+    return id
+  }
+
+  cancel(id: number): boolean {
+    return this.#timers.remove(id)
+  }
+
+  pendingTimerCount(): number {
+    return this.#timers.size
   }
 
   async run(tasks: readonly SimTask[]): Promise<void> {
@@ -156,7 +262,7 @@ export class DeterministicScheduler {
       const started = new Promise<void>(resolve => parked.set(index, resolve))
       const yieldPoint: YieldPoint = () => new Promise<void>(resolve => parked.set(index, resolve))
       void started
-        .then(() => task(yieldPoint))
+        .then(() => task(yieldPoint, this))
         .catch((err: unknown) => void (failure ??= { err }))
         .finally(() => done.add(index))
     })
@@ -164,17 +270,33 @@ export class DeterministicScheduler {
       await flushMicrotasks()
       if (failure !== null) throw (failure as { readonly err: unknown }).err
       if (done.size === tasks.length) return
-      const ready = [...parked.keys()].sort((a, b) => a - b)
-      if (ready.length === 0)
-        throw new InvariantFailure(
-          'sim:deadlock',
-          `${tasks.length - done.size} task(s) blocked, none parked`,
-        )
-      const index = ready[ready.length === 1 ? 0 : this.#pick(ready.length)]!
-      const resume = parked.get(index)!
-      parked.delete(index)
-      resume()
+      const runnable = this.#runnables(parked)
+      if (runnable.length === 0) {
+        const next = this.#timers.peek()
+        if (next === undefined)
+          throw new InvariantFailure(
+            'sim:deadlock',
+            `${tasks.length - done.size} task(s) blocked, none parked`,
+          )
+        this.#nowMs = next.deadlineMs
+        runnable.push(...this.#runnables(parked))
+      }
+      runnable[runnable.length === 1 ? 0 : this.#pick(runnable.length)]!()
     }
+  }
+
+  #runnables(parked: Map<number, () => void>): (() => void)[] {
+    const tasks = [...parked].sort(([a], [b]) => a - b)
+    return [
+      ...tasks.map(([index, resume]) => () => {
+        parked.delete(index)
+        resume()
+      }),
+      ...this.#timers.due(this.#nowMs).map(timer => () => {
+        this.#timers.remove(timer.id)
+        timer.fn()
+      }),
+    ]
   }
 }
 

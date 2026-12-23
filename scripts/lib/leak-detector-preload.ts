@@ -25,6 +25,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { after } from 'node:test'
 import timers from 'node:timers'
 import { fileURLToPath } from 'node:url'
+import { resourceDelta } from './resource-delta.mts'
 
 type LeakMode = 'enforce' | 'report' | 'off'
 type LeakKind = 'server' | 'child' | 'interval' | 'timeout' | 'socket' | 'pipe'
@@ -213,17 +214,6 @@ function installPatches(): void {
   } as typeof net.Socket.prototype.connect
 }
 
-function activeResourceDelta(baseline: readonly string[]): string[] {
-  const remaining = [...baseline]
-  const delta: string[] = []
-  for (const name of process.getActiveResourcesInfo()) {
-    const idx = remaining.indexOf(name)
-    if (idx >= 0) remaining.splice(idx, 1)
-    else delta.push(name)
-  }
-  return delta
-}
-
 function describe(handles: readonly TrackedHandle[]): string {
   return handles
     .map(h => {
@@ -274,7 +264,7 @@ if (mode !== 'off') {
       h => !baseline.has(`${h.kind} @ ${repoRelative(h.site.replace(/:\d+$/, ''))}`),
     )
     if (fresh.length === 0) return
-    const untracked = activeResourceDelta(loadSnapshot)
+    const untracked = resourceDelta(loadSnapshot, process.getActiveResourcesInfo())
     const message =
       `${fresh.length} leaked handle(s) still referenced after the root suite ` +
       `(active resources vs load: ${untracked.join(', ') || 'none'}):\n${describe(fresh)}`
