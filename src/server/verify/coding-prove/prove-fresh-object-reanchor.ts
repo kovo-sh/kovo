@@ -124,7 +124,9 @@ type NewIdSource =
 type AdoptFrom = { readonly from: 'location' } | undefined
 
 /** How a (replayed) owner create answered: a 2xx, or a PRG 302 / 303 whose custodied created `Location` is followed. */
-type CreateAnswer = { readonly kind: 'success' } | { readonly kind: 'redirect'; readonly follow: string }
+type CreateAnswer =
+  | { readonly kind: 'success' }
+  | { readonly kind: 'redirect'; readonly follow: string }
 
 /**
  * The create's accepted answer, else `null`: a 2xx, or a 302 / 303 naming a custodied created-object `Location`
