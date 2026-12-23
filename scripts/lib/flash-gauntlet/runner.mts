@@ -261,13 +261,18 @@ async function runSmokeCell(
   }
 }
 
-function writePersonaFiles(principals: readonly GauntletPrincipal[], dir: string): string[] {
+/**
+ * One 0600 `--persona` file per principal, as scan argv. The opaque bearer token names nobody, so the file declares the
+ * principal behind it (`principalIdentifier`): the handle every generated app serves at `GET /api/me`.
+ */
+export function writePersonaFiles(principals: readonly GauntletPrincipal[], dir: string): string[] {
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   return principals.flatMap(p => {
     const file = join(dir, `${p.handle}.json`)
     const body = {
       secret: p.token,
       authKind: 'bearer',
+      principalIdentifier: p.handle,
       tenantRef: p.tenant,
       roleLabel: p.role,
       privilege: p.role,
