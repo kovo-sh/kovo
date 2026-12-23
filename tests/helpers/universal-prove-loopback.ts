@@ -1,6 +1,6 @@
 /**
  * Real-wire loopback harness for universal `kovo-run --prove` rounds: a 127.0.0.1 JSON fixture <- real `RequestBroker`
- * (persona vault header injection) -> production hop recorder (`recordBrokerProveHop`) -> real `CodingProveHost` -> untouched
+ * (persona vault header injection) -> production hop recorder (`sendBrokerProveHop`) -> real `CodingProveHost` -> untouched
  * kernel (`proveHostTestPorts`). Hermetic, `$0`; every listener and broker is disposed by the test that opened it.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -21,7 +21,7 @@ import {
 import { bindRecordedEvidence } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { ProveWebsocketPort } from '../../src/server/verify/coding-prove/prove-host-port-seams.ts'
 import type { ExploreExchangeRow } from '../../src/server/verify/leads/lead-admission.ts'
-import { recordBrokerProveHop } from '../../src/server/verify/replay/broker-prove-hop.ts'
+import { sendBrokerProveHop } from '../../src/server/verify/replay/broker-prove-hop.ts'
 import {
   readKernelInputSnapshot,
   type KernelInputSnapshotV1,
@@ -156,7 +156,7 @@ function loopbackWsSend(
 
 /**
  * The brokered loopback transport: a real `RequestBroker` (persona header injection) whose every hop the production
- * hop recorder (`recordBrokerProveHop`) seals into `factLog`. A real seam kernel port binds it as its `proveSend`.
+ * hop recorder (`sendBrokerProveHop`) seals into `factLog`. A real seam kernel port binds it as its `proveSend`.
  */
 export function loopbackBrokerSend(
   t: T,
@@ -180,18 +180,15 @@ export function loopbackBrokerSend(
       ...(req.forkDial ? { forkDial: req.forkDial } : {}),
     }
     // The production hop recorder (`broker-prove-hop.ts`): host clock stamp, wire-auth + credential custody.
-    const startedAt = Date.now()
-    const response = await broker.executeHttp(brokerReq, grant, signal)
-    return recordBrokerProveHop({
+    return await sendBrokerProveHop({
       factLog,
-      exchangeId: `universal-loopback:x${++seq}`,
+      exchangeIdOf: () => `universal-loopback:x${++seq}`,
       scriptRequest: req,
       brokerRequest: brokerReq,
-      response,
-      raw: null,
+      execute: () => broker.executeHttp(brokerReq, grant, signal),
       grant,
       actorTenant: personas.find(p => p.handle === actor)?.tenant ?? null,
-      startedAt,
+      onRecordedUnadmitted: () => undefined,
     })
   }
 }

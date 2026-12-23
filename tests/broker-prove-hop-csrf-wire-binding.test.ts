@@ -1,7 +1,7 @@
 /**
  * ABN R6 mode parity on the retest send (pmr-a33cc87d5bb3, <2s, $0). The broker binder's pre-redaction CSRF wire
  * binding (`BrokerExchangeResult.csrfWireBinding`) rides every live seam fact (`live-egress-witness-fields.ts`). The
- * retest tail shared by the Verify-Fix replay retest and the Gate-6 patch trial (`recordBrokerProveHop`) must record
+ * retest tail shared by the Verify-Fix replay retest and the Gate-6 patch trial (`sendBrokerProveHop`) must record
  * the same binding into the retest fact log, or the kernel's mirrored-header admission
  * (`missing-authentication-anon-carriers.ts`) reads `null` on every retest entry and a live-proved finding can never
  * be re-proved.
@@ -16,7 +16,7 @@ import { RequestBroker, type Grant } from '../src/server/boundary/transport/brok
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
 import type { WireCsrfBinding } from '../src/server/core/ports/kernel-host-ports.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { recordBrokerProveHop } from '../src/server/verify/replay/broker-prove-hop.ts'
+import { sendBrokerProveHop } from '../src/server/verify/replay/broker-prove-hop.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { withEnv } from './helpers/with-env.ts'
 
@@ -58,28 +58,27 @@ async function brokered(t: TestContext) {
     grant,
     AbortSignal.timeout(4_000),
   )
-  const record = (res: typeof response, exchangeId: string) => {
+  const record = async (res: typeof response, exchangeId: string) => {
     const factLog = new HostFactLog()
-    recordBrokerProveHop({
+    await sendBrokerProveHop({
       factLog,
-      exchangeId,
+      exchangeIdOf: () => exchangeId,
       scriptRequest: { method: 'POST', url: `${origin}${PATH}`, headers: {} },
       brokerRequest,
-      response: res,
-      raw: null,
+      execute: async () => res,
       grant,
       actorTenant: null,
-      startedAt: Date.now(),
+      onRecordedUnadmitted: () => undefined,
     })
     return factLog.getExchange(exchangeId)
   }
   return { response, record }
 }
 
-describe('recordBrokerProveHop carries the broker CSRF wire binding (live-seam parity)', () => {
+describe('sendBrokerProveHop carries the broker CSRF wire binding (live-seam parity)', () => {
   test('a bound hop records the binding on the retest fact (deep-frozen copy)', async t => {
     const { response, record } = await brokered(t)
-    const fact = record({ ...response, csrfWireBinding: BINDING }, 'csrf-bound')
+    const fact = await record({ ...response, csrfWireBinding: BINDING }, 'csrf-bound')
     assert.ok(fact)
     assert.deepEqual(fact.csrfWireBinding, BINDING)
     assert.notEqual(fact.csrfWireBinding, BINDING)
@@ -92,7 +91,7 @@ describe('recordBrokerProveHop carries the broker CSRF wire binding (live-seam p
       ['csrf-absent', { ...response, csrfWireBinding: undefined }],
       ['csrf-null', { ...response, csrfWireBinding: null }],
     ] as const) {
-      const fact = record(res, id)
+      const fact = await record(res, id)
       assert.ok(fact)
       assert.equal(fact.csrfWireBinding, undefined)
     }

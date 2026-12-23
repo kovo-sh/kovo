@@ -1,6 +1,6 @@
 /**
  * `HostFactLog.recordBrokerExchange` stamps the host clock `timestampMs` (<3s, $0). The broker retest tail
- * (`recordBrokerProveHop`) forwards the hop's host `startedAt`; the fact must carry it as `timestampMs` (the same
+ * (`sendBrokerProveHop`) forwards the hop's host `startedAt`; the fact must carry it as `timestampMs` (the same
  * convention as `HostFactLog.fromStore`), or the `xff_ratelimit_bypass` route rejects every brokered arm as
  * `xff_arm_unattested` ("carries no host clock stamp"). A hop recorded with no `startedAt` stays unstamped: the host
  * fact log is kernel-manifested (no clock reads), so it never mints a stamp and the route still fails closed.
@@ -24,10 +24,7 @@ import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-h
 import { settleRound } from '../src/server/verify/coding-prove/prove-host-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import {
-  armRawCapture,
-  recordBrokerProveHop,
-} from '../src/server/verify/replay/broker-prove-hop.ts'
+import { sendBrokerProveHop } from '../src/server/verify/replay/broker-prove-hop.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { withEnv } from './helpers/with-env.ts'
 
@@ -137,29 +134,30 @@ async function brokeredRound(t: TestContext, keying: Keying, stamped: boolean) {
       headers,
       followRedirects: false,
     }
-    const startedAt = Date.now()
-    const armed = armRawCapture(brokerRequest)
-    const response = await broker.executeHttp(armed.request, grant, AbortSignal.timeout(4_000))
     const exchangeId = `xff-broker-${i + 1}`
+    const signal = AbortSignal.timeout(4_000)
     const view = stamped
-      ? recordBrokerProveHop({
+      ? await sendBrokerProveHop({
           factLog,
-          exchangeId,
+          exchangeIdOf: () => exchangeId,
           scriptRequest: { method: 'GET', url: `${origin}${PATH}`, headers },
           brokerRequest,
-          response,
-          raw: armed.capture(),
+          execute: req => broker.executeHttp(req, grant, signal),
           grant,
           actorTenant: null,
-          startedAt,
+          onRecordedUnadmitted: () => undefined,
         })
-      : (factLog.recordBrokerExchange(exchangeId, brokerRequest, response),
-        {
-          ...response,
-          headers: response.respHeaders,
-          egressIp: response.egressIp ?? undefined,
-          credentialFingerprint: undefined,
-        })
+      : await broker.executeHttp(brokerRequest, grant, signal).then(
+          response => (
+            factLog.recordBrokerExchange(exchangeId, brokerRequest, response),
+            {
+              ...response,
+              headers: response.respHeaders,
+              egressIp: response.egressIp ?? undefined,
+              credentialFingerprint: undefined,
+            }
+          ),
+        )
     exchanges.push({
       exchangeId,
       seq: i + 1,
@@ -214,7 +212,7 @@ async function brokeredRound(t: TestContext, keying: Keying, stamped: boolean) {
 
 const reasonOf = (res: unknown): string => (res as { reasonCode: string }).reasonCode
 
-describe('recordBrokerProveHop -> recordBrokerExchange -> xff_ratelimit_bypass route', () => {
+describe('sendBrokerProveHop -> recordBrokerExchange -> xff_ratelimit_bypass route', () => {
   test('brokered arms carry timestampMs and pass host clock attestation (confirms)', async t => {
     const { res, factLog, exchanges } = await brokeredRound(t, 'client_ip_header', true)
     for (const e of exchanges) {

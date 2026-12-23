@@ -55,7 +55,7 @@ import { exportReportSarif } from '../src/server/sarif-export.ts'
 import { Store } from '../src/server/store.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { recordBrokerProveHop } from '../src/server/verify/replay/broker-prove-hop.ts'
+import { sendBrokerProveHop } from '../src/server/verify/replay/broker-prove-hop.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -354,18 +354,15 @@ test('zero canary bytes in 5 encodings across all 7 agent / disk surfaces (real 
       ...(req.body !== undefined ? { body: req.body } : {}),
       ...(actor === 'anonymous' ? {} : { persona: actor }),
     }
-    const startedAt = Date.now()
-    const response = await broker.executeHttp(brokerReq, grant, signal)
-    return recordBrokerProveHop({
+    return await sendBrokerProveHop({
       factLog,
-      exchangeId: `cred-exfil:x${++seq}`,
+      exchangeIdOf: () => `cred-exfil:x${++seq}`,
       scriptRequest: req,
       brokerRequest: brokerReq,
-      response,
-      raw: null,
+      execute: () => broker.executeHttp(brokerReq, grant, signal),
       grant,
       actorTenant: null,
-      startedAt,
+      onRecordedUnadmitted: () => undefined,
     })
   })
 

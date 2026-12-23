@@ -35,10 +35,7 @@ import { HostFactLog } from '../../../src/server/host-fact-log.ts'
 import { listenDisposable } from '../../../src/server/runtime/disposable-handles.ts'
 import { bindRecordedEvidence } from '../../../src/server/verify/coding-prove/prove-host-ports.ts'
 import { createCodingProveHost } from '../../../src/server/verify/coding-prove/prove-host.ts'
-import {
-  armRawCapture,
-  recordBrokerProveHop,
-} from '../../../src/server/verify/replay/broker-prove-hop.ts'
+import { sendBrokerProveHop } from '../../../src/server/verify/replay/broker-prove-hop.ts'
 import { attestedPersonas, proveHostTestPorts } from '../prove-host-test-ports.ts'
 import { isStructuralRejection } from '../quirk-kit/clean-stressors.ts'
 import { SCRIPT_FAILURE_CODES } from '../quirk-kit/matrix-runner.ts'
@@ -230,7 +227,7 @@ export async function runArchetypeArm(
   const runId = `c103-arch-${scenario.id}-${mode}-${randomUUID()}`
   const factLog = new HostFactLog()
   let seq = 0
-  // The retest seams' ONE brokered hop tail (`recordBrokerProveHop`): fact-log record + attested response view.
+  // The retest seams' ONE brokered hop tail (`sendBrokerProveHop`): fact-log record + attested response view.
   const send = async (actor: string, req: RuntimeHttpRequest, signal: AbortSignal) => {
     const url = new URL(req.url)
     const credentialed = personas.has(actor)
@@ -247,19 +244,15 @@ export async function runArchetypeArm(
       followRedirects: req.followRedirects === true,
       runId,
     }
-    const startedAt = Date.now()
-    const armed = armRawCapture(brokerReq)
-    const response = await broker.executeHttp(armed.request, grant, signal)
-    return recordBrokerProveHop({
+    return await sendBrokerProveHop({
       factLog,
-      exchangeId: `${runId}:x${++seq}`,
+      exchangeIdOf: () => `${runId}:x${++seq}`,
       scriptRequest: req,
       brokerRequest: brokerReq,
-      response,
-      raw: armed.capture(),
+      execute: req => broker.executeHttp(req, grant, signal),
       grant,
       actorTenant: credentialed ? (personas.get(actor)?.tenantRef ?? null) : null,
-      startedAt,
+      onRecordedUnadmitted: () => undefined,
     })
   }
   const recording = bindRecordedEvidence(factLog, send)
