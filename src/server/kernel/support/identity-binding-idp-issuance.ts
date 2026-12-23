@@ -76,7 +76,7 @@ export type IdpBindingRejectCode =
 
 export type IdpBindingReading =
   | { readonly kind: 'no_idp_artifact' }
-  | { readonly kind: 'unverified_claim'; readonly seq: number }
+  | { readonly kind: 'unverified_claim' }
   | { readonly kind: 'refused'; readonly code: IdpBindingRejectCode }
 
 /** One sent request's wire planes: path + query, body text (`''`: none), and its header values. */
@@ -155,7 +155,10 @@ function wireTokens(sent: readonly SentRequest[]): Set<string> | null {
     for (const text of [r.pathAndQuery, r.body, ...r.headers]) add(text)
     const q = r.pathAndQuery.indexOf('?')
     const query = q < 0 ? '' : r.pathAndQuery.slice(q + 1).split('#', 1)[0]!
-    if (!decoded(parseDecodedQueryPlane(query)) || !decoded(parseDecodedFormUrlEncodedPlane(r.body)))
+    if (
+      !decoded(parseDecodedQueryPlane(query)) ||
+      !decoded(parseDecodedFormUrlEncodedPlane(r.body))
+    )
       return null
   }
   return out
@@ -203,5 +206,5 @@ export function readIdpBinding(ev: IdpIssuanceEvidence, q: IdpBindingQuery): Idp
   const victimDigests = new Set(q.victimIdentities.map(v => sha256Hex(JSON.stringify(v))))
   if (emails.size !== 1 || email === null || email === undefined || !victimDigests.has(email))
     return refused('idp_claim_not_victim')
-  return { kind: 'unverified_claim', seq: first.seq }
+  return { kind: 'unverified_claim' }
 }

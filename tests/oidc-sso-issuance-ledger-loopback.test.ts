@@ -125,7 +125,13 @@ before(async () => {
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 })
-after(() => new Promise<void>(resolve => server.close(() => resolve())))
+after(
+  () =>
+    new Promise<void>(resolve => {
+      server.closeAllConnections()
+      server.close(() => resolve())
+    }),
+)
 
 /** One wire exchange against the loopback app, recorded as the host records it. */
 async function send(
