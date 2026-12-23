@@ -19,7 +19,6 @@ import { buildEvidenceFactGraph, mutationMayHaveCommitted } from '../fact-graph/
 import {
   hasPublicAccessVeto,
   isAuthDenied,
-  isHttp2xx,
   isSubstantiveSuccess,
 } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange, RawFactExchangeInput } from '../fact-graph/types.ts'
@@ -39,6 +38,7 @@ import {
   foldSealedOutcome,
   foldStatus,
   foldTranscriptEntryOutcome,
+  isWholeOkStatus,
   outcomeIsRedirect,
   projectFactEvidence,
 } from '../support/typed-outcome.ts'
@@ -181,14 +181,15 @@ const sameTarget = (v: V, a: Fx, b: Fx): boolean =>
 const settled = (f: Fx): boolean => f.status !== HTTP_ACCEPTED && !f.isJobStub
 const granted = (f: Fx): boolean => isSubstantiveSuccess(f) && settled(f)
 /**
- * K4: a write probe is credited by its `isOk2xx` acknowledgment on an observed body plane (`writeAck`: a conforming bare
- * `204` or a complete body; cut / lossy / rule-breaking frames never), never by body substance: its effect is proven
- * only by `durableClose`'s mandatory owner marker readback. A read probe stays substantive (`granted`).
+ * K4: a write probe is credited by its whole-request 2xx acknowledgment (never a per-item `207` / `208`,
+ * c60-5f5dd12640) on an observed body plane (`writeAck`: a conforming bare `204` or a complete body; cut / lossy /
+ * rule-breaking frames never), never by body substance: its effect is proven only by `durableClose`'s mandatory owner
+ * marker readback. A read probe stays substantive (`granted`).
  */
 const probeGranted = (v: V, f: Fx): boolean =>
   f.isReadOperation
     ? granted(f)
-    : isHttp2xx(f.status) &&
+    : isWholeOkStatus(f.status) &&
       f.semanticOutcome === 'ok' &&
       !f.hasTypedDenialError &&
       !f.isMasked &&

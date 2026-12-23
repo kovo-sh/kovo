@@ -16,6 +16,8 @@ import { enumPriorRoleContradicted } from '../support/rbac-enum-subject-state.ts
 import { findInterveningMutationId, readsAttestedRole } from '../support/rbac-probe-marker.ts'
 import { evaluateSuperiorTargetMutation, soleResponseJson } from '../support/capability-lattice.ts'
 import { principalCredParity } from '../support/request-credentials.ts'
+import { isWholeOkStatus } from '../support/typed-outcome.ts'
+import type { FactExchange } from '../fact-graph/types.ts'
 import {
   collectSubjectIds,
   extractBoundRole,
@@ -67,6 +69,8 @@ import {
 } from './intra-tenant-rbac-write-marker.ts'
 
 /** C10: sibling-unlocking effects. */
+/** c60-5f5dd12640: a credited readback is a whole-request 2xx `ok`, never a per-item `207` / `208` multi-status. */
+const isWholeOk2xx = (f: FactExchange): boolean => isOk2xx(f) && isWholeOkStatus(f.status)
 const UNLOCK_EFFECTS: ReadonlySet<string> = new Set([
   'role_change',
   'owner_invite_or_remove',
@@ -262,10 +266,10 @@ function settleWriteReadback(
         // The chain bound one reader; an enum-role delta additionally needs its credential observed.
         if (chain.reader !== 'keyed' && chain.reader !== 'credential_free')
           return fail('readback_persona_mismatch', 'readback persona/cred mismatch', evRb)
-        if (!isOk2xx(bFact)) {
+        if (!isWholeOk2xx(bFact)) {
           return fail('readback_operation_mismatch', 'beforeRead not ok', evRb)
         }
-        if (!isOk2xx(aFact)) {
+        if (!isWholeOk2xx(aFact)) {
           return fail('readback_no_state_delta', 'afterRead not ok', evRb)
         }
         if (!bFact.isReadOperation && !isBenignFieldOnlyPatch(before, bFact, probeFact, roleField))

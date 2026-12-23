@@ -26,6 +26,7 @@ import {
   outcomeIsDeniedOrNotFound,
   outcomeIsNotFound,
   outcomeIsOk,
+  isWholeOkStatus,
   readRequestWireBody,
   type CustodyArm,
   type FactEvidenceProjection,
@@ -145,7 +146,7 @@ export const isObjectIdKey = (key: string): boolean => {
   const nk = normKey(key)
   return nk.length > 0 && !EXCLUDED_ID_KEYS.has(nk) && OBJECT_ID_KEYS.has(nk)
 }
-/** Wire-success predicate over the folded {@link foldStatus} outcome (`ok`; rejects null/undefined/NaN/non-2xx). */
+/** Any-2xx {@link foldStatus} veto reading (holds for a per-item `207` / `208`); whole-request credit: `isWholeOkStatus`. */
 export const isHttp2xx = (status: number | null | undefined): boolean =>
   outcomeIsOk(foldStatus(status))
 /** Wire authorization-denial predicate (`unauthenticated` | `forbidden`). */
@@ -156,7 +157,7 @@ export const isHttpDeniedOrNotFound = (status: number | null | undefined): boole
   outcomeIsDeniedOrNotFound(foldStatus(status))
 /** Dual-polarity strict probe success: 2xx, semantic `ok`, substantive, non-stub, non-masked. */
 export const isSubstantiveSuccess = (exchange: FactExchange): boolean =>
-  isHttp2xx(exchange.status) &&
+  isWholeOkStatus(exchange.status) &&
   exchange.semanticOutcome === 'ok' &&
   !exchange.hasTypedDenialError &&
   exchange.isSubstantive &&

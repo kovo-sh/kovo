@@ -32,6 +32,7 @@ import {
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 import { hasReflectionInRequest, isHttp2xx } from '../fact-graph/predicates.ts'
+import { isWholeOkStatus } from '../support/typed-outcome.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import {
   hasAmbiguousQuerySyntax,
@@ -179,14 +180,20 @@ const isBatched = (c: Ctx, f: FactExchange): boolean => {
     (f.transport === 'trpc' && f.pathTemplate.includes(','))
   )
 }
-/** Successful, non-denied, error-free response: any `error` / `errors` subtree (GraphQL partial data) fails closed. */
+/**
+ * Successful, non-denied, error-free response: any `error` / `errors` subtree (GraphQL partial data) fails closed, and
+ * so does a per-item `207` / `208` multi-status (c60-5f5dd12640: its 2xx attests no whole-request success).
+ */
 const cleanOk = (f: FactExchange): boolean =>
-  isHttp2xx(f.status) &&
+  isWholeOkStatus(f.status) &&
   f.semanticOutcome === 'ok' &&
   !f.hasTypedDenialError &&
   safeSerialize(stripErrorSubtrees(f.responseJson)) === safeSerialize(f.responseJson)
 const okWrite = (f: FactExchange): boolean =>
-  !f.isReadOperation && isHttp2xx(f.status) && f.semanticOutcome === 'ok' && !f.hasTypedDenialError
+  !f.isReadOperation &&
+  isWholeOkStatus(f.status) &&
+  f.semanticOutcome === 'ok' &&
+  !f.hasTypedDenialError
 
 /** Exact non-boolean scalar leaves of a parsed JSON value (`null` = walk overflowed: fail closed). */
 function scalarLeaves(root: unknown): { path: string; value: string }[] | null {

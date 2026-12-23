@@ -21,6 +21,14 @@
  *   - a raw numeric status range: any `<` / `<=` / `>` / `>=` against a numeric literal in `199`..`300`
  *     (`s >= 200 && s < 300`, `299 >= s`).
  * The one allowed site is the `okReading` declaration itself. c60-ebbb1d7765 widened the rule from a callee-name list.
+ *
+ * c60-5f5dd12640 (Leak 6): the same class leaked laterally (self-role grant, resource-scoped RBAC, intra-tenant RBAC
+ * readbacks, handle squat, stale privilege, effect typing, state witness) through `isSubstantiveSuccess`, `isHttp2xx`
+ * and raw `s >= 200 && s < 300` credit. Those readers keep the any-2xx `isHttp2xx` for veto ("may have succeeded")
+ * polarity, so the bare-reader ban cannot apply to them; instead every other kernel file that reads the typed
+ * whole-request credit (`isWholeOkStatus` / `outcomeIsWholeOk`, auto-discovered: no file list) must not also read a
+ * multi-status-blind raw status: a `<` / `<=` / `>` / `>=` against `199` / `200` / `299` / `300`, or a 2xx status
+ * number collection asked `.includes(...)` / `.has(...)`.
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
@@ -54,6 +62,11 @@ const RELATIONAL: ReadonlySet<ts.SyntaxKind> = new Set([
 const MEMBERSHIP: ReadonlySet<string> = new Set(['includes', 'has'])
 /** The numeric literals a 2xx range bound is written with (`>= 200`, `> 199`, `< 300`, `<= 299`). */
 const [RANGE_LOW, RANGE_HIGH] = [199, 300] as const
+/** Lateral tier: the exact 2xx range bounds (a `length >= 256` walk cap is no status read). */
+const STATUS_BOUNDS: ReadonlySet<number> = new Set([RANGE_LOW, 200, 299, RANGE_HIGH])
+/** The typed whole-request credit readers that opt a file in; their declaration home (the `207` / `208` set) is exempt. */
+const WHOLE_OK_HOME = 'src/server/kernel/support/typed-outcome.ts'
+const WHOLE_OK_READERS: ReadonlySet<string> = new Set(['isWholeOkStatus', 'outcomeIsWholeOk'])
 
 const inScope = (rel: string): boolean =>
   SCOPE_DIRS.some(d => rel.startsWith(d) && rel.slice(d.length).startsWith('protocol-state')) &&
@@ -84,6 +97,10 @@ const numericValue = (raw: ts.Expression): number | null => {
 const isRangeBound = (raw: ts.Expression): boolean => {
   const v = numericValue(raw)
   return v !== null && v >= RANGE_LOW && v <= RANGE_HIGH
+}
+const isStatusBound = (raw: ts.Expression): boolean => {
+  const v = numericValue(raw)
+  return v !== null && STATUS_BOUNDS.has(v)
 }
 const is2xxLiteral = (raw: ts.Expression): boolean => {
   const v = numericValue(raw)
@@ -247,6 +264,49 @@ function bareReads(sf: ts.SourceFile, rel: string): number[] {
   return [...out].sort((x, y) => x - y)
 }
 
+/** A file reading the typed whole-request credit (any reference: import, call or callback). */
+function readsWholeOk(sf: ts.SourceFile): boolean {
+  let hit = false
+  const visit = (n: ts.Node): void => {
+    if (hit) return
+    if (ts.isIdentifier(n) && WHOLE_OK_READERS.has(n.text)) hit = true
+    else ts.forEachChild(n, visit)
+  }
+  visit(sf)
+  return hit
+}
+
+/** Lateral tier: raw 2xx status ranges and 2xx status-number set membership (polarity-blind status reads). */
+function rawStatusReads(sf: ts.SourceFile): number[] {
+  const out = new Set<number>()
+  const { consts } = bindingsOf(sf)
+  const at = (n: ts.Node): number => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
+  const visit = (n: ts.Node): void => {
+    if (ts.isCallExpression(n)) {
+      const callee = unwrapExpression(n.expression)
+      const xs =
+        ts.isPropertyAccessExpression(callee) && MEMBERSHIP.has(callee.name.text)
+          ? collectionElements(callee.expression, consts)
+          : null
+      if (xs?.some(is2xxLiteral)) out.add(at(n))
+    }
+    if (
+      ts.isBinaryExpression(n) &&
+      RELATIONAL.has(n.operatorToken.kind) &&
+      (isStatusBound(n.left) || isStatusBound(n.right))
+    )
+      out.add(at(n))
+    ts.forEachChild(n, visit)
+  }
+  visit(sf)
+  return [...out].sort((x, y) => x - y)
+}
+
+const LATERAL_MESSAGE =
+  `raw multi-status-blind 2xx read beside the typed whole-request credit: a per-item \`207\` / \`208\` is no whole ` +
+  `success; credit asks \`isWholeOkStatus\` / \`outcomeIsWholeOk\`, a veto ("may have succeeded") asks the any-2xx ` +
+  `\`isHttp2xx\` (${WHOLE_OK_HOME})`
+
 const MESSAGE =
   `bare boolean 2xx read in the protocol-state family: a per-item \`207 Multi-Status\` is neither a whole success nor ` +
   `a refusal; ask the typed \`${READING}\` (${READING_HOME}) and handle \`multi_status\` by polarity (credit refuses ` +
@@ -255,8 +315,14 @@ const MESSAGE =
 function check(ctx: RepoInvariantContext): string[] {
   const out: string[] = []
   for (const rel of ctx.files(ROOT)) {
-    if (!inScope(rel)) continue
-    for (const line of bareReads(ctx.sourceFile(rel), rel)) out.push(`${rel}:${line} ${MESSAGE}`)
+    if (!rel.endsWith('.ts')) continue
+    if (inScope(rel)) {
+      for (const line of bareReads(ctx.sourceFile(rel), rel)) out.push(`${rel}:${line} ${MESSAGE}`)
+      continue
+    }
+    const sf = ctx.sourceFile(rel)
+    if (rel === WHOLE_OK_HOME || !readsWholeOk(sf)) continue
+    for (const line of rawStatusReads(sf)) out.push(`${rel}:${line} ${LATERAL_MESSAGE}`)
   }
   return out
 }
@@ -327,6 +393,28 @@ const VIOLATING_REFERENCES = [
   'export { isSuccess } // bare',
   '',
 ].join('\n')
+/** Lateral tier, clean: a whole-ok adopter keeps its any-2xx veto reader and non-status numeric bounds. */
+const CLEAN_LATERAL = [
+  "import { isHttp2xx } from '../fact-graph/predicates.ts'",
+  "import { isWholeOkStatus } from '../support/typed-outcome.ts'",
+  'export const credited = x => isWholeOkStatus(x.status) && x.semanticOutcome === "ok"',
+  'export const vetoes = x => isHttp2xx(x.status)',
+  'export const capped = xs => xs.length >= 256 || xs.length < 100',
+  'export const denied = x => new Set([401, 403]).has(x.status) || x.status === 409',
+  '/** Doc comments may say s >= 200 && s < 300. */',
+  '',
+].join('\n')
+/** Lateral tier, violating: a whole-ok adopter also reading a raw, multi-status-blind status. */
+const VIOLATING_LATERAL = [
+  "import { outcomeIsWholeOk } from '../support/typed-outcome.ts'",
+  'export const hop = o => outcomeIsWholeOk(o)',
+  'export const range = s => typeof s === "number" && s >= 200 && s < 300 // bare',
+  'export const reversed = s => 300 > s // bare',
+  'const OK = [200, 201, 204]',
+  'export const listed = s => OK.includes(s) // bare',
+  'export const capped = xs => xs.length >= 256',
+  '',
+].join('\n')
 const VIOLATING_STATUS = [
   'export const range = x => x.status >= 200 && x.status < 300 // bare',
   'export const reversed = s => 299 >= s // bare',
@@ -347,19 +435,23 @@ export const invariant: RepoInvariant = {
     'protocol-state oracle / support files read 2xx only through the typed okReading (whole_ok / multi_status / ' +
     'not_ok), never a bare 2xx reader (isOk / outcomeIsOk / is2xx / isHttp2xx / isOk2xx / isSuccess: called, passed ' +
     "as a callback or aliased), a foldStatus(...).kind === 'ok' compare, a 2xx / 'ok' set membership test or a raw " +
-    'numeric 200..300 status range, so a per-item 207 Multi-Status is never read as a whole success or a refusal',
+    'numeric 200..300 status range, so a per-item 207 Multi-Status is never read as a whole success or a refusal; ' +
+    'any other kernel file reading the typed whole-request credit (isWholeOkStatus / outcomeIsWholeOk) never also ' +
+    'reads a raw 2xx status range or 2xx status-number membership',
   check,
   fixtures: {
     clean: {
       [READING_HOME]: CLEAN_HOME,
       'src/server/kernel/oracles/protocol-state-example.ts': CLEAN_ORACLE,
       'src/server/kernel/oracles/other-family.ts': VIOLATING_CALLS + VIOLATING_STATUS,
+      'src/server/kernel/oracles/lateral-reader.ts': CLEAN_LATERAL,
     },
     violating: {
       [READING_HOME]: CLEAN_HOME,
       'src/server/kernel/support/protocol-state-calls.ts': VIOLATING_CALLS,
       'src/server/kernel/oracles/protocol-state-references.ts': VIOLATING_REFERENCES,
       'src/server/kernel/support/protocol-state-status.ts': VIOLATING_STATUS,
+      'src/server/kernel/invariants/lateral-reader.ts': VIOLATING_LATERAL,
     },
   },
 }
