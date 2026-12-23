@@ -366,9 +366,12 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
     }
     // Session-end tripwire: a dead / superseded jar is never evidence. A dead one re-auths when a re-login exists; the
     // killing hop itself re-auths + retries only when its answer is an expiry too (never replays a 200 session end).
+    // A mutating dead-jar hop whose answer is not an expiry may have been applied: it stays non-evidence and is never
+    // forced into a re-auth + replay (a write is sent once); a later non-mutating hop heals the dead generation.
     const jar = this.observeSessionEnd(s, req, grant, exchange)
     if (classified.blocked || classified.inconclusive) return null
-    const forced = jar.kind === 'dead_jar' && !classified.expired && handler !== undefined
+    const forced =
+      jar.kind === 'dead_jar' && !classified.expired && !exchange.mutating && handler !== undefined
     const signal = forced ? SESSION_END_EXPIRY : classified
     const shared = isolatedKey === null
     if (jar.kind !== 'live') s.evidenceInvalid = 'stale_generation'
