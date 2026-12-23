@@ -170,11 +170,9 @@ function stateCleanTwin(t: BoundedTrace<StateRaceWireFacts>): CleanTwinExpectati
   if (target.kind === 'field' && typeof v0 === 'number' && typeof v1 === 'number') {
     const named = leafAt(probe.requestBody, target.intentPath)
     const crossKey = leafAt(probe.requestBody, target.fieldPath) === undefined
-    if (
-      crossKey &&
-      Math.abs(v1 - v0) === 1 &&
-      leafAt(after.responseBody, target.intentPath) !== named
-    )
+    // Only a readback holding the named key shows it never moved: an absent key is the CC-R3 cross-key true positive.
+    const held = leafAt(after.responseBody, target.intentPath)
+    if (crossKey && Math.abs(v1 - v0) === 1 && held !== undefined && held !== named)
       open.push([
         'probe_value_monotonic',
         'the field the body names never moved; a counter ticked to the same number',
@@ -253,24 +251,7 @@ export const stateRaceBmcFamily: BmcFamilySpec<StateRaceCell, StateRaceWireFacts
     'probe_value_monotonic',
     MALFORMED_SPEC,
   ],
-  knownLivePins: [
-    {
-      id: 'state-race-safe-get-served-flip-before-probe',
-      family: 'state_race',
-      guard: 'effect_precedes_probe',
-      summary:
-        'a 200 GET served the after value between the owner re-read and the probe; poisons() ' +
-        '(authz-causal-bridge-helpers.ts) trusts every safe method and no stage reads its body',
-    },
-    {
-      id: 'state-race-coincident-counter',
-      family: 'state_race',
-      guard: 'probe_value_monotonic',
-      summary:
-        'a counter ticking once per served write lands on the number the body sends under another key; ' +
-        'crossKeyIntent (transition-value.ts) skips its unit-step veto whenever a re-read brackets the controls',
-    },
-  ],
+  knownLivePins: [],
   enumerate: stateCells,
   buildTrace: stateTrace,
   isCleanTwin: stateCleanTwin,

@@ -17,7 +17,6 @@
 import {
   bindCreatedEntity,
   entityBoundAt,
-  formControlAt,
   readCodecPath,
   sameCodecPath,
   type CodecDocument,
@@ -27,6 +26,7 @@ import {
   type HtmlDomTextTarget,
 } from './entity-binding.ts'
 import { sameLeaf } from './delta-witness.ts'
+import { crossKeyIntent, intendedLeaf, spellsLeaf } from './transition-cross-key.ts'
 import { readFormBodyField, type FormBodyCodec, type ProbeBodyCodec } from './form-request-body.ts'
 import {
   formBindingMiss,
@@ -38,7 +38,6 @@ import {
   namesFieldUnder,
   strippedEntityParent,
   underEntityParent,
-  uniqueProbeValueLeaf,
   type CalibratedSubmitterReject,
   type JsonCommandCalibrationReject,
   type HtmlFormTransitionReject,
@@ -417,8 +416,14 @@ function intentBinds(
         if (!isBodyKeySubtreeFieldPath(bodyKeySubtree, intent.path, target.fieldPath))
           return no('probe_path_unbound')
       } else if (!namesFieldUnder(parent, intent.path, target.fieldPath))
-        return crossKeyIntent(intent, target.fieldPath, [before, after], [bracketed, parent])
-      const intended = intendedLeaf(intent, ownerAfter)
+        return crossKeyIntent(
+          intent,
+          target.fieldPath,
+          [before, after],
+          [bracketed, parent],
+          docOf(ownerAfter),
+        )
+      const intended = intendedLeaf(intent, docOf(ownerAfter))
       if (!intended.ok) return no(intended.reject)
       // The control's actor sent this body keyed by its own handle and read `actorAfter` (the server's own decoding),
       // which binds only a probe string spelling exactly that typed leaf: the control's move alone never names it.
@@ -691,92 +696,6 @@ function htmlFormMiss(
     submission: w.submission,
     body: { codec: intent.codec, text: intent.text },
   })
-}
-
-/** A probe string spelling a typed readback leaf exactly (`"true"` for `true`, `"3"` for `3`; `null` has none). */
-const spellsLeaf = (text: CodecLeaf, typed: CodecLeaf): boolean =>
-  text.kind === 'string' &&
-  typed.kind !== 'null' &&
-  typed.kind !== 'string' &&
-  text.value === String(typed.value)
-
-/**
- * The value the probe's body writes at the intent path. JSON reads the decoded tree at the path; a form body writes
- * one flat name, so it binds only an `html_form` readback's control path (`[form key, name]`) or a JSON readback's
- * top-level key (`[name]`), read as a string (never coerced: `archived=true` is not JSON `true`) when the
- * body carries that exact name exactly once (a repeated or case-variant key fails closed). A checkbox control reads
- * `true` only for its exact `on` value (an unchecking body names nothing and never binds).
- */
-function intendedLeaf(
-  intent: Extract<SmallDomainProbeIntent, { readonly kind: 'body_text' }>,
-  after: SmallDomainOwnerRead,
-): FieldRead {
-  const { codec, text, path } = intent
-  const miss = (reject: SmallDomainTransitionReject): FieldRead => ({ ok: false, reject })
-  if (codec.kind === 'json') {
-    const read = readCodecPath(jsonDocument(text), path)
-    return read.ok ? read : miss('probe_value_unread')
-  }
-  const name = path.at(-1)
-  const doc = after.kind === 'served' ? after.document : null
-  const flat =
-    doc?.kind === 'html_form' ? path.length === 2 && path[0]?.kind === 'key' : path.length === 1
-  if ((doc?.kind !== 'html_form' && doc?.kind !== 'json') || !flat || name?.kind !== 'key')
-    return miss('probe_value_unread')
-  const read = readFormBodyField(codec, text, name.key)
-  if (!read.ok)
-    return miss(read.reason === 'field_repeated' ? 'probe_key_repeated' : 'probe_value_unread')
-  const reading = doc.kind === 'html_form' ? formControlAt(doc, path)?.control.reading : undefined
-  if (reading?.kind === 'value' && reading.domain.kind === 'checkbox_boolean')
-    return read.value === reading.domain.on
-      ? { ok: true, leaf: { kind: 'boolean', value: true } }
-      : miss('probe_value_mismatch')
-  return { ok: true, leaf: { kind: 'string', value: read.value } }
-}
-
-/**
- * A probe body key other than the observed field: a JSON body that never holds the field's own path, carrying the
- * after value (a string or number: a boolean / null names no field) at exactly ONE leaf, that leaf at the intent path
- * (`uniqueProbeValueLeaf`). No copy: `probe_value_absent`; two or more readings: `probe_value_ambiguous`. CC-R3
- * non-monotonic narrowing: a number step a counted request explains (a unit tick, `|after - before| = 1`, or the request
- * value applied as a delta, `before = 0` or `before = 2 * after`) binds only when an owner read other than the
- * baseline / readback pair brackets the controls (`bracketed`: the pre-probe re-read or a later read, where a counter
- * ticking on every request shows), else `probe_value_monotonic`.
- */
-function crossKeyIntent(
-  intent: Extract<SmallDomainProbeIntent, { readonly kind: 'body_text' }>,
-  fieldPath: CodecPath,
-  [before, after]: readonly [CodecLeaf, CodecLeaf],
-  [bracketed, parent]: readonly [boolean, CodecPath | null],
-): SmallDomainTransitionResult {
-  if (intent.codec.kind !== 'json' || (after.kind !== 'string' && after.kind !== 'number'))
-    return no('probe_path_unbound')
-  const step =
-    after.kind === 'number' && before.kind === 'number' ? Math.abs(after.value - before.value) : 0
-  if (!bracketed && (step === 1 || (step > 0 && step === Math.abs(Number(after.value)))))
-    return no('probe_value_monotonic')
-  const doc = jsonDocument(intent.text)
-  if (doc.kind !== 'json') return no('probe_value_unread')
-  // The body names the observed field itself (with another value): the intent is that field, never a sibling copy.
-  // K8: a body re-rooted under the stripped entity parent names it at its relative path too.
-  if (readCodecPath(underEntityParent(doc, parent), fieldPath).ok) return no('probe_path_unbound')
-  const leaf = uniqueProbeValueLeaf(intent.text, after)
-  switch (leaf.kind) {
-    case 'unique':
-      return sameCodecPath(leaf.path, intent.path)
-        ? { ok: true, target: 'field' }
-        : no('probe_path_unbound')
-    case 'absent':
-      return no('probe_value_absent')
-    case 'ambiguous':
-      return no('probe_value_ambiguous')
-    case 'unread':
-      return no('probe_value_unread')
-    default: {
-      const unreachable: never = leaf
-      throw new TypeError(`unknown probe value leaf ${JSON.stringify(unreachable)}`)
-    }
-  }
 }
 
 function assertNeverIntent(i: never): never {
