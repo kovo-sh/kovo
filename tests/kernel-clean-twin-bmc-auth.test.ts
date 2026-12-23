@@ -282,6 +282,7 @@ test('the fuzzer reports a caught regression as CLEAN_TWIN_FP plus its corpus pi
       dbCreate: null,
       property: null,
       scenarioSeeds: null,
+      allowSealedKnownLive: false,
       elapsedMs: 1,
       json: false,
     },

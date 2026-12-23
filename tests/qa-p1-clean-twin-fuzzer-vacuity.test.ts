@@ -10,7 +10,7 @@
  *
  * 5. a bounded-model-checker run in which a family checked or declared nothing, left a cell unrealized, lost a true
  *    positive or a declared reject guard, was rejected before any guard judged it or by another guard than its facts
- *    name, or holds a stale known-live pin.
+ *    name, or holds a stale known-live pin. `--allow-sealed-known-live` (base-pinned grading) lifts the stale pin alone.
  *
  * Each case below drives the real exit logic with the minimal report that reproduces the blind spot; the full in-process
  * `main` run in `tests/kernel-clean-twin-fuzzer.test.ts` proves this tree stays OK and non-vacuous on every gated lane.
@@ -19,8 +19,16 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import { type FuzzerRun, settleFuzzerRun } from '../scripts/kernel-clean-twin-fuzzer.mts'
-import { type BmcFamilyReport, bmcSuiteReportOf } from '../scripts/lib/clean-twin-bmc.mts'
+import { type FuzzerRun, main, settleFuzzerRun } from '../scripts/kernel-clean-twin-fuzzer.mts'
+import { jwtAuthBmcFamily } from '../scripts/lib/clean-twin-bmc-family-jwt.mts'
+import {
+  type AnyBmcFamily,
+  type BmcFamilyReport,
+  bmcSuiteReportOf,
+  type BmcVerdict,
+  type KnownLiveBmcPin,
+  runBmcFamily,
+} from '../scripts/lib/clean-twin-bmc.mts'
 import type { FuzzReport } from '../scripts/lib/clean-twin-mutator.mts'
 import type {
   DbFrameReport,
@@ -108,6 +116,7 @@ const clean: FuzzerRun = {
   model,
   tierB: null,
   bmc: bmcSuiteReportOf([bmcFamily]),
+  allowSealedKnownLive: false,
   dbFrame,
   lifecycle,
   dbCreate,
@@ -290,6 +299,110 @@ describe('clean-twin fuzzer vacuity gates (QA P1 infra-e67052aa92)', () => {
     assert.equal(half.status, 2, half.stdout)
     assert.match(half.stderr, /0 checked clean twins \[header_redirect_cors\]/)
     assert.equal(settle({ ...clean, bmc: bmcSuiteReportOf([]) }).status, 2)
+  })
+
+  describe('--allow-sealed-known-live', () => {
+    // A finding the real kernel seals, still pinned as live: base's pins as they grade the branch that sealed it.
+    const pin: KnownLiveBmcPin = {
+      id: 'jwt-login-sink',
+      family: 'jwt_auth',
+      guard: 'anon_control_not_auth_denied',
+      summary: 'a login-sink redirect counts as an anonymous denial',
+    }
+    const family: AnyBmcFamily = { ...jwtAuthBmcFamily, knownLivePins: [pin] }
+    /** The pinned family on a kernel whose reject by the pin's guard is replaced by `verdict`. */
+    const pinnedGuardGives = (verdict: BmcVerdict): BmcFamilyReport =>
+      runBmcFamily(
+        {
+          ...family,
+          evaluate: t => {
+            const v = family.evaluate(t)
+            return !v.confirmed && v.rejectCode === pin.guard ? verdict : v
+          },
+        },
+        { tier: 'fast' },
+      )
+    const rejects = (rejectCode: string): BmcVerdict => ({
+      confirmed: false,
+      family: 'jwt_auth',
+      rejectCode,
+      detail: '',
+    })
+    const graded = (report: BmcFamilyReport, allowSealedKnownLive: boolean) =>
+      settle({ ...clean, bmc: bmcSuiteReportOf([report]), allowSealedKnownLive })
+
+    test('a cleanly sealed pin exits 2 by default and 0, with a KNOWN_LIVE_SEALED line, under the flag', () => {
+      const sealed = runBmcFamily(family, { tier: 'fast' })
+      assert.deepEqual([sealed.staleKnownLivePins, sealed.guardMismatches], [[pin.id], []])
+      const strict = graded(sealed, false)
+      assert.equal(strict.status, 2, strict.stdout)
+      assert.match(strict.stderr, /STALE known-live pin\(s\) \[jwt_auth:jwt-login-sink\]/)
+      assert.doesNotMatch(strict.stderr, /KNOWN_LIVE_SEALED/)
+      const allowed = graded(sealed, true)
+      assert.equal(allowed.status, 0, allowed.stderr)
+      assert.match(allowed.stderr, /KNOWN_LIVE_SEALED pin\(s\) \[jwt_auth:jwt-login-sink\]/)
+      assert.doesNotMatch(settle({ ...clean, allowSealedKnownLive: true }).stderr, /SEALED/)
+    })
+
+    test('the flag without the BMC lane (--no-scenarios) is a usage error, never a silent no-op', async () => {
+      let stderr = ''
+      const status = await main(
+        ['--no-scenarios', '--allow-sealed-known-live'],
+        { stdout: () => undefined, stderr: c => (stderr += c) },
+        { kind: 'absent' },
+      )
+      assert.equal(status, 2)
+      assert.match(stderr, /--allow-sealed-known-live and --no-scenarios are exclusive/)
+    })
+
+    test('a pin rejected by another guard, or before any guard, still exits 2', () => {
+      for (const [code, want] of [
+        ['another_guard', /rejected by another guard than their facts name/],
+        ['', /rejected before any guard judged them/],
+      ] as const) {
+        const report = pinnedGuardGives(rejects(code))
+        assert.deepEqual(report.staleKnownLivePins, [pin.id])
+        const r = graded(report, true)
+        assert.equal(r.status, 2, r.stdout)
+        assert.match(r.stderr, want)
+        assert.doesNotMatch(r.stderr, /KNOWN_LIVE_SEALED/)
+      }
+    })
+
+    test('every other gap beside a sealed pin still exits 2, and a confirming clean twin exits 1', () => {
+      const sealed: BmcFamilyReport = { ...bmcFamily, staleKnownLivePins: [pin.id] }
+      assert.equal(graded(sealed, true).status, 0)
+      const gaps: readonly Partial<BmcFamilyReport>[] = [
+        { checked: 0 },
+        { unrealizedCells: ['jwt_auth:{}: x'] },
+        { positiveWitnessesConfirmed: 1 },
+        { positiveWitnessesExpected: 0, positiveWitnessesConfirmed: 0 },
+        { expectedRejectGuards: [] },
+        { enumeratedTpRejected: ['jwt_auth:{}: over_strict'] },
+        { guardMismatches: ['jwt_auth:{}: a != b'] },
+        { missingRejectGuards: [pin.guard] },
+        { vacuousRejects: 1 },
+      ]
+      for (const gap of gaps)
+        assert.equal(graded({ ...sealed, ...gap }, true).status, 2, JSON.stringify(gap))
+      // The same family with its pin gone and its guard re-opened: a real, shrunk counterexample.
+      const { counterexamples } = runBmcFamily(
+        {
+          ...jwtAuthBmcFamily,
+          evaluate: t => {
+            const v = family.evaluate(t)
+            return !v.confirmed && v.rejectCode === pin.guard
+              ? { confirmed: true, family: 'jwt_auth', proofSummary: 'guard re-opened' }
+              : v
+          },
+        } as AnyBmcFamily,
+        { tier: 'fast' },
+      )
+      assert.ok(counterexamples.length > 0)
+      const fp = graded({ ...sealed, counterexamples }, true)
+      assert.equal(fp.status, 1, fp.stdout)
+      assert.match(fp.stderr, /^CLEAN_TWIN_FP \{"bmc"/m)
+    })
   })
 
   test('skipped DB-frame and lifecycle baselines are reported, never dropped', () => {

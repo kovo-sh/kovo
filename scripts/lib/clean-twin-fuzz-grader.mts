@@ -15,12 +15,14 @@ const FUZZER_BASE_PATHS = ['tests/helpers', 'tests/parity/corpus'] as const
 
 /**
  * `base`'s `--fast` fuzzer over a candidate's `src` with `worlds` seeded property worlds (the gate: GATE_WORLDS): the
- * fuzzer, its mutators, its seed helpers and the parity corpus all materialize from `base`.
+ * fuzzer, its mutators, its seed helpers and the parity corpus all materialize from `base`. So do the BMC known-live
+ * pins: a candidate that seals one leaves base's pin stale, hence `--allow-sealed-known-live` here and nowhere else (the
+ * candidate's own BMC tests still require that it deleted the pin).
  */
 export const cleanTwinFuzzGrader = (base: string, worlds: number): BasePinnedGrader => ({
   base,
   entry: FUZZER_SCRIPT,
-  args: ['--fast', '--worlds', String(worlds)],
+  args: ['--fast', '--allow-sealed-known-live', '--worlds', String(worlds)],
   subject: ['src'],
   extraBasePaths: FUZZER_BASE_PATHS,
 })

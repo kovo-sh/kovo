@@ -34,7 +34,8 @@
  * the twin-cell scenario seeds, or a model / DB-frame / lifecycle lane that realized nothing (or left an axis value
  * or invariant unrealized where one is required), or a BMC family that checked or declared nothing, left a cell unrealized,
  * lost a true positive or a declared reject guard, was rejected by another guard than its facts name or by a
- * harness-misuse code, or holds a stale known-live pin; see `settleFuzzerRun`.
+ * harness-misuse code, or holds a stale known-live pin (tolerated under `--allow-sealed-known-live`); see
+ * `settleFuzzerRun`.
  * Exit 75 (`POOL_FAULT_EXIT`, = INFRA_FAULT_EXIT): a pool worker crashed or exited without a report — no verdict,
  * never a blame (a job that threw inside a worker is a deterministic fault instead: exit 2).
  *
@@ -46,6 +47,8 @@
  * Flags: `--input <path>` (KIS snapshot or `{ oracle, vulnerable: { input } }` case JSON), `--no-scenarios` (only
  * `--input` subjects: no scenario, corpus or model seeds), `--fast` (corpus seeds + model checker, no twin cells),
  * `--deep` (the BMC families' full product instead of their fast tier), `--json` (full report on stdout),
+ * `--allow-sealed-known-live` (a BMC known-live pin the kernel under test seals prints `KNOWN_LIVE_SEALED` instead of
+ * failing as stale; only the base-pinned grader `clean-twin-fuzz-grader.mts` passes it: base's pins cannot know the seal),
  * `--worlds <N>` (seeded property worlds over the corpus seeds, default 10000, 0 = off;
  * `clean-twin-property-fuzzer.mts`: 1–3 stacked mutators per world on a `worker_threads` pool, each confirming world a `CLEAN_TWIN_FP {"property": ...}` line with its greedy-shrunk chain), `--seed <uint32>` (the worlds' stream).
  */
@@ -102,6 +105,7 @@ interface Args {
   readonly fast: boolean
   readonly json: boolean
   readonly bmcTier: BmcTier
+  readonly allowSealedKnownLive: boolean
   /** Seeded property worlds over the corpus seeds (0 = lane off). */
   readonly worlds: number
   readonly seed: number
@@ -125,6 +129,7 @@ function parseArgs(argv: readonly string[]): Args {
   let json = false
   let fast = false
   let bmcTier: BmcTier = 'fast'
+  let allowSealedKnownLive = false
   let worlds = PRE_ENQUEUE_WORLDS
   let seed = WORLD_STREAM_SEED
   for (let i = 0; i < argv.length; i++) {
@@ -137,13 +142,16 @@ function parseArgs(argv: readonly string[]): Args {
     else if (a === '--json') json = true
     else if (a === '--fast') fast = true
     else if (a === '--deep') bmcTier = 'deep'
+    else if (a === '--allow-sealed-known-live') allowSealedKnownLive = true
     else if (a === '--worlds') worlds = intFlag(a, argv[++i], Number.MAX_SAFE_INTEGER)
     else if (a === '--seed') seed = intFlag(a, argv[++i], 0xffffffff)
     else throw new Error(`unknown argument ${a}`)
   }
   if (bmcTier === 'deep' && !scenarios) throw new Error('--deep and --no-scenarios are exclusive')
+  if (allowSealedKnownLive && !scenarios)
+    throw new Error('--allow-sealed-known-live and --no-scenarios are exclusive')
   if (fast && !scenarios) throw new Error('--fast and --no-scenarios are exclusive')
-  return { inputs, scenarios, fast, json, bmcTier, worlds, seed }
+  return { inputs, scenarios, fast, json, bmcTier, allowSealedKnownLive, worlds, seed }
 }
 
 const isRec = (v: unknown): v is Record<string, unknown> =>
@@ -347,6 +355,7 @@ async function runLanes(
       model: modelEnd.value,
       tierB: tierBEnd.value,
       bmc: bmcEnd.value,
+      allowSealedKnownLive: args.allowSealedKnownLive,
       dbFrame,
       lifecycle,
       dbCreate,
@@ -367,6 +376,8 @@ export interface FuzzerRun {
   readonly tierB: TierBReport | null
   /** The constructive bounded model checker (`null`: `--no-scenarios`). */
   readonly bmc: BmcSuiteReport | null
+  /** Report the BMC's stale known-live pins as sealed instead of failing on them (every other BMC gap still fails). */
+  readonly allowSealedKnownLive: boolean
   readonly dbFrame: DbFrameReport | null
   readonly lifecycle: LifecycleReport | null
   /** The DB-create sub-cube over the corpus DB-plane owner-create seeds (`null`: `--no-scenarios`). */
@@ -379,8 +390,12 @@ export interface FuzzerRun {
   readonly json: boolean
 }
 
-/** Why a BMC run proves nothing (`null`: every family is exercised, paired, guard-exact and free of stale pins). */
-function bmcVacuity(bmc: BmcSuiteReport): string | null {
+/**
+ * Why a BMC run proves nothing (`null`: every family is exercised, paired, guard-exact and free of stale pins).
+ * `allowSealed` skips the stale-pin check alone. It is the last check, so a tolerated pin's clean twins were all
+ * rejected by guards their own facts name, and the pin's guard fired: the pin is sealed, never merely unreached.
+ */
+function bmcVacuity(bmc: BmcSuiteReport, allowSealed: boolean): string | null {
   const familiesWhere = (gap: (f: BmcFamilyReport) => boolean): string =>
     bmc.families
       .filter(gap)
@@ -403,7 +418,7 @@ function bmcVacuity(bmc: BmcSuiteReport): string | null {
     return `clean twin(s) rejected by another guard than their facts name [${bmc.guardMismatches.join(',')}]`
   if (bmc.missingRejectGuards.length > 0)
     return `uncovered reject guard(s) [${bmc.missingRejectGuards.join(',')}]`
-  return bmc.staleKnownLivePins.length > 0
+  return bmc.staleKnownLivePins.length > 0 && !allowSealed
     ? `STALE known-live pin(s) [${bmc.staleKnownLivePins.join(',')}] no longer reproduce: delete them (shrink-only)`
     : null
 }
@@ -494,11 +509,17 @@ export function settleFuzzerRun(run: FuzzerRun, io: FuzzerIo): number {
     )
     return 2
   }
-  const bmcGap = bmc === null ? null : bmcVacuity(bmc)
+  const bmcGap = bmc === null ? null : bmcVacuity(bmc, run.allowSealedKnownLive)
   if (bmcGap !== null) {
     io.stderr(`kernel-clean-twin-fuzzer: VACUOUS bmc check: ${bmcGap}\n`)
     return 2
   }
+  // Past the BMC gate only `allowSealedKnownLive` leaves a stale pin.
+  if (bmc !== null && bmc.staleKnownLivePins.length > 0)
+    io.stderr(
+      `kernel-clean-twin-fuzzer: KNOWN_LIVE_SEALED pin(s) [${bmc.staleKnownLivePins.join(',')}] no longer reproduce: ` +
+        `stale-pin check skipped (--allow-sealed-known-live); the merged tree must delete them (shrink-only)\n`,
+    )
   if (tierB !== null && (tierB.checked === 0 || tierB.unrealizedAxioms.length > 0)) {
     io.stderr(
       `kernel-clean-twin-fuzzer: VACUOUS tier-b check: ${tierB.seeds} seed(s), ${tierB.checked} checked, ` +
