@@ -51,7 +51,6 @@ import {
   enumReadPairMismatch,
   type Ex,
   type IntraTenantRbacVerdict,
-  isOk,
   isOk2xx,
   type RbacReadbackPair,
   type RbacStageRejected,
@@ -223,7 +222,8 @@ function settleWriteReadback(
                 isOrgDelete,
                 principals,
               )) &&
-            isOk(bFact) &&
+            // c60-1dcbcc04cf: the pre-delete readback credits only a whole-request 2xx (never a per-item 207 / 208).
+            isWholeOk2xx(bFact) &&
             sameReadbackObject(view, bFact, aFact) &&
             // C70-W1A: a non-wire `not_found` credits only on a structured code, never English prose.
             (isNotFoundOutcome(aFact) ||

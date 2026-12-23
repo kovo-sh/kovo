@@ -16,11 +16,7 @@
  */
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import { buildEvidenceFactGraph, mutationMayHaveCommitted } from '../fact-graph/builder.ts'
-import {
-  hasPublicAccessVeto,
-  isAuthDenied,
-  isSubstantiveSuccess,
-} from '../fact-graph/predicates.ts'
+import { hasPublicAccessVeto, isAuthDenied, servesSubstantive } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange, RawFactExchangeInput } from '../fact-graph/types.ts'
 import { boundedCanonicalJson, leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
 import { classifyCapabilityOutcome, exactKey } from '../support/capability-lattice.ts'
@@ -179,7 +175,11 @@ const sameRoute = (v: V, a: Fx, b: Fx): boolean => {
 const sameTarget = (v: V, a: Fx, b: Fx): boolean =>
   sameRoute(v, a, b) && body(v, a) !== null && body(v, a) === body(v, b)
 const settled = (f: Fx): boolean => f.status !== HTTP_ACCEPTED && !f.isJobStub
-const granted = (f: Fx): boolean => isSubstantiveSuccess(f) && settled(f)
+/**
+ * Credit-polarity read grant (whole-request `2xx`, settled). c60-aad491dbcf audit: every caller credits a premise or
+ * control; the one veto reader, {@link sharedContainer}, reads `servesSubstantive(x, 'veto')` instead.
+ */
+const granted = (f: Fx): boolean => servesSubstantive(f, 'credit') && settled(f)
 /**
  * K4: a write probe is credited by its whole-request 2xx acknowledgment (never a per-item `207` / `208`,
  * c60-5f5dd12640) on an observed body plane (`writeAck`: a conforming bare `204` or a complete body; cut / lossy /
@@ -306,8 +306,9 @@ function sharedContainer(
     const all = [...l, ...hdrs, ...f.pathAndQuery.split('?')[0]!.split('/')]
     return all.filter(v => v && issued.has(v) && !common.has(v) && v !== r1.id && v !== r2.id)
   }
+  // c60-aad491dbcf: veto polarity: a per-item `207` / `208` (or unsettled) read that served the container still links.
   const reads = (e: Ent): Fx[] =>
-    g.exchanges.filter(x => x.isReadOperation && granted(x) && binds(x, e.id))
+    g.exchanges.filter(x => x.isReadOperation && servesSubstantive(x, 'veto') && binds(x, e.id))
   const observed = (e: Ent): Set<string> => new Set([e.fx, ...reads(e)].flatMap(ids))
   const left = observed(r1)
   return [...observed(r2)].some(v => left.has(v))

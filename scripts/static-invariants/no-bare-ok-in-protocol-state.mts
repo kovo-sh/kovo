@@ -29,6 +29,17 @@
  * whole-request credit (`isWholeOkStatus` / `outcomeIsWholeOk`, auto-discovered: no file list) must not also read a
  * multi-status-blind raw status: a `<` / `<=` / `>` / `>=` against `199` / `200` / `299` / `300`, or a 2xx status
  * number collection asked `.includes(...)` / `.has(...)`.
+ *
+ * c60-aad491dbcf (Leak 7) closed the AST blind spots: a fold kind destructured (`const { kind } = foldStatus(s)`), an
+ * aliased fold (`import { foldStatus as fs }`, `const f = foldStatus`), `let` / `var` bindings, the envelope folds
+ * `foldOutcome` / `foldTranscriptEntryOutcome` (their `ok` is multi-status-blind; `foldSealedOutcome`'s `ok` already carries
+ * the typed `payload: 'partial'` for any `207` / `208`, so it stays out), and the bare boolean served-data readers
+ * `isSubstantiveSuccess` / `isSubstantiveVetoSuccess` in the protocol-state family. Veto tier (every kernel file, AST): a
+ * helper whose TRUE result rejects (named, un-negated, in an `if` condition whose branch returns `reject(...)` /
+ * `fail(...)` / `rejected(...)` / `no(...)` / `peerFail(...)` / `{ err }`) never reads credit polarity, directly or through
+ * a scope-resolved local helper: `isSubstantiveSuccess`, `isWholeOkStatus`, `outcomeIsWholeOk`, or a polarity-typed reader
+ * (`servesSubstantive` / `statusAdmitsOk` / `statusReadingAdmits`) asked `'credit'`. A `207` read that served the vetoing
+ * fact must still veto (the resource-scoped RBAC `sharedContainer` leak).
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
@@ -45,8 +56,15 @@ const BANNED_READERS: ReadonlySet<string> = new Set([
   'isHttp2xx',
   'isOk2xx',
   'isSuccess',
+  'isSubstantiveSuccess',
+  'isSubstantiveVetoSuccess',
 ])
-const FOLD = 'foldStatus'
+/** Folds whose `.kind === 'ok'` holds for a per-item `207` / `208` (each local alias joins them). */
+const FOLDS: ReadonlySet<string> = new Set([
+  'foldStatus',
+  'foldOutcome',
+  'foldTranscriptEntryOutcome',
+])
 const EQUALITY: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.EqualsEqualsToken,
   ts.SyntaxKind.EqualsEqualsEqualsToken,
@@ -82,9 +100,11 @@ function refName(raw: ts.Expression): string | null {
   return null
 }
 const calleeName = (call: ts.CallExpression): string | null => refName(call.expression)
-const isFoldCall = (raw: ts.Expression): boolean => {
+const isFoldCall = (raw: ts.Expression, foldFns: ReadonlySet<string>): boolean => {
   const n = unwrapExpression(raw)
-  return ts.isCallExpression(n) && calleeName(n) === FOLD
+  if (!ts.isCallExpression(n)) return false
+  const name = calleeName(n)
+  return name !== null && foldFns.has(name)
 }
 const isOkLiteral = (raw: ts.Expression): boolean => {
   const n = unwrapExpression(raw)
@@ -108,9 +128,11 @@ const is2xxLiteral = (raw: ts.Expression): boolean => {
 }
 
 interface Bindings {
-  /** `const o = foldStatus(...)`. */
+  /** Every multi-status-blind fold name ({@link FOLDS}) plus each local alias bound to one. */
+  readonly foldFns: ReadonlySet<string>
+  /** `const` / `let` / `var o = foldStatus(...)`. */
   readonly folds: ReadonlySet<string>
-  /** `const k = foldStatus(...).kind`. */
+  /** `const k = foldStatus(...).kind`, `const { kind } = foldStatus(...)` (`let` / `var` too). */
   readonly kinds: ReadonlySet<string>
   /** Every banned 2xx reader name plus each local alias bound to one. */
   readonly readers: ReadonlySet<string>
@@ -118,13 +140,25 @@ interface Bindings {
   readonly consts: ReadonlyMap<string, ts.Expression>
 }
 /** `foldStatus(...).kind`, `<fold const>.kind`, or a `const` bound to `foldStatus(...).kind`. */
-function isFoldKind(raw: ts.Expression, b: Pick<Bindings, 'folds' | 'kinds'>): boolean {
+function isFoldKind(raw: ts.Expression, b: Pick<Bindings, 'foldFns' | 'folds' | 'kinds'>): boolean {
   const n = unwrapExpression(raw)
   if (ts.isIdentifier(n)) return b.kinds.has(n.text)
   if (!ts.isPropertyAccessExpression(n) || n.name.text !== 'kind') return false
-  const base = unwrapExpression(n.expression)
-  return isFoldCall(base) || (ts.isIdentifier(base) && b.folds.has(base.text))
+  return isFoldValue(n.expression, b)
 }
+/** `foldStatus(...)` (any fold alias) or a binding of one. */
+function isFoldValue(raw: ts.Expression, b: Pick<Bindings, 'foldFns' | 'folds'>): boolean {
+  const n = unwrapExpression(raw)
+  return isFoldCall(n, b.foldFns) || (ts.isIdentifier(n) && b.folds.has(n.text))
+}
+/** Locals a `{ kind }` / `{ kind: k }` / `{ ['kind']: k }` destructuring binds. */
+const destructuredKinds = (pattern: ts.ObjectBindingPattern): string[] =>
+  pattern.elements.flatMap(el => {
+    const raw = el.propertyName ?? el.name
+    const key = ts.isComputedPropertyName(raw) ? unwrapExpression(raw.expression) : raw
+    const named = (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) && key.text === 'kind'
+    return named && ts.isIdentifier(el.name) ? [el.name.text] : []
+  })
 
 /** `[local, source]` alias edges: `import { source as local }`, `const local = <source ref>`, `const { source: local }`. */
 function aliasEdge(n: ts.Node): readonly (readonly [string, string])[] {
@@ -144,38 +178,51 @@ function aliasEdge(n: ts.Node): readonly (readonly [string, string])[] {
   })
 }
 
-function bindingsOf(sf: ts.SourceFile): Bindings {
-  const folds = new Set<string>()
-  const kinds = new Set<string>()
-  const consts = new Map<string, ts.Expression>()
-  const edges: (readonly [string, string])[] = []
-  const visit = (n: ts.Node): void => {
-    edges.push(...aliasEdge(n))
-    if (
-      ts.isVariableDeclaration(n) &&
-      ts.isIdentifier(n.name) &&
-      n.initializer !== undefined &&
-      ts.isVariableDeclarationList(n.parent) &&
-      (n.parent.flags & ts.NodeFlags.Const) !== 0
-    ) {
-      consts.set(n.name.text, n.initializer)
-      if (isFoldCall(n.initializer)) folds.add(n.name.text)
-      else if (isFoldKind(n.initializer, { folds, kinds })) kinds.add(n.name.text)
-    }
-    ts.forEachChild(n, visit)
-  }
-  visit(sf)
-  const readers = new Set(BANNED_READERS)
-  // Transitive aliases: each pass adds >= 1 local or stops, so it ends within `edges.length` passes.
+/** `seed` plus every local transitively aliased to one of its names over `edges`. */
+function aliasClosure(
+  seed: ReadonlySet<string>,
+  edges: readonly (readonly [string, string])[],
+): Set<string> {
+  const out = new Set(seed)
+  // Each pass adds >= 1 local or stops, so it ends within `edges.length` passes.
   for (let grew = true; grew;) {
     grew = false
     for (const [local, src] of edges)
-      if (readers.has(src) && !readers.has(local)) {
-        readers.add(local)
+      if (out.has(src) && !out.has(local)) {
+        out.add(local)
         grew = true
       }
   }
-  return { folds, kinds, readers, consts }
+  return out
+}
+
+function bindingsOf(sf: ts.SourceFile): Bindings {
+  const edges: (readonly [string, string])[] = []
+  const decls: ts.VariableDeclaration[] = []
+  const collect = (n: ts.Node): void => {
+    edges.push(...aliasEdge(n))
+    if (ts.isVariableDeclaration(n) && n.initializer !== undefined) decls.push(n)
+    ts.forEachChild(n, collect)
+  }
+  collect(sf)
+  const foldFns = aliasClosure(FOLDS, edges)
+  const folds = new Set<string>()
+  const kinds = new Set<string>()
+  const consts = new Map<string, ts.Expression>()
+  // Source order (a pre-order walk), so `const o = foldStatus(s)` binds before `const k = o.kind`.
+  for (const n of decls) {
+    const init = n.initializer!
+    if (ts.isObjectBindingPattern(n.name)) {
+      if (isFoldValue(init, { foldFns, folds }))
+        for (const k of destructuredKinds(n.name)) kinds.add(k)
+      continue
+    }
+    if (!ts.isIdentifier(n.name)) continue
+    consts.set(n.name.text, init)
+    if (isFoldCall(init, foldFns)) folds.add(n.name.text)
+    else if (isFoldKind(init, { foldFns, folds, kinds })) kinds.add(n.name.text)
+  }
+  return { foldFns, folds, kinds, readers: aliasClosure(BANNED_READERS, edges), consts }
 }
 
 /** Elements of an array literal / `new Set([...])`, inline or through a `const` (`null` = not a collection literal). */
@@ -302,6 +349,215 @@ function rawStatusReads(sf: ts.SourceFile): number[] {
   return [...out].sort((x, y) => x - y)
 }
 
+/** Veto tier: bare credit-polarity readers (a per-item `207` / `208` never satisfies them). */
+const CREDIT_READERS: ReadonlySet<string> = new Set([
+  'isSubstantiveSuccess',
+  'isWholeOkStatus',
+  'outcomeIsWholeOk',
+])
+/** Polarity-typed readers: credit polarity when a `'credit'` literal is among their arguments. */
+const POLARITY_READERS: ReadonlySet<string> = new Set([
+  'servesSubstantive',
+  'statusAdmitsOk',
+  'statusReadingAdmits',
+])
+/** The kernel's rejection constructors (`return reject(...)`), besides an `{ err }` literal. */
+const REJECTORS: ReadonlySet<string> = new Set(['reject', 'fail', 'rejected', 'no', 'peerFail'])
+
+type FnLike = ts.FunctionDeclaration | ts.ArrowFunction | ts.FunctionExpression
+const isFnLike = (n: ts.Node): n is FnLike =>
+  ts.isFunctionDeclaration(n) || ts.isArrowFunction(n) || ts.isFunctionExpression(n)
+/** A lexical scope a declaration lives in (its body block, or a function's parameter list). */
+const isScope = (n: ts.Node): boolean =>
+  ts.isSourceFile(n) || ts.isBlock(n) || ts.isModuleBlock(n) || isFnLike(n)
+const scopeOf = (n: ts.Node): ts.Node => {
+  let p = n.parent
+  while (!isScope(p)) p = p.parent
+  return p
+}
+const bindingNames = (name: ts.BindingName): string[] =>
+  ts.isIdentifier(name)
+    ? [name.text]
+    : name.elements.flatMap(el => (ts.isOmittedExpression(el) ? [] : bindingNames(el.name)))
+
+/**
+ * A scope-resolved local: a helper, or `null` for any other binding shadowing the name. A value binding is never
+ * followed: a value a credit predicate selected (`const p0 = xs.findLast(credited)`) carries no veto truth.
+ */
+type Local = FnLike | null
+/** Scope-resolved locals: `scope -> name -> local` (the first non-`null` binding of a name in a scope wins). */
+function localBindings(sf: ts.SourceFile): (id: ts.Identifier) => Local {
+  const scopes = new Map<ts.Node, Map<string, Local>>()
+  const bind = (scope: ts.Node, name: string, local: Local): void => {
+    const m = scopes.get(scope) ?? new Map<string, Local>()
+    if (!m.has(name) || (m.get(name) === null && local !== null)) m.set(name, local)
+    scopes.set(scope, m)
+  }
+  const visit = (n: ts.Node): void => {
+    if (ts.isFunctionDeclaration(n) && n.name) bind(scopeOf(n), n.name.text, n)
+    if (ts.isVariableDeclaration(n)) {
+      const init = n.initializer === undefined ? undefined : unwrapExpression(n.initializer)
+      const local = init !== undefined && ts.isIdentifier(n.name) && isFnLike(init) ? init : null
+      for (const name of bindingNames(n.name)) bind(scopeOf(n), name, local)
+    }
+    if (ts.isParameter(n) && isFnLike(n.parent))
+      for (const name of bindingNames(n.name)) bind(n.parent, name, null)
+    ts.forEachChild(n, visit)
+  }
+  visit(sf)
+  return id => {
+    for (let p: ts.Node | undefined = id.parent; p !== undefined; p = p.parent) {
+      const hit = scopes.get(p)
+      if (hit?.has(id.text)) return hit.get(id.text)!
+    }
+    return null
+  }
+}
+
+/** An identifier read as a value (not a declaration name, object key or `.member` name). */
+const isValueRead = (id: ts.Identifier): boolean => {
+  const p = id.parent
+  if (ts.isPropertyAccessExpression(p) && p.name === id) return false
+  if (ts.isPropertyAssignment(p) && p.name === id) return false
+  return !isDeclarationName(id)
+}
+const hasCreditLiteral = (call: ts.CallExpression): boolean =>
+  call.arguments.some(a => {
+    const n = unwrapExpression(a)
+    return ts.isStringLiteralLike(n) && n.text === 'credit'
+  })
+
+/** A `return` of a rejection: `reject(...)` / `fail(...)` / ... or an object literal carrying `err`. */
+function returnsRejection(stmt: ts.Statement): boolean {
+  const first = ts.isBlock(stmt) ? stmt.statements[0] : stmt
+  if (first === undefined || !ts.isReturnStatement(first) || first.expression === undefined)
+    return false
+  const e = unwrapExpression(first.expression)
+  if (ts.isCallExpression(e))
+    return ts.isIdentifier(e.expression) && REJECTORS.has(e.expression.text)
+  return (
+    ts.isObjectLiteralExpression(e) &&
+    e.properties.some(
+      pr => pr.name !== undefined && ts.isIdentifier(pr.name) && pr.name.text === 'err',
+    )
+  )
+}
+
+/** Number of logical `!` between `n` and the condition root `root` (even: the read's truth drives the rejection). */
+function negations(n: ts.Node, root: ts.Node): number {
+  let count = 0
+  for (let p: ts.Node = n; ; p = p.parent) {
+    if (ts.isPrefixUnaryExpression(p) && p.operator === ts.SyntaxKind.ExclamationToken) count++
+    if (p === root) return count
+  }
+}
+
+const returnsTrue = (stmt: ts.Statement): boolean => {
+  const first = ts.isBlock(stmt) ? stmt.statements[0] : stmt
+  return (
+    first !== undefined &&
+    ts.isReturnStatement(first) &&
+    first.expression !== undefined &&
+    unwrapExpression(first.expression).kind === ts.SyntaxKind.TrueKeyword
+  )
+}
+/** An inline callback (`xs.filter(x => ...)`): its result flows into the call, judged where that call sits. */
+const isInlineCallback = (f: FnLike): boolean =>
+  ts.isCallExpression(f.parent) && f.parent.arguments.some(a => a === f)
+const nearestFn = (n: ts.Node): FnLike | undefined => {
+  let p = n.parent
+  while (p !== undefined && !isFnLike(p)) p = p.parent
+  return p
+}
+/**
+ * The expression a read at `n` flows into as the RESULT of helper `owner` (`top` = its body): a `return` expression, an
+ * expression body, or the condition of an `if` returning `true`; inline callbacks are transparent. `null` when the read
+ * only steers control flow (an `if` returning anything else, a `?:` test, a local binding, a statement): a gap /
+ * early-`false` helper reading credit stays fail-closed.
+ */
+function resultRoot(n: ts.Node, top: ts.Node, owner: FnLike): ts.Node | null {
+  for (let child = n, p = n.parent; p !== undefined; child = p, p = p.parent) {
+    if (child === top) return ts.isBlock(top) ? null : top
+    if (ts.isReturnStatement(p) || (ts.isIfStatement(p) && p.expression === child)) {
+      if (ts.isIfStatement(p) && !returnsTrue(p.thenStatement)) return null
+      const f = nearestFn(p)
+      if (f === owner) return child
+      if (f === undefined || !isInlineCallback(f)) return null
+      p = f
+      continue
+    }
+    if (ts.isArrowFunction(p) && p.body === child && isInlineCallback(p)) continue
+    if (
+      (ts.isConditionalExpression(p) && p.condition === child) ||
+      ts.isVariableDeclaration(p) ||
+      ts.isExpressionStatement(p) ||
+      isFnLike(p)
+    )
+      return null
+  }
+  return null
+}
+
+/** Veto tier: credit-polarity reads reached from an un-negated rejecting `if` condition. */
+function creditInVeto(sf: ts.SourceFile): number[] {
+  const resolve = localBindings(sf)
+  const memo = new Map<ts.Node, boolean>()
+  /** `n` is a credit-polarity read: a bare credit reader, a `'credit'` polarity call, or a crediting local helper. */
+  const isCreditRead = (n: ts.Node): boolean => {
+    if (ts.isIdentifier(n) && isValueRead(n)) {
+      if (CREDIT_READERS.has(n.text)) return true
+      const local = resolve(n)
+      return local !== null && local !== n.parent && credits(local)
+    }
+    if (!ts.isCallExpression(n)) return false
+    const name = calleeName(n)
+    return name !== null && POLARITY_READERS.has(name) && hasCreditLiteral(n)
+  }
+  /** A helper whose RESULT rises with a credit read, un-negated in a {@link resultRoot}; cycles read as none. */
+  const credits = (local: FnLike): boolean => {
+    const known = memo.get(local)
+    if (known !== undefined) return known
+    memo.set(local, false)
+    const top = local.body
+    const visit = (n: ts.Node): boolean => {
+      // A named nested helper counts only where it is referenced; an inline callback flows into its call.
+      if (
+        n !== top &&
+        (ts.isFunctionDeclaration(n) || (isFnLike(n) && ts.isVariableDeclaration(n.parent)))
+      )
+        return false
+      if (isCreditRead(n)) {
+        const root = resultRoot(n, top!, local)
+        if (root !== null && negations(n, root) % 2 === 0) return true
+      }
+      return ts.forEachChild(n, visit) ?? false
+    }
+    const hit = top !== undefined && visit(top)
+    memo.set(local, hit)
+    return hit
+  }
+  const out = new Set<number>()
+  const at = (n: ts.Node): number => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
+  const scan = (cond: ts.Expression): void => {
+    const visit = (n: ts.Node): void => {
+      if (negations(n, cond) % 2 === 0 && isCreditRead(n)) out.add(at(n))
+      ts.forEachChild(n, visit)
+    }
+    visit(cond)
+  }
+  const visit = (n: ts.Node): void => {
+    if (ts.isIfStatement(n) && returnsRejection(n.thenStatement)) scan(n.expression)
+    ts.forEachChild(n, visit)
+  }
+  visit(sf)
+  return [...out].sort((x, y) => x - y)
+}
+
+const VETO_MESSAGE =
+  `credit-polarity read inside a veto: this condition's TRUE result rejects, so a per-item \`207\` / \`208\` that ` +
+  `served the vetoing fact must still count; read veto polarity (\`servesSubstantive(x, 'veto')\` / ` +
+  `\`statusAdmitsOk(s, 'veto')\` / \`isHttp2xx\`, ${WHOLE_OK_HOME})`
+
 const LATERAL_MESSAGE =
   `raw multi-status-blind 2xx read beside the typed whole-request credit: a per-item \`207\` / \`208\` is no whole ` +
   `success; credit asks \`isWholeOkStatus\` / \`outcomeIsWholeOk\`, a veto ("may have succeeded") asks the any-2xx ` +
@@ -316,11 +572,12 @@ function check(ctx: RepoInvariantContext): string[] {
   const out: string[] = []
   for (const rel of ctx.files(ROOT)) {
     if (!rel.endsWith('.ts')) continue
+    const sf = ctx.sourceFile(rel)
+    for (const line of creditInVeto(sf)) out.push(`${rel}:${line} ${VETO_MESSAGE}`)
     if (inScope(rel)) {
-      for (const line of bareReads(ctx.sourceFile(rel), rel)) out.push(`${rel}:${line} ${MESSAGE}`)
+      for (const line of bareReads(sf, rel)) out.push(`${rel}:${line} ${MESSAGE}`)
       continue
     }
-    const sf = ctx.sourceFile(rel)
     if (rel === WHOLE_OK_HOME || !readsWholeOk(sf)) continue
     for (const line of rawStatusReads(sf)) out.push(`${rel}:${line} ${LATERAL_MESSAGE}`)
   }
@@ -429,6 +686,77 @@ const VIOLATING_STATUS = [
   '',
 ].join('\n')
 
+/** c60-aad491dbcf: the Leak 7 AST blind spots in the protocol-state family. */
+const VIOLATING_LEAK7 = [
+  "import { foldStatus as fs, foldOutcome } from '../support/typed-outcome.ts'",
+  'const fold = foldStatus',
+  "export const viaImportAlias = x => fs(x.status).kind === 'ok' // bare",
+  "export const viaConstAlias = x => fold(x.status).kind !== 'ok' // bare",
+  'export function destructured(x) {',
+  '  const { kind } = foldStatus(x.status)',
+  "  return kind === 'ok' // bare",
+  '}',
+  'export function renamed(x) {',
+  '  const { kind: k } = foldTranscriptEntryOutcome(x)',
+  "  return k === 'ok' // bare",
+  '}',
+  'export function mutable(x) {',
+  '  let o = foldOutcome(x)',
+  "  return o.kind === 'ok' // bare",
+  '}',
+  'export function legacy(x) {',
+  '  var k = foldStatus(x.status).kind',
+  "  return 'ok' == k // bare",
+  '}',
+  'export const served = x => H.isSubstantiveSuccess(x) || isSubstantiveVetoSuccess(x) // bare',
+  '',
+].join('\n')
+/** Veto tier, violating: a credit read reached from an un-negated rejecting condition (direct or through helpers). */
+const VIOLATING_VETO = [
+  "import { isWholeOkStatus, servesSubstantive } from '../fact-graph/predicates.ts'",
+  "const granted = f => servesSubstantive(f, 'credit') && f.status !== 202",
+  'function linked(g, id) {',
+  '  const reads = e => g.exchanges.filter(x => x.isReadOperation && granted(x) && x.binds(e))',
+  '  return reads(id).length > 0',
+  '}',
+  'export function verdict(g, ents, anon, x) {',
+  "  if (ents.some(e => linked(g, e))) return { err: 'premise_resource_ancestry_linked' } // bare",
+  "  if (isWholeOkStatus(anon.status)) return reject('anon_served') // bare",
+  "  if (statusAdmitsOk(x.status, 'credit') && x.isSubstantive) return fail('served') // bare",
+  '  if (x.ok || granted(x)) { // bare',
+  "    return no('granted')",
+  '  }',
+  '  return { confirmed: true }',
+  '}',
+  '',
+].join('\n')
+/** Veto tier, clean: veto reads, negated credit, control-flow-only credit, selected values and non-rejecting ifs. */
+const CLEAN_VETO = [
+  "import { isSubstantiveSuccess, servesSubstantive } from '../fact-graph/predicates.ts'",
+  "const granted = f => servesSubstantive(f, 'credit') && f.status !== 202",
+  'function linked(g, id) {',
+  "  const reads = e => g.exchanges.filter(x => x.isReadOperation && servesSubstantive(x, 'veto') && x.binds(e))",
+  '  return reads(id).length > 0',
+  '}',
+  "function gap(f) { if (!isSubstantiveSuccess(f)) return 'not_allowed'; return null }",
+  'function createdByOther(xs) {',
+  '  for (const f of xs) if (granted(f)) return false',
+  '  return true',
+  '}',
+  'export function verdict(g, ents, sup, x, xs) {',
+  "  if (ents.some(e => linked(g, e))) return { err: 'premise_resource_ancestry_linked' }",
+  "  if (!granted(sup) || !isSubstantiveSuccess(x)) return reject('priv_control_unbound')",
+  "  if (gap(x) !== null || createdByOther(xs)) return reject('gap')",
+  '  const p0 = xs.findLast(y => granted(y))',
+  "  if (p0 && p0.seq > 3) return reject('order')",
+  '  if (granted(x)) return { confirmed: true }',
+  '  const shadow = granted => granted.length > 0',
+  "  if (shadow(xs)) return reject('shadowed')",
+  "  return reject('end')",
+  '}',
+  '',
+].join('\n')
+
 export const invariant: RepoInvariant = {
   id: 'no-bare-ok-in-protocol-state',
   description:
@@ -437,7 +765,8 @@ export const invariant: RepoInvariant = {
     "as a callback or aliased), a foldStatus(...).kind === 'ok' compare, a 2xx / 'ok' set membership test or a raw " +
     'numeric 200..300 status range, so a per-item 207 Multi-Status is never read as a whole success or a refusal; ' +
     'any other kernel file reading the typed whole-request credit (isWholeOkStatus / outcomeIsWholeOk) never also ' +
-    'reads a raw 2xx status range or 2xx status-number membership',
+    'reads a raw 2xx status range or 2xx status-number membership; no kernel veto (an un-negated rejecting if ' +
+    'condition) reads credit polarity directly or through a scope-resolved local helper',
   check,
   fixtures: {
     clean: {
@@ -445,6 +774,8 @@ export const invariant: RepoInvariant = {
       'src/server/kernel/oracles/protocol-state-example.ts': CLEAN_ORACLE,
       'src/server/kernel/oracles/other-family.ts': VIOLATING_CALLS + VIOLATING_STATUS,
       'src/server/kernel/oracles/lateral-reader.ts': CLEAN_LATERAL,
+      'src/server/kernel/oracles/other-leak7.ts': VIOLATING_LEAK7,
+      'src/server/kernel/oracles/veto-reader.ts': CLEAN_VETO,
     },
     violating: {
       [READING_HOME]: CLEAN_HOME,
@@ -452,6 +783,8 @@ export const invariant: RepoInvariant = {
       'src/server/kernel/oracles/protocol-state-references.ts': VIOLATING_REFERENCES,
       'src/server/kernel/support/protocol-state-status.ts': VIOLATING_STATUS,
       'src/server/kernel/invariants/lateral-reader.ts': VIOLATING_LATERAL,
+      'src/server/kernel/oracles/protocol-state-leak7.ts': VIOLATING_LEAK7,
+      'src/server/kernel/oracles/veto-reader.ts': VIOLATING_VETO,
     },
   },
 }

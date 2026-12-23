@@ -41,7 +41,7 @@ import {
   mutationMayHaveCommitted,
 } from '../support/tenancy-window-soundness.ts'
 import { normStr } from '../support/tenant-identity.ts'
-import { exchangeIsPostRedirectGet } from '../support/typed-outcome.ts'
+import { exchangeIsPostRedirectGet, statusAdmitsOk } from '../support/typed-outcome.ts'
 import { boundarySideOf, onOwnerSide } from '../support/tenant-boundary-relation.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
 import { decodeComponentOrNull } from '../wire-leaves.ts'
@@ -73,7 +73,9 @@ import type {
  * whose `Location` names that fresh child stands in the same way (before the `2xx` gate).
  */
 const isLocationNamedCreate = (f: FactExchange, prior: readonly FactExchange[]): boolean =>
-  (isHttp2xx(f.status) || exchangeIsPostRedirectGet(f)) && // with exchangeNamesCreatedLocation: `201` / `302` / `303`
+  // c60-1dcbcc04cf: a whole-request `201` credit, never a per-item `207` / `208` (with exchangeNamesCreatedLocation:
+  // `201` / `302` / `303`).
+  (statusAdmitsOk(f.status, 'credit') || exchangeIsPostRedirectGet(f)) &&
   (f.responseJson === undefined || f.responseJson === null) &&
   extractServerMintedLocationId(f, prior) !== null
 /** The probe / own write committed: a substantive `2xx`, or a Location-named create ({@link isLocationNamedCreate}). */

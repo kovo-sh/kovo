@@ -169,6 +169,29 @@ describe('step_up_bypass: a 207 partial-success batch before the probe (@kernel)
       assert.equal(v.rejectedBy, 'step_up_bypass_grace_window_open', v.reason)
     })
 
+  // c60-1dcbcc04cf P1: a wrapped batch slot (`results: [null]`, a succeeded void item) beside the failure envelope.
+  it('c60-1dcbcc04cf FP pin: a 200 wrapped null-slot batch vetoes as grace_window_open', () => {
+    const body = '{"errors":[{"index":1,"error":"invalid_bio"}],"results":[null]}'
+    const v = evaluateStepUpFactorBypass(stepUpInput([batch(200, body)]))
+    assert.equal(
+      v.confirmed,
+      false,
+      'a 200 batch with a succeeded void step-up item must not confirm',
+    )
+    assert.equal(v.rejectedBy, 'step_up_bypass_grace_window_open', v.reason)
+  })
+
+  // c60-1dcbcc04cf P2: protocol metadata and all-error nested batches are no served data: whole refusals confirm.
+  for (const body of [
+    '{"errors":[{"index":0,"error":"bad_code"}],"extensions":{"traceId":"t-1"}}',
+    '{"error":"bad_code","details":{"field":"code","reason":"mismatch"}}',
+    '{"errors":[{"index":0}],"results":[{"error":{"code":"bad_code"}},{"error":{"code":"skipped"}}]}',
+  ])
+    it(`c60-1dcbcc04cf clean-twin TP: the whole-200 refusal ${body} confirms`, () => {
+      const v = evaluateStepUpFactorBypass(stepUpInput([batch(200, body)]))
+      assert.equal(v.confirmed, true, `${v.rejectedBy} ${v.reason}`)
+    })
+
   for (const c of [corpus, mixedCorpus])
     it('the corpus case is a rejecting FP pin', () => {
       assert.equal(c.side, 'fp')
