@@ -3,19 +3,16 @@
  * and `lab-attach-fork.ts`). A unix socket connects through a read-only mount, so a mount the primary can write is never
  * shared, not even `readonly`: the fork launches with its own clone of it, where a copied socket has no listener.
  *
- *   - {@link cloneForkAppMounts}: a named or anonymous volume is copied into a fresh volume at the same target; a host
- *     bind (a directory or one file) is copied under a subpath of a fresh volume (`lab-fork-volume-clone.ts`).
+ *   - {@link cloneForkAppMounts}: a named or anonymous volume, or a host bind (a directory or one file), is copied under
+ *     a subpath of a fresh volume, on the fork's relay image and owned by the fork user (`lab-fork-volume-clone.ts`): a
+ *     root-owned source or a primary image without `cp` clones alike.
  *   - Both launch paths resolve a writable live mount through `ownMountFor` (`lab-attach-fork-launch.ts`): one with no
  *     replacement throws.
  *   - Every clone volume is named in the run's write-ahead record before it exists; {@link reapForkClones} drops them.
  */
 import { randomBytes } from 'node:crypto'
 import { posix } from 'node:path'
-import {
-  cloneAttachForkVolume,
-  createForkCloneVolume,
-  forgetAttachForkArtifact,
-} from './lab-attach-fork-launch.ts'
+import { createForkCloneVolume, forgetAttachForkArtifact } from './lab-attach-fork-launch.ts'
 import type {
   AttachForkVolumeClone,
   AttachForkVolumeIo,
@@ -23,8 +20,8 @@ import type {
   ForkOwnMount,
 } from './lab-attach-fork-launch.ts'
 import {
-  bindCloneMount,
-  copyBindIntoLabVolumeClone,
+  copyMountIntoLabVolumeClone,
+  mountCloneValue,
   removeForkVolume,
 } from './lab-fork-volume-clone.ts'
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
@@ -37,15 +34,13 @@ export async function cloneForkAppMounts(
     readonly runId: string
     readonly writable: readonly AttachMount[]
     readonly forkUser: string
-    /** The primary's image: a volume clone inherits its ownership of the target. */
-    readonly imageName: string
-    /** The image whose `cp` copies a host bind (the fork's relay image: always present, whatever the primary ships). */
+    /** The image whose `cp` copies every mount (the fork's relay image: always present, whatever the primary ships). */
     readonly bindImage: string
   },
   clones: AttachForkVolumeClone[],
   signal: AbortSignal,
 ): Promise<ForkOwnMount[]> {
-  const { runId, forkUser } = input
+  const { runId, forkUser: user, bindImage: imageName } = input
   const own: ForkOwnMount[] = []
   for (const live of input.writable) {
     const volumeName = labDataVolumeName(runId, 'fork', randomBytes(4).toString('hex'))
@@ -55,25 +50,23 @@ export async function cloneForkAppMounts(
       volumeNonce: '',
       dataDir: posix.normalize(live.target),
       baselineVolume: null,
-      user: forkUser,
-    }
-    if (live.kind === 'volume') {
-      const copy = { runId, imageName: input.imageName, fromVolume: live.name, into }
-      await cloneAttachForkVolume(io, copy, clones, signal)
-      own.push({ live, value: `type=volume,source=${volumeName},target=${live.target}` })
-      continue
+      user,
     }
     const labels = await createForkCloneVolume(io, { runId, into }, clones, signal)
-    const context = 'lab fork bind clone'
-    const { bindImage: imageName } = input
-    const copy = { volumeName, user: forkUser, source: live.source, imageName, labels, context }
-    await copyBindIntoLabVolumeClone(io.docker, copy, signal)
-    own.push({ live, value: bindCloneMount(volumeName, live.target) })
+    const source =
+      live.kind === 'volume' ? `type=volume,source=${live.name}` : `type=bind,source=${live.source}`
+    const context = `lab fork clone of ${live.target}`
+    const copy = { volumeName, user, source, imageName, labels, context }
+    await copyMountIntoLabVolumeClone(io.docker, copy, signal)
+    own.push({ live, value: mountCloneValue(volumeName, live.target) })
   }
   return own
 }
 
-/** Remove a gone fork's clone volumes, each through `step` (one failure never keeps the rest). */
+/**
+ * Remove a gone fork's clone volumes, each through `step` (one failure never keeps the rest). Every named one is
+ * removed, also when its `volume create` rejected: an abort can land after the engine made it.
+ */
 export async function reapForkClones(
   io: AttachForkVolumeIo,
   runId: string,
@@ -81,9 +74,9 @@ export async function reapForkClones(
   step: (run: () => Promise<void>) => Promise<void>,
   signal: AbortSignal,
 ): Promise<void> {
-  for (const { volume, created } of clones)
+  for (const { volume } of clones)
     await step(async () => {
-      if (created) await removeForkVolume(io.docker, volume, signal)
+      await removeForkVolume(io.docker, volume, signal)
       const artifact = { kind: 'volume', name: volume.volumeName } as const
       forgetAttachForkArtifact(io.supervisor, runId, artifact)
     })

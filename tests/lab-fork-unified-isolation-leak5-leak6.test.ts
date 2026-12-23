@@ -476,7 +476,7 @@ test('every mount the primary can write is a clone on both paths; only a read-on
   assert.deepEqual(flagValues(run, '--mount'), [
     readOnly,
     `type=volume,source=${cloneOf(b.calls, `type=volume,source=${VOLUME.volumeName}`)},target=/app/data`,
-    `type=volume,source=${cloneOf(b.calls, socketVolume)},target=/app/run`,
+    `type=volume,source=${cloneOf(b.calls, socketVolume)},target=/app/run,volume-subpath=kovo-clone`,
   ])
   await forked.fork.dispose()
   assert.deepEqual(
@@ -507,12 +507,14 @@ test('every mount the primary can write is a clone on both paths; only a read-on
   assertSandboxRuleArgv(forkRun, 'lab')
   const volume = (source: string, target: string): string =>
     `type=volume,source=${cloneOf(a.calls, source)},target=${target}`
+  const own = (source: string, target: string): string =>
+    `${volume(source, target)},volume-subpath=kovo-clone`
   assert.deepEqual(flagValues(forkRun, '--mount'), [
     volume('type=volume,source=app-a_data', '/app/data'),
-    volume(socketVolume, '/app/run'),
-    volume(anonymous, '/app/cache'),
-    `${volume(`type=bind,source=${other}`, '/app/uploads')},volume-subpath=kovo-clone`,
-    `${volume(`type=bind,source=${join(other, 'sub', 'app.conf')}`, '/etc/app.conf')},volume-subpath=kovo-clone`,
+    own(socketVolume, '/app/run'),
+    own(anonymous, '/app/cache'),
+    own(`type=bind,source=${other}`, '/app/uploads'),
+    own(`type=bind,source=${join(other, 'sub', 'app.conf')}`, '/etc/app.conf'),
     readOnly,
   ])
   assert.ok(existsSync(file))
@@ -635,6 +637,45 @@ test('a stopped container sharing a primary mount refuses the fork, also under a
       'nothing else launched',
     )
   }
+})
+
+test('a booted cold fork whose stack changed while it booted is refused once healthy, never handed over', async t => {
+  const run = { Type: 'volume', Name: 'app-a_run', Destination: '/app/run', RW: true }
+  const stopped: PgForkEngineHost[] = []
+  const h = await booted(t, {
+    mountArgs: ['--mount', 'type=volume,source=app-a_run,target=/app/run'],
+    stopped,
+    before: async argv => {
+      // The fork primary already runs: only a check after its boot can see this sidecar.
+      if (argv[0] === 'run' && nameOfRun(argv).startsWith('kovo-lab-forkrelay-'))
+        stopped.push({ container: 'app-a-redis-1', aliases: [], mounts: [run] })
+    },
+  })
+  assert.deepEqual(await h.fork(), REFUSED)
+  const launched = nameOfRun(forkRunOf(h.calls) ?? [])
+  assert.ok(launched, 'the fork primary had launched')
+  assert.ok(h.calls.some(a => a[0] === 'container' && a[1] === 'rm' && a.includes(launched)))
+  assert.deepEqual([...h.engine.removedVolumes].sort(), [...h.engine.volumes].sort())
+  assert.deepEqual(h.engine.removedNetworks, h.engine.networks)
+  assertPoolDropped(h.calls)
+})
+
+test('a booted data-volume clone whose create fails is a typed refusal that still removes the volume', async t => {
+  let created = ''
+  const h = await booted(t, {
+    before: async argv => {
+      if (argv[0] !== 'volume' || argv[1] !== 'create') return
+      created = argv.at(-1) ?? ''
+      throw new Error('engine: connection lost')
+    },
+  })
+  assert.deepEqual(await h.fork(), { kind: 'unavailable', reason: 'fork_volume_clone_failed' })
+  assert.ok(created !== '')
+  assert.ok(
+    h.calls.some(a => a[0] === 'volume' && a[1] === 'rm' && a.includes(created)),
+    'the engine may have made it before the CLI failed',
+  )
+  assertPoolDropped(h.calls)
 })
 
 test('an attached MySQL fork is refused by the router: socket dir, stopped sidecar volume, second-network peer', async t => {
