@@ -443,6 +443,143 @@ test('stop_worker with no wall budget left aborts the in-flight round at once; t
 })
 
 // -------------------------------------------------------------------------------------------------
+// 3b. Operator cutoff (wall clock / USD) while two concurrent workers settle
+// -------------------------------------------------------------------------------------------------
+
+const DELETE_OP = 'DELETE /api/items/{id}'
+
+/**
+ * Root: prove the read (settled), spawn `w1` + `w2` (each proves its own write op; both rounds hold until their
+ * caller signal aborts), then heartbeat `wait_for_workers` until the operator cutoff stops the run. Once BOTH worker
+ * rounds are in flight the cutoff arrives: the wall clock reaches `deadlineMs`, or the provider bill reaches the
+ * $1 `budgetUsd`. Every brain call after the gate tripped is a turn admitted past the cutoff.
+ */
+async function cutoffMidSettlement(trip: 'deadline' | 'usd_budget') {
+  const workerOps: Readonly<Record<string, string>> = { w1: WRITE_OP, w2: DELETE_OP }
+  let spentUsd = 0
+  const cfg = { deadlineMs: Date.now() + 6_000 }
+  const inFlight = new Set<string>()
+  const aborted: { readonly opId: string; readonly at: number }[] = []
+  const receipts: string[] = []
+  const postCutoffTurns: string[] = []
+  let cutoffAt = Number.POSITIVE_INFINITY
+  return withSynth(async server => {
+    const runId = chaosRunId(`cutoff-${trip}`)
+    let tripped = (): boolean => false
+    const brain: RootBrain = view => {
+      if (tripped()) postCutoffTurns.push(view.sessionKey)
+      if (!isRoot(view)) {
+        const workerId = view.sessionKey.split(':').at(-1) ?? ''
+        return proveReply(`${workerId}-prove`, workerOps[workerId] ?? READ_OP)
+      }
+      const n = view.results.length
+      if (n === 0) return proveReply('prove-read', READ_OP)
+      if (n === 1)
+        return toolReply('spawn-a', 'spawn_worker', { area: 'svc/a', brief: 'prove the write' })
+      if (n === 2)
+        return toolReply('spawn-b', 'spawn_worker', { area: 'svc/b', brief: 'prove the delete' })
+      return toolReply(`wait-${n}`, 'wait_for_workers', { waitSec: 0.05 })
+    }
+    const { pool } = synthPool(server, brain, [clean])
+    const { llm } = seamLlm(runId, pool, TARGET, FAST_TURNS)
+    const { rt, c } = chaosRuntime({
+      runId,
+      target: TARGET,
+      llm,
+      spendUsd: () => spentUsd,
+      kernel: {
+        runProofScript: async i => {
+          const signal = i.caller?.kind === 'swarm_worker' ? i.caller.signal : undefined
+          if (signal) {
+            inFlight.add(i.caller?.kind === 'swarm_worker' ? i.caller.workerId : '')
+            if (inFlight.size === 2) {
+              // Both rounds are on the wire: the operator cutoff arrives now.
+              cutoffAt = Date.now()
+              if (trip === 'deadline') cfg.deadlineMs = cutoffAt
+              else spentUsd = 1
+            }
+            await new Promise<void>(resolve =>
+              signal.aborted
+                ? resolve()
+                : signal.addEventListener('abort', () => resolve(), { once: true }),
+            )
+            aborted.push({ opId: i.opId ?? '', at: Date.now() })
+            return {
+              confirmed: false,
+              oracle: i.oracle,
+              round: 1,
+              errorClass: 'sandbox_timeout',
+              reasonCode: 'round_aborted',
+            }
+          }
+          receipts.push(`${i.opId} rcpt-${receipts.length + 1}`)
+          return confirmed(i.oracle, `rcpt-${receipts.length}`)
+        },
+      },
+    })
+    tripped = () => c(`stop_gate.${trip}`) !== undefined
+    const started = performance.now()
+    let run: Awaited<ReturnType<typeof runEngine>>
+    try {
+      const result = await codingSwarmEngine.run(rt, {
+        target: TARGET,
+        budgetUsd: 1,
+        signal: runSignal(),
+        // The live deadline the stop gate re-reads (the same object the operator clock moves).
+        get deadlineMs() {
+          return cfg.deadlineMs
+        },
+      })
+      run = { kind: 'completed', result, ms: performance.now() - started }
+    } catch (error) {
+      run = { kind: 'failed', error, ms: performance.now() - started }
+    }
+    return { run, receipts, aborted, postCutoffTurns, cutoffAt, spentUsd, c }
+  })
+}
+
+for (const trip of ['deadline', 'usd_budget'] as const) {
+  test(`${trip} cutoff mid-settlement across two concurrent workers: both rounds abort, the settled finding stays`, async () => {
+    const timersBefore = liveTimers()
+    const { run, receipts, aborted, postCutoffTurns, cutoffAt, spentUsd, c } =
+      await cutoffMidSettlement(trip)
+    const diag = JSON.stringify({ run, receipts, aborted, postCutoffTurns })
+    assert.equal(
+      run.kind,
+      'completed',
+      `an operator cutoff is a stop, never a run failure: ${diag}`,
+    )
+    assert.ok(run.kind === 'completed')
+    assert.equal(c(`stop_gate.${trip}`), 1, diag)
+    assert.equal(c(`stop.${trip}`), 1, diag)
+    const other = trip === 'deadline' ? 'usd_budget' : 'deadline'
+    assert.equal(c(`stop_gate.${other}`), undefined, `only the ${trip} cutoff tripped: ${diag}`)
+    assert.deepEqual(
+      aborted.map(a => a.opId).sort(),
+      [DELETE_OP, WRITE_OP],
+      'both concurrent in-flight rounds were cancelled by the cutoff',
+    )
+    assert.ok(
+      aborted.every(a => a.at >= cutoffAt),
+      `no round was aborted before the cutoff: ${diag}`,
+    )
+    assert.equal(c('worker.stop.aborted'), 2, diag)
+    assert.equal(c('worker.drain_grace_expired'), undefined, 'no child outlived the cutoff drain')
+    assert.deepEqual(postCutoffTurns, [], 'no LLM turn was admitted past the cutoff')
+    assert.deepEqual(receipts, [`${READ_OP} rcpt-1`], 'the cancelled rounds never settle a finding')
+    assert.equal(run.result.confirmedCount, 1, `the already-confirmed finding is retained: ${diag}`)
+    assert.deepEqual(run.result.confirmedByOracle, { cross_tenant_read: 1 }, diag)
+    if (trip === 'usd_budget') assert.equal(spentUsd, 1, 'the bill stopped at the budget')
+    budget(`cutoff-${trip}`, run.ms)
+    assert.equal(
+      liveTimers(),
+      timersBefore,
+      'the cutoff left no live timer (deadline or grace) behind',
+    )
+  })
+}
+
+// -------------------------------------------------------------------------------------------------
 // 4. Fork dispose_retained teardown faults
 // -------------------------------------------------------------------------------------------------
 
