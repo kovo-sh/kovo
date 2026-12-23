@@ -18,6 +18,8 @@ import {
   PersonaAuthError,
   PersonaAuthManager,
 } from './persona-auth.ts'
+import { PersonaRateLimitedError } from './persona-auth-types.ts'
+import { describeRateLimit, rateLimitAnswer } from './sign-in-rate-limit.ts'
 import {
   calibrationForRequest,
   normalizeVerifyPath,
@@ -84,6 +86,8 @@ interface PersonaAuthTestResult {
   authHint: string
   /** What the browser sign-in saw when it failed (step, page, status, rendered inputs); null otherwise. */
   signIn: SignInObservation | null
+  /** Seconds the server asked to wait on a `rate_limited` outcome; null when it named none, and on every other one. */
+  retryAfterSec: number | null
 }
 
 /** Any pre-redaction capture of the broker (`BrokerHttpRequest.onRawResponse`), as far as identity reading needs it. */
@@ -211,6 +215,21 @@ async function probePersonaAuth(
             durationMs: 0,
             authHint: scrub(err.message),
             signIn: null,
+            retryAfterSec: null,
+          }
+        }
+        // A throttled sign-in never judged the credentials: its verdict is the wait the server asked for.
+        if (err instanceof PersonaRateLimitedError) {
+          return {
+            ok: false,
+            outcome: 'rate_limited',
+            origin,
+            path: initialPath,
+            status: err.observation?.httpStatus ?? 0,
+            durationMs: 0,
+            authHint: scrub(err.message),
+            signIn: err.observation,
+            retryAfterSec: err.retryAfterSec,
           }
         }
         // The sign-in adapter's own structural refusal of the credentials (the form stayed on sign-in, no session was
@@ -225,6 +244,7 @@ async function probePersonaAuth(
             durationMs: 0,
             authHint: scrub(err.message),
             signIn: err.observation,
+            retryAfterSec: null,
           }
         }
         // A browser sign-in that failed on a step reports what it saw there: a one-time-code or CAPTCHA step it may
@@ -240,6 +260,7 @@ async function probePersonaAuth(
             durationMs: 0,
             authHint: scrub(err.message),
             signIn: err.observation,
+            retryAfterSec: null,
           }
         }
         // Liveness refusals keep their typed code/verdict and carry an actionable, secret-free message.
@@ -350,7 +371,10 @@ async function probePersonaAuth(
             loginUrl,
           })
 
+    const limited = rateLimitAnswer(res.status, Object.entries(res.respHeaders), Date.now())
     const hints: string[] = []
+    if (limited !== null)
+      hints.push(describeRateLimit('The app', `GET ${origin}${effectivePath}`, limited))
     if (authRedirectPath) {
       hints.push(`redirect -> ${redact(authRedirectPath, secrets).slice(0, 80)}`)
     }
@@ -492,11 +516,13 @@ async function probePersonaAuth(
         ? 'inconclusive'
         : finalExpiry.blocked
           ? 'blocked'
-          : finalExpiry.expired
-            ? 'expired'
-            : rejected
-              ? 'rejected'
-              : 'failed'
+          : limited !== null
+            ? 'rate_limited'
+            : finalExpiry.expired
+              ? 'expired'
+              : rejected
+                ? 'rejected'
+                : 'failed'
     return {
       ok,
       outcome,
@@ -506,6 +532,7 @@ async function probePersonaAuth(
       durationMs: totalDurationMs,
       authHint: redact(hints.join(' · '), secrets),
       signIn: null,
+      retryAfterSec: outcome === 'rate_limited' ? (limited?.retryAfterSec ?? null) : null,
     }
   } finally {
     ksBound.release()

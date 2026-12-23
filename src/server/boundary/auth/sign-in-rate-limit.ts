@@ -1,0 +1,95 @@
+/**
+ * Rate limiting seen while signing in: a sign-in the app (or its identity provider) throttled says nothing about the
+ * credentials, so every sign-in adapter reports it as the typed `RATE_LIMITED` error with the wait the server asked for.
+ * Read from the response status and standard headers only (RFC 6585 `429`, RFC 9110 `Retry-After`), never body wording.
+ */
+import { declaredResetSec } from '../transport/rate-limit-headers.ts'
+import type { CapturedExchange } from './credential-provenance.ts'
+import type { SignInResponder } from './login-observation.ts'
+import { requestBodySlots } from './observed-sign-in-operation.ts'
+import { PersonaRateLimitedError } from './persona-auth-types.ts'
+import { sanitizedOriginPath } from './session-liveness-refusal.ts'
+
+export interface RateLimitAnswer {
+  readonly status: number
+  /** Whole seconds the server asked to wait (never clamped); null when it named no wait. */
+  readonly retryAfterSec: number | null
+}
+
+/** The rate limit one response states: a `429`, or any error answer that carries `Retry-After`; null otherwise. */
+export function rateLimitAnswer(
+  status: number,
+  headers: Iterable<readonly [string, string | readonly string[]]>,
+  nowMs: number,
+): RateLimitAnswer | null {
+  if (status < 400) return null
+  const byName = Object.fromEntries(
+    [...headers].map(([name, value]) => [
+      name.toLowerCase(),
+      typeof value === 'string' ? value : value.join(', '),
+    ]),
+  )
+  if (status !== 429 && byName['retry-after'] === undefined) return null
+  const wait = declaredResetSec(byName, nowMs)
+  return { status, retryAfterSec: wait === null ? null : Math.ceil(wait) }
+}
+
+/** The one operator-facing sentence for a throttled sign-in (`request`: method and `origin + pathname`). */
+export function describeRateLimit(who: string, request: string, limit: RateLimitAnswer): string {
+  const wait =
+    limit.retryAfterSec === null
+      ? 'without saying how long to wait'
+      : `and asked to wait ${limit.retryAfterSec} s`
+  return `${who} is rate limiting Kovo: it answered ${request} with HTTP ${limit.status} ${wait}. The credentials were not judged.`
+}
+
+/** The typed error for a throttled credential request of a non-browser sign-in, or nothing when it was not throttled. */
+export function rejectRateLimitedResponse(res: Response, method: string, url: string): void {
+  const limit = rateLimitAnswer(res.status, res.headers, Date.now())
+  if (limit === null) return
+  const request = `${method} ${sanitizedOriginPath(url) ?? 'the sign-in URL'}`
+  throw new PersonaRateLimitedError(
+    describeRateLimit('The app', request, limit),
+    limit.retryAfterSec,
+  )
+}
+
+export interface SignInRateLimit {
+  readonly message: string
+  readonly retryAfterSec: number | null
+  /** The last request that carried a typed sign-in value was throttled, so the sign-in cannot have completed. */
+  readonly stoppedSignIn: boolean
+}
+
+/**
+ * The rate limit a browser sign-in ran into, from its captured exchanges: any throttled answer of the app's own origins
+ * or a registered identity provider (`responderOf`), whichever step it hit. Of several, the longest wait counts: a
+ * retry has to outlast every limiter.
+ */
+export function signInRateLimit(input: {
+  readonly exchanges: readonly CapturedExchange[]
+  readonly typed: readonly string[]
+  readonly responderOf: (origin: string) => SignInResponder | null
+}): SignInRateLimit | null {
+  const nowMs = Date.now()
+  const typed = new Set(input.typed.filter(value => value.length > 0))
+  let longest: { readonly limit: RateLimitAnswer; readonly message: string } | null = null
+  let stoppedSignIn = false
+  for (const exchange of input.exchanges) {
+    if (exchange.status === undefined || !URL.canParse(exchange.url)) continue
+    const responder = input.responderOf(new URL(exchange.url).origin)
+    if (responder === null) continue
+    const limit = rateLimitAnswer(exchange.status, Object.entries(exchange.responseHeaders), nowMs)
+    if (requestBodySlots(exchange).some(([, value]) => typed.has(value)))
+      stoppedSignIn = limit !== null
+    if (limit === null) continue
+    if (longest !== null && (limit.retryAfterSec ?? -1) <= (longest.limit.retryAfterSec ?? -1))
+      continue
+    const who = responder === 'app' ? 'The app' : "The app's identity provider"
+    const request = `${exchange.method} ${sanitizedOriginPath(exchange.url) ?? 'a sign-in request'}`
+    longest = { limit, message: describeRateLimit(who, request, limit) }
+  }
+  return longest === null
+    ? null
+    : { message: longest.message, retryAfterSec: longest.limit.retryAfterSec, stoppedSignIn }
+}

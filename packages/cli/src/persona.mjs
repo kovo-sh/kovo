@@ -488,6 +488,8 @@ function signInNextStep(outcome, persona) {
     case 'expired':
       return 'No signed-in session reached the page (no session was issued, the session cookie was dropped, or the '
         + `app redirected back to sign-in). Check that ${checkFirst(persona)} before changing the secret.`
+    case 'rate_limited':
+      return 'Keep the persona and its secret.'
     case 'blocked':
       return 'The app blocked the sign-in (for example a CAPTCHA, MFA or a locked account): resolve that on the '
         + 'account, then test again.'
@@ -523,75 +525,148 @@ function signInRemediation(outcome, persona, projectId) {
 }
 
 /**
- * `kovo persona test <handle|id> [--origin <url>] [--verify-path <path>]`: sign in as the persona on the server and
- * report the server's verdict (`ok` signed in; `inconclusive` looked like anonymous; anything else failed).
+ * @typedef {{ outcome: string, origin: string | null, path: string | null, httpStatus: number | null,
+ *   retryAfterSec: number | null, signIn: import('./persona-sign-in-observed.mjs').SignInObservation | null }} SignInCheck
+ *   `retryAfterSec`: the wait the server asked for on a `rate_limited` outcome, null when it named none
+ * @typedef {{ status: 'ok' | 'inconclusive' | 'error', message: string, check: SignInCheck,
+ *   fixes: { text: string, command: string | null }[] }} SignInVerdict
+ */
+
+/**
+ * Sign in as one persona on the server and say its verdict (`ok` signed in; `inconclusive` looked like anonymous;
+ * anything else failed).
+ * @param {PersonaView} persona @param {'quote' | 'refer'} words how a provider's own message is said
+ * @returns {Promise<SignInVerdict>}
+ */
+async function checkSignIn(ctx, conn, flags, project, persona, words) {
+  const path = flags['verify-path']
+  const again = `kovo persona test ${persona.handle} --project ${project.projectId}`
+  let result
+  try {
+    result = await rpcCall(ctx, conn, 'testPersonaAuthAction', {
+      projectId: project.projectId, personaId: persona.id,
+      ...(flags.origin === undefined ? {} : { origin: normalizeOrigin(flags.origin) }), ...(path === undefined ? {} : { path }),
+    })
+  } catch (error) {
+    // The sign-in itself threw on the server: report its words (no internal RPC name) as a failed check.
+    if (!(error instanceof RpcServerError)) throw error
+    // The server's words are said once, in the message.
+    const check = { outcome: 'failed', origin: null, path: null, httpStatus: null, retryAfterSec: null, signIn: null }
+    const message = `Persona ${persona.handle} did not sign in: ${error.message} ${signInNextStep('failed', persona)}`
+    return { status: 'error', message, check, fixes: signInRemediation('failed', persona, project.projectId) }
+  }
+  const check = {
+    outcome: String(result?.outcome ?? 'failed'), origin: result?.origin ?? null, path: result?.path ?? null,
+    httpStatus: typeof result?.status === 'number' ? result.status : null,
+    retryAfterSec: typeof result?.retryAfterSec === 'number' ? result.retryAfterSec : null,
+    signIn: parseSignInObservation(result?.signIn),
+  }
+  // The server's observation (`authHint`) is said once, in the message.
+  const hint = typeof result?.authHint === 'string' && result.authHint ? result.authHint : null
+  const where = `${check.origin ?? ''}${check.path ?? ''} (HTTP ${check.httpStatus ?? '?'})`
+  if (check.outcome === 'ok') {
+    const message = `Persona ${persona.handle} signs in: ${where} differs from a signed-out request.`
+    return { status: 'ok', message, check, fixes: [] }
+  }
+  if (check.outcome === 'inconclusive') {
+    const message = `Persona ${persona.handle} reached ${where}, but the page looks the same signed out, so Kovo cannot `
+      + 'tell whether the sign-in worked. Retry with a page only signed-in users can open (--verify-path /<path>).'
+    return { status: 'inconclusive', message, check, fixes: [
+      { text: `Retry with a page only signed-in users can open: ${again} --verify-path /<path>`, command: null },
+    ] }
+  }
+  if (check.outcome === 'refused') {
+    // A policy refusal: Kovo never sent the secret, so the secret is not the problem.
+    const message = `Kovo refused to send persona ${persona.handle}'s credentials to ${check.origin ?? 'its origin'}; `
+      + `the secret was never sent and is not the problem. ${hint ?? ''}`.trimEnd()
+    return { status: 'error', message, check, fixes: [
+      { text: 'Sign in through the lab origin (http://<service>:<port> on a local-lab project) or an HTTPS origin, '
+        + `then retry: ${again}`, command: null },
+    ] }
+  }
+  const observed = hint ? ` Kovo observed: ${hint}.`.replace(/\.\.$/, '.') : ''
+  if (check.outcome === 'rate_limited') {
+    const message = `Persona ${persona.handle} was not checked (rate_limited).${observed} ${signInNextStep(check.outcome, persona)}`
+    const wait = check.retryAfterSec === null ? 'Wait until the app accepts sign-ins again' : `Wait ${check.retryAfterSec} seconds`
+    return { status: 'error', message, check, fixes: [{ text: `${wait}, then test again`, command: again }] }
+  }
+  // A browser sign-in that stopped on a step says where, and its fix names that step's next move. An agent envelope
+  // already carries the provider's own message in data.check.signIn, so only a human line quotes it.
+  const signIn = check.signIn
+  const fix = signIn === null ? null : signInObservationFix(signIn, persona, project.projectId)
+  if (signIn !== null && fix !== null) {
+    const message = `Persona ${persona.handle} did not sign in (${check.outcome}).${observed} ${describeSignInObservation(signIn, words)}`
+    return { status: 'error', message, check, fixes: fix }
+  }
+  const saw = signIn === null ? '' : ` ${describeSignInObservation(signIn, words)}`
+  const message = `Persona ${persona.handle} did not sign in (${check.outcome}) at ${where}.${observed}${saw} `
+    + signInNextStep(check.outcome, persona)
+  return { status: 'error', message, check, fixes: signInRemediation(check.outcome, persona, project.projectId) }
+}
+
+/**
+ * Check several personas one after another, waiting as long as a rate-limiting server asks before the next sign-in. A
+ * throttled persona is checked again after that wait; when the server throttles it even then, waiting as asked did not
+ * help, so that is its verdict.
+ * @param {PersonaView[]} personas @param {(persona: PersonaView) => Promise<SignInVerdict>} check
+ * @returns {Promise<{ persona: PersonaView, verdict: SignInVerdict }[]>}
+ */
+async function checkInTurn(ctx, personas, check) {
+  const waitAsAsked = async (/** @type {number | null} */ seconds, /** @type {PersonaView} */ next) => {
+    if (seconds === null) return
+    ctx.err(`The app is rate limiting sign-ins: waiting ${seconds} s as it asked, then testing ${next.handle}.`)
+    await ctx.sleep(seconds * 1000)
+  }
+  const done = []
+  /** @type {number | null} */
+  let asked = null
+  for (const persona of personas) {
+    await waitAsAsked(asked, persona)
+    let verdict = await check(persona)
+    if (verdict.check.retryAfterSec !== null) {
+      await waitAsAsked(verdict.check.retryAfterSec, persona)
+      verdict = await check(persona)
+    }
+    asked = verdict.check.retryAfterSec
+    done.push({ persona, verdict })
+  }
+  return done
+}
+
+/**
+ * `kovo persona test <handle|id>... [--origin <url>] [--verify-path <path>]`: check that each named persona signs in.
+ * One persona answers `data.check`; several answer `data.checks`, one entry each.
  */
 export function cmdPersonaTest(ctx, flags, positionals) {
   return agentCommand(ctx, flags, 'persona test', async agentEmit => {
     const emit = agentEmit ?? textEmit(ctx)
-    const ref = personaRef(positionals, 'test')
-    const path = flags['verify-path']
-    checkVerifyPath(path, 'kovo persona test --help')
+    personaRef(positionals, 'test')
+    checkVerifyPath(flags['verify-path'], 'kovo persona test --help')
     const project = personaProject(ctx, flags)
     const conn = connect(ctx, flags)
-    const persona = await findPersona(ctx, conn, project, ref)
-    const again = `kovo persona test ${persona.handle} --project ${project.projectId}`
-    let result
-    try {
-      result = await rpcCall(ctx, conn, 'testPersonaAuthAction', {
-        projectId: project.projectId, personaId: persona.id,
-        ...(flags.origin === undefined ? {} : { origin: normalizeOrigin(flags.origin) }), ...(path === undefined ? {} : { path }),
-      })
-    } catch (error) {
-      // The sign-in itself threw on the server: report its words (no internal RPC name) as a failed check.
-      if (!(error instanceof RpcServerError)) throw error
-      // The server's words are said once, in the message.
-      const check = { outcome: 'failed', origin: null, path: null, httpStatus: null, signIn: null }
-      const message = `Persona ${persona.handle} did not sign in: ${error.message} ${signInNextStep('failed', persona)}`
-      const data = { projectId: project.projectId, persona, check }
-      return emit('error', message, data, signInRemediation('failed', persona, project.projectId))
+    const detail = await rpcCall(ctx, conn, 'projectData', { projectId: project.projectId })
+    const named = positionals.map(ref => pickPersona(detail, project, String(ref)))
+    const personas = [...new Map(named.map(p => [p.id, p])).values()]
+    const words = agentEmit === null ? 'quote' : 'refer'
+    const check = (/** @type {PersonaView} */ persona) => checkSignIn(ctx, conn, flags, project, persona, words)
+    if (personas.length === 1) {
+      const verdict = await check(personas[0])
+      const data = { projectId: project.projectId, persona: personas[0], check: verdict.check }
+      return emit(verdict.status, verdict.message, data, verdict.fixes)
     }
-    const check = {
-      outcome: String(result?.outcome ?? 'failed'), origin: result?.origin ?? null, path: result?.path ?? null,
-      httpStatus: typeof result?.status === 'number' ? result.status : null,
-      signIn: parseSignInObservation(result?.signIn),
-    }
-    // The server's observation (`authHint`) is said once, in the message.
-    const hint = typeof result?.authHint === 'string' && result.authHint ? result.authHint : null
-    const data = { projectId: project.projectId, persona, check }
-    const where = `${check.origin ?? ''}${check.path ?? ''} (HTTP ${check.httpStatus ?? '?'})`
-    if (check.outcome === 'ok') {
-      return emit('ok', `Persona ${persona.handle} signs in: ${where} differs from a signed-out request.`, data)
-    }
-    if (check.outcome === 'inconclusive') {
-      const message = `Persona ${persona.handle} reached ${where}, but the page looks the same signed out, so Kovo cannot `
-        + 'tell whether the sign-in worked. Retry with a page only signed-in users can open (--verify-path /<path>).'
-      return emit('inconclusive', message, data, [
-        { text: `Retry with a page only signed-in users can open: ${again} --verify-path /<path>`, command: null },
-      ])
-    }
-    if (check.outcome === 'refused') {
-      // A policy refusal: Kovo never sent the secret, so the secret is not the problem.
-      const message = `Kovo refused to send persona ${persona.handle}'s credentials to ${check.origin ?? 'its origin'}; `
-        + `the secret was never sent and is not the problem. ${hint ?? ''}`.trimEnd()
-      return emit('error', message, data, [
-        { text: 'Sign in through the lab origin (http://<service>:<port> on a local-lab project) or an HTTPS origin, '
-          + `then retry: ${again}`, command: null },
-      ])
-    }
-    const observed = hint ? ` Kovo observed: ${hint}.`.replace(/\.\.$/, '.') : ''
-    // A browser sign-in that stopped on a step says where, and its fix names that step's next move. An agent envelope
-    // already carries the provider's own message in data.check.signIn, so only a human line quotes it.
-    const signIn = check.signIn
-    const words = agentEmit === undefined ? 'quote' : 'refer'
-    const fix = signIn === null ? null : signInObservationFix(signIn, persona, project.projectId)
-    if (signIn !== null && fix !== null) {
-      const message = `Persona ${persona.handle} did not sign in (${check.outcome}).${observed} ${describeSignInObservation(signIn, words)}`
-      return emit('error', message, data, fix)
-    }
-    const saw = signIn === null ? '' : ` ${describeSignInObservation(signIn, words)}`
-    const message = `Persona ${persona.handle} did not sign in (${check.outcome}) at ${where}.${observed}${saw} `
-      + signInNextStep(check.outcome, persona)
-    return emit('error', message, data, signInRemediation(check.outcome, persona, project.projectId))
+    const done = await checkInTurn(ctx, personas, check)
+    const failed = done.filter(({ verdict }) => verdict.status !== 'ok')
+    const status = failed.length === 0 ? 'ok' : failed.some(({ verdict }) => verdict.status === 'error') ? 'error' : 'inconclusive'
+    const summary = failed.length === 0
+      ? `All ${done.length} personas sign in.`
+      : `${done.length - failed.length} of ${done.length} personas sign in; not ${failed.map(({ persona }) => persona.handle).join(', ')}.`
+    // An envelope says each persona's own message in its data.checks entry; a terminal prints them under the summary.
+    const message = agentEmit === null
+      ? [summary, ...failed.map(({ verdict }) => verdict.message)].join('\n')
+      : failed.length === 0 ? summary : `${summary} Read each message in data.checks.`
+    const checks = done.map(({ persona, verdict }) => (
+      { persona, status: verdict.status, message: verdict.message, check: verdict.check }))
+    return emit(status, message, { projectId: project.projectId, checks }, failed.flatMap(({ persona, verdict }) =>
+      verdict.fixes.map(fix => ({ ...fix, text: `${persona.handle}: ${fix.text}` }))))
   })
 }

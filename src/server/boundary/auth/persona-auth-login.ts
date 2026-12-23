@@ -7,7 +7,7 @@
  */
 
 import { createHmac } from 'node:crypto'
-import { CLOSE_AFTER_SIGN_IN, PersonaAuthError } from './persona-auth-types.ts'
+import { CLOSE_AFTER_SIGN_IN, PersonaAuthError, PersonaRateLimitedError } from './persona-auth-types.ts'
 import type {
   AfterSignIn,
   AuthenticateResult,
@@ -58,6 +58,7 @@ import { createAuthWireObserver } from './auth-wire-observer.ts'
 import { captureCustodyManifest } from './observed-custody-manifest.ts'
 import { deriveSignInOperation } from './observed-sign-in-operation.ts'
 import { blockedSignInReason, createSignInBlockRecorder } from './sign-in-blocked-requests.ts'
+import { signInRateLimit } from './sign-in-rate-limit.ts'
 import { navigationStatus, observeSignInPage, type SignInStep } from './sign-in-observation.ts'
 
 /** One-time-code input by its HTML autofill token / OTP field name (never by label copy). */
@@ -403,6 +404,11 @@ export async function browserLoginStrategy(
       throw new PersonaAuthError('MFA_REQUIRED', deps.mfaAbortMessage(email))
     }
     step = 'completion'
+    // A throttled sign-in request signs nobody in, whatever anonymous cookies (such as a CSRF one) the app set.
+    const seen = await observer.settleCustody()
+    const limited = signInRateLimit({ exchanges: seen.exchanges, typed, responderOf })
+    if (limited?.stoppedSignIn)
+      throw new PersonaRateLimitedError(limited.message, limited.retryAfterSec)
     // Structural completion check (vendor-agnostic): still on the login origin with a password field rendered means
     // the login did not complete — rejected credentials, or any interactive challenge (CAPTCHA, anti-bot) blocking it.
     const finalUrl = page.url()
@@ -534,6 +540,18 @@ export async function browserLoginStrategy(
     // A request Kovo itself refused is said first, and never reads as a refusal of the credentials.
     const blocked = blockedSignInReason(blockedRequests, errorResponses)
     const lead = blocked === null ? '' : `${blocked} `
+    // A throttled request explains the failure at any step, and never reads as a refusal of the credentials. An MFA or
+    // origin-policy stop is its own verdict.
+    const limited =
+      blocked === null &&
+      !(
+        error instanceof PersonaAuthError &&
+        (error.code === 'MFA_REQUIRED' || error.code === 'ORIGIN_REFUSED')
+      )
+        ? signInRateLimit({ exchanges, typed, responderOf })
+        : null
+    if (limited !== null)
+      throw new PersonaRateLimitedError(limited.message, limited.retryAfterSec, observation)
     if (error instanceof PersonaAuthError) {
       const code =
         blocked !== null && error.code === 'INVALID_CREDENTIALS' ? 'AUTH_FAILED' : error.code

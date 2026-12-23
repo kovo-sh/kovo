@@ -153,7 +153,8 @@ export type PersonaLoginConfigPatch = z.output<typeof personaLoginConfigPatchSch
  * `inconclusive` could not be told apart from anonymous; `blocked` / `expired` per session-liveness detection;
  * `rejected` HTTP 401/403 or an explicit signed-out status; `failed` any other non-success response; `refused`
  * Kovo's credential origin policy refused the sign-in destination, so the secret never left the host (a policy
- * refusal, never evidence of a wrong secret).
+ * refusal, never evidence of a wrong secret); `rate_limited` the app or its identity provider throttled the check, which
+ * says nothing about the credentials either.
  */
 export type PersonaAuthTestOutcome =
   | 'ok'
@@ -163,6 +164,7 @@ export type PersonaAuthTestOutcome =
   | 'rejected'
   | 'failed'
   | 'refused'
+  | 'rate_limited'
 
 /**
  * The last sign-in check of a persona (`testPersonaAuth`): only an account whose last check was `ok` counts as a

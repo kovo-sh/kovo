@@ -16,6 +16,7 @@ import {
   sanitizeErrorText,
 } from './auth-credential-codec.ts'
 import { assembleJsonLoginSession, buildJsonBearerSession } from './persona-auth-json-bundle.ts'
+import { rejectRateLimitedResponse } from './sign-in-rate-limit.ts'
 import { SESSION_LIVENESS_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { classifyAuthState, normalizeVerifyPath } from './session-liveness.ts'
 import {
@@ -343,6 +344,7 @@ export async function jsonLoginStrategy(
     )
     // kovo-cap: physical:CSRF_PREFETCH_BODY_OOM_GUARD — bytes of the CSRF pre-fetch body scanned for a token.
     const csrfText = (await csrfRes.text()).slice(0, 100_000)
+    rejectRateLimitedResponse(csrfRes, 'GET', config.csrfPrefetchUrl)
     rejectBlockedCredentialResponse(
       csrfRes.status,
       csrfText,
@@ -400,6 +402,7 @@ export async function jsonLoginStrategy(
 
   const rawText = await res.text()
   rejectUnexpectedRedirect(res, 'JSON login')
+  rejectRateLimitedResponse(res, 'POST', loginUrl)
   rejectBlockedCredentialResponse(res.status, rawText, loginUrl, email, deps.mfaAbortMessage)
 
   let body: unknown = null

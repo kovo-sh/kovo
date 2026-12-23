@@ -15,7 +15,10 @@ import { test } from 'node:test'
 import { browserLoginStrategy } from '../src/server/boundary/auth/persona-auth-login.ts'
 import type { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { testPersonaAuth } from '../src/server/boundary/auth/persona-auth-probe.ts'
-import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
+import {
+  PersonaAuthError,
+  PersonaRateLimitedError,
+} from '../src/server/boundary/auth/persona-auth-types.ts'
 import type { PersonaAuthStrategyDeps } from '../src/server/boundary/auth/persona-auth-types.ts'
 import {
   createProjectPersona,
@@ -122,6 +125,57 @@ test('persona test reports credentials the sign-in refused as rejected, with the
     [recorded?.signInCheck?.outcome, recorded?.signInCheck?.accountKeys],
     ['rejected', []],
   )
+})
+
+test('persona test reports a throttled sign-in and a throttled page as rate_limited with the wait', async t => {
+  const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
+  t.after(() => env[Symbol.dispose]())
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-persona-throttled-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const storage = new Store(dir)
+  t.after(() => storage.close())
+  const { id: projectId } = storage.createProject({
+    requestId: randomUUID(),
+    name: 'Throttled',
+    seeds: [ORIGIN],
+    environment: 'local-lab',
+  })
+  const add = (handle: string, adapter: 'browser_session' | 'imported') =>
+    createProjectPersona(storage, {
+      requestId: randomUUID(),
+      projectId,
+      handle,
+      roleLabel: 'Member',
+      originAllowlist: [ORIGIN],
+      authKind: 'login',
+      loginConfig: { adapter, email: `${handle}@app-a.test` },
+      secret: adapter === 'imported' ? 'sid=session_bob_77' : PASSWORD,
+      canaryMarkers: [],
+    }).id
+  const personaAuth = {
+    custodyTelemetry: () => ({}),
+    authenticatePersona: async () => {
+      throw new PersonaRateLimitedError('The app is rate limiting Kovo.', 3_600)
+    },
+  } as unknown as PersonaAuthManager
+  const broker = new RequestBroker({
+    transport: async () => ({ status: 429, headers: { 'retry-after': '2' }, body: 'slow down' }),
+  })
+  const adaId = add('ada', 'browser_session')
+  const signIn = await testPersonaAuth(
+    storage,
+    broker,
+    { projectId, personaId: adaId },
+    personaAuth,
+  )
+  assert.deepEqual([signIn.outcome, signIn.retryAfterSec], ['rate_limited', 3_600])
+  const stored = listProjectPersonas(storage, projectId).find(p => p.id === adaId)
+  assert.equal(stored?.signInCheck?.outcome, 'rate_limited')
+  const page = await testPersonaAuth(storage, broker, {
+    projectId,
+    personaId: add('bob', 'imported'),
+  })
+  assert.deepEqual([page.outcome, page.retryAfterSec], ['rate_limited', 2])
 })
 
 test('a header persona is checked on its stored verify path; one user behind two tokens shares an account key', async t => {
