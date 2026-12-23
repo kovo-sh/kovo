@@ -215,9 +215,18 @@ export const HOST_PROBE_CALLER: RuntimeRoundCaller = Object.freeze({ kind: 'host
 export type RuntimeCsrfMode = 'auto' | 'omit'
 
 /**
- * Broker-attested wire request facts of one hop (names only, never values). `hostAddedHeaders`: lowercase names of the
- * request headers the broker put on the wire that the caller did not send (cookie jar, same-origin `Origin` /
- * `Referer`, an auto-bound anti-forgery header; persona-vault credential header names collapse to `persona-vault`).
+ * One broker-added same-origin request-context line exactly as transmitted. `Origin` and `Referer` are the only names
+ * representable: a credential, cookie, vault or anti-forgery value can never ride this type.
+ */
+export interface RuntimeHostAddedOriginLine {
+  readonly name: 'origin' | 'referer'
+  readonly value: string
+}
+
+/**
+ * Broker-attested wire request facts of one hop: names only, except the non-secret `Origin` / `Referer` values of
+ * `hostAddedOriginLines`. `hostAddedHeaders`: lowercase names of the request headers the broker put on the wire that
+ * the caller did not send (cookie jar, same-origin `Origin` / `Referer`, an auto-bound anti-forgery header; persona-vault credential header names collapse to `persona-vault`).
  * `csrf` (broker-observed binder outcome, `broker-csrf-wire-binding.ts`): `host_bound` = the broker put the persona
  * jar's anti-forgery token on the wire (header, form / multipart field, or JSON key; a double-submit cookie value
  * mirrored into the header included), so the wire carries a valid token the script never wrote; `bind_no_token` = a
@@ -234,6 +243,11 @@ export interface RuntimeWireRequestAttestation {
    * Absent = the broker recorded none.
    */
   readonly literalPlaceholderCarriers?: readonly string[]
+  /**
+   * The transmitted value of each `origin` / `referer` named in `hostAddedHeaders`. A name listed there with no line
+   * here is unattested (its value was redacted, or an older producer): a lossless header reader fails closed on it.
+   */
+  readonly hostAddedOriginLines?: readonly RuntimeHostAddedOriginLine[]
 }
 
 /** Broker-attested raw response-header custody: `Location` wire lines before parser dedupe + the header-ceiling clip. */

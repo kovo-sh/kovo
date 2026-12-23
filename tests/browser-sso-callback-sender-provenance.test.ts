@@ -24,7 +24,11 @@ import {
   type SsoPageRef,
 } from '../src/server/verify/coding-prove/prove-cross-site-sso.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import type { RuntimeWireRequestAttestation } from '../src/server/core/ports/kovo-scan-runtime-http.ts'
+import { responseWireRequestAttestationOf } from '../src/server/boundary/transport/broker-response-custody.ts'
+import type {
+  RuntimeHostAddedOriginLine,
+  RuntimeWireRequestAttestation,
+} from '../src/server/core/ports/kovo-scan-runtime-http.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 
@@ -157,6 +161,25 @@ function judge(
   return judgeCrossSiteSso3A(core, state, [p], ex => spans.get(ex) ?? null)
 }
 
+const ORIGIN_LINE: RuntimeHostAddedOriginLine = { name: 'origin', value: RP }
+const REFERER_LINE: RuntimeHostAddedOriginLine = { name: 'referer', value: `${RP}/` }
+const ORIGIN_LINES = [ORIGIN_LINE, REFERER_LINE]
+
+/** The production attestation of a hop whose broker sent `sent` for a caller that wrote only `accept`. */
+const attest = (
+  sent: Record<string, string>,
+  extra: Partial<Parameters<typeof responseWireRequestAttestationOf>[2]> = {},
+): RuntimeWireRequestAttestation =>
+  responseWireRequestAttestationOf(
+    { accept: 'application/json' },
+    { csrfBind: true },
+    {
+      reqHeaders: { accept: 'application/json', ...sent },
+      csrfWireCarriers: [],
+      ...extra,
+    },
+  ).wireRequest
+
 const bearerJson = JSON.stringify({ access_token: TOKEN })
 
 describe('browser_sso 3A callback sender provenance', () => {
@@ -251,7 +274,10 @@ describe('browser_sso 3A callback sender provenance', () => {
     const unattestedOrExtended: ReadonlyArray<RuntimeWireRequestAttestation | null> = [
       null,
       { hostAddedHeaders: ['cookie'], csrf: 'not_bound' },
+      { hostAddedHeaders: ['authorization', 'x-kovo-trace-id'], csrf: 'not_bound' },
+      { hostAddedHeaders: ['proxy-authorization', 'x-kovo-trace-id'], csrf: 'not_bound' },
       { hostAddedHeaders: ['origin', 'referer'], csrf: 'not_bound' },
+      { hostAddedHeaders: ['origin', 'referer', 'x-kovo-trace-id'], csrf: 'bind_no_token' },
       { hostAddedHeaders: ['cookie', 'x-kovo-trace-id'], csrf: 'not_bound' },
       { hostAddedHeaders: ['persona-vault', 'x-kovo-trace-id'], csrf: 'not_bound' },
       { hostAddedHeaders: ['x-csrf-token', 'x-kovo-trace-id'], csrf: 'not_bound' },
@@ -282,6 +308,118 @@ describe('browser_sso 3A callback sender provenance', () => {
     const out = judge(viaMessage, traced, traced)
     assert.notEqual(out?.judgement.reasonCode, 'sso_malformed_input')
     assert.equal(out?.judgement.confirmed, true, JSON.stringify(out?.judgement))
+  })
+
+  it('attested broker-added Origin / Referer lines join the lossless plane and confirm', () => {
+    const viaMessage = page([postMessage(RP, bearerJson, 1500)])
+    for (const csrf of ['not_bound', 'bind_no_token'] as const) {
+      const wire: RuntimeWireRequestAttestation = {
+        hostAddedHeaders: ['origin', 'referer', 'x-kovo-trace-id'],
+        csrf,
+        hostAddedOriginLines: ORIGIN_LINES,
+      }
+      const out = judge(viaMessage, wire, wire)
+      assert.equal(out?.judgement.confirmed, true, JSON.stringify(out?.judgement))
+    }
+    const fromBroker = attest({ Origin: RP, Referer: `${RP}/` })
+    assert.deepEqual(fromBroker.hostAddedOriginLines, ORIGIN_LINES)
+    assert.equal(judge(viaMessage, fromBroker, fromBroker)?.judgement.confirmed, true)
+  })
+
+  it('the attested lines really reach the kernel: a baseline sent with another Origin is not the same request', () => {
+    const viaMessage = page([postMessage(RP, bearerJson, 1500)])
+    const wireWith = (value: string): RuntimeWireRequestAttestation => ({
+      hostAddedHeaders: ['origin'],
+      csrf: 'bind_no_token',
+      hostAddedOriginLines: [{ name: 'origin', value }],
+    })
+    assert.equal(judge(viaMessage, wireWith(RP), wireWith(RP))?.judgement.confirmed, true)
+    for (const baseline of [wireWith(RELAY), CLEAN_WIRE]) {
+      const out = judge(viaMessage, wireWith(RP), baseline)
+      assert.deepEqual(
+        [out?.judgement.confirmed, out?.judgement.reasonCode],
+        [false, 'sso_baseline_invalid'],
+      )
+    }
+  })
+
+  it('attested Origin / Referer never excuse another host-added header, a bound token or a missing value', () => {
+    const viaMessage = page([postMessage(RP, bearerJson, 1500)])
+    const sealed: RuntimeWireRequestAttestation[] = [
+      ...[
+        'cookie',
+        'authorization',
+        'proxy-authorization',
+        'persona-vault',
+        'x-csrf-token',
+        'x-api-key',
+        'user-agent',
+      ].map(name => ({
+        hostAddedHeaders: [name, 'origin', 'referer', 'x-kovo-trace-id'],
+        csrf: 'bind_no_token' as const,
+        hostAddedOriginLines: ORIGIN_LINES,
+      })),
+      ...(['host_bound', 'bind_unattested'] as const).map(csrf => ({
+        hostAddedHeaders: ['origin', 'referer'],
+        csrf,
+        hostAddedOriginLines: ORIGIN_LINES,
+      })),
+      ...[[], [ORIGIN_LINE], [REFERER_LINE], [...ORIGIN_LINES, ORIGIN_LINE]].map(lines => ({
+        hostAddedHeaders: ['origin', 'referer'],
+        csrf: 'bind_no_token' as const,
+        hostAddedOriginLines: lines,
+      })),
+    ]
+    for (const wire of sealed) {
+      // Both hops alike, so the only possible refusal is the sealed plane itself.
+      const out = judge(viaMessage, wire, wire)
+      assert.deepEqual(
+        [out?.judgement.confirmed, out?.judgement.reasonCode],
+        [false, 'sso_malformed_input'],
+        JSON.stringify(wire),
+      )
+    }
+  })
+
+  it('the broker attestation carries only Origin / Referer values, never a credential or a redacted value', () => {
+    const viaMessage = page([postMessage(RP, bearerJson, 1500)])
+    const secret = 'broker-held-value-0123456789'
+    const mixed = attest(
+      {
+        origin: RP,
+        referer: `${RP}/`,
+        cookie: secret,
+        authorization: secret,
+        'x-csrf-token': secret,
+        'x-tenant-key': secret,
+      },
+      { wireCredentialProvenance: { vaultHeaderNames: ['X-Tenant-Key'] } },
+    )
+    assert.deepEqual(mixed.hostAddedOriginLines, ORIGIN_LINES)
+    assert.ok(!JSON.stringify(mixed).includes(secret))
+    assert.equal(judge(viaMessage, mixed, mixed)?.judgement.reasonCode, 'sso_malformed_input')
+
+    // A redacted value is not the transmitted one; a vault header named `Origin` is credential configuration.
+    const redacted = attest({ origin: RP, referer: `${RP}/[redacted]` })
+    assert.deepEqual(redacted.hostAddedOriginLines, [ORIGIN_LINE])
+    const vaulted = attest(
+      { origin: secret },
+      { wireCredentialProvenance: { vaultHeaderNames: ['Origin'] } },
+    )
+    assert.equal(vaulted.hostAddedOriginLines, undefined)
+    for (const wire of [redacted, vaulted]) {
+      assert.equal(judge(viaMessage, wire, wire)?.judgement.reasonCode, 'sso_malformed_input')
+    }
+    // A caller-written Origin is already in the recorded request: nothing is host-added.
+    const { wireRequest } = responseWireRequestAttestationOf(
+      { Origin: RP },
+      {},
+      { reqHeaders: { origin: RP } },
+    )
+    assert.deepEqual(
+      [wireRequest.hostAddedHeaders, wireRequest.hostAddedOriginLines],
+      [[], undefined],
+    )
   })
 
   it('the relying-party artifact behind more than 64 other candidate strings is still judged', () => {

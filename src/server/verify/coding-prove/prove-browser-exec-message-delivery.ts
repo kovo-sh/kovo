@@ -44,6 +44,7 @@ import { inertMintOf } from './prove-browser-exec-twin-controls.ts'
 import {
   relayBrowserExecCausal,
   type BrowserExecCausalPort,
+  type BrowserExecVulnClass,
 } from './prove-causal-browser-exec-producer.ts'
 import { roundCrossSitePagesOf, type CrossSitePageRecord } from './prove-cross-site-settlement.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
@@ -418,10 +419,20 @@ async function messageDeliveryOf(
   } as const
   // The receipt names the browser_sink effect's own delivery tag (a kernel rename is a compile error here).
   const delivery = 'cross_origin_message' satisfies BrowserSinkDelivery<never>['kind']
+  // The execution planted no HTTP write, so the finding is attributed to the executing frame's own document page
+  // (`hostReceiptTargetOf`), never to an exchange. `rowOf` parsed this load's URL already.
   const receipt = {
+    vulnClass: 'xss_dom' satisfies BrowserExecVulnClass,
     delivery,
     senderOrigin: record.origin,
     receiverOrigin: probeReceipt.receiverOrigin,
+    navigationIds: [probeNav, twinNav],
+    executingPage: {
+      navigationId: probeNav,
+      origin: probeReceipt.receiverOrigin,
+      path: new URL(probeLoad.wire.url).pathname,
+    },
+    exchangeIds: [],
   }
   return { kind: 'armed', request, receipt }
 }
@@ -443,7 +454,12 @@ export function settleCrossSiteMessageDelivery(
     case 'unarmed':
       return rejectedSettlement(path, built.reason, MESSAGE_HINT)
     case 'armed':
-      return relayBrowserExecCausal(causal.evaluate(built.request), path, built.receipt, () => null)
+      return relayBrowserExecCausal(
+        causal.evaluate(built.request),
+        path,
+        built.receipt,
+        () => MESSAGE_HINT,
+      )
     default:
       return assertNever(built)
   }
