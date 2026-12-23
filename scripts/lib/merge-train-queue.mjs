@@ -75,11 +75,7 @@ import {
 } from './kovo-dispatch-kernel-review.mjs'
 import * as lane from './merge-train-priority.mts'
 import * as gateHint from './merge-train-lane-hint.mts'
-import {
-  inCriticalScope,
-  migrateLegacyOpenP0Admissions,
-  unverifiedHold,
-} from './merge-train-critical-scope.mts'
+import { inCriticalScope, migrateLegacyOpenP0Admissions } from './merge-train-critical-scope.mts'
 import { fastLaneWaitBeside } from './merge-train-fast-lane-wait.mts'
 import * as drumLane from './merge-train-drum.mts'
 import * as ringFence from './proof-gt-ringfence.mts'
@@ -551,9 +547,8 @@ export function enqueueBranch(
  * (merge-train-critical-lane.mts) claims `emergency` ones only.
  * `admit(entry)`: claim only admitted tickets (the cycle landing, merge-batch-ticket-landing.mts); the rest stay queued.
  * A claimant claiming as itself records an external stop on its claims (merge-train-claim-stop.mts).
- * Unverified tickets (pre-enqueue-deferral.mts): a lead claims alone, others stay queued, and while one gates under a
- * live claim only an emergency critical-lane claim proceeds (it gates on main); every other claim is held
- * (`CLAIM_HELD reason=unverified_in_flight`, merge-train-critical-scope.mts `unverifiedHold`): nothing stacks on it.
+ * Unverified tickets (pre-enqueue-deferral.mts): a lead claims alone and the others stay queued; it never holds the
+ * train: while it gates, a speculative candidate stacks on it (merge-train-speculative.mts), discarded if it fails.
  * `role`: a head claim (default) or a speculative candidate stacked on a head of a pass-rate lane: a candidate on a
  * rest head is the kernel class when one is ready (merge-train-priority.mts `kernelLeads`, REST-BEFORE-KERNEL-HEAD).
  * `holdFacts`: the git / dispatcher facts dead operator holds are swept with (null: host facts, cwd repo).
@@ -584,14 +579,6 @@ export function dequeueReadyBatch({
       log(line)
     const prior = superseded.supersededClaimHold(q.entries, pidAlive) // old-head gates still running
     for (const line of prior.lines) log(line)
-    const gating = size.unverifiedInFlight(q.entries, pidAlive) ?? prior.unverified
-    const hold = unverifiedHold(gating, criticalOnly)
-    if (hold.kind === 'unverified_in_flight') {
-      log(
-        `CLAIM_HELD reason=${hold.kind} branch=${hold.branch} sha=${String(hold.sha).slice(0, 12)}`,
-      )
-      return [] // never stack a claim on an unverified gate
-    }
     const rechecks = size.recheckPendingHold(q.entries, pidAlive) // re-checking unverified tickets stay queued
     for (const line of rechecks.lines) log(line)
     const waiting = new Set([...rechecks.pending, ...prior.held])
@@ -658,7 +645,7 @@ export function dequeueReadyBatch({
 
 /** Tickets the next dequeueReadyBatch() would claim (queued + in-flight claims of a dead consumer). */
 export function claimableCount(file = queuePath()) {
-  return claimable(file, false).length
+  return claimable(file).length
 }
 /**
  * Is a `critical` ticket of `scope` (`any` | `emergency`, merge-train-critical-scope.mts) claimable now? The critical
@@ -667,14 +654,12 @@ export function claimableCount(file = queuePath()) {
  * @param {import('./merge-train-critical-scope.mts').CriticalScope} scope
  */
 export function criticalClaimable(file, scope) {
-  return claimable(file ?? queuePath(), scope).some(e => inCriticalScope(e, scope))
+  return claimable(file ?? queuePath()).some(e => inCriticalScope(e, scope))
 }
-const claimable = (file, scope) => {
-  const q = readQueue(file) // dequeueReadyBatch holds the same claims meanwhile (an emergency one proceeds)
+const claimable = file => {
+  const q = readQueue(file) // the tickets dequeueReadyBatch leaves queued are not claimable
   const pidAlive = pidAliveIn(q.entries)
   const prior = superseded.supersededClaimHold(q.entries, pidAlive) // a read: never written back
-  const gating = size.unverifiedInFlight(q.entries, pidAlive) ?? prior.unverified
-  if (unverifiedHold(gating, scope).kind !== 'none') return []
   const rechecking = size.recheckPendingHold(q.entries, pidAlive).pending // a read: never written back
   const waits = e =>
     op.activeHold(q, e.branch) || rechecking.has(e.branch) || prior.held.has(e.branch)
@@ -687,7 +672,7 @@ const claimable = (file, scope) => {
 export function coalesceSingleTicket({ file = queuePath(), ...opts } = {}) {
   return coalesceTickets({
     ...opts,
-    claimable: () => claimable(file, false),
+    claimable: () => claimable(file),
     targetBatchSize: () => size.coalesceTargetSize(readQueue(file), Date.now()),
     log,
   })

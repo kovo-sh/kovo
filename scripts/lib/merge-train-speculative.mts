@@ -45,7 +45,10 @@
  * factor (the known lanes' product bounds P from above, so a halt is never premature):
  * `SPECULATIVE_HALT reason=expected_value p=<P> gain=<g> rework=<r> unsampled=<lanes|-> gate=<k> on=<sha>` (logged
  * once per distinct line). Halted tickets stay queued and gate as the next cycle's head; polling goes on, so a critical
- * ticket arriving later in the same head gate still stacks.
+ * ticket arriving later in the same head gate still stacks. An `unverified` head (its pre-enqueue check reached no
+ * verdict; it gates solo, merge-train-batch-size.mts `isolateUnverified`) is speculated on like any head: its P(pass)
+ * is its lane's measured rate (the window samples no unverified-only rate, so none is assumed), and a red unverified
+ * head discards its candidate as any red head does.
  *
  * Critical (P0) waves: behind a head that already holds critical tickets (the critical lane runs only beside a head
  * without one), or for a non-emergency critical ticket (train tooling, operator merge-infra: it never preempts a

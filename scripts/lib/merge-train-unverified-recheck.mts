@@ -1,10 +1,11 @@
 /**
  * Background re-check of `unverified` queued tickets (TRAIN-UNVERIFIED-SOLO a).
  *
- * A ticket whose pre-enqueue check reached no verdict (most often: no free host) is `unverified` and gates solo,
- * holding every other claim while it is in flight (merge-train-critical-scope.mts `unverifiedHold`). During a burst
- * that serializes the whole train. The queued-recheck pass that runs after every landing
- * (merge-train-queued-recheck.mts) calls `recheckUnverifiedTickets`:
+ * A ticket whose pre-enqueue check reached no verdict (most often: no free host) is `unverified`: it never batches
+ * and gates solo when it leads (a speculative candidate still stacks on it). The queued-recheck pass
+ * (merge-train-queued-recheck.mts) calls `recheckUnverifiedTickets` after every landing, and the standing consumer
+ * also runs it (`--only unverified`) as soon as the queue gains an unverified head no pass was started for
+ * (merge-train-standing-consumer.mts `createPostLandingRecheck` `onQueue`), so the re-check starts before it leads:
  *   1. every queued `unverified` ticket (but an emergency critical one, claimed alone at once) becomes
  *      `recheck_pending` (owned by this pid) under ONE queue lock: while it is pending it never leads a claim, and
  *      the verified tickets behind it are claimed and batched
@@ -12,7 +13,7 @@
  *   2. its head's pre-enqueue check re-runs against the current main, and the verdict is ledgered through the one
  *      writer (`recordPreEnqueueVerdict`), then read back through the admission reader (`preEnqueueStanding`):
  *        - a pass makes the ticket `verified` (it batches on the next claim);
- *        - no verdict again (no host) leaves it `unverified`: it gates alone, with the hold, as before;
+ *        - no verdict again (no host) leaves it `unverified`: it gates alone when it leads, as before;
  *        - a FAIL first gets the job-done path's ONE flake retry (kovo-dispatch-auto-merge `retryPreEnqueueFlake`:
  *          an isolated merged-tree re-run of failed test files the branch did not touch), which ledgers its final
  *          outcome on the head in this queue dir: a recovered retry is a pass (the ticket is `verified`), a load
@@ -21,7 +22,7 @@
  *        - a FAIL that stands against the current main refuses it as enqueue does
  *          (`ENQUEUE_REFUSED_PRE_ENQUEUE_FAIL`): the queued ticket settles `failed` (queued-only CAS) and a row lands
  *          on the `--status` dispatch-rejection ledger.
- * No timer and no cap: the re-check's own outcome decides; the next landing re-runs the pass.
+ * No timer and no cap: the re-check's own outcome decides; the next landing (or a new unverified head) re-runs it.
  * One `PRE_ENQUEUE_RECHECK start|verified|refused|still_unverified branch=… sha=…` line per transition.
  */
 import { dirname } from 'node:path'
@@ -30,12 +31,11 @@ import { appendDispatchRejection } from './dispatch-rejection-ledger.mts'
 import type { FlakeRecheckVerdict } from './kovo-dispatch-auto-merge.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { MERGE_STATUS } from './merge-status.mts'
-import { inCriticalScope } from './merge-train-critical-scope.mts'
+import { awaitsRecheck } from './merge-train-batch-size.mts'
 import * as queueLib from './merge-train-queue.mjs'
 import type { PreEnqueueResult } from './pre-enqueue-check.mts'
 import {
   deferredResult,
-  isUnverifiedTicket,
   type PreEnqueueFact,
   preEnqueueStanding,
   recheckOutcome,
@@ -91,16 +91,16 @@ interface QueueEntry {
 }
 
 /**
- * Step 1: every queued `unverified` ticket becomes `recheck_pending` (owned by `pid` and its boot identity) under one lock. An EMERGENCY
- * critical ticket is left `unverified`: the emergency lane claims it alone at once (merge-train-critical-scope.mts
- * `unverifiedHold`), so parking it behind sequential re-checks would only delay a red-main fix (pmr-44b737736710).
+ * Step 1: every queued `unverified` ticket becomes `recheck_pending` (owned by `pid` and its boot identity) under one
+ * lock. An EMERGENCY critical ticket is left `unverified` (merge-train-batch-size.mts `awaitsRecheck`): the emergency
+ * lane claims it alone at once, so parking it behind sequential re-checks would only delay a red-main fix
+ * (pmr-44b737736710).
  */
 function startRechecks(file: string, pid: number, since: string): RecheckHead[] {
   return withQueue(file, q => {
     const heads: RecheckHead[] = []
     for (const e of q.entries) {
-      if (e.state !== 'queued' || !isUnverifiedTicket(e)) continue
-      if (inCriticalScope(e, 'emergency')) continue
+      if (!awaitsRecheck(e)) continue
       const diagnostic = String((e.preEnqueue as { diagnostic?: unknown }).diagnostic ?? '')
       const stream = typeof e.stream === 'string' && e.stream ? e.stream : e.branch
       e.preEnqueue = { kind: 'recheck_pending', since, pid, owner: bootIdentity(pid), diagnostic }

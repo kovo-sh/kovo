@@ -34,8 +34,9 @@
  * frame only logs (the ticket stays queued for the real gate) and makes the CLI exit 1.
  * Last, every queued `unverified` ticket re-runs its pre-enqueue check (merge-train-unverified-recheck.mts): pending
  * meanwhile (never leads a claim), then `verified`, `unverified` again (no verdict), or refused on a FAIL.
+ * `--only unverified` runs that last step alone (the standing consumer, as soon as the queue gains an unverified head).
  *
- * CLI: node scripts/lib/merge-train-queued-recheck.mts --repo <checkout> --base <ref> [--queue <file>]
+ * CLI: node scripts/lib/merge-train-queued-recheck.mts --repo <checkout> --base <ref> [--queue <file>] [--only unverified]
  *   stdout: one `QUEUED_RECHECK <verdict> branch=<b> sha=<sha12> ...` line per ticket + a summary line.
  */
 import { spawn, spawnSync } from 'node:child_process'
@@ -609,6 +610,37 @@ const recheckTicket = (j: Pending): RecheckTicket => ({
   conflicted: j.conflicted,
 })
 
+/** Every queued `unverified` ticket re-runs its pre-enqueue check against `mainSha` (merge-train-unverified-recheck.mts). */
+function recheckUnverified(o: { repo: string; file: string; env: Env }, mainSha: string) {
+  const say = (line: string) => process.stdout.write(`${line}\n`)
+  const place = (stream: string) => ({ stream, postJobPool: null, say })
+  return recheckUnverifiedTickets({
+    file: o.file,
+    mainSha,
+    say,
+    check: h =>
+      runPlacedPreEnqueueCheck(
+        { repoRoot: o.repo, branch: h.branch, sha: h.sha, skip: false },
+        place(h.stream),
+        { env: o.env },
+      ),
+    flake: (h, failed) =>
+      retryPreEnqueueFlake({ stream: h.stream, branch: h.branch, baseSha: mainSha }, failed, {
+        repoRoot: o.repo,
+        git: (cwd, args) => {
+          const r = git(cwd, args, o.env)
+          // A run with no exit of its own is never read as an exit code.
+          if (r.run.kind === 'fault')
+            throw new MergeInfraFault(r.run.fault, `git ${args[0]}: ${r.err}`)
+          return { code: r.run.code, stdout: r.out }
+        },
+        env: o.env,
+        say,
+        queueDir: dirname(o.file),
+      }),
+  })
+}
+
 async function recheckQueue(o: {
   repo: string
   base: string
@@ -656,34 +688,7 @@ async function recheckQueue(o: {
     const detail = v.detail.replace(/\s*\n\s*/g, ' | ')
     process.stdout.write(`${head}${settle(t, v, mainSha, o.file)} ${detail}\n`)
   })
-  // Unverified tickets left queued re-run their pre-enqueue check (merge-train-unverified-recheck.mts).
-  const say = (line: string) => process.stdout.write(`${line}\n`)
-  const place = (stream: string) => ({ stream, postJobPool: null, say })
-  const rechecked = recheckUnverifiedTickets({
-    file: o.file,
-    mainSha,
-    say,
-    check: h =>
-      runPlacedPreEnqueueCheck(
-        { repoRoot: o.repo, branch: h.branch, sha: h.sha, skip: false },
-        place(h.stream),
-        { env: o.env },
-      ),
-    flake: (h, failed) =>
-      retryPreEnqueueFlake({ stream: h.stream, branch: h.branch, baseSha: mainSha }, failed, {
-        repoRoot: o.repo,
-        git: (cwd, args) => {
-          const r = git(cwd, args, o.env)
-          // A run with no exit of its own is never read as an exit code.
-          if (r.run.kind === 'fault')
-            throw new MergeInfraFault(r.run.fault, `git ${args[0]}: ${r.err}`)
-          return { code: r.run.code, stdout: r.out }
-        },
-        env: o.env,
-        say,
-        queueDir: dirname(o.file),
-      }),
-  })
+  const rechecked = recheckUnverified(o, mainSha) // unverified tickets left queued re-run their check
   if (jobs.length > 0) {
     const row = groupPrecheckRow({
       at: new Date().toISOString(),
@@ -713,17 +718,24 @@ function main(argv: readonly string[]): Promise<number> {
     const v = flags.get(k)
     if (!v)
       throw new Error(
-        `usage: merge-train-queued-recheck.mts --repo <checkout> --base <ref> [--queue <file>] (missing ${k})`,
+        `usage: merge-train-queued-recheck.mts --repo <checkout> --base <ref> [--queue <file>] [--only unverified] (missing ${k})`,
       )
     return v
   }
-  const repo = resolve(need('--repo'))
-  return recheckQueue({
-    repo,
+  const o = {
+    repo: resolve(need('--repo')),
     base: need('--base'),
     file: flags.get('--queue') || queuePath(),
     env: process.env,
-  })
+  }
+  const only = flags.get('--only')
+  if (only === undefined) return recheckQueue(o)
+  if (only !== 'unverified') throw new Error(`--only: expected 'unverified', got ${JSON.stringify(only)}`)
+  // The unverified re-check alone (merge-train-standing-consumer.mts `onQueue`): a new unverified head, no landing.
+  const mainSha = mustGit(o.repo, ['rev-parse', '--verify', `${o.base}^{commit}`], o.env)
+  const n = recheckUnverified(o, mainSha).started
+  process.stdout.write(`queued-recheck: base=${mainSha.slice(0, 12)} only=unverified unverified_rechecked=${n}\n`)
+  return Promise.resolve(0)
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

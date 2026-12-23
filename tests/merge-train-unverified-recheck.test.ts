@@ -1,8 +1,9 @@
 /**
  * TRAIN-UNVERIFIED-SOLO a: queued `unverified` tickets re-run their pre-enqueue check in the background
  * (merge-train-unverified-recheck.mts). While the re-check is pending the ticket never leads a claim, so the verified
- * tickets behind it batch; a pass makes it `verified`, no verdict again leaves it `unverified` (it gates alone with
- * the hold), a FAIL refuses it with a `--status` ledger row. Hermetic: temp queue dir, the real queue lib + ledger.
+ * tickets behind it batch; a pass makes it `verified`, no verdict again leaves it `unverified` (it gates alone and
+ * never holds the claims behind it), a FAIL refuses it with a `--status` ledger row. Hermetic: temp queue dir, the
+ * real queue lib + ledger.
  */
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
@@ -116,7 +117,7 @@ test('(b) a re-check pass turns a ticket verified and it batches on the next cla
   assert.deepEqual(claim(file), branches, 'the re-verified lead batches with the verified tickets')
 })
 
-test('(c) a re-check that finds no host leaves it unverified: it gates alone with the hold', t => {
+test('(c) a re-check that finds no host leaves it unverified: it gates alone, the rest claim behind it', t => {
   const { file, branches } = queueOf(t, [NO_HOST, PASS, PASS])
   const lines: string[] = []
   const tally = recheckUnverifiedTickets({
@@ -130,7 +131,7 @@ test('(c) a re-check that finds no host leaves it unverified: it gates alone wit
   assert.equal(factOf(file, branches[0]!), 'unverified')
   assert.ok(lines.some(l => l.startsWith('PRE_ENQUEUE_RECHECK still_unverified branch=agents/t0 ')))
   assert.deepEqual(claim(file), [branches[0]], 'the unverified lead gates alone')
-  assert.deepEqual(claim(file), [], 'nothing stacks on the unverified gate (hold unchanged)')
+  assert.deepEqual(claim(file), branches.slice(1), 'the verified tickets claim beside the unverified gate')
 })
 
 test('(d) a re-check FAIL refuses the ticket with a --status ledger row', t => {
@@ -307,11 +308,11 @@ function supersededFixture(t: TestContext, oldHead: PreEnqueueResult) {
   return { file, a, claimed, superseded }
 }
 
-test('an unverified old-head gate still holds every claim after its branch is re-enqueued at a new head', t => {
+test('an unverified old-head gate keeps only its own branch queued after it is re-enqueued at a new head', t => {
   const { file, a, claimed, superseded } = supersededFixture(t, NO_HOST)
   assert.notEqual(superseded(), null)
-  assert.equal(q.claimableCount(file), 0)
-  assert.deepEqual(claim(file), [], 'nothing stacks on the still-running unverified gate')
+  assert.equal(q.claimableCount(file), 1)
+  assert.deepEqual(claim(file), ['agents/b'], 'the other ticket claims beside the unverified gate')
   // The old gate settles at its own (now stale) head: the claim ends and the new head is claimable.
   const out = q.applyBatchResults(claimed, [{ branch: a, status: 'MERGED' }], {
     file,
@@ -319,7 +320,7 @@ test('an unverified old-head gate still holds every claim after its branch is re
   })
   assert.deepEqual(out.stale, [a])
   assert.equal(superseded(), null)
-  assert.deepEqual(claim(file).sort(), ['agents/b', a])
+  assert.deepEqual(claim(file), [a])
 })
 
 test('a verified old-head gate keeps only its own branch queued until its claimant is gone', t => {

@@ -81,24 +81,3 @@ export function inCriticalScope(entry: ScopedEntry, scope: CriticalScope): boole
       )
   }
 }
-
-/** Why a claim of the queue waits (merge-train-queue.mjs `dequeueReadyBatch`, `criticalClaimable`). */
-export type ClaimHold =
-  | { readonly kind: 'none' }
-  /** An `unverified` ticket gates under a live claim (pre-enqueue-deferral.mts): nothing stacks on its tip. */
-  | { readonly kind: 'unverified_in_flight'; readonly branch: string; readonly sha: string }
-
-/**
- * The hold on a claim of `scope` (`false` = any ticket) while `gating` (the in-flight unverified ticket of a live
- * claim, merge-train-batch-size.mts `unverifiedInFlight`; null = none) gates. An EMERGENCY critical-lane claim gates on
- * main, not on the unverified tip (merge-train-critical-lane.mts re-gates it solo on main when the head fails), so it
- * is never held; every other claim (normal / batched / speculative, an `any`-scope critical wave) would stack on the
- * unverified tip and is held.
- */
-export function unverifiedHold(
-  gating: { readonly branch: string; readonly sha: string } | null,
-  scope: false | CriticalScope,
-): ClaimHold {
-  if (gating === null || scope === 'emergency') return { kind: 'none' }
-  return { kind: 'unverified_in_flight', branch: gating.branch, sha: gating.sha }
-}

@@ -27,6 +27,7 @@ import {
 import { type ExitSettledResult, spawnExitSettled } from './exit-settled-spawn.mts'
 import { childVerdict, foldInfraVerdict } from './merge-infra-verdict.mts'
 import { readProcCmdline } from './merge-train-stall.mts'
+import { awaitsRecheck } from './merge-train-batch-size.mts'
 
 export const STANDING_CONSUMER_FILE = 'merge-queue-standing-consumer.json'
 
@@ -118,11 +119,20 @@ const QUEUED_RECHECK_SCRIPT = join(
   'merge-train-queued-recheck.mts',
 )
 
+/** A queued-recheck pass (merge-train-queued-recheck.mts): `all` queued tickets, or the `unverified` re-check only. */
+type RecheckPass = 'all' | 'unverified'
+
 /**
- * Post-landing hook of the standing consumer: after a consume cycle that landed (`landings > 0`), recheck every
- * still-queued ticket against the new <base> tip (merge-train-queued-recheck.mts) in a background child, so the
- * next gate never waits on it. Single-flight: a landing during a running recheck schedules exactly one more run
- * (on the newest tip). Child output and exit status go to `log`; a failure never touches the train.
+ * Background queued rechecks of the standing consumer, each in a background child so the next gate never waits on it:
+ *   - `afterCycle`: after a consume cycle that landed (`landings > 0`), recheck every still-queued ticket against the
+ *     new <base> tip (the `all` pass);
+ *   - `onQueue`: as soon as the queue holds a queued `unverified` head (merge-train-batch-size.mts `awaitsRecheck`)
+ *     no pass was started for yet, re-run its pre-enqueue check (the `unverified` pass) before it leads a claim,
+ *     with no landing in between. A head is started once per consumer (a re-check that found no verdict again
+ *     leaves it to gate solo when it leads; the next landing's `all` pass re-checks it again).
+ * Each pass is single-flight: a request during its run schedules exactly one more run (on the newest tip). The two
+ * passes may overlap: a re-check marks its tickets `recheck_pending` under the queue lock, so the other skips them.
+ * Child output and exit status go to `log`; a failure never touches the train.
  */
 export function createPostLandingRecheck(o: {
   readonly repo: string
@@ -130,12 +140,11 @@ export function createPostLandingRecheck(o: {
   readonly file: string
   readonly log: (msg: string) => void
 }) {
-  let running: Promise<void> | null = null
-  let again = false
   /** Settles on the recheck child's own exit (exit-settled-spawn.mts): a descendant holding its output (a
    *  pool-scheduler ssh ControlPersist master) never wedges the single-flight chain. Never rejects. */
-  const runOnce = async (): Promise<void> => {
+  const runOnce = async (pass: RecheckPass): Promise<void> => {
     const args = [QUEUED_RECHECK_SCRIPT, '--repo', o.repo, '--base', o.base, '--queue', o.file]
+    if (pass === 'unverified') args.push('--only', 'unverified')
     let r: ExitSettledResult
     try {
       const { child, settled } = spawnExitSettled(process.execPath, args, {
@@ -165,19 +174,48 @@ export function createPostLandingRecheck(o: {
       },
     )
   }
-  const start = (): Promise<void> =>
-    (running = runOnce().then(() => {
-      running = null
-      if (!again) return
-      again = false
-      return start()
-    }))
+  const singleFlight = (pass: RecheckPass) => {
+    let running = false
+    let again = false
+    const start = (): void => {
+      running = true
+      void runOnce(pass).then(() => {
+        running = false
+        if (!again) return
+        again = false
+        start()
+      })
+    }
+    return () => {
+      if (running) again = true
+      else start()
+    }
+  }
+  const all = singleFlight('all')
+  const unverified = singleFlight('unverified')
+  /** `branch@sha` of the unverified heads a pass was started for, pruned to the queued heads (`recheck_pending`
+   *  included: a re-check that leaves its head `unverified` never starts another pass for it). */
+  const started = new Set<string>()
+  const keyOf = (e: UnverifiedCandidate) => `${e.branch}@${e.sha}`
   return {
     /** Feed one consume cycle's result; starts (or schedules) a recheck when it landed anything. */
     afterCycle(r: { readonly [k: string]: unknown }): void {
-      if (!(Number(r.landings) > 0)) return
-      if (running) again = true
-      else void start()
+      if (Number(r.landings) > 0) all()
+    },
+    /** Feed the queue's entries; starts (or schedules) the unverified re-check for a head no pass was started for. */
+    onQueue(entries: readonly UnverifiedCandidate[]): void {
+      const queued = new Set(entries.filter(e => e.state === 'queued').map(keyOf))
+      for (const key of started) if (!queued.has(key)) started.delete(key)
+      const fresh = entries.filter(awaitsRecheck).map(keyOf).filter(key => !started.has(key))
+      if (fresh.length === 0) return
+      for (const key of fresh) started.add(key)
+      unverified()
     },
   }
+}
+
+/** The queue-entry fields `onQueue` reads. */
+type UnverifiedCandidate = Parameters<typeof awaitsRecheck>[0] & {
+  readonly branch: string
+  readonly sha: string
 }

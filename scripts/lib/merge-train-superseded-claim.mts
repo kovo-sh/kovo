@@ -1,12 +1,11 @@
 /**
  * A live claim whose ticket was re-enqueued at a newer head (merge-train-queue.mjs `enqueueBranch`): the gate on the
  * old head keeps running after the ticket re-arms as `queued`, so the queue records it here instead of nulling the
- * claim. While its claimant lives: the new head stays queued (never two gates on one branch), and an `unverified` old
- * head still holds every other claim (`unverifiedInFlight` reads it beside the in-flight tickets). The old gate's own
- * settle (stale: the head moved) or its claimant's death ends it.
+ * claim. While its claimant lives the new head stays queued (never two gates on one branch); every other ticket is
+ * claimed as usual, whatever the old head's pre-enqueue fact. The old gate's own settle (stale: the head moved) or its
+ * claimant's death ends it.
  */
 import { parseBootIdentity, type BootIdentity } from './boot-safe-lock.mts'
-import { isUnverifiedTicket } from './pre-enqueue-deferral.mts'
 
 /** The still-running claim on a ticket's previous head. */
 export interface SupersededClaim {
@@ -14,7 +13,6 @@ export interface SupersededClaim {
   readonly claimedBy: number
   readonly claimOwner: unknown
   readonly claimedAt: unknown
-  readonly preEnqueue: unknown
 }
 
 interface ClaimFacts {
@@ -23,7 +21,6 @@ interface ClaimFacts {
   readonly claimedBy?: unknown
   readonly claimOwner?: unknown
   readonly claimedAt?: unknown
-  readonly preEnqueue?: unknown
   readonly supersededClaim?: SupersededClaim | null
 }
 
@@ -41,7 +38,6 @@ export function supersededClaimOf(
       claimedBy: cur.claimedBy,
       claimOwner: cur.claimOwner ?? null,
       claimedAt: cur.claimedAt ?? null,
-      preEnqueue: cur.preEnqueue ?? null,
     }
   return cur?.supersededClaim ?? null
 }
@@ -57,8 +53,8 @@ export function settleSupersededClaim(
 }
 
 /**
- * The live superseded claims: `held` = branches whose new head stays queued, `unverified` = an unverified old head
- * still gating (holds every other claim). A dead claimant's record is dropped with one line. Mutates `entries`.
+ * The live superseded claims: `held` = branches whose new head stays queued. A dead claimant's record is dropped with
+ * one line. Mutates `entries`.
  */
 export function supersededClaimHold<
   T extends { readonly branch: string; supersededClaim?: SupersededClaim | null },
@@ -67,12 +63,10 @@ export function supersededClaimHold<
   alive: (pid: unknown, owner: BootIdentity | null) => boolean,
 ): {
   readonly held: ReadonlySet<string>
-  readonly unverified: { readonly branch: string; readonly sha: string } | null
   readonly lines: readonly string[]
 } {
   const held = new Set<string>()
   const lines: string[] = []
-  let unverified: { branch: string; sha: string } | null = null
   for (const e of entries) {
     const c = e.supersededClaim
     if (!c) continue
@@ -87,7 +81,6 @@ export function supersededClaimHold<
     lines.push(
       `CLAIM_HELD reason=superseded_claim_in_flight branch=${e.branch} sha=${c.sha.slice(0, 12)} pid=${c.claimedBy} (left queued)`,
     )
-    if (unverified === null && isUnverifiedTicket(c)) unverified = { branch: e.branch, sha: c.sha }
   }
-  return { held, unverified, lines }
+  return { held, lines }
 }
