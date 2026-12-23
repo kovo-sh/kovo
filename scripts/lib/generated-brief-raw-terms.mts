@@ -18,14 +18,12 @@ interface BriefLintModule {
   BRIEF_LINT_RULES: ReadonlyArray<{ id: string }>
   ALLOW_RAW_SECURITY_TERMS_FLAG: string
 }
-// Synchronous load (like worker-brief-neutral.mts): a top-level `await import` here would race that module's
-// `require` of the same file in one import graph (ERR_REQUIRE_ESM_RACE_CONDITION).
-const { lintWorkerBrief, neutralizeSecurityBriefText, BRIEF_LINT_RULES, ALLOW_RAW_SECURITY_TERMS_FLAG } =
-  createRequire(import.meta.url)('../check-worker-brief.mjs') as BriefLintModule
-
-const RAW_TERM_RULE_IDS: ReadonlySet<string> = new Set(BRIEF_LINT_RULES.map(r => r.id))
-
-export { ALLOW_RAW_SECURITY_TERMS_FLAG }
+// Loaded on first call, never at module evaluation: sibling modules in one import graph load the same file by
+// `await import` (post-merge-p0-dispatch.mts) or `require` (worker-brief-neutral.mts), and an eager load here races
+// either one (ERR_REQUIRE_ESM_RACE_CONDITION). By the first call every module has finished evaluating.
+let briefLint: BriefLintModule | undefined
+const lint = (): BriefLintModule =>
+  (briefLint ??= createRequire(import.meta.url)('../check-worker-brief.mjs') as BriefLintModule)
 
 /** A generated brief ready to write (`text` is neutralized + redacted) and whether it needs the raw-terms flag. */
 export interface GeneratedBrief {
@@ -34,15 +32,20 @@ export interface GeneratedBrief {
 }
 
 /** Neutralize `text` and decide the raw-terms flag against the lint the dispatcher runs for `stream`. */
-export function generatedBriefRawTerms(text: string, { stream }: { stream: string }): GeneratedBrief {
+export function generatedBriefRawTerms(
+  text: string,
+  { stream }: { stream: string },
+): GeneratedBrief {
+  const { lintWorkerBrief, neutralizeSecurityBriefText, BRIEF_LINT_RULES } = lint()
   const neutral = redact(neutralizeSecurityBriefText(text))
   const { ok, findings } = lintWorkerBrief(neutral, { stream })
+  const rawTermIds = new Set(BRIEF_LINT_RULES.map(r => r.id))
   return {
     text: neutral,
-    allowRawSecurityTerms: !ok && findings.every(f => RAW_TERM_RULE_IDS.has(f.id)),
+    allowRawSecurityTerms: !ok && findings.every(f => rawTermIds.has(f.id)),
   }
 }
 
 /** The dispatcher argv suffix for a generated brief: the raw-terms flag, or nothing. */
 export const rawTermsArgv = (b: GeneratedBrief): string[] =>
-  b.allowRawSecurityTerms ? [ALLOW_RAW_SECURITY_TERMS_FLAG] : []
+  b.allowRawSecurityTerms ? [lint().ALLOW_RAW_SECURITY_TERMS_FLAG] : []

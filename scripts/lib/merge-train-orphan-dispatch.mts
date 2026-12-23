@@ -5,7 +5,11 @@
 import { spawn } from 'node:child_process'
 import { closeSync, fstatSync, openSync } from 'node:fs'
 import { join } from 'node:path'
-import { type GeneratedBrief, generatedBriefRawTerms, rawTermsArgv } from './generated-brief-raw-terms.mts'
+import {
+  type GeneratedBrief,
+  generatedBriefRawTerms,
+  rawTermsArgv,
+} from './generated-brief-raw-terms.mts'
 import { BOUNDED_REPAIR_MODEL } from './kovo-dispatch-gate-repair.mts'
 import { writeGeneratedBrief } from './log-redact.mts'
 import { DISPATCH_SCRIPT_NAME } from './merge-train-dispatch-owners.mts'
@@ -55,7 +59,11 @@ export function orphanDispatchManifest(o: {
  * Write one orphan repair brief to `promptFile` through the shared raw-terms rule (generated-brief-raw-terms.mts):
  * neutralized prose, verbatim changed-file paths and code spans; the result says whether the dispatch needs the flag.
  */
-export function writeOrphanBrief(promptFile: string, brief: string, stream: string): GeneratedBrief {
+export function writeOrphanBrief(
+  promptFile: string,
+  brief: string,
+  stream: string,
+): GeneratedBrief {
   const generated = generatedBriefRawTerms(brief, { stream })
   writeGeneratedBrief(promptFile, generated.text)
   return generated

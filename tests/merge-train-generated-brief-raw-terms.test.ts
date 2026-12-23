@@ -11,10 +11,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import {
-  ALLOW_RAW_SECURITY_TERMS_FLAG,
-  generatedBriefRawTerms,
-} from '../scripts/lib/generated-brief-raw-terms.mts'
+import { generatedBriefRawTerms } from '../scripts/lib/generated-brief-raw-terms.mts'
 import type { DispatchLaunch } from '../scripts/lib/merge-train-orphan-dispatch.mts'
 import { sweepOrphanRepairs } from '../scripts/lib/merge-train-orphan-sweep.mts'
 
@@ -62,7 +59,10 @@ test('a non-raw-term lint finding keeps the flag off, so the dispatcher still re
   const g = generatedBriefRawTerms(malformed, { stream: STREAM })
   assert.equal(g.allowRawSecurityTerms, false)
   const ids = brief.lintWorkerBrief(g.text).findings.map((f: { id: string }) => f.id)
-  assert.ok(ids.includes('abbrev-outbound-fetch') && ids.some((id: string) => !id.startsWith('abbrev-')), ids.join())
+  assert.ok(
+    ids.includes('abbrev-outbound-fetch') && ids.some((id: string) => !id.startsWith('abbrev-')),
+    ids.join(),
+  )
 })
 
 function orphanFixture(t: TestContext) {
@@ -102,7 +102,12 @@ function orphanFixture(t: TestContext) {
   git('checkout', '-q', 'main')
   const lease = { kind: 'owner', globs: ['tests/**'], allowLedgers: false }
   q.enqueueBranch({ branch, sha, stream, lease }, { file, env })
-  q.markFailed(branch, sha, { file, status: 'STATIC_COLLISION', reason: 'collision', mainSha: base })
+  q.markFailed(branch, sha, {
+    file,
+    status: 'STATIC_COLLISION',
+    reason: 'collision',
+    mainSha: base,
+  })
   const launches: DispatchLaunch[] = []
   const says: string[] = []
   const jobs = sweepOrphanRepairs({
@@ -123,7 +128,7 @@ test('orphan sweep: a changed-file path naming a fixture case puts the flag on t
   const f = orphanFixture(t)
   assert.equal(f.launches.length, 1, f.says.join('\n'))
   const args = f.launches[0].args
-  assert.ok(args.includes(ALLOW_RAW_SECURITY_TERMS_FLAG), args.join(' '))
+  assert.ok(args.includes(brief.ALLOW_RAW_SECURITY_TERMS_FLAG), args.join(' '))
   const manifest = JSON.parse(readFileSync(args[1], 'utf8'))
   const job = manifest.jobs[0]
   const text = readFileSync(job.promptFile, 'utf8')

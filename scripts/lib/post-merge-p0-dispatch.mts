@@ -64,7 +64,7 @@
 import { type ChildProcess, spawn } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { writeGeneratedBrief } from './log-redact.mts'
-import { ALLOW_RAW_SECURITY_TERMS_FLAG, generatedBriefRawTerms } from './generated-brief-raw-terms.mts'
+import { generatedBriefRawTerms } from './generated-brief-raw-terms.mts'
 import { dirname, join } from 'node:path'
 import { type BatchBranch } from './merge-batch-blame.mts'
 import {
@@ -168,9 +168,12 @@ export {
 
 interface BriefLintModule {
   lintWorkerBrief(text: string): { ok: boolean; findings: Array<{ id: string; line: number }> }
+  ALLOW_RAW_SECURITY_TERMS_FLAG: string
 }
 const sibling = (rel: string) => new URL(rel, import.meta.url).href
-const { lintWorkerBrief } = (await import(sibling('../check-worker-brief.mjs'))) as BriefLintModule
+const { lintWorkerBrief, ALLOW_RAW_SECURITY_TERMS_FLAG } = (await import(
+  sibling('../check-worker-brief.mjs')
+)) as BriefLintModule
 const { redact } = (await import(sibling('../ci-auto-heal.mjs'))) as { redact(s: string): string }
 
 export const AUTODISPATCH_ENV = 'KOVO_POST_MERGE_P0_AUTODISPATCH'
