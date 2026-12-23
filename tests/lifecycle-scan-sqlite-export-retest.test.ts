@@ -233,7 +233,10 @@ test('scan -> SQLite -> SARIF / leads.json / prove artifact -> in-process retest
   assert.ok(finding, 'the confirmed finding row is in SQLite')
   assert.equal(finding.status, 'confirmed')
   assert.equal(scan.counters.get('prove_artifact.persisted'), 1)
-  assert.ok(scan.canaries.length > 0, 'the scan planted at least one canary (non-vacuous custody check)')
+  assert.ok(
+    scan.canaries.length > 0,
+    'the scan planted at least one canary (non-vacuous custody check)',
+  )
   assert.ok(scan.canaries.every(c => c.length > 0))
 
   // 3. Export SARIF, leads.json and the persisted prove artifact.
