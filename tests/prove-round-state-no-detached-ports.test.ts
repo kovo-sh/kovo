@@ -13,7 +13,7 @@ import { test } from 'node:test'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
 import { newRoundExecLedgers } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import { runForkUniverseBinding } from '../src/server/orchestration/run-session.ts'
+import { runForkUniverseBinding } from '../src/server/orchestration/run-fork-prewarm.ts'
 import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-router.ts'
 
 test('newRoundExecLedgers builds no hard-wired detached port', () => {

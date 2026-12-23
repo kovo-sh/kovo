@@ -77,7 +77,7 @@ import { buildSessionStaticSurface, type SessionStaticSurface } from './session-
 import { pinRepoIntake, type RepoIntakePin } from '../verify/policy-corroboration/span-attestor.ts'
 import { emitLabFsSentinelAvailability } from '../runtime/lab/lab-fs-sentinel-handoff.ts'
 import { peekSharedLabRunner } from '../lab-runner.ts'
-import { labRunAttachScope, type LabRunAttachScope } from '../runtime/lab/lab-attach-fork.ts'
+import { labRunAttachScope } from '../runtime/lab/lab-attach-fork.ts'
 import type { LabRunner } from '../lab-runner.ts'
 import { LabExtResolverMap } from '../runtime/lab/lab-ext-resolver.ts'
 import type { SeamFsSentinelBinding } from '../engine/coding-swarm/seam-kernel-port.ts'
@@ -86,7 +86,6 @@ import type { LabFsSentinelMount } from '../runtime/lab/lab-runner-types.ts'
 import {
   labFsSentinelPortOf,
   type ProveDbSnapshotPort,
-  type ProveForkUniversePort,
 } from '../verify/coding-prove/prove-host-ports.ts'
 import { runtimeConfigEnv } from '../core/config/index.ts'
 import { createLabDbExecutor } from '../runtime/lab/db-plant-read-session.ts'
@@ -103,6 +102,11 @@ import {
   renderPreflightRefusal,
   type PreflightTargetHealth,
 } from './preflight-target-health.ts'
+import {
+  disposeRunForksThenDrain,
+  runForkUniverseBinding,
+  startRunForkPrewarm,
+} from './run-fork-prewarm.ts'
 
 type TurnSourceKind = 'llm' | 'null'
 
@@ -148,6 +152,10 @@ export interface RunSession extends LiveRunSession {
   readonly preflight: PreflightTargetHealth
   /** W0-C: the run's signing key + lab sensor binding (`bound` / `unbound_lab` / `unavailable_non_lab`). */
   readonly labSensors: RunLabSensors
+  /** The run's fork universe (`kovo.fork`) with its lab router's standby `prewarm` (`run-fork-prewarm.ts`). */
+  readonly forkUniverse: ReturnType<typeof runForkUniverseBinding>
+  /** Aborted on close: the session-lifetime prewarms (lab DB discovery, the hot standby fork) stop with it. */
+  readonly prewarmSignal: AbortSignal
 }
 
 /**
@@ -211,16 +219,6 @@ export function runLabExtResolverMap(
   runId: string,
 ): LabExtResolverMap {
   return labRunner?.extResolverFor(runId) ?? new LabExtResolverMap([])
-}
-
-/** P5C: a live run's lab fork universe (`LabRunner.forkPortFor`), else `unavailable`: `kovo.fork` then fails closed. */
-export function runForkUniverseBinding(
-  labRunner: Pick<LabRunner, 'forkPortFor'> | undefined,
-  runId: string,
-  scope: LabRunAttachScope,
-): ProveForkUniversePort {
-  if (labRunner === undefined) return { kind: 'unavailable', reason: 'run_no_lab_runner' }
-  return { kind: 'bound', port: labRunner.forkPortFor(runId, scope) }
 }
 
 interface SessionPersonas {
@@ -545,6 +543,7 @@ export function openRunSession(
     sdlOperations,
     turnSource: source.kind,
     preflight: classifyPreflightTargetHealth(approvedOrigins, priorQuarantine),
+    prewarmSignal: dbPrewarm.signal,
     get closed() {
       return closed
     },
@@ -562,16 +561,7 @@ export function openRunSession(
         adjudicator: { kind: 'unavailable', reason: 'session_disposed' },
       })
       if (closing !== null) await closing
-      // Attach-mode forks + DB universe (a booted lab drops them on stop). A teardown fault never skips the scope
-      // drain nor replaces the turn source's outcome: it surfaces on the drain report's `errors` (and stderr).
-      const forkFault = await labRunner?.disposeAttachForks(run.id).then(
-        () => null,
-        (err: unknown) => `lab.attach_forks: ${err instanceof Error ? err.message : String(err)}`,
-      )
-      const report = await graph.scope.drainAndDispose()
-      if (forkFault == null) return report
-      console.warn(`[run-session] ${forkFault}`)
-      return { ...report, errors: [...report.errors, forkFault] }
+      return disposeRunForksThenDrain(labRunner, run.id, () => graph.scope.drainAndDispose())
     },
   }
   return session
@@ -739,6 +729,7 @@ export async function runRunSession<R>(
   source: TurnSource<R>,
 ): Promise<R> {
   let session: RunSession | null = null
+  let forkPrewarm: ReturnType<typeof startRunForkPrewarm> | null = null
   try {
     session = openRunSession(graph, source.prepare(graph, run), source)
     refuseUnhealthyPreflight(session)
@@ -752,10 +743,20 @@ export async function runRunSession<R>(
       execFor: signal => createLabDbExecutor(runtimeConfigEnv(), signal),
       event: (kind, message, detail) => graph.storage.event(run.id, kind, message, detail),
     })
+    // Post-seed t=0: S_0 freeze + one hot standby fork in the background (released on close).
+    forkPrewarm = startRunForkPrewarm({
+      runId: run.id,
+      forkUniverse: session.forkUniverse,
+      sourceKind: source.kind,
+      runSignal: AbortSignal.any([graph.signal, session.prewarmSignal]),
+      event: (kind, message, detail) => graph.storage.event(run.id, kind, message, detail),
+    })
     return await source.drive(session)
   } finally {
+    forkPrewarm?.stop()
     if (session) await session.dispose()
     else await graph.scope.drainAndDispose()
+    await forkPrewarm?.done
   }
 }
 

@@ -298,10 +298,9 @@ export class LabRunner extends LabRunnerBase {
     const port = (): LabForkPort => (this.getTarget(runId) ? lab : this.attachForks.portFor(runId, scope.origin))
     return { fork: signal => port().fork(signal), prewarm: signal => port().prewarm(signal) }
   }
-  /** Tear down the run's attach-mode forks and DB universe (session close; a booted lab tears down on stop). */
-  disposeAttachForks(runId: string): Promise<void> {
-    return this.attachForks.disposeRun(runId)
-  }
+  /** Session close: tear down the run's attach-mode / booted-lab forks + DB universe (the run id may start again). */
+  disposeAttachForks(runId: string): Promise<void> { return this.attachForks.disposeRun(runId) }
+  disposeBootedForks(runId: string): Promise<void> { return this.forks.disposeRun(runId) }
 
   /** Per-run `kovo-net-sinkhole` + `kovo-db-tap` host streams; closed on stop, stopAll, and a failed boot. */
   private readonly wireSensors = new LabRunWireSensors(async (runId, names) => {
