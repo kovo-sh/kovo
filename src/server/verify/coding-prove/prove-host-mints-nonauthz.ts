@@ -346,10 +346,13 @@ const TIMING_DOSE_MAX_UNIT_SECONDS = 15
 const TIMING_DOSE_USAGE =
   'const dose = kovo.mint("timingDose", { unitSeconds: 1 }) // mode = delay mechanism; send dose in ONE request'
 
+/** Resolution of every mechanism's dose literal: whole milliseconds (`WAITFOR DELAY` `.fff`, else 3 decimals). */
+export const TIMING_DOSE_LITERAL_QUANTUM_MS = 1
+
 /** The dose literal a mechanism's delay argument takes (`WAITFOR DELAY 'hh:mm:ss.fff'`, else decimal seconds). */
 function timingDoseLiteral(mechanism: string, seconds: number): string {
-  if (mechanism !== 'mssql_waitfor_delay') return String(Number(seconds.toFixed(3)))
-  const ms = Math.round(seconds * 1000)
+  const ms = Math.round((seconds * 1000) / TIMING_DOSE_LITERAL_QUANTUM_MS) * TIMING_DOSE_LITERAL_QUANTUM_MS
+  if (mechanism !== 'mssql_waitfor_delay') return String(ms / 1000)
   const pad = (n: number, w = 2) => String(n).padStart(w, '0')
   const [h, m, sec] = [
     Math.floor(ms / 3_600_000),

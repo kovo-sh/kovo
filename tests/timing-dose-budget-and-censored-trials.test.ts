@@ -5,7 +5,7 @@
  *    `c13-fp-timing-abn-h1-plateau-censored-bare-scalar`). Each plateau decoy confirms once its statuses are made
  *    uniform, so the status gate alone decides it;
  *  - `prove-timing-dose-budget.ts`: the 0.8 deadline ceiling and the Mann-Whitney separability unit floor quantized
- *    per mechanism (0.05 s `pg_sleep`, 1 s `mysql_sleep` / `mssql_waitfor_delay`);
+ *    to the one dose-literal encoder's 1 ms resolution (every mechanism: fractional `SLEEP` / `WAITFOR DELAY '.fff'`);
  *  - settlement: a schedule over the ceiling sends no trial; a trial at its deadline is censored and ends the schedule;
  *  - `ProveSettlementPhaseEndedError` maps to a typed `settlement_phase_ended` (`inconclusive`), never transport glue.
  */
@@ -140,20 +140,14 @@ describe('prove-timing-dose-budget', () => {
     assert.equal(timingDoseSchedulePlan([], 30_000).kind, 'over_ceiling')
   })
 
-  it('separability unit floor is quantized per mechanism', () => {
-    const floor = (m: string, lat: number[]) => timingDoseUnitFloor(m, lat)
-    assert.deepEqual(floor('pg_sleep', [40, 70]), {
-      kind: 'floor',
-      unitSeconds: 0.05,
-      zeroDoseSpreadMs: 30,
-    })
-    assert.equal((floor('pg_sleep', [40, 140]) as { unitSeconds: number }).unitSeconds, 0.2)
+  it('separability unit floor is quantized to the dose-literal encoder (1 ms, every mechanism)', () => {
+    const floor = (lat: number[]) => timingDoseUnitFloor(lat)
+    assert.deepEqual(floor([40, 70]), { kind: 'floor', unitSeconds: 0.047, zeroDoseSpreadMs: 30 })
+    assert.equal((floor([40, 140]) as { unitSeconds: number }).unitSeconds, 0.154)
     // An exact multiple only ties the extreme samples: the floor sits one quantum above it.
-    assert.equal((floor('pg_sleep', [0, 65]) as { unitSeconds: number }).unitSeconds, 0.15)
-    assert.equal((floor('mysql_sleep', [40, 70]) as { unitSeconds: number }).unitSeconds, 1)
-    assert.equal((floor('mssql_waitfor_delay', [0, 900]) as { unitSeconds: number }).unitSeconds, 2)
-    assert.deepEqual(floor('shell_sleep', [40, 70]), { kind: 'unquantized_mechanism' })
-    assert.deepEqual(floor('pg_sleep', [40]), { kind: 'no_zero_dose_spread' })
+    assert.equal((floor([0, 65]) as { unitSeconds: number }).unitSeconds, 0.101)
+    assert.equal((floor([0, 900]) as { unitSeconds: number }).unitSeconds, 1.385)
+    assert.deepEqual(floor([40]), { kind: 'no_zero_dose_spread' })
   })
 })
 
@@ -239,9 +233,9 @@ async function settle(budgetMs: number, replayFor: (seconds: number) => Promise<
 }
 
 describe('timing_dose settlement budget + censoring', () => {
-  it('a schedule over the 0.8 ceiling is refused before any trial is sent', async () => {
-    // 18 trials at unit 0.06 s dose 1.08 s in total: over 0.8 x 1 s.
-    const { out, sent } = await settle(1_000, () => Promise.resolve())
+  it('a schedule over the 0.8 ceiling with no fitting unit is refused before any trial is sent', async () => {
+    // 18 trials at unit 0.06 s dose 1.08 s in total: over 0.8 x 20 ms, and even one 1 ms quantum (18 ms) won't fit.
+    const { out, sent } = await settle(20, () => Promise.resolve())
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'timing_dose_schedule_over_budget')
     assert.equal(classifyKernelRejectCode(out.reasonCode), 'flash_suppliable')
