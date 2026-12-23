@@ -142,7 +142,7 @@ export interface EgressPolicy {
   maxRedirects?: number
   /** Per-request timeout in milliseconds (default 15_000). */
   timeoutMs?: number
-  /** Maximum response body size in bytes (default 2 MiB). */
+  /** Maximum buffered response body size in bytes (default `DEFAULT_MAX_RESPONSE_BYTES`). */
   maxResponseBytes?: number
   /** TLS certificate verification (default `true`). */
   rejectUnauthorized?: boolean
@@ -168,6 +168,8 @@ export interface EgressRawHttp1Options<TTls = unknown> {
   headers?: NonNullable<HeaderBag>
   body?: string | Buffer
   maxBodyBytes?: number
+  /** Also deliver a body past `maxBodyBytes` whole (`wholeBytes`), up to this many bytes; absent = the prefix only. */
+  wholeBodyMaxBytes?: number
   readBody?: boolean
   rejectUnauthorized?: boolean
   signal?: AbortSignal
@@ -181,7 +183,12 @@ export interface EgressRawHttp1Options<TTls = unknown> {
   socketPath?: string
 }
 
-export interface LoopbackProxyPolicy extends Omit<EgressPolicy, 'allowLocalLab' | 'allowOrigin' | 'allowedOrigins'> {
+/**
+ * A loopback proxy has no response-size limit: it streams every body to Chromium with backpressure and keeps none of
+ * it. What Kovo records of a response is bounded where it is recorded, never by failing the page's load.
+ */
+export interface LoopbackProxyPolicy
+  extends Omit<EgressPolicy, 'allowLocalLab' | 'allowOrigin' | 'allowedOrigins' | 'maxResponseBytes'> {
   /** Static or dynamically evaluated local-lab flag (supports pooled browser contexts). */
   allowLocalLab?: boolean | (() => boolean)
   /** Static or dynamically evaluated origin allowlist. */
@@ -295,7 +302,6 @@ function resolveDynamicLoopbackPolicy(state: LoopbackProxyPolicy): {
       allowLocalLabOrigin: origin => isLoopbackPolicyLocalLabGrant(state.allowLocalLabOrigin, scopePolicy, origin),
       ...(state.deniedHosts ? { deniedHosts: state.deniedHosts } : {}),
       ...(state.timeoutMs !== undefined ? { timeoutMs: state.timeoutMs } : {}),
-      ...(state.maxResponseBytes !== undefined ? { maxResponseBytes: state.maxResponseBytes } : {}),
       ...(state.rejectUnauthorized !== undefined ? { rejectUnauthorized: state.rejectUnauthorized } : {}),
       ...(state.resolveHost ? { resolveHost: state.resolveHost } : {}),
       ...(state.onDenied ? { onDenied: state.onDenied } : {}),
@@ -474,7 +480,7 @@ export function egressRawHttp1<TTls = unknown>(
  * Requires per-instance (or per-context) random `Proxy-Authorization` credentials, rejecting
  * unauthenticated local connections with `407 Proxy Authentication Required`.
  * Every plain HTTP request and every CONNECT tunnel passes through `resolveAndValidateHost`,
- * `allowConnectPort`, `scopePolicy`, `maxResponseBytes`, and dials ONLY the validated pinned IP.
+ * `allowConnectPort`, `scopePolicy`, and dials ONLY the validated pinned IP.
  */
 export function createLoopbackProxy(initialPolicy: LoopbackProxyPolicy = {}): Promise<EgressLoopbackProxy> {
   return startLoopbackProxy(GATEWAY_HOST, initialPolicy)

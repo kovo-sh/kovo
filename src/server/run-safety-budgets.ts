@@ -274,10 +274,25 @@ export const MAX_JARS_PER_ASSIGNMENT = 12 // kovo-cap: physical:BROKER_SESSION_J
  * a body past that window would be cut with a `…[truncated]` marker the wire never flagged; at the same ceiling, a body
  * the wire delivered whole (`bodyTruncated: false`) always survives redaction whole (UTF-8 bytes >= UTF-16 units).
  * Callers default to the broker's 1 MiB window; scoped-browser document / subresource fetches request this full ceiling
- * so modern JS bundles and server-rendered documents reach the page intact. A browser response clipped at it is never
- * fulfilled: the wire tap aborts it and emits `KOVO_BROWSER_RESPONSE_TRUNCATED` (fail closed, never half a bundle).
+ * and record a larger body as a cut capture (`bodyTruncated`, never evidence) while the page still gets all of it, up to
+ * {@link BROWSER_FULFILL_BODY_MAX_BYTES}. A page is never fulfilled with half a bundle.
  */
 export const BROKER_RESPONSE_BODY_HARD_MAX_BYTES = MAX_REDACT_INPUT_BYTES
+
+/**
+ * Chromium's own limit on one DevTools message (`kReceiveBufferSizeForDevTools`, 100 MiB): a larger one closes the
+ * browser. Not a Kovo choice, so raising it here only crashes the scan browser.
+ */
+const CHROMIUM_DEVTOOLS_MESSAGE_MAX_BYTES = 100 * 1024 * 1024 // kovo-cap: physical: Chromium DevTools pipe buffer
+/** Room in that message for everything but the body (status, response headers, JSON framing). */
+const FULFILL_ENVELOPE_BYTES = 1024 * 1024 // kovo-cap: physical: non-body part of one DevTools fulfill message
+/**
+ * The largest body the scan browser can hand a page: `route.fulfill` sends it base64-encoded (4 characters per 3 bytes)
+ * in one DevTools message. It bounds what the broker reads past {@link BROKER_RESPONSE_BODY_HARD_MAX_BYTES} for the
+ * page alone; a body past it is aborted with `KOVO_BROWSER_RESPONSE_TRUNCATED`.
+ */
+export const BROWSER_FULFILL_BODY_MAX_BYTES =
+  Math.floor((CHROMIUM_DEVTOOLS_MESSAGE_MAX_BYTES - FULFILL_ENVELOPE_BYTES) / 4) * 3
 
 /**
  * Broker exchange secret-scan windows (`exchangeSecretMatches`): the text key-value pass over a response body reads at

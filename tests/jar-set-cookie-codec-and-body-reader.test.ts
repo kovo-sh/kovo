@@ -93,6 +93,7 @@ function readFrom(
       wire,
       headers: opts.gzip ? { 'content-encoding': 'gzip', 'content-length': '1' } : {},
       cap: opts.cap,
+      wholeBodyMaxBytes: null,
       label: 'Loopback wire',
       isDone: () => done,
       wireComplete: () => complete,

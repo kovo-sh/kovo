@@ -146,6 +146,7 @@ export function collectH2Body(
   stream: ClientHttp2Stream,
   headers: IncomingHttpHeaders,
   cap: number,
+  wholeBodyMaxBytes: number | null,
 ): Promise<CappedResponseBody> {
   return new Promise((resolve, reject) => {
     let settled = false
@@ -159,6 +160,7 @@ export function collectH2Body(
       trailers: () => trailers,
       headers,
       cap,
+      wholeBodyMaxBytes,
       label: 'HTTP/2 stream',
       isDone: () => settled,
       wireComplete: () => stream.readableEnded,

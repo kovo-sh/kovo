@@ -21,7 +21,7 @@ import { defaultScopeEvaluator as scopeEvaluator } from '../../core/scope/spi.ts
 import { isCredentialScopeHost, isIpLiteralHost, normalizeHostname } from '../../public-suffix.ts'
 import type { PlaywrightStorageState } from '../custody/vault.ts'
 import { classifyDetailedAddress, isLoopbackLiteral } from '../egress/gateway.ts'
-import type { EgressLoopbackProxy } from '../egress/gateway.ts'
+import type { EgressLoopbackProxy, EgressPolicy } from '../egress/gateway.ts'
 import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
 import type { EgressBoundary } from '../egress/spi.ts'
 import { isRefreshRequestAllowed } from './observed-custody-manifest.ts'
@@ -701,6 +701,8 @@ export async function createAuthLoopbackProxy(
     readonly resolveHost: ((hostname: string) => Promise<string[]>) | undefined
     /** The lab vendor relay's upstreams (`browser/lab-vendor-relay.ts`): empty outside a lab sign-in. */
     readonly labVendorUpstreams: VirtualUpstreamMap
+    /** Every request or tunnel the proxy refused; `undefined` = the caller does not report them. */
+    readonly onDenied: EgressPolicy['onDenied']
   },
 ): Promise<EgressLoopbackProxy> {
   const policy = cell.current
@@ -711,6 +713,7 @@ export async function createAuthLoopbackProxy(
       cell.current.evaluateEgress({ origin, method, url }),
     ...(opts.resolveHost ? { resolveHost: opts.resolveHost } : {}),
     timeoutMs: opts.timeoutMs,
+    ...(opts.onDenied ? { onDenied: opts.onDenied } : {}),
   }
   const lab = policy.allowLocalLab
   switch (policy.profile) {
@@ -720,7 +723,6 @@ export async function createAuthLoopbackProxy(
         allowLocalLab: lab,
         ...(lab ? { allowHttp: true } : {}),
         allowLocalLabOrigin: origin => cell.current.isExactAllowlisted(origin),
-        maxResponseBytes: 12 * 1024 * 1024,
       })
     case 'headless_refresh':
       return await opts.egress.createLoopbackProxy({
@@ -728,7 +730,6 @@ export async function createAuthLoopbackProxy(
         allowLocalLab: lab,
         ...(lab ? { allowHttp: true } : {}),
         allowedOrigins: [...policy.personaOrigins, ...policy.idpOrigins],
-        maxResponseBytes: 8 * 1024 * 1024,
       })
     case 'form_login': {
       const loopbackHosts = [...policy.personaOrigins].flatMap(origin => {
@@ -752,7 +753,6 @@ export async function createAuthLoopbackProxy(
           : {}),
         // Every connection to a faked vendor host (redirect hops included) goes to the lab vendor relay, never DNS.
         virtualUpstreams: opts.labVendorUpstreams,
-        maxResponseBytes: 2 * 1024 * 1024,
       })
     }
     case 'credential_fetch':

@@ -142,6 +142,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S4-19 [ref:lab-file] Seed the test data and accounts in the lab. «so seed the test data and test accounts there»
 - S4-20 [core] Relay vendor questions; never pick test mode. «`data.vendorQuestions`» «Never pick test mode for the user»
 - S4-21 [core] When the app has sign-in, read the test-accounts page before writing the seed. «When the app has sign-in, also read the test-accounts page»
+- S4-23 [ref:lab-file] The app's own public URL: a stand-in for the first boot, then `data.origin`. «replace it in the lab file with `data.origin` and boot once more»
 
 ## External services (reference)
 
@@ -224,11 +225,14 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - PA-17 [ref:test-accounts] `refused`: the secret is fine; keep the account. «do not remove the account»
 - PA-18 [cli:persona.mjs] `refused`: which origins plain HTTP sign-in works on. «Sign in through the lab origin (http://<service>:<port> on a local-lab project) or an HTTPS origin, »
 - PA-19 [cli:persona.mjs] `rejected`: fix, remove and add again. «The app refused these credentials: if the secret is wrong or expired, remove the persona and add it »
-- PA-20 [cli:persona.mjs] Other outcomes: check the sign-in page first. «--verify-path is a page only signed-in users can open before changing the secret.»
+- PA-20 [cli:persona.mjs] Other outcomes: check the sign-in page first. «--verify-path is a page only signed-in users can open»
 - PA-21 [ref:test-accounts] Scan with personas; the scan envelope's persona fields. «`data.personas.approved`» «A scan without `--persona` runs signed out.»
 - PA-22 [ref:test-accounts] Apps with paid plans: subscribe one account, keep one free. «**Keep one account free**» «`data.personas[].entitlement`»
 - PA-23 [ref:test-accounts] Read how the app links a Stripe customer to a user, then pick api or checkout mode. «read the app's code first» «--customer-metadata userId=user_ada» «--checkout-path '/api/checkout?plan=pro'»
 - PA-24 [cli:persona-subscribe.mjs] A lab on the user's real Stripe test account is refused, with the reason. «only in its fake Stripe»
+- PA-25 [ref:test-accounts] Token accounts for an API that ignores cookies: seed a made-up token, name its header and a verify path. «have the lab seed store a made-up token for each user» «--header-name X-Api-Key --verify-path /api/me»
+- PA-26 [ref:test-accounts] Coverage counts only accounts whose last test was `ok`, and one user once. «`data.coverage.accounts.notWorking`» «whose `--verify-path` answered the same user id»
+- PA-27 [ref:test-accounts] A request Kovo blocked is a Kovo problem, not the URL or the secret. «says Kovo blocked a request the sign-in page needs»
 
 ## Live app (reference)
 

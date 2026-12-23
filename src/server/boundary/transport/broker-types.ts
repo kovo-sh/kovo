@@ -189,6 +189,11 @@ export interface BrokerHttpRequest {
   scopeHook?: ScopeHook
   secrets?: readonly NamedSecret[]
   maxBodyBytes?: number
+  /**
+   * Host-only (the browser wire tap): read a body past `maxBodyBytes` to its end, up to this many bytes, and hand it to
+   * `onRawResponse` as `wholeBytes` so the page loads it. The exchange stays a cut capture (`bodyTruncated`).
+   */
+  wholeBodyMaxBytes?: number
   timeoutMs?: number
   /**
    * Host-only in-process hook delivering pre-redaction response body & headers strictly for host capability sealing.
@@ -199,6 +204,8 @@ export interface BrokerHttpRequest {
     body: string
     /** The broker cut `body` at its ceiling: narrow via `readCompleteBrokerBody` before reading it as whole. */
     bodyTruncated: boolean
+    /** The whole decoded body behind a cut `body` (`wholeBodyMaxBytes`): for a page to load, never for evidence. */
+    wholeBytes?: Buffer
     headers: Record<string, string>
     redactionSecrets: readonly NamedSecret[]
     /** DJ-AFL S3b: the hop's raw outbound `Cookie` (`null`: none sent), present only under `rawCookieCustody`. */
@@ -445,6 +452,8 @@ export type RawHttpResponse = {
   bodyTruncated?: boolean
   /** Exact capped post-decompression body bytes (`body` is their UTF-8 decoding), when the reader settled them. */
   rawBytes?: Buffer
+  /** The whole decoded body behind a cut capture, when asked for (`wholeBodyMaxBytes`); never evidence. */
+  wholeBytes?: Buffer
   trailers?: IncomingHttpHeaders // reader-attested H1 chunked / H2 trailing-HEADERS fields of a wholly read body
   /** Reader-attested raw `Location` header lines on the wire (before parser dedupe). */
   locationCount?: number

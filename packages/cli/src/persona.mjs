@@ -114,13 +114,27 @@ const describe = p => {
   return `${p.handle} (${p.authKind}${p.tenantRef ? `, tenant ${p.tenantRef}` : ''}${plan})`
 }
 
+/** The last sign-in check in one word. @param {import('./persona-scan.mjs').PersonaSignIn} signIn */
+function signInCell(signIn) {
+  switch (signIn.state) {
+    case 'working':
+      return 'ok'
+    case 'untested':
+      return 'not tested'
+    case 'failing':
+      return signIn.outcome
+    default:
+      throw new CliError(`Unexpected sign-in state: ${JSON.stringify(signIn)}`)
+  }
+}
+
 /** `kovo persona list [--project <id>] [--json]`. */
 export function cmdPersonaList(ctx, flags, positionals) {
   return agentCommand(ctx, flags, 'persona list', async emit => {
     noPositionals(positionals)
     const project = personaProject(ctx, flags)
     const personas = personaViews(await rpcCall(ctx, connect(ctx, flags), 'projectData', { projectId: project.projectId }))
-    const coverage = personaCoverage(personas)
+    const coverage = personaCoverage(personas, project.projectId)
     const data = { projectId: project.projectId, projectSource: project.source, personas, coverage }
     if (emit) {
       if (!personas.length) {
@@ -137,7 +151,7 @@ export function cmdPersonaList(ctx, flags, positionals) {
       return 0
     }
     ctx.out(table(personas.map(p => [p.handle, p.authKind, p.tenantRef ?? '', p.privilege ?? '', p.entitlement?.price ?? '', p.roleLabel,
-      p.id]), ['HANDLE', 'KIND', 'TENANT', 'PRIVILEGE', 'PLAN', 'ROLE', 'ID']))
+      signInCell(p.signIn), p.id]), ['HANDLE', 'KIND', 'TENANT', 'PRIVILEGE', 'PLAN', 'ROLE', 'SIGN-IN', 'ID']))
     return 0
   })
 }
@@ -185,15 +199,38 @@ async function readSecret(flags, io) {
   }
 }
 
+/** A `persona add` that works, for the kind the user is adding (an unknown kind gets the login one). */
+function addExample(flags) {
+  const who = 'kovo persona add --handle alice --tenant org-a'
+  if (flags['storage-state'] !== undefined) return `${who} --storage-state <file>`
+  switch (flags.kind) {
+    case 'cookie':
+    case 'bearer':
+      return `${who} --kind ${flags.kind} --verify-path /<signed-in page> --secret-prompt`
+    case 'header':
+      return `${who} --kind header --header-name X-Api-Key --verify-path /<signed-in page> --secret-prompt`
+    default:
+      return `${who} --kind login --email alice@example.com --secret-prompt`
+  }
+}
+
+/** `--verify-path` names a path on the app (a leading `//` would name another host). */
+function checkVerifyPath(path, hint) {
+  if (path !== undefined && (!path.startsWith('/') || path.startsWith('//'))) {
+    throw usage('--verify-path must be a path on the app that starts with "/" (for example /account).', hint)
+  }
+}
+
 /** Validate the `add` flags before any server call; returns the persona kind (`storage_state` for a browser session). */
 function checkAddFlags(flags) {
-  const example = 'kovo persona add --handle alice --tenant org-a --kind login --email alice@example.com --secret-prompt'
+  const example = addExample(flags)
   if (!flags.handle || !HANDLE_RE.test(flags.handle)) {
     throw usage('--handle must be 1-48 lowercase letters, digits, "_" or "-", starting with a letter or digit.', example)
   }
   if (flags.privilege !== undefined && !PRIVILEGES.includes(flags.privilege)) {
     throw usage(`--privilege must be one of ${PRIVILEGES.join('|')}.`, example)
   }
+  checkVerifyPath(flags['verify-path'], example)
   if (flags['secret-stdin'] && flags['secret-prompt']) throw usage('Use either --secret-stdin or --secret-prompt.', example)
   if (flags['create-in-clerk'] && (flags.kind !== 'login' || !flags.email || flags['secret-stdin'] || flags['secret-prompt']))
     throw usage('--create-in-clerk creates the user with a password Kovo makes up: use it with --kind login --email '
@@ -214,7 +251,7 @@ function checkAddFlags(flags) {
   if (!SECRET_KINDS.includes(flags.kind)) {
     throw usage(`--kind must be one of ${SECRET_KINDS.join('|')} (or pass --storage-state <file>).`, example)
   }
-  const loginOnly = ['email', 'login-url', 'adapter', 'verify-path']
+  const loginOnly = ['email', 'login-url', 'adapter']
   if (flags.kind === 'login') {
     if (!flags.email) throw usage('--kind login needs --email (the account to sign in as).', example)
     const loginUrl = flags['login-url']
@@ -228,9 +265,7 @@ function checkAddFlags(flags) {
     }
   } else {
     for (const name of loginOnly) {
-      if (flags[name] === undefined) continue
-      const extra = name === 'verify-path' ? ' (pass it to kovo persona test instead)' : ''
-      throw usage(`--${name} only applies to --kind login${extra}.`, example)
+      if (flags[name] !== undefined) throw usage(`--${name} only applies to --kind login.`, example)
     }
   }
   if (flags.kind === 'header' ? !flags['header-name'] : flags['header-name'] !== undefined) {
@@ -394,7 +429,7 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
       }
       const input = {
         ...base, authKind: kind, secret: secret.value,
-        ...(kind === 'login' ? { loginConfig } : {}), ...(kind === 'header' ? { headerName: flags['header-name'] } : {}),
+        ...(kind === 'login' ? { loginConfig } : verifyPath), ...(kind === 'header' ? { headerName: flags['header-name'] } : {}),
       }
       try {
         created = await rpcCall(ctx, conn, 'registerPersona', input)
@@ -432,26 +467,33 @@ export function cmdPersonaRemove(ctx, flags, positionals) {
 }
 
 /**
+ * What to check before the secret: the sign-in page only for a persona that has one (a cookie, bearer or header persona
+ * never opens it). @param {PersonaView} persona
+ */
+function checkFirst(persona) {
+  const verify = '--verify-path is a page only signed-in users can open'
+  return persona.authKind === 'login' ? `--login-url is the absolute URL of the sign-in page and ${verify}` : verify
+}
+
+/**
  * The next step for a failed sign-in, from the server's outcome alone: only an explicit refusal of the credentials
  * (`rejected`: HTTP 401/403 or a signed-out status) points at the secret; the rest name what else to check first.
- * @param {string} outcome
+ * @param {string} outcome @param {PersonaView} persona
  */
-function signInNextStep(outcome) {
+function signInNextStep(outcome, persona) {
   switch (outcome) {
     case 'rejected':
       return 'The app refused these credentials: if the secret is wrong or expired, remove the persona and add it '
         + 'again with a fresh secret.'
     case 'expired':
       return 'No signed-in session reached the page (no session was issued, the session cookie was dropped, or the '
-        + 'app redirected back to sign-in). Check that --login-url is the absolute URL of the sign-in page and '
-        + '--verify-path is a page only signed-in users can open before changing the secret.'
+        + `app redirected back to sign-in). Check that ${checkFirst(persona)} before changing the secret.`
     case 'blocked':
       return 'The app blocked the sign-in (for example a CAPTCHA, MFA or a locked account): resolve that on the '
         + 'account, then test again.'
     default:
-      return 'Fix the cause named above, check that --login-url is the absolute URL of the sign-in page and '
-        + '--verify-path a page only signed-in users can open, then test again; only if it points at the credentials, '
-        + 'remove the persona and add it again with a fresh secret.'
+      return `Fix the cause named above, check that ${checkFirst(persona)}, then test again; only if it points at the `
+        + 'credentials, remove the persona and add it again with a fresh secret.'
   }
 }
 
@@ -468,8 +510,10 @@ function signInRemediation(outcome, persona, projectId) {
       return [{ text: 'Remove the persona, then add it again with the right secret',
         command: `kovo persona remove ${persona.handle} ${project}` }]
     case 'expired':
-      return [{ text: `Test again against a page only signed-in users can open: ${again} --verify-path /<path>; if the `
-        + 'sign-in page is not the app root, remove the persona and add it again with --login-url <data.origin>/<path>',
+      return [{ text: `Test again against a page only signed-in users can open: ${again} --verify-path /<path>`
+        + (persona.authKind === 'login'
+          ? '; if the sign-in page is not the app root, remove the persona and add it again with --login-url <data.origin>/<path>'
+          : ''),
       command: null }]
     case 'blocked':
       return [{ text: 'Resolve the block on the account, then test again', command: again }]
@@ -487,9 +531,7 @@ export function cmdPersonaTest(ctx, flags, positionals) {
     const emit = agentEmit ?? textEmit(ctx)
     const ref = personaRef(positionals, 'test')
     const path = flags['verify-path']
-    if (path !== undefined && (!path.startsWith('/') || path.startsWith('//'))) {
-      throw usage('--verify-path must be a path on the app that starts with "/" (for example /account).', 'kovo persona test --help')
-    }
+    checkVerifyPath(path, 'kovo persona test --help')
     const project = personaProject(ctx, flags)
     const conn = connect(ctx, flags)
     const persona = await findPersona(ctx, conn, project, ref)
@@ -505,7 +547,7 @@ export function cmdPersonaTest(ctx, flags, positionals) {
       if (!(error instanceof RpcServerError)) throw error
       // The server's words are said once, in the message.
       const check = { outcome: 'failed', origin: null, path: null, httpStatus: null, signIn: null }
-      const message = `Persona ${persona.handle} did not sign in: ${error.message} ${signInNextStep('failed')}`
+      const message = `Persona ${persona.handle} did not sign in: ${error.message} ${signInNextStep('failed', persona)}`
       const data = { projectId: project.projectId, persona, check }
       return emit('error', message, data, signInRemediation('failed', persona, project.projectId))
     }
@@ -549,7 +591,7 @@ export function cmdPersonaTest(ctx, flags, positionals) {
     }
     const saw = signIn === null ? '' : ` ${describeSignInObservation(signIn, words)}`
     const message = `Persona ${persona.handle} did not sign in (${check.outcome}) at ${where}.${observed}${saw} `
-      + signInNextStep(check.outcome)
+      + signInNextStep(check.outcome, persona)
     return emit('error', message, data, signInRemediation(check.outcome, persona, project.projectId))
   })
 }

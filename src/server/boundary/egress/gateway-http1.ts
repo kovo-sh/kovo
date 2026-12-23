@@ -106,6 +106,11 @@ export interface CappedResponseBody {
   trailers: IncomingHttpHeaders
   /** Bounded `text/event-stream` capture outcome (`gateway-sse.ts`); set only on event-stream bodies. */
   sseCapture?: SseCaptureSummary
+  /**
+   * The whole decoded body behind a cut capture, for a browser page to load: never evidence (`bodyTruncated` is true).
+   * Absent when the capture is whole, was not asked for (`wholeBodyMaxBytes`) or the body is past that limit too.
+   */
+  wholeBytes?: Buffer
 }
 
 /** Wire + settle-once hooks for {@link readCappedResponseBody}; the caller owns settlement state. */
@@ -114,6 +119,8 @@ export interface CappedBodyRead {
   wire: NodeJS.ReadableStream
   headers: IncomingHttpHeaders
   cap: number
+  /** Read past `cap` to deliver the whole body beside the cut capture, up to this many bytes; `null` = stop at `cap`. */
+  wholeBodyMaxBytes: number | null
   /** Transport label used in the abort / premature-close errors. */
   label: string
   isDone: () => boolean
@@ -130,9 +137,10 @@ export interface CappedBodyRead {
 }
 
 /**
- * Single bounded body reader for every Layer-1 transport (`R2-H-19`): decodes content-encoding, keeps at most `cap`
+ * Single bounded body reader for every Layer-1 transport (`R2-H-19`): decodes content-encoding, captures at most `cap`
  * bytes losslessly (a cap hit settles `bodyTruncated: true` instead of failing), and fails closed on abort /
- * premature close. A streaming body (`text/event-stream`, NDJSON) takes the bounded capture ({@link readBoundedStreamBody}).
+ * premature close. With `wholeBodyMaxBytes` it reads on past `cap` and hands the whole body over as `wholeBytes`; the
+ * capture itself stays the same cut prefix. A streaming body (`text/event-stream`, NDJSON) takes the bounded capture ({@link readBoundedStreamBody}).
  */
 export function readCappedResponseBody(read: CappedBodyRead): void {
   const streamCodec = streamBodyCodecOf(read.headers)
@@ -141,9 +149,11 @@ export function readCappedResponseBody(read: CappedBodyRead): void {
   const decomp = createResponseDecompressor(headers['content-encoding'])
   read.trackDecomp?.(decomp?.decoder)
   const source: NodeJS.ReadableStream = decomp?.decoder ?? wire
+  const readLimit = Math.max(cap, read.wholeBodyMaxBytes ?? 0)
   const chunks: Buffer[] = []
   let total = 0
-  let truncated = false
+  /** The wire was cancelled at `readLimit`: what was read is a prefix of the body. */
+  let cancelled = false
   const fail = (err: unknown) => {
     if (isDone()) return
     decomp?.decoder.destroy()
@@ -157,20 +167,23 @@ export function readCappedResponseBody(read: CappedBodyRead): void {
         delete outHeaders['content-encoding']
         delete outHeaders['content-length']
       }
-      const rawBytes = Buffer.concat(chunks)
+      const truncated = cancelled || total > cap
+      const bodyBytes = Math.min(total, cap)
+      const rawBytes = Buffer.concat(chunks, bodyBytes)
       read.settle({
         body: rawBytes.toString('utf8'),
         rawBytes,
-        bodyBytes: total,
+        bodyBytes,
         bodyTruncated: truncated,
         headers: outHeaders,
         trailers: truncated ? {} : cloneNullProtoHeaders(read.trailers()),
+        ...(truncated && !cancelled ? { wholeBytes: Buffer.concat(chunks, total) } : {}),
       })
     } catch (err) {
       fail(err)
     }
   }
-  const finishOrFail = (err: unknown) => (truncated ? finish() : fail(err))
+  const finishOrFail = (err: unknown) => (cancelled ? finish() : fail(err))
   if (decomp) {
     pipeline(wire, decomp.decoder, err => {
       if (err && !isDone()) finishOrFail(err)
@@ -178,14 +191,14 @@ export function readCappedResponseBody(read: CappedBodyRead): void {
   }
   source.on('data', (chunk: Buffer) => {
     if (isDone()) return
-    if (total + chunk.length <= cap) {
+    if (total + chunk.length <= readLimit) {
       chunks.push(chunk)
       total += chunk.length
       return
     }
-    if (total < cap) chunks.push(chunk.subarray(0, cap - total))
-    total = cap
-    truncated = true
+    if (total < readLimit) chunks.push(chunk.subarray(0, readLimit - total))
+    total = readLimit
+    cancelled = true
     decomp?.decoder.destroy()
     try {
       read.cancelWire()
@@ -200,8 +213,8 @@ export function readCappedResponseBody(read: CappedBodyRead): void {
   if (source !== wire) wire.once('error', finishOrFail)
   wire.once('aborted', () => finishOrFail(new Error(`${label} aborted mid-body.`)))
   wire.once('close', () => {
-    if (!truncated && !read.wireComplete()) fail(new Error(`${label} closed prematurely mid-body.`))
-    else if (truncated) finish()
+    if (!cancelled && !read.wireComplete()) fail(new Error(`${label} closed prematurely mid-body.`))
+    else if (cancelled) finish()
   })
 }
 
@@ -560,6 +573,7 @@ export async function dialPinnedRawHttp1<TTls = unknown>(
             wire: res,
             headers: parsedHeaders,
             cap,
+            wholeBodyMaxBytes: options.wholeBodyMaxBytes ?? null,
             label: 'HTTP/1.1 response',
             isDone: () => finished,
             wireComplete: () => res.complete,

@@ -51,6 +51,7 @@ const PERSONAS = [
     loginConfig: { adapter: 'browser_session', email: 'alice@app-a.test' },
     canaryMarkers: [],
     createdAt: 1,
+    signInCheck: { outcome: 'ok', path: '/account', checkedAt: 1, accountKeys: [] },
   },
   {
     id: BOB_ID,
@@ -65,6 +66,7 @@ const PERSONAS = [
     loginConfig: null,
     canaryMarkers: [],
     createdAt: 2,
+    signInCheck: { outcome: 'ok', path: '/account', checkedAt: 1, accountKeys: [] },
   },
 ]
 
@@ -265,7 +267,7 @@ test('persona list in a lab repo shows the lab project personas without credenti
       kind: 'covered',
       pairs: ['cross_tenant'],
       notApplicable: [],
-      accounts: { duplicates: [], unconfirmed: ['bob'] },
+      accounts: { duplicates: [], unconfirmed: ['bob'], notWorking: [] },
       hint: undefined,
     },
   )
@@ -569,6 +571,7 @@ test("persona test: a browser sign-in that stopped on a step shows what Kovo saw
     httpStatus: 200,
     inputs: none,
     errorResponses: [],
+    blockedRequests: [],
   })
   assert.equal(env.data.check.httpStatus, 200)
   assert.match(

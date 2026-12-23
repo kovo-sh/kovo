@@ -347,7 +347,7 @@ Options:
   --role <label>        Role label (default: the handle)
   --privilege <p>       viewer|member|editor|admin|owner
   --origin <url>        Origins the account may sign in to (add: repeatable, default every project origin; test: one)
-  --verify-path <path>  A page only signed-in users can open (add: --kind login or --storage-state; test)
+  --verify-path <path>  A page only signed-in users can open (add: checked by every later test; test: this time)
   --storage-state <f>   Playwright storageState.json of a signed-in browser session
   --secret-prompt       Type the secret at a hidden prompt (terminal only)
   --secret-stdin        Read the secret from stdin

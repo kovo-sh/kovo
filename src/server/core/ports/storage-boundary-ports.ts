@@ -19,6 +19,7 @@ import type {
   LabVendorRoutes,
   PersonaAuthKind,
   PersonaEntitlement,
+  PersonaSignInCheck,
   PersonaLoginConfig,
   PersonaPrivilege,
 } from '../../../domain.ts'
@@ -59,6 +60,10 @@ export interface PersonaRow {
   privilege: PersonaPrivilege | null
   /** Billing state `kovo persona subscribe` recorded (lab personas only); null for a free account. */
   entitlement: PersonaEntitlement | null
+  /** The path a cookie, bearer or header persona is checked on; null for the app root (login: `loginConfig`). */
+  verifyPath: string | null
+  /** The last sign-in check; null until one ran since the persona was added or edited. */
+  signInCheck: PersonaSignInCheck | null
   originAllowlist: string[]
   authKind: PersonaAuthKind
   headerName: string | null

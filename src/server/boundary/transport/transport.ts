@@ -25,6 +25,7 @@ import type { Duplex } from 'node:stream'
 import type { PublicAddress, RawHttpResponse, TlsMetadata, Transport } from './broker.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import { TARGET_LOAD_POLICY_DEFAULTS } from '../../target-load-policy.ts'
+import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../../run-safety-budgets.ts'
 import { socketEgressIp } from '../egress/gateway.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
@@ -200,6 +201,8 @@ export type HttpTransportOptions = {
   headers?: NonNullable<HeaderBag>
   body?: string
   maxBodyBytes?: number
+  /** Also deliver a body past `maxBodyBytes` whole (`RawHttpResponse.wholeBytes`), up to this many bytes. */
+  wholeBodyMaxBytes?: number
   readBody?: boolean
   rejectUnauthorized?: boolean
   /** Internal: force the HTTP/1.1 path (used after an h2 downgrade). */
@@ -217,7 +220,8 @@ export type HttpTransport = Transport & {
 }
 
 const defaultMaxBodyBytes = 1024 * 1024
-const hardMaxBodyBytes = 2 * 1024 * 1024
+/** The registered broker body ceiling: every Layer-1 route captures up to the same size. */
+const hardMaxBodyBytes = BROKER_RESPONSE_BODY_HARD_MAX_BYTES
 
 /** Direct (no proxy) mTLS HTTP/1.1 route: a pinned TLS stream that presents the configured client certificate. */
 async function openMtlsHttp1Route(
@@ -405,7 +409,7 @@ export function createHttpTransport(config: TransportConfig, fallback: Transport
             return
           }
           phase = 'body'
-          collectH2Body(stream, responseHeaders, cap).then(result => {
+          collectH2Body(stream, responseHeaders, cap, options.wholeBodyMaxBytes ?? null).then(result => {
             if (settled) return
             settled = true
             signal.removeEventListener('abort', onAbort)
@@ -494,7 +498,7 @@ export function createHttpTransport(config: TransportConfig, fallback: Transport
           const tls = res.socket instanceof TLSSocket ? extractTlsMetadata(res.socket, url.hostname) : undefined, egressIp = socketEgressIp(res.socket)
           const cap = Math.min(options.maxBodyBytes ?? defaultMaxBodyBytes, hardMaxBodyBytes)
           readProxiedHttp1Response(res, {
-            methodName, readBody: options.readBody, cap, tls, egressIp, resolve, fail,
+            methodName, readBody: options.readBody, cap, wholeBodyMaxBytes: options.wholeBodyMaxBytes ?? null, tls, egressIp, resolve, fail,
             isDone: () => done,
             markDone: () => { done = true; cleanup() },
             trackDecomp: stream => { activeDecomp = stream },

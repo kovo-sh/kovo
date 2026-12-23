@@ -238,6 +238,7 @@ function inProcessExchange(
           wire: res,
           headers,
           cap,
+          wholeBodyMaxBytes: null,
           label: 'in-process HTTP/1.1 response',
           isDone: () => done,
           wireComplete: () => res.complete,

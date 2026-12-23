@@ -98,6 +98,8 @@ export type Transport = (
     headers?: Record<string, string>
     body?: string
     maxBodyBytes?: number
+    /** Also deliver a body past `maxBodyBytes` whole (`RawHttpResponse.wholeBytes`), up to this many bytes. */
+    wholeBodyMaxBytes?: number
     readBody?: boolean
     rejectUnauthorized?: boolean
     /** H-2: Tenant namespace for per-tenant kill-switch checks. */
@@ -277,6 +279,7 @@ function defaultTransport(
     headers?: Record<string, string>
     body?: string | undefined
     maxBodyBytes?: number
+    wholeBodyMaxBytes?: number
     readBody?: boolean
     rejectUnauthorized?: boolean
     tenantId?: string | null
@@ -305,6 +308,7 @@ function defaultTransport(
     headers,
     ...(options?.body !== undefined ? { body: options.body } : {}),
     maxBodyBytes: Math.min(options?.maxBodyBytes ?? defaultMaxBodyBytes, hardMaxBodyBytes),
+    ...(options?.wholeBodyMaxBytes !== undefined ? { wholeBodyMaxBytes: options.wholeBodyMaxBytes } : {}),
     readBody: options?.readBody ?? false,
     rejectUnauthorized: options?.rejectUnauthorized ?? true,
     signal,

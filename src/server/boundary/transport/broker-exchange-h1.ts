@@ -429,6 +429,9 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
             // non-broker transport consumer keeps the shared string-typed wire contract (one documented bridge).
             ...(s.hopBody !== undefined ? { body: s.hopBody as string } : {}),
             maxBodyBytes: Math.min(req.maxBodyBytes ?? defaultMaxBodyBytes, hardMaxBodyBytes),
+            ...(req.wholeBodyMaxBytes !== undefined
+              ? { wholeBodyMaxBytes: req.wholeBodyMaxBytes }
+              : {}),
             readBody: true,
             rejectUnauthorized: this.options.rejectUnauthorized ?? true,
             tenantId: grant.tenantId ?? null,

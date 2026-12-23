@@ -26,7 +26,7 @@ import type { HopCustody } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { asRawCallerHeaders, type RawCallerHeaders } from '../../core/http/header-planes.ts'
 import { CONNECTION_SPECIFIC } from '../../core/http/hop-by-hop.ts'
 import { redact, SENSITIVE_HTTP_HEADER_RE } from '../../redact.ts'
-import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../../run-safety-budgets.ts'
+import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES, BROWSER_FULFILL_BODY_MAX_BYTES } from '../../run-safety-budgets.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { decodeOperationIntent, operationLedgerForRun } from '../ledger/operation-ledger.ts'
 import { BrokerCircuitOpen, BrokerDenied } from '../transport/broker.ts'
@@ -46,7 +46,9 @@ import {
   variesOnCredentials, type TappedBody, type TappedBodySource,
 } from './wire-tap-resource-types.ts'
 import { alignSeedCookieDomain, toPlaywrightSeedCookie } from './session-seed.ts'
-import { admitVisitSecrets, pageResponseOf, type PageResponse, type RawUpstreamResponse } from './wire-tap-page-response.ts'
+import {
+  admitCutResponse, admitVisitSecrets, BrowserResponseTruncated, pageResponseOf, type PageResponse, type RawUpstreamResponse,
+} from './wire-tap-page-response.ts'
 import { bindVisitRawCustody } from './wire-tap-raw-custody.ts'
 import { openBrowserHopDispatch } from './wire-tap-dispatch-span.ts'
 import { bindDocumentNavigation, tappedNavigationOf, type NavigationRequestFacts, type TappedNavigation } from './wire-tap-document-load.ts'
@@ -496,33 +498,6 @@ function admissionBudgetCode(reasonCode: string | undefined): AdmissionBudgetRea
 }
 
 /** Classified by the denial's structured `reasonCode` only — never by its (human-facing) message text. */
-/**
- * A browser response the broker clipped at {@link BROKER_RESPONSE_BODY_HARD_MAX_BYTES}: never fulfilled to the page (half a
- * JS bundle or document silently breaks hydration / socket bootstrap), always aborted with structured telemetry.
- */
-export class BrowserResponseTruncated extends Error {
-  readonly code = 'KOVO_BROWSER_RESPONSE_TRUNCATED'
-  readonly resourceType: string
-  readonly origin: string
-  readonly retainedBytes: number
-  readonly ceilingBytes: number
-  constructor(resourceType: string, origin: string, retainedBytes: number, ceilingBytes: number) {
-    super(`browser ${resourceType} response from ${origin} clipped at the ${ceilingBytes}-byte broker ceiling `
-      + `(${retainedBytes} bytes retained); aborted, never fulfilled to the page`)
-    this.name = 'BrowserResponseTruncated'
-    this.resourceType = resourceType
-    this.origin = origin
-    this.retainedBytes = retainedBytes
-    this.ceilingBytes = ceilingBytes
-  }
-}
-
-function failTruncatedResponse(req: TappedRequest, exchange: BrokerExchangeResult): never {
-  const err = new BrowserResponseTruncated(req.resourceType, req.url.origin, exchange.bodyBytes, BROKER_RESPONSE_BODY_HARD_MAX_BYTES)
-  process.emitWarning(err.message, { code: err.code })
-  throw err
-}
-
 function failureDisposition(err: unknown): FailureDisposition {
   if (err instanceof BrowserResponseTruncated) return { disposition: 'failed_network', reason: 'response_body_ceiling' }
   if (err instanceof BrokerCircuitOpen) return { disposition: 'quarantined', reason: 'circuit_open' }
@@ -634,8 +609,9 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
       ...lease, hopCustody: admission.hopCustody, onQuiesceAdmitted: hop.onQuiesceAdmitted,
       // Documents keep their 3xx so Chromium follows natively and SPA routers hydrate at the real URL.
       followRedirects: resourceType !== 'document',
-      // Pages need whole bodies: request the registered ceiling (never the 1 MiB default) and fail closed past it.
+      // Pages need whole bodies: capture up to the registered ceiling, and read a larger body to its end for the page.
       maxBodyBytes: BROKER_RESPONSE_BODY_HARD_MAX_BYTES,
+      wholeBodyMaxBytes: BROWSER_FULFILL_BODY_MAX_BYTES,
       secrets: site.secrets,
       timeoutMs: site.timeoutMs,
       // Fail closed: raw bytes without their redaction set could never be re-redacted at DOM egress.
@@ -650,7 +626,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
     }
     // Only responses that rotate the jar (`Set-Cookie`, incl. on followed hops) need a Playwright cookie mirror.
     if (!assetHydration && rotatesJar(exchange)) await mirrorJarCookies(context, site, persona, url.origin, exchange, lease)
-    if (responseBodyCeilingCut(exchange)) failTruncatedResponse(req, exchange)
+    if (responseBodyCeilingCut(exchange)) admitCutResponse(req.resourceType, req.url.origin, exchange, capture.raw)
     tap?.('sent', persona)
     const page = pageResponseOf(exchange, capture.raw)
     admitVisitSecrets(site.secrets, page.secrets)

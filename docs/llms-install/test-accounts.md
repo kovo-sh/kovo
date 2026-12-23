@@ -70,6 +70,22 @@ https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-s
 users. When Kovo cannot sign in such an account (`kovo persona test` is not `ok`), fall back to a cookie account:
 `kovo persona add --kind cookie`, with the signed-in session cookie given as any other secret (below).
 
+### Token accounts for an API that ignores cookies
+
+A browser sign-in gives Kovo a session cookie. Some APIs never read it and take only a token in a header (for example
+`X-Api-Key` or an access-token header). As a fallback for such an API, add token accounts: have the lab seed store a
+made-up token for each user (in the column or table where the app keeps API tokens, hashed the way the app hashes them),
+then pass the same token on stdin and name the header the app reads:
+
+```sh
+printf '%s' '<made-up lab token>' | kovo persona add --handle ada-api --tenant org-a --privilege admin --kind header \
+  --header-name X-Api-Key --verify-path /api/me --secret-stdin --json
+```
+
+For `Authorization: Bearer <token>` use `--kind bearer` without `--header-name`. Always pass `--verify-path` with a path
+that answers only a signed-in caller, best the one that returns the current user: without it every test of a token account
+is `inconclusive`, and Kovo could not see that two tokens belong to one user.
+
 ## Give one account a paid plan (Stripe)
 
 Only in a lab that runs Kovo's fake Stripe. Kovo does not guess how the app connects a Stripe customer to its user: read
@@ -121,8 +137,13 @@ right for an app with roles but no tenants; an app with tenants still needs a me
 must be a different user: two handles that sign in with the same email are listed in
 `data.coverage.accounts.duplicates` and count once. A subscribed account shows its plan in
 `data.personas[].entitlement`; a paid and a free account cover the `entitlement` pair, and when every account is paid
-that pair is in `data.coverage.missing`. Kovo cannot tell cookie, token or `--storage-state` accounts
-apart, so it lists them in `data.coverage.accounts.unconfirmed`: make sure each one is a different user. A thin set
+that pair is in `data.coverage.missing`.
+
+Only accounts that sign in count: one whose last `kovo persona test` is missing or was not `ok` is in
+`data.coverage.accounts.notWorking` with the `command` that tests it. Run each, fix what it names, then list again.
+Two accounts that sent the same credential, or whose `--verify-path` answered the same user id, are duplicates too.
+Kovo cannot tell other cookie, token or `--storage-state` accounts apart, so it lists them in
+`data.coverage.accounts.unconfirmed`: make sure each one is a different user. A thin set
 never blocks a scan: add the missing account if you can, else tell the user in one sentence what the scan cannot
 check.
 
@@ -133,7 +154,8 @@ A real secret (password, cookie, token) is never an argument, and never ask for 
 - Email and password: `kovo persona add --handle alice --tenant org-a --privilege member --kind login --email
   alice@example.com --json`
 - Cookie header, bearer token, or an API key header: `--kind cookie`, `--kind bearer`, or
-  `--kind header --header-name X-Api-Key` instead of `--kind login --email …`
+  `--kind header --header-name X-Api-Key` instead of `--kind login --email …`, each with `--verify-path /<path>`: a path
+  only a signed-in user can open, which every later test of the account uses
 - Sign-in page: Kovo opens the app root (`data.origin`) to sign in. When the sign-in page is anywhere else, pass its
   absolute URL on the lab origin: `data.origin` from `kovo lab boot --json` plus the page's path, e.g.
   `--login-url "<data.origin>/account/login"`. A URL on any other origin (such as the compose service name
@@ -155,7 +177,8 @@ kovo persona test alice --json
 `ok` means Kovo signed in. Any other result carries `message` and `remediation` for that outcome: follow them.
 Without `--verify-path` it opens the path saved with `kovo persona add --verify-path`, else `/`.
 `inconclusive` (exit 7) asks for a page only signed-in users can open (`--verify-path /<path>`); ask the user for one
-if the app's code does not tell you. `error` with `data.check.outcome` `refused` means Kovo would not send the secret
+if the app's code does not tell you. When `message` says Kovo blocked a request the sign-in page needs, the problem is
+in Kovo: do not change `--login-url` or the secret. `error` with `data.check.outcome` `refused` means Kovo would not send the secret
 to that address, so the secret is fine: do not remove the account.
 
 ## Scan signed in

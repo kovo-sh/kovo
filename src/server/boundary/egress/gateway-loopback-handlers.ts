@@ -334,15 +334,13 @@ export async function handleLoopbackHttpRequest(
     return
   }
 
-  const { timeoutMs, maxResponseBytes, rejectUnauthorized } = resolveEgressDialFloors(policy)
+  const { timeoutMs, rejectUnauthorized } = resolveEgressDialFloors(policy)
   const onResponse = (upRes: IncomingMessage) =>
     relayLoopbackUpstreamResponse({
       upRes,
       upstream,
       res,
-      policy,
       validated,
-      maxResponseBytes,
       state,
     })
   // A virtual upstream dials ONLY its registered loopback port; every other target dials its validated pinned IP.
@@ -402,20 +400,21 @@ export async function handleLoopbackHttpRequest(
   req.pipe(upstream)
 }
 
-/** Streams one validated upstream response back to Chromium under `maxResponseBytes`. */
+/**
+ * Streams one validated upstream response back to Chromium, whole: the relay holds only the chunk in flight (paused on
+ * backpressure), so it needs no size limit. Endless flows end at the tunnel lifetime ceiling (`armLoopbackFlowGuards`).
+ */
 function relayLoopbackUpstreamResponse(flow: {
   upRes: IncomingMessage
   upstream: ClientRequest
   res: ServerResponse
-  policy: EgressPolicy
   validated: { url: URL; hostname: string; addresses: PinnedAddress[] }
-  maxResponseBytes: number
   state: LoopbackProxyPolicy
 }): void {
-  const { upRes, upstream, res, policy, validated, maxResponseBytes, state } = flow
-  let abortedLarge = false
+  const { upRes, upstream, res, validated, state } = flow
+  let failed = false
   const failUpstream = () => {
-    abortedLarge = true
+    failed = true
     try {
       upRes.destroy()
     } catch {
@@ -434,35 +433,12 @@ function relayLoopbackUpstreamResponse(flow: {
   }
   try {
     let respHeaders: IncomingHttpHeaders = parseRawHeadersNullProto(upRes.rawHeaders)
-    const rawContentLen = respHeaders['content-length']
-    const declaredLen =
-      typeof rawContentLen === 'string' && /^\d+$/.test(rawContentLen.trim())
-        ? Number(rawContentLen.trim())
-        : NaN
-    if (Number.isFinite(declaredLen) && declaredLen > maxResponseBytes) {
-      policy.onDenied?.({
-        url: validated.url.href,
-        origin: validated.url.origin,
-        code: 'response_too_large',
-        reason: `Proxied response declared Content-Length ${declaredLen} exceeding ${maxResponseBytes}-byte limit.`,
-      })
-      upRes.destroy()
-      writeProxyErrorResponse(
-        res,
-        502,
-        'response_too_large',
-        `Proxied response exceeded the ${maxResponseBytes}-byte limit.`,
-      )
-      return
-    }
-
     for (const h of CONNECTION_SPECIFIC) delete respHeaders[h]
     if (state.transformResponseHeaders) {
       respHeaders = state.transformResponseHeaders(validated.url, respHeaders)
     }
 
     let headersFlushed = false
-    let totalReceived = 0
 
     const flushHeaders = () => {
       if (headersFlushed || res.headersSent) return
@@ -472,37 +448,14 @@ function relayLoopbackUpstreamResponse(flow: {
 
     upRes.on('data', (chunk: Buffer) => {
       try {
-        if (abortedLarge) return
-        totalReceived += chunk.byteLength
-        if (totalReceived > maxResponseBytes) {
-          abortedLarge = true
-          policy.onDenied?.({
-            url: validated.url.href,
-            origin: validated.url.origin,
-            code: 'response_too_large',
-            reason: `Proxied response exceeded the ${maxResponseBytes}-byte limit.`,
-          })
-          upRes.destroy()
-          upstream.destroy()
-          if (!res.headersSent) {
-            writeProxyErrorResponse(
-              res,
-              502,
-              'response_too_large',
-              `Proxied response exceeded the ${maxResponseBytes}-byte limit.`,
-            )
-          } else {
-            res.destroy()
-          }
-          return
-        }
+        if (failed) return
         flushHeaders()
         if (!res.destroyed) {
           const ok = res.write(chunk)
           if (!ok) {
             upRes.pause()
             res.once('drain', () => {
-              if (!abortedLarge && !upRes.destroyed) upRes.resume()
+              if (!failed && !upRes.destroyed) upRes.resume()
             })
           }
         }
@@ -512,7 +465,7 @@ function relayLoopbackUpstreamResponse(flow: {
     })
     upRes.once('end', () => {
       try {
-        if (abortedLarge) return
+        if (failed) return
         flushHeaders()
         if (!res.destroyed) res.end()
       } catch {
@@ -520,7 +473,7 @@ function relayLoopbackUpstreamResponse(flow: {
       }
     })
     upRes.once('error', () => {
-      if (abortedLarge) return
+      if (failed) return
       if (!res.headersSent) {
         writeProxyErrorResponse(res, 502, 'upstream_error', 'Upstream response failed.')
       } else {

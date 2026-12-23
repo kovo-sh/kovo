@@ -24,8 +24,11 @@ const persona = (handle: string, tenantRef: string | null, privilege: string | n
   adapter: 'browser_session',
   originAllowlist: ['http://web:3000'],
   accountKey: `account-${handle}`,
+  // A PersonaView signs in; the stored row the scan plan reads says the same through `signInCheck`.
+  signIn: { state: 'working', path: '/account', accountKeys: [] },
+  signInCheck: { outcome: 'ok', path: '/account', checkedAt: 1, accountKeys: [] },
 })
-const NONE = { duplicates: [], unconfirmed: [] }
+const NONE = { duplicates: [], unconfirmed: [], notWorking: [] }
 
 test('an app without roles is covered by two accounts in different tenants', () => {
   assert.deepEqual(

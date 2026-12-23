@@ -11,7 +11,7 @@
  *   - H8: `EgressSanitizer` / `derived-custody.ts` / `redact.ts` 6–7 char sealed-capability scrubbing,
  *         expanded sensitive headers & encodings (hex, double-URL, `\uXXXX`, cookie value-only),
  *         and ReDoS + binary-search oracle hardening for `capability.seal` regexes.
- *   - H9: `createLoopbackProxy` `allowConnectPort` / `scopePolicy` / `maxResponseBytes`,
+ *   - H9: `createLoopbackProxy` `allowConnectPort` / `scopePolicy`, bodies streamed whole,
  *         origin-filtered cookie hydration, isolated `visitPage` `ScopePolicy` enforcement, and
  *         `installWebSocketGuard` `allowConnectPort` + `scopePolicy` enforcement.
  *   - H10-egress: `resolveAndValidateHost` intersects `allowedOrigins` AND `allowOrigin` (never OR).
@@ -428,7 +428,7 @@ describe('C5, H9, H10-egress: EgressGateway proxy auth, limits, HTTP/2 decompres
     assert.equal(ok.url.origin, 'https://good.example')
   })
 
-  test('C5 & H9: createLoopbackProxy requires Proxy-Authorization (407), enforces allowConnectPort, scopePolicy, and maxResponseBytes', async t => {
+  test('C5 & H9: createLoopbackProxy requires Proxy-Authorization (407), enforces allowConnectPort and scopePolicy, and streams bodies whole', async t => {
     const target = await startLocalHttpServer(t, (req, res) => {
       if (req.url === '/oversize-cl') {
         const body = 'X'.repeat(4096)
@@ -465,7 +465,6 @@ describe('C5, H9, H10-egress: EgressGateway proxy auth, limits, HTTP/2 decompres
       allowLocalLab: true,
       scopePolicy,
       allowConnectPort: port => port === tcpPort,
-      maxResponseBytes: 1500,
       resolveHost: async () => ['127.0.0.1'],
     })
     t.after(() => proxy.close())
@@ -499,17 +498,14 @@ describe('C5, H9, H10-egress: EgressGateway proxy auth, limits, HTTP/2 decompres
     assert.equal(smallOk.status, 200)
     assert.equal(smallOk.body, 'ok-small')
 
-    // 4) maxResponseBytes enforced on both Content-Length and chunked streams
-    const overCl = await sendProxyHttpRequest(proxy.port, `http://app.local:${target.port}/oversize-cl`, authHeaders)
-    assert.equal(overCl.status, 502)
-    assert.equal(overCl.headers['x-kovo-egress-denied'], 'response_too_large')
+    // 4) A body of any size streams whole, with and without a declared Content-Length (the proxy keeps none of it)
+    const largeCl = await sendProxyHttpRequest(proxy.port, `http://app.local:${target.port}/oversize-cl`, authHeaders)
+    assert.equal(largeCl.status, 200)
+    assert.equal(largeCl.body, 'X'.repeat(4096))
 
-    const overChunked = await sendProxyHttpRequest(proxy.port, `http://app.local:${target.port}/oversize-chunked`, authHeaders)
-    assert.ok(
-      overChunked.status === 502 || overChunked.destroyed === true,
-      `chunked response exceeding maxResponseBytes must be aborted (got status=${overChunked.status})`,
-    )
-    assert.ok(overChunked.body.length <= 1500)
+    const largeChunked = await sendProxyHttpRequest(proxy.port, `http://app.local:${target.port}/oversize-chunked`, authHeaders)
+    assert.equal(largeChunked.status, 200)
+    assert.equal(largeChunked.body, 'A'.repeat(1024) + 'B'.repeat(2048))
 
     // 5) allowConnectPort enforced on CONNECT
     const badPortConnect = await sendProxyConnect(proxy.port, `app.local:${target.port}`, proxy.authorizationHeader)

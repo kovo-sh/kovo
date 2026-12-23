@@ -130,6 +130,8 @@ function applyKnownSchemaDriftRepairs(
     ctx.ensureColumn('personas', 'platform_scope', 'INTEGER NOT NULL DEFAULT 0')
     ctx.ensureColumn('personas', 'privilege', 'TEXT')
     ctx.ensureColumn('personas', 'entitlement', 'TEXT')
+    ctx.ensureColumn('personas', 'verify_path', 'TEXT')
+    ctx.ensureColumn('personas', 'sign_in_check', 'TEXT')
   }
   if (ctx.tableExists('runs'))
     ctx.ensureColumn('runs', 'allow_web_search', 'INTEGER NOT NULL DEFAULT 1')

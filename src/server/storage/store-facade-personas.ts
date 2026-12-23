@@ -35,6 +35,8 @@ export function listStoredProjectPersonas(
         parentTenantRef,
         privilege,
         entitlement,
+        verifyPath,
+        signInCheck,
         ...pub
       }) => ({
         ...pub,
@@ -42,6 +44,8 @@ export function listStoredProjectPersonas(
         parentTenantRef: parentTenantRef ?? null,
         privilege: privilege ?? null,
         entitlement: entitlement ?? null,
+        verifyPath: verifyPath ?? null,
+        signInCheck: signInCheck ?? null,
         loginConfig: loginConfig ?? null,
       }),
     )
