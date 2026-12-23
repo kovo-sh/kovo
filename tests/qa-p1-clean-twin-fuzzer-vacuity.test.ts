@@ -8,8 +8,9 @@
  * 3. a full run whose twin-cell scenario seeds got 0 applied mutants while corpus seeds alone carried `appliedCount`;
  * 4. the DB-create sub-cube with 0 seeds, 0 realized cells, or a Family M variant point no seed realized alone.
  *
- * 5. a bounded-model-checker run in which a family checked nothing, left a cell unrealized, lost a paired positive
- *    witness or a declared reject guard, or was rejected before any guard judged it.
+ * 5. a bounded-model-checker run in which a family checked or declared nothing, left a cell unrealized, lost a true
+ *    positive or a declared reject guard, was rejected before any guard judged it or by another guard than its facts
+ *    name, or holds a stale known-live pin.
  *
  * Each case below drives the real exit logic with the minimal report that reproduces the blind spot; the full in-process
  * `main` run in `tests/kernel-clean-twin-fuzzer.test.ts` proves this tree stays OK and non-vacuous on every gated lane.
@@ -84,13 +85,19 @@ const dbCreate: DbCreateCubeReport = {
 const bmcFamily: BmcFamilyReport = {
   family: 'jwt_auth',
   checked: 5,
-  positiveCells: 1,
+  enumeratedTpConfirmed: 1,
+  enumeratedTpRejected: [],
+  indeterminateCells: 0,
   unrealizedCells: [],
   positiveWitnessesExpected: 2,
   positiveWitnessesConfirmed: 2,
+  expectedRejectGuards: ['alg_none_baseline_unsigned'],
   coveredRejectGuards: ['alg_none_baseline_unsigned'],
   missingRejectGuards: [],
+  guardMismatches: [],
   vacuousRejects: 0,
+  knownLive: [],
+  staleKnownLivePins: [],
   counterexamples: [],
 }
 const clean: FuzzerRun = {
@@ -243,7 +250,7 @@ describe('clean-twin fuzzer vacuity gates (QA P1 infra-e67052aa92)', () => {
     const ok = settle(clean)
     assert.match(
       ok.stdout,
-      / bmc_families=1 bmc_checked=5 bmc_unrealized=0 bmc_tp=2 bmc_missing_guards=0 /,
+      / bmc_families=1 bmc_checked=5 bmc_unrealized=0 bmc_tp=2 bmc_missing_guards=0 bmc_tp_cells=1 bmc_indeterminate=0 bmc_known_live=0 /,
     )
     const gaps: readonly (readonly [Partial<BmcFamilyReport>, RegExp])[] = [
       [{ checked: 0 }, /VACUOUS bmc check: 0 checked clean twins \[jwt_auth\]/],
@@ -252,6 +259,23 @@ describe('clean-twin fuzzer vacuity gates (QA P1 infra-e67052aa92)', () => {
       [
         { missingRejectGuards: ['anon_control_not_auth_denied'] },
         /uncovered reject guard\(s\) \[jwt_auth:anon_control_not_auth_denied\]/,
+      ],
+      [
+        { positiveWitnessesExpected: 0, positiveWitnessesConfirmed: 0 },
+        /VACUOUS bmc check: 0 paired positive witnesses declared \[jwt_auth\]/,
+      ],
+      [{ expectedRejectGuards: [] }, /0 expected reject guards declared \[jwt_auth\]/],
+      [
+        { enumeratedTpRejected: ['jwt_auth:{}: over_strict'] },
+        /enumerated true positive\(s\) rejected \[jwt_auth:\{\}: over_strict\]/,
+      ],
+      [
+        { guardMismatches: ['jwt_auth:{}: a != b'] },
+        /rejected by another guard than their facts name \[jwt_auth:\{\}: a != b\]/,
+      ],
+      [
+        { staleKnownLivePins: ['jwt-login-sink'] },
+        /STALE known-live pin\(s\) \[jwt_auth:jwt-login-sink\] no longer reproduce/,
       ],
       [{ vacuousRejects: 1 }, /1 clean twin\(s\) rejected before any guard judged them/],
     ]

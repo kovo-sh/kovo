@@ -139,6 +139,19 @@ test('registry: run-static-checks loads the gate registry checks only; serve.ts 
     assert.equal(graph.opaque.has(f), false, `${f} is not opaque`)
 })
 
+test('registry: the bounded model checker loads its family modules only, never all of scripts/lib', () => {
+  const registry = 'scripts/lib/clean-twin-bmc-registry.mts'
+  const graph = buildImportGraph(ROOT, [registry])
+  const loaded = [...(graph.forward.get(registry)?.keys() ?? [])]
+  for (const family of ['jwt', 'header'])
+    assert.ok(loaded.includes(`scripts/lib/clean-twin-bmc-family-${family}.mts`), loaded.join('\n'))
+  assert.deepEqual(
+    loaded.filter(f => !f.startsWith('scripts/lib/clean-twin-bmc-family-')),
+    [],
+  )
+  assert.equal(graph.opaque.has(registry), false)
+})
+
 test('real process: the selector CLI keeps a non-kernel edit on the spine and a mkdtemp loader non-opaque', t => {
   const root = makeFixture(t)
   write(root, 'tests/kernel-other.test.ts', T(''))

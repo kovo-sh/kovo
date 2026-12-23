@@ -21,7 +21,7 @@ import {
   type FuzzEvaluator,
   type MutatorName,
 } from './clean-twin-mutator.mts'
-import { mutantCorpusCase } from './clean-twin-bmc-pin.mts'
+import { mutantCorpusCase } from './clean-twin-mutant-case.mts'
 import { dropFrontierLinks, setOwnershipDigest } from './clean-twin-mutators-redteam.mts'
 import {
   done,

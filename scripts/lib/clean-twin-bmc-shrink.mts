@@ -3,8 +3,12 @@
  *
  * A candidate replaces the current witness only when it is strictly smaller under one lexicographic measure AND
  *  - its own wire facts still oblige the kernel to reject it (`isCleanTwin`, recomputed on the candidate): a drop that
- *    turns the false positive into a real true positive is never taken; and
+ *    turns the false positive into a real true positive is never taken;
+ *  - the guard that owes the rejection is still the initial trace's `guard`: a witness never drifts to another guard, so
+ *    its corpus pin (and a known-live pin's match) names the seam the enumerated cell really broke; and
  *  - the kernel still confirms it.
+ * Minimality is therefore relative to that one guard. Every candidate is deep-frozen before the family reads it, so
+ * neither `isCleanTwin` nor `evaluate` can write to a trace that later candidates share structure with.
  * The measure strictly decreases, so the passes reach a fixed point. The final witness is replayed twice from fresh
  * kernels; two different verdicts throw.
  */
@@ -24,6 +28,15 @@ export interface BmcShrunkWitness<TFact extends BmcFamilyFact = BmcFamilyFact> {
   readonly expectedCleanTwin: Extract<CleanTwinExpectation, { readonly mustReject: true }>
   readonly verdict: Extract<BmcVerdict, { readonly confirmed: true }>
   readonly replayVerified: true
+}
+
+/** Freeze `v` and everything it reaches, in place. */
+export function deepFreeze<T>(v: T): T {
+  if (v !== null && typeof v === 'object' && !Object.isFrozen(v)) {
+    Object.freeze(v)
+    for (const x of Object.values(v)) deepFreeze(x)
+  }
+  return v
 }
 
 type Headers = Readonly<Record<string, string>>
@@ -221,17 +234,20 @@ const PASSES: readonly Pass[] = [
   simplifyBody,
 ]
 
-/** Shrink a confirming clean twin to a 1-minimal witness of the same false positive (module doc). */
+/** Shrink a confirming clean twin to a 1-minimal witness of the same false positive, on the same guard (module doc). */
 export function shrinkBmcWitness<TFact extends BmcFamilyFact>(
   spec: BmcFamilySpec<unknown, TFact>,
   initial: BoundedTrace<TFact>,
 ): BmcShrunkWitness<TFact> {
+  const owed = spec.isCleanTwin(deepFreeze(initial))
+  if (!owed.mustReject) throw new Error(`bmc shrink: ${spec.id}: not a confirming clean twin`)
   const memo = new Map<string, boolean>()
   const holds = (t: BoundedTrace<TFact>): boolean => {
     const key = canonicalJsonOf(t)
     const known = memo.get(key)
     if (known !== undefined) return known
-    const ok = spec.isCleanTwin(t).mustReject && spec.evaluate(t).confirmed
+    const e = spec.isCleanTwin(deepFreeze(t))
+    const ok = e.mustReject && e.guard === owed.guard && spec.evaluate(t).confirmed
     memo.set(key, ok)
     return ok
   }

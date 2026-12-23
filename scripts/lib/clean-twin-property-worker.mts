@@ -2,8 +2,9 @@
  * `worker_threads` body of the clean-twin fuzzer's pool (`clean-twin-worker-pool.mts`): answers every `PoolJob`
  * message with exactly one `PoolReply` — a world chunk's `PropertyShard` over the job's precomputed tables, the
  * relational model check's (or its Tier-B axiom check's) report over the job's seed, one bounded-model-checker
- * family's report, or a fuzz shard's report. It reads no disk and recomputes no other job's inputs; a
- * job that throws replies `threw` (a deterministic fault), so only a dead worker is an infra fault. The pool's `close`
+ * family's report, or a fuzz shard's report. It reads no disk but the family modules a `bmc` job loads, and recomputes
+ * no other job's inputs; a job that throws replies `threw` (a deterministic fault), so only a dead worker is an infra
+ * fault. Messages are handled strictly in order, so a `close` never cuts off an earlier job's reply. The pool's `close`
  * message ends the thread with `process.exit(0)`: its `process` `exit` hooks run (the gate unit tracer's exit
  * handshake), but a natural exit's `beforeExit` work does not. A worker inherits its parent's `--import` preloads, so a
  * test's leak-detector preload starts a `node:test` root in the worker too, and a worker that left its event loop to
@@ -11,7 +12,7 @@
  */
 import { parentPort } from 'node:worker_threads'
 
-import { WAVE0_BMC_FAMILIES } from './clean-twin-bmc-auth.mts'
+import { loadBmcFamilies } from './clean-twin-bmc-registry.mts'
 import { runBmcSuite } from './clean-twin-bmc.mts'
 import { MODEL_EVALUATORS } from './clean-twin-corpus-seeds.mts'
 import { evaluateFuzzSubject } from './clean-twin-fuzz-shards.mts'
@@ -22,7 +23,7 @@ import { tierBCheck } from './clean-twin-tierb-axioms.mts'
 import type { PoolJob, PoolMessage, PoolReplies, PoolReply } from './clean-twin-worker-pool.mts'
 import { assertNever } from '../../src/shared/run-status.ts'
 
-function runJob(job: PoolJob): PoolReplies[PoolJob['kind']] {
+async function runJob(job: PoolJob): Promise<PoolReplies[PoolJob['kind']]> {
   switch (job.kind) {
     case 'worlds':
       return runWorldRange(job)
@@ -33,7 +34,7 @@ function runJob(job: PoolJob): PoolReplies[PoolJob['kind']] {
     case 'fuzz':
       return fuzzCleanTwins(job.fixtures, evaluateFuzzSubject)
     case 'bmc': {
-      const specs = WAVE0_BMC_FAMILIES.filter(f => f.id === job.family)
+      const specs = (await loadBmcFamilies()).filter(f => f.id === job.family)
       if (specs.length !== 1) throw new Error(`unregistered bmc family ${job.family}`)
       return runBmcSuite(specs, { tier: job.tier })
     }
@@ -42,9 +43,9 @@ function runJob(job: PoolJob): PoolReplies[PoolJob['kind']] {
   }
 }
 
-function replyTo(job: PoolJob): PoolReply {
+async function replyTo(job: PoolJob): Promise<PoolReply> {
   try {
-    return { kind: 'ok', value: runJob(job) }
+    return { kind: 'ok', value: await runJob(job) }
   } catch (err) {
     return { kind: 'threw', message: err instanceof Error ? err.message : String(err) }
   }
@@ -52,6 +53,11 @@ function replyTo(job: PoolJob): PoolReply {
 
 const port = parentPort
 if (port === null) throw new Error('clean-twin-property-worker runs only as a worker thread')
-port.on('message', (m: PoolMessage) =>
-  m.kind === 'close' ? process.exit(0) : port.postMessage(replyTo(m)),
-)
+/** The previous message's handling: a `close` that arrives while a job awaits its family modules still runs after it. */
+let handled: Promise<void> = Promise.resolve()
+port.on('message', (m: PoolMessage) => {
+  handled = handled.then(async () => {
+    if (m.kind === 'close') process.exit(0)
+    port.postMessage(await replyTo(m))
+  })
+})

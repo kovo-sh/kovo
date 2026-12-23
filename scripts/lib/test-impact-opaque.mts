@@ -186,6 +186,12 @@ export const DYNAMIC_IMPORT_RESOLUTIONS: Readonly<Record<string, DynamicImportRe
     reason:
       'imports the spec scripts: registry static_check sites, or a caller-named spec (its own literal edge)',
   },
+  'scripts/lib/clean-twin-bmc-registry.mts': {
+    kind: 'scope',
+    dirs: ['scripts/lib'],
+    files: /^scripts\/lib\/clean-twin-bmc-family-[^/]+\.mts$/,
+    reason: 'loadBmcFamilies imports every bounded-model-checker family module it lists',
+  },
   'scripts/serve.ts': {
     kind: 'modules',
     entries: ['src/server.ts', 'src/router.tsx'],

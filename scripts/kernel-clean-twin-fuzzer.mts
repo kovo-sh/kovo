@@ -22,17 +22,19 @@
  * `tenancyPin` sealing a `db_create_span`) seeds the DB-create sub-cube (`clean-twin-model-dbcreate.mts`): every variant
  * of the 12 Family M arms (`clean-twin-mutators-dbrow.mts`) alone and stacked in pairs, each one realized.
  *
- * Both modes also run the constructive bounded model checker (`clean-twin-bmc.mts`, one pool job per family of
- * `WAVE0_BMC_FAMILIES`): whole multi-exchange rounds built from scratch, never from a corpus seed. A confirming clean
- * twin prints its shrunk witness (`CLEAN_TWIN_FP {"bmc": ...}`) and the ready-to-drop corpus pin files (`BMC_PIN`).
+ * Both modes also run the constructive bounded model checker (`clean-twin-bmc.mts`, one pool job per family
+ * `clean-twin-bmc-registry.mts` discovers): whole multi-exchange rounds built from scratch, never from a corpus seed. A
+ * confirming clean twin prints its shrunk witness (`CLEAN_TWIN_FP {"bmc": ...}`) and the ready-to-drop corpus pin files
+ * (`BMC_PIN`); one a family pins as known live prints a `KNOWN_LIVE_P0` line instead.
  *
  * Exit 0: every applied mutant and every realized must-reject model cell rejected (0 FP), at least one mutator applied.
  * Exit 1: a mutant confirmed; stderr carries each exact `{ fixture, mutator, variant, confirmed: true }`
  * counterexample, and each confirming model cell as its auto-shrunk minimal `{ model: witness }` JSON (both on `CLEAN_TWIN_FP` lines).
  * Exit 2: usage / fixture-load / unscoreable twin-cell error, or a vacuous run: zero applied mutants overall or on
  * the twin-cell scenario seeds, or a model / DB-frame / lifecycle lane that realized nothing (or left an axis value
- * or invariant unrealized where one is required), or a BMC family that checked nothing, left a cell unrealized, lost a
- * paired positive witness or a declared reject guard, or was turned away by a harness-misuse code; see `settleFuzzerRun`.
+ * or invariant unrealized where one is required), or a BMC family that checked or declared nothing, left a cell unrealized,
+ * lost a true positive or a declared reject guard, was rejected by another guard than its facts name or by a
+ * harness-misuse code, or holds a stale known-live pin; see `settleFuzzerRun`.
  * Exit 75 (`POOL_FAULT_EXIT`, = INFRA_FAULT_EXIT): a pool worker crashed or exited without a report — no verdict,
  * never a blame (a job that threw inside a worker is a deterministic fault instead: exit 2).
  *
@@ -57,14 +59,16 @@ import {
   loadAllCorpusSeeds,
   modelSeedsOf,
 } from './lib/clean-twin-corpus-seeds.mts'
-import { WAVE0_BMC_FAMILIES } from './lib/clean-twin-bmc-auth.mts'
 import {
+  type AnyBmcFamily,
   bmcSuiteReportOf,
   type BmcCounterexample,
+  type BmcFamilyReport,
   type BmcSuiteReport,
   type BmcTier,
 } from './lib/clean-twin-bmc.mts'
 import { bmcOuterSignatureOf, formatBmcCorpusPin } from './lib/clean-twin-bmc-pin.mts'
+import { loadBmcFamilies } from './lib/clean-twin-bmc-registry.mts'
 import { evaluateFuzzSubject, runFuzzShards } from './lib/clean-twin-fuzz-shards.mts'
 import { modelCheckDbCreate, type DbCreateCubeReport } from './lib/clean-twin-model-dbcreate.mts'
 import { runModelShards } from './lib/clean-twin-model-shards.mts'
@@ -230,10 +234,14 @@ export async function main(
   }
 }
 
-/** Every BMC family on `pool`, one job each, merged in registry order. */
-async function runBmcLane(pool: CleanTwinPool, tier: BmcTier): Promise<BmcSuiteReport> {
+/** Every one of `families` on `pool`, one job each, merged in registry order. */
+async function runBmcLane(
+  pool: CleanTwinPool,
+  families: readonly AnyBmcFamily[],
+  tier: BmcTier,
+): Promise<BmcSuiteReport> {
   const shards = await Promise.all(
-    WAVE0_BMC_FAMILIES.map(f => pool.submit({ kind: 'bmc', family: f.id, tier })),
+    families.map(f => pool.submit({ kind: 'bmc', family: f.id, tier })),
   )
   return bmcSuiteReportOf(shards.flatMap(s => s.families))
 }
@@ -259,11 +267,13 @@ async function runLanes(
   try {
     fixtures = inputFixtures(args)
     if (args.scenarios) {
+      // First, so a malformed registry (exit 2) never leaves a queued job behind.
+      const bmcFamilies = await loadBmcFamilies()
       const corpus = loadAllCorpusSeeds()
       // The model check goes first, one job per seed, so its shards spread over the workers ahead of the world chunks.
       modelRun = runModelShards(pool, modelSeedsOf(corpus.causal))
       tierBRun = runTierBShards(pool, modelSeedsOf(corpus.causal))
-      bmcRun = runBmcLane(pool, args.bmcTier)
+      bmcRun = runBmcLane(pool, bmcFamilies, args.bmcTier)
       // The world tables are computed here, on this thread, while the model check's workers start up.
       worlds =
         args.worlds > 0
@@ -363,17 +373,32 @@ export interface FuzzerRun {
   readonly json: boolean
 }
 
-/** Why a BMC run proves nothing (`null`: every family is exercised, paired and guard-covered). */
+/** Why a BMC run proves nothing (`null`: every family is exercised, paired, guard-exact and free of stale pins). */
 function bmcVacuity(bmc: BmcSuiteReport): string | null {
-  const idle = bmc.families.filter(f => f.checked === 0).map(f => f.family)
-  if (bmc.checked === 0 || idle.length > 0) return `0 checked clean twins [${idle.join(',')}]`
+  const familiesWhere = (gap: (f: BmcFamilyReport) => boolean): string =>
+    bmc.families
+      .filter(gap)
+      .map(f => f.family)
+      .join(',')
+  const idle = familiesWhere(f => f.checked === 0)
+  if (bmc.checked === 0 || idle !== '') return `0 checked clean twins [${idle}]`
+  const unpaired = familiesWhere(f => f.positiveWitnessesExpected === 0)
+  if (unpaired !== '') return `0 paired positive witnesses declared [${unpaired}]`
+  const unguarded = familiesWhere(f => f.expectedRejectGuards.length === 0)
+  if (unguarded !== '') return `0 expected reject guards declared [${unguarded}]`
   if (bmc.unrealizedCells.length > 0) return `unrealized cell(s) [${bmc.unrealizedCells.join(',')}]`
   if (bmc.positiveWitnessesConfirmed < bmc.positiveWitnessesExpected)
     return `${bmc.positiveWitnessesConfirmed} of ${bmc.positiveWitnessesExpected} paired positive witness(es) confirmed`
+  if (bmc.enumeratedTpRejected.length > 0)
+    return `enumerated true positive(s) rejected [${bmc.enumeratedTpRejected.join(',')}]`
+  if (bmc.vacuousRejects > 0)
+    return `${bmc.vacuousRejects} clean twin(s) rejected before any guard judged them`
+  if (bmc.guardMismatches.length > 0)
+    return `clean twin(s) rejected by another guard than their facts name [${bmc.guardMismatches.join(',')}]`
   if (bmc.missingRejectGuards.length > 0)
     return `uncovered reject guard(s) [${bmc.missingRejectGuards.join(',')}]`
-  return bmc.vacuousRejects > 0
-    ? `${bmc.vacuousRejects} clean twin(s) rejected before any guard judged them`
+  return bmc.staleKnownLivePins.length > 0
+    ? `STALE known-live pin(s) [${bmc.staleKnownLivePins.join(',')}] no longer reproduce: delete them (shrink-only)`
     : null
 }
 
@@ -425,6 +450,8 @@ export function settleFuzzerRun(run: FuzzerRun, io: FuzzerIo): number {
       `KNOWN_LIVE_P0 ${JSON.stringify({ id: w.knownLive, gatedOn: pin?.gatedOn, site: pin?.site, dbFrame: w })}\n`,
     )
   }
+  for (const k of bmc?.knownLive ?? [])
+    io.stderr(`KNOWN_LIVE_P0 ${JSON.stringify({ ...k.pin, cells: k.cells, bmc: k.witness })}\n`)
   const witnesses = [
     ...(model?.counterexamples ?? []).map(w => ({ model: w })),
     ...(tierB?.counterexamples ?? []).map(w => ({ tierB: w })),
@@ -537,7 +564,9 @@ export function settleFuzzerRun(run: FuzzerRun, io: FuzzerIo): number {
       ? ''
       : ` bmc_families=${bmc.families.length} bmc_checked=${bmc.checked} ` +
         `bmc_unrealized=${bmc.unrealizedCells.length} bmc_tp=${bmc.positiveWitnessesConfirmed} ` +
-        `bmc_missing_guards=${bmc.missingRejectGuards.length}`) +
+        `bmc_missing_guards=${bmc.missingRejectGuards.length} ` +
+        `bmc_tp_cells=${bmc.enumeratedTpConfirmed} bmc_indeterminate=${bmc.indeterminateCells} ` +
+        `bmc_known_live=${bmc.knownLive.length}`) +
     (dbFrame === null
       ? ''
       : ` db_frame_cells=${dbFrame.cells} db_frame_realized=${dbFrame.realized} ` +
