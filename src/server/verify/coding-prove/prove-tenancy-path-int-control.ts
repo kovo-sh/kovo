@@ -21,7 +21,7 @@ import { assertNever } from '../../run-status.ts'
 import { replayRequestOf } from './prove-control-replay.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import { createdLocationDocument } from './prove-redirect-create.ts'
+import { mintedLocationSegmentsOf } from './prove-redirect-create.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { pathSegmentsOf } from './prove-request-targets.ts'
 import { blankSecretsExcept, type RoundState } from './prove-round-state.ts'
@@ -46,8 +46,9 @@ const NONE: SmallIntPathControlPremise = { kind: 'none' }
 
 /**
  * The premise of a `tenancy_canary` round (pure): a `write` whose owner setup's custodied created `Location` names
- * exactly one small-int path segment the probe's path also carries. Any other round (read / delete, a JSON-only
- * create, an ambiguous pair of ids) plans no control.
+ * exactly one newly minted small-int path segment (`mintedLocationSegmentsOf`: never a mount or parent id the create
+ * request's own path carried) the probe's path also carries. Any other round (read / delete, a JSON-only create, an
+ * ambiguous pair of ids) plans no control.
  */
 export function smallIntPathControlPremiseOf(
   mode: 'read' | 'write' | 'delete',
@@ -55,7 +56,7 @@ export function smallIntPathControlPremiseOf(
   probe: RecordedProveExchange,
 ): SmallIntPathControlPremise {
   if (mode !== 'write' || victimSetup === undefined) return NONE
-  const named = createdLocationDocument(victimSetup)?.location.path ?? []
+  const named = mintedLocationSegmentsOf(victimSetup).map(m => m.value)
   const probeSegments = pathSegmentsOf(probe.path)
   const ids = [...new Set(named.filter(s => isSmallIntFkId(s) && probeSegments.includes(s)))]
   return ids.length === 1 ? { kind: 'small_int', victimId: ids[0]! } : NONE
