@@ -214,10 +214,7 @@ describe('flash-dx-eval reply shapes', () => {
     ])
       assert.equal(shapeOf({ ...none, reasoning }), 'answer_in_reasoning_channel', reasoning)
     const script = outputShapeOf(none, 'proof_script')
-    assert.equal(
-      script.kind === 'malformed' && script.failureClass,
-      'answer_in_reasoning_channel',
-    )
+    assert.equal(script.kind === 'malformed' && script.failureClass, 'answer_in_reasoning_channel')
   })
 })
 

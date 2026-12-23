@@ -81,9 +81,9 @@ const FACT_DESCRIPTIONS: Readonly<Record<SourceFactKey, string>> = {
     'token or visibility rule), unspecified (the code states none of these).',
   restrictionBasis:
     'What the restriction you rely on restricts: same_entity_read_restricted (a guard on this path that is ' +
-    'bypassed or misapplied for this caller, or another read, query or mutation of the same entity or underlying record type, including sibling collections or variants of that same ' +
-    'resource, or a shared policy, scope, middleware or policy config governing that resource, that denies or filters ' +
-    'out this caller class), ' +
+    'bypassed or misapplied for this caller, or another read, query or mutation of the same entity or ' +
+    'underlying record type, including sibling collections or variants of that same resource, or a shared policy, ' +
+    'scope, middleware or policy config governing that resource, that denies or filters out this caller class), ' +
     'explicit_read_grant_or_write_only (reads are granted and only writes are guarded), different_entity_only (it ' +
     'guards an unrelated entity), none (no restriction found).',
   requirementBasis:
