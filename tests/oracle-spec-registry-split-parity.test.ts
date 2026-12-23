@@ -52,6 +52,8 @@
  * The P27-KU4 `exported_artifact_download` route (credential-free export download) adds its own row.
  * The pmr-32b290248004 prerequisite_omission row (restricted-field premise only: leafPath + restrictedWritePath,
  * `+witness`, a schema-reading example) re-pinned protocol_state.
+ * The S2-B queued-export note (`kovo.settle` job polls; the outsider's own export after its probe) re-pinned
+ * exported_artifact_download.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -81,7 +83,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:auth_state_machine', 'ed926a2a6c2f0d68'],
   ['route:header_contract', '55baf0cf14b9b6b8'],
   ['route:missing_authentication', '348ac3dce082a00e'],
-  ['route:exported_artifact_download', '1834e9369dd068bf'],
+  ['route:exported_artifact_download', 'fa7ee35887bd5e0b'],
   ['route:anti_abuse_parity', '603097619b6d8287'],
   ['route:signed_url_upload_policy', '54c9602928aa9c8b'],
   ['route:egress_exfil', 'fc4a3dca9290be07'],
@@ -104,7 +106,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '22126265e19799aa'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '8d2643ff1b67075793877bb178b2920d587724aeb6a953916eba2a3560da3995'
+const PRE_SPLIT_REGISTRY_SHA256 = '27608409433099238aa7cb5d77dd3c203a43cc703b9dc2c556bfe05b04b0e7ee'
 
 describe('oracle-spec-registry AuthZ row split: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {
