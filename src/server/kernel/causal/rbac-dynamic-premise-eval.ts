@@ -1634,7 +1634,8 @@ export function validatedPremiseCalibration(
  *  2. Probe: a REST non-delete write on that target whose sealed request JSON carries the host readback marker as its
  *     one own `F` member, on a target that is not the actor's (no attested self id named, never minted by the actor).
  *  3. Quiet window: no write lands inside `[min(privileged read, actor read), probe]` but the probe and the host
- *     privileged control (`hasInterveningWindowMutation`).
+ *     privileged control (`hasInterveningWindowMutation`), and no write at all, that control included, lands between
+ *     the two reads (`writeSeparatesReads`: both reads observe one record state).
  *  4. Readback (`verifyFieldMaskReadback`): one privileged non-prober principal's before / after reads of the target
  *     record show a prior non-null `F` overwritten by exactly the marker (the shared marker custody, anon control and
  *     readback window run in the oracle's Stage 2 / 3 unchanged).
@@ -1866,9 +1867,29 @@ function validateWriteFieldMask(p: WriteFieldMaskPremise, ctx: Ctx): DynamicChec
   )
     return no('field_mask_self_target', 'target is the actor own record')
   const excl = new Set([priv.fact.exchangeId, mem.fact.exchangeId, ctx.pf.exchangeId])
-  if (hasInterveningWindowMutation(ctx, [priv.fact, mem.fact], excl, p, self, [leaf.id]))
+  if (
+    writeSeparatesReads(ctx, priv.fact, mem.fact) ||
+    hasInterveningWindowMutation(ctx, [priv.fact, mem.fact], excl, p, self, [leaf.id])
+  )
     return WINDOW_MUTATION
   return OK
+}
+
+/**
+ * R3-05 P0 0ee5b434ee9d: the field-mask reads must serve ONE record state, so no committed write, the host privileged
+ * control included (exempt from the quiet window as swap-only), may lie between them. An actor read of a still-empty
+ * `F` taken before the control first populates it is a temporal difference that null-as-mask cannot tell from a mask.
+ * The reads may be unordered, so either may open the window; an unresolvable write fails closed.
+ */
+function writeSeparatesReads(ctx: Ctx, a: FactExchange, b: FactExchange): boolean {
+  const writes = new Set(ctx.graph.interveningMutations.map(m => m.exchangeId))
+  if (ctx.privControlKey !== null) writes.add(ctx.privControlKey)
+  for (const id of writes) {
+    if (id === a.exchangeId || id === b.exchangeId) continue
+    const w = ctx.graph.exchangesById.get(id)
+    if (!w || ctx.v.mayLieIn(w, a, b, []) || ctx.v.mayLieIn(w, b, a, [])) return true
+  }
+  return false
 }
 
 /**
