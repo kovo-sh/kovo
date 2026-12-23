@@ -23,8 +23,13 @@ const lib = (f: string) => new URL(`../scripts/${f}`, import.meta.url).href
 const { createAdmissionBoard, admitPending } = await import(lib('lib/run-batch-admission.mjs'))
 const { createInflightLedger } = await import(lib('lib/run-batch-leases.mjs'))
 const { createMemoryLeaseStore } = await import(lib('lib/pool-leases.mjs'))
-const { LAUNCH_CPU_DECAY_MS, STANDARD_ADMISSION_RATIO, computeHeadroom, leaseInflight, resolveProfile } =
-  await import(lib('pool-scheduler.mjs'))
+const {
+  LAUNCH_CPU_DECAY_MS,
+  STANDARD_ADMISSION_RATIO,
+  computeHeadroom,
+  leaseInflight,
+  resolveProfile,
+} = await import(lib('pool-scheduler.mjs'))
 
 const STATE = mkdtempSync(`${tmpdir()}/kovo-admission-charges-`)
 const priorState = process.env.KOVO_STATE_DIR
