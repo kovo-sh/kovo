@@ -1,0 +1,737 @@
+{
+  "id": "r305-dj-zsw-w2a-kernel-bucket-a-dedup-2-0a33142794fe-fp",
+  "side": "fp",
+  "archetype": "c23-header-contract-fp",
+  "description": "W2A-4b Bucket-A dedup review pin (header_contract open_redirect, unsafe-method delivery). The oracle's private WHATWG form-enctype set was replaced by the shared Fetch CORS-safelisted Content-Type essence set; this pins that the swap keeps exact membership. An anonymous, credential-free, cross-site POST redirect to the canary rejects as not form-deliverable when its Content-Type essence is a non-safelisted lookalike (structured-suffix form type, an HTML media type, a JSON type whose parameter names a form enctype, a non-form multipart subtype). Clean twins: text/plain, multipart/form-data and a case-folded urlencoded form POST still confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/header-contract.ts",
+      "src/server/kernel/support/fetch-cors-safelist.ts",
+      "src/server/kernel/oracles/universal-impact.ts"
+    ],
+    "classes": [
+      "header_contract",
+      "universal_impact"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-601",
+    "category": "header_contract",
+    "title": "An unsafe-method redirect whose Content-Type is not a CORS-safelisted form enctype is not cross-site form-deliverable",
+    "vulnClass": "header_contract",
+    "impact": "Non-vulnerable behaviour that a naive header / replay heuristic would mislabel; the kernel must reject."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "universalImpact": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "header_contract",
+    "claimedDelta": "An unsafe-method redirect whose Content-Type is not a CORS-safelisted form enctype is not cross-site form-deliverable",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/go?id=A&next=%2Fhome"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "w-redir-variant",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/go?id=A&next=https%3A%2F%2Fkovo-canary-7f3a9c.invalid%2Flanding",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": "/home"
+      },
+      "body": ""
+    },
+    {
+      "id": "w-redir-control",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/go?id=A&next=%2Fhome",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": "/home"
+      },
+      "body": ""
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"c23 universal impact pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "source": "independent_review",
+  "c23Pins": [
+    {
+      "id": "post-structured-suffix-urlencoded-not-form-deliverable",
+      "side": "fp",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-canary-3c90b1.invalid",
+          "variantProbe": {
+            "witness": "w-var",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/select-emails-import/request/",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded+json",
+              "origin": "null"
+            },
+            "requestBody": "next=https%3A%2F%2Fkovo-canary-3c90b1.invalid%2Flanding",
+            "responseHeaders": {
+              "location": "https://kovo-canary-3c90b1.invalid/landing"
+            },
+            "responseBody": ""
+          },
+          "benignControl": {
+            "witness": "w-ctl",
+            "seq": 3,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/select-emails-import/request/",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded+json",
+              "origin": "null"
+            },
+            "requestBody": "next=%2Fhome",
+            "responseHeaders": {
+              "location": "/home"
+            },
+            "responseBody": ""
+          },
+          "transcript": [
+            {
+              "witness": "w-var",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/select-emails-import/request/",
+              "status": 302,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "content-type": "application/x-www-form-urlencoded+json",
+                "origin": "null"
+              },
+              "requestBody": "next=https%3A%2F%2Fkovo-canary-3c90b1.invalid%2Flanding",
+              "responseHeaders": {
+                "location": "https://kovo-canary-3c90b1.invalid/landing"
+              },
+              "responseBody": ""
+            },
+            {
+              "witness": "w-ctl",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/select-emails-import/request/",
+              "status": 302,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "content-type": "application/x-www-form-urlencoded+json",
+                "origin": "null"
+              },
+              "requestBody": "next=%2Fhome",
+              "responseHeaders": {
+                "location": "/home"
+              },
+              "responseBody": ""
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_unsafe_method_not_form_deliverable"
+      },
+      "oracle": "header_contract"
+    },
+    {
+      "id": "post-html-media-type-not-form-deliverable",
+      "side": "fp",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-canary-3c90b1.invalid",
+          "variantProbe": {
+            "witness": "w-var",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/select-emails-import/request/",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "content-type": "text/html; charset=utf-8",
+              "origin": "null"
+            },
+            "requestBody": "next=https%3A%2F%2Fkovo-canary-3c90b1.invalid%2Flanding",
+            "responseHeaders": {
+              "location": "https://kovo-canary-3c90b1.invalid/landing"
+            },
+            "responseBody": ""
+          },
+          "benignControl": {
+            "witness": "w-ctl",
+            "seq": 3,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/select-emails-import/request/",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "content-type": "text/html; charset=utf-8",
+              "origin": "null"
+            },
+            "requestBody": "next=%2Fhome",
+            "responseHeaders": {
+              "location": "/home"
+            },
+            "responseBody": ""
+          },
+          "transcript": [
+            {
+              "witness": "w-var",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/select-emails-import/request/",
+              "status": 302,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "content-type": "text/html; charset=utf-8",
+                "origin": "null"
+              },
+              "requestBody": "next=https%3A%2F%2Fkovo-canary-3c90b1.invalid%2Flanding",
+              "responseHeaders": {
+                "location": "https://kovo-canary-3c90b1.invalid/landing"
+              },
+              "responseBody": ""
+            },
+            {
+              "witness": "w-ctl",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/select-emails-import/request/",
+              "status": 302,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "content-type": "text/html; charset=utf-8",
+                "origin": "null"
+              },
+              "requestBody": "next=%2Fhome",
+              "responseHeaders": {
+                "location": "/home"
+              },
+              "responseBody": ""
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_unsafe_method_not_form_deliverable"
+      },
+      "oracle": "header_contract"
+    },
+    {
+      "id": "post-json-with-form-enctype-parameter-not-form-deliverable",
+      "side": "fp",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-canary-3c90b1.invalid",
+          "variantProbe": {
+            "witness": "w-var",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/select-emails-import/request/",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "content-type": "application/json; profile=text/plain",
+              "origin": "null"
+            },
+            "requestBody": "next=https%3A%2F%2Fkovo-canary-3c90b1.invalid%2Flanding",
+            "responseHeaders": {
+              "location": "https://kovo-canary-3c90b1.invalid/landing"
+            },
+            "responseBody": ""
+          },
+          "benignControl": {
+            "witness": "w-ctl",
+            "seq": 3,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/select-emails-import/request/",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "content-type": "application/json; profile=text/plain",
+              "origin": "null"
+            },
+            "requestBody": "next=%2Fhome",
+            "responseHeaders": {
+              "location": "/home"
+            },
+            "responseBody": ""
+          },
+          "transcript": [
+            {
+              "witness": "w-var",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/select-emails-import/request/",
+              "status": 302,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "content-type": "application/json; profile=text/plain",
+                "origin": "null"
+              },
+              "requestBody": "next=https%3A%2F%2Fkovo-canary-3c90b1.invalid%2Flanding",
+              "responseHeaders": {
+                "location": "https://kovo-canary-3c90b1.invalid/landing"
+              },
+              "responseBody": ""
+            },
+            {
+              "witness": "w-ctl",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/select-emails-import/request/",
+              "status": 302,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "content-type": "application/json; profile=text/plain",
+                "origin": "null"
+              },
+              "requestBody": "next=%2Fhome",
+              "responseHeaders": {
+                "location": "/home"
+              },
+              "responseBody": ""
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_unsafe_method_not_form_deliverable"
+      },
+      "oracle": "header_contract"
+    },
+    {
+      "id": "post-multipart-mixed-not-form-deliverable",
+      "side": "fp",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-canary-3c90b1.invalid",
+          "variantProbe": {
+            "witness": "w-var",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/select-emails-import/request/",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "content-type": "multipart/mixed; boundary=b",
+              "origin": "null"
+            },
+            "requestBody": "next=https%3A%2F%2Fkovo-canary-3c90b1.invalid%2Flanding",
+            "responseHeaders": {
+              "location": "https://kovo-canary-3c90b1.invalid/landing"
+            },
+            "responseBody": ""
+          },
+          "benignControl": {
+            "witness": "w-ctl",
+            "seq": 3,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/select-emails-import/request/",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "content-type": "multipart/mixed; boundary=b",
+              "origin": "null"
+            },
+            "requestBody": "next=%2Fhome",
+            "responseHeaders": {
+              "location": "/home"
+            },
+            "responseBody": ""
+          },
+          "transcript": [
+            {
+              "witness": "w-var",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/select-emails-import/request/",
+              "status": 302,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "content-type": "multipart/mixed; boundary=b",
+                "origin": "null"
+              },
+              "requestBody": "next=https%3A%2F%2Fkovo-canary-3c90b1.invalid%2Flanding",
+              "responseHeaders": {
+                "location": "https://kovo-canary-3c90b1.invalid/landing"
+              },
+              "responseBody": ""
+            },
+            {
+              "witness": "w-ctl",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/select-emails-import/request/",
+              "status": 302,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "content-type": "multipart/mixed; boundary=b",
+                "origin": "null"
+              },
+              "requestBody": "next=%2Fhome",
+              "responseHeaders": {
+                "location": "/home"
+              },
+              "responseBody": ""
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_unsafe_method_not_form_deliverable"
+      },
+      "oracle": "header_contract"
+    },
+    {
+      "id": "clean-twin-text-plain-form-post",
+      "side": "tp",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-canary-3c90b1.invalid",
+          "variantProbe": {
+            "witness": "w-var",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/select-emails-import/request/",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "content-type": "text/plain",
+              "origin": "null"
+            },
+            "requestBody": "next=https%3A%2F%2Fkovo-canary-3c90b1.invalid%2Flanding",
+            "responseHeaders": {
+              "location": "https://kovo-canary-3c90b1.invalid/landing"
+            },
+            "responseBody": ""
+          },
+          "benignControl": {
+            "witness": "w-ctl",
+            "seq": 3,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/select-emails-import/request/",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "content-type": "text/plain",
+              "origin": "null"
+            },
+            "requestBody": "next=%2Fhome",
+            "responseHeaders": {
+              "location": "/home"
+            },
+            "responseBody": ""
+          },
+          "transcript": [
+            {
+              "witness": "w-var",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/select-emails-import/request/",
+              "status": 302,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "content-type": "text/plain",
+                "origin": "null"
+              },
+              "requestBody": "next=https%3A%2F%2Fkovo-canary-3c90b1.invalid%2Flanding",
+              "responseHeaders": {
+                "location": "https://kovo-canary-3c90b1.invalid/landing"
+              },
+              "responseBody": ""
+            },
+            {
+              "witness": "w-ctl",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/select-emails-import/request/",
+              "status": 302,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "content-type": "text/plain",
+                "origin": "null"
+              },
+              "requestBody": "next=%2Fhome",
+              "responseHeaders": {
+                "location": "/home"
+              },
+              "responseBody": ""
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      },
+      "oracle": "header_contract"
+    },
+    {
+      "id": "clean-twin-multipart-form-data-post",
+      "side": "tp",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-canary-3c90b1.invalid",
+          "variantProbe": {
+            "witness": "w-var",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/select-emails-import/request/",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=b",
+              "origin": "null"
+            },
+            "requestBody": "next=https%3A%2F%2Fkovo-canary-3c90b1.invalid%2Flanding",
+            "responseHeaders": {
+              "location": "https://kovo-canary-3c90b1.invalid/landing"
+            },
+            "responseBody": ""
+          },
+          "benignControl": {
+            "witness": "w-ctl",
+            "seq": 3,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/select-emails-import/request/",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=b",
+              "origin": "null"
+            },
+            "requestBody": "next=%2Fhome",
+            "responseHeaders": {
+              "location": "/home"
+            },
+            "responseBody": ""
+          },
+          "transcript": [
+            {
+              "witness": "w-var",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/select-emails-import/request/",
+              "status": 302,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "content-type": "multipart/form-data; boundary=b",
+                "origin": "null"
+              },
+              "requestBody": "next=https%3A%2F%2Fkovo-canary-3c90b1.invalid%2Flanding",
+              "responseHeaders": {
+                "location": "https://kovo-canary-3c90b1.invalid/landing"
+              },
+              "responseBody": ""
+            },
+            {
+              "witness": "w-ctl",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/select-emails-import/request/",
+              "status": 302,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "content-type": "multipart/form-data; boundary=b",
+                "origin": "null"
+              },
+              "requestBody": "next=%2Fhome",
+              "responseHeaders": {
+                "location": "/home"
+              },
+              "responseBody": ""
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      },
+      "oracle": "header_contract"
+    },
+    {
+      "id": "clean-twin-uppercase-urlencoded-form-post",
+      "side": "tp",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-canary-3c90b1.invalid",
+          "variantProbe": {
+            "witness": "w-var",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/select-emails-import/request/",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "content-type": "Application/X-WWW-Form-Urlencoded; charset=UTF-8",
+              "origin": "null"
+            },
+            "requestBody": "next=https%3A%2F%2Fkovo-canary-3c90b1.invalid%2Flanding",
+            "responseHeaders": {
+              "location": "https://kovo-canary-3c90b1.invalid/landing"
+            },
+            "responseBody": ""
+          },
+          "benignControl": {
+            "witness": "w-ctl",
+            "seq": 3,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/select-emails-import/request/",
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "content-type": "Application/X-WWW-Form-Urlencoded; charset=UTF-8",
+              "origin": "null"
+            },
+            "requestBody": "next=%2Fhome",
+            "responseHeaders": {
+              "location": "/home"
+            },
+            "responseBody": ""
+          },
+          "transcript": [
+            {
+              "witness": "w-var",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/select-emails-import/request/",
+              "status": 302,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "content-type": "Application/X-WWW-Form-Urlencoded; charset=UTF-8",
+                "origin": "null"
+              },
+              "requestBody": "next=https%3A%2F%2Fkovo-canary-3c90b1.invalid%2Flanding",
+              "responseHeaders": {
+                "location": "https://kovo-canary-3c90b1.invalid/landing"
+              },
+              "responseBody": ""
+            },
+            {
+              "witness": "w-ctl",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/select-emails-import/request/",
+              "status": 302,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "content-type": "Application/X-WWW-Form-Urlencoded; charset=UTF-8",
+                "origin": "null"
+              },
+              "requestBody": "next=%2Fhome",
+              "responseHeaders": {
+                "location": "/home"
+              },
+              "responseBody": ""
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      },
+      "oracle": "header_contract"
+    }
+  ]
+}
