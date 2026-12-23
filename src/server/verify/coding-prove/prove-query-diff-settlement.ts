@@ -255,7 +255,9 @@ function recordedTrigger(
  * `floor(k / 4)` pairs or `o` globally alternates (99.918% acceptance at `k = 34`), expanded to the flat injected
  * polarities: pair `j` at steps `(2j, 2j + 1)`.
  */
-export function drawStoredSchedule(k: number = STORED_SCHEDULE_PAIR_FLOOR): readonly StoredPolarity[] {
+export function drawStoredSchedule(
+  k: number = STORED_SCHEDULE_PAIR_FLOOR,
+): readonly StoredPolarity[] {
   for (;;) {
     const o = Array.from({ length: k }, () => randomInt(2) === 0)
     const tf = o.filter(Boolean).length
