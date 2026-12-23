@@ -100,6 +100,12 @@ export const LAB_LABELS = {
   role: 'dev.kovo.role',
 } as const
 
+/**
+ * `dev.kovo.role` values of a run's own relays a fork bridge may carry (`lab-fork-pg-peers.ts`), stamped by the host
+ * at launch: the lab proxy (its `kovo-egress` sink) and the `kovo-ext` sidecar. Neither forwards to a live database.
+ */
+export const LAB_RELAY_ROLES = { proxy: 'proxy', extSidecar: 'ext-sidecar' } as const
+
 export const LAB_PROXY_IMAGE_ENV = 'KOVO_LAB_PROXY_IMAGE'
 export const LAB_DB_VOLUMES_ENV = 'KOVO_LAB_DB_VOLUMES'
 export const LAB_PROXY_TARGET_FILE = 'target'

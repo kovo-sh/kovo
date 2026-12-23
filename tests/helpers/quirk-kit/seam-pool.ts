@@ -11,8 +11,9 @@
  *   - `keepAliveTimeout = 0` + `Connection: close` on every response: no pooled client socket outlives its exchange,
  *     and `closeAllConnections()` + upgraded-socket teardown run at dispose.
  *   - An ephemeral lane (fresh port per call) for breaker / rotation quirks that need a listener to die mid-cell.
- *   - Isolated temp `KOVO_STATE_DIR` / `KOVO_DATA_DIR` (restored at dispose) and one pre-started canary listener the
- *     cells see as caller-owned (`seam.in_process.canary_listener_external`).
+ *   - Isolated temp `KOVO_STATE_DIR` / `KOVO_DATA_DIR` and the loopback lab env (local lab target, inert model profile,
+ *     no external canary), all restored at dispose, and one pre-started canary listener the cells see as caller-owned
+ *     (`seam.in_process.canary_listener_external`).
  *   - A zero-leak TCP handle gate over `process.getActiveResourcesInfo()`.
  *   - An in-process byte adapter ({@link PoolWire} `in_process`): a cell's `RequestBroker` reaches the SAME slot
  *     bindings through a real HTTP/1.1 codec on both ends of an in-memory `duplexPair()` (no socket, no port dial),
@@ -51,6 +52,7 @@ import type { InProcessServices } from '../../../src/server/app/in-process-execu
 import { PersonaAuthManager } from '../../../src/server/boundary/auth/persona-auth.ts'
 import { RequestBroker } from '../../../src/server/boundary/transport/broker.ts'
 import { Store } from '../../../src/server/store.ts'
+import { holdEnv } from '../env-hold.ts'
 import { seedEnabledModelProfile } from '../seed-model-profile.ts'
 import { STORE_SCRATCH_ROOT } from '../store-scratch-root.ts'
 
@@ -276,9 +278,21 @@ export function classifyReachability(
 }
 
 const ENV_KEYS = ['KOVO_STATE_DIR', 'KOVO_DATA_DIR'] as const
+/** The loopback lab env every pool's cells run under, held (refcounted across live pools) until `dispose()`. */
+const LAB_ENV = {
+  KOVO_ALLOW_LOCAL_LAB: '1',
+  KOVO_ALLOW_LOCAL_MODEL: '1',
+  KOVO_SCA_TRIVY: 'off',
+  KOVO_CANARY_PUBLIC_URL: undefined,
+  KOVO_CANARY_BASE_URL: undefined,
+  KOVO_CANARY_PORT: undefined,
+  KOVO_CANARY_DNS_HOST: undefined,
+  KOVO_CANARY_DNS_PORT: undefined,
+} as const
 
 export async function createSeamPool(opts: { readonly size?: number } = {}): Promise<SeamPool> {
   const size = opts.size ?? 16
+  const labEnv = holdEnv(LAB_ENV)
   const root = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-seam-pool-'))
   const dataDir = join(root, 'data')
   const stateDir = join(root, 'state')
@@ -305,6 +319,7 @@ export async function createSeamPool(opts: { readonly size?: number } = {}): Pro
       if (v === undefined) delete process.env[k]
       else process.env[k] = v
     }
+    labEnv[Symbol.dispose]()
     rmSync(root, { recursive: true, force: true })
   }
   try {

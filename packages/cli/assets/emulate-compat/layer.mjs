@@ -59,25 +59,50 @@ export function parseStartArgs(argv) {
 }
 
 /**
- * Load each service's fixes from `services/<name>.mjs`. A service without a file is refused: the layer never runs a
- * service whose credentials it cannot gate.
+ * One service's module, `services/<name>.mjs`. A service without a file is refused: the layer never runs a service
+ * whose credentials it cannot gate. Each module exports `fixes` (its translation fixes) and `emulateSeed` (the seed
+ * entry Emulate reads, from the one the layer reads).
+ * @param {string} name
+ */
+async function serviceModule(name) {
+  if (!SERVICE_NAME.test(name) || name === SEED_TOKENS_KEY) throw new Error(`${JSON.stringify(name)} is not a service name`)
+  let mod
+  try {
+    mod = await import(new URL(`./services/${name}.mjs`, import.meta.url).href)
+  } catch (error) {
+    if (error?.code !== 'ERR_MODULE_NOT_FOUND') throw error
+    throw new Error(`the Kovo compatibility layer has no services/${name}.mjs, so it cannot run Emulate's ${name}`)
+  }
+  if (mod.service !== name || typeof mod.fixes !== 'function' || typeof mod.emulateSeed !== 'function')
+    throw new Error(`services/${name}.mjs does not export service, fixes and emulateSeed`)
+  return mod
+}
+
+/**
+ * Load each service's fixes.
  * @param {string[]} services @param {Record<string, any>} seed
+ * @param {{ env: Record<string, string | undefined>, log: (line: string) => void }} host the layer's environment (a
+ *   seed may name a secret by variable) and its log
  * @returns {Promise<Map<string, readonly Fix[]>>}
  */
-export async function loadFixes(services, seed) {
+export async function loadFixes(services, seed, host) {
   const out = new Map()
   for (const name of services) {
-    if (!SERVICE_NAME.test(name) || name === SEED_TOKENS_KEY) throw new Error(`${JSON.stringify(name)} is not a service name`)
-    let mod
-    try {
-      mod = await import(new URL(`./services/${name}.mjs`, import.meta.url).href)
-    } catch (error) {
-      if (error?.code !== 'ERR_MODULE_NOT_FOUND') throw error
-      throw new Error(`the Kovo compatibility layer has no services/${name}.mjs, so it cannot run Emulate's ${name}`)
-    }
-    if (mod.service !== name || typeof mod.fixes !== 'function') throw new Error(`services/${name}.mjs does not export service and fixes`)
-    out.set(name, mod.fixes({ seed: seed[name] ?? {}, tokens: seed[SEED_TOKENS_KEY] }))
+    const mod = await serviceModule(name)
+    out.set(name, mod.fixes({ seed: seed[name] ?? {}, tokens: seed[SEED_TOKENS_KEY], env: host.env, log: host.log }))
   }
+  return out
+}
+
+/**
+ * The seed entry Emulate reads for each service (a service may keep part of its seed to itself, such as the webhooks
+ * the layer delivers).
+ * @param {string[]} services @param {Record<string, any>} seed
+ * @returns {Promise<Map<string, Record<string, any>>>}
+ */
+export async function emulateSeeds(services, seed) {
+  const out = new Map()
+  for (const name of services) out.set(name, (await serviceModule(name)).emulateSeed(seed[name] ?? {}))
   return out
 }
 
@@ -136,7 +161,8 @@ export async function startLayer({ argv, emulateCommand, tlsFile, log }) {
   if (args.kind === 'usage') throw new Error(`usage: layer.mjs start --host <addr> --seed <file> --service <names>: ${args.message}`)
   const seed = JSON.parse(readFileSync(args.seedPath, 'utf8'))
   if (seed === null || typeof seed !== 'object' || Array.isArray(seed)) throw new Error(`${args.seedPath} is not a JSON object`)
-  const fixes = await loadFixes(args.services, seed)
+  const fixes = await loadFixes(args.services, seed, { env: process.env, log })
+  const ownSeeds = await emulateSeeds(args.services, seed)
 
   /** @type {PortMapping[]} */
   const ports = []
@@ -146,10 +172,11 @@ export async function startLayer({ argv, emulateCommand, tlsFile, log }) {
       throw new Error(`the seed gives ${service} no pinned port`)
     ports.push({ service, publicPort, internalPort: await freePort() })
   }
-  // Emulate reads its ports from the seed, so it gets a copy that differs only in each service's port. `baseUrl`
-  // keeps the public URL, which is what the app and the links Emulate writes must use.
+  // Emulate reads its ports from the seed, so it gets a copy with each service's internal port and each service's own
+  // part of its entry (`emulateSeed`). `baseUrl` keeps the public URL, which is what the app and the links Emulate
+  // writes must use.
   const derived = { ...seed }
-  for (const { service, internalPort } of ports) derived[service] = { ...seed[service], port: internalPort }
+  for (const { service, internalPort } of ports) derived[service] = { ...ownSeeds.get(service), port: internalPort }
   const dir = mkdtempSync(join(tmpdir(), 'kovo-compat-'))
   const derivedPath = join(dir, 'emulate.config.json')
   writeFileSync(derivedPath, JSON.stringify(derived), { mode: 0o600 })

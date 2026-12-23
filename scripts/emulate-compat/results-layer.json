@@ -227,7 +227,9 @@
       "service": "github",
       "call": "oauth wrong client_secret refused (client_secret_post)",
       "result": {
-        "kind": "works"
+        "kind": "differs",
+        "detail": "client_secret_post: wrong-secret exchange (ClientError: invalid response encountered): token endpoint answered 200 without an OAuth error code",
+        "fixable": "unknown"
       }
     },
     {
@@ -241,7 +243,9 @@
       "service": "github",
       "call": "oauth wrong client_secret refused (client_secret_basic)",
       "result": {
-        "kind": "works"
+        "kind": "differs",
+        "detail": "client_secret_basic: wrong-secret exchange (ClientError: invalid response encountered): token endpoint answered 200 without an OAuth error code",
+        "fixable": "unknown"
       }
     },
     {
@@ -390,9 +394,7 @@
       "service": "stripe",
       "call": "customers.search",
       "result": {
-        "kind": "missing",
-        "route": "GET /v1/customers/search",
-        "fixable": "no"
+        "kind": "works"
       }
     },
     {
@@ -406,18 +408,14 @@
       "service": "stripe",
       "call": "seeded recurring price keeps recurring",
       "result": {
-        "kind": "differs",
-        "detail": "seed asked for recurring.interval=month, got type=one_time recurring=undefined",
-        "fixable": "no"
+        "kind": "works"
       }
     },
     {
       "service": "stripe",
       "call": "prices.create recurring",
       "result": {
-        "kind": "differs",
-        "detail": "created price type=recurring recurring=undefined",
-        "fixable": "no"
+        "kind": "works"
       }
     },
     {
@@ -457,65 +455,275 @@
     },
     {
       "service": "stripe",
-      "call": "subscriptions.create",
+      "call": "checkout hosted page completes with a test card",
       "result": {
-        "kind": "missing",
-        "route": "POST /v1/subscriptions",
-        "fixable": "no"
+        "kind": "works"
       }
     },
     {
       "service": "stripe",
-      "call": "subscriptions.list",
+      "call": "checkout.sessions.retrieve (completed, expand subscription)",
       "result": {
-        "kind": "missing",
-        "route": "GET /v1/subscriptions",
-        "fixable": "no"
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "webhook checkout.session.completed",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "checkout.sessions.create (payment mode)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "checkout hosted page: bank debit settles after completion",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "webhook checkout.session.async_payment_succeeded",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "paymentMethods.attach (pm_card_visa) + customers.update default",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "subscriptions.create",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "subscriptions.retrieve (expand latest_invoice, customer, default_payment_method)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "subscriptions.list (customer, status, price, limit, starting_after, expand data.customer)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "subscriptions.update cancel_at_period_end",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "webhook customer.subscription.updated",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "subscriptions.update cancel_at (set, then null)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "subscriptions.update pause_collection (void, then cleared)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "subscriptions.update items price change (proration_behavior none) + metadata",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "subscriptions.update billing_cycle_anchor now",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "webhook invoice.paid",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "invoices.list (subscription, status, limit)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "invoices.retrieve",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "invoicePayments.list (invoice)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "paymentIntents.retrieve (an invoice payment)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "paymentMethods.list (customer, type card)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "subscriptionSchedules.create (from_subscription)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "subscriptionSchedules.update (phases)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "subscriptionSchedules.retrieve",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "subscriptionSchedules.release",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "invoices.voidInvoice",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "webhook invoice.voided",
+      "result": {
+        "kind": "works"
       }
     },
     {
       "service": "stripe",
       "call": "billingPortal.sessions.create",
       "result": {
-        "kind": "missing",
-        "route": "POST /v1/billing_portal/sessions",
-        "fixable": "no"
+        "kind": "works"
       }
     },
     {
       "service": "stripe",
-      "call": "invoices.list",
+      "call": "accounts.retrieve",
       "result": {
-        "kind": "missing",
-        "route": "GET /v1/invoices",
-        "fixable": "no"
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "subscriptions.cancel",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "webhook customer.subscription.deleted",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "auth: made-up secret key refused on Billing routes",
+      "result": {
+        "kind": "works"
       }
     },
     {
       "service": "stripe",
       "call": "webhookEndpoints.create",
       "result": {
-        "kind": "missing",
-        "route": "POST /v1/webhook_endpoints",
-        "fixable": "no"
+        "kind": "works"
       }
     },
     {
       "service": "stripe",
       "call": "webhook delivery verifies with stripe.webhooks.constructEvent",
       "result": {
-        "kind": "differs",
-        "detail": "webhook event breaks the stripe OpenAPI shape: .created missing; .id missing; .livemode missing; .object missing; .pending_webhooks missing",
-        "fixable": "yes"
+        "kind": "works"
       }
     },
     {
       "service": "stripe",
       "call": "test helpers (test clocks drive subscription webhooks)",
       "result": {
-        "kind": "missing",
-        "route": "POST /v1/test_helpers/test_clocks",
-        "fixable": "no"
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "test clock: a trial ends and the first period is charged",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "test clock: a declined renewal makes the subscription past_due",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "webhook invoice.payment_failed",
+      "result": {
+        "kind": "works"
       }
     }
   ]

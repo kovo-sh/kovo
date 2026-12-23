@@ -6,7 +6,6 @@ import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { Store } from '../src/server/store.ts'
 import {
-  COMMON_SUBDOMAIN_PREFIXES,
   discoverSubdomainsForOrigins,
   extractCertspotterCandidates,
   extractHackerTargetCandidates,
@@ -21,7 +20,7 @@ function tempStore(prefix: string): { dir: string; store: Store } {
   return { dir, store: new Store(dir) }
 }
 
-test('crt.sh 502 retries once fast and succeeds; persistent crt.sh 502/timeout falls back to Certspotter + HackerTarget + DNS sweep', async () => {
+test('crt.sh 502 retries once fast and succeeds; persistent crt.sh 502/timeout falls back to Certspotter + HackerTarget', async () => {
   // Part A: crt.sh returns 502 once then 200 on fast retry
   let crtAttempts = 0
   const retryFetch: typeof fetch = async input => {
@@ -53,7 +52,8 @@ test('crt.sh 502 retries once fast and succeeds; persistent crt.sh 502/timeout f
   assert.equal(retryRes.warnings.length, 0)
   assert.deepEqual(retryRes.discovered.map(d => d.origin), ['https://alpha.retry-test.example'])
 
-  // Part B: crt.sh fails with persistent 502 -> Certspotter + HackerTarget + common-prefix DNS sweep still discover all live subdomains
+  // Part B: crt.sh fails with persistent 502 -> Certspotter + HackerTarget still discover every CT-observed live subdomain
+  // (`www.` / `app.` / `api.` resolve but are never guessed: no hardcoded prefix wordlist)
   let persistentCrtAttempts = 0
   const fallbackFetch: typeof fetch = async input => {
     const url = String(input)
@@ -97,11 +97,8 @@ test('crt.sh 502 retries once fast and succeeds; persistent crt.sh 502/timeout f
   const origins = fallbackRes.discovered.map(d => d.origin).sort()
   assert.deepEqual(origins, [
     'https://academy.dyad.example',
-    'https://api.dyad.example',
-    'https://app.dyad.example',
     'https://engine.dyad.example',
     'https://status.dyad.example',
-    'https://www.dyad.example',
   ])
 
   const statusEntry = fallbackRes.discovered.find(d => d.origin === 'https://status.dyad.example')!
@@ -111,12 +108,9 @@ test('crt.sh 502 retries once fast and succeeds; persistent crt.sh 502/timeout f
   const engineEntry = fallbackRes.discovered.find(d => d.origin === 'https://engine.dyad.example')!
   assert.equal(engineEntry.thirdParty, false)
   assert.ok(engineEntry.sources?.includes('hackertarget'))
-
-  const appEntry = fallbackRes.discovered.find(d => d.origin === 'https://app.dyad.example')!
-  assert.ok(appEntry.sources?.includes('dns_sweep'))
 })
 
-test('when EVERY external CT API times out or is rate-limited, wildcard-safe DNS sweep still finds real live subdomains', async () => {
+test('when EVERY external CT API times out or is rate-limited, discovery surfaces the warning and never guesses prefixes', async () => {
   const allFailFetch: typeof fetch = async input => {
     const url = String(input)
     if (url.includes('crt.sh')) throw new DOMException('The operation was aborted due to timeout', 'TimeoutError')
@@ -124,43 +118,27 @@ test('when EVERY external CT API times out or is rate-limited, wildcard-safe DNS
     if (url.includes('hackertarget')) return new Response('API count exceeded - Increase Quota with Membership', { status: 200 })
     return new Response('', { status: 500 })
   }
-
-  const liveHosts = new Set([
-    'www.outage.example',
-    'api.outage.example',
-    'app.outage.example',
-    'docs.outage.example',
-    'mcp.outage.example',
-    'cloud.outage.example',
-  ])
+  const resolved: string[] = []
   const dns: SubdomainDnsResolver = async host => {
-    if (liveHosts.has(host)) {
-      return {
-        cnames: host === 'docs.outage.example' ? ['hosting.gitbook.io'] : [],
-        addresses: ['93.184.216.34'],
-      }
-    }
-    return { cnames: [], addresses: [] }
+    resolved.push(host)
+    return { cnames: [], addresses: host === 'outage.example' ? [] : ['93.184.216.34'] }
   }
 
   const res = await discoverSubdomainsForOrigins(['https://outage.example'], {
     fetchImpl: allFailFetch,
     dnsResolver: dns,
     retryDelayMs: 0,
+    wildcardProbeLabel: 'kovo-nx-outage',
   })
   assert.equal(res.warnings.length, 1)
   assert.ok(res.warnings[0]!.includes('crt.sh'))
   assert.ok(res.warnings[0]!.includes('certspotter'))
   assert.ok(res.warnings[0]!.includes('hackertarget'))
-  assert.deepEqual(
-    res.discovered.map(d => d.origin).sort(),
-    [...liveHosts].map(h => `https://${h}`).sort(),
-  )
-  assert.equal(res.discovered.find(d => d.origin === 'https://docs.outage.example')?.thirdParty, true)
-  assert.equal(res.discovered.find(d => d.origin === 'https://mcp.outage.example')?.thirdParty, false)
+  assert.deepEqual(res.discovered, [])
+  assert.deepEqual(resolved, ['kovo-nx-outage.outage.example'], 'only the RFC 4592 wildcard probe resolves; no guessed hosts')
 })
 
-test('wildcard DNS detection: when random label resolves, common-prefix sweep is skipped cleanly so 0 fake subdomains are returned', async () => {
+test('wildcard DNS detection: when random label resolves, only the probe is resolved so 0 fake subdomains are returned', async () => {
   const probedHosts: string[] = []
   const emptyFetch: typeof fetch = async input => {
     const url = String(input)
@@ -186,7 +164,7 @@ test('wildcard DNS detection: when random label resolves, common-prefix sweep is
   assert.deepEqual(res.discovered, [], 'wildcard domain with empty passive CT must return 0 fake subdomains')
   assert.deepEqual(probedHosts, ['kovo-nx-testprobe.wild.example'], 'only the random wildcard probe should be queried')
 
-  // Verify legitimate CT-observed hosts are still returned on wildcard DNS domains, without sweeping 60 prefixes
+  // Verify legitimate CT-observed hosts are still returned (flagged wildcard-only) on a wildcard seed apex
   probedHosts.length = 0
   const ctOnlyFetch: typeof fetch = async input => {
     const url = String(input)
@@ -205,7 +183,8 @@ test('wildcard DNS detection: when random label resolves, common-prefix sweep is
     wildcardProbeLabel: 'kovo-nx-testprobe',
   })
   assert.deepEqual(resWithCt.discovered.map(d => d.origin), ['https://real-app.wild.example'])
-  assert.equal(probedHosts.includes('admin.wild.example'), false, 'common prefixes must not be swept on wildcard DNS')
+  assert.equal(resWithCt.discovered[0]?.wildcardOnly, true)
+  assert.equal(probedHosts.includes('admin.wild.example'), false, 'no guessed prefixes are ever resolved')
 })
 
 test('union/dedupe across all sources, HackerTarget rate-limit filtering, third-party CNAME classification, and raised 80-candidate default', async () => {
@@ -241,10 +220,6 @@ test('union/dedupe across all sources, HackerTarget rate-limit filtering, third-
   )
   assert.deepEqual(htErrorPrefixed.hosts, ['api.union.example'])
   assert.equal(htErrorPrefixed.rateLimitedOrError, null)
-
-  // Verify default maxCandidates >= 80 and common prefix list has ~60 unique entries
-  assert.ok(COMMON_SUBDOMAIN_PREFIXES.length >= 55)
-  assert.equal(new Set(COMMON_SUBDOMAIN_PREFIXES).size, COMMON_SUBDOMAIN_PREFIXES.length)
 
   // Distinct shapes exercise discovery volume independently of sprawl grouping.
   const serviceHosts = new Set(Array.from({ length: 65 }, (_, i) => {
@@ -316,7 +291,7 @@ test('union/dedupe across all sources, HackerTarget rate-limit filtering, third-
   assert.ok(res.discovered.some(d => d.origin === 'https://crt-only.union.example'))
   assert.ok(res.discovered.some(d => d.origin === 'https://cs-only.union.example'))
   assert.ok(res.discovered.some(d => d.origin === 'https://ht-only.union.example'))
-  assert.ok(res.discovered.some(d => d.origin === 'https://api.union.example'))
+  assert.equal(res.discovered.some(d => d.origin === 'https://api.union.example'), false, 'live but never CT-observed: not guessed')
 })
 
 test('runDiscoverySubdomainsForRun persists discovered subdomains into project_assets and run.candidates before scope review, and skips local-lab/prepared/non-public seeds', async () => {
@@ -376,12 +351,10 @@ test('runDiscoverySubdomainsForRun persists discovered subdomains into project_a
     assert.deepEqual([...res.addedOrigins].sort(), [
       'https://academy.dyad.example',
       'https://api.dyad.example',
-      'https://app.dyad.example',
       'https://docs.dyad.example',
-      'https://www.dyad.example',
     ])
     assert.deepEqual(res.thirdPartyOrigins, ['https://docs.dyad.example'])
-    assert.equal(res.totalCandidates, 6) // seed + 5 discovered
+    assert.equal(res.totalCandidates, 4) // seed + 3 CT-observed (live `www.`/`app.` are never guessed)
 
     // Verify run is in scope review with ALL discovered subdomains visible immediately
     const reviewRun = store.run(pubRun.id)
@@ -391,10 +364,8 @@ test('runDiscoverySubdomainsForRun persists discovered subdomains into project_a
     assert.deepEqual(reviewRun.candidates.map(c => c.origin).sort(), [
       'https://academy.dyad.example',
       'https://api.dyad.example',
-      'https://app.dyad.example',
       'https://docs.dyad.example',
       'https://dyad.example',
-      'https://www.dyad.example',
     ])
     const docsCand = reviewRun.candidates.find(c => c.origin === 'https://docs.dyad.example')!
     assert.equal(docsCand.thirdParty, true)
@@ -403,7 +374,7 @@ test('runDiscoverySubdomainsForRun persists discovered subdomains into project_a
 
     // Persisted into project_assets too
     const assets = store.projectDetail(pubProj.id).assets
-    assert.equal(assets.length, 6)
+    assert.equal(assets.length, 4)
     assert.ok(assets.some(a => a.origin === 'https://academy.dyad.example'))
 
     // Idempotent re-run adds 0 duplicates
@@ -413,7 +384,7 @@ test('runDiscoverySubdomainsForRun persists discovered subdomains into project_a
       retryDelayMs: 0,
     })
     assert.deepEqual(secondRes.addedOrigins, [])
-    assert.equal(store.run(pubRun.id).candidates.length, 6)
+    assert.equal(store.run(pubRun.id).candidates.length, 4)
 
     // 2. Prepared run on public project -> skipped with zero network calls
     let skippedNetworkCalls = 0

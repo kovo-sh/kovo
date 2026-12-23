@@ -205,7 +205,8 @@
         "url": "http://probe:8080/stripe",
         "events": ["customer.created"],
         "secret": "whsec_kovoprobe"
-      }
+      },
+      { "url": "http://probe:8080/stripe-billing", "events": ["*"], "secret": "whsec_kovoprobebilling" }
     ]
   },
   "mongoatlas": {

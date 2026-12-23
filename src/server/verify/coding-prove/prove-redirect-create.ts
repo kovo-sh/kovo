@@ -23,6 +23,8 @@
  * A `202 Accepted` owner write ({@link deferredCreateProven}) is the deferred-commit variant: RFC 9110 §15.3.3 says
  * processing has not completed, so it binds only on the same proving readback (no flash hop to skip: it never
  * redirects). `createdLocationDocument` is the ONE `adoptRecordedValue` view of a created-object `Location` (`201` or PRG).
+ * When a PRG setup's only echo is that flash-prone first read, {@link prgFlashDrainOf} plans the host's ONE bare owner
+ * re-read of its URL (`prove-prg-flash-drain.ts`): stored state echoes again and binds; a drained flash never does.
  */
 import { HEADER_VALUE_CEILING_CHARS } from '../../boundary/transport/broker-response-custody.ts'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
@@ -223,7 +225,18 @@ export function redirectCreatedSetupOf<E extends RecordedProveExchange>(
   exchanges: readonly E[],
   mint: SeedMint,
 ): E | undefined {
-  const setups = exchanges.filter(
+  const lineages = credentialLineagesOf(exchanges)
+  return prgSetupsOf(exchanges, mint).findLast(
+    setup => provingReadbackOf(exchanges, setup, mint, lineages) !== undefined,
+  )
+}
+
+/** The tenant-owner PRG (302 / 303) non-read setups carrying `mint` whose `Location` custody holds, in `seq` order. */
+function prgSetupsOf<E extends RecordedProveExchange>(
+  exchanges: readonly E[],
+  mint: SeedMint,
+): E[] {
+  return exchanges.filter(
     e =>
       exchangeIsPostRedirectGet(e) &&
       isTenantAttributedActor(e) &&
@@ -232,9 +245,63 @@ export function redirectCreatedSetupOf<E extends RecordedProveExchange>(
       !decodedRequestOf(e).isReadOperation &&
       !locationCustodyBroken(e),
   )
-  const lineages = credentialLineagesOf(exchanges)
-  return setups.findLast(setup => provingReadbackOf(exchanges, setup, mint, lineages) !== undefined)
 }
+
+/** The ONE bare owner `GET` the host replays to drain a one-shot flash (the persona's own jar, no body, no headers). */
+export interface PrgFlashDrain {
+  readonly persona: string
+  readonly url: string
+}
+
+/**
+ * The bare owner `GET` that settles whether a PRG setup's only canary echo is stored state or one-shot flash, else
+ * `undefined`. It exists only when no PRG setup carrying a seed already binds ({@link redirectCreatedSetupOf}) and
+ * the latest such setup's echo is exactly the first exchange on its credential lineage (the one hop `firstProof = 1`
+ * refuses): a 2xx `GET` outside the probe tag whose own request never carries the canary, with no other persona or
+ * lineage ever sending the canary. The replay re-reads that exact URL as the setup's persona, so it lands on the same
+ * lineage after the echo: persisted state echoes again and binds via {@link provingReadbackOf}; a drained flash does
+ * not and stays unbound (fail closed). Bounded structurally to ONE replay: a recorded same-lineage re-read of that URL
+ * after the echo has already decided the question, so none is planned.
+ */
+export function prgFlashDrainOf(
+  exchanges: readonly RecordedProveExchange[],
+  mints: readonly SeedMint[],
+): PrgFlashDrain | undefined {
+  const lineages = credentialLineagesOf(exchanges)
+  const plans = mints.map(mint => ({ mint, setups: prgSetupsOf(exchanges, mint) }))
+  if (plans.some(p => p.setups.some(s => provingReadbackOf(exchanges, s, p.mint, lineages))))
+    return undefined
+  for (const { mint, setups } of plans) {
+    const setup = setups.at(-1)
+    const drain = setup && flashDrainOf(exchanges, setup, mint, lineages)
+    if (drain) return drain
+  }
+  return undefined
+}
+
+function flashDrainOf(
+  exchanges: readonly RecordedProveExchange[],
+  setup: RecordedProveExchange,
+  mint: SeedMint,
+  lineages: CredentialLineages,
+): PrgFlashDrain | undefined {
+  const later = exchanges
+    .filter(e => e.seq > setup.seq && sameCredential(lineages, e, setup))
+    .sort((a, b) => a.seq - b.seq)
+  const echo = later[0]
+  if (echo === undefined || echo.method.toUpperCase() !== 'GET') return undefined
+  if (!echoesMint(echo, mint) || requestCarries(echo, mint)) return undefined
+  if (later.slice(1).some(e => sameTarget(e, echo))) return undefined
+  if (exchanges.some(e => requestCarries(e, mint) && !sameCredential(lineages, e, setup)))
+    return undefined
+  return { persona: setup.actorPersona, url: `${echo.origin}${echo.pathAndQuery}` }
+}
+
+/** A read of exactly `echo`'s origin + request target (path and query). */
+const sameTarget = (e: RecordedProveExchange, echo: RecordedProveExchange): boolean =>
+  decodedRequestOf(e).isReadOperation &&
+  e.origin === echo.origin &&
+  e.pathAndQuery === echo.pathAndQuery
 
 /**
  * A tenant owner's `202 Accepted` write carrying `mint` binds only when a later same-credential owner readback serves
@@ -394,6 +461,14 @@ function echoGapOf<E extends RecordedProveExchange>(
     }
   if (requestCarries(echo, mint))
     return { echo, gap: 'its own request carries the canary (a reflection, not stored state)' }
+  const reread = later.find(e => e.seq > echo.seq && sameTarget(e, echo))
+  if (later.indexOf(echo) === 0 && reread !== undefined)
+    return {
+      echo,
+      gap:
+        `the owner re-read of the same URL ${stepOf(exchanges, reread)} no longer serves it (one-shot flash of the ` +
+        'submitted form, not stored state: the create did not persist) — fix the setup request until it persists',
+    }
   if (later.indexOf(echo) === 0)
     return {
       echo,

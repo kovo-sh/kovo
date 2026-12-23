@@ -1,8 +1,8 @@
 /**
  * P24-BS2b (Rung 1, hermetic, `$0`): once swarm live traffic reveals a mount prefix (`/app-ctx/api/v1/...` sightings or
  * an attested persona auth pathname) and the run holds no declared or served spec, the route ledger probes the
- * mounted spec locations ONCE per newly observed ancestor prefix through the run broker, follows a Swagger-UI landing
- * page one hop to the same-origin spec it names, and folds the document into `openapi-routes.jsonl` through the ONE
+ * mounted spec locations ONCE per newly observed ancestor prefix through the run broker, follows a response's RFC 8288
+ * `Link: rel="service-desc"` one hop to the same-origin spec it names, and folds the document into `openapi-routes.jsonl` through the ONE
  * declared-spec codec. Root locations stay Phase-0's; a run with a spec already folded never probes.
  */
 import assert from 'node:assert/strict'
@@ -30,8 +30,11 @@ const SPEC = JSON.stringify({
   paths: { '/items/{id}': { get: {} }, '/items': { post: {} } },
 })
 
-/** A loopback broker: every path 404 except the served documents; records each sent pathname. */
-function broker(served: Readonly<Record<string, string>>) {
+/** A loopback broker: every path 404 except the served documents (with their `Link`); records each sent pathname. */
+function broker(
+  served: Readonly<Record<string, string>>,
+  links: Readonly<Record<string, string>> = {},
+) {
   const sent: string[] = []
   const send: MountSpecProbePort['send'] = async (_persona, req) => {
     const path = new URL(req.url).pathname
@@ -40,12 +43,23 @@ function broker(served: Readonly<Record<string, string>>) {
     const notFound: Record<string, string> = {}
     return body === undefined
       ? { status: 404, headers: notFound, body: 'not found' }
-      : { status: 200, headers: { 'content-length': String(Buffer.byteLength(body)) }, body }
+      : {
+          status: 200,
+          headers: {
+            'content-length': String(Buffer.byteLength(body)),
+            ...(links[path] === undefined ? {} : { Link: links[path] }),
+          },
+          body,
+        }
   }
   return { sent, send }
 }
 
-function harness(authPaths: readonly string[], served: Readonly<Record<string, string>>) {
+function harness(
+  authPaths: readonly string[],
+  served: Readonly<Record<string, string>>,
+  links: Readonly<Record<string, string>> = {},
+) {
   const counters = new Map<string, number>()
   const ledger = new SwarmRouteLedger({
     target: TARGET,
@@ -53,7 +67,7 @@ function harness(authPaths: readonly string[], served: Readonly<Record<string, s
     personas: [{ id: 'alice', authenticated: true, tenant: 't1', role: null }],
     onAnomaly: () => {},
   })
-  const b = broker(served)
+  const b = broker(served, links)
   const port = mountSpecProbePortOf(
     { broker: { send: b.send, factLogCount: () => 0 }, personas: [], authPaths },
     new AbortController().signal,
@@ -78,12 +92,12 @@ const rowsOf = (plane: string): { method: string; pathTemplate: string; sourceFi
     .map(l => JSON.parse(l))
 
 describe('probeMountSpecs (live-observed mount-prefix spec probing)', () => {
-  it('follows a mounted Swagger-UI page one hop to its spec, once per new prefix, never the root', async t => {
-    const h = harness([], {
-      '/app-ctx/swagger-ui/swagger-initializer.js':
-        'window.ui = SwaggerUIBundle({ url: "/app-ctx/contract/spec.json", dom_id: "#swagger-ui" })',
-      '/app-ctx/contract/spec.json': SPEC,
-    })
+  it('follows a mounted service-desc Link one hop to its spec, once per new prefix, never the root', async t => {
+    const h = harness(
+      [],
+      { '/app-ctx/api-docs': '<html>docs</html>', '/app-ctx/contract/spec.json': SPEC },
+      { '/app-ctx/api-docs': '<contract/spec.json>; rel="service-desc"' },
+    )
     t.after(() => rmSync(h.plane, { recursive: true, force: true }))
     h.ledger.foldProveSightings('root', 'prove-r1', [
       hop('/app-ctx/api/v1/items/1'),

@@ -11,7 +11,6 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 
-import { applyMatrixEnv } from './helpers/quirk-kit/matrix-runner.ts'
 import { createSeamPool, type SeamPool } from './helpers/quirk-kit/seam-pool.ts'
 import type { QuirkHandler, QuirkRequest } from './helpers/quirk-kit/types.ts'
 import { loadExpandedRecallSeeds } from './helpers/tp-scenarios/recall-fuzzer-seeds.ts'
@@ -40,7 +39,6 @@ const PINS: readonly { seed: string; stacks: readonly string[] }[] = [
 describe('short_int_and_query_pk over untyped-JSON form creates keeps recall (loopback, untouched kernel)', () => {
   let pool: SeamPool
   before(async () => {
-    applyMatrixEnv()
     pool = await createSeamPool()
   })
   after(async () => {

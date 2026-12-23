@@ -12,6 +12,8 @@ import type {
   VerificationTier,
 } from './domain.ts'
 import { ORIGIN_WIDE_CWE_KEYS } from './finding-keys.ts'
+import { classifyLeadExportTier, type LeadExportTier } from './lead.ts'
+import { assertNever } from './shared/run-status.ts'
 import {
   HEADER_HYGIENE_CHECK_IDS,
   HEADER_POSTURE_CATEGORY,
@@ -335,6 +337,18 @@ export interface RunLead {
   trace: { exchangeId: string }[]
   state: 'open' | 'dismissed'
   createdAt: number | null
+  /** Exported tier (`classifyLeadExportTier`): Tier 2 only for a sealed, admitted, witnessed rejected attempt. */
+  tier: LeadExportTier
+  /** Persisted `kernel_input_snapshots` id of the rejected attempt (`null`: no sealed attempt). */
+  kisSnapshotId: string | null
+  /** Stored lead admit class (`null` for finding-backed leads). */
+  admitClass: string | null
+}
+
+/** Open / dismissed leads split by exported tier (Tier 1.5 Judged assessments are listed apart, never here). */
+export interface LeadsByTier {
+  readonly tier2RuntimeEvidenced: RunLead[]
+  readonly tier3Unverified: RunLead[]
 }
 
 /** Minimal finding shape the lead fallback reads (a `RunDetail` finding row satisfies it). */
@@ -373,7 +387,10 @@ function traceOf(v: unknown): RunLead['trace'] {
   return out
 }
 
-/** Normalizes one persisted (Wave 1) lead record; malformed entries are dropped, never guessed. */
+/**
+ * Normalizes one persisted (Wave 1) lead record; malformed entries are dropped, never guessed. The tier is re-derived
+ * by `classifyLeadExportTier` and never exceeds a tier the record itself declares (fail closed to Tier 3).
+ */
 function normalizePersistedLead(raw: unknown): RunLead | null {
   if (!isRecord(raw)) return null
   const id = text(raw.id)
@@ -381,18 +398,32 @@ function normalizePersistedLead(raw: unknown): RunLead | null {
   if (!id || !title) return null
   const createdAt =
     typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) ? raw.createdAt : null
+  const rejectCode = text(raw.rejectCode) ?? text(raw.reasonCode)
+  const trace = traceOf(raw.trace ?? raw.exchangeIds)
+  const kisSnapshotId = text(raw.kisSnapshotId)
+  const admitClass = text(raw.admitClass)
+  const derived = classifyLeadExportTier({
+    kisSnapshotId,
+    admitClass,
+    rejectCode,
+    exchangeIds: trace.map(t => t.exchangeId),
+  })
+  const declaredTier3 = raw.tier !== undefined && raw.tier !== 'tier_2_runtime_evidenced'
   return {
     id,
     findingId: text(raw.findingId),
     title,
     origin: text(raw.origin) ?? '',
-    rejectCode: text(raw.rejectCode) ?? text(raw.reasonCode),
+    rejectCode,
     missingFact: text(raw.missingFact),
     witnessKind: text(raw.witnessKind),
     gap: text(raw.gap) ?? text(raw.reason),
-    trace: traceOf(raw.trace ?? raw.exchangeIds),
+    trace,
     state: raw.state === 'dismissed' || raw.status === 'dismissed' ? 'dismissed' : 'open',
     createdAt,
+    tier: declaredTier3 ? 'tier_3_unverified' : derived,
+    kisSnapshotId,
+    admitClass,
   }
 }
 
@@ -411,6 +442,9 @@ function leadFromFinding(f: LeadFindingInput, dismissed: boolean): RunLead {
     trace: traceOf(f.exchangeIds),
     state: dismissed ? 'dismissed' : 'open',
     createdAt: typeof extra.createdAt === 'number' ? extra.createdAt : null,
+    tier: 'tier_3_unverified',
+    kisSnapshotId: null,
+    admitClass: null,
   }
 }
 
@@ -437,6 +471,24 @@ export function projectRunLeads(input: {
       Number(a.state === 'dismissed') - Number(b.state === 'dismissed') ||
       a.title.localeCompare(b.title),
   )
+}
+
+/** Split leads by exported tier, preserving order within each tier. */
+export function groupLeadsByTier(leads: readonly RunLead[]): LeadsByTier {
+  const out: LeadsByTier = { tier2RuntimeEvidenced: [], tier3Unverified: [] }
+  for (const lead of leads) {
+    switch (lead.tier) {
+      case 'tier_2_runtime_evidenced':
+        out.tier2RuntimeEvidenced.push(lead)
+        break
+      case 'tier_3_unverified':
+        out.tier3Unverified.push(lead)
+        break
+      default:
+        assertNever(lead.tier, 'LeadExportTier')
+    }
+  }
+  return out
 }
 
 /** Open (non-dismissed) lead count. */

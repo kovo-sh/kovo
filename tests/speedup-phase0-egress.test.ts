@@ -103,14 +103,18 @@ interface CountingDeps {
   counts: { fetch: number; dns: number }
 }
 
-/** Hermetic passive sources: every CT source answers cleanly (empty), DNS sweep finds `api`/`admin`. */
+/** Hermetic passive sources: crt.sh reports live `api`/`admin`, the other CT sources answer cleanly (empty). */
 function countingDeps(apex: string): CountingDeps {
   const counts = { fetch: 0, dns: 0 }
   const live = new Set([`api.${apex}`, `admin.${apex}`])
   const fetchImpl = (async (input: string | URL | Request) => {
     counts.fetch += 1
     const url = String(input instanceof Request ? input.url : input)
-    const body = url.includes('hackertarget') ? '' : '[]'
+    const body = url.includes('hackertarget')
+      ? ''
+      : url.includes('crt.sh')
+        ? JSON.stringify([{ name_value: [...live].join('\n') }])
+        : '[]'
     return new Response(body, { status: 200, headers: { 'content-type': url.includes('hackertarget') ? 'text/plain' : 'application/json' } })
   }) as typeof fetch
   const dnsResolver: SubdomainDnsResolver = async host => {

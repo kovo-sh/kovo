@@ -6,7 +6,12 @@ import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { defaultWorkerConcurrency, defaultWorkerMaxTurns, type CapabilityTier } from '../src/domain.ts'
-import { formatUnverifiedLeadsJson, selectStoredLeads, selectUnverifiedLeads } from '../src/server/app/export/leads-export.ts'
+import {
+  buildRunUnverifiedLeadsDocument,
+  formatUnverifiedLeadsJson,
+  selectStoredLeads,
+  selectUnverifiedLeads,
+} from '../src/server/app/export/leads-export.ts'
 import { getAppRuntime } from '../src/server/app-runtime.ts'
 import { autoCertifyAdvisoriesForRun, runAdvisoryCli } from '../src/server/app/cli/advisory-cli.ts'
 import { runSeedCli } from '../src/server/app/cli/seed-cli.ts'
@@ -526,19 +531,21 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     if (verdict.abnormalNotice !== null) console.error(`[kovo] ${verdict.abnormalNotice}`)
     const sarifReportable = sarifReportableFindings(sarif.log)
     const unverifiedLeads = selectUnverifiedLeads(findingsView.unverified)
-    // C19: kernel-rejected verification leads (finding-free store) + Tier 1.5 Judged assessments, scoped like SARIF.
+    // C19 kernel-rejected stored leads + Tier 1.5 Judged assessments, scoped like SARIF, join the same file (as the
+    // Markdown report) and feed the `summary.json` tier counts.
     const inScope = (origin: string) => !approvedOrigins || approvedOrigins.includes(origin)
     const storedLeads = selectStoredLeads(storage.listVerificationLeadsForRun(runId)).filter(l => inScope(l.origin))
     const judgedAssessments = storage.listPolicyCorroboratedAssessmentsForRun(runId).filter(a => inScope(a.origin))
+    const leadsDoc = buildRunUnverifiedLeadsDocument(
+      { listVerificationLeadsForRun: () => storedLeads, listPolicyCorroboratedAssessmentsForRun: () => judgedAssessments },
+      runId,
+      unverifiedLeads,
+    )
     // Leads live in their own file, never in the SARIF failing results or the confirmed counts.
     const leadsPath = join(opts.outputDir, 'leads.json')
     // Same fail-closed export policy (KOVO_ZDR_MODE + persona / model-key keyring) as the Markdown report and SARIF.
     const leadsPolicy = loadExportRedactionPolicy(storage, finalRun, { zdr: undefined, extraSecrets: [], context: 'leads.json export' })
-    writeFileSync(
-      leadsPath,
-      formatUnverifiedLeadsJson(runId, unverifiedLeads, storedLeads, leadsPolicy, judgedAssessments),
-      { mode: 0o600 },
-    )
+    writeFileSync(leadsPath, formatUnverifiedLeadsJson(leadsDoc, leadsPolicy), { mode: 0o600 })
     const tierSummary = buildCliTierSummary({
       sarifReportable,
       unverifiedLeadsCount: unverifiedLeads.length,

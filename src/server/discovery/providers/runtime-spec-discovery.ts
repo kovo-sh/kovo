@@ -4,8 +4,9 @@
  * target, or a stack that builds its OpenAPI / Swagger document at runtime instead of shipping it in the repo). The gate
  * is per origin: static rows attached to another origin (a foreign IdP reference, a sibling target) never suppress it.
  * Fetch the conventional spec locations on each such origin, at the root and under every observed live mount prefix
- * (`buildMountedSpecProbePlan`), through the broker, follow Swagger-UI / API-doc landing pages one hop to the
- * same-origin spec they name (`extractSwaggerSpecLinks`), and feed each body through the ONE declared-spec
+ * (`buildMountedSpecProbePlan`) plus the root RFC 9727 `/.well-known/api-catalog`, through the broker, follow the
+ * same-origin RFC 8288 `Link: rel="service-desc"` (RFC 8631) and RFC 9264 catalog linkset targets each response names
+ * (`walkMountedSpecPlan`), and feed each body through the ONE declared-spec
  * codec (`extractDeclaredRouteIR` via `extractRuntimeSpecRoutesDelta`). Non-spec bodies (HTML shells, 404s, arbitrary
  * JSON) fail the structural document test and inject zero rows. The raw `static_coverage` fact (`none` when neither a
  * static nor a runtime declared surface exists) is emitted as `discovery.static_coverage` telemetry: advisory only.
@@ -22,6 +23,12 @@ import {
   type AdmissionReasonCode,
 } from '../../boundary/transport/request-admission-types.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { headerCI } from '../../core/http/header-read.ts'
+import {
+  API_CATALOG_WELL_KNOWN_PATH,
+  apiCatalogTargets,
+  serviceDescTargets,
+} from '../../core/http/link-relations.ts'
 import { DECLARED_SPEC_MAX_FILE_BYTES } from '../../core/budgets/run-safety-budgets-repo-topology.ts'
 import {
   expandMountPrefixAncestors,
@@ -60,29 +67,16 @@ const RUNTIME_DECLARED_SPEC_PATH_TABLE: Readonly<Record<string, true>> = {
 /** Probe order is the table's insertion order (string, non-index keys keep declaration order). */
 const RUNTIME_DECLARED_SPEC_PATHS: readonly string[] = Object.keys(RUNTIME_DECLARED_SPEC_PATH_TABLE)
 
-/**
- * Conventional Swagger-UI / API-doc landing locations (framework-default discovery resources, not app routes). Their
- * bodies name the served spec (`url`, `urls[].url`, `configUrl`, `spec-url`), followed up to
- * `MAX_SPEC_DISCOVERY_HOP_DEPTH` hops.
- */
-const RUNTIME_SPEC_DISCOVERY_CONFIG_PATHS: readonly string[] = [
-  '/v3/api-docs/swagger-config',
-  '/api-docs/swagger-config',
-  '/swagger-config',
-  '/swagger-ui/swagger-initializer.js',
-  '/swagger-ui/index.html',
-  '/swagger-ui.html',
-  '/swagger-ui/',
-  '/docs',
-]
-
 /** Self-named spec documents under a mount prefix (`/app-ctx/app-ctx.json`): URL-segment arithmetic, no app names. */
 const SELF_NAMED_SPEC_EXTS: readonly string[] = ['.json', '.yaml']
 
-/** The per-origin probe plan: spec documents first, then discovery-config locations whose links are followed. */
+/**
+ * The per-origin probe plan: spec documents first, then RFC 9727 API catalogs (root-only per RFC 8615) whose RFC 9264
+ * linkset bodies name further locations. Every fetched body's RFC 8288 `Link: rel="service-desc"` targets are followed.
+ */
 export interface MountedSpecProbePlan {
   readonly directPaths: readonly string[]
-  readonly discoveryConfigPaths: readonly string[]
+  readonly linksetPaths: readonly string[]
 }
 
 /** `prefix + path`, or `null` when the prefix's last segment repeats the path's first (`/x/api` + `/api/...`). */
@@ -96,11 +90,10 @@ function mountedPath(prefix: string, path: string): string | null {
 /**
  * The spec probe plan for observed mount prefixes: every ancestor of each prefix (shallowest first), then the origin
  * root. Per prefix `P`: each conventional spec location under `P`, the self-named `P/<leaf>.json|yaml` (`<leaf>` = the
- * last segment of `P`), and each discovery-config location under `P`. Deduplicated in plan order.
+ * last segment of `P`). Deduplicated in plan order. The RFC 9727 well-known API catalog is a root location only.
  */
 export function buildMountedSpecProbePlan(prefixes: readonly string[]): MountedSpecProbePlan {
   const direct = new Set<string>()
-  const config = new Set<string>()
   for (const prefix of [...expandMountPrefixAncestors(prefixes), '']) {
     for (const path of RUNTIME_DECLARED_SPEC_PATHS) {
       const mounted = mountedPath(prefix, path)
@@ -110,102 +103,22 @@ export function buildMountedSpecProbePlan(prefixes: readonly string[]): MountedS
       const leaf = prefix.slice(prefix.lastIndexOf('/') + 1)
       for (const ext of SELF_NAMED_SPEC_EXTS) direct.add(`${prefix}/${leaf}${ext}`)
     }
-    for (const path of RUNTIME_SPEC_DISCOVERY_CONFIG_PATHS) {
-      const mounted = mountedPath(prefix, path)
-      if (mounted !== null) config.add(mounted)
-    }
   }
-  return { directPaths: [...direct], discoveryConfigPaths: [...config] }
+  return { directPaths: [...direct], linksetPaths: [API_CATALOG_WELL_KNOWN_PATH] }
 }
 
 /**
- * True when `pathTemplate` is exactly one of the conventional root spec locations (`RUNTIME_DECLARED_SPEC_PATH_TABLE`).
- * Exact match only: a suffix or self-named test over arbitrary literal prefixes would also drop never-probed
- * application routes (`/api/docs`, `/reports/reports.json`). Mounted and discovery-config probe exchanges that reach
- * the wire templates stay ordinary GETs; the floor's anonymous soft-404 body differential rejects them before the kernel.
+ * True when `pathTemplate` is exactly one of the conventional root spec locations (`RUNTIME_DECLARED_SPEC_PATH_TABLE`)
+ * or the root RFC 9727 API catalog. Exact match only: a suffix or self-named test over arbitrary literal prefixes would
+ * also drop never-probed application routes (`/api/docs`, `/reports/reports.json`). Mounted and link-followed probe
+ * exchanges that reach the wire templates stay ordinary GETs; the floor's anonymous soft-404 body differential rejects
+ * them before the kernel.
  */
 export function isRuntimeDeclaredSpecProbePath(pathTemplate: string): boolean {
-  return Object.hasOwn(RUNTIME_DECLARED_SPEC_PATH_TABLE, pathTemplate)
-}
-
-/** Swagger-UI / API-doc keys whose string value names a spec or config document (JSON keys, JS props, HTML attrs). */
-const SPEC_LINK_KEYS: readonly string[] = ['configUrl', 'url', 'spec-url', 'data-url']
-
-/** ASCII letter / digit / `_` / `$` / `-`: a key preceded by one is part of a longer identifier. */
-function isIdentifierChar(ch: string | undefined): boolean {
-  if (ch === undefined) return false
-  const c = ch.charCodeAt(0)
   return (
-    (c >= 48 && c <= 57) ||
-    (c >= 65 && c <= 90) ||
-    (c >= 97 && c <= 122) ||
-    ch === '_' ||
-    ch === '$' ||
-    ch === '-'
+    Object.hasOwn(RUNTIME_DECLARED_SPEC_PATH_TABLE, pathTemplate) ||
+    pathTemplate === API_CATALOG_WELL_KNOWN_PATH
   )
-}
-
-const isBlank = (ch: string | undefined): boolean =>
-  ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r'
-
-/** Every quoted string value assigned to `key` (`key: "v"`, `"key": "v"`, `key='v'`) in `body`, in order. */
-function quotedValuesOf(body: string, key: string): string[] {
-  const out: string[] = []
-  for (let at = body.indexOf(key); at !== -1; at = body.indexOf(key, at + key.length)) {
-    if (isIdentifierChar(body[at - 1])) continue
-    let i = at + key.length
-    if (isIdentifierChar(body[i])) continue
-    if (body[i] === '"' || body[i] === "'") i += 1
-    while (isBlank(body[i])) i += 1
-    if (body[i] !== ':' && body[i] !== '=') continue
-    i += 1
-    while (isBlank(body[i])) i += 1
-    const quote = body[i]
-    if (quote !== '"' && quote !== "'" && quote !== '`') continue
-    const end = body.indexOf(quote, i + 1)
-    if (end === -1) continue
-    out.push(body.slice(i + 1, end))
-  }
-  return out
-}
-
-/** `url`, `configUrl` and each `urls[].url` string of a parsed swagger-config JSON object. */
-function swaggerConfigJsonLinks(body: string): string[] | null {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(body)
-  } catch {
-    return null // not JSON: the caller falls back to the JS / HTML scan
-  }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null
-  const cfg = parsed as Record<string, unknown>
-  const urls = Array.isArray(cfg['urls']) ? cfg['urls'] : []
-  return [
-    cfg['url'],
-    cfg['configUrl'],
-    ...urls.map(u => (typeof u === 'object' && u ? (u as Record<string, unknown>)['url'] : null)),
-  ].filter((v): v is string => typeof v === 'string')
-}
-
-/**
- * Same-origin spec / config links a discovery-config body names, as `pathname + search` in first-seen order: a
- * swagger-config JSON object's `url` / `urls[].url` / `configUrl`, else JS / HTML `configUrl:` / `url:` /
- * `spec-url=` / `data-url=` string values. Each resolves against `origin + probePath`; a cross-origin value (an
- * external default like a public demo spec) or a non-HTTP scheme is dropped. Character-level scan, no regex.
- */
-export function extractSwaggerSpecLinks(body: string, origin: string, probePath: string): string[] {
-  const raw =
-    swaggerConfigJsonLinks(body) ?? SPEC_LINK_KEYS.flatMap(key => quotedValuesOf(body, key))
-  const base = new URL(probePath, origin)
-  const out = new Set<string>()
-  for (const value of raw) {
-    if (value.trim() === '') continue
-    if (!URL.canParse(value.trim(), base)) continue // an unparseable value names no location
-    const resolved = new URL(value.trim(), base)
-    if (resolved.origin !== origin) continue
-    out.add(`${resolved.pathname}${resolved.search}`)
-  }
-  return [...out]
 }
 
 /** Response bytes kept per spec fetch: the declared-spec document ceiling, clamped by the broker's hard body window. */
@@ -287,9 +200,12 @@ type OriginOutcome =
       readonly transportErrors: number
     }
 
-/** One spec-location fetch: a complete 2xx body, a skipped location (non-2xx / clipped / transport error), or a stop. */
+/**
+ * One spec-location fetch: a complete 2xx body with its raw RFC 8288 `Link` field value (`''` when absent), a skipped
+ * location (non-2xx / clipped / transport error), or a stop.
+ */
 export type MountedSpecFetchOutcome<Stop> =
-  | { readonly kind: 'body'; readonly text: string }
+  | { readonly kind: 'body'; readonly text: string; readonly linkHeader: string }
   | { readonly kind: 'skip' }
   | { readonly kind: 'stop'; readonly reason: Stop }
 
@@ -300,16 +216,25 @@ export type MountedSpecWalkOutcome<Hit, Stop> =
   | { readonly kind: 'stopped'; readonly reason: Stop }
 
 /**
- * Link depth followed from a discovery-config body: the Swagger-UI chain is initializer (depth 0) -> swagger-config
- * (depth 1) -> served spec (depth 2). Structural depth of that chain, not a count over items; every hop is also metered
- * by the caller's `fetch` adapter (request budget / deadline `stop`).
+ * Link depth followed from a plan location: the RFC 9727 chain is API catalog (depth 0) -> API `item` (depth 1) ->
+ * its `Link: rel="service-desc"` description (depth 2). Structural depth of that chain, not a count over items; every
+ * hop is also metered by the caller's `fetch` adapter (request budget / deadline `stop`).
  */
 const MAX_SPEC_DISCOVERY_HOP_DEPTH = 2
 
+type FetchedBody = { readonly path: string; readonly text: string; readonly linkHeader: string }
+
+/** Same-origin locations a fetched body links: its `Link` service descriptions, plus a catalog body's linkset. */
+function linkedPaths(origin: string, fetched: FetchedBody, catalog: boolean): string[] {
+  const base = new URL(fetched.path, origin)
+  const header = serviceDescTargets(fetched.linkHeader, base)
+  return catalog ? [...new Set([...header, ...apiCatalogTargets(fetched.text, base)])] : header
+}
+
 /**
  * The ONE mounted spec-probe walk (Phase-0 `probeOrigin` and the swarm's live-observed mount probe): each direct spec
- * location in plan order, then each discovery-config location (the body itself projected first) followed breadth-first
- * through every same-origin spec / config location it names (`extractSwaggerSpecLinks`), down to
+ * location in plan order, then each API catalog location, every body projected first and then followed breadth-first
+ * through the same-origin locations it links (`Link: rel="service-desc"`, a catalog's RFC 9264 linkset), down to
  * `MAX_SPEC_DISCOVERY_HOP_DEPTH`. Every location is fetched at most once (the `probed` visited set ends link cycles).
  * The first non-null projection wins; a fetch `stop` ends the walk at once. The caller's `fetch` adapter owns egress,
  * ceilings and the complete-body check (a clipped body is a `skip`, never projected or followed).
@@ -321,37 +246,36 @@ export async function walkMountedSpecPlan<Hit, Stop>(
   project: (path: string, body: string) => Hit | null,
 ): Promise<MountedSpecWalkOutcome<Hit, Stop>> {
   const probed = new Set<string>()
-  const visit = async (path: string): Promise<MountedSpecFetchOutcome<Stop>> => {
-    probed.add(path)
-    return fetch(path)
-  }
-  for (const path of plan.directPaths) {
-    const fetched = await visit(path)
+  const seeds = [
+    ...plan.directPaths.map(path => ({ path, catalog: false })),
+    ...plan.linksetPaths.map(path => ({ path, catalog: true })),
+  ]
+  for (const seed of seeds) {
+    if (probed.has(seed.path)) continue
+    probed.add(seed.path)
+    const fetched = await fetch(seed.path)
     if (fetched.kind === 'stop') return { kind: 'stopped', reason: fetched.reason }
     if (fetched.kind === 'skip') continue
-    const hit = project(path, fetched.text)
-    if (hit !== null) return { kind: 'found', hit }
-  }
-  for (const configPath of plan.discoveryConfigPaths) {
-    const fetched = await visit(configPath)
-    if (fetched.kind === 'stop') return { kind: 'stopped', reason: fetched.reason }
-    if (fetched.kind === 'skip') continue
-    const self = project(configPath, fetched.text)
+    const self = project(seed.path, fetched.text)
     if (self !== null) return { kind: 'found', hit: self }
-    let frontier: { readonly path: string; readonly text: string }[] = [
-      { path: configPath, text: fetched.text },
+    let frontier = [
+      {
+        path: seed.path,
+        links: linkedPaths(origin, { ...fetched, path: seed.path }, seed.catalog),
+      },
     ]
     for (let depth = 1; depth <= MAX_SPEC_DISCOVERY_HOP_DEPTH && frontier.length > 0; depth += 1) {
-      const next: { readonly path: string; readonly text: string }[] = []
+      const next: typeof frontier = []
       for (const parent of frontier) {
-        for (const link of extractSwaggerSpecLinks(parent.text, origin, parent.path)) {
+        for (const link of parent.links) {
           if (probed.has(link)) continue
-          const hop = await visit(link)
+          probed.add(link)
+          const hop = await fetch(link)
           if (hop.kind === 'stop') return { kind: 'stopped', reason: hop.reason }
           if (hop.kind === 'skip') continue
           const found = project(link, hop.text)
           if (found !== null) return { kind: 'found', hit: found }
-          next.push({ path: link, text: hop.text })
+          next.push({ path: link, links: linkedPaths(origin, { ...hop, path: link }, false) })
         }
       }
       frontier = next
@@ -420,7 +344,7 @@ async function probeOrigin(
         return { kind: 'skip' }
       }
       if (params.signal.aborted) return { kind: 'stop', reason: 'aborted' }
-      return { kind: 'body', text: captured.text }
+      return { kind: 'body', text: captured.text, linkHeader: headerCI(ex.respHeaders, 'link') }
     } catch (err) {
       if (params.signal.aborted) return { kind: 'stop', reason: 'aborted' }
       if (err instanceof BrokerCircuitOpen) return { kind: 'stop', reason: 'circuit_open' }

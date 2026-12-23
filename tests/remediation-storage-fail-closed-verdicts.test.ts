@@ -34,7 +34,13 @@ function shimOnPath(t: test.TestContext, root: string, name: string, script: str
   const saved = process.env.PATH
   process.env.PATH = `${bin}:${saved ?? ''}`
   t.after(() => {
-    process.env.PATH = saved
+    // Drop only this shim's entry: a test shims twice and `t.after` runs its hooks in registration (non-LIFO) order.
+    const path = (process.env.PATH ?? '')
+      .split(':')
+      .filter(p => p !== bin)
+      .join(':')
+    if (saved === undefined && path === '') delete process.env.PATH
+    else process.env.PATH = path
   })
 }
 

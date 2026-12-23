@@ -24,6 +24,7 @@ import {
 import type { Finding } from '../src/domain.ts'
 import { mintVerificationLead, type VerificationLead } from '../src/lead.ts'
 import {
+  buildUnverifiedLeadsDocument,
   formatUnverifiedLeadsJson,
   selectStoredLeads,
   selectUnverifiedLeads,
@@ -205,11 +206,8 @@ function cliProjection(storage: Store, runId: string, log: SarifLog) {
   })
   const leads = JSON.parse(
     formatUnverifiedLeadsJson(
-      runId,
-      unverifiedLeads,
-      storedLeads,
+      buildUnverifiedLeadsDocument(runId, unverifiedLeads, storedLeads, judgedAssessments),
       { zdr: false, secrets: [] },
-      judgedAssessments,
     ),
   ) as UnverifiedLeadsDocument
   return { summary, leads }

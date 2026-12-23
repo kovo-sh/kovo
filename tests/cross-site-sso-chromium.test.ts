@@ -35,6 +35,7 @@ import {
 } from '../src/server/boundary/custody/principal.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { REDEEMED_TOKEN_ADMITTED_EVENT } from '../src/server/boundary/transport/broker-redeemed-tokens.ts'
+import { responseWireRequestAttestationOf } from '../src/server/boundary/transport/broker-response-custody.ts'
 import {
   RequestBroker,
   type BrokerHttpRequest,
@@ -249,6 +250,8 @@ function hostFor(app: App) {
         headers: Object.fromEntries(res.headers.entries()),
         body: await res.text(),
         headerCustody: { locationCount, headerTruncated: false },
+        // Wire-request custody (production: `live-egress.ts`): the header names this transport added on the wire.
+        ...responseWireRequestAttestationOf(req.headers ?? {}, {}, { reqHeaders: headers }),
       }
     },
   })
@@ -572,26 +575,26 @@ function bearerHostFor(app: BearerApp, counters: string[]) {
     // Every persona rides the run broker (it registers the vault persona's session as run custody on first use).
     send: async (persona, req, signal) => {
       const url = new URL(req.url)
-      const ex = await broker.executeHttp(
-        {
-          hopCustody: 'host_choreography',
-          origin: url.origin,
-          method: req.method as BrokerHttpRequest['method'],
-          pathAndQuery: `${url.pathname}${url.search}`,
-          runId: BEARER_RUN,
-          ...(persona === PRINCIPAL_A ? { persona: PRINCIPAL_A } : {}),
-          ...(req.session !== undefined ? { session: roundSessionBrokerHandle(req.session) } : {}),
-          headers: { ...(req.headers ?? {}) },
-          ...(req.body !== undefined ? { body: req.body } : {}),
-        },
-        grant,
-        signal,
-      )
+      const callerHeaders = { ...(req.headers ?? {}) }
+      const brokerReq: BrokerHttpRequest = {
+        hopCustody: 'host_choreography',
+        origin: url.origin,
+        method: req.method as BrokerHttpRequest['method'],
+        pathAndQuery: `${url.pathname}${url.search}`,
+        runId: BEARER_RUN,
+        ...(persona === PRINCIPAL_A ? { persona: PRINCIPAL_A } : {}),
+        ...(req.session !== undefined ? { session: roundSessionBrokerHandle(req.session) } : {}),
+        headers: callerHeaders,
+        ...(req.body !== undefined ? { body: req.body } : {}),
+      }
+      const ex = await broker.executeHttp(brokerReq, grant, signal)
       return {
         status: ex.status,
         headers: ex.respHeaders,
         body: ex.body,
         headerCustody: { locationCount: ex.locationCount ?? 0, headerTruncated: false },
+        // The broker's wire-request attestation, projected exactly as production `live-egress.ts` forwards it.
+        ...responseWireRequestAttestationOf(callerHeaders, brokerReq, ex),
       }
     },
   })

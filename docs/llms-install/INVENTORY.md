@@ -178,6 +178,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - EX-32 [ref:external-services] Sealed image builds; base images pulled outside. «instead of building with open network access» «`data.baseImageRegistries`»
 - EX-33 [ref:external-services] Base image references never come from secrets. «one using a build arg whose value comes from `.kovo/.env` is refused»
 - EX-34 [ref:external-services] A registry Kovo's list misses is Kovo's fix. «`data.fixBy` is `kovo`, not `compose_file`»
+- EX-35 [ref:external-services] Point the app's Stripe webhook secret at the lab. «`"webhookSecretEnv": "STRIPE_WEBHOOK_SECRET"`» «"secret_env": "STRIPE_WEBHOOK_SECRET"»
 
 ## Lab boot
 

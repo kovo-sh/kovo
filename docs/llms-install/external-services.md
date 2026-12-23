@@ -168,6 +168,13 @@ records them. When every listed feature works through Kovo's fake, the boot reco
 the ready message says so in one line (`Stripe: using Kovo fake; ask to use your test account instead`), and
 `data.vendors` lists each vendor with the features the lab does not test.
 
+Kovo's Stripe fake runs subscriptions, invoices, subscription schedules, test clocks, Checkout and the billing portal,
+and signs its webhooks the way Stripe does. If the app verifies Stripe webhooks, set
+`"webhookSecretEnv": "STRIPE_WEBHOOK_SECRET"` (the variable the app reads) in `vendors.stripe`: Kovo writes a
+`whsec_` secret into `.kovo/.env` once. Then pass that same variable to the app and to the `emulate` service
+(`STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET}`), and in the seed's `stripe` block list the app's handler as
+`"webhooks": [{ "url": "http://app:<port>/<path>", "secret_env": "STRIPE_WEBHOOK_SECRET" }]`.
+
 Otherwise the boot answers `needs_human` with one question per vendor in `data.vendorQuestions`: Kovo's fake (and
 what it lacks), the vendor's test mode, or off, with a recommendation. Relay each question to the user as written and
 wait. Run the command of the option they pick, `kovo lab vendor <name> --use fake|test|off`, then boot again. Never

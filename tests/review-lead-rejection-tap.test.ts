@@ -74,7 +74,7 @@ test('stored lead export: no severity, superseded and dismissed leads excluded f
   assert.equal(rec.severity, null)
   assert.equal(rec.findingId, null)
   assert.equal(rec.leadId, 'l1')
-  const doc = buildUnverifiedLeadsDocument('run-1', [], stored)
+  const doc = buildUnverifiedLeadsDocument('run-1', [], stored, [])
   assert.equal(doc.confirmed, false)
   assert.equal(doc.unverifiedLeadsCount, 1)
 })

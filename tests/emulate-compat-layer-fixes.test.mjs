@@ -58,7 +58,8 @@ async function fakeEmulate(routes) {
 async function withService(service, routes, fn, fixes = null) {
   const upstream = await fakeEmulate(routes)
   const logs = []
-  const loaded = fixes ?? (await loadFixes([service], SEED)).get(service)
+  const loaded =
+    fixes ?? (await loadFixes([service], SEED, { env: {}, log: () => {} })).get(service)
   const server = createProxy({
     service,
     upstreamPort: upstream.port,
@@ -238,6 +239,12 @@ const PRICE = { id: 'price_1', object: 'price', product: 'prod_1', unit_amount: 
 const PRODUCT = { id: 'prod_1', object: 'product', name: 'Pro Plan' }
 const CUSTOMER = { id: 'cus_1', object: 'customer', email: 'a@example.com' }
 
+/** Every field of `expected` is in `actual` with the same value (the layer may add Stripe's other fields). */
+const assertSubset = (actual, expected, message) => {
+  for (const [key, value] of Object.entries(expected))
+    assert.deepEqual(actual?.[key], value, `${message ?? ''} .${key}`)
+}
+
 test('stripe-expand: expand[N] on a retrieve is taken from the query and the object inlined from Emulate', () =>
   withService(
     'stripe',
@@ -247,7 +254,12 @@ test('stripe-expand: expand[N] on a retrieve is taken from the query and the obj
         headers: STRIPE_AUTH,
       })
       assert.equal(res.status, 200)
-      assert.deepEqual(res.json, { ...PRICE, product: PRODUCT })
+      assertSubset(res.json, {
+        ...PRICE,
+        product: PRODUCT,
+        recurring: null,
+        billing_scheme: 'per_unit',
+      })
       assert.deepEqual(
         upstream.requests.map(r => [r.method, r.url, r.headers.authorization]),
         [
@@ -257,6 +269,7 @@ test('stripe-expand: expand[N] on a retrieve is taken from the query and the obj
       )
       assert.deepEqual(fixLines(logs), [
         'stripe-expand took-expand-params',
+        'stripe-object-shape filled-stripe-fields',
         'stripe-expand inlined-expanded-objects',
       ])
     },
@@ -268,7 +281,13 @@ test('stripe-expand: expand in a form POST body is removed before Emulate and ap
     {
       'POST /v1/payment_intents': [
         200,
-        { id: 'pi_1', object: 'payment_intent', customer: 'cus_1', amount: 500 },
+        {
+          id: 'pi_1',
+          object: 'payment_intent',
+          customer: 'cus_1',
+          amount: 500,
+          status: 'requires_payment_method',
+        },
       ],
       'GET /v1/customers/cus_1': [200, CUSTOMER],
     },
@@ -279,7 +298,7 @@ test('stripe-expand: expand in a form POST body is removed before Emulate and ap
         body: 'amount=500&currency=usd&customer=cus_1&expand[0]=customer',
       })
       assert.equal(res.status, 200)
-      assert.deepEqual(res.json.customer, CUSTOMER)
+      assertSubset(res.json.customer, CUSTOMER)
       assert.equal(upstream.requests[0].body, 'amount=500&currency=usd&customer=cus_1')
       assert.equal(
         upstream.requests[0].headers['content-length'],
@@ -304,7 +323,7 @@ test('stripe-expand: data.* expands every list item, nested paths continue insid
       'GET /v1/products/prod_1': [200, PRODUCT],
       'GET /v1/payment_intents/pi_1': [
         200,
-        { id: 'pi_1', object: 'payment_intent', customer: 'cus_1' },
+        { id: 'pi_1', object: 'payment_intent', customer: 'cus_1', status: 'succeeded' },
       ],
       'GET /v1/customers/cus_1': [200, CUSTOMER],
       'GET /v1/charges/ch_1': [
@@ -326,33 +345,34 @@ test('stripe-expand: data.* expands every list item, nested paths continue insid
           headers: STRIPE_AUTH,
         },
       )
-      assert.deepEqual(charge.json.payment_intent, {
-        id: 'pi_1',
-        object: 'payment_intent',
-        customer: CUSTOMER,
-      })
+      assertSubset(charge.json.payment_intent, { id: 'pi_1', object: 'payment_intent' })
+      assertSubset(charge.json.payment_intent.customer, CUSTOMER)
       assert.equal(charge.json.customer, null, 'a null field stays null, as in Stripe')
     },
   ))
 
-test('stripe-expand: an id Emulate cannot serve fails closed with 502, never a half-expanded answer', async () => {
-  await withService(
-    'stripe',
-    {
-      'GET /v1/payment_intents/pi_1': [
-        200,
-        { id: 'pi_1', object: 'payment_intent', invoice: 'in_1' },
-      ],
-    },
-    async ({ call }) => {
-      const res = await call('/v1/payment_intents/pi_1?expand[0]=invoice', { headers: STRIPE_AUTH })
-      assert.equal(res.status, 502)
-      assert.match(
-        res.json.message,
-        /stripe-expand failed: cannot expand in_1: Emulate serves no Stripe resource for in_ ids/,
-      )
-    },
-  )
+test('stripe-expand: an id nobody serves fails closed with 502, never a half-expanded answer', async () => {
+  for (const [id, why] of [
+    ['in_1', /stripe-expand failed: No such invoice: 'in_1'/],
+    [
+      'txn_1',
+      /stripe-expand failed: cannot expand txn_1: neither Emulate nor the layer serves Stripe txn_ ids/,
+    ],
+  ])
+    await withService(
+      'stripe',
+      {
+        'GET /v1/payment_intents/pi_1': [
+          200,
+          { id: 'pi_1', object: 'payment_intent', link: id, status: 'succeeded' },
+        ],
+      },
+      async ({ call }) => {
+        const res = await call('/v1/payment_intents/pi_1?expand[0]=link', { headers: STRIPE_AUTH })
+        assert.equal(res.status, 502)
+        assert.match(res.json.message, why)
+      },
+    )
   await withService('stripe', { 'GET /v1/prices/price_1': [200, PRICE] }, async ({ call }) => {
     const res = await call('/v1/prices/price_1?expand[0]=product', { headers: STRIPE_AUTH })
     assert.equal(res.status, 502)
@@ -366,7 +386,7 @@ test('stripe-expand: an id Emulate cannot serve fails closed with 502, never a h
   })
 })
 
-test('stripe-expand: requests without expand reach Emulate byte for byte and log nothing', () =>
+test('stripe-object-shape: a customer create reaches Emulate byte for byte; the answer gains Stripe customer fields', () =>
   withService(
     'stripe',
     { 'POST /v1/customers': [200, CUSTOMER] },
@@ -376,9 +396,20 @@ test('stripe-expand: requests without expand reach Emulate byte for byte and log
         headers: { ...STRIPE_AUTH, 'content-type': 'application/x-www-form-urlencoded' },
         body: 'email=a%40example.com&metadata[plan]=pro',
       })
-      assert.deepEqual(res.json, CUSTOMER)
+      assertSubset(res.json, {
+        ...CUSTOMER,
+        test_clock: null,
+        delinquent: false,
+        invoice_settings: {
+          custom_fields: null,
+          default_payment_method: null,
+          footer: null,
+          rendering_options: null,
+        },
+      })
+      assert.equal(upstream.requests.length, 1)
       assert.equal(upstream.requests[0].body, 'email=a%40example.com&metadata[plan]=pro')
-      assert.deepEqual(logs, [])
+      assert.deepEqual(fixLines(logs), ['stripe-object-shape filled-stripe-fields'])
     },
   ))
 
@@ -407,11 +438,12 @@ const SESSION_DEFAULTS = {
   shipping_options: [],
 }
 
-test('stripe-checkout-session-shape: create, retrieve and list gain the fields Stripe always returns', () =>
+test('stripe-object-shape: checkout sessions (create, retrieve, list) gain the fields Stripe always returns', () =>
   withService(
     'stripe',
     {
       'POST /v1/checkout/sessions': [200, SESSION],
+      'GET /v1/prices/price_1': [200, PRICE],
       'GET /v1/checkout/sessions/cs_1': [
         200,
         { ...SESSION, payment_method_types: ['card', 'link'] },
@@ -422,9 +454,14 @@ test('stripe-checkout-session-shape: create, retrieve and list gain the fields S
       const created = await call('/v1/checkout/sessions', {
         method: 'POST',
         headers: { ...STRIPE_AUTH, 'content-type': 'application/x-www-form-urlencoded' },
-        body: 'mode=subscription&line_items[0][price]=price_1&line_items[0][quantity]=1',
+        body: 'mode=subscription&line_items[0][price]=price_1&line_items[0][quantity]=2&allow_promotion_codes=true',
       })
-      assert.deepEqual(created.json, { ...SESSION, ...SESSION_DEFAULTS })
+      assertSubset(created.json, {
+        ...SESSION,
+        ...SESSION_DEFAULTS,
+        amount_total: 4000,
+        allow_promotion_codes: true,
+      })
       const read = await call('/v1/checkout/sessions/cs_1', { headers: STRIPE_AUTH })
       assert.deepEqual(
         read.json.payment_method_types,
@@ -432,11 +469,8 @@ test('stripe-checkout-session-shape: create, retrieve and list gain the fields S
         'a field Emulate sent is never overwritten',
       )
       const list = await call('/v1/checkout/sessions', { headers: STRIPE_AUTH })
-      assert.deepEqual(list.json.data, [{ ...SESSION, ...SESSION_DEFAULTS }])
-      assert.equal(
-        fixLines(logs).filter(l => l.startsWith('stripe-checkout-session-shape')).length,
-        3,
-      )
+      assertSubset(list.json.data[0], { ...SESSION, ...SESSION_DEFAULTS })
+      assert.equal(fixLines(logs).filter(l => l.startsWith('stripe-object-shape')).length, 3)
     },
   ))
 
@@ -450,11 +484,13 @@ test('stripe fixes chain: an expanded checkout session also gets its missing fie
         headers: { ...STRIPE_AUTH, 'content-type': 'application/x-www-form-urlencoded' },
         body: 'mode=subscription&expand[0]=customer',
       })
-      assert.deepEqual(res.json, { ...SESSION, ...SESSION_DEFAULTS, customer: CUSTOMER })
+      const { customer: _id, ...session } = SESSION
+      assertSubset(res.json, { ...session, ...SESSION_DEFAULTS })
+      assertSubset(res.json.customer, CUSTOMER)
       assert.deepEqual(fixLines(logs), [
         'stripe-expand took-expand-params',
+        'stripe-object-shape filled-stripe-fields',
         'stripe-expand inlined-expanded-objects',
-        'stripe-checkout-session-shape filled-checkout-session-fields',
       ])
     },
   ))
@@ -465,7 +501,7 @@ test('a fix sub-request reaches only Emulate, and a rewrite cannot point the req
     probe: 'none',
     appliesTo: () => true,
     onResponse: async (_res, req) => {
-      await req.emulate(target, { method: 'GET', headers: new Headers() })
+      await req.emulate(target, { method: 'GET', headers: new Headers(), body: null })
       return { kind: 'pass' }
     },
   })

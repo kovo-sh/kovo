@@ -54,6 +54,7 @@ import {
   safeReadGrantVerb,
 } from './tenancy-visibility-helpers.ts'
 import { isAnonExchange, normStr, PUBLIC_TENANTS } from './tenant-identity.ts'
+import { stableCanonicalJson } from './json-leaves.ts'
 import { freshSeat, proberIdSighting } from './tenancy-grant-seat-bounce.ts'
 import { capabilityTokens, isWireCapabilityToken } from './wire-capability-tokens.ts'
 
@@ -611,9 +612,13 @@ function nestedReadLinked(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx)
   // folded into the prober side: its own route must not link itself, so its side drops `g` alone (every other hop,
   // the same third tenant's included, stays in).
   const third = normStr(g.actorTenant) !== owner
+  // P28-K1: a route id that is only an echo of the victim's own record (`victimRecordEcho`) ties no one either.
+  const echo = victimRecordEcho(g, ctx)
   if (
     third &&
-    !unrelatedThirdTenants(g, ctx, sharedVictimMount(g, ctx)).has(normStr(g.actorTenant))
+    !unrelatedThirdTenants(g, ctx, new Set([...sharedVictimMount(g, ctx), ...echo])).has(
+      normStr(g.actorTenant),
+    )
   )
     return true
   const run = new Set(ctx.run.filter(y => y !== g))
@@ -624,7 +629,65 @@ function nestedReadLinked(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx)
   // unparsed key / non-JSON text, or a whole token of a path-shaped run inside a JSON string (`role_url`, a HAL `href`);
   // a digit in JSON prose or a timestamp never links. A cut side links everything.
   const sighted = proberIdSighting([ctx.proofSide, proberSide], exs, ctx.cv)
-  return segsOf(g.path).some(s => allDigits(s) && sighted(s))
+  return segsOf(g.path).some(s => allDigits(s) && !echo.has(s) && sighted(s))
+}
+
+/**
+ * P28-K1: the short decimal route ids of nested read `g` that only echo the victim's own record, never a prober-side
+ * identity: a whole scalar leaf of the owner tenant's proof hops (the seeded record: `"productId": 1`) that every other
+ * non-owner hop of the run (`g` aside) carries at most in a record body the owner tenant was served too: a plain
+ * `GET` / `HEAD` whose complete, uniquely-keyed JSON response is byte-identical (wire text and parsed reading) to an
+ * owner-tenant read of the same target (the probe and every earlier round's read of a victim record). A body
+ * personalized to its reader differs, so it carries. `/roles/1/permissions` beside that record is a coincidental
+ * collision. Any request plane (the probe's own path included), any response header, any other response, a blind
+ * request, a cut response / header plane or a cut owner side keeps the id linked (fail closed: an empty set).
+ */
+function victimRecordEcho(g: OracleExchangeLike, ctx: ScopeCtx): ReadonlySet<string> {
+  const owner = normStr(ctx.owner),
+    own = proberOwnOf(ctx.probe)
+  const victimHop = (y: OracleExchangeLike): boolean =>
+    owner.length > 0 && normStr(y.actorTenant) === owner && !own(y)
+  const victim = sideOf(ctx.proof.filter(victimHop), ctx.cv)
+  const ids = new Set(segsOf(g.path).filter(s => shortItemId(s) && victim.leaves.vals.has(s)))
+  if (victim.leaves.truncated || ids.size === 0) return new Set()
+  const all = [...new Set([ctx.probe, ...ctx.proof, ...ctx.run])].filter(y => y !== g)
+  /** `y`'s plain-read record key (`null`: no plain `GET` / `HEAD` with a complete unique JSON body). */
+  const recordOf = (y: OracleExchangeLike): string | null => {
+    const fy = ctx.cv.fact(y),
+      m = fy.method.toUpperCase()
+    if ((m !== 'GET' && m !== 'HEAD') || isMethodOverridden(fy)) return null
+    // The parsed reading is key-sorted (`stableCanonicalJson`): a capsule's object key order never flips the match; a
+    // reading past the depth ceiling has no key (fail closed: not owner-served).
+    const text = completeUniqueJson(y, fy, ctx.cv),
+      reading = stableCanonicalJson(y.responseJson)
+    return text === null || reading === null
+      ? null
+      : JSON.stringify([m, fy.pathAndQuery, text, reading])
+  }
+  const ownerServed = new Set(all.filter(victimHop).flatMap(o => recordOf(o) ?? []))
+  for (const y of all) {
+    if (victimHop(y)) continue
+    const fy = ctx.cv.fact(y),
+      req = ctx.cv.request(y),
+      response = ctx.cv.response(y)
+    const sent = identityHeaders(fy.requestHeaders),
+      got = identityHeaders(fy.responseHeaders)
+    if (sent === null || got === null || response === null || opaqueRequest(req)) return new Set()
+    const texts = [y.path, fy.pathAndQuery, req.kind === 'wire' ? req.text : '', ...sent, ...got]
+    const leaves: Leaves = { vals: new Set(), truncated: false }
+    const key = recordOf(y)
+    if (key === null || !ownerServed.has(key)) {
+      texts.push(response)
+      addLeaves(y.responseJson, leaves)
+      addLeaves(fy.responseJson, leaves)
+      if (leaves.truncated) return new Set()
+    }
+    const runs = identityRuns(texts),
+      lower = texts.flatMap(t => [t.toLowerCase(), percentDecode(t).toLowerCase()])
+    for (const s of ids)
+      if (leaves.vals.has(s) || runs.has(s) || lower.some(t => boundedContains(t, s))) ids.delete(s)
+  }
+  return ids
 }
 
 /**

@@ -117,7 +117,8 @@ async function bootedRun(
     (socket: Socket) => socket.once('data', () => socket.end('HTTP/1.0 200 OK\r\n\r\n')),
     { socketPath: join(proxyDir, LAB_FORK_SOCKET_FILE) },
   )
-  const universe: Pick<LabUniversePort, 'start' | 'checkout'> = {
+  const universe: Pick<LabUniversePort, 'start' | 'checkout' | 'disposeRun'> = {
+    disposeRun: async () => {},
     start: () => assert.fail('a Postgres universe never starts the warm DB pool'),
     checkout: () => assert.fail('a Postgres fork never checks out a pool fork'),
   }

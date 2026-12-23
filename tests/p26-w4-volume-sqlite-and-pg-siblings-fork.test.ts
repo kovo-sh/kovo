@@ -295,7 +295,8 @@ async function routerHarness(
     connections: opts.forks,
     dispose: async () => void drops.push(handle.forkId),
   }
-  const universe: Pick<LabUniversePort, 'start' | 'checkout'> = {
+  const universe: Pick<LabUniversePort, 'start' | 'checkout' | 'disposeRun'> = {
+    disposeRun: async () => {},
     start: async (_runId, members) => {
       started.push(members)
       return { kind: 'warm', backend: handle.backend, standby: 1 }
@@ -504,6 +505,7 @@ test('LabForkRouter refuses a multi-DB fork whose primary mounts a PostgreSQL so
   const gap = await routerHarness(t, {
     discovery: {
       kind: 'gaps',
+      reason: 'db_sibling_discovery_gap',
       gaps: ['postgres@kovo-lab-db-0011aabbcc databases: permission denied'],
     },
     forks: [pg('kovo_fork_a')],

@@ -8,71 +8,6 @@ import {
 import type { ThirdPartyCnameClassification } from './subdomain-discovery-types.ts'
 
 /**
- * Managed multi-tenant SaaS vendor apexes that the Public Suffix List does NOT carry in its PRIVATE
- * section (vendors that register there, e.g. `myshopify.com` or `notion.site`, are classified by the
- * PSL alone and deliberately absent here). Together with the PSL private section this is the single
- * shared-tenant source: such hosts are always third-party on both discovered and seed hosts and are
- * never widened into first-party apex discovery (`R2-H-5`).
- */
-export const THIRD_PARTY_SAAS_CNAME_SUFFIXES: readonly string[] = [
-  'zendesk.com',
-  'freshdesk.com',
-  'helpscoutdocs.com',
-  'helpscout.net',
-  'intercom.help',
-  'intercom.io',
-  'statuspage.io',
-  'readme.io',
-  'atlassian.net',
-  'jira.com',
-  'okta.com',
-  'oktapreview.com',
-  'auth0.com',
-  'onelogin.com',
-  'duosecurity.com',
-  'clerk.services',
-  'clerk.accounts.dev',
-  'ghost.io',
-  'squarespace.com',
-  'weebly.com',
-  'wordpress.com',
-  'tumblr.com',
-  'medium.com',
-  'substack.com',
-  'shopify.com',
-  'hubspot.com',
-  'marketo.com',
-  'salesforce.com',
-  'force.com',
-  'pagerduty.com',
-  'typeform.com',
-  'calendly.com',
-  'greenhouse.io',
-  'lever.co',
-  'ashbyhq.com',
-  'bamboohr.com',
-  'linear.app',
-  'workday.com',
-  'servicenow.com',
-  'airtable.com',
-  'coda.io',
-  'retool.com',
-  'bubble.io',
-  'glideapps.io',
-  'kayako.com',
-  'desk.com',
-  'figma.com',
-  'miro.com',
-]
-
-function managedVendorSuffixOf(host: string): string | null {
-  for (const suffix of THIRD_PARTY_SAAS_CNAME_SUFFIXES) {
-    if (host === suffix || host.endsWith(`.${suffix}`)) return suffix
-  }
-  return null
-}
-
-/**
  * Pure CDN / edge proxy and first-party PaaS hosting apexes where organizations host
  * their own first-party application code behind a custom subdomain CNAME.
  * Any OTHER external CNAME apex (known or unknown/unlisted SaaS) is automatically
@@ -127,74 +62,6 @@ const EXPLICIT_LOCAL_SWEEP_SUFFIXES = ['.local', '.internal', '.test', '.home.ar
 export const VALID_HOSTNAME_RE =
   /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/
 
-/**
- * Curated high-value first-party subdomain prefixes probed during wildcard-safe DNS sweeps
- * so discovery stays resilient even when every external passive CT API is rate-limited or down.
- */
-export const COMMON_SUBDOMAIN_PREFIXES: readonly string[] = [
-  'www',
-  'api',
-  'app',
-  'auth',
-  'oauth',
-  'login',
-  'sso',
-  'account',
-  'accounts',
-  'clerk',
-  'admin',
-  'dashboard',
-  'console',
-  'portal',
-  'docs',
-  'blog',
-  'status',
-  'mail',
-  'staging',
-  'stage',
-  'dev',
-  'beta',
-  'preview',
-  'sandbox',
-  'test',
-  'cdn',
-  'static',
-  'assets',
-  'media',
-  'files',
-  'uploads',
-  'ws',
-  'realtime',
-  'graphql',
-  'webhooks',
-  'billing',
-  'pay',
-  'checkout',
-  'shop',
-  'store',
-  'support',
-  'help',
-  'community',
-  'forum',
-  'careers',
-  'jobs',
-  'about',
-  'chat',
-  'ai',
-  'cloud',
-  'mcp',
-  'hub',
-  'lab',
-  'studio',
-  'play',
-  'demo',
-  'academy',
-  'internal',
-  'ops',
-  'git',
-  'code',
-]
-
 export function normalizeHostname(raw: string): string {
   return raw.trim().toLowerCase().replace(/\.+$/, '')
 }
@@ -240,14 +107,14 @@ function extractLocalApex(hostname: string): string | null {
 /**
  * The single shared-tenant predicate: true when `hostname` is or resides under a PSL PRIVATE
  * multi-tenant suffix (e.g. `my-app.vercel.app`, `bar.github.io`, `acme.myshopify.com`,
- * `bucket.s3.amazonaws.com`) or under a managed SaaS vendor apex the PSL does not carry
- * (`THIRD_PARTY_SAAS_CNAME_SUFFIXES`, e.g. `acme.zendesk.com`). Sibling hosts under such a suffix
- * are different security principals, so apex/anchor widening refuses them.
+ * `bucket.s3.amazonaws.com`). Sibling hosts under such a suffix are different security principals,
+ * so apex/anchor widening refuses them. Vendors the PSL does not carry are refused by the RFC 4592
+ * wildcard-DNS probe of the registrable apex before any widening (`subdomain-discovery-apex.ts`).
  */
 export function isMultiTenantSaasHost(hostname: string): boolean {
   const host = normalizeHostname(hostname)
   if (!host) return false
-  return isMultiTenantPublicSuffix(host) || managedVendorSuffixOf(host) !== null
+  return isMultiTenantPublicSuffix(host)
 }
 
 export function isMultiTenantSaasOrigin(origin: string): boolean {
@@ -392,9 +259,7 @@ function isClerkFrontendApiHost(host: string): boolean {
  * against `targetHost`'s PSL registrable apex. Whenever a CNAME points to a different
  * apex (outside pure CDN / edge / first-party PaaS hosting proxies), it is automatically
  * classified as external/third-party (`thirdParty: true`, `externalCname: true`) with
- * `matchedVendor` and `cnameApex` set to the resolved external apex. Managed vendor apexes
- * (`THIRD_PARTY_SAAS_CNAME_SUFFIXES`) are matched first so a vendor tenant stays third-party even
- * when the checked host itself lives under that vendor.
+ * `matchedVendor` and `cnameApex` set to the resolved external apex.
  */
 /** Vendor label surfaced for `clerk.<apex>` Frontend API proxies (third-party auth). */
 export const CLERK_FRONTEND_API_VENDOR = 'Clerk'
@@ -422,17 +287,6 @@ export function classifyThirdPartyCname(
     if (firstCname === null) {
       firstCname = target
       firstCnameApex = effectiveApex
-    }
-
-    const matchedKnownSaas = managedVendorSuffixOf(target)
-    if (matchedKnownSaas) {
-      return {
-        thirdParty: true,
-        externalCname: true,
-        matchedVendor: matchedKnownSaas,
-        cnameApex: effectiveApex,
-        cnameTarget: target,
-      }
     }
 
     // Same-apex CNAME hop (e.g. `api.acme.co.uk -> lb.acme.co.uk`) stays first-party. On a PSL

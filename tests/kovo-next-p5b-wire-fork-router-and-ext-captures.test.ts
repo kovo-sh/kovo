@@ -366,7 +366,8 @@ async function routerHarness(
   }
   await listen(t, onFork, { socketPath: join(proxyDir, LAB_FORK_SOCKET_FILE) })
   // ONE `S_0` per Postgres universe (its frozen server): the warm DB pool is never started nor checked out.
-  const universe: Pick<LabUniversePort, 'start' | 'checkout'> = {
+  const universe: Pick<LabUniversePort, 'start' | 'checkout' | 'disposeRun'> = {
+    disposeRun: async () => {},
     start: () => assert.fail('a Postgres universe never starts the warm DB pool'),
     checkout: () => assert.fail('a Postgres fork never checks out a pool fork'),
   }
@@ -514,6 +515,8 @@ const FORK_ENV = {
   CACHE_URL: 'redis://cache:6379',
 }
 const OURS = { 'dev.kovo.lab': '1', 'dev.kovo.run': 'run-fork-a' }
+const PROXY = { ...OURS, 'dev.kovo.role': 'proxy' }
+const EXT = { ...OURS, 'dev.kovo.role': 'ext-sidecar' }
 /** The live launch names the run's `kovo-net-sinkhole` (a booted lab always arms it). */
 const RUN_SINKHOLE = {
   kind: 'lab_sinkhole',
@@ -521,10 +524,11 @@ const RUN_SINKHOLE = {
 } as LabContainerRunArgsInput['resolver']
 
 test('LabForkRouter forks a sinkhole-armed booted Postgres lab: own sinkhole, bridged peers detached first', async t => {
+  // ONLY this run's host-stamped relays (`dev.kovo.role` proxy / ext-sidecar) are bridged: app + postgres + sinkhole +
+  // kovo-egress + kovo-ext, zero live compose siblings.
   const bridged = [
-    { container: 'kovo-lab-proxy-0011aabbcc', aliases: ['kovo-egress'], labels: OURS },
-    { container: 'kovo-lab-ext-0011aabbcc', aliases: ['kovo-ext', 'mock-smtp'], labels: OURS },
-    { container: 'kovo-lab-cache-0011aabbcc', aliases: ['cache'], labels: OURS },
+    { container: 'kovo-lab-proxy-0011aabbcc', aliases: ['kovo-egress'], labels: PROXY },
+    { container: 'kovo-lab-ext-0011aabbcc', aliases: ['kovo-ext', 'mock-smtp'], labels: EXT },
   ]
   // This run's alias-free containers (its sinkhole, another fork's relay) are dialed by no name: never bridged.
   const exempt = ['sinkhole', 'forkrelay'].map(kind => ({
@@ -626,6 +630,14 @@ test('LabForkRouter still refuses a fork whose bridge can never carry a peer or 
     { container: 'kovo-lab-ext-ffff', aliases: ['kovo-ext'], labels: foreign },
     // A front answering a live server name AND another: no clone replaces it, the bridge never carries it.
     { container: 'app-a-pgbouncer-1', aliases: ['db', 'pool'] },
+    // A live compose sibling answering only its own names (a pooler, a worker, a cache), unlabelled or booted by this
+    // run without a bridge role: each can forward a fork's writes into a live server, so none is ever bridged.
+    { container: 'app-a-pgbouncer-2', aliases: ['pool'] },
+    { container: 'app-a-worker-1', aliases: ['worker'] },
+    { container: 'kovo-lab-cache-0011aabbcc', aliases: ['cache'], labels: OURS },
+    { container: 'kovo-lab-db2-0011aabbcc', aliases: ['reports-db'], labels: OURS },
+    // A live-server tap front is never bridged, even with a bridge role stamped on it.
+    { container: 'kovo-lab-dbtap-ffeeddccbb', aliases: ['db', 'pool'], labels: PROXY },
   ])
     await check(peer.container, await routerHarness(t, FORK_ENV, [], [peer]))
   const uninspectable = { uninspectable: ['app-a-mystery-1'] }

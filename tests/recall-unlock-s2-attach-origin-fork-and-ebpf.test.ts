@@ -8,8 +8,8 @@
  *   cloned onto the fork's own `--internal` bridge behind a one-way loopback-published ingress relay) universes, and
  *   launches each fork hardened: `--cap-drop ALL`, `no-new-privileges`, non-root numeric user, the compose network or
  *   its own bridge (never `host`), `--publish 127.0.0.1:0:<port>`, no `docker.sock`, admitted by
- *   `assertSandboxRuleArgv`. A non-PG compose sibling is dual-homed onto a Postgres fork's bridge under its live alias
- *   and detached before the bridge goes; another Kovo run's container still refuses `fork_peers_unreachable`.
+ *   `assertSandboxRuleArgv`. A live compose sibling (pooler, worker, cache) is NEVER dual-homed onto a Postgres fork's
+ *   bridge: it refuses `fork_peers_unreachable`, as another Kovo run's container does; a discovery gap refuses too.
  * - An unforkable engine is `engine_unforkable` (the engine never runs a container); teardown reaps the container
  *   through `ContainerSupervisor`, drops the DB fork and universe, and clears the write-ahead record.
  * - The DB universe is the REAL pool (`createLabUniversePort`) over the same scripted engine edge: its `S_0`, standby
@@ -333,36 +333,31 @@ test('attach fork (Postgres) fails closed on a primary sharing a socket dir or m
   }
 })
 
-test('attach fork (Postgres) carries a non-PG compose sibling onto its bridge, never a live server', async t => {
-  const env = ['DATABASE_URL=postgres://app:pw@db:5432/appdb', 'CACHE_URL=redis://cache:6379']
-  const cache = { container: 'app-a-cache-1', aliases: ['cache'] }
-  const shape = { env, user: 'node', mounts: [], networks: ['n'] }
-  const engine = fakeEngine(shape, await healthServer(t), { peers: [cache] })
-  const h = harness(t, engine, LIVE_PG)
-  const outcome = await h.router.portFor('run-peer', ORIGIN).fork(AbortSignal.timeout(4_000))
-  assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
-  const [forkNet] = engine.pg.networks
-  assert.ok(forkNet && engine.pg.networks.length === 1)
-  // The sibling joins the fork bridge under its live alias; no live Postgres server ever does.
-  const cacheId = idOf(cache.container)
-  assert.deepEqual(
-    engine.pg.connects.filter(argv => argv.includes('--alias')),
-    [['network', 'connect', '--alias', 'cache', forkNet, cacheId]],
-  )
-  for (const live of Object.keys(PG_SERVER_ALIASES))
-    assert.ok(!engine.pg.connects.some(argv => argv.includes(live) || argv.includes(idOf(live))))
-  const run = forkRunOf(engine.calls)
-  assert.ok(run)
-  assertHardened(run, 'isolated')
-  assert.ok(!run.includes('--dns'), 'an attached stack keeps the engine resolver')
-  await h.router.disposeRun('run-peer')
-  const detach = ['network', 'disconnect', '--force', forkNet, cacheId]
-  assert.deepEqual(engine.pg.disconnects, [detach])
-  const at = (argv: readonly string[]) =>
-    engine.calls.findIndex(a => a.join(' ') === argv.join(' '))
-  assert.ok(at(detach) < at(['network', 'rm', forkNet]), 'detached before the bridge is removed')
-  assert.deepEqual(engine.pg.removedNetworks, [forkNet])
-  assertPoolUntouched(h)
+test('attach fork (Postgres) never bridges a live compose sibling: pooler / worker / cache refuse the fork', async t => {
+  const env = ['DATABASE_URL=postgres://app:pw@pool:6432/appdb', 'CACHE_URL=redis://cache:6379']
+  // Each one could forward a fork's application-layer writes into a live server: none ever joins the fork bridge.
+  for (const peer of [
+    { container: 'app-a-pgbouncer-1', aliases: ['pool'] },
+    { container: 'app-a-worker-1', aliases: ['worker'] },
+    { container: 'app-a-cache-1', aliases: ['cache'] },
+  ]) {
+    const shape = { env, user: 'node', mounts: [], networks: ['n'] }
+    const engine = fakeEngine(shape, await healthServer(t), { peers: [peer] })
+    const h = harness(t, engine, LIVE_PG)
+    assert.deepEqual(
+      await h.router.portFor('run-peer', ORIGIN).fork(AbortSignal.timeout(4_000)),
+      { kind: 'unavailable', reason: 'fork_peers_unreachable' },
+      peer.container,
+    )
+    assert.equal(forkRunOf(engine.calls), undefined, `${peer.container}: nothing launched`)
+    assert.deepEqual(engine.pg.networks, [], `${peer.container}: no fork bridge`)
+    assert.ok(
+      !engine.calls.some(a => a[0] === 'network' && a[1] === 'connect'),
+      `${peer.container}: never connected to any network`,
+    )
+    await h.router.disposeRun('run-peer')
+    assertPoolUntouched(h)
+  }
 })
 
 test("attach fork (Postgres) refuses a stack whose network holds another Kovo run's container", async t => {
@@ -449,15 +444,21 @@ test('attach fork (Postgres sibling cluster): every sibling forks atomically ont
 
 test('attach fork (Postgres sibling cluster) fails closed: a sibling listing gap or a short fork tuple', async t => {
   const port = await healthServer(t)
-  const gapped = fakeEngine({ env: SIBLING_ENV, user: 'node', mounts: [], networks: ['n'] }, port)
-  const h1 = harness(t, gapped, { kind: 'gaps', gaps: [`${DB_ID}: permission denied`] })
-  assert.deepEqual(await h1.router.portFor('run-gap', ORIGIN).fork(AbortSignal.timeout(2_000)), {
-    kind: 'unavailable',
-    reason: 'db_sibling_discovery_gap',
-  })
-  assert.deepEqual(h1.ledger().frozen, [], 'no universe starts over an unattested DB set')
-  assert.ok(!gapped.calls.some(a => a[0] === 'run'), 'no fork launched, no server dumped')
-  await h1.router.disposeRun('run-gap')
+  // A sibling listing gap, or a discovery gap (a refused `_FILE` secret: an undiscovered live second Postgres).
+  for (const reason of ['db_sibling_discovery_gap', 'db_discovery_incomplete'] as const) {
+    const gapped = fakeEngine({ env: SIBLING_ENV, user: 'node', mounts: [], networks: ['n'] }, port)
+    const h1 = harness(t, gapped, { kind: 'gaps', reason, gaps: [`${DB_ID}: permission denied`] })
+    assert.deepEqual(await h1.router.portFor('run-gap', ORIGIN).fork(AbortSignal.timeout(2_000)), {
+      kind: 'unavailable',
+      reason,
+    })
+    assert.deepEqual(h1.ledger().frozen, [], `${reason}: no universe starts over an unattested set`)
+    assert.ok(
+      !gapped.calls.some(a => a[0] === 'run'),
+      `${reason}: no fork launched, no server dumped`,
+    )
+    await h1.router.disposeRun('run-gap')
+  }
 
   // A fork tuple that does not pair index-for-index with the live tuple is never launched: the router's pairing
   // (`forkDbPairs`) refuses it (`db_env_unrewritable`). The real pool always mints a full tuple, so pin the guard itself.

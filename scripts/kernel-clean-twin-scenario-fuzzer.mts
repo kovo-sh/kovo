@@ -33,18 +33,15 @@ const SCENARIOS_REL = 'tests/parity/tp-scenarios'
  */
 async function scenarioFixtures(): Promise<ScenarioSeeds> {
   // Loaded only when the run uses the lane: `--fast` / `--no-scenarios` never pay for the seam pool module graph.
-  const [{ applyMatrixEnv }, { createSeamPool }, { loadScenarioCatalog, recipeOf }, twin] =
-    await Promise.all([
-      import('../tests/helpers/quirk-kit/matrix-runner.ts'),
-      import('../tests/helpers/quirk-kit/seam-pool.ts'),
-      import('../tests/helpers/tp-scenarios/record-cell.ts'),
-      import('../tests/helpers/tp-scenarios/twin-cell.ts'),
-    ])
+  const [{ createSeamPool }, { loadScenarioCatalog, recipeOf }, twin] = await Promise.all([
+    import('../tests/helpers/quirk-kit/seam-pool.ts'),
+    import('../tests/helpers/tp-scenarios/record-cell.ts'),
+    import('../tests/helpers/tp-scenarios/twin-cell.ts'),
+  ])
   const { InvalidTwinCell, runTwinCell } = twin
   const seeds = loadScenarioCatalog().filter(
     e => e.scenario.status.kind === 'active' && recipeOf(e).kind === 'runnable',
   )
-  applyMatrixEnv()
   const pool = await createSeamPool()
   const fixtures: FuzzFixture[] = []
   const misses: SeedMiss[] = []

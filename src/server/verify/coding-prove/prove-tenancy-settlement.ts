@@ -80,6 +80,7 @@ import {
   vetoConfirmedTenancy,
 } from './prove-canaryless-causal-dispatch.ts'
 import type { FreshReanchorPolicy } from './prove-fresh-object-reanchor.ts'
+import { drainPrgFlash } from './prove-prg-flash-drain.ts'
 import {
   autoArmTenancyRejection,
   tenancyAutoArmPorts,
@@ -164,7 +165,12 @@ async function settleTenancyCanary(
   const mode = (input.mode ?? 'read') as TenancyCanaryInput['mode']
   if (mode === 'secondary_fk_write' || mode === 'derived_copy')
     return settleSecondaryFk(core, state, pathTemplate, mode)
-  const boundSeed = bindOwnerCanary(state.canaries, state.exchanges)
+  // An unbound PRG create whose only echo is the flash-prone first read: the host's one bare owner re-read decides it.
+  const boundSeed =
+    bindOwnerCanary(state.canaries, state.exchanges) ??
+    ((await drainPrgFlash(core, state))
+      ? bindOwnerCanary(state.canaries, state.exchanges)
+      : undefined)
   // Read: a formatted seed the probe itself addresses is the requested object id, a baseline id (`readSeedOf`).
   const { seedMint, formattedLane } = readSeedLane(mode, state.exchanges, boundSeed)
   // Read: explicit adopted bindings win; with none, the host's unambiguous firstSight binding fills the same slot.

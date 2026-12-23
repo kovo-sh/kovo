@@ -2,26 +2,31 @@
  * Live-network peer attestation of an isolated PostgreSQL fork (`layer: runtime`, shared by `lab-fork-router.ts` and
  * `lab-attach-fork.ts`). A cloned-server fork joins its own `--internal` bridge, which carries a clone of every frozen
  * live server answering each name the server and its fronts answer. Every other peer the live primary can dial on the
- * live network is classified from engine facts alone (`docker network inspect` / `docker inspect`, no role or name list):
+ * live network is classified from engine facts alone (`docker network inspect` / `docker inspect`; no name list, only
+ * the host's own `dev.kovo.*` launch labels):
  *
  *   - exempt (nothing to carry): the primary itself, a frozen server, a container every one of whose engine-attested
  *     names a clone answers (a server's `kovo-db-tap` front), or an alias-free container of this run (host-stamped
  *     `dev.kovo.lab` / `dev.kovo.run` labels: the run's relays, sinkhole and other forks; nothing dials them by a service
  *     name).
- *   - {@link PgForkBridgePeer bridgeable}: a container of this run answering service names (the lab proxy's
- *     `kovo-egress` sink, a `kovo-ext` pipe, a booted compose sidecar) or an unlabelled compose sibling, none of whose
- *     names a clone answers. The fork bridge carries it, dual-homed under exactly those names
+ *   - {@link PgForkBridgePeer bridgeable}: ONLY this run's own host-stamped infrastructure answering service names: a
+ *     container labelled `dev.kovo.lab=1`, `dev.kovo.run=<runId>` AND a relay role the host itself stamps at launch
+ *     (`LAB_RELAY_ROLES`: the lab proxy's `kovo-egress` sink, the `kovo-ext` pipes), none of
+ *     whose names a clone answers. The fork bridge carries it, dual-homed under exactly those names
  *     (`lab-fork-pg-bridge.ts`); a container never forwards packets between its networks, so no live server becomes
  *     L3-reachable through it. The egress sink attributes peers across every network the proxy is attached to
  *     (`lab-proxy-egress-sink.ts`), so a fork primary's tunnel through the bridged `kovo-egress` keeps its wire witness.
- *   - unreachable (the caller refuses `fork_peers_unreachable`): a container of another Kovo run, an uninspectable
- *     member, a front answering some but not every name of a live server (a clone cannot replace it and the fork
- *     bridge must never carry a live-server front), or one answering a name no `network connect --alias` can carry.
+ *   - unreachable (the caller refuses `fork_peers_unreachable`): EVERY other container answering a name, above all a
+ *     live application or compose sibling, labelled or not (a connection pooler, an API, a worker, a cache, a second
+ *     database server no discovery named: any of them can forward a fork's application-layer writes into a live
+ *     server, so none ever joins the fork bridge); a container of another Kovo run, an uninspectable member, a front
+ *     answering some but not every name of a live server (a `kovo-db-tap` front is never bridged), or one answering a
+ *     name no `network connect --alias` can carry.
  */
 import type { DbPlantExecutor } from './db-plant.ts'
 import { shortId } from './lab-db-anchor.ts'
 import type { PgServerS0 } from './lab-fork-pg-server.ts'
-import { LAB_LABELS } from './lab-proxy-spec.ts'
+import { LAB_LABELS, LAB_RELAY_ROLES } from './lab-proxy-spec.ts'
 import { isPlainHostAlias } from './sandbox-rule-add-host.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
@@ -123,7 +128,10 @@ export async function attestPgForkPeers(
     if (ours && served.length === 0) continue
     if ([...served, name, shortId(id)].every(n => n === '' || cloned.has(n))) continue
     const frontsLive = known.some(n => cloned.has(n)) || served.some(n => cloned.has(n))
-    if ((kovo && !ours) || frontsLive || name === '' || !served.every(isPlainHostAlias)) {
+    // The absolute invariant: only this run's host-stamped bridge relays ever join a fork bridge, never a live sibling.
+    const role = labels[LAB_LABELS.role]
+    const relay = ours && (role === LAB_RELAY_ROLES.proxy || role === LAB_RELAY_ROLES.extSidecar)
+    if (!relay || frontsLive || name === '' || !served.every(isPlainHostAlias)) {
       unreachable.push(label)
       continue
     }

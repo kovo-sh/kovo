@@ -408,17 +408,14 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
         const review = reviewOutcome(await timing.timeAsync(timing.shared, 'preflight_review',
           () => kernelReview({ repo, worktree: wt, base: pre, branch: b.name })))
         if (review.kind !== 'pass') {
-          const tip = git(wt, ['rev-parse', 'HEAD']).out
           git(wt, ['reset', '--hard', '-q', pre])
           switch (review.kind) {
             case 'infra_fault': // the checker never ran (timeout / spawn / no verdict): re-queue, never blame
               fault([b], 'preflight_review', review.fault, `preflight R3-05 review faulted: ${review.detail}`)
               continue
-            case 'violation': {
-              const note = review.note || 'independent kernel review lane (R3-05) required' // no kernel-lane path: transient
-              const st = preflightReviewStatus({ repo, baseSha: pre, tip, member: b, note })
-              if (st.status === 'GATE_UNAVAILABLE') fault([b], 'preflight_review', 'no_verdict', st.note)
-              else set(b.name, st.status, b.sha, st.note)
+            case 'violation': { // the checker returned a verdict: terminal, whether or not the branch is kernel-lane
+              const st = preflightReviewStatus({ note: review.note })
+              set(b.name, st.status, b.sha, st.note)
               continue
             }
             default: assertNever(review)

@@ -4,7 +4,7 @@
  * origin, while the live run's primary, DB and proxy target stay untouched.
  *
  *   - Universe: the first `fork` of a run discovers the run's own lab DBs (`kovo_lab` scope, `dev.kovo.run` label,
- *     each Postgres server expanded to its sibling databases; a listing gap is `db_sibling_discovery_gap`) and selects
+ *     each Postgres server expanded to its sibling databases; any discovery / listing gap refuses the fork) and selects
  *     them ({@link selectForkDbConnections}: every Postgres database, or the one SQLite file), so `S_0` is frozen after
  *     boot AND after any seed adoption. ONE `S_0` per engine: a Postgres universe freezes each live server once into
  *     an `S_0` volume (`lab-fork-pg-route.ts`) and never touches the warm DB pool; any other universe starts the pool
@@ -14,9 +14,9 @@
  *     and every fork runs ONLY on its own `--internal` bridge, where a clone of each server answers every name the
  *     live server and its `kovo-db-tap` front answer; a primary sharing a PostgreSQL socket dir or mount source is
  *     `db_env_unrewritable`. The bridge also carries the fork's own `kovo-net-sinkhole` when the live launch names
- *     the run's (its Layer 6C witnesses) and every attested live peer it can dial (a compose sibling, the lab proxy's
- *     `kovo-egress` sink, a `kovo-ext` pipe; `lab-fork-pg-peers.ts`); a peer it can never carry (another run's
- *     container, an uninspectable one, a partial live-server front) is `fork_peers_unreachable`. A volume-backed SQLite primary keeps its env verbatim and mounts its own clone of the
+ *     the run's (its Layer 6C witnesses) and ONLY this run's host-stamped relays (the lab proxy's `kovo-egress` sink,
+ *     a `kovo-ext` pipe; `lab-fork-pg-peers.ts`); any other peer (a live compose sibling, another run's container, an
+ *     uninspectable one, a live-server front) is `fork_peers_unreachable`. A volume-backed SQLite primary keeps its env verbatim and mounts its own clone of the
  *     data volume with `S_0` installed over the live file path (`lab-fork-volume-clone.ts`); any other SQLite
  *     placement is `sqlite_tmpfs_unshareable`.
  *   - Container: the primary's own launch input (already-built image, non-root `--user`, `--cap-drop ALL`,
@@ -32,10 +32,11 @@
  *     cloned volume and drops the pool fork tuple, rejecting with every failure; `disposeRun` then removes the run's
  *     server `S_0`s.
  */
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { posix } from 'node:path'
 import type { Server as TcpServer } from 'node:net'
 import { assertNever } from '../../../shared/run-status.ts'
+import { canonicalJson } from '../../core/scope/policy-manifest.ts'
 import { waitForHealthCheck } from '../../lab-proxy.ts'
 import { readLabRunRecord, writeLabRunRecord } from '../sandbox/container-supervisor.ts'
 import type { ContainerSupervisor } from '../sandbox/container-supervisor.ts'
@@ -65,7 +66,8 @@ import type {
   LabForkRelayImage,
   PgServerS0,
 } from './lab-fork-pg-server.ts'
-import { forkDbPairs, untilAborted } from './lab-fork-universe-discovery.ts'
+import { LabForkRunState, TEARDOWN_SIGNAL, throwAll } from './lab-fork-run-state.ts'
+import { forkDbPairs } from './lab-fork-universe-discovery.ts'
 import type { LabForkLiveDbDiscovery } from './lab-fork-universe-discovery.ts'
 import {
   forkVolumeMountArgs,
@@ -133,8 +135,8 @@ export type LabForkUnavailableReason =
   | 'no_lab_target'
   | 'no_lab_db'
   | 'db_connections_ambiguous'
-  /** A Postgres server's sibling databases could not all be listed: an unlisted DB could still be reached live. */
-  | 'db_sibling_discovery_gap'
+  /** A discovery gap or an unlisted sibling database: an undiscovered live DB could still be reached by a fork. */
+  | Extract<LabForkLiveDbDiscovery, { kind: 'gaps' }>['reason']
   /** The run was disposed while this fork was starting; anything it launched is already torn down. */
   | 'run_disposed'
   /** Attach mode: the primary joins several networks and none is the ONE it shares with the live DB. */
@@ -166,6 +168,8 @@ export type LabForkOutcome =
 /** A run's fork port (`LabRunner.forkPortFor`). */
 export interface LabForkPort {
   fork(signal: AbortSignal): Promise<LabForkOutcome>
+  /** Start single-flight S_0 freeze and maintain 1 hot standby fork while `signal` remains unaborted. */
+  prewarm(signal: AbortSignal): Promise<void>
 }
 
 export type LabForkDbEnvRewrite =
@@ -505,14 +509,22 @@ function writeAheadForkContainer(
   })
 }
 
-const throwAll = (failures: readonly unknown[], message: string): void => {
-  if (failures.length === 1) throw failures[0]
-  if (failures.length > 1) throw new AggregateError(failures, message)
-}
-
 type UniverseStart =
   | { readonly kind: 'ready'; readonly live: LabUniverseMembers; readonly pg: PgForkRunServers }
   | { readonly kind: 'unavailable'; readonly reason: LabForkUnavailableReason }
+type ReadyStart = Extract<UniverseStart, { kind: 'ready' }>
+
+/** The template a booted fork launches on, keyed by its launch-relevant content (health timeout aside). */
+interface TemplateKey {
+  readonly id: string
+  readonly template: LabForkTemplate
+}
+
+function templateKeyOf(template: LabForkTemplate): TemplateKey {
+  const { healthTimeoutMs: _healthTimeoutMs, ...launch } = template
+  const id = createHash('sha256').update(canonicalJson(launch)).digest('hex')
+  return { id, template }
+}
 
 /** A launchable warm-pool rewrite (a booted lab primary is never host-staged; Postgres never forks in the pool). */
 type PoolForkLaunch = Extract<LabForkDbEnvLaunch, { kind: 'rewritten' | 'exact_volume_clone' }>
@@ -533,17 +545,6 @@ type ForkDb =
       readonly resolver: ForkPgResolverPlan
     }
 
-/**
- * One run's fork state. `lifetime` (aborted by `disposeRun`) owns the shared warm pool and every launch, so no single
- * caller's `AbortSignal` can tear the pool down for the others; `inflight` lets `disposeRun` await launches racing it.
- */
-interface ForkRun {
-  readonly lifetime: AbortController
-  readonly started: Promise<UniverseStart>
-  readonly forks: Map<string, LabForkUniverse>
-  readonly inflight: Set<Promise<LabForkOutcome>>
-}
-
 export interface LabForkRouterDeps {
   readonly docker: DockerRunner
   readonly exec: DbPlantExecutor
@@ -552,7 +553,7 @@ export interface LabForkRouterDeps {
   /** Clones the primary's data volume for a volume-backed SQLite fork (live: `LabRunner.primaryVolumes`). */
   readonly volumes: Pick<LabPrimaryVolumePort, 'clone'>
   readonly supervisor: ContainerSupervisor
-  readonly universe: Pick<LabUniversePort, 'start' | 'checkout'>
+  readonly universe: Pick<LabUniversePort, 'start' | 'checkout' | 'disposeRun'>
   readonly templateFor: (runId: string) => LabForkTemplate | undefined
   /** The run's host-known fronts of a live Postgres server (its `kovo-db-tap`), by the server's attested names. */
   readonly dbFronts: (runId: string) => PgServerFronts
@@ -562,67 +563,57 @@ export interface LabForkRouterDeps {
   readonly forkResolverFor: (runId: string) => ForkPgResolverPlan
 }
 
-/** Teardown runs after the run's lifetime may have aborted: volume removal is never cut short by it. */
-const TEARDOWN_SIGNAL = new AbortController().signal
-
 /** Run-scoped fork universes over the runner's DB universe pool; disposed on stop / stopAll. */
 export class LabForkRouter {
   readonly #deps: LabForkRouterDeps
-  readonly #runs = new Map<string, ForkRun>()
+  /** Run lifetime, single-flight start, standby and teardown order (`lab-fork-run-state.ts`). */
+  readonly #state: LabForkRunState<ReadyStart, TemplateKey>
 
   constructor(deps: LabForkRouterDeps) {
     this.#deps = deps
+    this.#state = new LabForkRunState<ReadyStart, TemplateKey>({
+      label: 'lab fork',
+      start: (runId, signal) => this.#startUniverse(runId, signal),
+      keyOf: runId => {
+        const template = this.#deps.templateFor(runId)
+        return template === undefined ? undefined : templateKeyOf(template)
+      },
+      launch: (runId, started, key, signal) => this.#launchFork(runId, started, key, signal),
+      dropStarted: (runId, started) => this.#dropStarted(runId, started),
+    })
   }
 
   portFor(runId: string): LabForkPort {
-    return { fork: signal => this.#fork(runId, signal) }
+    // A remote / public target has no lab template: never enter (or start) a run for it.
+    const targeted = (): boolean => this.#deps.templateFor(runId) !== undefined
+    return {
+      fork: async signal =>
+        targeted()
+          ? this.#state.fork(runId, signal)
+          : { kind: 'unavailable', reason: 'no_lab_target' },
+      prewarm: async signal => (targeted() ? this.#state.prewarm(runId, signal) : undefined),
+    }
   }
 
   /**
-   * Aborts the run's lifetime (pool start, every in-flight launch), waits for racing launches to settle (each one
-   * that finishes after this point tears itself down), then disposes every registered fork.
+   * Aborts the run's lifetime (pool start, every in-flight launch, the standby), waits for racing launches to settle,
+   * then disposes every fork and drops the run's warm pool and server `S_0`s.
    */
-  async disposeRun(runId: string): Promise<void> {
-    const run = this.#runs.get(runId)
-    if (run === undefined) return
-    this.#runs.delete(runId)
-    run.lifetime.abort(new Error(`lab fork run ${runId} disposed`))
-    await Promise.allSettled(run.inflight)
-    const settled = await Promise.allSettled([...run.forks.values()].map(fork => fork.dispose()))
-    run.forks.clear()
-    const failures = settled.flatMap(s => (s.status === 'rejected' ? [s.reason as unknown] : []))
-    const started = await run.started.catch(() => null)
-    if (started?.kind === 'ready')
+  disposeRun(runId: string): Promise<void> {
+    return this.#state.disposeRun(runId)
+  }
+
+  disposeAll(): Promise<void> {
+    return this.#state.disposeAll()
+  }
+
+  /** The run's warm pool (`S_0` + standby) and frozen Postgres server `S_0`s; both are idempotent. */
+  async #dropStarted(runId: string, started: ReadyStart | null): Promise<void> {
+    const failures: unknown[] = []
+    await this.#deps.universe.disposeRun(runId).catch((e: unknown) => void failures.push(e))
+    if (started !== null)
       await dropPgForkServers(this.#io, runId, started.pg).catch((e: unknown) => failures.push(e))
-    throwAll(failures, `lab fork teardown of run ${runId} failed`)
-  }
-
-  async disposeAll(): Promise<void> {
-    const settled = await Promise.allSettled(
-      [...this.#runs.keys()].map(runId => this.disposeRun(runId)),
-    )
-    throwAll(
-      settled.flatMap(s => (s.status === 'rejected' ? [s.reason as unknown] : [])),
-      'lab fork disposeAll failed',
-    )
-  }
-
-  #ensureRun(runId: string): ForkRun {
-    const existing = this.#runs.get(runId)
-    if (existing !== undefined) return existing
-    const lifetime = new AbortController()
-    const run: ForkRun = {
-      lifetime,
-      started: this.#startUniverse(runId, lifetime.signal),
-      forks: new Map(),
-      inflight: new Set(),
-    }
-    this.#runs.set(runId, run)
-    // A failed start is retried by the next fork (it launched nothing); each caller sees the rejection itself.
-    run.started.catch(() => {
-      if (this.#runs.get(runId) === run && run.forks.size === 0) this.#runs.delete(runId)
-    })
-    return run
+    throwAll(failures, `lab fork drop of run ${runId} failed`)
   }
 
   /** The engine, DB executor and run ledger every isolation step runs through. */
@@ -636,9 +627,11 @@ export class LabForkRouter {
    */
   async #startUniverse(runId: string, signal: AbortSignal): Promise<UniverseStart> {
     const { exec, universe } = this.#deps
+    // Checked before discovery: a run without a lab target never lists containers.
+    if (this.#deps.templateFor(runId) === undefined)
+      return { kind: 'unavailable', reason: 'no_lab_target' }
     const discovery = await this.#deps.discover(runId, signal)
-    if (discovery.kind === 'gaps')
-      return { kind: 'unavailable', reason: 'db_sibling_discovery_gap' }
+    if (discovery.kind === 'gaps') return { kind: 'unavailable', reason: discovery.reason }
     const template = this.#deps.templateFor(runId)
     if (template === undefined) return { kind: 'unavailable', reason: 'no_lab_target' }
     const selected = selectForkDbConnections(discovery.conns)
@@ -654,42 +647,21 @@ export class LabForkRouter {
       : { kind: 'unavailable', reason: outcome.reason }
   }
 
-  async #fork(runId: string, signal: AbortSignal): Promise<LabForkOutcome> {
-    if (this.#deps.templateFor(runId) === undefined)
-      return { kind: 'unavailable', reason: 'no_lab_target' }
-    const run = this.#ensureRun(runId)
-    const pending = this.#forkIn(runId, run, signal)
-    run.inflight.add(pending)
-    try {
-      return await pending
-    } finally {
-      run.inflight.delete(pending)
-    }
-  }
-
-  async #forkIn(runId: string, run: ForkRun, signal: AbortSignal): Promise<LabForkOutcome> {
-    const started = await untilAborted(run.started, signal)
-    if (started.kind === 'unavailable') return started
-    if (this.#runs.get(runId) !== run) return { kind: 'unavailable', reason: 'run_disposed' }
-    // Read after the (possibly long) universe start: a patch swap meanwhile retargets the template.
-    const template = this.#deps.templateFor(runId)
-    if (template === undefined) return { kind: 'unavailable', reason: 'no_lab_target' }
-    const launchSignal = AbortSignal.any([signal, run.lifetime.signal])
-    const db = await this.#forkDb(runId, started, template, launchSignal)
+  async #launchFork(
+    runId: string,
+    started: ReadyStart,
+    { template }: TemplateKey,
+    signal: AbortSignal,
+  ): Promise<LabForkOutcome> {
+    const db = await this.#forkDb(runId, started, template, signal)
     if (db.kind === 'unavailable') return db
-    const fork = await this.#launch(runId, run, template, db, launchSignal)
-    if (this.#runs.get(runId) !== run) {
-      await fork.dispose()
-      return { kind: 'unavailable', reason: 'run_disposed' }
-    }
-    run.forks.set(fork.forkId, fork)
-    return { kind: 'forked', fork }
+    return { kind: 'forked', fork: await this.#launch(runId, template, db, signal) }
   }
 
   /** The fork's DB: clones of the frozen Postgres servers (no pool), else one warm-pool checkout and its env rewrite. */
   async #forkDb(
     runId: string,
-    started: Extract<UniverseStart, { kind: 'ready' }>,
+    started: ReadyStart,
     template: LabForkTemplate,
     signal: AbortSignal,
   ): Promise<ForkDb | Extract<LabForkOutcome, { kind: 'unavailable' }>> {
@@ -751,7 +723,6 @@ export class LabForkRouter {
 
   async #launch(
     runId: string,
-    run: ForkRun,
     template: LabForkTemplate,
     db: ForkDb,
     signal: AbortSignal,
@@ -790,7 +761,6 @@ export class LabForkRouter {
           await step(() => removeForkVolume(docker, volume, TEARDOWN_SIGNAL))
         }
         if (db.kind === 'pool') await step(() => db.handle.dispose())
-        run.forks.delete(forkId)
         throwAll(failures, `lab fork ${forkId} teardown failed`)
       })())
     try {

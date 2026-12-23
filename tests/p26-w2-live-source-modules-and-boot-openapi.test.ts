@@ -10,7 +10,7 @@
  *   (c) a Basic-Auth target with no auth path, no floor `2xx` and a `404` root still mounts the boot probe from the
  *       Phase-0 vault's same-origin concrete GETs, or from a non-root target pathname alone;
  *   (d) the same target with an empty vault mounts the boot probe from the lab health check's recorded health pathname
- *       (`recordOriginBootFacts`), walking a real loopback Swagger-UI chain (initializer -> config -> spec) pre-Turn-0;
+ *       (`recordOriginBootFacts`), walking a real loopback RFC 8631 `service-desc` Link chain (docs -> config -> spec) pre-Turn-0;
  *   (e) an ATTACHED stack (no lab booted) records that health pathname from its container's declared raw-HTTP
  *       healthcheck (`Config.Healthcheck.Test`, read through the container-engine argv edge) before Turn 0.
  */
@@ -372,26 +372,32 @@ describe('coordinator: the boot mount-spec probe runs before the Root Turn 0', (
   })
 })
 
-/** Serve a context-mounted Swagger-UI chain on loopback, seed its boot facts via `seed`, and walk it pre-Turn-0. */
-async function walkSwaggerChainFromBootFacts(
+/** Serve a context-mounted RFC 8631 `service-desc` chain on loopback, seed its boot facts via `seed`, walk it pre-Turn-0. */
+async function walkServiceDescChainFromBootFacts(
   seed: (origin: string) => Promise<void>,
 ): Promise<void> {
   // A context-mounted target whose only pre-Turn-0 fact is its health path; the spec sits at a non-conventional
-  // location, so only the initializer -> swagger-config -> spec chain under the health-derived mount reaches it.
-  const served: Record<string, { type: string; body: string }> = {
-    '/app-ctx/swagger-ui/swagger-initializer.js': {
-      type: 'application/javascript',
-      body: 'window.ui = SwaggerUIBundle({ configUrl: "/app-ctx/ui-config/app-a", dom_id: "#ui" })',
+  // location, so only the docs -> api root -> spec `Link: rel="service-desc"` chain under the health-derived mount
+  // reaches it.
+  const served: Record<string, { type: string; body: string; link?: string }> = {
+    '/app-ctx/api-docs': {
+      type: 'text/html',
+      body: '<html>docs</html>',
+      link: '</app-ctx/ui-config/app-a>; rel="service-desc service-doc"',
     },
     '/app-ctx/ui-config/app-a': {
       type: 'application/json',
-      body: JSON.stringify({ url: '/app-ctx/specs/app-a.json' }),
+      body: '{}',
+      link: '<../specs/app-a.json>; rel=service-desc',
     },
     '/app-ctx/specs/app-a.json': { type: 'application/json', body: SPEC },
   }
   const server = createServer((req, res) => {
     const hit = served[new URL(req.url ?? '/', 'http://x').pathname]
-    res.writeHead(hit ? 200 : 404, { 'content-type': hit?.type ?? 'text/plain' })
+    res.writeHead(hit ? 200 : 404, {
+      'content-type': hit?.type ?? 'text/plain',
+      ...(hit?.link === undefined ? {} : { link: hit.link }),
+    })
     res.end(hit?.body ?? 'not found')
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -419,11 +425,9 @@ async function walkSwaggerChainFromBootFacts(
   })
   const at = (s: string): number => order.indexOf(`send ${s}`)
   const llmAt = order.indexOf('llm turn0')
-  const chain = [
-    '/app-ctx/swagger-ui/swagger-initializer.js',
-    '/app-ctx/ui-config/app-a',
-    '/app-ctx/specs/app-a.json',
-  ].map(at)
+  const chain = ['/app-ctx/api-docs', '/app-ctx/ui-config/app-a', '/app-ctx/specs/app-a.json'].map(
+    at,
+  )
   assert.ok(llmAt > 0, `the Root ran: ${order}`)
   assert.ok(
     chain.every((i, k) => i >= 0 && (k === 0 || i > chain[k - 1]!)),
@@ -477,8 +481,8 @@ describe('attach health path: the declared container healthcheck yields the cont
 })
 
 describe('coordinator: a recorded lab health path mounts the boot probe (real loopback HTTP)', () => {
-  it('Basic-Auth, `/` root 404, no auth path, empty vault: the health path walks the Swagger-UI chain pre-Turn-0', async () => {
-    await walkSwaggerChainFromBootFacts(async origin => {
+  it('Basic-Auth, `/` root 404, no auth path, empty vault: the health path walks the service-desc chain pre-Turn-0', async () => {
+    await walkServiceDescChainFromBootFacts(async origin => {
       recordOriginBootFacts(origin, {
         healthPath: '/app-ctx/actuator/health',
         observedColdBootMs: 1,
@@ -487,7 +491,7 @@ describe('coordinator: a recorded lab health path mounts the boot probe (real lo
   })
 
   it("attach mode: the attached container's raw-HTTP healthcheck seeds the same walk before Turn 0", async () => {
-    await walkSwaggerChainFromBootFacts(async origin => {
+    await walkServiceDescChainFromBootFacts(async origin => {
       assert.equal(originBootFactsOf(origin), null, 'nothing recorded before the attach step')
       const argvs: string[][] = []
       const events: string[] = []

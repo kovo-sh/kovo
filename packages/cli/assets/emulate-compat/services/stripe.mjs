@@ -1,7 +1,11 @@
 // Stripe API (`stripe` for Node). Stripe takes the secret key as a Bearer token, or as the Basic user name (curl -u).
-// Emulate reads `expand[]` only from the query and only on a few routes, while the SDK sends `expand[0]=...` in the
-// query (reads) or the form body (writes): the layer strips every `expand` and inlines the objects itself, read from
-// Emulate by id. Emulate's checkout session lacks fields Stripe always returns; the layer fills them.
+// Emulate serves customers, products, prices, payment intents and checkout sessions; the layer fills the fields
+// Emulate drops from them and serves Stripe Billing itself (`../stripe/`: subscriptions, schedules, invoices, invoice
+// payments, payment methods, test clocks, the billing portal, customer search, the account, webhook endpoints and
+// events, and the hosted Checkout and portal pages). Emulate reads `expand[]` only from the query and only on a few
+// routes, while the SDK sends `expand[0]=...` in the query (reads) or the form body (writes): the layer strips every
+// `expand` and inlines the objects itself. The layer is the only webhook sender (`emulateSeed` drops the seed's
+// `webhooks` from what Emulate reads): every change, Emulate's or the layer's, goes out as a full, signed Stripe event.
 import {
   authorizationCredential,
   credentialGate,
@@ -10,6 +14,12 @@ import {
   vendorJson,
 } from '../credential-gate.mjs'
 import { isObject, mediaType, replaceJson, successJson } from '../fix-json.mjs'
+import { cardDeclined, changedFields, createLedger, noSuch } from '../stripe/ledger.mjs'
+import { billingPages } from '../stripe/pages.mjs'
+import { StripeError, bool, decodeParams, int, isParams, list, str } from '../stripe/params.mjs'
+import { MISSING_KEY, billingRoutes, matchRoute } from '../stripe/routes.mjs'
+import { createSubscriptions } from '../stripe/subscriptions.mjs'
+import { createWebhooks, seedEndpoints } from '../stripe/webhooks.mjs'
 
 export const service = 'stripe'
 
@@ -17,6 +27,7 @@ export const service = 'stripe'
  * What a lab's `.kovo/lab.json` `vendors.stripe.uses` can list, and whether each feature works through this layer
  * (`docs/emulate-compat.md`, "With Kovo layer"). `kovo lab boot` fakes Stripe without asking when every listed feature
  * works; `other` is any call this list does not name. `testKey`: the variable and documented prefixes of a test key.
+ * `webhookSecret`: the prefix of a webhook signing secret Kovo mints for the lab (`vendors.stripe.webhookSecretEnv`).
  */
 export const vendor = {
   label: 'Stripe',
@@ -24,28 +35,30 @@ export const vendor = {
   // mode); with `use: 'test'` the egress gate lets them out to the real vendor.
   hosts: ['api.stripe.com'],
   testKey: { env: 'STRIPE_SECRET_KEY', prefixes: ['sk_test_', 'rk_test_'] },
+  webhookSecret: { prefix: 'whsec_' },
   features: [
     { id: 'customers', fake: 'works' },
     { id: 'payment_intents', fake: 'works' },
     { id: 'checkout_sessions', fake: 'works' },
     { id: 'one_time_prices', fake: 'works' },
     { id: 'expand', fake: 'works' },
-    { id: 'customer_search', fake: 'lacks', gap: 'no GET /v1/customers/search' },
-    { id: 'recurring_prices', fake: 'lacks', gap: 'prices lose their recurring interval' },
-    { id: 'subscriptions', fake: 'lacks', gap: 'no /v1/subscriptions' },
-    { id: 'billing_portal', fake: 'lacks', gap: 'no POST /v1/billing_portal/sessions' },
-    { id: 'invoices', fake: 'lacks', gap: 'no GET /v1/invoices' },
-    { id: 'webhooks', fake: 'lacks', gap: 'no webhook endpoints; events fail stripe.webhooks.constructEvent' },
-    { id: 'test_clocks', fake: 'lacks', gap: 'no /v1/test_helpers/test_clocks' },
+    { id: 'customer_search', fake: 'works' },
+    { id: 'recurring_prices', fake: 'works' },
+    { id: 'subscriptions', fake: 'works' },
+    { id: 'subscription_schedules', fake: 'works' },
+    { id: 'invoices', fake: 'works' },
+    { id: 'payment_methods', fake: 'works' },
+    { id: 'billing_portal', fake: 'works' },
+    { id: 'webhooks', fake: 'works' },
+    { id: 'test_clocks', fake: 'works' },
     { id: 'other', fake: 'lacks', gap: 'not checked against the fake' },
   ],
 }
 
-/**
- * Stripe ids name their resource in the prefix (`cus_...`); the retrieve path for each one Emulate serves.
- * @type {ReadonlyMap<string, string>}
- */
-const RETRIEVE_PATH = new Map([
+/** Seconds a Checkout Session stays open when the request sets no `expires_at` (Stripe's default: 24 hours). */
+const CHECKOUT_DEFAULT_TTL_S = 24 * 60 * 60
+/** Emulate's own Stripe routes, by the id prefix of what each one returns (`cus_...`). @type {ReadonlyMap<string, string>} */
+const EMULATE_PATH = new Map([
   ['cus', '/v1/customers/'],
   ['prod', '/v1/products/'],
   ['price', '/v1/prices/'],
@@ -53,8 +66,30 @@ const RETRIEVE_PATH = new Map([
   ['ch', '/v1/charges/'],
   ['cs', '/v1/checkout/sessions/'],
 ])
-/** Seconds a Checkout Session stays open when the request sets no `expires_at` (Stripe's default: 24 hours). */
-const CHECKOUT_DEFAULT_TTL_S = 24 * 60 * 60
+
+/**
+ * The seed with an explicit id on every price (`price_seed<N>` when the seed gave none), so the layer knows which
+ * Emulate price each seeded `recurring` belongs to.
+ * @param {Record<string, any>} seed
+ */
+function withPriceIds(seed) {
+  if (!Array.isArray(seed.prices)) return seed
+  return {
+    ...seed,
+    prices: seed.prices.map((p, i) =>
+      typeof p?.id === 'string' ? p : { ...p, id: `price_seed${i}` },
+    ),
+  }
+}
+
+/**
+ * The `stripe` seed Emulate reads: every price with an id, and no `webhooks` (the layer delivers every event).
+ * @param {Record<string, any>} seed
+ */
+export function emulateSeed(seed) {
+  const { webhooks: _layerOwned, ...rest } = withPriceIds(seed)
+  return rest
+}
 
 /** Whether a query or form key is an `expand` parameter: `expand`, `expand[]` or `expand[<index>]`. @param {string} key */
 function isExpandKey(key) {
@@ -79,6 +114,12 @@ function splitExpand(params) {
   return { paths, rest }
 }
 
+/** @param {string[]} paths */
+function checkPaths(paths) {
+  const empty = paths.find(p => p === '' || p.split('.').includes(''))
+  if (empty !== undefined) throw new Error(`expand path ${JSON.stringify(empty)} is empty`)
+}
+
 /**
  * Expand one dotted path in place: an id string at a step is replaced by the object it names (`load`), an array at a
  * step expands each element, and the rest of the path continues inside. A null or absent field stays as it is, as in
@@ -94,37 +135,380 @@ async function expandPath(node, steps, load) {
   for (const child of Array.isArray(value) ? value : [value]) await expandPath(child, rest, load)
 }
 
-/**
- * Stripe fields Emulate's `checkout.session` omits, with the value Stripe returns when the request did not set them.
- * @param {Record<string, unknown>} session
- */
-function checkoutSessionDefaults(session) {
-  if (typeof session.created !== 'number') throw new Error('the checkout session has no created time')
-  return {
-    automatic_tax: { enabled: false, liability: null, provider: null, status: null },
-    custom_fields: [],
-    custom_text: { after_submit: null, shipping_address: null, submit: null, terms_of_service_acceptance: null },
-    expires_at: session.created + CHECKOUT_DEFAULT_TTL_S,
-    payment_method_types: ['card'],
-    shipping_options: [],
-  }
+/** A Stripe error as the API answers it. @param {StripeError} error */
+const errorResponse = error => vendorJson(error.status, error.body, 'application/json')
+
+/** The request's params: the query for reads, the form body for writes. @param {import('../proxy.mjs').FixRequest} req */
+async function requestParams(req) {
+  if (req.method === 'GET' || req.method === 'DELETE') return decodeParams(req.url.search.slice(1))
+  const body = (await req.body()).toString('utf8')
+  const media = mediaType(req.headers.get('content-type'))
+  if (body === '' || media === 'application/x-www-form-urlencoded') return decodeParams(body)
+  throw new StripeError(
+    400,
+    `Invalid request: the Stripe API takes form-encoded bodies, not ${media}.`,
+  )
 }
 
 /**
- * @param {{ seed: Record<string, any>, tokens: unknown }} ctx the `stripe` seed entry and the seed's top-level tokens
+ * @param {{ seed: Record<string, any>, tokens: unknown, env: Record<string, string | undefined>,
+ *   log: (line: string) => void }} ctx the `stripe` seed entry, the seed's top-level tokens, the layer's environment
+ *   (webhook secrets named by `secret_env`) and its log
  * @returns {import('../proxy.mjs').Fix[]}
  */
-export function fixes({ seed, tokens }) {
+export function fixes({ seed, tokens, env, log }) {
   const apiKeys = Array.isArray(seed.api_keys) ? seed.api_keys : []
+  const seededKeys = [...apiKeys, ...seedTokenKeys(tokens)]
+  const now = () => Math.floor(Date.now() / 1000)
+  const baseUrl =
+    typeof seed.baseUrl === 'string'
+      ? seed.baseUrl.replace(/\/+$/, '')
+      : `http://localhost:${seed.port}`
+  const ledger = createLedger({ now, checkoutTtl: CHECKOUT_DEFAULT_TTL_S })
+  for (const price of withPriceIds(seed).prices ?? []) {
+    const r = price?.recurring
+    if (!isObject(r)) continue
+    const recurring = {
+      interval: String(r.interval),
+      interval_count: Number(r.interval_count ?? 1),
+    }
+    ledger.prices.set(price.id, {
+      recurring,
+      lookup_key: price.lookup_key ?? null,
+      nickname: price.nickname ?? null,
+    })
+  }
+  const webhooks = createWebhooks({ seeded: seedEndpoints(seed.webhooks, env), now, log })
+  const subs = createSubscriptions(ledger)
+  const { routes, portals } = billingRoutes({ ledger, subs, webhooks, baseUrl, now })
+  const pages = billingPages({ ledger, subs, portals, now })
+  const flush = () => ledger.flush(e => webhooks.publish(e.type, e.object, e.previous))
+
+  /** Emulate on loopback, as the ledger reads and writes it, with a seeded key. @param {import('../proxy.mjs').FixRequest} req */
+  function port(req) {
+    const key = seededKeys[0]
+    const call = (method, path, form = null) => {
+      if (key === undefined)
+        throw new Error('the stripe seed has no api_keys, so the layer cannot read Emulate')
+      const headers = new Headers({ accept: 'application/json', authorization: `Bearer ${key}` })
+      if (form !== null) headers.set('content-type', 'application/x-www-form-urlencoded')
+      return req.emulate(path, {
+        method,
+        headers,
+        body: form === null ? null : new URLSearchParams(form).toString(),
+      })
+    }
+    const read = async path => {
+      const res = await call('GET', path)
+      if (res.status === 404) return null
+      if (!res.ok) throw new Error(`Emulate answered ${res.status} to GET ${path.split('?')[0]}`)
+      const obj = await res.json()
+      ledger.decorate(obj)
+      return obj
+    }
+    const write = async (path, form) => {
+      const res = await call('POST', path, form)
+      const obj = await res.json()
+      if (!res.ok)
+        throw new StripeError(
+          res.status,
+          obj?.error?.message ?? `Emulate answered ${res.status}`,
+          obj?.error ?? {},
+        )
+      ledger.decorate(obj)
+      return obj
+    }
+    const enc = encodeURIComponent
+    return {
+      customer: id => read(`/v1/customers/${enc(id)}`),
+      async customers() {
+        const all = []
+        for (let after = ''; ;) {
+          const page = await read(
+            `/v1/customers?limit=100${after === '' ? '' : `&starting_after=${enc(after)}`}`,
+          )
+          all.push(...page.data)
+          if (!page.has_more) return all
+          after = page.data.at(-1).id
+        }
+      },
+      price: id => read(`/v1/prices/${enc(id)}`),
+      createCustomer: fields => write('/v1/customers', fields),
+      createPaymentIntent: fields => write('/v1/payment_intents', fields),
+      confirmPaymentIntent: (id, pm) =>
+        write(`/v1/payment_intents/${enc(id)}/confirm`, { payment_method: pm }),
+      paymentIntent: id => read(`/v1/payment_intents/${enc(id)}`),
+      session: id => read(`/v1/checkout/sessions/${enc(id)}`),
+      async completeSession(id) {
+        const res = await call('POST', `/checkout/${enc(id)}/complete`)
+        await res.arrayBuffer()
+        if (res.status >= 400)
+          throw new Error(`Emulate answered ${res.status} completing checkout session ${id}`)
+      },
+      /** @param {string} pi */
+      async charge(pi) {
+        const page = await read(`/v1/charges?payment_intent=${enc(pi)}&limit=1`)
+        return page?.data?.[0] ?? null
+      },
+      read,
+    }
+  }
+
+  /** Any Stripe object by id, for `expand`: the layer's own (a copy), or Emulate's (with the ledger's fields). */
+  const loader = io => async id => {
+    /** @type {[string, (id: string) => unknown][]} */
+    const own = [
+      ['sub_sched_', subs.scheduleById],
+      ['sub_', subs.byId],
+      ['inpay_', i => ledger.payments.get(i) ?? null],
+      ['in_', ledger.invoiceById],
+      ['pm_', i => ledger.methods.get(i) ?? null],
+      ['clock_', ledger.clockById],
+      ['we_', webhooks.endpoint],
+      ['evt_', webhooks.event],
+    ]
+    const mine = own.find(([prefix]) => id.startsWith(prefix))
+    if (mine !== undefined) {
+      const found = mine[1](id)
+      if (found === null) throw noSuch('object', id)
+      return structuredClone(found)
+    }
+    const cut = id.indexOf('_')
+    const path = EMULATE_PATH.get(cut > 0 ? id.slice(0, cut) : id)
+    if (path === undefined)
+      throw new Error(
+        `cannot expand ${id}: neither Emulate nor the layer serves Stripe ${id.slice(0, cut)}_ ids`,
+      )
+    const found = await io.read(`${path}${encodeURIComponent(id)}`)
+    if (found === null) throw new Error(`cannot expand ${id}: Emulate answered 404`)
+    return found
+  }
+
+  /** What each Emulate write the layer watches records and emits, once Emulate answered it. */
+  const captured = new WeakMap()
   /** @type {WeakMap<import('../proxy.mjs').FixRequest, string[]>} the expand paths each request asked for */
   const expanding = new WeakMap()
+
+  /** Answer a route the layer serves. @param {import('../proxy.mjs').FixRequest} req */
+  async function serve(req, route, ids) {
+    const io = port(req)
+    try {
+      await subs.advance(io, null, now())
+      const params = await requestParams(req)
+      const paths = list(params.expand, 'expand').map(p => String(p))
+      delete params.expand
+      checkPaths(paths)
+      const answer = structuredClone(await route({ io, params, ids, path: req.url.pathname }))
+      const load = loader(io)
+      for (const path of paths) await expandPath(answer, path.split('.'), load)
+      return vendorJson(200, answer, 'application/json')
+    } catch (error) {
+      if (error instanceof StripeError) return errorResponse(error)
+      throw error
+    } finally {
+      flush()
+    }
+  }
+
+  /** A hosted page (Checkout, billing portal). @param {import('../proxy.mjs').FixRequest} req */
+  async function servePage(req) {
+    const io = port(req)
+    const [, kind, id, action] = req.url.pathname.split('/')
+    try {
+      await subs.advance(io, null, now())
+      const form = () => req.body().then(b => new URLSearchParams(b.toString('utf8')))
+      if (kind === 'checkout' && req.method === 'GET' && action === undefined)
+        return await pages.checkoutPage(io, id)
+      if (kind === 'checkout' && req.method === 'POST' && action === 'complete')
+        return await pages.completeCheckout(io, id, await form())
+      return null
+    } finally {
+      flush()
+    }
+  }
+
+  /** Portal pages live under `/p/session/<id>[/<action>]`. @param {import('../proxy.mjs').FixRequest} req */
+  async function servePortal(req) {
+    const [, , , id, action] = req.url.pathname.split('/')
+    const io = port(req)
+    try {
+      await subs.advance(io, null, now())
+      if (req.method === 'GET' && action === undefined) return pages.portalPage(id)
+      if (req.method === 'POST' && (action === 'cancel' || action === 'resume'))
+        return await pages.portalAction(
+          io,
+          id,
+          action,
+          new URLSearchParams((await req.body()).toString('utf8')),
+        )
+      return null
+    } finally {
+      flush()
+    }
+  }
+
+  /** Capture what an Emulate write needs before it is forwarded. @param {import('../proxy.mjs').FixRequest} req */
+  async function capture(req) {
+    const path = req.url.pathname
+    const parts = path.split('/')
+    const io = port(req)
+    if (req.method === 'POST' && path === '/v1/customers') {
+      const params = await requestParams(req)
+      const clock = str(params.test_clock, 'test_clock')
+      if (clock !== null) ledger.clockById(clock, 'test_clock')
+      const settings = isParams(params.invoice_settings) ? params.invoice_settings : {}
+      // Resolve (and refuse a declined card) before Emulate creates the customer; attach once it exists.
+      const usable = ref => {
+        if (ref === null || ref === '') return null
+        const pm = ledger.paymentMethod(ref, now())
+        if (ledger.outcomes.get(pm.id) === 'declined') throw cardDeclined()
+        if (pm.customer !== null)
+          throw new StripeError(
+            400,
+            'This PaymentMethod was previously attached to another customer.',
+          )
+        return pm.id
+      }
+      const attach = usable(str(params.payment_method, 'payment_method'))
+      const preferred = usable(
+        str(settings.default_payment_method, 'invoice_settings[default_payment_method]'),
+      )
+      return { kind: 'customer_created', clock, attach, preferred }
+    }
+    if (
+      parts.length === 4 &&
+      parts[2] === 'customers' &&
+      parts[3] !== 'search' &&
+      (req.method === 'POST' || req.method === 'DELETE')
+    ) {
+      const before = await io.customer(decodeURIComponent(parts[3]))
+      if (req.method === 'DELETE') return { kind: 'customer_deleted', before }
+      const params = await requestParams(req)
+      const settings = isParams(params.invoice_settings) ? params.invoice_settings : {}
+      const ref = str(settings.default_payment_method, 'invoice_settings[default_payment_method]')
+      if (before !== null && ref !== null && ref !== '') {
+        const pm = ledger.methods.get(ref)
+        if (pm === undefined || pm.customer !== before.id)
+          throw new StripeError(
+            400,
+            `The customer does not have a payment method with the ID ${ref}.`,
+            { param: 'invoice_settings[default_payment_method]' },
+          )
+      }
+      return { kind: 'customer_updated', params, before }
+    }
+    if (req.method === 'POST' && path === '/v1/prices')
+      return { kind: 'price_created', params: await requestParams(req) }
+    if (req.method === 'POST' && path === '/v1/products')
+      return { kind: 'created', type: 'product.created' }
+    if (req.method === 'POST' && path === '/v1/payment_intents')
+      return { kind: 'created', type: 'payment_intent.created' }
+    if (req.method === 'POST' && path === '/v1/checkout/sessions')
+      return { kind: 'session_created', params: await requestParams(req) }
+    if (req.method === 'POST' && parts[2] === 'payment_intents' && parts[4] === 'confirm')
+      return { kind: 'intent_confirmed' }
+    if (req.method === 'POST' && parts[2] === 'payment_intents' && parts[4] === 'cancel')
+      return { kind: 'created', type: 'payment_intent.canceled' }
+    if (req.method === 'POST' && parts[3] === 'sessions' && parts[5] === 'expire')
+      return { kind: 'created', type: 'checkout.session.expired' }
+    return null
+  }
+
+  /** Record an Emulate write and queue its event. @param {any} seen @param {Record<string, any>} obj */
+  async function record(io, seen, obj) {
+    const at = now()
+    switch (seen.kind) {
+      case 'customer_created': {
+        ledger.customers.set(obj.id, { test_clock: seen.clock })
+        for (const pm of [seen.attach, seen.preferred])
+          if (pm !== null) ledger.attach(pm, obj.id, at)
+        const preferred = seen.preferred ?? seen.attach
+        if (preferred !== null) ledger.customers.set(obj.id, { default_payment_method: preferred })
+        ledger.decorate(obj)
+        return ledger.emit('customer.created', obj)
+      }
+      case 'customer_updated': {
+        const settings = isParams(seen.params.invoice_settings) ? seen.params.invoice_settings : {}
+        const ref = str(settings.default_payment_method, 'invoice_settings[default_payment_method]')
+        if (ref !== null)
+          ledger.customers.set(obj.id, { default_payment_method: ref === '' ? null : ref })
+        ledger.decorate(obj)
+        return ledger.emit(
+          'customer.updated',
+          obj,
+          seen.before === null ? null : changedFields(seen.before, obj),
+        )
+      }
+      case 'customer_deleted':
+        return seen.before === null ? undefined : ledger.emit('customer.deleted', seen.before)
+      case 'price_created': {
+        const r = seen.params.recurring
+        if (isParams(r))
+          ledger.prices.set(obj.id, {
+            recurring: {
+              interval: str(r.interval, 'recurring[interval]') ?? 'month',
+              interval_count: int(r.interval_count, 'recurring[interval_count]') ?? 1,
+            },
+            lookup_key: str(seen.params.lookup_key, 'lookup_key'),
+            nickname: str(seen.params.nickname, 'nickname'),
+          })
+        ledger.decorate(obj)
+        return ledger.emit('price.created', obj)
+      }
+      case 'session_created': {
+        const p = seen.params
+        const items = list(p.line_items, 'line_items')
+          .filter(isParams)
+          .map(li => ({ price: String(li.price), quantity: Number(li.quantity ?? 1) }))
+        let total = 0
+        let currency = null
+        for (const li of items) {
+          const price = await io.price(li.price)
+          total += (price?.unit_amount ?? 0) * li.quantity
+          currency ??= price?.currency ?? null
+        }
+        ledger.sessions.set(obj.id, {
+          mode: String(p.mode),
+          line_items: items,
+          subscription_data: isParams(p.subscription_data) ? p.subscription_data : {},
+          allow_promotion_codes: bool(p.allow_promotion_codes, 'allow_promotion_codes'),
+          client_reference_id: str(p.client_reference_id, 'client_reference_id'),
+          customer_email: str(p.customer_email, 'customer_email'),
+          currency,
+          amount_subtotal: total,
+          amount_total: total,
+          customer: null,
+          subscription: null,
+          invoice: null,
+          payment_intent: null,
+          payment_status: null,
+          status: null,
+          customer_details: null,
+        })
+        return undefined
+      }
+      case 'intent_confirmed': {
+        ledger.decorate(obj)
+        ledger.emit('payment_intent.succeeded', obj)
+        const charge = await io.charge(obj.id)
+        return charge === null ? undefined : ledger.emit('charge.succeeded', charge)
+      }
+      case 'created':
+        ledger.decorate(obj)
+        return ledger.emit(seen.type, obj)
+      default:
+        throw new Error(`unknown captured write ${JSON.stringify(seen.kind)}`)
+    }
+  }
+
   return [
     credentialGate({
       id: 'stripe-credential-gate',
       probe: 'auth: made-up secret key refused',
-      seeded: [...apiKeys, ...seedTokenKeys(tokens)],
+      seeded: seededKeys,
       clientAuth: () => false,
-      presented: req => authorizationCredential(req.headers.get('authorization'), ['bearer'], ({ user }) => [user]),
+      presented: req =>
+        authorizationCredential(req.headers.get('authorization'), ['bearer'], ({ user }) => [user]),
       verify: noSelfProvingCredentials,
       issuer: () => null,
       // Stripe's answer to an unknown key. Stripe echoes a masked key in the message; the layer echoes none of it.
@@ -137,17 +521,87 @@ export function fixes({ seed, tokens }) {
         ),
     }),
     {
+      id: 'stripe-billing',
+      probe: 'subscriptions.create',
+      appliesTo: () => true,
+      async onRequest(req) {
+        const path = req.url.pathname
+        if (path.startsWith('/checkout/') || path.startsWith('/p/session/')) {
+          const response = path.startsWith('/p/') ? await servePortal(req) : await servePage(req)
+          return response === null
+            ? { kind: 'forward' }
+            : { kind: 'respond', response, note: 'served-billing-page' }
+        }
+        if (!path.startsWith('/v1/')) return { kind: 'forward' }
+        const hit = matchRoute(routes, req.method, path)
+        if (hit !== null) {
+          // The credential gate checked any key the request carries; a request with none is refused as Stripe does.
+          if (req.headers.get('authorization') === null)
+            return {
+              kind: 'respond',
+              response: errorResponse(new StripeError(401, MISSING_KEY)),
+              note: 'refused-missing-key',
+            }
+          return {
+            kind: 'respond',
+            response: await serve(req, hit.route, hit.ids),
+            note: 'served-billing-route',
+          }
+        }
+        try {
+          await subs.advance(port(req), null, now())
+          const seen = await capture(req)
+          if (seen !== null) captured.set(req, seen)
+          return { kind: 'forward' }
+        } catch (error) {
+          if (error instanceof StripeError)
+            return {
+              kind: 'respond',
+              response: errorResponse(error),
+              note: 'refused-billing-param',
+            }
+          throw error
+        } finally {
+          flush()
+        }
+      },
+      async onResponse(res, req) {
+        const seen = captured.get(req)
+        if (seen === undefined) return { kind: 'pass' }
+        const answer = await successJson(res)
+        if (!isObject(answer)) return { kind: 'pass' }
+        try {
+          await record(port(req), seen, structuredClone(answer))
+        } finally {
+          flush()
+        }
+        return { kind: 'pass' }
+      },
+    },
+    {
+      id: 'stripe-object-shape',
+      probe: 'checkout.sessions.create (subscription mode)',
+      appliesTo: req => req.url.pathname.startsWith('/v1/'),
+      async onResponse(res) {
+        const answer = await successJson(res)
+        if (!isObject(answer) || !ledger.decorate(answer)) return { kind: 'pass' }
+        return replaceJson(res, answer, 'filled-stripe-fields')
+      },
+    },
+    {
       id: 'stripe-expand',
       probe: 'expand[] on retrieve (prices.retrieve expand product)',
       appliesTo: req => req.url.pathname.startsWith('/v1/'),
       async onRequest(req) {
         const query = splitExpand(req.url.searchParams)
-        const form = mediaType(req.headers.get('content-type')) === 'application/x-www-form-urlencoded'
-        const body = form ? splitExpand(new URLSearchParams((await req.body()).toString('utf8'))) : null
+        const form =
+          mediaType(req.headers.get('content-type')) === 'application/x-www-form-urlencoded'
+        const body = form
+          ? splitExpand(new URLSearchParams((await req.body()).toString('utf8')))
+          : null
         const paths = [...query.paths, ...(body?.paths ?? [])]
         if (paths.length === 0) return { kind: 'forward' }
-        if (paths.some(path => path === '' || path.split('.').includes('')))
-          throw new Error(`expand path ${JSON.stringify(paths.find(p => p === '' || p.split('.').includes('')))} is empty`)
+        checkPaths(paths)
         expanding.set(req, paths)
         const url = new URL(req.url)
         url.search = query.rest.toString()
@@ -161,49 +615,15 @@ export function fixes({ seed, tokens }) {
         if (paths === undefined) return { kind: 'pass' }
         const answer = await successJson(res)
         if (!isObject(answer)) return { kind: 'pass' }
-        const authorization = req.headers.get('authorization')
+        const load = loader(port(req))
         /** @type {Map<string, Promise<unknown>>} */
         const loaded = new Map()
-        const load = id => {
-          const cut = id.indexOf('_')
-          const prefix = cut > 0 ? id.slice(0, cut) : id
-          const path = RETRIEVE_PATH.get(prefix)
-          if (path === undefined) throw new Error(`cannot expand ${id}: Emulate serves no Stripe resource for ${prefix}_ ids`)
-          if (!loaded.has(id))
-            loaded.set(
-              id,
-              (async () => {
-                const headers = new Headers({ accept: 'application/json' })
-                if (authorization !== null) headers.set('authorization', authorization)
-                const linked = await req.emulate(`${path}${encodeURIComponent(id)}`, { method: 'GET', headers })
-                if (!linked.ok) throw new Error(`cannot expand ${id}: Emulate answered ${linked.status}`)
-                return linked.json()
-              })(),
-            )
+        const once = id => {
+          if (!loaded.has(id)) loaded.set(id, load(id))
           return loaded.get(id)
         }
-        for (const path of paths) await expandPath(answer, path.split('.'), load)
+        for (const path of paths) await expandPath(answer, path.split('.'), once)
         return replaceJson(res, answer, 'inlined-expanded-objects')
-      },
-    },
-    {
-      id: 'stripe-checkout-session-shape',
-      probe: 'checkout.sessions.create (subscription mode)',
-      appliesTo: req => req.url.pathname === '/v1/checkout/sessions' || req.url.pathname.startsWith('/v1/checkout/sessions/'),
-      async onResponse(res) {
-        const answer = await successJson(res)
-        if (!isObject(answer)) return { kind: 'pass' }
-        const sessions = answer.object === 'list' && Array.isArray(answer.data) ? answer.data : [answer]
-        let filled = false
-        for (const session of sessions) {
-          if (!isObject(session) || session.object !== 'checkout.session') continue
-          for (const [key, value] of Object.entries(checkoutSessionDefaults(session))) {
-            if (key in session) continue
-            session[key] = value
-            filled = true
-          }
-        }
-        return filled ? replaceJson(res, answer, 'filled-checkout-session-fields') : { kind: 'pass' }
       },
     },
   ]

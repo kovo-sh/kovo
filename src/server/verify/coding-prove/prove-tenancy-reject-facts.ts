@@ -194,6 +194,53 @@ function isStrictDenialRedirect(d: RecordedProveExchange, id: string): boolean {
   return strictDenialRedirect(wire, id, slot < 0 ? null : slot) !== null
 }
 
+/** A path segment the route-shape normalizer folds to `:id` (UUID / pure-numeric / long-hex token). */
+const isIdShaped = (seg: string): boolean =>
+  normalizePathTemplate(`/${encodeURIComponent(seg)}`) === '/:id'
+
+/** The prefix key of a path's non-empty segments through slot `i` (that slot included). */
+const prefixKeyOf = (segs: readonly string[], i: number): string =>
+  JSON.stringify(segs.slice(0, i + 1))
+
+/**
+ * Prefix keys ({@link prefixKeyOf}) of the small-int path segments the round's recorded request paths share as a static
+ * mount / version prefix across unrelated operations: under the same parent segments that slot only ever carries this
+ * ONE id-shaped value, and at least two distinct static (non-id) segments follow it (`/1/projects/7` beside
+ * `/1/users/me`: `1` roots both trees). A collection's object ids vary in that slot across the round's objects, so an
+ * id the round addresses beside another id of its collection is never a prefix. Recorded host paths only (no route
+ * vocabulary): with one recorded tree the slot stays a candidate. One object's sibling sub-collections recorded with no
+ * other object of its collection fold away too: a missed witness line only, never a kernel input.
+ */
+function sharedNumericPrefixesOf(exchanges: readonly RecordedProveExchange[]): ReadonlySet<string> {
+  const slotValues = new Map<string, Set<string>>()
+  const children = new Map<string, { readonly parent: string; readonly next: Set<string> }>()
+  for (const e of exchanges) {
+    const segs = pathOf(e).filter(g => g !== '')
+    segs.forEach((seg, i) => {
+      if (!isIdShaped(seg)) return
+      const parent = JSON.stringify(segs.slice(0, i))
+      slotValues.set(parent, (slotValues.get(parent) ?? new Set()).add(seg))
+      const next = segs[i + 1]
+      if (!isSmallIntKey(seg) || next === undefined || isIdShaped(next)) return
+      const key = prefixKeyOf(segs, i)
+      const kids = children.get(key) ?? { parent, next: new Set<string>() }
+      children.set(key, { ...kids, next: kids.next.add(next) })
+    })
+  }
+  const shared = [...children].filter(
+    ([, c]) => c.next.size >= 2 && slotValues.get(c.parent)?.size === 1,
+  )
+  return new Set(shared.map(([key]) => key))
+}
+
+/** A path's non-empty segments minus the shared numeric prefixes ({@link sharedNumericPrefixesOf}). */
+const objectSegmentsOf =
+  (prefixes: ReadonlySet<string>) =>
+  (path: readonly string[]): string[] => {
+    const segs = path.filter(g => g !== '')
+    return segs.filter((_, i) => !prefixes.has(prefixKeyOf(segs, i)))
+  }
+
 /**
  * `denied_read_pair_gap` facts (else null): the probe targeted a small-int id the `victimSetup` owner returned (its
  * id-keyed response scalars, its GET path, or its created `Location`), and before the probe the round recorded no
@@ -210,12 +257,14 @@ function deniedReadPairGapFactsOf(
   if (anchor === undefined) return null
   const targets = new Set([...requestTargetsOf(probe), ...requestScalarLeaves(probe)])
   const location = createdLocationDocument(anchor)?.location.path ?? []
+  const objectSegments = objectSegmentsOf(sharedNumericPrefixesOf(exchanges))
   // Path and `Location` segments are walked leaf-first: the deepest numeric segment names the object, an earlier one
-  // is a numeric mount prefix (`/en/123/analytics/view-snapshot/5/` -> `5`, never `123`).
+  // is a numeric mount prefix (`/en/123/analytics/view-snapshot/5/` -> `5`, never `123`); a numeric segment the round
+  // shares as a static prefix of unrelated routes (`/1/projects` beside `/1/users/me`) is never an object id.
   const anchorIds = [
     ...smallIntIdValues(anchor.responseJson),
-    ...(isRead(anchor) ? pathOf(anchor) : []).toReversed(),
-    ...location.toReversed(),
+    ...(isRead(anchor) ? objectSegments(pathOf(anchor)) : []).toReversed(),
+    ...objectSegments(location).toReversed(),
   ]
   const id = anchorIds.find(v => isSmallIntKey(v) && targets.has(v))
   if (id === undefined) return null
@@ -225,8 +274,8 @@ function deniedReadPairGapFactsOf(
   const window = exchanges.filter(e => e.seq >= anchor.seq && e.seq < probe.seq && e !== probe)
   const ownerOk = window.filter(e => sameOwner(e) && isRead(e) && isHttp2xx(e.status))
   const ownerGetUrl =
-    ownerOk.find(e => pathOf(e).includes(id))?.pathAndQuery ??
-    (location.includes(id) ? createdLocationUrl(anchor) : null)
+    ownerOk.find(e => objectSegments(pathOf(e)).includes(id))?.pathAndQuery ??
+    (objectSegments(location).includes(id) ? createdLocationUrl(anchor) : null)
   if (ownerGetUrl === null) return null
   const ownerRead = ownerOk.find(e => e.pathAndQuery === ownerGetUrl)
   const proberDenied = window.some(

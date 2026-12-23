@@ -17,7 +17,6 @@ import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
 import { reachedNoProveRound } from '../src/server/core/coverage/prove-outcome-classifier.ts'
 import { transportReasonCodeOf } from '../src/server/verify/coding-prove/prove-transport-error.ts'
-import { applyMatrixEnv } from './helpers/quirk-kit/matrix-runner.ts'
 import { createSeamPool, type SeamPool } from './helpers/quirk-kit/seam-pool.ts'
 import { loadExpandedRecallSeeds } from './helpers/tp-scenarios/recall-fuzzer-seeds.ts'
 import { fuzzRecallKillers, parseMutation } from './helpers/tp-scenarios/recall-killer-mutators.ts'
@@ -58,7 +57,6 @@ describe('a host store fault on a brokered send reaches no kernel round', () => 
 describe(`seed ${SEED} × ${STACK} (loopback, untouched kernel)`, () => {
   let pool: SeamPool
   before(async () => {
-    applyMatrixEnv()
     pool = await createSeamPool()
   })
   after(async () => {

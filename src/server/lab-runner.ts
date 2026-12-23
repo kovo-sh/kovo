@@ -295,8 +295,8 @@ export class LabRunner extends LabRunnerBase {
   forkPortFor(runId: string, scope: LabRunAttachScope): LabForkPort {
     const lab = this.forks.portFor(runId)
     if (scope.kind === 'lab') return lab
-    const attach = this.attachForks.portFor(runId, scope.origin)
-    return { fork: signal => (this.getTarget(runId) ? lab : attach).fork(signal) }
+    const port = (): LabForkPort => (this.getTarget(runId) ? lab : this.attachForks.portFor(runId, scope.origin))
+    return { fork: signal => port().fork(signal), prewarm: signal => port().prewarm(signal) }
   }
   /** Tear down the run's attach-mode forks and DB universe (session close; a booted lab tears down on stop). */
   disposeAttachForks(runId: string): Promise<void> {
