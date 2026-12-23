@@ -93,7 +93,9 @@ interface LiveRun<S extends LabForkStarted, K> {
   refill: StandbyRefill
 }
 
-type RunEntry<S extends LabForkStarted, K> = LiveRun<S, K> | { readonly kind: 'disposing'; readonly promise: Promise<void> }
+type RunEntry<S extends LabForkStarted, K> =
+  | LiveRun<S, K>
+  | { readonly kind: 'disposing'; readonly promise: Promise<void> }
 
 const EMPTY = { state: 'empty' } as const
 const RUN_DISPOSED = { kind: 'unavailable', reason: 'run_disposed' } as const
@@ -385,7 +387,12 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
       this.#refill(runId, run, started)
       return
     }
-    if (live && current && this.#standbyLive(run) && this.#engine.keyOf(runId)?.id === slot.key.id) {
+    if (
+      live &&
+      current &&
+      this.#standbyLive(run) &&
+      this.#engine.keyOf(runId)?.id === slot.key.id
+    ) {
       run.standby = { state: 'ready', key: slot.key, fork }
       return
     }

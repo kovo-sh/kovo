@@ -307,7 +307,8 @@ export class LabAttachForkRouter {
 
   async #startRun(runId: string, signal: AbortSignal): Promise<AttachStart> {
     const origin = this.#origins.get(runId)
-    if (origin === undefined) throw new Error(`lab attach fork: run ${runId} has no attached origin`)
+    if (origin === undefined)
+      throw new Error(`lab attach fork: run ${runId} has no attached origin`)
     return this.#start(runId, origin, signal)
   }
 

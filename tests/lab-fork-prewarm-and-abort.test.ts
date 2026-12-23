@@ -181,7 +181,10 @@ async function bootedHarness(t: TestContext, engineKind: Engine) {
     baselineVolume: null,
     user: '10001:10001',
   }
-  const pg = pgForkEngine({ network: NETWORK, servers: [{ container: 'kovo-lab-db-0011aabbcc', aliases: ['db'] }] })
+  const pg = pgForkEngine({
+    network: NETWORK,
+    servers: [{ container: 'kovo-lab-db-0011aabbcc', aliases: ['db'] }],
+  })
   const calls: string[][] = []
   const execCalls: string[][] = []
   const gate = { hold: false, release: deferred(), parked: 0 }
@@ -215,7 +218,12 @@ async function bootedHarness(t: TestContext, engineKind: Engine) {
   const sqlite = sqliteExec(execCalls)
   const exec: DbPlantExecutor =
     engineKind === 'postgres'
-      ? { run: async argv => (execCalls.push([...argv]), pg.answer(argv) ?? assert.fail(argv.join(' '))) }
+      ? {
+          run: async argv => (
+            execCalls.push([...argv]),
+            pg.answer(argv) ?? assert.fail(argv.join(' '))
+          ),
+        }
       : sqlite
   let template: LabForkTemplate =
     engineKind === 'postgres'
@@ -313,7 +321,10 @@ test('booted SQLite: prewarm and fork share one S_0; the warming standby is clai
   const before = h.launched().length
   const second = forkedOf(await h.port.fork(SIGNAL()))
   assert.equal(second.containerName, ready, 'the ready standby is handed out')
-  assert.ok(h.launched().slice(0, before).includes(second.containerName), 'launched before the call')
+  assert.ok(
+    h.launched().slice(0, before).includes(second.containerName),
+    'launched before the call',
+  )
   await until(() => h.launched().length === 3, 'the second refill')
   assert.equal(h.frozen(), 1, 'still one S_0')
   // The prewarm signal's abort disposes the idle refill before the run is disposed.
@@ -321,11 +332,17 @@ test('booted SQLite: prewarm and fork share one S_0; the warming standby is clai
   await new Promise(resolve => setTimeout(resolve, 20))
   standby.abort()
   await until(() => h.reaped(idle), 'the idle standby reaped')
-  assert.ok(!h.reaped(first.containerName) && !h.reaped(second.containerName), 'checked-out forks live on')
+  assert.ok(
+    !h.reaped(first.containerName) && !h.reaped(second.containerName),
+    'checked-out forks live on',
+  )
   await h.router.disposeRun(RUN)
   for (const name of h.launched()) assert.ok(h.reaped(name), `${name} reaped`)
   assert.deepEqual(leftovers(h.dataDir), [], 'S_0 and every pool fork file dropped')
-  assert.deepEqual(readdirSync(h.proxyDir).filter(f => f.startsWith('fork-')), [])
+  assert.deepEqual(
+    readdirSync(h.proxyDir).filter(f => f.startsWith('fork-')),
+    [],
+  )
 })
 
 test('booted SQLite: a caller abort hands a claimed launch back; a concurrent caller launches cold', async t => {
@@ -383,7 +400,10 @@ test('booted SQLite: disposeRun mid standby launch leaks nothing and the same ru
   assert.equal(h.gate.parked, 1, 'nothing launched while disposing')
   for (const name of h.launched()) assert.ok(h.reaped(name), `${name} reaped`)
   assert.deepEqual(leftovers(h.dataDir), [], 'S_0, standby and pool forks dropped')
-  assert.deepEqual(readdirSync(h.proxyDir).filter(f => f.startsWith('fork-')), [])
+  assert.deepEqual(
+    readdirSync(h.proxyDir).filter(f => f.startsWith('fork-')),
+    [],
+  )
   // Resume: the run id starts over (a second discovery and `S_0`), never "already started".
   h.gate.hold = false
   const resumed = forkedOf(await h.port.fork(SIGNAL()))
@@ -407,7 +427,11 @@ test('booted Postgres: prewarm and fork share one server freeze; the standby is 
   assert.equal(h.discoveries(), 1)
   await h.router.disposeRun(RUN)
   for (const name of h.launched()) assert.ok(h.reaped(name), `${name} reaped`)
-  assert.deepEqual([...h.pg.removedVolumes].sort(), [...h.pg.volumes].sort(), 'clones + S_0 removed')
+  assert.deepEqual(
+    [...h.pg.removedVolumes].sort(),
+    [...h.pg.volumes].sort(),
+    'clones + S_0 removed',
+  )
 })
 
 test('pool: teardown racing an in-flight S_0 VACUUM INTO waits for it, then removes S_0', async t => {
@@ -492,12 +516,17 @@ test('pool: a handle dispose racing teardown drops once; a failed drop is retrie
 const ORIGIN = 'http://127.0.0.1:18080'
 
 /** The attach resolver, primary inspect, fork `run`, its port inspect and `rm`, plus REAL SQLite execs. */
-function attachEngine(dataDir: string, forkHostPort: number, gate: { hold: boolean; parked: number }) {
+function attachEngine(
+  dataDir: string,
+  forkHostPort: number,
+  gate: { hold: boolean; parked: number },
+) {
   const calls: string[][] = []
   const sqlite = sqliteExec(calls)
   const run = async (args: readonly string[], signal?: AbortSignal): Promise<string> => {
     const [verb] = args
-    if (verb === 'exec' && (args[2] === 'sqlite3' || args[2] === 'rm')) return sqlite.run(args, signal ?? SIGNAL())
+    if (verb === 'exec' && (args[2] === 'sqlite3' || args[2] === 'rm'))
+      return sqlite.run(args, signal ?? SIGNAL())
     calls.push([...args])
     if (verb === 'ps') return `${PRIMARY.id}\n`
     if (verb === 'inspect' && args[2]?.startsWith('[{{json .Id}}')) {
@@ -509,7 +538,11 @@ function attachEngine(dataDir: string, forkHostPort: number, gate: { hold: boole
         Id: PRIMARY.id,
         Name: '/app-a-web-1',
         Image: `sha256:${'c'.repeat(64)}`,
-        Config: { Env: [`DATABASE_URL=file:${dataDir}/app.db`], Cmd: ['node', 'server.js'], User: '1000:1000' },
+        Config: {
+          Env: [`DATABASE_URL=file:${dataDir}/app.db`],
+          Cmd: ['node', 'server.js'],
+          User: '1000:1000',
+        },
         Mounts: [{ Type: 'volume', Name: 'app-a_data', Destination: dataDir, RW: true }],
         NetworkSettings: {
           Ports: { '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: '18080' }] },
@@ -517,7 +550,9 @@ function attachEngine(dataDir: string, forkHostPort: number, gate: { hold: boole
         },
       })
     if (verb === 'inspect' && args[2] === '{{json .NetworkSettings.Ports}}')
-      return JSON.stringify({ '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: String(forkHostPort) }] })
+      return JSON.stringify({
+        '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: String(forkHostPort) }],
+      })
     if (verb === 'run' && args[1] === '--detach' && gate.hold) {
       gate.parked++
       await rejectOnAbort(signal)
@@ -537,7 +572,11 @@ test('attach SQLite: prewarm + fork share one start; disposeRun mid standby laun
   const engine = attachEngine(dataDir, health.port, gate)
   const universe = createLabUniversePort({ standby: 2 })
   t.after(() => universe.disposeAll())
-  const supervisor = new ContainerSupervisor({ docker: engine.docker, stateDir, ownerPid: process.pid })
+  const supervisor = new ContainerSupervisor({
+    docker: engine.docker,
+    stateDir,
+    ownerPid: process.pid,
+  })
   const router = new LabAttachForkRouter({
     exec: engine.exec,
     discover: async () => ({ kind: 'discovered', conns: [live] }),
@@ -572,7 +611,10 @@ test('attach SQLite: prewarm + fork share one start; disposeRun mid standby laun
   await until(() => gate.parked === 1, 'the refill parked')
   await router.disposeRun('run-attach')
   for (const name of launched())
-    assert.ok(engine.calls.some(a => a.includes(name) && a.includes('rm')), `${name} reaped`)
+    assert.ok(
+      engine.calls.some(a => a.includes(name) && a.includes('rm')),
+      `${name} reaped`,
+    )
   assert.deepEqual(leftovers(dataDir), [], 'S_0, standby and pool forks dropped')
 
   gate.hold = false

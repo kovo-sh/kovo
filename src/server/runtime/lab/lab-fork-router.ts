@@ -588,7 +588,9 @@ export class LabForkRouter {
     const targeted = (): boolean => this.#deps.templateFor(runId) !== undefined
     return {
       fork: async signal =>
-        targeted() ? this.#state.fork(runId, signal) : { kind: 'unavailable', reason: 'no_lab_target' },
+        targeted()
+          ? this.#state.fork(runId, signal)
+          : { kind: 'unavailable', reason: 'no_lab_target' },
       prewarm: async signal => (targeted() ? this.#state.prewarm(runId, signal) : undefined),
     }
   }
