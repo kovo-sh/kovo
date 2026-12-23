@@ -110,6 +110,8 @@ export interface GraduationLedger {
 export interface GraduationOutcome {
   readonly exercise: string
   readonly vulnVerdict: 'TP' | 'FN'
+  /** A vuln confirmation landed under an expected oracle id; `null` when the exercise declares none. */
+  readonly onTarget: boolean | null
   readonly cleanVerdict: 'TN' | 'FP' | 'incomplete'
   readonly engineErrors: readonly string[]
   readonly elapsedSec: number
@@ -141,7 +143,10 @@ function writeLedger(path: string, ledger: GraduationLedger): void {
 
 export type GraduationChange = 'graduated' | 'demoted' | 'unchanged'
 
-/** Graduation requires TP and a completed TN with zero engine errors. A reported FN or FP demotes. */
+/**
+ * Graduation requires an on-target TP (never a confirmation under an unexpected oracle) and a completed TN with zero
+ * engine errors. A reported FN, an off-target TP, or an FP demotes.
+ */
 export function applyOutcome(
   path: string,
   outcome: GraduationOutcome,
@@ -150,9 +155,11 @@ export function applyOutcome(
 ): GraduationChange {
   const green =
     outcome.vulnVerdict === 'TP' &&
+    outcome.onTarget !== false &&
     outcome.cleanVerdict === 'TN' &&
     outcome.engineErrors.length === 0
-  const red = outcome.vulnVerdict === 'FN' || outcome.cleanVerdict === 'FP'
+  const red =
+    outcome.vulnVerdict === 'FN' || outcome.onTarget === false || outcome.cleanVerdict === 'FP'
   if (!green && !red) return 'unchanged'
   const ledger = readLedger(path)
   if (red && !(outcome.exercise in ledger.entries)) return 'unchanged'

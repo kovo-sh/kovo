@@ -426,6 +426,7 @@ export function microDoneRecord(score: MicroExerciseScore): MicroDoneRecord {
   return {
     exercise: score.id,
     vulnVerdict: score.truePositive ? 'TP' : 'FN',
+    onTarget: score.onTarget,
     cleanVerdict: cleanTwinVerdict(score),
     earlyStopped: score.vuln.earlyStopped,
     timeToConfirmSec: score.vuln.timeToConfirmSec,
