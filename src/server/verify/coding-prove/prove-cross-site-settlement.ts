@@ -33,7 +33,7 @@ import {
   judgeCrossSiteClickjacking,
   type CrossSiteClickjackingRecord,
 } from './prove-cross-site-clickjacking.ts'
-import { judgeCrossSiteCswsh } from './prove-cross-site-cswsh.ts'
+import { cswshRoundTraffic, judgeCrossSiteCswsh } from './prove-cross-site-cswsh.ts'
 import {
   hostCanariesOf,
   judgeCrossSiteSso3A,
@@ -42,6 +42,7 @@ import {
 } from './prove-cross-site-sso.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { crossSiteWindowBreach, type CrossSiteArmWindow } from './prove-cross-site-window.ts'
+import { roundHostClockSpan } from './prove-host-order.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { carriesBodyTruncatedMark } from './prove-web-response.ts'
@@ -547,9 +548,16 @@ function settleCswshRound(
       stage,
     )
   }
-  const judged = judgeCrossSiteCswsh(diffs[0]!, hostCanariesOf(core, state), {
+  const diff = diffs[0]!
+  const judged = judgeCrossSiteCswsh(diff, hostCanariesOf(core, state), {
     readbackOf,
-    windowBreach: diff => crossSiteWindowBreach(state, armWindows(diff)),
+    windowBreach: d => crossSiteWindowBreach(state, armWindows(d)),
+    roundTraffic: () =>
+      cswshRoundTraffic(
+        state.exchanges,
+        [...roundCrossSitePagesOf(state), ...diff.twinPages, ...diff.ownerPages],
+        ex => exchangeHostSpanOf(ex) ?? roundHostClockSpan(state, ex.exchangeId),
+      ),
   })
   if (judged.kind === 'incomplete') {
     count(`rejected.${judged.reasonCode}`)

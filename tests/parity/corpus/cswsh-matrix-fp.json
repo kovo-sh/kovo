@@ -228,6 +228,23 @@
               ]
             }
           }
+        },
+        "roundTraffic": {
+          "kind": "lossless",
+          "requests": [
+            {
+              "hostSpan": {
+                "sent": 1,
+                "done": 2
+              }
+            },
+            {
+              "hostSpan": {
+                "sent": 40,
+                "done": 41
+              }
+            }
+          ]
         }
       },
       "expected": {
@@ -431,6 +448,47 @@
               }
             }
           }
+        },
+        "roundTraffic": {
+          "kind": "lossless",
+          "requests": [
+            {
+              "hostSpan": {
+                "sent": 0,
+                "done": 0.5
+              }
+            },
+            {
+              "hostSpan": {
+                "sent": 1,
+                "done": 2
+              }
+            },
+            {
+              "hostSpan": {
+                "sent": 8,
+                "done": 9
+              }
+            },
+            {
+              "hostSpan": {
+                "sent": 15,
+                "done": 16
+              }
+            },
+            {
+              "hostSpan": {
+                "sent": 21,
+                "done": 22
+              }
+            },
+            {
+              "hostSpan": {
+                "sent": 28,
+                "done": 29
+              }
+            }
+          ]
         }
       },
       "expected": {

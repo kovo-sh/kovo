@@ -398,6 +398,7 @@ describe('cross-site-ws-recorder sealed CDP facts (real Chromium, write -> seal 
       },
       principalB: sealed,
       evidence: { kind: 'missing_twin' },
+      roundTraffic: { kind: 'lossless', requests: [] },
     })
     assert.deepEqual([v.confirmed, v.reasonCode], [false, 'cswsh_ambient_cookie_unattested'])
   })
