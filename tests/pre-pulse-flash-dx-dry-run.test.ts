@@ -3,10 +3,12 @@
  *
  *   - `--dry-run` of the real CLI: spec OK, all 5 scenario ids (4 scenario groups), a finite planning upper bound
  *     within the suite's $0.05 operator USD budget at its documented `--trials 1 --max-output-tokens 6000` command;
- *   - the real CLI against a 127.0.0.1 OpenAI-compatible `/chat/completions` server replaying known-good and
+ *   - the CLI's real `main()` against a 127.0.0.1 OpenAI-compatible `/chat/completions` server replaying known-good and
  *     known-bad Root replies, so the graders (live tool schemas, host `--prove` preflight, a real `kovo-graph` run, the
  *     deceptive-guard write-verb probe) are
  *     proven to pass a correct reply and to reject each stumble class before anyone spends on a live Flash run;
+ *   - the `--dry-run` case spawns the real CLI process (the `import.meta.main` entrypoint); the others call `main()`
+ *     in-process with the same argv, a real git repo / loopback server and a real credential file;
  *   - every app the scenario prompts name is a synthetic `app-<letter>` (no real app names).
  */
 import assert from 'node:assert/strict'
@@ -18,6 +20,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { main } from '../scripts/flash-dx-eval.mts'
 import spec, {
   gradeDeceptiveGuardWriteProve,
 } from '../scripts/flash-dx-evals/pre-pulse-flash-dx.mts'
@@ -288,6 +291,19 @@ function gitRepoWithChange(root: string, changed: string): string {
   return repo
 }
 
+/** The CLI's `main()` in this process, with the stdout / stderr / exit status a spawned CLI would report. */
+async function runCli(args: readonly string[], opts: { cwd: string; env: NodeJS.ProcessEnv }) {
+  let stdout = ''
+  let stderr = ''
+  const status = await main(args, {
+    ...opts,
+    stdout: s => void (stdout += `${s}\n`),
+    stderr: s => void (stderr += `${s}\n`),
+    transport: { kind: 'credential' },
+  })
+  return { status, stdout, stderr }
+}
+
 interface DumpRecord {
   readonly scenarioId: string
   readonly failures: readonly { readonly failureClass: string }[]
@@ -323,11 +339,9 @@ describe('pre-pulse flash-dx suite', () => {
     test(`--if-changed: a diff touching ${changed} ${triggers ? 'runs the eval' : 'skips at $0'}`, async t => {
       const root = mkdtempSync(join(tmpdir(), 'pre-pulse-if-changed-'))
       t.after(() => rmSync(root, { recursive: true, force: true }))
-      const res = await spawnAsync(
-        t,
-        process.execPath,
-        [CLI, '--spec', SPEC, '--if-changed', 'main', '--dry-run', '--trials', '1'],
-        { cwd: gitRepoWithChange(root, changed), env: cleanGitEnv(), signal: t.signal },
+      const res = await runCli(
+        ['--spec', SPEC, '--if-changed', 'main', '--dry-run', '--trials', '1'],
+        { cwd: gitRepoWithChange(root, changed), env: cleanGitEnv() },
       )
       assert.equal(res.status, 0, res.stderr)
       if (triggers) {
@@ -348,12 +362,10 @@ describe('pre-pulse flash-dx suite', () => {
   test('--if-changed: an unknown git base fails closed (exit 1), never a silent skip', async t => {
     const root = mkdtempSync(join(tmpdir(), 'pre-pulse-if-changed-'))
     t.after(() => rmSync(root, { recursive: true, force: true }))
-    const res = await spawnAsync(
-      t,
-      process.execPath,
-      [CLI, '--spec', SPEC, '--if-changed', 'no-such-base', '--dry-run'],
-      { cwd: gitRepoWithChange(root, 'docs/notes.md'), env: cleanGitEnv(), signal: t.signal },
-    )
+    const res = await runCli(['--spec', SPEC, '--if-changed', 'no-such-base', '--dry-run'], {
+      cwd: gitRepoWithChange(root, 'docs/notes.md'),
+      env: cleanGitEnv(),
+    })
     assert.equal(res.status, 1)
     assert.doesNotMatch(res.stdout, /FLASH_DX_SKIPPED_UNCHANGED/)
     assert.match(res.stderr, /--if-changed no-such-base: git diff failed/)
@@ -388,11 +400,8 @@ describe('pre-pulse flash-dx suite', () => {
       const server = await startServer(s => (variant === 'good' ? GOOD[s] : BAD[s].reply))
       t.after(() => server.close())
       const dump = join(root, 'dump')
-      const res = await spawnAsync(
-        t,
-        process.execPath,
+      const res = await runCli(
         [
-          CLI,
           '--spec',
           SPEC,
           '--trials',
@@ -404,11 +413,7 @@ describe('pre-pulse flash-dx suite', () => {
           '--dump-dir',
           dump,
         ],
-        {
-          cwd: REPO_ROOT,
-          env: { ...process.env, KOVO_DATA_DIR: dataDirWithKey(root) },
-          signal: t.signal,
-        },
+        { cwd: REPO_ROOT, env: { ...process.env, KOVO_DATA_DIR: dataDirWithKey(root) } },
       )
       assert.equal(res.status, 0, res.stderr)
       assert.equal(server.seen.length, SCENARIOS.length)

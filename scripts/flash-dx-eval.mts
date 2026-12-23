@@ -421,13 +421,28 @@ async function specGraderPath(specAbs: string): Promise<string | null> {
  * this script, the `--spec` file and its string `grader` module. Derived from the import graph, never a hand-kept list,
  * so a prompt renderer a spec imports (e.g. a Root opening-turn builder) can never read as unchanged. An unresolvable
  * local specifier throws (fail closed: an incomplete closure never reads as "nothing changed").
+ * Memoized per (root, spec): the walk reads this process's own checkout. A failed walk is never kept.
  */
-export async function modelFacingClosure(
+export function modelFacingClosure(
   specPath: string,
   root = REPO_ROOT,
 ): Promise<ReadonlySet<string>> {
-  const config = loadResolverConfig(root)
   const specAbs = resolve(specPath)
+  const key = JSON.stringify([resolve(root), specAbs])
+  const known = closureMemo.get(key)
+  if (known !== undefined) return known
+  const walk = walkModelFacingClosure(specAbs, root).catch((err: unknown) => {
+    closureMemo.delete(key)
+    throw err
+  })
+  closureMemo.set(key, walk)
+  return walk
+}
+
+const closureMemo = new Map<string, Promise<ReadonlySet<string>>>()
+
+async function walkModelFacingClosure(specAbs: string, root: string): Promise<ReadonlySet<string>> {
+  const config = loadResolverConfig(root)
   const grader = await specGraderPath(specAbs)
   const rel = (abs: string): string => toPosix(relative(root, abs))
   const queue = [
@@ -459,12 +474,13 @@ export function modelFacingChanges(
   return changed.filter(path => closure.has(path))
 }
 
-/** `git diff --name-only <base>...HEAD` from `cwd`; a git failure throws (an unknown base never reads as unchanged). */
-function changedPathsSince(base: string, cwd: string): string[] {
+/** `git diff --name-only <base>...HEAD` in `io.cwd` under `io.env`; a git failure throws (an unknown base never reads as unchanged). */
+function changedPathsSince(base: string, io: Pick<CliIo, 'cwd' | 'env'>): string[] {
   let out: string
   try {
     out = execFileSync('git', ['diff', '--name-only', `${base}...HEAD`, '--'], {
-      cwd,
+      cwd: io.cwd,
+      env: io.env,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     })
@@ -503,6 +519,8 @@ export type TransportSource =
   | { readonly kind: 'injected'; readonly transport: Transport }
 
 export interface CliIo {
+  /** The checkout `--if-changed` diffs (path flags still resolve against the process's own cwd). */
+  readonly cwd: string
   readonly env: NodeJS.ProcessEnv
   readonly stdout: (s: string) => void
   readonly stderr: (s: string) => void
@@ -570,7 +588,7 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
     if (!values.spec) throw new SpecError(['--spec <file.json|file.mts> is required (see --help)'])
     const base = values['if-changed']
     if (base !== undefined) {
-      const changed = changedPathsSince(base, process.cwd())
+      const changed = changedPathsSince(base, io)
       const facing = modelFacingChanges(changed, await modelFacingClosure(values.spec))
       if (facing.length === 0) {
         io.stdout(
@@ -655,6 +673,7 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
 
 if (import.meta.main) {
   process.exitCode = await main(process.argv.slice(2), {
+    cwd: process.cwd(),
     env: process.env,
     stdout: s => process.stdout.write(`${s}\n`),
     stderr: s => process.stderr.write(`${s}\n`),
