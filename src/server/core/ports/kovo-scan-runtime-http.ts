@@ -71,7 +71,7 @@ export interface RuntimeHttpRequest {
    */
   readonly hostCookieCustody?: RuntimeHostCookieCustody
   /**
-   * KOVO-NEXT-P5C host-only (the prove host's `kovo.fork` / `kovo.raceFork` round, never a script; the seam forwards it
+   * KOVO-NEXT-P5C host-only (the prove host's `kovo.fork` / `kovo.prove({ twins })` round, never a script; the seam forwards it
    * on prove hops only): dial a host-checked-out lab fork universe instead of the live target. `url` stays canonical.
    */
   readonly forkDial?: RuntimeForkDial

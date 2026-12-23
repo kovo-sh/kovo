@@ -2,7 +2,12 @@
 import { AUTHZ_ROUTE_ROWS } from '../oracle-spec-authz-rows.ts'
 import { p, type ModeRow, type RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle } from '../oracle-module-contract.ts'
-import { witnessedOnly } from '../prove-sealed-round-facts.ts'
+import {
+  minted,
+  unwitnessed,
+  witnessedOnly,
+  type SealedRoundFacts,
+} from '../prove-sealed-round-facts.ts'
 
 const MIXED_OP_RACE_MODE: ModeRow = {
   spec: 'protocol_state_mixed_op_race mixed_op_race | mutationCanary | freshState parallel serial afterRead',
@@ -89,13 +94,26 @@ export const spec: RouteRow = {
     'mutually_exclusive_ops: A->B then B->A). prerequisite_omission = 3 sibling freshState runs in order ' +
     'refusal (the control terminal, no prerequisite: refused) < omission (a different terminal request, same effect) ' +
     "< control (prerequisite < terminal); the omission writes only params.restrictedWritePath, a field the round's " +
-    'recorded schema (or a cited source line) restricts.',
+    'recorded schema (or a cited source line) restricts. On a lab fork universe, kovo.prove({ twins: ' +
+    "'race' | 'race_mutual' | 'prerequisite', setup, before, probe, after }) runs those same runs on fresh target copies.",
   modes: [...AUTHZ_ROUTE_ROWS.protocol_state.modes, MIXED_OP_RACE_MODE, PREREQUISITE_OMISSION_MODE],
 }
 
 /**
- * Universal `kovo-run --prove` candidate: physical `kovo.sync` / auth-jar transducer: explicit `protocol_state` /
- * `protocol_race` witness only.
+ * Whether the round's host twin custody is a `protocol_state` shape: prerequisite / mutual-race twins always, a
+ * `race` twin pair when its arms carry host `mutationCanary` effect witnesses (a canary-free race is
+ * `economic_conservation`'s numeric-leaf shape).
+ */
+const protocolTwins = (f: SealedRoundFacts): boolean =>
+  f.twinKind === 'prerequisite' ||
+  f.twinKind === 'race_mutual' ||
+  (f.twinKind === 'race' && minted(f, 'mutationCanary'))
+
+/**
+ * Universal `kovo-run --prove` candidate: physical `kovo.sync` / auth-jar transducer: an explicit `protocol_state` /
+ * `protocol_race` witness, or an unwitnessed round whose `kovo.prove({ twins })` the host ran.
  */
 export const canSettle: RouteCanSettle = f =>
-  witnessedOnly(f, 'protocol_state') || witnessedOnly(f, 'protocol_race')
+  witnessedOnly(f, 'protocol_state') ||
+  witnessedOnly(f, 'protocol_race') ||
+  (unwitnessed(f) && protocolTwins(f))

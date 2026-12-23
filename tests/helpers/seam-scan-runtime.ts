@@ -68,7 +68,7 @@ export interface SeamScanRuntimeOptions {
   readonly repoDir?: string | null
   readonly fsSentinel?: SeamFsSentinelBinding
   /**
-   * P5C: a test-owned lab fork universe (`kovo.fork` / `kovo.raceFork`) layered onto the bridged seam, standing in for
+   * P5C: a test-owned lab fork universe (`kovo.fork` / `kovo.prove({ twins })`) layered onto the bridged seam, standing in for
    * the live session's `LabRunner.forkPortFor`; absent => the in-process cell's own `unavailable` binding.
    */
   readonly forkUniverse?: ProveForkUniversePort

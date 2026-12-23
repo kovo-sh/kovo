@@ -124,6 +124,10 @@ import {
   canSettle as cryptographic_scope_replay_can_settle,
   roleSlots as cryptographic_scope_replay_role_slots,
 } from './cryptographic_scope_replay.candidate.ts'
+import {
+  canSettle as economic_conservation_can_settle,
+  roleSlots as economic_conservation_role_slots,
+} from './economic_conservation.candidate.ts'
 
 const ROUTE_SPECS = {
   cross_tenant_read: cross_tenant_read_route,
@@ -191,6 +195,7 @@ const ROUTE_CAN_SETTLE = {
   browser_sso: browser_sso_can_settle,
   xss_stored: xss_stored_can_settle,
   cryptographic_scope_replay: cryptographic_scope_replay_can_settle,
+  economic_conservation: economic_conservation_can_settle,
 }
 
 /**
@@ -201,6 +206,7 @@ export const GENERATED_ROUTE_CAN_SETTLE: RouteCanSettleIndex = Object.freeze(ROU
 
 const CANDIDATE_ROLE_SLOTS = {
   cryptographic_scope_replay: cryptographic_scope_replay_role_slots,
+  economic_conservation: economic_conservation_role_slots,
 }
 
 /** Every kernel v8 family candidate's marked-arm -> kernel role-field map, keyed by family name. */

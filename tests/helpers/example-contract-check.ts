@@ -61,6 +61,12 @@ function noteKovoCall(call: ts.CallExpression, member: string, facts: ExampleFac
       }
     return
   }
+  // `kovo.prove({ twins })`: the host stamps every twin's settlement roles at run time (none is script-visible).
+  if (member === 'prove' && first !== undefined && ts.isObjectLiteralExpression(first)) {
+    if (first.properties.some(p => !ts.isSpreadAssignment(p) && propNameOf(p.name!) === 'twins'))
+      facts.rolesDynamic = true
+    return
+  }
   if (member === 'bind') {
     if (first === undefined || !ts.isObjectLiteralExpression(first)) facts.rolesDynamic = true
     else

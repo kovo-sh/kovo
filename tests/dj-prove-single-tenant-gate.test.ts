@@ -55,9 +55,10 @@ function candidatesOf(
       settleSeries: [],
       browserExecNonces: [],
       exchanges,
-      proveCalls: [{ probe: 'p', control: null, setup: null, witness }],
+      proveCalls: [{ probe: 'p', control: null, setup: null, witness, twins: { kind: 'none' } }],
     },
     PERSONAS,
+    [],
   )
   return Object.entries(GENERATED_ROUTE_CAN_SETTLE)
     .filter(([, canSettle]) => canSettle(facts))

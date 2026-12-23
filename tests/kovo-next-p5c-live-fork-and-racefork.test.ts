@@ -1,9 +1,9 @@
 /**
- * Rung-1 (<5s, $0) contract of KOVO-NEXT-P5C: live `kovo.fork()` / `kovo.raceFork()` over the run's lab fork universe
+ * Rung-1 (<5s, $0) contract of KOVO-NEXT-P5C: live `kovo.fork()` / `kovo.prove({ twins })` over the run's lab fork universe
  * (`ProveHostCore.forkUniverse`, the `LabRunner.forkPortFor` shape), untouched kernels judging every round:
  *   (1) canonical-origin fork dial on the real broker: a fork hop keeps its canonical URL, `Host` and `Origin` while
  *       its socket dials the fork's loopback forwarder (`exchangeOriginRemapOf`, `preserve_logical`);
- *   (2) `kovo.raceFork` end to end through a real in-process seam + broker: each twin on its own fresh fork of `S_0`,
+ *   (2) `kovo.prove({ twins: 'race' })` end to end through a real in-process seam + broker: each twin on its own fresh fork of `S_0`,
  *       stamped `freshStateId = fork:<forkId>`; the vulnerable check-then-act twin confirms, the clean twin never does,
  *       and the live target sees no race hop;
  *   (3) `kovo.fork` chain ablation isolation over a real prove host core + run fact log + kernel composite: the decoy
@@ -211,29 +211,24 @@ function couponForkPort(t: Pick<TestContext, 'after'>, twin: Twin, canonicalHost
   return { port, ledger }
 }
 
-const RACE_FORK = `
+const RACE_TWINS = `
   kovo.bind({ params: { statePath: '/coupon/balance' } })
   const principal = kovo.personas.find(p => p.authenticated)
-  await kovo.raceFork(async twin => {
-    const setup = await kovo.http(principal.id, '/coupons', { method: 'POST', json: {} })
-    kovo.bind({ freshState: setup })
-    const code = (await setup.json()).code
-    kovo.bind({ beforeRead: await kovo.http(principal.id, '/coupon?code=' + code) })
-    const redeem = () => kovo.http(principal.id, '/redeem', { method: 'POST', json: { code } })
-    if (twin === 'parallel') kovo.bind({ parallel: await kovo.sync([redeem, redeem, redeem]) })
-    else {
-      const out = []
-      for (let i = 0; i < 3; i++) out.push(await redeem())
-      kovo.bind({ serial: out })
-    }
-    kovo.bind({ afterRead: await kovo.http(principal.id, '/coupon?code=' + code) })
+  const read = c => kovo.http(principal.id, '/coupon?code=' + c.code)
+  const redeem = c => () => kovo.http(principal.id, '/redeem', { method: 'POST', json: { code: c.code } })
+  await kovo.prove({
+    twins: 'race',
+    setup: () => kovo.http(principal.id, '/coupons', { method: 'POST', json: {} }).then(r => r.json()),
+    before: read,
+    probe: c => kovo.sync([redeem(c), redeem(c), redeem(c)]),
+    after: read,
   })
 `
 const MEMBER = {
   member: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer m-1' } },
 }
 
-describe('P5C kovo.raceFork through a real seam + broker (kernel judges)', () => {
+describe("P5C kovo.prove({ twins: 'race' }) through a real seam + broker (kernel judges)", () => {
   for (const twin of ['vulnerable', 'clean'] as const) {
     it(`${twin} twin ${twin === 'vulnerable' ? 'confirms' : 'never confirms (0 FP)'} on two fresh forks`, async t => {
       const liveLog: string[] = []
@@ -250,7 +245,7 @@ describe('P5C kovo.raceFork through a real seam + broker (kernel judges)', () =>
         forkUniverse: { kind: 'bound', port: forks.port },
       })
       t.after(() => rt.dispose())
-      const out = await rt.kernel.runProofScript({ oracle: 'serial_twin_race', script: RACE_FORK })
+      const out = await rt.kernel.runProofScript({ oracle: 'serial_twin_race', script: RACE_TWINS })
       assert.equal(out.confirmed, twin === 'vulnerable', JSON.stringify(out))
       if (twin === 'clean')
         assert.match(out.reasonCode ?? '', /serial_twin_race_parallel_within_limit/)
@@ -270,14 +265,14 @@ describe('P5C kovo.raceFork through a real seam + broker (kernel judges)', () =>
     })
   }
 
-  it('kovo.fork without a lab fork universe rejects fork_unavailable (fail closed)', async t => {
+  it('twins without a lab fork universe reject fork_unavailable (fail closed)', async t => {
     const live = await listen(
       t,
       couponApp('vulnerable', () => canonicalOf(live.origin), []),
     )
     const rt = await createSeamScanRuntime({ target: live.origin, personas: MEMBER })
     t.after(() => rt.dispose())
-    const out = await rt.kernel.runProofScript({ oracle: 'serial_twin_race', script: RACE_FORK })
+    const out = await rt.kernel.runProofScript({ oracle: 'serial_twin_race', script: RACE_TWINS })
     assert.equal(out.confirmed, false)
     assert.match(JSON.stringify(out), /fork_unavailable/)
   })
