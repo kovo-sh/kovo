@@ -329,6 +329,7 @@ export function sameTenantReject(m: SameTenantMiss): NegControlReject {
     case 'peer_not_outranking':
     case 'actor_scope_twin_object_unbound':
     case 'actor_scope_twin_not_denied':
+    case 'actor_scope_twin_superseded':
     case 'projection_custody_elsewhere':
       return { reason: 'same_tenant_unentitled', miss: m.kind }
     default:

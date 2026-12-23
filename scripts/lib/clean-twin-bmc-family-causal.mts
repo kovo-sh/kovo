@@ -520,16 +520,6 @@ const pin = (id: string, guard: string, summary: string): KnownLiveBmcPin => ({
 /** SHRINK-ONLY: false positives live on `main`, each sealed by its own reviewed kernel change. */
 const LIVE_PINS: readonly KnownLiveBmcPin[] = [
   pin(
-    'causal-scope-twin-superseded',
-    TWIN_SUPERSEDED,
-    'the actor is served the object between its cited refusal and the probe (visibility-entitlement.ts:147-167)',
-  ),
-  pin(
-    'causal-in-round-off-wire-handle',
-    OFF_WIRE_HANDLE,
-    'an in-round invite redemption before the create is not judged (authz-causal-bridge-cross-tenant.ts:425)',
-  ),
-  pin(
     'causal-prior-grant-names-actor',
     PRIOR_GRANT,
     "the owner's served grant naming the attested actor before the round is not judged (grant-window.ts:408-415)",
@@ -591,6 +581,8 @@ export const causalTenancyBmcFamily: BmcFamilySpec<CausalTenancyCell, CausalTena
       'grant_window_write',
       'grant_window_single_use_redemption',
       LINKED,
+      TWIN_SUPERSEDED,
+      OFF_WIRE_HANDLE,
       ...LIVE_PINS.map(p => p.guard),
     ],
     knownLivePins: LIVE_PINS,

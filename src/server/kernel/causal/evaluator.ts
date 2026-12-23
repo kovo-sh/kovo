@@ -92,7 +92,9 @@ import {
 import { sealedBodyText } from '../wire-leaves.ts'
 import { verifyConfirmedPremise, type PremiseHandoff } from './premise-chain.ts'
 import {
+  isScopeTwinMiss,
   judgeSameTenantEntitlement,
+  scopeTwinSupersededMiss,
   visibilityDenialArms,
   type SameTenantMiss,
 } from './visibility-entitlement.ts'
@@ -339,15 +341,8 @@ function entitlementStage<D extends BoundaryDimension>(
 }
 
 /** A twin miss is the entitlement's own (typed `actor_entitlement` reason); a peer denial miss reads as a control's. */
-function peerEntitlementMiss(m: SameTenantMiss): Fail {
-  switch (m.kind) {
-    case 'actor_scope_twin_object_unbound':
-    case 'actor_scope_twin_not_denied':
-      return entitlementMiss(m.kind)
-    default:
-      return boundaryMiss(sameTenantReject(m))
-  }
-}
+const peerEntitlementMiss = (m: SameTenantMiss): Fail =>
+  isScopeTwinMiss(m) ? entitlementMiss(m.kind) : boundaryMiss(sameTenantReject(m))
 
 function entitlementArms(e: ActorEntitlement<BoundaryDimension>): readonly CustodyArm[] {
   switch (e.kind) {
@@ -756,6 +751,10 @@ function evaluateBounded<D extends BoundaryDimension>(
       ? anonEffectStage(p, probe, spec.effect, entitlement.ledger)
       : effectStage(p, probe, spec.effect))
   if ('rejectCode' in effect) return effect
+  const twin =
+    entitlement.kind === 'outranked_peer_denied' ? entitlement.actorScopeTwinDenial : null
+  const superseded = scopeTwinSupersededMiss(p, probe, twin)
+  if (superseded !== null) return peerEntitlementMiss(superseded)
   const premise = premiseStage(p, probe.fact.exchangeId, spec.premises)
   if (premise !== null) return premise
   return confirmed({

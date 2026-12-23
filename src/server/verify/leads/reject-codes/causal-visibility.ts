@@ -36,6 +36,7 @@ const KERNEL = {
   actor_scope_twin_window_intruded: 'flash_suppliable',
   actor_scope_twin_object_unbound: 'flash_suppliable',
   actor_scope_twin_not_denied: 'flash_suppliable',
+  actor_scope_twin_superseded: 'flash_suppliable',
   peer_not_outranking: 'flash_suppliable',
   projection_custody_elsewhere: 'integrity',
   row_uncorroborated: 'flash_suppliable',
