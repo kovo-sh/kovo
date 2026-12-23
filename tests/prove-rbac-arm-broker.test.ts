@@ -246,7 +246,11 @@ test('a same-persona or inverted control is refused before any brokered send or 
     const r = await settleTagged([arm('c', 1, control, 'control'), arm('p', 2, prober, 'probe')])
     assert.equal(r.out.confirmed, false)
     assert.equal(r.out.reasonCode, 'missing_privileged_control')
-    assert.ok(r.out.hint?.includes(`control_fault=${fault} control=${control}@c`), r.out.hint)
+    assert.match(r.out.hint ?? '', new RegExp(`control_fault=${fault} control=${control}@c`))
+    assert.deepEqual(r.out.facts, {
+      kind: 'control_or_budget_gap',
+      gap: { gap: 'missing_leg', leg: 'control' },
+    })
     assert.deepEqual([r.sends, r.kernelCalls], [0, 0], fault)
     assert.ok(r.counters.includes(REFUSED))
   }
@@ -255,14 +259,14 @@ test('a same-persona or inverted control is refused before any brokered send or 
 test('a well-ordered control, or a round an equal-rank peer took part in, still reaches the kernel', async () => {
   const ok = await settleTagged([arm('c', 1, 'owner', 'control'), arm('p', 2, 'member', 'probe')])
   assert.equal(ok.kernelCalls, 1)
-  assert.ok(!ok.out.hint?.includes('control_fault='), ok.out.hint)
+  assert.doesNotMatch(ok.out.hint ?? '', /control_fault=/)
   const horizontal = await settleTagged([
     arm('s', 1, 'peer', 'victimSetup'),
     arm('c', 2, 'member', 'control'),
     arm('p', 3, 'member', 'probe'),
   ])
   assert.equal(horizontal.kernelCalls, 1, 'the peer tenancy pivot stays reachable')
-  assert.ok(horizontal.out.hint?.includes('control_fault=same_persona'), horizontal.out.hint)
+  assert.match(horizontal.out.hint ?? '', /control_fault=same_persona/)
   assert.ok(!horizontal.counters.includes(REFUSED))
 })
 

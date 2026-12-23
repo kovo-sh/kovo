@@ -68,10 +68,11 @@ import {
   type RbacRefusedThenDone,
 } from './prove-rbac-refused-then-done.ts'
 import { ambiguousProbeTagRejection } from './prove-probe-tag.ts'
-import type {
-  RbacAliveProbeFact,
-  TenancyTopologyGapFacts,
-  TopologyPivot,
+import {
+  withRejectFacts,
+  type RbacAliveProbeFact,
+  type RoundRejectFacts,
+  type TopologyPivot,
 } from './prove-reject-facts-types.ts'
 import { tenancyTopologyGapOf } from './prove-tenancy-reject-facts.ts'
 import type {
@@ -85,7 +86,7 @@ import {
   selectSettlementProbe,
   type ProveCanaryMint,
 } from './prove-tenant-choreography.ts'
-import { machineCode } from './prove-terminal-evidence.ts'
+import { machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
 
 export type { ProveRbacPersona }
 
@@ -128,9 +129,9 @@ export interface ProveRbacSettlementResult {
   readonly hint?: string | undefined
   /**
    * Typed facts carried as the rejection witness: the premise gap a `missing_role_restriction_premise` hint renders,
-   * or the tenancy pivot of a `cross_tenant_denial_not_role_premise` reject.
+   * the tenancy pivot of a `cross_tenant_denial_not_role_premise` reject, or a misordered control's missing leg.
    */
-  readonly facts?: RolePremiseGapFacts | TenancyTopologyGapFacts | undefined
+  readonly facts?: RoundRejectFacts | undefined
   readonly citations?: RoundExecutionResult['citations']
   readonly receipt?: Readonly<Record<string, unknown>> | undefined
   /** c88 W0-C: a premise gap's observed allow as an `inconclusive` access review cell (never a finding). */
@@ -498,13 +499,11 @@ function misorderedControlRejection(
   const rtd = refusedBesideProbe(deps, exchanges, probe, mutationMarker)
   if (rtd.kind === 'confirmed') return refusedThenDoneConfirmed(rtd)
   deps.onCounter('coding_prove.rbac.misordered_control_refused')
-  return {
-    confirmed: false,
-    pathTemplate: normalizePathTemplate(probe.path),
-    failedStage: 'missing_privileged_control',
-    reasonCode: 'missing_privileged_control',
-    hint: hint + refusedThenDoneNote(rtd),
-  }
+  const template = normalizePathTemplate(probe.path)
+  return withRejectFacts(
+    rejectedSettlement(template, 'missing_privileged_control', hint + refusedThenDoneNote(rtd)),
+    { kind: 'control_or_budget_gap', gap: { gap: 'missing_leg', leg: 'control' } },
+  )
 }
 
 /** The tenant-wide RBAC verdict (`retargetPeerTenancy` closes it into the settlement outcome ADT). */
