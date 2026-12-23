@@ -17,9 +17,12 @@
  *   on a busy lock — acquire throws `busyCode`; release leaves its own lock to the `staleMs` reclaim. The exported
  *   building blocks carry no wait budget, so they wait while the guard's holder is alive.
  *
- * `withFileLockSync(path, fn)` holds `<path>.lock` (`pid:nonce`) across `fn()` (`withFileLock`: until an async
- * `fn()` settles); a lock whose holder PID is dead, or
- * whose mtime is older than `staleMs`, is reclaimed. Waiting past `timeoutMs` throws a coded error (`busyCode`);
+ * `withFileLockSync(path, fn)` holds `<path>.lock` (`pid:nonce:host:bootId:pidStart`) across `fn()` (`withFileLock`:
+ * until an async `fn()` settles); a lock whose holder is proven dead, or whose mtime is older than `staleMs`, is
+ * reclaimed. A holder (and a reclaim-guard holder) is dead when its PID is gone or, on its own host, when the lock names
+ * another boot (`boot_id`) or the PID now carries another start time (a PID reused after a reboot or crash): a lock in a
+ * reboot-surviving directory with `staleMs: Infinity` is never wedged by an unrelated process on a recycled PID. A
+ * legacy `pid:nonce` text keeps the PID probe alone. Waiting past `timeoutMs` throws a coded error (`busyCode`);
  * every other fs error propagates.
  */
 import { randomBytes } from 'node:crypto'
@@ -66,6 +69,58 @@ const HOST = hostname()
 const errCode = (err: unknown): string | undefined => (err as NodeJS.ErrnoException)?.code
 
 const nonce = (): string => randomBytes(6).toString('hex')
+
+const BOOT_ID_PATH = '/proc/sys/kernel/random/boot_id'
+/** `/proc/<pid>/stat` fields after `(comm)` start at field 3 (`state`); `starttime` is field 22. */
+const STAT_STARTTIME_INDEX = 22 - 3
+
+/** One `/proc` read; null when the entry does not exist here (non-Linux, a gone PID). Other errors propagate. */
+function readProcText(path: string): string | null {
+  try {
+    return readFileSync(path, 'utf8')
+  } catch (err) {
+    const code = errCode(err)
+    if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'ESRCH') return null
+    throw err
+  }
+}
+
+/** This boot's `/proc/sys/kernel/random/boot_id`, or null off Linux. */
+export function currentBootId(): string | null {
+  return readProcText(BOOT_ID_PATH)?.trim() || null
+}
+
+/** `pid`'s start time (clock ticks since boot) or null when unreadable. `comm` may hold spaces / parens. */
+export function pidStartTime(pid: number): string | null {
+  const stat = readProcText(`/proc/${pid}/stat`)
+  if (stat === null) return null
+  const start = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[STAT_STARTTIME_INDEX]
+  return start && /^\d+$/.test(start) ? start : null
+}
+
+/** This process's `host`, `bootId`, `pidStart` fields ('' when unreadable), recorded beside `process.pid`. */
+function selfIdentityFields(): readonly [string, string, string] {
+  return [HOST, currentBootId() ?? '', pidStartTime(process.pid) ?? '']
+}
+
+/** A reclaim-guard text naming this process: `host\tpid\tnonce\tbootId\tpidStart`. */
+function guardText(): string {
+  const [host, bootId, pidStart] = selfIdentityFields()
+  return [host, process.pid, nonce(), bootId, pidStart].join('\t')
+}
+
+/**
+ * Is the holder `pid` (recorded on `host` with `bootId` / `pidStart`, '' = unknown) still that live process? False
+ * when the PID is gone, or on this host when the record names another boot or the PID carries another start time.
+ */
+function holderAlive(pid: number, host: string, bootId: string, pidStart: string): boolean {
+  if (!pidSignalable(pid)) return false
+  if (host !== HOST) return true
+  const boot = currentBootId()
+  if (bootId !== '' && boot !== null && bootId !== boot) return false
+  const start = pidStartTime(pid)
+  return pidStart === '' || start === null || pidStart === start
+}
 
 /**
  * `process.kill(pid, 0)` succeeds or reports EPERM (alive, owned by someone else). Module-private: it judges only this
@@ -125,11 +180,16 @@ export function createLockFile(lock: string, text: string): boolean {
   }
 }
 
-/** A reclaim guard is dead only when its holder ran on this host and that PID is gone. */
+/**
+ * A reclaim guard (`host\tpid\tnonce\tbootId\tpidStart`) is dead only when its holder ran on this host and is proven
+ * gone (`holderAlive`: PID gone, another boot, a reused PID). A legacy 3-field guard keeps the PID probe alone.
+ */
 function guardHolderDead(view: LockFileView): boolean {
-  const [host, pidText] = view.text.split('\t')
+  const [host, pidText, , bootId = '', pidStart = ''] = view.text.split('\t')
   const pid = Number(pidText)
-  return host === HOST && Number.isInteger(pid) && pid > 0 && !pidSignalable(pid)
+  return (
+    host === HOST && Number.isInteger(pid) && pid > 0 && !holderAlive(pid, host, bootId, pidStart)
+  )
 }
 
 /** How long a reclaim-guard wait may last: until the protected lock's wait deadline, or while the holder lives. */
@@ -145,7 +205,7 @@ const WHILE_HOLDER_ALIVE: GuardWait = { kind: 'while_holder_alive' }
 /** Run `fn` while holding `<lock>.reclaim`, the guard every removal/replacement of `lock` is serialized through. */
 function withReclaimGuard<T>(lock: string, fn: () => T, wait: GuardWait): Guarded<T> {
   const guard = `${lock}.reclaim`
-  while (!createLockFile(guard, `${HOST}\t${process.pid}\t${nonce()}`)) {
+  while (!createLockFile(guard, guardText())) {
     const held = readLockFile(guard)
     if (held === null) continue
     if (guardHolderDead(held)) {
@@ -215,11 +275,15 @@ export function replaceLockIf(
   return heldValue(withReclaimGuard(lock, replace, WHILE_HOLDER_ALIVE))
 }
 
-/** `pid:nonce` lock judged stale: dead holder PID, or untouched for longer than `staleMs` (an empty lock left by a
- * pre-link writer between create and token write is judged by mtime only). */
+/**
+ * `pid:nonce:host:bootId:pidStart` lock judged stale: holder proven dead (`holderAlive`), or untouched for longer
+ * than `staleMs`. A legacy `pid:nonce` lock keeps the PID probe alone; an empty lock left by a pre-link writer between
+ * create and token write is judged by mtime only.
+ */
 function staleTokenLock(cur: LockFileView, staleMs: number): boolean {
-  const holder = Number.parseInt(cur.text.split(':')[0] ?? '', 10)
-  const deadHolder = cur.text !== '' && !(holder > 0 && pidSignalable(holder))
+  const [pidText = '', , host = HOST, bootId = '', pidStart = ''] = cur.text.split(':')
+  const holder = Number.parseInt(pidText, 10)
+  const deadHolder = cur.text !== '' && !(holder > 0 && holderAlive(holder, host, bootId, pidStart))
   return deadHolder || Date.now() - cur.mtimeMs > staleMs
 }
 
@@ -227,7 +291,7 @@ function staleTokenLock(cur: LockFileView, staleMs: number): boolean {
 function lockSession(path: string, opts: FileLockOptions) {
   const lock = `${path}.lock`
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-  const token = `${process.pid}:${nonce()}`
+  const token = [process.pid, nonce(), ...selfIdentityFields()].join(':')
   const deadline = Date.now() + opts.timeoutMs
   const busy = (what: string) =>
     Object.assign(new Error(`${opts.label}: ${what} busy for ${opts.timeoutMs}ms (${lock})`), {

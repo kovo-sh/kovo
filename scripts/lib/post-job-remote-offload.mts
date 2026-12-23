@@ -154,7 +154,7 @@ const postJobLock = (lockName: string, env: Env) => {
   return {
     path: join(envLayoutPath('state', env), 'locks', `post-job-${lockName}`),
     opts: {
-      staleMs: Number.POSITIVE_INFINITY, // a live holder is never reclaimed; a dead one is (pid check)
+      staleMs: Number.POSITIVE_INFINITY, // a live holder is never reclaimed; a dead one is (boot id + PID start time)
       timeoutMs: Number.POSITIVE_INFINITY,
       retryMs: LOCK_RETRY_MS,
       label: 'post-job-lock',

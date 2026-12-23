@@ -16,42 +16,21 @@
  * an owner on an unreadable record) is reclaimed, and a waiter gives up loudly after `waitMs` instead of wedging.
  */
 import { randomBytes } from 'node:crypto'
-import { readFileSync } from 'node:fs'
 import { hostname } from 'node:os'
-import { createLockFile, readLockFile, removeLockIf, replaceLockIf } from './file-lock.mts'
+import {
+  createLockFile,
+  currentBootId,
+  pidStartTime,
+  readLockFile,
+  removeLockIf,
+  replaceLockIf,
+} from './file-lock.mts'
 
 /** Where (host), on which boot, and with which start time an owner PID was recorded. */
 export interface BootIdentity {
   readonly host: string
   readonly bootId: string | null
   readonly pidStart: string | null
-}
-
-const BOOT_ID_PATH = '/proc/sys/kernel/random/boot_id'
-/** `/proc/<pid>/stat` fields after `(comm)` start at field 3 (`state`); `starttime` is field 22. */
-const STAT_STARTTIME_INDEX = 22 - 3
-
-/** One `/proc` read; null when the entry does not exist here (non-Linux, a gone PID). Other errors propagate. */
-function readProcText(path: string): string | null {
-  try {
-    return readFileSync(path, 'utf8')
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException)?.code
-    if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'ESRCH') return null
-    throw err
-  }
-}
-
-function currentBootId(): string | null {
-  return readProcText(BOOT_ID_PATH)?.trim() || null
-}
-
-/** `pid`'s start time (clock ticks since boot) or null when unreadable. `comm` may hold spaces / parens. */
-function pidStartTime(pid: number): string | null {
-  const stat = readProcText(`/proc/${pid}/stat`)
-  if (stat === null) return null
-  const start = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[STAT_STARTTIME_INDEX]
-  return start && /^\d+$/.test(start) ? start : null
 }
 
 /** The boot identity of the live process `pid` on this host (record it next to the PID it describes). */
