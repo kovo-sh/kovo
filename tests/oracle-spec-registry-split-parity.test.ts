@@ -59,6 +59,8 @@
  * The mixed_op_race example's move to `kovo.prove({ twins: 'race' })` (host-stamped `beforeRead`s arm the PGT-E5 causal
  * veto) re-pinned protocol_state.
  * The Audit 12 fs_sentinel_egress mode row (host fs sentinel echo on the probe's own callback) re-pinned egress_exfil.
+ * The DJ-CBR-1a Mode 2 cross-site postMessage mode row (`xs.newPage` auto-armed; host replay twin) re-pinned
+ * xss_stored.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -104,7 +106,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:browser_clickjacking', 'ee9e935839d7a621'],
   ['route:browser_sso', 'e2edfaa7ab7ef725'],
   ['route:browser_cswsh', 'ffba24ab04610300'],
-  ['route:xss_stored', 'c5613c8739cd79e3'],
+  ['route:xss_stored', '0e04173010e95468'],
   ['v8_family:dual_tenant_abac', '8371ea1f5f58fa25'],
   ['v8_family:temporal_revocation', '1356fa041c8af97b'],
   ['v8_family:economic_conservation', '1789be1b38d6ec1a'],
@@ -112,7 +114,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '22126265e19799aa'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = 'a3520b39cd79cab0b7c804436d5ddee238fff46407815a5db5de7b1907e6418a'
+const PRE_SPLIT_REGISTRY_SHA256 = '113887e06137f1e3df7130b12ff997edbfd96f3f845fda284d745480d96bb85f'
 
 describe('oracle-spec-registry AuthZ row split: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {
