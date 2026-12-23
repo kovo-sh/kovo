@@ -7,6 +7,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { extractTarGz } from './extract-tgz.mjs'
+import { REPO_BYTES } from './line-endings.mjs'
 import { resolveHome } from './rpc.mjs'
 
 /** Setup state file (owned by the `kovo setup` step machine); this module only reads `recentApps` from it. */
@@ -135,12 +136,13 @@ export function parseGithubUrl(raw) {
 /** @typedef {{ kind: 'fetched' } | { kind: 'failed', reason: string }} FetchSourceResult */
 
 /**
- * Shallow-clone with git.
+ * Shallow-clone with git. `clone -c` also records the line-ending options in the new checkout, so later git commands
+ * there keep the repository's bytes too (the user's `core.autocrlf=true` gave scripts CRLF endings).
  * @param {{ env: Record<string, string | undefined>, cwd: string, runner: Function }} ctx
  * @returns {Promise<FetchSourceResult>}
  */
 async function cloneWithGit(ctx, cloneUrl, dest) {
-  const res = await ctx.runner('git', ['clone', '--depth', '1', '--', cloneUrl, dest], {
+  const res = await ctx.runner('git', ['clone', ...REPO_BYTES, '--depth', '1', '--', cloneUrl, dest], {
     cwd: ctx.cwd,
     env: { ...ctx.env, GIT_TERMINAL_PROMPT: '0' },
   })

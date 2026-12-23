@@ -435,9 +435,9 @@ export function cmdPersonaSubscribe(ctx, flags, positionals) {
     const { price } = flags
     if (!price || !/^[\w-]+$/.test(price)) throw usage('--price must be the Stripe price id the app sells the plan as.', EXAMPLE)
     const mode = subscribeMode(flags)
-    const project = personaProject(ctx, flags)
+    const project = await personaProject(ctx, flags)
     const home = resolveHome(ctx, flags.dir)
-    const lab = personaLab(home, ctx.cwd, project)
+    const lab = await personaLab(ctx, home, project)
     if (lab === null) throw usage("Run this in the repo of the lab Kovo booted for this project: Kovo subscribes accounts only in that lab's fake Stripe.",
       'kovo lab boot --json')
     const { projectId } = project

@@ -4,6 +4,7 @@
 import { createHash } from 'node:crypto'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { windowsExe } from '../windows-exe.mjs'
 
 /**
  * @typedef {{ code: number, stdout: string, stderr: string }} ExecResult
@@ -268,7 +269,7 @@ async function wslPackageInstalled(ctx) {
 export function resumeLauncher() {
   const quote = value => `"${value}"`
   return {
-    exe: 'powershell.exe',
+    exe: windowsExe('powershell.exe'),
     args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Normal', '-File', quote(join(ASSETS, 'resume.ps1')),
       '-Node', quote(process.execPath), '-Cli', quote(KOVO_BIN)].join(' '),
   }
@@ -426,8 +427,38 @@ export async function restartNow(ctx, opts) {
 }
 
 /**
+ * Make the given files (NUL-separated on stdin, via xargs) executable. A tracked file may be absent from the copy
+ * (deleted, or under node_modules), so only regular files are touched. With `-f` and an empty IFS an unquoted `$f`
+ * stays one word, and the script needs no double quotes to survive the Windows command line.
+ */
+const CHMOD_EXEC = 'set -f; IFS=; for f do if [ -f $f ] && [ ! -L $f ]; then chmod 0755 $f || exit 1; fi; done'
+
+/**
+ * Set the executable bit on every file git records as 100755 in the checkout at `winPath`. A folder that is not a
+ * readable git checkout (or a Windows without git) has no recorded modes to restore.
+ * @param {RuntimeCtx} ctx @param {string} winPath @param {string} distroPath
+ * @returns {Promise<{ kind: 'restored', files: number } | Blocked>}
+ */
+async function restoreExecBits(ctx, winPath, distroPath) {
+  const listed = await run(ctx, 'git', ['-C', winPath, '-c', 'core.fsmonitor=false', 'ls-files', '-s', '-z'])
+  if (listed.code !== 0) {
+    ctx.log(`windows: no git file modes for the repo copy (code ${listed.code}): ${listed.stderr.trim()}`)
+    return { kind: 'restored', files: 0 }
+  }
+  const files = listed.stdout.split('\0').filter(entry => entry.startsWith('100755 '))
+    .map(entry => `${distroPath}/${entry.slice(entry.indexOf('\t') + 1)}`)
+  if (files.length === 0) return { kind: 'restored', files: 0 }
+  const input = files.map(file => `${file}\0`).join('')
+  const set = await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--exec', 'xargs', '-0', 'sh', '-c', CHMOD_EXEC, 'sh'], { input })
+  if (set.code !== 0) return blocked(`Restoring the repo's executable files in the distro failed (code ${set.code}): ${wslFailure(set).slice(-400)}`)
+  ctx.log(`windows: restored the executable bit on ${files.length} file(s)`)
+  return { kind: 'restored', files: files.length }
+}
+
+/**
  * Copy a Windows-side repo into the distro (reading C: from inside WSL is ~15x slower). Windows' bundled
- * tar.exe reads the tree natively into one archive that busybox tar inside the distro unpacks.
+ * tar.exe reads the tree natively into one archive that busybox tar inside the distro unpacks. Windows files carry no
+ * executable bit, so the ones git records are set again on the copy.
  * @param {RuntimeCtx} ctx @param {string} winPath
  * @returns {Promise<{ kind: 'imported', distroPath: string } | Blocked>}
  */
@@ -460,6 +491,8 @@ export async function importRepo(ctx, winPath) {
   } finally {
     await ctx.fs.rm(archive, { recursive: true, force: true })
   }
+  const modes = await restoreExecBits(ctx, trimmed, distroPath)
+  if (modes.kind === 'blocked') return modes
   ctx.log(`windows: imported repo into ${distroPath}`)
   return { kind: 'imported', distroPath }
 }
