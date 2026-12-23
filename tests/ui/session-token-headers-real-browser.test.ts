@@ -1,7 +1,7 @@
 /**
  * UI tier (real Chromium): a persona signs in, through the production launcher and egress proxy, to an app whose script
  * keeps the token headers its sign-in answered with and sends them on every API call. The API ignores cookies, so the
- * persona tests ok only when Kovo's session carries those headers; the second test reuses that session. Nobody names a
+ * persona tests ok only when Kovo's session carries the one that names the account (a second account signed in before); the second test reuses that session. Nobody names a
  * check page and every page is public, so the check finds the page's own API request and saves it.
  *
  * Defensive QA verification only: loopback-only benign sign-in lab.
@@ -27,6 +27,7 @@ import {
 import { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
 import { Store } from '../../src/server/store.ts'
 import { listenDisposable } from '../helpers/disposable.ts'
+import { PEER_EMAIL, signInPeer } from '../helpers/peer-sign-in.ts'
 import { withEnv } from '../helpers/with-env.ts'
 
 const EMAIL = 'ada@app-a.test'
@@ -36,6 +37,12 @@ const TOKENS = {
   client: 'Hs8Pd3Kf6Gj1QaVx5Lm2Rz',
   uid: EMAIL,
 }
+const PEER_TOKEN = 'Pq3nHs8Pd3Kf6Gj1QaVx5L'
+/** The API reads `access-token` alone. */
+const ACCOUNTS = new Map([
+  [TOKENS['access-token'], { id: 4, name: 'Ada', email: EMAIL }],
+  [PEER_TOKEN, { id: 5, name: 'Bea', email: PEER_EMAIL }],
+])
 
 /** Returned by the sign-in and sent on every call, but the API answers without it: a selector, not a credential. */
 const PROJECT = 'proj-9f8e7d6c5b4a3210'
@@ -90,8 +97,9 @@ test('a persona of an app that reads only its own token headers tests ok, twice,
         .writeHead(status, { 'content-type': 'application/json', ...headers })
         .end(JSON.stringify(body))
     if (req.method === 'POST' && req.url === '/auth/sign_in') {
-      signIns += 1
       const body = JSON.parse(raw) as Record<string, string>
+      if (body.email === PEER_EMAIL) return json(200, {}, { 'access-token': PEER_TOKEN })
+      signIns += 1
       return body.email === EMAIL && body.password === PASSWORD
         ? json(
             200,
@@ -102,8 +110,8 @@ test('a persona of an app that reads only its own token headers tests ok, twice,
     }
     if (req.url === '/api/config') return json(200, {})
     if (req.url?.startsWith('/api/')) {
-      const signedIn = Object.entries(TOKENS).every(([name, value]) => req.headers[name] === value)
-      return signedIn ? json(200, { id: 4, name: 'Ada' }) : json(401, { error: 'unauthenticated' })
+      const user = ACCOUNTS.get(String(req.headers['access-token']))
+      return user ? json(200, user) : json(401, { error: 'unauthenticated' })
     }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
     res.end(req.url === '/app' ? APP_PAGE : SIGN_IN_PAGE)
@@ -129,6 +137,10 @@ test('a persona of an app that reads only its own token headers tests ok, twice,
     secret: PASSWORD,
     canaryMarkers: [],
   })
+  await signInPeer({
+    ...{ storage, projectId, origin, password: PASSWORD },
+    signedIn: send => send('GET', '/api/profile', { 'access-token': PEER_TOKEN }),
+  })
   const broker = new RequestBroker({ rejectUnauthorized: false })
   const manager = new PersonaAuthManager()
   for (const attempt of [1, 2]) {
@@ -138,6 +150,9 @@ test('a persona of an app that reads only its own token headers tests ok, twice,
     assert.equal(signIns, 1)
   }
   const persona = resolveRunPersonas(storage, projectId, [personaId]).get('ada')!
-  // The anti-forgery, build and project headers the page also sent are not part of the session.
-  assert.deepEqual(buildPersonaHeader(persona, origin), { ...TOKENS, Cookie: 'theme=dark' })
+  // The headers the page also sent, and the API answers without, are not part of the session.
+  assert.deepEqual(buildPersonaHeader(persona, origin), {
+    'access-token': TOKENS['access-token'],
+    Cookie: 'theme=dark',
+  })
 })
