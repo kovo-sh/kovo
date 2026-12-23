@@ -36,7 +36,7 @@ import {
 import { gateAppendParallelism } from './dag-append-parallelism-gate.mts'
 import { APPEND_FLAG, parseAppendArgs, type AppendArgs } from './kovo-dispatch-dag-append-args.mts'
 import { geminiDispatchRefusal, isLocalCliModel } from './dispatch-agy.mts'
-import { proactiveCyberRefusal } from './dispatch-proactive-cyber.mts'
+import { opusCyber56SeatRefusal, proactiveCyberRefusal } from './dispatch-proactive-cyber.mts'
 import { recordDagAppendRejection, settleWrittenAppend } from './kovo-dispatch-dag-append-guard.mts'
 import { leaseOverlapIsDagExempt } from './dispatch-lease-overrun.mts'
 import { dagOwnerRoom, pickLatestLiveRun } from './kovo-dispatch-dag-room.mts'
@@ -577,6 +577,14 @@ function admissionRefusal(
   const jobs = plan.nodes.flatMap(n => (n.job ? [n.job] : []))
   const cyber = proactiveCyberRefusal(jobs, args.allowProactiveCyber)
   if (cyber) return cyber
+  // An appended job carries its own kernel flags; the seat's research-only mode never runs a kernel lane anyway.
+  const seatCli = {
+    allowProactiveCyber: args.allowProactiveCyber,
+    allowKernel: false,
+    kernelReview: false,
+  }
+  const seat = opusCyber56SeatRefusal(jobs, seatCli)
+  if (seat) return seat
   for (const n of plan.nodes) {
     if (!n.job) continue
     const branch = `${branchPrefix}${n.job.stream}`
