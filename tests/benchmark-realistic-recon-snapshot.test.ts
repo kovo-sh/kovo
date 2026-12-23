@@ -26,7 +26,11 @@ function freshRun(storage: Store): string {
     seeds: [ORIGIN],
     environment: 'public',
   })
-  const run = newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: 'recon snapshot' })
+  const run = newRun.parse({
+    requestId: randomUUID(),
+    projectId: project.id,
+    goal: 'recon snapshot',
+  })
   return storage.createRun(run).id
 }
 
@@ -39,7 +43,13 @@ test('post-Phase-0 probing state on Phase-0 rows never enters the snapshot or th
   })
   const runId = freshRun(storage)
   const endpoint = (pathTemplate: string) =>
-    storage.upsertEndpoint({ runId, origin: ORIGIN, method: 'GET', pathTemplate, source: 'surface_probe' })
+    storage.upsertEndpoint({
+      runId,
+      origin: ORIGIN,
+      method: 'GET',
+      pathTemplate,
+      source: 'surface_probe',
+    })
   const producer = endpoint('/api/items')
   const consumer = endpoint('/api/items/{id}')
   const dep = {
@@ -62,7 +72,13 @@ test('post-Phase-0 probing state on Phase-0 rows never enters the snapshot or th
   const { snapshot } = captureReconSnapshot({
     storage,
     runId,
-    keyInputs: { app: 'app-a' as AppName, seed: 1, split: 'dev', mode: 'agentic', variantHash: 'v' },
+    keyInputs: {
+      app: 'app-a' as AppName,
+      seed: 1,
+      split: 'dev',
+      mode: 'grey-box',
+      variantHash: 'v',
+    },
     sourceOrigin: ORIGIN,
     phase0CompletedAt: boundary,
     observedDurationMs: 0,
