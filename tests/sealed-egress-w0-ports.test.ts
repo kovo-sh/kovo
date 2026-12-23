@@ -72,7 +72,10 @@ test('a judge answers with a verdict, and only a minted ticket admits', () => {
   const ticketOf = (hop: EgressHop): AdmittedHop => ({ hop })
   // @ts-expect-error a permit cannot be written by hand
   const permit: WsConnectPermit = { authority: 'app-a.test:443' }
-  assert.deepEqual([typeof nullJudge, typeof ticketOf, typeof permit], ['function', 'function', 'object'])
+  assert.deepEqual(
+    [typeof nullJudge, typeof ticketOf, typeof permit],
+    ['function', 'function', 'object'],
+  )
 })
 
 /** Exhaustive over both arms and every topology: a new one fails `tsc` here. */
