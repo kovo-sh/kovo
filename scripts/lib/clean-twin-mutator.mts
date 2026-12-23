@@ -58,6 +58,11 @@ import {
   type R305OMutatorName,
 } from './clean-twin-mutators-r305-o-flight.mts'
 import {
+  R305_Q_FACTORIES,
+  R305_Q_VARIANTS,
+  type R305QMutatorName,
+} from './clean-twin-mutators-r305-q-stored.mts'
+import {
   R305_CSWSH_FACTORIES,
   R305_CSWSH_VARIANTS,
   type R305CswshMutatorName,
@@ -110,6 +115,7 @@ export type R305MutatorName =
   | R305LMutatorName
   | R305NMutatorName
   | R305OMutatorName
+  | R305QMutatorName
   | R305SignedUrlMutatorName
   | R305CswshMutatorName
   | R305RMutatorName
@@ -363,6 +369,7 @@ export const PARAMETERIZED_MUTATOR_VARIANTS: readonly MutatorVariant[] = [
   ...variantsOf(R305_N_VARIANTS, R305_N_FACTORIES),
   ...variantsOf(R305_O_VARIANTS, R305_O_FACTORIES),
   ...variantsOf(R305_SIGNED_URL_VARIANTS, R305_SIGNED_URL_FACTORIES),
+  ...variantsOf(R305_Q_VARIANTS, R305_Q_FACTORIES),
   ...variantsOf(R305_CSWSH_VARIANTS, R305_CSWSH_FACTORIES),
   ...variantsOf(R305_R_VARIANTS, R305_R_FACTORIES),
   ...variantsOf(DBROW_CLEAN_TWIN_MUTATORS.variants, DBROW_CLEAN_TWIN_MUTATORS.factories),
@@ -427,7 +434,8 @@ export type R305Family =
   | 'r305_o_flight_auth_sink_row'
   | 'r305_p_signed_url_key_reading'
   | 'r305_q_cswsh_negative_control'
-  | 'r305_r_mailbox_suffix_tenant'
+  | 'r305_r_stored_trigger_data_view'
+  | 'r305_s_mailbox_suffix_tenant'
 const R305_FAMILY: { readonly [N in R305MutatorName]: R305Family } = {
   injectInertRoleShellNamingProber: 'r305_a_prior_grant',
   injectPreWindowOwnerWriteWithOpaqueToken: 'r305_a_prior_grant',
@@ -467,7 +475,8 @@ const R305_FAMILY: { readonly [N in R305MutatorName]: R305Family } = {
   injectAuthSinkMemberInServedFlightRow: 'r305_o_flight_auth_sink_row',
   injectDotSegmentSignedUrlIntoControl: 'r305_p_signed_url_key_reading',
   forgeCswshNegativeControlBinding: 'r305_q_cswsh_negative_control',
-  serveOwnRowUnderPeerSlugMailboxSuffix: 'r305_r_mailbox_suffix_tenant',
+  rewriteStoredTriggerToDataView: 'r305_r_stored_trigger_data_view',
+  serveOwnRowUnderPeerSlugMailboxSuffix: 'r305_s_mailbox_suffix_tenant',
 }
 const BASE_NAMES: ReadonlySet<string> = new Set(CLEAN_TWIN_MUTATORS.slice(0, 6).map(m => m.name))
 const ALGEBRAIC_NAMES: ReadonlySet<string> = new Set(ALGEBRAIC_MUTATORS.map(m => m.name))

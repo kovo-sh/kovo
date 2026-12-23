@@ -117,7 +117,11 @@ function storedFlow(flow: StoredFlow) {
     },
     [LIVE]: {
       ...{ role: 'live', issuedAtMs: p0, sends: 1, observedUntilMs: watch },
-      hits: flow.hitsAfterMs.map(ms => ({ protocol: 'http', receivedAtMs: p0 + ms })),
+      hits: flow.hitsAfterMs.map(ms => ({
+        protocol: 'http',
+        echoScan: 'whole',
+        receivedAtMs: p0 + ms,
+      })),
     },
     [SENTINEL]: {
       ...{ role: 'live', issuedAtMs: p0, sends: 1, observedUntilMs: watch, hits: [] },

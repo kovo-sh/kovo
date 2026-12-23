@@ -2,7 +2,7 @@
 import type { TicketLanding } from './merge-batch-ticket-landing.mts'
 import type { MainRedFact } from './merge-batch-main-red.mts'
 import type { OperatorHold } from './merge-train-operator.mts'
-import type { TicketPriority } from './merge-train-priority.mts'
+import type { ClaimRole, TicketPriority } from './merge-train-priority.mts'
 import type { CriticalScope } from './merge-train-critical-scope.mts'
 import type { CoalesceOpts, CoalesceResult } from './merge-train-coalesce.mts'
 import type { DeclaredNodeTicket } from './merge-train-remerge-facts.mts'
@@ -104,6 +104,8 @@ export declare function dequeueReadyBatch(opts?: {
   readonly file?: string
   readonly max?: number
   readonly criticalOnly?: false | CriticalScope
+  /** Head claim (default) or a speculative candidate stacked on a head of a pass-rate lane. */
+  readonly role?: ClaimRole
 }): MergeTrainTicket[]
 /** Settle claimed tickets from merge-batch verdict rows in one locked write (shared verdict classifier). */
 export declare function applyBatchResults(

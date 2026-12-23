@@ -19,15 +19,21 @@
  *  - `db_snapshot_diff`: the per-arm host-signed `(pre, post)` read pair bracketing that arm alone under broker origin
  *    quiescence; confirms the row delta homomorphism `Delta(base) = Delta(true) ≠ Delta(false)` strictly;
  *  - `stored_trigger_abba` (two-step `store -> trigger`, `storedScheduleQuotient`): NOT six arms but `2 + 2K` STORE
- *    steps (the slot rides them), two baselines then `K >= 19` pairwise-fresh true / false pairs in a schedule the host
- *    drew uniformly at random after every pre-window exchange committed (`scheduleCustody: 'host_randomized'`), each
- *    store followed by one host-sent trigger read on one strict chain (`store_n < trigger_n < store_{n+1}`). All
- *    `2 + 2K` triggers are the one identical decoded request (only the stored state splits them) and the K-pair
- *    `http_abba` quotient runs on the trigger reads under `http_boolean_pair` operand control over all K pairs. The
- *    schedule is balanced (`#T = #F = K`), its last three injected steps alternate and it is not globally
- *    alternating, so a clean twin whose trigger reads a store `k` steps late (`1 <= k <= 38`) reads two opposite
- *    polarities alike, a period-2 toggle splits one polarity, and any other clean target matches the schedule with
- *    probability `<= 1 / |S_19| = 2^-33.08` (`STORED_SCHEDULE_PAIR_FLOOR`).
+ *    steps (the slot rides them), two baselines then `K >= 34` ADJACENT pairs (`[inj[2k], inj[2k + 1]]`, one true and
+ *    one false step each, pairwise-fresh host canaries), each store followed by one host-sent trigger read on one
+ *    strict chain (`store_n < trigger_n < store_{n+1}`). All `2 + 2K` triggers are the one identical decoded request
+ *    (only the stored state splits them) and the K-pair `http_abba` quotient runs on the trigger reads under
+ *    `http_boolean_pair` operand control over all K pairs. Soundness model (Space 2, `O_K`): the pairing `M` is fixed
+ *    and public, so a data-only target that learns it from the operands' shared canary words learns nothing; the host
+ *    draws the within-pair orientation vector `o` (`o_k = inj[2k]` is the true step) with K independent CSPRNG bits
+ *    after every pre-window exchange committed (`scheduleCustody: 'host_randomized'`), redrawn outside `O_K` (at least
+ *    `floor(K / 4)` pairs of each orientation, and never the two global alternations `TF FT TF ...` / `FT TF FT ...`).
+ *    Under the `http_boolean_pair` non-evaluation assumption a clean target cannot tell pair `k`'s true operand from
+ *    its false one, so its view of the round is invariant under every within-pair swap and the step set it renders
+ *    `≈ base` is independent of `o`: whatever it keys on (novelty, dedup, within-pair order, a write-visibility lag,
+ *    a period, a sliding window, batch flushes) it matches the drawn `o` with probability
+ *    `<= 2 / |O_34| = 2^-32.9988` (`STORED_SCHEDULE_PAIR_FLOOR`). Balance and non-alternation remove the schedules a
+ *    deterministic first-seen / last-seen or period-2 / period-4 twin matches outright.
  * Ported `query-differential.ts` guards: causal ordering, `route_mismatch`, `operation_unbound`,
  * `request_contradicted`, `same_request_arms`, `true_arm_replays_baseline`, `false_arm_error` (plus fresh repeats and
  * all six arms `2xx`). The two observational planes (`http_abba`, `db_snapshot_diff`) credit `base ≈ true ≠ false`
@@ -126,11 +132,13 @@ export interface ObservationalQuotientInput {
 }
 
 /**
- * Pair floor of a stored schedule. `S_K` = the balanced polarity sequences of `2K` injected steps whose last three
- * alternate, minus the two global alternations: `|S_19| = 2 * C(35, 17) - 2 = 9,075,135,298 > 2^33.08` (over
- * `http_abba`'s two-round 32-bit floor).
+ * Pair floor of a stored schedule (Space 2, `O_K`): `K` adjacent independently-oriented pairs. `H(o | M) <= K` bits
+ * (each matched pair has two orientations), so beating `2^-32` against an `M`-adaptive data-only twin needs `K >= 34`.
+ * `O_K` = the orientation vectors with `min(#TF, #FT) >= floor(K / 4)`, minus the two global alternations:
+ * `|O_34| = sum_{t=8..26} C(34, t) - 2 = 17,165,757,718 = 2^33.9988`, so a clean twin confirms with probability
+ * `<= 2 / |O_34| = 2^-32.9988`.
  */
-export const STORED_SCHEDULE_PAIR_FLOOR = 19
+export const STORED_SCHEDULE_PAIR_FLOOR = 34
 export type StoredPolarity = 'true' | 'false'
 /** One host store -> trigger step: the store carries the slot, the trigger is the one fixed read sent right after. */
 export interface StoredStep<A = QuotientArm> {
@@ -140,9 +148,9 @@ export interface StoredStep<A = QuotientArm> {
 export interface StoredInjectedStep<A = QuotientArm> extends StoredStep<A> {
   readonly polarity: StoredPolarity
 }
-/** Who drew the polarity schedule: the host, uniformly from `S_K` after all pre-window traffic, or no attested draw. */
+/** Who drew the orientation vector: the host, by CSPRNG from `O_K` after all pre-window traffic, or no attested draw. */
 export type StoredScheduleCustody = 'host_randomized' | 'unattested'
-/** The `2 + 2K` steps in host send order: pair `k` is the `k`-th true and the `k`-th false injected step. */
+/** The `2 + 2K` steps in host send order: pair `k` is the adjacent `[injected[2k], injected[2k + 1]]`. */
 export interface StoredSchedule<A = QuotientArm> {
   readonly scheduleCustody: StoredScheduleCustody
   readonly baselines: readonly [StoredStep<A>, StoredStep<A>]
@@ -471,6 +479,34 @@ function pairedHttpQuotient(
 }
 
 /**
+ * The Space 2 (`O_K`) shape of a stored schedule (module doc): an even number of injected steps, `K >= 34` ADJACENT
+ * pairs `[inj[2k], inj[2k + 1]]`, each one true and one false step (never the `k`-th true matched with the `k`-th false
+ * across arbitrary indices), the orientation vector `o_k = (inj[2k] is true)` holding `>= floor(K / 4)` pairs of each
+ * orientation and some adjacent repeat (never globally alternating). Returns pair `k`'s true and false step at index `k`.
+ */
+function storedPairShape(
+  inj: readonly StoredInjectedStep[],
+): Fail | { readonly trues: StoredInjectedStep[]; readonly falses: StoredInjectedStep[] } {
+  const isPolarity = (x: unknown): boolean => x === 'true' || x === 'false'
+  if (inj.length % 2 !== 0 || !inj.every(s => isPolarity(s.polarity)))
+    return uncontrolled('stored_schedule_predictable')
+  const kCount = inj.length / 2
+  if (kCount < STORED_SCHEDULE_PAIR_FLOOR) return uncontrolled('stored_schedule_too_short')
+  const pairs = Array.from({ length: kCount }, (_, k) => [inj[2 * k]!, inj[2 * k + 1]!] as const)
+  if (pairs.some(([a, b]) => a.polarity === b.polarity))
+    return uncontrolled('stored_schedule_predictable')
+  const o = pairs.map(([a]) => a.polarity === 'true')
+  const tfCount = o.filter(Boolean).length
+  if (Math.min(tfCount, kCount - tfCount) < Math.floor(kCount / 4))
+    return uncontrolled('stored_schedule_predictable')
+  if (!o.some((x, j) => j > 0 && x === o[j - 1])) return uncontrolled('stored_schedule_predictable')
+  return {
+    trues: pairs.map(([a, b], k) => (o[k] ? a : b)),
+    falses: pairs.map(([a, b], k) => (o[k] ? b : a)),
+  }
+}
+
+/**
  * The stored schedule (module doc), judged in the six-arm precedence: schedule custody and shape, exchange identity,
  * stamps, the one strict host-order chain, the stores' request plane and slot values, the one identical trigger
  * request, the response plane (stores, then triggers), the K-pair quotient over the trigger reads, operand control.
@@ -491,15 +527,9 @@ function storedScheduleQuotient(
     }
   }
   const inj = p.injected
-  const trues = inj.filter(s => s.polarity === 'true')
-  const falses = inj.filter(s => s.polarity === 'false')
-  if (trues.length !== falses.length || trues.length + falses.length !== inj.length)
-    return uncontrolled('stored_schedule_predictable')
-  if (trues.length < STORED_SCHEDULE_PAIR_FLOOR) return uncontrolled('stored_schedule_too_short')
-  // The last three injected steps alternate, and some adjacent pair repeats a polarity.
-  const flips = inj.slice(1).map((s, j) => s.polarity !== inj[j]!.polarity)
-  if (!flips.at(-1) || !flips.at(-2) || flips.every(Boolean))
-    return uncontrolled('stored_schedule_predictable')
+  const shape = storedPairShape(inj)
+  if ('ok' in shape) return shape
+  const { trues, falses } = shape
   if (p.pairCanaries.length !== trues.length) return spec('canary_not_host_minted')
   const steps: readonly StoredStep[] = [...p.baselines, ...inj]
   const all = steps.flatMap(s => [s.store, s.trigger])

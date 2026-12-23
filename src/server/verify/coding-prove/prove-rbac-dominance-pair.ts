@@ -14,8 +14,9 @@
  * (`sibling_path_not_prefix` / `sibling_collection_missing_probe_id`: the ledger holds a pair, but none on an
  * ancestor-prefix read of the probe's path) replays ancestor-prefix candidates only. {@link replayReadAsOwner} is the
  * run's ONE owner-replay send seam: the `collection_read_gate` owner replay goes through it too, and its once-per-run
- * key is the EXACT wire request (origin, owner, pathAndQuery), so no owner read is ever sent twice in a run and no
- * distinct read is ever reported as already replayed.
+ * key is the EXACT wire request (origin, owner, pathAndQuery), so no distinct read is ever reported as already replayed.
+ * The one re-send: a listing served without an item the run probed since is refreshed once per such item
+ * ({@link ReplayPurpose}); a refused read is never sent again.
  * Object-ACL Separation (`galois-rbac-calibration.ts`): only a template calibrated for ROLE dominance (object-unscoped,
  * or refused uniformly across >= 2 distinct attested owners) is ever a candidate, so a per-object ownership refusal never
  * becomes a role-dominance witness; each refused template's calibration is counted.
@@ -23,8 +24,10 @@
  * (`LIVE_ROLE_DENIAL_LEDGER_BUDGETS.maxTranscriptExchanges`); each send runs under the seam's registered budget.
  */
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
+import { collectCollectionItemPrimaryIds } from '../../kernel/support/rbac-wire-premise-kit.ts'
 import type { DynamicPremiseUnresolvedReason } from '../inline/live-dynamic-role-premises.ts'
-import { norm, pathSegs } from '../inline/live-dynamic-role-premises-helpers.ts'
+import { isEmptyListing, norm, pathSegs } from '../inline/live-dynamic-role-premises-helpers.ts'
+import { carrierOf } from '../inline/live-dynamic-soft-denial-proof.ts'
 import type { ProveRoleWitnessPort } from './prove-host-ports.ts'
 import type { RbacMemberAlivePort } from './prove-rbac-cutover-wiring.ts'
 import { sendWithinBudget, type AliveProbeRequest } from './prove-rbac-witness-plumbing.ts'
@@ -76,8 +79,49 @@ export type DominancePairOutcome =
 export const dominancePairLabel = (o: DominancePairOutcome): string =>
   o.kind === 'skipped' ? `skipped.${o.reason}` : o.kind
 
+/** `collection` names the probe's parent collection: exactly one path segment above the probe's own path. */
+export function isParentCollection(collection: string, probe: string): boolean {
+  const c = pathSegs(collection)
+  return isStrictAncestorPrefix(c, pathSegs(probe)) && pathSegs(probe).length === c.length + 1
+}
+
+/** The primary ids a recorded listing carries (empty: an empty listing), else `null`: the answer is no listing. */
+export const listedIdsOf = (
+  ex: Pick<RecordedRequestExchange, 'responseJson' | 'responseBody'>,
+): ReadonlySet<string> | null => {
+  const { json } = carrierOf(ex.responseJson, ex.responseBody)
+  const ids = collectCollectionItemPrimaryIds(json)
+  return ids.size > 0 || isEmptyListing(json) ? ids : null
+}
+
+/** Why an owner read is replayed: for its outcome alone, or as the parent listing that must carry the probed item. */
+export type ReplayPurpose =
+  | { readonly kind: 'outcome' }
+  | { readonly kind: 'lists_item'; readonly itemId: string }
+
+/** The purpose of replaying `pathAndQuery` for a probe on `probePath`. */
+export const replayPurposeOf = (pathAndQuery: string, probePath: string): ReplayPurpose =>
+  isParentCollection(pathAndQuery, probePath)
+    ? { kind: 'lists_item', itemId: pathSegs(probePath).at(-1) ?? '' }
+    : { kind: 'outcome' }
+
+/** What one exact owner request already answered in this run. */
+interface ReplayRecord {
+  /** Items a send was already spent on (a listing that still omits one is never refreshed for it again). */
+  readonly spentOn: Set<string>
+  /** The ids of the latest served listing, else `null` (unanswered, refused or no listing: never refreshed). */
+  listed: ReadonlySet<string> | null
+}
+
 /** Exact owner wire requests already sent, keyed on the run-scoped object (disposes with the run). */
-const REPLAYED = new WeakMap<object, Set<string>>()
+const REPLAYED = new WeakMap<object, Map<string, ReplayRecord>>()
+
+/** A served listing that predates the item, with no send spent on that item yet. */
+const mayRefresh = (prior: ReplayRecord, purpose: ReplayPurpose): boolean =>
+  purpose.kind === 'lists_item' &&
+  prior.listed !== null &&
+  !prior.listed.has(purpose.itemId) &&
+  !prior.spentOn.has(purpose.itemId)
 
 /** One owner replay through the shared seam: sent, already sent this run, or out of the seam's budget. */
 export type OwnerReplaySend =
@@ -85,13 +129,32 @@ export type OwnerReplaySend =
   | { readonly kind: 'already_replayed' }
   | { readonly kind: 'budget_exhausted'; readonly timeoutMs: number }
 
+/** One recorded read re-sent as `GET` under `persona` (no redirects, no re-auth, the held exclusive window). */
+export const replayRequestOf = (
+  port: Extract<RbacMemberAlivePort, { readonly kind: 'bound' }>,
+  origin: string,
+  persona: string,
+  pathAndQuery: string,
+): AliveProbeRequest => ({
+  origin,
+  method: 'GET',
+  pathAndQuery,
+  credKey: persona,
+  disableAutoReauth: true,
+  followRedirects: false,
+  quiesceMode: 'EXCLUSIVE_PROVE',
+  timeoutMs: port.budgetMs(),
+  completion: [],
+})
+
 /** The once-per-run key IS the wire request: derived from the very request object that is sent, never a template. */
 const sentRequestKey = (req: AliveProbeRequest): string =>
   JSON.stringify([norm(req.origin), req.method, norm(req.credKey), req.pathAndQuery])
 
 /**
  * Replay a recorded read as `GET` under the outranking `owner`, at most once per exact `(origin, owner, pathAndQuery)`
- * per run (every RBAC owner replay goes through here, so the dedup set is shared across callers).
+ * per run (every RBAC owner replay goes through here, so the dedup record is shared across callers), plus one refresh
+ * per probed item a served parent listing does not carry yet.
  */
 export async function replayReadAsOwner(input: {
   /** An object that lives exactly as long as the run (identity is the once-per-run key). */
@@ -100,25 +163,22 @@ export async function replayReadAsOwner(input: {
   readonly origin: string
   readonly owner: string
   readonly pathAndQuery: string
+  readonly purpose: ReplayPurpose
 }): Promise<OwnerReplaySend> {
-  const { port, origin, owner, pathAndQuery } = input
-  const req: AliveProbeRequest = {
-    origin,
-    method: 'GET',
-    pathAndQuery,
-    credKey: owner,
-    disableAutoReauth: true,
-    followRedirects: false,
-    quiesceMode: 'EXCLUSIVE_PROVE',
-    timeoutMs: port.budgetMs(),
-    completion: [],
-  }
-  const done = REPLAYED.get(input.runScope) ?? new Set<string>()
+  const { port, purpose } = input
+  const req = replayRequestOf(port, input.origin, input.owner, input.pathAndQuery)
+  const done = REPLAYED.get(input.runScope) ?? new Map<string, ReplayRecord>()
   REPLAYED.set(input.runScope, done)
   const key = sentRequestKey(req)
-  if (done.has(key)) return { kind: 'already_replayed' }
-  done.add(key)
-  return sendWithinBudget(port.send, req)
+  const prior = done.get(key)
+  if (prior !== undefined && !mayRefresh(prior, purpose)) return { kind: 'already_replayed' }
+  const record: ReplayRecord = prior ?? { spentOn: new Set(), listed: null }
+  done.set(key, record)
+  if (purpose.kind === 'lists_item') record.spentOn.add(purpose.itemId)
+  const out = await sendWithinBudget(port.send, req)
+  if (out.kind === 'sent')
+    record.listed = readOutcomeOf(out.exchange) === 'served' ? listedIdsOf(out.exchange) : null
+  return out
 }
 
 type ReadObservation = CalibrationRead
@@ -259,6 +319,7 @@ export async function brokerDominancePair(input: {
         origin: probe.origin,
         owner: peer,
         pathAndQuery,
+        purpose: replayPurposeOf(pathAndQuery, probe.path),
       })
       if (out.kind === 'already_replayed') continue
       if (out.kind === 'budget_exhausted') return out

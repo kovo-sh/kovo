@@ -69,6 +69,7 @@ function canonicalEchoDigests(plane: ReceiptOobEchoDigests): unknown {
   return {
     tokenRunId: typeof plane.tokenRunId === 'string' ? plane.tokenRunId : null,
     hmacVerified: typeof plane.hmacVerified === 'boolean' ? plane.hmacVerified : null,
+    echoScan: plane.echoScan === 'whole' || plane.echoScan === 'cut' ? plane.echoScan : null,
     echoes: Array.isArray(echoes)
       ? Array.from(echoes, (e: Partial<ReceiptOobSecretEcho> | null | undefined) => ({
           secretKind: typeof e?.secretKind === 'string' ? e.secretKind : null,
@@ -176,6 +177,8 @@ export interface ReceiptOobEchoDigests {
   /** The callback's lab egress preamble HMAC attested `tokenRunId`. */
   readonly hmacVerified: boolean
   readonly echoes: readonly ReceiptOobSecretEcho[]
+  /** Audit 11 #1: the broker echo scan read the whole callback (`whole`) or a capture bound cut it (`cut`). */
+  readonly echoScan: 'whole' | 'cut'
 }
 
 export interface ReceiptBrowserTrace {
@@ -872,6 +875,7 @@ export interface SignedEchoHit {
   readonly hmacVerified: boolean
   readonly receivedAtMs: number
   readonly echoes: readonly ReceiptOobSecretEcho[]
+  readonly echoScan: 'whole' | 'cut'
 }
 
 /**
@@ -894,6 +898,7 @@ export function signEchoReceiptEvents(
       echoDigests: {
         ...{ tokenRunId: h.tokenRunId, hmacVerified: h.hmacVerified },
         echoes: h.echoes.map(e => ({ secretKind: e.secretKind, secretSha256: e.secretSha256 })),
+        echoScan: h.echoScan,
       },
     }
     return { ...event, callbackSignature: signOobCallback(event, signingKey) }
@@ -931,6 +936,7 @@ export function replaySignedEchoEvents(
       Array.isArray(plane) ||
       typeof plane.tokenRunId !== 'string' ||
       typeof plane.hmacVerified !== 'boolean' ||
+      (plane.echoScan !== 'whole' && plane.echoScan !== 'cut') ||
       !Array.isArray(plane.echoes as unknown)
     )
       return no('A receipt OOB event has no well-formed echo plane.')
@@ -956,6 +962,7 @@ export function replaySignedEchoEvents(
       ...{ token: event.token, tokenRunId: plane.tokenRunId, hmacVerified: plane.hmacVerified },
       receivedAtMs: event.receivedAtMs,
       echoes,
+      echoScan: plane.echoScan,
     })
   }
   return { kind: 'verified', hits }

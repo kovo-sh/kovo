@@ -142,6 +142,7 @@ test('every host-written /kovo-shared file and subdir is container-readable unde
         .filter(f => !f.startsWith('bundles/'))
         .sort(),
       [
+        'code-graph-heads.tsv',
         'code-graph.md', // the seed awaits the code-graph build: both files are on the plane when it resolves
         'code-graph.sqlite',
         'nested/plane/wire-index.jsonl',

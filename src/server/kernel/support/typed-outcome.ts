@@ -396,6 +396,13 @@ export const outcomeIsOk = (o: TypedOutcome): boolean => o.kind === 'ok'
 /** Authentication / authorization denial (401 / 403, or a typed `2xx` envelope denial). */
 export const outcomeIsAuthDenial = (o: TypedOutcome): boolean =>
   o.kind === 'unauthenticated' || o.kind === 'forbidden'
+const HTTP_MULTI_STATUS = 207
+/**
+ * Audit 11 #3: a succeeding exchange whose 2xx attests the whole request: never a `207 Multi-Status` (RFC 4918), whose
+ * success lives per item (any item may be the refusal a claim reads).
+ */
+export const outcomeIsWholeOk = (o: TypedOutcome): boolean =>
+  o.kind === 'ok' && o.status !== HTTP_MULTI_STATUS
 /** Not found, including `410 Gone`. */
 export const outcomeIsNotFound = (o: TypedOutcome): boolean => o.kind === 'not_found'
 /** Denied-control outcome: auth denial or a non-`gone` not-found (401 / 403 / 404). */
@@ -616,7 +623,8 @@ export type OutcomePolarity = 'credit' | 'veto'
 export type OutcomeClaim = 'ok' | 'denied' | 'not_found' | 'refused' | 'redirect'
 /**
  * What a sealed `ok` carries: substantive data, none, or data beside protocol-envelope errors (`partial`: a GraphQL
- * result with a non-empty `errors[]` next to `data`, or a tRPC / JSON-RPC batch mixing `error` items with results).
+ * result with a non-empty `errors[]` next to `data`, a tRPC / JSON-RPC batch mixing `error` items with results, or
+ * any `207 Multi-Status`).
  * A partial result never credits `ok`: the errored field may be exactly the one a claim reads.
  */
 export type OkPayload = 'substantive' | 'empty' | 'partial'
@@ -704,7 +712,14 @@ function sealedOf(
   switch (o.kind) {
     case 'ok': {
       const partial = transport !== null && envelopeCarriesErrors(transport, json)
-      const payload: OkPayload = !o.substantive ? 'empty' : partial ? 'partial' : 'substantive'
+      // Audit 11 #3: a `207 Multi-Status` (RFC 4918) answers per item; its 2xx never attests any one item's success.
+      const payload: OkPayload = !outcomeIsWholeOk(o)
+        ? 'partial'
+        : !o.substantive
+          ? 'empty'
+          : partial
+            ? 'partial'
+            : 'substantive'
       return Object.freeze({ kind: 'ok', ref, outcome: o, payload })
     }
     case 'unauthenticated':

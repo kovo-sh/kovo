@@ -6,6 +6,8 @@
  * persona's session-jar lineage (fingerprint changes only after a host-observed `Set-Cookie`, no script-supplied
  * credential header), while a failed-create flash replay, a readback by another persona, and a caller-supplied
  * credential swap still reject; a credential mismatch is named in the hint instead of the generic 2xx-API advice.
+ * A CSRF cookie scoped to the form's `Path` rides the write but not the readback, so the fingerprint changes with no
+ * `Set-Cookie` at all: the broker-attested `jarLineage` bridges the two, and a script-supplied `Cookie` still never does.
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
@@ -13,6 +15,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, it, type TestContext } from 'node:test'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import type { JarLineage, WireBindingHmac } from '../src/server/core/ports/kernel-host-ports.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { redirectCreatedSetupOf } from '../src/server/verify/coding-prove/prove-redirect-create.ts'
 import {
@@ -161,6 +164,116 @@ describe('loopback: PRG setup binding across per-response session cookie rotatio
   })
 })
 
+const SESSION_A = randomBytes(16).toString('hex')
+const SESSION_B = randomBytes(16).toString('hex')
+const CSRF_A = randomBytes(16).toString('hex')
+const CSRF_B = randomBytes(16).toString('hex')
+
+/**
+ * Double-submit CSRF items app: `POST /items/new` must echo the `csrf` cookie in `X-CSRF-Token`; no response sets a
+ * cookie. Each persona's login custody scopes `csrf` to `/items/new`, so the broker never sends it to `/items/<id>`.
+ */
+async function csrfHarness(t: TestContext) {
+  let clean = false
+  const items = new Map<string, Item>()
+  const cookieOf = (req: IncomingMessage, name: string): string | undefined =>
+    String(req.headers.cookie ?? '')
+      .split(';')
+      .map(p => p.trim())
+      .find(p => p.startsWith(`${name}=`))
+      ?.slice(name.length + 1)
+  const listener = await listenDisposable(t, (req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', c => chunks.push(c as Buffer))
+    req.on('end', () => {
+      const session = cookieOf(req, '_session')
+      const tenant =
+        session === SESSION_A ? 'tenant-a' : session === SESSION_B ? 'tenant-b' : undefined
+      const reply = (status: number, body: string, headers: Record<string, string> = {}): void => {
+        res.writeHead(status, { 'content-type': 'text/html', ...headers })
+        res.end(body)
+      }
+      if (!tenant) return reply(401, '<p>sign in</p>')
+      if (req.method === 'POST') {
+        if (req.headers['x-csrf-token'] !== cookieOf(req, 'csrf')) return reply(403, '<p>csrf</p>')
+        const title = new URLSearchParams(Buffer.concat(chunks).toString('utf8')).get('title') ?? ''
+        const item = { id: randomBytes(6).toString('hex'), tenant, title }
+        items.set(item.id, item)
+        return reply(302, '', { location: `/items/${item.id}` })
+      }
+      const item = items.get((req.url ?? '').split('/').pop() ?? '')
+      if (!item || (clean && item.tenant !== tenant)) return reply(404, '<p>not found</p>')
+      return reply(200, `<h1>${item.title}</h1><p>item ${item.id}</p>`)
+    })
+  })
+  const rt = await createSeamScanRuntime({
+    target: listener.origin,
+    personas: {
+      org_a: { cookies: { _session: SESSION_A, csrf: CSRF_A }, tenant: 'tenant-a', role: 'admin' },
+      org_b: { cookies: { _session: SESSION_B, csrf: CSRF_B }, tenant: 'tenant-b', role: 'admin' },
+    },
+  })
+  t.after(() => rt.dispose())
+  for (const [handle, session, csrf] of [
+    ['org_a', SESSION_A, CSRF_A],
+    ['org_b', SESSION_B, CSRF_B],
+  ] as const) {
+    const persona = rt.cell.seam.swarmRuntime?.personas?.get(handle)
+    assert.ok(persona, handle)
+    const scope = { domain: '127.0.0.1', httpOnly: true, secure: false, sameSite: 'Lax' } as const
+    persona.session = {
+      headerType: 'cookie',
+      value: persona.secret,
+      adapterUsed: 'json',
+      bundle: {
+        cookies: [
+          { ...scope, name: '_session', value: session, path: '/' },
+          { ...scope, name: 'csrf', value: csrf, path: '/items/new' },
+        ],
+      },
+    }
+  }
+  const prove = (readInit: string) =>
+    rt.kernel.runProofScript({
+      oracle: 'tenancy_canary',
+      mode: 'read',
+      script: `
+        const c = kovo.mint('victimCanary');
+        const r = await kovo.http('org_a', { method: 'POST', url: '/items/new', form: { title: c },
+          headers: { 'X-CSRF-Token': '${CSRF_A}' } });
+        kovo.bind({ victimSetup: r });
+        const url = new URL(r.headers.get('location'), kovo.origin).pathname;
+        await kovo.http('org_a', { method: 'GET', url${readInit} });
+        await kovo.http('org_a', { method: 'GET', url${readInit} });
+        await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url }) });
+      `,
+    })
+  return { prove, setClean: () => (clean = true) }
+}
+
+describe('loopback: CSRF-echoed PRG setup binds its bare GET readback on the broker-attested jar', () => {
+  // Host hop only: the kernel's own `lineageAfter` still wants a `Set-Cookie` between two fingerprints, so the
+  // vulnerable twin settles in the kernel without a created id. The pin is that the setup is no longer refused before it.
+  it('the setup binds on both twins (settlement reaches the kernel) and the clean twin never confirms', async t => {
+    const { prove, setClean } = await csrfHarness(t)
+    for (const twin of ['vulnerable', 'clean'] as const) {
+      if (twin === 'clean') setClean()
+      const out = await prove('')
+      assert.notEqual(out.reasonCode, 'setup_rejected_non2xx', `${twin}: ${JSON.stringify(out)}`)
+      assert.doesNotMatch(out.hint ?? '', /credential mismatch/, twin)
+      assert.match(JSON.stringify(out), /#1 org_a \[victimSetup\] POST \/items\/new -> 302/, twin)
+      if (twin === 'clean') assert.equal(out.confirmed, false, JSON.stringify(out))
+    }
+  })
+
+  it('a script-supplied Cookie on the readback never binds the setup', async t => {
+    const { prove } = await csrfHarness(t)
+    const out = await prove(`, headers: { Cookie: '_session=${SESSION_A}; csrf=${CSRF_A}' }`)
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'setup_rejected_non2xx', JSON.stringify(out))
+  })
+})
+
 const ex = (over: Partial<RecordedProveExchange>): RecordedProveExchange => ({
   exchangeId: `x${over.seq ?? 1}`,
   seq: 1,
@@ -242,5 +355,85 @@ describe('session-jar lineage (pure)', () => {
       usedHandles: ['h1'],
     })
     assert.equal(redirectCreatedSetupOf([foreign, setup, ...reads()], mint), undefined)
+  })
+
+  describe('broker-attested jarLineage bridge (no Set-Cookie anywhere)', () => {
+    type Attested = Extract<JarLineage, { readonly kind: 'attested' }>
+    const hmac = (c: string) => c.repeat(64) as WireBindingHmac
+    const lineage = (over: Partial<Attested> = {}): Attested => ({
+      kind: 'attested',
+      personaHandle: 'org_a',
+      jarId: hmac('a'),
+      incarnationAtSend: 2,
+      incarnationAtSettle: 2,
+      principalEpochAtSend: 1,
+      principalEpochAtSettle: 1,
+      startSeqAtSend: 7,
+      startSeqAtSettle: 7,
+      inFlightAtSend: 0,
+      redirectHopCount: 0,
+      sentCookieSources: [{ name: 'sid', source: 'jar', entryKeyHmac: hmac('1') }],
+      nonCookieContextHeaderDigest: hmac('b'),
+      ...over,
+    })
+    const quietSetup = {
+      ...setup,
+      responseHeaders: { location: '/items/42' },
+      jarLineage: lineage(),
+    }
+    const round = (over: Partial<RecordedProveExchange>) => [
+      quietSetup,
+      ...reads({ responseHeaders: {}, credentialFingerprint: 'fp-get', ...over }),
+    ]
+    const binds = (over: Partial<RecordedProveExchange>): boolean =>
+      redirectCreatedSetupOf(round(over), mint) !== undefined
+
+    it('one attested jar state bridges a fingerprint change', () => {
+      assert.equal(binds({ jarLineage: lineage() }), true)
+    })
+
+    it('a path-scoped extra cookie on one hop bridges; two disjoint extras do not', () => {
+      const [sid] = lineage().sentCookieSources
+      const csrf = { name: 'csrf', source: 'jar', entryKeyHmac: hmac('3') } as const
+      const admin = { name: 'admin', source: 'jar', entryKeyHmac: hmac('4') } as const
+      const scoped = { ...quietSetup, jarLineage: lineage({ sentCookieSources: [csrf, sid!] }) }
+      const after = (sentCookieSources: Attested['sentCookieSources']) =>
+        round({ jarLineage: lineage({ sentCookieSources }) }).slice(1)
+      assert.equal(redirectCreatedSetupOf([scoped, ...after([sid!])], mint)?.seq, 1)
+      assert.equal(redirectCreatedSetupOf([scoped, ...after([admin, sid!])], mint), undefined)
+    })
+
+    it('a script-supplied credential header never bridges, attested lineage or not', () => {
+      for (const name of ['Cookie', ' cookie '])
+        assert.equal(
+          binds({ jarLineage: lineage(), requestHeaders: { [name]: 'sid=foreign' } }),
+          false,
+        )
+      const swappedSetup = { ...quietSetup, requestHeaders: { Cookie: 'sid=foreign' } }
+      const [, ...after] = round({ jarLineage: lineage() })
+      assert.equal(redirectCreatedSetupOf([swappedSetup, ...after], mint), undefined)
+    })
+
+    it('any other jar, sent cookie, context, incarnation or epoch, or no attestation, fails closed', () => {
+      const other: Partial<Attested>[] = [
+        { personaHandle: 'org_b' },
+        { jarId: hmac('c') },
+        { incarnationAtSend: 3, incarnationAtSettle: 3 },
+        { principalEpochAtSend: 2, principalEpochAtSettle: 2 },
+        { redirectHopCount: 1 },
+        { nonCookieContextHeaderDigest: hmac('d') },
+        { sentCookieSources: [] },
+        { sentCookieSources: [{ name: 'sid', source: 'vault', entryKeyHmac: hmac('1') }] },
+        { sentCookieSources: [{ name: 'sid', source: 'jar', entryKeyHmac: hmac('2') }] },
+      ]
+      for (const over of other)
+        assert.equal(binds({ jarLineage: lineage(over) }), false, JSON.stringify(over))
+      assert.equal(binds({ jarLineage: lineage(), origin: 'http://other' }), false)
+      assert.equal(binds({}), false)
+      assert.equal(
+        binds({ jarLineage: { kind: 'unattested', reason: 'caller_credential' } }),
+        false,
+      )
+    })
   })
 })

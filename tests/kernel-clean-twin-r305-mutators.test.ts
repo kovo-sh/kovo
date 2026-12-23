@@ -42,6 +42,7 @@ import { R305_MINT_PREFIX as P } from '../scripts/lib/clean-twin-mutators-r305-a
 import type { DbRowMutatorName } from '../scripts/lib/clean-twin-mutators-dbrow.mts'
 import type { R305NMutatorName } from '../scripts/lib/clean-twin-mutators-r305-n.mts'
 import type { R305OMutatorName } from '../scripts/lib/clean-twin-mutators-r305-o-flight.mts'
+import type { R305QMutatorName } from '../scripts/lib/clean-twin-mutators-r305-q-stored.mts'
 import type { R305SignedUrlMutatorName } from '../scripts/lib/clean-twin-mutators-r305-signed-url.mts'
 import type { R305CswshMutatorName } from '../scripts/lib/clean-twin-mutators-r305-cswsh.mts'
 import type { R305RMutatorName } from '../scripts/lib/clean-twin-mutators-r305-r-mailbox-label.mts'
@@ -52,7 +53,8 @@ import type { R305RMutatorName } from '../scripts/lib/clean-twin-mutators-r305-r
  * confirming `prerequisite_omission` input (`tests/protocol-state-prerequisite-clean-twin-mutator.test.ts`); Family O
  * needs a confirming composite Flight corpus TP (`tests/clean-twin-flight-auth-sink-row-mutator.test.ts`); Family P
  * needs a confirming `signed_url_mint` input (`tests/signed-url-parse-ambiguous-key-arm.test.ts`); Family Q needs a
- * confirming `browser_cswsh` input (`tests/kernel-browser-cswsh.test.ts`); Family R needs a confirming
+ * confirming `browser_cswsh` input (`tests/kernel-browser-cswsh.test.ts`); Family R needs a confirming stored
+ * `store -> trigger` round (`tests/stored-second-order-and-ebpf-exec-loopback.test.ts`); Family S needs a confirming
  * proof-receipt corpus TP (`tests/oracle-invariants-2-mailbox-label-tenant.test.ts`).
  */
 type ShapeMutatorName = Exclude<
@@ -60,6 +62,7 @@ type ShapeMutatorName = Exclude<
   | DbRowMutatorName
   | R305NMutatorName
   | R305OMutatorName
+  | R305QMutatorName
   | R305SignedUrlMutatorName
   | R305CswshMutatorName
   | R305RMutatorName
@@ -70,7 +73,8 @@ const SEEDED_FAMILIES: ReadonlySet<string> = new Set([
   'r305_o_flight_auth_sink_row',
   'r305_p_signed_url_key_reading',
   'r305_q_cswsh_negative_control',
-  'r305_r_mailbox_suffix_tenant',
+  'r305_r_stored_trigger_data_view',
+  'r305_s_mailbox_suffix_tenant',
 ])
 const SHAPE_POINTS = PARAMETERIZED_MUTATOR_VARIANTS.filter(
   v => !SEEDED_FAMILIES.has(mutatorCategoryOf(v.name)),

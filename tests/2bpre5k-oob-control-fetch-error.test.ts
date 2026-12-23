@@ -131,6 +131,7 @@ function direct(o: DirectOpts = {}): OobCustodyCausalRequest {
       arms: { kind: 'direct_trigger', trigger: span('ctrl', ctrlStamps) },
     },
     addressClass: 'unattested',
+    externalBase: 'attested_private',
     listener: { hits: o.hits ?? [probeHit], watchUntilMs: 400 },
     boundary: {
       kind: 'broker_custody',
@@ -196,6 +197,7 @@ function stored(o: StoredOpts = {}): OobCustodyCausalRequest {
           },
     },
     addressClass: 'disjoint_public_external_private_internal',
+    externalBase: 'attested_private',
     listener: { hits: [hit(PROBE_TOKEN, 350)], watchUntilMs: 600 },
     // P2-2B-Pre-5k4: a stored trigger confirms only on a kernel-derived tier (blind custody fails closed).
     boundary: imdsTierCustody(),

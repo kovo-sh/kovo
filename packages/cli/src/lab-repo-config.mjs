@@ -17,6 +17,7 @@
 // and scrubs every `.kovo/.env` value from the boot result (log tails, hint) so a secret never reaches the envelope.
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join, posix, win32 } from 'node:path'
+import { parseDotenv, parseDotenvLine } from './dotenv-read.mjs'
 import { writeFileDurable } from './durable-write.mjs'
 import { isPublicDnsShape } from './lab-compose-policy.mjs'
 import { LAB_ENV_FILE, listCommittable, listIgnored } from './lab-repo-copy.mjs'
@@ -39,7 +40,6 @@ const LAB_DIR = '.kovo'
 const IGNORE_LINES = Object.freeze(['.env', 'runs/'])
 /** Optional committed manifest listing the real external services the lab app calls. */
 const LAB_MANIFEST = '.kovo/lab.json'
-const ENV_ASSIGNMENT = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=(.*)$/
 
 /** Host path of a repo-relative POSIX path. */
 const hostPath = (repo, rel) => join(repo, ...rel.split('/'))
@@ -114,25 +114,7 @@ export function readLabSecrets(repo) {
 /** Every `NAME=value` entry of `.kovo/.env`, empty values included, in file order. @param {string} repo @returns {LabSecret[]} */
 function readLabEnv(repo) {
   const file = hostPath(repo, LAB_ENV_FILE)
-  if (!isFile(file)) return []
-  /** @type {LabSecret[]} */
-  const out = []
-  for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
-    const match = ENV_ASSIGNMENT.exec(line.trim())
-    if (match !== null) out.push({ name: match[1], value: unquote(match[2].trim()) })
-  }
-  return out
-}
-
-/** A dotenv value as compose reads it: quotes removed, or an unquoted value cut at ` #`. */
-function unquote(raw) {
-  const quote = raw[0]
-  if ((quote === '"' || quote === "'") && raw.length > 1) {
-    const end = raw.indexOf(quote, 1)
-    if (end > 0) return raw.slice(1, end)
-  }
-  const comment = raw.search(/\s#/)
-  return (comment === -1 ? raw : raw.slice(0, comment)).trim()
+  return isFile(file) ? parseDotenv(readFileSync(file, 'utf8')) : []
 }
 
 /**
@@ -187,7 +169,7 @@ function isHostName(host) {
 /**
  * Replace every secret value in a lab boot result's hint and log tails with `[NAME from <from>]`.
  * @template {{ kind: string }} R @param {R} result @param {LabSecret[]} secrets
- * @param {string} from where the values live: `LAB_ENV_FILE`, or Kovo's own store (`lab-clerk.mjs`) @returns {R}
+ * @param {string} from where the values live: `LAB_ENV_FILE`, or where the lab's Clerk keys come from (`lab-clerk.mjs`) @returns {R}
  */
 export function scrubLabSecrets(result, secrets, from) {
   if (secrets.length === 0 || result.kind !== 'failed') return result
@@ -334,11 +316,11 @@ export async function committedVendorKeyWarnings(repo, git) {
   for (const file of listed.files.filter(isRepoEnvFile)) {
     const lines = readFileSync(hostPath(repo, file), 'utf8').split(/\r?\n/)
     for (const [i, line] of lines.entries()) {
-      const match = ENV_ASSIGNMENT.exec(line.trim())
-      if (match === null) continue
-      const vendor = liveVendor(unquote(match[2].trim()))
+      const entry = parseDotenvLine(line)
+      if (entry === null) continue
+      const vendor = liveVendor(entry.value)
       if (vendor === null) continue
-      const variable = match[1]
+      const variable = entry.name
       if (overridden.has(variable)) continue
       warnings.push({
         code: 'committed_vendor_key',

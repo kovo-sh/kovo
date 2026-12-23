@@ -10,6 +10,7 @@ import {
   prepareCalls,
   responsesJson,
   sendJson,
+  serverResponseSink,
   writeSseReply,
   type WireUsage,
 } from '../../scripts/lib/synth-llm/wire.ts'
@@ -114,7 +115,8 @@ const FALLBACK: MockReply = { kind: 'text', text: 'Mock provider fallback: done.
 export async function createMockResponsesServer(options: MockResponsesServerOptions = {}): Promise<MockResponsesServer> {
   const requests: MockRequestContext[] = [], steps = new Map<string, number>()
   let callCounter = 0
-  const server = createServer((req, res) => {
+  const server = createServer((req, response) => {
+    const res = serverResponseSink(response)
     const path = new URL(req.url ?? '/', 'http://127.0.0.1').pathname
     const models = { object: 'list', data: [{ id: options.model ?? 'kovo-sim-mock', object: 'model' }] }
     if (req.method === 'GET' && path.endsWith('/models')) return sendJson(res, 200, models)
@@ -148,7 +150,7 @@ export async function createMockResponsesServer(options: MockResponsesServerOpti
       await writeSseReply(res, wire, undefined, { sleep: async () => undefined })
     }).catch(() => {
       if (!res.headersSent) sendJson(res, 500, { error: { message: 'mock handler failure', type: 'server_error' } })
-      else res.destroy()
+      else res.reset()
     })
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))

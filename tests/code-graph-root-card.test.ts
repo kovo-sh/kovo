@@ -1,6 +1,6 @@
 /**
  * The Root's `[orientation card]` carries the plane's `code-graph.md` summary once the graph is built, sharing the
- * card's byte ceiling with the namespace and topology sections (`proportionalByteShares`); without a summary the card
+ * card's byte ceiling with the observed-surface section (`proportionalByteShares`); without a summary the card
  * is unchanged. No retired lead-doc vocabulary ever renders. End to end (no pre-written summary): the REAL
  * `createSeamSurface` -> `createSeamSandbox.openWorkspace` (first workspace prepares + seeds the plane) path resolves only
  * after `code-graph.sqlite` + `code-graph.md` are on disk, so the Root's one-time card and opening line see the graph on
@@ -19,7 +19,10 @@ import {
   CODE_GRAPH_DB_FILE,
   CODE_GRAPH_SUMMARY_FILE,
 } from '../src/server/engine/coding-swarm/shared-plane-readme.ts'
-import { buildRootOrientationCard } from '../src/server/engine/coding-swarm/shared-plane-surface.ts'
+import {
+  buildRootOrientationCard,
+  type ObservedSurfaceLine,
+} from '../src/server/engine/coding-swarm/shared-plane-surface.ts'
 import { writeCodeGraphCorpus } from './helpers/code-graph-corpus.ts'
 
 const dirs: string[] = []
@@ -41,11 +44,17 @@ const SUMMARY = [
   '',
 ].join('\n')
 
-const card = (planeHostDir: string, repoTree: string | null, maxBytes: number) =>
+const card = (
+  planeHostDir: string,
+  whitebox: boolean,
+  maxBytes: number,
+  observed: readonly ObservedSurfaceLine[] = [],
+) =>
   buildRootOrientationCard({
-    repoTree,
+    whitebox,
     planeHostDir,
-    observed: [],
+    observed,
+    bootEvidence: [],
     authPaths: [],
     floorSummary: 'floor ok',
     personas: [],
@@ -56,11 +65,7 @@ const BANNED = ['repo-map.json', 'repo map', 'repo_map=']
 
 describe('Root orientation card: code graph section', () => {
   test('a built graph renders its summary under the code-graph heading', () => {
-    const c = card(
-      plane(SUMMARY),
-      '# Repository topology\nsrc/',
-      resolveSwarmSessionBriefMaxBytes(128_000),
-    )
+    const c = card(plane(SUMMARY), true, resolveSwarmSessionBriefMaxBytes(128_000))
     assert.match(c.text, /^Code graph \(code-graph\.md; query: kovo-graph\):$/m)
     for (const line of SUMMARY.split('\n').filter(Boolean)) assert.ok(c.text.includes(line), line)
     assert.equal(c.omittedLines, 0)
@@ -69,23 +74,26 @@ describe('Root orientation card: code graph section', () => {
 
   test('no summary on the plane (black-box, pending or failed build): no section', () => {
     const maxBytes = resolveSwarmSessionBriefMaxBytes(128_000)
-    for (const repoTree of ['# Repository topology\nsrc/', null]) {
-      const c = card(plane(null), repoTree, maxBytes)
-      assert.ok(!c.text.includes('Code graph'), String(repoTree))
+    for (const whitebox of [true, false]) {
+      const c = card(plane(null), whitebox, maxBytes)
+      assert.ok(!c.text.includes('Code graph'), String(whitebox))
       for (const b of BANNED) assert.ok(!c.text.includes(b), b)
     }
   })
 
-  test('the topology digest and the code graph share a tight ceiling proportionally', () => {
-    const bigTree = Array.from({ length: 200 }, (_, i) => `src/module-${i}/index.ts`).join('\n')
+  test('the observed surface and the code graph share a tight ceiling proportionally', () => {
+    const routes = Array.from({ length: 200 }, (_, i): ObservedSurfaceLine => ({
+      protocol: 'rest',
+      record: { source: 'wire', method: 'GET', pathTemplate: `/area/module-${i}` },
+    }))
     const bigGraph = Array.from(
       { length: 200 },
       (_, i) => `fan-in      svc.handler${i} (${i})`,
     ).join('\n')
     const maxBytes = 4096
-    const c = card(plane(bigGraph), bigTree, maxBytes)
+    const c = card(plane(bigGraph), true, maxBytes, routes)
     assert.ok(c.bytes <= maxBytes, `${c.bytes} <= ${maxBytes}`)
-    assert.ok(c.text.includes('src/module-0/index.ts'), 'the digest head survives')
+    assert.ok(c.text.includes('GET /area/module-0'), 'the surface head survives')
     assert.ok(c.text.includes('svc.handler0 (0)'), 'the graph head survives')
     assert.match(
       c.text,
@@ -93,7 +101,7 @@ describe('Root orientation card: code graph section', () => {
     )
     assert.match(
       c.text,
-      /line\(s\) omitted \(opening byte share\); full doc: repo-tree\.md on the plane/,
+      /line\(s\) omitted \(opening byte share\); full doc: observed-surface\.jsonl on the plane/,
     )
     assert.ok(c.omittedLines > 0)
   })
@@ -142,7 +150,7 @@ describe('Root turn 1 sees the code graph (real seam-surface -> openWorkspace pa
       assert.ok(statSync(join(planeDir, CODE_GRAPH_SUMMARY_FILE)).isFile())
       const repoTree = surface.port.read()?.repoTree ?? null
       assert.ok(repoTree !== null, 'white-box topology digest')
-      const c = card(planeDir, repoTree, resolveSwarmSessionBriefMaxBytes(128_000))
+      const c = card(planeDir, true, resolveSwarmSessionBriefMaxBytes(128_000))
       assert.match(c.text, /^Code graph \(code-graph\.md; query: kovo-graph\):$/m)
       assert.match(c.text, /^# code graph · \d+ files/m)
       assert.match(codeGraphOpeningLine(ws.shared, 'root'), /^Code graph: kovo-graph overview/)

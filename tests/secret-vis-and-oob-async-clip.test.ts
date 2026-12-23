@@ -238,14 +238,17 @@ function runOob(s: OobScenario) {
       hits:
         s.controlHitAtMs === undefined
           ? []
-          : [{ protocol: 'http', receivedAtMs: probeAt + s.controlHitAtMs }],
+          : [{ protocol: 'http', echoScan: 'whole', receivedAtMs: probeAt + s.controlHitAtMs }],
     },
     [LIVE]: {
       role: 'live',
       issuedAtMs: probeAt,
       sends: 1,
       observedUntilMs: settle,
-      hits: s.probeHits.map(h => ({ protocol: h.protocol, receivedAtMs: probeAt + h.atMs })),
+      hits: s.probeHits.map(h => ({
+        ...{ protocol: h.protocol, echoScan: 'whole' as const },
+        receivedAtMs: probeAt + h.atMs,
+      })),
     },
     [SENTINEL]: {
       role: 'internal',

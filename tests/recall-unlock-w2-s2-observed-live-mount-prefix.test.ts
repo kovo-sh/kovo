@@ -6,8 +6,8 @@
  *       live shapes (`>= 3` distinct shapes and `>= 60%`) and each auth pathname's directory with `>= 2` literal
  *       segments before its leaf (`/ctx/api/v1/auth` -> `/ctx/api/v1`);
  *   (b) `resolvePersonaAuthPaths`: attested persona auth URLs reduce to in-scope pathnames (query / fragment stripped);
- *   (c) the Root `[orientation card]` surfaces `Observed live base prefix(es): ...` only when no static spec declared a
- *       route, and `SwarmRouteLedger.probeCoverage` (`route-coverage.json`) exposes `observedLivePrefixes` plus every
+ *   (c) the Root `[orientation card]` surfaces `Observed live base prefix(es): ...` whether or not a spec declared
+ *       routes, and `SwarmRouteLedger.probeCoverage` (`route-coverage.json`) exposes `observedLivePrefixes` plus every
  *       unprefixed `404`-only route.
  */
 import assert from 'node:assert/strict'
@@ -20,10 +20,7 @@ import type { ExploreScriptExchange } from '../src/server/core/ports/kovo-scan-r
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { inferObservedLiveMountPrefixes } from '../src/server/engine/coding-swarm/route-mount-prefix.ts'
 import { resolvePersonaAuthPaths } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
-import {
-  buildRootOrientationCard,
-  type ObservedSurfaceLine,
-} from '../src/server/engine/coding-swarm/shared-plane-surface.ts'
+import { buildRootOrientationCard } from '../src/server/engine/coding-swarm/shared-plane-surface.ts'
 import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
 
 const dirs: string[] = []
@@ -99,41 +96,33 @@ describe('resolvePersonaAuthPaths: non-secret in-scope pathnames only', () => {
 })
 
 describe('dynamic surfacing', () => {
-  const card = (
-    planeHostDir: string,
-    authPaths: readonly string[],
-    observed: ObservedSurfaceLine[],
-  ) =>
+  const card = (planeHostDir: string, authPaths: readonly string[], wire: readonly string[]) =>
     buildRootOrientationCard({
-      repoTree: null,
+      whitebox: false,
       planeHostDir,
-      observed,
+      observed: [],
+      bootEvidence: wire.map(live),
       authPaths,
       floorSummary: 'floor ok',
       personas: [],
       maxBytes: 8_000,
     }).text
 
-  test('Root card names observed base prefixes only while declared_routes is 0', () => {
+  test('Root card names observed base prefixes with and without declared routes', () => {
     const empty = tmp()
-    writeFileSync(join(empty, 'structural-index.jsonl'), '')
     const text = card(empty, ['/ctx/api/v1/auth/login'], [])
     assert.match(text, /Observed live base prefix\(es\): \/ctx\/api\/v1\/auth/)
     assert.equal(card(empty, [], []).includes('Observed live base prefix'), false)
-    const wire = ['/ctx/api/v1/a', '/ctx/api/v1/b', '/ctx/api/v1/c'].map(
-      (pathTemplate): ObservedSurfaceLine =>
-        ({
-          protocol: 'rest',
-          record: { source: 'wire', method: 'GET', pathTemplate },
-        }) as ObservedSurfaceLine,
-    )
+    const wire = ['/ctx/api/v1/a', '/ctx/api/v1/b', '/ctx/api/v1/c']
     assert.match(card(empty, [], wire), /Observed live base prefix\(es\): \/ctx\/api\/v1$/m)
     const declared = tmp()
     writeFileSync(
-      join(declared, 'structural-index.jsonl'),
-      `${JSON.stringify({ kind: 'route' })}\n`,
+      join(declared, 'openapi-routes.jsonl'),
+      `${JSON.stringify({ method: 'GET', pathTemplate: '/a' })}\n`,
     )
-    assert.equal(card(declared, ['/ctx/api/v1/auth/login'], wire).includes('Observed live'), false)
+    const both = card(declared, ['/ctx/api/v1/auth/login'], wire)
+    assert.match(both, /^Observed live base prefix\(es\): \/ctx\/api\/v1, \/ctx\/api\/v1\/auth$/m)
+    assert.match(both, /declared_routes=1 /)
   })
 
   test('route-coverage observedLivePrefixes track live non-404 traffic and unprefixed 404s', () => {

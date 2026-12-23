@@ -46,6 +46,7 @@ import {
   copyIntoLabVolumeClone,
   createLabVolumeClone,
   labVolumeCloneLabels,
+  removeForkVolume,
 } from './lab-fork-volume-clone.ts'
 import {
   createLabNetworkOnSubnetSlot,
@@ -389,7 +390,7 @@ async function removeContainer(io: ForkIo, runId: string, name: string): Promise
 }
 
 async function removeVolume(io: ForkIo, runId: string, name: string): Promise<void> {
-  await io.docker(['volume', 'rm', '--', name], new AbortController().signal)
+  await removeForkVolume(io.docker, { volumeName: name }, new AbortController().signal)
   forgetAttachForkArtifact(io.supervisor, runId, { kind: 'volume', name })
 }
 
@@ -420,7 +421,7 @@ export async function freezeServerS0<L extends ClonedServerLive, X extends objec
   const volume = `${names.s0Volume}${hex()}`
   const init = `${names.s0Init}${hex()}`
   let initNamed = false
-  let volumeCreated = false
+  let volumeNamed = false
   try {
     const restore = await adapter.stageS0(io, {
       spec,
@@ -430,8 +431,8 @@ export async function freezeServerS0<L extends ClonedServerLive, X extends objec
     })
     const labels = labelArgs(io, runId, names.s0Role)
     writeAheadAttachFork(io.supervisor, runId, { kind: 'volume', name: volume })
+    volumeNamed = true
     await createLabVolumeClone(io.docker, { volumeName: volume, labels }, signal)
-    volumeCreated = true
     const binds = restore.files.flatMap(({ source, target }) => [
       '--mount',
       `type=bind,source=${assertPlainPath(source, 'S_0 staged file')},target=${target},readonly`,
@@ -453,8 +454,8 @@ export async function freezeServerS0<L extends ClonedServerLive, X extends objec
   } catch (err) {
     const failures: unknown[] = [err]
     if (initNamed) await removeContainer(io, runId, init).catch((e: unknown) => failures.push(e))
-    if (volumeCreated) await removeVolume(io, runId, volume).catch((e: unknown) => failures.push(e))
-    else forgetAttachForkArtifact(io.supervisor, runId, { kind: 'volume', name: volume })
+    // Also when `volume create` itself rejected: an abort can land after the engine made it.
+    if (volumeNamed) await removeVolume(io, runId, volume).catch((e: unknown) => failures.push(e))
     const who = spec.live.container
     throwAll(failures, `lab fork server: freezing S_0 of ${who} and its cleanup failed`)
     throw err
@@ -594,13 +595,8 @@ export async function startForkIsolation(
     const volume = `${adapter.names.cloneVolume}${hex()}`
     const labels = labelArgs(io, runId, adapter.names.cloneRole)
     writeAheadAttachFork(io.supervisor, runId, { kind: 'volume', name: volume })
-    try {
-      await createLabVolumeClone(io.docker, { volumeName: volume, labels }, signal)
-    } catch (err) {
-      forgetAttachForkArtifact(io.supervisor, runId, { kind: 'volume', name: volume })
-      throw err
-    }
     ledger.created.push({ kind: 'volume', name: volume })
+    await createLabVolumeClone(io.docker, { volumeName: volume, labels }, signal)
     const into = {
       kind: 'volume',
       volumeName: volume,

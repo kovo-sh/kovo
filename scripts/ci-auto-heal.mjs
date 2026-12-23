@@ -97,7 +97,7 @@ import { enqueueArgv, enqueueHealBranch, healLandingFor } from './lib/ci-heal-en
 import { REMOTE_UNREACHABLE_EXIT_CODE, WAIT_EXIT_CODE } from './pool-scheduler.mjs'
 import { POOL_UNAVAILABLE_EXIT_CODE } from './run-batch.mjs'
 import { resolveKovoStatePath } from './lib/kovo-state-dir.mts'
-import { ALLOW_RAW_SECURITY_TERMS_FLAG, lintWorkerBrief } from './check-worker-brief.mjs'
+import { generatedBriefRawTerms, rawTermsArgv } from './lib/generated-brief-raw-terms.mts'
 import { buildHealPrompt, buildKernelReviewPrompt } from './lib/ci-heal-prompt.mts'
 import { redact, writeGeneratedBrief } from './lib/log-redact.mts'
 
@@ -407,15 +407,14 @@ function appendEvent(paths, now, event) {
  * The review brief has no log excerpts, so it never takes `--allow-raw-security-terms`.
  */
 function healDispatchArgv(stream, promptFile, { review = false, priority }) {
-  // Neutralized prose passes the lint on its own; the escape hatch is only taken for a verbatim file/branch/code span
-  // that still trips it (never by default: a clean brief dispatches with the dispatcher's lint fully enforced).
-  const verbatimRawTerms = !review && !lintWorkerBrief(readFileSync(promptFile, 'utf8')).ok
+  // The shared raw-terms rule (generated-brief-raw-terms.mts): flag only for a verbatim span that still trips the lint.
+  const rawTerms = review ? [] : rawTermsArgv(generatedBriefRawTerms(readFileSync(promptFile, 'utf8'), { stream }))
   return [
     'scripts/kovo-dispatch.mjs', '--stream', stream, '--prompt-file', promptFile,
     '--model', 'opus', '--mode', 'implement', '--pool', 'auto', '--allow-kernel', '--hold',
     // GitHub red never locks main: a bounded heal attempt rides the normal lane; the owned fix (escalation) is critical.
     '--merge-priority', priority,
-    ...(verbatimRawTerms ? [ALLOW_RAW_SECURITY_TERMS_FLAG] : []),
+    ...rawTerms,
   ]
 }
 

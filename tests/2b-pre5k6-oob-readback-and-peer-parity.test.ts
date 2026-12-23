@@ -120,6 +120,7 @@ const probeReadback = (
 const callback = (over: Partial<ProveOobCallback> = {}): ProveOobCallback => ({
   token: PROBE,
   protocol: 'http',
+  echoScan: 'whole',
   receivedAtMs: HIT_AT,
   ...over,
 })
@@ -168,6 +169,7 @@ function round(
     callbacks: o.callbacks ?? [callback()],
     watchUntilMs: o.watchUntilMs ?? 2500,
     addressClass: 'disjoint_public_external_private_internal',
+    externalBase: 'attested_private',
     targetScope: o.targetScope ?? OOB_DIRECT_TARGET,
     boundary: o.boundary ?? probeReadback(),
     hostOrder: id => {

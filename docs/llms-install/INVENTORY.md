@@ -180,6 +180,8 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - EX-33 [ref:external-services] Base image references never come from secrets. «one using a build arg whose value comes from `.kovo/.env` is refused»
 - EX-34 [ref:external-services] A registry Kovo's list misses is Kovo's fix. «`data.fixBy` is `kovo`, not `compose_file`»
 - EX-35 [ref:external-services] Point the app's Stripe webhook secret at the lab. «`"webhookSecretEnv": "STRIPE_WEBHOOK_SECRET"`» «"secret_env": "STRIPE_WEBHOOK_SECRET"»
+- EX-36 [ref:external-services] Clerk test mode uses the app's own development keys first; how to choose otherwise. «Each boot takes the first keys it finds» «`"keysFrom": "apps/web"`» «`"keysFrom": "kovo"`»
+- EX-37 [ref:test-accounts] Accounts created in the user's own Clerk instance stay there. «in the user's own Clerk development instance and stays there until they delete it»
 
 ## Lab boot
 

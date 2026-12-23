@@ -401,10 +401,9 @@ export function forgetAttachForkArtifact(
   })
 }
 
-/** One per-fork clone volume: named write-ahead before `volume create`, `created` once the engine made it. */
+/** One per-fork clone volume, named write-ahead before `volume create`: teardown removes it whether or not that ended. */
 export interface AttachForkVolumeClone {
   readonly volume: LabPrimaryVolume
-  created: boolean
 }
 
 /** The engine and run ledger a fork's volume clones run through. */
@@ -430,10 +429,8 @@ export async function createForkCloneVolume(
     ...supervisor.ownerExtraLabels(),
   })
   writeAheadAttachFork(supervisor, runId, { kind: 'volume', name: into.volumeName })
-  const clone: AttachForkVolumeClone = { volume: into, created: false }
-  clones.push(clone)
+  clones.push({ volume: into })
   await createLabVolumeClone(docker, { volumeName: into.volumeName, labels }, signal)
-  clone.created = true
   return labels
 }
 

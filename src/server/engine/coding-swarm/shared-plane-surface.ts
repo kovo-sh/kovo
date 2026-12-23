@@ -33,7 +33,6 @@ import type {
   RuntimeWireTemplate,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { REPO_FILES_DOC, REPO_TREE_DOC } from '../../discovery/repo-topology.ts'
-import { STRUCTURAL_INDEX_DOC } from '../../discovery/stage1-structural-index.ts'
 import {
   appendLineShared,
   mkdirShared,
@@ -46,10 +45,16 @@ import { HOST_MARKER_RE } from '../../verify/coding-prove/support/host-persona-d
 import { assertNever } from './seam-contracts.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import { readCodeGraphSummary } from './code-graph-plane.ts'
-import { inferObservedLiveMountPrefixes } from './route-mount-prefix.ts'
 import {
+  bootMountPrefixesOf,
+  routeShapeKeyOf,
+  type MountPrefixEvidence,
+} from './route-mount-prefix.ts'
+import {
+  CODE_GRAPH_HEADS_FILE,
   CODE_GRAPH_SUMMARY_FILE,
   isInFlightPlaneEntry,
+  OPENAPI_ROUTES_DOC,
   SEED_MANIFEST_FILE,
   SHARED_FACTS_FILE,
   SHARED_PLANE_README_FILE,
@@ -155,85 +160,127 @@ export function proportionalByteShares(
   )
 }
 
-/** Rows of one plane doc: `absent` when the doc is not on the plane (never a silent `0`). */
-type PlaneDocRows = { readonly kind: 'absent' } | { readonly kind: 'rows'; readonly rows: number }
-
-/** Non-empty lines of a plane doc, or only the JSONL rows whose `kind` equals `rowKind`. */
-function planeDocRows(planeHostDir: string, doc: string, rowKind: string | null): PlaneDocRows {
+/** Non-empty lines of a plane doc; `null` when the doc is not on the plane (never a silent `0`). */
+function planeDocLines(planeHostDir: string, doc: string): string[] | null {
   const host = join(planeHostDir, doc)
-  if (!existsSync(host)) return { kind: 'absent' }
-  const lines = readFileSync(host, 'utf8')
+  if (!existsSync(host)) return null
+  return readFileSync(host, 'utf8')
     .split('\n')
     .filter(l => l.trim() !== '')
-  if (rowKind === null) return { kind: 'rows', rows: lines.length }
-  const rows = lines.filter(l => (JSON.parse(l) as { kind?: unknown }).kind === rowKind).length
-  return { kind: 'rows', rows }
 }
 
-const renderRows = (r: PlaneDocRows): string => (r.kind === 'rows' ? String(r.rows) : 'absent')
-
-/** `declared_routes=<n>`; a zero count names that no static spec indexed a route (map entrypoints and sinks). */
-const declaredRoutesFact = (r: PlaneDocRows): string =>
-  r.kind === 'rows' && r.rows === 0
+/**
+ * `declared_routes=<n>`: the distinct declared `METHOD /shape` operations (`routeShapeKeyOf`) of the plane's `openapi-routes.jsonl`, the ONE doc
+ * holding repo-walked, project-spec and runtime-served OpenAPI rows (black- and white-box alike). No row at all names
+ * that no spec declared a route.
+ */
+function declaredRoutesFact(planeHostDir: string, whitebox: boolean): string {
+  const ops = (planeDocLines(planeHostDir, OPENAPI_ROUTES_DOC) ?? []).map(l => {
+    const { method, pathTemplate } = JSON.parse(l) as { method: string; pathTemplate: string }
+    return routeShapeKeyOf(`${method.toUpperCase()} ${pathTemplate}`)
+  })
+  const count = new Set(ops).size
+  if (count > 0) return `declared_routes=${count} (${OPENAPI_ROUTES_DOC})`
+  return whitebox
     ? 'declared_routes=0 (no static spec — map /repos entrypoints & sinks)'
-    : `declared_routes=${renderRows(r)}`
+    : 'declared_routes=0 (no declared or served spec at boot)'
+}
 
 /**
- * `Observed live base prefix(es): …` when no static spec declared a route (`declared_routes` absent or `0`): the
- * dominant leading literal run of the Turn-0 wire templates and each attested auth pathname's directory
- * (`inferObservedLiveMountPrefixes`); `''` when none, so a run without the fact pays zero prompt bytes.
+ * `Observed live base prefix(es): …`, whether or not a spec declared routes (a repo spec may omit the deployment mount):
+ * the prefixes of the run's boot wire evidence and attested auth pathnames, the same inference the boot spec probe
+ * walks (`bootMountPrefixesOf`); `''` when none, so a run without the fact pays zero prompt bytes.
  */
 function observedLivePrefixesFact(i: RootOrientationCardInput): string {
-  const declared = planeDocRows(i.planeHostDir, STRUCTURAL_INDEX_DOC, 'route')
-  if (declared.kind === 'rows' && declared.rows > 0) return ''
-  const prefixes = inferObservedLiveMountPrefixes([
-    ...i.observed.flatMap(l =>
-      l.record.source === 'wire'
-        ? [{ kind: 'live_shape' as const, path: l.record.pathTemplate }]
-        : [],
-    ),
-    ...i.authPaths.map(path => ({ kind: 'auth_path' as const, path })),
-  ])
+  const prefixes = bootMountPrefixesOf(i.authPaths, i.bootEvidence)
   return prefixes.length === 0 ? '' : `Observed live base prefix(es): ${prefixes.join(', ')}`
 }
 
+/** One distinct observed route: its uppercase HTTP method and its path (template or denied path) with any `#opId`. */
+interface ObservedRoute {
+  readonly namespace: string
+  readonly method: string
+  readonly path: string
+}
+
 /**
- * The route identity of one observed line: a broker wire template and a projected `/surface/` template naming the same
- * `method pathTemplate #opId` are ONE route (namespace counts never double); a role denial keys on its concrete path.
+ * The route one observed line names. A broker wire template, a projected `/surface/` template and a role denial spelling
+ * the same method and path are ONE route (`observedRoutesOf` deduplicates); per-line provenance stays in the plane doc.
  */
-function observedRouteKey(l: ObservedSurfaceLine): string {
+function observedRouteOf(l: ObservedSurfaceLine): ObservedRoute {
   const r = l.record
+  const method = r.method.toUpperCase()
   switch (r.source) {
     case 'wire':
     case 'surface':
-      return `template ${r.method.toUpperCase()} ${r.pathTemplate} #${r.opId ?? ''}`
+      return {
+        namespace: extractApiNamespace(r.pathTemplate, r.opId),
+        method,
+        path: r.opId === undefined ? r.pathTemplate : `${r.pathTemplate} #${r.opId}`,
+      }
     case 'role_denial':
-      return `denial ${r.method.toUpperCase()} ${r.path}`
+      return { namespace: extractApiNamespace(r.path, undefined), method, path: r.path }
     default:
       return assertNever(r, 'ObservedSurfaceLine.record')
   }
 }
 
-/**
- * The observed surface grouped by the canonical API namespace (`extractApiNamespace`: query / `#<opId>` stripped,
- * object-id first segments folded to `/`, multiplexed ops `#<protocol>`-marked), largest group first (`<ns> <routes>`).
- * Counts are distinct routes (`observedRouteKey`); per-line `wire` / `surface` provenance stays in the plane doc.
- */
-function observedRouteNamespaces(observed: readonly ObservedSurfaceLine[]): string[] {
-  const byNamespace = new Map<string, Set<string>>()
-  for (const l of observed) {
-    const ns =
-      l.record.source === 'role_denial'
-        ? extractApiNamespace(l.record.path, undefined)
-        : extractApiNamespace(l.record.pathTemplate, l.record.opId)
-    const routes = byNamespace.get(ns) ?? new Set<string>()
-    routes.add(observedRouteKey(l))
-    byNamespace.set(ns, routes)
+const observedRoutesOf = (observed: readonly ObservedSurfaceLine[]): ObservedRoute[] => [
+  ...new Map(
+    observed.map(observedRouteOf).map(r => [`${r.method} ${r.path}`, r] as const),
+  ).values(),
+]
+
+const byString = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
+
+/** `items` grouped by `keyOf`, groups and members in first-seen order. */
+function groupBy<T>(items: readonly T[], keyOf: (item: T) => string): [string, T[]][] {
+  const out = new Map<string, T[]>()
+  for (const item of items) {
+    const held = out.get(keyOf(item))
+    if (held === undefined) out.set(keyOf(item), [item])
+    else held.push(item)
   }
-  return [...byNamespace]
-    .map(([ns, routes]) => [ns, routes.size] as const)
-    .sort(([a, x], [b, y]) => y - x || (a < b ? -1 : a > b ? 1 : 0))
-    .map(([ns, n]) => `${ns} ${n}`)
+  return [...out]
+}
+
+/**
+ * The distinct observed routes by canonical API namespace (`extractApiNamespace`: query / `#<opId>` stripped, object-id
+ * first segments folded to `/`, multiplexed ops `#<protocol>`-marked), largest group first. Every namespace row
+ * (`<ns> <routes>: GET×2 POST×1`) precedes every route row (`GET,POST <template>`), so a tight byte share drops route
+ * detail before it drops a namespace.
+ */
+function observedNamespaceRows(routes: readonly ObservedRoute[]): string[] {
+  const groups = groupBy(routes, r => r.namespace).sort(
+    ([a, x], [b, y]) => y.length - x.length || byString(a, b),
+  )
+  const methodsOf = (rs: readonly ObservedRoute[]) =>
+    groupBy(rs, r => r.method).sort(([a], [b]) => byString(a, b))
+  return [
+    ...groups.map(
+      ([ns, rs]) =>
+        `${ns} ${rs.length}: ${methodsOf(rs)
+          .map(([m, of]) => `${m}×${of.length}`)
+          .join(' ')}`,
+    ),
+    ...groups.flatMap(([, rs]) =>
+      groupBy(rs, r => r.path).map(
+        ([path, of]) =>
+          `  ${methodsOf(of)
+            .map(([m]) => m)
+            .join(',')} ${path}`,
+      ),
+    ),
+  ]
+}
+
+/** The on-disk source docs a white-box card points at (never inlined): each published doc with its measured size. */
+function sourceDocPointers(planeHostDir: string): string {
+  const docs = [REPO_TREE_DOC, CODE_GRAPH_HEADS_FILE].flatMap(doc => {
+    const lines = planeDocLines(planeHostDir, doc)
+    return lines === null ? [] : [`${doc} (${lines.length} line(s))`]
+  })
+  return docs.length === 0 ? '' : `Source topology on disk (rg / sed it): ${docs.join(', ')}`
 }
 
 /** Keep the head of `lines` within `share` bytes; the rest is one omission line pointing at the full doc. */
@@ -270,11 +317,13 @@ function personaPlantedFact(personas: RootOrientationCardInput['personas']): str
 const CARD_OMISSION_RESERVE_BYTES = 96
 
 export interface RootOrientationCardInput {
-  /** The walk's `$0` repo topology digest (`null` = black-box); the card inlines the plane's published copy if any. */
-  readonly repoTree: string | null
-  /** Host dir of the run-shared plane (its structural docs are counted, never inlined). */
+  /** `true` when the run has a repository: the card adds the file count and the on-disk source doc pointers. */
+  readonly whitebox: boolean
+  /** Host dir of the run-shared plane (its docs are counted and pointed at; only the code-graph summary is inlined). */
   readonly planeHostDir: string
   readonly observed: readonly ObservedSurfaceLine[]
+  /** The run's pre-Turn-0 wire evidence (`bootMountEvidenceOf`), the same facts the boot spec probe walks. */
+  readonly bootEvidence: readonly MountPrefixEvidence[]
   /** Non-secret pathnames of the personas' attested auth URLs (base-prefix evidence; never a query). */
   readonly authPaths: readonly string[]
   readonly floorSummary: string
@@ -287,42 +336,36 @@ export interface RootOrientationCardInput {
 export interface RootOrientationCard {
   readonly text: string
   readonly bytes: number
-  /** Bytes of the inlined repo topology section (counts line + digest head); `0` on a black-box run. */
+  /** Bytes of the repo topology facts (counts line + on-disk doc pointers); `0` on a black-box run. */
   readonly repoTopologyBytes: number
-  /** Digest / prefix lines dropped to fit `maxBytes` (each section points at its full doc). */
+  /** Namespace / code-graph lines dropped to fit `maxBytes` (each section points at its full doc). */
   readonly omittedLines: number
 }
 
 /**
  * The Root's Turn-0 orientation card (c90 M3): pure structural facts the Root slices areas from, rendered ONCE at boot
  * into its brief (so every checkpoint reset re-delivers it verbatim): the host floor result, every configured persona
- * with its planted-record count, the observed surface by
- * canonical API namespace and (white-box) the plane docs' structural counts (`files`, `declared_routes`), the head of
- * the `$0` repo topology digest and (once built) the plane's `code-graph.md` summary. The namespace, digest and
- * code-graph sections share `maxBytes` via `proportionalByteShares`; dropped lines are counted and point at the full doc. `seed-manifest.json`
- * never renders.
+ * with its planted-record count, the observed live base prefixes, the declared route count, the distinct observed routes
+ * by canonical API namespace with their HTTP methods and (white-box) the file count, the on-disk topology docs and (once
+ * built) the plane's `code-graph.md` summary. The repo tree itself stays on disk. The namespace and code-graph sections
+ * share `maxBytes` via `proportionalByteShares`; dropped lines are counted and point at the full doc.
+ * `seed-manifest.json` never renders.
  */
 export function buildRootOrientationCard(i: RootOrientationCardInput): RootOrientationCard {
   const title = '[orientation card] host $0 structural facts (full docs on the run-shared plane):'
   const floor = `Host deterministic floor (already ran): ${i.floorSummary}`
   const personas = personaPlantedFact(i.personas)
   const livePrefixes = observedLivePrefixesFact(i)
-  const prefixes = observedRouteNamespaces(i.observed)
-  const prefixTitle = `Observed surface by API namespace (${i.observed.length} line(s)):`
-  const counts =
-    i.repoTree === null
-      ? ''
-      : `Structural counts: files=${renderRows(planeDocRows(i.planeHostDir, REPO_FILES_DOC, null))} ` +
-        declaredRoutesFact(planeDocRows(i.planeHostDir, STRUCTURAL_INDEX_DOC, 'route'))
-  const treeTitle = `Repository topology (${REPO_TREE_DOC} head):`
-  // The walk's digest: the same bytes `publishRepoTree` puts on the plane for workers to read.
-  const repoTree = i.repoTree
-  const treeLines = repoTree === null ? [] : repoTree.split('\n').filter(l => l.trim() !== '')
-  const fixedBytes =
-    Buffer.byteLength(
-      [title, floor, personas, livePrefixes, counts].filter(Boolean).join('\n'),
-      'utf8',
-    ) + 1
+  const declared = declaredRoutesFact(i.planeHostDir, i.whitebox)
+  const files = planeDocLines(i.planeHostDir, REPO_FILES_DOC)?.length ?? 'absent'
+  const topology = [
+    `Structural counts: ${i.whitebox ? `files=${files} ` : ''}${declared}`,
+    i.whitebox ? sourceDocPointers(i.planeHostDir) : '',
+  ]
+    .filter(Boolean)
+    .join('\n')
+  const head = [title, floor, personas, livePrefixes, topology].filter(Boolean).join('\n')
+  const routes = observedRoutesOf(i.observed)
   const reserve = (sectionTitle: string, doc: string): number =>
     Buffer.byteLength(`${sectionTitle}\n${doc}`, 'utf8') + CARD_OMISSION_RESERVE_BYTES
   // The plane's code-graph summary once its build finished (white-box; absent while pending or after a failed build).
@@ -330,8 +373,11 @@ export function buildRootOrientationCard(i: RootOrientationCardInput): RootOrien
     .split('\n')
     .filter(l => l.trim() !== '')
   const sections = [
-    { title: prefixTitle, lines: prefixes, doc: OBSERVED_SURFACE_FILE },
-    { title: treeTitle, lines: treeLines, doc: REPO_TREE_DOC },
+    {
+      title: `Observed surface by API namespace (${routes.length} distinct route(s)):`,
+      lines: observedNamespaceRows(routes),
+      doc: OBSERVED_SURFACE_FILE,
+    },
     {
       title: `Code graph (${CODE_GRAPH_SUMMARY_FILE}; query: kovo-graph):`,
       lines: graphLines,
@@ -339,7 +385,7 @@ export function buildRootOrientationCard(i: RootOrientationCardInput): RootOrien
     },
   ]
   const shares = proportionalByteShares(
-    Math.max(0, i.maxBytes - fixedBytes),
+    Math.max(0, i.maxBytes - Buffer.byteLength(head, 'utf8') - 1),
     sections.map(s => ({
       overhead: reserve(s.title, s.doc),
       body: sum(s.lines.map(l => Buffer.byteLength(l, 'utf8') + 1)),
@@ -356,15 +402,11 @@ export function buildRootOrientationCard(i: RootOrientationCardInput): RootOrien
     omittedLines += r.omitted
     return `${s.title}\n${r.text}`
   })
-  const [prefixSection = '', treeSection = '', graphSection = ''] = rendered
-  const topology = [counts, treeSection].filter(Boolean).join('\n')
-  const text = [title, floor, personas, livePrefixes, prefixSection, topology, graphSection]
-    .filter(Boolean)
-    .join('\n')
+  const text = [head, ...rendered].filter(Boolean).join('\n')
   return {
     text,
     bytes: Buffer.byteLength(text, 'utf8'),
-    repoTopologyBytes: i.repoTree === null ? 0 : Buffer.byteLength(topology, 'utf8'),
+    repoTopologyBytes: i.whitebox ? Buffer.byteLength(topology, 'utf8') : 0,
     omittedLines,
   }
 }
