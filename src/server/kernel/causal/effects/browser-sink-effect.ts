@@ -178,7 +178,8 @@ function requestEscapeOpaque(p: FactEvidenceProjection, arm: CustodyArm): boolea
 }
 
 /**
- * Direct navigation: the probe load must be the sink nonce's sole sealed delivery. Any other projected exchange (an
+ * The probe load (direct navigation) or the cited stored write (`write`, 3k3) must be the sink nonce's sole sealed
+ * delivery. Any other projected exchange (an
  * unprojectable one included) that carries, may carry or cannot be read for the nonce is an alternate planting path (a
  * stored write the `reflected` / `dom` label would launder past the privileged-writer veto), unless the host seals it
  * strictly after the probe load as a decoded read (the probe page's own subresource echoing its URL never plants).
@@ -189,9 +190,11 @@ function nonceDeliveredOffProbe(
   p: FactEvidenceProjection,
   probe: CustodyArm,
   nonce: string,
+  write: CustodyArm | null,
 ): boolean {
   return p.facts.some(fact => {
     if (fact.exchangeId === probe.fact.exchangeId) return false
+    if (write !== null && fact.exchangeId === write.fact.exchangeId) return false
     const arm = p.arm(fact)
     if (arm === null) return true
     if (requestCarries(p, arm, nonce) === false && !requestEscapeOpaque(p, arm)) return false
@@ -363,28 +366,33 @@ function deliveryGate(
   const x = c.execution
   switch (x.kind) {
     case 'stored':
-      // `browserSinkGate` admits a stored custody only with its sealed write (`execution_write_mismatch`).
-      return write === null
-        ? miss('causal_spec_malformed', 'stored_write_unsealed')
-        : storedViewGate(p, probe, twin, write, c)
+      // `browserSinkGate` admits a stored custody only with its sealed write (`execution_write_mismatch`). The cited
+      // write is the nonce's sole delivery: another hop that planted it (a privileged author's copy) is not this write.
+      if (write === null) return miss('causal_spec_malformed', 'stored_write_unsealed')
+      return storedViewGate(p, probe, twin, write, c) ?? soleDelivery(p, probe, nonce, write)
     case 'reflected':
       if (!forceableCarries(p, probe, nonce))
         return miss('causal_effect_unwitnessed', 'reflected_load_lacks_payload')
-      return soleDelivery(p, probe, nonce)
+      return soleDelivery(p, probe, nonce, null)
     case 'dom':
-      return soleDelivery(p, probe, nonce)
+      return soleDelivery(p, probe, nonce, null)
     case 'cross_origin_message':
       // The receiving frame's own load (target, `Referer`, body) never carried it: only the message did.
       if (requestCarries(p, probe, nonce) !== false || requestEscapeOpaque(p, probe))
         return miss('causal_effect_unwitnessed', 'message_probe_load_carries_nonce')
-      return soleDelivery(p, probe, nonce)
+      return soleDelivery(p, probe, nonce, null)
     default:
       return assertNever(x)
   }
 }
 
-const soleDelivery = (p: FactEvidenceProjection, probe: CustodyArm, nonce: string) =>
-  nonceDeliveredOffProbe(p, probe, nonce)
+const soleDelivery = (
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  nonce: string,
+  write: CustodyArm | null,
+) =>
+  nonceDeliveredOffProbe(p, probe, nonce, write)
     ? miss('causal_effect_unwitnessed', 'sink_nonce_delivered_off_probe')
     : null
 
