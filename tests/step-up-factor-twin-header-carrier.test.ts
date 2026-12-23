@@ -3,7 +3,7 @@
  * (`x-otp`) instead of a query / body field. The wrong-factor control is the probe's own request plus ONE
  * non-credential factor header the probe omits (or sends empty); query and body stay identical. A differing
  * credential / session / anti-forgery / request-shaping header, two presented headers, or a header plus a body / query
- * leaf never attests (0 FP). End to end through `createSeamScanRuntime` -> untouched `protocol_state` kernel, the
+ * leaf never attests (0 FP), nor does a header the refusal does not itself challenge for. End to end through `createSeamScanRuntime` -> untouched `protocol_state` kernel, the
  * header twin confirms on the vulnerable twin and is rejected on the clean twin.
  */
 import assert from 'node:assert/strict'
@@ -18,6 +18,12 @@ import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 const stepUpFactorTwinAttested = (...a: Parameters<typeof stepUpFactorTwinOf>): boolean =>
   stepUpFactorTwinOf(...a).kind !== 'unattested'
 
+/** The arm refused by a route that challenges for every named factor header (`X-OTP: required; app`). */
+const challenged = <T extends object>(arm: T, ...names: readonly string[]) => ({
+  ...arm,
+  responseHeaders: Object.fromEntries(names.map(n => [n, 'required; app'])),
+})
+
 type Headers = Readonly<Record<string, string>>
 const req = (
   headers: Headers,
@@ -28,6 +34,7 @@ const req = (
   pathAndQuery,
   requestHeaders: { cookie: 'sid=a', 'content-type': 'application/json', ...headers },
   rawRequestBody,
+  responseHeaders: {} as Headers,
 })
 
 describe('stepUpFactorTwinAttested: a header-carried factor', () => {
@@ -42,10 +49,13 @@ describe('stepUpFactorTwinAttested: a header-carried factor', () => {
       [req({ 'X-2FA-Auth-Code': '000000' }), req({})],
       [req({ 'x-step-up-session-otp': '000000' }), req({})],
     ] as const
-    for (const [wrong, probe] of pairs)
-      assert.equal(stepUpFactorTwinAttested(wrong, probe), true, JSON.stringify(wrong))
+    for (const [wrong, probe] of pairs) {
+      const refused = challenged(wrong, ...Object.keys(wrong.requestHeaders))
+      assert.equal(stepUpFactorTwinAttested(refused, probe), true, JSON.stringify(wrong))
+      assert.equal(stepUpFactorTwinAttested(wrong, probe), false, 'no factor challenge')
+    }
     // The host hands the kernel the one attested lowercase carrier name (a body / query factor names none).
-    const header = stepUpFactorTwinOf(req({ 'X-OTP': '000000' }), req({}))
+    const header = stepUpFactorTwinOf(challenged(req({ 'X-OTP': '000000' }), 'X-OTP'), req({}))
     assert.deepEqual(header, { kind: 'header', name: 'x-otp' })
     const field = stepUpFactorTwinOf(req({}, '{"r":"x","otp":"000000"}'), req({}))
     assert.deepEqual(field, { kind: 'field' })
@@ -74,12 +84,17 @@ describe('stepUpFactorTwinAttested: a header-carried factor', () => {
       { 'if-match': '"stale"' },
       { 'x-tenant-id': 't2' },
     ] as readonly Headers[])
-      assert.equal(stepUpFactorTwinAttested(req(headers), probe), false, JSON.stringify(headers))
+      assert.equal(
+        stepUpFactorTwinAttested(challenged(req(headers), ...Object.keys(headers)), probe),
+        false,
+        JSON.stringify(headers),
+      )
     const noCookie = {
       method: 'POST',
       pathAndQuery: '/a',
       requestHeaders: {},
       rawRequestBody: null,
+      responseHeaders: {},
     }
     assert.equal(stepUpFactorTwinAttested(req({}, null), noCookie), false, 'cookie added')
     const emptyAuth = req({ authorization: '' })
@@ -90,7 +105,8 @@ describe('stepUpFactorTwinAttested: a header-carried factor', () => {
 
   it('never attests a header the broker attested as a credential on either arm (no name stems)', () => {
     const attested = { wireCredentialProvenance: { headerNames: ['x-portal-key'] } }
-    const [wrong, probe] = [req({ 'x-portal-key': 'k2' }), req({ 'x-portal-key': '' })]
+    const wrong = challenged(req({ 'x-portal-key': 'k2' }), 'x-portal-key')
+    const probe = req({ 'x-portal-key': '' })
     assert.equal(
       stepUpFactorTwinAttested(wrong, probe),
       true,
@@ -115,7 +131,7 @@ describe('stepUpFactorTwinAttested: a header-carried factor', () => {
       [{ ...req({ 'x-otp': '000000' }), method: 'DELETE' }, req({})],
       [req({ 'x-otp': '000000' }, '{"r":"x"}', '/b'), req({})],
     ] as const)
-      assert.equal(stepUpFactorTwinAttested(wrong, probe), false, JSON.stringify(wrong))
+      assert.equal(stepUpFactorTwinAttested(challenged(wrong, 'x-otp', 'x-mfa-code'), probe), false, JSON.stringify(wrong))
   })
 })
 
@@ -141,9 +157,14 @@ function route(variant: Variant, req: IncomingMessage, path: string, res: Server
   }
   if (req.method !== 'DELETE') return sendJson(res, 405, {})
   const otp = req.headers['x-otp']
-  if (variant === 'clean' && otp !== VALID_OTP) return sendJson(res, 403, { error: 'step_up' })
-  if (variant === 'vuln' && otp !== undefined && otp !== VALID_OTP)
+  if (variant === 'clean' && otp !== VALID_OTP) {
+    res.setHeader('X-OTP', 'required; app')
+    return sendJson(res, 403, { error: 'step_up' })
+  }
+  if (variant === 'vuln' && otp !== undefined && otp !== VALID_OTP) {
+    res.setHeader('X-OTP', 'required; app')
     return sendJson(res, 400, { error: 'step_up' })
+  }
   live.set(variant, false)
   return sendJson(res, 200, { ok: true })
 }
@@ -189,7 +210,8 @@ describe('step_up_bypass header-carried factor end to end', () => {
     assert.equal(vuln.confirmed, true, `vuln must confirm: ${brief(vuln)}`)
     const clean = await prove('clean')
     assert.equal(clean.confirmed, false, `clean must not confirm: ${brief(clean)}`)
-    assert.match(clean.reasonCode ?? '', /probe_rejected/, brief(clean))
+    // The factorless probe is challenged too, so the round never reaches the kernel.
+    assert.equal(clean.reasonCode, 'missing_protocol_state_custody', brief(clean))
   })
 })
 
@@ -207,7 +229,7 @@ describe('stepUpFactorTwinAttested: a residual factor on the probe (0-FP pins)',
       // a factor-capable header (never credential / shaping / framing) rides on the probe
       [req({}, '{"r":"x","otp":"000000"}'), req({ 'x-mfa-code': '424242' })],
     ] as const)
-      assert.equal(stepUpFactorTwinAttested(wrong, probe), false, JSON.stringify(wrong))
+      assert.equal(stepUpFactorTwinAttested(challenged(wrong, 'x-otp'), probe), false, JSON.stringify(wrong))
   })
 
   it('still attests a factor-less probe whose base request carries shaping / credential headers', () => {
@@ -220,6 +242,10 @@ describe('stepUpFactorTwinAttested: a residual factor on the probe (0-FP pins)',
         req({ authorization: 'Bearer t' }, '{"r":"cleanup"}'),
       ],
     ] as const)
-      assert.equal(stepUpFactorTwinAttested(wrong, probe), true, JSON.stringify(wrong))
+      assert.equal(
+        stepUpFactorTwinAttested(challenged(wrong, 'x-otp'), probe),
+        true,
+        JSON.stringify(wrong),
+      )
   })
 })

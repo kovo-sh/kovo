@@ -8,20 +8,29 @@
  * the probe never sends) OR exactly one factor header (absent or empty on the probe, non-empty on the control) with
  * query / body unchanged. A factor header is never a principal credential (the
  * kernel's exact forwarding vocabulary plus the names the broker attested on either arm's wire, no name stems) nor an
- * anti-forgery / request-shaping header (`core/http/credential-headers.ts`). A refusal of any other request (malformed
- * body, a dropped probe field, an added conditional header) is not a factor refusal, so attestation fails closed.
+ * anti-forgery / request-shaping header (`core/http/credential-headers.ts`), and it is a factor only when the target's
+ * own refusal challenges for it ({@link refusalChallengesCarrier}): a refused tenant selector (`X-Team-Id`) is the same
+ * request shape, so a header name alone proves no factor gate. A refusal of any other request (malformed body, a
+ * dropped probe field, an added conditional header) is not a factor refusal, so attestation fails closed.
  */
 import { isNonCredentialShapingHeader } from '../../core/http/credential-headers.ts'
+import { headerCI } from '../../core/http/header-read.ts'
 import type { WireCredentialProvenance } from '../../core/ports/kernel-host-ports.ts'
 import { safeJsonParse } from '../../core/ports/store-primitives.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import { assertNever } from '../../run-status.ts'
-import { exchangeAuthHeaderPredicate } from '../../kernel/support/request-credentials.ts'
+import {
+  exchangeAuthHeaderPredicate,
+  isMaskedWireValue,
+} from '../../kernel/support/request-credentials.ts'
 import { decodeFormBody, requestMediaTypeOf } from './race-twin-request-identity.ts'
 
-/** The recorded request wire the attestation reads (nothing script-declared). */
+/** The recorded wire the attestation reads (nothing script-declared). */
 type Fact = Readonly<
-  Pick<HostExchangeFact, 'method' | 'pathAndQuery' | 'requestHeaders' | 'rawRequestBody'> & {
+  Pick<
+    HostExchangeFact,
+    'method' | 'pathAndQuery' | 'requestHeaders' | 'rawRequestBody' | 'responseHeaders'
+  > & {
     /** Broker-attested auth header names on this wire (absent = none attested). */
     wireCredentialProvenance?: Readonly<Pick<WireCredentialProvenance, 'headerNames'>>
   }
@@ -31,7 +40,8 @@ export const STEP_UP_FACTOR_TWIN_GAP =
   "role:'wrongFactor' must be the role:'probe' request plus the wrong factor: same method, path and headers, every " +
   'probe query / body field unchanged (same container types), and exactly one extra non-empty factor field the ' +
   'probe omits (a named JSON / form body field outside any array, or a new query parameter) or one non-credential ' +
-  'factor header the probe omits or sends empty; a refusal of any other request (malformed body, missing or ' +
+  'factor header the probe omits or sends empty, which counts only when the wrongFactor refusal itself challenges for ' +
+  'it with a response header of the same name (e.g. `X-OTP: required`) that the probe response does not carry; a refusal of any other request (malformed body, missing or ' +
   'retyped field, added array element, added auth / CSRF / conditional header) never attests the factor'
 
 /** Body framing headers: they follow the body bytes, so a factor field may change them. */
@@ -107,9 +117,8 @@ const headerNames = (f: Fact): ReadonlySet<string> =>
       .filter(k => !isFramingHeader(k)),
   )
 
-/** Lowercase-name header lookup over the recorded wire (`''` when absent). */
-const headerValue = (f: Fact, lower: string): string =>
-  Object.entries(f.requestHeaders).find(([k]) => k.toLowerCase() === lower)?.[1] ?? ''
+/** Case-insensitive request header lookup over the recorded wire (`''` when absent). */
+const headerValue = (f: Fact, lower: string): string => headerCI(f.requestHeaders, lower)
 
 /** A presented factor value: a non-empty string or a finite number. */
 const isFactorValue = (v: unknown): boolean =>
@@ -127,6 +136,20 @@ const isFactorCarrierHeader = (lower: string, ...arms: readonly Fact[]): boolean
         attestedAuthHeaders: f.wireCredentialProvenance?.headerNames ?? [],
       })(lower),
   )
+
+/**
+ * The route-gate proof of a header-carried factor: the refusal of `wrong` answers with a challenge field of the
+ * carrier's own name (`X-OTP: required; app`), which the accepted probe's response does not carry. A refused tenant or
+ * mode selector gets no such challenge. Never a challenge: an echo of the presented value, a masked value, or a field
+ * the route also stamps on the probe's response (a resolved-tenant header). Without it the pair reads the same as a
+ * selector refusal, so it fails closed.
+ */
+function refusalChallengesCarrier(wrong: Fact, probe: Fact, lower: string): boolean {
+  const [challenge, presented] = [headerCI(wrong.responseHeaders, lower), headerValue(wrong, lower)]
+  if (challenge === '' || [challenge, presented].some(isMaskedWireValue)) return false
+  if (Object.keys(probe.responseHeaders).some(k => k.trim().toLowerCase() === lower)) return false
+  return !challenge.toLowerCase().includes(presented.toLowerCase())
+}
 
 /**
  * Non-framing headers `wrong` presents with a non-empty value that `probe` omits or sends empty; `null` when `probe`
@@ -201,7 +224,9 @@ export function stepUpFactorTwinOf(wrong: Fact, probe: Fact): StepUpFactorTwin {
   const values = header !== undefined ? [headerValue(wrong, header)] : factor.map(([, v]) => v)
   if (values.some(v => probePresentsResidualFactor(wrong, probe, p, v))) return UNATTESTED
   if (header !== undefined)
-    return factor.length === 0 && isFactorCarrierHeader(header, wrong, probe)
+    return factor.length === 0 &&
+      isFactorCarrierHeader(header, wrong, probe) &&
+      refusalChallengesCarrier(wrong, probe, header)
       ? { kind: 'header', name: header }
       : UNATTESTED
   return factor.length === 1 && factor.every(([k, v]) => isFactorValue(v) && isAddedFieldLeaf(k, p))

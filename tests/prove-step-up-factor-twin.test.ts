@@ -165,6 +165,7 @@ describe('stepUpFactorTwinAttested: the recorded wire alone attests the factor t
       ? { cookie: 'sid=a' }
       : { cookie: 'sid=b', 'content-type': type }) as Readonly<Record<string, string>>,
     rawRequestBody,
+    responseHeaders: {},
   })
   const FORM = 'application/x-www-form-urlencoded'
 
