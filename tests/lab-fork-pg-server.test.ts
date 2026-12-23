@@ -65,7 +65,7 @@ import {
   idOf,
   pgForkEngine,
 } from './helpers/pg-fork-server-engine.ts'
-import type { PgForkEngineHost } from './helpers/pg-fork-server-engine.ts'
+import type { PgForkEngineHost, PgForkEnginePrimary } from './helpers/pg-fork-server-engine.ts'
 
 /** The PostgreSQL adapter's inspect / freeze (the route calls the generic core with its registered adapter). */
 const inspectPgServerSpec = (
@@ -108,6 +108,7 @@ function harness(
     readonly authid?: 't' | 'f'
     readonly hba?: string
     readonly others?: readonly PgForkEngineHost[]
+    readonly primary?: PgForkEnginePrimary
   } = {},
 ) {
   const stateDir = mkdtempSync(join(tmpdir(), 'kfps-'))
@@ -119,6 +120,7 @@ function harness(
     authid: opts.authid,
     hba: opts.hba,
     others: opts.others,
+    primary: opts.primary,
   })
   const calls: string[][] = []
   const docker: DockerRunner = async args => {
@@ -878,7 +880,11 @@ async function admit(
   primaryMounts: readonly AttachMount[],
   opts: Parameters<typeof harness>[1] = {},
 ) {
-  const h = harness(t, opts)
+  const mountArgs = primaryMounts.flatMap(m => [
+    '--mount',
+    `type=${m.kind},source=${m.kind === 'volume' ? m.name : m.source},target=${m.target}${m.readOnly ? ',readonly' : ''}`,
+  ])
+  const h = harness(t, { primary: { ...PRIMARY, mountArgs }, ...opts })
   const servers = [await frozen(h)]
   const input = { runId: 'run-iso', networkName: LIVE_NET, primary: PRIMARY, primaryMounts }
   const admission = await admitIsolatedFork(h.io, {
@@ -886,7 +892,6 @@ async function admit(
     servers,
     otherNetworks: [],
     replacedMounts: [],
-    env: {},
     externalBridgePeerIds: new Set<string>(),
     signal: signal(),
   })
@@ -925,7 +930,7 @@ test("admitIsolatedFork admits a mutually read-only share, the live primary itse
     kind: 'admitted',
     peers: [],
   })
-  // The live primary (every fork shares its mounts) is skipped by id and by name.
+  // The live primary (the fork clones its mounts) is skipped by id.
   const primary: PgForkEngineHost = { ...sockSidecar(true), container: PRIMARY.name }
   assert.deepEqual((await admit(t, [SOCKETS], { others: [primary] })).admission, {
     kind: 'admitted',

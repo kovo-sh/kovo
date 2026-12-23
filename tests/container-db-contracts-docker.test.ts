@@ -590,7 +590,6 @@ for (const engine of TARGETS) {
           servers: [],
           otherNetworks: [],
           replacedMounts: [],
-          env: {},
           externalBridgePeerIds: new Set<string>(),
           signal,
         },

@@ -338,6 +338,7 @@ async function routerHarness(
   const engine = pgForkEngine({
     network: 'kovo-lab-runfork-0011aabb',
     servers: [{ container: LIVE_PG.container, aliases: [] }],
+    primary: { ...PRIMARY, mountArgs },
     fronts: [TAP],
     peers,
     uninspectable: opts.uninspectable ?? [],

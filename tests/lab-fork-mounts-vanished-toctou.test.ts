@@ -301,6 +301,11 @@ async function admit(input: {
       return [PRIMARY.id, ...ids.filter(id => !missed || !input.leaves?.includes(id))].join('\n')
     if (argv[0] === 'info') return JSON.stringify({ Name: hostname(), DockerRootDir: tmpdir() })
     if (argv[0] === 'network') return '{}'
+    if (argv[0] === 'inspect' && argv.at(-1) === PRIMARY.id)
+      return JSON.stringify({
+        ...{ Id: PRIMARY.id, Name: `/${PRIMARY.name}` },
+        Mounts: [{ Type: 'volume', Name: UPLOADS.name, Destination: UPLOADS.target, RW: true }],
+      })
     if (argv[0] === 'inspect')
       return JSON.stringify(argv.slice(3).map(id => input.others.find(doc => doc.Id === id)))
     assert.deepEqual(argv.slice(0, 2), ['volume', 'inspect'])
@@ -326,7 +331,6 @@ async function admit(input: {
       primary: PRIMARY,
       primaryMounts: [UPLOADS],
       replacedMounts: [],
-      env: {},
       servers: input.servers ?? [],
       externalBridgePeerIds: new Set<string>(),
       signal: AbortSignal.timeout(5_000),

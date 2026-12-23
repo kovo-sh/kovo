@@ -184,9 +184,15 @@ async function bootedHarness(t: TestContext, engineKind: Engine) {
   const pg = pgForkEngine({
     network: NETWORK,
     servers: [{ container: 'kovo-lab-db-0011aabbcc', aliases: ['db'] }],
+    primary: { ...PRIMARY, mountArgs: [] },
   })
   // A SQLite lab's engine edge: no live server; every fork still gets its own bridge and ingress relay.
-  const bare = pgForkEngine({ network: NETWORK, servers: [] })
+  const mountArgs = ['--mount', `type=volume,source=${volume.volumeName},target=${dataDir}`]
+  const bare = pgForkEngine({
+    network: NETWORK,
+    servers: [],
+    primary: { ...PRIMARY, mountArgs },
+  })
   const engineOf = engineKind === 'postgres' ? pg : bare
   const calls: string[][] = []
   const execCalls: string[][] = []
@@ -245,10 +251,7 @@ async function bootedHarness(t: TestContext, engineKind: Engine) {
           healthTimeoutMs: 3_000,
         }
       : {
-          runArgs: runArgs({ DATABASE_URL: `file:${live.file}` }, [
-            '--mount',
-            `type=volume,source=${volume.volumeName},target=${dataDir}`,
-          ]),
+          runArgs: runArgs({ DATABASE_URL: `file:${live.file}` }, mountArgs),
           primaryContainer: PRIMARY,
           primaryData: volume,
           proxyDir,
@@ -637,8 +640,9 @@ test('attach SQLite: prewarm + fork share one start; disposeRun mid standby laun
   })
   t.after(() => router.disposeAll())
   const port = router.portFor('run-attach', ORIGIN)
+  /** Origin resolutions: one per run start (each admission inspects the resolved primary again). */
   const inspects = (): number =>
-    engine.calls.filter(a => a[0] === 'inspect' && a[2] === '{{json .}}').length
+    engine.calls.filter(a => a[0] === 'inspect' && a[2]?.startsWith('[{{json .Id}}')).length
   const launched = (): string[] =>
     engine.calls.filter(a => a[0] === 'run' && a[1] === '--detach').map(nameOf)
 
