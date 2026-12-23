@@ -560,8 +560,12 @@ export async function createInProcessExecutionSeam(
       bump('seam.in_process.host_state_released', host.released)
       if (host.errors.length > 0) bump('seam.in_process.host_state_errors', host.errors.length)
     } finally {
-      removeRepoMount()
-      await releaseCanaryListener()
+      // A failed mount removal (e.g. EACCES under a cpSync-preserved 0555 dir) never skips the listener release.
+      try {
+        removeRepoMount()
+      } finally {
+        await releaseCanaryListener()
+      }
     }
   }
   let graph: ReturnType<typeof composeRun>
