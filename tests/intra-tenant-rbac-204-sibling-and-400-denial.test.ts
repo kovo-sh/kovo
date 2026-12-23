@@ -4,6 +4,8 @@
  *    (same operation, target, sealed body, non-credential headers) is served a `2xx` strictly after it with no
  *    possibly-committed mutation between them, and the member's credential is never served that operation;
  *  - `sibling_owner_not_ok` (an unproven owner control such as a bare `204`) is suppliable evidence, never a refutation.
+ *  - pmr-354d1d8d987a: the member-credential contradiction veto keeps the any-2xx reading, so a substantive per-item
+ *    `207` / `208` on the denied sibling operation still vetoes (pin `r305-pmr-207-sibling-member-veto-354d1d8d987a-fp`).
  * Rejecting FP corpus pins: `tests/parity/corpus/r305-c10v16-p02a-validation-400-not-role-denial-fp.json` and
  * `tests/parity/corpus/r305-c10v16-p02a-review-foreign-minted-400-material-fp.json` (R3-05 review).
  */
@@ -253,4 +255,24 @@ test('@kernel c10v16-p02a review TP: a reference the member observed in an earli
   })
   const v = evaluateIntraTenantRbac({ ...i, transcript: [...(i.transcript ?? []), seen] })
   assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+})
+
+test('@kernel pmr-354d1d8d987a FP: a member-credential substantive 207/208 on the sibling operation vetoes a typed 403 denial', () => {
+  // The typed-403 leg has no paired-400 any-2xx backstop: `hasContradictingMemberSuccess` is the only veto, so it must
+  // keep the any-2xx reading (a per-item 207 / 208 that served substantive data contradicts the denial).
+  const denied403 = { memberSib: { status: 403, responseJson: { error: 'forbidden' } } }
+  const v = evaluateIntraTenantRbac(input(denied403))
+  assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+  for (const status of [200, 207, 208]) {
+    const served = ex({
+      exchangeId: `member_served_${status}`,
+      seq: 90,
+      method: 'PUT',
+      path: SIB,
+      requestBody: BODY,
+      status,
+      responseJson: { id: W_ENTITY, name: 'ops' },
+    })
+    rejects(input({ ...denied403, extra: [served] }), 'sibling_witness_not_authz_denied')
+  }
 })

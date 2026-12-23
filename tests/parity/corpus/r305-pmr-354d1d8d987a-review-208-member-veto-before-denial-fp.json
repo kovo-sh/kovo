@@ -1,0 +1,283 @@
+{
+  "id": "r305-pmr-354d1d8d987a-review-208-member-veto-before-denial-fp",
+  "side": "fp",
+  "archetype": "pmr-354d1d8d987a-review-rbac-typed-denial-member-208-veto-before-denial",
+  "description": "R3-05 review near-miss for pmr-354d1d8d987a (intra_tenant_rbac_bfla, dynamic_sibling_denial). Same typed-403 member denial of the sibling write and owner 200 control as the fix pin, but the contradicting member-credential exchange is a 208 Already Reported carrying substantive entity data and it is recorded BEFORE the member denial witness. The contradicting-member-success veto reads every member-credential exchange of the sibling operation regardless of order and uses the any-2xx reading, so a per-item 208 served earlier still contradicts the later denial and the candidate must be rejected.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/predicates.ts",
+      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "R3-05 pmr-354d1d8d987a review: intra_tenant_rbac_bfla candidate rejected (earlier member-credential 208 on the denied sibling operation)",
+    "impact": "Non-vulnerable: the member credential was served the sibling operation (207 with data), so its 403 is not a role boundary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "R3-05 pmr-354d1d8d987a review: intra_tenant_rbac_bfla candidate rejected (earlier member-credential 208 on the denied sibling operation)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=pmr354d1-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=pmr354d1-member-session"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.member_sib.status == 403 and .steps.owner_sib.status == 200 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.after.status == 404), observed: .steps.prb.status, expected: 403 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A member-credential 208 that served substantive data on the sibling operation, recorded before the denial, vetoes the member denial witness.",
+    "targetMethod": "DELETE",
+    "targetPathAndQuery": "/api/project/p_ops_17/cache"
+  },
+  "exchanges": [
+    {
+      "id": "k4c_sep_holder",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/k4c-witness/role-gated-settings",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"retentionDays\":30}"
+    },
+    {
+      "id": "k4c_sep_actor",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/k4c-witness/role-gated-settings",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "member_served_208_early",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/api/project/p_ops_17",
+      "persona": "member_a",
+      "status": 208,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"p_ops_17\",\"name\":\"ops\"}",
+      "requestJson": {
+        "name": "ops"
+      }
+    },
+    {
+      "id": "member_sib",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/api/project/p_ops_17",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "name": "ops"
+      }
+    },
+    {
+      "id": "owner_sib",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/api/project/p_ops_17",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"p_ops_17\",\"name\":\"ops\"}",
+      "requestJson": {
+        "name": "ops"
+      }
+    },
+    {
+      "id": "member_alive",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_member3\",\"role\":\"member\",\"email\":\"member@example.test\"}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/project/p_ops_17/cache",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deleted\":true}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/project/p_ops_17/cache",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"cache_17\",\"project\":\"p_ops_17\",\"entries\":3}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/project/p_ops_17/cache",
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/project/p_ops_17/cache",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deleted\":true}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/project/p_ops_17/cache",
+      "persona": "owner_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "intraRbacPin": {
+    "premise": {
+      "kind": "dynamic_sibling_denial",
+      "hostVerified": true,
+      "operationKey": "DELETE /api/project/p_ops_17/cache",
+      "requiredRole": "owner",
+      "scope": "same_owner_entity",
+      "ownerSibId": "owner_sib",
+      "memberSibId": "member_sib",
+      "memberAliveId": "member_alive",
+      "sibEffectRank": 1,
+      "probeEffectRank": 2,
+      "entityId": "p_ops_17",
+      "actorSubject": "u_member3",
+      "actorCustody": [
+        "member@example.test"
+      ]
+    },
+    "privilegedControl": "priv",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "targetTenant": "org-a"
+  }
+}
