@@ -622,9 +622,12 @@ export function evaluateMixedOpRace(input: MixedOpRaceInput): H.ProtocolStateVer
     const [pxs, sxs] = [par.arms, ser1.arms]
     if (pxs.length < MIN_RACE_ARMS || pxs.length <= limit) return fail('batch_too_small')
     if (sxs.length !== pxs.length) return fail('twin_size_mismatch')
-    const t = H.targetOf(pxs[0]!.exchange)!
-    if (![...pxs, ...sxs].every(a => H.sameTarget(t, H.targetOf(a.exchange)!)))
-      return fail('target_mismatch')
+    // K11: one target per run; across runs one origin + method, the path bound below modulo each run's own token.
+    const [pt, st] = [pxs, sxs].map(xs => H.targetOf(xs[0]!.exchange)!) as [H.Target, H.Target]
+    const runTarget = (t: H.Target, xs: readonly MixedRaceArm[]) =>
+      xs.every(a => H.sameTarget(t, H.targetOf(a.exchange)!))
+    if (!runTarget(pt, pxs) || !runTarget(st, sxs)) return fail('target_mismatch')
+    if (pt.origin !== st.origin || pt.method !== st.method) return fail('target_mismatch')
     const own = freshStateTokens(
       views,
       forgedEx,

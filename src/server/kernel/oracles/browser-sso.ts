@@ -16,7 +16,8 @@
  *     never-credential (request shaping or volatile transport, `core/http/credential-headers.ts`, minus the
  *     `x-forwarded-*` proxy family), so a second `authorization` line, a `Basic` / other-token line or a `Cookie`
  *     beside the bearer fails closed; the URL carries no userinfo, and every
- *     query / lossless `application/x-www-form-urlencoded` body parameter (any other body media type fails closed)
+ *     query / lossless `application/x-www-form-urlencoded` or flat string-valued `application/json` body parameter
+ *     (any other body media type, a nested JSON value or a case-colliding JSON key fails closed)
  *     either carries the artifact or is an RFC 6749 §4.1.2 / §4.1.3 public parameter (`grant_type`, `redirect_uri`,
  *     `client_id`, `state`);
  *   - its 2xx lossless response carries the host-minted `victimPrivateCanary` while neither the request (URL, body or
@@ -48,6 +49,7 @@ import {
 } from '../../core/http/decoded-param-plane.ts'
 import { isNonCredentialShapingHeader } from '../../core/http/credential-headers.ts'
 import { setCookieAttributes, setCookieEntries } from '../../core/http/html-wire-codec.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
 import { carriesCanaryBytes } from '../support/canary-bytes.ts'
 import {
@@ -189,6 +191,7 @@ const isNeverCredentialHeader = (lower: string): boolean =>
   !lower.startsWith('x-forwarded-') &&
   (isNonCredentialShapingHeader(lower) || isVolatileTransportHeader(lower))
 const FORM_MEDIA = 'application/x-www-form-urlencoded'
+const JSON_MEDIA = 'application/json'
 
 /** A host-minted canary or a received artifact long enough that a byte hit is never coincidental. */
 const strongCanary = (v: unknown): v is string =>
@@ -203,8 +206,9 @@ function uniquePairs(
 }
 
 /**
- * Every query + form-body parameter pair off the lossless decoded plane, keys case-folded. `null` = unreadable: a
- * truncated or non-form body, malformed percent escapes, or a key repeated within or across the two planes.
+ * Every query + body parameter pair off the lossless decoded plane, keys case-folded (a form body, or a flat JSON
+ * string object, {@link flatJsonPairs}). `null` = unreadable: a truncated body of any other media type, malformed
+ * percent escapes, or a key repeated within or across the two planes.
  */
 function requestParams(ex: SsoExchange): Array<readonly [string, string]> | null {
   const url = httpUrlOf(ex.url)
@@ -215,12 +219,34 @@ function requestParams(ex: SsoExchange): Array<readonly [string, string]> | null
   const pairs = [...query]
   if (text.length > 0) {
     const mediaType = ex.requestEntity.kind === 'lossless' ? ex.requestEntity.mediaType : ''
-    if ((mediaType.split(';')[0] ?? '').trim().toLowerCase() !== FORM_MEDIA) return null
-    const form = uniquePairs(parseDecodedFormUrlEncodedPlane(text, { caseFoldKeys: true }))
-    if (form === null || form.some(([k]) => query.some(([q]) => q === k))) return null
-    pairs.push(...form)
+    const essence = (mediaType.split(';')[0] ?? '').trim().toLowerCase()
+    const body =
+      essence === FORM_MEDIA
+        ? uniquePairs(parseDecodedFormUrlEncodedPlane(text, { caseFoldKeys: true }))
+        : essence === JSON_MEDIA
+          ? flatJsonPairs(text)
+          : null
+    if (body === null || body.some(([k]) => query.some(([q]) => q === k))) return null
+    pairs.push(...body)
   }
   return pairs
+}
+
+/**
+ * K13: an `application/json` body as case-folded parameter pairs, only when it reads one way on the wire: a `unique`
+ * lossless decode of ONE flat object whose every value is a string and whose case-folded keys stay distinct
+ * (`Code` beside `code` is two parameters a server may read either way). `null` = unreadable (nested value, array,
+ * non-string leaf, repeated or case-colliding key, malformed or truncated text).
+ */
+function flatJsonPairs(text: string): Array<readonly [string, string]> | null {
+  const wj = parseWireJsonText(text)
+  if (wj.kind !== 'unique' || !isRecord(wj.value)) return null
+  const pairs: Array<readonly [string, string]> = []
+  for (const [k, v] of Object.entries(wj.value)) {
+    if (typeof v !== 'string') return null
+    pairs.push([k.toLowerCase(), v])
+  }
+  return new Set(pairs.map(([k]) => k)).size === pairs.length ? pairs : null
 }
 
 /** Every request header line as `[trimmed lowercase name, trimmed value]`, or `null` when not a lossless line record. */
@@ -368,7 +394,7 @@ function credentialLeak(input: SsoCredentialLeakInput): ClassVerdict {
   if (!order.ok) return ['sso_host_order_broken', order.reason]
   const pairs = requestParams(redeem)
   if (pairs === null)
-    return ['sso_malformed_input', 'redemption request is not a lossless URL + form body']
+    return ['sso_malformed_input', 'redemption request is not a lossless URL + form or flat JSON body']
   const redeemHeaders = headerPairs(redeem)
   if (redeemHeaders === null)
     return ['sso_malformed_input', 'redemption request headers are not a lossless line record']
@@ -387,6 +413,7 @@ function credentialLeak(input: SsoCredentialLeakInput): ClassVerdict {
   }
   if (
     carriesCanaryBytes(requestText(redeem), canary) ||
+    pairs.some(([k, v]) => carriesCanaryBytes(`${k}=${v}`, canary)) ||
     carriesCanaryBytes(receipt.artifact, canary)
   ) {
     return ['sso_canary_echo', 'the redemption request or the artifact already carries the canary']
