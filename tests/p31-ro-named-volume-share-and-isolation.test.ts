@@ -99,7 +99,8 @@ async function assertCloned(
   live: AttachMount,
   why: string,
 ): Promise<void> {
-  const source = live.kind === 'volume' ? `volume,source=${live.name}` : `bind,source=${live.source}`
+  const source =
+    live.kind === 'volume' ? `volume,source=${live.name}` : `bind,source=${live.source}`
   const h = harness(t, opts)
   const own = await h.resolve([live])
   assert.equal(h.clones.length, 1, why)
