@@ -13,7 +13,10 @@ import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 
-import { evaluateBrowserSso, type BrowserSsoInput } from '../src/server/kernel/oracles/browser-sso.ts'
+import {
+  evaluateBrowserSso,
+  type BrowserSsoInput,
+} from '../src/server/kernel/oracles/browser-sso.ts'
 import {
   evaluateCsrfBypass,
   evaluateMixedOpRace,
@@ -37,7 +40,10 @@ const ORIGIN = 'https://app-a.example.test'
 const RB_CANARY = 'kovo-s2-list-canary-4b7e9d21'
 const body = (json: unknown, isHtml = false) => ({ text: JSON.stringify(json), json, isHtml })
 
-function csrfListInput(afterRows: unknown, beforeRows: unknown = [{ bio: 'ctrl' }]): CsrfBypassInput {
+function csrfListInput(
+  afterRows: unknown,
+  beforeRows: unknown = [{ bio: 'ctrl' }],
+): CsrfBypassInput {
   const p = '/api/v1/notes'
   const ex = (id: string, seq: number, method: string, status: number, extra: Partial<Ex>): Ex => ({
     exchangeId: id,
@@ -90,7 +96,12 @@ function csrfListInput(afterRows: unknown, beforeRows: unknown = [{ bio: 'ctrl' 
 const K3_FP: ReadonlyArray<readonly [string, unknown, unknown, string]> = [
   ['success-false-envelope', [{ success: false, v: RB_CANARY }], [], 'readback_failed'],
   ['nested-error-object', [{ data: { error: 'denied', v: RB_CANARY } }], [], 'readback_failed'],
-  ['nested-errors-list', [{ id: 1, meta: [{ errors: ['x'] }], bio: RB_CANARY }], [], 'readback_failed'],
+  [
+    'nested-errors-list',
+    [{ id: 1, meta: [{ errors: ['x'] }], bio: RB_CANARY }],
+    [],
+    'readback_failed',
+  ],
   ['substring-only', [{ bio: `note ${RB_CANARY} text` }], [], 'state_not_persisted'],
   ['before-not-array', [{ bio: RB_CANARY }], { items: [] }, 'readback_failed'],
   ['after-empty', [], [], 'readback_failed'],
@@ -101,7 +112,9 @@ describe('K3: non-HTML JSON array readback (@kernel)', () => {
   it('TP: an exact canary leaf in a fresh list readback confirms through csrf_bypass', () => {
     const v = evaluateCsrfBypass(csrfListInput([{ bio: 'ctrl' }, { bio: RB_CANARY }]))
     assert.equal(v.confirmed, true, JSON.stringify(v))
-    assert.deepEqual(canaryReadbackDelta(body([]), body([{ bio: RB_CANARY }]), RB_CANARY), ['0.bio'])
+    assert.deepEqual(canaryReadbackDelta(body([]), body([{ bio: RB_CANARY }]), RB_CANARY), [
+      '0.bio',
+    ])
   })
   for (const [name, after, before, code] of K3_FP) {
     it(`FP: ${name} rejects (${code})`, () => {
@@ -113,7 +126,10 @@ describe('K3: non-HTML JSON array readback (@kernel)', () => {
   it('FP: an HTML-flagged JSON array never credits', () => {
     const after = body([{ bio: RB_CANARY }], true)
     assert.equal(canaryReadbackDelta(body([]), after, RB_CANARY), 'readback_failed')
-    assert.equal(canaryReadbackDelta(body([], true), body([{ bio: RB_CANARY }]), RB_CANARY), 'readback_failed')
+    assert.equal(
+      canaryReadbackDelta(body([], true), body([{ bio: RB_CANARY }]), RB_CANARY),
+      'readback_failed',
+    )
   })
 })
 
@@ -130,8 +146,16 @@ const tokenOf = (batch: string) => FRESH_IDS[batch]!
 const CP = ['kc-s2-par-canary-01', 'kc-s2-par-canary-02']
 const CS = ['kc-s2-ser-canary-01', 'kc-s2-ser-canary-02']
 
-function raceEx(id: string, seq: number, method: string, path: string, status: number, req: unknown, res: unknown,
-  t: [number, number]): Ex {
+function raceEx(
+  id: string,
+  seq: number,
+  method: string,
+  path: string,
+  status: number,
+  req: unknown,
+  res: unknown,
+  t: [number, number],
+): Ex {
   return {
     exchangeId: id,
     seq,
@@ -150,12 +174,37 @@ function raceEx(id: string, seq: number, method: string, path: string, status: n
 
 function tokenRouteRaceInput(shape: RaceShape): MixedOpRaceInput {
   const claimPath = (tok: string, leaf = 'claims') => `/api/v1/states/${tok}/${leaf}`
-  const claim = (id: string, seq: number, path: string, c: string, status: number, t: [number, number]) =>
-    raceEx(id, seq, 'POST', path, status, { value: c }, status < 300 ? { ok: true } : { error: 'set' }, t)
+  const claim = (
+    id: string,
+    seq: number,
+    path: string,
+    c: string,
+    status: number,
+    t: [number, number],
+  ) =>
+    raceEx(
+      id,
+      seq,
+      'POST',
+      path,
+      status,
+      { value: c },
+      status < 300 ? { ok: true } : { error: 'set' },
+      t,
+    )
   const read = (id: string, seq: number, values: string[], t: [number, number]) =>
     raceEx(id, seq, 'GET', '/api/v1/profile', 200, undefined, { claims: values }, t)
   const setup = (batch: string, seq: number, t: [number, number]) => ({
-    exchange: raceEx(`${batch}-fresh`, seq, 'POST', '/api/v1/fresh-state', 201, {}, { token: tokenOf(batch) }, t),
+    exchange: raceEx(
+      `${batch}-fresh`,
+      seq,
+      'POST',
+      '/api/v1/fresh-state',
+      201,
+      {},
+      { token: tokenOf(batch) },
+      t,
+    ),
     token: tokenOf(batch),
   })
   const [pt, st] = [tokenOf('par'), tokenOf('ser')]
@@ -167,8 +216,16 @@ function tokenRouteRaceInput(shape: RaceShape): MixedOpRaceInput {
     freshStateId: 'fresh-par',
     freshSetup: setup('par', 0, [900, 950]),
     arms: [
-      { exchange: claim('p1', 1, claimPath(pt), CP[0]!, 200, [1000, 1100]), witnessValue: CP[0]!, redemption: null },
-      { exchange: claim('p2', 2, p2, CP[1]!, 200, [1001, 1101]), witnessValue: CP[1]!, redemption: null },
+      {
+        exchange: claim('p1', 1, claimPath(pt), CP[0]!, 200, [1000, 1100]),
+        witnessValue: CP[0]!,
+        redemption: null,
+      },
+      {
+        exchange: claim('p2', 2, p2, CP[1]!, 200, [1001, 1101]),
+        witnessValue: CP[1]!,
+        redemption: null,
+      },
     ],
     afterReadback: read('p-rb', 3, CP, [1200, 1210]),
   }
@@ -223,7 +280,10 @@ describe('K11: per-run sameTarget mixed-race binding (@kernel)', () => {
   }
   it('FP: a serial run on another HTTP method or origin rejects (target_mismatch)', () => {
     for (const patch of [{ method: 'PUT' }, { origin: 'https://app-b.example.test' }]) {
-      const input = tokenRouteRaceInput('tp') as Extract<MixedOpRaceInput, { invariant: 'count_exceeds_serial' }>
+      const input = tokenRouteRaceInput('tp') as Extract<
+        MixedOpRaceInput,
+        { invariant: 'count_exceeds_serial' }
+      >
       const arms = input.serial.arms.map(a => ({ ...a, exchange: { ...a.exchange, ...patch } }))
       const v = evaluateMixedOpRace({ ...input, serial: { ...input.serial, arms } })
       assert.equal(v.confirmed, false)
@@ -237,14 +297,27 @@ describe('K11: per-run sameTarget mixed-race binding (@kernel)', () => {
 const RP = 'https://app-b.example.test'
 const ARTIFACT = 'ac_Zr8Kq3Lm9Tx2Vb7Np4'
 const SSO_CANARY = 'vpc_7Qm2Lx9Rt4Kz8WbN3'
-type SsoShape = 'tp' | 'code_verifier' | 'case_collision' | 'nested_object' | 'numeric_leaf' | 'escaped_canary_echo'
+type SsoShape =
+  | 'tp'
+  | 'code_verifier'
+  | 'case_collision'
+  | 'nested_object'
+  | 'numeric_leaf'
+  | 'escaped_canary_echo'
 
 function jsonSsoInput(shape: SsoShape): BrowserSsoInput {
   const lines = [{ name: 'content-type', value: 'application/json' }]
-  const head = { grant_type: 'authorization_code', redirect_uri: 'https://receiver.example.invalid/cb' }
+  const head = {
+    grant_type: 'authorization_code',
+    redirect_uri: 'https://receiver.example.invalid/cb',
+  }
   const redeemText = {
     tp: JSON.stringify({ ...head, code: ARTIFACT }),
-    code_verifier: JSON.stringify({ ...head, code: ARTIFACT, code_verifier: 'pkce-verifier-0f9e8d7c6b5a' }),
+    code_verifier: JSON.stringify({
+      ...head,
+      code: ARTIFACT,
+      code_verifier: 'pkce-verifier-0f9e8d7c6b5a',
+    }),
     case_collision: `{"grant_type":"authorization_code","Code":"stale-code-1a2b3c4d","code":"${ARTIFACT}"}`,
     nested_object: JSON.stringify({ ...head, code: ARTIFACT, client: { id: 'web' } }),
     numeric_leaf: JSON.stringify({ ...head, code: ARTIFACT, nonce: 7 }),
@@ -305,12 +378,21 @@ describe('K13: application/json browser SSO redemption body (@kernel)', () => {
   for (const [shape, code] of K13_FP) {
     it(`FP: ${shape} rejects (${code})`, () => {
       const v = evaluateBrowserSso(jsonSsoInput(shape))
-      assert.deepEqual({ confirmed: v.confirmed, reasonCode: v.reasonCode }, { confirmed: false, reasonCode: code })
+      assert.deepEqual(
+        { confirmed: v.confirmed, reasonCode: v.reasonCode },
+        { confirmed: false, reasonCode: code },
+      )
     })
   }
   it('FP: a JSON key shadowing a query parameter rejects (sso_malformed_input)', () => {
-    const input = jsonSsoInput('tp') as Extract<BrowserSsoInput, { vulnClass: 'sso_credential_leak' }>
-    const redeem = { ...input.anonymousRedemption, url: `${RP}/oauth/token?Grant_Type=client_credentials` }
+    const input = jsonSsoInput('tp') as Extract<
+      BrowserSsoInput,
+      { vulnClass: 'sso_credential_leak' }
+    >
+    const redeem = {
+      ...input.anonymousRedemption,
+      url: `${RP}/oauth/token?Grant_Type=client_credentials`,
+    }
     const v = evaluateBrowserSso({ ...input, anonymousRedemption: redeem })
     assert.equal(v.reasonCode, 'sso_malformed_input')
   })
@@ -347,9 +429,15 @@ const protocolOutcome = (v: ProtocolStateVerdict) => ({
 function replay(p: S2Pin): { confirmed: boolean; reasonCode: string } {
   switch (p.oracle) {
     case 'canary_readback_delta': {
-      const { before, after, canary } = p.input as { before: unknown; after: unknown; canary: string }
+      const { before, after, canary } = p.input as {
+        before: unknown
+        after: unknown
+        canary: string
+      }
       const r = canaryReadbackDelta(body(before), body(after), canary)
-      return typeof r === 'string' ? { confirmed: false, reasonCode: r } : { confirmed: true, reasonCode: 'credited' }
+      return typeof r === 'string'
+        ? { confirmed: false, reasonCode: r }
+        : { confirmed: true, reasonCode: 'credited' }
     }
     case 'csrf_bypass':
       return protocolOutcome(evaluateCsrfBypass(p.input as CsrfBypassInput))

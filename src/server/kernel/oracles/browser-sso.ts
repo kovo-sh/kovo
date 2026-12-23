@@ -394,7 +394,10 @@ function credentialLeak(input: SsoCredentialLeakInput): ClassVerdict {
   if (!order.ok) return ['sso_host_order_broken', order.reason]
   const pairs = requestParams(redeem)
   if (pairs === null)
-    return ['sso_malformed_input', 'redemption request is not a lossless URL + form or flat JSON body']
+    return [
+      'sso_malformed_input',
+      'redemption request is not a lossless URL + form or flat JSON body',
+    ]
   const redeemHeaders = headerPairs(redeem)
   if (redeemHeaders === null)
     return ['sso_malformed_input', 'redemption request headers are not a lossless line record']
