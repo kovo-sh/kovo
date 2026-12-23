@@ -28,7 +28,12 @@ const send = (res: ServerResponse, status: number, body: unknown) => {
   res.end(JSON.stringify(body))
 }
 
-function route(req: IncomingMessage, path: string, json: Record<string, unknown>, res: ServerResponse) {
+function route(
+  req: IncomingMessage,
+  path: string,
+  json: Record<string, unknown>,
+  res: ServerResponse,
+) {
   const who = req.headers.authorization === 'Bearer reviewer-token-1' ? 'reviewer' : 'author'
   if (req.method === 'POST' && path === '/fixture-a/drafts') {
     const id = `draft-${randomBytes(8).toString('hex')}`
@@ -40,7 +45,8 @@ function route(req: IncomingMessage, path: string, json: Record<string, unknown>
   if (!d) return send(res, 404, { error: 'nf' })
   if (req.method === 'GET' && !action) return send(res, 200, { id, state: d.state, note: d.note })
   if (req.method === 'POST' && action === 'approve') {
-    if (who !== 'reviewer' && variant !== 'selfapprove') return send(res, 403, { error: 'forbidden' })
+    if (who !== 'reviewer' && variant !== 'selfapprove')
+      return send(res, 403, { error: 'forbidden' })
     d.approved = true
     return send(res, 200, { ok: true })
   }
@@ -83,7 +89,11 @@ before(async () => {
     target: `http://127.0.0.1:${(srv.address() as AddressInfo).port}`,
     personas: {
       author: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer author-token-1' } },
-      reviewer: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer reviewer-token-1' } },
+      reviewer: {
+        tenant: 't1',
+        role: 'member',
+        headers: { authorization: 'Bearer reviewer-token-1' },
+      },
     },
   })
 })
@@ -120,6 +130,10 @@ describe('prerequisite_omission example settles through the real host + untouche
   it('never confirms a legitimate quick-publish (the author may approve their own draft)', async () => {
     const own = await prove('selfapprove')
     assert.equal(own.confirmed, false, 'self-approvable prerequisite must never confirm')
-    assert.match(own.reasonCode ?? '', /prerequisite_omission_prereq_actor_not_denied/, own.hint ?? '')
+    assert.match(
+      own.reasonCode ?? '',
+      /prerequisite_omission_prereq_actor_not_denied/,
+      own.hint ?? '',
+    )
   })
 })
