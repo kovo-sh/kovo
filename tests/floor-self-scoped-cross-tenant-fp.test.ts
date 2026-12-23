@@ -66,7 +66,7 @@ function settle(rows: readonly Row[], adminTenant: string | null, oracle = 'bola
       personaPrivilegeOf: personaPrivilegeLookup(PERSONAS),
     },
     { oracle, hypothesis: 'persona differential', opId: null, evidenceRefs: rows.map(r => r.id) },
-  )
+  ).verdict
 }
 
 const ownInvoices = (who: 'a' | 'b', id: number): string =>

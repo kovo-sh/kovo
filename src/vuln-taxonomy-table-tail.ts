@@ -346,4 +346,43 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     remediation:
       'Treat model input and retrieved content as untrusted, constrain tool permissions, and validate model-initiated actions server-side.',
   },
+  {
+    id: 'sso_credential_leak',
+    aliases: ['sso_credential_leak'],
+    canonicalCwe: 'CWE-522',
+    cweFamily: ['CWE-522'],
+    dedupeFamily: 'sso_credential_leak',
+    owaspCategory: 'auth-identity',
+    label: 'SSO authorization artifact leak',
+    impact:
+      'An SSO authorization artifact reached a cross-site receiver and redeemed without the victim’s session, signing the attacker in as the victim.',
+    remediation:
+      'Register exact redirect URIs, bind authorization codes to PKCE and the client, and never deliver SSO artifacts to cross-origin receivers.',
+  },
+  {
+    id: 'sso_login_csrf',
+    aliases: ['sso_login_csrf'],
+    canonicalCwe: 'CWE-352',
+    cweFamily: ['CWE-352'],
+    dedupeFamily: 'csrf',
+    owaspCategory: 'cors-client-side',
+    label: 'SSO login CSRF',
+    impact:
+      'A cross-site SSO callback signed the victim’s browser into the attacker’s account, so the victim’s later activity lands in an attacker-controlled session.',
+    remediation:
+      'Bind every SSO callback to a per-browser state / nonce minted at login start and reject callbacks that do not carry it.',
+  },
+  {
+    id: 'cors_credentialed_read',
+    aliases: ['cors_credentialed_read'],
+    canonicalCwe: 'CWE-942',
+    cweFamily: ['CWE-942', 'CWE-346'],
+    dedupeFamily: 'cors',
+    owaspCategory: 'cors-client-side',
+    label: 'credentialed CORS read',
+    impact:
+      'A cross-origin page read an authenticated response with the victim’s credentials because the server trusted an untrusted Origin.',
+    remediation:
+      'Allowlist trusted origins explicitly and never reflect an arbitrary Origin together with Access-Control-Allow-Credentials.',
+  },
 ]
