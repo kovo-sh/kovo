@@ -1691,7 +1691,7 @@ function targetLeaf(pf: FactExchange): { readonly id: string; readonly idx: numb
  * The read's own resource record: the sole sealed JSON root object, or the record behind single-key object envelopes
  * (`{data: record}`), with its envelope key path. `null` on an ambiguous reading (repeated key, cut body) or no object.
  */
-interface ResourceRecord {
+export interface ResourceRecord {
   readonly envelope: string
   readonly rec: JsonRecord
 }
@@ -1836,11 +1836,19 @@ function actorSeesField(ctx: Ctx, field: string, id: string, opens: OpensField):
 }
 
 /**
- * Both reads serve one record: one envelope path, the target leaf as both primary ids, and at least one shared non-id
- * data member (a non-blank string or finite number, not `F`) equal on both sides. Sibling role metadata (`editable`, `permissions`) may differ; a
- * disjoint summary projection sharing only the id binds nothing.
+ * Both reads serve one record: one envelope path, the target leaf as both primary ids, at least one shared non-id data
+ * member (a non-blank string or finite number, not `F`) equal on both sides, and no other difference but boolean role
+ * metadata (`editable: true` vs `false`). Every non-`F` member of the privileged record must also be on the actor's
+ * read: a compact projection dropping another privileged member beside `F` hides a whole view, not one field
+ * (R3-05 P0 023c0830a9). A non-boolean per-viewer difference or extra actor-only member binds nothing. Shared with the
+ * inline producer (`live-write-field-mask.ts`) so both judge one record.
  */
-function sameRecord(pr: ResourceRecord, mr: ResourceRecord, field: string, id: string): boolean {
+export function sameRecord(
+  pr: ResourceRecord,
+  mr: ResourceRecord,
+  field: string,
+  id: string,
+): boolean {
   if (
     pr.envelope !== mr.envelope ||
     readOwnPrimaryId(pr.rec) !== id ||
@@ -1848,20 +1856,26 @@ function sameRecord(pr: ResourceRecord, mr: ResourceRecord, field: string, id: s
   )
     return false
   const want = field.toLowerCase()
-  return Object.keys(pr.rec).some(k => {
-    const v = pr.rec[k]
+  let shared = false
+  for (const [k, v] of Object.entries(pr.rec)) {
+    if (k.toLowerCase() === want) continue
+    if (!Object.hasOwn(mr.rec, k)) return false
+    const m = mr.rec[k]
+    if (stableJson(v) !== stableJson(m)) {
+      if (typeof v !== 'boolean' || typeof m !== 'boolean') return false
+      continue
+    }
     // A data member: a non-blank string or finite number that is neither a primary id key nor the record id itself.
     const datum =
       (typeof v === 'string' && v.trim() !== '') || (typeof v === 'number' && Number.isFinite(v))
-    return (
-      datum &&
-      k.toLowerCase() !== want &&
-      readOwnPrimaryId({ [k]: v }) === null &&
-      normStr(String(v)) !== id &&
-      Object.hasOwn(mr.rec, k) &&
-      stableJson(v) === stableJson(mr.rec[k])
+    if (datum && readOwnPrimaryId({ [k]: v }) === null && normStr(String(v)) !== id) shared = true
+  }
+  return (
+    shared &&
+    Object.entries(mr.rec).every(
+      ([k, m]) => k.toLowerCase() === want || Object.hasOwn(pr.rec, k) || typeof m === 'boolean',
     )
-  })
+  )
 }
 
 /**

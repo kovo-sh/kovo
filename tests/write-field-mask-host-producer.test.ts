@@ -255,6 +255,17 @@ describe('clean twins never confirm', () => {
     ['the hidden field is silently ignored', { memberWrite: 'ignores_hidden' }, {}],
     ['a write-only field no role reads', {}, { field: 'answer' }],
     ['a summary projection', { memberView: i => ({ id: i.id }) }, {}],
+    // R3-05 P0 023c0830a9: the member view drops a second privileged member beside the field.
+    [
+      'a compact projection dropping a sibling privileged member',
+      { memberView: ({ id, title }) => ({ id, title }) },
+      {},
+    ],
+    [
+      'a non-boolean per-viewer sibling value',
+      { memberView: i => ({ ...withoutPayout(i), assignee: 'you' }) },
+      {},
+    ],
     [
       'a redacted summary sharing only the id and a flag',
       { memberView: i => ({ id: i.id, editable: false, payoutAccount: '****' }) },
@@ -455,5 +466,23 @@ describe('resolveWriteFieldMaskPremise fails closed', () => {
       ],
     ]
     for (const [reason, over] of cases) assert.equal(reasonOf(over), reason, dump(over))
+  })
+
+  // R3-05 P0 023c0830a9: one record means every privileged non-`F` member is on the actor read, and only boolean
+  // role metadata may differ; a compact projection or a per-viewer data value hides a view, not one field.
+  test('a compact projection or a non-boolean per-viewer sibling is not field-level; a boolean flag still binds', () => {
+    const P = { id: 7, title: 't', taxId: 'tx-9', editable: true, note: 'n' }
+    const privOf = ex('priv', 2, 'owner', 'GET', T, P)
+    const mineOf = (body: unknown) => ex('mine', 3, 'member', 'GET', T, body)
+    const roundOf = (body: unknown) => ({ round: [me, privOf, mineOf(body), probe] })
+    const cases: readonly (readonly [string, unknown, string])[] = [
+      ['compact projection, F withheld', { id: 7, title: 't', editable: true }, 'not_field_level'],
+      ['compact projection, F null', { id: 7, title: 't', note: null }, 'not_field_level'],
+      ['non-boolean per-viewer sibling', { ...P, taxId: 'tx-***', note: null }, 'not_field_level'],
+      ['non-boolean actor-only member', { ...P, note: null, viewerNote: 'x' }, 'not_field_level'],
+      ['boolean role flag differs', { id: 7, title: 't', taxId: 'tx-9', editable: false }, 'bound'],
+      ['actor-only boolean flag', { ...P, note: null, canEdit: false }, 'bound'],
+    ]
+    for (const [label, body, reason] of cases) assert.equal(reasonOf(roundOf(body)), reason, label)
   })
 })
