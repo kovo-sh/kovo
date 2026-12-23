@@ -18,6 +18,7 @@ import {
   extractBucketAndKey,
   isHighEntropySignature,
   queryParamCI,
+  repeatedQueryKey,
   type SignedCloudStorageProvider,
   type SignedUrlWireProvenance,
 } from '../support/signed-url-parse.ts'
@@ -125,28 +126,6 @@ const SIZE_BOUND_KEYS: ReadonlySet<string> = new Set([
   'content-md5',
   'x-goog-hash',
   'x-upload-content-length',
-])
-const UNIQUE_AUTH_PARAMS: ReadonlySet<string> = new Set([
-  'x-goog-signedheaders',
-  'x-goog-signature',
-  'x-goog-algorithm',
-  'x-goog-date',
-  'x-goog-expires',
-  'x-amz-signedheaders',
-  'x-amz-signature',
-  'x-amz-algorithm',
-  'x-amz-date',
-  'x-amz-expires',
-  'x-amz-credential',
-  'x-amz-content-sha256',
-  'signature',
-  'expires',
-  'googleaccessid',
-  'awsaccesskeyid',
-  'sig',
-  'sp',
-  'se',
-  'policy',
 ])
 
 const isSizeBoundKey = (nk: string): boolean =>
@@ -379,17 +358,6 @@ function parseStrictSignedHeaders(raw: string): readonly string[] | null {
   return tokens.length > 0 && tokens.every(t => HEADER_TOKEN_RE.test(t)) ? tokens : null
 }
 
-function findDuplicateAuthParam(sp: URLSearchParams): string | null {
-  const seen = new Set<string>()
-  for (const [k] of sp.entries()) {
-    const nk = k.trim().toLowerCase()
-    if (!UNIQUE_AUTH_PARAMS.has(nk)) continue
-    if (seen.has(nk)) return nk
-    seen.add(nk)
-  }
-  return null
-}
-
 interface ResponseScanAcc {
   readonly policies: Array<{ readonly source: string; readonly value: unknown }>
   readonly targetUrl: string
@@ -574,13 +542,15 @@ function parseUploadTarget(
       `Unrecognized cloud-storage host "${host}".`,
     )
 
+  // Any repeated query name (not only the signing params): a hoisted write header or upload sub-resource read by
+  // `classifySignedWriteIntent` is as ambiguous as a repeated signature.
   const sp = parsed.searchParams,
-    dupParam = findDuplicateAuthParam(sp)
+    dupParam = repeatedQueryKey(sp)
   if (dupParam)
     return bad(
       'duplicate_auth_param',
       'unique_signing_query_params',
-      `Duplicate signing param "${dupParam}".`,
+      `Repeated query param "${dupParam}".`,
     )
 
   const { bucket, objectKey } = extractBucketAndKey(
