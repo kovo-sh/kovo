@@ -271,6 +271,7 @@ function runOob(s: OobScenario) {
     carriersIn: value => TOKENS.filter(t => value.includes(t)),
     custodyOf: token => custody[token] ?? null,
     addressClass: () => ({ externalIsPrivate: null, internalIsPrivate: null }),
+    listenerDropsBetween: () => [],
   }
   const assembled = assembleOobCustodyFromTrace('ssrf', log.orderedExchanges(), collector, RUN)
   if (assembled.request.family !== 'oob_custody') assert.fail('expected an oob_custody request')

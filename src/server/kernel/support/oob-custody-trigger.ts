@@ -291,7 +291,8 @@ export function redirectFollowed(
  * Host-recorded direct-internal negative control of a co-hosted redirect proof: a structural twin of the probe (same
  * origin / method / route / carrier slot) that carried a fresh per-control private internal sentinel URL directly in
  * the slot (no broker hop). `listenerReceipts` is EVERY internal-sentinel listener receipt (any token, the bare base
- * included) the broker recorded over `[startedAtMs, observedUntilMs]`; `status` is the raw wire status.
+ * included) the broker recorded over `[startedAtMs, observedUntilMs]`, plus one `LISTENER_DROPPED_RECEIPT_KIND` receipt
+ * per receipt run the broker dropped over that watch; `status` is the raw wire status.
  */
 export interface OobDirectInternalControl {
   readonly exchangeId: string
@@ -307,6 +308,12 @@ export interface OobDirectInternalControl {
   readonly status: number
   readonly listenerReceipts: readonly OobSentinelReceipt[]
 }
+
+/**
+ * `receiptKind` of a listener receipt the broker dropped inside the control's watch (an IP-rate-limited ingress, or a
+ * hit past its token's hit ceiling): the listener's silence over that watch is unobserved, so the control fails closed.
+ */
+export const LISTENER_DROPPED_RECEIPT_KIND = 'listener_dropped'
 
 /** Boundary-evidence slot of the direct-internal control (absent / `null` = by-design fetcher; fails closed). */
 export interface OobDirectInternalEvidence {
@@ -383,8 +390,10 @@ export function directInternalRefused(
   if (!atOrBefore(c.startedAtMs + latency, c.observedUntilMs)) return false
   const own = new Set(hits.map(h => h.token))
   const rs: unknown = c.listenerReceipts
-  if (!Array.isArray(rs) || !rs.every(r => plainObject(r) && own.has(r.token as string)))
-    return false
+  if (!Array.isArray(rs) || !rs.every(plainObject)) return false
+  // A dropped listener receipt (throttled ingress, token hit ceiling) left the watch unobserved: never silence.
+  if (rs.some(r => r.receiptKind === LISTENER_DROPPED_RECEIPT_KIND)) return false
+  if (!rs.every(r => own.has(r.token as string))) return false
   return Number.isSafeInteger(c.status) && wireRefused(ports.fold(c.status))
 }
 

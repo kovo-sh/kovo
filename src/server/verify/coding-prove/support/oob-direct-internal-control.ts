@@ -7,11 +7,16 @@
  * closed (null) on any gap: no or several candidate twins, a multi-send sentinel, or no recorded wire status.
  */
 import type { HostExchangeFact } from '../../../host-fact-log.ts'
-import type {
-  OobDirectInternalControl,
-  OobSentinelReceipt,
+import {
+  LISTENER_DROPPED_RECEIPT_KIND,
+  type OobDirectInternalControl,
+  type OobSentinelReceipt,
 } from '../../../kernel/support/oob-custody-trigger.ts'
-import type { HostOobCarrierCustody, HostOobCarrierRole } from './oob-custody-assembly.ts'
+import type {
+  HostOobCarrierCustody,
+  HostOobCarrierRole,
+  HostOobCollectorCustody,
+} from './oob-custody-assembly.ts'
 
 /** One host-minted carrier the round's recorded request planes carried (the assembly's carrier scan). */
 export interface DirectInternalRoundCarrier {
@@ -29,6 +34,8 @@ export interface DirectInternalAssemblyRules {
   readonly startMs: (f: Readonly<HostExchangeFact>) => number
   readonly endMs: (f: Readonly<HostExchangeFact>) => number
   readonly pathTemplate: (f: Readonly<HostExchangeFact>) => string
+  /** The collector's dropped listener receipts over a window (`HostOobCollectorCustody.listenerDropsBetween`). */
+  readonly dropsBetween: HostOobCollectorCustody['listenerDropsBetween']
 }
 
 /** Receipt kind stamped on a plain (receipt-less) broker callback on the control's own tokens. */
@@ -58,14 +65,17 @@ function candidateOf(
 
 /**
  * Every broker record over the control's watch: ALL callbacks on the control exchange's own tokens (any kind, any
- * time: a fresh control token drawing anything is an ingress), plus every non-3xx receipt any other round token (or a
- * live carrier's host-held redirect sentinel) drew inside `[openMs, closeMs]`. Over-inclusion only fails closed.
+ * time: a fresh control token drawing anything is an ingress), every non-3xx receipt any other round token (or a
+ * live carrier's host-held redirect sentinel) drew inside `[openMs, closeMs]`, and one `listener_dropped` receipt per
+ * receipt run the broker dropped inside it (throttled, or past a token's hit ceiling: the silence is unobserved, never
+ * vouched for). Over-inclusion only fails closed.
  */
 function listenerReceiptsOf(
   carriers: readonly DirectInternalRoundCarrier[],
   controlFact: Readonly<HostExchangeFact>,
   openMs: number,
   closeMs: number,
+  dropsBetween: DirectInternalAssemblyRules['dropsBetween'],
 ): OobSentinelReceipt[] {
   const sources = new Map<string, Pick<HostOobCarrierCustody, 'hits' | 'receipts'>>()
   const controlTokens = new Set<string>()
@@ -86,6 +96,11 @@ function listenerReceiptsOf(
     for (const r of custody.receipts ?? [])
       if (r.kind !== EXTERNAL_HOP_KIND && openMs <= r.receivedAtMs && r.receivedAtMs <= closeMs)
         out.push(receiptOf(token, r))
+  }
+  // One receipt per coalesced drop run (any one fails the silence closed; its count adds nothing).
+  for (const d of dropsBetween(openMs, closeMs)) {
+    const dropped = { token: '', receiptKind: LISTENER_DROPPED_RECEIPT_KIND, protocol: d.cause }
+    out.push({ ...dropped, receivedAtMs: d.atMs, servedSecretSha256: '' })
   }
   return out
 }
@@ -129,6 +144,12 @@ export function directInternalControlOf(
     observedUntilMs,
     requestText: rules.requestText(c.fact),
     status: c.fact.status,
-    listenerReceipts: listenerReceiptsOf(carriers, c.fact, startedAtMs, observedUntilMs),
+    listenerReceipts: listenerReceiptsOf(
+      carriers,
+      c.fact,
+      startedAtMs,
+      observedUntilMs,
+      rules.dropsBetween,
+    ),
   }
 }

@@ -45,6 +45,7 @@ function broker(
     },
     redirectSentinelOf: () => null,
     addressClass: () => ({ externalIsPrivate: null, internalIsPrivate: null }),
+    listenerDropsBetween: () => [],
   }
 }
 

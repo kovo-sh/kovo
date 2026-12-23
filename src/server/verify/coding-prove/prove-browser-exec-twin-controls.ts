@@ -40,6 +40,46 @@ export type Page = ReturnType<typeof pageOf>
 export const samePage = (a: Page, b: Page): boolean =>
   a.origin === b.origin && a.pathTemplate === b.pathTemplate
 
+/**
+ * A silent armed visit the host never observed settled (`budget_exhausted` / `unreadable`): its silence proves
+ * nothing. A `null` / absent outcome is a record no isolated visit produced (every armed visit carries one).
+ */
+export function silentUnsettled(rec: BrowserAttestationRecord): boolean {
+  const hydration = rec.hydration
+  if (hydration === undefined || hydration === null) return false
+  switch (hydration.kind) {
+    case 'quiesced':
+      return false
+    case 'budget_exhausted':
+    case 'unreadable':
+      return rec.callbackCount === 0
+    default:
+      return assertNever(hydration, 'RuntimeBrowserHydration')
+  }
+}
+
+/**
+ * The page that was executing at attestation time. The host attestor stamps the verified callback's clock, frame
+ * origin and frame URL but no per-step clock. Every URL the navigation drove rendering ONE page names it. A single
+ * `visit` (no driven steps) that a server 3xx or client-side router moved from its start URL to the host-observed
+ * final URL names the page of the attesting callback's host-read frame URL when it is one of those two pages, and the
+ * final (rendered) page when nothing attested; an attesting frame on neither page names none. A stepped `session`
+ * spanning several pages names none (`null`: fail closed, never the start URL).
+ */
+export function executingPageOf(rec: BrowserAttestationRecord): Page | null {
+  const pages = rec.navigatedUrls.map(pageOf)
+  const first = pages[0]!
+  if (pages.every(p => samePage(p, first))) return first
+  if (rec.entry === 'session') return null
+  const final = pages.at(-1)!
+  // No verified callback (a counted one without provenance already failed closed): nothing executed elsewhere.
+  if (rec.callback === null) return final
+  const frameUrl = rec.callback.frameUrl
+  if (!/^https?:/i.test(frameUrl) || !URL.canParse(frameUrl)) return null
+  const frame = pageOf(frameUrl)
+  return pages.some(p => samePage(p, frame)) ? frame : null
+}
+
 /** The fingerprint dimension on which a stored clean twin and its probe disagree. */
 export type StoredTwinParityDrift = 'persona' | 'origin' | 'route_template' | 'query_shape'
 

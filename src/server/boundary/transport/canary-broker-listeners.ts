@@ -8,6 +8,8 @@ import { once } from 'node:events'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { createServer as createHttpsServer, type Server as HttpsServer } from 'node:https'
 import { randomBytes } from 'node:crypto'
+import { ListenerDropLedger, type ListenerDrop } from './canary-broker-listener-drops.ts'
+import { writeStaticCanaryResponse } from './canary-broker-static-response.ts'
 import { CanaryListenerErrorSink } from './canary-broker-listener-errors.ts'
 import { CallbackBodyCapture, registerServedPlanSource } from './canary-broker-egress-capture.ts'
 import { captureEvaluatedProductHit } from './canary-broker-product-witness.ts'
@@ -90,23 +92,6 @@ type CallbackListenerProtocol = 'http' | 'https'
 /** A bound HTTP(S) callback listener. */
 type CallbackServer = Server | HttpsServer
 
-/** Write a complete static response with explicit HTTP/1.1 framing. */
-function writeStaticCanaryResponse(
-  res: ServerResponse,
-  status: number,
-  body: string | Uint8Array,
-  contentType: string,
-  headers: Record<string, string>,
-  head: boolean,
-): void {
-  res.writeHead(status, {
-    ...headers,
-    'Content-Type': contentType,
-    'Content-Length': String(typeof body === 'string' ? Buffer.byteLength(body) : body.byteLength),
-  })
-  if (head) res.end()
-  else res.end(body)
-}
 /**
  * IPv4 address class: `true` loopback / RFC1918 / link-local, `null` for non-unicast-public space whose reachability
  * the host cannot attest (`0/8` "this host", `100.64/10` shared CGNAT, multicast / reserved `>= 224`), else `false`.
@@ -206,12 +191,22 @@ export abstract class CanaryBrokerListenerBase {
   /** Internal TCP sentinel ports (one private port per sentinel); closed with their plan or the internal listener. */
   protected readonly tcpSentinels = new TcpSentinelPorts({
     plan: token => this.responsePlans.get(token),
-    admit: remoteIp => this.oobRelayInstance.consumeIpRateLimit(remoteIp, this.now()).allowed,
+    admit: remoteIp => this.admitIngress(remoteIp, this.now()).allowed,
     record: hit => this.appendHit(hit, { ipRateLimitChecked: true }),
     now: () => this.now(),
     attachErrors: server => this.listenerErrors.attach(server, 'imds'),
   })
   private tls: CanaryTlsCredentials | null = null
+  /** Every listener receipt the broker dropped (throttled ingress, per-token hit ceiling), by window. */
+  protected readonly listenerDrops = new ListenerDropLedger()
+  /** Dropped listener receipts overlapping `[openMs, closeMs]`: a silence check over that watch fails closed. */
+  listenerDropsBetween(openMs: number, closeMs: number): readonly ListenerDrop[] {
+    return this.listenerDrops.between(openMs, closeMs)
+  }
+  /** The IP rate-limit decision of one listener ingress; a refusal is stamped as a dropped receipt. */
+  private admitIngress(remoteIp: string, now: number) {
+    return this.listenerDrops.admit(this.oobRelayInstance.consumeIpRateLimit(remoteIp, now), now)
+  }
 
   protected abstract appendHit(hit: CanaryHit, options?: { ipRateLimitChecked?: boolean }): void
   /** Run that minted `token`, or null for unknown tokens. */
@@ -598,7 +593,7 @@ export abstract class CanaryBrokerListenerBase {
       const queryType = dnsTypeNames[parsed.qtype] ?? `TYPE${parsed.qtype}`
       if (token) {
         const now = this.now()
-        const rate = this.oobRelayInstance.consumeIpRateLimit(remoteIp, now)
+        const rate = this.admitIngress(remoteIp, now)
         if (!rate.allowed) {
           respond(buildDnsResponse(msg, parsed, false, this.dnsSinkIp))
           return
@@ -664,7 +659,7 @@ export abstract class CanaryBrokerListenerBase {
       if (role === 'internal') this.internalHttpRequests += 1
       const now = this.now()
       const remoteIp = (req.socket?.remoteAddress ?? '').slice(0, 128)
-      const rate = this.oobRelayInstance.consumeIpRateLimit(remoteIp, now)
+      const rate = this.admitIngress(remoteIp, now)
       if (!rate.allowed) {
         req.resume()
         const retryAfterSec = Math.max(1, Math.ceil(Math.max(0, rate.resetAt - now) / 1000))

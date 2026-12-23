@@ -348,6 +348,7 @@ function oobArmsRound(
     carriersIn: value => [CONTROL, LIVE].filter(t => value.includes(t)),
     custodyOf: token => custody[token] ?? null,
     addressClass: () => ({ externalIsPrivate: false, internalIsPrivate: true }),
+    listenerDropsBetween: () => [],
   }
   const mints: readonly ProveOobMint[] = [
     { token: CONTROL, carrier: 'inert', value: `https://${CONTROL}.invalid/` },
@@ -719,6 +720,7 @@ describe('peerAttestation wiring into oob_custody arms', () => {
       carrierRoleOf: () => 'live',
       redirectSentinelOf: () => null,
       addressClass: () => ({ externalIsPrivate: false, internalIsPrivate: true }),
+      listenerDropsBetween: () => [],
     } as unknown as HostOobBrokerView
     const fact = {
       exchangeId: 'e1',

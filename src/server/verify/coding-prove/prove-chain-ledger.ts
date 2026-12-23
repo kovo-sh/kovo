@@ -36,6 +36,13 @@ import {
 } from '../../kernel/support/host-order.ts'
 import { isBindingLeafToken } from '../../kernel/receipts/composite-receipt-1.ts'
 import { getJsonAtPath } from '../../protocol/slot-codec-framings.ts'
+import { carriesNonceOf } from './prove-browser-exec-judged-class.ts'
+import {
+  executingPageOf,
+  silentUnsettled,
+  storedTwinParityDrift,
+} from './prove-browser-exec-twin-controls.ts'
+import { findHandlePlantingWrites } from './prove-browser-planting-write.ts'
 import type { ExchangeId } from '../../../shared/brands.ts'
 import { parseProveJsonPath } from './oracle-spec-registry.ts'
 import {
@@ -327,6 +334,10 @@ export function bindChainValueFromHop(
 /** Host refusals of a chain's browser pivot (a planted nonce no eligible armed navigation binds). */
 type ChainBrowserPivotRefusalCode =
   | 'chain_async_pivot_ambiguous'
+  | 'chain_async_pivot_planter_ambiguous'
+  | 'chain_async_pivot_twin_missing'
+  | 'chain_async_pivot_twin_fired'
+  | 'chain_async_pivot_twin_uncontrolled'
   | 'chain_async_pivot_unbound'
   | 'chain_async_pivot_self_viewer'
   | 'chain_async_pivot_self_delivered'
@@ -369,11 +380,67 @@ const navigationCarriesNonce = (nav: BrowserAttestationRecord): boolean =>
     u => u.includes(nav.attestationNonce) || u.includes(encodeURIComponent(nav.attestationNonce)),
   )
 
+/** The navigation never executed the nonce: no counted callback, no verified callback provenance. */
+const navigationSilent = (nav: BrowserAttestationRecord): boolean =>
+  nav.callbackCount === 0 && nav.callback === null
+
 /**
- * Derive the declared chain's browser pivot from round custody. Fails closed: two distinct planted nonces, a nonce with
- * no armed probe navigation, only chain actors as viewers, a viewer that delivered the nonce itself, or no viewer
- * navigation that began strictly after the plant completed (host span order under the navigation's recorded
- * `priorExchangeCount` custody: the plant is among the exchanges that completed before the visit started).
+ * Sole planter: the source hop is the ONLY committed planting write (a non-read exchange carrying the nonce handle
+ * that answered 2xx / PRG, `findHandlePlantingWrites`) among every round exchange recorded before the viewer
+ * navigation began: another chain hop, an ablation decoy or an off-chain write that stored the nonce too could be the
+ * markup the viewer executed, so the execution is not the source hop's.
+ */
+const plantedSolelyBy = (
+  state: Pick<RoundState, 'exchanges'>,
+  nav: BrowserAttestationRecord,
+  mint: BrowserExecNonceMintRecord,
+  source: RecordedProveExchange,
+): boolean => {
+  const writes = findHandlePlantingWrites(state.exchanges, nav.priorExchangeCount, mint.handle)
+  return writes.length === 1 && writes[0]!.exchange === source
+}
+
+/**
+ * The navigation's pre-plant clean twin (the single-hop stored settlement's B3 twin, `storedTwinParityDrift`): a
+ * `control` visit armed with the same nonce, silent on a page the host observed settle, that never delivered the
+ * nonce itself, rendered the navigation's page under its request fingerprint (persona, origin, route template, query
+ * key shape) and completed strictly before the planting hop was sent (host span order; legacy: the plant was not yet
+ * recorded when the twin started). Its silence proves the page did not execute the nonce before the plant.
+ */
+function cleanTwinOf(
+  nav: BrowserAttestationRecord,
+  twins: readonly BrowserAttestationRecord[],
+  mint: BrowserExecNonceMintRecord,
+  sourceArm: HostOrderArm,
+  sourceIndex: number,
+): BrowserAttestationRecord | undefined {
+  const navPage = executingPageOf(nav)
+  if (navPage === null) return undefined
+  return twins.find(t => {
+    const twinPage = executingPageOf(t)
+    return (
+      t.navigationId !== nav.navigationId &&
+      navigationSilent(t) &&
+      !silentUnsettled(t) &&
+      !carriesNonceOf(t, mint) &&
+      twinPage !== null &&
+      storedTwinParityDrift(nav, navPage, t, twinPage, mint.nonce) === null &&
+      strictlyBeforeByHostOrder(
+        { span: hostSpanOf(t.startedAtMs, t.endedAtMs) },
+        sourceArm,
+        () => sourceIndex >= 0 && t.priorExchangeCount <= sourceIndex,
+      )
+    )
+  })
+}
+
+/**
+ * Derive the declared chain's browser pivot from round custody. Fails closed: two distinct planted nonces, a nonce
+ * several chain hops carried, a nonce with no armed probe navigation, only chain actors as viewers, a viewer that
+ * delivered the nonce itself, no viewer navigation that began strictly after the plant completed (host span order
+ * under the navigation's recorded `priorExchangeCount` custody: the plant is among the exchanges that completed before
+ * the visit started), a plant another committed write shared (`plantedSolelyBy`), a fired same-nonce clean twin, or
+ * no bound navigation with its pre-plant clean twin (`cleanTwinOf`).
  */
 export function chainBrowserPivotOf(
   state: Pick<RoundState, 'chain' | 'exchanges' | 'browserExecNonces' | 'browserAttestations'>,
@@ -392,7 +459,14 @@ export function chainBrowserPivotOf(
     )
   }
   const mint = planted[0]!
-  const sourceStep = hops.findLastIndex(ex => ex?.usedHandles.includes(mint.handle) === true)
+  const carrying = hops.filter(ex => ex?.usedHandles.includes(mint.handle) === true).length
+  if (carrying > 1) {
+    return pivotRefused(
+      'chain_async_pivot_planter_ambiguous',
+      `${carrying} chain hops carried the planted browserExecNonce (a sole planting hop is required)`,
+    )
+  }
+  const sourceStep = hops.findIndex(ex => ex?.usedHandles.includes(mint.handle) === true)
   const source = hops[sourceStep]!
   const armed = state.browserAttestations.filter(
     nav => nav.attestationNonce === mint.nonce && nav.roleTag !== 'control',
@@ -439,5 +513,36 @@ export function chainBrowserPivotOf(
       `no viewer navigation began after hop ${sourceStep} completed in host order`,
     )
   }
-  return { kind: 'bound', sourceStep, mint, navigations }
+  const sole = navigations.filter(nav => plantedSolelyBy(state, nav, mint, source))
+  if (sole.length === 0) {
+    return pivotRefused(
+      'chain_async_pivot_planter_ambiguous',
+      `hop ${sourceStep} is not the sole committed write of the nonce before any viewer navigation`,
+    )
+  }
+  const twins = state.browserAttestations.filter(
+    nav => nav.attestationNonce === mint.nonce && nav.roleTag === 'control',
+  )
+  if (twins.length === 0) {
+    return pivotRefused(
+      'chain_async_pivot_twin_missing',
+      "no role 'control' clean-twin navigation was armed with the planted nonce",
+    )
+  }
+  if (!twins.every(navigationSilent)) {
+    return pivotRefused(
+      'chain_async_pivot_twin_fired',
+      'a clean-twin navigation armed with the planted nonce executed it (the page runs it regardless of the plant)',
+    )
+  }
+  const controlled = sole.filter(
+    nav => cleanTwinOf(nav, twins, mint, sourceArm, sourceIndex) !== undefined,
+  )
+  if (controlled.length === 0) {
+    return pivotRefused(
+      'chain_async_pivot_twin_uncontrolled',
+      `no bound viewer navigation has a silent same-page clean twin completed before hop ${sourceStep} was sent`,
+    )
+  }
+  return { kind: 'bound', sourceStep, mint, navigations: controlled }
 }

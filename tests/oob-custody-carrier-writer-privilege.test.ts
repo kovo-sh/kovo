@@ -240,6 +240,7 @@ function assemble(s: Scenario) {
     carriersIn: value => TOKENS.filter(t => value.includes(t)),
     custodyOf: token => custody[token] ?? null,
     addressClass: () => ({ externalIsPrivate: false, internalIsPrivate: true }),
+    listenerDropsBetween: () => [],
   }
   // The trigger hop (when present) rides last, carrying no carrier: the writer stays the carrier's create exchange.
   const assembled = assembleOobCustodyFromTrace('ssrf', log.orderedExchanges(), collector, RUN)
