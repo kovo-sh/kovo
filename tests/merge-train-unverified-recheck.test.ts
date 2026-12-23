@@ -297,9 +297,13 @@ function supersededFixture(t: TestContext, oldHead: PreEnqueueResult) {
   recordPreEnqueueVerdict(dir, { branch: 'agents/b', sha: shaOf(9), result: PASS })
   recordPreEnqueueVerdict(dir, { branch: a, sha: shaOf(8), result: PASS })
   q.enqueueBranch({ branch: 'agents/b', sha: shaOf(9), nonKernel: true }, { file })
-  assert.equal(q.enqueueBranch({ branch: a, sha: shaOf(8), nonKernel: true }, { file }).enqueued, true)
+  assert.equal(
+    q.enqueueBranch({ branch: a, sha: shaOf(8), nonKernel: true }, { file }).enqueued,
+    true,
+  )
   const superseded = () =>
-    (entries(file).find(e => e.branch === a) as Entry & { supersededClaim: unknown }).supersededClaim
+    (entries(file).find(e => e.branch === a) as Entry & { supersededClaim: unknown })
+      .supersededClaim
   return { file, a, claimed, superseded }
 }
 
@@ -309,7 +313,10 @@ test('an unverified old-head gate still holds every claim after its branch is re
   assert.equal(q.claimableCount(file), 0)
   assert.deepEqual(claim(file), [], 'nothing stacks on the still-running unverified gate')
   // The old gate settles at its own (now stale) head: the claim ends and the new head is claimable.
-  const out = q.applyBatchResults(claimed, [{ branch: a, status: 'MERGED' }], { file, mainSha: MAIN })
+  const out = q.applyBatchResults(claimed, [{ branch: a, status: 'MERGED' }], {
+    file,
+    mainSha: MAIN,
+  })
   assert.deepEqual(out.stale, [a])
   assert.equal(superseded(), null)
   assert.deepEqual(claim(file).sort(), ['agents/b', a])
