@@ -56,7 +56,8 @@ export async function resolveAttachForkNetwork(
 ): Promise<string | null> {
   const { template: t, live, signal } = input
   if (t.networks.length === 1) return t.networks[0]!
-  const isPrimary = (c: string): boolean => c === t.primaryContainer.id || c === t.primaryContainer.name
+  const isPrimary = (c: string): boolean =>
+    c === t.primaryContainer.id || c === t.primaryContainer.name
   const containers = new Set(live.map(conn => conn.container))
   if ([...containers].every(isPrimary)) {
     const candidates: string[] = []
