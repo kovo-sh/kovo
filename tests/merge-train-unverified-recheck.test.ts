@@ -131,7 +131,11 @@ test('(c) a re-check that finds no host leaves it unverified: it gates alone, th
   assert.equal(factOf(file, branches[0]!), 'unverified')
   assert.ok(lines.some(l => l.startsWith('PRE_ENQUEUE_RECHECK still_unverified branch=agents/t0 ')))
   assert.deepEqual(claim(file), [branches[0]], 'the unverified lead gates alone')
-  assert.deepEqual(claim(file), branches.slice(1), 'the verified tickets claim beside the unverified gate')
+  assert.deepEqual(
+    claim(file),
+    branches.slice(1),
+    'the verified tickets claim beside the unverified gate',
+  )
 })
 
 test('(d) a re-check FAIL refuses the ticket with a --status ledger row', t => {

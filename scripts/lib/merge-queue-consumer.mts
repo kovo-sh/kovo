@@ -283,7 +283,9 @@ export async function runQueuedDaemon(opts: ConsumerOpts, deps: DaemonDeps): Pro
     try {
       recheck.onQueue(readQueue(file).entries)
     } catch (err) {
-      log(`QUEUED_RECHECK_FAILED fault=queue_read ${(err as Error).message} (no unverified re-check started)`)
+      log(
+        `QUEUED_RECHECK_FAILED fault=queue_read ${(err as Error).message} (no unverified re-check started)`,
+      )
     }
   }
   const drainDeps = {

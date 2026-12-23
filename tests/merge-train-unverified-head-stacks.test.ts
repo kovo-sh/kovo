@@ -179,7 +179,10 @@ test('(1) an unverified lead claims solo and a verified batch claims stacked on 
   const r = await pipeline(t, true)
   assert.deepEqual(r.heads[0], ['agents/u'], 'the unverified lead gates alone')
   assert.deepEqual(r.specGates[0], ['agents/v1', 'agents/v2', 'agents/v3'])
-  assert.ok(r.logs.some(l => /^SPECULATIVE gate=2 on=tip-agents\/u tip=/.test(l)), r.logs.join('\n'))
+  assert.ok(
+    r.logs.some(l => /^SPECULATIVE gate=2 on=tip-agents\/u tip=/.test(l)),
+    r.logs.join('\n'),
+  )
   assert.ok(r.queueLines.some(l => /claimed agents\/v1@.* stacked_on=rest/.test(l)))
   assert.ok(!r.queueLines.some(l => l.includes('unverified_in_flight')), 'no whole-train hold')
   assert.deepEqual(r.heads, [['agents/u'], ['agents/v1', 'agents/v2', 'agents/v3']])
@@ -192,7 +195,9 @@ test('(2) a red unverified head discards its stacked candidate, whose tickets re
   assert.deepEqual(r.specGates[0], ['agents/v1', 'agents/v2', 'agents/v3'])
   assert.ok(
     r.logs.some(l =>
-      /^SPECULATIVE_DISCARD reason=head_not_landed gate=2 .*branches=agents\/v1,agents\/v2,agents\/v3$/.test(l),
+      /^SPECULATIVE_DISCARD reason=head_not_landed gate=2 .*branches=agents\/v1,agents\/v2,agents\/v3$/.test(
+        l,
+      ),
     ),
     r.logs.join('\n'),
   )
@@ -200,7 +205,11 @@ test('(2) a red unverified head discards its stacked candidate, whose tickets re
   // Released without charging an attempt: a later claim (the next head) is their first try.
   for (const b of ['agents/v1', 'agents/v2', 'agents/v3']) {
     const e = entry(r.file, b)
-    assert.equal(e.attempts, e.state === 'queued' ? 0 : 1, `${b}: ${e.state} attempts=${e.attempts}`)
+    assert.equal(
+      e.attempts,
+      e.state === 'queued' ? 0 : 1,
+      `${b}: ${e.state} attempts=${e.attempts}`,
+    )
   }
 })
 
@@ -229,7 +238,10 @@ function recheckRig(t: TestContext, rows: readonly Row[]) {
     GIT_COMMITTER_NAME: 't',
     GIT_COMMITTER_EMAIL: 't@t',
   }
-  for (const args of [['init', '-q', '-b', 'main'], ['commit', '-q', '--allow-empty', '-m', 'base']]) {
+  for (const args of [
+    ['init', '-q', '-b', 'main'],
+    ['commit', '-q', '--allow-empty', '-m', 'base'],
+  ]) {
     const g = spawnSync('git', args, { cwd: repo, env, encoding: 'utf8' })
     assert.equal(g.status, 0, g.stderr)
   }
@@ -252,9 +264,16 @@ test('(3) an unverified ticket queued behind others re-checks before it leads, w
   recheck.onQueue(entriesOf(file)) // the queue gained the unverified ticket: no cycle, no landing
   await until(1)
   assert.match(summaries()[0]!, /only=unverified unverified_rechecked=1$/, lines.join('\n'))
-  assert.ok(lines.some(l => l.startsWith(`PRE_ENQUEUE_RECHECK start branch=agents/u sha=${sha(3).slice(0, 12)}`)))
+  assert.ok(
+    lines.some(l =>
+      l.startsWith(`PRE_ENQUEUE_RECHECK start branch=agents/u sha=${sha(3).slice(0, 12)}`),
+    ),
+  )
   assert.ok(lines.some(l => l.startsWith('PRE_ENQUEUE_RECHECK still_unverified branch=agents/u ')))
-  assert.ok(!lines.some(l => l.startsWith('QUEUED_RECHECK ')), 'the unverified pass alone, no static recheck')
+  assert.ok(
+    !lines.some(l => l.startsWith('QUEUED_RECHECK ')),
+    'the unverified pass alone, no static recheck',
+  )
   assert.equal((entry(file, 'agents/u').preEnqueue as { kind: string }).kind, 'unverified')
   assert.equal(entry(file, 'agents/u').state, 'queued', 'never claimed: only re-checked')
   // The same head again starts no pass; a NEW unverified head does (exactly one more).
@@ -272,7 +291,12 @@ test('(4) an emergency unverified ticket still claims alone at once, never parke
   const { file } = queueOf(t, [
     { branch: 'agents/gating', preEnqueue: UNVERIFIED, state: 'in_flight', claimedBy: process.pid },
     { branch: 'agents/v1', preEnqueue: VERIFIED },
-    { branch: 'agents/fix', preEnqueue: UNVERIFIED, priority: 'critical', laneAdmission: EMERGENCY },
+    {
+      branch: 'agents/fix',
+      preEnqueue: UNVERIFIED,
+      priority: 'critical',
+      laneAdmission: EMERGENCY,
+    },
   ])
   const checked: string[] = []
   recheckUnverifiedTickets({

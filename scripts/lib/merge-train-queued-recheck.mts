@@ -730,11 +730,14 @@ function main(argv: readonly string[]): Promise<number> {
   }
   const only = flags.get('--only')
   if (only === undefined) return recheckQueue(o)
-  if (only !== 'unverified') throw new Error(`--only: expected 'unverified', got ${JSON.stringify(only)}`)
+  if (only !== 'unverified')
+    throw new Error(`--only: expected 'unverified', got ${JSON.stringify(only)}`)
   // The unverified re-check alone (merge-train-standing-consumer.mts `onQueue`): a new unverified head, no landing.
   const mainSha = mustGit(o.repo, ['rev-parse', '--verify', `${o.base}^{commit}`], o.env)
   const n = recheckUnverified(o, mainSha).started
-  process.stdout.write(`queued-recheck: base=${mainSha.slice(0, 12)} only=unverified unverified_rechecked=${n}\n`)
+  process.stdout.write(
+    `queued-recheck: base=${mainSha.slice(0, 12)} only=unverified unverified_rechecked=${n}\n`,
+  )
   return Promise.resolve(0)
 }
 

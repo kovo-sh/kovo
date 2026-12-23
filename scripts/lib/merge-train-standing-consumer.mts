@@ -206,7 +206,10 @@ export function createPostLandingRecheck(o: {
     onQueue(entries: readonly UnverifiedCandidate[]): void {
       const queued = new Set(entries.filter(e => e.state === 'queued').map(keyOf))
       for (const key of started) if (!queued.has(key)) started.delete(key)
-      const fresh = entries.filter(awaitsRecheck).map(keyOf).filter(key => !started.has(key))
+      const fresh = entries
+        .filter(awaitsRecheck)
+        .map(keyOf)
+        .filter(key => !started.has(key))
       if (fresh.length === 0) return
       for (const key of fresh) started.add(key)
       unverified()
