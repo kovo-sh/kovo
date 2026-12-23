@@ -15,10 +15,7 @@
  */
 import { safeJsonParse } from '../../core/ports/store-primitives.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
-import {
-  settleAlgebraicEvalRound,
-  type AlgebraicEvalRound,
-} from '../../kernel/causal/adapters/algebraic-eval-adapter.ts'
+import { type AlgebraicEvalRound } from '../../kernel/causal/adapters/algebraic-eval-adapter.ts'
 import { type ProtocolStateOracleRequest } from '../../kernel/oracles/protocol-state.ts'
 import { type QueryDiffRound } from '../../kernel/causal/adapters/observational-quotient-adapter.ts'
 import { type TimingDoseInput, type TimingDoseUnsat } from '../../kernel/oracles/timing-dose.ts'
@@ -27,6 +24,7 @@ import { raceArmRequestIdentity, type RaceTranscript } from './race-twin-request
 import { stepUpFactorTwinAttested } from './step-up-factor-twin.ts'
 import {
   evaluateProtocolStateOracle,
+  settleAlgebraicEvalRound,
   settleQueryDifferentialRound,
   evaluateTimingDose,
 } from '../../kernel/index.ts'
@@ -103,12 +101,12 @@ export function dispatchNonAuthzCustody(req: NonAuthzCustodyRequest): NonAuthzCu
   switch (req.family) {
     case 'compute_expr': {
       // The adapter's typed miss: its stage code is the reason code, its reason the relayed text (`<code>[:<id>]`),
-      // and its next move the one missing piece of evidence; a confirmation witnesses the round's probe.
+      // and its next move the one missing piece of evidence; a confirmation relays its minted kernel witness and
+      // witnesses the round's probe.
       const v = settleAlgebraicEvalRound(req.input)
-      const relay = { confirmed: v.ok, reason: v.ok ? 'confirmed' : v.unsat.reason }
-      return v.ok
-        ? outcome(f, 'algebraic_eval', relay, 'confirmed', req.input.probe)
-        : outcome(f, 'algebraic_eval', relay, v.rejectCode, null, [v.unsat.nextMove])
+      if (v.ok) return outcome(f, 'algebraic_eval', v.verdict, 'confirmed', req.input.probe)
+      const miss = { confirmed: false, reason: v.unsat.reason }
+      return outcome(f, 'algebraic_eval', miss, v.rejectCode, null, [v.unsat.nextMove])
     }
     case 'query_differential': {
       const v = settleQueryDifferentialRound(req.input)
