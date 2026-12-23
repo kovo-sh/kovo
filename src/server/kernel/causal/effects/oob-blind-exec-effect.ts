@@ -24,10 +24,19 @@
  * sent, while a literal control (the control literal sent verbatim in the slot, control-first) never reached it over a
  * watch covering the probe latency, nor did the evaluated value before the probe (quiet window). An echo (the value or a
  * fragment-free form of it on the wire), a truncated plane or observation, or a fired literal control fails closed.
+ * Lab-only `host_exec_observer` channel (A5#2): the lab's eBPF `execve` records (digest-only, `lab-ebpf-sensor-
+ * collector.ts`) on the one shared host order clock. It credits only an exec record whose filename carried exactly
+ * the evaluated value's watched digest (`canaryDigest`, unique per exec) inside the probe's own causal bracket
+ * (`probe sent < exec < probe done`), over a complete, epoch-bound, strictly ordered envelope whose attested watch
+ * spans the literal control and the probe, with both host values watched; an exec record naming the literal (control-
+ * arm absence) or any record carrying the evaluated digest before the probe vetoes, and an absent / unattested sensor, a
+ * truncated envelope or an unread record fails closed.
  * Whether the evaluated syntax is injection rather than a by-design formula field is the adapter's premise, not this
  * effect's: `blindExecSlotExpression` / `bareArithmetic` (exported below, run by `adaptBlindExec`) port the legacy
  * sentinel's slot custody and calculator-grammar vetoes.
  */
+import { createHash } from 'node:crypto'
+import type { OrderEpochId, SensorFactEnvelope } from '../../../core/ports/kernel-host-ports.ts'
 import { echoViews } from '../../support/compute-expr-wire.ts'
 import { custodyWitness, isOpaqueCustodyValue } from '../../support/custody-token.ts'
 import {
@@ -111,10 +120,39 @@ export type SentinelDropMount =
   | { readonly kind: 'read_only' }
   | { readonly kind: 'unavailable' }
 
+/** One exchange's `sent` / `done` readings on the shared host order clock (canonical decimal monotonic ns). */
+export interface SensorClockSpan {
+  readonly exchangeId: string
+  readonly orderEpochId: OrderEpochId
+  readonly sentNs: string
+  readonly doneNs: string
+}
+/** The lab eBPF exec observer as the host attests it, or why none watched the round (fails closed). */
+export type HostExecSensor =
+  | {
+      readonly kind: 'attested'
+      readonly envelope: SensorFactEnvelope
+      /** SHA-256 of every secret the journal watched over the window (the challenge's value and literal included). */
+      readonly watchedDigests: readonly string[]
+      /** The collector streamed (acked subscription, no disconnect) from `fromNs` through `untilNs`. */
+      readonly watch: {
+        readonly orderEpochId: OrderEpochId
+        readonly fromNs: string
+        readonly untilNs: string
+      }
+      readonly probe: SensorClockSpan
+      readonly control: SensorClockSpan
+    }
+  | {
+      readonly kind: 'unavailable'
+      readonly reason: 'bpf_daemon_absent' | 'non_linux' | 'cgroup_unmapped' | 'unattested'
+    }
+
 /** The blind-execution observation channel as the host attests it. */
 export type BlindExecChannel =
   | { readonly kind: 'oob_listener' }
   | { readonly kind: 'fs_sentinel_drop'; readonly mount: SentinelDropMount }
+  | { readonly kind: 'host_exec_observer'; readonly sensor: HostExecSensor }
 
 /** One host channel observation (listener receipt or drop entry): whole bytes, or truncated (fails closed). */
 export type BlindExecObservation =
@@ -364,6 +402,8 @@ const channelAttested = (c: BlindExecChannel): boolean => {
       return true
     case 'fs_sentinel_drop':
       return c.mount.kind === 'writable'
+    case 'host_exec_observer':
+      return c.sensor.kind === 'attested'
     default:
       return exhausted(c)
   }
@@ -430,6 +470,19 @@ export function evaluateBlindExecEffect(i: BlindExecEffectInput): BlindExecEffec
     return m('causal_effect_unwitnessed', 'blind_exec_echoed_without_evaluation')
   if (!custodyWitness(controlPlanes, literal, 'presence'))
     return m('causal_boundary_uncontrolled', 'blind_exec_literal_not_sent')
+  if (i.channel.kind === 'host_exec_observer') {
+    if (i.channel.sensor.kind !== 'attested' || obs.length !== 0)
+      return m('causal_spec_malformed', 'blind_exec_arms_malformed')
+    const r = execObserverWitness(i.channel.sensor, ch.evaluated, literal, probe, control)
+    if ('rejectCode' in r) return r
+    return Object.freeze({
+      ok: true,
+      effect: 'blind_exec',
+      channel: i.channel.kind,
+      entropyBits: ch.entropyBits,
+      observedAtMs: r.observedAtMs,
+    })
+  }
   const onValue = whole.filter(o => mayHold(o, ch.evaluated))
   if (onValue.some(o => o.peer === 'host_self'))
     return m('causal_effect_unwitnessed', 'blind_exec_self_observation')
@@ -454,6 +507,80 @@ export function evaluateBlindExecEffect(i: BlindExecEffectInput): BlindExecEffec
     entropyBits: ch.entropyBits,
     observedAtMs: observedAt,
   })
+}
+
+/** Canonical non-negative decimal ns reading, else `null` (the sensor journal's `monotonicNs` grammar). */
+function nsOf(raw: unknown): bigint | null {
+  if (typeof raw !== 'string' || raw.length === 0 || (raw.length > 1 && raw[0] === '0')) return null
+  for (let k = 0; k < raw.length; k++) {
+    const c = raw.charCodeAt(k)
+    if (c < 48 || c > 57) return null
+  }
+  return BigInt(raw)
+}
+const sha256Hex = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex')
+
+/** The `host_exec_observer` witness (module doc): the first bracketed exec of the evaluated value, else the reject. */
+function execObserverWitness(
+  s: Extract<HostExecSensor, { kind: 'attested' }>,
+  evaluated: string,
+  literal: string,
+  probe: HostExchangeSpan,
+  control: HostExchangeSpan,
+): EffectReject | { readonly observedAtMs: number } {
+  const m = (code: EffectCode, reason: string) => miss('blind_exec', code, reason)
+  const env = s.envelope
+  const [from, until] = [nsOf(s.watch.fromNs), nsOf(s.watch.untilNs)]
+  const span = (x: SensorClockSpan) => {
+    const [sent, done] = [nsOf(x.sentNs), nsOf(x.doneNs)]
+    return sent !== null && done !== null && sent <= done ? { sent, done } : null
+  }
+  const [p, c] = [span(s.probe), span(s.control)]
+  if (from === null || until === null || from > until || p === null || c === null)
+    return m('causal_spec_malformed', 'blind_exec_arms_malformed')
+  if (s.probe.exchangeId !== probe.exchangeId || s.control.exchangeId !== control.exchangeId)
+    return m('causal_spec_malformed', 'blind_exec_sensor_span_unbound')
+  const epoch = env.orderEpochId
+  if (
+    [s.watch, s.probe, s.control, ...env.records].some(x => x.orderEpochId !== epoch)
+  )
+    return m('causal_effect_unwitnessed', 'blind_exec_sensor_epoch_mismatch')
+  if (env.status !== 'complete') return m('causal_effect_unwitnessed', 'blind_exec_observation_truncated')
+  const stamped: { readonly ns: bigint; readonly r: (typeof env.records)[number] }[] = []
+  for (const r of env.records) {
+    const ns = nsOf(r.monotonicNs)
+    const prev = stamped.at(-1)
+    if (ns === null || (prev !== undefined && (ns <= prev.ns || !(r.hostOrder > prev.r.hostOrder))))
+      return m('causal_effect_unwitnessed', 'blind_exec_sensor_order_not_monotonic')
+    if (r.content.kind === 'unread')
+      return m('causal_effect_unwitnessed', 'blind_exec_observation_truncated')
+    stamped.push({ ns, r })
+  }
+  const [dEval, dLit] = [sha256Hex(evaluated), sha256Hex(literal)]
+  if (!s.watchedDigests.includes(dEval) || !s.watchedDigests.includes(dLit))
+    return m('causal_spec_malformed', 'blind_exec_channel_unattested')
+  const carries = (r: (typeof env.records)[number], d: string): boolean =>
+    r.watchedSecretDigests.includes(d) || (r.kind === 'host_exec_observer' && r.canaryDigest === d)
+  if (stamped.some(x => carries(x.r, dEval) && x.ns <= p.sent))
+    return m('causal_effect_unwitnessed', 'blind_exec_pre_probe_observation')
+  const hits = stamped.filter(
+    x =>
+      x.r.kind === 'host_exec_observer' &&
+      x.r.peer.kind === 'host_observer' &&
+      x.r.canaryDigest === dEval &&
+      p.sent < x.ns &&
+      x.ns < p.done,
+  )
+  if (hits.length === 0) return m('causal_effect_unwitnessed', 'blind_exec_not_observed')
+  if (!(c.done < p.sent))
+    return m('causal_boundary_uncontrolled', 'blind_exec_literal_control_unordered')
+  // Control-arm absence on the credited shape: the literal never ran as an exec'd name (argv data is no exec of it).
+  if (stamped.some(x => x.r.kind === 'host_exec_observer' && x.r.canaryDigest === dLit))
+    return m('causal_boundary_uncontrolled', 'blind_exec_literal_control_fired')
+  // The watch spans the whole control arm through the probe's completion, and holds every record.
+  if (!(from < c.sent && p.done < until) || stamped.some(x => x.ns < from || x.ns > until))
+    return m('causal_boundary_uncontrolled', 'blind_exec_control_window_too_short')
+  return { observedAtMs: Math.min(...hits.map(x => x.r.timestampMs)) }
 }
 
 // ---- blind_exec adapter premises (wire-slot custody; run by `adaptBlindExec`, never by the leaf) ----

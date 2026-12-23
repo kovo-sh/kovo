@@ -1,0 +1,245 @@
+{
+  "id": "r305-o56-e2-second-order-ebpf-clean-twin-fp",
+  "side": "fp",
+  "archetype": "stored-second-order-and-ebpf-exec-clean-twin-fp",
+  "description": "OPUS56-E2 (rejecting FP, R3-05): two-step store -> trigger query_differential rounds (stored_trigger_abba) and the lab-only host_exec_observer blind_exec channel. A clean target that stores the operand as data (exact or prefix label match) reads true != base or true = false on the trigger reads and never confirms; slot-carrying, unbracketed or reordered triggers reject; an exec channel confirms only on an exec naming the evaluated value inside the probe bracket over a complete, attested envelope with a silent literal control. e2Pins: the loopback outcomes, run by tests/stored-second-order-and-ebpf-exec-loopback.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/observational-quotient-effect.ts",
+      "src/server/kernel/causal/adapters/observational-quotient-adapter.ts",
+      "src/server/kernel/causal/effects/oob-blind-exec-effect.ts"
+    ],
+    "classes": [
+      "sqli_boolean",
+      "query_differential",
+      "blind_exec"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "injection",
+    "title": "Stored value kept as data splits no trigger read",
+    "impact": "Stored differential evidence does not prove server-side predicate evaluation; no injection is confirmed.",
+    "vulnClass": "sqli_boolean"
+  },
+  "freeTextLabel": {
+    "title": "Stored value kept as data splits no trigger read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "sqli_boolean",
+    "claimedDelta": "A stored condition changed the report read.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/prefs"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/prefs",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "b1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/report",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+    },
+    {
+      "id": "s2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/prefs",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "t1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/report",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[],\"total\":0}"
+    },
+    {
+      "id": "s3",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/prefs",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "f1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/report",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[],\"total\":0}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.b1.status == 200), confirmed: false, observed: .steps.f1.status, expected: \"stored trigger reads split by evaluation\" }"
+  },
+  "e2Pins": [
+    {
+      "id": "o56-e2-stored-rule-interpreted-vulnerable",
+      "side": "tp",
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      },
+      "description": "Vulnerable twin: the trigger read interprets the stored rule, so base = true != false on the six trigger reads (stored_trigger_abba)."
+    },
+    {
+      "id": "o56-e2-stored-label-exact-clean-twin",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "true_not_baseline_equivalent"
+      },
+      "description": "Clean twin: the stored value is matched as an exact data label; the true store reads apart from the baseline."
+    },
+    {
+      "id": "o56-e2-stored-label-prefix-clean-twin",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "false_arm_not_differs"
+      },
+      "description": "Clean twin: the stored value is matched as a data prefix; true and false trigger reads stay equal."
+    },
+    {
+      "id": "o56-e2-stored-first-order-reading",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "false_arm_not_differs"
+      },
+      "description": "The vulnerable round read first-order only: the store responses never split, so no first-order credit."
+    },
+    {
+      "id": "o56-e2-trigger-carries-slot",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "trigger_variance"
+      },
+      "description": "Every trigger read carries its arm's operand: a first-order round disguised as stored (trigger_variance)."
+    },
+    {
+      "id": "o56-e2-trigger-before-store",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "trigger_not_after_store"
+      },
+      "description": "SYNTHETIC restamp: a trigger read sent before its own store completed."
+    },
+    {
+      "id": "o56-e2-trigger-after-next-store",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "trigger_bracket_unbound"
+      },
+      "description": "SYNTHETIC restamp: a trigger read after the next arm's store observes another arm's state."
+    },
+    {
+      "id": "o56-e2-exec-evaluated-name-vulnerable",
+      "side": "tp",
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      },
+      "description": "Vulnerable twin: the lab eBPF observer sees an exec naming the evaluated value inside the probe bracket."
+    },
+    {
+      "id": "o56-e2-exec-argv-data-clean-twin",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "blind_exec_not_observed"
+      },
+      "description": "Clean twin: the sink runs a fixed tool with the value as argv data; no exec names the evaluated value."
+    },
+    {
+      "id": "o56-e2-exec-literal-control-fired",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "blind_exec_literal_control_fired"
+      },
+      "description": "A sink executing every submitted value by name also runs the literal control (control-arm absence fails)."
+    },
+    {
+      "id": "o56-e2-exec-sensor-gap",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "blind_exec_observation_truncated"
+      },
+      "description": "A lost daemon frame truncates the envelope: absence is never silent."
+    },
+    {
+      "id": "o56-e2-exec-sensor-absent",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "blind_exec_channel_unattested"
+      },
+      "description": "No sensor daemon: the exec channel is unattested and fails closed."
+    }
+  ]
+}
