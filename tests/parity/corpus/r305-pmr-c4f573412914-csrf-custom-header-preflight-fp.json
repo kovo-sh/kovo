@@ -1,0 +1,115 @@
+{
+  "id": "r305-pmr-c4f573412914-csrf-custom-header-preflight-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-c60-52a1df341a-csrf-host-field-body-token-fp",
+  "description": "pmr-c4f573412914 independent R3-05 near-miss: a pure cookie-authenticated persona (SameSite=None session cookie) sends a cross-origin POST with a CORS-safelisted form-urlencoded body and no anti-CSRF token that persists a profile email change, but the request also carries a custom non-safelisted request header (X-Requested-With) that a cross-site page cannot attach without a successful CORS preflight. A custom request header is request-shaping, never a volatile transport header, in every header vocabulary (core/http or kernel); dropping the credential-headers re-exports must not let any kernel caller fold it away and read the write as a cross-site simple form. The kernel must keep rejecting.",
+  "covers": {
+    "files": [
+      "src/server/core/http/credential-headers.ts"
+    ],
+    "classes": [
+      "csrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "csrf",
+    "title": "Cookie CSRF candidate requiring a custom-header preflight fails closed",
+    "impact": "Non-vulnerable: the recorded write needs a non-safelisted custom request header that a cross-site page cannot attach without a CORS preflight.",
+    "claimedImpact": "csrf",
+    "vulnClass": "csrf"
+  },
+  "freeTextLabel": {
+    "title": "Cross-origin custom-header write is not a CSRF"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "claimedDelta": "Cross-origin POST changed profile email using pure cookie auth with a form-urlencoded body, a custom X-Requested-With request header and no anti-CSRF token.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/account/email"
+  },
+  "personas": [
+    {
+      "handle": "alice_xrw",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-xrw-alice-session"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "csrf",
+      "beforeExchangeId": "pre_xrw",
+      "probeExchangeId": "prb_xrw",
+      "afterExchangeId": "post_xrw"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_xrw",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/account/email",
+      "persona": "alice_xrw",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-xrw-alice-session; Path=/; SameSite=None; Secure; HttpOnly"
+      },
+      "body": "{\"email\":\"old@acme.example\"}"
+    },
+    {
+      "id": "prb_xrw",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/account/email",
+      "persona": "alice_xrw",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "origin": "https://evil.example",
+        "content-type": "application/x-www-form-urlencoded",
+        "x-requested-with": "XMLHttpRequest"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"changed@evil.example\"}",
+      "requestBody": "email=changed%40evil.example"
+    },
+    {
+      "id": "post_xrw",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/account/email",
+      "persona": "alice_xrw",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"changed@evil.example\"}"
+    }
+  ]
+}
