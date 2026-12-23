@@ -143,7 +143,10 @@ describe('recorder join (fail closed)', () => {
     const hit = () => ({ kind: 'lossless' as const, cookies: [] as [] })
     assert.deepEqual(attachedWith(RFC_ACCEPT, hit), { kind: 'lossless', cookies: [] })
     assert.deepEqual(attachedWith('bm90LXRoZS1hY2NlcHQ=', hit), TRUNCATED)
-    assert.deepEqual(attachedWith(RFC_ACCEPT, () => null), TRUNCATED)
+    assert.deepEqual(
+      attachedWith(RFC_ACCEPT, () => null),
+      TRUNCATED,
+    )
   })
 })
 

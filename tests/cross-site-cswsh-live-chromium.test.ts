@@ -120,7 +120,12 @@ async function startApp(mode: SocketMode): Promise<App> {
         if (mode === 'public_mutation') state.email = `${text}#${(publicWrites += 1)}`
         else if (authed) state.email = text
         send('ok')
-      } else send(authed || mode === 'public_notes' ? JSON.stringify({ notes: state.notes }) : '{"error":"unauthenticated"}')
+      } else
+        send(
+          authed || mode === 'public_notes'
+            ? JSON.stringify({ notes: state.notes })
+            : '{"error":"unauthenticated"}',
+        )
       finish()
     })
   })
@@ -292,14 +297,16 @@ describe('browser_cswsh live settlement over CDP WebSocket custody (real Chromiu
   // Every clean twin reaches the gate that names its own defence, pinned exactly so a gate reorder or a cookie-source
   // regression is reviewed here (the per-gate C1-C7 rejections are pinned in `tests/kernel-browser-cswsh.test.ts`). The
   // `Lax` twin's list is lossless and empty: Chromium attached nothing, so no session cookie rode the handshake.
-  const clean: readonly (readonly [string, SocketMode, 'None' | 'Lax', string, string, string?, string?])[] = [
-    [
-      'C3 Origin-enforcing 403',
-      'origin_check',
-      'None',
-      "'subscribe'",
-      'cswsh_not_upgraded',
-    ],
+  const clean: readonly (readonly [
+    string,
+    SocketMode,
+    'None' | 'Lax',
+    string,
+    string,
+    string?,
+    string?,
+  ])[] = [
+    ['C3 Origin-enforcing 403', 'origin_check', 'None', "'subscribe'", 'cswsh_not_upgraded'],
     [
       'SameSite=Lax session never attached',
       'private_notes',
@@ -321,13 +328,7 @@ describe('browser_cswsh live settlement over CDP WebSocket custody (real Chromiu
       "'subscribe'",
       'cswsh_unauth_twin_disclosed',
     ],
-    [
-      'C5 echo of the client-sent canary',
-      'echo',
-      'None',
-      'note',
-      'cswsh_canary_echo',
-    ],
+    ['C5 echo of the client-sent canary', 'echo', 'None', 'note', 'cswsh_canary_echo'],
     [
       'public mutation the twin also performs',
       'public_mutation',

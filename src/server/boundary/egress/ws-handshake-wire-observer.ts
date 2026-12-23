@@ -32,6 +32,10 @@ export interface WsHandshakeWireObserver {
 
 // kovo-cap: physical:WS_HANDSHAKE_HEADER_BLOCK — client header bytes buffered per tunnel (over-ceiling = truncated).
 const WS_HANDSHAKE_HEADER_MAX_BYTES = 64 * 1024
+// @syntactic-regex: rfc RFC 9112 §3 request-line — the GET form RFC 6455 §4.1 requires of an upgrade
+const UPGRADE_REQUEST_LINE = /^GET \S+ HTTP\/1\.1$/
+// @syntactic-regex: rfc RFC 9110 §5.5 field-value — SP and visible US-ASCII only
+const ASCII_FIELD_VALUE = /^[\x20-\x7e]*$/
 const BLOCK_END = '\r\n\r\n'
 const GET_PREFIX = 'GET '
 const TRUNCATED: ObservedWsHandshakeCookies = { kind: 'truncated' }
@@ -70,10 +74,13 @@ function isWebSocketKey(value: string): boolean {
 }
 
 /** Every pair of the block's `Cookie` line(s); one non-ASCII or unparsable pair fails the whole list. */
-function cookiesOf(block: HeaderBlock, hmac: (value: string) => string): ObservedWsHandshakeCookies {
+function cookiesOf(
+  block: HeaderBlock,
+  hmac: (value: string) => string,
+): ObservedWsHandshakeCookies {
   const cookies: { name: string; valueHmac: string }[] = []
   for (const line of valuesOf(block, 'cookie')) {
-    if (!/^[\x20-\x7e]*$/.test(line)) return TRUNCATED
+    if (!ASCII_FIELD_VALUE.test(line)) return TRUNCATED
     for (const piece of line.split(';')) {
       const pair = piece.trim()
       const eq = pair.indexOf('=')
@@ -92,7 +99,7 @@ export function createWsHandshakeWireObserver(
   const settle = (text: string, complete: boolean): void => {
     const block = parseBlock(text)
     const upgrade =
-      /^GET \S+ HTTP\/1\.1$/.test(block.requestLine) &&
+      UPGRADE_REQUEST_LINE.test(block.requestLine) &&
       listsToken(block, 'upgrade', 'websocket') &&
       listsToken(block, 'connection', 'upgrade')
     // An over-ceiling prefix may have lost its upgrade lines: any key it shows is still poisoned below.

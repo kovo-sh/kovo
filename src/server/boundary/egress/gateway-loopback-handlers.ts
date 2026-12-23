@@ -594,7 +594,16 @@ export async function handleLoopbackConnect(
   // Host-owned virtual upstreams: decided after auth + kill switch; the tunnel never carries `Proxy-Authorization`.
   const virtual = decideVirtualConnectUpstream(state.virtualUpstreams, parsed, req.headers.host)
   const authority = parsed.hostHeader
-  const tunnel: ConnectTunnelContext = { runtime, state, ks, tenantId, policy, clientSocket, head, authority }
+  const tunnel: ConnectTunnelContext = {
+    runtime,
+    state,
+    ks,
+    tenantId,
+    policy,
+    clientSocket,
+    head,
+    authority,
+  }
   if (virtual.kind !== 'not_virtual') return openVirtualConnectTunnel(tunnel, virtual, parsed)
 
   if (state.allowConnectPort) {
