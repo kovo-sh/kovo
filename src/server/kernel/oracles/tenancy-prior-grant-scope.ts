@@ -268,7 +268,7 @@ function grantRedeemed(
 function nonContentTypeHeaders(
   h: Readonly<Record<string, string>> | null | undefined,
 ): Readonly<Record<string, string>> {
-  const out: Record<string, string> = {}
+  const out = Object.create(null) as Record<string, string> // a `__proto__` header stays an own key
   for (const [k, v] of Object.entries(h ?? {})) if (normStr(k) !== 'content-type') out[k] = v
   return out
 }

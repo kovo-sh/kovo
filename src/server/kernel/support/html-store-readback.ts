@@ -53,7 +53,7 @@ function documentTexts(html: string): readonly string[] {
 export function storeJsonOf(x: Fx, text: string): StoreJson {
   if (x.responseJson !== undefined) return { kind: 'json', json: x.responseJson }
   if (!htmlMedia(x)) return NONE
-  const docs: Record<string, unknown> = {}
+  const docs: [string, unknown][] = []
   let n = 0
   for (const raw of documentTexts(text)) {
     const s = raw.trim()
@@ -64,9 +64,9 @@ export function storeJsonOf(x: Fx, text: string): StoreJson {
       if (wj.reason === 'budget_exceeded') return AMBIGUOUS
       continue
     }
-    docs[`#${n++}`] = wj.value
+    docs.push([`#${n++}`, wj.value])
   }
-  return n === 0 ? NONE : { kind: 'json', json: docs }
+  return n === 0 ? NONE : { kind: 'json', json: Object.fromEntries(docs) }
 }
 
 /**

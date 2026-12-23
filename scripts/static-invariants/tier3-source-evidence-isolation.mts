@@ -4,8 +4,8 @@
  * edge (value or type-only) into Tier 1 confirmation (`verify/finding-sink.ts`,
  * `verify/inline/exec-verify-finding-store.ts`, `storage/repos/findings*.ts`) or the Tier 2 Judged verdict / gate /
  * storage seam (`JUDGED_SEAM_FILES`), and none of those imports Tier 3. Both review tiers share only neutral helpers
- * (`intake-pin.ts`, `span-attestor.ts`, `lexical-liveness.ts`, `verdict-facts-shared.ts`, `run-session-span-claims.ts`,
- * `pinned-repo-reviewer.ts`), which import no tier file themselves, so they can never bridge a Tier 3 verdict into a
+ * (`intake-pin.ts`, `span-attestor.ts`, `lexical-liveness.ts`, `verdict-facts-shared.ts`, `post-run-exchanges.ts`,
+ * `run-session-span-claims.ts`, `pinned-repo-reviewer.ts`), which import no tier file themselves, so they can never bridge a Tier 3 verdict into a
  * Tier 1 / Tier 2 sink. The symbol half
  * (`SourceEvidencedVerdict` named inside a confirmation or Judged seam file) is `scripts/lib/adt-tier-firewall.mts`.
  */
@@ -30,6 +30,7 @@ const NEUTRAL_HELPERS = [
   `${SERVER}/verify/policy-corroboration/span-attestor.ts`,
   `${SERVER}/verify/policy-corroboration/lexical-liveness.ts`,
   `${SERVER}/verify/policy-corroboration/verdict-facts-shared.ts`,
+  `${SERVER}/verify/policy-corroboration/post-run-exchanges.ts`,
   `${SERVER}/orchestration/run-session-span-claims.ts`,
   `${SERVER}/orchestration/pinned-repo-reviewer.ts`,
 ] as const

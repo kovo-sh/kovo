@@ -90,6 +90,15 @@ export type AttorneyInvocation =
     }
   | { readonly kind: 'failed'; readonly detail: string }
 
+/** A Tier 2 conversation's end carrying the live exchanges it made (unchanged when it made none). */
+export const settlePostRun = (
+  invocation: AttorneyInvocation,
+  postRun: readonly PostRunExchange[],
+): AttorneyInvocation =>
+  invocation.kind === 'submitted' && postRun.length > 0
+    ? { kind: 'submitted_after_live', args: invocation.args, postRun }
+    : invocation
+
 /**
  * One `submit_verdict` tool call checked inside an attorney conversation with the SAME decoder `judge` settles with:
  * `accepted` ends the conversation; `rejected` carries the tool-result text naming the invalid field (the model may

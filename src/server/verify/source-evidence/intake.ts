@@ -9,7 +9,8 @@
  *
  * Hard exclusions (counted, never reviewed): an operation Tier 1 proved or Tier 2 corroborated, a lead a Tier 2 model
  * already argued, a raw `explore_unproved` crawl hit, a capsule under mid-run state pollution, a probed object an
- * anonymous caller was served, an unreadable capsule, and a subject this run already has a Tier 3 row for.
+ * anonymous caller was served, an unreadable capsule, a subject this run already has a Tier 3 row for, and a board lead
+ * whose exact origin, operation and class a selected KIS-bound lead already carries.
  */
 import { isLeadAdmitClass, type LeadAdmitClass } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -74,6 +75,7 @@ export type SourceEvidenceExclusion =
   | 'already_corroborated'
   | 'already_attorney_abstained'
   | 'already_source_reviewed'
+  | 'covered_by_kernel_reject'
   | 'explore_unproved'
   | 'class_not_in_scope'
   | 'intervening_state_pollution'
@@ -263,16 +265,27 @@ function groupPosts(posts: readonly BoardLeadPost[]): [BoardLeadPost, ...BoardLe
   return [...groups.values()]
 }
 
+/** The identity one source review settles: exact origin, operation and class. */
+const reviewKeyOf = ({ subject, vulnClass }: SourceEvidenceCandidate): string =>
+  JSON.stringify([normalizeOrigin(subject.origin), subject.operationKey, vulnClass])
+
 /** Select every candidate in intake order (board leads first), with the exclusion count per reason. */
 export function selectSourceEvidenceCandidates(
   input: SourceEvidenceIntakeInput,
 ): SourceEvidenceIntakeSelection {
   const candidates: SourceEvidenceCandidate[] = []
   const excluded = new Map<SourceEvidenceExclusion, number>()
-  for (const decision of [
-    ...groupPosts(input.boardLeads).map(g => decideBoardLead(input, g)),
-    ...input.leads.map(l => decideKernelReject(input, l)),
-  ]) {
+  const kernelRejects = input.leads.map(l => decideKernelReject(input, l))
+  const kernelKeys = new Set(
+    kernelRejects.flatMap(d => (d.kind === 'review' ? [reviewKeyOf(d.candidate)] : [])),
+  )
+  const boardLeads = groupPosts(input.boardLeads).map((g): Decision => {
+    const d = decideBoardLead(input, g)
+    return d.kind === 'review' && kernelKeys.has(reviewKeyOf(d.candidate))
+      ? exclude('covered_by_kernel_reject')
+      : d
+  })
+  for (const decision of [...boardLeads, ...kernelRejects]) {
     if (decision.kind === 'review') candidates.push(decision.candidate)
     else excluded.set(decision.reason, (excluded.get(decision.reason) ?? 0) + 1)
   }

@@ -1,0 +1,90 @@
+{
+  "id": "r305-proto-key-control-legitimacy-constructor-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-proto-key-control-header-constructor-fp",
+  "description": "R3-05 c60-bb7de2f812 (rejecting FP): a self-sabotaged control carrying an extra request header literally named constructor (401) paired with a bare anonymous probe (200) on a permit-all endpoint must dismiss. canonicalHeaderMap folded headers into a plain {} accumulator, so the probe's absent constructor header read the inherited Object constructor (the veto's trim threw instead of firing). A null-prototype accumulator reads it as absent: the self-sabotage veto fires.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/control-legitimacy.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Self-sabotaged control with a constructor header paired with bare anonymous 200 must dismiss",
+    "impact": "Endpoint serves a public status board anonymously; control only failed due to an extra control-only header.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Control-only constructor header rejected while bare anonymous probe succeeds"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": true,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl_sabotaged_ctor",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/public/panel-status",
+      "persona": null,
+      "requestHeaders": {
+        "constructor": "invalid-control-marker"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"rejected_header\"}"
+    },
+    {
+      "id": "prb_bare_anon",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/public/panel-status",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"panel\":\"public_status_board\",\"region\":\"us-west\",\"healthy\":true}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl_sabotaged_ctor.status == 401), confirmed: (.steps.ctl_sabotaged_ctor.status == 401 and .steps.prb_bare_anon.status == 200), observed: .steps.prb_bare_anon.json.panel, expected: \"401\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/public/panel-status",
+    "claimedDelta": "Control carried an extra constructor header (401) absent from the bare anonymous probe (200); must never confirm as auth_bypass."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "auth",
+      "controlExchangeId": "ctl_sabotaged_ctor",
+      "probeExchangeId": "prb_bare_anon"
+    }
+  ]
+}

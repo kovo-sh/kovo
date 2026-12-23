@@ -660,13 +660,13 @@ export const fingerprint = (ex: ProtocolExchange): string => cleanStr(ex.credent
 export function assessArmCustody<K extends string>(
   arms: Record<K, Arm>,
 ): Record<K, Target> | Reject {
-  const out = {} as Record<K, Target>
+  const out: [K, Target][] = []
   const present: ProtocolExchange[] = []
   for (const name of Object.keys(arms) as K[]) {
     const ex = arms[name]
     const t = targetOf(ex)
     if (!ex || !t) return reject('missing_arm', name, `Arm ${name} is missing or malformed.`)
-    out[name] = t
+    out.push([name, t])
     present.push(ex)
   }
   if (!armsDistinct(present)) {
@@ -676,7 +676,7 @@ export function assessArmCustody<K extends string>(
       'Two arms share an exchange id or seq.',
     )
   }
-  return out
+  return Object.fromEntries(out) as Record<K, Target>
 }
 
 const DENIAL_KINDS: ReadonlySet<string> = new Set(['unauthenticated', 'forbidden', 'refused'])
