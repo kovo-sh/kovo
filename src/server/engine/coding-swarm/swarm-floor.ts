@@ -21,7 +21,11 @@ import {
   type OriginBudgetDenialReason,
 } from '../../boundary/transport/origin-budget-breaker.ts'
 import { hasStaticAssetExtension } from '../../core/discovery/harvest-route-class.ts'
-import type { ExploreScriptExchange, KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
+import type {
+  ExploreScriptExchange,
+  ExploreScriptInput,
+  KovoScanRuntime,
+} from '../../core/ports/kovo-scan-runtime.ts'
 import { isRuntimeDeclaredSpecProbePath } from '../../discovery/providers/runtime-spec-discovery.ts'
 import { personaAllowsOrigin } from '../broker-policy.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -526,11 +530,20 @@ export interface BootstrapGate {
   open(): boolean
 }
 
+/** Where a landing visit is archived (the explore round's own archive binding, one tag per visit). */
+export interface SeedVisitArchive {
+  /** The archive binding of the `visit`-th landing visit (1-based). */
+  bind(visit: number): NonNullable<ExploreScriptInput['archive']>
+  /** Make the visit's archived exchanges readable by the session that owns the scratch (never throws). */
+  share(exchanges: readonly ExploreScriptExchange[]): void
+}
+
 export interface DepthZeroBootstrapInput {
   readonly rt: KovoScanRuntime
   readonly personas: SwarmFloorPersonas
   readonly target: string
   readonly gate: BootstrapGate
+  readonly archive: SeedVisitArchive
   /** Telemetry counter namespace (the engine id with `_`), e.g. `coding_swarm`. */
   readonly counterPrefix: string
 }
@@ -587,7 +600,7 @@ function grantSeedLeadsOf(exchanges: readonly ExploreScriptExchange[]): SeedRead
 export async function runDepthZeroBrowserBootstrap(
   input: DepthZeroBootstrapInput,
 ): Promise<DepthZeroBootstrapResult> {
-  const { rt, target, gate, counterPrefix } = input
+  const { rt, target, gate, archive, counterPrefix } = input
   const counter = (name: string, delta = 1) =>
     rt.telemetry.recordCounter(`${counterPrefix}.floor.${name}`, delta)
   const { personas } = admittedFloorPersonas(input.personas, target)
@@ -644,12 +657,13 @@ export async function runDepthZeroBrowserBootstrap(
     confirmations.push({ opId, oracle: out.oracle, receiptId, personas: [lead.owner, lead.actor] })
     return false
   }
-  visit: for (const p of personas) {
+  visit: for (const [i, p] of personas.entries()) {
     if (!gate.open() && stop('operator_stop')) break
     let round: Awaited<ReturnType<KovoScanRuntime['kernel']['runExploreScript']>>
     try {
       round = await rt.kernel.runExploreScript({
         script: LANDING_VISIT_SCRIPT,
+        archive: archive.bind(i + 1),
         args: { persona: p.id, url: url.href, path },
         autoMatrix: { kind: 'gated', admit: () => gate.open() }, // each auto-matrix proof row: deadline + USD
       })
@@ -659,6 +673,7 @@ export async function runDepthZeroBrowserBootstrap(
     }
     visits += 1
     counter('browser_bootstrap_visits')
+    archive.share(round.exchanges)
     const ended = exploreStopReasonOf(round.error?.reasonCode)
     if (ended !== null && stop(ended)) break
     if (!round.ok)

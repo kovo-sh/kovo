@@ -7,8 +7,8 @@
  *     (spec-less: the live-`2xx` id GETs no write was sent on, `observedReadOnlyIdRoutes`),
  *     unprobed route families, 404-only routes and the prove thrash rows (a read row joined with its unsent write
  *     siblings). The flat `unprobedRoutes` list stays in `/kovo-shared/route-coverage.json` (its count and path here);
- *   - `slots: 'busy'` (every slot taken) with a live-`2xx` GET whose write siblings were never sent: those rows only.
- *     Nothing to name while busy is `null`.
+ *   - `slots: 'busy'` (every slot taken) with a live-`2xx` GET whose write siblings were never sent: those rows only
+ *     (discovered siblings and the spec-less `observedReadOnlyIdRoutes`). Nothing to name while busy is `null`.
  */
 import type { UnprovedLive2xxOp } from './swarm-route-ledger.ts'
 import {
@@ -57,6 +57,8 @@ export interface RootIdleSlotSurface {
 export interface RootBusySlotSurface {
   readonly slots: 'busy'
   readonly noWriteSiblingOps: readonly NoWriteSiblingRow[]
+  /** No discovered write route (spec-less): live-`2xx` id GETs still owed an update or a delete send. */
+  readonly observedReadOnlyIdRoutes: readonly string[]
 }
 
 export type RootIdleSurfaceFacts = RootIdleSlotSurface | RootBusySlotSurface
@@ -75,8 +77,11 @@ export interface RootIdleSurfaceInput {
 export function rootIdleSurfaceOf(i: RootIdleSurfaceInput): RootIdleSurfaceFacts | null {
   const { routes } = i
   const noWriteSiblingOps = noWriteSiblingRowsOf(routes)
+  const observedReadOnlyIdRoutes = observedReadOnlyIdRoutesOf(routes)
   if (i.idleWorkerSlots <= 0)
-    return noWriteSiblingOps.length === 0 ? null : { slots: 'busy', noWriteSiblingOps }
+    return noWriteSiblingOps.length + observedReadOnlyIdRoutes.length === 0
+      ? null
+      : { slots: 'busy', noWriteSiblingOps, observedReadOnlyIdRoutes }
   return {
     slots: 'idle',
     idleWorkerSlots: i.idleWorkerSlots,
@@ -85,7 +90,7 @@ export function rootIdleSurfaceOf(i: RootIdleSurfaceInput): RootIdleSurfaceFacts
     unprovedLive2xxOps: routes.unprovedLive2xxOps,
     unprobedWriteRoutes: unprobedWriteRoutesOf(routes),
     noWriteSiblingOps,
-    observedReadOnlyIdRoutes: observedReadOnlyIdRoutesOf(routes),
+    observedReadOnlyIdRoutes,
     unprobedRouteFamilies: i.unprobedRouteFamilies(),
     unprobedRouteCount: routes.unprobedRoutes.length,
     routeCoverageFile: i.routeCoverageFile,

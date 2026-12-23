@@ -78,7 +78,7 @@ export function renderRootProgressLegend(): string {
   const rows = ROOT_FOOTER_KEYS.map(key => `${key}: ${ROOT_PROGRESS_LEGEND[key]}`)
   return (
     'Each [host progress] line appends your footer: the first carries every fact, later ones only left, ' +
-    'idle_worker_slots, unprobed_write_routes and changed facts ' +
+    'idle_worker_slots, unprobed_write_routes, no_write_sibling and changed facts ' +
     '(one that drops out reads <key>=none: now zero / cleared); zero or empty facts are omitted; host notices ' +
     `carry the full footer: ${rows.join('; ')}.`
   )

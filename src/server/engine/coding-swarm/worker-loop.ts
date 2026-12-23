@@ -65,6 +65,7 @@ import {
   errorSummary,
   kovoRunHostError,
   WorkerScratch,
+  type RunSharedPlane,
   type SwarmWorkspace,
 } from './run-artifacts.ts'
 import { readExploreStateSnapshot } from '../../verify/coding-prove/prove-explore-state.ts'
@@ -165,6 +166,8 @@ export interface MinimalWorkerOptions {
   readonly scratchDir: string
   /** The worker's workspace (its scratch mounted at `mountedAt`); every command runs in it. */
   readonly workspace?: SwarmWorkspace
+  /** The run's one host-only plane when sessions have no workspace; absent = a lone session's `<scratchDir>/shared`. */
+  readonly hostPlane?: RunSharedPlane
   readonly signal: AbortSignal
   /** Shared turn admission: `false` once the run's USD / turn budget refuses another LLM turn. */
   readonly admitTurn: () => boolean
@@ -235,7 +238,7 @@ class MinimalCodingWorker {
   constructor(o: MinimalWorkerOptions) {
     this.o = o
     this.outputsDir = join(o.scratchDir, 'outputs')
-    this.scratch = new WorkerScratch(o.scratchDir, o.workspace)
+    this.scratch = new WorkerScratch(o.scratchDir, o.workspace, o.hostPlane)
     this.systemPrompt = buildWorkerSystemPrompt(o.rt, o.target, sessionKindOf(o.role))
     this.now = o.rt.hostRuntime.wallNow
     this.leads = new SourceLeadEmitter(o)

@@ -39,6 +39,19 @@ import { WireTemplateCatalog } from '../src/server/engine/wire-template-catalog.
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
+import { seedVisitArchiveOf } from '../src/server/engine/coding-swarm/depth-zero-seed.ts'
+import { WorkerScratch } from '../src/server/engine/coding-swarm/run-artifacts.ts'
+
+const seedDirs: string[] = []
+after(() => {
+  for (const d of seedDirs) rmSync(d, { recursive: true, force: true })
+})
+/** The landing visits' archive on a real host-only scratch. */
+const seedArchive = () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-seed-archive-'))
+  seedDirs.push(dir)
+  return seedVisitArchiveOf(new WorkerScratch(dir, undefined), () => {})
+}
 
 const ORIGIN = 'http://127.0.0.1:9'
 const TARGET = `${ORIGIN}/`
@@ -329,6 +342,7 @@ describe('(c) runDepthZeroBrowserBootstrap', () => {
       personas: PERSONAS,
       target: TARGET,
       gate: { open: () => true },
+      archive: seedArchive(),
       counterPrefix: 't',
     })
     assert.equal(r.visits, 2)
@@ -365,6 +379,7 @@ describe('(c) runDepthZeroBrowserBootstrap', () => {
       personas: PERSONAS,
       target: TARGET,
       gate: { open: () => true },
+      archive: seedArchive(),
       counterPrefix: 't',
     })
     assert.equal(r1.visits, 2)
@@ -376,6 +391,7 @@ describe('(c) runDepthZeroBrowserBootstrap', () => {
       personas: PERSONAS,
       target: TARGET,
       gate: { open: () => true },
+      archive: seedArchive(),
       counterPrefix: 't',
     })
     assert.equal(vuln.proofs.length, 1)
@@ -390,6 +406,7 @@ describe('(c) runDepthZeroBrowserBootstrap', () => {
       personas: PERSONAS,
       target: TARGET,
       gate: { open: () => false },
+      archive: seedArchive(),
       counterPrefix: 't',
     })
     assert.equal(r1.visits, 0)
@@ -417,6 +434,7 @@ describe('(c) runDepthZeroBrowserBootstrap', () => {
       personas: PERSONAS,
       target: TARGET,
       gate: { open: () => true },
+      archive: seedArchive(),
       counterPrefix: 't',
     })
     assert.equal(tripped.explores.length, 1)

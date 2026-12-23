@@ -91,7 +91,7 @@ export const WAIT_FOR_WORKERS_PI_TOOL: Tool = {
     'unprobedWriteRoutes (unprobed METHOD /template writes, live-2xx siblings first), noWriteSiblingOps ' +
     '(live-2xx GETs with their unsentWriteSiblings), unprobedRouteFamilies, unprobedRouteCount, routeCoverageFile, ' +
     'notFoundOnlyRoutes and thrashRoutes (with unsentWriteSiblings); while every slot is busy only noWriteSiblingOps ' +
-    '(slots busy, else null). ' +
+    'and observedReadOnlyIdRoutes (slots busy; null when both are empty). ' +
     'waitSec requests an earlier heartbeat.',
   parameters: {
     type: 'object',

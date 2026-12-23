@@ -10,8 +10,9 @@
  *   - Run-shared plane: ONE host-written directory per run (`/kovo-shared` in every workspace, read-only) holding the
  *     browser wire index (`wire-index.jsonl`, appended by every worker's WireTap) and archived page bundles
  *     (`bundles/<sha12>.{js,html}`, written by `kovo.fetchPageBundles`), so any worker can `rg` every live client
- *     bundle the run fetched. Without a workspace it is host-only `<scratch>/shared` (host paths, like all scratch),
- *     and the read-only fallback also serves the same `/kovo-shared/<file>` paths (incl. the generated `README.md`).
+ *     bundle the run fetched. Without workspaces it is the host-only `<engine scratch root>/shared` every session of
+ *     the run shares (host paths, like all scratch), and the read-only fallback serves it to all of them, at its host
+ *     path and at the same `/kovo-shared/<file>` paths (incl. the generated `README.md`).
  *   - Generated SDK (`kovo.d.ts` + per-oracle `oracles/*.md`, `KOVO_SDK_DOCS`): read-only at `/kovo-sdk` in every workspace;
  *     without one the read-only fallback serves the same `/kovo-sdk/<file>` paths from the same table (mode parity).
  *   - `last-run.out`: EVERY `kovo-run` output (any exit) is staged there, so the full output of a compacted or
@@ -102,13 +103,9 @@ export interface SwarmWorkspace {
 /** The mount facts a `WorkerScratch` renders paths against (the shell / relay / lifecycle members are not read). */
 type SwarmWorkspaceMounts = Pick<SwarmWorkspace, 'mountedAt' | 'shared'>
 
-/** The run-shared plane a worker scratch writes into: the workspace's mounted plane, else host-only `<scratch>/shared`. */
-export function sharedPlaneOf(
-  hostDir: string,
-  workspace: SwarmWorkspaceMounts | undefined,
-): RunSharedPlane {
-  if (workspace) return workspace.shared
-  const dir = join(resolve(hostDir), 'shared')
+/** The unmounted (host paths only) run-shared plane under `root`: `<root>/shared`. */
+export function hostOnlyPlaneOf(root: string): RunSharedPlane {
+  const dir = join(resolve(root), 'shared')
   return { hostDir: dir, mountedAt: dir }
 }
 
@@ -288,10 +285,15 @@ export class WorkerScratch {
     keys: () => this.exploreScriptIds(),
   }
 
-  constructor(hostDir: string, workspace: SwarmWorkspaceMounts | undefined) {
+  /** `hostPlane`: the plane of an unmounted scratch (a workspace brings its own); a lone session keeps its own. */
+  constructor(
+    hostDir: string,
+    workspace: SwarmWorkspaceMounts | undefined,
+    hostPlane: RunSharedPlane = hostOnlyPlaneOf(hostDir),
+  ) {
     this.root = resolve(hostDir)
     this.shownRoot = workspace?.mountedAt ?? this.root
-    this.shared = sharedPlaneOf(this.root, workspace)
+    this.shared = workspace?.shared ?? hostPlane
     this.mounted = workspace !== undefined
     this.exploreDir = join(this.root, EXCHANGES_DIR)
   }
@@ -349,10 +351,11 @@ export class WorkerScratch {
     return !this.mounted && isAbsolute(p) && within(KOVO_SDK_DIR, resolve(p))
   }
 
-  /** Unmounted only: `/kovo-shared/<rel>` -> the host-only plane dir (`null` for any other path). */
+  /** Unmounted only: a `/kovo-shared` or host-plane path -> its path in the host-only plane (`null`: any other). */
   private unmountedSharedHostPath(p: string): string | null {
-    if (this.mounted || !isAbsolute(p) || !within(KOVO_SHARED_DIR, resolve(p))) return null
-    return join(this.shared.hostDir, relative(KOVO_SHARED_DIR, resolve(p)))
+    if (this.mounted || !isAbsolute(p)) return null
+    const root = [KOVO_SHARED_DIR, this.shared.hostDir].find(dir => within(dir, resolve(p)))
+    return root === undefined ? null : join(this.shared.hostDir, relative(root, resolve(p)))
   }
 
   /** Paths only the host can serve (the read-only fallback): unmounted scratch, `/kovo-sdk` and `/kovo-shared`. */

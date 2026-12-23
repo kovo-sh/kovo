@@ -41,6 +41,19 @@ import { settleExploreAutoMatrix } from '../src/server/verify/coding-prove/prove
 import { ExploreReplayLedger } from '../src/server/verify/coding-prove/wire-replay-matrix.ts'
 import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
+import { seedVisitArchiveOf } from '../src/server/engine/coding-swarm/depth-zero-seed.ts'
+import { WorkerScratch } from '../src/server/engine/coding-swarm/run-artifacts.ts'
+
+const seedDirs: string[] = []
+after(() => {
+  for (const d of seedDirs) rmSync(d, { recursive: true, force: true })
+})
+/** The landing visits' archive on a real host-only scratch. */
+const seedArchive = () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-seed-archive-'))
+  seedDirs.push(dir)
+  return seedVisitArchiveOf(new WorkerScratch(dir, undefined), () => {})
+}
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -227,6 +240,7 @@ describe('Turn-0 floor bootstrap: auto-matrix receipts reach confirmations under
       personas: PERSONAS,
       target: `${TARGET}/`,
       gate: { open: () => open },
+      archive: seedArchive(),
       counterPrefix: 't',
     })
     assert.deepEqual(r.confirmations, [
@@ -256,6 +270,7 @@ describe('Turn-0 floor bootstrap: auto-matrix receipts reach confirmations under
       personas: PERSONAS,
       target: `${TARGET}/`,
       gate: { open: () => false },
+      archive: seedArchive(),
       counterPrefix: 't',
     })
     assert.equal(explores.length, 0)

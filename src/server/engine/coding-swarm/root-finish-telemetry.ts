@@ -344,7 +344,7 @@ export const FRESH_ROOT_FOOTER: RootFooterDeltaState = { prev: new Map() }
 
 /** Segments repeated on every delta while present: the open capacity and owed writes the Root weighs each turn. */
 const isStandingSegment = (key: RootFooterKey): boolean =>
-  key === 'idle_worker_slots' || key === 'unprobed_write_routes'
+  key === 'idle_worker_slots' || key === 'unprobed_write_routes' || key === 'no_write_sibling'
 
 /**
  * The per-turn footer delta (Law 3 raw facts on the append-only tail, never a prefix rewrite): every segment whose

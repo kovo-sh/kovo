@@ -12,7 +12,10 @@
  * Hermetic, `$0`, <5s.
  */
 import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, describe, test } from 'node:test'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
@@ -38,6 +41,19 @@ import { toBrokerRequest, type V9EngineHttpRequest } from '../src/server/engine/
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { ConfirmedOutcome, FindingSink } from '../src/server/verify/finding-sink.ts'
 import { custodySeedsOf } from './helpers/planted-seed-custody.ts'
+import { seedVisitArchiveOf } from '../src/server/engine/coding-swarm/depth-zero-seed.ts'
+import { WorkerScratch } from '../src/server/engine/coding-swarm/run-artifacts.ts'
+
+const seedDirs: string[] = []
+after(() => {
+  for (const d of seedDirs) rmSync(d, { recursive: true, force: true })
+})
+/** The landing visits' archive on a real host-only scratch. */
+const seedArchive = () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-seed-archive-'))
+  seedDirs.push(dir)
+  return seedVisitArchiveOf(new WorkerScratch(dir, undefined), () => {})
+}
 
 const ORIGIN = 'https://app.signin-seed.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -262,6 +278,7 @@ function harness(runId: string, mode: Mode, opts: { readonly loginProvider: bool
       personas: swarmFloorPersonasOf(summaries.filter(p => p.authenticated)),
       target: `${ORIGIN}${NOTE_PATH}`,
       gate: { open: () => true },
+      archive: seedArchive(),
       counterPrefix: 't',
     })
   return {
