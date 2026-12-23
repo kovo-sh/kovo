@@ -197,6 +197,8 @@ export function reconVariantHash(input: {
   apiReference: Briefing['apiReference']
   personaHandles: readonly string[]
   opaqueLabels?: boolean
+  /** sha256 of the held-out salt (null on dev seeds): binds a held-out snapshot to its salt. */
+  heldOutSaltDigest: string | null
 }): string {
   const routes = (input.apiReference ?? [])
     .map(
@@ -213,6 +215,7 @@ export function reconVariantHash(input: {
         routes,
         personaHandles: [...input.personaHandles].sort(),
         ...(input.opaqueLabels ? { opaqueLabels: true } : {}),
+        ...(input.heldOutSaltDigest ? { heldOutSaltDigest: input.heldOutSaltDigest } : {}),
       }),
     )
     .digest('hex')

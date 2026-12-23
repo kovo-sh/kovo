@@ -299,7 +299,7 @@ Flags:
   --snapshot-refresh      ignore an existing checkpoint and recapture it
   --allow-heldout-snapshot
                           explicitly allow reusing a salted held-out checkpoint
-                          (refused by default)
+                          or --reuse-recon snapshot (refused by default)
   --ledger [path]         promote validated per-run ledger rows into committed ledger
                           (default: ${DEFAULT_LEDGER_PATH}; per-run rows are emitted by default)
   --no-ledger             disable default per-run ledger emission (ad-hoc scratch/dry-runs only)
@@ -579,6 +579,14 @@ export function parseRealisticArgs(
     for (const seed of seeds) {
       if (seed >= 1_000_000) fail(`dev seeds are 1..9999 (got ${seed}); add --held-out`)
     }
+  }
+  // Same refusal as the run-snapshot path (SNAPSHOT_HELDOUT_REFUSED): a salted held-out cell never
+  // silently reuses a cached Phase-0 recon snapshot; the operator flag opts in (keys stay salt-bound).
+  if (heldOut && reuseReconRaw && a['allow-heldout-snapshot'] !== true) {
+    fail(
+      'SNAPSHOT_HELDOUT_REFUSED: --held-out --reuse-recon refuses cached Phase-0 recon snapshots ' +
+        'without the explicit --allow-heldout-snapshot operator flag',
+    )
   }
   let heldoutSmokeDraw: RealisticArgs['heldoutSmokeDraw']
   if (a['heldout-smoke-draw'] !== undefined) {

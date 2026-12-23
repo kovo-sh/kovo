@@ -222,6 +222,11 @@ export async function selectCellVerifierBackend(
   return { kind: selected.kind, workerImage, backend }
 }
 
+function heldOutSaltDigest(salt: string | undefined): string {
+  if (!salt) throw new PreflightError('--held-out --reuse-recon requires KOVO_RB_HELDOUT_SALT')
+  return createHash('sha256').update(`kovo-recon-heldout-salt\0${salt}`).digest('hex')
+}
+
 /** Plan the recon-cache key for this cell (only when `--reuse-recon-dir` is set and not resuming). */
 export function planCellReconCache(input: {
   args: RealisticArgs
@@ -249,6 +254,8 @@ export function planCellReconCache(input: {
         apiReference: briefing.apiReference,
         personaHandles: plan.personas.map(p => p.handle),
         opaqueLabels: args.opaqueLabels,
+        // Held-out apps are salt-derived: a snapshot captured under salt A never keys a salt-B cell.
+        heldOutSaltDigest: args.heldOut ? heldOutSaltDigest(process.env.KOVO_RB_HELDOUT_SALT) : null,
       }),
     }
     recon.requested = true
